@@ -2222,6 +2222,160 @@ TEST_P(JSITest, GetStringDataTest) {
   EXPECT_EQ(buf, str.utf16(rd));
 }
 
+TEST_P(JSITest, GetPropertyNameIDsTest) {
+  // This Runtime Decorator is used to test the default getPropertyNameIDs
+  // implementation for VMs that do not provide their own implementation
+  class RD : public RuntimeDecorator<Runtime, Runtime> {
+   public:
+    explicit RD(Runtime& rt) : RuntimeDecorator(rt) {}
+
+    std::vector<PropNameID> getPropertyNameIDs(const Object& object) override {
+      return Runtime::getPropertyNameIDs(object);
+    }
+  };
+  RD rd(rt);
+
+  // A HostObject, whose names come to the enumeration as strings. The value of
+  // each property is its name.
+  class NamesHostObject : public HostObject {
+    Value get(Runtime& rt, const PropNameID& name) override {
+      return String::createFromUtf8(rt, name.utf8(rt));
+    }
+
+    std::vector<PropNameID> getPropertyNames(Runtime& rt) override {
+      return PropNameID::names(rt, "host", "1");
+    }
+  };
+
+  std::vector<Object> objects;
+  for (const char* source :
+       {"({title: 1, 7: 2, '\\u00e9t\\u00e9': 3, [Symbol('s')]: 4, x: null})",
+        "[10, 20, 30]",
+        "(function() {"
+        "  var o = Object.create({inherited: 1});"
+        "  o.own = 2;"
+        "  Object.defineProperty(o, 'getter', {"
+        "    get: function() { return 3; }, enumerable: true});"
+        "  Object.defineProperty(o, 'hidden', {value: 4, enumerable: false});"
+        "  return o;"
+        "})()",
+        "({})",
+        // A Proxy also gives its names to the enumeration as strings.
+        "new Proxy({a: 1, 2: 'b'}, {})",
+        "new Proxy({a: 1, hidden: 2, 3: 4}, {"
+        "  ownKeys: function(t) { return ['a', 'hidden', '3', Symbol('s')]; },"
+        "  getOwnPropertyDescriptor: function(t, k) {"
+        "    var d = Object.getOwnPropertyDescriptor(t, k);"
+        "    if (k === 'hidden') d.enumerable = false;"
+        "    return d;"
+        "  }"
+        "})"}) {
+    objects.push_back(eval(source).getObject(rt));
+  }
+  objects.push_back(
+      Object::createFromHostObject(rt, std::make_shared<NamesHostObject>()));
+
+  for (size_t n = 0; n < objects.size(); ++n) {
+    const Object& obj = objects[n];
+    Array names = obj.getPropertyNames(rt);
+    for (Runtime* runtime : {static_cast<Runtime*>(&rt), static_cast<Runtime*>(&rd)}) {
+      std::vector<PropNameID> ids = obj.getPropertyNameIDs(*runtime);
+      ASSERT_EQ(ids.size(), names.size(rt)) << "object " << n;
+      for (size_t i = 0; i < ids.size(); ++i) {
+        String name = names.getValueAtIndex(rt, i).getString(rt);
+        EXPECT_EQ(ids[i].utf8(rt), name.utf8(rt)) << "object " << n;
+        EXPECT_TRUE(Value::strictEquals(
+            rt, obj.getProperty(rt, ids[i]), obj.getProperty(rt, name)))
+            << "object " << n;
+      }
+    }
+  }
+
+  // An exception from a Proxy trap stops both implementations.
+  Object throwing =
+      eval("new Proxy({}, {ownKeys: function() { throw new Error('keys'); }})")
+          .getObject(rt);
+  for (Runtime* runtime : {static_cast<Runtime*>(&rt), static_cast<Runtime*>(&rd)}) {
+    EXPECT_THROW(throwing.getPropertyNameIDs(*runtime), JSError);
+  }
+
+  // The default implementation checks that each name is a string, so that a
+  // runtime that cannot trust the names from getPropertyNames can use it.
+  class NumberNames : public RuntimeDecorator<Runtime, Runtime> {
+   public:
+    explicit NumberNames(Runtime& rt) : RuntimeDecorator(rt) {}
+
+    Array getPropertyNames(const Object&) override {
+      Array names(plain(), 1);
+      names.setValueAtIndex(plain(), 0, 1);
+      return names;
+    }
+
+    std::vector<PropNameID> getPropertyNameIDs(const Object& object) override {
+      return Runtime::getPropertyNameIDs(object);
+    }
+  };
+  NumberNames numberNames(rt);
+  EXPECT_THROW(Object(numberNames).getPropertyNameIDs(numberNames), JSError);
+}
+
+TEST_P(JSITest, DecoratorForwardsGetPropertyNameIDs) {
+  // Decorators should forward getPropertyNameIDs to the decorated runtime
+  // instead of falling back to the default Runtime::getPropertyNameIDs, which
+  // calls getPropertyNames and converts each name.
+  class Inner : public RuntimeDecorator<Runtime, Runtime> {
+   public:
+    explicit Inner(Runtime& rt) : RuntimeDecorator(rt) {}
+
+    std::vector<PropNameID> getPropertyNameIDs(const Object& object) override {
+      ++nameIDsCalls;
+      return RuntimeDecorator::getPropertyNameIDs(object);
+    }
+
+    Array getPropertyNames(const Object& object) override {
+      ++namesCalls;
+      return RuntimeDecorator::getPropertyNames(object);
+    }
+
+    int nameIDsCalls = 0;
+    int namesCalls = 0;
+  };
+
+  class Outer : public RuntimeDecorator<Runtime, Runtime> {
+   public:
+    explicit Outer(Runtime& rt) : RuntimeDecorator(rt) {}
+  };
+
+  struct Count {
+    void before() {
+      ++beforeCalls;
+    }
+    void after() {
+      ++afterCalls;
+    }
+    int beforeCalls = 0;
+    int afterCalls = 0;
+  };
+
+  Inner inner(rt);
+  Object obj = eval("({a: 1, b: 2})").getObject(rt);
+
+  Outer outer(inner);
+  EXPECT_EQ(obj.getPropertyNameIDs(outer).size(), 2);
+  EXPECT_EQ(inner.nameIDsCalls, 1);
+  EXPECT_EQ(inner.namesCalls, 0);
+
+  // WithRuntimeDecorator calls the decorated runtime between before() and
+  // after(), so the thread-safe runtime holds its lock.
+  Count count;
+  WithRuntimeDecorator<Count> with(inner, count);
+  EXPECT_EQ(obj.getPropertyNameIDs(with).size(), 2);
+  EXPECT_EQ(inner.nameIDsCalls, 2);
+  EXPECT_EQ(inner.namesCalls, 0);
+  EXPECT_EQ(count.beforeCalls, 1);
+  EXPECT_EQ(count.afterCalls, 1);
+}
+
 TEST_P(JSITest, ObjectSetPrototype) {
   // This Runtime Decorator is used to test the default implementation of
   // Object.setPrototypeOf

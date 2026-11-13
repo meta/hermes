@@ -737,6 +737,25 @@ TEST_F(SynthTraceTest, GetPropertyNames) {
       *records[2]);
 }
 
+TEST_F(SynthTraceTest, GetPropertyNameIDs) {
+  // TracingRuntime uses the default implementation, so the trace has the
+  // getPropertyNames call that it makes.
+  SynthTrace::ObjectID objID;
+  {
+    auto obj = jsi::Object(*rt);
+    objID = rt->useObjectID(obj);
+    EXPECT_TRUE(obj.getPropertyNameIDs(*rt).empty());
+  }
+  const auto &records = rt->trace().records();
+  ASSERT_EQ(3, records.size());
+  EXPECT_EQ_RECORD(
+      SynthTrace::CreateObjectRecord(records[0]->time_, objID), *records[0]);
+  EXPECT_EQ_RECORD(
+      SynthTrace::GetPropertyNamesRecord(records[1]->time_, objID),
+      *records[1]);
+  EXPECT_EQ(SynthTrace::RecordType::ReturnToNative, records[2]->getType());
+}
+
 TEST_F(SynthTraceTest, CreateArray) {
   SynthTrace::ObjectID objID;
   {
@@ -2487,6 +2506,33 @@ TEST_F(SynthTraceReplayTest, CreateValueFromJsonUtf8Replay) {
     EXPECT_EQ(rt.global().getProperty(rt, "a").getNumber(), 1);
     jsi::Object parsed = rt.global().getPropertyAsObject(rt, "parsed");
     EXPECT_EQ(parsed.getProperty(rt, "b").getString(rt).utf8(rt), "str");
+  }
+}
+
+TEST_F(SynthTraceReplayTest, GetPropertyNameIDsReplay) {
+  // The PropNameIDs that getPropertyNameIDs returns must be defined in the
+  // trace, so that replay can read the properties with them.
+  {
+    auto &rt = *traceRt;
+    jsi::Object obj =
+        evalCompiled(rt, "({a: 1, b: 'two', 3: true})").getObject(rt);
+    std::vector<jsi::PropNameID> ids = obj.getPropertyNameIDs(rt);
+    ASSERT_EQ(ids.size(), 3);
+    jsi::Array values(rt, ids.size());
+    for (size_t i = 0; i < ids.size(); ++i) {
+      values.setValueAtIndex(rt, i, obj.getProperty(rt, ids[i]));
+    }
+    rt.global().setProperty(rt, "values", values);
+  }
+  replay();
+  {
+    auto &rt = *replayRt;
+    jsi::Array values =
+        rt.global().getPropertyAsObject(rt, "values").getArray(rt);
+    // An index comes first, then the other names in the order they were made.
+    EXPECT_TRUE(values.getValueAtIndex(rt, 0).getBool());
+    EXPECT_EQ(values.getValueAtIndex(rt, 1).getNumber(), 1);
+    EXPECT_EQ(values.getValueAtIndex(rt, 2).getString(rt).utf8(rt), "two");
   }
 }
 
