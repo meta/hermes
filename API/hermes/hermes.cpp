@@ -2409,22 +2409,22 @@ jsi::PropNameID HermesRuntimeImpl::createPropNameIDFromAscii(
   }
 #endif
 
-  struct : public vm::Locals {
-    vm::PinnedValue<vm::SymbolID> sym;
-  } lv;
-  vm::LocalsRAII lraii(runtime_, &lv);
-  auto status = vm::stringToSymbolID(
-      runtime_,
-      vm::StringPrimitive::createNoThrow(
-          runtime_, llvh::StringRef(str, length)),
-      lv.sym);
-  checkStatus(status);
-  return add<jsi::PropNameID>(lv.sym.getHermesValue());
+  // Look up the name directly. The identifier table makes a string only when
+  // the name is new, so a known name needs no allocation.
+  vm::ASCIIRef ref(str, length);
+  auto cr = runtime_.getIdentifierTable().getSymbolID(
+      runtime_, ref, ::hermes::hashString(ref));
+  checkStatus(cr.getStatus());
+  return add<jsi::PropNameID>(vm::HermesValue::encodeSymbolValue(*cr));
 }
 
 jsi::PropNameID HermesRuntimeImpl::createPropNameIDFromUtf8(
     const uint8_t *utf8,
     size_t length) {
+  // Send an ASCII name to the ASCII path, which does not allocate for a known
+  // name.
+  if (::hermes::isAllASCII(utf8, utf8 + length))
+    return createPropNameIDFromAscii((const char *)utf8, length);
   ExecutionScopeRAII scopeRAII(mutatorScope);
   struct : public vm::Locals {
     vm::PinnedValue<vm::SymbolID> sym;
