@@ -375,6 +375,12 @@ void addRangeArrayPoolToBracket(
     const llvh::ArrayRef<UnicodeRangePoolRef> rangeArrayPool,
     bool inverted) {
   auto addAllRanges = [&rangeArrayPool](CodePointSet *target) {
+    if (target->empty()) {
+      size_t rangeCount = 0;
+      for (auto rangePoolRef : rangeArrayPool)
+        rangeCount += rangePoolRef.size;
+      target->reserveRanges(rangeCount);
+    }
     for (auto rangePoolRef : rangeArrayPool) {
       const uint8_t *cursor = &UNICODE_RANGE_POOL[rangePoolRef.offset];
       uint32_t previousEnd = 0;
@@ -423,6 +429,8 @@ void addRangeArrayPoolToBracket(
     CodePointSet positive;
     addAllRanges(&positive);
     positive.invert(UNICODE_MAX_VALUE);
+    if (receiver->empty())
+      receiver->reserveRanges(positive.ranges().size());
     for (const auto &range : positive.ranges())
       receiver->add(range);
   } else {
