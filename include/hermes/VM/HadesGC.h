@@ -1451,11 +1451,11 @@ class HadesGC final : public GCBase {
 
   /// Ensures that work on the background thread to be suspended when
   /// concurrent GC is enabled.
-  LLVM_NODISCARD std::lock_guard<Mutex> ensureBackgroundTaskPaused() {
+  LLVM_NODISCARD std::unique_lock<Mutex> ensureBackgroundTaskPaused() {
     if constexpr (kConcurrentGC) {
       return pauseBackgroundTask();
     }
-    return std::lock_guard(gcMutex_);
+    return std::unique_lock(gcMutex_);
   }
 
   /// Forces work on the background thread to be suspended and returns a lock
@@ -1468,7 +1468,7 @@ class HadesGC final : public GCBase {
   /// gcMutex_ again. Must not be called from any other thread, since only a
   /// single thread may pause the background thread: entry points that other
   /// threads may call, such as getHeapInfo(), must lock gcMutex_ directly.
-  LLVM_NODISCARD std::lock_guard<Mutex> pauseBackgroundTask();
+  LLVM_NODISCARD std::unique_lock<Mutex> pauseBackgroundTask();
 
   /// Perform a single step of an OG collection. \p backgroundThread indicates
   /// whether this call was made from the background thread.

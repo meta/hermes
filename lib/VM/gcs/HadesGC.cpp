@@ -1660,7 +1660,7 @@ void HadesGC::collectWithOptions(
     return;
   }
 
-  std::lock_guard<Mutex> lk = ensureBackgroundTaskPaused();
+  std::unique_lock<Mutex> lk = ensureBackgroundTaskPaused();
   // Major collections should reclaim YG garbage even in promotion mode.
   if (options.type == GCType::Major) {
     promoteYGToOG_ = false;
@@ -1847,7 +1847,7 @@ void HadesGC::collectOGInBackground() {
   });
 }
 
-std::lock_guard<Mutex> HadesGC::pauseBackgroundTask() {
+std::unique_lock<Mutex> HadesGC::pauseBackgroundTask() {
   assert(kConcurrentGC && "Should not be called in incremental mode");
   // Fast path: if gcMutex_ is free, the background thread is not in the
   // middle of a step, so there is nothing to pause. It cannot be waiting for
@@ -1856,19 +1856,20 @@ std::lock_guard<Mutex> HadesGC::pauseBackgroundTask() {
   // needed. This path is also taken when this thread already holds gcMutex_,
   // which is always the case on the background thread. If try_lock fails
   // spuriously, this just takes the slow path.
-  if (gcMutex_.try_lock())
-    return std::lock_guard(gcMutex_, std::adopt_lock);
+  std::unique_lock<Mutex> lk(gcMutex_, std::try_to_lock);
+  if (lk.owns_lock())
+    return lk;
   assert(!calledByBackgroundThread() && "Must be called from mutator");
   // Signal to the background thread that it should stop and wait on
   // ogPauseCondVar_.
   ogPaused_.store(true, std::memory_order_relaxed);
   // Acquire gcMutex_ as soon as it is released by the background thread.
-  gcMutex_.lock();
+  lk.lock();
   // Signal to the background thread that it may resume. Note that it will just
   // go to wait on gcMutex_, since it is currently held by this thread.
   ogPaused_.store(false, std::memory_order_relaxed);
   ogPauseCondVar_.notify_one();
-  return std::lock_guard(gcMutex_, std::adopt_lock);
+  return lk;
 }
 
 void HadesGC::incrementalCollect(bool backgroundThread) {
