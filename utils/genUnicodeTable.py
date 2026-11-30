@@ -27,7 +27,7 @@ from functools import reduce
 from itertools import islice
 from string import Template
 from textwrap import indent
-from typing import Iterable, Optional, Tuple
+from typing import Iterable, Iterator, Optional, Tuple
 
 
 class UnicodeDataFiles:
@@ -1067,6 +1067,44 @@ def encode_uleb128(value: int) -> list[int]:
     return data
 
 
+def decode_uleb128(data: Iterator[int]) -> int:
+    """Read a uint32_t ULEB128 value for generator validation."""
+    value = 0
+    for shift in range(0, 32, 7):
+        byte = next(data, None)
+        if byte is None:
+            raise ValueError("Truncated range pool ULEB128 value")
+        value |= (byte & 0x7F) << shift
+        if byte < 0x80 and value <= 0xFFFFFFFF:
+            return value
+    raise ValueError("Range pool ULEB128 value exceeds uint32_t")
+
+
+def decode_range_block(data: list[int]) -> list[range_tuple]:
+    """Recover the inclusive endpoints of one encoded property block."""
+    encoded = iter(data)
+    if next(encoded, None) != 0:
+        raise ValueError("Range pool block lacks its reset byte")
+
+    ranges = []
+    previous_end = 0
+    for tag in encoded:
+        if tag == 0:
+            raise ValueError("Unexpected reset byte in range pool block")
+        if tag < 0x80:
+            gap, length_minus_one = divmod(tag - 1, 8)
+        else:
+            gap = tag & 0x3F
+            if tag & 0x40:
+                gap |= decode_uleb128(encoded) << 6
+            length_minus_one = decode_uleb128(encoded)
+        start = previous_end + gap
+        end = start + length_minus_one
+        ranges.append((start, end))
+        previous_end = end + 1
+    return ranges
+
+
 class UnicodePropertyCategory:
     """
     A pool of property names and aliases, and codepoint range arrays, that exist
@@ -1594,7 +1632,7 @@ range_array_pool_size_bits: {self._metrics["range_array_pool_size"].bit_length()
     def encode_range_pool(
         self,
     ) -> tuple[list[int], dict[int, int], list[tuple[str, str, int, int]]]:
-        """Encode unsigned gaps and inclusive lengths as ULEB128, remapping offsets.
+        """Encode small gap/length pairs in one byte and remap block offsets.
 
         Each property block contains sorted, disjoint ranges. Zero resets the
         previous endpoint so references can span Script and extension blocks.
@@ -1613,10 +1651,23 @@ range_array_pool_size_bits: {self._metrics["range_array_pool_size"].bit_length()
             previous_end = 0
             for start, end in ranges:
                 assert previous_end <= start <= end <= 0x10FFFF
-                data.extend(encode_uleb128(start - previous_end + 1))
-                data.extend(encode_uleb128(end - start))
+                gap = start - previous_end
+                length_minus_one = end - start
+                # Zero resets the block. Nonzero bytes with a clear high
+                # bit pack the gap and three bits of length minus one.
+                packed = ((gap << 3) | (length_minus_one & 7)) + 1
+                if length_minus_one < 8 and packed < 0x80:
+                    data.append(packed)
+                else:
+                    # The tag leaves six low gap bits and a continuation bit.
+                    data.append(0x80 | (gap & 0x3F) | (0x40 if gap >= 64 else 0))
+                    if gap >= 64:
+                        data.extend(encode_uleb128(gap >> 6))
+                    data.extend(encode_uleb128(length_minus_one))
                 previous_end = end + 1
                 range_index += 1
+            if decode_range_block(data[begin:]) != ranges:
+                raise ValueError(f"Range pool round trip failed for {cat}: {name}")
             spans.append((cat, name, begin, len(data)))
         assert len(data) < 0xFFFF, "Encoded range pool exceeds uint16_t offsets"
         return data, offsets, spans
