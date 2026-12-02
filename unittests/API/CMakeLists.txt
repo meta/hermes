@@ -26,6 +26,31 @@ set(APITestsSources
   CDPRemoteObjectConvertersTest.cpp
   ${NO_EH_RTTI_SOURCES}
   )
+
+# SHUnitTest evaluates a unit compiled by shermes. The generated C is not
+# compatible with MSVC's C compiler, like lib/InternalJavaScript.
+if(NOT MSVC)
+  if(IMPORT_HOST_COMPILERS)
+    set(shermes_EXE imported-shermes)
+  else()
+    set(shermes_EXE ${HERMES_TOOLS_OUTPUT_DIR}/shermes${CMAKE_EXECUTABLE_SUFFIX})
+  endif()
+  add_custom_command(
+    OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/sh_unit_test_calls_bytecode.c
+    COMMAND ${shermes_EXE} -O -g0 -w -emit-c
+      -exported-unit=sh_unit_test_calls_bytecode
+      -o=${CMAKE_CURRENT_BINARY_DIR}/sh_unit_test_calls_bytecode.c
+      ${CMAKE_CURRENT_SOURCE_DIR}/sh/CallsBytecode.js
+    DEPENDS ${shermes_EXE} ${CMAKE_CURRENT_SOURCE_DIR}/sh/CallsBytecode.js
+    VERBATIM
+  )
+  set_source_files_properties(
+    ${CMAKE_CURRENT_BINARY_DIR}/sh_unit_test_calls_bytecode.c
+    PROPERTIES COMPILE_FLAGS -w)
+  list(APPEND APITestsSources
+    SHUnitTest.cpp
+    ${CMAKE_CURRENT_BINARY_DIR}/sh_unit_test_calls_bytecode.c)
+endif()
 set(APISegmentTestCompileSources
   SegmentTestCompile.cpp
   )
