@@ -974,6 +974,8 @@ class HermesRuntimeImpl final : public HermesRuntime,
   vm::HermesValue stringHVFromUtf16(const char16_t *utf16, size_t length);
   std::string utf8FromStringView(vm::StringView view);
 
+  vm::ExecutionStatus setThrownJSError(const jsi::JSError &error);
+
   /// Extract a UTF-8 message from the given exception \p ex as UTF-16. Uses
   /// \p buf as storage for the resulting UTF-16 message.
   vm::UTF16Ref utf16FromErrorWhat(
@@ -1005,7 +1007,7 @@ class HermesRuntimeImpl final : public HermesRuntime,
       }
 #endif
       catch (const jsi::JSError &error) {
-        return rt_.runtime_.setThrownValue(hvFromValue(error.value()));
+        return rt_.setThrownJSError(error);
       } catch (const std::exception &ex) {
         llvh::SmallVector<llvh::UTF16, 16> buf;
         struct : public vm::Locals {
@@ -1044,7 +1046,7 @@ class HermesRuntimeImpl final : public HermesRuntime,
       }
 #endif
       catch (const jsi::JSError &error) {
-        return rt_.runtime_.setThrownValue(hvFromValue(error.value()));
+        return rt_.setThrownJSError(error);
       } catch (const std::exception &ex) {
         llvh::SmallVector<llvh::UTF16, 16> buf;
         struct : public vm::Locals {
@@ -1105,7 +1107,7 @@ class HermesRuntimeImpl final : public HermesRuntime,
       }
 #endif
       catch (const jsi::JSError &error) {
-        return rt_.runtime_.setThrownValue(hvFromValue(error.value()));
+        return rt_.setThrownJSError(error);
       } catch (const std::exception &ex) {
         llvh::SmallVector<llvh::UTF16, 16> buf;
         return rt_.runtime_.raiseError(
@@ -1152,7 +1154,7 @@ class HermesRuntimeImpl final : public HermesRuntime,
       }
 #endif
       catch (const jsi::JSError &error) {
-        return runtime.setThrownValue(hvFromValue(error.value()));
+        return rt.setThrownJSError(error);
       } catch (const std::exception &ex) {
         llvh::SmallVector<llvh::UTF16, 16> buf;
         return runtime.raiseError(
@@ -2502,6 +2504,61 @@ std::string HermesRuntimeImpl::utf8FromStringView(vm::StringView view) {
   ::hermes::convertUTF16ToUTF8WithReplacements(
       ret, llvh::ArrayRef{view.castToChar16Ptr(), view.length()});
   return ret;
+}
+
+vm::ExecutionStatus HermesRuntimeImpl::setThrownJSError(
+    const jsi::JSError &error) {
+  if (LLVM_LIKELY(isOwnValue(error.value()))) {
+    return runtime_.setThrownValue(hvFromValue(error.value()));
+  }
+
+  struct : public vm::Locals {
+    vm::PinnedValue<vm::JSError> errorObj;
+    vm::PinnedValue<vm::StringPrimitive> message;
+    vm::PinnedValue<vm::StringPrimitive> stack;
+  } lv;
+  vm::LocalsRAII lraii(runtime_, &lv);
+
+  const bool IgnoreInputErrors = true;
+  const std::string &message = error.getMessage();
+  auto messageRes = vm::StringPrimitive::createEfficient(
+      runtime_,
+      llvh::makeArrayRef(
+          reinterpret_cast<const uint8_t *>(message.data()), message.size()),
+      IgnoreInputErrors);
+  if (LLVM_UNLIKELY(messageRes == vm::ExecutionStatus::EXCEPTION)) {
+    return vm::ExecutionStatus::EXCEPTION;
+  }
+  lv.message.castAndSetHermesValue<vm::StringPrimitive>(*messageRes);
+
+  const std::string &stack = error.getStack();
+  auto stackRes = vm::StringPrimitive::createEfficient(
+      runtime_,
+      llvh::makeArrayRef(
+          reinterpret_cast<const uint8_t *>(stack.data()), stack.size()),
+      IgnoreInputErrors);
+  if (LLVM_UNLIKELY(stackRes == vm::ExecutionStatus::EXCEPTION)) {
+    return vm::ExecutionStatus::EXCEPTION;
+  }
+  lv.stack.castAndSetHermesValue<vm::StringPrimitive>(*stackRes);
+
+  lv.errorObj = vm::JSError::create(
+      runtime_, vm::Handle<vm::JSObject>::vmcast(&runtime_.ErrorPrototype));
+  if (LLVM_UNLIKELY(
+          vm::JSError::setMessage(lv.errorObj, runtime_, lv.message) ==
+          vm::ExecutionStatus::EXCEPTION)) {
+    return vm::ExecutionStatus::EXCEPTION;
+  }
+  if (LLVM_UNLIKELY(
+          vm::JSObject::defineOwnProperty(
+              lv.errorObj,
+              runtime_,
+              vm::Predefined::getSymbolID(vm::Predefined::stack),
+              vm::DefinePropertyFlags::getNewNonEnumerableFlags(),
+              lv.stack) == vm::ExecutionStatus::EXCEPTION)) {
+    return vm::ExecutionStatus::EXCEPTION;
+  }
+  return runtime_.setThrownValue(lv.errorObj.getHermesValue());
 }
 
 bool HermesRuntimeImpl::isOwnValue(const jsi::Value &value) {
