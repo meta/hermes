@@ -31,6 +31,8 @@ set(APITestsSources
 # compatible with MSVC's C compiler, like lib/InternalJavaScript.
 if(NOT MSVC)
   if(IMPORT_HOST_COMPILERS)
+    file(TO_CMAKE_PATH "${IMPORT_HOST_COMPILERS}" IMPORT_HOST_COMPILERS_CMAKE)
+    include(${IMPORT_HOST_COMPILERS_CMAKE})
     set(shermes_EXE imported-shermes)
   else()
     set(shermes_EXE ${HERMES_TOOLS_OUTPUT_DIR}/shermes${CMAKE_EXECUTABLE_SUFFIX})
