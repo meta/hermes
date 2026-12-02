@@ -20,6 +20,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <deque>
 #include <mutex>
 #include <optional>
 #include <queue>
@@ -4612,6 +4613,96 @@ TEST_P(HermesRuntimeTest, CreateErrorTest) {
           caughtObj, rt->global().getPropertyAsFunction(*rt, "URIError")));
     }
   }
+}
+
+class ValueOwnershipTest : public ::testing::Test {
+ public:
+  std::shared_ptr<Runtime> rt = makeHermesRuntime();
+  std::shared_ptr<Runtime> otherRt = makeHermesRuntime();
+
+  Value eval(const char *code) {
+    return rt->global().getPropertyAsFunction(*rt, "eval").call(*rt, code);
+  }
+
+  static std::deque<Value> makeValues(Runtime &runtime) {
+    std::deque<Value> values;
+    values.emplace_back(Object(runtime));
+    values.emplace_back(String::createFromAscii(runtime, "string"));
+    values.emplace_back(runtime.global()
+                            .getPropertyAsFunction(runtime, "Symbol")
+                            .call(runtime, "symbol"));
+    values.emplace_back(BigInt::fromInt64(runtime, 42));
+    values.emplace_back(runtime, JSError(runtime, "error").value());
+    return values;
+  }
+
+  static std::deque<Value> makePrimitives() {
+    std::deque<Value> values;
+    values.emplace_back();
+    values.emplace_back(nullptr);
+    values.emplace_back(true);
+    values.emplace_back(1.5);
+    return values;
+  }
+
+  static void expectOwnership(Runtime &runtime, Runtime &other) {
+    auto *ownership = castInterface<IValueOwnership>(&runtime);
+    ASSERT_NE(ownership, nullptr);
+    for (const auto &value : makeValues(runtime)) {
+      EXPECT_TRUE(ownership->isOwnValue(value));
+    }
+    for (const auto &value : makePrimitives()) {
+      EXPECT_TRUE(ownership->isOwnValue(value));
+    }
+    for (const auto &value : makeValues(other)) {
+      EXPECT_FALSE(ownership->isOwnValue(value));
+    }
+  }
+};
+
+TEST_F(ValueOwnershipTest, HermesImplementsValueOwnership) {
+  EXPECT_NE(castInterface<IValueOwnership>(rt.get()), nullptr);
+  EXPECT_NE(castInterface<IValueOwnership>(otherRt.get()), nullptr);
+}
+
+TEST_F(ValueOwnershipTest, OwnAndForeignValues) {
+  expectOwnership(*rt, *otherRt);
+  expectOwnership(*otherRt, *rt);
+}
+
+TEST_F(ValueOwnershipTest, ValuesFromEval) {
+  auto *ownership = castInterface<IValueOwnership>(rt.get());
+  auto *otherOwnership = castInterface<IValueOwnership>(otherRt.get());
+  for (const char *code :
+       {"({})", "'a' + 'b'", "Symbol()", "10n", "new TypeError('e')"}) {
+    Value value = eval(code);
+    EXPECT_TRUE(ownership->isOwnValue(value)) << code;
+    EXPECT_FALSE(otherOwnership->isOwnValue(value)) << code;
+  }
+}
+
+TEST_F(ValueOwnershipTest, ThroughRuntimeDecorator) {
+  class Decorated : public RuntimeDecorator<Runtime, Runtime> {
+   public:
+    explicit Decorated(Runtime &rt) : RuntimeDecorator(rt) {}
+  };
+  Decorated decorated(*rt);
+  Decorated otherDecorated(*otherRt);
+  expectOwnership(decorated, otherDecorated);
+  EXPECT_EQ(
+      castInterface<IValueOwnership>(&decorated),
+      castInterface<IValueOwnership>(rt.get()));
+}
+
+TEST_F(ValueOwnershipTest, ThroughWithRuntimeDecorator) {
+  struct NoOp {
+    void before() {}
+    void after() {}
+  };
+  NoOp with;
+  WithRuntimeDecorator<NoOp> decorated(*rt, with);
+  WithRuntimeDecorator<NoOp> otherDecorated(*otherRt, with);
+  expectOwnership(decorated, otherDecorated);
 }
 
 INSTANTIATE_TEST_CASE_P(
