@@ -27,8 +27,17 @@ const HEADER = `/**
 'use strict';
 `;
 
+// Emscripten 4.0.12+ declares the MODULARIZE factory `async`, so it returns a
+// promise even with `WASM_ASYNC_COMPILATION=0`. This build instantiates
+// synchronously and never awaits, so drop `async` to keep parsing synchronous.
+const wasmParserContents = fs
+  .readFileSync(process.argv[2])
+  .toString()
+  .replace(
+    /^async function hermes_parser_wasm\(/,
+    'function hermes_parser_wasm(',
+  );
 // Add header and sign file before writing back to disk
-const wasmParserContents = fs.readFileSync(process.argv[2]).toString();
 const fileContents = HEADER + wasmParserContents;
 
 fs.writeFileSync(OUTPUT_FILE, fileContents);
