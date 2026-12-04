@@ -182,15 +182,76 @@ void Emitter::jmpTrueFalse(
     a.bt(hwInput.gpq(), kHV_BoolBitIdx);
     a.j(onTrue ? x86::CondCode::kC : x86::CondCode::kNC, target);
   } else {
-    // TODO: we should inline all of it.
-    syncAllFRTempExcept({});
-    // x86-64: the by-value SHLegacyValue argument goes in rdi.
-    movHWFromFR(HWReg(x86::rdi), frInput);
-    EMIT_RUNTIME_CALL(*this, bool (*)(SHLegacyValue), _sh_ljs_to_boolean);
-    // x86-64: SysV defines only al for a bool return.
-    a.test(x86::al, x86::al);
-    a.j(onTrue ? x86::CondCode::kNZ : x86::CondCode::kZ, target);
+    // toBoolean() inline for objects, undefined, null, booleans, symbols
+    // and numbers; a string, a bigint and the empty value go to the helper,
+    // out of line. The helper is a call, so no temp survives this
+    // instruction on either path.
+    syncToFrame(frInput);
+    HWReg hwInput = getOrAllocFRInGpX(frInput, true);
+    // As in emitPutByIdInlineTier(), these allocs and frees emit no code:
+    // every FR is synced, so they only pick the registers of this sequence.
+    HWReg hwTag = allocTempGpX();
+    HWReg hwNum = allocTempVecD();
+    freeReg(hwTag);
+    freeReg(hwNum);
     freeAllFRTempExcept(FR());
+
+    const x86::Gp input = hwInput.gpq();
+    const x86::Gp tag = hwTag.gpq();
+    asmjit::Label slowPathLab = newSlowPathLabel();
+    asmjit::Label contLab = newContLabel();
+    asmjit::Label numLab = a.newLabel();
+    // Where a truthy and a falsy value go.
+    const asmjit::Label &trueLab = onTrue ? target : contLab;
+    const asmjit::Label &falseLab = onTrue ? contLab : target;
+
+    static_assert(
+        HERMESVALUE_VERSION == 2,
+        "a number's tag is below HVTag_First; undefined and null share a tag");
+    emit_sh_ljs_get_tag(a, tag, input);
+    a.cmp(tag, asmjit::Imm(HVTag_Object));
+    a.je(trueLab);
+    a.cmp(tag, asmjit::Imm(HVTag_UndefinedNull));
+    a.je(falseLab);
+    // Unsigned: every double, negative ones included, has a tag below the
+    // first non-number tag.
+    a.cmp(tag, asmjit::Imm(HVTag_First));
+    a.jb(numLab);
+    a.cmp(tag, asmjit::Imm(HVTag_BoolSymbol));
+    a.jne(slowPathLab);
+    // A boolean or a symbol: only `false` is falsy.
+    a.cmp(
+        input,
+        roConst64(HermesValue::encodeBoolValue(false).getRaw(), "false"));
+    a.j(onTrue ? x86::CondCode::kNE : x86::CondCode::kE, target);
+    a.jmp(contLab);
+
+    a.bind(numLab);
+    // As above: vucomisd sets ZF for equal and for unordered, so a truthy
+    // number is exactly ZF==0.
+    a.vmovq(hwNum.xmm(), input);
+    a.vucomisd(hwNum.xmm(), roConst64(0, "0.0"));
+    a.j(onTrue ? x86::CondCode::kNE : x86::CondCode::kE, target);
+    a.bind(contLab);
+
+    slowPaths_.emplace_back(
+        slowPathLab,
+        contLab,
+        emittingIP,
+        [onTrue, target, frInput](Emitter &em, SlowPath &sp) {
+          em.comment(
+              "// Slow path: Jmp%s r%u",
+              onTrue ? "True" : "False",
+              frInput.index());
+          em.a.bind(sp.slowPathLab);
+          // x86-64: the by-value SHLegacyValue argument goes in rdi.
+          em.a.mov(x86::rdi, frMem(frInput));
+          EMIT_RUNTIME_CALL(em, bool (*)(SHLegacyValue), _sh_ljs_to_boolean);
+          // x86-64: SysV defines only al for a bool return.
+          em.a.test(x86::al, x86::al);
+          em.a.j(onTrue ? x86::CondCode::kNZ : x86::CondCode::kZ, target);
+          em.a.jmp(sp.contLab);
+        });
   }
 }
 

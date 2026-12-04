@@ -682,15 +682,81 @@ void Emitter::jmpTrueFalse(
     a.tst(xInput, 1ull << kHV_BoolBitIdx);
     a.b(onTrue ? a64::CondCode::kNotZero : a64::CondCode::kZero, target);
   } else {
-    // TODO: we should inline all of it.
-    syncAllFRTempExcept({});
-    movHWFromFR(HWReg::gpX(0), frInput);
-    EMIT_RUNTIME_CALL(*this, bool (*)(SHLegacyValue), _sh_ljs_to_boolean);
-    if (onTrue)
-      a.cbnz(a64::w0, target);
-    else
-      a.cbz(a64::w0, target);
+    // toBoolean() inline for objects, undefined, null, booleans, symbols
+    // and numbers; a string, a bigint and the empty value go to the helper,
+    // out of line. The helper is a call, so no temp survives this
+    // instruction on either path.
+    syncToFrame(frInput);
+    HWReg hwInput = getOrAllocFRInGpX(frInput, true);
+    // As in emitPutByIdInlineTier(), these allocs and frees emit no code:
+    // every FR is synced, so they only pick the registers of this sequence.
+    HWReg hwTag = allocTempGpX();
+    HWReg hwNum = allocTempVecD();
+    freeReg(hwTag);
+    freeReg(hwNum);
     freeAllFRTempExcept(FR());
+
+    const a64::GpX xInput = hwInput.a64GpX();
+    const a64::GpX xTag = hwTag.a64GpX();
+    asmjit::Label slowPathLab = newSlowPathLabel();
+    asmjit::Label contLab = newContLabel();
+    asmjit::Label numLab = a.newLabel();
+    // Where a truthy and a falsy value go.
+    const asmjit::Label &trueLab = onTrue ? target : contLab;
+    const asmjit::Label &falseLab = onTrue ? contLab : target;
+
+    static_assert(
+        HERMESVALUE_VERSION == 2,
+        "a number's tag is below HVTag_First; undefined and null share a tag");
+    emit_sh_ljs_get_tag(a, xTag, xInput);
+    emit_sh_ljs_tag_is_object(a, xTag);
+    a.b_eq(trueLab);
+    a.cmn(xTag, -HVTag_UndefinedNull);
+    a.b_eq(falseLab);
+    // Unsigned: every double, negative ones included, has a tag below the
+    // first non-number tag.
+    a.cmn(xTag, -HVTag_First);
+    a.b_lo(numLab);
+    a.cmn(xTag, -HVTag_BoolSymbol);
+    a.b_ne(slowPathLab);
+    // A boolean or a symbol: only `false` is falsy. The tag is dead, so its
+    // register holds the constant.
+    emit_sh_ljs_bool_const(a, xTag, false);
+    a.cmp(xInput, xTag);
+    a.b(onTrue ? a64::CondCode::kNE : a64::CondCode::kEQ, target);
+    a.b(contLab);
+
+    a.bind(numLab);
+    // As above: a truthy number is less or greater than zero; what remains
+    // is zero and NaN.
+    a.fmov(hwNum.a64VecD(), xInput);
+    a.fcmp(hwNum.a64VecD(), 0.0);
+    a.b_mi(trueLab);
+    a.b_gt(trueLab);
+    if (!onTrue)
+      a.b(target);
+    a.bind(contLab);
+
+    slowPaths_.emplace_back(
+        slowPathLab,
+        contLab,
+        emittingIP,
+        [onTrue, target, frInput](Emitter &em, SlowPath &sp) {
+          em.comment(
+              "// Slow path: Jmp%s r%u",
+              onTrue ? "True" : "False",
+              frInput.index());
+          em.a.bind(sp.slowPathLab);
+          // The value was synced to the frame before the tests.
+          em.loadFrameAddr(a64::x0, frInput);
+          em.a.ldr(a64::x0, a64::Mem(a64::x0));
+          EMIT_RUNTIME_CALL(em, bool (*)(SHLegacyValue), _sh_ljs_to_boolean);
+          if (onTrue)
+            em.a.cbnz(a64::w0, target);
+          else
+            em.a.cbz(a64::w0, target);
+          em.a.b(sp.contLab);
+        });
   }
 }
 
