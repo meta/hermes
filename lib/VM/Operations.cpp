@@ -1912,32 +1912,62 @@ bool isUncatchableError(HermesValue value) {
   return false;
 }
 
+namespace {
+/// Slots of the "value" and "done" properties of an iterator result object.
+constexpr SlotIndex kIterResultValueSlot =
+    JSObject::numOverlapSlots<JSObject>();
+constexpr SlotIndex kIterResultDoneSlot = kIterResultValueSlot + 1;
+} // namespace
+
+PseudoHandle<HiddenClass> createIterResultClass(Runtime &runtime) {
+  struct : public Locals {
+    PinnedValue<HiddenClass> clazz;
+  } lv;
+  LocalsRAII lraii(runtime, &lv);
+  lv.clazz = *runtime.classJSObject;
+  for (auto name : {Predefined::value, Predefined::done}) {
+    auto added = HiddenClass::addProperty(
+        lv.clazz,
+        runtime,
+        Predefined::getSymbolID(name),
+        PropertyFlags::defaultNewNamedPropertyFlags(),
+        MutableHandle<HiddenClass>(lv.clazz));
+    assert(
+        added != ExecutionStatus::EXCEPTION &&
+        "Adding the first properties shouldn't cause overflow");
+    assert(
+        *added ==
+            (name == Predefined::value ? kIterResultValueSlot
+                                       : kIterResultDoneSlot) &&
+        "iterator result property landed in an unexpected slot");
+    (void)added;
+  }
+  return createPseudoHandle(*lv.clazz);
+}
+
 HermesValue
 createIterResultObject(Runtime &runtime, Handle<> value, bool done) {
+  static_assert(
+      kIterResultDoneSlot < JSObject::DIRECT_PROPERTY_SLOTS,
+      "iterator result properties must be direct");
   struct : public Locals {
     PinnedValue<JSObject> obj;
   } lv;
   LocalsRAII lraii(runtime, &lv);
-  lv.obj = JSObject::create(runtime);
-  auto status = JSObject::defineOwnProperty(
-      lv.obj,
+  lv.obj = JSObject::create(
       runtime,
-      Predefined::getSymbolID(Predefined::value),
-      DefinePropertyFlags::getDefaultNewPropertyFlags(),
-      value);
-  (void)status;
-  assert(
-      status != ExecutionStatus::EXCEPTION && *status &&
-      "put own value property cannot fail");
-  status = JSObject::defineOwnProperty(
-      lv.obj,
+      Handle<JSObject>::vmcast(&runtime.objectPrototype),
+      Handle<HiddenClass>::vmcast(&runtime.iterResultClass));
+  // Encoding the value may allocate, so do it before reading the object out
+  // of its pinned slot.
+  auto valueShv = SmallHermesValue::encodeHermesValue(*value, runtime);
+  JSObject::setNamedSlotValueUnsafe(
+      *lv.obj, runtime, kIterResultValueSlot, valueShv);
+  JSObject::setNamedSlotValueUnsafe(
+      *lv.obj,
       runtime,
-      Predefined::getSymbolID(Predefined::done),
-      DefinePropertyFlags::getDefaultNewPropertyFlags(),
-      Runtime::getBoolValue(done));
-  assert(
-      status != ExecutionStatus::EXCEPTION && *status &&
-      "put own value property cannot fail");
+      kIterResultDoneSlot,
+      SmallHermesValue::encodeBoolValue(done));
   return lv.obj.getHermesValue();
 }
 

@@ -79,6 +79,8 @@ RUNTIME_HV_FIELD(regExpLastRegExp, JSRegExp)
 
 RUNTIME_HV_FIELD(throwTypeErrorAccessor, PropertyAccessor)
 RUNTIME_HV_FIELD(regExpMatchClass, HiddenClass)
+/// Class of the {value, done} objects createIterResultObject() returns.
+RUNTIME_HV_FIELD(iterResultClass, HiddenClass)
 RUNTIME_HV_FIELD(lazyObjectClass_, HiddenClass)
 
 #define CELL_JSOBJECT_NAME(name, vmClassName) \

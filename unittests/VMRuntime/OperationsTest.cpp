@@ -1554,4 +1554,43 @@ TEST_F(OperationsTest, NumberToBigIntTest) {
     runtime.clearThrownValue();
   }
 }
+
+TEST_F(OperationsTest, IterResultObjectClassTest) {
+  struct : public Locals {
+    PinnedValue<JSObject> notDone;
+    PinnedValue<JSObject> done;
+    PinnedValue<JSObject> plain;
+    PinnedValue<> num;
+  } lv;
+  LocalsRAII lraii{runtime, &lv};
+
+  lv.num = HermesValue::encodeTrustedNumberValue(1.5);
+  lv.notDone.castAndSetHermesValue<JSObject>(
+      createIterResultObject(runtime, lv.num, false));
+  lv.done.castAndSetHermesValue<JSObject>(
+      createIterResultObject(runtime, Runtime::getUndefinedValue(), true));
+
+  // Every result has the same class: the one an ordinary object reaches when
+  // "value" and then "done" are put on it.
+  lv.plain = JSObject::create(runtime);
+  for (auto name : {Predefined::value, Predefined::done}) {
+    auto putRes = JSObject::putNamed_RJS(
+        lv.plain, runtime, Predefined::getSymbolID(name), lv.num);
+    ASSERT_NE(ExecutionStatus::EXCEPTION, putRes.getStatus());
+    ASSERT_TRUE(*putRes);
+  }
+  EXPECT_EQ(lv.notDone->getClass(runtime), lv.done->getClass(runtime));
+  EXPECT_EQ(lv.notDone->getClass(runtime), lv.plain->getClass(runtime));
+  EXPECT_FALSE(lv.notDone->getClass(runtime)->isDictionary());
+
+  // The two slots hold what was passed.
+  auto valueRes = JSObject::getNamed_RJS(
+      lv.notDone, runtime, Predefined::getSymbolID(Predefined::value));
+  ASSERT_NE(ExecutionStatus::EXCEPTION, valueRes.getStatus());
+  EXPECT_EQ(1.5, valueRes->get().getNumber());
+  auto doneRes = JSObject::getNamed_RJS(
+      lv.done, runtime, Predefined::getSymbolID(Predefined::done));
+  ASSERT_NE(ExecutionStatus::EXCEPTION, doneRes.getStatus());
+  EXPECT_TRUE(doneRes->get().getBool());
+}
 } // namespace

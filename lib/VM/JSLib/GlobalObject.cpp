@@ -658,6 +658,9 @@ void initGlobalObject(Runtime &runtime, const JSLibFlags &jsLibFlags) {
   runtime.regExpMatchClass =
       JSRegExp::createMatchClass(runtime, runtime.classJSArray);
 
+  // Declare the iterator result object class.
+  runtime.iterResultClass = createIterResultClass(runtime);
+
   {
     Handle<HiddenClass> prev =
         Handle<HiddenClass>::vmcast(&runtime.classDecoratedObject);

@@ -490,6 +490,12 @@ CallResult<PseudoHandle<JSArray>> iterableToArray(
 /// block.
 bool isUncatchableError(HermesValue value);
 
+/// Create the hidden class of the objects createIterResultObject() returns:
+/// own data properties "value" and "done", in that order, added to the root
+/// class of plain objects. It is the class two defineOwnProperty() calls on a
+/// new plain object reach, so sharing it does not change the objects' shape.
+PseudoHandle<HiddenClass> createIterResultClass(Runtime &runtime);
+
 /// ES6.0 7.4.7
 /// \return the new iterator result object.
 HermesValue createIterResultObject(Runtime &runtime, Handle<> value, bool done);
