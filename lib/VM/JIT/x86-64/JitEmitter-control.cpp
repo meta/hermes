@@ -1090,19 +1090,23 @@ void Emitter::jStrictEqual(
   // Do this always, since this could be the end of the BB.
   syncAllFRTempExcept(FR());
 
-  HWReg hwLeftD = getOrAllocFRInVecD(frLeft, true);
-  HWReg hwRightD = getOrAllocFRInVecD(frRight, true);
-
   HWReg hwTmpLeft = allocTempGpX();
   x86::Gp xTmpLeft = hwTmpLeft.gpq();
   HWReg hwTmpRight = allocTempGpX();
   x86::Gp xTmpRight = hwTmpRight.gpq();
+  HWReg hwTmpD = allocTempVecD();
   HWReg hwLeft = getOrAllocFRInGpX(frLeft, true);
-  HWReg hwRight = getOrAllocFRInGpX(frRight, true);
+  // The right operand is compared in a register only if it has one already.
+  // Otherwise its frame slot, synced below, is the operand: the common
+  // paths compare against it once, so loading it first gains nothing.
+  HWReg hwRight{};
+  if (_isFRInRegister(frRight).isValid())
+    hwRight = getOrAllocFRInGpX(frRight, true);
   freeReg(hwTmpLeft);
   freeReg(hwTmpRight);
+  freeReg(hwTmpD);
 
-  // Label for non-number comparisons.
+  // Label for the comparison of a left operand that is not a number.
   auto nonNumberLab = a.newLabel();
 
   // Set up slow path.
@@ -1112,51 +1116,57 @@ void Emitter::jStrictEqual(
   syncToFrame(frRight);
   freeAllFRTempExcept(FR());
 
-  a.vucomisd(hwLeftD.xmm(), hwRightD.xmm());
-  // Since HermesValue is NaN-boxed we know that all non-number values will be
-  // NaN. So we can conveniently test for non-number values by checking for
-  // NaN. x86-64: unordered is reported in PF -- and, unlike arm64's kEQ,
-  // x86's kE is *true* on unordered, so the equality branch cannot precede
-  // this routing; it follows it instead.
-  static_assert(HERMESVALUE_VERSION == 2, "Non-numbers must be NaN");
-  a.jp(nonNumberLab);
-  // Neither operand is NaN, so we can jump to the correct endpoint: equality
-  // here is real equality, and inequality is real inequality.
-  // If the branch fails, we go to contLab.
-  a.j(!invert ? x86::CondCode::kE : x86::CondCode::kNE, target);
-  a.jmp(contLab);
-
   // Convenience labels so we don't have to think too hard about inverted logic
   // below.
   const asmjit::Label &equalLab = !invert ? target : contLab;
   const asmjit::Label &notEqualLab = !invert ? contLab : target;
 
-  a.bind(nonNumberLab);
-  emit_sh_ljs_is_double(a, hwLeft.gpq(), xTmpLeft);
-  // Left is actually the JS NaN, which is never equal to anything.
-  // No need to check RHS for JS NaN, because it won't cause false positive
-  // on the raw bit check below.
-  a.jb(notEqualLab);
+  // The type of the left operand selects the comparison, so that values that
+  // are not numbers, the common operands of a strict equality of unknown
+  // types, never go through a floating point compare.
+  static_assert(
+      HERMESVALUE_VERSION == 2,
+      "numbers must be lower than HVTag_First << kHV_NumDataBits");
+  a.cmp(
+      hwLeft.gpq(),
+      roConst64((uint64_t)HVTag_First << kHV_NumDataBits, "first tag"));
+  a.jae(nonNumberLab);
 
+  // The left operand is a number. Compare as doubles, the right operand
+  // from its frame slot, which was just synced. Unordered means a JS NaN on
+  // either side or a right operand that is not a number, all of them not
+  // equal; ZF says the opposite, so PF is consulted first.
+  a.vmovq(hwTmpD.xmm(), hwLeft.gpq());
+  a.vucomisd(hwTmpD.xmm(), frMem(frRight));
+  a.jp(notEqualLab);
+  a.j(!invert ? x86::CondCode::kE : x86::CondCode::kNE, target);
+  a.jmp(contLab);
+
+  a.bind(nonNumberLab);
   // Compare bits directly.
   // If they match exactly, the two values are equal.
-  a.cmp(hwLeft.gpq(), hwRight.gpq());
+  if (hwRight.isValid())
+    a.cmp(hwLeft.gpq(), hwRight.gpq());
+  else
+    a.cmp(hwLeft.gpq(), frMem(frRight));
   a.je(equalLab);
 
-  // First compare the tags. If they don't match, the two values are NOT equal.
+  // The bits differ. If the LHS is either a non-pointer or an object, the
+  // two values are NOT strictly equal.
   emit_sh_ljs_get_tag(a, xTmpLeft, hwLeft.gpq());
-  emit_sh_ljs_get_tag(a, xTmpRight, hwRight.gpq());
-  a.cmp(xTmpLeft, xTmpRight);
-  a.jne(notEqualLab);
-
-  // If the LHS is either a non-pointer or an object, we can compare raw values
-  // only. We've already checked and we know that the raw values are not the
-  // same, so if this is a non-pointer or an object, then the two values are NOT
-  // strictly equal.
   emit_sh_ljs_tag_is_pointer(a, xTmpLeft);
   a.jb(notEqualLab);
   emit_sh_ljs_tag_is_object(a, xTmpLeft);
   a.je(notEqualLab);
+
+  // The LHS is a string or a bigint. If the tags don't match, the two values
+  // are NOT equal.
+  if (!hwRight.isValid())
+    a.mov(xTmpRight, frMem(frRight));
+  emit_sh_ljs_get_tag(
+      a, xTmpRight, hwRight.isValid() ? hwRight.gpq() : xTmpRight);
+  a.cmp(xTmpLeft, xTmpRight);
+  a.jne(notEqualLab);
 
   // Now we know that the LHS is a non-object pointer.
 
@@ -1166,7 +1176,10 @@ void Emitter::jStrictEqual(
   a.jne(slowPathLab);
 
   emit_stringprim_get_length_and_flags(a, xTmpLeft, hwLeft.gpq());
-  emit_stringprim_get_length_and_flags(a, xTmpRight, hwRight.gpq());
+  if (!hwRight.isValid())
+    a.mov(xTmpRight, frMem(frRight));
+  emit_stringprim_get_length_and_flags(
+      a, xTmpRight, hwRight.isValid() ? hwRight.gpq() : xTmpRight);
   // XOR the lengths together and mask the result.
   // xTmpLeft will be nonzero if the lengths don't match.
   // x86-64: the loads zero-extend, so 32-bit operations are equivalent to

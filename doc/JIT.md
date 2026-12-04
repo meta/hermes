@@ -1519,6 +1519,15 @@ DECL_* macro tables in JitEmitter.h) with per-op fast-path callbacks:
   check → tag compare → object identity / string length-and-flags fast
   reject → deep compare via `_sh_ljs_strict_equal`, which takes operands by
   value and never allocates).
+- `jStrictEqual` has the same two static tiers, but for operands of unknown
+  type it dispatches on the left operand first: a number is compared with
+  `fcmp`, where unordered (a JS NaN on either side, or a right operand that
+  is not a number) is "not equal"; anything else is compared as bits, and
+  only a string or a bigint whose bits differ goes on to the tag compare
+  and the string fast reject. The operands of a strict equality of unknown
+  types are mostly objects, null and undefined, and this way they never
+  enter a floating point compare. x86-64 reads a right operand that has no
+  register from its frame slot instead of loading it.
 - `%` marshals both doubles into d0/d1 and calls `_sh_mod_double` — the same
   helper the native backend uses, so fmod corner cases match by
   construction.

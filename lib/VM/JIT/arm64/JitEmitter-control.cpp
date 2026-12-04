@@ -1001,19 +1001,20 @@ void Emitter::jStrictEqual(
   // Do this always, since this could be the end of the BB.
   syncAllFRTempExcept(FR());
 
-  HWReg hwLeftD = getOrAllocFRInVecD(frLeft, true);
-  HWReg hwRightD = getOrAllocFRInVecD(frRight, true);
-
   HWReg hwTmpLeft = allocTempGpX();
   a64::GpX xTmpLeft = hwTmpLeft.a64GpX();
   HWReg hwTmpRight = allocTempGpX();
   a64::GpX xTmpRight = hwTmpRight.a64GpX();
+  HWReg hwTmpLeftD = allocTempVecD();
+  HWReg hwTmpRightD = allocTempVecD();
   HWReg hwLeft = getOrAllocFRInGpX(frLeft, true);
   HWReg hwRight = getOrAllocFRInGpX(frRight, true);
   freeReg(hwTmpLeft);
   freeReg(hwTmpRight);
+  freeReg(hwTmpLeftD);
+  freeReg(hwTmpRightD);
 
-  // Label for non-number comparisons.
+  // Label for the comparison of a left operand that is not a number.
   auto nonNumberLab = a.newLabel();
 
   // Set up slow path.
@@ -1023,56 +1024,46 @@ void Emitter::jStrictEqual(
   syncToFrame(frRight);
   freeAllFRTempExcept(FR());
 
-  a.fcmp(hwLeftD.a64VecD(), hwRightD.a64VecD());
-  // If not inverted then equality here is real equality.
-  // If the equality check fails, we don't know anything.
-  if (!invert)
-    a.b_eq(target);
-  // Since HermesValue is NaN-boxed we know that all non-number values will be
-  // NaN. So we can conveniently test for non-number values by checking for
-  // NaN. We can do that with the VS condition code, which is set if either
-  // operand to fcmp is NaN.
-  static_assert(HERMESVALUE_VERSION == 2, "Non-numbers must be NaN");
-  a.b_vs(nonNumberLab);
-  // If neither number is NaN, then we can just jump to the correct endpoint.
-  // We already checked equality above for the non-inverted case,
-  // so just check the inverted case here to know if the values are not equal.
-  // If all that fails, then the branch failed and we go to contLab.
-  if (invert)
-    a.b_ne(target);
-  a.b(contLab);
-
   // Convenience labels so we don't have to think too hard about inverted logic
   // below.
   const asmjit::Label &equalLab = !invert ? target : contLab;
   const asmjit::Label &notEqualLab = !invert ? contLab : target;
 
-  a.bind(nonNumberLab);
+  // The type of the left operand selects the comparison, so that values that
+  // are not numbers, the common operands of a strict equality of unknown
+  // types, never go through a floating point compare.
+  static_assert(HERMESVALUE_VERSION == 2, "Non-numbers must be NaN");
   emit_sh_ljs_is_double(a, hwLeft.a64GpX(), xTmpLeft);
-  // Left is actually the JS NaN, which is never equal to anything.
-  // No need to check RHS for JS NaN, because it won't cause false positive
-  // on the raw bit check below.
-  a.b_lo(notEqualLab);
+  a.b_hs(nonNumberLab);
 
+  // The left operand is a number. Compare as doubles. Unordered means a JS
+  // NaN on either side or a right operand that is not a number, all of them
+  // not equal: EQ is false and NE true on unordered.
+  a.fmov(hwTmpLeftD.a64VecD(), hwLeft.a64GpX());
+  a.fmov(hwTmpRightD.a64VecD(), hwRight.a64GpX());
+  a.fcmp(hwTmpLeftD.a64VecD(), hwTmpRightD.a64VecD());
+  a.b(!invert ? a64::CondCode::kEQ : a64::CondCode::kNE, target);
+  a.b(contLab);
+
+  a.bind(nonNumberLab);
   // Compare bits directly.
   // If they match exactly, the two values are equal.
   a.cmp(hwLeft.a64GpX(), hwRight.a64GpX());
   a.b_eq(equalLab);
 
-  // First compare the tags. If they don't match, the two values are NOT equal.
+  // The bits differ. If the LHS is either a non-pointer or an object, the
+  // two values are NOT strictly equal.
   emit_sh_ljs_get_tag(a, xTmpLeft, hwLeft.a64GpX());
-  emit_sh_ljs_get_tag(a, xTmpRight, hwRight.a64GpX());
-  a.cmp(xTmpLeft, xTmpRight);
-  a.b_ne(notEqualLab);
-
-  // If the LHS is either a non-pointer or an object, we can compare raw values
-  // only. We've already checked and we know that the raw values are not the
-  // same, so if this is a non-pointer or an object, then the two values are NOT
-  // strictly equal.
   emit_sh_ljs_tag_is_pointer(a, xTmpLeft);
   a.b_lo(notEqualLab);
   emit_sh_ljs_tag_is_object(a, xTmpLeft);
   a.b_eq(notEqualLab);
+
+  // The LHS is a string or a bigint. If the tags don't match, the two values
+  // are NOT equal.
+  emit_sh_ljs_get_tag(a, xTmpRight, hwRight.a64GpX());
+  a.cmp(xTmpLeft, xTmpRight);
+  a.b_ne(notEqualLab);
 
   // Now we know that the LHS is a non-object pointer.
 
