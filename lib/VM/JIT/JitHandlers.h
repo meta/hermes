@@ -186,6 +186,16 @@ SHLegacyValue _jit_call_builtin(
     uint32_t argCount,
     uint32_t builtinMethodID);
 
+/// Store \p value into the heap slot at \p loc with the full write barrier.
+/// The slot holds a whole HermesValue and belongs to a cell that is not a
+/// large one, such as an Environment. It is the fallback of the emitted
+/// store thunk (Emitter::emitStoreHVThunk()), which jumps to it: it neither
+/// allocates nor throws.
+void _jit_store_hv_slot(
+    SHRuntime *shr,
+    SHLegacyValue *loc,
+    SHLegacyValue value);
+
 /// Slow path of PutById, and the recording site for the PutById tier's
 /// declines.
 /// \param versionData the version record of the CALLING body; the

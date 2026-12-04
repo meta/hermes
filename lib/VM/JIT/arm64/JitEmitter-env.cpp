@@ -284,7 +284,6 @@ void Emitter::loadFromEnvironment(FR frRes, FR frEnv, uint32_t slot) {
 }
 
 void Emitter::storeToEnvironment(bool np, FR frEnv, uint32_t slot, FR frValue) {
-  // TODO: this should really be inlined!
   comment(
       np ? "// StoreNPToEnvironment r%u, %u, r%u"
          : "// StoreToEnvironment r%u, %u, r%u",
@@ -292,6 +291,62 @@ void Emitter::storeToEnvironment(bool np, FR frEnv, uint32_t slot, FR frValue) {
       slot,
       frValue.index());
 
+#if HERMES_JIT_INLINE_SAFE_STORE
+  // The stores that need no write barrier run inline: of a value that may
+  // be a pointer, one into an Environment in the young generation; of one
+  // that is not, every store but one that overwrites a pointer or a symbol
+  // while the old generation is being marked. Every other store goes, out
+  // of line, to the function's store thunk, which may end in a call to the
+  // runtime: so every FR is synced before the store and no temp survives
+  // it.
+  asmjit::Label slowPathLab = newSlowPathLabel();
+  asmjit::Label contLab = newContLabel();
+  syncAllFRTempExcept({});
+  syncToFrame(frEnv);
+  syncToFrame(frValue);
+
+  HWReg hwEnv = getOrAllocFRInGpX(frEnv, true);
+  HWReg hwValue = getOrAllocFRInGpX(frValue, true);
+  // As in emitPutByIdInlineTier(), these allocs and frees emit no code:
+  // every FR is synced, so they only pick the registers of this sequence.
+  HWReg hwLoc = allocTempGpX();
+  HWReg hwTemp = allocTempGpX();
+  freeReg(hwLoc);
+  freeReg(hwTemp);
+  freeAllFRTempExcept({});
+
+  const a64::GpX xLoc = hwLoc.a64GpX();
+  const a64::GpX xValue = hwValue.a64GpX();
+  // xLoc = the address of the slot.
+  emit_sh_ljs_get_pointer(a, xLoc, hwEnv.a64GpX());
+  size_t ofs =
+      offsetof(SHEnvironment, slots) + sizeof(SHLegacyValue) * (size_t)slot;
+  assert(ofs <= 0xFFFFFF && "slot offset must fit emit_add_imm_u24()");
+  emit_add_imm_u24(a, xLoc, (uint32_t)ofs);
+  if (np) {
+    emitNonPointerStoreOrSlow(xLoc, xValue, slowPathLab);
+  } else {
+    emitYoungTargetOrSlow(xLoc, hwTemp.a64GpX(), slowPathLab);
+    a.str(xValue, a64::Mem(xLoc));
+  }
+  a.bind(contLab);
+
+  slowPaths_.emplace_back(
+      slowPathLab,
+      contLab,
+      emittingIP,
+      [np, frEnv, slot, frValue, xLoc, xValue](Emitter &em, SlowPath &sp) {
+        em.comment(
+            np ? "// Slow path: StoreNPToEnvironment r%u, %u, r%u"
+               : "// Slow path: StoreToEnvironment r%u, %u, r%u",
+            frEnv.index(),
+            slot,
+            frValue.index());
+        em.a.bind(sp.slowPathLab);
+        em.emitStoreHVThunkCall(xLoc, xValue);
+        em.a.b(sp.contLab);
+      });
+#else
   // Here we apply a technique that may be subtle. We have various FRs that we
   // want to load into parameter registers (x0, x1, etc) by value. Some of these
   // FRs may live in the parameter registers we want to use, but some may not.
@@ -329,6 +384,7 @@ void Emitter::storeToEnvironment(bool np, FR frEnv, uint32_t slot, FR frValue) {
         void (*)(SHRuntime *, SHLegacyValue, SHLegacyValue, uint32_t),
         _sh_ljs_store_to_env);
   }
+#endif
 }
 
 void Emitter::createClosure(

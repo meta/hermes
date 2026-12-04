@@ -14,8 +14,8 @@
 
 // While the old generation is being marked, a store into an old object must
 // hand the slot's previous value to the marker (the snapshot barrier). The
-// inline store tiers do that themselves, through the snapshot barrier thunk
-// (pinned in x86-64/putbyid-inline-emitted.js and
+// inline store tiers and the store thunk do that themselves, through the
+// snapshot barrier thunk (pinned in x86-64/putbyid-inline-emitted.js and
 // putbyid-inline-emitted-arm64.js).
 //
 // Each move takes the only reference to an old object out of one old object
@@ -41,9 +41,11 @@
 //
 // Fails (a crash, or a wrong read-back) when the snapshot of an old pointer
 // is skipped; checked by removing the append from
-// Emitter::emitSnapshotBarrierThunk(), which fails `byid` and `byval`, and
-// by making the thunk for SmallHermesValue slots store over a BoxedDouble
-// without the append, which fails `box` under HV32 and BOXED.
+// Emitter::emitSnapshotBarrierThunk(), which fails all three, and by
+// removing the branch on the slot's old contents from
+// Emitter::emitNonPointerStoreOrSlow(), which fails `env`, and by making
+// the thunk for SmallHermesValue slots store over a BoxedDouble without the
+// append, which fails `box` under HV32 and BOXED.
 
 function move(h, b) {
   var x = h.p;

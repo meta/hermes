@@ -343,6 +343,17 @@ JSObject *_jit_new_empty_object_for_buffer(
   return result.get();
 }
 
+void _jit_store_hv_slot(
+    SHRuntime *shr,
+    SHLegacyValue *loc,
+    SHLegacyValue value) {
+  static_assert(
+      sizeof(GCHermesValue) == sizeof(SHLegacyValue),
+      "the slot is a GCHermesValue");
+  reinterpret_cast<GCHermesValue *>(loc)->set(
+      HermesValue::fromRaw(value.raw), getRuntime(shr).getHeap());
+}
+
 void _jit_put_by_id(
     SHRuntime *shr,
     SHJitVersionData *versionData,

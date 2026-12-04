@@ -482,14 +482,12 @@ Since the JIT stores into freshly allocated young-gen cells before any
 safepoint, those initializing stores need no write barriers (this is also why
 `newObjectWithBuffer` bails to the slow path when the property count exceeds
 `JSObject::maxYoungGenAllocationPropCount()`). Stores into pre-existing
-objects are a mix: own-slot stores (the PutById inline tier) and
-fast-array element stores (the PutByVal inline tier) ARE inlined, each
-behind the "safe store" barrier predicate described below. Environment
-slot stores remain `_sh_ljs_*` helper calls, which perform the Hades
-barriers in C++ -- not because they cannot be inlined the same way, but
-because they measured below 1.2% of cycles on the benchmarks that
-motivated this work; the predicate is available if a workload ever
-justifies spending the code size and complexity there.
+objects are inlined too: own-slot stores (the PutById inline tiers) and
+fast-array element stores (the PutByVal inline tier) behind the "safe
+store" barrier predicate described below, each keeping its helper call,
+which performs the Hades barriers in C++, for the stores the predicate
+declines; literal-slot and environment stores as "Stores outside the
+tiers" below describes.
 
 The primary Hades-specific inline emission is that same write-barrier
 predicate (`Emitter::emitSafeStoreOrSlow`, on both backends -- see "Inline
@@ -524,10 +522,11 @@ are the GC roots. Specifics:
 
 ### Inline write barrier
 
-Both backends store a heap value inline without a helper call. Every such
-store -- the PutById tiers, the PutByVal tier, and any future consumer --
-goes through one shared predicate, `Emitter::emitSafeStoreOrSlow`
-(`JitEmitter.h`), which performs
+Both backends store a heap value inline without a helper call. The
+PutById tiers and the PutByVal tier store through one shared predicate,
+`Emitter::emitSafeStoreOrSlow` (`JitEmitter.h`), and so does the store
+thunk of the two environment stores (see "Stores outside the tiers"
+below). The predicate performs
 the store itself when Hades's write barrier for it is at most an append to
 the marker's push chunk and a card-dirty; every other case jumps to the
 caller's helper label without storing. The design -- the decision
@@ -608,8 +607,9 @@ the React benchmarks is most of the run.
   can still decline after a cell was appended; the helper then appends it
   again, and the marker marks it once.
 - `Emitter::emitSafeStoreHVOrSlow` is the same predicate for a slot that
-  holds a whole HermesValue in every heap-value mode. In the default
-  mode `emitSafeStoreOrSlow` is that function.
+  holds a whole HermesValue in every heap-value mode, such as an
+  Environment's. In the default mode `emitSafeStoreOrSlow` is that
+  function.
 - `emitPutByIdInlineTier` follows the specialization with a write cache
   tier: on a class mismatch it compares the object's class with the
   site's `WritePropertyCacheEntry` as it is when the store runs and takes
@@ -622,6 +622,36 @@ the React benchmarks is most of the run.
 
 `test/jit/store-snapshot-barrier.js` fails when the snapshot of an old
 pointer is skipped.
+
+**Stores outside the tiers.** `StoreToEnvironment`, `StoreNPToEnvironment`
+and `PutOwnBySlotIdx` emit only the stores that need no barrier at all,
+and send the rest out of line:
+
+- `PutOwnBySlotIdx` stores into an object literal under construction,
+  which is almost always still in the young generation. It tests that
+  (`emitYoungStoreOrSlow`; under boxed doubles the encode and the box arm
+  follow) and otherwise calls its helper.
+- `StoreToEnvironment` stores inline into an Environment in the young
+  generation (`emitYoungTargetOrSlow`).
+- `StoreNPToEnvironment` stores a value that is not a pointer, which
+  never needs a card: the snapshot barrier is its whole write barrier. So
+  it stores inline unless the old generation is being marked and the slot
+  holds a symbol or a pointer (`emitNonPointerStoreOrSlow`), wherever the
+  slot is.
+- Every other environment store calls the function's store thunk
+  (`emitStoreHVThunkCall`, label `STORE_HV`, emitted once after the slow
+  paths by `emitStoreHVThunk`). The thunk is `emitSafeStoreHVOrSlow`, and
+  what that declines it hands to `_jit_store_hv_slot` with a tail call, so
+  the store always happens and a site needs no helper call of its own.
+  The sites sync every FR and free every temp first, as for a helper
+  call, so the thunk uses the temps freely. The runtime function is
+  `GCHermesValue::set`, which is what `_sh_ljs_store_to_env` does: it
+  neither allocates nor throws.
+
+The thunks are there for code size. With the whole predicate at every
+environment and literal store and the snapshot barrier at every store
+site, these stores more than doubled the code they add, at the same
+speed.
 
 **The one non-obvious precondition:** `loc` must lie within the first
 `kSegmentUnitSize` bytes of its segment. The predicate derives the segment

@@ -441,6 +441,9 @@ class Emitter {
   asmjit::Label returnLabel_{};
 
 #if HERMES_JIT_INLINE_SAFE_STORE
+  /// The label of this function's store thunk, valid once a store site has
+  /// called it. See emitStoreHVThunkCall().
+  asmjit::Label storeThunkHVLab_{};
   /// The labels of this function's snapshot barrier thunks, valid once a
   /// store site has called one. See emitSnapshotBarrierCall().
   asmjit::Label snapshotThunkHVLab_{};
@@ -1530,6 +1533,10 @@ class Emitter {
       bool strictMode,
       bool tryProp);
 
+  /// Emit the call to the PutOwnBySlotIdx helper for \p slotIdx. \p frTarget
+  /// and \p frValue must be synced to the frame.
+  void emitPutOwnBySlotIdxCall(FR frTarget, FR frValue, uint32_t slotIdx);
+
 #if HERMES_JIT_INLINE_SAFE_STORE
   /// Emit an inline store of \p value to the heap slot whose address is in
   /// \p loc, performed only when the Hades write barrier for that store is
@@ -1644,6 +1651,8 @@ class Emitter {
   ///   \p loc, \p value, \p t1 and \p t2.
   /// \param boxCounter (boxed doubles only) the counter the box arm
   ///   increments after its store under -Xjit-emit-counters.
+  /// \param fullCounter (boxed doubles only) the counter of box allocations
+  ///   that found the young generation full, under -Xjit-emit-counters.
   /// \param slowLab where to jump when the store was NOT performed.
   ///
   /// NZCV is clobbered, and so are xScratch, xScratch2 and x30: unlike
@@ -1669,6 +1678,81 @@ class Emitter {
       const a64::GpX &t1,
       const a64::GpX &t2,
       const asmjit::Label &slowLab);
+
+  /// Emit an inline store of \p value to the object slot at \p loc when
+  /// the slot is in the young generation, where a store needs no write
+  /// barrier; a slot anywhere else jumps to \p slowLab with nothing stored.
+  /// For a target that was just allocated, such as PutOwnBySlotIdx's. The
+  /// parameters are emitSafeStoreOrSlow()'s, and so is what is clobbered;
+  /// under boxed doubles it encodes \p value and boxes a double the same
+  /// way.
+#ifdef HERMESVM_BOXED_DOUBLES
+  void emitYoungStoreOrSlow(
+      const a64::GpX &loc,
+      const a64::GpX &value,
+      const a64::GpX &t1,
+      const a64::GpX &t2,
+      const a64::GpX &t3,
+      JitCounter boxCounter,
+      const asmjit::Label &slowLab,
+      JitCounter fullCounter);
+
+  /// Emit the box arm of the two functions above: bump-allocate a
+  /// BoxedDouble in the young generation, write \p value into it and store
+  /// the tagged pointer into the slot at \p loc. A full young generation
+  /// jumps to \p fullLab before anything is published or stored. \p t2 is
+  /// the cell, \p t1 and \p t3 the allocation's temporaries; see
+  /// allocInYoung() for what else is clobbered.
+  void emitBoxDoubleAndStore(
+      const a64::GpX &loc,
+      const a64::GpX &value,
+      const a64::GpX &t1,
+      const a64::GpX &t2,
+      const a64::GpX &t3,
+      JitCounter boxCounter,
+      const asmjit::Label &fullLab);
+#else
+  void emitYoungStoreOrSlow(
+      const a64::GpX &loc,
+      const a64::GpX &value,
+      const a64::GpX &t1,
+      const asmjit::Label &slowLab);
+#endif
+
+  /// Emit the test that the slot at \p loc is in the young generation,
+  /// where a store needs no write barrier: a slot anywhere else jumps to
+  /// \p slowLab. \p t1 is clobbered, and so are the flags and xScratch.
+  void emitYoungTargetOrSlow(
+      const a64::GpX &loc,
+      const a64::GpX &t1,
+      const asmjit::Label &slowLab);
+
+  /// Emit an inline store of \p value, which is not a pointer, into the
+  /// slot at \p loc, which holds a whole HermesValue in every heap-value
+  /// mode. Such a store needs no card, so it needs no barrier at all unless
+  /// the old generation is being marked and the slot holds a symbol or a
+  /// pointer: that case jumps to \p slowLab with nothing stored. xScratch
+  /// and the flags are clobbered.
+  void emitNonPointerStoreOrSlow(
+      const a64::GpX &loc,
+      const a64::GpX &value,
+      const asmjit::Label &slowLab);
+
+  /// Emit a store of \p value into the slot at \p loc, which holds a whole
+  /// HermesValue in every heap-value mode and belongs to a cell that is
+  /// not a large one, such as an Environment: a call to the function's
+  /// store thunk, emitted once after the slow paths by emitStoreHVThunk().
+  /// The thunk is emitSafeStoreHVOrSlow(), and what that declines it hands
+  /// to _jit_store_hv_slot(), so the store always happens.
+  ///
+  /// For a site at which every FR is synced and no temp is live: the thunk
+  /// clobbers the temps, and its runtime call everything a call does. The
+  /// runtime function neither allocates nor throws.
+  void emitStoreHVThunkCall(const a64::GpX &loc, const a64::GpX &value);
+
+  /// Emit the store thunk, if a store site called it. In: xScratch, the slot's
+  /// address; xScratch2, the value.
+  void emitStoreHVThunk();
 
   /// Emit the snapshot write barrier for a store into the slot at \p loc,
   /// HadesGC::snapshotWriteBarrierInternal(): the slot's contents, if they
@@ -1708,7 +1792,8 @@ class Emitter {
       const a64::GpX &t2,
       const a64::GpX &t3,
       JitCounter boxCounter,
-      const asmjit::Label &slowLab);
+      const asmjit::Label &slowLab,
+      JitCounter fullCounter = JitCounter::NumStoreBoxFallbacks);
 #else
   void emitSafeStoreOrSlow(
       const a64::GpX &loc,

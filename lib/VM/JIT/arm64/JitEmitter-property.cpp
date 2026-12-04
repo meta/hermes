@@ -3005,8 +3005,97 @@ void Emitter::putOwnBySlotIdx(FR frTarget, FR frValue, uint32_t slotIdx) {
   syncAllFRTempExcept({});
   syncToFrame(frTarget);
   syncToFrame(frValue);
-  freeAllFRTempExcept({});
 
+#if HERMES_JIT_INLINE_SAFE_STORE
+  // The target is an object literal under construction, so it is almost
+  // always still in the young generation, where the store needs no barrier
+  // and runs inline; anything else goes to the helper, out of line. The
+  // target is an object by the instruction's contract, as the helpers
+  // assume.
+  asmjit::Label slowPathLab = newSlowPathLabel();
+  asmjit::Label contLab = newContLabel();
+  {
+    HWReg hwTarget = getOrAllocFRInGpX(frTarget, true);
+    HWReg hwValue = getOrAllocFRInGpX(frValue, true);
+    // As in emitPutByIdInlineTier(), these allocs and frees emit no code:
+    // every FR is synced, so they only pick the registers of this sequence.
+    HWReg hwLoc = allocTempGpX();
+    HWReg hwTemp1 = allocTempGpX();
+#ifdef HERMESVM_BOXED_DOUBLES
+    HWReg hwTemp2 = allocTempGpX();
+    HWReg hwTemp3 = allocTempGpX();
+    freeReg(hwTemp2);
+    freeReg(hwTemp3);
+#endif
+    freeReg(hwLoc);
+    freeReg(hwTemp1);
+    freeAllFRTempExcept({});
+
+    const a64::GpX xLoc = hwLoc.a64GpX();
+    // xLoc = the address of the slot. The instruction's slot index is 8 or
+    // 32 bits. Past the bound PutById relies on, leave the store to the
+    // helper.
+    if (slotIdx > WritePropertyCacheEntry::kMaxSlot) {
+      // Too far from the cell head for the inline barrier.
+      a.b(slowPathLab);
+    } else {
+      emit_sh_ljs_get_pointer(a, xLoc, hwTarget.a64GpX());
+      size_t ofs;
+      if (slotIdx < JSObject::DIRECT_PROPERTY_SLOTS) {
+        ofs = offsetof(SHJSObjectAndDirectProps, directProps) +
+            (size_t)slotIdx * sizeof(SHGCSmallHermesValue);
+      } else {
+        emit_load_cp(
+            a, xLoc, a64::Mem(xLoc, offsetof(SHJSObject, propStorage)));
+        emit_sh_cp_decode_non_null(a, xLoc);
+        ofs = offsetof(SHArrayStorageSmall, storage) +
+            (size_t)(slotIdx - JSObject::DIRECT_PROPERTY_SLOTS) *
+                sizeof(SHGCSmallHermesValue);
+      }
+      assert(ofs <= 0xFFFFFF && "slot offset must fit emit_add_imm_u24()");
+      emit_add_imm_u24(a, xLoc, (uint32_t)ofs);
+#ifdef HERMESVM_BOXED_DOUBLES
+      emitYoungStoreOrSlow(
+          xLoc,
+          hwValue.a64GpX(),
+          hwTemp1.a64GpX(),
+          hwTemp2.a64GpX(),
+          hwTemp3.a64GpX(),
+          JitCounter::NumPutOwnBySlotIdxBoxes,
+          slowPathLab,
+          JitCounter::NumPutOwnBySlotIdxBoxFallbacks);
+#else
+      emitYoungStoreOrSlow(
+          xLoc, hwValue.a64GpX(), hwTemp1.a64GpX(), slowPathLab);
+#endif
+    }
+  }
+  a.bind(contLab);
+
+  slowPaths_.emplace_back(
+      slowPathLab,
+      contLab,
+      emittingIP,
+      [frTarget, frValue, slotIdx](Emitter &em, SlowPath &sp) {
+        em.comment(
+            "// Slow path: PutOwnBySlotIdx r%u, r%u, %u",
+            frTarget.index(),
+            frValue.index(),
+            slotIdx);
+        em.a.bind(sp.slowPathLab);
+        em.emitPutOwnBySlotIdxCall(frTarget, frValue, slotIdx);
+        em.a.b(sp.contLab);
+      });
+#else
+  freeAllFRTempExcept({});
+  emitPutOwnBySlotIdxCall(frTarget, frValue, slotIdx);
+#endif
+}
+
+void Emitter::emitPutOwnBySlotIdxCall(
+    FR frTarget,
+    FR frValue,
+    uint32_t slotIdx) {
   a.mov(a64::x0, xRuntime);
   loadFrameAddr(a64::x1, frTarget);
   // For indirect stores, 0 is the first indirect index.

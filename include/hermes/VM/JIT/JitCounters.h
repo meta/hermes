@@ -53,7 +53,12 @@ namespace vm {
   /* Box allocations of either store tier that found the young     \
    * generation full and declined to the helper, counted by the    \
    * emitted code only with -Xjit-emit-counters. */                \
-  X(NumStoreBoxFallbacks)
+  X(NumStoreBoxFallbacks)                                          \
+  /* The two above for the inline PutOwnBySlotIdx store: the       \
+   * doubles it boxed, and its box allocations that found the      \
+   * young generation full. */                                     \
+  X(NumPutOwnBySlotIdxBoxes)                                       \
+  X(NumPutOwnBySlotIdxBoxFallbacks)
 
 /// Enum with an entry for each JIT counter. This is used to index into the
 /// list of counters.

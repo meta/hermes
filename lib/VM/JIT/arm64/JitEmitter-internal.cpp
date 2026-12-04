@@ -510,6 +510,50 @@ static_assert(
 static constexpr uint64_t kSegmentMask =
     ~(uint64_t)(RuntimeOffsets::kSegmentUnitSize - 1);
 
+void Emitter::emitYoungTargetOrSlow(
+    const a64::GpX &loc,
+    const a64::GpX &t1,
+    const asmjit::Label &slowLab) {
+  assert(t1 != loc && "t1 must not alias loc");
+  assert(
+      a64::Utils::isLogicalImm(kSegmentMask, 64) &&
+      "the segment mask must encode as a logical immediate");
+  comment("// Inline store into the young generation");
+  // HadesGC::writeBarrier() step (1): a slot in the young generation never
+  // needs a barrier of any kind. RuntimeOffsets::runtimeHadesYGStart is
+  // loaded rather than baked in because setYoungGen() can swap the segment.
+  a.and_(t1, loc, kSegmentMask);
+  a.ldr(xScratch, a64::Mem(xRuntime, RuntimeOffsets::runtimeHadesYGStart));
+  a.cmp(t1, xScratch);
+  a.b_ne(slowLab);
+}
+
+void Emitter::emitNonPointerStoreOrSlow(
+    const a64::GpX &loc,
+    const a64::GpX &value,
+    const asmjit::Label &slowLab) {
+  comment("// Inline store of a non-pointer");
+  asmjit::Label storeLab = a.newLabel();
+  // A value that is not a pointer never needs a card, so the snapshot
+  // barrier is the whole write barrier, and it does nothing unless the old
+  // generation is being marked and the slot holds a symbol or a pointer.
+  // That holds wherever the slot is, so its generation is not tested.
+  // RuntimeOffsets::runtimeHadesOGMarkingBarriers.
+  emit_load_from_base_offset<1, true>(
+      a, xScratch, xRuntime, {}, RuntimeOffsets::runtimeHadesOGMarkingBarriers);
+  a.cbz(xScratch.w(), storeLab);
+  // Unsigned, every extended tag below the symbol's is none of a symbol
+  // and the pointers, whose extended tags are the highest.
+  static_assert(
+      (int)HVETag_Symbol < 0 && (int)HVETag_Symbol < (int)HVETag_Str1,
+      "the symbol and pointer extended tags are the top of the range");
+  a.ldr(xScratch, a64::Mem(loc));
+  emit_sh_ljs_is_symbol(a, xScratch, xScratch);
+  a.b_hs(slowLab);
+  a.bind(storeLab);
+  a.str(value, a64::Mem(loc));
+}
+
 void Emitter::emitSnapshotBarrierCall(
     const a64::GpX &loc,
     bool slotIsSHV,
@@ -655,6 +699,51 @@ void Emitter::emitSnapshotBarrierThunk(bool slotIsSHV) {
   a.ret(a64::x30);
 }
 
+void Emitter::emitStoreHVThunkCall(const a64::GpX &loc, const a64::GpX &value) {
+  if (!storeThunkHVLab_.isValid())
+    storeThunkHVLab_ = a.newNamedLabel("STORE_HV");
+  // The thunk takes the address in xScratch and the value in xScratch2.
+  a.mov(xScratch, loc);
+  a.mov(xScratch2, value);
+  // The prologue saved x30, and nothing keeps a value in it.
+  a.bl(storeThunkHVLab_);
+}
+
+void Emitter::emitStoreHVThunk() {
+  if (!storeThunkHVLab_.isValid())
+    return;
+  comment("// Store thunk");
+  a.bind(storeThunkHVLab_);
+  // In: xScratch, the slot's address; xScratch2, the value. The caller has
+  // no live temp, so the temps are free here; the predicate needs both
+  // scratch registers, and its snapshot barrier is a call, so the return
+  // address moves to a temp too.
+  const a64::GpX loc = a64::x0;
+  const a64::GpX value = a64::x1;
+  const a64::GpX ret = a64::x4;
+  asmjit::Label fallbackLab = a.newLabel();
+  a.mov(loc, xScratch);
+  a.mov(value, xScratch2);
+  a.mov(ret, a64::x30);
+  emitSafeStoreHVOrSlow(loc, value, a64::x2, a64::x3, fallbackLab);
+  a.ret(ret);
+
+  // What the predicate declines goes to the runtime, as a tail call: with
+  // x30 restored the function returns to the store site. Nothing was
+  // stored. The function is void (*)(SHRuntime *, SHLegacyValue *,
+  // SHLegacyValue), and neither allocates nor throws, so it needs no saved
+  // IP.
+  a.bind(fallbackLab);
+  comment("// b _jit_store_hv_slot");
+  void (*fn)(SHRuntime *, SHLegacyValue *, SHLegacyValue) = _jit_store_hv_slot;
+  a.mov(a64::x30, ret);
+  a.mov(a64::x2, value);
+  a.mov(a64::x1, loc);
+  a.mov(a64::x0, xRuntime);
+  loadBits64InGp(xScratch, (uint64_t)fn, "_jit_store_hv_slot");
+  a.br(xScratch);
+}
+
 void Emitter::emitSnapshotBarrierThunks() {
   if (snapshotThunkHVLab_.isValid()) {
     comment("// Snapshot barrier thunk");
@@ -795,6 +884,80 @@ void Emitter::emitSafeStoreHVOrSlow(
 }
 
 #ifdef HERMESVM_BOXED_DOUBLES
+void Emitter::emitBoxDoubleAndStore(
+    const a64::GpX &loc,
+    const a64::GpX &value,
+    const a64::GpX &t1,
+    const a64::GpX &t2,
+    const a64::GpX &t3,
+    JitCounter boxCounter,
+    const asmjit::Label &fullLab) {
+  comment("// Box the double in the young generation");
+  allocInYoung(
+      CellKind::BoxedDoubleKind, cellSize<BoxedDouble>(), t2, t1, t3, fullLab);
+  static_assert(
+      RuntimeOffsets::boxedDoubleValue % 8 == 0 &&
+          RuntimeOffsets::boxedDoubleValue < maxNaturalBaseOffset(8),
+      "the double in a BoxedDouble must be reachable by an unsigned-offset "
+      "STR");
+  a.str(value, a64::Mem(t2, RuntimeOffsets::boxedDoubleValue));
+  // encodePointerImpl(box, Tag::BoxedDouble): the compressed pointer with the
+  // tag in its low bits, which heap alignment leaves clear. 0b100 is a single
+  // bit, an AArch64 logical immediate.
+  emit_sh_cp_encode_non_null(a, t2);
+  static_assert(
+      (uint32_t)HermesValue32::Tag::BoxedDouble <
+          ((uint32_t)1 << RuntimeOffsets::kShvTagBits),
+      "the BoxedDouble tag must fit the bits heap alignment leaves clear");
+  assert(
+      a64::Utils::isLogicalImm((uint64_t)HermesValue32::Tag::BoxedDouble, 64) &&
+      "the BoxedDouble tag must encode as a logical immediate");
+  a.orr(t2, t2, (uint64_t)HermesValue32::Tag::BoxedDouble);
+  emit_store_shv(a, t2, a64::Mem(loc));
+  emitIncrementCounter(boxCounter);
+}
+
+void Emitter::emitYoungStoreOrSlow(
+    const a64::GpX &loc,
+    const a64::GpX &value,
+    const a64::GpX &t1,
+    const a64::GpX &t2,
+    const a64::GpX &t3,
+    JitCounter boxCounter,
+    const asmjit::Label &slowLab,
+    JitCounter fullCounter) {
+  assert(t1 != loc && t1 != value && "t1 must not alias loc or value");
+  assert(t2 != loc && t2 != value && "t2 must not alias loc or value");
+  assert(t3 != loc && t3 != value && "t3 must not alias loc or value");
+  assert(t1 != t2 && t1 != t3 && t2 != t3 && "the temporaries must differ");
+
+  asmjit::Label boxLab = a.newLabel();
+  asmjit::Label doneLab = a.newLabel();
+  // With -Xjit-emit-counters a full young generation goes through an
+  // out-of-line block that counts it; otherwise straight to the helper.
+  asmjit::Label slowFullLab = emitCounters_ ? a.newLabel() : slowLab;
+
+  emitYoungTargetOrSlow(loc, t1, slowLab);
+  // As in emitSafeStoreOrSlow(): every decline precedes the slot store and
+  // the publication of a box.
+  emit_shv_encode_or_slow(a, t2, value, t3, slowLab, boxLab);
+  emit_store_shv(a, t2, a64::Mem(loc));
+  a.b(doneLab);
+
+  if (emitCounters_) {
+    a.bind(slowFullLab);
+    comment("// Young generation full: count the fallback");
+    emitIncrementCounter(fullCounter);
+    a.b(slowLab);
+  }
+
+  // A box is young, and so is the target: no card.
+  a.bind(boxLab);
+  emitBoxDoubleAndStore(loc, value, t1, t2, t3, boxCounter, slowFullLab);
+
+  a.bind(doneLab);
+}
+
 void Emitter::emitSafeStoreOrSlow(
     const a64::GpX &loc,
     const a64::GpX &value,
@@ -802,7 +965,8 @@ void Emitter::emitSafeStoreOrSlow(
     const a64::GpX &t2,
     const a64::GpX &t3,
     JitCounter boxCounter,
-    const asmjit::Label &slowLab) {
+    const asmjit::Label &slowLab,
+    JitCounter fullCounter) {
   assert(t1 != loc && t1 != value && "t1 must not alias loc or value");
   assert(t2 != loc && t2 != value && "t2 must not alias loc or value");
   assert(t3 != loc && t3 != value && "t3 must not alias loc or value");
@@ -936,7 +1100,7 @@ void Emitter::emitSafeStoreOrSlow(
     // continuation, so nothing may sit between them.
     a.bind(slowFullLab);
     comment("// Young generation full: count the fallback");
-    emitIncrementCounter(JitCounter::NumStoreBoxFallbacks);
+    emitIncrementCounter(fullCounter);
     a.b(slowLab);
   }
 
@@ -949,34 +1113,7 @@ void Emitter::emitSafeStoreOrSlow(
   // __asan_unpoison_memory_region with x0-x15 saved, and that is the only
   // call.
   a.bind(boxLab);
-  comment("// Box the double in the young generation");
-  allocInYoung(
-      CellKind::BoxedDoubleKind,
-      cellSize<BoxedDouble>(),
-      t2,
-      t1,
-      t3,
-      slowFullLab);
-  static_assert(
-      RuntimeOffsets::boxedDoubleValue % 8 == 0 &&
-          RuntimeOffsets::boxedDoubleValue < maxNaturalBaseOffset(8),
-      "the double in a BoxedDouble must be reachable by an unsigned-offset "
-      "STR");
-  a.str(value, a64::Mem(t2, RuntimeOffsets::boxedDoubleValue));
-  // encodePointerImpl(box, Tag::BoxedDouble): the compressed pointer with the
-  // tag in its low bits, which heap alignment leaves clear. 0b100 is a single
-  // bit, an AArch64 logical immediate.
-  emit_sh_cp_encode_non_null(a, t2);
-  static_assert(
-      (uint32_t)HermesValue32::Tag::BoxedDouble <
-          ((uint32_t)1 << RuntimeOffsets::kShvTagBits),
-      "the BoxedDouble tag must fit the bits heap alignment leaves clear");
-  assert(
-      a64::Utils::isLogicalImm((uint64_t)HermesValue32::Tag::BoxedDouble, 64) &&
-      "the BoxedDouble tag must encode as a logical immediate");
-  a.orr(t2, t2, (uint64_t)HermesValue32::Tag::BoxedDouble);
-  emit_store_shv(a, t2, a64::Mem(loc));
-  emitIncrementCounter(boxCounter);
+  emitBoxDoubleAndStore(loc, value, t1, t2, t3, boxCounter, slowFullLab);
   // t1 was an allocation temporary: recompute the segment start. A young
   // target is done; an old one always needs its card, because the box is
   // young by construction.
@@ -1019,6 +1156,15 @@ void Emitter::emitSafeStoreOrSlow(
       sizeof(SHGCSmallHermesValue) == sizeof(SHLegacyValue),
       "a slot holds the HermesValue itself");
   emitSafeStoreHVOrSlow(loc, value, t1, t2, slowLab);
+}
+
+void Emitter::emitYoungStoreOrSlow(
+    const a64::GpX &loc,
+    const a64::GpX &value,
+    const a64::GpX &t1,
+    const asmjit::Label &slowLab) {
+  emitYoungTargetOrSlow(loc, t1, slowLab);
+  a.str(value, a64::Mem(loc));
 }
 #endif
 #endif // HERMES_JIT_INLINE_SAFE_STORE
