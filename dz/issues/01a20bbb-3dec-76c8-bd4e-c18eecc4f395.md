@@ -69,3 +69,20 @@ JSFunction::_callImpl with its setjmp), which the JIT does not see, and
 ## Log
 
 - 2026-11-24T04:05:50.188Z  Tzvetan Mikov <tmikov@gmail.com>  created
+- 2026-11-24T19:39:25.697Z  Tzvetan Mikov <tmikov@gmail.com>  comment
+    The RayTrace apply item is done by this work: JIT code now forwards
+    the caller's arguments through _jit_forward_arguments instead of
+    hermesBuiltinApplyArguments. Measured on x86-64 Release, JIT, from
+    bytecode, medians of 9, parent f70e901c1 against the new build:
+
+    raytrace HV64: parent 14356, new 16929, ratio 1.179
+    raytrace HV32: parent 11793, new 13394, ratio 1.136
+
+    No other Octane or React benchmark moved outside its run-to-run
+    spread (21 checked per heap mode, none outside).
+
+    Follow-ups filed:
+    01a20f11-e9e2-73be-8afa-d2509ed0ea96 Interpreter: make CallBuiltin applyArguments an in-loop call
+    01a20f11-e9f4-7198-9466-e24efcee8070 LowerBuiltinCalls: lower f.apply(x, arguments) when arguments has more than one user
+    01a20f11-ea06-751d-ba9a-49c54b9d2697 JIT: run a forward's target on the wrapper's own incoming arguments
+    01a20f11-ea1a-7749-a1a8-db15365e9477 JIT: reduce the cost of new on a plain function

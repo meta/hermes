@@ -58,7 +58,14 @@ namespace vm {
    * doubles it boxed, and its box allocations that found the      \
    * young generation full. */                                     \
   X(NumPutOwnBySlotIdxBoxes)                                       \
-  X(NumPutOwnBySlotIdxBoxFallbacks)
+  X(NumPutOwnBySlotIdxBoxFallbacks)                                \
+  /* HermesBuiltin.applyArguments calls that                       \
+   * _jit_forward_arguments() made itself, not the ones it         \
+   * declined to the builtin. Counted by the helper, so only with  \
+   * -Xjit-emit-counters. The VM's own bytecode forwards too       \
+   * (the wrapper of an async generator, 04-AsyncIterator.js),     \
+   * so async generators count as well. */                         \
+  X(NumForwardedCalls)
 
 /// Enum with an entry for each JIT counter. This is used to index into the
 /// list of counters.

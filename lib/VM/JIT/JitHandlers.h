@@ -186,6 +186,20 @@ SHLegacyValue _jit_call_builtin(
     uint32_t argCount,
     uint32_t builtinMethodID);
 
+/// HermesBuiltin.applyArguments called from JIT code, with the signature and
+/// frame contract of _jit_call_builtin(): the builtin's frame is at the top of
+/// the stack with its arguments populated, the target in the first, the
+/// receiver in the second and, when \p argCount is 3, new.target in the
+/// third. Builds the target's frame with the arguments of the calling
+/// function, whose frame is \p frame, and enters the target the way JIT code
+/// enters a callee. A target that is not callable, or a register stack
+/// without room for the target's frame, is left to _jit_call_builtin().
+SHLegacyValue _jit_forward_arguments(
+    SHRuntime *shr,
+    SHLegacyValue *frame,
+    uint32_t argCount,
+    uint32_t builtinMethodID);
+
 /// Store \p value into the heap slot at \p loc with the full write barrier.
 /// The slot holds a whole HermesValue and belongs to a cell that is not a
 /// large one, such as an Environment. It is the fallback of the emitted

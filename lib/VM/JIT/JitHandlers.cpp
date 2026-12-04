@@ -1273,6 +1273,91 @@ SHLegacyValue _jit_call_builtin(
   return res->getHermesValue();
 }
 
+SHLegacyValue _jit_forward_arguments(
+    SHRuntime *shr,
+    SHLegacyValue *frame,
+    uint32_t argCount,
+    uint32_t builtinMethodID) {
+  Runtime &runtime = getRuntime(shr);
+  assert(
+      builtinMethodID == BuiltinMethod::HermesBuiltin_applyArguments &&
+      "the helper is for HermesBuiltin.applyArguments only");
+  assert(
+      (argCount == 2 || argCount == 3) &&
+      "the target, the receiver and optionally new.target");
+  // The builtin's frame. Its arguments are in place and its metadata is not
+  // written yet, so getArgRef(), which checks the argument count, cannot be
+  // used on it.
+  PinnedHermesValue *sp = runtime.getStackPointer();
+  auto args = StackFramePtr{sp}.argsBegin();
+  StackFramePtr caller{toPHV(frame)};
+  HermesValue fn = args[0];
+  uint32_t n = caller.getArgCount();
+  uint32_t regs = StackFrameLayout::callerOutgoingRegisters(n);
+
+  // Nothing has been written yet, so the builtin sees what it would have
+  // seen, and raises the TypeError or the stack overflow itself.
+  if (LLVM_UNLIKELY(
+          !vmisa<Callable>(fn) || !runtime.checkAvailableStack(regs))) {
+    return _jit_call_builtin(shr, frame, argCount, builtinMethodID);
+  }
+  runtime.getJITContext().incrementCounter(JitCounter::NumForwardedCalls);
+
+  HermesValue newTarget = argCount > 2 ? static_cast<HermesValue>(args[2])
+                                       : HermesValue::encodeUndefinedValue();
+  bool isConstructCall = !newTarget.isUndefined();
+
+  // The builtin's frame, as _jit_call_builtin() writes it. Nothing runs in
+  // it, but it is read: a handler in the calling function is chosen by its
+  // SavedIP (_jit_find_catch_target()), stack traces print it, and a bound
+  // target takes the current frame as the previous frame of the one it
+  // builds.
+  auto builtinFrame = StackFramePtr::initFrame(
+      sp,
+      caller,
+      runtime.getCurrentIP(),
+      /* savedCodeBlock */ nullptr,
+      /* locals */ nullptr,
+      argCount,
+      HermesValue::encodeObjectValue(
+          runtime.getBuiltinCallable(builtinMethodID)),
+      HermesValue::encodeUndefinedValue());
+  builtinFrame.getThisArgRef() = HermesValue::encodeUndefinedValue();
+  runtime.setCurrentFrameToTopOfStack();
+
+  // The target's frame, as ScopedNativeCallFrame and the builtin's copy loop
+  // build it. Every slot of it is written before the call, the first thing
+  // that can allocate.
+  PinnedHermesValue *stack = runtime.allocUninitializedStack(regs);
+  auto newFrame = StackFramePtr::initFrame(
+      stack,
+      builtinFrame,
+      runtime.getCurrentIP(),
+      /* savedCodeBlock */ nullptr,
+      /* locals */ nullptr,
+      n,
+      fn,
+      newTarget);
+  newFrame.getThisArgRef() = args[1];
+  for (uint32_t i = 0; i < n; ++i)
+    newFrame.getArgRef(i) = caller.getArgRef(i);
+
+  // Throws by longjmp. Nothing here needs unwinding: no handles, no scopes.
+  auto *callee = vmcast<Callable>(fn);
+  HermesValue res =
+      VTable::jitCallArray[(uint8_t)callee->getKind()](&runtime, callee);
+
+  // The callee left the stack pointer at its own frame and made the
+  // builtin's frame current again.
+  runtime.restoreStackAndPreviousFrame(StackFramePtr{sp});
+
+  // What Callable::construct() does. The receiver is read from the frame
+  // here, after the call: a collection may have moved it.
+  if (LLVM_UNLIKELY(isConstructCall && !res.isObject()))
+    return args[1];
+  return res;
+}
+
 int64_t _jit_string_switch_imm_table_lookup(
     RuntimeModule *runtimeModule,
     uint32_t tableIndex,

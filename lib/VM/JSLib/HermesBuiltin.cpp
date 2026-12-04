@@ -761,6 +761,9 @@ CallResult<HermesValue> hermesBuiltinApply(void *, Runtime &runtime) {
 /// /endcode
 /// Faster version of Function.prototype.apply which copies the arguments
 /// from the caller to the callee.
+/// JIT code runs _jit_forward_arguments() (lib/VM/JIT/JitHandlers.cpp) instead
+/// of this function when the target is callable and the register stack has
+/// room. The two must build the same frame and return the same result.
 CallResult<HermesValue> hermesBuiltinApplyArguments(void *, Runtime &runtime) {
   NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
   // Copy 'arguments' from the caller's stack, then call the callee.

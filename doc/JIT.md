@@ -244,7 +244,20 @@ also copy the args), then `callImpl`:
 
 `CallBuiltin` instead calls the `_jit_call_builtin` C++ handler, which
 finishes populating the already-arg-filled new frame and invokes the native
-builtin. `CallRequire` calls `_sh_ljs_callRequire` with the module cache.
+builtin. The one builtin `HermesBuiltin.applyArguments`, which is what
+`f.apply(thisVal, arguments)` and the implicit constructor of a derived
+class compile to, goes to `_jit_forward_arguments` instead; the emitter
+chooses it at compile time by the builtin index. The helper writes the
+builtin's frame as `_jit_call_builtin` does, builds the target's frame
+from the calling function's arguments, and calls
+`VTable::jitCallArray[kind]` on the target, so the builtin itself does
+not run. It declines to `_jit_call_builtin` when the target is not
+callable or the register stack has no room for the target's frame, and the
+builtin then raises the error. The builtin's frame is still written
+because the calling function's catch dispatch reads its `SavedIP` to find
+the handler, and stack traces print it. The interpreter still calls the
+builtin. The forward's tests are `test/jit/forward-arguments*.js`.
+`CallRequire` calls `_sh_ljs_callRequire` with the module cache.
 
 ### Exceptions
 
@@ -1592,11 +1605,15 @@ function don't-JIT.
   NumCall, NumCallSlow, NumRecompileChecks, NumRecompiles,
   NumByValDemotions, NumByIdDemotions, NumByIdChainRefreshes,
   NumByIdChainHits, NumByIdStringHits, NumPutByValBoxes, NumPutByIdBoxes,
-  NumStoreBoxFallbacks), with `-Xjit-emit-counters`. Emitted code increments
-  NumCall, NumCallSlow, NumByIdChainHits, NumByIdStringHits and the three
-  box counters inline; the runtime increments the rest. Only the chain
-  refreshes (NumByIdChainRefreshes) go through `JITContext::incrementCounter`;
-  the other runtime counters increment the counter array directly.
+  NumStoreBoxFallbacks, NumPutOwnBySlotIdxBoxes,
+  NumPutOwnBySlotIdxBoxFallbacks, NumForwardedCalls), with
+  `-Xjit-emit-counters`. Emitted code increments NumCall, NumCallSlow,
+  NumByIdChainHits, NumByIdStringHits and the five box counters inline
+  (the three above and the two PutOwnBySlotIdx ones); the runtime
+  increments the rest. Only the chain refreshes (NumByIdChainRefreshes) and
+  the forwarded calls (NumForwardedCalls) go through
+  `JITContext::incrementCounter`; the other runtime counters increment the
+  counter array directly.
 - Linux `perf` jitdump + source-comment sidecar via `PerfJitDump`.
 - `utils/jit/jit-dump.sh` / `jit-diff.sh`: capture a canonicalized dump of
   all JIT-emitted code from a `hermes` binary and diff two binaries'

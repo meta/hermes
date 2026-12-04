@@ -460,10 +460,10 @@ void Emitter::callBuiltin(FR frRes, uint32_t builtinIndex, uint32_t argc) {
       frRes.index(),
       getBuiltinMethodName(builtinIndex),
       argc);
-  // The ThisArg slot is not populated by bytecode; _jit_call_builtin
-  // initializes it. Note that the syncAllFRTempExcept({}) below does write
-  // the ThisArg FR to memory along with everything else — it is simply that
-  // whatever it writes there is dead, since the handler overwrites it.
+  // The ThisArg slot is not populated by bytecode; the helper called
+  // below initializes it. Note that the syncAllFRTempExcept({}) below does
+  // write the ThisArg FR to memory along with everything else — it is simply
+  // that whatever it writes there is dead, since the handler overwrites it.
 #ifndef NDEBUG
   uint32_t nRegs = frameRegs_.size();
 
@@ -485,10 +485,19 @@ void Emitter::callBuiltin(FR frRes, uint32_t builtinIndex, uint32_t argc) {
   // subtract 1.
   a.mov(x86::edx, asmjit::Imm(argc - 1));
   a.mov(x86::ecx, asmjit::Imm(builtinIndex));
-  EMIT_RUNTIME_CALL(
-      *this,
-      SHLegacyValue (*)(SHRuntime *, SHLegacyValue *, uint32_t, uint32_t),
-      _jit_call_builtin);
+  // Forwarding the caller's arguments has its own helper, with the same
+  // signature and frame contract.
+  if (builtinIndex == BuiltinMethod::HermesBuiltin_applyArguments) {
+    EMIT_RUNTIME_CALL(
+        *this,
+        SHLegacyValue (*)(SHRuntime *, SHLegacyValue *, uint32_t, uint32_t),
+        _jit_forward_arguments);
+  } else {
+    EMIT_RUNTIME_CALL(
+        *this,
+        SHLegacyValue (*)(SHRuntime *, SHLegacyValue *, uint32_t, uint32_t),
+        _jit_call_builtin);
+  }
   HWReg hwRes = getOrAllocFRInAnyReg(frRes, false, HWReg::gpX(0));
   movHWFromHW<false>(hwRes, HWReg::gpX(0));
   frUpdatedWithHW(frRes, hwRes);
