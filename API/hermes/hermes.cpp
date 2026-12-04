@@ -299,7 +299,8 @@ class HermesRuntimeImpl final : public HermesRuntime,
                                 private IHermesTestHelpers,
                                 private InstallHermesFatalErrorHandler,
                                 private jsi::Instrumentation,
-                                public ISetEventLoopControl
+                                public ISetEventLoopControl,
+                                public jsi::IValueOwnership
 #ifdef JSI_UNSTABLE
     ,
                                 public jsi::ISerialization,
@@ -758,6 +759,8 @@ class HermesRuntimeImpl final : public HermesRuntime,
       std::string sourceURL);
 
   ICast *castInterface(const jsi::UUID &interfaceUUID) override;
+
+  bool isOwnValue(const jsi::Value &value) override;
 
 #ifdef JSI_UNSTABLE
   std::shared_ptr<jsi::Serialized> serialize(const jsi::Value &value) override;
@@ -1751,6 +1754,8 @@ jsi::ICast *HermesRuntimeImpl::castInterface(const jsi::UUID &interfaceUUID) {
 #endif
   else if (interfaceUUID == ISetEventLoopControl::uuid) {
     return static_cast<ISetEventLoopControl *>(this);
+  } else if (interfaceUUID == jsi::IValueOwnership::uuid) {
+    return static_cast<jsi::IValueOwnership *>(this);
   }
   return nullptr;
 }
@@ -2497,6 +2502,14 @@ std::string HermesRuntimeImpl::utf8FromStringView(vm::StringView view) {
   ::hermes::convertUTF16ToUTF8WithReplacements(
       ret, llvh::ArrayRef{view.castToChar16Ptr(), view.length()});
   return ret;
+}
+
+bool HermesRuntimeImpl::isOwnValue(const jsi::Value &value) {
+  if (!value.isSymbol() && !value.isBigInt() && !value.isString() &&
+      !value.isObject()) {
+    return true;
+  }
+  return hermesValues_.containsAddress(getPointerValue(value));
 }
 
 vm::UTF16Ref HermesRuntimeImpl::utf16FromErrorWhat(
