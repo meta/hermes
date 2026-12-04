@@ -2523,7 +2523,9 @@ void Emitter::emitPutByIdInlineTier(
     uint16_t clazzID,
     SlotIndex slot,
     uint8_t cacheIdx,
+    bool addSite,
     const asmjit::Label &helperLab) {
+  assert((clazzID || addSite) && "nothing to emit");
   // Both operands are already synced to the frame by the caller, so any temp
   // holding another FR is dead weight here.
   freeAllFRTempExcept(frTarget);
@@ -2570,11 +2572,19 @@ void Emitter::emitPutByIdInlineTier(
   // xLoc is the pointer to the object.
   emit_sh_ljs_get_pointer(a, xLoc, xTarget);
 
+  if (!clazzID) {
+    // A site that has only added the property so far.
+    emitPutByIdAddThunkCall(xLoc, xValue, cacheIdx, helperLab);
+    return;
+  }
+
   // xTemp1 is the object's hidden class, still compressed: the cache tier
   // compares it in that form.
   emit_load_cp(a, xTemp1, a64::Mem(xLoc, offsetof(SHJSObject, clazz)));
 
   asmjit::Label storeLab = a.newLabel();
+  // Where a class that neither tier matches goes.
+  asmjit::Label addLab = addSite ? a.newLabel() : helperLab;
 
   if (clazzID) {
     comment("// Put to object specialization");
@@ -2640,7 +2650,7 @@ void Emitter::emitPutByIdInlineTier(
     a.cmp(xTemp1.w(), xScratch.w());
   else
     a.cmp(xTemp1, xScratch);
-  a.b_ne(helperLab);
+  a.b_ne(addLab);
   // xTemp2 = the cached slot, the low byte of slotAndAddCacheIndex
   // (WritePropertyCacheEntry::getSlot()).
   static_assert(
@@ -2692,6 +2702,16 @@ void Emitter::emitPutByIdInlineTier(
 #else
   emitSafeStoreOrSlow(xLoc, xValue, xValue, xTemp1, xTemp2, helperLab);
 #endif
+
+  if (addSite) {
+    // The store is done: skip the add, which the class mismatch above
+    // reaches with xLoc still the object.
+    asmjit::Label doneLab = a.newLabel();
+    a.b(doneLab);
+    a.bind(addLab);
+    emitPutByIdAddThunkCall(xLoc, xValue, cacheIdx, helperLab);
+    a.bind(doneLab);
+  }
 }
 #endif // HERMES_JIT_INLINE_SAFE_STORE
 
@@ -2716,7 +2736,6 @@ void Emitter::putByIdImpl(
   // storage capacity for JIT's cached add property fast path.
   // Ensure this by making sure that objects will be turned into dictionary
   // mode before leaving the single young gen segment.
-  // TODO: Actually implement the fast path. This assert just keeps it possible.
   static_assert(
       HiddenClass::kDictionaryThreshold <
           JSObject::maxYoungGenAllocationPropCount(),
@@ -2737,10 +2756,14 @@ void Emitter::putByIdImpl(
   // passed to the helper, which handles every other case.
   uint16_t clazzID = 0;
   SlotIndex slot = 0;
+  // Whether the site has cached a property add: then the add thunk goes
+  // ahead of the helper call too.
+  bool addSite = false;
   if (cacheIdx != hbc::PROPERTY_CACHING_DISABLED) {
     WritePropertyCacheEntry *cacheEntry =
         codeBlock_->getWriteCacheEntry(cacheIdx);
     slot = cacheEntry->getSlot();
+    addSite = cacheEntry->hasAddCacheIndex();
     HiddenClass *cachedClazz =
         cacheEntry->clazz.get(runtime_, runtime_.getHeap());
     // A valid cache index with no cached class is a site a recompile can
@@ -2767,11 +2790,11 @@ void Emitter::putByIdImpl(
   syncToFrame(frValue);
 
 #if HERMES_JIT_INLINE_SAFE_STORE
-  if (clazzID) {
+  if (clazzID || addSite) {
     helperLab = a.newLabel();
     contLab = a.newLabel();
     emitPutByIdInlineTier(
-        frTarget, frValue, clazzID, slot, cacheIdx, helperLab);
+        frTarget, frValue, clazzID, slot, cacheIdx, addSite, helperLab);
     // Falling out of the inline tier means the store is done.
     a.b(contLab);
     a.bind(helperLab);

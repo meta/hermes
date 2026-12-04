@@ -440,6 +440,63 @@ struct RuntimeOffsets {
   static constexpr uint32_t identifierTableLookupEntryStrPrim =
       offsetof(IdentifierTable::LookupEntry, strPrim_);
 
+  /// \name The cached property add.
+  ///
+  /// What the PutById add thunk (Emitter::emitPutByIdAddThunk()) reads to
+  /// do what _jit_put_by_id() does on an AddPropertyCacheEntry hit.
+  /// @{
+
+  /// Offset in a RuntimeModule of the pointer to its array of
+  /// AddPropertyCacheEntry. The array moves when it grows, so emitted code
+  /// loads the pointer every time.
+  static constexpr uint32_t runtimeModuleAddCacheEntries =
+      offsetof(RuntimeModule, addCacheEntries_) +
+      TransparentConservativeVector<AddPropertyCacheEntry>::dataPointerOffset();
+  static constexpr uint32_t addCacheEntrySize = sizeof(AddPropertyCacheEntry);
+  static constexpr uint32_t addCacheStartClazz =
+      offsetof(AddPropertyCacheEntry, startClazz);
+  static constexpr uint32_t addCacheResultClazz =
+      offsetof(AddPropertyCacheEntry, resultClazz);
+  static constexpr uint32_t addCacheParent =
+      offsetof(AddPropertyCacheEntry, parent);
+  static constexpr uint32_t addCacheParentEpochAndSlot =
+      offsetof(AddPropertyCacheEntry, _parentEpochAndSlot);
+  static_assert(
+      sizeof(AddPropertyCacheEntry::startClazz) ==
+              sizeof(SHCompressedPointerRawType) &&
+          sizeof(AddPropertyCacheEntry::resultClazz) ==
+              sizeof(SHCompressedPointerRawType) &&
+          sizeof(AddPropertyCacheEntry::parent) ==
+              sizeof(SHCompressedPointerRawType),
+      "the entry's three references are compressed pointers");
+  static_assert(
+      sizeof(AddPropertyCacheEntry::_parentEpochAndSlot) == 4,
+      "the epoch and the slot share a 32-bit word");
+  /// The entry keeps the slot in the low byte of that word and the low
+  /// kAddCacheParentEpochMask bits of the parent cache epoch above it.
+  static constexpr uint32_t kAddCacheParentEpochMask =
+      AddPropertyCacheEntry::kMaxParentEpoch;
+  static_assert(
+      kAddCacheParentEpochMask == 0xFFFFFF,
+      "the epoch is the word shifted right by the slot's eight bits");
+
+  /// Bit mask, within a HiddenClass's 16-bit ClassFlags word, of
+  /// isCachedUsingEpoch. A function for the reason given at
+  /// classFlagsFastArrayMask().
+  static uint32_t classFlagsCachedUsingEpochMask() {
+    ClassFlags f;
+    f.isCachedUsingEpoch = 1;
+    return f._flags;
+  }
+
+  /// A property storage's capacity is what fits in its cell after the
+  /// header, which ends where its first element starts.
+  static_assert(
+      ArrayStorageSmall::allocationSize(0) ==
+          offsetof(SHArrayStorageSmall, storage),
+      "the elements start right after the ArrayStorageSmall header");
+  /// @}
+
   static constexpr uint32_t runtimeJitCounters =
       offsetof(Runtime, jitContext_.counters_);
 

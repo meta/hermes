@@ -441,6 +441,9 @@ class Emitter {
   asmjit::Label returnLabel_{};
 
 #if HERMES_JIT_INLINE_SAFE_STORE
+  /// The label of this function's PutById add thunk, valid once a site has
+  /// called it. See emitPutByIdAddThunkCall().
+  asmjit::Label putAddThunkLab_{};
   /// The label of this function's store thunk, valid once a store site has
   /// called it. See emitStoreHVThunkCall().
   asmjit::Label storeThunkHVLab_{};
@@ -1754,6 +1757,40 @@ class Emitter {
   /// address; xScratch2, the value.
   void emitStoreHVThunk();
 
+  /// Emit the cached property add of a PutById site: a call to the
+  /// function's add thunk, emitted once after the slow paths by
+  /// emitPutByIdAddThunk(), and a branch to \p helperLab if it declines,
+  /// with nothing changed. Falling through means the property was added.
+  ///
+  /// The thunk does what _jit_put_by_id() does on a hit of the site's
+  /// AddPropertyCacheEntry: the object's class is the entry's start class,
+  /// the result class is still alive, and the parent cache epoch and the
+  /// parent are the ones the entry recorded. It handles the case that
+  /// needs neither a write barrier nor a larger property storage: a young
+  /// object, a start class not cached by epoch (JSObject::updateClass()
+  /// bumps the epoch for one), and a slot that is direct or within the
+  /// capacity of a young property storage. While the old generation is
+  /// being marked it runs the weak read barrier of the result class itself.
+  /// Under boxed doubles it boxes a double that needs it in the young
+  /// generation, and declines when that is full.
+  ///
+  /// For a site at which every FR is synced and no temp is live: the thunk
+  /// uses the temps, xScratch, xScratch2 and x30.
+  /// \param objPtr the object, as a pointer.
+  /// \param value the value, as a HermesValue.
+  /// \param cacheIdx the site's write cache index.
+  void emitPutByIdAddThunkCall(
+      const a64::GpX &objPtr,
+      const a64::GpX &value,
+      uint8_t cacheIdx,
+      const asmjit::Label &helperLab);
+
+  /// Emit the PutById add thunk, if a site called it. In: xScratch, the
+  /// object; xScratch2, the value; x0, the byte offset of the site's entry
+  /// in the write property cache. Out: Z set if the property was added,
+  /// clear to decline.
+  void emitPutByIdAddThunk();
+
   /// Emit the snapshot write barrier for a store into the slot at \p loc,
   /// HadesGC::snapshotWriteBarrierInternal(): the slot's contents, if they
   /// are a pointer to a cell outside the young generation, are appended to
@@ -1822,17 +1859,22 @@ class Emitter {
   /// used is free again and no FR is registered in one, so the helper call
   /// that follows is safe (see the free-after-call invariant in doc/JIT.md).
   ///
-  /// \param clazzID the lazy JIT id of the cached hidden class, or 0 to emit
-  ///   the write cache tier alone.
+  /// \param clazzID the lazy JIT id of the cached hidden class, or 0 when
+  ///   there is none to specialize on: \p addSite must then be set.
   /// \param slot the cached slot index; unused when \p clazzID is 0.
   /// \param cacheIdx the site's write cache index; must not be
   ///   PROPERTY_CACHING_DISABLED.
+  /// \param addSite whether the site has cached a property add. A class
+  ///   that no tier matches then goes to the add thunk
+  ///   (emitPutByIdAddThunkCall()) before \p helperLab, and with a zero
+  ///   \p clazzID the add is all that is emitted.
   void emitPutByIdInlineTier(
       FR frTarget,
       FR frValue,
       uint16_t clazzID,
       SlotIndex slot,
       uint8_t cacheIdx,
+      bool addSite,
       const asmjit::Label &helperLab);
 
   /// Emit the PutByVal inline fast array store: a chain of guards that the

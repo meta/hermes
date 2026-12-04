@@ -744,6 +744,250 @@ void Emitter::emitStoreHVThunk() {
   a.br(xScratch);
 }
 
+void Emitter::emitPutByIdAddThunkCall(
+    const a64::GpX &objPtr,
+    const a64::GpX &value,
+    uint8_t cacheIdx,
+    const asmjit::Label &helperLab) {
+  comment("// Cached property add");
+  if (!putAddThunkLab_.isValid())
+    putAddThunkLab_ = a.newNamedLabel("PUT_ADD");
+  // The operands move first: either may be in x0.
+  a.mov(xScratch, objPtr);
+  a.mov(xScratch2, value);
+  a.mov(a64::w0, (uint32_t)(sizeof(SHWritePropertyCacheEntry) * cacheIdx));
+  // The prologue saved x30, and nothing keeps a value in it.
+  a.bl(putAddThunkLab_);
+  a.b_ne(helperLab);
+}
+
+void Emitter::emitPutByIdAddThunk() {
+  if (!putAddThunkLab_.isValid())
+    return;
+  comment("// PutById add thunk");
+  a.bind(putAddThunkLab_);
+
+  // The caller has no live temp, so they are free here. The operands move
+  // out of the scratch registers, which the loads below need.
+  const a64::GpX entry = a64::x0;
+  const a64::GpX obj = a64::x1;
+  const a64::GpX value = a64::x2;
+  const a64::GpX clazz = a64::x3;
+  const a64::GpX result = a64::x4;
+  const a64::GpX slot = a64::x5;
+  const a64::GpX t = a64::x6;
+  const a64::GpX storage = a64::x7;
+  const a64::GpX loc = a64::x8;
+#ifdef HERMESVM_BOXED_DOUBLES
+  // The box allocation calls out in ASan builds, with x0-x15 saved.
+  const a64::GpX ret = a64::x15;
+  a.mov(ret, a64::x30);
+#else
+  const a64::GpX ret = a64::x30;
+#endif
+  a.mov(obj, xScratch);
+  a.mov(value, xScratch2);
+
+  asmjit::Label failLab = a.newLabel();
+  asmjit::Label indirectLab = a.newLabel();
+  asmjit::Label storeLab = a.newLabel();
+  asmjit::Label noBarrierLab = a.newLabel();
+  asmjit::Label noSizeLab = a.newLabel();
+
+  assert(
+      a64::Utils::isLogicalImm(kSegmentMask, 64) &&
+      "the segment mask must encode as a logical immediate");
+
+  // entry = the site's write cache entry; slot = the index of its add
+  // cache entry, which is above the slot byte
+  // (WritePropertyCacheEntry::getAddCacheIndex()). Index 0 is an entry that
+  // is never filled in, so its null start class matches no object.
+  static_assert(
+      WritePropertyCacheEntry::kSlotMask == 0xff,
+      "the add cache index is the word shifted right by the slot's byte");
+  a.ldr(xScratch, a64::Mem(roDataLabel_, roOfsWritePropertyCachePtr_));
+  a.add(entry, entry, xScratch);
+  a.ldr(
+      slot.w(),
+      a64::Mem(
+          entry, offsetof(SHWritePropertyCacheEntry, slotAndAddCacheIndex)));
+  a.lsr(slot.w(), slot.w(), 8);
+  // entry = the add cache entry.
+  loadBits64InGp(
+      entry,
+      (uint64_t)codeBlock_->getRuntimeModule() +
+          RuntimeOffsets::runtimeModuleAddCacheEntries,
+      "add cache entries");
+  a.ldr(entry, a64::Mem(entry));
+  a.mov(t.w(), RuntimeOffsets::addCacheEntrySize);
+  a.umaddl(entry, slot.w(), t.w(), entry);
+
+  // The object's class must be the start class. A compressed pointer loads
+  // zero-extended, so the compares are of whole registers.
+  emit_load_cp(a, clazz, a64::Mem(obj, offsetof(SHJSObject, clazz)));
+  emit_load_cp(a, t, a64::Mem(entry, RuntimeOffsets::addCacheStartClazz));
+  a.cmp(clazz, t);
+  a.b_ne(failLab);
+  // The result class is a weak reference, and may have been cleared.
+  emit_load_cp(a, result, a64::Mem(entry, RuntimeOffsets::addCacheResultClazz));
+  a.cbz(result, failLab);
+  // The parent cache epoch must be the one the entry recorded
+  // (Runtime::getParentCacheEpoch()).
+  a.ldr(slot.w(), a64::Mem(entry, RuntimeOffsets::addCacheParentEpochAndSlot));
+  emit_load_from_base_offset<4>(
+      a, t, xRuntime, xScratch, RuntimeOffsets::runtimeParentCacheEpoch);
+  assert(
+      a64::Utils::isLogicalImm(RuntimeOffsets::kAddCacheParentEpochMask, 32) &&
+      "the epoch mask must encode as a logical immediate");
+  a.and_(t.w(), t.w(), RuntimeOffsets::kAddCacheParentEpochMask);
+  a.lsr(xScratch.w(), slot.w(), 8);
+  a.cmp(xScratch.w(), t.w());
+  a.b_ne(failLab);
+  // So must the parent, which the class holds.
+  emit_sh_cp_decode_non_null(a, clazz);
+  emit_load_cp(a, t, a64::Mem(clazz, RuntimeOffsets::hiddenClassObjectParent));
+  emit_load_cp(a, xScratch, a64::Mem(entry, RuntimeOffsets::addCacheParent));
+  a.cmp(t, xScratch);
+  a.b_ne(failLab);
+  // JSObject::updateClass() bumps the parent cache epoch for an object
+  // whose class is cached by epoch: leave that to the helper.
+  assert(
+      a64::Utils::isLogicalImm(
+          RuntimeOffsets::classFlagsCachedUsingEpochMask(), 32) &&
+      RuntimeOffsets::classFlagsCachedUsingEpochMask() <= 0xFFFF &&
+      "the flag must be one logical immediate in the 16-bit ClassFlags word");
+  a.ldrh(t.w(), a64::Mem(clazz, RuntimeOffsets::hiddenClassFlags));
+  a.tst(t.w(), RuntimeOffsets::classFlagsCachedUsingEpochMask());
+  a.b_ne(failLab);
+  // Only a young object: then neither the class nor the slot needs a write
+  // barrier.
+  a.and_(t, obj, kSegmentMask);
+  a.ldr(xScratch, a64::Mem(xRuntime, RuntimeOffsets::runtimeHadesYGStart));
+  a.cmp(t, xScratch);
+  a.b_ne(failLab);
+
+  // loc = the address of the slot; storage = the property storage to grow
+  // by one, or null for a direct slot.
+  a.and_(slot.w(), slot.w(), 0xff);
+  a.cmp(slot.w(), HERMESVM_DIRECT_PROPERTY_SLOTS);
+  a.b_hs(indirectLab);
+  a.add(loc, obj, slot, a64::lsl(RuntimeOffsets::kLogSmallHermesValueSize));
+  a.add(loc, loc, offsetof(SHJSObjectAndDirectProps, directProps));
+  a.mov(storage, 0);
+  a.b(storeLab);
+
+  a.bind(indirectLab);
+  // As JSObject::addNewOwnPropertyInSlot(): the storage exists, the slot is
+  // the one after its last, and it has room. Storing into an existing
+  // element and growing the storage are the helper's.
+  emit_load_cp(a, storage, a64::Mem(obj, offsetof(SHJSObject, propStorage)));
+  a.cbz(storage, failLab);
+  emit_sh_cp_decode_non_null(a, storage);
+  // A young storage, for the same reason as the object. It is then no large
+  // cell either, so its KindAndSize holds its size.
+  a.and_(t, storage, kSegmentMask);
+  a.ldr(xScratch, a64::Mem(xRuntime, RuntimeOffsets::runtimeHadesYGStart));
+  a.cmp(t, xScratch);
+  a.b_ne(failLab);
+  a.sub(slot.w(), slot.w(), HERMESVM_DIRECT_PROPERTY_SLOTS);
+  a.ldr(t.w(), a64::Mem(storage, offsetof(SHArrayStorageSmall, size)));
+  a.cmp(slot.w(), t.w());
+  a.b_ne(failLab);
+  // The element must end within the cell (ArrayStorageBase::capacity()).
+  static_assert(
+      RuntimeOffsets::kindAndSizeNumSizeBits <= 32,
+      "the size field must fit the 32-bit load below");
+  a.ldr(t.w(), a64::Mem(storage, offsetof(SHGCCell, kindAndSize)));
+  if constexpr (RuntimeOffsets::kindAndSizeNumSizeBits < 32) {
+    constexpr uint32_t kSizeMask =
+        (uint32_t)(((uint64_t)1 << RuntimeOffsets::kindAndSizeNumSizeBits) - 1);
+    assert(
+        a64::Utils::isLogicalImm(kSizeMask, 32) &&
+        "the size mask must encode as a logical immediate");
+    a.and_(t.w(), t.w(), kSizeMask);
+  }
+  a.lsl(loc, slot, RuntimeOffsets::kLogSmallHermesValueSize);
+  a.add(
+      loc,
+      loc,
+      offsetof(SHArrayStorageSmall, storage) +
+          RuntimeOffsets::kSmallHermesValueSize);
+  a.cmp(loc, t);
+  a.b_hi(failLab);
+  a.add(loc, storage, slot, a64::lsl(RuntimeOffsets::kLogSmallHermesValueSize));
+  a.add(loc, loc, offsetof(SHArrayStorageSmall, storage));
+
+  a.bind(storeLab);
+  // Nothing has changed yet, and from here only a full push chunk, the
+  // encode and a full young generation can still decline, each before the
+  // first store.
+  //
+  // Reading a weak reference while the old generation is being marked hands
+  // its cell to the marker (HadesGC::weakRefReadBarrier()), unless it is
+  // young: the same append as the snapshot barrier's.
+  emit_load_from_base_offset<1, true>(
+      a, xScratch, xRuntime, {}, RuntimeOffsets::runtimeHadesOGMarkingBarriers);
+  a.cbz(xScratch.w(), noBarrierLab);
+  static_assert(
+      RuntimeOffsets::runtimeHadesBarrierPushChunk % 8 == 0 &&
+          RuntimeOffsets::runtimeHadesBarrierPushChunk <
+              maxNaturalBaseOffset(8) &&
+          RuntimeOffsets::runtimeHadesBarrierChunkIndex % 4 == 0 &&
+          RuntimeOffsets::runtimeHadesBarrierChunkIndex <
+              maxNaturalBaseOffset(4),
+      "the push chunk and its index must be reachable by unsigned offsets");
+  a.mov(clazz, result);
+  emit_sh_cp_decode_non_null(a, clazz);
+  a.and_(t, clazz, kSegmentMask);
+  a.ldr(xScratch, a64::Mem(xRuntime, RuntimeOffsets::runtimeHadesYGStart));
+  a.cmp(t, xScratch);
+  a.b_eq(noBarrierLab);
+  a.ldr(
+      t.w(), a64::Mem(xRuntime, RuntimeOffsets::runtimeHadesBarrierChunkIndex));
+  a.cmp(t.w(), RuntimeOffsets::kHadesBarrierChunkSize);
+  a.b_hs(failLab);
+  a.add(xScratch, xRuntime, t, a64::lsl(3));
+  a.str(
+      clazz, a64::Mem(xScratch, RuntimeOffsets::runtimeHadesBarrierPushChunk));
+  a.add(t.w(), t.w(), 1);
+  a.str(
+      t.w(), a64::Mem(xRuntime, RuntimeOffsets::runtimeHadesBarrierChunkIndex));
+  a.bind(noBarrierLab);
+
+  // The value, then the storage's size, then the class.
+#ifdef HERMESVM_BOXED_DOUBLES
+  {
+    // clazz, slot and t are dead: they serve the encode and the box.
+    asmjit::Label boxLab = a.newLabel();
+    asmjit::Label storedLab = a.newLabel();
+    emit_shv_encode_or_slow(a, clazz, value, t, failLab, boxLab);
+    emit_store_shv(a, clazz, a64::Mem(loc));
+    a.b(storedLab);
+    a.bind(boxLab);
+    emitBoxDoubleAndStore(
+        loc, value, t, clazz, slot, JitCounter::NumPutByIdBoxes, failLab);
+    a.bind(storedLab);
+  }
+#else
+  a.str(value, a64::Mem(loc));
+#endif
+  a.cbz(storage, noSizeLab);
+  // The slot was the one after the last.
+  a.ldr(t.w(), a64::Mem(storage, offsetof(SHArrayStorageSmall, size)));
+  a.add(t.w(), t.w(), 1);
+  a.str(t.w(), a64::Mem(storage, offsetof(SHArrayStorageSmall, size)));
+  a.bind(noSizeLab);
+  emit_store_cp(a, result, a64::Mem(obj, offsetof(SHJSObject, clazz)));
+  // Z = 1: added.
+  a.cmp(obj, obj);
+  a.ret(ret);
+
+  a.bind(failLab);
+  // Z = 0: decline. The runtime pointer is never null.
+  a.cmp(xRuntime, 0);
+  a.ret(ret);
+}
+
 void Emitter::emitSnapshotBarrierThunks() {
   if (snapshotThunkHVLab_.isValid()) {
     comment("// Snapshot barrier thunk");

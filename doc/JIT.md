@@ -460,6 +460,38 @@ cached-add-transition (checking the RuntimeModule `AddPropertyCacheEntry`,
 parent epoch and parent pointer) and falls back to
 `Interpreter::putByIdSlowPath_RJS`.
 
+A site whose write cache entry has an add cache entry at compile time also
+gets the **cached property add** ahead of the helper
+(`emitPutByIdAddThunkCall`): after a class that no store tier matches, or
+alone when the site has only ever added. It is a call to a thunk emitted
+once per function after the slow paths (`emitPutByIdAddThunk`, label
+`PUT_ADD`), which answers in the zero flag; the site sits where a helper
+call does, with every FR synced and no temp live, so the thunk uses the
+temps. The thunk makes `_jit_put_by_id`'s add checks on the site's
+`AddPropertyCacheEntry` as it is at run time -- the object's class is the
+start class, the result class (a weak reference) is still there, the parent
+cache epoch and the parent are the recorded ones -- and then does
+`JSObject::addNewOwnPropertyInSlot` for the case that needs no write
+barrier and no larger property storage:
+
+- the object is in the young generation, so neither its class nor its slot
+  needs a barrier;
+- its class is not cached by epoch (`JSObject::updateClass` bumps the
+  parent cache epoch for one);
+- the slot is a direct one, or the one after the last element of a young
+  property storage that has room for it (storing into an existing element
+  and growing the storage stay in the helper).
+
+While the old generation is being marked it runs the result class's weak
+read barrier itself, the same append to the marker's push chunk as the
+snapshot barrier. Under boxed doubles it encodes the value and boxes a
+double that needs it in the young generation, declining when that is full.
+Everything is checked before the first store: the value goes in first,
+then the storage's size, then the class. Anything else declines to the
+helper with nothing changed. A constructor's
+`this.x = ...` stores are the case it is for: the helper was 15% of
+RayTrace and 7% of a relay-feed run.
+
 ### Inline allocation
 
 `bumpAllocAndUnpoison` emits a young-gen bump allocation against the Hades
