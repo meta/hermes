@@ -555,6 +555,51 @@ CallResult<PseudoHandle<JSArray>> JSObject::getOwnPropertyKeys(
 
   auto range = getOwnIndexedRange(selfHandle.get(), runtime);
 
+  // The common case: the string keys of an object that has no indexed
+  // elements and no index-like property names, and is not a host object.
+  // Its keys are the names in its hidden class, in the class's order, with
+  // nothing to sort, merge or deduplicate. So the array is created at the
+  // size of the class and filled in place.
+  if (LLVM_LIKELY(
+          range.first == range.second && okFlags.getIncludeNonSymbols() &&
+          !okFlags.getIncludeSymbols() && !selfHandle->isHostObject(runtime) &&
+          !selfHandle->getClass(runtime)->getHasIndexLikeProperties())) {
+    const uint32_t numProps = selfHandle->getClass(runtime)->getNumProperties();
+    auto arrayRes = JSArray::create(runtime, numProps, numProps);
+    if (LLVM_UNLIKELY(arrayRes == ExecutionStatus::EXCEPTION)) {
+      return ExecutionStatus::EXCEPTION;
+    }
+    lv.array = std::move(*arrayRes);
+    lv.clazz = selfHandle->getClass(runtime);
+    uint32_t index = 0;
+    HiddenClass::forEachProperty(
+        lv.clazz,
+        runtime,
+        [&runtime, okFlags, &lv, &index](
+            SymbolID id, NamedPropertyDescriptor desc) {
+          if (desc.flags.privateName || !isPropertyNamePrimitive(id))
+            return;
+          if (!okFlags.getIncludeNonEnumerable() && !desc.flags.enumerable)
+            return;
+          // Materializing the string may allocate, so it comes before the
+          // array is dereferenced.
+          SmallHermesValue shv = okFlags.getKeepSymbols()
+              ? SmallHermesValue::encodeSymbolValue(id)
+              : SmallHermesValue::encodeStringValue(
+                    runtime.getStringPrimFromSymbolID(id), runtime);
+          JSArray::unsafeSetExistingElementAt(*lv.array, runtime, index++, shv);
+        });
+    // The class also holds the names that were skipped.
+    if (LLVM_UNLIKELY(index != numProps)) {
+      auto cr = JSArray::setLength(lv.array, runtime, index, PropOpFlags{});
+      (void)cr;
+      assert(
+          cr != ExecutionStatus::EXCEPTION && *cr &&
+          "JSArray::setLength() failed");
+    }
+    return createPseudoHandle(*lv.array);
+  }
+
   // Estimate the capacity of the output array.  This estimate is only
   // reasonable for the non-symbol case.
   const uint32_t capacity = okFlags.getIncludeNonSymbols()

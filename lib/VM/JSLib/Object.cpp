@@ -503,6 +503,17 @@ CallResult<HermesValue> getOwnPropertyKeysAsStrings(
   } lv;
   LocalsRAII lraii(runtime, &lv);
   lv.array = std::move(*cr);
+  // Only an index is not a string or a symbol yet, and an object with no
+  // indexed elements and no index-like property names has no index among
+  // its keys. A proxy and a host object report keys of their own.
+  if (LLVM_LIKELY(
+          !selfHandle->isProxyObject(runtime) &&
+          !selfHandle->isHostObject(runtime) &&
+          !selfHandle->getClass(runtime)->getHasIndexLikeProperties())) {
+    auto range = JSObject::getOwnIndexedRange(*selfHandle, runtime);
+    if (range.first == range.second)
+      return lv.array.getHermesValue();
+  }
   for (unsigned i = 0, e = lv.array->getEndIndex(); i < e; ++i) {
     lv.prop = lv.array->at(runtime, i).unboxToHV(runtime);
     if (lv.prop->isString() || lv.prop->isSymbol()) {
