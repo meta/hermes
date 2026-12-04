@@ -525,33 +525,39 @@ are the GC roots. Specifics:
 ### Inline write barrier
 
 Both backends store a heap value inline without a helper call. Every such
-store -- the PutById tier, the PutByVal tier, and any future consumer --
-goes through one shared predicate,
-`Emitter::emitSafeStoreOrSlow` (`JitEmitter.h`), which performs the store
-itself only when Hades's write barrier for it is provably a no-op or a
-single card-dirty; every other case jumps to the caller's helper label
-without storing. The design -- the decision sequence, the first-unit
-precondition, the callers' bounds, the encode's per-tag rules and the box
-arm -- is architecture-independent; only instruction selection differs,
-and the two backends' files are comment-for-comment parallel where they
-agree. Full derivation, including the source citations for each fact
-below, is in
-`doc/superpowers/specs/2026-08-27-jit-inline-property-writes.md`.
+store -- the PutById tiers, the PutByVal tier, and any future consumer --
+goes through one shared predicate, `Emitter::emitSafeStoreOrSlow`
+(`JitEmitter.h`), which performs
+the store itself when Hades's write barrier for it is at most an append to
+the marker's push chunk and a card-dirty; every other case jumps to the
+caller's helper label without storing. The design -- the decision
+sequence, the first-unit precondition, the callers' bounds, the encode's
+per-tag rules and the box arm -- is architecture-independent; only
+instruction selection differs, and the two backends' files are
+comment-for-comment parallel where they agree. The derivation of the
+first version, which declined every store while marking or compacting,
+is in `doc/superpowers/specs/2026-08-27-jit-inline-property-writes.md`,
+with the source citations for the facts below.
 
 **The decision sequence**, given `loc` (slot address) and `value` (the
 64-bit HermesValue) in registers:
 
     segLoc = loc & ~(kSegmentUnitSize - 1)
     if (segLoc == runtime.heap_.youngGen_.lowLim_)      → STORE
-    if (runtime.heap_.ogMarkingBarriers_ != 0)          → HELPER
-    if (compactee active)                               → HELPER
     if (word at segLoc+4 (shiftedSegmentSize) != 1)      → HELPER
+    if (segLoc == compactee start)                       → HELPER
+    if (runtime.heap_.ogMarkingBarriers_ != 0)
+      old = *loc                                         (snapshot barrier)
+      if (old is a symbol)                               → HELPER
+      if (old is a pointer outside the young generation)
+        if (barrierChunkIndex_ == kBarrierChunkSize)     → HELPER
+        barrierPushChunk_[barrierChunkIndex_++] = old
   STORE:
     shv = encode(value)                                  (boxed doubles only;
                                                           needs a box → BOX)
     store shv
     if (segLoc is young)                                 → done
-    if (value is a young pointer)
+    if (value is a pointer into the young generation or the compactee)
       card byte at segLoc + ((loc - segLoc) >> 9) = 1   (dirty)
     done
   BOX:                                                   (boxed doubles only)
@@ -561,16 +567,61 @@ below, is in
     if (segLoc is old)
       card byte at segLoc + ((loc - segLoc) >> 9) = 1   (dirty)
 
-That is: a young-generation target needs no barrier at all; a marking
-collection in progress or a compaction in progress both need the full C++
-barrier; and a segment whose card array is not the inline one (see below)
-cannot be dirtied by this code. Otherwise the store happens, and the card
-is dirtied exactly when the stored value is a young pointer -- which a box
-always is. Only the structural guards and the barrier checks precede the
-encode; the RawHV32 rejection is inside the encode, and the
-young-generation-full fallback branches from the bump. Every decline
-precedes the slot store and the publication of a successful allocation,
-so nothing is stored, and no box is left allocated, before a decline.
+That is: a young-generation target needs no barrier at all; a segment
+whose card array is not the inline one (see below) cannot be dirtied by
+this code; and a store into the segment being compacted needs the full
+C++ barrier. Otherwise the store happens, after the snapshot barrier if
+the old generation is being marked, and the card is dirtied exactly when
+the stored value is a pointer into the young generation -- which a box
+always is -- or into the compactee. Every decline precedes the slot store
+and the publication of a successful allocation, so nothing is stored, and
+no box is left allocated, before a decline.
+
+Marking and compaction do not decline, because on allocation-heavy code
+they are the common case: `ogMarkingBarriers_` stays set from the young
+collection that starts a marking to the one that completes it, which on
+the React benchmarks is most of the run.
+
+- The snapshot barrier is `HadesGC::snapshotWriteBarrierInternal`: the
+  append is `HadesGC::barrierEnqueue` without its full-chunk path. Only
+  the mutator touches the chunk and its index, without a lock.
+  `RuntimeOffsets` derives both offsets through `HadesGC::markState_`,
+  which is engaged whenever `ogMarkingBarriers_` is set.
+- The barrier's code is a thunk, emitted once per function after the slow
+  paths (`emitSnapshotBarrierThunks`, labels `SNAPSHOT_HV` and, for a
+  SmallHermesValue slot under boxed doubles, `SNAPSHOT_SHV`). A store
+  site (`emitSnapshotBarrierCall`) loads the slot's old contents into the
+  scratch register, skips the barrier if they are a number, undefined,
+  null or a boolean, and otherwise calls the thunk, which answers in the
+  zero flag: set to store, clear to decline. The thunk preserves every
+  allocatable register (x86-64 saves `rax` around it; arm64 works in
+  `x16` and `x17`), so the site's registers stay live across the call.
+  Emitted at every site instead, the barrier is 14 to 19 instructions.
+- `relocationWriteBarrier` dirties the card for a pointer into the
+  compactee from outside it. The predicate declines a target inside the
+  compactee and otherwise compares the stored pointer's segment with the
+  compactee's start as well as the young generation's. With no compactee
+  the field holds a value that is no segment's start, so neither compare
+  matches.
+- In the default heap-value mode nothing declines after the snapshot.
+  Under boxed doubles the encode's rejections and a full young generation
+  can still decline after a cell was appended; the helper then appends it
+  again, and the marker marks it once.
+- `Emitter::emitSafeStoreHVOrSlow` is the same predicate for a slot that
+  holds a whole HermesValue in every heap-value mode. In the default
+  mode `emitSafeStoreOrSlow` is that function.
+- `emitPutByIdInlineTier` follows the specialization with a write cache
+  tier: on a class mismatch it compares the object's class with the
+  site's `WritePropertyCacheEntry` as it is when the store runs and takes
+  the slot from the entry, the comparison `_jit_put_by_id` makes. It
+  serves a site whose class changed after the compile. A site whose cache
+  is cold at compile time still gets the helper call alone, so that its
+  declines lead to a recompile as before.
+- arm64 loads each runtime word it tests into `x16`; x86-64 compares
+  against memory.
+
+`test/jit/store-snapshot-barrier.js` fails when the snapshot of an old
+pointer is skipped.
 
 **The one non-obvious precondition:** `loc` must lie within the first
 `kSegmentUnitSize` bytes of its segment. The predicate derives the segment
@@ -599,11 +650,12 @@ into emitted code; each fact is pinned by an `offsetof` or a
 `static_assert` -- in `lib/VM/JIT/RuntimeOffsets.h` for most of them, and
 at each backend's emitter use site for the `KindAndSize` size-field width
 (`JitEmitter-property.cpp`) and for the immediate forms that backend's
-instructions can encode (`JitEmitter-internal.cpp`: the compactee
-sentinel's imm32 fit on x86-64; on arm64 the segment mask and the
-inline-representability mask as logical immediates, the sentinel and the
-pointer-tag bias as ADD/SUB immediates, and the two runtime offsets the
-unsigned-offset LDR form reaches) -- so a GC-side change breaks the build
+instructions can encode (`JitEmitter-internal.cpp`: the push chunk's
+size as an imm32 on x86-64; on arm64 the segment mask and the
+inline-representability mask as logical immediates, the pointer-tag bias
+and the push chunk's size as ADD/SUB immediates, and the runtime offsets
+the unsigned-offset LDR and STR forms reach, the push chunk's and its
+index's among them) -- so a GC-side change breaks the build
 instead of silently miscompiling:
 
 - `kSegmentUnitSize` is a power of two;
@@ -621,10 +673,12 @@ instead of silently miscompiling:
 - `kMaxInlineStorage` is at most `FixedSizeHeapSegment::maxSize()` and at
   most `GCCell::maxNormalSize()` (a cell above that bound stores 0, not
   its size, in `KindAndSize`, so the gate must reject 0 too);
-- the young generation's `lowLim_`/`level_`/`effectiveEnd_` offsets, and
-  the compactee's `start` offset and `kInvalidCompacteeStart` sentinel,
-  including that the sentinel value fits the 32-bit immediate form the
-  emitter uses to compare it;
+- the young generation's `lowLim_`/`level_`/`effectiveEnd_` offsets and
+  the compactee's `start` offset;
+- the push chunk is a plain array of `kBarrierChunkSize` cell pointers,
+  its index is 32 bits wide, and `llvh::Optional` keeps `markState_`'s
+  value at its own address (static_asserts on the storage of
+  `Optional<MarkState>` itself);
 - the width of a heap value slot (`kSmallHermesValueSize` and its log,
   which every slot index is scaled by) and, under boxed doubles, everything
   the encode bakes in: `SH_SHV_TAG_BITS` and `SH_SHV_RAW_TYPE_BITS` agreeing

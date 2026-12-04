@@ -66,32 +66,76 @@ print(o.p);
 // CHECK: 19
 
 // SPEC-LABEL:setIndirect:
-// SPEC: // Put to object specialization
+// SPEC: // PutByIdLoose
 //
-// The guard comes first in every mode: the target must be an object, and
-// its hidden class must be the one the write cache recorded, compared by
-// lazy JIT id. It is the tier's first exit, so it is where the helper label
-// gets its name.
+// The guard comes first in every mode: the target must be an object. It is
+// the tiers' first exit, so it is where the helper label gets its name. The
+// specialization then requires the hidden class the write cache recorded at
+// compile time, compared by lazy JIT id.
 // SPEC: sar {{.*}}, 0x30
 // SPEC: cmp {{.*}}, 0xFFFFFFFFFFFFFFFF
 // SPEC-HV64: jne [[SLOW:L[0-9]+]]
 // SPEC-HV32: jne [[SLOW:L[0-9]+]]
 // SPEC-BOXED: jne [[SLOW:L[0-9]+]]
+// SPEC: // Put to object specialization
 // SPEC: movzx {{.*}}, word ptr {{.*}}
 // SPEC: cmp {{.*}}
-// SPEC: jne [[SLOW]]
+// SPEC: jne [[CACHE:L[0-9]+]]
+// SPEC: jmp [[STORE:L[0-9]+]]
 //
-// The barrier predicate. Every exit before the store goes to the helper
-// without storing, or, for a young target, to the store.
-// SPEC: // Inline store with barrier predicate
+// A class other than the specialized one goes to the write cache tier,
+// which compares the object's compressed class with the one in the site's
+// cache entry -- a dword under compressed pointers -- and takes the slot
+// from the entry: a direct slot or, from six up, one in the property
+// storage. Both tiers end at the same store.
+// SPEC: {{^}}[[CACHE]]:
+// SPEC-NEXT: // Write property cache
+// SPEC-HV64: cmp {{.*}}, qword ptr {{.*}}
+// SPEC-HV32: cmp {{.*}}, dword ptr {{.*}}
+// SPEC-BOXED: cmp {{.*}}, qword ptr {{.*}}
+// SPEC: jne [[SLOW]]
+// SPEC: movzx {{.*}}, byte ptr {{.*}}
+// SPEC: cmp {{.*}}, 6
+// SPEC: jae [[INDIRECT:L[0-9]+]]
+// SPEC: jmp [[STORE]]
+// SPEC: {{^}}[[INDIRECT]]:
+// SPEC: {{^}}[[STORE]]:
+//
+// The barrier predicate. A young target goes to the store. A target in a
+// jumbo segment or in the segment being compacted goes to the helper
+// without storing. While the old generation is being marked the snapshot
+// barrier runs first: the slot's old contents are loaded into r11, the
+// backend's non-allocated scratch, and unless they are a number, undefined,
+// null or a boolean -- below the first symbol in HV64, tag 0 under boxed
+// doubles -- the function's snapshot thunk is called. It answers in ZF.
+// SPEC-NEXT: // Inline store with barrier predicate
 // SPEC: and {{.*}}, 0xFFFFFFFFFFC00000
 // SPEC: je [[YOUNG:L[0-9]+]]
-// SPEC: cmp byte ptr {{.*}}, 0
-// SPEC: jne [[SLOW]]
-// SPEC: cmp qword ptr {{.*}}, 1
-// SPEC: jne [[SLOW]]
 // SPEC: cmp word ptr {{.*}}, 1
 // SPEC: jne [[SLOW]]
+// SPEC: cmp {{.*}}, qword ptr [r15+{{[0-9]+}}]
+// SPEC: je [[SLOW]]
+// SPEC: cmp byte ptr {{.*}}, 0
+// SPEC-HV64: je [[NOSNAP:L[0-9]+]]
+// SPEC-HV32: je [[YOUNG]]
+// SPEC-BOXED: je [[YOUNG]]
+// SPEC-NEXT: // Snapshot barrier
+// SPEC-HV64-NEXT: mov r11, qword ptr {{.*}}
+// SPEC-HV64-NEXT: cmp r11, qword ptr [RO_DATA+{{[0-9]+}}]
+// SPEC-HV64-NEXT: jb [[NOSNAP]]
+// SPEC-HV64-NEXT: call SNAPSHOT_HV
+// SPEC-HV64-NEXT: jne [[SLOW]]
+// SPEC-HV64-NEXT: {{^}}[[NOSNAP]]:
+// SPEC-HV32-NEXT: mov r11d, dword ptr {{.*}}
+// SPEC-HV32-NEXT: test r11b, 7
+// SPEC-HV32-NEXT: jz [[YOUNG]]
+// SPEC-HV32-NEXT: call SNAPSHOT_SHV
+// SPEC-HV32-NEXT: jne [[SLOW]]
+// SPEC-BOXED-NEXT: mov r11, qword ptr {{.*}}
+// SPEC-BOXED-NEXT: test r11b, 7
+// SPEC-BOXED-NEXT: jz [[YOUNG]]
+// SPEC-BOXED-NEXT: call SNAPSHOT_SHV
+// SPEC-BOXED-NEXT: jne [[SLOW]]
 //
 // Under boxed doubles the young exit lands on the join, after the last
 // declining check, where the value is encoded into a SmallHermesValue,
@@ -163,6 +207,10 @@ print(o.p);
 // an old target holding a pointer to a young cell needs a card.
 // SPEC: sar {{.*}}, 0x30
 // SPEC: cmp {{.*}}, 0xFFFFFFFFFFFFFFFD
+// The cell's segment is compared with the young generation and with the
+// segment being compacted; a pointer into either needs the card.
+// SPEC: cmp {{.*}}, qword ptr [r15+{{[0-9]+}}]
+// SPEC: cmp {{.*}}, qword ptr [r15+{{[0-9]+}}]
 //
 // Under boxed doubles the inline path then jumps to the card block it
 // shares with the box arm, which follows at once (no counting block without
@@ -208,3 +256,50 @@ print(o.p);
 // And the unchanged helper call the guards fall back to.
 // SPEC: [[SLOW]]:
 // SPEC: call _jit_put_by_id
+//
+// The snapshot thunk, after the slow paths, once for the function. In: r11,
+// the slot's old contents. A symbol declines. A cell outside the young
+// generation is appended to the marker's push chunk, unless the chunk is
+// full, which declines too. Everything else stores. rax is its one
+// temporary, saved around it; ZF is the answer, set to store.
+// SPEC-HV64: {{^}}// Snapshot barrier thunk
+// SPEC-HV64-NEXT: {{^}}SNAPSHOT_HV:
+// SPEC-HV64-NEXT: push rax
+// SPEC-HV64: sar rax, 0x2F
+// SPEC-HV64-NEXT: cmp rax, 0xFFFFFFFFFFFFFFF7
+// SPEC-HV64-NEXT: je [[DECLINE:L[0-9]+]]
+// SPEC-HV64-NEXT: cmp rax, 0xFFFFFFFFFFFFFFFA
+// SPEC-HV64-NEXT: jb [[PASS:L[0-9]+]]
+// SPEC-HV32: {{^}}// Snapshot barrier thunk, SmallHermesValue slot
+// SPEC-HV32-NEXT: {{^}}SNAPSHOT_SHV:
+// SPEC-HV32-NEXT: push rax
+// A SmallHermesValue's tag is its low three bits: 0 is not a pointer, 1 to
+// 4 are, 5 is a symbol.
+// SPEC-HV32: and eax, 7
+// SPEC-HV32-NEXT: jz [[PASS:L[0-9]+]]
+// SPEC-HV32-NEXT: cmp eax, 4
+// SPEC-HV32-NEXT: ja [[DECLINE:L[0-9]+]]
+// SPEC-HV32: add r11, r15
+// SPEC-BOXED: {{^}}// Snapshot barrier thunk, SmallHermesValue slot
+// SPEC-BOXED-NEXT: {{^}}SNAPSHOT_SHV:
+// SPEC-BOXED-NEXT: push rax
+// SPEC-BOXED: and eax, 7
+// SPEC-BOXED-NEXT: jz [[PASS:L[0-9]+]]
+// SPEC-BOXED-NEXT: cmp eax, 4
+// SPEC-BOXED-NEXT: ja [[DECLINE:L[0-9]+]]
+// SPEC: and rax, 0xFFFFFFFFFFC00000
+// SPEC-NEXT: cmp rax, qword ptr [r15+{{[0-9]+}}]
+// SPEC-NEXT: je [[PASS]]
+// SPEC-NEXT: mov eax, dword ptr [r15+{{[0-9]+}}]
+// SPEC-NEXT: cmp eax, 0x80
+// SPEC-NEXT: jae [[DECLINE]]
+// SPEC-NEXT: mov qword ptr [r15+rax*8+{{[0-9]+}}], r11
+// SPEC-NEXT: inc dword ptr [r15+{{[0-9]+}}]
+// SPEC-NEXT: {{^}}[[PASS]]:
+// SPEC-NEXT: cmp rax, rax
+// SPEC-NEXT: pop rax
+// SPEC-NEXT: ret
+// SPEC-NEXT: {{^}}[[DECLINE]]:
+// SPEC-NEXT: test r15, r15
+// SPEC-NEXT: pop rax
+// SPEC-NEXT: ret

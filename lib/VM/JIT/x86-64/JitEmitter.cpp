@@ -550,6 +550,9 @@ void Emitter::leave(llvh::ArrayRef<const asmjit::Label *> exceptionHandlers) {
 
   emitCatchTable(exceptionHandlers);
   emitSlowPaths();
+#if HERMES_JIT_INLINE_SAFE_STORE
+  emitSnapshotBarrierThunks();
+#endif
   emitTypeAssertFailTail();
   emitROData();
 }

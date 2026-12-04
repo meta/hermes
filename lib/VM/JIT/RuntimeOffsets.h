@@ -205,6 +205,56 @@ struct RuntimeOffsets {
   static constexpr uintptr_t kHadesNoCompactee =
       HadesGC::CompacteeState::kInvalidCompacteeStart;
 
+  /// \name The snapshot write barrier's buffer.
+  ///
+  /// While old generation marking runs (runtimeHadesOGMarkingBarriers is
+  /// set), a store into an old slot must first hand the slot's previous
+  /// value, if it is a pointer outside the young generation, to the marker:
+  /// HadesGC::barrierEnqueue() appends it to MarkState::barrierPushChunk_.
+  /// The JIT emits the append inline while the chunk has room. Only the
+  /// mutator touches the chunk and its index, without a lock; the marker
+  /// thread sees the cells only after HadesGC::handleFullBarrierChunk() or
+  /// flushPendingBarrierPushChunk() moves them. HadesGC::markState_ is
+  /// engaged for as long as the flag is set.
+  /// @{
+
+  /// llvh::Optional keeps its value at offset 0: its only member is an
+  /// OptionalStorage, whose first member is the buffer the value is built
+  /// in. The static_asserts after the offsets pin that for markState_'s own
+  /// specialization.
+  static constexpr uint32_t runtimeHadesBarrierPushChunk =
+      offsetof(Runtime, heap_.markState_) +
+      offsetof(HadesGC::MarkState, barrierPushChunk_);
+  static constexpr uint32_t runtimeHadesBarrierChunkIndex =
+      offsetof(Runtime, heap_.markState_) +
+      offsetof(HadesGC::MarkState, barrierChunkIndex_);
+  /// Number of entries in the chunk.
+  static constexpr uint32_t kHadesBarrierChunkSize =
+      HadesGC::MarkState::kBarrierChunkSize;
+  static_assert(
+      sizeof(HadesGC::MarkState::barrierPushChunk_) ==
+          kHadesBarrierChunkSize * sizeof(GCCell *),
+      "the chunk must be a plain array of cell pointers");
+  static_assert(
+      sizeof(HadesGC::MarkState::barrierChunkIndex_) == 4,
+      "the chunk index is read and written as 32 bits");
+  /// The storage of HadesGC::markState_.
+  using MarkStateStorage = llvh::optional_detail::OptionalStorage<
+      HadesGC::MarkState,
+      llvh::isPodLike<HadesGC::MarkState>::value>;
+  static_assert(
+      (std::is_same<
+          decltype(HadesGC::markState_),
+          llvh::Optional<HadesGC::MarkState>>::value),
+      "HadesGC::markState_ must be the Optional checked below");
+  static_assert(
+      offsetof(MarkStateStorage, storage.buffer) == 0,
+      "HadesGC::markState_'s value must start at its storage's address");
+  static_assert(
+      sizeof(llvh::Optional<HadesGC::MarkState>) == sizeof(MarkStateStorage),
+      "the storage must be all there is to HadesGC::markState_");
+  /// @}
+
   using SegmentContents = AlignedHeapSegment::Contents;
 
   /// Size and alignment of a heap segment unit. A pointer into a unit-sized

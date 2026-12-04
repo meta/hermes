@@ -489,6 +489,311 @@ asmjit::Error OurLogger::_log(const char *data, size_t size) noexcept {
 #endif
 
 #if HERMES_JIT_INLINE_SAFE_STORE
+// The 64-bit runtime words the store predicate tests are loaded with LDR's
+// unsigned-offset form, whose immediate is a 12-bit multiple of the access
+// width. Both offsets are well inside that today (2136 and 5416), but they
+// are offsetof()s into Runtime, which grows: pin them so that outgrowing the
+// encoding breaks the build rather than making every JIT compilation fail at
+// emission time.
+static_assert(
+    RuntimeOffsets::runtimeHadesYGStart % 8 == 0 &&
+        RuntimeOffsets::runtimeHadesYGStart < kMaxInlineBaseOffset,
+    "the young-gen start must be reachable by an unsigned-offset LDR");
+static_assert(
+    RuntimeOffsets::runtimeHadesCompacteeStart % 8 == 0 &&
+        RuntimeOffsets::runtimeHadesCompacteeStart < kMaxInlineBaseOffset,
+    "the compactee start must be reachable by an unsigned-offset LDR");
+
+/// The mask that turns a pointer into the start of its segment. A power of
+/// two minus one inverted is a run of ones, which is exactly the shape of an
+/// AArch64 logical immediate, so an AND with it needs no scratch register.
+static constexpr uint64_t kSegmentMask =
+    ~(uint64_t)(RuntimeOffsets::kSegmentUnitSize - 1);
+
+void Emitter::emitSnapshotBarrierCall(
+    const a64::GpX &loc,
+    bool slotIsSHV,
+    const asmjit::Label &skipLab,
+    const asmjit::Label &slowLab) {
+  comment("// Snapshot barrier");
+  asmjit::Label *thunkLab = &snapshotThunkHVLab_;
+  const char *name = "SNAPSHOT_HV";
+  // Old contents that are a number, undefined, null or a boolean need no
+  // barrier, and are the common case: test for them here, without the call.
+#ifdef HERMESVM_BOXED_DOUBLES
+  if (slotIsSHV) {
+    thunkLab = &snapshotThunkSHVLab_;
+    name = "SNAPSHOT_SHV";
+    emit_load_shv(a, xScratch, a64::Mem(loc));
+    // Tag 0 is a compressed HermesValue64: no pointer, no symbol.
+    static_assert(
+        (uint32_t)HermesValue32::Tag::CompressedHV64 == 0,
+        "the compressed-HV64 tag must be zero");
+    a.tst(xScratch, ((uint64_t)1 << RuntimeOffsets::kShvTagBits) - 1);
+    a.b_eq(skipLab);
+  } else
+#endif
+  {
+    (void)slotIsSHV;
+    // Unsigned, every extended tag below the symbol's is none of a symbol
+    // and the pointers, whose extended tags are the highest.
+    static_assert(
+        (int)HVETag_Symbol < 0 && (int)HVETag_Symbol < (int)HVETag_Str1,
+        "the symbol and pointer extended tags are the top of the range");
+    a.ldr(xScratch, a64::Mem(loc));
+    emit_sh_ljs_is_symbol(a, xScratch2, xScratch);
+    a.b_lo(skipLab);
+  }
+  if (!thunkLab->isValid())
+    *thunkLab = a.newNamedLabel(name);
+  // The prologue saved x30, and nothing keeps a value in it.
+  a.bl(*thunkLab);
+  a.b_ne(slowLab);
+}
+
+void Emitter::emitSnapshotBarrierThunk(bool slotIsSHV) {
+  // The chunk and its index are addressed off xRuntime with the
+  // unsigned-offset forms, so that the thunk needs no register beyond the
+  // two scratch ones.
+  static_assert(
+      RuntimeOffsets::runtimeHadesBarrierPushChunk % 8 == 0 &&
+          RuntimeOffsets::runtimeHadesBarrierPushChunk <
+              maxNaturalBaseOffset(8),
+      "the push chunk must be reachable by an unsigned-offset STR");
+  static_assert(
+      RuntimeOffsets::runtimeHadesBarrierChunkIndex % 4 == 0 &&
+          RuntimeOffsets::runtimeHadesBarrierChunkIndex <
+              maxNaturalBaseOffset(4),
+      "the chunk index must be reachable by an unsigned-offset LDR");
+  static_assert(
+      RuntimeOffsets::kHadesBarrierChunkSize < 4096,
+      "the chunk size must encode as a compare immediate");
+  assert(
+      a64::Utils::isLogicalImm(kSegmentMask, 64) &&
+      "the segment mask must encode as a logical immediate");
+
+  asmjit::Label storeLab = a.newLabel();
+  asmjit::Label declineLab = a.newLabel();
+
+#ifdef HERMESVM_BOXED_DOUBLES
+  if (slotIsSHV) {
+    static_assert(
+        (uint32_t)HermesValue32::Tag::CompressedHV64 == 0 &&
+            (uint32_t)HermesValue32::Tag::FirstPointer == 1 &&
+            (uint32_t)HermesValue32::Tag::Symbol ==
+                (uint32_t)HermesValue32::Tag::LastPointer + 1 &&
+            (uint32_t)HermesValue32::Tag::_Last ==
+                (uint32_t)HermesValue32::Tag::Symbol + 1,
+        "tag 0 is not a pointer, the pointer tags follow, then Symbol");
+    constexpr uint64_t kTagMask =
+        ((uint64_t)1 << RuntimeOffsets::kShvTagBits) - 1;
+    assert(
+        a64::Utils::isLogicalImm(kTagMask, 64) &&
+        a64::Utils::isLogicalImm(~kTagMask, 64) &&
+        "the tag mask and its inverse must encode as logical immediates");
+    a.ands(xScratch2, xScratch, kTagMask);
+    // A compressed HermesValue64 is not a pointer.
+    a.b_eq(storeLab);
+    a.cmp(xScratch2, (uint32_t)HermesValue32::Tag::LastPointer);
+    // A symbol.
+    a.b_hi(declineLab);
+    // xScratch = the old cell.
+    a.and_(xScratch, xScratch, ~kTagMask);
+    emit_sh_cp_decode_non_null(a, xScratch);
+  } else
+#endif
+  {
+    (void)slotIsSHV;
+    emit_sh_ljs_is_symbol(a, xScratch2, xScratch);
+    a.b_eq(declineLab);
+    // xScratch2 is the old value's extended tag; the pointer tags are the
+    // highest, so the compare is unsigned, as in
+    // emit_sh_ljs_tag_is_pointer().
+    static_assert(
+        (int)HVETag_Str1 < 0 && (int)HVETag_Str1 == (int)HVTag_FirstPointer * 2,
+        "the pointer extended tags are the top of the range");
+    a.cmn(xScratch2, -(int)HVETag_Str1);
+    a.b_lo(storeLab);
+    // xScratch = the old cell.
+    emit_sh_ljs_get_pointer(a, xScratch, xScratch);
+  }
+
+  // A cell in the young generation is not the marker's concern. The young
+  // generation's start is a segment's start, so the two are in one segment
+  // exactly when they differ in the offset bits alone.
+  a.ldr(xScratch2, a64::Mem(xRuntime, RuntimeOffsets::runtimeHadesYGStart));
+  a.eor(xScratch2, xScratch2, xScratch);
+  a.tst(xScratch2, kSegmentMask);
+  a.b_eq(storeLab);
+  // HadesGC::barrierEnqueue(), while the chunk has room. The 32-bit load
+  // zero-extends the index.
+  a.ldr(
+      xScratch2.w(),
+      a64::Mem(xRuntime, RuntimeOffsets::runtimeHadesBarrierChunkIndex));
+  a.cmp(xScratch2.w(), RuntimeOffsets::kHadesBarrierChunkSize);
+  a.b_hs(declineLab);
+  a.add(xScratch2, xRuntime, xScratch2, a64::lsl(3));
+  a.str(
+      xScratch,
+      a64::Mem(xScratch2, RuntimeOffsets::runtimeHadesBarrierPushChunk));
+  a.ldr(
+      xScratch2.w(),
+      a64::Mem(xRuntime, RuntimeOffsets::runtimeHadesBarrierChunkIndex));
+  a.add(xScratch2.w(), xScratch2.w(), 1);
+  a.str(
+      xScratch2.w(),
+      a64::Mem(xRuntime, RuntimeOffsets::runtimeHadesBarrierChunkIndex));
+
+  a.bind(storeLab);
+  // Z = 1: store.
+  a.cmp(xScratch, xScratch);
+  a.ret(a64::x30);
+
+  a.bind(declineLab);
+  // Z = 0: decline. The runtime pointer is never null.
+  a.cmp(xRuntime, 0);
+  a.ret(a64::x30);
+}
+
+void Emitter::emitSnapshotBarrierThunks() {
+  if (snapshotThunkHVLab_.isValid()) {
+    comment("// Snapshot barrier thunk");
+    a.bind(snapshotThunkHVLab_);
+    emitSnapshotBarrierThunk(/* slotIsSHV */ false);
+  }
+#ifdef HERMESVM_BOXED_DOUBLES
+  if (snapshotThunkSHVLab_.isValid()) {
+    comment("// Snapshot barrier thunk, SmallHermesValue slot");
+    a.bind(snapshotThunkSHVLab_);
+    emitSnapshotBarrierThunk(/* slotIsSHV */ true);
+  }
+#endif
+}
+
+void Emitter::emitSafeStoreHVOrSlow(
+    const a64::GpX &loc,
+    const a64::GpX &value,
+    const a64::GpX &t1,
+    const a64::GpX &t2,
+    const asmjit::Label &slowLab) {
+  assert(t1 != loc && t1 != value && "t1 must not alias loc or value");
+  assert(t2 != loc && t2 != value && "t2 must not alias loc or value");
+  assert(t1 != t2 && "the two temporaries must differ");
+  // Every runtime word tested below is loaded into xScratch rather than
+  // into a temporary: x86-64 can compare against memory and so needs no
+  // register at all for those, while arm64 must load first, and t1 holds
+  // the segment start the card store indexes off.
+  assert(
+      a64::Utils::isLogicalImm(kSegmentMask, 64) &&
+      "the segment mask must encode as a logical immediate");
+
+  comment("// Inline store with barrier predicate");
+
+  asmjit::Label storeLab = a.newLabel();
+  asmjit::Label doneLab = a.newLabel();
+  asmjit::Label youngTargetLab = a.newLabel();
+
+  // t1 = the start of the segment containing the slot.
+  a.and_(t1, loc, kSegmentMask);
+
+  // HadesGC::writeBarrier() step (1): a slot in the young generation never
+  // needs a barrier of any kind. RuntimeOffsets::runtimeHadesYGStart is
+  // loaded rather than baked in because setYoungGen() can swap the segment.
+  a.ldr(xScratch, a64::Mem(xRuntime, RuntimeOffsets::runtimeHadesYGStart));
+  a.cmp(t1, xScratch);
+  a.b_eq(youngTargetLab);
+
+  // The card-dirty store at the bottom writes the segment's INLINE card
+  // status array, which only exists in a segment exactly one unit long; a
+  // jumbo segment keeps its card array out of line and is barriered
+  // through AlignedHeapSegment::dirtyCardForAddressInLargeObj(). Declining
+  // here is what makes the card math valid.
+  //
+  // It is NOT, on its own, what makes this safe for an arbitrary address:
+  // this load only reads SHSegmentInfo when `loc` is inside the first unit
+  // of its segment, which is the precondition documented on the
+  // declaration. A jumbo segment is unit-ALIGNED but several units long,
+  // so for a `loc` further in, `loc & ~(unit-1)` names a later unit and
+  // the halfword below is object payload. Callers bound `loc`: PutById
+  // through WritePropertyCacheEntry::kMaxSlot, array stores through a
+  // storage-size gate. RuntimeOffsets::segmentShiftedSize.
+  a.ldrh(xScratch.w(), a64::Mem(t1, RuntimeOffsets::segmentShiftedSize));
+  a.cmp(xScratch.w(), 1);
+  a.b_ne(slowLab);
+
+  // Step (3), first half: relocationWriteBarrier() dirties no card for a
+  // pointer from the segment being compacted into itself. Rather than
+  // replicate that, decline a store into the compactee. When there is no
+  // compactee the field holds kHadesNoCompactee, which is no segment's
+  // start. RuntimeOffsets::runtimeHadesCompacteeStart.
+  a.ldr(
+      xScratch, a64::Mem(xRuntime, RuntimeOffsets::runtimeHadesCompacteeStart));
+  a.cmp(t1, xScratch);
+  a.b_eq(slowLab);
+
+  // Step (2): if the OG marking barriers are on, the snapshot barrier must
+  // see the slot's OLD value before the store. This is the last test before
+  // the store, so nothing declines after a snapshot.
+  // RuntimeOffsets::runtimeHadesOGMarkingBarriers.
+  emit_load_from_base_offset<1, true>(
+      a, xScratch, xRuntime, {}, RuntimeOffsets::runtimeHadesOGMarkingBarriers);
+  a.cbz(xScratch.w(), storeLab);
+
+  // The snapshot barrier, HadesGC::snapshotWriteBarrierInternal(): the
+  // slot's old value, if it is a pointer outside the young generation, goes
+  // into the marker's push chunk (HadesGC::barrierEnqueue()). An old value
+  // that is a symbol, and a full chunk, go to the helper, before anything
+  // is written. The thunk leaves t1, the target's segment start, alone.
+  emitSnapshotBarrierCall(loc, /* slotIsSHV */ false, storeLab, slowLab);
+
+  // The barrier is now known to be at most a card-dirty. Store.
+  a.bind(storeLab);
+  a.str(value, a64::Mem(loc));
+
+  // relocationWriteBarrier() is only reached for a pointer value.
+  emit_sh_ljs_get_tag(a, t2, value);
+  emit_sh_ljs_tag_is_pointer(a, t2);
+  a.b_lo(doneLab);
+
+  // t2 = the start of the segment containing the pointed-to cell.
+  // relocationWriteBarrier(): an old-to-young pointer needs a card, and so
+  // does a pointer into the segment being compacted (the target is outside
+  // it: a store into the compactee was declined above). Any other old-to-old
+  // pointer does not.
+  asmjit::Label dirtyCardLab = a.newLabel();
+  emit_sh_ljs_get_pointer(a, t2, value);
+  a.and_(t2, t2, kSegmentMask);
+  a.ldr(xScratch, a64::Mem(xRuntime, RuntimeOffsets::runtimeHadesYGStart));
+  a.cmp(t2, xScratch);
+  a.b_eq(dirtyCardLab);
+  a.ldr(
+      xScratch, a64::Mem(xRuntime, RuntimeOffsets::runtimeHadesCompacteeStart));
+  a.cmp(t2, xScratch);
+  a.b_ne(doneLab);
+
+  a.bind(dirtyCardLab);
+  // FixedSizeHeapSegment::dirtyCardForAddress(loc), inline:
+  //   segLoc[(loc - segLoc) >> kLogCardSize] = CardStatus::Dirty
+  // The card array base is the segment start itself, since
+  // RuntimeOffsets::segmentInlineCards is 0, so the store needs no
+  // displacement on top of the base+index addressing. The runtime writes this
+  // byte with a relaxed atomic store, which on arm64 is this same
+  // instruction.
+  static_assert(
+      RuntimeOffsets::segmentInlineCards == 0,
+      "the card store indexes off the segment start with no displacement");
+  a.sub(t2, loc, t1);
+  a.lsr(t2, t2, RuntimeOffsets::kLogCardSize);
+  a.mov(xScratch.w(), RuntimeOffsets::kCardDirty);
+  a.strb(xScratch.w(), a64::Mem(t1, t2));
+  a.b(doneLab);
+
+  a.bind(youngTargetLab);
+  a.str(value, a64::Mem(loc));
+
+  a.bind(doneLab);
+}
+
 #ifdef HERMESVM_BOXED_DOUBLES
 void Emitter::emitSafeStoreOrSlow(
     const a64::GpX &loc,
@@ -510,45 +815,12 @@ void Emitter::emitSafeStoreOrSlow(
   // uses it as a temporary and then recomputes it, and t2 and t3 belong to
   // the encode and the box arm. So nothing is held in xScratch across the
   // box allocation, whose ASan build calls out (see allocInYoung()).
-#else
-void Emitter::emitSafeStoreOrSlow(
-    const a64::GpX &loc,
-    const a64::GpX &shv,
-    const a64::GpX &value,
-    const a64::GpX &t1,
-    const a64::GpX &t2,
-    const asmjit::Label &slowLab) {
-  assert(t1 != loc && t1 != value && "t1 must not alias loc or value");
-  assert(t2 != loc && t2 != value && "t2 must not alias loc or value");
-  assert(t1 != t2 && "the two temporaries must differ");
   assert(
-      shv != loc && shv != t1 && "the encoded value must survive to the store");
-  // In the default heap-value mode a slot holds the HermesValue itself, so
-  // the tiers pass \p value as \p shv. Every runtime word tested below is
-  // loaded into xScratch rather than into a temporary: x86-64 can compare
-  // against memory and so needs no register at all for those, while arm64
-  // must load first, and t1 holds the segment start the card store indexes
-  // off.
-#endif
-
-  // The two 64-bit runtime words below are loaded with LDR's unsigned-offset
-  // form, whose immediate is a 12-bit multiple of the access width. Both
-  // offsets are well inside that today (2136 and 5416), but they are
-  // offsetof()s into Runtime, which grows: pin them so that outgrowing the
-  // encoding breaks the build rather than making every JIT compilation fail
-  // at emission time.
-  static_assert(
-      RuntimeOffsets::runtimeHadesYGStart % 8 == 0 &&
-          RuntimeOffsets::runtimeHadesYGStart < kMaxInlineBaseOffset,
-      "the young-gen start must be reachable by an unsigned-offset LDR");
-  static_assert(
-      RuntimeOffsets::runtimeHadesCompacteeStart % 8 == 0 &&
-          RuntimeOffsets::runtimeHadesCompacteeStart < kMaxInlineBaseOffset,
-      "the compactee start must be reachable by an unsigned-offset LDR");
+      a64::Utils::isLogicalImm(kSegmentMask, 64) &&
+      "the segment mask must encode as a logical immediate");
 
   comment("// Inline store with barrier predicate");
 
-#ifdef HERMESVM_BOXED_DOUBLES
   // A young target skips the barrier checks but not the encode: it jumps to
   // the join, where every path that stores begins.
   asmjit::Label joinLab = a.newLabel();
@@ -558,19 +830,7 @@ void Emitter::emitSafeStoreOrSlow(
   // With -Xjit-emit-counters a full young generation goes through an
   // out-of-line block that counts it; otherwise straight to the helper.
   asmjit::Label slowFullLab = emitCounters_ ? a.newLabel() : slowLab;
-#else
-  asmjit::Label youngTargetLab = a.newLabel();
-#endif
   asmjit::Label doneLab = a.newLabel();
-
-  // The mask that turns a pointer into the start of its segment. A power of
-  // two minus one inverted is a run of ones, which is exactly the shape of an
-  // AArch64 logical immediate, so the AND below needs no scratch register.
-  constexpr uint64_t kSegmentMask =
-      ~(uint64_t)(RuntimeOffsets::kSegmentUnitSize - 1);
-  assert(
-      a64::Utils::isLogicalImm(kSegmentMask, 64) &&
-      "the segment mask must encode as a logical immediate");
 
   // t1 = the start of the segment containing the slot.
   a.and_(t1, loc, kSegmentMask);
@@ -581,26 +841,6 @@ void Emitter::emitSafeStoreOrSlow(
   a.ldr(xScratch, a64::Mem(xRuntime, RuntimeOffsets::runtimeHadesYGStart));
   a.cmp(t1, xScratch);
   a.b_eq(youngTargetLab);
-
-  // Step (2): if the OG marking barriers are on, the snapshot barrier must
-  // read the slot's OLD value, so the store cannot happen here. Testing this
-  // before storing anything is what makes that ordering hold by
-  // construction. RuntimeOffsets::runtimeHadesOGMarkingBarriers.
-  emit_load_from_base_offset<1, true>(
-      a, xScratch, xRuntime, {}, RuntimeOffsets::runtimeHadesOGMarkingBarriers);
-  a.cbnz(xScratch.w(), slowLab);
-
-  // Step (3), first half: relocationWriteBarrier() also dirties a card for a
-  // newly created pointer into the segment being compacted. Rather than
-  // replicate that, decline whenever a compaction is in progress at all.
-  // RuntimeOffsets::runtimeHadesCompacteeStart / kHadesNoCompactee.
-  assert(
-      a64::Utils::isAddSubImm(RuntimeOffsets::kHadesNoCompactee) &&
-      "the no-compactee sentinel must encode as a compare immediate");
-  a.ldr(
-      xScratch, a64::Mem(xRuntime, RuntimeOffsets::runtimeHadesCompacteeStart));
-  a.cmp(xScratch, RuntimeOffsets::kHadesNoCompactee);
-  a.b_ne(slowLab);
 
   // The card-dirty store at the bottom writes the segment's INLINE card
   // status array, which only exists in a segment exactly one unit long; a
@@ -620,7 +860,29 @@ void Emitter::emitSafeStoreOrSlow(
   a.cmp(xScratch.w(), 1);
   a.b_ne(slowLab);
 
-#ifdef HERMESVM_BOXED_DOUBLES
+  // Step (3), first half: relocationWriteBarrier() dirties no card for a
+  // pointer from the segment being compacted into itself. Rather than
+  // replicate that, decline a store into the compactee. When there is no
+  // compactee the field holds kHadesNoCompactee, which is no segment's
+  // start. RuntimeOffsets::runtimeHadesCompacteeStart.
+  a.ldr(
+      xScratch, a64::Mem(xRuntime, RuntimeOffsets::runtimeHadesCompacteeStart));
+  a.cmp(t1, xScratch);
+  a.b_eq(slowLab);
+
+  // Step (2): if the OG marking barriers are on, the snapshot barrier must
+  // see the slot's OLD value before the store: the slot's old value, if it
+  // is a pointer outside the young generation, goes into the marker's push
+  // chunk (HadesGC::barrierEnqueue()). An old value that is a symbol, and a
+  // full chunk, go to the helper, before anything is written. A cell
+  // appended here and then appended again by the helper, when a later test
+  // declines the store, is marked once. The thunk leaves t1 alone.
+  // RuntimeOffsets::runtimeHadesOGMarkingBarriers.
+  emit_load_from_base_offset<1, true>(
+      a, xScratch, xRuntime, {}, RuntimeOffsets::runtimeHadesOGMarkingBarriers);
+  a.cbz(xScratch.w(), joinLab);
+  emitSnapshotBarrierCall(loc, /* slotIsSHV */ true, joinLab, slowLab);
+
   // The join. Live: loc, value and t1, the segment start; t2 and t3 are
   // free, and nothing is live in a vector temp or xScratch, which is
   // what allocInYoung() below needs under ASan. The structural guards and
@@ -639,13 +901,6 @@ void Emitter::emitSafeStoreOrSlow(
   a.ldr(xScratch, a64::Mem(xRuntime, RuntimeOffsets::runtimeHadesYGStart));
   a.cmp(t1, xScratch);
   a.b_eq(doneLab);
-#else
-  // The barrier is now known to be at most a card-dirty. Store. The slot is
-  // one SmallHermesValue wide -- four bytes under compressed pointers, eight
-  // otherwise -- which is why this goes through emit_store_shv() rather than
-  // a bare str.
-  emit_store_shv(a, shv, a64::Mem(loc));
-#endif
 
   // relocationWriteBarrier() is only reached for a pointer value. The test is
   // made on the ORIGINAL HermesValue rather than on what was just stored,
@@ -658,17 +913,22 @@ void Emitter::emitSafeStoreOrSlow(
   emit_sh_ljs_tag_is_pointer(a, t2);
   a.b_lo(doneLab);
 
-  // t2 = the start of the segment containing the pointed-to cell. Only an
-  // old-to-young pointer needs a card; old-to-old does not, and the compactee
-  // cases were declined above. The young-gen start comes back into xScratch,
-  // the same non-allocated scratch the tests above used.
+  // t2 = the start of the segment containing the pointed-to cell.
+  // relocationWriteBarrier(): an old-to-young pointer needs a card, and so
+  // does a pointer into the segment being compacted (the target is outside
+  // it: a store into the compactee was declined above). Any other old-to-old
+  // pointer does not. The runtime words come back into xScratch, the same
+  // non-allocated scratch the tests above used.
   emit_sh_ljs_get_pointer(a, t2, value);
   a.and_(t2, t2, kSegmentMask);
   a.ldr(xScratch, a64::Mem(xRuntime, RuntimeOffsets::runtimeHadesYGStart));
   a.cmp(t2, xScratch);
+  a.b_eq(dirtyCardLab);
+  a.ldr(
+      xScratch, a64::Mem(xRuntime, RuntimeOffsets::runtimeHadesCompacteeStart));
+  a.cmp(t2, xScratch);
   a.b_ne(doneLab);
 
-#ifdef HERMESVM_BOXED_DOUBLES
   a.b(dirtyCardLab);
 
   if (emitCounters_) {
@@ -726,7 +986,6 @@ void Emitter::emitSafeStoreOrSlow(
   a.b_eq(doneLab);
 
   a.bind(dirtyCardLab);
-#endif
 
   // FixedSizeHeapSegment::dirtyCardForAddress(loc), inline:
   //   segLoc[(loc - segLoc) >> kLogCardSize] = CardStatus::Dirty
@@ -742,15 +1001,26 @@ void Emitter::emitSafeStoreOrSlow(
   a.lsr(t2, t2, RuntimeOffsets::kLogCardSize);
   a.mov(xScratch.w(), RuntimeOffsets::kCardDirty);
   a.strb(xScratch.w(), a64::Mem(t1, t2));
-#ifndef HERMESVM_BOXED_DOUBLES
-  a.b(doneLab);
-
-  a.bind(youngTargetLab);
-  emit_store_shv(a, shv, a64::Mem(loc));
-#endif
 
   a.bind(doneLab);
 }
+#else
+void Emitter::emitSafeStoreOrSlow(
+    const a64::GpX &loc,
+    const a64::GpX &shv,
+    const a64::GpX &value,
+    const a64::GpX &t1,
+    const a64::GpX &t2,
+    const asmjit::Label &slowLab) {
+  // In the default heap-value mode a slot holds the HermesValue itself, so
+  // the tiers pass \p value as \p shv.
+  assert(shv == value && "a slot holds the HermesValue itself");
+  static_assert(
+      sizeof(SHGCSmallHermesValue) == sizeof(SHLegacyValue),
+      "a slot holds the HermesValue itself");
+  emitSafeStoreHVOrSlow(loc, value, t1, t2, slowLab);
+}
+#endif
 #endif // HERMES_JIT_INLINE_SAFE_STORE
 
 } // namespace hermes::vm::arm64

@@ -2522,9 +2522,8 @@ void Emitter::emitPutByIdInlineTier(
     FR frValue,
     uint16_t clazzID,
     SlotIndex slot,
+    uint8_t cacheIdx,
     const asmjit::Label &helperLab) {
-  comment("// Put to object specialization");
-
   // Both operands are already synced to the frame by the caller, so any temp
   // holding another FR is dead weight here.
   freeAllFRTempExcept(frTarget);
@@ -2571,35 +2570,113 @@ void Emitter::emitPutByIdInlineTier(
   // xLoc is the pointer to the object.
   emit_sh_ljs_get_pointer(a, xLoc, xTarget);
 
-  // xTemp1 is the hidden class.
+  // xTemp1 is the object's hidden class, still compressed: the cache tier
+  // compares it in that form.
   emit_load_cp(a, xTemp1, a64::Mem(xLoc, offsetof(SHJSObject, clazz)));
-  emit_sh_cp_decode_non_null(a, xTemp1);
-  // xTemp1 = hc->lazyJITId, a zero-extending 16-bit load.
-  a.ldrh(xTemp1.w(), a64::Mem(xTemp1, RuntimeOffsets::hiddenClassLazyJITId));
-  // xScratch holds the id when it is not a compare immediate.
-  emit_cmp_imm32(a, xTemp1.w(), clazzID, xScratch.w());
-  a.b_ne(helperLab);
 
-  // The class matches, so the object has the cached slot as a plain own data
-  // property -- the same conclusion _jit_put_by_id draws from the same
-  // comparison. Turn xLoc into the address of that slot; the arithmetic is
-  // GetByIdImpl::emitLoadFromSlot()'s, one step short of the load.
-  size_t ofs;
-  if (slot < HERMESVM_DIRECT_PROPERTY_SLOTS) {
-    ofs = offsetof(SHJSObjectAndDirectProps, directProps) +
-        (size_t)slot * sizeof(SHGCSmallHermesValue);
-  } else {
-    emit_load_cp(a, xLoc, a64::Mem(xLoc, offsetof(SHJSObject, propStorage)));
-    emit_sh_cp_decode_non_null(a, xLoc);
-    ofs = offsetof(SHArrayStorageSmall, storage) +
-        (size_t)(slot - HERMESVM_DIRECT_PROPERTY_SLOTS) *
-            sizeof(SHGCSmallHermesValue);
+  asmjit::Label storeLab = a.newLabel();
+
+  if (clazzID) {
+    comment("// Put to object specialization");
+    asmjit::Label cacheLab = a.newLabel();
+    // xTemp2 = hc->lazyJITId, a zero-extending 16-bit load. xTemp1 keeps the
+    // compressed class for the write cache tier.
+    a.ldrh(
+        xTemp2.w(),
+        a64::Mem(
+            emit_sh_cp_decode_non_null_preserve_input(a, xTemp2, xTemp1),
+            RuntimeOffsets::hiddenClassLazyJITId));
+    // xScratch holds the id when it is not a compare immediate.
+    emit_cmp_imm32(a, xTemp2.w(), clazzID, xScratch.w());
+    a.b_ne(cacheLab);
+
+    // The class matches, so the object has the cached slot as a plain own
+    // data property -- the same conclusion _jit_put_by_id draws from the
+    // same comparison. Turn xLoc into the address of that slot; the
+    // arithmetic is GetByIdImpl::emitLoadFromSlot()'s, one step short of the
+    // load.
+    size_t ofs;
+    if (slot < HERMESVM_DIRECT_PROPERTY_SLOTS) {
+      ofs = offsetof(SHJSObjectAndDirectProps, directProps) +
+          (size_t)slot * sizeof(SHGCSmallHermesValue);
+    } else {
+      emit_load_cp(a, xLoc, a64::Mem(xLoc, offsetof(SHJSObject, propStorage)));
+      emit_sh_cp_decode_non_null(a, xLoc);
+      ofs = offsetof(SHArrayStorageSmall, storage) +
+          (size_t)(slot - HERMESVM_DIRECT_PROPERTY_SLOTS) *
+              sizeof(SHGCSmallHermesValue);
+    }
+    // WritePropertyCacheEntry::kMaxSlot bounds this at a couple of
+    // kilobytes, so the 24-bit form is more than enough and no scratch
+    // register is needed.
+    assert(ofs <= 0xFFFFFF && "slot offset must fit emit_add_imm_u24()");
+    emit_add_imm_u24(a, xLoc, (uint32_t)ofs);
+    a.b(storeLab);
+    a.bind(cacheLab);
   }
-  // WritePropertyCacheEntry::kMaxSlot bounds this at a couple of kilobytes,
-  // so the 24-bit form is more than enough and no scratch register is needed.
-  assert(ofs <= 0xFFFFFF && "slot offset must fit emit_add_imm_u24()");
-  emit_add_imm_u24(a, xLoc, (uint32_t)ofs);
 
+  // The write cache tier: the class and slot come from the site's cache
+  // entry as it is when the store runs, so it serves a site whose class
+  // changed since the compile. It makes the comparison _jit_put_by_id
+  // makes, on the same two compressed pointers.
+  comment("// Write property cache");
+  asmjit::Label indirectLab = a.newLabel();
+  // xTemp2 points to the start of the write property cache.
+  a.ldr(xTemp2, a64::Mem(roDataLabel_, roOfsWritePropertyCachePtr_));
+  const uint32_t entryOfs =
+      (uint32_t)(sizeof(SHWritePropertyCacheEntry) * cacheIdx);
+  static_assert(
+      sizeof(SHCompressedPointerRawType) == 4 ||
+          sizeof(SHCompressedPointerRawType) == 8,
+      "a compressed pointer is 4 or 8 bytes");
+  // xScratch = the cached class, compressed.
+  emit_load_from_base_offset<sizeof(SHCompressedPointerRawType)>(
+      a,
+      xScratch,
+      xTemp2,
+      xScratch,
+      entryOfs + (uint32_t)offsetof(SHWritePropertyCacheEntry, clazz));
+  if (sizeof(SHCompressedPointerRawType) == 4)
+    a.cmp(xTemp1.w(), xScratch.w());
+  else
+    a.cmp(xTemp1, xScratch);
+  a.b_ne(helperLab);
+  // xTemp2 = the cached slot, the low byte of slotAndAddCacheIndex
+  // (WritePropertyCacheEntry::getSlot()).
+  static_assert(
+      WritePropertyCacheEntry::kSlotMask == 0xff,
+      "the slot is the low byte of _slotAndAddCacheIndex");
+  emit_load_from_base_offset<1>(
+      a,
+      xTemp2,
+      xTemp2,
+      xScratch,
+      entryOfs +
+          (uint32_t)offsetof(SHWritePropertyCacheEntry, slotAndAddCacheIndex));
+  constexpr uint32_t kPropShiftAmt = sizeof(SHGCSmallHermesValue) == 4 ? 2 : 3;
+  a.cmp(xTemp2.w(), HERMESVM_DIRECT_PROPERTY_SLOTS);
+  a.b_hs(indirectLab);
+  a.add(xLoc, xLoc, xTemp2, a64::lsl(kPropShiftAmt));
+  a.add(xLoc, xLoc, offsetof(SHJSObjectAndDirectProps, directProps));
+  a.b(storeLab);
+
+  a.bind(indirectLab);
+  emit_load_cp(a, xLoc, a64::Mem(xLoc, offsetof(SHJSObject, propStorage)));
+  emit_sh_cp_decode_non_null(a, xLoc);
+  a.add(xLoc, xLoc, xTemp2, a64::lsl(kPropShiftAmt));
+  // The slot index still counts the direct slots: take them off.
+  constexpr ssize_t kIndirectOfs =
+      (ssize_t)offsetof(SHArrayStorageSmall, storage) -
+      (ssize_t)(HERMESVM_DIRECT_PROPERTY_SLOTS * sizeof(SHGCSmallHermesValue));
+  static_assert(
+      kIndirectOfs > -4096 && kIndirectOfs < 4096,
+      "the bias must fit an add or sub immediate");
+  if (kIndirectOfs >= 0)
+    a.add(xLoc, xLoc, (uint32_t)kIndirectOfs);
+  else
+    a.sub(xLoc, xLoc, (uint32_t)-kIndirectOfs);
+
+  a.bind(storeLab);
   // Store, if the write barrier for it is a no-op or a card-dirty. Under
   // boxed doubles this also encodes the value, boxing a double that needs
   // it.
@@ -2693,7 +2770,8 @@ void Emitter::putByIdImpl(
   if (clazzID) {
     helperLab = a.newLabel();
     contLab = a.newLabel();
-    emitPutByIdInlineTier(frTarget, frValue, clazzID, slot, helperLab);
+    emitPutByIdInlineTier(
+        frTarget, frValue, clazzID, slot, cacheIdx, helperLab);
     // Falling out of the inline tier means the store is done.
     a.b(contLab);
     a.bind(helperLab);

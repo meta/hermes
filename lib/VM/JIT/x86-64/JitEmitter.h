@@ -471,6 +471,15 @@ class Emitter {
   /// will be in rbx.
   asmjit::Label returnLabel_{};
 
+#if HERMES_JIT_INLINE_SAFE_STORE
+  /// The labels of this function's snapshot barrier thunks, valid once a
+  /// store site has called one. See emitSnapshotBarrierCall().
+  asmjit::Label snapshotThunkHVLab_{};
+#ifdef HERMESVM_BOXED_DOUBLES
+  asmjit::Label snapshotThunkSHVLab_{};
+#endif
+#endif
+
   /// Label to branch to when catching an exception with setjmp.
   /// Invalid if there's no try/catch in the function.
   asmjit::Label catchTableLabel_{};
@@ -1584,11 +1593,12 @@ class Emitter {
 #if HERMES_JIT_INLINE_SAFE_STORE
   /// Emit an inline store of \p value to the heap slot whose address is in
   /// \p loc, performed only when the Hades write barrier for that store is
-  /// provably either a no-op or a single card-dirty. In every other case --
-  /// concurrent marking active, a compaction in progress, or a segment whose
-  /// card array is not the inline one -- nothing is stored and control jumps
-  /// to \p slowLab, whose code is expected to perform the store through the
-  /// runtime, barrier included.
+  /// at most an append to the marker's push chunk and a card-dirty. In every
+  /// other case -- a store into the segment being compacted, a segment whose
+  /// card array is not the inline one, and, while the old generation is
+  /// being marked, an old value that is a symbol or a full push chunk --
+  /// nothing is stored and control jumps to \p slowLab, whose code is
+  /// expected to perform the store through the runtime, barrier included.
   ///
   /// A heap slot holds a SmallHermesValue, not a HermesValue, and under
   /// HERMESVM_BOXED_DOUBLES the two differ. There this function encodes
@@ -1615,16 +1625,25 @@ class Emitter {
   ///     segLoc = loc & ~(kSegmentUnitSize-1)
   ///     if (segLoc == runtime.heap_.youngGen_.lowLim_)  // young target:
   ///       goto store                                    //   no barrier
-  ///     if (runtime.heap_.ogMarkingBarriers_)  goto slow  // snapshot barrier
-  ///     if (compactee active)                  goto slow  // relocation into
-  ///     if (segLoc's size != 1 unit)           goto slow  //   the compactee
+  ///     if (segLoc's size != 1 unit)           goto slow
+  ///     if (segLoc == compactee start)         goto slow  // a store into
+  ///     if (runtime.heap_.ogMarkingBarriers_) {           //   the compactee
+  ///       old = *loc                                      // snapshot barrier
+  ///       if (old is a symbol)                 goto slow
+  ///       if (old is a pointer && old's segment != youngGen lowLim) {
+  ///         if (barrierChunkIndex_ == kBarrierChunkSize)  goto slow
+  ///         barrierPushChunk_[barrierChunkIndex_++] = old
+  ///       }
+  ///     }
   ///   store:
   ///     shv = encode(value)            // boxed doubles; a box: goto box
   ///     *loc = shv
   ///     if (segLoc == youngGen lowLim)  goto done         // young: no card
-  ///     if (value is a pointer &&
-  ///         (value.ptr & ~(kSegmentUnitSize-1)) == youngGen lowLim)
-  ///       segLoc[(loc - segLoc) >> kLogCardSize] = CardStatus::Dirty
+  ///     if (value is a pointer) {
+  ///       segVal = value.ptr & ~(kSegmentUnitSize-1)
+  ///       if (segVal == youngGen lowLim || segVal == compactee start)
+  ///         segLoc[(loc - segLoc) >> kLogCardSize] = CardStatus::Dirty
+  ///     }
   ///     goto done
   ///   box:                             // boxed doubles only
   ///     cell = bump-allocate a BoxedDouble    // young gen full: goto slow
@@ -1634,15 +1653,18 @@ class Emitter {
   ///       segLoc[(loc - segLoc) >> kLogCardSize] = CardStatus::Dirty
   ///   done:
   ///
-  /// The order matters: the snapshot barrier reads the OLD contents of the
-  /// slot, so the marking test has to precede the store. It does, and the
-  /// path that stores is precisely the path on which marking is off, so the
-  /// requirement holds by construction rather than by convention. Every
-  /// decline also precedes the slot store and the publication of a
-  /// successful box allocation: the structural and barrier checks precede
-  /// the encode, the encode's own rejection precedes the box arm, and a full
-  /// young generation branches from the bump before the new level is
-  /// stored. So a box is never allocated and then abandoned.
+  /// The snapshot barrier reads the OLD contents of the slot, so it precedes
+  /// the store. It is HadesGC::snapshotWriteBarrierInternal() with
+  /// barrierEnqueue()'s append, in a thunk the function's store sites call
+  /// (emitSnapshotBarrierCall()); a symbol and a full chunk decline before
+  /// anything is written. With no compactee the compactee start
+  /// holds kHadesNoCompactee, which is no segment's start, so neither
+  /// compare against it matches. In the default heap-value mode nothing
+  /// declines after the snapshot. Under boxed doubles the encode's own
+  /// rejection and a full young generation still can; the helper then
+  /// appends the same cell again, and the marker marks it once. Every
+  /// decline precedes the slot store and the publication of a successful
+  /// box allocation, so a box is never allocated and then abandoned.
   ///
   /// PRECONDITION on \p loc: it must lie within the first kSegmentUnitSize
   /// bytes of its segment. Everything here derives the segment start as
@@ -1684,15 +1706,55 @@ class Emitter {
   ///   increments after its store under -Xjit-emit-counters.
   /// \param slowLab where to jump when the store was NOT performed.
   ///
-  /// EFLAGS are clobbered. In the default heap-value mode nothing else is
-  /// touched and no call is emitted, so no register needs to be synced or
-  /// freed around it. Under boxed doubles the same holds except in two
-  /// cases. With -Xjit-emit-counters, the counting blocks write xScratch
-  /// (and EFLAGS), so no live value may be held in xScratch across this
-  /// function. In ASan builds, the box allocation calls
+  /// EFLAGS and xScratch are clobbered: the snapshot barrier's thunk takes
+  /// the slot's contents in xScratch. In the default heap-value mode nothing
+  /// else is touched and no runtime call is emitted, so no register needs to
+  /// be synced or freed around it. Under boxed doubles the same holds except
+  /// in ASan builds, where the box allocation calls
   /// __asan_unpoison_memory_region with the eight GP temps saved around it
-  /// (bumpAllocAndUnpoison()), so no live value may be held in a vector temp
-  /// or in xScratch.
+  /// (bumpAllocAndUnpoison()), so no live value may be held in a vector
+  /// temp.
+  ///
+  /// emitSafeStoreHVOrSlow() is the same store into a slot that holds a
+  /// whole HermesValue in every heap-value mode, such as an Environment's;
+  /// in the default mode emitSafeStoreOrSlow() is that function.
+  void emitSafeStoreHVOrSlow(
+      const x86::Gp &loc,
+      const x86::Gp &value,
+      const x86::Gp &t1,
+      const x86::Gp &t2,
+      const asmjit::Label &slowLab);
+
+  /// Emit the snapshot write barrier for a store into the slot at \p loc,
+  /// HadesGC::snapshotWriteBarrierInternal(): the slot's contents, if they
+  /// are a pointer to a cell outside the young generation, are appended to
+  /// the marker's push chunk, as HadesGC::barrierEnqueue() does. Contents
+  /// that are a symbol, and a full chunk, jump to \p slowLab with nothing
+  /// written. To be emitted only on a path where the OG marking barriers
+  /// are on.
+  ///
+  /// The work is in a thunk that the function's store sites share, emitted
+  /// once after the slow paths by emitSnapshotBarrierThunks(): the site
+  /// loads the slot into xScratch, jumps to \p skipLab if its contents are
+  /// a number, undefined, null or a boolean, which need no barrier, and
+  /// otherwise calls the thunk and branches on its answer. The thunk
+  /// preserves every allocatable register.
+  /// xScratch and EFLAGS are clobbered.
+  /// \param slotIsSHV whether the slot holds a SmallHermesValue rather than
+  ///   a HermesValue. The two differ only under boxed doubles.
+  void emitSnapshotBarrierCall(
+      const x86::Gp &loc,
+      bool slotIsSHV,
+      const asmjit::Label &skipLab,
+      const asmjit::Label &slowLab);
+
+  /// Emit the body of a snapshot barrier thunk. In: xScratch, the slot's
+  /// contents. Out: ZF set to store, clear to decline.
+  void emitSnapshotBarrierThunk(bool slotIsSHV);
+
+  /// Emit the snapshot barrier thunks this function's store sites called.
+  void emitSnapshotBarrierThunks();
+
 #ifdef HERMESVM_BOXED_DOUBLES
   void emitSafeStoreOrSlow(
       const x86::Gp &loc,
@@ -1712,24 +1774,35 @@ class Emitter {
       const asmjit::Label &slowLab);
 #endif
 
-  /// Emit the PutById inline tier: a guard that the target is an object of
-  /// the hidden class the write cache recorded at compile time, followed by
-  /// an inline store into the cached slot through emitSafeStoreOrSlow().
-  /// Falling through means the store is done; every guard that fails jumps
-  /// to \p helperLab.
+  /// Emit the PutById inline tiers, each followed by the same inline store
+  /// through emitSafeStoreOrSlow():
+  ///  - the specialization, when \p clazzID is non-zero: a guard that the
+  ///    target is an object of the hidden class the write cache recorded at
+  ///    compile time, storing into the slot it recorded;
+  ///  - the write cache tier: a guard that the target's class is the one in
+  ///    the site's write cache entry when the store runs, storing into the
+  ///    slot the entry names. It serves a site whose class changed after
+  ///    the compile.
+  /// Falling through means the store is done; a target that is not an
+  /// object, a class neither tier matches, and a store the barrier
+  /// predicate declines all jump to \p helperLab.
   ///
   /// On entry \p frTarget and \p frValue must already be synced to the frame,
   /// because \p helperLab reads them from there. On return every temp this
   /// used is free again and no FR is registered in one, so the helper call
   /// that follows is safe (see the free-after-call invariant in doc/JIT.md).
   ///
-  /// \param clazzID the lazy JIT id of the cached hidden class, non-zero.
-  /// \param slot the cached slot index.
+  /// \param clazzID the lazy JIT id of the cached hidden class, or 0 to emit
+  ///   the write cache tier alone.
+  /// \param slot the cached slot index; unused when \p clazzID is 0.
+  /// \param cacheIdx the site's write cache index; must not be
+  ///   PROPERTY_CACHING_DISABLED.
   void emitPutByIdInlineTier(
       FR frTarget,
       FR frValue,
       uint16_t clazzID,
       SlotIndex slot,
+      uint8_t cacheIdx,
       const asmjit::Label &helperLab);
 
   /// Emit the PutByVal inline fast array store: a chain of guards that the

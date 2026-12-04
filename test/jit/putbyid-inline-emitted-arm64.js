@@ -10,7 +10,7 @@
 // RUN: %hermes -fno-inline -Xjit -Xjit-threshold=4 -Xdump-jitcode=3 %s | %FileCheck --check-prefixes=SPEC,SPEC-%hv-mode %s
 // REQUIRES: jit
 // REQUIRES: jit-arch-arm64
-// UNSUPPORTED: handle_san
+// UNSUPPORTED: handle_san || gc_malloc
 
 // That the PutById inline tier is EMITTED on arm64, and what it consists of.
 // putbyid-inline.js is the file that runs it against a collecting heap on
@@ -63,22 +63,24 @@ for (var i = 0; i < 20; ++i)
 print(o.p);
 
 // SPEC-LABEL:setIndirect:
-// SPEC: // Put to object specialization
+// SPEC: // PutByIdLoose
 //
-// The guard comes first in every mode: the target must be an object, and its
-// hidden class must be the one the write cache recorded, compared by lazy JIT
-// id. arm64 tests a tag by shifting it down and adding, so "is an object" is
-// `asr`+`cmn` rather than x86-64's `sar`+`cmp`. It is the tier's first exit,
-// so it is where the helper label gets its name.
+// The guard comes first in every mode: the target must be an object. arm64
+// tests a tag by shifting it down and adding, so "is an object" is
+// `asr`+`cmn` rather than x86-64's `sar`+`cmp`. It is the tiers' first
+// exit, so it is where the helper label gets its name. The specialization
+// then requires the hidden class the write cache recorded at compile time,
+// compared by lazy JIT id.
 // SPEC: asr {{x[0-9]+}}, {{x[0-9]+}}, 0x30
 // SPEC: cmn {{x[0-9]+}}, 1
 // SPEC-HV64: b.ne [[SLOW:L[0-9]+]]
 // SPEC-HV32: b.ne [[SLOW:L[0-9]+]]
 // SPEC-BOXED: b.ne [[SLOW:L[0-9]+]]
 // SPEC: and {{x[0-9]+}}, {{x[0-9]+}}, 0xFFFFFFFFFFFF
+// SPEC: // Put to object specialization
 // SPEC: ldrh {{w[0-9]+}}, [{{x[0-9]+}}, {{[0-9]+}}]
 // SPEC: cmp {{w[0-9]+}}, {{[0-9]+}}
-// SPEC: b.ne [[SLOW]]
+// SPEC: b.ne [[CACHE:L[0-9]+]]
 //
 // An indirect slot: load the property storage, then add the element's byte
 // offset within it. A direct slot is the same `add` without the load. The
@@ -88,26 +90,72 @@ print(o.p);
 // SPEC-HV32: ldr {{w[0-9]+}}, [{{x[0-9]+}}, {{[0-9]+}}]
 // SPEC-BOXED: ldr {{x[0-9]+}}, [{{x[0-9]+}}, {{[0-9]+}}]
 // SPEC: add {{x[0-9]+}}, {{x[0-9]+}}, {{(0x[0-9A-F]+|[0-9]+)}}
+// SPEC: {{^ *}}b [[STORE:L[0-9]+]]{{$}}
 //
-// The barrier predicate. Every exit before the store goes to the helper
-// without storing, or, for a young target, to the store. Unlike x86-64,
-// which compares against memory, each runtime word tested here is loaded
-// into x16, the backend's non-allocated scratch, first: one temporary holds
-// the segment start, and the other two belong to the encode and the box
-// arm.
-// SPEC: // Inline store with barrier predicate
-// SPEC: and [[SEG:x[0-9]+]], {{x[0-9]+}}, 0xFFFFFFFFFFC00000
-// SPEC: ldr x16, [x19, {{[0-9]+}}]
-// SPEC: cmp [[SEG]], x16
-// SPEC: b.eq [[YOUNG:L[0-9]+]]
-// SPEC: ldrb w16, [x19, {{[0-9]+}}]
-// SPEC: cbnz w16, [[SLOW]]
-// SPEC: ldr x16, [x19, {{[0-9]+}}]
-// SPEC: cmp x16, 1
-// SPEC: b.ne [[SLOW]]
-// SPEC: ldrh w16, {{\[}}[[SEG]], 4]
-// SPEC: cmp w16, 1
-// SPEC: b.ne [[SLOW]]
+// A class other than the specialized one goes to the write cache tier,
+// which compares the object's compressed class with the one in the site's
+// cache entry -- a word under compressed pointers -- and takes the slot
+// from the entry: a direct slot or, from six up, one in the property
+// storage. Both tiers end at the same store.
+// SPEC: {{^}}[[CACHE]]:
+// SPEC-NEXT: // Write property cache
+// SPEC-NEXT: ldr {{x[0-9]+}}, [RO_DATA{{.*}}]
+// SPEC-HV64: cmp {{x[0-9]+}}, x16
+// SPEC-HV32: cmp {{w[0-9]+}}, w16
+// SPEC-BOXED: cmp {{x[0-9]+}}, x16
+// SPEC-NEXT: b.ne [[SLOW]]
+// SPEC-NEXT: ldrb {{w[0-9]+}}, [{{x[0-9]+}}, {{[0-9]+}}]
+// SPEC-NEXT: cmp {{w[0-9]+}}, 6
+// SPEC-NEXT: b.hs [[INDIRECT:L[0-9]+]]
+// SPEC: {{^ *}}b [[STORE]]{{$}}
+// SPEC-NEXT: {{^}}[[INDIRECT]]:
+// SPEC: {{^}}[[STORE]]:
+//
+// The barrier predicate. A young target goes to the store. A target in a
+// jumbo segment or in the segment being compacted goes to the helper
+// without storing. Unlike x86-64, which compares against memory, each
+// runtime word tested here is loaded into x16, the backend's non-allocated
+// scratch, first: one temporary holds the segment start, and the other two
+// belong to the encode and the box arm.
+// SPEC-NEXT: // Inline store with barrier predicate
+// SPEC-NEXT: and [[SEG:x[0-9]+]], {{x[0-9]+}}, 0xFFFFFFFFFFC00000
+// SPEC-NEXT: ldr x16, [x19, {{[0-9]+}}]
+// SPEC-NEXT: cmp [[SEG]], x16
+// SPEC-NEXT: b.eq [[YOUNG:L[0-9]+]]
+// SPEC-NEXT: ldrh w16, {{\[}}[[SEG]], 4]
+// SPEC-NEXT: cmp w16, 1
+// SPEC-NEXT: b.ne [[SLOW]]
+// SPEC-NEXT: ldr x16, [x19, {{[0-9]+}}]
+// SPEC-NEXT: cmp [[SEG]], x16
+// SPEC-NEXT: b.eq [[SLOW]]
+//
+// While the old generation is being marked the snapshot barrier runs
+// first: the slot's old contents are loaded into x16, and unless they are
+// a number, undefined, null or a boolean -- an extended tag below the
+// symbol's in HV64, tag 0 under boxed doubles -- the function's snapshot
+// thunk is called. It answers in the Z flag.
+// SPEC-NEXT: ldrb w16, [x19, {{[0-9]+}}]
+// SPEC-HV64-NEXT: cbz w16, [[NOSNAP:L[0-9]+]]
+// SPEC-HV32-NEXT: cbz w16, [[YOUNG]]
+// SPEC-BOXED-NEXT: cbz w16, [[YOUNG]]
+// SPEC-NEXT: // Snapshot barrier
+// SPEC-HV64-NEXT: ldr x16, {{\[}}{{x[0-9]+}}]
+// SPEC-HV64-NEXT: asr x17, x16, 0x2F
+// SPEC-HV64-NEXT: cmn x17, 9
+// SPEC-HV64-NEXT: b.lo [[NOSNAP]]
+// SPEC-HV64-NEXT: bl SNAPSHOT_HV
+// SPEC-HV64-NEXT: b.ne [[SLOW]]
+// SPEC-HV64-NEXT: {{^}}[[NOSNAP]]:
+// SPEC-HV32-NEXT: ldr w16, {{\[}}{{x[0-9]+}}]
+// SPEC-HV32-NEXT: tst x16, 7
+// SPEC-HV32-NEXT: b.eq [[YOUNG]]
+// SPEC-HV32-NEXT: bl SNAPSHOT_SHV
+// SPEC-HV32-NEXT: b.ne [[SLOW]]
+// SPEC-BOXED-NEXT: ldr x16, {{\[}}{{x[0-9]+}}]
+// SPEC-BOXED-NEXT: tst x16, 7
+// SPEC-BOXED-NEXT: b.eq [[YOUNG]]
+// SPEC-BOXED-NEXT: bl SNAPSHOT_SHV
+// SPEC-BOXED-NEXT: b.ne [[SLOW]]
 //
 // Under boxed doubles the young exit lands on the join, after the last
 // declining check, where the value is encoded into a SmallHermesValue,
@@ -183,18 +231,22 @@ print(o.p);
 // SPEC-BOXED-NEXT: cmp [[SEG]], x16
 // SPEC-BOXED-NEXT: b.eq {{L[0-9]+$}}
 //
-// The card decision for an inline value, reached only for an old target
-// holding a pointer to a young cell. The pointer test is made on the
-// original HermesValue in every mode, which is why its tag compare is the
-// same everywhere.
+// The card decision for an inline value, reached only for an old target.
+// The pointer test is made on the original HermesValue in every mode,
+// which is why its tag compare is the same everywhere. The cell's segment
+// is compared with the young generation and with the segment being
+// compacted; a pointer into either needs the card.
 // SPEC: asr {{x[0-9]+}}, {{x[0-9]+}}, 0x30
 // SPEC: cmn {{x[0-9]+}}, 3
 // SPEC: b.lo [[DONE:L[0-9]+]]
 // SPEC: and {{x[0-9]+}}, {{x[0-9]+}}, 0xFFFFFFFFFFFF
 // SPEC: and {{x[0-9]+}}, {{x[0-9]+}}, 0xFFFFFFFFFFC00000
-// SPEC: ldr x16, [x19, {{[0-9]+}}]
-// SPEC: cmp {{x[0-9]+}}, x16
-// SPEC: b.ne [[DONE]]
+// SPEC-NEXT: ldr x16, [x19, {{[0-9]+}}]
+// SPEC-NEXT: cmp {{x[0-9]+}}, x16
+// SPEC-NEXT: b.eq [[DIRTY:L[0-9]+]]
+// SPEC-NEXT: ldr x16, [x19, {{[0-9]+}}]
+// SPEC-NEXT: cmp {{x[0-9]+}}, x16
+// SPEC-NEXT: b.ne [[DONE]]
 //
 // Under boxed doubles the inline path then branches to the card block it
 // shares with the box arm, which follows at once (no counting block without
@@ -203,7 +255,7 @@ print(o.p);
 // same register into the same slot, and recompute the segment start into
 // the same register (it was an allocation temporary): a young target is
 // done, an old one always gets its card.
-// SPEC-HV32: {{^ *}}b [[DIRTY:L[0-9]+]]{{$}}
+// SPEC-HV32-NEXT: {{^ *}}b [[DIRTY]]{{$}}
 // SPEC-HV32-NEXT: {{^}}[[BOX]]:
 // SPEC-HV32-NEXT: // Box the double in the young generation
 // SPEC-HV32-NEXT: ldr [[CELL:x[0-9]+]], [x19, {{[0-9]+}}]
@@ -217,7 +269,7 @@ print(o.p);
 // SPEC-HV32-NEXT: cmp [[SEG]], x16
 // SPEC-HV32-NEXT: b.eq [[DONE]]{{$}}
 // SPEC-HV32-NEXT: {{^}}[[DIRTY]]:
-// SPEC-BOXED: {{^ *}}b [[DIRTY:L[0-9]+]]{{$}}
+// SPEC-BOXED-NEXT: {{^ *}}b [[DIRTY]]{{$}}
 // SPEC-BOXED-NEXT: {{^}}[[BOX]]:
 // SPEC-BOXED-NEXT: // Box the double in the young generation
 // SPEC-BOXED-NEXT: ldr [[CELL:x[0-9]+]], [x19, {{[0-9]+}}]
@@ -233,6 +285,7 @@ print(o.p);
 //
 // The card-dirty store: the byte at segment start + (slot - segment start)
 // >> 9.
+// SPEC-HV64-NEXT: {{^}}[[DIRTY]]:
 // SPEC: sub {{x[0-9]+}}, {{x[0-9]+}}, [[SEG]]
 // SPEC: lsr {{x[0-9]+}}, {{x[0-9]+}}, 9
 // SPEC: mov w16, 1
@@ -245,3 +298,52 @@ print(o.p);
 // And the unchanged helper call the guards fall back to.
 // SPEC: [[SLOW]]:
 // SPEC: call _jit_put_by_id
+//
+// The snapshot thunk, after the slow paths, once for the function. In: x16,
+// the slot's old contents. A symbol declines. A cell outside the young
+// generation is appended to the marker's push chunk, unless the chunk is
+// full, which declines too. Everything else stores. x17 is its one
+// temporary; Z is the answer, set to store.
+// SPEC-HV64: {{^}}// Snapshot barrier thunk
+// SPEC-HV64-NEXT: {{^}}SNAPSHOT_HV:
+// SPEC-HV64-NEXT: asr x17, x16, 0x2F
+// SPEC-HV64-NEXT: cmn x17, 9
+// SPEC-HV64-NEXT: b.eq [[DECLINE:L[0-9]+]]
+// SPEC-HV64-NEXT: cmn x17, 6
+// SPEC-HV64-NEXT: b.lo [[PASS:L[0-9]+]]
+// SPEC-HV64-NEXT: and x16, x16, 0xFFFFFFFFFFFF
+// A SmallHermesValue's tag is its low three bits: 0 is not a pointer, 1 to
+// 4 are, 5 is a symbol.
+// SPEC-HV32: {{^}}// Snapshot barrier thunk, SmallHermesValue slot
+// SPEC-HV32-NEXT: {{^}}SNAPSHOT_SHV:
+// SPEC-HV32-NEXT: ands x17, x16, 7
+// SPEC-HV32-NEXT: b.eq [[PASS:L[0-9]+]]
+// SPEC-HV32-NEXT: cmp x17, 4
+// SPEC-HV32-NEXT: b.hi [[DECLINE:L[0-9]+]]
+// SPEC-HV32-NEXT: and x16, x16, 0xFFFFFFFFFFFFFFF8
+// SPEC-HV32-NEXT: add x16, x19, x16
+// SPEC-BOXED: {{^}}// Snapshot barrier thunk, SmallHermesValue slot
+// SPEC-BOXED-NEXT: {{^}}SNAPSHOT_SHV:
+// SPEC-BOXED-NEXT: ands x17, x16, 7
+// SPEC-BOXED-NEXT: b.eq [[PASS:L[0-9]+]]
+// SPEC-BOXED-NEXT: cmp x17, 4
+// SPEC-BOXED-NEXT: b.hi [[DECLINE:L[0-9]+]]
+// SPEC-BOXED-NEXT: and x16, x16, 0xFFFFFFFFFFFFFFF8
+// SPEC-NEXT: ldr x17, [x19, {{[0-9]+}}]
+// SPEC-NEXT: eor x17, x17, x16
+// SPEC-NEXT: tst x17, 0xFFFFFFFFFFC00000
+// SPEC-NEXT: b.eq [[PASS]]
+// SPEC-NEXT: ldr w17, [x19, [[IDX:[0-9]+]]]
+// SPEC-NEXT: cmp w17, 0x80
+// SPEC-NEXT: b.hs [[DECLINE]]
+// SPEC-NEXT: add x17, x19, x17, 3
+// SPEC-NEXT: str x16, [x17, {{[0-9]+}}]
+// SPEC-NEXT: ldr w17, [x19, [[IDX]]]
+// SPEC-NEXT: add w17, w17, 1
+// SPEC-NEXT: str w17, [x19, [[IDX]]]
+// SPEC-NEXT: {{^}}[[PASS]]:
+// SPEC-NEXT: cmp x16, x16
+// SPEC-NEXT: ret x30
+// SPEC-NEXT: {{^}}[[DECLINE]]:
+// SPEC-NEXT: cmp x19, 0
+// SPEC-NEXT: ret x30

@@ -606,6 +606,24 @@ emit_add_imm_u24(a64::Assembler &a, const a64::GpX &xReg, uint32_t imm32) {
     a.add(xReg, xReg, lo);
 }
 
+/// \p xDst = \p xSrc + an unsigned 24-bit immediate, with no scratch
+/// register, as emit_add_imm_u24() above. \p xDst may be \p xSrc.
+inline void emit_add_imm_u24(
+    a64::Assembler &a,
+    const a64::GpX &xDst,
+    const a64::GpX &xSrc,
+    uint32_t imm32) {
+  assert(
+      imm32 <= 0xFFFFFF &&
+      "immediate must fit in 24 bits; ADD has no shift-24 form");
+  if (a64::Utils::isAddSubImm(imm32)) {
+    a.add(xDst, xSrc, imm32);
+    return;
+  }
+  a.add(xDst, xSrc, imm32 & ~UINT32_C(0xFFF));
+  a.add(xDst, xDst, imm32 & UINT32_C(0xFFF));
+}
+
 /// Load the slot16 from a cache entry.
 /// \param xResReg The register to load the slot16 into.
 /// \param xPropCacheReg The register containing the pointer to the start of
