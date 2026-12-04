@@ -181,6 +181,13 @@ function generate_dSYM {
     cp -R "$DSYM_PATH" "$PWD/destroot/Library/Frameworks/$TARGET_PLATFORM"
 }
 
+# The copy in the build directory keeps its symbols for generate_dSYM.
+function strip_release_framework {
+  if [[ $BUILD_TYPE != "Debug" ]]; then
+    xcrun strip -x "$(realpath "destroot/Library/Frameworks/$1/hermesvm.framework/hermesvm")"
+  fi
+}
+
 # Utility function to build an Apple framework for a single platform
 # $1: platform, $2: architectures, $3: deployment target
 function build_apple_framework {
@@ -199,6 +206,7 @@ function build_apple_framework {
     cmake --build "./build_$1" --target hermesvm -j "${NUM_CORES}"
     cp -R "./build_$1"/lib/hermesvm.framework* "destroot/Library/Frameworks/$1"
     generate_dSYM "$1"
+    strip_release_framework "$1"
 
     # In a MacOS build, also produce the hermes and hermesc CLI tools.
     if [[ $1 == macosx ]]; then
@@ -227,6 +235,7 @@ function prepare_dest_root_for_ci {
   for platform in "${PLATFORMS[@]}"; do
     mkdir -p "destroot/Library/Frameworks/$platform"
     cp -R "./build_$platform/lib/hermesvm.framework"* "destroot/Library/Frameworks/$platform"
+    strip_release_framework "$platform"
   done
 
   cp "./build_macosx/bin/"* "destroot/bin"
