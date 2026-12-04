@@ -14,6 +14,7 @@
 
 #include <cmath>
 #include <cstddef>
+#include <functional>
 #include <utility>
 #include <vector>
 
@@ -173,6 +174,18 @@ class ManagedChunkedList {
   // without any additional chunk allocations).
   size_t capacity() const {
     return chunkCount_ * kElementsPerChunk;
+  }
+
+  bool containsAddress(const void *ptr) const {
+    std::less<const void *> less;
+    for (Chunk *chunk = chunks_; chunk; chunk = chunk->nextChunk) {
+      const void *begin = chunk->elements;
+      const void *end = chunk->elements + kElementsPerChunk;
+      if (!less(ptr, begin) && less(ptr, end)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   // Determine the number of values contained in the list. Only used for testing

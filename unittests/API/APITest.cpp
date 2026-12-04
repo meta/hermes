@@ -20,6 +20,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <deque>
 #include <mutex>
 #include <optional>
 #include <queue>
@@ -4612,6 +4613,230 @@ TEST_P(HermesRuntimeTest, CreateErrorTest) {
           caughtObj, rt->global().getPropertyAsFunction(*rt, "URIError")));
     }
   }
+}
+
+class ForeignJSErrorTest : public ::testing::Test {
+ public:
+  Value eval(const char *code) {
+    return rt->global().getPropertyAsFunction(*rt, "eval").call(*rt, code);
+  }
+
+  JSError makeForeignError(const char *message) {
+    JSError error(*otherRt, message);
+    foreignStack = error.getStack();
+    return error;
+  }
+
+  void expectRecreatedError(const char *message) {
+    rt->instrumentation().collectGarbage("test");
+    otherRt->instrumentation().collectGarbage("test");
+    EXPECT_TRUE(eval("caught instanceof Error").getBool());
+    EXPECT_EQ(eval("caught.message").getString(*rt).utf8(*rt), message);
+    EXPECT_EQ(eval("caught.stack").getString(*rt).utf8(*rt), foreignStack);
+    eval("caught = undefined");
+    rt->instrumentation().collectGarbage("test");
+  }
+
+  std::shared_ptr<Runtime> rt = makeHermesRuntime();
+  std::shared_ptr<Runtime> otherRt = makeHermesRuntime();
+  std::string foreignStack;
+};
+
+TEST_F(ForeignJSErrorTest, HostFunctionThrowsErrorOfAnotherRuntime) {
+  rt->global().setProperty(
+      *rt,
+      "throwForeign",
+      Function::createFromHostFunction(
+          *rt,
+          PropNameID::forAscii(*rt, "throwForeign"),
+          0,
+          [this](Runtime &, const Value &, const Value *, size_t) -> Value {
+            throw makeForeignError("foreign error");
+          }));
+  eval(R"(
+    var caught;
+    try { throwForeign(); } catch (e) { caught = e; }
+  )");
+  expectRecreatedError("foreign error");
+
+  eval(R"(
+    try { new throwForeign(); } catch (e) { caught = e; }
+  )");
+  expectRecreatedError("foreign error");
+}
+
+TEST_F(ForeignJSErrorTest, HostFunctionThrowsStringOfAnotherRuntime) {
+  rt->global().setProperty(
+      *rt,
+      "throwForeign",
+      Function::createFromHostFunction(
+          *rt,
+          PropNameID::forAscii(*rt, "throwForeign"),
+          0,
+          [this](Runtime &, const Value &, const Value *, size_t) -> Value {
+            JSError error(
+                *otherRt, Value(String::createFromAscii(*otherRt, "thrown")));
+            foreignStack = error.getStack();
+            throw error;
+          }));
+  eval(R"(
+    var caught;
+    try { throwForeign(); } catch (e) { caught = e; }
+  )");
+  expectRecreatedError("thrown");
+}
+
+TEST_F(ForeignJSErrorTest, HostObjectThrowsErrorOfAnotherRuntime) {
+  class ThrowingHostObject : public HostObject {
+   public:
+    explicit ThrowingHostObject(ForeignJSErrorTest &test) : test_(test) {}
+
+    Value get(Runtime &, const PropNameID &) override {
+      throw test_.makeForeignError("foreign get");
+    }
+
+    void set(Runtime &, const PropNameID &, const Value &) override {
+      throw test_.makeForeignError("foreign set");
+    }
+
+    std::vector<PropNameID> getPropertyNames(Runtime &) override {
+      throw test_.makeForeignError("foreign getPropertyNames");
+    }
+
+   private:
+    ForeignJSErrorTest &test_;
+  };
+
+  rt->global().setProperty(
+      *rt,
+      "ho",
+      Object::createFromHostObject(
+          *rt, std::make_shared<ThrowingHostObject>(*this)));
+  eval("var caught; try { ho.prop; } catch (e) { caught = e; }");
+  expectRecreatedError("foreign get");
+  eval("try { ho.prop = 1; } catch (e) { caught = e; }");
+  expectRecreatedError("foreign set");
+  eval("try { Object.keys(ho); } catch (e) { caught = e; }");
+  expectRecreatedError("foreign getPropertyNames");
+}
+
+TEST_F(ForeignJSErrorTest, HostFunctionThrowsValueOfSameRuntime) {
+  rt->global().setProperty(
+      *rt,
+      "throwOwn",
+      Function::createFromHostFunction(
+          *rt,
+          PropNameID::forAscii(*rt, "throwOwn"),
+          1,
+          [](Runtime &runtime, const Value &, const Value *args, size_t)
+              -> Value { throw JSError(runtime, Value(runtime, args[0])); }));
+  EXPECT_TRUE(eval(R"(
+    var thrown = new TypeError("own error");
+    thrown.custom = 42;
+    var caught;
+    try { throwOwn(thrown); } catch (e) { caught = e; }
+    caught === thrown && caught.custom === 42 &&
+        caught instanceof TypeError;
+  )")
+                  .getBool());
+  EXPECT_TRUE(eval(R"(
+    var thrownString;
+    try { throwOwn("own string"); } catch (e) { thrownString = e; }
+    thrownString === "own string";
+  )")
+                  .getBool());
+  rt->instrumentation().collectGarbage("test");
+  EXPECT_EQ(eval("caught.custom").getNumber(), 42);
+}
+
+class ValueOwnershipTest : public ::testing::Test {
+ public:
+  std::shared_ptr<Runtime> rt = makeHermesRuntime();
+  std::shared_ptr<Runtime> otherRt = makeHermesRuntime();
+
+  Value eval(const char *code) {
+    return rt->global().getPropertyAsFunction(*rt, "eval").call(*rt, code);
+  }
+
+  static std::deque<Value> makeValues(Runtime &runtime) {
+    std::deque<Value> values;
+    values.emplace_back(Object(runtime));
+    values.emplace_back(String::createFromAscii(runtime, "string"));
+    values.emplace_back(runtime.global()
+                            .getPropertyAsFunction(runtime, "Symbol")
+                            .call(runtime, "symbol"));
+    values.emplace_back(BigInt::fromInt64(runtime, 42));
+    values.emplace_back(runtime, JSError(runtime, "error").value());
+    return values;
+  }
+
+  static std::deque<Value> makePrimitives() {
+    std::deque<Value> values;
+    values.emplace_back();
+    values.emplace_back(nullptr);
+    values.emplace_back(true);
+    values.emplace_back(1.5);
+    return values;
+  }
+
+  static void expectOwnership(Runtime &runtime, Runtime &other) {
+    auto *ownership = castInterface<IValueOwnership>(&runtime);
+    ASSERT_NE(ownership, nullptr);
+    for (const auto &value : makeValues(runtime)) {
+      EXPECT_TRUE(ownership->isOwnValue(value));
+    }
+    for (const auto &value : makePrimitives()) {
+      EXPECT_TRUE(ownership->isOwnValue(value));
+    }
+    for (const auto &value : makeValues(other)) {
+      EXPECT_FALSE(ownership->isOwnValue(value));
+    }
+  }
+};
+
+TEST_F(ValueOwnershipTest, HermesImplementsValueOwnership) {
+  EXPECT_NE(castInterface<IValueOwnership>(rt.get()), nullptr);
+  EXPECT_NE(castInterface<IValueOwnership>(otherRt.get()), nullptr);
+}
+
+TEST_F(ValueOwnershipTest, OwnAndForeignValues) {
+  expectOwnership(*rt, *otherRt);
+  expectOwnership(*otherRt, *rt);
+}
+
+TEST_F(ValueOwnershipTest, ValuesFromEval) {
+  auto *ownership = castInterface<IValueOwnership>(rt.get());
+  auto *otherOwnership = castInterface<IValueOwnership>(otherRt.get());
+  for (const char *code :
+       {"({})", "'a' + 'b'", "Symbol()", "10n", "new TypeError('e')"}) {
+    Value value = eval(code);
+    EXPECT_TRUE(ownership->isOwnValue(value)) << code;
+    EXPECT_FALSE(otherOwnership->isOwnValue(value)) << code;
+  }
+}
+
+TEST_F(ValueOwnershipTest, ThroughRuntimeDecorator) {
+  class Decorated : public RuntimeDecorator<Runtime, Runtime> {
+   public:
+    explicit Decorated(Runtime &rt) : RuntimeDecorator(rt) {}
+  };
+  Decorated decorated(*rt);
+  Decorated otherDecorated(*otherRt);
+  expectOwnership(decorated, otherDecorated);
+  EXPECT_EQ(
+      castInterface<IValueOwnership>(&decorated),
+      castInterface<IValueOwnership>(rt.get()));
+}
+
+TEST_F(ValueOwnershipTest, ThroughWithRuntimeDecorator) {
+  struct NoOp {
+    void before() {}
+    void after() {}
+  };
+  NoOp with;
+  WithRuntimeDecorator<NoOp> decorated(*rt, with);
+  WithRuntimeDecorator<NoOp> otherDecorated(*otherRt, with);
+  expectOwnership(decorated, otherDecorated);
 }
 
 INSTANTIATE_TEST_CASE_P(
