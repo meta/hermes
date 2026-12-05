@@ -54,6 +54,11 @@ struct CodePointRange {
 // relative to this.
 class CodePointSet {
  public:
+  /// Reserve capacity for at least \p count ranges.
+  void reserveRanges(size_t count) {
+    ranges_.reserve(count);
+  }
+
   /// Add a range of code points to this set.
   void add(CodePointRange r) {
     if (r.length == 0)

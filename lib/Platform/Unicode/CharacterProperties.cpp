@@ -375,18 +375,50 @@ void addRangeArrayPoolToBracket(
     const llvh::ArrayRef<UnicodeRangePoolRef> rangeArrayPool,
     bool inverted) {
   auto addAllRanges = [&rangeArrayPool](CodePointSet *target) {
+    if (target->empty()) {
+      size_t rangeCount = 0;
+      for (auto rangePoolRef : rangeArrayPool)
+        rangeCount += rangePoolRef.size;
+      target->reserveRanges(rangeCount);
+    }
     for (auto rangePoolRef : rangeArrayPool) {
       const uint8_t *cursor = &UNICODE_RANGE_POOL[rangePoolRef.offset];
       uint32_t previousEnd = 0;
       for (uint32_t i = 0; i < rangePoolRef.size; ++i) {
-        uint32_t gap = decodeRangeValue(cursor);
+        assert(cursor < std::end(UNICODE_RANGE_POOL));
+        uint8_t tag = *cursor++;
         // Script_Extensions can span two independently encoded range blocks.
-        while (gap == 0) {
+        while (tag == 0) {
           previousEnd = 0;
-          gap = decodeRangeValue(cursor);
+          assert(cursor < std::end(UNICODE_RANGE_POOL));
+          tag = *cursor++;
         }
-        const uint32_t first = previousEnd + gap - 1;
-        const uint32_t length = decodeRangeValue(cursor) + 1;
+        uint32_t gap;
+        uint32_t lengthMinusOne;
+        if (tag < 0x7f) {
+          const uint32_t packed = tag - 1;
+          gap = packed >> 3;
+          lengthMinusOne = packed & 7;
+        } else if (tag == 0x7f) {
+          // Some references end inside a shared block.
+          const uint32_t count =
+              std::min(decodeRangeValue(cursor), rangePoolRef.size - i);
+          assert(count > 0);
+          for (uint32_t j = 0; j < count; ++j) {
+            target->add(CodePointRange{previousEnd + 1, 1});
+            previousEnd += 2;
+          }
+          i += count - 1;
+          continue;
+        } else {
+          gap = tag & 0x3f;
+          if (tag & 0x40) {
+            gap |= decodeRangeValue(cursor) << 6;
+          }
+          lengthMinusOne = decodeRangeValue(cursor);
+        }
+        const uint32_t first = previousEnd + gap;
+        const uint32_t length = lengthMinusOne + 1;
         previousEnd = first + length;
         target->add(CodePointRange{first, length});
       }
@@ -397,6 +429,8 @@ void addRangeArrayPoolToBracket(
     CodePointSet positive;
     addAllRanges(&positive);
     positive.invert(UNICODE_MAX_VALUE);
+    if (receiver->empty())
+      receiver->reserveRanges(positive.ranges().size());
     for (const auto &range : positive.ranges())
       receiver->add(range);
   } else {
