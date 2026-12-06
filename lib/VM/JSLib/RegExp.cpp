@@ -1610,6 +1610,7 @@ CallResult<HermesValue> getSubstitution(
   auto stringView = StringPrimitive::createStringView(runtime, str);
   auto matchedStrView = StringPrimitive::createStringView(runtime, matched);
   SmallU16String<32> result{};
+  bool mayHaveClosingAngle = true;
 
   // Don't use a StringView iterator, as any calls to createStringView can
   // allocate and move the underlying char storage.
@@ -1709,7 +1710,7 @@ CallResult<HermesValue> getSubstitution(
         result.append({c0, c1});
         i += 2;
       }
-    } else if (c1 == u'<' && namedCaptures) {
+    } else if (c1 == u'<' && namedCaptures && mayHaveClosingAngle) {
       // i. Let gtPos be StringIndxOf(templateRemainder, ">", 0).
       size_t gtPos = 0;
       for (size_t innerI = i + 2; innerI < e; innerI++) {
@@ -1718,8 +1719,9 @@ CallResult<HermesValue> getSubstitution(
           break;
         }
       }
-      // We couldn't find a valid identifier
       if (gtPos == 0) {
+        // Every later "$<" would search a suffix of this same range.
+        mayHaveClosingAngle = false;
         result.append({c0, c1});
         i += 2;
       } else {
