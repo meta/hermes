@@ -56,7 +56,7 @@ Hermes provides broad support for ECMAScript features, including:
     *   Iterator Helpers (ES2025): `Iterator` with `map`, `filter`, `take`, `drop`, `flatMap`, `reduce`, `toArray`, `forEach`, `some`, `every`, `find`, plus `Iterator.from` and `Iterator.concat`
     *   Array grouping (ES2024): `Object.groupBy` and `Map.groupBy`
     *   `Set` methods (ES2025): `union`, `intersection`, `difference`, `symmetricDifference`, `isSubsetOf`, `isSupersetOf`, `isDisjointFrom`
-    *   `RegExp.escape` (ES2025), `Math.sumPrecise` (ES2026), `Error.isError` (ES2026)
+    *   `RegExp.escape` (ES2025), `Math.sumPrecise` (ES2026), `Error.isError` (ES2026), `Array.fromAsync` (ES2026)
     *   `ArrayBuffer.prototype.detached` (ES2024), `Float16Array` (ES2025), `Uint8Array.fromBase64` (ES2026), `Map.prototype.getOrInsert` / `WeakMap.prototype.getOrInsert` (ES2026)
     *   `TextEncoder` and `TextDecoder` (WHATWG, not ECMAScript)
     *   _Note: Support for the latest standard library features may lag behind language feature support._
@@ -67,7 +67,7 @@ Features Hermes intends to support in the future. Active development or implemen
 
 *   **`with` Statements:** Support is planned. See "Intentionally Excluded" for the current state.
 *   **ES Modules (`import`/`export`):** A module system is planned. See "Intentionally Excluded" for the current state.
-*   **Other Standard Library Features:** Newer library additions are considered but may be lower priority. Currently absent: RegExp `/v` (`unicodeSets`) flag, `ArrayBuffer.prototype.transfer` and resizable buffers, `SharedArrayBuffer` and `Atomics`, `Array.fromAsync`, explicit resource management (`using`, `Symbol.dispose`, `Symbol.asyncDispose`), `Temporal`.
+*   **Other Standard Library Features:** Newer library additions are considered but may be lower priority. Currently absent: RegExp `/v` (`unicodeSets`) flag, `ArrayBuffer.prototype.transfer` and resizable buffers, `SharedArrayBuffer` and `Atomics`, explicit resource management (`using`, `Symbol.dispose`, `Symbol.asyncDispose`), `Temporal`.
 
 ### Intentionally Excluded / De-prioritized Features
 
@@ -141,3 +141,4 @@ Specific behaviors where Hermes differs from the ECMAScript specification or has
     *   **`Promise.all` 1-microtask fast path (non-spec, default).** When an input is an already-fulfilled core `Promise`, the polyfill synchronously invokes the resolve element and collapses the spec-mandated `PerformPromiseAll` step 8.e microtask hop. This is a deliberate performance default; the spec-compliant `.then`-only dispatch is enabled under the `--test262` runtime flag.
     *   **Microtask timing in `await`.** Hermes' `async function` machinery lowers to a generator wrapped with the polyfill's `then`, and a few test262 tick-counting tests (e.g. `await-non-promise-thenable`, the `for-await-of/ticks-with-…-constructor-lookup` family) observe a different microtask sequence than spec because the polyfill does one fewer `.constructor` read on each await hop.
     *   See the [polyfill source](https://github.com/facebook/hermes/blob/static_h/lib/InternalJavaScript/01-Promise.js).
+*   **`Array.fromAsync`:** Checking whether `this` is a constructor reads `this.prototype` once more than the spec does. This is only observable when `this` is a `Proxy` with a `get` trap.
