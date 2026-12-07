@@ -796,6 +796,158 @@ TEST(Regex, UnicodeSetsImpliesUnicode) {
   EXPECT_FALSE(search(u"\u212A", m, cregex(u"k", u"i")));
 }
 
+TEST(Regex, UnicodeSetsClassSyntax) {
+  using namespace constants;
+  auto verr = [](const char16_t *pattern) { return error_for(pattern, u"v"); };
+  // ClassSetSyntaxCharacters must be escaped.
+  for (const char16_t *p :
+       {u"[(]",
+        u"[)]",
+        u"[{]",
+        u"[}]",
+        u"[/]",
+        u"[-]",
+        u"[|]",
+        u"[a-]",
+        u"[a&&&]"}) {
+    EXPECT_EQ(verr(p), ErrorType::InvalidCharacterInClass)
+        << testing::PrintToString(p);
+  }
+  for (const char16_t *p : {u"[[]", u"[]]", uR"([\])", u"[a", u"[[a]"}) {
+    EXPECT_EQ(verr(p), ErrorType::UnbalancedBracket)
+        << testing::PrintToString(p);
+  }
+  // Reserved double punctuators and mixed set operations.
+  for (const char16_t *p :
+       {u"[&&]",    u"[!!]",      u"[##]",      u"[$$]",    u"[%%]",
+        u"[**]",    u"[++]",      u"[,,]",      u"[..]",    u"[::]",
+        u"[;;]",    u"[<<]",      u"[==]",      u"[>>]",    u"[??]",
+        u"[@@]",    u"[^^^]",     u"[``]",      u"[~~]",    u"[_^^]",
+        u"[&&&a]",  u"[a&&b--c]", u"[a--b&&c]", u"[ab&&c]", u"[a&&b-c]",
+        u"[a-c&&b]"}) {
+    EXPECT_EQ(verr(p), ErrorType::InvalidClassSetOperation)
+        << testing::PrintToString(p);
+  }
+  // Ranges must be between two ClassSetCharacters.
+  for (const char16_t *p :
+       {uR"([\d-a])", uR"([a-\d])", u"[[a]-b]", u"[a-b-c]"}) {
+    EXPECT_EQ(verr(p), ErrorType::InvalidCharacterClass)
+        << testing::PrintToString(p);
+  }
+  EXPECT_EQ(verr(u"[b-a]"), ErrorType::CharacterRange);
+  // Only CharacterEscape[+UnicodeMode] and reserved punctuators may be
+  // escaped.
+  for (const char16_t *p :
+       {uR"([\B])",
+        uR"([\c])",
+        uR"([\01])",
+        uR"([\a])",
+        uR"(\q{a})",
+        uR"([\q])"}) {
+    EXPECT_EQ(verr(p), ErrorType::EscapeInvalid) << testing::PrintToString(p);
+  }
+  // Valid syntax.
+  for (const char16_t *p :
+       {u"[a&b]",
+        uR"([a\-b])",
+        uR"([\&])",
+        u"[]",
+        u"[^]",
+        uR"([\d&&[0-9]])",
+        uR"([\w--[a-z]])",
+        u"[[a-c]--b]",
+        uR"([\0])",
+        uR"([\cA])",
+        uR"([\x41])",
+        uR"([\u{1F600}])",
+        u"[a&&b&&c]",
+        u"[a--b--c]",
+        u"[[[[a]]]]",
+        uR"([\b])",
+        uR"([\!\#\%\,\:\;\<\=\>\@\`\~])",
+        uR"(\d)",
+        uR"(\W)",
+        uR"([\s\S])"}) {
+    EXPECT_EQ(verr(p), ErrorType::None) << testing::PrintToString(p);
+  }
+  // Nesting depth limit.
+  std::u16string nested = u"[";
+  for (unsigned i = 0; i < kMaxClassSetNestingDepth; i++)
+    nested += u"[";
+  nested += u"a";
+  for (unsigned i = 0; i < kMaxClassSetNestingDepth; i++)
+    nested += u"]";
+  nested += u"]";
+  EXPECT_EQ(verr(nested.c_str()), ErrorType::None);
+  std::u16string tooNested = u"[" + nested + u"]";
+  EXPECT_EQ(verr(tooNested.c_str()), ErrorType::PatternExceedsParseLimits);
+  // The same syntax is unaffected in u mode and legacy mode.
+  EXPECT_EQ(error_for(u"[(]", u"u"), ErrorType::None);
+  EXPECT_EQ(error_for(u"[&&]", u"u"), ErrorType::None);
+  EXPECT_EQ(error_for(u"[a&&b]", u""), ErrorType::None);
+  EXPECT_EQ(error_for(u"[a--b]", u""), ErrorType::CharacterRange);
+}
+
+TEST(Regex, UnicodeSetsClassSemantics) {
+  cmatch m;
+  auto matches = [&m](
+                     const char16_t *pattern,
+                     const char16_t *text,
+                     const char16_t *flags = u"v") {
+    return search(text, m, cregex(pattern, flags));
+  };
+  // Nested classes and union.
+  EXPECT_TRUE(matches(uR"(^[\da-f[xy][^[^z]]]+$)", u"0123456789abcdefxyz"));
+  EXPECT_FALSE(matches(uR"([\da-f[xy][^[^z]]])", u"g"));
+  // Intersection.
+  EXPECT_TRUE(matches(uR"(^[\d&&[02468]]+$)", u"02468"));
+  EXPECT_FALSE(matches(uR"([\d&&[02468]])", u"13579"));
+  EXPECT_TRUE(matches(uR"(^[\w&&[^a-zA-Z_]]+$)", u"0123456789"));
+  EXPECT_FALSE(matches(uR"([\w&&[^a-zA-Z_]])", u"abcXYZ_"));
+  EXPECT_TRUE(matches(uR"(^[^\w&&[a-zA-Z_]]+$)", u"0123456789!?"));
+  EXPECT_FALSE(matches(uR"([^\w&&[a-zA-Z_]])", u"abcXYZ_"));
+  // Subtraction.
+  EXPECT_TRUE(matches(u"^[[2-8]--[0-3]--5--[7-9]]+$", u"46"));
+  EXPECT_FALSE(matches(u"[[2-8]--[0-3]--5--[7-9]]", u"01235789"));
+  EXPECT_TRUE(matches(u"^[[0-57-8]--[1-34]--[5-7]]+$", u"08"));
+  EXPECT_FALSE(matches(uR"([\d--[0-9]])", u"0123456789"));
+  EXPECT_TRUE(matches(uR"(^[\d--[^02468]]+$)", u"02468"));
+  // Empty classes.
+  EXPECT_FALSE(matches(u"[]", u"a"));
+  EXPECT_TRUE(matches(u"[^]", u"\n"));
+  EXPECT_TRUE(matches(u"[[a-c]--[]]", u"b"));
+  EXPECT_FALSE(matches(u"[[]&&[a-c]]", u"b"));
+  // Class escapes match the full Unicode sets and are materialized.
+  EXPECT_TRUE(matches(uR"([\s])", u" "));
+  EXPECT_FALSE(matches(uR"([\S])", u" "));
+  EXPECT_TRUE(matches(uR"(^\D$)", u"\U0001F600"));
+  EXPECT_TRUE(matches(u"^[^a]$", u"\U0001F600"));
+  // Lookbehind and loops.
+  EXPECT_TRUE(matches(uR"((?<=[\d--5])x)", u"4x"));
+  EXPECT_FALSE(matches(uR"((?<=[\d--5])x)", u"5x"));
+  EXPECT_TRUE(matches(u"^[[a-c]&&[b-d]]*$", u"bcbc"));
+  EXPECT_FALSE(matches(u"^[[a-c]&&[b-d]]+$", u"bca"));
+
+  // Case insensitivity: leaves are case folded before set operations and
+  // complement, so results differ from u mode.
+  EXPECT_TRUE(matches(uR"(^[\u0100\u0102\u0104\u0106]+$)", u"ĀāĂăĄąĆć", u"vi"));
+  EXPECT_FALSE(matches(uR"([\u0100\u0102\u0104\u0106])", u"a", u"vi"));
+  EXPECT_TRUE(matches(uR"(^[\w&&[^a-z_]]+$)", u"0123456789", u"vi"));
+  EXPECT_FALSE(matches(uR"([\w&&[^a-z_]])", u"A", u"vi"));
+  EXPECT_TRUE(matches(uR"(^[K&&\u212A]+$)", u"KkK", u"vi"));
+  EXPECT_FALSE(matches(u"[K--k]", u"KkK", u"vi"));
+  EXPECT_FALSE(matches(uR"([\u212A--k])", u"KkK", u"vi"));
+#ifdef HERMES_ENABLE_UNICODE_REGEXP_PROPERTY_ESCAPES
+  EXPECT_FALSE(matches(uR"(\P{ASCII})", u"K", u"vi"));
+  EXPECT_TRUE(matches(uR"(\P{ASCII})", u"K", u"ui"));
+#endif
+  EXPECT_FALSE(matches(u"[^a]", u"A", u"vi"));
+  EXPECT_FALSE(matches(u"[^a]", u"A", u"ui"));
+  EXPECT_FALSE(matches(uR"(\W)", u"ſ", u"vi"));
+  EXPECT_TRUE(matches(uR"(\w)", u"K", u"vi"));
+  EXPECT_TRUE(matches(uR"([\w])", u"K", u"vi"));
+}
+
 TEST(Regex, InvalidFromLibCXX) {
   using namespace constants;
   const char16_t *pat1 = u"a(b)c\\1234";

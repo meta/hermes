@@ -133,6 +133,21 @@ enum class ErrorType {
 
   /// Invalid Unicode property name or value
   InvalidPropertyName,
+
+  /// An unescaped ClassSetSyntaxCharacter such as ( or | inside a character
+  /// class in UnicodeSets (v flag) mode, or a lone & after &&: [(] [a&&&b]
+  InvalidCharacterInClass,
+
+  /// Mixed or malformed set operations in UnicodeSets mode, or a reserved
+  /// double punctuator: [a&&b--c] [ab&&c] [&&] [!!]
+  InvalidClassSetOperation,
+
+  /// A malformed class range in UnicodeSets mode, such as [\d-a] or [a-b-c].
+  InvalidCharacterClass,
+
+  /// A negated character class or property escape whose contents may contain
+  /// strings: [^\q{ab}] or \P{RGI_Emoji}.
+  NegatedCharacterClassWithStrings,
 };
 
 /// \return an error message for the given \p error.
@@ -170,6 +185,14 @@ inline const char *messageForError(ErrorType error) {
       return "Nonexistent named capture reference";
     case ErrorType::InvalidPropertyName:
       return "Invalid property name";
+    case ErrorType::InvalidCharacterInClass:
+      return "Invalid character in character class";
+    case ErrorType::InvalidClassSetOperation:
+      return "Invalid set operation in character class";
+    case ErrorType::InvalidCharacterClass:
+      return "Invalid character class";
+    case ErrorType::NegatedCharacterClassWithStrings:
+      return "Negated character class may contain strings";
     case ErrorType::None:
       return "No error";
   }
@@ -183,6 +206,11 @@ constexpr uint16_t kMaxCaptureGroupCount = 65535;
 
 /// Maximum number of supported loops.
 constexpr uint16_t kMaxLoopCount = 65535;
+
+/// Maximum nesting depth of character classes in UnicodeSets (v flag) mode,
+/// such as [[[a]]]. Nested classes are parsed recursively, so this bounds the
+/// native stack usage of the parser.
+constexpr uint32_t kMaxClassSetNestingDepth = 200;
 
 } // namespace constants
 

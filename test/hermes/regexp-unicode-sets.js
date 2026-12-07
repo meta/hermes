@@ -63,3 +63,57 @@ tryRegExp('(?=a){1}', 'v');
 tryRegExp('\\k<a>', 'v');
 // CHECK-NEXT: SyntaxError Invalid RegExp: Nonexistent named capture reference
 
+// Character class syntax errors in v mode.
+function err(p) {
+  try { new RegExp(p, 'v'); return 'ok'; }
+  catch (e) { return e.message.replace('Invalid RegExp: ', ''); }
+}
+print(['[(]', '[)]', '[{]', '[}]', '[/]', '[-]', '[|]', '[a-]', '[a&&&]'].map(err).join(';'));
+// CHECK-NEXT: Invalid character in character class;Invalid character in character class;Invalid character in character class;Invalid character in character class;Invalid character in character class;Invalid character in character class;Invalid character in character class;Invalid character in character class;Invalid character in character class
+print(['[[]', '[]]', '[\\]', '[a', '[[a]'].map(err).join(';'));
+// CHECK-NEXT: Character class not closed;Character class not closed;Character class not closed;Character class not closed;Character class not closed
+print(['[&&]', '[!!]', '[##]', '[$$]', '[%%]', '[**]', '[++]', '[,,]', '[..]', '[::]', '[;;]', '[<<]', '[==]', '[>>]', '[??]', '[@@]', '[^^^]', '[``]', '[~~]', '[_^^]'].map(err).join(';'));
+// CHECK-NEXT: Invalid set operation in character class;Invalid set operation in character class;Invalid set operation in character class;Invalid set operation in character class;Invalid set operation in character class;Invalid set operation in character class;Invalid set operation in character class;Invalid set operation in character class;Invalid set operation in character class;Invalid set operation in character class;Invalid set operation in character class;Invalid set operation in character class;Invalid set operation in character class;Invalid set operation in character class;Invalid set operation in character class;Invalid set operation in character class;Invalid set operation in character class;Invalid set operation in character class;Invalid set operation in character class;Invalid set operation in character class
+print(['[&&&a]', '[a&&b--c]', '[a--b&&c]', '[ab&&c]', '[a&&b-c]', '[a-c&&b]'].map(err).join(';'));
+// CHECK-NEXT: Invalid set operation in character class;Invalid set operation in character class;Invalid set operation in character class;Invalid set operation in character class;Invalid set operation in character class;Invalid set operation in character class
+print(['[\\d-a]', '[a-\\d]', '[[a]-b]', '[a-b-c]'].map(err).join(';'));
+// CHECK-NEXT: Invalid character class;Invalid character class;Invalid character class;Invalid character class
+print(['[b-a]', '[\\B]', '[\\c]', '[\\01]', '[\\a]', '\\q{a}'].map(err).join(';'));
+// CHECK-NEXT: Character class range out of order;Invalid escape;Invalid escape;Invalid escape;Invalid escape;Invalid escape
+print(['[a&b]', '[a\\-b]', '[\\&]', '[]', '[^]', '[\\d&&[0-9]]', '[\\w--[a-z]]', '[[a-c]--b]', '[\\0]', '[\\cA]', '[\\x41]', '[\\u{1F600}]', '[a&&b&&c]', '[a--b--c]', '[[[[a]]]]', '[\\b]', '[\\!\\#\\%\\,\\:\;\\<\\=\\>\\@\\`\\~]'].map(err).join(';'));
+// CHECK-NEXT: ok;ok;ok;ok;ok;ok;ok;ok;ok;ok;ok;ok;ok;ok;ok;ok;ok
+print(err('[' + '['.repeat(200) + 'a' + ']'.repeat(200) + ']'), err('[' + '['.repeat(201) + 'a' + ']'.repeat(201) + ']'));
+// CHECK-NEXT: ok Pattern exceeds parse limits
+
+// Union, intersection and subtraction semantics.
+print(/[\da-f[xy][^[^z]]]/v.test('z'), /[\da-f[xy][^[^z]]]/v.test('g'), /^[\da-f[xy][^[^z]]]+$/v.test('0123456789abcdefxyz'));
+// CHECK-NEXT: true false true
+print(/[\d&&[02468]]/v.test('4'), /[\d&&[02468]]/v.test('3'), /^[\w&&[^a-zA-Z_]]+$/v.test('0123456789'), /[\w&&[^a-zA-Z_]]/v.test('a'));
+// CHECK-NEXT: true false true false
+print(/^[^\w&&[a-zA-Z_]]+$/v.test('0123456789!?'), /[^\w&&[a-zA-Z_]]/v.test('x'));
+// CHECK-NEXT: true false
+print(/^[[2-8]--[0-3]--5--[7-9]]+$/v.test('46'), /[[2-8]--[0-3]--5--[7-9]]/v.test('5'), /^[[0-57-8]--[1-34]--[5-7]]+$/v.test('08'), /[\d--[^02468]]/v.test('3'), /[\d--[^02468]]/v.test('2'));
+// CHECK-NEXT: true false true false true
+print(/[\d--[0-9]]/v.test('5'), /[\d--\w]/v.test('5'), /^[[\d[a-c]]--9]+$/v.test('012345678abc'), /[[3-7]--[0-7]]/v.test('5'), /^[[3-7]--[0-3]]+$/v.test('4567'));
+// CHECK-NEXT: false false true false true
+print(/[]/v.test('a'), /[^]/v.test('a'), /[^]/v.test('\n'), /[[a-c]--[]]/v.test('b'), /[[]&&[a-c]]/v.test('b'), /[[]--[a-c]]/v.test('b'));
+// CHECK-NEXT: false true true true false false
+print(/[\s]/v.test('\u2028'), /[\S]/v.test('\u2028'), /[\S]/v.test('a'), /^[\s\S]+$/v.test('a\n\u{1F600}'), /\D/v.test('\u{1F600}'), /^\D$/v.test('\u{1F600}'));
+// CHECK-NEXT: true false true true true true
+print(/^[\u{1F600}-\u{1F64F}]$/v.test('\u{1F600}'), /^[^a]$/v.test('\u{1F600}'));
+// CHECK-NEXT: true true
+print(/(?<=[\d--5])x/v.test('4x'), /(?<=[\d--5])x/v.test('5x'), /^[[a-c]&&[b-d]]{2}$/v.test('bc'), /^[[a-c]&&[b-d]]*$/v.test('bcbc'), /^[[a-c]&&[b-d]]+$/v.test('bca'));
+// CHECK-NEXT: true false true true false
+
+// Case-insensitive semantics: leaves are case folded before set operations
+// and complements, unlike the u flag.
+print(/^[\u0100-\u010D]+$/v.test('\u0100\u0101\u0102\u0103\u0104\u0105\u0106\u0107'), /[\u0100-\u010D]/v.test('a'), /^[\u0100\u0102\u0104\u0106]+$/vi.test('\u0100\u0101\u0102\u0103\u0104\u0105\u0106\u0107'), /^[\u0101\u0103\u0105\u0107]+$/vi.test('\u0100\u0101\u0102\u0103\u0104\u0105\u0106\u0107'), /[\u0100\u0102\u0104\u0106]/vi.test('a'));
+// CHECK-NEXT: true false true true false
+print(/^[\w&&[^a-z_]]+$/vi.test('0123456789'), /[\w&&[^a-z_]]/vi.test('A'), /[\w&&[^a-z_]]/vi.test('_'), /^[^\w&&[a-z_]]+$/vi.test('0123456789!?'), /[^\w&&[a-z_]]/vi.test('X'));
+// CHECK-NEXT: true false false true false
+print(/^[K&&\u212A]+$/vi.test('Kk\u212A'), /^[\u212A&&K]+$/vi.test('Kk\u212A'), /[K--k]/vi.test('K'), /[K--\u212A]/vi.test('k'), /[\u212A--k]/vi.test('\u212A'));
+// CHECK-NEXT: true true false false false
+print(/^[\d--[A-Z]]+$/vi.test('0123456789'), /[\d--[A-Z]]/vi.test('e'), /^[[\d[a-c]]--9]+$/vi.test('012345678abcABC'), /[[\d[a-c]]--9]/vi.test('9'), /[[\d[a-c]]--9]/vi.test('X'));
+// CHECK-NEXT: true false true false false
+print(/[^a]/vi.test('A'), /[^a]/ui.test('A'), /\W/vi.test('\u017F'), /\W/ui.test('\u017F'), /[\W]/vi.test('\u017F'), /\w/vi.test('\u212A'), /[\w]/vi.test('\u212A'));
+// CHECK-NEXT: false false false false false true true

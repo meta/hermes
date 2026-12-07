@@ -1093,6 +1093,13 @@ class BracketNode : public Node {
     codePointSet_.add(CodePointRange{a, length});
   }
 
+  /// Add every code point in \p set to this bracket.
+  void addCodePointSet(const CodePointSet &set) {
+    for (const CodePointRange &range : set.ranges()) {
+      codePointSet_.add(range);
+    }
+  }
+
   void addClass(CharacterClass cls) {
     classes_.push_back(cls);
   }

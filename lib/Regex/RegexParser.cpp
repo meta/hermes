@@ -10,6 +10,11 @@
 
 #include "hermes/Regex/Regex.h"
 #include "hermes/Regex/RegexTraits.h"
+
+#include <algorithm>
+#include <cstring>
+#include <iterator>
+#include <string>
 namespace hermes {
 namespace regex {
 
@@ -40,6 +45,85 @@ class Parser {
         : charClass(CharacterClass(cc, invert)) {}
     ClassAtom(llvh::ArrayRef<UnicodeRangePoolRef> ranges, bool invert)
         : codePointRanges(CharacterClassCodepointRanges(ranges, invert)) {}
+  };
+
+  /// The result of compiling a ClassSetExpression (character class contents in
+  /// UnicodeSets mode, i.e. with the v flag). See ES2024 22.2.2.9
+  /// CompileToCharSet.
+  struct ClassSet {
+    /// The single code points in the set. When ignoreCase is set, this is
+    /// already closed under canonical equivalence (see leafClassSet()).
+    CodePointSet singles;
+
+    /// Strings of length != 1 in the set, including possibly the empty string.
+    /// Each string is already case folded if ignoreCase is set. This vector is
+    /// always sorted and free of duplicates.
+    std::vector<std::u32string> strings;
+
+    /// ES2024 22.2.1.6 Static Semantics: MayContainStrings. This is a property
+    /// of the syntax, and may be true even when \p strings is empty, e.g. for
+    /// [\q{ab}--\q{ab}].
+    bool mayContainStrings = false;
+
+    /// Replace the contents with the union of this set and \p other.
+    void unionWith(ClassSet &&other) {
+      for (const CodePointRange &range : other.singles.ranges())
+        singles.add(range);
+      // Both lists are sorted and free of duplicates, so a linear merge keeps
+      // them that way. Re-sorting instead would make a union with many
+      // operands quadratic in the size of a large set such as \p{RGI_Emoji}.
+      if (strings.empty()) {
+        strings = std::move(other.strings);
+      } else if (!other.strings.empty()) {
+        std::vector<std::u32string> merged;
+        merged.reserve(strings.size() + other.strings.size());
+        std::set_union(
+            std::make_move_iterator(strings.begin()),
+            std::make_move_iterator(strings.end()),
+            std::make_move_iterator(other.strings.begin()),
+            std::make_move_iterator(other.strings.end()),
+            std::back_inserter(merged));
+        strings = std::move(merged);
+      }
+      mayContainStrings |= other.mayContainStrings;
+    }
+
+    /// Replace the contents with the intersection of this set and \p other.
+    void intersectWith(const ClassSet &other) {
+      singles.intersectWith(other.singles);
+      std::vector<std::u32string> result;
+      std::set_intersection(
+          strings.begin(),
+          strings.end(),
+          other.strings.begin(),
+          other.strings.end(),
+          std::back_inserter(result));
+      strings = std::move(result);
+      mayContainStrings = mayContainStrings && other.mayContainStrings;
+    }
+
+    /// Remove every element of \p other from this set.
+    void subtract(const ClassSet &other) {
+      singles.subtract(other.singles);
+      std::vector<std::u32string> result;
+      std::set_difference(
+          strings.begin(),
+          strings.end(),
+          other.strings.begin(),
+          other.strings.end(),
+          std::back_inserter(result));
+      strings = std::move(result);
+      // MayContainStrings of a subtraction is that of its first operand.
+    }
+
+    /// Replace the contents with the complement of this set. This must only
+    /// be called on sets which cannot contain strings.
+    void complement() {
+      assert(
+          !mayContainStrings && strings.empty() &&
+          "Cannot complement a class set containing strings");
+      singles.invert(UNICODE_MAX_VALUE);
+    }
   };
 
   // The regexp that we are building. This receives the results of our
@@ -126,6 +210,9 @@ class Parser {
     }
     return false;
   }
+
+  // Current nesting depth of character classes in UnicodeSets mode.
+  uint32_t classSetNestingDepth_ = 0;
 
   /// Set the error \p err, if not already set to a different error.
   /// Also move our input to end, to abort parsing.
@@ -217,6 +304,18 @@ class Parser {
   /// \return true if the character is \p c, false if not.
   bool check(CharT c) const {
     return current_ != end_ && *current_ == c;
+  }
+
+  /// Check if the next characters to be consumed are \p seq, without
+  /// consuming anything.
+  bool checkSeq(const char *seq) const {
+    auto cursor = current_;
+    for (size_t i = 0; seq[i]; i++) {
+      if (cursor == end_ || *cursor != seq[i])
+        return false;
+      ++cursor;
+    }
+    return true;
   }
 
   /// If the cursor is on a character (i.e. not at end_), and that character
@@ -902,6 +1001,10 @@ class Parser {
   /// ES6 21.2.2.13 CharacterClass.
   void consumeCharacterClass() {
     consume('[');
+    if (curFlags_.unicodeSets) {
+      consumeUnicodeSetsClass();
+      return;
+    }
     bool unicode = curFlags_.hasEitherUnicodeFlag();
     bool negate = tryConsume('^');
     auto bracket = re_->startBracketList(negate, curFlags_.ignoreCase);
@@ -985,6 +1088,387 @@ class Parser {
       // This range has been validated.
       bracket->addRange(first->codePoint, second->codePoint);
     }
+  }
+
+  /// ES2024 22.2.1 CharacterClass[+UnicodeSetsMode]. The opening '[' has been
+  /// consumed. This consumes the class contents and the closing ']' and pushes
+  /// the resulting class set into the regex.
+  void consumeUnicodeSetsClass() {
+    bool negate = tryConsume('^');
+    Optional<ClassSet> set = consumeClassSetExpression();
+    if (!set)
+      return;
+    assert(check(']') && "Class set expression must stop at ']'");
+    consume(']');
+    if (negate && set->mayContainStrings) {
+      // Early error: "It is a Syntax Error if MayContainStrings of the
+      // ClassContents is true."
+      setError(constants::ErrorType::NegatedCharacterClassWithStrings);
+      return;
+    }
+    pushClassSet(std::move(*set), negate);
+  }
+
+  /// Push \p set into the regex, negated if \p negate is set.
+  void pushClassSet(ClassSet &&set, bool negate) {
+    assert(
+        set.strings.empty() && "Strings in class sets are not supported yet");
+    re_->pushClassSet(set.singles, negate);
+  }
+
+  /// Convert a raw set of code points \p raw into a ClassSet leaf, applying
+  /// ES2024 22.2.2.9.7 MaybeSimpleCaseFolding if necessary.
+  /// Note that instead of storing the case folded set, we store its closure
+  /// under canonical equivalence. Closure distributes over union, intersection
+  /// and subtraction, and complementing the closure of a folded set is the
+  /// same as taking the closure of its complement within the set of code
+  /// points that fold to themselves. This lets the resulting bracket be
+  /// matched by simple containment, just like a case-sensitive bracket.
+  ClassSet leafClassSet(CodePointSet raw) const {
+    ClassSet result;
+    if (curFlags_.ignoreCase) {
+      result.singles = makeCanonicallyEquivalent(raw, /*unicode*/ true);
+    } else {
+      result.singles = std::move(raw);
+    }
+    return result;
+  }
+
+  /// \return a ClassSet leaf for the single code point \p cp.
+  ClassSet charClassSet(CodePoint cp) const {
+    CodePointSet raw;
+    raw.add(cp);
+    return leafClassSet(std::move(raw));
+  }
+
+  /// \return a ClassSet for the CharacterClassEscape \p type (\d \s \w), or
+  /// its complement if \p invert is set (\D \S \W).
+  ClassSet classEscapeClassSet(CharacterClass::Type type, bool invert) const {
+    CodePointSet raw;
+    auto addRange = [&raw](uint32_t first, uint32_t last) {
+      raw.add(CodePointRange{first, last - first + 1});
+    };
+    switch (type) {
+      case CharacterClass::Digits:
+        addRange('0', '9');
+        break;
+      case CharacterClass::Spaces:
+        // ES2024 12.2 WhiteSpace and 12.3 LineTerminator.
+        addRange(0x0009, 0x000D);
+        addRange(0x0020, 0x0020);
+        addRange(0x00A0, 0x00A0);
+        addRange(0x1680, 0x1680);
+        addRange(0x2000, 0x200A);
+        addRange(0x2028, 0x2029);
+        addRange(0x202F, 0x202F);
+        addRange(0x205F, 0x205F);
+        addRange(0x3000, 0x3000);
+        addRange(0xFEFF, 0xFEFF);
+        break;
+      case CharacterClass::Words:
+        addRange('0', '9');
+        addRange('A', 'Z');
+        addRange('_', '_');
+        addRange('a', 'z');
+        break;
+    }
+    // Note the closure under case folding (for \w with the i flag, this adds
+    // U+017F and U+212A per ES2024 22.2.2.9.3 WordCharacters) is applied
+    // before the complement.
+    ClassSet result = leafClassSet(std::move(raw));
+    if (invert)
+      result.complement();
+    return result;
+  }
+
+  /// \return whether \p c is a ClassSetSyntaxCharacter, which may not appear
+  /// unescaped inside a class in UnicodeSets mode.
+  static bool isClassSetSyntaxCharacter(CodePoint c) {
+    return c < 128 && c != 0 && strchr("()[]{}/-\\|", (int)c) != nullptr;
+  }
+
+  /// \return whether \p c is a ClassSetReservedPunctuator, which may be
+  /// escaped with a backslash inside a class in UnicodeSets mode.
+  static bool isClassSetReservedPunctuator(CodePoint c) {
+    return c < 128 && c != 0 && strchr("&-!#%,:;<=>@`~", (int)c) != nullptr;
+  }
+
+  /// \return whether \p c doubled forms a ClassSetReservedDoublePunctuator.
+  static bool isClassSetReservedDoublePunctuatorChar(CodePoint c) {
+    return c < 128 && c != 0 &&
+        strchr("&!#$%*+,.:;<=>?@^`~", (int)c) != nullptr;
+  }
+
+  /// ES2024 22.2.1 ClassSetExpression. Parses ClassContents[+UnicodeSetsMode]
+  /// up to (but not including) the closing ']'.
+  /// \return the compiled set, or None if an error was set.
+  Optional<ClassSet> consumeClassSetExpression() {
+    if (current_ == end_) {
+      setError(constants::ErrorType::UnbalancedBracket);
+      return llvh::None;
+    }
+    if (check(']')) {
+      // Empty class.
+      return ClassSet{};
+    }
+
+    // Parse the first operand, then decide which production we are in by
+    // looking at what follows it.
+    Optional<CodePoint> lastChar;
+    Optional<ClassSet> result = tryConsumeClassSetOperand(&lastChar);
+    if (!result)
+      return llvh::None;
+
+    if (checkSeq("&&")) {
+      // ClassIntersection :: ClassSetOperand && [lookahead != &]
+      // ClassSetOperand
+      for (;;) {
+        if (current_ == end_) {
+          setError(constants::ErrorType::UnbalancedBracket);
+          return llvh::None;
+        }
+        if (check(']'))
+          return result;
+        if (!tryConsume("&&")) {
+          setError(constants::ErrorType::InvalidClassSetOperation);
+          return llvh::None;
+        }
+        if (check('&')) {
+          setError(constants::ErrorType::InvalidCharacterInClass);
+          return llvh::None;
+        }
+        Optional<CodePoint> ignored;
+        Optional<ClassSet> operand = tryConsumeClassSetOperand(&ignored);
+        if (!operand)
+          return llvh::None;
+        result->intersectWith(*operand);
+      }
+    }
+
+    if (checkSeq("--")) {
+      // ClassSubtraction :: ClassSetOperand -- ClassSetOperand
+      for (;;) {
+        if (current_ == end_) {
+          setError(constants::ErrorType::UnbalancedBracket);
+          return llvh::None;
+        }
+        if (check(']'))
+          return result;
+        if (!tryConsume("--")) {
+          setError(constants::ErrorType::InvalidClassSetOperation);
+          return llvh::None;
+        }
+        Optional<CodePoint> ignored;
+        Optional<ClassSet> operand = tryConsumeClassSetOperand(&ignored);
+        if (!operand)
+          return llvh::None;
+        result->subtract(*operand);
+      }
+    }
+
+    // ClassUnion :: (ClassSetRange | ClassSetOperand) ClassUnion?
+    for (;;) {
+      if (current_ == end_) {
+        setError(constants::ErrorType::UnbalancedBracket);
+        return llvh::None;
+      }
+      if (check(']'))
+        return result;
+      if (checkSeq("&&") || checkSeq("--")) {
+        // Set operators may not be mixed with a union.
+        setError(constants::ErrorType::InvalidClassSetOperation);
+        return llvh::None;
+      }
+      if (check('-')) {
+        // ClassSetRange :: ClassSetCharacter - ClassSetCharacter
+        // The previous operand must have been a lone ClassSetCharacter (not a
+        // range, nested class, etc).
+        if (!lastChar) {
+          setError(constants::ErrorType::InvalidCharacterClass);
+          return llvh::None;
+        }
+        consume('-');
+        Optional<CodePoint> secondChar;
+        Optional<ClassSet> second = tryConsumeClassSetOperand(&secondChar);
+        if (!second)
+          return llvh::None;
+        if (!secondChar) {
+          setError(constants::ErrorType::InvalidCharacterClass);
+          return llvh::None;
+        }
+        // "It is a Syntax Error if the CharacterValue of the first
+        // ClassSetCharacter is strictly greater than the CharacterValue of the
+        // second ClassSetCharacter."
+        if (*lastChar > *secondChar) {
+          setError(constants::ErrorType::CharacterRange);
+          return llvh::None;
+        }
+        CodePointSet range;
+        range.add(CodePointRange{*lastChar, *secondChar - *lastChar + 1});
+        result->unionWith(leafClassSet(std::move(range)));
+        lastChar = llvh::None;
+        continue;
+      }
+      Optional<CodePoint> ch;
+      Optional<ClassSet> operand = tryConsumeClassSetOperand(&ch);
+      if (!operand)
+        return llvh::None;
+      result->unionWith(std::move(*operand));
+      lastChar = ch;
+    }
+  }
+
+  /// ES2024 22.2.1 ClassSetOperand. Parses a NestedClass,
+  /// ClassStringDisjunction or ClassSetCharacter. If the operand was a
+  /// ClassSetCharacter, its value is stored in \p outChar (so that the caller
+  /// may build a ClassSetRange).
+  /// \return the compiled set, or None if an error was set.
+  Optional<ClassSet> tryConsumeClassSetOperand(Optional<CodePoint> *outChar) {
+    *outChar = llvh::None;
+    if (current_ == end_) {
+      setError(constants::ErrorType::UnbalancedBracket);
+      return llvh::None;
+    }
+    const CharT c = *current_;
+
+    if (c == '[') {
+      // NestedClass :: [ ClassContents ] or [^ ClassContents ]
+      consume('[');
+      if (classSetNestingDepth_ >= constants::kMaxClassSetNestingDepth) {
+        setError(constants::ErrorType::PatternExceedsParseLimits);
+        return llvh::None;
+      }
+      classSetNestingDepth_++;
+      bool negate = tryConsume('^');
+      Optional<ClassSet> inner = consumeClassSetExpression();
+      classSetNestingDepth_--;
+      if (!inner)
+        return llvh::None;
+      assert(check(']') && "Class set expression must stop at ']'");
+      consume(']');
+      if (negate) {
+        if (inner->mayContainStrings) {
+          setError(constants::ErrorType::NegatedCharacterClassWithStrings);
+          return llvh::None;
+        }
+        inner->complement();
+      }
+      return inner;
+    }
+
+    if (c == '\\') {
+      consume('\\');
+      return tryConsumeClassSetEscape(outChar);
+    }
+
+    // ClassSetCharacter :: [lookahead ∉ ClassSetReservedDoublePunctuator]
+    //   SourceCharacter but not ClassSetSyntaxCharacter
+    if (isClassSetSyntaxCharacter(c)) {
+      setError(constants::ErrorType::InvalidCharacterInClass);
+      return llvh::None;
+    }
+    if (isClassSetReservedDoublePunctuatorChar(c)) {
+      auto next = current_ + 1;
+      if (next != end_ && *next == c) {
+        setError(constants::ErrorType::InvalidClassSetOperation);
+        return llvh::None;
+      }
+    }
+    CodePoint cp;
+    if (auto pair = tryConsumeSurrogatePair()) {
+      cp = *pair;
+    } else {
+      cp = consume(c);
+    }
+    *outChar = cp;
+    return charClassSet(cp);
+  }
+
+  /// Parses the remainder of an escape sequence inside a class in UnicodeSets
+  /// mode, or of a top-level \d \D \s \S \w \W \p \P AtomEscape in UnicodeSets
+  /// mode. The backslash has been consumed. See ES2024 22.2.1 NestedClass,
+  /// ClassStringDisjunction and ClassSetCharacter.
+  /// If the escape denotes a single character, its value is stored in
+  /// \p outChar.
+  /// \return the compiled set, or None if an error was set.
+  Optional<ClassSet> tryConsumeClassSetEscape(Optional<CodePoint> *outChar) {
+    *outChar = llvh::None;
+    if (current_ == end_) {
+      setError(constants::ErrorType::EscapeIncomplete);
+      return llvh::None;
+    }
+    const CharT ec = *current_;
+    switch (ec) {
+      // NestedClass :: \ CharacterClassEscape
+      case 'd':
+      case 'D':
+        consume(ec);
+        return classEscapeClassSet(CharacterClass::Digits, ec == 'D');
+      case 's':
+      case 'S':
+        consume(ec);
+        return classEscapeClassSet(CharacterClass::Spaces, ec == 'S');
+      case 'w':
+      case 'W':
+        consume(ec);
+        return classEscapeClassSet(CharacterClass::Words, ec == 'W');
+
+#ifdef HERMES_ENABLE_UNICODE_REGEXP_PROPERTY_ESCAPES
+      case 'p':
+      case 'P': {
+        consume(ec);
+        std::string propertyName;
+        std::string propertyValue;
+        if (!tryConsume('{') ||
+            !tryConsumeUnicodePropertyValueExpression(
+                propertyName, propertyValue)) {
+          setError(constants::ErrorType::InvalidPropertyName);
+          return llvh::None;
+        }
+        auto codePointRanges =
+            unicodePropertyRanges(propertyName, propertyValue);
+        if (codePointRanges.empty()) {
+          setError(constants::ErrorType::InvalidPropertyName);
+          return llvh::None;
+        }
+        CodePointSet raw;
+        addRangeArrayPoolToBracket(&raw, codePointRanges, /*inverted*/ false);
+        // Case folding is applied before the complement, so \P{..} with the
+        // i flag differs from u mode here.
+        ClassSet result = leafClassSet(std::move(raw));
+        if (ec == 'P')
+          result.complement();
+        return result;
+      }
+#endif
+
+      // ClassSetCharacter :: \b
+      case 'b':
+        consume('b');
+        *outChar = 0x08;
+        return charClassSet(0x08);
+
+      default:
+        break;
+    }
+
+    // ClassSetCharacter :: \ ClassSetReservedPunctuator
+    if (isClassSetReservedPunctuator(ec)) {
+      consume(ec);
+      *outChar = ec;
+      return charClassSet(ec);
+    }
+
+    // ClassSetCharacter :: \ CharacterEscape[+UnicodeMode]
+    // Note this also rejects \q outside of a ClassStringDisjunction, and any
+    // other invalid identity escape, because we are in unicode mode.
+    CodePoint cp = ec == 'c'
+        ? tryConsumeControlEscape(true /* inClass */).getValueOr(0)
+        : consumeCharacterEscape();
+    if (error_ != constants::ErrorType::None)
+      return llvh::None;
+    *outChar = cp;
+    return charClassSet(cp);
   }
 
   Optional<ClassAtom> tryConsumeBracketClassAtom() {
@@ -1413,6 +1897,20 @@ class Parser {
     }
 
     CharT c = *current_;
+
+    // In UnicodeSets mode, character class escapes and property escapes go
+    // through the class set machinery, which implements the v flag's case
+    // folding semantics and (for property escapes) properties of strings.
+    if (curFlags_.unicodeSets &&
+        (c == 'd' || c == 'D' || c == 's' || c == 'S' || c == 'w' || c == 'W' ||
+         c == 'p' || c == 'P')) {
+      Optional<CodePoint> ignored;
+      if (Optional<ClassSet> set = tryConsumeClassSetEscape(&ignored)) {
+        pushClassSet(std::move(*set), /*negate*/ false);
+      }
+      return;
+    }
+
     switch (c) {
       case 'd':
       case 'D':

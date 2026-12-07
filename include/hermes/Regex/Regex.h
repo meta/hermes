@@ -275,6 +275,7 @@ class Regex {
       uint32_t mexp_begin,
       bool greedy);
   BracketNode *startBracketList(bool negate, bool icase);
+  void pushClassSet(const CodePointSet &singles, bool negate);
   void pushChar(CodePoint c, bool icase);
   void pushCharClass(CharacterClass c, bool icase);
   void pushBackRef(uint32_t i, bool icase);
@@ -492,6 +493,20 @@ template <class Traits>
 BracketNode<Traits> *Regex<Traits>::startBracketList(bool negate, bool icase) {
   bool unicode = globalFlags_.hasEitherUnicodeFlag();
   return appendNode<BracketNode>(traits_, negate, icase, unicode);
+}
+
+template <class Traits>
+void Regex<Traits>::pushClassSet(const CodePointSet &singles, bool negate) {
+  // The set has already been case folded and closed under canonical
+  // equivalence by the parser when ignoreCase is set (ES2024
+  // MaybeSimpleCaseFolding), so the bracket must not canonicalize it again:
+  // create it with icase=false. Note this is only used in UnicodeSets mode, so
+  // the resulting bracket always decodes surrogate pairs.
+  assert(
+      globalFlags_.unicodeSets &&
+      "Class sets are only produced in UnicodeSets mode");
+  BracketNode *bracket = startBracketList(negate, /*icase*/ false);
+  bracket->addCodePointSet(singles);
 }
 
 template <class Traits>
