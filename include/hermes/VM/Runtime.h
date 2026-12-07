@@ -144,6 +144,27 @@ enum class PropCacheID {
       _COUNT
 };
 
+/// Cache used by the RegExp.prototype[@@match] and [@@replace] fast path that
+/// reads a RegExp's flags from its internal slot instead of through the "flags"
+/// accessor. It records the HiddenClass of %RegExp.prototype% for which the
+/// built-in "flags" accessor and flag getters were last found, together with
+/// the slots holding them, so that re-verifying them only needs slot reads.
+/// See canReadFlagsFromInternalSlot() in JSLib/RegExp.cpp.
+struct RegExpFlagsFastPathCache {
+  /// The number of accessors verified: "flags" plus the eight flag getters.
+  static constexpr unsigned kNumAccessors = 9;
+  /// The HiddenClass of %RegExp.prototype% the slots below were computed for,
+  /// or null if nothing is cached.
+  WeakRoot<HiddenClass> protoClazz{nullptr};
+  /// The slots of the accessors in an object of class \c protoClazz.
+  SlotIndex slots[kNumAccessors] = {};
+  /// The PropertyAccessor cells that were last verified to hold the built-in
+  /// getters. PropertyAccessor cells are never mutated after creation
+  /// (redefining an accessor property allocates a new cell), so a slot that
+  /// still holds the same cell still has the same getter.
+  WeakRoot<PropertyAccessor> accessors[kNumAccessors];
+};
+
 /// Trace of the last few instructions for debugging crashes.
 class CrashTraceImpl {
   /// Record of the last executed instruction.
@@ -915,6 +936,11 @@ class Runtime : public RuntimeBase, public HandleRootOwner {
   /// Like calling JSObject::getNamed, but uses this runtime's property cache.
   CallResult<PseudoHandle<>> getNamed(Handle<JSObject> obj, PropCacheID id);
 
+  /// \return the cache used by the RegExp flags fast path.
+  RegExpFlagsFastPathCache &regExpFlagsFastPathCache() {
+    return regExpFlagsFastPathCache_;
+  }
+
   /// Like calling JSObject::putNamed with the ThrowOnError flag, but uses this
   /// runtime's property cache.
   ExecutionStatus putNamedThrowOnError(
@@ -1427,6 +1453,9 @@ class Runtime : public RuntimeBase, public HandleRootOwner {
 
   /// The cache for computed puts with a uniqued string key.
   ComputedPropertyCache computedPropertyCache_;
+
+  /// See RegExpFlagsFastPathCache.
+  RegExpFlagsFastPathCache regExpFlagsFastPathCache_;
 
   /// StringPrimitive representation of the first 256 characters.
   /// These are allocated as "long-lived" objects, so they don't need

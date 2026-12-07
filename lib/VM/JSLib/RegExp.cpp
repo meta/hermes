@@ -15,6 +15,7 @@
 #include "hermes/VM/JSObject.h"
 #include "hermes/VM/JSRegExpStringIterator.h"
 #include "hermes/VM/Operations.h"
+#include "hermes/VM/PropertyAccessor.h"
 #include "hermes/VM/SmallXString.h"
 #include "hermes/VM/StringPrimitive.h"
 #include "hermes/VM/StringView.h"
@@ -2021,6 +2022,138 @@ struct RegExpFlagsInfo {
   bool fullUnicode;
 };
 
+/// The built-in accessors of %RegExp.prototype% that ToString(Get(rx, "flags"))
+/// invokes on an unmodified RegExp: "flags" itself, and the eight flag getters
+/// it reads (see regExpFlagsGetter).
+static const struct {
+  Predefined::Str name;
+  NativeFunctionPtr getter;
+  intptr_t context;
+} kBuiltinRegExpFlagGetters[RegExpFlagsFastPathCache::kNumAccessors] = {
+    {Predefined::flags, regExpFlagsGetter, 0},
+    {Predefined::hasIndices, regExpFlagPropertyGetter, 'd'},
+    {Predefined::global, regExpFlagPropertyGetter, 'g'},
+    {Predefined::ignoreCase, regExpFlagPropertyGetter, 'i'},
+    {Predefined::multiline, regExpFlagPropertyGetter, 'm'},
+    {Predefined::dotAll, regExpFlagPropertyGetter, 's'},
+    {Predefined::unicode, regExpFlagPropertyGetter, 'u'},
+    {Predefined::unicodeSets, regExpFlagPropertyGetter, 'v'},
+    {Predefined::sticky, regExpFlagPropertyGetter, 'y'},
+};
+
+/// \return the PropertyAccessor in slot \p slot of \p proto if that slot holds
+/// an accessor whose getter is the built-in native function described by
+/// \p builtin, nullptr otherwise.
+template <typename Builtin>
+static PropertyAccessor *slotHoldsBuiltinGetter(
+    Runtime &runtime,
+    JSObject *proto,
+    SlotIndex slot,
+    const Builtin &builtin) {
+  SmallHermesValue value =
+      JSObject::getNamedSlotValueUnsafe(proto, runtime, slot);
+  if (!value.isObject())
+    return nullptr;
+  GCCell *cell = value.getObject(runtime);
+  if (!vmisa<PropertyAccessor>(cell))
+    return nullptr;
+  auto *accessor = vmcast<PropertyAccessor>(cell);
+  auto *fn = dyn_vmcast<NativeFunction>(accessor->getter.get(runtime));
+  if (!fn || fn->getFunctionPtr() != builtin.getter ||
+      fn->getContext() != reinterpret_cast<void *>(builtin.context)) {
+    return nullptr;
+  }
+  return accessor;
+}
+
+/// \return whether ToString(Get(rx, "flags")) on the JSRegExp \p rx would run
+/// nothing but the built-in %RegExp.prototype%.flags accessor and the built-in
+/// flag getters, with the built-in behavior. In that case the result is fully
+/// determined by the [[OriginalFlags]] internal slot and has no observable side
+/// effects, so callers may read the flags from the slot instead.
+static bool canReadFlagsFromInternalSlot(
+    Runtime &runtime,
+    Handle<JSRegExp> rx) {
+  // The only own property of an untouched RegExp instance is the
+  // non-configurable "lastIndex" (on top of the anonymous slots reserved for
+  // the JSRegExp fields that overlap the direct property storage), so any
+  // other own property count means that "flags" or one of the flag
+  // properties may be shadowed on the instance.
+  constexpr unsigned kUntouchedRegExpProperties =
+      JSObject::numOverlapSlots<JSRegExp>() + 1;
+  if (rx->getClass(runtime)->getNumProperties() != kUntouchedRegExpProperties) {
+    return false;
+  }
+  // The prototype must be the intrinsic %RegExp.prototype%, on which every
+  // property read by the "flags" accessor is an own property.
+  if (rx->getParent(runtime) != *runtime.regExpPrototype) {
+    return false;
+  }
+  Handle<JSObject> proto = Handle<JSObject>::vmcast(&runtime.regExpPrototype);
+  constexpr unsigned kNum = RegExpFlagsFastPathCache::kNumAccessors;
+  RegExpFlagsFastPathCache &cache = runtime.regExpFlagsFastPathCache();
+
+  // If the prototype's HiddenClass is the one the cache was filled for, the
+  // properties are still at the cached slots (any property addition, removal
+  // or reconfiguration transitions the class), and if each slot still holds
+  // the PropertyAccessor cell that was verified, its getter is unchanged.
+  const bool classHit = cache.protoClazz == proto->getClassGCPtr();
+  if (LLVM_LIKELY(classHit)) {
+    bool allSame = true;
+    for (unsigned i = 0; i < kNum; i++) {
+      SmallHermesValue value =
+          JSObject::getNamedSlotValueUnsafe(*proto, runtime, cache.slots[i]);
+      if (!value.isObject() ||
+          value.getPointer() != cache.accessors[i].getNoBarrierUnsafe()) {
+        allSame = false;
+        break;
+      }
+    }
+    if (LLVM_LIKELY(allSame))
+      return true;
+  }
+
+  // Slow path: find the slots (unless the class matched), verify every getter
+  // by identity, and refresh the cache. The cache is not filled for no-cache
+  // dictionary classes, whose slots may change without a class transition. A
+  // cacheable dictionary only grows in place, and transitions to a new class
+  // on deletes and flag changes.
+  SlotIndex slots[kNum];
+  if (classHit) {
+    std::copy(std::begin(cache.slots), std::end(cache.slots), slots);
+  } else {
+    for (unsigned i = 0; i < kNum; i++) {
+      NamedPropertyDescriptor desc;
+      // Note this may allocate; proto is a handle and no raw pointers are
+      // held across the loop.
+      if (!JSObject::getOwnNamedDescriptor(
+              proto,
+              runtime,
+              Predefined::getSymbolID(kBuiltinRegExpFlagGetters[i].name),
+              desc) ||
+          !desc.flags.accessor) {
+        return false;
+      }
+      slots[i] = desc.slot;
+    }
+  }
+  PropertyAccessor *accessors[kNum];
+  for (unsigned i = 0; i < kNum; i++) {
+    accessors[i] = slotHoldsBuiltinGetter(
+        runtime, *proto, slots[i], kBuiltinRegExpFlagGetters[i]);
+    if (!accessors[i])
+      return false;
+  }
+  if (!proto->getClass(runtime)->isDictionaryNoCache()) {
+    cache.protoClazz = proto->getClassGCPtr();
+    for (unsigned i = 0; i < kNum; i++) {
+      cache.slots[i] = slots[i];
+      cache.accessors[i] = CompressedPointer::encode(accessors[i], runtime);
+    }
+  }
+  return true;
+}
+
 /// Implements the common prologue of RegExp.prototype[@@match] and
 /// RegExp.prototype[@@replace] (ES2024 22.2.6.8 and 22.2.6.11):
 ///   Let flags be ? ToString(? Get(rx, "flags")).
@@ -2031,6 +2164,17 @@ struct RegExpFlagsInfo {
 static CallResult<RegExpFlagsInfo> getRegExpFlagsInfo(
     Runtime &runtime,
     Handle<JSObject> rx) {
+  // Fast path: an unmodified RegExp instance with the unmodified built-in
+  // accessors. The property reads would be unobservable, so read the
+  // [[OriginalFlags]] slot directly and skip the accessor calls and the
+  // string allocation.
+  if (auto regexp = Handle<JSRegExp>::dyn_vmcast(rx);
+      regexp && canReadFlagsFromInternalSlot(runtime, regexp)) {
+    regex::SyntaxFlags flags = JSRegExp::getSyntaxFlags(*regexp);
+    return RegExpFlagsInfo{
+        static_cast<bool>(flags.global), flags.hasEitherUnicodeFlag()};
+  }
+
   struct : public Locals {
     PinnedValue<> flagsValue;
     PinnedValue<StringPrimitive> flags;

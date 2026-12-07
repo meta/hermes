@@ -789,6 +789,12 @@ void Runtime::markWeakRoots(WeakRootAcceptor &acceptor, bool markLongLived) {
     }
     computedPropertyCache_.markWeakRoots(acceptor);
   }
+  // The RegExp flags fast path cache refers to cells which may not be
+  // long-lived, so it is updated on every collection.
+  acceptor.acceptWeak(regExpFlagsFastPathCache_.protoClazz);
+  for (auto &accessor : regExpFlagsFastPathCache_.accessors) {
+    acceptor.acceptWeak(accessor);
+  }
   for (auto &registry : finalizationRegistries_) {
     acceptor.acceptWeak(registry);
   }
