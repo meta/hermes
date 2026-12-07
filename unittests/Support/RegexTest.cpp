@@ -1025,6 +1025,81 @@ TEST(Regex, UnicodeSetsClassStrings) {
       "nomatch", matchOf(u"^[\\q{\U0001F600\U0001F601}]$", u"\U0001F600"));
 }
 
+#ifdef HERMES_ENABLE_UNICODE_REGEXP_PROPERTY_ESCAPES
+TEST(Regex, UnicodeSetsPropertiesOfStrings) {
+  using namespace constants;
+  auto verr = [](const char16_t *pattern) { return error_for(pattern, u"v"); };
+  for (const char16_t *p :
+       {u"\\p{Basic_Emoji}",
+        u"\\p{Emoji_Keycap_Sequence}",
+        u"\\p{RGI_Emoji_Modifier_Sequence}",
+        u"\\p{RGI_Emoji_Flag_Sequence}",
+        u"\\p{RGI_Emoji_Tag_Sequence}",
+        u"\\p{RGI_Emoji_ZWJ_Sequence}",
+        u"\\p{RGI_Emoji}",
+        u"[\\p{RGI_Emoji}--\\p{ASCII}]",
+        u"[^\\p{RGI_Emoji}&&\\p{ASCII}]"}) {
+    EXPECT_EQ(verr(p), ErrorType::None) << testing::PrintToString(p);
+    // Properties of strings are not valid without the v flag.
+    EXPECT_EQ(error_for(p, u"u"), ErrorType::InvalidPropertyName)
+        << testing::PrintToString(p);
+  }
+  for (const char16_t *p :
+       {u"\\P{Basic_Emoji}",
+        u"\\P{RGI_Emoji}",
+        u"[\\P{RGI_Emoji}]",
+        u"[^\\p{Basic_Emoji}]",
+        u"[^[\\p{RGI_Emoji}]]",
+        u"[^\\p{RGI_Emoji}--\\p{ASCII}]"}) {
+    EXPECT_EQ(verr(p), ErrorType::NegatedCharacterClassWithStrings)
+        << testing::PrintToString(p);
+  }
+  EXPECT_EQ(verr(u"\\p{RGI_Emoji=Yes}"), ErrorType::InvalidPropertyName);
+  EXPECT_EQ(verr(u"\\p{rgi_emoji}"), ErrorType::InvalidPropertyName);
+
+  cmatch m;
+  auto matchOf = [&m](
+                     const char16_t *pattern,
+                     const char16_t *text,
+                     const char16_t *flags = u"v") {
+    if (!search(text, m, cregex(pattern, flags)))
+      return std::string("nomatch");
+    return flatten(m);
+  };
+  // Flag of Belgium: two regional indicators, four code units.
+  const char16_t *belgium = u"\U0001F1E7\U0001F1EA";
+  EXPECT_EQ("(0-4)", matchOf(u"^\\p{RGI_Emoji_Flag_Sequence}$", belgium));
+  EXPECT_EQ("(0-4)", matchOf(u"^\\p{RGI_Emoji}$", belgium));
+  EXPECT_EQ("nomatch", matchOf(u"^\\p{RGI_Emoji}$", u"\U0001F1E7"));
+  EXPECT_EQ("nomatch", matchOf(u"^\\p{Basic_Emoji}$", belgium));
+  // Man health worker with a skin tone: a ZWJ sequence whose prefix is a
+  // modifier sequence. The longest string matches first.
+  const char16_t *worker = u"\U0001F468\U0001F3FE‍⚕️";
+  EXPECT_EQ("(0-7)", matchOf(u"\\p{RGI_Emoji}", worker));
+  EXPECT_EQ("(0-7)", matchOf(u"\\p{RGI_Emoji_ZWJ_Sequence}", worker));
+  EXPECT_EQ("(0-4)", matchOf(u"\\p{RGI_Emoji_Modifier_Sequence}", worker));
+  EXPECT_EQ("(0-7)", matchOf(u"^\\p{RGI_Emoji}+$", worker));
+  // Basic_Emoji has single code points and sequences ending in U+FE0F.
+  EXPECT_EQ("(0-1)", matchOf(u"^\\p{Basic_Emoji}$", u"⌚"));
+  EXPECT_EQ("(0-2)", matchOf(u"^\\p{Basic_Emoji}$", u"©️"));
+  EXPECT_EQ("nomatch", matchOf(u"^\\p{Basic_Emoji}$", u"©"));
+  EXPECT_EQ("(0-3)", matchOf(u"^\\p{Emoji_Keycap_Sequence}$", u"#️⃣"));
+  // Set operations.
+  EXPECT_EQ("nomatch", matchOf(u"[\\p{RGI_Emoji}--\\p{ASCII}]", u"abc#"));
+  EXPECT_EQ("nomatch", matchOf(u"^[\\p{Basic_Emoji}--\\q{©️}]$", u"©️"));
+  EXPECT_EQ(
+      "(0-4)",
+      matchOf(u"^[\\p{RGI_Emoji}&&\\p{RGI_Emoji_Flag_Sequence}]$", belgium));
+  EXPECT_EQ(
+      "nomatch",
+      matchOf(u"^[\\p{RGI_Emoji}&&\\p{RGI_Emoji_Flag_Sequence}]$", worker));
+  // Lookbehind and case insensitivity.
+  EXPECT_EQ(
+      "(4-5)", matchOf(u"(?<=\\p{RGI_Emoji})x", u"\U0001F1E7\U0001F1EAx"));
+  EXPECT_EQ("(0-4)", matchOf(u"^\\p{RGI_Emoji}$", belgium, u"vi"));
+}
+#endif
+
 TEST(Regex, InvalidFromLibCXX) {
   using namespace constants;
   const char16_t *pat1 = u"a(b)c\\1234";

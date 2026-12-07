@@ -11,6 +11,7 @@
 #include <cassert>
 #include <cstdint>
 #include <string>
+#include <vector>
 
 #include "llvh/ADT/ArrayRef.h"
 
@@ -162,6 +163,17 @@ void addRangeArrayPoolToBracket(
     CodePointSet *receiver,
     const llvh::ArrayRef<UnicodeRangePoolRef> rangeArrayPool,
     bool inverted);
+
+/// If \p propertyName is one of the binary Unicode properties of strings
+/// (ES2024 table-binary-unicode-properties-of-strings, such as RGI_Emoji), add
+/// its single code point members to \p singles and its members of two or more
+/// code points to \p strings, and \return true. Otherwise \return false and
+/// leave the outputs untouched. Note these properties are only valid with the
+/// RegExp v flag, and their names have no aliases.
+bool addUnicodePropertyOfStrings(
+    std::string_view propertyName,
+    CodePointSet *singles,
+    std::vector<std::u32string> *strings);
 
 } // namespace hermes
 

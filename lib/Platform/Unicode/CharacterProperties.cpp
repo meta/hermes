@@ -404,6 +404,37 @@ void addRangeArrayPoolToBracket(
   }
 }
 
+bool addUnicodePropertyOfStrings(
+    std::string_view propertyName,
+    CodePointSet *singles,
+    std::vector<std::u32string> *strings) {
+  // The table is sorted by name, so binary search it.
+  auto entries = llvh::ArrayRef(unicodePropertiesOfStrings);
+  auto it = std::lower_bound(
+      entries.begin(),
+      entries.end(),
+      propertyName,
+      [](const UnicodeStringPropertyEntry &entry, std::string_view name) {
+        return name.compare(entry.name) > 0;
+      });
+  if (it == entries.end() || propertyName != it->name) {
+    return false;
+  }
+  const UnicodeStringPropertyEntry *entry = it;
+  if (entry->singles.size > 0) {
+    addRangeArrayPoolToBracket(
+        singles, llvh::ArrayRef(&entry->singles, 1), /*inverted*/ false);
+  }
+  auto refs = llvh::ArrayRef<UnicodeSequenceRef>{
+      &UNICODE_SEQUENCE_REFS[entry->sequenceOffset], entry->sequenceCount};
+  strings->reserve(strings->size() + refs.size());
+  for (const UnicodeSequenceRef &ref : refs) {
+    const uint32_t *begin = &UNICODE_SEQUENCE_POOL[ref.offset];
+    strings->emplace_back(begin, begin + ref.length);
+  }
+  return true;
+}
+
 #else
 
 llvh::ArrayRef<UnicodeRangePoolRef> unicodePropertyRanges(
@@ -416,6 +447,13 @@ void addRangeArrayPoolToBracket(
     CodePointSet *receiver,
     const llvh::ArrayRef<UnicodeRangePoolRef> rangeArrayPool,
     bool inverted) {}
+
+bool addUnicodePropertyOfStrings(
+    std::string_view propertyName,
+    CodePointSet *singles,
+    std::vector<std::u32string> *strings) {
+  return false;
+}
 
 #endif
 

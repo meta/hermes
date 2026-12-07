@@ -1532,13 +1532,38 @@ class Parser {
           setError(constants::ErrorType::InvalidPropertyName);
           return llvh::None;
         }
+        CodePointSet raw;
+        std::vector<std::u32string> strings;
+        if (propertyValue.empty() &&
+            addUnicodePropertyOfStrings(propertyName, &raw, &strings)) {
+          // A binary property of strings, such as \p{RGI_Emoji}. These are
+          // only valid in UnicodeSets mode (we only get here in that mode),
+          // and may not be negated.
+          if (ec == 'P') {
+            setError(constants::ErrorType::NegatedCharacterClassWithStrings);
+            return llvh::None;
+          }
+          ClassSet result = leafClassSet(std::move(raw));
+          if (curFlags_.ignoreCase) {
+            for (auto &str : strings)
+              for (auto &cp : str)
+                cp = canonicalize(cp, /*unicode*/ true);
+          }
+          // The table is grouped by property rather than globally sorted, and
+          // ClassSet requires sorted, unique strings.
+          std::sort(strings.begin(), strings.end());
+          strings.erase(
+              std::unique(strings.begin(), strings.end()), strings.end());
+          result.strings = std::move(strings);
+          result.mayContainStrings = true;
+          return result;
+        }
         auto codePointRanges =
             unicodePropertyRanges(propertyName, propertyValue);
         if (codePointRanges.empty()) {
           setError(constants::ErrorType::InvalidPropertyName);
           return llvh::None;
         }
-        CodePointSet raw;
         addRangeArrayPoolToBracket(&raw, codePointRanges, /*inverted*/ false);
         // Case folding is applied before the complement, so \P{..} with the
         // i flag differs from u mode here.

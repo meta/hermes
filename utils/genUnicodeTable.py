@@ -50,7 +50,14 @@ class UnicodeDataFiles:
         "NormalizationTest.txt": f"http://unicode.org/Public/{VERSION}/ucd/NormalizationTest.txt",
         "allkeys.txt": f"http://unicode.org/Public/UCA/{VERSION}/allkeys.txt",
         "CollationTest_NON_IGNORABLE_SHORT.txt": f"http://unicode.org/Public/UCA/{VERSION}/CollationTest/CollationTest_NON_IGNORABLE_SHORT.txt",
+        # The emoji sequence files are outside the ucd directory. Their
+        # "# Version:" header is checked against EMOJI_VERSION when they are
+        # parsed.
+        "emoji-sequences.txt": f"http://unicode.org/Public/{VERSION}/emoji/emoji-sequences.txt",
+        "emoji-zwj-sequences.txt": f"http://unicode.org/Public/{VERSION}/emoji/emoji-zwj-sequences.txt",
     }
+    # The emoji version corresponding to VERSION.
+    EMOJI_VERSION = "17.0"
     # Set to True to keep the downloaded files in the local directory.
     KEEP_LOCAL_CACHE = False
 
@@ -64,8 +71,17 @@ class UnicodeDataFiles:
             cls.__cache[filename] = {
                 "sha1": hashlib.sha1(data).hexdigest(),
                 "lines": cls.__data_to_lines(data),
+                "version": cls.__data_to_version(data),
             }
         return cls.__cache[filename]
+
+    @classmethod
+    def __data_to_version(cls, data) -> Optional[str]:
+        """Extract the "# Version: X.Y" header comment, if present."""
+        for line in data.decode("utf-8").splitlines():
+            if line.startswith("# Version:"):
+                return line.split(":", 1)[1].strip()
+        return None
 
     @classmethod
     def __local_or_fetch(cls, url, filename) -> bytes:
@@ -99,6 +115,10 @@ class UnicodeDataFiles:
     @classmethod
     def get_sha1(cls, filename) -> str:
         return cls.get(filename)["sha1"]
+
+    @classmethod
+    def get_version(cls, filename) -> Optional[str]:
+        return cls.get(filename)["version"]
 
 
 # Which UCD files each generated table derives from. Only these are hashed
@@ -163,7 +183,7 @@ ${sha1s}
 // *** DO NOT EDIT BY HAND ***
 """
 
-SHARED_STRUCTS = """
+SHARED_STRUCTS = r"""
 /// An inclusive range of Unicode characters.
 struct UnicodeRange { uint32_t first; uint32_t second; };
 
@@ -207,6 +227,23 @@ struct RangeMapEntry {
   StringPoolRef name;
   uint16_t rangeArrayPoolOffset;
   uint16_t rangeArraySize;
+};
+
+/// A reference to a sequence of code points in the sequence pool.
+struct UnicodeSequenceRef {
+  uint16_t offset;
+  uint8_t length;
+};
+
+/// A binary Unicode property of strings (ES2024 table-binary-unicode-
+/// properties-of-strings), such as RGI_Emoji. Its members are the single code
+/// points in \p singles (a reference into the range pool) plus the sequences
+/// [sequenceOffset, sequenceOffset + sequenceCount) of the sequence ref pool.
+struct UnicodeStringPropertyEntry {
+  const char *name;
+  UnicodeRangePoolRef singles;
+  uint16_t sequenceOffset;
+  uint16_t sequenceCount;
 };
 """
 
@@ -322,9 +359,9 @@ def run_property_select(unicode_data_lines, args):
     print_template(
         """
 // static constexpr uint32_t ${name}_SIZE = $interval_count;
-static constexpr std::array<UnicodeRange, ${interval_count}> ${name} = {
+static constexpr std::array<UnicodeRange, ${interval_count}> ${name} = {{
 ${intervals}
-};
+}};
     """,
         name=name,
         interval_count=len(intervals),
@@ -1621,6 +1658,93 @@ range_array_pool_size_bits: {self._metrics["range_array_pool_size"].bit_length()
         assert len(data) < 0xFFFF, "Encoded range pool exceeds uint16_t offsets"
         return data, offsets, spans
 
+    def gather_string_properties(self):
+        """
+        Gather the binary Unicode properties of strings, explicitly given by
+        ECMA262, from the emoji sequence data files.
+
+        <https://tc39.es/ecma262/multipage/text-processing.html#table-binary-unicode-properties-of-strings>
+
+        These properties may contain strings of several code points, so they
+        are stored separately from the other properties: the single code points
+        (which only Basic_Emoji has) go into the shared range pool, and the
+        multi code point sequences go into a sequence pool.
+
+        Example input:
+
+            231A..231B    ; Basic_Emoji                  ; watch..hourglass done
+            00A9 FE0F     ; Basic_Emoji                  ; copyright
+            1F1E7 1F1EA   ; RGI_Emoji_Flag_Sequence      ; flag: Belgium
+        """
+        # RGI_Emoji is the union of the six others, which are disjoint. The
+        # sequences are laid out in this order so that RGI_Emoji can refer to
+        # all of them as one contiguous block.
+        STRING_PROPERTY_NAMES = [
+            "Basic_Emoji",
+            "Emoji_Keycap_Sequence",
+            "RGI_Emoji_Modifier_Sequence",
+            "RGI_Emoji_Flag_Sequence",
+            "RGI_Emoji_Tag_Sequence",
+            "RGI_Emoji_ZWJ_Sequence",
+        ]
+        singles = defaultdict(list)
+        sequences = defaultdict(list)
+        for filename in ("emoji-sequences.txt", "emoji-zwj-sequences.txt"):
+            version = UnicodeDataFiles.get_version(filename)
+            assert version == UnicodeDataFiles.EMOJI_VERSION, (
+                f"{filename} is emoji version {version}, "
+                f"expected {UnicodeDataFiles.EMOJI_VERSION}"
+            )
+            for line in UnicodeDataFiles.get_lines(filename):
+                fields = split_fields(line)
+                codepoints, name = fields[0], fields[1]
+                assert name in STRING_PROPERTY_NAMES, f"Unknown property {name}"
+                if " " in codepoints:
+                    sequences[name].append(
+                        tuple(int(cp, 16) for cp in codepoints.split())
+                    )
+                else:
+                    singles[name].append(parse_range(codepoints))
+
+        # Only Basic_Emoji has single code points.
+        assert set(singles.keys()) == {"Basic_Emoji"}, singles.keys()
+        basic_emoji_ranges = merge_adjacent_ranges(sorted(singles["Basic_Emoji"]))
+        cat = "Property_Of_Strings"
+        self.mark_range_pool(cat, "Basic_Emoji", basic_emoji_ranges)
+        (singles_offset, _, _) = self._range_pool[(cat, "Basic_Emoji")]
+        singles_ref = (singles_offset, len(basic_emoji_ranges))
+
+        # Lay out the sequence pool.
+        self._sequence_pool: list[int] = []
+        self._sequence_refs: list[tuple[int, int]] = []
+        # Mapping of property name to `(singles_ref, sequence_offset, count)`.
+        self._string_properties: dict[str, tuple[tuple[int, int], int, int]] = {}
+        for name in STRING_PROPERTY_NAMES:
+            first = len(self._sequence_refs)
+            for seq in sorted(set(sequences[name])):
+                assert len(seq) >= 2, seq
+                assert len(seq) < 256, "Sequence length exceeds uint8_t"
+                offset = len(self._sequence_pool)
+                assert offset + len(seq) < 0xFFFF, "Sequence pool exceeds uint16_t"
+                self._sequence_refs.append((offset, len(seq)))
+                self._sequence_pool.extend(seq)
+            count = len(self._sequence_refs) - first
+            self._string_properties[name] = (
+                singles_ref if name == "Basic_Emoji" else (0, 0),
+                first,
+                count,
+            )
+        self._string_properties["RGI_Emoji"] = (
+            singles_ref,
+            0,
+            len(self._sequence_refs),
+        )
+        assert len(self._sequence_refs) < 0xFFFF, "Sequence refs exceed uint16_t"
+        # Note the names are deliberately not added to the shared string pool
+        # or to the binary property name map: properties of strings are only
+        # valid with the v flag, and adding them to the string pool would shift
+        # every existing string pool offset.
+
     def print_template(self):
         """
         Produce the generated C++ code for the gathered Unicode properties data.
@@ -1683,6 +1807,9 @@ range_array_pool_size_bits: {self._metrics["range_array_pool_size"].bit_length()
                 };
             """
             for (cat, name), (offset, ranges, range_size) in self._range_pool.items():
+                if cat == "Property_Of_Strings":
+                    # Referenced directly from unicodePropertiesOfStrings.
+                    continue
                 if self.INCLUDE_COMMENTS:
                     yield f"// {cat}: {name}"
                 if ranges is not None:
@@ -1790,6 +1917,22 @@ static constexpr RangeMapEntry unicodePropertyRangeMap_ScriptExtensions[] = {
 ${range_map_script_extensions_property}
 };
 
+// The code points of all multi code point sequences of the properties of
+// strings, referenced by UNICODE_SEQUENCE_REFS.
+// clang-format off
+static constexpr uint32_t UNICODE_SEQUENCE_POOL[] = {
+${sequence_pool}
+};
+// clang-format on
+
+static constexpr UnicodeSequenceRef UNICODE_SEQUENCE_REFS[] = {
+${sequence_refs}
+};
+
+static constexpr UnicodeStringPropertyEntry unicodePropertiesOfStrings[] = {
+${string_properties}
+};
+
 #endif
     """,
             string_pool=string_pool,
@@ -1817,6 +1960,26 @@ ${range_map_script_extensions_property}
             # instead the one for Script is reused.
             range_map_script_extensions_property="\n".join(
                 _build_range_map(self.script_extensions_property_pool)
+            ),
+            sequence_pool="\n".join(
+                "".join(f"{as_hex(cp)},".ljust(10) for cp in batch).strip()
+                for batch in batched(self._sequence_pool, 7)
+            ),
+            sequence_refs="\n".join(
+                "".join(
+                    f"{{{offset}, {length}}},".ljust(14) for offset, length in batch
+                ).strip()
+                for batch in batched(self._sequence_refs, 5)
+            ),
+            # The singles refer to the range pool by range index; remap that
+            # to the byte offset of its block in the encoded pool.
+            string_properties="\n".join(
+                f'{{ "{name}", {{ '
+                f"{range_offsets[singles[0]] if singles[1] else 0}, "
+                f"{singles[1]} }}, {seq_offset}, {seq_count} }},"
+                for name, (singles, seq_offset, seq_count) in sorted(
+                    self._string_properties.items()
+                )
             ),
         )
 
@@ -2439,6 +2602,7 @@ def print_properties_tables():
     unicode_properties.gather_general_category_properties()
     unicode_properties.gather_binary_properties()
     unicode_properties.gather_script_properties()
+    unicode_properties.gather_string_properties()
     unicode_properties.print_template()
     # Show information about bit sizes for the string and range pools.
     # unicode_properties.log_metrics()
