@@ -14,6 +14,8 @@
 
 #include "hermes/VM/GC.h"
 
+#include <algorithm>
+
 namespace hermes {
 namespace vm {
 
@@ -228,16 +230,7 @@ inline void GCHermesValueUtil::copyToPinned(
     const GCHermesValue *first,
     const GCHermesValue *last,
     PinnedHermesValue *result) {
-  // memcpy for performance. Only safe if the types have the same layout.
-  static_assert(
-      std::is_convertible<PinnedHermesValue *, HermesValue *>::value &&
-          std::is_convertible<GCHermesValue *, HermesValue *>::value &&
-          sizeof(PinnedHermesValue) == sizeof(HermesValue) &&
-          sizeof(GCHermesValue) == sizeof(HermesValue) &&
-          sizeof(HermesValue) == 8,
-      "memcpy between different layouts");
-  std::memcpy(
-      (void *)result, first, (last - first) * sizeof(PinnedHermesValue));
+  std::copy(first, last, result);
 }
 
 } // namespace vm

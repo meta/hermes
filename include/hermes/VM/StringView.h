@@ -223,18 +223,14 @@ class StringView {
 // probably not worth it.
 #ifndef NDEBUG
   StringView(const StringView &other) {
-    ::memcpy((void *)this, &other, sizeof(*this));
-    if (isHandle_)
-      new (strPrim_.buffer) Handle<StringPrimitive>(other.strPrim());
+    copyFrom(other);
   }
 
   StringView &operator=(const StringView &other) {
     if (this != &other) {
       if (isHandle_)
         strPrim().~Handle<StringPrimitive>();
-      ::memcpy((void *)this, &other, sizeof(*this));
-      if (isHandle_)
-        new (strPrim_.buffer) Handle<StringPrimitive>(other.strPrim());
+      copyFrom(other);
     }
     return *this;
   }
@@ -430,6 +426,20 @@ class StringView {
     const char *buffer = strPrim_.buffer;
     return *reinterpret_cast<const Handle<StringPrimitive> *>(buffer);
   }
+
+#ifndef NDEBUG
+  /// Copy \p other into this, which must not hold a live handle.
+  void copyFrom(const StringView &other) {
+    startIndex_ = other.startIndex_;
+    isHandle_ = other.isHandle_;
+    isASCII_ = other.isASCII_;
+    length_ = other.length_;
+    if (isHandle_)
+      new (strPrim_.buffer) Handle<StringPrimitive>(other.strPrim());
+    else
+      nonManagedStringPtr_ = other.nonManagedStringPtr_;
+  }
+#endif
 };
 
 llvh::raw_ostream &operator<<(llvh::raw_ostream &os, const StringView &sv);

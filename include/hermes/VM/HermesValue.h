@@ -699,6 +699,12 @@ class GCHermesValueBase final : public HVType {
 
 using GCHermesValue = GCHermesValueBase<HermesValue>;
 
+static_assert(
+    sizeof(HermesValue) == 8 &&
+        sizeof(PinnedHermesValue) == sizeof(HermesValue) &&
+        sizeof(GCHermesValue) == sizeof(HermesValue),
+    "HermesValue wrappers must have the same layout as HermesValue");
+
 /// copyToPinned is harder to generalise since it also depends on
 /// PinnedHermesValue, so we keep it in a separate struct for now.
 struct GCHermesValueUtil {
