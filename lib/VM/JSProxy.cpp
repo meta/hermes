@@ -1605,15 +1605,7 @@ CallResult<PseudoHandle<JSArray>> JSProxy::ownPropertyKeys(
   //   a. If key is not an element of uncheckedResultKeys, throw a TypeError
   //   exception. b. Remove key from uncheckedResultKeys.
   auto inTrapResult = [&runtime, &lv](HermesValue value) {
-    for (uint32_t j = 0, len = JSArray::getLength(*lv.trapResult, runtime);
-         j < len;
-         ++j) {
-      if (isSameValue(
-              value, lv.trapResult->at(runtime, j).unboxToHV(runtime))) {
-        return true;
-      }
-    }
-    return false;
+    return lv.map->has(runtime, value);
   };
   for (auto i : nonConfigurable) {
     if (!inTrapResult(lv.targetKeys->at(runtime, i).unboxToHV(runtime))) {
