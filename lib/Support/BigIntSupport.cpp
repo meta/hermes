@@ -1208,8 +1208,13 @@ uint32_t asIntNResultSize(uint64_t n, ImmutableBigIntRef src) {
 
   // The result size for asIntN is limited to src.numDigits. Moreover, there's
   // no need to account for a sign bit due to the two's complement
-  // representation.
-  const uint64_t numDigitsN = numDigitsForSizeInBits(n);
+  // representation. Cap n at that many bits before narrowing it to the
+  // uint32_t parameter of numDigitsForSizeInBits, otherwise an n that does not
+  // fit in 32 bits wraps to a smaller digit count.
+  const uint64_t numBitsCap = (uint64_t)src.numDigits * BigIntDigitSizeInBits;
+  const uint32_t cappedBits =
+      static_cast<uint32_t>(std::min<uint64_t>(n, numBitsCap));
+  const uint64_t numDigitsN = numDigitsForSizeInBits(cappedBits);
 
   return std::min<uint64_t>(src.numDigits, numDigitsN);
 }
