@@ -204,6 +204,82 @@ TEST(UnicodeTest, ScriptExtensionRangeResets) {
 
 #endif
 
+/// Build a CodePointSet from a list of inclusive [first, last] pairs.
+static CodePointSet makeSet(
+    std::initializer_list<std::pair<uint32_t, uint32_t>> ranges) {
+  CodePointSet result;
+  for (const auto &r : ranges)
+    result.add(CodePointRange{r.first, r.second - r.first + 1});
+  return result;
+}
+
+TEST(UnicodeTest, CodePointSetIntersect) {
+  auto intersect = [](CodePointSet a, const CodePointSet &b) {
+    a.intersectWith(b);
+    return flatten(a);
+  };
+  // Empty and disjoint sets.
+  EXPECT_EQ("", intersect({}, {}));
+  EXPECT_EQ("", intersect(makeSet({{1, 5}}), {}));
+  EXPECT_EQ("", intersect({}, makeSet({{1, 5}})));
+  EXPECT_EQ("", intersect(makeSet({{1, 5}}), makeSet({{6, 10}})));
+  EXPECT_EQ("", intersect(makeSet({{6, 10}}), makeSet({{1, 5}})));
+  // Identical, nested, and partially overlapping ranges.
+  EXPECT_EQ("1-5", intersect(makeSet({{1, 5}}), makeSet({{1, 5}})));
+  EXPECT_EQ("2-4", intersect(makeSet({{1, 5}}), makeSet({{2, 4}})));
+  EXPECT_EQ("2-4", intersect(makeSet({{2, 4}}), makeSet({{1, 5}})));
+  EXPECT_EQ("3-5", intersect(makeSet({{1, 5}}), makeSet({{3, 8}})));
+  EXPECT_EQ("3-5", intersect(makeSet({{3, 8}}), makeSet({{1, 5}})));
+  EXPECT_EQ("5-5", intersect(makeSet({{1, 5}}), makeSet({{5, 8}})));
+  // One range of the left set overlapping several of the right, and vice
+  // versa.
+  EXPECT_EQ(
+      "2-3, 5-6, 8-9",
+      intersect(makeSet({{0, 10}}), makeSet({{2, 3}, {5, 6}, {8, 9}})));
+  EXPECT_EQ(
+      "2-3, 5-6, 8-9",
+      intersect(makeSet({{2, 3}, {5, 6}, {8, 9}}), makeSet({{0, 10}})));
+  EXPECT_EQ(
+      "3-3, 6-6, 8-8, 10-12",
+      intersect(
+          makeSet({{0, 3}, {6, 8}, {10, 20}}),
+          makeSet({{3, 6}, {8, 12}, {30, 40}})));
+  // Self intersection is the identity.
+  CodePointSet self = makeSet({{1, 2}, {4, 4}, {100, 200}});
+  self.intersectWith(self);
+  EXPECT_EQ("1-2, 4-4, 100-200", flatten(self));
+}
+
+TEST(UnicodeTest, CodePointSetSubtract) {
+  auto subtract = [](CodePointSet a, const CodePointSet &b) {
+    a.subtract(b);
+    return flatten(a);
+  };
+  EXPECT_EQ("", subtract({}, {}));
+  EXPECT_EQ("", subtract({}, makeSet({{1, 5}})));
+  EXPECT_EQ("1-5", subtract(makeSet({{1, 5}}), {}));
+  EXPECT_EQ("1-5", subtract(makeSet({{1, 5}}), makeSet({{6, 10}})));
+  EXPECT_EQ("", subtract(makeSet({{1, 5}}), makeSet({{1, 5}})));
+  EXPECT_EQ("", subtract(makeSet({{2, 4}}), makeSet({{1, 5}})));
+  EXPECT_EQ("1-1, 5-5", subtract(makeSet({{1, 5}}), makeSet({{2, 4}})));
+  EXPECT_EQ("1-2", subtract(makeSet({{1, 5}}), makeSet({{3, 8}})));
+  EXPECT_EQ("6-8", subtract(makeSet({{3, 8}}), makeSet({{1, 5}})));
+  EXPECT_EQ(
+      "0-1, 4-4, 7-7, 10-10",
+      subtract(makeSet({{0, 10}}), makeSet({{2, 3}, {5, 6}, {8, 9}})));
+  EXPECT_EQ(
+      "0-2, 7-7, 13-20",
+      subtract(
+          makeSet({{0, 3}, {6, 8}, {10, 20}}),
+          makeSet({{3, 6}, {8, 12}, {30, 40}})));
+  // Subtracting a set that extends beyond the maximum code point of the
+  // left set.
+  EXPECT_EQ("0-4", subtract(makeSet({{0, 10}}), makeSet({{5, 0x10FFFF}})));
+  EXPECT_EQ(
+      "0-0, 1114111-1114111",
+      subtract(makeSet({{0, 0x10FFFF}}), makeSet({{1, 0x10FFFE}})));
+}
+
 TEST(UnicodeTest, AddLegacyCanonicalEquivalentCharacters) {
   auto flattenCanonically = [](const CodePointSet &cps) {
     return flatten(makeCanonicallyEquivalent(cps, false /* not unicode */));
