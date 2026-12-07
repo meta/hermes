@@ -27,3 +27,10 @@ print(Object.prototype.toString.call(true));
 
 print((new Int8Array(10))[Symbol.toStringTag]);
 // CHECK: Int8Array
+
+globalThis[Symbol.toStringTag] = "CustomGlobal";
+print(Object.prototype.toString.call(globalThis));
+// CHECK-NEXT: [object CustomGlobal]
+delete globalThis[Symbol.toStringTag];
+print(Object.prototype.toString.call(globalThis));
+// CHECK-NEXT: [object global]

@@ -1599,8 +1599,6 @@ CallResult<HermesValue> directObjectPrototypeToString(
     str = runtime.getPredefinedString(Predefined::squareObjectUndefined);
   } else if (arg->isNull()) {
     str = runtime.getPredefinedString(Predefined::squareObjectNull);
-  } else if (arg->getRaw() == runtime.getGlobal().getHermesValue().getRaw()) {
-    str = runtime.getPredefinedString(Predefined::squareObjectGlobal);
   } else {
     auto res = toObject(runtime, arg);
     if (res == ExecutionStatus::EXCEPTION) {
@@ -1677,6 +1675,8 @@ CallResult<HermesValue> directObjectPrototypeToString(
       // 14. Else, if O has a [[RegExpMatcher]] internal slot, let builtinTag be
       // "RegExp".
       str = runtime.getPredefinedString(Predefined::squareObject_JSRegExp);
+    } else if (lv.O.get() == runtime.getGlobal().get()) {
+      str = runtime.getPredefinedString(Predefined::squareObjectGlobal);
     } else {
       str = runtime.getPredefinedString(Predefined::squareObject_JSObject);
     }
