@@ -138,7 +138,7 @@ print(all(/^[\q{foo|bar|0|5}--\q{foo}]$/v, ['bar', '0', '5'], ['foo', 'fo']), al
 // CHECK-NEXT: true true true
 print(all(/^[\q{foo|bar|0|5}&&\q{bAr}]$/vi, ['bar', 'bAr', 'BAR'], ['foo', '0', '5']), all(/^[\q{foo|bar|0|5}--\q{FoO}]$/vi, ['bar', 'bAr', 'BAR', '0', '5'], ['foo', 'FOO', 'fo']));
 // CHECK-NEXT: true true
-print(all(/^[\q{ĀĂĄĆ|AaAc}&&\q{āăąć}]$/vi, ['ĀĂĄĆ', 'āăąć'], ['AaAc']), all(/^[\q{ĀĂĄĆ|AaAc}--\q{āăąć}]$/vi, ['AaAc', 'aAaC'], ['ĀĂĄĆ', 'āăąć']));
+print(all(/^[\q{\u0100\u0102\u0104\u0106|AaAc}&&\q{\u0101\u0103\u0105\u0107}]$/vi, ['\u0100\u0102\u0104\u0106', '\u0101\u0103\u0105\u0107'], ['AaAc']), all(/^[\q{\u0100\u0102\u0104\u0106|AaAc}--\q{\u0101\u0103\u0105\u0107}]$/vi, ['AaAc', 'aAaC'], ['\u0100\u0102\u0104\u0106', '\u0101\u0103\u0105\u0107']));
 // CHECK-NEXT: true true
 print(all(/^[a-c\q{foo|bar}[]]$/v, ['a', 'b', 'c', 'foo', 'bar'], ['d']), all(/^[[a-c\q{foo|bar}]&&[]]$/v, [], ['a', 'b', 'c', 'foo', 'bar']), all(/^[[a-c\q{foo|bar}]--[]]$/v, ['a', 'b', 'c', 'foo', 'bar'], []), all(/^[[]--[a-c\q{foo|bar}]]$/v, [], ['a', 'foo']));
 // CHECK-NEXT: true true true true

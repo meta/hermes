@@ -37,6 +37,7 @@ Hermes provides broad support for ECMAScript features, including:
         *   Private Methods, Private Static Methods and Private Accessors
         *   Private Brand Checks (`#x in obj`)
     *   RegExp Match Indices (`/d` flag) (ES2022)
+    *   RegExp `unicodeSets` (`/v` flag) (ES2024)
     *   Logical Assignment Operators (`??=`, `||=`, `&&=`) (ES2021)
     *   `for await...of` and `Symbol.asyncIterator` (ES2018)
     *   Async Generators (ES2018), behind the `-Xasync-generators` compiler flag. Off by default; without it the compiler reports "async generators are unsupported".
@@ -67,7 +68,7 @@ Features Hermes intends to support in the future. Active development or implemen
 
 *   **`with` Statements:** Support is planned. See "Intentionally Excluded" for the current state.
 *   **ES Modules (`import`/`export`):** A module system is planned. See "Intentionally Excluded" for the current state.
-*   **Other Standard Library Features:** Newer library additions are considered but may be lower priority. Currently absent: RegExp `/v` (`unicodeSets`) flag, `ArrayBuffer.prototype.transfer` and resizable buffers, `SharedArrayBuffer` and `Atomics`, `Array.fromAsync`, explicit resource management (`using`, `Symbol.dispose`, `Symbol.asyncDispose`), `Temporal`.
+*   **Other Standard Library Features:** Newer library additions are considered but may be lower priority. Currently absent: `ArrayBuffer.prototype.transfer` and resizable buffers, `SharedArrayBuffer` and `Atomics`, `Array.fromAsync`, explicit resource management (`using`, `Symbol.dispose`, `Symbol.asyncDispose`), `Temporal`.
 
 ### Intentionally Excluded / De-prioritized Features
 

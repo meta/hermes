@@ -2490,28 +2490,19 @@
         "test262/test/built-ins/RegExp/prototype/Symbol.match/get-unicode-error.js",
         "test262/test/built-ins/RegExp/prototype/Symbol.replace/flags-tostring-error.js",
         "test262/test/built-ins/RegExp/prototype/Symbol.replace/get-flags-err.js",
-        "test262/test/built-ins/RegExp/prototype/Symbol.replace/get-unicode-error.js"
+        "test262/test/built-ins/RegExp/prototype/Symbol.replace/get-unicode-error.js",
+        "test262/test/staging/sm/RegExp/split-invalid-lastIndex.js"
       ],
       "comment": "RegExp Symbol.split/match/replace/search issues."
     },
     {
       "paths": [
-        "test262/test/built-ins/RegExp/CharacterClassEscapes/character-class-digit-class-escape-negative-cases.js",
-        "test262/test/built-ins/RegExp/CharacterClassEscapes/character-class-digit-class-escape-positive-cases.js",
-        "test262/test/built-ins/RegExp/CharacterClassEscapes/character-class-non-digit-class-escape-negative-cases.js",
-        "test262/test/built-ins/RegExp/CharacterClassEscapes/character-class-non-digit-class-escape-positive-cases.js",
-        "test262/test/built-ins/RegExp/CharacterClassEscapes/character-class-non-whitespace-class-escape-negative-cases.js",
-        "test262/test/built-ins/RegExp/CharacterClassEscapes/character-class-non-whitespace-class-escape-positive-cases.js",
-        "test262/test/built-ins/RegExp/CharacterClassEscapes/character-class-non-word-class-escape-negative-cases.js",
-        "test262/test/built-ins/RegExp/CharacterClassEscapes/character-class-non-word-class-escape-positive-cases.js",
-        "test262/test/built-ins/RegExp/CharacterClassEscapes/character-class-whitespace-class-escape-negative-cases.js",
-        "test262/test/built-ins/RegExp/CharacterClassEscapes/character-class-whitespace-class-escape-positive-cases.js",
-        "test262/test/built-ins/RegExp/CharacterClassEscapes/character-class-word-class-escape-negative-cases.js",
-        "test262/test/built-ins/RegExp/CharacterClassEscapes/character-class-word-class-escape-positive-cases.js",
-        "test262/test/staging/sm/RegExp/flags.js",
-        "test262/test/staging/sm/RegExp/split-invalid-lastIndex.js"
+        "test262/test/built-ins/String/prototype/match/regexp-prototype-match-v-u-flag.js",
+        "test262/test/built-ins/String/prototype/replace/regexp-prototype-replace-v-u-flag.js",
+        "test262/test/built-ins/String/prototype/search/regexp-prototype-search-v-flag.js",
+        "test262/test/built-ins/String/prototype/search/regexp-prototype-search-v-u-flag.js"
       ],
-      "comment": "RegExp: v flag (unicodeSets) not supported."
+      "comment": "These tests use Unicode property escapes without declaring regexp-unicode-property-escapes."
     },
     {
       "paths": [
@@ -4264,7 +4255,6 @@
     "tail-call-optimization",
     "Temporal",
     "u180e",
-    "regexp-v-flag",
     "Intl.NumberFormat-v3",
     "Intl.DurationFormat",
     "arraybuffer-transfer",
