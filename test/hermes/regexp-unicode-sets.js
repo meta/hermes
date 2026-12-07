@@ -163,3 +163,27 @@ print(JSON.stringify(/[\q{\u{1F600}\u{1F601}|\u{1F602}}]/v.exec('x\u{1F600}\u{1F
 // CHECK-NEXT: ["😀😁"] null ["😀😁"]
 print(JSON.stringify('foobar'.split(/[\q{oo|a}]/v)), JSON.stringify('foo'.replace(/[\q{}]/gv, '-')), /^[\q{abc}]/v.test('abc'), /^[\q{abc}]/v.test('ab'), /[\q{abc}]$/v.test('abc'));
 // CHECK-NEXT: ["f","b","r"] "-f-o-o-" true false true
+
+// @@match and @@replace derive "global" and "fullUnicode" from the "flags"
+// string, so RegExp-like objects only need to provide "flags". With "v" (or
+// "u"), an empty match advances lastIndex by a code point rather than a code
+// unit.
+function countEmptyMatches(flags) {
+  var calls = 0;
+  var obj = {
+    flags: flags,
+    lastIndex: 0,
+    exec: function() {
+      calls++;
+      if (this.lastIndex > 2) return null;
+      var r = [''];
+      r.index = this.lastIndex;
+      return r;
+    }
+  };
+  var matches = RegExp.prototype[Symbol.match].call(obj, '\u{1F600}x').length;
+  var replaced = RegExp.prototype[Symbol.replace].call(obj, '\u{1F600}x', '-');
+  return matches + ' ' + JSON.stringify(replaced);
+}
+print(countEmptyMatches('gv'), countEmptyMatches('gu'), countEmptyMatches('g'), countEmptyMatches('v'));
+// CHECK-NEXT: 2 "-😀-x" 2 "-😀-x" 3 "-\ud83d-\ude00-x" 1 "-😀x"

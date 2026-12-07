@@ -2481,16 +2481,10 @@
     },
     {
       "paths": [
-        "test262/test/built-ins/RegExp/prototype/Symbol.split/last-index-exceeds-str-size.js",
         "test262/test/built-ins/RegExp/prototype/Symbol.search/lastindex-no-restore.js",
-        "test262/test/built-ins/RegExp/prototype/Symbol.split/species-ctor-ctor-non-obj.js",
+        "test262/test/built-ins/RegExp/prototype/Symbol.split/last-index-exceeds-str-size.js",
         "test262/test/built-ins/RegExp/prototype/Symbol.split/species-ctor-ctor-get-err.js",
-        "test262/test/built-ins/RegExp/prototype/Symbol.match/flags-tostring-error.js",
-        "test262/test/built-ins/RegExp/prototype/Symbol.match/get-flags-err.js",
-        "test262/test/built-ins/RegExp/prototype/Symbol.match/get-unicode-error.js",
-        "test262/test/built-ins/RegExp/prototype/Symbol.replace/flags-tostring-error.js",
-        "test262/test/built-ins/RegExp/prototype/Symbol.replace/get-flags-err.js",
-        "test262/test/built-ins/RegExp/prototype/Symbol.replace/get-unicode-error.js",
+        "test262/test/built-ins/RegExp/prototype/Symbol.split/species-ctor-ctor-non-obj.js",
         "test262/test/staging/sm/RegExp/split-invalid-lastIndex.js"
       ],
       "comment": "RegExp Symbol.split/match/replace/search issues."
@@ -2529,12 +2523,6 @@
         "test262/test/staging/sm/RegExp/match-trace.js"
       ],
       "comment": "RegExp: Symbol method spec compliance (@@split/@@replace/@@match/@@search trace/semantics)."
-    },
-    {
-      "paths": [
-        "test262/test/staging/sm/RegExp/lastIndex-match-or-replace.js"
-      ],
-      "comment": "RegExp: temporary failure, fixed later in this stack by deriving @@match/@@replace flags from the \"flags\" string."
     },
     {
       "paths": [

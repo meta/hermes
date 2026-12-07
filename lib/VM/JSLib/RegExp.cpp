@@ -2012,6 +2012,54 @@ static ExecutionStatus advanceLastIndexAfterEmptyMatch(
 }
 
 // TODO: consider writing this in JS.
+
+/// The result of reading the flags of a RegExp-like object.
+struct RegExpFlagsInfo {
+  /// Whether the flags contain "g".
+  bool global;
+  /// Whether the flags contain "u" or "v".
+  bool fullUnicode;
+};
+
+/// Implements the common prologue of RegExp.prototype[@@match] and
+/// RegExp.prototype[@@replace] (ES2024 22.2.6.8 and 22.2.6.11):
+///   Let flags be ? ToString(? Get(rx, "flags")).
+/// and \return whether \p flags contains "g", and whether it contains "u" or
+/// "v". Note that the flags are read as a string property (rather than via the
+/// individual "global" and "unicode" properties) so that RegExp-like objects
+/// only need to provide "flags".
+static CallResult<RegExpFlagsInfo> getRegExpFlagsInfo(
+    Runtime &runtime,
+    Handle<JSObject> rx) {
+  struct : public Locals {
+    PinnedValue<> flagsValue;
+    PinnedValue<StringPrimitive> flags;
+  } lv;
+  LocalsRAII lraii(runtime, &lv);
+
+  CallResult<PseudoHandle<>> flagsRes = JSObject::getNamed_RJS(
+      rx, runtime, Predefined::getSymbolID(Predefined::flags));
+  if (LLVM_UNLIKELY(flagsRes == ExecutionStatus::EXCEPTION)) {
+    return ExecutionStatus::EXCEPTION;
+  }
+  lv.flagsValue = std::move(*flagsRes);
+  CallResult<PseudoHandle<StringPrimitive>> flagsStrRes =
+      toString_RJS(runtime, lv.flagsValue);
+  if (LLVM_UNLIKELY(flagsStrRes == ExecutionStatus::EXCEPTION)) {
+    return ExecutionStatus::EXCEPTION;
+  }
+  lv.flags = std::move(*flagsStrRes);
+  RegExpFlagsInfo info{false, false};
+  auto strView = StringPrimitive::createStringView(runtime, lv.flags);
+  for (char16_t c : strView) {
+    if (c == u'g')
+      info.global = true;
+    else if (c == u'u' || c == u'v')
+      info.fullUnicode = true;
+  }
+  return info;
+}
+
 /// ES6.0 21.2.5.6
 CallResult<HermesValue> regExpPrototypeSymbolMatch(void *, Runtime &runtime) {
   struct : public Locals {
@@ -2040,39 +2088,24 @@ CallResult<HermesValue> regExpPrototypeSymbolMatch(void *, Runtime &runtime) {
     return ExecutionStatus::EXCEPTION;
   }
   lv.S = std::move(*strRes);
-  // 5. Let global be ToBoolean(Get(rx, "global")).
-  // 6. ReturnIfAbrupt(global).
-  auto propRes = JSObject::getNamed_RJS(
-      rx, runtime, Predefined::getSymbolID(Predefined::global));
-  if (LLVM_UNLIKELY(propRes == ExecutionStatus::EXCEPTION)) {
+  // 4. Let flags be ? ToString(? Get(rx, "flags")).
+  auto flagsInfo = getRegExpFlagsInfo(runtime, rx);
+  if (LLVM_UNLIKELY(flagsInfo == ExecutionStatus::EXCEPTION)) {
     return ExecutionStatus::EXCEPTION;
   }
-  auto global = toBoolean(propRes->get());
-  // 7. If global is false, then
-  //   a. Return RegExpExec(rx, S).
-  if (!global) {
+  // 5. If flags does not contain "g", then
+  //   a. Return ? RegExpExec(rx, S).
+  if (!flagsInfo->global) {
     return regExpExec(runtime, rx, lv.S);
   }
-  // 8. Else global is true,
-  // a. Let fullUnicode be true if the regexp has either the "u" or "v" flag.
-  // b. ReturnIfAbrupt(fullUnicode)
-  auto unicodePropRes = JSObject::getNamed_RJS(
-      rx, runtime, Predefined::getSymbolID(Predefined::unicode));
-  if (LLVM_UNLIKELY(unicodePropRes == ExecutionStatus::EXCEPTION)) {
-    return ExecutionStatus::EXCEPTION;
-  }
-  bool fullUnicode = toBoolean(unicodePropRes->get());
-  if (!fullUnicode) {
-    auto unicodeSetsPropRes = JSObject::getNamed_RJS(
-        rx, runtime, Predefined::getSymbolID(Predefined::unicodeSets));
-    if (LLVM_UNLIKELY(unicodeSetsPropRes == ExecutionStatus::EXCEPTION)) {
-      return ExecutionStatus::EXCEPTION;
-    }
-    fullUnicode = toBoolean(unicodeSetsPropRes->get());
-  }
+  // 6. Else,
+  //   a. If flags contains "u" or flags contains "v", let fullUnicode be true.
+  //      Otherwise, let fullUnicode be false.
+  bool fullUnicode = flagsInfo->fullUnicode;
+  // Reused for property reads below.
+  CallResult<PseudoHandle<>> propRes{ExecutionStatus::EXCEPTION};
 
-  // c. Let setStatus be Set(rx, "lastIndex", 0, true).
-  // d. ReturnIfAbrupt(setStatus).
+  //   b. Perform ? Set(rx, "lastIndex", +0, true).
   if (setLastIndex(rx, runtime, 0) == ExecutionStatus::EXCEPTION) {
     return ExecutionStatus::EXCEPTION;
   }
@@ -2500,39 +2533,27 @@ CallResult<HermesValue> regExpPrototypeSymbolReplace(void *, Runtime &runtime) {
     }
     lv.replaceValueStr = strRes->get();
   }
-  // 8. Let global be ToBoolean(Get(rx, "global")).
-  // 9. ReturnIfAbrupt(global).
-  auto propRes = JSObject::getNamed_RJS(
-      rx, runtime, Predefined::getSymbolID(Predefined::global));
-  if (LLVM_UNLIKELY(propRes == ExecutionStatus::EXCEPTION)) {
+  // 7. Let flags be ? ToString(? Get(rx, "flags")).
+  auto flagsInfo = getRegExpFlagsInfo(runtime, rx);
+  if (LLVM_UNLIKELY(flagsInfo == ExecutionStatus::EXCEPTION)) {
     return ExecutionStatus::EXCEPTION;
   }
-  bool global = toBoolean(propRes->get());
+  // 8. If flags contains "g", let global be true. Otherwise, let global be
+  //    false.
+  bool global = flagsInfo->global;
+  // Reused for property reads below.
+  CallResult<PseudoHandle<>> propRes{ExecutionStatus::EXCEPTION};
 
   // Note: fullUnicode is only used if global is set.
   bool fullUnicode = false;
 
-  // 10. If global is true, then
+  // 9. If global is true, then
   if (global) {
-    //   a. Let fullUnicode be true if the regexp has either the "u" or "v"
-    //      flag.
-    //   b. ReturnIfAbrupt(fullUnicode).
-    auto unicodePropRes = JSObject::getNamed_RJS(
-        rx, runtime, Predefined::getSymbolID(Predefined::unicode));
-    if (LLVM_UNLIKELY(unicodePropRes == ExecutionStatus::EXCEPTION)) {
-      return ExecutionStatus::EXCEPTION;
-    }
-    fullUnicode = toBoolean(unicodePropRes->get());
-    if (!fullUnicode) {
-      auto unicodeSetsPropRes = JSObject::getNamed_RJS(
-          rx, runtime, Predefined::getSymbolID(Predefined::unicodeSets));
-      if (LLVM_UNLIKELY(unicodeSetsPropRes == ExecutionStatus::EXCEPTION)) {
-        return ExecutionStatus::EXCEPTION;
-      }
-      fullUnicode = toBoolean(unicodeSetsPropRes->get());
-    }
+    //   a. If flags contains "u" or flags contains "v", let fullUnicode be
+    //      true. Otherwise, let fullUnicode be false.
+    fullUnicode = flagsInfo->fullUnicode;
 
-    //   c. Let setStatus be Set(rx, "lastIndex", 0, true).
+    //   b. Perform ? Set(rx, "lastIndex", +0, true).
     auto setStatus = setLastIndex(rx, runtime, 0);
     //   d. ReturnIfAbrupt(setStatus).
     if (LLVM_UNLIKELY(setStatus == ExecutionStatus::EXCEPTION)) {
