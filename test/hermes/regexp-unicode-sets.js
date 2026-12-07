@@ -187,3 +187,7 @@ function countEmptyMatches(flags) {
 }
 print(countEmptyMatches('gv'), countEmptyMatches('gu'), countEmptyMatches('g'), countEmptyMatches('v'));
 // CHECK-NEXT: 2 "-😀-x" 2 "-😀-x" 3 "-\ud83d-\ude00-x" 1 "-😀x"
+
+// MaybeSimpleCaseFolding applies to single character string alternatives.
+print(/[\q{a}]/vi.test('A'), /[a]/vi.test('A'), /[^\q{a}]/vi.test('A'), /[^a]/vi.test('A'), /[\q{ß}]/vi.test('ẞ'), /[^\q{ß}]/vi.test('ẞ'));
+// CHECK-NEXT: true true false false true false

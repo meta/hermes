@@ -24,3 +24,8 @@ print('aAbBcC4#'.replaceAll(/\p{Lowercase_Letter}/giv, 'X'), 'aAbBcC4#'.replaceA
 // CHECK-NEXT: XXXXXX4# XXXXXX4# aAbBcC4#
 print(/[\p{Lu}--[A-Z]]/vi.test('a'), /[\p{Lu}--[A-Z]]/vi.test('\u0101'), /[\p{Lu}--[A-Z]]/v.test('\u0101'));
 // CHECK-NEXT: false true false
+
+// MaybeSimpleCaseFolding applies to every property, including the special
+// ASCII property.
+print(/\p{ASCII}/vi.test('K'), /[\p{ASCII}]/vi.test('K'), /\P{ASCII}/vi.test('K'), /\p{ASCII}/ui.test('K'), /[\p{Lu}&&\p{ASCII}]/vi.test('K'), /[\p{Any}--\p{ASCII}]/vi.test('K'));
+// CHECK-NEXT: true true false true true false
