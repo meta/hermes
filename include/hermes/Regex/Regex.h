@@ -107,6 +107,19 @@ class Regex {
     return nodePtr;
   }
 
+  /// Construct a node of type NodeType which is owned by this Regex, but not
+  /// appended to the nodes_ list. This is used to build nodes that are nested
+  /// inside other nodes. The node should be constructible from \p args.
+  /// \return an observer pointer to the new node.
+  template <typename NodeType, typename... Args>
+  NodeType *makeNode(Args &&...args) {
+    std::unique_ptr<NodeType> node =
+        std::make_unique<NodeType>(std::forward<Args>(args)...);
+    NodeType *nodePtr = node.get();
+    nodeHolder_.push_back(std::move(node));
+    return nodePtr;
+  }
+
   /// \return the "current" node, which is the last (rightmost) node created.
   Node *currentNode() {
     return nodes_.back();
@@ -275,7 +288,11 @@ class Regex {
       uint32_t mexp_begin,
       bool greedy);
   BracketNode *startBracketList(bool negate, bool icase);
-  void pushClassSet(const CodePointSet &singles, bool negate);
+  void pushClassSet(
+      CodePointSet singles,
+      std::vector<std::u32string> strings,
+      bool negate,
+      bool icase);
   void pushChar(CodePoint c, bool icase);
   void pushCharClass(CharacterClass c, bool icase);
   void pushBackRef(uint32_t i, bool icase);
@@ -496,8 +513,12 @@ BracketNode<Traits> *Regex<Traits>::startBracketList(bool negate, bool icase) {
 }
 
 template <class Traits>
-void Regex<Traits>::pushClassSet(const CodePointSet &singles, bool negate) {
-  // The set has already been case folded and closed under canonical
+void Regex<Traits>::pushClassSet(
+    CodePointSet singles,
+    std::vector<std::u32string> strings,
+    bool negate,
+    bool icase) {
+  // The singles set has already been case folded and closed under canonical
   // equivalence by the parser when ignoreCase is set (ES2024
   // MaybeSimpleCaseFolding), so the bracket must not canonicalize it again:
   // create it with icase=false. Note this is only used in UnicodeSets mode, so
@@ -505,8 +526,57 @@ void Regex<Traits>::pushClassSet(const CodePointSet &singles, bool negate) {
   assert(
       globalFlags_.unicodeSets &&
       "Class sets are only produced in UnicodeSets mode");
-  BracketNode *bracket = startBracketList(negate, /*icase*/ false);
-  bracket->addCodePointSet(singles);
+  if (strings.empty()) {
+    BracketNode *bracket = startBracketList(negate, /*icase*/ false);
+    bracket->addCodePointSet(singles);
+    return;
+  }
+  assert(!negate && "Negated class sets cannot contain strings");
+
+  // ES2024 22.2.2.7 CompileAtom, "Atom :: CharacterClass": a class containing
+  // strings compiles to a disjunction of the strings, longest first, followed
+  // by the single characters, followed by the empty string if present. Two
+  // strings of the same length can never both match at the same position, so
+  // their relative order is unobservable.
+  std::stable_sort(
+      strings.begin(),
+      strings.end(),
+      [](const std::u32string &a, const std::u32string &b) {
+        return a.size() > b.size();
+      });
+  std::vector<NodeList> alternatives;
+  bool hasEmptyString = false;
+  for (const std::u32string &str : strings) {
+    if (str.empty()) {
+      hasEmptyString = true;
+      continue;
+    }
+    // The parser has already case folded the string if icase is set, which is
+    // the form MatchCharNode expects.
+    Node::CodePointList chars(str.begin(), str.end());
+    alternatives.push_back(
+        NodeList{makeNode<MatchCharNode>(
+            std::move(chars), icase, /*unicode*/ true)});
+  }
+  if (!singles.empty()) {
+    BracketNode *bracket = makeNode<BracketNode>(
+        traits_, /*negate*/ false, /*icase*/ false, /*unicode*/ true);
+    bracket->addCodePointSet(singles);
+    alternatives.push_back(NodeList{bracket});
+  }
+  if (hasEmptyString) {
+    alternatives.push_back(NodeList{});
+  }
+  assert(!alternatives.empty() && "Class set with strings must be nonempty");
+  if (alternatives.size() == 1) {
+    // A single alternative can be appended directly. Note that an empty
+    // alternative (the class only contains the empty string) appends nothing,
+    // which correctly matches the empty string.
+    for (Node *node : alternatives.front())
+      nodes_.push_back(node);
+    return;
+  }
+  pushAlternation(std::move(alternatives));
 }
 
 template <class Traits>

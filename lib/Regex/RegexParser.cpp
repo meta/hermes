@@ -1112,8 +1112,13 @@ class Parser {
   /// Push \p set into the regex, negated if \p negate is set.
   void pushClassSet(ClassSet &&set, bool negate) {
     assert(
-        set.strings.empty() && "Strings in class sets are not supported yet");
-    re_->pushClassSet(set.singles, negate);
+        (!negate || set.strings.empty()) &&
+        "Negated class sets cannot contain strings");
+    re_->pushClassSet(
+        std::move(set.singles),
+        std::move(set.strings),
+        negate,
+        curFlags_.ignoreCase);
   }
 
   /// Convert a raw set of code points \p raw into a ClassSet leaf, applying
@@ -1361,6 +1366,26 @@ class Parser {
       return tryConsumeClassSetEscape(outChar);
     }
 
+    Optional<CodePoint> cp = tryConsumeClassSetCharacter();
+    if (!cp)
+      return llvh::None;
+    *outChar = *cp;
+    return charClassSet(*cp);
+  }
+
+  /// ES2024 22.2.1 ClassSetCharacter, in any of its forms (including escapes).
+  /// \return the code point, or None if an error was set.
+  Optional<CodePoint> tryConsumeClassSetCharacter() {
+    if (current_ == end_) {
+      setError(constants::ErrorType::UnbalancedBracket);
+      return llvh::None;
+    }
+    const CharT c = *current_;
+    if (c == '\\') {
+      consume('\\');
+      return tryConsumeClassSetCharacterEscape();
+    }
+
     // ClassSetCharacter :: [lookahead ∉ ClassSetReservedDoublePunctuator]
     //   SourceCharacter but not ClassSetSyntaxCharacter
     if (isClassSetSyntaxCharacter(c)) {
@@ -1374,14 +1399,96 @@ class Parser {
         return llvh::None;
       }
     }
-    CodePoint cp;
     if (auto pair = tryConsumeSurrogatePair()) {
-      cp = *pair;
-    } else {
-      cp = consume(c);
+      return *pair;
     }
-    *outChar = cp;
-    return charClassSet(cp);
+    return consume(c);
+  }
+
+  /// The escaped forms of ES2024 22.2.1 ClassSetCharacter. The backslash has
+  /// been consumed.
+  /// \return the code point, or None if an error was set.
+  Optional<CodePoint> tryConsumeClassSetCharacterEscape() {
+    if (current_ == end_) {
+      setError(constants::ErrorType::EscapeIncomplete);
+      return llvh::None;
+    }
+    const CharT ec = *current_;
+
+    // ClassSetCharacter :: \b
+    if (ec == 'b') {
+      consume('b');
+      return 0x08;
+    }
+
+    // ClassSetCharacter :: \ ClassSetReservedPunctuator
+    if (isClassSetReservedPunctuator(ec)) {
+      consume(ec);
+      return ec;
+    }
+
+    // ClassSetCharacter :: \ CharacterEscape[+UnicodeMode]
+    // Note this also rejects \q outside of a ClassStringDisjunction, \d and
+    // friends inside of one, and any other invalid identity escape, because we
+    // are in unicode mode.
+    CodePoint cp = ec == 'c'
+        ? tryConsumeControlEscape(true /* inClass */).getValueOr(0)
+        : consumeCharacterEscape();
+    if (error_ != constants::ErrorType::None)
+      return llvh::None;
+    return cp;
+  }
+
+  /// ES2024 22.2.1 ClassStringDisjunction :: \q{ ClassStringDisjunctionContents
+  /// } The `\q` has been consumed.
+  /// \return the compiled set, or None if an error was set.
+  Optional<ClassSet> consumeClassStringDisjunction() {
+    if (!tryConsume('{')) {
+      // \q is not a valid identity escape in unicode mode.
+      setError(constants::ErrorType::EscapeInvalid);
+      return llvh::None;
+    }
+    ClassSet result;
+    std::u32string str;
+    auto finishString = [&]() {
+      if (str.size() == 1) {
+        // Single characters are ordinary members of the set.
+        result.unionWith(charClassSet(str[0]));
+      } else {
+        // Strings (including the empty string) are case folded character by
+        // character (ES2024 22.2.2.9.7 MaybeSimpleCaseFolding).
+        if (curFlags_.ignoreCase) {
+          for (auto &cp : str)
+            cp = canonicalize(cp, /*unicode*/ true);
+        }
+        result.strings.push_back(str);
+        result.mayContainStrings = true;
+      }
+      str.clear();
+    };
+    for (;;) {
+      if (current_ == end_) {
+        setError(constants::ErrorType::UnbalancedBracket);
+        return llvh::None;
+      }
+      if (tryConsume('}')) {
+        finishString();
+        break;
+      }
+      if (tryConsume('|')) {
+        finishString();
+        continue;
+      }
+      Optional<CodePoint> cp = tryConsumeClassSetCharacter();
+      if (!cp)
+        return llvh::None;
+      str.push_back(*cp);
+    }
+    std::sort(result.strings.begin(), result.strings.end());
+    result.strings.erase(
+        std::unique(result.strings.begin(), result.strings.end()),
+        result.strings.end());
+    return result;
   }
 
   /// Parses the remainder of an escape sequence inside a class in UnicodeSets
@@ -1442,33 +1549,21 @@ class Parser {
       }
 #endif
 
-      // ClassSetCharacter :: \b
-      case 'b':
-        consume('b');
-        *outChar = 0x08;
-        return charClassSet(0x08);
+      // ClassStringDisjunction :: \q{ ClassStringDisjunctionContents }
+      case 'q':
+        consume('q');
+        return consumeClassStringDisjunction();
 
       default:
         break;
     }
 
-    // ClassSetCharacter :: \ ClassSetReservedPunctuator
-    if (isClassSetReservedPunctuator(ec)) {
-      consume(ec);
-      *outChar = ec;
-      return charClassSet(ec);
-    }
-
-    // ClassSetCharacter :: \ CharacterEscape[+UnicodeMode]
-    // Note this also rejects \q outside of a ClassStringDisjunction, and any
-    // other invalid identity escape, because we are in unicode mode.
-    CodePoint cp = ec == 'c'
-        ? tryConsumeControlEscape(true /* inClass */).getValueOr(0)
-        : consumeCharacterEscape();
-    if (error_ != constants::ErrorType::None)
+    // ClassSetCharacter, escaped forms.
+    Optional<CodePoint> cp = tryConsumeClassSetCharacterEscape();
+    if (!cp)
       return llvh::None;
-    *outChar = cp;
-    return charClassSet(cp);
+    *outChar = *cp;
+    return charClassSet(*cp);
   }
 
   Optional<ClassAtom> tryConsumeBracketClassAtom() {

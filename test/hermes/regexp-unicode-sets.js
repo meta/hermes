@@ -117,3 +117,45 @@ print(/^[\d--[A-Z]]+$/vi.test('0123456789'), /[\d--[A-Z]]/vi.test('e'), /^[[\d[a
 // CHECK-NEXT: true false true false false
 print(/[^a]/vi.test('A'), /[^a]/ui.test('A'), /\W/vi.test('\u017F'), /\W/ui.test('\u017F'), /[\W]/vi.test('\u017F'), /\w/vi.test('\u212A'), /[\w]/vi.test('\u212A'));
 // CHECK-NEXT: false false false false false true true
+
+// Class string disjunctions: \q{...}
+print(['[\\q{foo]', '[\\q{foo|]', '[\\q{a-b}]', '[\\q{(}]'].map(err).join(';'));
+// CHECK-NEXT: Invalid character in character class;Invalid character in character class;Invalid character in character class;Invalid character in character class
+print(['[^\\q{foo}]', '[^\\q{}]', '[^[\\q{foo}]]', '[^\\q{foo}&&\\q{bar}]', '[^\\q{foo}--\\q{bar}]'].map(err).join(';'));
+// CHECK-NEXT: Negated character class may contain strings;Negated character class may contain strings;Negated character class may contain strings;Negated character class may contain strings;Negated character class may contain strings
+print(['[\\q{\\w}]', '[\\q]', '\\q{a}', '[\\q{\\q{a}}]', '[\\q{a&&b}]'].map(err).join(';'));
+// CHECK-NEXT: Invalid escape;Invalid escape;Invalid escape;Invalid escape;Invalid set operation in character class
+print(['[^\\q{a|b|c}]', '[^\\q{foo}&&\\q{bar}&&a]', '[^a--\\q{foo}--\\q{bar}]', '[^\\q{foo|bar|0|5}&&\\d]', '[\\q{}]', '[\\q{|}]', '[\\q{a\\-b|a}]', '[\\q{\\b\\&}]', '[\\q{\\u{1F600}x}]'].map(err).join(';'));
+// CHECK-NEXT: ok;ok;ok;ok;ok;ok;ok;ok;ok
+function all(re, yes, no) {
+  return yes.every(s => re.test(s)) && no.every(s => !re.test(s));
+}
+print(all(/^[\q{foo|bar|0|5}]$/v, ['foo', 'bar', '0', '5'], ['fo', 'baz', 'f']), all(/^[\q{foo|bar}[05]]$/v, ['foo', 'bar', '0', '5'], ['fo', 'baz']));
+// CHECK-NEXT: true true
+print(all(/^[\q{foo|bar|0|5}&&\q{bar}]$/v, ['bar'], ['foo', '0', '5', 'fo', 'baz']), all(/^[\q{foo|bar|0|5}&&\d]$/v, ['0', '5'], ['foo', 'bar', 'fo']));
+// CHECK-NEXT: true true
+print(all(/^[\q{foo|bar|0|5}--\q{foo}]$/v, ['bar', '0', '5'], ['foo', 'fo']), all(/^[\q{foo|bar|0|5}--\d]$/v, ['foo', 'bar'], ['0', '5', 'fo']), all(/^[\q{foo|bar|3|2|0}--\d]$/v, ['foo', 'bar'], ['0', '1', '2', '3']));
+// CHECK-NEXT: true true true
+print(all(/^[\q{foo|bar|0|5}&&\q{bAr}]$/vi, ['bar', 'bAr', 'BAR'], ['foo', '0', '5']), all(/^[\q{foo|bar|0|5}--\q{FoO}]$/vi, ['bar', 'bAr', 'BAR', '0', '5'], ['foo', 'FOO', 'fo']));
+// CHECK-NEXT: true true
+print(all(/^[\q{ĀĂĄĆ|AaAc}&&\q{āăąć}]$/vi, ['ĀĂĄĆ', 'āăąć'], ['AaAc']), all(/^[\q{ĀĂĄĆ|AaAc}--\q{āăąć}]$/vi, ['AaAc', 'aAaC'], ['ĀĂĄĆ', 'āăąć']));
+// CHECK-NEXT: true true
+print(all(/^[a-c\q{foo|bar}[]]$/v, ['a', 'b', 'c', 'foo', 'bar'], ['d']), all(/^[[a-c\q{foo|bar}]&&[]]$/v, [], ['a', 'b', 'c', 'foo', 'bar']), all(/^[[a-c\q{foo|bar}]--[]]$/v, ['a', 'b', 'c', 'foo', 'bar'], []), all(/^[[]--[a-c\q{foo|bar}]]$/v, [], ['a', 'foo']));
+// CHECK-NEXT: true true true true
+var res = /[\q{}]/v.exec('foo');
+print(res !== null, res.length, JSON.stringify(res[0]), res.index);
+// CHECK-NEXT: true 1 "" 0
+// Longest strings match first, then single characters, then the empty string.
+print(JSON.stringify(/[a-c\q{W|xy|xyz}]/v.exec('xyzabc')), JSON.stringify(/[a-c\q{W|xyz|xy}]/v.exec('xyzabc')), JSON.stringify(/[\q{W|xyz|xy}a-c]/v.exec('xyzabc')), JSON.stringify(/[\q{W|}a-c]/v.exec('abc')), JSON.stringify(/[\q{ab|abc}]/v.exec('abc')), JSON.stringify(/[\q{abc|ab}]c/v.exec('abc')));
+// CHECK-NEXT: ["xyz"] ["xyz"] ["xyz"] ["a"] ["abc"] ["abc"]
+print(JSON.stringify(/^[\q{ab|a}b]$/v.exec('ab')), JSON.stringify(/^[\q{ab|a}b]$/v.exec('a')), JSON.stringify('AbAB'.replace(/[\q{ab}]/gvi, 'x')), JSON.stringify('ab-AB-aB'.match(/[\q{ab|AB}]/gv)));
+// CHECK-NEXT: ["ab"] ["a"] "xx" ["ab","AB"]
+// Lookbehind, quantifiers, captures and backreferences.
+print(JSON.stringify(/(?<=[\q{ab|b}])c/v.exec('abc')), JSON.stringify(/(?<=[\q{ab|b}])c/v.exec('xbc')), JSON.stringify(/(?<=[\q{ab|b}])c/v.exec('xac')), JSON.stringify(/(?<![\q{ab}])c/v.exec('abc')), JSON.stringify(/(?<![\q{ab}])c/v.exec('xbc')));
+// CHECK-NEXT: ["c"] ["c"] null null ["c"]
+print(JSON.stringify(/[\q{ab|cd}]+/v.exec('abcdab')), JSON.stringify(/^[\q{ab|cd}x]{2,3}$/v.exec('abxcd')), JSON.stringify(/[\q{ab}]*/v.exec('ababx')), JSON.stringify(/[\q{}]*/v.exec('x')), JSON.stringify(/([\q{ab|c}])\1/v.exec('abab')), JSON.stringify(/[\q{ab}]?c/v.exec('c')));
+// CHECK-NEXT: ["abcdab"] ["abxcd"] ["abab"] [""] ["abab","ab"] ["c"]
+print(JSON.stringify(/[\q{\u{1F600}\u{1F601}|\u{1F602}}]/v.exec('x\u{1F600}\u{1F601}')), JSON.stringify(/^[\q{\u{1F600}\u{1F601}}]$/v.exec('\u{1F600}')), JSON.stringify(/^[\q{\u{1F600}\u{1F601}}]$/vi.exec('\u{1F600}\u{1F601}')));
+// CHECK-NEXT: ["😀😁"] null ["😀😁"]
+print(JSON.stringify('foobar'.split(/[\q{oo|a}]/v)), JSON.stringify('foo'.replace(/[\q{}]/gv, '-')), /^[\q{abc}]/v.test('abc'), /^[\q{abc}]/v.test('ab'), /[\q{abc}]$/v.test('abc'));
+// CHECK-NEXT: ["f","b","r"] "-f-o-o-" true false true

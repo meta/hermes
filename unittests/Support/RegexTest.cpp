@@ -948,6 +948,83 @@ TEST(Regex, UnicodeSetsClassSemantics) {
   EXPECT_TRUE(matches(uR"([\w])", u"K", u"vi"));
 }
 
+TEST(Regex, UnicodeSetsClassStrings) {
+  using namespace constants;
+  auto verr = [](const char16_t *pattern) { return error_for(pattern, u"v"); };
+  // Early errors.
+  EXPECT_EQ(verr(u"[\\q{foo]"), ErrorType::InvalidCharacterInClass);
+  EXPECT_EQ(verr(u"[\\q{a-b}]"), ErrorType::InvalidCharacterInClass);
+  EXPECT_EQ(verr(u"[\\q{a&&b}]"), ErrorType::InvalidClassSetOperation);
+  EXPECT_EQ(verr(u"[\\q{\\w}]"), ErrorType::EscapeInvalid);
+  EXPECT_EQ(verr(u"[\\q]"), ErrorType::EscapeInvalid);
+  EXPECT_EQ(verr(u"\\q{a}"), ErrorType::EscapeInvalid);
+  EXPECT_EQ(verr(u"[\\q{"), ErrorType::UnbalancedBracket);
+  for (const char16_t *p :
+       {u"[^\\q{foo}]",
+        u"[^\\q{}]",
+        u"[^[\\q{foo}]]",
+        u"[^\\q{foo}&&\\q{bar}]",
+        u"[^\\q{foo}--\\q{bar}]",
+        u"[^[\\q{ab}--\\q{ab}]]"}) {
+    EXPECT_EQ(verr(p), ErrorType::NegatedCharacterClassWithStrings)
+        << testing::PrintToString(p);
+  }
+  for (const char16_t *p :
+       {u"[^\\q{a|b|c}]",
+        u"[^\\q{foo}&&\\q{bar}&&a]",
+        u"[^a--\\q{foo}--\\q{bar}]",
+        u"[\\q{}]",
+        u"[\\q{|}]",
+        u"[\\q{a\\-b|\\b\\&}]"}) {
+    EXPECT_EQ(verr(p), ErrorType::None) << testing::PrintToString(p);
+  }
+
+  cmatch m;
+  auto matchOf = [&m](
+                     const char16_t *pattern,
+                     const char16_t *text,
+                     const char16_t *flags = u"v") {
+    if (!search(text, m, cregex(pattern, flags)))
+      return std::string("nomatch");
+    return flatten(m);
+  };
+  // Longest strings first, then single characters, then the empty string.
+  EXPECT_EQ("(0-3)", matchOf(u"[a-c\\q{W|xy|xyz}]", u"xyzabc"));
+  EXPECT_EQ("(0-3)", matchOf(u"[a-c\\q{W|xyz|xy}]", u"xyzabc"));
+  EXPECT_EQ("(0-1)", matchOf(u"[\\q{W|}a-c]", u"abc"));
+  EXPECT_EQ("(0-0)", matchOf(u"[\\q{}]", u"foo"));
+  EXPECT_EQ("(0-3)", matchOf(u"[\\q{abc|ab}]c", u"abc"));
+  EXPECT_EQ("(0-2)", matchOf(u"^[\\q{ab|a}b]$", u"ab"));
+  // Set operations on strings.
+  EXPECT_EQ("(0-3)", matchOf(u"^[\\q{foo|bar|0|5}&&\\q{bar}]$", u"bar"));
+  EXPECT_EQ("nomatch", matchOf(u"^[\\q{foo|bar|0|5}&&\\q{bar}]$", u"foo"));
+  EXPECT_EQ("(0-1)", matchOf(u"^[\\q{foo|bar|0|5}&&\\d]$", u"5"));
+  EXPECT_EQ("nomatch", matchOf(u"^[\\q{foo|bar|0|5}--\\q{foo}]$", u"foo"));
+  EXPECT_EQ("(0-3)", matchOf(u"^[\\q{foo|bar|0|5}--\\d]$", u"bar"));
+  EXPECT_EQ("nomatch", matchOf(u"^[\\q{foo|bar|0|5}--\\d]$", u"5"));
+  EXPECT_EQ("nomatch", matchOf(u"[[a-c\\q{foo}]&&[]]", u"foo"));
+  // Case folding applies to strings.
+  EXPECT_EQ("(0-3)", matchOf(u"^[\\q{foo|bar}&&\\q{bAr}]$", u"BAR", u"vi"));
+  EXPECT_EQ("nomatch", matchOf(u"^[\\q{foo|bar}--\\q{FoO}]$", u"FOO", u"vi"));
+  EXPECT_EQ("(0-2)", matchOf(u"[\\q{ab}]", u"AB", u"vi"));
+  EXPECT_EQ("nomatch", matchOf(u"[\\q{ab}]", u"AB", u"v"));
+  // Lookbehind, loops, captures.
+  EXPECT_EQ("(2-3)", matchOf(u"(?<=[\\q{ab|b}])c", u"abc"));
+  EXPECT_EQ("nomatch", matchOf(u"(?<=[\\q{ab|b}])c", u"xac"));
+  EXPECT_EQ("nomatch", matchOf(u"(?<![\\q{ab}])c", u"abc"));
+  EXPECT_EQ("(0-6)", matchOf(u"[\\q{ab|cd}]+", u"abcdab"));
+  EXPECT_EQ("(0-4)", matchOf(u"[\\q{ab}]*", u"ababx"));
+  EXPECT_EQ("(0-0)", matchOf(u"[\\q{}]*", u"x"));
+  EXPECT_EQ("(0-4) (0-2)", matchOf(u"([\\q{ab|c}])\\1", u"abab"));
+  // Astral strings.
+  EXPECT_EQ(
+      "(1-5)",
+      matchOf(
+          u"[\\q{\U0001F600\U0001F601|\U0001F602}]", u"x\U0001F600\U0001F601"));
+  EXPECT_EQ(
+      "nomatch", matchOf(u"^[\\q{\U0001F600\U0001F601}]$", u"\U0001F600"));
+}
+
 TEST(Regex, InvalidFromLibCXX) {
   using namespace constants;
   const char16_t *pat1 = u"a(b)c\\1234";
