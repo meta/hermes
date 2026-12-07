@@ -60,5 +60,10 @@ print(/^\p{Basic_Emoji}$/v.test('©️'), /^\p{Basic_Emoji}$/v.test('©'), /^\p{
 // CHECK-NEXT: true false true false false true
 print(/^\p{RGI_Emoji}$/vi.test(belgium), /^\p{Emoji_Keycap_Sequence}$/vi.test('#️⃣'), '\u{1F600}\u{1F600}'.match(/\p{RGI_Emoji}/gv).length, /(?<=\p{RGI_Emoji})x/v.test(belgium + 'x'), /(?<=\p{RGI_Emoji})x/v.test('\u{1F1E7}x'));
 // CHECK-NEXT: true true 2 true false
+// In a lookbehind, the longest string ending at the position wins: the whole
+// ZWJ sequence rather than its suffix.
+var family = '\u{1F469}‍\u{1F469}‍\u{1F467}';
+print(/(?<=(\p{RGI_Emoji}))$/v.exec(family)[1] === family, /(?<=(\p{RGI_Emoji}))$/v.exec('x' + healthWorker)[1] === healthWorker);
+// CHECK-NEXT: true true
 print('abc'.replace(/[\p{RGI_Emoji}--\p{ASCII}]/gv, '-'), '\u{1F600}a' + belgium + '!'.replace(/\p{RGI_Emoji}/gv, '-'), ('\u{1F600}a' + belgium).replace(/\p{RGI_Emoji}/gv, '-'));
 // CHECK-NEXT: abc 😀a🇧🇪! -a-

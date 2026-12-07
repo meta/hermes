@@ -535,28 +535,15 @@ void Regex<Traits>::pushClassSet(
 
   // ES2024 22.2.2.7 CompileAtom, "Atom :: CharacterClass": a class containing
   // strings compiles to a disjunction of the strings, longest first, followed
-  // by the single characters, followed by the empty string if present. Two
-  // strings of the same length can never both match at the same position, so
-  // their relative order is unobservable.
-  std::stable_sort(
-      strings.begin(),
-      strings.end(),
-      [](const std::u32string &a, const std::u32string &b) {
-        return a.size() > b.size();
-      });
+  // by the single characters, followed by the empty string if present. The
+  // strings are sorted, so the empty string, if present, comes first.
+  bool hasEmptyString = strings.front().empty();
+  if (hasEmptyString)
+    strings.erase(strings.begin());
   std::vector<NodeList> alternatives;
-  bool hasEmptyString = false;
-  for (const std::u32string &str : strings) {
-    if (str.empty()) {
-      hasEmptyString = true;
-      continue;
-    }
-    // The parser has already case folded the string if icase is set, which is
-    // the form MatchCharNode expects.
-    Node::CodePointList chars(str.begin(), str.end());
+  if (!strings.empty()) {
     alternatives.push_back(
-        NodeList{makeNode<MatchCharNode>(
-            std::move(chars), icase, /*unicode*/ true)});
+        NodeList{makeNode<StringSetNode>(std::move(strings), icase)});
   }
   if (!singles.empty()) {
     BracketNode *bracket = makeNode<BracketNode>(

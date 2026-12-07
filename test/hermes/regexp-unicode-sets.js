@@ -153,6 +153,10 @@ print(JSON.stringify(/^[\q{ab|a}b]$/v.exec('ab')), JSON.stringify(/^[\q{ab|a}b]$
 // Lookbehind, quantifiers, captures and backreferences.
 print(JSON.stringify(/(?<=[\q{ab|b}])c/v.exec('abc')), JSON.stringify(/(?<=[\q{ab|b}])c/v.exec('xbc')), JSON.stringify(/(?<=[\q{ab|b}])c/v.exec('xac')), JSON.stringify(/(?<![\q{ab}])c/v.exec('abc')), JSON.stringify(/(?<![\q{ab}])c/v.exec('xbc')));
 // CHECK-NEXT: ["c"] ["c"] null null ["c"]
+// A lookbehind reads backwards, so there strings sharing a suffix compete and
+// the longest must still be tried first. A lookahead inside reads forwards.
+print(JSON.stringify(/(?<=([\q{xa|xxa}]))$/v.exec('xxa')), JSON.stringify(/(?<=([\q{a|ba|cba}]))$/v.exec('cba')), JSON.stringify(/(?<=([\q{xa|xxa}]))$/vi.exec('XXA')), JSON.stringify(/(?<=(?=([\q{a|ab}]))a)/v.exec('ab')));
+// CHECK-NEXT: ["","xxa"] ["","cba"] ["","XXA"] ["","ab"]
 print(JSON.stringify(/[\q{ab|cd}]+/v.exec('abcdab')), JSON.stringify(/^[\q{ab|cd}x]{2,3}$/v.exec('abxcd')), JSON.stringify(/[\q{ab}]*/v.exec('ababx')), JSON.stringify(/[\q{}]*/v.exec('x')), JSON.stringify(/([\q{ab|c}])\1/v.exec('abab')), JSON.stringify(/[\q{ab}]?c/v.exec('c')));
 // CHECK-NEXT: ["abcdab"] ["abxcd"] ["abab"] [""] ["abab","ab"] ["c"]
 print(JSON.stringify(/[\q{\u{1F600}\u{1F601}|\u{1F602}}]/v.exec('x\u{1F600}\u{1F601}')), JSON.stringify(/^[\q{\u{1F600}\u{1F601}}]$/v.exec('\u{1F600}')), JSON.stringify(/^[\q{\u{1F600}\u{1F601}}]$/vi.exec('\u{1F600}\u{1F601}')));
