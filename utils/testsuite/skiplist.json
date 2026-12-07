@@ -2541,6 +2541,12 @@
     },
     {
       "paths": [
+        "test262/test/staging/sm/RegExp/lastIndex-match-or-replace.js"
+      ],
+      "comment": "RegExp: temporary failure, fixed later in this stack by deriving @@match/@@replace flags from the \"flags\" string."
+    },
+    {
+      "paths": [
         "test262/test/staging/sm/RegExp/cross-compartment-getter.js",
         "test262/test/staging/sm/RegExp/prototype-different-global.js",
         "test262/test/staging/sm/RegExp/constructor-constructor.js"

@@ -131,6 +131,7 @@ HermesValue createRegExpConstructor(Runtime &runtime) {
   defineGetter(proto, Predefined::ignoreCase, regExpFlagPropertyGetter, 'i');
   defineGetter(proto, Predefined::global, regExpFlagPropertyGetter, 'g');
   defineGetter(proto, Predefined::unicode, regExpFlagPropertyGetter, 'u');
+  defineGetter(proto, Predefined::unicodeSets, regExpFlagPropertyGetter, 'v');
   defineGetter(proto, Predefined::sticky, regExpFlagPropertyGetter, 'y');
   defineGetter(proto, Predefined::dotAll, regExpFlagPropertyGetter, 's');
   defineGetter(proto, Predefined::hasIndices, regExpFlagPropertyGetter, 'd');
@@ -987,11 +988,11 @@ static CallResult<bool> regExpBuiltinExecMatch(
 
   // If flags contains "g", let global be true, else let global be false
   // If flags contains "y", let sticky be true, else let sticky be false.
-  // If flags contains "u", let fullUnicode be true, else let fullUnicode be
-  // false.
+  // If flags contains "u" or flags contains "v", let fullUnicode be true, else
+  // let fullUnicode be false.
   const bool global = flags.global;
   const bool sticky = flags.sticky;
-  const bool fullUnicode = flags.unicode;
+  const bool fullUnicode = flags.hasEitherUnicodeFlag();
 
   // If global is false and sticky is false, set lastIndex to 0.
   if (!global && !sticky) {
@@ -1477,6 +1478,8 @@ CallResult<HermesValue> regExpFlagPropertyGetter(void *ctx, Runtime &runtime) {
       return HermesValue::encodeBoolValue(syntaxFlags.global);
     case 'u':
       return HermesValue::encodeBoolValue(syntaxFlags.unicode);
+    case 'v':
+      return HermesValue::encodeBoolValue(syntaxFlags.unicodeSets);
     case 'y':
       return HermesValue::encodeBoolValue(syntaxFlags.sticky);
     case 's':
@@ -1841,7 +1844,7 @@ CallResult<HermesValue> regExpPrototypeSymbolMatchAll(
 
   // 9. If flags contains "g", let global be true.
   // 10. Else, let global be false.
-  // 11. If flags contains "u", let fullUnicode be true.
+  // 11. If flags contains "u" or flags contains "v", let fullUnicode be true.
   // 12. Else, let fullUnicode be false.
   bool global = false;
   bool fullUnicode = false;
@@ -1849,7 +1852,7 @@ CallResult<HermesValue> regExpPrototypeSymbolMatchAll(
   for (auto it = strView.begin(); it < strView.end(); it++) {
     if (*it == 'g')
       global = true;
-    if (*it == 'u')
+    if (*it == 'u' || *it == 'v')
       fullUnicode = true;
   }
 
@@ -2051,7 +2054,7 @@ CallResult<HermesValue> regExpPrototypeSymbolMatch(void *, Runtime &runtime) {
     return regExpExec(runtime, rx, lv.S);
   }
   // 8. Else global is true,
-  // a. Let fullUnicode be ToBoolean(Get(rx, "unicode"))
+  // a. Let fullUnicode be true if the regexp has either the "u" or "v" flag.
   // b. ReturnIfAbrupt(fullUnicode)
   auto unicodePropRes = JSObject::getNamed_RJS(
       rx, runtime, Predefined::getSymbolID(Predefined::unicode));
@@ -2059,6 +2062,14 @@ CallResult<HermesValue> regExpPrototypeSymbolMatch(void *, Runtime &runtime) {
     return ExecutionStatus::EXCEPTION;
   }
   bool fullUnicode = toBoolean(unicodePropRes->get());
+  if (!fullUnicode) {
+    auto unicodeSetsPropRes = JSObject::getNamed_RJS(
+        rx, runtime, Predefined::getSymbolID(Predefined::unicodeSets));
+    if (LLVM_UNLIKELY(unicodeSetsPropRes == ExecutionStatus::EXCEPTION)) {
+      return ExecutionStatus::EXCEPTION;
+    }
+    fullUnicode = toBoolean(unicodeSetsPropRes->get());
+  }
 
   // c. Let setStatus be Set(rx, "lastIndex", 0, true).
   // d. ReturnIfAbrupt(setStatus).
@@ -2503,7 +2514,8 @@ CallResult<HermesValue> regExpPrototypeSymbolReplace(void *, Runtime &runtime) {
 
   // 10. If global is true, then
   if (global) {
-    //   a. Let fullUnicode be ToBoolean(Get(rx, "unicode")).
+    //   a. Let fullUnicode be true if the regexp has either the "u" or "v"
+    //      flag.
     //   b. ReturnIfAbrupt(fullUnicode).
     auto unicodePropRes = JSObject::getNamed_RJS(
         rx, runtime, Predefined::getSymbolID(Predefined::unicode));
@@ -2511,6 +2523,14 @@ CallResult<HermesValue> regExpPrototypeSymbolReplace(void *, Runtime &runtime) {
       return ExecutionStatus::EXCEPTION;
     }
     fullUnicode = toBoolean(unicodePropRes->get());
+    if (!fullUnicode) {
+      auto unicodeSetsPropRes = JSObject::getNamed_RJS(
+          rx, runtime, Predefined::getSymbolID(Predefined::unicodeSets));
+      if (LLVM_UNLIKELY(unicodeSetsPropRes == ExecutionStatus::EXCEPTION)) {
+        return ExecutionStatus::EXCEPTION;
+      }
+      fullUnicode = toBoolean(unicodeSetsPropRes->get());
+    }
 
     //   c. Let setStatus be Set(rx, "lastIndex", 0, true).
     auto setStatus = setLastIndex(rx, runtime, 0);
@@ -2833,9 +2853,10 @@ CallResult<HermesValue> regExpPrototypeSymbolSplit(void *, Runtime &runtime) {
   newFlags.sticky = 0;
   JSRegExp::setSyntaxFlags(lv.splitter.get(), newFlags);
 
-  // 6. If flags contains "u", let unicodeMatching be true.
+  // 6. If flags contains "u" or flags contains "v", let unicodeMatching be
+  //    true.
   // 7. Else, let unicodeMatching be false.
-  bool unicodeMatching = newFlags.unicode;
+  bool unicodeMatching = newFlags.hasEitherUnicodeFlag();
 
   // 11. Let A be ArrayCreate(0).
   auto arrRes = JSArray::create(runtime, 0, 0);
@@ -3066,7 +3087,7 @@ CallResult<HermesValue> regExpFlagsGetter(void *ctx, Runtime &runtime) {
         "RegExp.prototype.flags getter called on non-object");
   }
 
-  llvh::SmallString<7> result;
+  llvh::SmallString<8> result;
   static const struct FlagProp {
     char flagChar;
     Predefined::Str name;
@@ -3077,6 +3098,7 @@ CallResult<HermesValue> regExpFlagsGetter(void *ctx, Runtime &runtime) {
       {'m', Predefined::multiline},
       {'s', Predefined::dotAll},
       {'u', Predefined::unicode},
+      {'v', Predefined::unicodeSets},
       {'y', Predefined::sticky},
   };
   for (FlagProp f : flagProps) {

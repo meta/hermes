@@ -247,6 +247,7 @@ class SyntaxFlags {
     DOTALL = 1 << 4,
     STICKY = 1 << 5,
     INDICES = 1 << 6,
+    UNICODESETS = 1 << 7,
   };
 
  public:
@@ -260,6 +261,14 @@ class SyntaxFlags {
   uint8_t dotAll : 1;
   uint8_t sticky : 1;
   uint8_t hasIndices : 1;
+  uint8_t unicodeSets : 1;
+
+  /// \return whether either the 'u' or the 'v' flag is set, i.e. whether the
+  /// regexp is in "Unicode mode" (ES2024 HasEitherUnicodeFlag). The 'v' flag
+  /// enables everything 'u' does plus the extended character class syntax.
+  bool hasEitherUnicodeFlag() const {
+    return unicode || unicodeSets;
+  }
 
   /// \return a byte representing the flags. Bits are set based on the offsets
   /// specified above. This is used for serialising the flags to bytecode.
@@ -279,6 +288,8 @@ class SyntaxFlags {
       ret |= DOTALL;
     if (hasIndices)
       ret |= INDICES;
+    if (unicodeSets)
+      ret |= UNICODESETS;
     return ret;
   }
 
@@ -301,16 +312,18 @@ class SyntaxFlags {
       ret.dotAll = 1;
     if (byte & INDICES)
       ret.hasIndices = 1;
+    if (byte & UNICODESETS)
+      ret.unicodeSets = 1;
     return ret;
   }
 
   /// \return a string representing the flags
-  /// The characters are returned in the order given in ES2022 22.2.5.4
+  /// The characters are returned in the order given in ES2024 22.2.6.4
   /// (specifically hasIndices, global, ignoreCase, multiline, dotAll, unicode,
-  /// sticky) Note this may differ in order from the string passed in
-  /// construction
-  llvh::SmallString<7> toString() const {
-    llvh::SmallString<7> result;
+  /// unicodeSets, sticky) Note this may differ in order from the string passed
+  /// in construction
+  llvh::SmallString<8> toString() const {
+    llvh::SmallString<8> result;
     if (hasIndices)
       result.push_back('d');
     if (global)
@@ -323,6 +336,8 @@ class SyntaxFlags {
       result.push_back('s');
     if (unicode)
       result.push_back('u');
+    if (unicodeSets)
+      result.push_back('v');
     if (sticky)
       result.push_back('y');
     return result;
@@ -373,10 +388,19 @@ class SyntaxFlags {
             return error;
           ret.hasIndices = 1;
           break;
+        case u'v':
+          if (ret.unicodeSets)
+            return error;
+          ret.unicodeSets = 1;
+          break;
         default:
           return error;
       }
     }
+    // ES2024 22.2.3.4 RegExpInitialize: it is a SyntaxError if both 'u' and
+    // 'v' are present, because they interpret the pattern incompatibly.
+    if (ret.unicode && ret.unicodeSets)
+      return error;
     return ret;
   }
 };

@@ -1328,8 +1328,8 @@ void Node::optimizeNodeList(
       if (idx - rangeStart >= 2) {
         // We successfully coalesced some nodes.
         // Replace the range with a new node.
-        nodeHolder.emplace_back(
-            new MatchCharNode(std::move(chars), *runICase, flags.unicode));
+        nodeHolder.emplace_back(new MatchCharNode(
+            std::move(chars), *runICase, flags.hasEitherUnicodeFlag()));
         nodes[rangeStart] = nodeHolder.back().get();
         // Fill the remainder of the range with null (we'll clean them up after
         // the loop) and skip to the end of the range.

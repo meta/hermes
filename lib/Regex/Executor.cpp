@@ -659,7 +659,7 @@ bool Context<Traits>::matchesNCharICase8(
   Cursor<Traits> &c = s.cursor_;
   auto insnCharPtr = reinterpret_cast<const char *>(insn + 1);
   auto charCount = insn->charCount;
-  bool unicode = syntaxFlags_.unicode;
+  bool unicode = syntaxFlags_.hasEitherUnicodeFlag();
   for (int idx = 0; idx < charCount; idx++) {
     auto c1 = c.consume();
     char instC = insnCharPtr[idx];
@@ -683,7 +683,7 @@ bool matchBackRef(
     Cursor<Traits> &c,
     bool icase) {
   // TODO: this can be optimized by hoisting the branches out of the loop.
-  bool unicode = ctx.syntaxFlags_.unicode;
+  bool unicode = ctx.syntaxFlags_.hasEitherUnicodeFlag();
   auto capturedStart = ctx.first_ + cr.start;
   auto capturedEnd = ctx.first_ + cr.end;
   Cursor<Traits> cursor2(
@@ -742,7 +742,7 @@ bool bracketMatchesChar(
       llvh::makeArrayRef(ranges, insn->rangeCount),
       ch,
       icase,
-      ctx.syntaxFlags_.unicode);
+      ctx.syntaxFlags_.hasEitherUnicodeFlag());
 }
 
 template <class Traits>
@@ -884,15 +884,15 @@ bool Context<Traits>::matchWidth1(const Insn *base, CodeUnit c) const {
     case Width1Opcode::MatchCharICase8: {
       const auto *insn = llvh::cast<MatchCharICase8Insn>(base);
       return c == (CodePoint)insn->c ||
-          (CodePoint)traits_.canonicalize(c, syntaxFlags_.unicode) ==
-          (CodePoint)insn->c;
+          (CodePoint)traits_.canonicalize(
+              c, syntaxFlags_.hasEitherUnicodeFlag()) == (CodePoint)insn->c;
     }
 
     case Width1Opcode::MatchCharICase16: {
       const auto *insn = llvh::cast<MatchCharICase16Insn>(base);
       return c == insn->c ||
-          (char32_t)traits_.canonicalize(c, syntaxFlags_.unicode) ==
-          (char32_t)insn->c;
+          (char32_t)traits_.canonicalize(
+              c, syntaxFlags_.hasEitherUnicodeFlag()) == (char32_t)insn->c;
     }
 
     case Width1Opcode::MatchAny:
@@ -904,7 +904,7 @@ bool Context<Traits>::matchWidth1(const Insn *base, CodeUnit c) const {
     case Width1Opcode::Bracket: {
       // BracketInsn is followed by a list of BracketRange32s.
       assert(
-          !(syntaxFlags_.unicode) &&
+          !(syntaxFlags_.hasEitherUnicodeFlag()) &&
           "Unicode should not be set for Width 1 brackets");
       const BracketInsn *insn = llvh::cast<BracketInsn>(base);
       const BracketRange32 *ranges =
@@ -914,7 +914,7 @@ bool Context<Traits>::matchWidth1(const Insn *base, CodeUnit c) const {
 
     case Width1Opcode::BracketICase: {
       assert(
-          !(syntaxFlags_.unicode) &&
+          !(syntaxFlags_.hasEitherUnicodeFlag()) &&
           "Unicode should not be set for Width 1 brackets");
       const BracketICaseInsn *insn = llvh::cast<BracketICaseInsn>(base);
       const BracketRange32 *ranges =
@@ -1035,7 +1035,8 @@ inline size_t Context<Traits>::advanceStringIndex(
   }
   // "If unicode is false, return index+1."
   // "If index+1 >= length, return index+1."
-  if (LLVM_LIKELY(!(syntaxFlags_.unicode)) || (index + 1 >= length))
+  if (LLVM_LIKELY(!(syntaxFlags_.hasEitherUnicodeFlag())) ||
+      (index + 1 >= length))
     return index + 1;
 
   // Let first be the code unit value at index index in S
@@ -1408,7 +1409,7 @@ auto Context<Traits>::match(State<Traits> *s, bool onlyAtStart)
 
         case Opcode::WordBoundaryICase: {
           const auto *insn = llvh::cast<WordBoundaryICaseInsn>(base);
-          bool unicode = syntaxFlags_.unicode;
+          bool unicode = syntaxFlags_.hasEitherUnicodeFlag();
           if (matchesWordBoundary(c, insn->invert, [&](auto ch) {
                 return traits_.characterHasType(ch, CharacterClass::Words) ||
                     traits_.characterHasType(

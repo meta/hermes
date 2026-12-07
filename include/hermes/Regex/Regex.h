@@ -301,7 +301,7 @@ constants::ErrorType Regex<Traits>::parse(
     ForwardIterator first,
     ForwardIterator last) {
   uint32_t maxBackRef = 0;
-  bool hasNamedGroups = globalFlags_.unicode;
+  bool hasNamedGroups = globalFlags_.hasEitherUnicodeFlag();
   auto result = parseWithBackRefLimit(
       first,
       last,
@@ -326,14 +326,14 @@ constants::ErrorType Regex<Traits>::parse(
   // We must also reparse if there were any named capture groups used and it is
   // not unicode mode.
   bool reparseForNamedBackref = false;
-  if (!globalFlags_.unicode && nameMapping_.size() > 0 &&
+  if (!globalFlags_.hasEitherUnicodeFlag() && nameMapping_.size() > 0 &&
       sawNamedBackrefBeforeGroup_) {
     reparseForNamedBackref = true;
     hasNamedGroups = true;
   }
 
   if (reparseForNumberedBackref || reparseForNamedBackref) {
-    if (globalFlags_.unicode) {
+    if (globalFlags_.hasEitherUnicodeFlag()) {
       return constants::ErrorType::EscapeInvalid;
     }
 
@@ -431,7 +431,7 @@ void Regex<Traits>::pushLoop(
 
 template <class Traits>
 void Regex<Traits>::pushChar(CodePoint c, bool icase) {
-  bool unicode = globalFlags_.unicode;
+  bool unicode = globalFlags_.hasEitherUnicodeFlag();
   if (icase)
     c = traits_.canonicalize(c, unicode);
   appendNode<MatchCharNode>(Node::CodePointList{c}, icase, unicode);
@@ -460,7 +460,7 @@ void Regex<Traits>::pushRightAnchor(bool multiline) {
 
 template <class Traits>
 void Regex<Traits>::pushMatchAny(bool dotAll) {
-  bool unicode = globalFlags_.unicode;
+  bool unicode = globalFlags_.hasEitherUnicodeFlag();
   appendNode<MatchAnyNode>(dotAll, unicode);
 }
 
@@ -490,7 +490,7 @@ void Regex<Traits>::pushAlternation(std::vector<NodeList> alternatives) {
 
 template <class Traits>
 BracketNode<Traits> *Regex<Traits>::startBracketList(bool negate, bool icase) {
-  bool unicode = globalFlags_.unicode;
+  bool unicode = globalFlags_.hasEitherUnicodeFlag();
   return appendNode<BracketNode>(traits_, negate, icase, unicode);
 }
 

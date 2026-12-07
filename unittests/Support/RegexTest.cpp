@@ -739,11 +739,61 @@ TEST(Regex, Invalid) {
   EXPECT_EQ(error_for(u"(?)"), ErrorType::InvalidFlags);
   EXPECT_EQ(error_for(u"abc", u"a"), ErrorType::InvalidFlags);
   EXPECT_EQ(error_for(u"abc", u"gg"), ErrorType::InvalidFlags);
+  EXPECT_EQ(error_for(u"abc", u"v"), ErrorType::None);
+  EXPECT_EQ(error_for(u"abc", u"vv"), ErrorType::InvalidFlags);
+  EXPECT_EQ(error_for(u"abc", u"uv"), ErrorType::InvalidFlags);
+  EXPECT_EQ(error_for(u"abc", u"vu"), ErrorType::InvalidFlags);
+  EXPECT_EQ(error_for(u"abc", u"dgimsvy"), ErrorType::None);
   EXPECT_EQ(error_for(u"(?=a){1}", u"u"), ErrorType::InvalidRepeat);
   EXPECT_EQ(error_for(u"(?<=a){1}", u"u"), ErrorType::InvalidRepeat);
   EXPECT_EQ(error_for(u"(?=a){1}"), ErrorType::None);
   EXPECT_EQ(error_for(u"(?!a){1}"), ErrorType::None);
   EXPECT_EQ(error_for(u"(?<=a){1}"), ErrorType::InvalidRepeat);
+}
+
+TEST(Regex, SyntaxFlagsRoundTrip) {
+  auto flagsFor = [](const char16_t *str) {
+    return SyntaxFlags::fromString(
+        llvh::ArrayRef<char16_t>(str, std::char_traits<char16_t>::length(str)));
+  };
+  auto flags = flagsFor(u"dgimsvy");
+  ASSERT_TRUE(flags.hasValue());
+  EXPECT_TRUE(flags->unicodeSets);
+  EXPECT_FALSE(flags->unicode);
+  EXPECT_TRUE(flags->hasEitherUnicodeFlag());
+  EXPECT_EQ("dgimsvy", flags->toString().str());
+  EXPECT_EQ(flags->toByte(), SyntaxFlags::fromByte(flags->toByte()).toByte());
+  EXPECT_TRUE(SyntaxFlags::fromByte(flags->toByte()).unicodeSets);
+
+  auto uflags = flagsFor(u"u");
+  ASSERT_TRUE(uflags.hasValue());
+  EXPECT_TRUE(uflags->unicode);
+  EXPECT_FALSE(uflags->unicodeSets);
+  EXPECT_TRUE(uflags->hasEitherUnicodeFlag());
+  EXPECT_NE(uflags->toByte(), flags->toByte());
+
+  auto none = flagsFor(u"");
+  ASSERT_TRUE(none.hasValue());
+  EXPECT_FALSE(none->hasEitherUnicodeFlag());
+}
+
+TEST(Regex, UnicodeSetsImpliesUnicode) {
+  // The v flag implies all of the u flag's behavior outside of classes.
+  cmatch m;
+  // Surrogate pairs are matched as a single code point by '.'.
+  EXPECT_TRUE(search(u"\U0001F600", m, cregex(u"^.$", u"v")));
+  EXPECT_FALSE(search(u"\U0001F600", m, cregex(u"^.$", u"")));
+  // Code point escapes with braces are only valid in unicode mode.
+  EXPECT_EQ(error_for(u"\\u{1F600}", u"v"), constants::ErrorType::None);
+  EXPECT_TRUE(search(u"\U0001F600", m, cregex(u"\\u{1F600}", u"v")));
+  // Invalid identity escapes are errors in unicode mode.
+  EXPECT_EQ(error_for(u"\\a", u"v"), constants::ErrorType::EscapeInvalid);
+  EXPECT_EQ(error_for(u"\\a", u""), constants::ErrorType::None);
+  // Lookahead quantifiers are not allowed in unicode mode.
+  EXPECT_EQ(error_for(u"(?=a){1}", u"v"), constants::ErrorType::InvalidRepeat);
+  // Case folding uses the unicode algorithm: U+212A KELVIN SIGN folds to 'k'.
+  EXPECT_TRUE(search(u"\u212A", m, cregex(u"k", u"vi")));
+  EXPECT_FALSE(search(u"\u212A", m, cregex(u"k", u"i")));
 }
 
 TEST(Regex, InvalidFromLibCXX) {

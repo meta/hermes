@@ -510,7 +510,7 @@ class Parser {
         bool forwards = elem.forwardLookaround;
         // ES11 Annex B.1.4 extends RegExp to allow quantifiers for
         // lookaheads when unicode is disabled.
-        quantifierAllowed = !(curFlags_.unicode) && forwards;
+        quantifierAllowed = !(curFlags_.hasEitherUnicodeFlag()) && forwards;
         auto mexpStart = elem.mexp;
         auto mexpEnd = re_->markedCount();
         auto expr = re_->spliceOut(elem.splicePoint);
@@ -671,7 +671,7 @@ class Parser {
           if (tryConsumeQuantifier(&tmp)) {
             setError(constants::ErrorType::InvalidRepeat);
             return;
-          } else if (curFlags_.unicode) {
+          } else if (curFlags_.hasEitherUnicodeFlag()) {
             setError(constants::ErrorType::InvalidQuantifierBracket);
             return;
           }
@@ -694,7 +694,7 @@ class Parser {
           // ExtendedPatternCharacter production of ES9 Annex B 1.4.
           // However they are disallowed under Unicode, where Annex B does not
           // apply.
-          if (curFlags_.unicode) {
+          if (curFlags_.hasEitherUnicodeFlag()) {
             setError(
                 c == '}' ? constants::ErrorType::InvalidQuantifierBracket
                          : constants::ErrorType::UnbalancedBracket);
@@ -727,7 +727,7 @@ class Parser {
 
   /// If Unicode is set, try to consume a surrogate pair.
   Optional<CodePoint> tryConsumeSurrogatePair() {
-    if (!(curFlags_.unicode))
+    if (!(curFlags_.hasEitherUnicodeFlag()))
       return llvh::None;
     auto saved = current_;
     auto hi = consumeCharIf(isHighSurrogate);
@@ -902,7 +902,7 @@ class Parser {
   /// ES6 21.2.2.13 CharacterClass.
   void consumeCharacterClass() {
     consume('[');
-    bool unicode = curFlags_.unicode;
+    bool unicode = curFlags_.hasEitherUnicodeFlag();
     bool negate = tryConsume('^');
     auto bracket = re_->startBracketList(negate, curFlags_.ignoreCase);
 
@@ -1031,7 +1031,7 @@ class Parser {
 #ifdef HERMES_ENABLE_UNICODE_REGEXP_PROPERTY_ESCAPES
           case 'p':
           case 'P': {
-            if (curFlags_.unicode) {
+            if (curFlags_.hasEitherUnicodeFlag()) {
               consume(ec);
               std::string propertyName;
               std::string propertyValue;
@@ -1067,7 +1067,7 @@ class Parser {
           case '-':
             // ES6 21.2.1 ClassEscape: \- escapes -, in Unicode expressions
             // only.
-            if ((curFlags_.unicode) && tryConsume('-')) {
+            if ((curFlags_.hasEitherUnicodeFlag()) && tryConsume('-')) {
               return ClassAtom('-');
             }
             [[fallthrough]];
@@ -1099,7 +1099,7 @@ class Parser {
     //   ZeroToThree OctalDigit OctalDigit
     // We implement this more directly.
     // Note this is forbidden in Unicode.
-    if (curFlags_.unicode) {
+    if (curFlags_.hasEitherUnicodeFlag()) {
       setError(constants::ErrorType::EscapeInvalid);
       return 0;
     }
@@ -1255,7 +1255,7 @@ class Parser {
   /// ES6 21.2.1 IdentityEscape
   CodePoint identityEscape(CharT c) {
     // In Unicode regexps, only syntax characters and '/' may be escaped.
-    if (curFlags_.unicode) {
+    if (curFlags_.hasEitherUnicodeFlag()) {
       if (c == 0 || c > 127 || !strchr("^$\\.*+?()[]{}|/", c)) {
         setError(constants::ErrorType::EscapeInvalid);
       }
@@ -1273,7 +1273,7 @@ class Parser {
   /// is not consumed in that case, so it is parsed as the next atom.
   Optional<CodePoint> tryConsumeControlEscape(bool inClass) {
     assert(check('c') && "Cursor must be on the 'c' of a control escape");
-    const bool unicode = curFlags_.unicode;
+    const bool unicode = curFlags_.hasEitherUnicodeFlag();
     auto isControlLetter = [inClass, unicode](CharT c) {
       return ('a' <= c && c <= 'z') || ('A' <= c && c <= 'Z') ||
           (inClass && !unicode && (('0' <= c && c <= '9') || c == '_'));
@@ -1299,7 +1299,7 @@ class Parser {
     }
 
     // Non-unicode path only supports \uABCD style escapes.
-    if (!overrideUnicodeFlag && !(curFlags_.unicode)) {
+    if (!overrideUnicodeFlag && !(curFlags_.hasEitherUnicodeFlag())) {
       if (auto ret = tryConsumeHexDigits(4)) {
         return *ret;
       }
@@ -1387,7 +1387,7 @@ class Parser {
       std::string &propertyName,
       std::string &propertyValue) {
     assert(
-        curFlags_.unicode &&
+        curFlags_.hasEitherUnicodeFlag() &&
         "Non-unicode regexps do not support property escapes");
 
     // Unicode path.
@@ -1441,7 +1441,7 @@ class Parser {
 #ifdef HERMES_ENABLE_UNICODE_REGEXP_PROPERTY_ESCAPES
       case 'p':
       case 'P': {
-        if (curFlags_.unicode) {
+        if (curFlags_.hasEitherUnicodeFlag()) {
           consume(c);
           std::string propertyName;
           std::string propertyValue;
@@ -1485,7 +1485,7 @@ class Parser {
         // if its value is octal. Otherwise it is IdentityEscape.
         auto saved = current_;
         uint32_t decimal = consumeDecimalIntegerLiteral();
-        bool unicode = curFlags_.unicode;
+        bool unicode = curFlags_.hasEitherUnicodeFlag();
         if (unicode || decimal <= backRefLimit_) {
           // Backreference.
           maxBackRef_ = std::max(maxBackRef_, decimal);
@@ -1512,7 +1512,7 @@ class Parser {
         break;
 
       case 'k': {
-        if (curFlags_.unicode || hasNamedGroups_) {
+        if (curFlags_.hasEitherUnicodeFlag() || hasNamedGroups_) {
           consume('k');
           GroupName refIdentifer;
           if (!tryConsume('<') || !tryConsumeGroupName(refIdentifer)) {
