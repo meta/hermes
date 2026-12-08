@@ -79,6 +79,24 @@ struct JSI_EXPORT ISetEventLoopControl : public jsi::ICast {
   ~ISetEventLoopControl() = default;
 };
 
+/// Interface for detaching ArrayBuffers from native code.
+struct JSI_EXPORT IArrayBufferDetach : public jsi::ICast {
+ public:
+  static constexpr jsi::UUID uuid{
+      0xdce1b46d,
+      0x53f6,
+      0x42f9,
+      0x9cfc,
+      0x6546328d0c31};
+
+  /// Detaches \p arrayBuffer. Hermes drops its reference to a backing
+  /// jsi::MutableBuffer when the finalizer runs.
+  virtual void detachArrayBuffer(const jsi::ArrayBuffer& arrayBuffer) = 0;
+
+ protected:
+  ~IArrayBufferDetach() = default;
+};
+
 /// Interface for Hermes-specific runtime methods.The actual implementations of
 /// the pure virtual methods are provided by Hermes API.
 class JSI_EXPORT IHermes : public jsi::ICast {
