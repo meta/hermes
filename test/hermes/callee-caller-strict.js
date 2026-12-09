@@ -31,3 +31,15 @@ print(leak().hasOwnProperty('caller'));
 // CHECK-NEXT: false
 try { print(leak().callee); } catch(e) { print(e.name) }
 // CHECK-NEXT: TypeError
+
+// %ThrowTypeError% is not extensible, and its length and name are
+// non-configurable.
+var throwTypeError = Object.getOwnPropertyDescriptor(leak(), 'callee').get;
+print(Object.isExtensible(throwTypeError));
+// CHECK-NEXT: false
+print(JSON.stringify(Object.getOwnPropertyDescriptor(throwTypeError, 'name')));
+// CHECK-NEXT: {"value":"","writable":false,"enumerable":false,"configurable":false}
+print(JSON.stringify(Object.getOwnPropertyDescriptor(throwTypeError, 'length')));
+// CHECK-NEXT: {"value":0,"writable":false,"enumerable":false,"configurable":false}
+print(throwTypeError === Object.getOwnPropertyDescriptor(Function.prototype, 'caller').get);
+// CHECK-NEXT: true

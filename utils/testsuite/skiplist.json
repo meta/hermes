@@ -494,7 +494,6 @@
     "test262/test/built-ins/Object/defineProperty/15.2.3.6-4-296-1.js",
     "test262/test/language/statements/function/S13_A15_T4.js",
     "test262/test/language/expressions/yield/formal-parameters-after-reassignment-non-strict.js",
-    "test262/test/built-ins/ThrowTypeError/extensible.js",
     "test262/test/language/arguments-object/10.6-13-b-1-s.js",
     "test262/test/language/statements/variable/12.2.1-17-s.js",
     "test262/test/language/statements/try/12.14.1-1gs.js",
@@ -931,9 +930,6 @@
       ]
     },
     "mjsunit/regress/regress-crbug-501711.js",
-    "test262/test/built-ins/ThrowTypeError/name.js",
-    "test262/test/built-ins/ThrowTypeError/frozen.js",
-    "test262/test/built-ins/ThrowTypeError/extensible.js<Paste>",
     "test262/test/language/arguments-object/mapped/nonconfigurable-descriptors-set-value-with-define-property.js",
     "test262/test/language/arguments-object/mapped/nonconfigurable-nonwritable-descriptors-set-by-arguments.js",
     "test262/test/language/arguments-object/mapped/nonconfigurable-descriptors-with-param-assign.js",

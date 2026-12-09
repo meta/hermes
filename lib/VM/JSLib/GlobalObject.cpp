@@ -671,7 +671,8 @@ void initGlobalObject(Runtime &runtime, const JSLibFlags &jsLibFlags) {
             MutableHandle<HiddenClass>(runtime.classDecoratedObject1Reserved)));
   }
 
-  // [[ThrowTypeError]].
+  // [[ThrowTypeError]]. Its length and name are non-configurable and it is
+  // not extensible.
   lv.throwTypeErrorFunction = NativeFunction::create(
       runtime,
       (void *)TypeErrorKind::RestrictedProperty,
@@ -685,6 +686,14 @@ void initGlobalObject(Runtime &runtime, const JSLibFlags &jsLibFlags) {
           Predefined::getSymbolID(Predefined::length),
           clearConfigurableDPF,
           Runtime::getUndefinedValue()));
+  runtime.ignoreAllocationFailure(
+      JSObject::defineOwnProperty(
+          lv.throwTypeErrorFunction,
+          runtime,
+          Predefined::getSymbolID(Predefined::name),
+          clearConfigurableDPF,
+          Runtime::getUndefinedValue()));
+  JSObject::preventExtensionsNonProxy(lv.throwTypeErrorFunction, runtime);
   runtime.throwTypeErrorAccessor = PropertyAccessor::create(
       runtime, lv.throwTypeErrorFunction, lv.throwTypeErrorFunction);
 
