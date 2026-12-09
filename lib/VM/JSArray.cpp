@@ -453,9 +453,9 @@ CallResult<PseudoHandle<Arguments>> Arguments::create(
   DEFINE_PROP(lv.self, P::SymbolIterator, runtime.arrayPrototypeValues);
 
   if (strictMode) {
-    // Define .callee and .caller properties: throw always in strict mode
-    // or for GeneratorInnerFunction, because GeneratorInnerFunction isn't
-    // visible to users.
+    // Define .callee to throw always in strict mode or for
+    // GeneratorInnerFunction, because GeneratorInnerFunction isn't visible to
+    // users. ES2017 removed the strict .caller property.
     auto accessor =
         Handle<PropertyAccessor>::vmcast(&runtime.throwTypeErrorAccessor);
 
@@ -466,7 +466,6 @@ CallResult<PseudoHandle<Arguments>> Arguments::create(
     pf.accessor = 1;
 
     DEFINE_PROP(lv.self, P::callee, accessor);
-    DEFINE_PROP(lv.self, P::caller, accessor);
   } else {
     // Define .callee in non-strict mode to point to the current function.
     // Leave .caller undefined, because it's a non-standard ES extension.

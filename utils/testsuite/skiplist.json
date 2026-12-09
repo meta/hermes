@@ -496,7 +496,6 @@
     "test262/test/language/expressions/yield/formal-parameters-after-reassignment-non-strict.js",
     "test262/test/built-ins/ThrowTypeError/extensible.js",
     "test262/test/language/arguments-object/10.6-13-b-1-s.js",
-    "test262/test/language/arguments-object/arguments-caller.js",
     "test262/test/language/statements/variable/12.2.1-17-s.js",
     "test262/test/language/statements/try/12.14.1-1gs.js",
     "test262/test/language/expressions/delete/11.4.1-5-a-5gs.js",

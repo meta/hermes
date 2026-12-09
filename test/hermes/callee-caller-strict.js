@@ -24,7 +24,10 @@ print('callee/caller');
 // CHECK-LABEL: callee/caller
 try { printCallee() } catch(e) { print(e.name) }
 // CHECK-NEXT: TypeError
+// ES2017 removed the strict arguments.caller property.
 try { printCaller() } catch(e) { print(e.name) }
-// CHECK-NEXT: TypeError
+// CHECK-NEXT: undefined
+print(leak().hasOwnProperty('caller'));
+// CHECK-NEXT: false
 try { print(leak().callee); } catch(e) { print(e.name) }
 // CHECK-NEXT: TypeError
