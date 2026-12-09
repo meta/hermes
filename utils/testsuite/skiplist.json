@@ -2271,7 +2271,6 @@
     "test262/test/staging/sm/extensions/new-cross-compartment.js",
     "test262/test/staging/sm/extensions/regress-650753.js",
     "test262/test/staging/sm/extensions/arguments-property-access-in-function.js",
-    "test262/test/built-ins/Math/sumPrecise/not-a-constructor.js",
     "test262/test/staging/sm/statements/property-reference-self-assignment.js",
     "test262/test/staging/sm/statements/try-completion.js",
     "test262/test/staging/sm/statements/for-in-with-gc-and-unvisited-deletion.js",
