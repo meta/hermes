@@ -1704,14 +1704,19 @@ CallResult<HermesValue> objectPrototypeToLocaleString(
   } lv;
   LocalsRAII lraii(runtime, &lv);
   lv.selfHandle.castAndSetHermesValue<JSObject>(objRes.getValue());
-  auto propRes = JSObject::getNamed_RJS(
-      lv.selfHandle, runtime, Predefined::getSymbolID(Predefined::toString));
+  // Return ? Invoke(O, "toString"), where O is the this value, so a primitive
+  // this is not boxed for the getter or the call.
+  auto propRes = JSObject::getNamedWithReceiver_RJS(
+      lv.selfHandle,
+      runtime,
+      Predefined::getSymbolID(Predefined::toString),
+      args.getThisHandle());
   if (LLVM_UNLIKELY(propRes == ExecutionStatus::EXCEPTION)) {
     return ExecutionStatus::EXCEPTION;
   }
   lv.propValue = std::move(*propRes);
   if (auto func = Handle<Callable>::dyn_vmcast(Handle<>{lv.propValue})) {
-    return Callable::executeCall0(func, runtime, lv.selfHandle)
+    return Callable::executeCall0(func, runtime, args.getThisHandle())
         .toCallResultHermesValue();
   }
   return runtime.raiseTypeError("toString must be callable");

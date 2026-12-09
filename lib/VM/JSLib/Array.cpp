@@ -852,13 +852,15 @@ CallResult<HermesValue> arrayPrototypeToLocaleString(void *, Runtime &runtime) {
       }
       lv.elementObj.castAndSetHermesValue<JSObject>(objRes.getValue());
 
-      // Retrieve the toLocaleString function.
+      // Retrieve the toLocaleString function. Invoke(E, "toLocaleString")
+      // uses the element itself, not its wrapper object, as the receiver and
+      // the this value.
       if (LLVM_UNLIKELY(
-              (propRes = JSObject::getNamed_RJS(
+              (propRes = JSObject::getNamedWithReceiver_RJS(
                    lv.elementObj,
                    runtime,
-                   Predefined::getSymbolID(Predefined::toLocaleString))) ==
-              ExecutionStatus::EXCEPTION)) {
+                   Predefined::getSymbolID(Predefined::toLocaleString),
+                   lv.E)) == ExecutionStatus::EXCEPTION)) {
         return ExecutionStatus::EXCEPTION;
       }
       if (vmisa<Callable>(propRes->get())) {
@@ -872,13 +874,9 @@ CallResult<HermesValue> arrayPrototypeToLocaleString(void *, Runtime &runtime) {
         auto callRes =
 #ifdef HERMES_ENABLE_INTL
             Callable::executeCall2(
-                lv.func,
-                runtime,
-                lv.elementObj,
-                args.getArg(0),
-                args.getArg(1));
+                lv.func, runtime, lv.E, args.getArg(0), args.getArg(1));
 #else
-            Callable::executeCall0(lv.func, runtime, lv.elementObj);
+            Callable::executeCall0(lv.func, runtime, lv.E);
 #endif
         if (LLVM_UNLIKELY(callRes == ExecutionStatus::EXCEPTION)) {
           return ExecutionStatus::EXCEPTION;

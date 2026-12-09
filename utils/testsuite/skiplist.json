@@ -610,13 +610,11 @@
         "test262/test/built-ins/Array/length/define-own-prop-length-coercion-order.js",
         "test262/test/built-ins/Array/length/define-own-prop-length-error.js",
         "test262/test/built-ins/Array/length/define-own-prop-length-overflow-order.js",
-        "test262/test/built-ins/Array/prototype/toLocaleString/primitive_this_value.js",
-        "test262/test/built-ins/Array/prototype/toLocaleString/primitive_this_value_getter.js",
         "test262/test/built-ins/Array/prototype/unshift/length-near-integer-limit.js",
         "test262/test/built-ins/Array/prototype/with/length-decreased-while-iterating.js",
         "test262/test/built-ins/Array/prototype/with/no-get-replaced-index.js"
       ],
-      "comment": "Array edge cases: length coercion ordering (defineProperty on length doesn't match spec error/coercion order), toLocaleString strict-mode this-boxing (primitives not boxed correctly), unshift near integer limit, and Array.prototype.with iteration edge cases."
+      "comment": "Array edge cases: length coercion ordering (defineProperty on length doesn't match spec error/coercion order), unshift near integer limit, and Array.prototype.with iteration edge cases."
     },
     "test262/test/language/statements/for-in/12.6.4-2.js",
     "test262/test/language/statements/for-in/order-enumerable-shadowed.js",
@@ -947,8 +945,6 @@
     "test262/test/language/expressions/tagged-template/template-object-template-map.js",
     "mjsunit/es6/unicode-regexp-ignore-case-noi18n.js",
     "mjsunit/function-bind.js",
-    "test262/test/built-ins/Object/prototype/toLocaleString/primitive_this_value.js",
-    "test262/test/built-ins/Object/prototype/toLocaleString/primitive_this_value_getter.js",
     "test262/test/language/global-code/script-decl-var.js",
     "test262/test/language/global-code/script-decl-func-err-non-configurable.js",
     "test262/test/built-ins/DataView/custom-proto-access-detaches-buffer.js",
