@@ -319,9 +319,8 @@ CallResult<bool> JSObject::setParent(
     return true;
   // ES2022 10.4.7 Immutable Prototype Exotic Objects
   // The [[SetPrototypeOf]] for %Object.prototype% is supposed to be
-  // SetImmutablePrototype, which returns false and subsequently throws
-  // when the argument isn't the same as the existing prototype,
-  // which we've already checked above.
+  // SetImmutablePrototype, which returns false when the argument isn't the
+  // same as the existing prototype, which we've already checked above.
   // %Object.prototype% is the only object in the spec which is an immutable
   // prototype exotic object.
   // The global object's parent is host-defined,
@@ -330,8 +329,12 @@ CallResult<bool> JSObject::setParent(
   // states like Proxies in the parent chain of the global object.
   if (LLVM_UNLIKELY(self == runtime.objectPrototypeRawPtr) ||
       LLVM_UNLIKELY(self == runtime.getGlobal().get())) {
-    return runtime.raiseTypeError(
-        "Cannot set prototype of immutable prototype object");
+    if (opFlags.getThrowOnError()) {
+      return runtime.raiseTypeError(
+          "Cannot set prototype of immutable prototype object");
+    } else {
+      return false;
+    }
   }
   // 5.
   if (!self->isExtensible(runtime)) {
