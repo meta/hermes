@@ -676,8 +676,12 @@ Function *ESTreeIRGen::genAsyncFunction(
                       functionNode,
                       originalName,
                       parentScope,
-                      capturedState]() {
+                      capturedState,
+                      legacyClsCtx = curFunction()->legacyClassContext]() {
     FunctionContext asyncFnContext{this, asyncFn, functionNode->getSemInfo()};
+    // The body of an async arrow (genCapturingFunction) inherits the class
+    // context from this function, and needs it for super() in a constructor.
+    asyncFnContext.legacyClassContext = legacyClsCtx;
     Function::ScopedLexicalScopeChange lexScopeChange(
         curFunction()->function,
         curFunction()->getSemInfo()->getFunctionBodyScope());
