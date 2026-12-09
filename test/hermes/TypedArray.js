@@ -773,6 +773,15 @@ cons.forEach(function(c, i) {
   }
   assert.equal(ta[4], 3);
 
+  // An undefined mapfn means no mapping; anything else must be callable.
+  ta = c.from([1, 2], undefined);
+  assert.equal(ta.length, 2);
+  assert.equal(ta[0], 1);
+  assert.equal(ta[1], 2);
+  assert.throws(function() {
+    c.from([], null);
+  }, TypeError);
+
   // Test calling without the this argument.
   var from = c.from;
   assert.throws(function() {

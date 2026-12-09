@@ -934,17 +934,14 @@ CallResult<HermesValue> typedArrayFrom(void *, Runtime &runtime) {
         "Cannot invoke when the this is not a constructor");
   }
   auto C = Handle<Callable>::vmcast(args.getThisHandle());
-  // 3. If mapfn was supplied and mapfn is not undefined, then
+  // 3. If mapfn is undefined, let mapping be false.
+  // 4. Else, if IsCallable(mapfn) is false, throw a TypeError exception;
+  //    otherwise let mapping be true. A non-null mapfn stands in for mapping.
   auto mapfn = Handle<Callable>::dyn_vmcast(args.getArgHandle(1));
-  if (!mapfn) {
-    // a. If IsCallable(mapfn) is false, throw a TypeError exception.
-    if (args.getArgCount() >= 2 && !vmisa<Callable>(args.getArg(1))) {
-      return runtime.raiseTypeError(
-          "Second argument to TypedArray.from must be callable");
-    }
-    // b. Let mapping be true
+  if (!mapfn && !args.getArg(1).isUndefined()) {
+    return runtime.raiseTypeError(
+        "Second argument to TypedArray.from must be callable");
   }
-  // 4. Else, let mapping be false. (mapfn can act as a bool for mapping).
   // 5. If thisArg was supplied, let T be thisArg; else let T be undefined.
   auto T = args.getArgCount() >= 3 ? args.getArgHandle(2)
                                    : Runtime::getUndefinedValue();
