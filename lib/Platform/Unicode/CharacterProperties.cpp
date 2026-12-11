@@ -389,10 +389,21 @@ void addRangeArrayPoolToBracket(
         }
         uint32_t gap;
         uint32_t lengthMinusOne;
-        if (tag < 0x80) {
+        if (tag < 0x7f) {
           const uint32_t packed = tag - 1;
           gap = packed >> 3;
           lengthMinusOne = packed & 7;
+        } else if (tag == 0x7f) {
+          // Some references end inside a shared block.
+          const uint32_t count =
+              std::min(decodeRangeValue(cursor), rangePoolRef.size - i);
+          assert(count > 0);
+          for (uint32_t j = 0; j < count; ++j) {
+            target->add(CodePointRange{previousEnd + 1, 1});
+            previousEnd += 2;
+          }
+          i += count - 1;
+          continue;
         } else {
           gap = tag & 0x3f;
           if (tag & 0x40) {
