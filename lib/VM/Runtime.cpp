@@ -38,7 +38,9 @@
 #include "hermes/VM/JSProxy.h"
 #include "hermes/VM/Operations.h"
 #include "hermes/VM/PredefinedStringIDs.h"
+#ifndef HERMESVM_DISABLE_CODE_COVERAGE_PROFILER
 #include "hermes/VM/Profiler/CodeCoverageProfiler.h"
+#endif
 #include "hermes/VM/Profiler/SamplingProfiler.h"
 #include "hermes/VM/StackFrame-inline.h"
 #include "hermes/VM/StackTracesTree.h"
@@ -329,7 +331,9 @@ Runtime::Runtime(
               checkedCalloc(BuiltinMethod::_count, sizeof(Callable *)))),
       crashCallbackKey_(
           crashMgr_->registerCallback([this](int fd) { crashCallback(fd); })),
+#ifndef HERMESVM_DISABLE_CODE_COVERAGE_PROFILER
       codeCoverageProfiler_(std::make_unique<CodeCoverageProfiler>(*this)),
+#endif
       gcEventCallback_(runtimeConfig.getGCConfig().getCallback()) {
   hermes_assert(
       runtimeConfig.getMicrotaskQueue(),
@@ -472,7 +476,9 @@ Runtime::Runtime(
 
   symbolRegistry_.init(*this);
 
+#ifndef HERMESVM_DISABLE_CODE_COVERAGE_PROFILER
   codeCoverageProfiler_->disable();
+#endif
   // FIXME: temporarily disable JIT for internal bytecode
   jitContext_.setEnabled(false);
   // Execute our internal bytecode.
@@ -485,7 +491,9 @@ Runtime::Runtime(
       std::min<uint32_t>(runtimeConfig.getJITMaxRecompiles(), 255));
   jitContext_.setRecompileDeclineThreshold(
       std::max<uint32_t>(runtimeConfig.getJITRecompileThreshold(), 1));
+#ifndef HERMESVM_DISABLE_CODE_COVERAGE_PROFILER
   codeCoverageProfiler_->restore();
+#endif
 
   // Populate JS builtins returned from internal bytecode to the builtins table.
   initJSBuiltins(lv.jsBuiltinsObj);
@@ -734,6 +742,7 @@ void Runtime::markRoots(RootAcceptorWithNames &acceptor, bool markLongLived) {
   }
 #endif
 
+#ifndef HERMESVM_DISABLE_CODE_COVERAGE_PROFILER
   {
     MarkRootsPhaseTimer timer(
         *this, RootAcceptor::Section::CodeCoverageProfiler);
@@ -743,6 +752,7 @@ void Runtime::markRoots(RootAcceptorWithNames &acceptor, bool markLongLived) {
     }
     acceptor.endRootSection();
   }
+#endif
 
   {
     MarkRootsPhaseTimer timer(*this, RootAcceptor::Section::Serialization);

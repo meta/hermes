@@ -28,7 +28,9 @@
 #include "hermes/VM/JSTypedArray.h"
 #include "hermes/VM/Operations.h"
 #include "hermes/VM/Profiler.h"
+#ifndef HERMESVM_DISABLE_CODE_COVERAGE_PROFILER
 #include "hermes/VM/Profiler/CodeCoverageProfiler.h"
+#endif
 #include "hermes/VM/PropertyAccessor.h"
 #include "hermes/VM/RuntimeModule-inline.h"
 #include "hermes/VM/StackFrame-inline.h"
@@ -669,7 +671,9 @@ tailCall:
   runtime.getDebugger().willEnterCodeBlock(curCodeBlock);
 #endif
 
+#ifndef HERMESVM_DISABLE_CODE_COVERAGE_PROFILER
   runtime.getCodeCoverageProfiler().markExecuted(curCodeBlock);
+#endif
 
   // Update function executionCount_ count
   curCodeBlock->incrementExecutionCount();

@@ -5,6 +5,8 @@
  * LICENSE file in the root directory of this source tree.
  */
 
+#ifndef HERMESVM_DISABLE_CODE_COVERAGE_PROFILER
+
 #include "VMRuntimeTestHelpers.h"
 #include "gtest/gtest.h"
 
@@ -304,3 +306,5 @@ TEST_F(CodeCoverageProfilerTest, LazyFunction) {
 } // namespace CodeCoverageTest
 } // namespace unittest
 } // namespace hermes
+
+#endif // HERMESVM_DISABLE_CODE_COVERAGE_PROFILER

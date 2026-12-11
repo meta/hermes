@@ -37,7 +37,9 @@
 #include "hermes/VM/JSTypedArray.h"
 #include "hermes/VM/NativeState.h"
 #include "hermes/VM/Operations.h"
+#ifndef HERMESVM_DISABLE_CODE_COVERAGE_PROFILER
 #include "hermes/VM/Profiler/CodeCoverageProfiler.h"
+#endif
 #include "hermes/VM/Profiler/SamplingProfiler.h"
 #include "hermes/VM/Runtime.h"
 #include "hermes/VM/SerializedValue.h"
@@ -1667,6 +1669,7 @@ void HermesRootAPI::dumpSampledTraceToStream(std::ostream &stream) {
 
 std::unordered_map<std::string, std::vector<std::string>>
 HermesRootAPI::getExecutedFunctions() {
+#ifndef HERMESVM_DISABLE_CODE_COVERAGE_PROFILER
   std::unordered_map<
       std::string,
       std::vector<::hermes::vm::CodeCoverageProfiler::FuncInfo>>
@@ -1692,18 +1695,29 @@ HermesRootAPI::getExecutedFunctions() {
     result.emplace(x.first, res);
   }
   return result;
+#else
+  return {};
+#endif
 }
 
 bool HermesRootAPI::isCodeCoverageProfilerEnabled() {
+#ifndef HERMESVM_DISABLE_CODE_COVERAGE_PROFILER
   return ::hermes::vm::CodeCoverageProfiler::globallyEnabled();
+#else
+  return false;
+#endif
 }
 
 void HermesRootAPI::enableCodeCoverageProfiler() {
+#ifndef HERMESVM_DISABLE_CODE_COVERAGE_PROFILER
   ::hermes::vm::CodeCoverageProfiler::enableGlobal();
+#endif
 }
 
 void HermesRootAPI::disableCodeCoverageProfiler() {
+#ifndef HERMESVM_DISABLE_CODE_COVERAGE_PROFILER
   ::hermes::vm::CodeCoverageProfiler::disableGlobal();
+#endif
 }
 
 namespace {

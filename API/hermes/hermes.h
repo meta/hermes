@@ -110,7 +110,8 @@ class HERMES_EXPORT IHermesRootAPI : public jsi::ICast {
   /// Dump sampled stack trace to the given stream.
   virtual void dumpSampledTraceToStream(std::ostream &stream) = 0;
 
-  /// Return the executed JavaScript function info.
+  /// Return the executed JavaScript function info, or an empty map if support
+  /// for the code coverage profiler was compiled out.
   /// This information holds the segmentID, Virtualoffset and sourceURL.
   /// This information is needed specifically to be able to symbolicate non-CJS
   /// bundles correctly. This API will be simplified later to simply return a
@@ -121,7 +122,7 @@ class HERMES_EXPORT IHermesRootAPI : public jsi::ICast {
   /// \return whether code coverage profiler is enabled or not.
   virtual bool isCodeCoverageProfilerEnabled() = 0;
 
-  /// Enable code coverage profiler.
+  /// Enable code coverage profiler if compiled in.
   virtual void enableCodeCoverageProfiler() = 0;
 
   /// Disable code coverage profiler.

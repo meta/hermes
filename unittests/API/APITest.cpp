@@ -692,6 +692,32 @@ TEST(HermesRuntimePreparedJavaScriptTest, BytecodeTest) {
   EXPECT_EQ(rt->global().getProperty(*rt, "q").getNumber(), 2);
 }
 
+#ifdef HERMESVM_DISABLE_CODE_COVERAGE_PROFILER
+TEST(HermesCodeCoverageProfilerTest, DisabledWithSourceAndBytecode) {
+  auto *api = castInterface<IHermesRootAPI>(makeHermesRootAPI());
+  ASSERT_NE(api, nullptr);
+  EXPECT_FALSE(api->isCodeCoverageProfilerEnabled());
+  api->enableCodeCoverageProfiler();
+  EXPECT_FALSE(api->isCodeCoverageProfilerEnabled());
+
+  auto rt = makeHermesRuntime();
+  auto result = rt->evaluateJavaScript(
+      std::make_unique<StringBuffer>(
+          "function answer() { return 42; } answer();"),
+      "coverage.js");
+  EXPECT_EQ(result.getNumber(), 42);
+
+  std::string bytecode;
+  ASSERT_TRUE(hermes::compileJS("answer() + 1;", bytecode));
+  result = rt->evaluateJavaScript(
+      std::make_unique<StringBuffer>(bytecode), "coverage.hbc");
+  EXPECT_EQ(result.getNumber(), 43);
+  EXPECT_TRUE(api->getExecutedFunctions().empty());
+  api->disableCodeCoverageProfiler();
+  EXPECT_FALSE(api->isCodeCoverageProfilerEnabled());
+}
+#endif
+
 TEST_P(HermesRuntimeBytecodeTest, CompileWithSourceMapTest) {
   /* original source:
   const a: number = 12;

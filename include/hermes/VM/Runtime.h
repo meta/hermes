@@ -98,7 +98,9 @@ struct RuntimeOffsets;
 class ScopedNativeDepthReducer;
 class ScopedNativeDepthTracker;
 class ScopedNativeCallFrame;
+#ifndef HERMESVM_DISABLE_CODE_COVERAGE_PROFILER
 class CodeCoverageProfiler;
+#endif
 struct StackTracesTree;
 struct Locals;
 template <CellKind C>
@@ -1043,9 +1045,11 @@ class Runtime : public RuntimeBase, public HandleRootOwner {
   void dumpBasicBlockProfileTrace(llvh::raw_ostream &OS);
 #endif
 
+#ifndef HERMESVM_DISABLE_CODE_COVERAGE_PROFILER
   CodeCoverageProfiler &getCodeCoverageProfiler() {
     return *codeCoverageProfiler_;
   }
+#endif
 
 #if HERMESVM_SAMPLING_PROFILER_AVAILABLE
   /// Sampling profiler data for this runtime. The ctor/dtor of SamplingProfiler
@@ -1526,8 +1530,10 @@ class Runtime : public RuntimeBase, public HandleRootOwner {
   /// This key will be unregistered in the destructor.
   const CrashManager::CallbackKey crashCallbackKey_;
 
+#ifndef HERMESVM_DISABLE_CODE_COVERAGE_PROFILER
   /// Pointer to the code coverage profiler.
   const std::unique_ptr<CodeCoverageProfiler> codeCoverageProfiler_;
+#endif
 
   /// Bit flags for async break request reasons.
   enum class AsyncBreakReasonBits : uint8_t {
