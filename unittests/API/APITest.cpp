@@ -1678,6 +1678,42 @@ TEST_F(HermesRuntimeTestWithDisableGenerator, WithDisableGenerator) {
       << "Expected JSIException";
 }
 
+class HermesRuntimeTestWithTDZ : public HermesRuntimeCustomConfigTest {
+ public:
+  HermesRuntimeTestWithTDZ()
+      : HermesRuntimeCustomConfigTest(
+            ::hermes::vm::RuntimeConfig::Builder()
+                .withES6BlockScoping(true)
+                .withEnableTDZ(true)
+                .build()) {}
+};
+
+TEST_F(HermesRuntimeTestWithTDZ, WithTDZ) {
+  auto read = [&](const char *code) {
+    return rt
+        ->evaluateJavaScript(std::make_unique<StringBuffer>(code), "")
+        .asString(*rt)
+        .utf8(*rt);
+  };
+  EXPECT_EQ(
+      read("var f = () => x; var r; try { f(); r = 'read'; } catch (e) "
+           "{ r = e.constructor.name; } let x = 1; r"),
+      "ReferenceError");
+  EXPECT_EQ(
+      read("var r; try { eval('y; let y = 1;'); r = 'read'; } catch (e) "
+           "{ r = e.constructor.name; } r"),
+      "ReferenceError");
+  EXPECT_EQ(
+      read("var r; try { new Function('z; const z = 1;')(); r = 'read'; } "
+           "catch (e) { r = e.constructor.name; } r"),
+      "ReferenceError");
+  EXPECT_EQ(
+      read("var g = () => k; var r = []; try { g(); } catch (e) "
+           "{ r.push(e.constructor.name); } class k {} r.push(typeof g()); "
+           "r.join()"),
+      "ReferenceError,function");
+}
+
 TEST_P(HermesRuntimeTest, DiagnosticHandlerTestError) {
   using DiagnosticHandler = hermes::DiagnosticHandler;
 

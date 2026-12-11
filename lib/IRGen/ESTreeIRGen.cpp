@@ -1501,9 +1501,7 @@ Instruction *ESTreeIRGen::emitLoad(Value *from, bool inhibitThrow) {
           if (Builder.getLocation().isValid()) {
             auto &sm = Mod->getContext().getSourceErrorManager();
             sm.message(
-                Mod->getContext().getCodeGenerationSettings().test262
-                    ? SourceErrorManager::DK_Warning
-                    : SourceErrorManager::DK_Error,
+                SourceErrorManager::DK_Warning,
                 Builder.getLocation(),
                 "TDZ violation: reading from uninitialized variable '" +
                     var->getName().str() + "'");
@@ -1572,9 +1570,7 @@ void ESTreeIRGen::emitStore(Value *storedValue, Value *ptr, bool declInit) {
             if (Builder.getLocation().isValid()) {
               auto &sm = Mod->getContext().getSourceErrorManager();
               sm.message(
-                  Mod->getContext().getCodeGenerationSettings().test262
-                      ? SourceErrorManager::DK_Warning
-                      : SourceErrorManager::DK_Error,
+                  SourceErrorManager::DK_Warning,
                   Builder.getLocation(),
                   "TDZ violation: writing to uninitialized variable '" +
                       var->getName().str() + "'");
