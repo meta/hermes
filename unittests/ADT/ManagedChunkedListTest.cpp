@@ -321,4 +321,29 @@ TEST(ManagedChunkListTest, RecordedElementsAreDroppedWithTheirChunk) {
   EXPECT_EQ(1, sumRecorded(list));
 }
 
+TEST(ManagedChunkListTest, ContainsAddress) {
+  IntegerList list(kOccupancyRatio, kSizingWeight);
+  IntegerList otherList(kOccupancyRatio, kSizingWeight);
+  int notAnElement = 0;
+  EXPECT_FALSE(list.containsAddress(&notAnElement));
+
+  std::vector<ManagedValue *> elements;
+  std::vector<ManagedValue *> otherElements;
+  for (size_t i = 0; i < 3 * kElementsPerChunk; i++) {
+    elements.push_back(&list.add(i));
+    otherElements.push_back(&otherList.add(i));
+  }
+
+  for (ManagedValue *element : elements) {
+    EXPECT_TRUE(list.containsAddress(element));
+    EXPECT_FALSE(otherList.containsAddress(element));
+  }
+  for (ManagedValue *element : otherElements) {
+    EXPECT_FALSE(list.containsAddress(element));
+    EXPECT_TRUE(otherList.containsAddress(element));
+  }
+  EXPECT_FALSE(list.containsAddress(&notAnElement));
+  EXPECT_FALSE(list.containsAddress(nullptr));
+}
+
 } // namespace
