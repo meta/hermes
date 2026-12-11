@@ -301,7 +301,8 @@ class HermesRuntimeImpl final : public HermesRuntime,
                                 private IHermesTestHelpers,
                                 private InstallHermesFatalErrorHandler,
                                 private jsi::Instrumentation,
-                                public ISetEventLoopControl
+                                public ISetEventLoopControl,
+                                public IArrayBufferDetach
 #ifdef JSI_UNSTABLE
     ,
                                 public jsi::ISerialization,
@@ -780,6 +781,7 @@ class HermesRuntimeImpl final : public HermesRuntime,
 
   void setEventLoopControl(IEventLoopControl *eventLoopControl) override;
   IEventLoopControl *getEventLoopControl() override;
+  void detachArrayBuffer(const jsi::ArrayBuffer &arrayBuffer) override;
 
   // Concrete declarations of jsi::Runtime pure virtual methods
   std::shared_ptr<const jsi::PreparedJavaScript> prepareJavaScript(
@@ -1765,6 +1767,8 @@ jsi::ICast *HermesRuntimeImpl::castInterface(const jsi::UUID &interfaceUUID) {
 #endif
   else if (interfaceUUID == ISetEventLoopControl::uuid) {
     return static_cast<ISetEventLoopControl *>(this);
+  } else if (interfaceUUID == IArrayBufferDetach::uuid) {
+    return static_cast<IArrayBufferDetach *>(this);
   }
   return nullptr;
 }
@@ -1867,6 +1871,11 @@ void HermesRuntimeImpl::setEventLoopControl(
 
 IEventLoopControl *HermesRuntimeImpl::getEventLoopControl() {
   return eventLoopControl_;
+}
+
+void HermesRuntimeImpl::detachArrayBuffer(const jsi::ArrayBuffer &arrayBuffer) {
+  ExecutionScopeRAII scopeRAII(mutatorScope);
+  vm::JSArrayBuffer::detach(runtime_, arrayBufferHandle(arrayBuffer));
 }
 
 sampling_profiler::Profile HermesRuntimeImpl::dumpSampledTraceToProfile() {

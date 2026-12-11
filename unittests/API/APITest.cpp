@@ -17,6 +17,7 @@
 #include <jsi/decorator.h>
 #include <jsi/instrumentation.h>
 #include <jsi/test/testlib.h>
+#include <jsi/threadsafe.h>
 
 #include <atomic>
 #include <chrono>
@@ -611,6 +612,117 @@ TEST_F(HermesRuntimeTestMethodsTest, ArrayBufferDetached) {
                         .getObject(*rt)
                         .getArrayBuffer(*rt);
   EXPECT_TRUE(detachedAb.detached(*rt));
+}
+
+class HermesArrayBufferDetachTest : public HermesRuntimeCustomConfigTest {
+ public:
+  HermesArrayBufferDetachTest()
+      : HermesRuntimeCustomConfigTest(::hermes::vm::RuntimeConfig()),
+        detacher(castInterface<IArrayBufferDetach>(rt.get())) {}
+
+ protected:
+  struct FixedBuffer : MutableBuffer {
+    size_t size() const override {
+      return sizeof(arr);
+    }
+    uint8_t *data() override {
+      return arr.data();
+    }
+    std::array<uint8_t, 16> arr{};
+  };
+
+  IArrayBufferDetach *detacher;
+};
+
+TEST_F(HermesArrayBufferDetachTest, DetachInternal) {
+  ASSERT_NE(detacher, nullptr);
+
+  auto ab = eval(
+                "var internal = new ArrayBuffer(16);"
+                "var internalView = new Uint8Array(internal);"
+                "var internalDataView = new DataView(internal);"
+                "internal")
+                .getObject(*rt)
+                .getArrayBuffer(*rt);
+  EXPECT_EQ(ab.tryGetMutableBuffer(*rt), nullptr);
+  detacher->detachArrayBuffer(ab);
+  EXPECT_TRUE(ab.detached(*rt));
+  EXPECT_EQ(eval("internal.byteLength").getNumber(), 0);
+  EXPECT_EQ(eval("internalView.length").getNumber(), 0);
+  EXPECT_TRUE(eval("internalView[0]").isUndefined());
+  EXPECT_THROW(eval("internalDataView.getUint8(0)"), JSError);
+  EXPECT_THROW(ab.data(*rt), JSINativeException);
+  EXPECT_THROW(ab.size(*rt), JSINativeException);
+
+  detacher->detachArrayBuffer(ab);
+  EXPECT_TRUE(ab.detached(*rt));
+}
+
+TEST_F(HermesArrayBufferDetachTest, DetachExternalReleasesBufferAtGC) {
+  ASSERT_NE(detacher, nullptr);
+
+  auto buf = std::make_shared<FixedBuffer>();
+  auto ab = ArrayBuffer(*rt, buf);
+  rt->global().setProperty(*rt, "external", ab);
+  EXPECT_EQ(buf.use_count(), 2);
+
+  detacher->detachArrayBuffer(ab);
+  EXPECT_TRUE(ab.detached(*rt));
+  EXPECT_EQ(eval("external.byteLength").getNumber(), 0);
+  EXPECT_EQ(ab.tryGetMutableBuffer(*rt), nullptr);
+
+  detacher->detachArrayBuffer(ab);
+  EXPECT_TRUE(ab.detached(*rt));
+
+  rt->instrumentation().collectGarbage("");
+  EXPECT_TRUE(eval("external instanceof ArrayBuffer").getBool());
+  EXPECT_EQ(buf.use_count(), 1);
+}
+
+TEST_F(HermesArrayBufferDetachTest, TransferExternalToAnotherRuntime) {
+  ASSERT_NE(detacher, nullptr);
+
+  auto buf = std::make_shared<FixedBuffer>();
+  {
+    auto ab = ArrayBuffer(*rt, buf);
+    rt->global().setProperty(*rt, "source", ab);
+  }
+  eval("var sourceView = new Uint8Array(source); sourceView[0] = 42;");
+
+  auto source =
+      rt->global().getPropertyAsObject(*rt, "source").getArrayBuffer(*rt);
+  auto moved = source.tryGetMutableBuffer(*rt);
+  ASSERT_EQ(moved.get(), buf.get());
+  detacher->detachArrayBuffer(source);
+  EXPECT_EQ(eval("sourceView.length").getNumber(), 0);
+
+  auto rt2 = makeHermesRuntime();
+  auto target = ArrayBuffer(*rt2, moved);
+  EXPECT_EQ(target.data(*rt2), buf->arr.data());
+  rt2->global().setProperty(*rt2, "target", target);
+  auto read = rt2->global()
+                  .getPropertyAsFunction(*rt2, "eval")
+                  .call(*rt2, "var v = new Uint8Array(target); v[1] = 7; v[0]");
+  EXPECT_EQ(read.getNumber(), 42);
+  EXPECT_EQ(buf->arr[1], 7);
+  EXPECT_TRUE(eval("sourceView[1] === undefined").getBool());
+}
+
+TEST(HermesArrayBufferDetachThreadSafeTest, DetachWithCallerHeldLock) {
+  auto rt = makeThreadSafeHermesRuntime();
+  auto *detacher = castInterface<IArrayBufferDetach>(rt.get());
+  ASSERT_NE(detacher, nullptr);
+
+  auto ab = rt->global()
+                .getPropertyAsFunction(*rt, "eval")
+                .call(*rt, "new ArrayBuffer(16)")
+                .getObject(*rt)
+                .getArrayBuffer(*rt);
+  {
+    std::lock_guard<ThreadSafeRuntime> lock(*rt);
+    detacher->detachArrayBuffer(ab);
+  }
+  EXPECT_TRUE(ab.detached(*rt));
 }
 
 TEST(HermesRuntimeDecoratorTest, CreateArrayBufferCallsWith) {
