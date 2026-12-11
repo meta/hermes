@@ -24,7 +24,7 @@ import sys
 import urllib.request
 from collections import defaultdict, OrderedDict
 from functools import reduce
-from itertools import islice
+from itertools import groupby, islice
 from string import Template
 from textwrap import indent
 from typing import Iterable, Iterator, Optional, Tuple
@@ -1128,6 +1128,15 @@ def decode_range_block(data: list[int]) -> list[range_tuple]:
     for tag in encoded:
         if tag == 0:
             raise ValueError("Unexpected reset byte in range pool block")
+        if tag == 0x7F:
+            count = decode_uleb128(encoded)
+            if not 3 <= count <= (0x110000 - previous_end) // 2:
+                raise ValueError("Invalid alternating singleton run length")
+            for _ in range(count):
+                singleton = previous_end + 1
+                ranges.append((singleton, singleton))
+                previous_end = singleton + 1
+            continue
         if tag < 0x80:
             gap, length_minus_one = divmod(tag - 1, 8)
         else:
@@ -1686,23 +1695,31 @@ range_array_pool_size_bits: {self._metrics["range_array_pool_size"].bit_length()
             offsets[range_index] = begin
             data.append(0)
             previous_end = 0
+            pairs = []
             for start, end in ranges:
                 assert previous_end <= start <= end <= 0x10FFFF
-                gap = start - previous_end
-                length_minus_one = end - start
+                pairs.append((start - previous_end, end - start))
+                previous_end = end + 1
+            for (gap, length_minus_one), group in groupby(pairs):
+                count = sum(1 for _ in group)
+                if (gap, length_minus_one) == (1, 0) and count >= 3:
+                    # Every other code point is a singleton in this run.
+                    data.append(0x7F)
+                    data.extend(encode_uleb128(count))
+                    continue
                 # Zero resets the block. Nonzero bytes with a clear high
                 # bit pack the gap and three bits of length minus one.
                 packed = ((gap << 3) | (length_minus_one & 7)) + 1
-                if length_minus_one < 8 and packed < 0x80:
-                    data.append(packed)
+                if length_minus_one < 8 and packed < 0x7F:
+                    encoded = [packed]
                 else:
                     # The tag leaves six low gap bits and a continuation bit.
-                    data.append(0x80 | (gap & 0x3F) | (0x40 if gap >= 64 else 0))
+                    encoded = [0x80 | (gap & 0x3F) | (0x40 if gap >= 64 else 0)]
                     if gap >= 64:
-                        data.extend(encode_uleb128(gap >> 6))
-                    data.extend(encode_uleb128(length_minus_one))
-                previous_end = end + 1
-                range_index += 1
+                        encoded.extend(encode_uleb128(gap >> 6))
+                    encoded.extend(encode_uleb128(length_minus_one))
+                data.extend(encoded * count)
+            range_index += len(ranges)
             if decode_range_block(data[begin:]) != ranges:
                 raise ValueError(f"Range pool round trip failed for {cat}: {name}")
             spans.append((cat, name, begin, len(data)))
