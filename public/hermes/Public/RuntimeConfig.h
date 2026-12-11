@@ -79,6 +79,9 @@ using ThreadRunner = std::function<void(std::function<void()>)>;
   /* Support for ES6 block scoping. */                                 \
   F(constexpr, bool, ES6BlockScoping, false)                           \
                                                                        \
+  /* Check the temporal dead zone in source compiled at runtime. */    \
+  F(constexpr, bool, EnableTDZ, false)                                 \
+                                                                       \
   /* Support for async generators in eval. */                          \
   F(constexpr, bool, EnableAsyncGenerators, false)                     \
                                                                        \
