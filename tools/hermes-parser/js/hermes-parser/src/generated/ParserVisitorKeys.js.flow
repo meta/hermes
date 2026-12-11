@@ -11,7 +11,7 @@
 declare export var NODE_CHILD: 'Node';
 declare export var NODE_LIST_CHILD: 'NodeList';
 declare export var HERMES_AST_VISITOR_KEYS: Readonly<{
-  [string]: Readonly<{
-    [string]: 'Node' | 'NodeList',
+  [nodeType: string]: Readonly<{
+    [propName: string]: 'Node' | 'NodeList',
   }>,
 }>;
