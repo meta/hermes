@@ -166,10 +166,13 @@ class AsyncGenerator : public TransformationsBase {
     auto awaitExpr = llvh::dyn_cast_or_null<ESTree::AwaitExpressionNode>(
         yieldExpr->_argument);
     if (awaitExpr) {
-      visit(awaitExpr->_argument);
+      visitESTreeNode(*this, awaitExpr->_argument, awaitExpr);
       *ppNode = createTransformedNode<ESTree::YieldExpressionNode>(
           yieldExpr, awaitExpr->_argument, false);
+      return;
     }
+    // Any other operand may still contain an await, e.g. `yield [await x]`.
+    visitESTreeChildren(*this, yieldExpr);
   }
 
   void visit(ESTree::Node *node) {
