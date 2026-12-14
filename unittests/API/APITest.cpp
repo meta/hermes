@@ -9,6 +9,7 @@
 #include <hermes/BCGen/HBC/BytecodeFileFormat.h>
 #include <hermes/CompileJS.h>
 #include <hermes/Public/JSOutOfMemoryError.h>
+#include <hermes/VM/Profiler/SamplingProfilerDefs.h>
 #include <hermes/VM/TimeLimitMonitor.h>
 #include <hermes/VM/VMExperiments.h>
 #include <hermes/VM/sh_config.h>
@@ -23,6 +24,7 @@
 #include <mutex>
 #include <optional>
 #include <queue>
+#include <stdexcept>
 #include <thread>
 #include <tuple>
 
@@ -65,6 +67,29 @@ class HermesRuntimeCustomConfigTest : public ::testing::Test,
   HermesRuntimeCustomConfigTest(::hermes::vm::RuntimeConfig runtimeConfig)
       : HermesRuntimeTestBase(makeHermesRuntime(runtimeConfig)) {}
 };
+
+#if !HERMESVM_SAMPLING_PROFILER_AVAILABLE
+TEST(HermesRuntimeConfigTest, ThrowsWithoutSamplingProfiler) {
+  auto runtime = makeHermesRuntime();
+  EXPECT_THROW(runtime->registerForProfiling(), std::logic_error);
+  EXPECT_THROW(runtime->unregisterForProfiling(), std::logic_error);
+}
+
+TEST(HermesRuntimeConfigTest, ExecutesJavaScriptWithoutSamplingProfiler) {
+  auto runtime = makeHermesRuntime();
+  auto sourceResult = runtime->evaluateJavaScript(
+      std::make_shared<StringBuffer>("6 * 7"), "source.js");
+  ASSERT_TRUE(sourceResult.isNumber());
+  EXPECT_EQ(42, sourceResult.getNumber());
+
+  std::string bytecode;
+  ASSERT_TRUE(hermes::compileJS("20 + 22", bytecode));
+  auto bytecodeResult = runtime->evaluateJavaScript(
+      std::make_shared<StringBuffer>(std::move(bytecode)), "compiled.js");
+  ASSERT_TRUE(bytecodeResult.isNumber());
+  EXPECT_EQ(42, bytecodeResult.getNumber());
+}
+#endif
 
 TEST(HermesRuntimeConfigTest, FinalizerThreadRunner) {
   struct RunnerState {
