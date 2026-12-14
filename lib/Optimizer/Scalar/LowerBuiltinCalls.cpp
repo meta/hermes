@@ -251,6 +251,7 @@ static bool tryOptimizeKnownCallable(
 
   auto &builtins = LowerBuiltinCallsContext::get(F->getParent());
   IRBuilder::InstructionDestroyer destroyer;
+  builder.setLocation(callInst->getLocation());
 
   if (propLit->getValue() == builtins.callID) {
     // Add a fast path for "call" by splitting the basic block and trying to
