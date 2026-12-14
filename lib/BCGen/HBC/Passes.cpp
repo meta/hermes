@@ -14,6 +14,7 @@
 #include "hermes/BCGen/Lowering.h"
 #include "hermes/BCGen/MovElimination.h"
 #include "hermes/BCGen/RegAlloc.h"
+#include "hermes/IR/Analysis.h"
 #include "hermes/IR/IRUtils.h"
 #include "hermes/Support/Statistic.h"
 
@@ -740,6 +741,96 @@ bool SpillRegisters::modifiesOperandRegister(Instruction *I, int op) {
   return I->getSideEffect().getWriteStack() &&
       llvh::isa<AllocStackInst>(I->getOperand(op));
 }
+
+bool SpillRegisters::isWriteOnlyOperand(Instruction *I, int op) {
+  switch (I->getKind()) {
+    case ValueKind::GetPNamesInstKind:
+      return op == GetPNamesInst::IteratorIdx ||
+          op == GetPNamesInst::IndexIdx || op == GetPNamesInst::SizeIdx;
+    case ValueKind::GetNextPNameInstKind:
+      return op == GetNextPNameInst::PropertyIdx;
+    default:
+      return false;
+  }
+}
+
+void SpillRegisters::sortRegistersByUse(Function *F) {
+  const unsigned end = reserved_ + RA_.getMaxRegisterUsage(RegClass::Other);
+  // Every register in the range is already short.
+  if (end <= (unsigned)boundary_)
+    return;
+  auto inRange = [end](Register reg) {
+    return reg.getClass() == RegClass::Other &&
+        reg.getIndexInClass() >= (unsigned)reserved_ &&
+        reg.getIndexInClass() < end;
+  };
+  // The call argument registers above the range are all long, so a MOV to or
+  // from one of them is a MovLong whatever index its other end gets.
+  auto isFixedLong = [end](Register reg) {
+    return reg.getClass() == RegClass::Other && reg.getIndexInClass() >= end;
+  };
+  auto regOf = [this](Value *V) -> std::optional<Register> {
+    auto *inst = llvh::dyn_cast<Instruction>(V);
+    if (inst && RA_.isAllocated(inst))
+      return RA_.getRegister(inst);
+    return std::nullopt;
+  };
+
+  DominanceInfo dom{F};
+  LoopAnalysis loops{F, dom};
+  static constexpr double kLoopMultiplier = 10.0;
+
+  llvh::SmallVector<double, 32> score(end, 0.0);
+  for (BasicBlock &BB : *F) {
+    unsigned depth = 0;
+    for (BasicBlock *cur = &BB; cur && loops.isBlockInLoop(cur);
+         cur = loops.getLoopPreheader(cur))
+      ++depth;
+    const double weight = std::pow(kLoopMultiplier, (double)depth);
+
+    for (Instruction &I : BB) {
+      // These emit no code of their own.
+      if (llvh::isa<PhiInst>(I) || llvh::isa<ImplicitMovInst>(I))
+        continue;
+      std::optional<Register> result = regOf(&I);
+      if (llvh::isa<MovInst>(I)) {
+        std::optional<Register> src = regOf(I.getOperand(0));
+        if ((result && isFixedLong(*result)) || (src && isFixedLong(*src)))
+          continue;
+      }
+      if (result && inRange(*result))
+        score[result->getIndexInClass()] += weight;
+      for (unsigned i = 0, e = I.getNumOperands(); i < e; ++i) {
+        std::optional<Register> reg = regOf(I.getOperand(i));
+        if (reg && inRange(*reg))
+          score[reg->getIndexInClass()] += weight;
+      }
+    }
+  }
+
+  llvh::SmallVector<unsigned, 32> order;
+  for (unsigned idx = reserved_; idx < end; ++idx)
+    order.push_back(idx);
+  std::stable_sort(
+      order.begin(), order.end(), [&score](unsigned a, unsigned b) {
+        return score[a] > score[b];
+      });
+  llvh::SmallVector<unsigned, 32> remap(end);
+  for (unsigned i = 0, e = order.size(); i < e; ++i)
+    remap[order[i]] = reserved_ + i;
+
+  for (BasicBlock &BB : *F) {
+    for (Instruction &I : BB) {
+      if (!RA_.isAllocated(&I))
+        continue;
+      Register reg = RA_.getRegister(&I);
+      if (inRange(reg))
+        RA_.updateRegister(
+            &I, Register(RegClass::Other, remap[reg.getIndexInClass()]));
+    }
+  }
+}
+
 bool SpillRegisters::runOnFunction(Function *F) {
   if (RA_.getMaxHVMRegisterUsage() < boundary_) {
     return false;
@@ -750,6 +841,7 @@ bool SpillRegisters::runOnFunction(Function *F) {
       RA_.getMaxRegisterUsage(RegClass::Number) == 0 &&
       RA_.getMaxRegisterUsage(RegClass::NonPtr) == 0 &&
       "only one register class can be spilled");
+  sortRegistersByUse(F);
 
   IRBuilder builder(F);
   llvh::SmallVector<std::pair<Instruction *, Register>, 2> toSpill;
@@ -792,13 +884,21 @@ bool SpillRegisters::runOnFunction(Function *F) {
           auto temp = getReserved(tempReg++);
 
           builder.setInsertionPoint(&inst);
-          auto *load = builder.createLIRSpillMovInst(op);
-          RA_.updateRegister(load, temp);
-          inst.setOperand(load, i);
+          Instruction *spillOperand;
+          if (isWriteOnlyOperand(&inst, i)) {
+            // Do not read a stack slot before the instruction initializes it.
+            auto *slot = llvh::cast<AllocStackInst>(op);
+            spillOperand = builder.createAllocStackInst(
+                slot->getVariableName(), slot->getType());
+          } else {
+            spillOperand = builder.createLIRSpillMovInst(op);
+          }
+          RA_.updateRegister(spillOperand, temp);
+          inst.setOperand(spillOperand, i);
 
           if (modifiesOp) {
             toSpill.push_back(
-                std::pair<Instruction *, Register>(load, opRegister));
+                std::pair<Instruction *, Register>(spillOperand, opRegister));
           }
         }
       }

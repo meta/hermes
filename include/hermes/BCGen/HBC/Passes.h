@@ -130,6 +130,15 @@ class SpillRegisters : public FunctionPass {
   bool requiresShortOperand(Instruction *I, int op);
   bool modifiesOperandRegister(Instruction *I, int op);
 
+  /// Whether operand \p op is written without reading its previous value.
+  bool isWriteOnlyOperand(Instruction *I, int op);
+
+  /// Renumber the registers between the reserved registers and the call
+  /// argument registers, so the most frequently used ones, weighted by loop
+  /// nesting depth, get the lowest indices and need no spilling.
+  /// \pre reserveLowRegisters() has run.
+  void sortRegistersByUse(Function *F);
+
   /// \pre \p i < reserved_.
   /// \return the "Other" reserved register at index \p i.
   Register getReserved(int i) {
