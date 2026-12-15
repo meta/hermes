@@ -111,13 +111,12 @@ function check_phi_handling(x) {
 // CHECK-NEXT:  {r0}      %6 = MovInst (:object) {r1} %5: object
 // CHECK-NEXT:                 BranchInst %BB2
 // CHECK-NEXT:%BB2:
-// CHECK-NEXT:  {r0}      %8 = PhiInst (:object) {r0} %6: object, %BB1, {r0} %14: object, %BB3
-// CHECK-NEXT:  {r0}      %9 = MovInst (:object) {r0} %8: object
-// CHECK-NEXT:                 ReturnInst {r0} %9: object
+// CHECK-NEXT:  {r0}      %8 = PhiInst (:object) {r0} %6: object, %BB1, {r0} %13: object, %BB3
+// CHECK-NEXT:                 ReturnInst {r0} %8: object
 // CHECK-NEXT:%BB3:
 // CHECK-NEXT:                 LIRReifyArgumentsLooseInst {r0} %0: undefined|object
-// CHECK-NEXT:  {r0}     %12 = LoadStackInst (:undefined|object) {r0} %0: undefined|object
-// CHECK-NEXT:  {r0}     %13 = UnionNarrowTrustedInst (:object) {r0} %12: undefined|object
-// CHECK-NEXT:  {r0}     %14 = MovInst (:object) {r0} %13: object
+// CHECK-NEXT:  {r0}     %11 = LoadStackInst (:undefined|object) {r0} %0: undefined|object
+// CHECK-NEXT:  {r0}     %12 = UnionNarrowTrustedInst (:object) {r0} %11: undefined|object
+// CHECK-NEXT:  {r0}     %13 = MovInst (:object) {r0} %12: object
 // CHECK-NEXT:                 BranchInst %BB2
 // CHECK-NEXT:function_end

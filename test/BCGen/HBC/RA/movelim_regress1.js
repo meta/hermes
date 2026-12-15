@@ -54,6 +54,5 @@ function fib(n) {
 // CHECK-NEXT:                 HBCFCmpBrGreaterThanInst {r0} %18: number, {n4} %1: number, %BB1, %BB2
 // CHECK-NEXT:%BB2:
 // CHECK-NEXT:  {n0}     %20 = PhiInst (:number) {n0} %7: number, %BB0, {n0} %17: number, %BB1
-// CHECK-NEXT:  {n0}     %21 = MovInst (:number) {n0} %20: number
-// CHECK-NEXT:                 ReturnInst {n0} %21: number
+// CHECK-NEXT:                 ReturnInst {n0} %20: number
 // CHECK-NEXT:function_end

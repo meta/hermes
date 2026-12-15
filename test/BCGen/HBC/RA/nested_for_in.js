@@ -54,21 +54,20 @@ for (var i=0 ; i < 3; ++i) {
 // CHECK-NEXT:  {r1}     %28 = AllocStackInst (:any) $?anon_5_prop: any
 // CHECK-NEXT:                 GetPNamesInst {r5} %22: any, {r4} %23: any, {n3} %24: number, {n2} %25: number, %BB3, %BB4
 // CHECK-NEXT:%BB2:
-// CHECK-NEXT:  {r0}     %30 = PhiInst (:undefined|object) {r0} %18: undefined, %BB0, {r0} %37: object, %BB3
-// CHECK-NEXT:  {r0}     %31 = MovInst (:undefined|object) {r0} %30: undefined|object
-// CHECK-NEXT:                 ReturnInst {r0} %31: undefined|object
+// CHECK-NEXT:  {r0}     %30 = PhiInst (:undefined|object) {r0} %18: undefined, %BB0, {r0} %36: object, %BB3
+// CHECK-NEXT:                 ReturnInst {r0} %30: undefined|object
 // CHECK-NEXT:%BB3:
-// CHECK-NEXT:  {r1}     %33 = LoadPropertyInst (:any) {r2} %4: object, "i": string
-// CHECK-NEXT:  {r1}     %34 = UnaryIncInst (:number|bigint) {r1} %33: any
-// CHECK-NEXT:                 StorePropertyLooseInst {r1} %34: number|bigint, {r2} %4: object, "i": string
-// CHECK-NEXT:  {r1}     %36 = LoadPropertyInst (:any) {r2} %4: object, "i": string
-// CHECK-NEXT:  {r0}     %37 = MovInst (:object) {r3} %20: object
-// CHECK-NEXT:                 CmpBrLessThanInst {r1} %36: any, {n1} %14: number, %BB1, %BB2
+// CHECK-NEXT:  {r1}     %32 = LoadPropertyInst (:any) {r2} %4: object, "i": string
+// CHECK-NEXT:  {r1}     %33 = UnaryIncInst (:number|bigint) {r1} %32: any
+// CHECK-NEXT:                 StorePropertyLooseInst {r1} %33: number|bigint, {r2} %4: object, "i": string
+// CHECK-NEXT:  {r1}     %35 = LoadPropertyInst (:any) {r2} %4: object, "i": string
+// CHECK-NEXT:  {r0}     %36 = MovInst (:object) {r3} %20: object
+// CHECK-NEXT:                 CmpBrLessThanInst {r1} %35: any, {n1} %14: number, %BB1, %BB2
 // CHECK-NEXT:%BB4:
 // CHECK-NEXT:                 GetNextPNameInst {r1} %28: any, {r4} %23: any, {n3} %24: number, {n2} %25: number, {r5} %22: any, %BB3, %BB5
 // CHECK-NEXT:%BB5:
-// CHECK-NEXT:  {r7}     %40 = LoadStackInst (:any) {r1} %28: any
-// CHECK-NEXT:  {r6}     %41 = LoadPropertyInst (:any) {r2} %4: object, "a": string
-// CHECK-NEXT:                 StorePropertyLooseInst {r7} %40: any, {r6} %41: any, {n0} %17: number
+// CHECK-NEXT:  {r7}     %39 = LoadStackInst (:any) {r1} %28: any
+// CHECK-NEXT:  {r6}     %40 = LoadPropertyInst (:any) {r2} %4: object, "a": string
+// CHECK-NEXT:                 StorePropertyLooseInst {r7} %39: any, {r6} %40: any, {n0} %17: number
 // CHECK-NEXT:                 BranchInst %BB4
 // CHECK-NEXT:function_end

@@ -72,25 +72,23 @@ print(bench(4e6, 100))
 // CHECK-NEXT:    Call2             r3, r4, r2, r3
 // CHECK-NEXT:    Ret               r3
 
-// CHECK:Function<bench>(3 params, 15 registers, 14 numbers, 0 non-pointers):
+// CHECK:Function<bench>(3 params, 13 registers, 12 numbers, 0 non-pointers):
 // CHECK-NEXT:Offset in debug table: source 0x0018
-// CHECK-NEXT:    LoadParam         r14, 1
-// CHECK-NEXT:    ToNumber          r8, r14
-// CHECK-NEXT:    LoadParam         r14, 2
-// CHECK-NEXT:    ToNumber          r9, r14
+// CHECK-NEXT:    LoadParam         r12, 1
+// CHECK-NEXT:    ToNumber          r6, r12
+// CHECK-NEXT:    LoadParam         r12, 2
+// CHECK-NEXT:    ToNumber          r7, r12
 // CHECK-NEXT:    LoadConstUInt8    r3, 1
-// CHECK-NEXT:    SubN              r5, r8, r3
-// CHECK-NEXT:    LoadConstZero     r11
-// CHECK-NEXT:    SubN              r10, r9, r3
+// CHECK-NEXT:    SubN              r5, r6, r3
+// CHECK-NEXT:    LoadConstZero     r9
+// CHECK-NEXT:    SubN              r8, r7, r3
 // CHECK-NEXT:    LoadConstZero     r4
-// CHECK-NEXT:    LoadConstZero     r8
-// CHECK-NEXT:    JNotLessEqualN    L1, r8, r5
+// CHECK-NEXT:    LoadConstZero     r6
+// CHECK-NEXT:    JNotLessEqualN    L1, r6, r5
 // CHECK-NEXT:L4:
-// CHECK-NEXT:    Mov               r6, r4
-// CHECK-NEXT:    Mov               r7, r5
-// CHECK-NEXT:    Mov               r0, r9
+// CHECK-NEXT:    Mov               r0, r7
 // CHECK-NEXT:    Mov               r2, r0
-// CHECK-NEXT:    Mov               r1, r10
+// CHECK-NEXT:    Mov               r1, r8
 // CHECK-NEXT:    JNotLessN         L2, r3, r1
 // CHECK-NEXT:L3:
 // CHECK-NEXT:    MulN              r0, r0, r1
@@ -98,12 +96,12 @@ print(bench(4e6, 100))
 // CHECK-NEXT:    Mov               r2, r0
 // CHECK-NEXT:    JLessN            L3, r3, r1
 // CHECK-NEXT:L2:
-// CHECK-NEXT:    AddN              r4, r6, r2
-// CHECK-NEXT:    SubN              r5, r7, r3
-// CHECK-NEXT:    Mov               r8, r4
-// CHECK-NEXT:    JLessEqualN       L4, r11, r5
+// CHECK-NEXT:    AddN              r4, r4, r2
+// CHECK-NEXT:    SubN              r5, r5, r3
+// CHECK-NEXT:    Mov               r6, r4
+// CHECK-NEXT:    JLessEqualN       L4, r9, r5
 // CHECK-NEXT:L1:
-// CHECK-NEXT:    Ret               r8
+// CHECK-NEXT:    Ret               r6
 
 // CHECK:Debug filename table:
 // CHECK-NEXT:  0: {{.*}}interp-dispatch.js

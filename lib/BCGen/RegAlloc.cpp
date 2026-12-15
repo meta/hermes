@@ -192,33 +192,68 @@ RegisterAllocator::RegisterAllocator(Function *func) : F(func) {
   }
 }
 
-/// \returns true if the PHI node has an external user (that requires a
-/// register read) and a local writer.
-static bool phiReadWrite(PhiInst *P) {
-  bool localPhiUse = false;
-  bool externalUse = false;
-  bool terminatorUse = false;
-
+/// \returns true if the MOVs that write \p P at the end of the predecessors of
+/// its block may clobber a value of \p P that is still needed. That is the case
+/// if P is read by another phi on an edge out of such a predecessor, by the
+/// terminator of such a predecessor, or if P is live into one of its other
+/// successors.
+static bool phiNeedsCopy(PhiInst *P) {
   BasicBlock *parent = P->getParent();
-
-  for (auto *U : P->getUsers()) {
-    terminatorUse |= llvh::isa<TerminatorInst>(U);
-    localPhiUse |=
-        (llvh::isa<PhiInst>(U) && U->getParent() == parent && P != U);
-    externalUse |= U->getParent() != parent;
+  // The predecessors whose MOV writes a new value into P. P's own entry
+  // (`P := P`) leaves the register unchanged.
+  llvh::SmallPtrSet<BasicBlock *, 8> writers;
+  for (unsigned i = 0, e = P->getNumEntries(); i < e; ++i) {
+    auto [value, from] = P->getEntry(i);
+    if (value != P)
+      writers.insert(from);
   }
 
-  // TODO: the code used to perform a stricter check which missed some cases.
-  // TODO: need to come up with a better condition.
-  // bool localWrite = false;
-  // for (int i = 0, limit = P->getNumEntries(); !localWrite && i < limit; ++i)
-  // {
-  //   auto entry = P->getEntry(i);
-  //   localWrite |= entry.first != P && entry.second == parent;
-  // }
-  // return terminatorUse || localPhiUse || (externalUse && localWrite);
+  // Blocks where P is live on entry. P is defined in its parent, so the
+  // backward walk stops there.
+  llvh::SmallPtrSet<BasicBlock *, 16> liveIn;
+  llvh::SmallVector<BasicBlock *, 16> worklist;
+  auto addLiveIn = [&](BasicBlock *BB) {
+    if (BB != parent && liveIn.insert(BB).second)
+      worklist.push_back(BB);
+  };
 
-  return terminatorUse || localPhiUse || externalUse;
+  // A phi appears among the users once for each of its entries that reads P.
+  llvh::SmallPtrSet<PhiInst *, 4> visitedPhis;
+  for (auto *U : P->getUsers()) {
+    if (auto *phi = llvh::dyn_cast<PhiInst>(U)) {
+      if (!visitedPhis.insert(phi).second)
+        continue;
+      for (unsigned i = 0, e = phi->getNumEntries(); i < e; ++i) {
+        auto [value, from] = phi->getEntry(i);
+        if (value != P)
+          continue;
+        // Another phi may read P after P's MOV in the same sequence. P's own
+        // entry comes from a block that is not a writer, but P is still live
+        // out of that block.
+        if (writers.count(from))
+          return true;
+        addLiveIn(from);
+      }
+      continue;
+    }
+    if (llvh::isa<TerminatorInst>(U) && writers.count(U->getParent()))
+      return true;
+    addLiveIn(U->getParent());
+  }
+
+  while (!worklist.empty()) {
+    BasicBlock *BB = worklist.pop_back_val();
+    for (BasicBlock *pred : predecessors(BB))
+      addLiveIn(pred);
+  }
+
+  for (BasicBlock *writer : writers) {
+    for (BasicBlock *succ : successors(writer)) {
+      if (succ != parent && liveIn.count(succ))
+        return true;
+    }
+  }
+  return false;
 }
 
 void RegisterAllocator::lowerPhis(ArrayRef<BasicBlock *> order) {
@@ -241,7 +276,7 @@ void RegisterAllocator::lowerPhis(ArrayRef<BasicBlock *> order) {
   // that we read an up-to-date value we copy the value using a MOV before we
   // emit the MOV sequence and replace all external uses.
   for (PhiInst *P : PHIs) {
-    if (!phiReadWrite(P))
+    if (!phiNeedsCopy(P))
       continue;
 
     // The MOV sequence may clobber the PHI. Insert a copy.
