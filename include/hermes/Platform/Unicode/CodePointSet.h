@@ -65,12 +65,16 @@ class CodePointSet {
     if (r.length == 0)
       return;
 
+    // Many property ranges are already in order.
+    if (ranges_.empty() || ranges_.back().end() < r.first) {
+      ranges_.push_back(r);
+      return;
+    }
+
     // Use equal_range to find the subarray which we overlap, treating
     // overlapping or abutting as equality.
     auto cmp = [](CodePointRange lhs, CodePointRange rhs) {
-      if (lhs.overlaps(rhs) || lhs.abuts(rhs))
-        return false;
-      return lhs.first < rhs.first;
+      return lhs.end() < rhs.first;
     };
     auto pair = std::equal_range(ranges_.begin(), ranges_.end(), r, cmp);
 
