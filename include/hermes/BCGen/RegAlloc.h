@@ -260,12 +260,10 @@ struct Interval {
     return false;
   }
 
-  /// \return true if this interval intersects \p other.
-  bool intersects(const Interval &other) const {
-    Segment a(start(), end());
-    Segment b(other.start(), other.end());
-    return a.intersects(b);
-  }
+  /// \return true if a segment of this interval intersects a segment of
+  /// \p other. Intervals that only overlap within each other's holes do not
+  /// intersect. Takes O((n + m) log(n + m)) time for n and m segments.
+  bool intersects(const Interval &other) const;
 
   /// Join the range of the other interval into the current interval.
   void add(const Interval &other) {

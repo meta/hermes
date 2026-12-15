@@ -18,6 +18,35 @@ using namespace hermes;
 
 namespace {
 
+/// \return an interval whose segments are \p segs, appended in the given order
+/// without merging.
+Interval makeInterval(std::initializer_list<std::pair<size_t, size_t>> segs) {
+  Interval ivl;
+  for (auto [start, end] : segs)
+    ivl.segments_.push_back(Segment(start, end));
+  return ivl;
+}
+
+TEST(RegisterAllocatorTest, IntervalIntersectsTest) {
+  // Overlapping hulls whose segments only fall into each other's holes.
+  Interval holes1 = makeInterval({{10, 12}, {0, 2}, {20, 22}});
+  Interval holes2 = makeInterval({{14, 16}, {3, 5}});
+  EXPECT_FALSE(holes1.intersects(holes2));
+  EXPECT_FALSE(holes2.intersects(holes1));
+
+  Interval overlap = makeInterval({{30, 40}, {15, 21}});
+  EXPECT_TRUE(holes1.intersects(overlap));
+  EXPECT_TRUE(overlap.intersects(holes1));
+
+  // An empty segment inside another segment intersects it. The first segment
+  // of `b` ends where the empty segment of `a` does, and the second one
+  // contains it.
+  Interval a = makeInterval({{4, 4}, {6, 7}});
+  Interval b = makeInterval({{0, 4}, {3, 5}});
+  EXPECT_TRUE(a.intersects(b));
+  EXPECT_TRUE(b.intersects(a));
+}
+
 TEST(RegisterAllocatorTest, RegisterFileTest) {
   RegisterFile File;
 

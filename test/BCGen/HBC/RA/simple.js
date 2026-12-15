@@ -47,9 +47,9 @@ function main(x, y, z) {
 // CHECK-NEXT:  {r2}     %12 = BinaryAddInst (:string|number) {r0} %1: any, {n4} %9: number
 // CHECK-NEXT:  {n0}     %13 = BinaryMultiplyInst (:number) {r3} %11: string|number, {r2} %12: string|number
 // CHECK-NEXT:  {n0}     %14 = FAddInst (:number) {n3} %10: number, {n0} %13: number
-// CHECK-NEXT:  {n5}     %15 = FAddInst (:number) {n4} %9: number, {n2} %4: number
+// CHECK-NEXT:  {n4}     %15 = FAddInst (:number) {n4} %9: number, {n2} %4: number
 // CHECK-NEXT:  {n3}     %16 = MovInst (:number) {n0} %14: number
-// CHECK-NEXT:  {n4}     %17 = MovInst (:number) {n5} %15: number
+// CHECK-NEXT:  {n4}     %17 = MovInst (:number) {n4} %15: number
 // CHECK-NEXT:                 HBCFCmpBrLessThanInst {n4} %17: number, {n1} %5: number, %BB1, %BB2
 // CHECK-NEXT:%BB2:
 // CHECK-NEXT:                 ReturnInst {n0} %14: number

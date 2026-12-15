@@ -44,13 +44,13 @@ function fib(n) {
 // CHECK-NEXT:  {n2}      %9 = PhiInst (:number) {n2} %4: number, %BB0, {n2} %15: number, %BB1
 // CHECK-NEXT:  {n1}     %10 = PhiInst (:number) {n1} %5: number, %BB0, {n1} %16: number, %BB1
 // CHECK-NEXT:  {r0}     %11 = PhiInst (:any) {r0} %6: any, %BB0, {r0} %18: number, %BB1
-// CHECK-NEXT:  {n7}     %12 = FAddInst (:number) {n1} %10: number, {n2} %9: number
-// CHECK-NEXT:  {n5}     %13 = BinarySubtractInst (:number) {r0} %11: any, {n3} %3: number
-// CHECK-NEXT:  {n6}     %14 = MovInst (:number) {n2} %9: number
-// CHECK-NEXT:  {n2}     %15 = MovInst (:number) {n7} %12: number
-// CHECK-NEXT:  {n1}     %16 = MovInst (:number) {n6} %14: number
+// CHECK-NEXT:  {n6}     %12 = FAddInst (:number) {n1} %10: number, {n2} %9: number
+// CHECK-NEXT:  {r0}     %13 = BinarySubtractInst (:number) {r0} %11: any, {n3} %3: number
+// CHECK-NEXT:  {n5}     %14 = MovInst (:number) {n2} %9: number
+// CHECK-NEXT:  {n2}     %15 = MovInst (:number) {n6} %12: number
+// CHECK-NEXT:  {n1}     %16 = MovInst (:number) {n5} %14: number
 // CHECK-NEXT:  {n0}     %17 = MovInst (:number) {n1} %16: number
-// CHECK-NEXT:  {r0}     %18 = MovInst (:number) {n5} %13: number
+// CHECK-NEXT:  {r0}     %18 = MovInst (:number) {r0} %13: number
 // CHECK-NEXT:                 HBCFCmpBrGreaterThanInst {r0} %18: number, {n4} %1: number, %BB1, %BB2
 // CHECK-NEXT:%BB2:
 // CHECK-NEXT:  {n0}     %20 = PhiInst (:number) {n0} %7: number, %BB0, {n0} %17: number, %BB1

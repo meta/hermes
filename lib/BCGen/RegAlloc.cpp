@@ -18,6 +18,7 @@
 #include "llvh/Support/Debug.h"
 #include "llvh/Support/raw_ostream.h"
 
+#include <algorithm>
 #include <queue>
 
 #define DEBUG_TYPE "regalloc"
@@ -60,6 +61,27 @@ llvh::raw_ostream &llvh::operator<<(raw_ostream &OS, const Segment &segment) {
 
   OS << "[" << segment.start_ << "..." << segment.end_ << ") ";
   return OS;
+}
+
+bool Interval::intersects(const Interval &other) const {
+  llvh::SmallVector<Segment, 8> a(segments_.begin(), segments_.end());
+  llvh::SmallVector<Segment, 8> b(
+      other.segments_.begin(), other.segments_.end());
+  auto byStart = [](Segment x, Segment y) { return x.start_ < y.start_; };
+  std::sort(a.begin(), a.end(), byStart);
+  std::sort(b.begin(), b.end(), byStart);
+  // Two segments that do not intersect are ordered: one ends no later than
+  // the other starts. The earlier one cannot intersect any later segment of
+  // the other list either, since those start no earlier.
+  for (size_t i = 0, j = 0; i < a.size() && j < b.size();) {
+    if (a[i].intersects(b[j]))
+      return true;
+    if (a[i].end_ <= b[j].start_)
+      ++i;
+    else
+      ++j;
+  }
+  return false;
 }
 
 llvh::raw_ostream &llvh::operator<<(raw_ostream &OS, const Interval &interval) {
