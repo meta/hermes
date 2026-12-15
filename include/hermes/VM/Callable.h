@@ -14,6 +14,7 @@
 #include "hermes/VM/JSObject.h"
 #include "hermes/VM/NativeArgs.h"
 #include "hermes/VM/Runtime-inline.h"
+#include "hermes/Support/ErrorHandling.h"
 
 extern "C" {
 struct SHRuntime;
@@ -93,6 +94,9 @@ class HERMES_EMPTY_BASES Environment final
 
   GCHermesValue &slot(uint32_t index) {
     assert(index < getSize() && "invalid Environment slot index");
+    if (LLVM_UNLIKELY(index >= getSize())) {
+      hermes_fatal("Environment slot index out of bounds");
+    }
     return getSlots()[index];
   }
 
