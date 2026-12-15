@@ -237,9 +237,17 @@ class BCProviderBase {
 
   llvh::StringRef getStringRefFromID(StringID stringID) const {
     auto entry = getStringTableEntry(stringID);
+    auto storage = getStringStorage();
+    uint32_t offset = entry.getOffset();
+    uint32_t length = entry.getLength();
+    if (LLVM_UNLIKELY(
+            offset > storage.size() ||
+            length > storage.size() - offset)) {
+      return llvh::StringRef();
+    }
     return llvh::StringRef(
-        (const char *)getStringStorage().begin() + entry.getOffset(),
-        entry.getLength());
+        (const char *)storage.begin() + offset,
+        length);
   }
 
   /// Get the global debug info, lazily create it.
@@ -477,9 +485,16 @@ class BCProviderFromBuffer final : public BCProviderBase {
   }
 
   StringTableEntry getStringTableEntry(uint32_t index) const override {
+    if (LLVM_UNLIKELY(index >= stringCount_)) {
+      return StringTableEntry(0, 0, false);
+    }
     auto &smallHeader = stringTableEntries_[index];
     if (LLVM_UNLIKELY(smallHeader.isOverflowed())) {
-      auto overflow = overflowStringTableEntries_[smallHeader.getOffset()];
+      uint32_t overflowIdx = smallHeader.getOffset();
+      if (LLVM_UNLIKELY(overflowIdx >= overflowStringTableEntries_.size())) {
+        return StringTableEntry(0, 0, false);
+      }
+      auto overflow = overflowStringTableEntries_[overflowIdx];
       StringTableEntry entry(
           overflow.offset, overflow.length, smallHeader.getIsUTF16());
       return entry;

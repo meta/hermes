@@ -50,16 +50,24 @@ SymbolID RuntimeModule::createSymbolFromStringIDMayAllocate(
   // Use manual pointer arithmetic to avoid out of bounds errors on empty
   // string accesses.
   auto strStorage = bcProvider_->getStringStorage();
+  uint32_t offset = entry.getOffset();
+  uint32_t length = entry.getLength();
+  uint32_t storageSize = strStorage.size();
+  if (LLVM_UNLIKELY(offset > storageSize || length > storageSize - offset)) {
+    hermes_fatal("Bytecode string table entry out of bounds");
+  }
   if (entry.isUTF16()) {
+    if (LLVM_UNLIKELY(length % sizeof(char16_t) != 0))
+      hermes_fatal("Bytecode UTF16 string entry misaligned");
     const char16_t *s =
-        (const char16_t *)(strStorage.begin() + entry.getOffset());
-    UTF16Ref str{s, entry.getLength()};
+        (const char16_t *)(strStorage.begin() + offset);
+    UTF16Ref str{s, length};
     uint32_t hash = mhash ? *mhash : hashString(str);
     return mapStringMayAllocate(str, stringID, hash);
   } else {
     // ASCII.
-    const char *s = (const char *)strStorage.begin() + entry.getOffset();
-    ASCIIRef str{s, entry.getLength()};
+    const char *s = (const char *)strStorage.begin() + offset;
+    ASCIIRef str{s, length};
     uint32_t hash = mhash ? *mhash : hashString(str);
     return mapStringMayAllocate(str, stringID, hash);
   }
