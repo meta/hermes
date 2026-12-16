@@ -21,6 +21,64 @@ using namespace facebook::hermes::debugger;
 static const char *const kBreakpointsKey = "breakpoints";
 static const char *const kBreakpointsActiveKey = "breakpointsActive";
 
+/// Compiles \p pattern to regex bytecode that matchesCompiledRegex() accepts.
+/// \p pattern is expected to be encoded as UTF-8 in accordance with RFC-8259,
+/// see comment in CDPAgent::handleCommand.
+/// \return std::nullopt if \p pattern is not a valid regex.
+static std::optional<std::vector<uint8_t>> compileRegex(
+    const std::string &pattern) {
+  std::vector<char16_t> patternUTF16;
+  ::hermes::convertUTF8WithSurrogatesToUTF16(
+      std::back_inserter(patternUTF16),
+      pattern.data(),
+      pattern.data() + pattern.size());
+
+  ::hermes::regex::Regex<::hermes::regex::UTF16RegexTraits> regex{
+      patternUTF16,
+      // Use empty regex flags (not ignore case, not multiline). See
+      // https://source.chromium.org/chromium/chromium/src/+/41d42cec13ea567f461d98dfb04d641e30d6bb5b:v8/src/inspector/v8-debugger-agent-impl.cc;l=1726-1727;
+      {}};
+  if (!regex.valid()) {
+    return std::nullopt;
+  }
+  return regex.compile();
+}
+
+/// \return whether \p compiledRegex, as returned by compileRegex(), matches
+/// anywhere in \p str. \p str is expected to be encoded as UTF-8 in accordance
+/// with RFC-8259, see comment in CDPAgent::handleCommand.
+static bool matchesCompiledRegex(
+    const std::vector<uint8_t> &compiledRegex,
+    const std::string &str) {
+  std::vector<char16_t> strUTF16;
+  ::hermes::convertUTF8WithSurrogatesToUTF16(
+      std::back_inserter(strUTF16), str.data(), str.data() + str.size());
+
+  uint32_t searchStart = 0;
+  std::vector<::hermes::regex::CapturedRange> captures{};
+  return ::hermes::regex::searchWithBytecode(
+             compiledRegex,
+             strUTF16.data(),
+             searchStart,
+             strUTF16.size(),
+             &captures,
+             ::hermes::regex::constants::MatchFlagType::matchDefault) ==
+      ::hermes::regex::MatchRuntimeResult::Match;
+}
+
+/// \return whether \p breakpoint applies to the script at \p srcLoc.
+static bool breakpointAppliesToScript(
+    const CDPBreakpoint &breakpoint,
+    const debugger::SourceLocation &srcLoc) {
+  if (breakpoint.description.url.has_value()) {
+    return srcLoc.fileName == breakpoint.description.url.value();
+  }
+  // Same as V8, a regex applies to no script without a URL:
+  // https://source.chromium.org/chromium/chromium/src/+/4296fe9e72fe95e4a3c1b4318ee30629356902d7:v8/src/inspector/v8-regex.cc;l=54
+  return breakpoint.compiledUrlRegex.has_value() && !srcLoc.fileName.empty() &&
+      matchesCompiledRegex(*breakpoint.compiledUrlRegex, srcLoc.fileName);
+}
+
 DebuggerDomainAgent::DebuggerDomainAgent(
     int32_t executionContextID,
     HermesRuntime &runtime,
@@ -55,7 +113,13 @@ DebuggerDomainAgent::DebuggerDomainAgent(
           "Expecting a CDPBreakpointDescription for each breakpoint");
 
       CDPBreakpointID id = std::stoull(key);
-      cdpBreakpoints_.emplace(id, CDPBreakpoint(*bpStateValue));
+      CDPBreakpoint &breakpoint =
+          cdpBreakpoints_.emplace(id, CDPBreakpoint(*bpStateValue))
+              .first->second;
+      if (breakpoint.description.urlRegex.has_value()) {
+        breakpoint.compiledUrlRegex =
+            compileRegex(breakpoint.description.urlRegex.value());
+      }
 
       // Ensure we don't re-use persisted breakpoint IDs; advance the ID counter
       // past any imported breakpoints.
@@ -210,32 +274,21 @@ void DebuggerDomainAgent::setBlackboxPatterns(
   }
   combinedPattern.back() = ')';
 
-  // We expect req.patterns to be encoded as UTF-8 in accordance with RFC-8259
-  // See comment in CDPAgent::handleCommand
-  std::vector<char16_t> combinedPatternUTF16;
-  ::hermes::convertUTF8WithSurrogatesToUTF16(
-      std::back_inserter(combinedPatternUTF16),
-      combinedPattern.data(),
-      combinedPattern.data() + combinedPattern.size());
-
-  ::hermes::regex::Regex<::hermes::regex::UTF16RegexTraits> blackboxPatternRegex{
-      combinedPatternUTF16,
-      // Use empty regex flags (not ignore case, not multiline). See
-      // https://source.chromium.org/chromium/chromium/src/+/41d42cec13ea567f461d98dfb04d641e30d6bb5b:v8/src/inspector/v8-debugger-agent-impl.cc;l=1726-1727;
-      {}};
+  std::optional<std::vector<uint8_t>> compiledPattern =
+      compileRegex(combinedPattern);
 
   // We expect the client to handle the regex validation on patterns before
   // sending it to us.
   // If it's not valid, we respond with an error allowing the client to handle
   // that situation.
-  if (!blackboxPatternRegex.valid()) {
+  if (!compiledPattern.has_value()) {
     sendResponseToClient(
         m::makeErrorResponse(
             req.id, m::ErrorCode::InvalidParams, "Invalid regex pattern"));
     return;
   }
 
-  compiledBlackboxPatternRegex_ = blackboxPatternRegex.compile();
+  compiledBlackboxPatternRegex_ = std::move(compiledPattern);
 
   sendResponseToClient(m::makeOkResponse(req.id));
 }
@@ -281,28 +334,9 @@ bool DebuggerDomainAgent::isLocationBlackboxed(
     return true;
   }
 
-  if (compiledBlackboxPatternRegex_.has_value()) {
-    // We expect scriptName to be encoded as UTF-8 in accordance with RFC-8259
-    // See comment in CDPAgent::handleCommand
-    std::vector<char16_t> scriptNameUTF16;
-    ::hermes::convertUTF8WithSurrogatesToUTF16(
-        std::back_inserter(scriptNameUTF16),
-        scriptName.data(),
-        scriptName.data() + scriptName.size());
-
-    uint32_t searchStart = 0;
-    std::vector<::hermes::regex::CapturedRange> captures{};
-    ::hermes::regex::MatchRuntimeResult matchResult =
-        ::hermes::regex::searchWithBytecode(
-            *compiledBlackboxPatternRegex_,
-            scriptNameUTF16.data(),
-            searchStart,
-            scriptNameUTF16.size(),
-            &captures,
-            ::hermes::regex::constants::MatchFlagType::matchDefault);
-    if (matchResult == ::hermes::regex::MatchRuntimeResult::Match) {
-      return true;
-    }
+  if (compiledBlackboxPatternRegex_.has_value() &&
+      matchesCompiledRegex(*compiledBlackboxPatternRegex_, scriptName)) {
+    return true;
   }
 
   if (blackboxedRanges_.count(scriptID) == 0) {
@@ -488,13 +522,26 @@ void DebuggerDomainAgent::setBreakpointByUrl(
 
   // TODO: getLocationByBreakpointRequest(req);
   // TODO: failure to parse
-  if (!req.url.has_value()) {
+  // Same as V8, exactly one way of identifying scripts must be specified:
+  // https://source.chromium.org/chromium/chromium/src/+/4296fe9e72fe95e4a3c1b4318ee30629356902d7:v8/src/inspector/v8-debugger-agent-impl.cc;l=697-703
+  if (req.url.has_value() == req.urlRegex.has_value()) {
     sendResponseToClient(
         m::makeErrorResponse(
             req.id,
             m::ErrorCode::InvalidRequest,
-            "URL required; regex unsupported"));
+            "Either url or urlRegex must be specified"));
     return;
+  }
+
+  std::optional<std::vector<uint8_t>> compiledUrlRegex;
+  if (req.urlRegex.has_value()) {
+    compiledUrlRegex = compileRegex(req.urlRegex.value());
+    if (!compiledUrlRegex.has_value()) {
+      sendResponseToClient(
+          m::makeErrorResponse(
+              req.id, m::ErrorCode::InvalidParams, "Invalid regex pattern"));
+      return;
+    }
   }
 
   // Create the CDP breakpoint
@@ -502,9 +549,10 @@ void DebuggerDomainAgent::setBreakpointByUrl(
   description.line = req.lineNumber;
   description.column = req.columnNumber;
   description.condition = req.condition;
-  const std::string &url = req.url.value();
-  description.url = url;
+  description.url = req.url;
+  description.urlRegex = req.urlRegex;
   auto [breakpointID, breakpoint] = createCDPBreakpoint(std::move(description));
+  breakpoint.compiledUrlRegex = std::move(compiledUrlRegex);
 
   // Create the response
   m::debugger::SetBreakpointByUrlResponse resp;
@@ -514,7 +562,7 @@ void DebuggerDomainAgent::setBreakpointByUrl(
   // Apply the breakpoint to all matching scripts that are already present,
   // populating the response with any successful applications.
   for (auto &srcLoc : runtime_.getDebugger().getLoadedScripts()) {
-    if (srcLoc.fileName == url) {
+    if (breakpointAppliesToScript(breakpoint, srcLoc)) {
       if (std::optional<HermesBreakpointLocation> hermesBreakpoint =
               applyBreakpoint(breakpoint, srcLoc.fileId)) {
         resp.locations.emplace_back(
@@ -804,7 +852,7 @@ void DebuggerDomainAgent::processScript(
     const debugger::SourceLocation &srcLoc) {
   sendScriptParsedNotificationToClient(srcLoc);
   for (auto &[cdpBreakpointID, cdpBreakpoint] : cdpBreakpoints_) {
-    if (srcLoc.fileName == cdpBreakpoint.description.url) {
+    if (breakpointAppliesToScript(cdpBreakpoint, srcLoc)) {
       applyBreakpointAndSendNotification(
           cdpBreakpointID, cdpBreakpoint, srcLoc);
     }

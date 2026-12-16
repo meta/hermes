@@ -3283,6 +3283,180 @@ TEST_F(CDPAgentTest, DebuggerBreakpointsPauseVMAfterDomainReload) {
   ensurePaused(waitForMessage(), "other", {{"global", 5, 0}});
 }
 
+TEST_F(CDPAgentTest, DebuggerSetBreakpointByUrlRegex) {
+  int msgId = 1;
+
+  sendAndCheckResponse("Debugger.enable", msgId++);
+
+  scheduleScript(
+      R"(
+    var a = 1 + 2;
+    debugger;      // [1] (line 2) hit debugger statement,
+                   //     set breakpoint on line 4
+    var b = a / 2; // [2] (line 4) hit breakpoint, resume
+    var c = a + b;
+  )",
+      "http://localhost:8081/index.bundle?platform=ios");
+  expectNotification("Debugger.scriptParsed");
+
+  // [1] (line 2) hit debugger statement, set breakpoint on line 4
+  ensurePaused(waitForMessage(), "other", {{"global", 2, 1}});
+
+  sendRequest(
+      "Debugger.setBreakpointByUrl", msgId, [](::hermes::JSONEmitter &json) {
+        json.emitKeyValue(
+            "urlRegex", R"(^http://localhost:\d+/index\.bundle(\?|$))");
+        json.emitKeyValue("lineNumber", 4);
+        json.emitKeyValue("columnNumber", 0);
+      });
+  ensureSetBreakpointByUrlResponse(waitForMessage(), msgId++, {{4}});
+
+  sendAndCheckResponse("Debugger.resume", msgId++);
+  ensureNotification(waitForMessage(), "Debugger.resumed");
+
+  // [2] (line 4) hit breakpoint, resume
+  ensurePaused(waitForMessage(), "other", {{"global", 4, 1}});
+  sendAndCheckResponse("Debugger.resume", msgId++);
+  ensureNotification(waitForMessage(), "Debugger.resumed");
+}
+
+TEST_F(CDPAgentTest, DebuggerSetBreakpointByUrlRegexSelectsScripts) {
+  int msgId = 1;
+  std::string script = R"(
+    const a = 100;
+    const b = a + 1;
+  )";
+
+  scheduleScript(script, "file://FooScript.js");
+  scheduleScript(script, "file://fooScript.js");
+  scheduleScript(script, "");
+  waitForScheduledScripts();
+
+  sendParameterlessRequest("Debugger.enable", msgId);
+  ensureNotification(waitForMessage(), "Debugger.scriptParsed");
+  ensureNotification(waitForMessage(), "Debugger.scriptParsed");
+  ensureNotification(waitForMessage(), "Debugger.scriptParsed");
+  ensureOkResponse(waitForMessage(), msgId++);
+
+  auto setBreakpointByUrlRegex = [&](const std::string &urlRegex) {
+    sendRequest(
+        "Debugger.setBreakpointByUrl",
+        msgId,
+        [urlRegex](::hermes::JSONEmitter &json) {
+          json.emitKeyValue("urlRegex", urlRegex);
+          json.emitKeyValue("lineNumber", 1);
+          json.emitKeyValue("columnNumber", 0);
+        });
+  };
+
+  setBreakpointByUrlRegex("Foo");
+  ensureSetBreakpointByUrlResponse(waitForMessage(), msgId++, {{1}});
+
+  setBreakpointByUrlRegex(R"(Script\.js$)");
+  ensureSetBreakpointByUrlResponse(waitForMessage(), msgId++, {{1}, {1}});
+
+  setBreakpointByUrlRegex(".*");
+  ensureSetBreakpointByUrlResponse(waitForMessage(), msgId++, {{1}, {1}});
+
+  setBreakpointByUrlRegex("^$");
+  ensureSetBreakpointByUrlResponse(waitForMessage(), msgId++, {});
+}
+
+TEST_F(CDPAgentTest, DebuggerApplyRegexBreakpointsToNewLoadedScripts) {
+  int msgId = 1;
+
+  sendAndCheckResponse("Debugger.enable", msgId++);
+
+  sendRequest(
+      "Debugger.setBreakpointByUrl", msgId, [](::hermes::JSONEmitter &json) {
+        json.emitKeyValue("urlRegex", R"(/some(File|Module)\.js$)");
+        json.emitKeyValue("lineNumber", 2);
+        json.emitKeyValue("columnNumber", 0);
+      });
+  auto breakpointID =
+      ensureSetBreakpointByUrlResponse(waitForMessage(), msgId++, {});
+
+  scheduleScript(
+      R"(
+        var a = 1;
+        var b = 2;
+        var c = a + b;
+  )",
+      "file:///anotherFile.js");
+  ensureNotification(waitForMessage(), "Debugger.scriptParsed");
+  expectNothing();
+
+  scheduleScript(
+      R"(
+        var a = 1;
+        var b = 2;
+        var c = a + b;
+  )",
+      "file:///someModule.js");
+  auto note = expectNotification("Debugger.scriptParsed");
+  auto scriptID = jsonScope_.getString(note, {"params", "scriptId"});
+
+  auto resolution = expectNotification("Debugger.breakpointResolved");
+  EXPECT_EQ(
+      jsonScope_.getString(resolution, {"params", "breakpointId"}),
+      breakpointID);
+  EXPECT_EQ(
+      jsonScope_.getString(resolution, {"params", "location", "scriptId"}),
+      scriptID);
+  EXPECT_EQ(
+      jsonScope_.getNumber(resolution, {"params", "location", "lineNumber"}),
+      2);
+
+  ensurePaused(waitForMessage(), "other", {{"global", 2, 1}});
+  sendAndCheckResponse("Debugger.resume", msgId++);
+  ensureNotification(waitForMessage(), "Debugger.resumed");
+}
+
+TEST_F(CDPAgentTest, DebuggerSetBreakpointByUrlRequiresUrlOrUrlRegex) {
+  int msgId = 1;
+
+  sendAndCheckResponse("Debugger.enable", msgId++);
+
+  sendRequest(
+      "Debugger.setBreakpointByUrl", msgId, [](::hermes::JSONEmitter &json) {
+        json.emitKeyValue("lineNumber", 1);
+        json.emitKeyValue("columnNumber", 0);
+      });
+  expectErrorMessageContaining(
+      "Either url or urlRegex must be specified", msgId++);
+
+  sendRequest(
+      "Debugger.setBreakpointByUrl", msgId, [](::hermes::JSONEmitter &json) {
+        json.emitKeyValue("url", kDefaultUrl);
+        json.emitKeyValue("urlRegex", kDefaultUrl);
+        json.emitKeyValue("lineNumber", 1);
+        json.emitKeyValue("columnNumber", 0);
+      });
+  expectErrorMessageContaining(
+      "Either url or urlRegex must be specified", msgId++);
+}
+
+TEST_F(CDPAgentTest, DebuggerSetBreakpointByInvalidUrlRegex) {
+  int msgId = 1;
+
+  sendAndCheckResponse("Debugger.enable", msgId++);
+
+  sendRequest(
+      "Debugger.setBreakpointByUrl", msgId, [](::hermes::JSONEmitter &json) {
+        json.emitKeyValue("urlRegex", "(");
+        json.emitKeyValue("lineNumber", 1);
+        json.emitKeyValue("columnNumber", 0);
+      });
+  expectErrorMessageContaining("Invalid regex pattern", msgId++);
+
+  scheduleScript(R"(
+    var a = 1;
+    var b = 2;
+  )");
+  ensureNotification(waitForMessage(), "Debugger.scriptParsed");
+  expectNothing();
+}
+
 TEST_F(CDPAgentTest, DebuggerRestoreState) {
   int msgId = 1;
 
@@ -3318,6 +3492,43 @@ TEST_F(CDPAgentTest, DebuggerRestoreState) {
 
     // Check that CDPAgent was restored with previously set breakpoint and
     // pauses on new script
+    auto resolution = expectNotification("Debugger.breakpointResolved");
+    auto resolvedLineNumber =
+        jsonScope_.getNumber(resolution, {"params", "location", "lineNumber"});
+    EXPECT_EQ(resolvedLineNumber, 3);
+    ensurePaused(waitForMessage(), "other", {{"global", 3, 1}});
+
+    sendAndCheckResponse("Debugger.resume", msgId++);
+    ensureNotification(waitForMessage(), "Debugger.resumed");
+  }
+}
+
+TEST_F(CDPAgentTest, DebuggerRestoreStateWithRegexBreakpoint) {
+  int msgId = 1;
+
+  sendAndCheckResponse("Debugger.enable", msgId++);
+  sendRequest(
+      "Debugger.setBreakpointByUrl", msgId, [](::hermes::JSONEmitter &json) {
+        json.emitKeyValue("urlRegex", R"(/index\.bundle(\?|$))");
+        json.emitKeyValue("lineNumber", 3);
+        json.emitKeyValue("columnNumber", 0);
+      });
+  ensureSetBreakpointByUrlResponse(waitForMessage(), msgId++, {});
+
+  for (bool saveAgentInRuntimeThread : {false, true}) {
+    preserveStateAndResetTestEnv(saveAgentInRuntimeThread);
+
+    sendAndCheckResponse("Debugger.enable", msgId++);
+    scheduleScript(
+        R"(
+      var a = 1 + 2;
+      var b = a / 2;
+      var c = a + b; // (line 3) hit breakpoint
+      var d = b - c;
+    )",
+        "http://localhost:8081/index.bundle?platform=ios");
+    ensureNotification(waitForMessage(), "Debugger.scriptParsed");
+
     auto resolution = expectNotification("Debugger.breakpointResolved");
     auto resolvedLineNumber =
         jsonScope_.getNumber(resolution, {"params", "location", "lineNumber"});
