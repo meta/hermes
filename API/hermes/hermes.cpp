@@ -313,8 +313,12 @@ vm::ThreadRunner makeDefaultFinalizerThreadRunner() {
 /// default when none was configured. A configured runner is used as-is, so an
 /// explicitly empty one suppresses the platform default.
 vm::ThreadRunner finalizerThreadRunner(const vm::RuntimeConfig &runtimeConfig) {
+#ifdef HERMES_RN_089_ABI
+  return makeDefaultFinalizerThreadRunner();
+#else
   auto runner = runtimeConfig.getFinalizerThreadRunner();
   return runner ? std::move(*runner) : makeDefaultFinalizerThreadRunner();
+#endif
 }
 
 class HermesRuntimeImpl final : public HermesRuntime,

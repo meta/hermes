@@ -270,7 +270,7 @@ class JSI_EXPORT Serialized {
   /// return the pointer to the underlying serialized data. Otherwise, return a
   /// nullptr. This should be used by the runtime to deserialize the data.
   virtual void* getPrivate(const void* secretAddr) = 0;
-  virtual ~Serialized();
+  virtual ~Serialized() = default;
 };
 
 /// Provides a set of APIs that allows copying objects between different
