@@ -95,10 +95,9 @@ print(a.join(','));
 // CHECK-NEXT:    LoadParam         r8, 1
 // CHECK-NEXT:    LoadParam         r7, 2
 // CHECK-NEXT:    GetByIndex        r6, r8, 0
-// CHECK-NEXT:    LoadConstZero     r2
-// CHECK-NEXT:    Less              r5, r2, r7
-// CHECK-NEXT:    LoadConstUInt8    r3, 1
 // CHECK-NEXT:    LoadConstZero     r1
+// CHECK-NEXT:    Less              r5, r1, r7
+// CHECK-NEXT:    LoadConstUInt8    r3, 1
 // CHECK-NEXT:    LoadConstZero     r0
 // CHECK-NEXT:    Mov               r2, r3
 // CHECK-NEXT:    JmpFalse          L1, r5
@@ -140,10 +139,10 @@ print(a.join(','));
 // CHECK-NEXT:  0x0029  function idx 1, starts at line 18 col 1
 // CHECK-NEXT:    bc 6: line 19 col 32
 // CHECK-NEXT:    bc 12: line 20 col 19
-// CHECK-NEXT:    bc 33: line 21 col 29
-// CHECK-NEXT:    bc 37: line 21 col 21
-// CHECK-NEXT:    bc 45: line 21 col 40
-// CHECK-NEXT:    bc 49: line 21 col 21
-// CHECK-NEXT:    bc 53: line 21 col 19
-// CHECK-NEXT:    bc 64: line 20 col 3
+// CHECK-NEXT:    bc 31: line 21 col 29
+// CHECK-NEXT:    bc 35: line 21 col 21
+// CHECK-NEXT:    bc 43: line 21 col 40
+// CHECK-NEXT:    bc 47: line 21 col 21
+// CHECK-NEXT:    bc 51: line 21 col 19
+// CHECK-NEXT:    bc 62: line 20 col 3
 // CHECK-NEXT:  0x0046  end of debug source table

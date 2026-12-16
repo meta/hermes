@@ -46,8 +46,8 @@ function b(d=([[[[{z:[{}]}]]]]=arguments)) {}
 // CHKRA-NEXT:  {r2}     %17 = IteratorCloseInst (:any) {r2} %16: any, true: boolean
 // CHKRA-NEXT:                 ThrowInst {r1} %15: any
 // CHKRA-NEXT:%BB4:
-// CHKRA-NEXT:  {r3}     %19 = CatchInst (:any)
-// CHKRA-NEXT:  {r1}     %20 = MovInst (:any) {r3} %19: any
+// CHKRA-NEXT:  {r1}     %19 = CatchInst (:any)
+// CHKRA-NEXT:  {r1}     %20 = MovInst (:any) {r1} %19: any
 // CHKRA-NEXT:                 BranchInst %BB3
 // CHKRA-NEXT:%BB5:
 // CHKRA-NEXT:  {r1}     %22 = LoadStackInst (:any) {r1} %6: any
@@ -76,8 +76,8 @@ function b(d=([[[[{z:[{}]}]]]]=arguments)) {}
 // CHKRA-NEXT:  {r3}     %40 = IteratorCloseInst (:any) {r3} %39: any, true: boolean
 // CHKRA-NEXT:                 ThrowInst {r1} %38: any, %BB7
 // CHKRA-NEXT:%BB11:
-// CHKRA-NEXT:  {r4}     %42 = CatchInst (:any)
-// CHKRA-NEXT:  {r1}     %43 = MovInst (:any) {r4} %42: any
+// CHKRA-NEXT:  {r1}     %42 = CatchInst (:any)
+// CHKRA-NEXT:  {r1}     %43 = MovInst (:any) {r1} %42: any
 // CHKRA-NEXT:                 BranchInst %BB10
 // CHKRA-NEXT:%BB12:
 // CHKRA-NEXT:  {r1}     %45 = LoadStackInst (:any) {r1} %33: any
@@ -106,8 +106,8 @@ function b(d=([[[[{z:[{}]}]]]]=arguments)) {}
 // CHKRA-NEXT:  {r4}     %63 = IteratorCloseInst (:any) {r4} %62: any, true: boolean
 // CHKRA-NEXT:                 ThrowInst {r1} %61: any, %BB14
 // CHKRA-NEXT:%BB18:
-// CHKRA-NEXT:  {r5}     %65 = CatchInst (:any)
-// CHKRA-NEXT:  {r1}     %66 = MovInst (:any) {r5} %65: any
+// CHKRA-NEXT:  {r1}     %65 = CatchInst (:any)
+// CHKRA-NEXT:  {r1}     %66 = MovInst (:any) {r1} %65: any
 // CHKRA-NEXT:                 BranchInst %BB17
 // CHKRA-NEXT:%BB19:
 // CHKRA-NEXT:  {r1}     %68 = LoadStackInst (:any) {r1} %56: any
@@ -136,8 +136,8 @@ function b(d=([[[[{z:[{}]}]]]]=arguments)) {}
 // CHKRA-NEXT:  {r5}     %86 = IteratorCloseInst (:any) {r5} %85: any, true: boolean
 // CHKRA-NEXT:                 ThrowInst {r1} %84: any, %BB21
 // CHKRA-NEXT:%BB25:
-// CHKRA-NEXT:  {r6}     %88 = CatchInst (:any)
-// CHKRA-NEXT:  {r1}     %89 = MovInst (:any) {r6} %88: any
+// CHKRA-NEXT:  {r1}     %88 = CatchInst (:any)
+// CHKRA-NEXT:  {r1}     %89 = MovInst (:any) {r1} %88: any
 // CHKRA-NEXT:                 BranchInst %BB24
 // CHKRA-NEXT:%BB26:
 // CHKRA-NEXT:  {r1}     %91 = LoadStackInst (:any) {r1} %79: any
@@ -167,8 +167,8 @@ function b(d=([[[[{z:[{}]}]]]]=arguments)) {}
 // CHKRA-NEXT:  {r6}     %110 = IteratorCloseInst (:any) {r6} %109: any, true: boolean
 // CHKRA-NEXT:                 ThrowInst {r1} %108: any, %BB28
 // CHKRA-NEXT:%BB32:
-// CHKRA-NEXT:  {r7}     %112 = CatchInst (:any)
-// CHKRA-NEXT:  {r1}     %113 = MovInst (:any) {r7} %112: any
+// CHKRA-NEXT:  {r1}     %112 = CatchInst (:any)
+// CHKRA-NEXT:  {r1}     %113 = MovInst (:any) {r1} %112: any
 // CHKRA-NEXT:                 BranchInst %BB31
 // CHKRA-NEXT:%BB33:
 // CHKRA-NEXT:  {r1}     %115 = LoadStackInst (:any) {r1} %103: any

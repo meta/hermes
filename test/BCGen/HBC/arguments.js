@@ -107,8 +107,8 @@ function check_phi_handling(x) {
 // CHECK-NEXT:  {r1}      %3 = LoadParamInst (:any) %x: any
 // CHECK-NEXT:                 CondBranchInst {r1} %3: any, %BB1, %BB3
 // CHECK-NEXT:%BB1:
-// CHECK-NEXT:  {r1}      %5 = AllocArrayInst (:object) 1: number, 1: number
-// CHECK-NEXT:  {r0}      %6 = MovInst (:object) {r1} %5: object
+// CHECK-NEXT:  {r0}      %5 = AllocArrayInst (:object) 1: number, 1: number
+// CHECK-NEXT:  {r0}      %6 = MovInst (:object) {r0} %5: object
 // CHECK-NEXT:                 BranchInst %BB2
 // CHECK-NEXT:%BB2:
 // CHECK-NEXT:  {r0}      %8 = PhiInst (:object) {r0} %6: object, %BB1, {r0} %13: object, %BB3

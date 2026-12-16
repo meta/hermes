@@ -54,25 +54,23 @@ function foo (a) {
 // CHECK-NEXT:    PutByIdLoose      r2, r1, 0, "foo"
 // CHECK-NEXT:    Ret               r0
 
-// CHECK:Function<foo>(2 params, 16 registers, 3 numbers, 1 non-pointers):
+// CHECK:Function<foo>(2 params, 14 registers, 1 numbers, 1 non-pointers):
 // CHECK-NEXT:Offset in debug table: source 0x000b
-// CHECK-NEXT:    LoadParam         r4, 1
-// CHECK-NEXT:    Dec               r4, r4
+// CHECK-NEXT:    LoadParam         r2, 1
+// CHECK-NEXT:    Dec               r2, r2
 // CHECK-NEXT:    LoadConstZero     r0
-// CHECK-NEXT:    LoadConstZero     r1
-// CHECK-NEXT:    JmpFalse          L1, r4
+// CHECK-NEXT:    JmpFalse          L1, r2
 // CHECK-NEXT:L2:
-// CHECK-NEXT:    Add               r0, r0, r4
-// CHECK-NEXT:    Dec               r4, r4
-// CHECK-NEXT:    Mov               r1, r0
-// CHECK-NEXT:    JmpTrue           L2, r4
+// CHECK-NEXT:    Add               r0, r0, r2
+// CHECK-NEXT:    Dec               r2, r2
+// CHECK-NEXT:    JmpTrue           L2, r2
 // CHECK-NEXT:L1:
-// CHECK-NEXT:    GetGlobalObject   r4
-// CHECK-NEXT:    TryGetById        r5, r4, 0, "print"
-// CHECK-NEXT:    LoadConstString   r4, "This\x0ais \u0435"...
-// CHECK-NEXT:    LoadConstUndefined r3
-// CHECK-NEXT:    Call3             r4, r5, r3, r4, r1
-// CHECK-NEXT:    Ret               r3
+// CHECK-NEXT:    GetGlobalObject   r2
+// CHECK-NEXT:    TryGetById        r3, r2, 0, "print"
+// CHECK-NEXT:    LoadConstString   r2, "This\x0ais \u0435"...
+// CHECK-NEXT:    LoadConstUndefined r1
+// CHECK-NEXT:    Call3             r2, r3, r1, r2, r0
+// CHECK-NEXT:    Ret               r1
 
 // CHECK:Debug filename table:
 // CHECK-NEXT:  0: {{.*}}pretty.js
@@ -86,7 +84,7 @@ function foo (a) {
 // CHECK-NEXT:    bc 14: line 10 col 1
 // CHECK-NEXT:  0x000b  function idx 1, starts at line 10 col 1
 // CHECK-NEXT:    bc 3: line 12 col 12
-// CHECK-NEXT:    bc 13: line 13 col 13
-// CHECK-NEXT:    bc 28: line 14 col 5
-// CHECK-NEXT:    bc 40: line 14 col 10
+// CHECK-NEXT:    bc 11: line 13 col 13
+// CHECK-NEXT:    bc 23: line 14 col 5
+// CHECK-NEXT:    bc 35: line 14 col 10
 // CHECK-NEXT:  0x001c  end of debug source table
