@@ -47,46 +47,46 @@ print(bench(4e6, 100))
 
 // CHINT:function bench(lc: any, fc: any): string|number
 // CHINT-NEXT:%BB0:
-// CHINT-NEXT:  {loc3}    %0 [1...35)   = LoadParamInst (:any) %fc: any
+// CHINT-NEXT:  {loc2}    %0 [1...35)   = LoadParamInst (:any) %fc: any
 // CHINT-NEXT:  {loc0}    %1 [2...3)    = LoadParamInst (:any) %lc: any
-// CHINT-NEXT:  {loc2}    %2 [3...8)    = UnaryDecInst (:number|bigint) %1: any
+// CHINT-NEXT:  {loc1}    %2 [3...8)    = UnaryDecInst (:number|bigint) %1: any
 // CHINT-NEXT:  {np2}     %3 [4...35)   = LIRLoadConstInst (:number) 0: number
 // CHINT-NEXT:  {np0}     %4 [5...10)   = BinaryGreaterThanOrEqualInst (:boolean) %2: number|bigint, %3: number
 // CHINT-NEXT:  {np1}     %5 [6...35)   = LIRLoadConstInst (:number) 1: number
-// CHINT-NEXT:  {loc1}    %6 [7...11)   = MovInst (:number) %3: number
-// CHINT-NEXT:  {loc2}    %7 [8...12)   = MovInst (:number|bigint) %2: number|bigint
-// CHINT-NEXT:  {loc0}    %8 [9...36)   = MovInst (:number) %6: number
+// CHINT-NEXT:  {loc0}    %6 [7...10)   = MovInst (:number) %3: number
+// CHINT-NEXT:  {loc1}    %7 [8...10)   = MovInst (:number|bigint) %2: number|bigint
+// CHINT-NEXT:  {loc0}    %8 [9...10)   = MovInst (:number) %6: number
 // CHINT-NEXT:            %9            = CondBranchInst %4: boolean, %BB1, %BB4
 // CHINT-NEXT:%BB1:
-// CHINT-NEXT:  {loc1}   %10 [7...29) [32...35)  = PhiInst (:string|number) %6: number, %BB0, %31: string|number, %BB3
-// CHINT-NEXT:  {loc2}   %11 [3...35)   = PhiInst (:number|bigint) %7: number|bigint, %BB0, %32: number|bigint, %BB3
-// CHINT-NEXT:  {loc6}   %12 [13...16)  = UnaryDecInst (:number|bigint) %0: any
+// CHINT-NEXT:  {loc0}   %10 [11...29) [7...10) [32...35)  = PhiInst (:string|number) %6: number, %BB0, %31: string|number, %BB3
+// CHINT-NEXT:  {loc1}   %11 [12...35) [3...10)  = PhiInst (:number|bigint) %7: number|bigint, %BB0, %32: number|bigint, %BB3
+// CHINT-NEXT:  {loc4}   %12 [13...16)  = UnaryDecInst (:number|bigint) %0: any
 // CHINT-NEXT:  {np0}    %13 [14...18)  = BinaryGreaterThanInst (:boolean) %12: number|bigint, %5: number
-// CHINT-NEXT:  {loc5}   %14 [15...19)  = MovInst (:any) %0: any
-// CHINT-NEXT:  {loc6}   %15 [16...20)  = MovInst (:number|bigint) %12: number|bigint
-// CHINT-NEXT:  {loc4}   %16 [17...28)  = MovInst (:any) %14: any
+// CHINT-NEXT:  {loc3}   %14 [15...18)  = MovInst (:any) %0: any
+// CHINT-NEXT:  {loc4}   %15 [16...18)  = MovInst (:number|bigint) %12: number|bigint
+// CHINT-NEXT:  {loc3}   %16 [17...18)  = MovInst (:any) %14: any
 // CHINT-NEXT:           %17            = CondBranchInst %13: boolean, %BB2, %BB3
 // CHINT-NEXT:%BB2:
-// CHINT-NEXT:  {loc5}   %18 [15...21) [24...27)  = PhiInst (:any) %14: any, %BB1, %23: number|bigint, %BB2
-// CHINT-NEXT:  {loc6}   %19 [13...27)  = PhiInst (:number|bigint) %15: number|bigint, %BB1, %24: number|bigint, %BB2
-// CHINT-NEXT:  {loc7}   %20 [21...26)  = BinaryMultiplyInst (:number|bigint) %18: any, %19: number|bigint
-// CHINT-NEXT:  {loc6}   %21 [22...25)  = UnaryDecInst (:number|bigint) %19: number|bigint
+// CHINT-NEXT:  {loc3}   %18 [19...21) [15...18) [24...27)  = PhiInst (:any) %14: any, %BB1, %23: number|bigint, %BB2
+// CHINT-NEXT:  {loc4}   %19 [20...27) [13...18)  = PhiInst (:number|bigint) %15: number|bigint, %BB1, %24: number|bigint, %BB2
+// CHINT-NEXT:  {loc3}   %20 [21...26)  = BinaryMultiplyInst (:number|bigint) %18: any, %19: number|bigint
+// CHINT-NEXT:  {loc4}   %21 [22...25)  = UnaryDecInst (:number|bigint) %19: number|bigint
 // CHINT-NEXT:  {np0}    %22 [23...27)  = BinaryGreaterThanInst (:boolean) %21: number|bigint, %5: number
-// CHINT-NEXT:  {loc5}   %23 [24...26)  = MovInst (:number|bigint) %20: number|bigint
-// CHINT-NEXT:  {loc6}   %24 [25...26)  = MovInst (:number|bigint) %21: number|bigint
-// CHINT-NEXT:  {loc4}   %25 [26...28)  = MovInst (:number|bigint) %23: number|bigint
+// CHINT-NEXT:  {loc3}   %23 [24...27)  = MovInst (:number|bigint) %20: number|bigint
+// CHINT-NEXT:  {loc4}   %24 [25...27)  = MovInst (:number|bigint) %21: number|bigint
+// CHINT-NEXT:  {loc3}   %25 [26...27)  = MovInst (:number|bigint) %23: number|bigint
 // CHINT-NEXT:           %26            = CondBranchInst %22: boolean, %BB2, %BB3
 // CHINT-NEXT:%BB3:
-// CHINT-NEXT:  {loc4}   %27 [17...29)  = PhiInst (:any) %16: any, %BB1, %25: number|bigint, %BB2
-// CHINT-NEXT:  {loc4}   %28 [29...34)  = BinaryAddInst (:string|number) %10: string|number, %27: any
-// CHINT-NEXT:  {loc2}   %29 [30...33)  = UnaryDecInst (:number|bigint) %11: number|bigint
+// CHINT-NEXT:  {loc3}   %27 [28...29) [15...18) [19...27)  = PhiInst (:any) %16: any, %BB1, %25: number|bigint, %BB2
+// CHINT-NEXT:  {loc0}   %28 [29...34)  = BinaryAddInst (:string|number) %10: string|number, %27: any
+// CHINT-NEXT:  {loc1}   %29 [30...33)  = UnaryDecInst (:number|bigint) %11: number|bigint
 // CHINT-NEXT:  {np0}    %30 [31...35)  = BinaryGreaterThanOrEqualInst (:boolean) %29: number|bigint, %3: number
-// CHINT-NEXT:  {loc1}   %31 [32...35)  = MovInst (:string|number) %28: string|number
-// CHINT-NEXT:  {loc2}   %32 [33...35)  = MovInst (:number|bigint) %29: number|bigint
-// CHINT-NEXT:  {loc0}   %33 [34...36)  = MovInst (:string|number) %31: string|number
+// CHINT-NEXT:  {loc0}   %31 [32...35)  = MovInst (:string|number) %28: string|number
+// CHINT-NEXT:  {loc1}   %32 [33...35)  = MovInst (:number|bigint) %29: number|bigint
+// CHINT-NEXT:  {loc0}   %33 [34...35)  = MovInst (:string|number) %31: string|number
 // CHINT-NEXT:           %34            = CondBranchInst %30: boolean, %BB1, %BB4
 // CHINT-NEXT:%BB4:
-// CHINT-NEXT:  {loc0}   %35 [9...37)   = PhiInst (:string|number) %8: number, %BB0, %33: string|number, %BB3
+// CHINT-NEXT:  {loc0}   %35 [36...37) [7...10) [11...35)  = PhiInst (:string|number) %8: number, %BB0, %33: string|number, %BB3
 // CHINT-NEXT:           %36            = ReturnInst %35: string|number
 // CHINT-NEXT:function_end
 
@@ -108,43 +108,43 @@ print(bench(4e6, 100))
 
 // CHECK:function bench(lc: any, fc: any): string|number
 // CHECK-NEXT:%BB0:
-// CHECK-NEXT:  {loc3}    %0 = LoadParamInst (:any) %fc: any
+// CHECK-NEXT:  {loc2}    %0 = LoadParamInst (:any) %fc: any
 // CHECK-NEXT:  {loc0}    %1 = LoadParamInst (:any) %lc: any
-// CHECK-NEXT:  {loc2}    %2 = UnaryDecInst (:number|bigint) {loc0} %1: any
+// CHECK-NEXT:  {loc1}    %2 = UnaryDecInst (:number|bigint) {loc0} %1: any
 // CHECK-NEXT:  {np2}     %3 = LIRLoadConstInst (:number) 0: number
-// CHECK-NEXT:  {np0}     %4 = BinaryGreaterThanOrEqualInst (:boolean) {loc2} %2: number|bigint, {np2} %3: number
+// CHECK-NEXT:  {np0}     %4 = BinaryGreaterThanOrEqualInst (:boolean) {loc1} %2: number|bigint, {np2} %3: number
 // CHECK-NEXT:  {np1}     %5 = LIRLoadConstInst (:number) 1: number
-// CHECK-NEXT:  {loc1}    %6 = MovInst (:number) {np2} %3: number
-// CHECK-NEXT:  {loc2}    %7 = MovInst (:number|bigint) {loc2} %2: number|bigint
-// CHECK-NEXT:  {loc0}    %8 = MovInst (:number) {loc1} %6: number
+// CHECK-NEXT:  {loc0}    %6 = MovInst (:number) {np2} %3: number
+// CHECK-NEXT:  {loc1}    %7 = MovInst (:number|bigint) {loc1} %2: number|bigint
+// CHECK-NEXT:  {loc0}    %8 = MovInst (:number) {loc0} %6: number
 // CHECK-NEXT:                 CondBranchInst {np0} %4: boolean, %BB1, %BB4
 // CHECK-NEXT:%BB1:
-// CHECK-NEXT:  {loc1}   %10 = PhiInst (:string|number) {loc1} %6: number, %BB0, {loc1} %31: string|number, %BB3
-// CHECK-NEXT:  {loc2}   %11 = PhiInst (:number|bigint) {loc2} %7: number|bigint, %BB0, {loc2} %32: number|bigint, %BB3
-// CHECK-NEXT:  {loc6}   %12 = UnaryDecInst (:number|bigint) {loc3} %0: any
-// CHECK-NEXT:  {np0}    %13 = BinaryGreaterThanInst (:boolean) {loc6} %12: number|bigint, {np1} %5: number
-// CHECK-NEXT:  {loc5}   %14 = MovInst (:any) {loc3} %0: any
-// CHECK-NEXT:  {loc6}   %15 = MovInst (:number|bigint) {loc6} %12: number|bigint
-// CHECK-NEXT:  {loc4}   %16 = MovInst (:any) {loc5} %14: any
+// CHECK-NEXT:  {loc0}   %10 = PhiInst (:string|number) {loc0} %6: number, %BB0, {loc0} %31: string|number, %BB3
+// CHECK-NEXT:  {loc1}   %11 = PhiInst (:number|bigint) {loc1} %7: number|bigint, %BB0, {loc1} %32: number|bigint, %BB3
+// CHECK-NEXT:  {loc4}   %12 = UnaryDecInst (:number|bigint) {loc2} %0: any
+// CHECK-NEXT:  {np0}    %13 = BinaryGreaterThanInst (:boolean) {loc4} %12: number|bigint, {np1} %5: number
+// CHECK-NEXT:  {loc3}   %14 = MovInst (:any) {loc2} %0: any
+// CHECK-NEXT:  {loc4}   %15 = MovInst (:number|bigint) {loc4} %12: number|bigint
+// CHECK-NEXT:  {loc3}   %16 = MovInst (:any) {loc3} %14: any
 // CHECK-NEXT:                 CondBranchInst {np0} %13: boolean, %BB2, %BB3
 // CHECK-NEXT:%BB2:
-// CHECK-NEXT:  {loc5}   %18 = PhiInst (:any) {loc5} %14: any, %BB1, {loc5} %23: number|bigint, %BB2
-// CHECK-NEXT:  {loc6}   %19 = PhiInst (:number|bigint) {loc6} %15: number|bigint, %BB1, {loc6} %24: number|bigint, %BB2
-// CHECK-NEXT:  {loc7}   %20 = BinaryMultiplyInst (:number|bigint) {loc5} %18: any, {loc6} %19: number|bigint
-// CHECK-NEXT:  {loc6}   %21 = UnaryDecInst (:number|bigint) {loc6} %19: number|bigint
-// CHECK-NEXT:  {np0}    %22 = BinaryGreaterThanInst (:boolean) {loc6} %21: number|bigint, {np1} %5: number
-// CHECK-NEXT:  {loc5}   %23 = MovInst (:number|bigint) {loc7} %20: number|bigint
-// CHECK-NEXT:  {loc6}   %24 = MovInst (:number|bigint) {loc6} %21: number|bigint
-// CHECK-NEXT:  {loc4}   %25 = MovInst (:number|bigint) {loc5} %23: number|bigint
+// CHECK-NEXT:  {loc3}   %18 = PhiInst (:any) {loc3} %14: any, %BB1, {loc3} %23: number|bigint, %BB2
+// CHECK-NEXT:  {loc4}   %19 = PhiInst (:number|bigint) {loc4} %15: number|bigint, %BB1, {loc4} %24: number|bigint, %BB2
+// CHECK-NEXT:  {loc3}   %20 = BinaryMultiplyInst (:number|bigint) {loc3} %18: any, {loc4} %19: number|bigint
+// CHECK-NEXT:  {loc4}   %21 = UnaryDecInst (:number|bigint) {loc4} %19: number|bigint
+// CHECK-NEXT:  {np0}    %22 = BinaryGreaterThanInst (:boolean) {loc4} %21: number|bigint, {np1} %5: number
+// CHECK-NEXT:  {loc3}   %23 = MovInst (:number|bigint) {loc3} %20: number|bigint
+// CHECK-NEXT:  {loc4}   %24 = MovInst (:number|bigint) {loc4} %21: number|bigint
+// CHECK-NEXT:  {loc3}   %25 = MovInst (:number|bigint) {loc3} %23: number|bigint
 // CHECK-NEXT:                 CondBranchInst {np0} %22: boolean, %BB2, %BB3
 // CHECK-NEXT:%BB3:
-// CHECK-NEXT:  {loc4}   %27 = PhiInst (:any) {loc4} %16: any, %BB1, {loc4} %25: number|bigint, %BB2
-// CHECK-NEXT:  {loc4}   %28 = BinaryAddInst (:string|number) {loc1} %10: string|number, {loc4} %27: any
-// CHECK-NEXT:  {loc2}   %29 = UnaryDecInst (:number|bigint) {loc2} %11: number|bigint
-// CHECK-NEXT:  {np0}    %30 = BinaryGreaterThanOrEqualInst (:boolean) {loc2} %29: number|bigint, {np2} %3: number
-// CHECK-NEXT:  {loc1}   %31 = MovInst (:string|number) {loc4} %28: string|number
-// CHECK-NEXT:  {loc2}   %32 = MovInst (:number|bigint) {loc2} %29: number|bigint
-// CHECK-NEXT:  {loc0}   %33 = MovInst (:string|number) {loc1} %31: string|number
+// CHECK-NEXT:  {loc3}   %27 = PhiInst (:any) {loc3} %16: any, %BB1, {loc3} %25: number|bigint, %BB2
+// CHECK-NEXT:  {loc0}   %28 = BinaryAddInst (:string|number) {loc0} %10: string|number, {loc3} %27: any
+// CHECK-NEXT:  {loc1}   %29 = UnaryDecInst (:number|bigint) {loc1} %11: number|bigint
+// CHECK-NEXT:  {np0}    %30 = BinaryGreaterThanOrEqualInst (:boolean) {loc1} %29: number|bigint, {np2} %3: number
+// CHECK-NEXT:  {loc0}   %31 = MovInst (:string|number) {loc0} %28: string|number
+// CHECK-NEXT:  {loc1}   %32 = MovInst (:number|bigint) {loc1} %29: number|bigint
+// CHECK-NEXT:  {loc0}   %33 = MovInst (:string|number) {loc0} %31: string|number
 // CHECK-NEXT:                 CondBranchInst {np0} %30: boolean, %BB1, %BB4
 // CHECK-NEXT:%BB4:
 // CHECK-NEXT:  {loc0}   %35 = PhiInst (:string|number) {loc0} %8: number, %BB0, {loc0} %33: string|number, %BB3
