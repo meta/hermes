@@ -474,10 +474,6 @@ class RegisterAllocator {
   /// Performs target specific lowering for \p I.
   virtual void handleInstruction(Instruction *I) {}
 
-  /// Lower the PHI nodes in the program into a sequence of MOVs in the
-  /// predecessor blocks.
-  void lowerPhis(ArrayRef<BasicBlock *> order);
-
   /// Allocate the registers for the instructions in the function. The blocks
   /// must be in reverse-post-order, and must match the order which we'll use
   /// for instruction selection.

@@ -8,8 +8,8 @@
 #include "SHRegAlloc.h"
 
 #include "../LivenessRegAllocIRPrinter.h"
+#include "hermes/BCGen/PhiLowering.h"
 #include "hermes/IR/CFG.h"
-#include "hermes/IR/IRBuilder.h"
 #include "hermes/Support/PerfSection.h"
 #include "hermes/Utils/Dumper.h"
 
@@ -108,115 +108,6 @@ RegisterAllocator::RegisterAllocator(Function *func) : F(func) {
     if (llvh::isa<TryStartInst>(BB.getTerminator())) {
       hasTry_ = true;
       break;
-    }
-  }
-}
-
-/// \returns true if the PHI node has an external user (that requires a
-/// register read) and a local writer.
-static bool phiReadWrite(PhiInst *P) {
-  bool localPhiUse = false;
-  bool externalUse = false;
-  bool terminatorUse = false;
-
-  BasicBlock *parent = P->getParent();
-
-  for (auto *U : P->getUsers()) {
-    terminatorUse |= llvh::isa<TerminatorInst>(U);
-    localPhiUse |=
-        (llvh::isa<PhiInst>(U) && U->getParent() == parent && P != U);
-    externalUse |= U->getParent() != parent;
-  }
-
-  // TODO: the code used to perform a stricter check which missed some cases.
-  // TODO: need to come up with a better condition.
-  // bool localWrite = false;
-  // for (int i = 0, limit = P->getNumEntries(); !localWrite && i < limit; ++i)
-  // {
-  //   auto entry = P->getEntry(i);
-  //   localWrite |= entry.first != P && entry.second == parent;
-  // }
-  // return terminatorUse || localPhiUse || (externalUse && localWrite);
-
-  return terminatorUse || localPhiUse || externalUse;
-}
-
-void RegisterAllocator::lowerPhis(ArrayRef<BasicBlock *> order) {
-  llvh::SmallVector<PhiInst *, 8> PHIs;
-  IRBuilder builder(F);
-
-  // Collect all PHIs.
-  for (auto &BB : order) {
-    for (auto &Inst : *BB) {
-      if (auto *P = llvh::dyn_cast<PhiInst>(&Inst)) {
-        PHIs.push_back(P);
-      }
-    }
-  }
-
-  // The MOV sequence at the end of the block writes the values that need to go
-  // into the PHI node registers in the jump-destination basic blocks. In the
-  // case of cycles we may need to read a value from a current PHI node and also
-  // prepare the value of the same PHI node for the next iteration. To make sure
-  // that we read an up-to-date value we copy the value using a MOV before we
-  // emit the MOV sequence and replace all external uses.
-  for (PhiInst *P : PHIs) {
-    if (!phiReadWrite(P))
-      continue;
-
-    // The MOV sequence may clobber the PHI. Insert a copy.
-    builder.setInsertionPoint(P->getParent()->getTerminator());
-    auto *mov = builder.createMovInst(P);
-
-    Value::UseListTy users = P->getUsers();
-    // Update all external users:
-    for (auto *U : users) {
-      // Local uses of the PHI are allowed.
-      if (!llvh::isa<PhiInst>(U) && !llvh::isa<TerminatorInst>(U) &&
-          U->getParent() == P->getParent())
-        continue;
-
-      U->replaceFirstOperandWith(P, mov);
-    }
-  }
-
-  /// A list of registers that were copied to prevent clobbering. Maps the
-  /// original PHI node to the copied value.
-  llvh::DenseMap<Value *, MovInst *> copied;
-
-  // Lower all PHI nodes into a sequence of MOVs in the predecessor blocks.
-  for (PhiInst *P : PHIs) {
-    for (unsigned i = 0, e = P->getNumEntries(); i < e; ++i) {
-      auto E = P->getEntry(i);
-      auto *term = E.second->getTerminator();
-      builder.setInsertionPoint(term);
-      auto *mov = builder.createMovInst(E.first);
-      P->updateEntry(i, mov, E.second);
-
-      // If the terminator uses the value that we are inserting then we can fix
-      // the lifetime by making it use the MOV. We can do this because we know
-      // that terminators don't modify values in destination PHI nodes and this
-      // allows us to merge the lifetime of the value and save a register.
-      copied[E.first] = mov;
-    }
-  }
-
-  // The terminator comes after the MOV sequence, so make sure it uses the
-  // updated registers.
-  for (auto &BB : order) {
-    auto *term = BB->getTerminator();
-
-    for (int i = 0, e = term->getNumOperands(); i < e; i++) {
-      auto *op = term->getOperand(i);
-      if (llvh::isa<Literal>(op))
-        continue;
-      auto it = copied.find(op);
-      if (it != copied.end()) {
-        if (it->second->getParent() == BB) {
-          term->setOperand(it->second, i);
-          it->second->moveBefore(term);
-        }
-      }
     }
   }
 }
@@ -571,7 +462,7 @@ void RegisterAllocator::allocate(ArrayRef<BasicBlock *> order) {
   PerfSection regAlloc("Register Allocation");
 
   // Lower PHI nodes into a sequence of MOVs.
-  lowerPhis(order);
+  lowerPhisToMovs(F, order);
 
   {
     // We have two forms of register allocation: classic and fast pass.
