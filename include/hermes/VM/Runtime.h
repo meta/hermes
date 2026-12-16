@@ -21,6 +21,7 @@
 #include "hermes/VM/BasicBlockExecutionInfo.h"
 #include "hermes/VM/CallResult.h"
 #include "hermes/VM/Casting.h"
+#include "hermes/VM/ComputedPropertyCache.h"
 #include "hermes/VM/Debugger/Debugger.h"
 #include "hermes/VM/GC.h"
 #include "hermes/VM/GCBase-inline.h"
@@ -80,6 +81,10 @@ class BytecodeModule;
 struct CompileFlags;
 } // namespace hbc
 
+namespace regex {
+struct CapturedRange;
+} // namespace regex
+
 namespace vm {
 
 // External forward declarations.
@@ -93,7 +98,9 @@ struct RuntimeOffsets;
 class ScopedNativeDepthReducer;
 class ScopedNativeDepthTracker;
 class ScopedNativeCallFrame;
+#ifndef HERMESVM_DISABLE_CODE_COVERAGE_PROFILER
 class CodeCoverageProfiler;
+#endif
 struct StackTracesTree;
 struct Locals;
 template <CellKind C>
@@ -137,6 +144,27 @@ enum class PropCacheID {
   PROP_CACHE_IDS(V)
 #undef V
       _COUNT
+};
+
+/// Cache used by the RegExp.prototype[@@match] and [@@replace] fast path that
+/// reads a RegExp's flags from its internal slot instead of through the "flags"
+/// accessor. It records the HiddenClass of %RegExp.prototype% for which the
+/// built-in "flags" accessor and flag getters were last found, together with
+/// the slots holding them, so that re-verifying them only needs slot reads.
+/// See canReadFlagsFromInternalSlot() in JSLib/RegExp.cpp.
+struct RegExpFlagsFastPathCache {
+  /// The number of accessors verified: "flags" plus the eight flag getters.
+  static constexpr unsigned kNumAccessors = 9;
+  /// The HiddenClass of %RegExp.prototype% the slots below were computed for,
+  /// or null if nothing is cached.
+  WeakRoot<HiddenClass> protoClazz{nullptr};
+  /// The slots of the accessors in an object of class \c protoClazz.
+  SlotIndex slots[kNumAccessors] = {};
+  /// The PropertyAccessor cells that were last verified to hold the built-in
+  /// getters. PropertyAccessor cells are never mutated after creation
+  /// (redefining an accessor property allocates a new cell), so a slot that
+  /// still holds the same cell still has the same getter.
+  WeakRoot<PropertyAccessor> accessors[kNumAccessors];
 };
 
 /// Trace of the last few instructions for debugging crashes.
@@ -343,8 +371,9 @@ class Runtime : public RuntimeBase, public HandleRootOwner {
       RuntimeModuleFlags flags = {});
 
   /// Runs the internal JavaScript. This is called once during initialization.
-  /// \return the completion value of internal bytecode IIFE.
-  Handle<JSObject> runInternalJavaScript();
+  /// \return the completion value of internal bytecode IIFE, which is not
+  /// rooted.
+  PseudoHandle<JSObject> runInternalJavaScript();
 
   /// A convenience function to print an exception to a stream.
   void printException(llvh::raw_ostream &os, Handle<> valueHandle);
@@ -420,24 +449,9 @@ class Runtime : public RuntimeBase, public HandleRootOwner {
   /// Potentially move the heap if handle sanitization is on.
   void potentiallyMoveHeap();
 
-  using HandleRootOwner::makeHandle;
-  using HandleRootOwner::makeMutableHandle;
-
-  /// Convenience function to create a Handle from a GCPointer.
-  template <class T>
-  inline Handle<T> makeHandle(const GCPointer<T> &p);
-
-  /// Convenience function to create a MutableHandle from a GCPointer.
-  template <class T>
-  MutableHandle<T> makeMutableHandle(const GCPointer<T> &p);
-
   /// \return the \c StringPrimitive of a predefined string.
   StringPrimitive *getPredefinedString(Predefined::Str predefined);
   StringPrimitive *getPredefinedString(Predefined::Sym predefined);
-
-  /// \return a \c Handle<StringPrimitive> to a predefined string.
-  Handle<StringPrimitive> getPredefinedStringHandle(Predefined::Str predefined);
-  Handle<StringPrimitive> getPredefinedStringHandle(Predefined::Sym predefined);
 
   /// \return the \c StringPrimitive given a symbol ID \p id.
   inline StringPrimitive *getStringPrimFromSymbolID(SymbolID id);
@@ -535,7 +549,9 @@ class Runtime : public RuntimeBase, public HandleRootOwner {
 
   /// Return a StringPrimitive representation of a single character. The first
   /// 256 characters are pre-allocated. The rest are allocated every time.
-  Handle<StringPrimitive> getCharacterString(char16_t ch);
+  /// The result is not rooted: for the first 256 it points to a permanent root,
+  /// otherwise it is a fresh string, so pin it before the next allocation.
+  PseudoHandle<StringPrimitive> getCharacterString(char16_t ch);
 
   CodeBlock *getEmptyCodeBlock() const {
     assert(emptyCodeBlock_ && "Invalid empty code block");
@@ -688,8 +704,20 @@ class Runtime : public RuntimeBase, public HandleRootOwner {
   /// Returns trailing data for all runtime modules.
   std::vector<llvh::ArrayRef<uint8_t>> getEpilogues();
 
-  /// \return the parent cache epoch.
+  /// \return the cache for computed puts with a uniqued string key.
+  ComputedPropertyCache &getComputedPropertyCache() {
+    return computedPropertyCache_;
+  }
+
+  /// \return the low 24 bits of the parent cache epoch: the part an
+  /// AddPropertyCacheEntry stores. Never 0.
   uint32_t getParentCacheEpoch() const {
+    return parentCacheEpoch_ & AddPropertyCacheEntry::kMaxParentEpoch;
+  }
+
+  /// \return the full parent cache epoch. It only increases and, being
+  /// 64-bit, never wraps in practice; GetById chain entries compare it.
+  uint64_t getFullParentCacheEpoch() const {
     return parentCacheEpoch_;
   }
 
@@ -698,7 +726,7 @@ class Runtime : public RuntimeBase, public HandleRootOwner {
   bool checkArrayFastPathParentEpoch() const {
     assert(
         arrayFastPathParentCacheEpoch_ <= parentCacheEpoch_ &&
-        "Epoch overflowed without invalidating the cache");
+        "parent cache epoch went backwards");
     return arrayFastPathParentCacheEpoch_ == parentCacheEpoch_;
   }
 
@@ -708,27 +736,28 @@ class Runtime : public RuntimeBase, public HandleRootOwner {
   }
 
 #ifdef UNIT_TEST
-  /// Unsafe function to use for testing the overflow mechanism.
-  void testSetParentCacheEpoch(uint32_t epoch) {
+  /// Unsafe function to use for testing the overflow mechanism. Sets the
+  /// full counter.
+  void testSetParentCacheEpoch(uint64_t epoch) {
     parentCacheEpoch_ = epoch;
   }
 #endif
 
-  /// Increment the parent cache epoch.
-  /// If this causes overflow, invalidate ALL PutById cache entries that have
-  /// stored an epoch (i.e. represent a HiddenClass transition).
-  /// \return the new value of the parent cache epoch.
+  /// Increment the parent cache epoch. When its low 24 bits reach
+  /// kMaxParentEpoch, invalidate ALL PutById cache entries that have stored
+  /// an epoch (i.e. represent a HiddenClass transition), and skip ahead so
+  /// the low bits restart at 1 (0 is never a valid add cache epoch). The
+  /// full counter keeps increasing.
+  /// \return the new low 24 bits, as getParentCacheEpoch() returns them.
   uint32_t incParentCacheEpoch() {
     ++parentCacheEpoch_;
     if (LLVM_UNLIKELY(
-            parentCacheEpoch_ == AddPropertyCacheEntry::kMaxParentEpoch)) {
-      // Overflow.
+            (parentCacheEpoch_ & AddPropertyCacheEntry::kMaxParentEpoch) ==
+            AddPropertyCacheEntry::kMaxParentEpoch)) {
       invalidateAllAddCacheEntries();
-      // Clear the array fast path epoch so it is guaranteed to fail.
-      arrayFastPathParentCacheEpoch_ = 0;
-      parentCacheEpoch_ = 1;
+      parentCacheEpoch_ += 2;
     }
-    return parentCacheEpoch_;
+    return getParentCacheEpoch();
   }
 
   /// Iterate all AddPropertyCacheEntry in all RuntimeModules,
@@ -909,6 +938,11 @@ class Runtime : public RuntimeBase, public HandleRootOwner {
   /// Like calling JSObject::getNamed, but uses this runtime's property cache.
   CallResult<PseudoHandle<>> getNamed(Handle<JSObject> obj, PropCacheID id);
 
+  /// \return the cache used by the RegExp flags fast path.
+  RegExpFlagsFastPathCache &regExpFlagsFastPathCache() {
+    return regExpFlagsFastPathCache_;
+  }
+
   /// Like calling JSObject::putNamed with the ThrowOnError flag, but uses this
   /// runtime's property cache.
   ExecutionStatus putNamedThrowOnError(
@@ -933,6 +967,16 @@ class Runtime : public RuntimeBase, public HandleRootOwner {
   JSObject *functionPrototypeRawPtr{};
 
   RegExpMatch regExpLastMatch{};
+
+  /// The capture ranges of the latest regex search, reused by every search
+  /// to avoid an allocation per search, so it keeps its peak capacity for
+  /// the lifetime of the runtime. It is used only between the executor's
+  /// return and the copy into a RegExpMatch (performSearch in
+  /// JSRegExp.cpp); the executor runs no JS and allocates nothing on the GC
+  /// heap, so it is never in use twice at once. regex::CapturedRange is
+  /// incomplete here, so this has no default member initializer: GCC would
+  /// instantiate the vector's destructor at it.
+  std::vector<regex::CapturedRange> regExpSearchCaptures;
 
   /// A global counter that increments, used to provide unique object IDs.
   /// Each successive value is hashed by JSObject before being stored as the ID.
@@ -1001,9 +1045,11 @@ class Runtime : public RuntimeBase, public HandleRootOwner {
   void dumpBasicBlockProfileTrace(llvh::raw_ostream &OS);
 #endif
 
+#ifndef HERMESVM_DISABLE_CODE_COVERAGE_PROFILER
   CodeCoverageProfiler &getCodeCoverageProfiler() {
     return *codeCoverageProfiler_;
   }
+#endif
 
 #if HERMESVM_SAMPLING_PROFILER_AVAILABLE
   /// Sampling profiler data for this runtime. The ctor/dtor of SamplingProfiler
@@ -1251,8 +1297,8 @@ class Runtime : public RuntimeBase, public HandleRootOwner {
   void freezeBuiltins();
 
   /// The slow path for \c getCharacterString(). This function allocates a new
-  /// string for the passed character \p ch.
-  Handle<StringPrimitive> allocateCharacterString(char16_t ch);
+  /// string for the passed character \p ch. The result is not rooted.
+  PseudoHandle<StringPrimitive> allocateCharacterString(char16_t ch);
 
   /// Add a \c RuntimeModule \p rm to the runtime module list.
   void addRuntimeModule(RuntimeModule *rm) {
@@ -1328,8 +1374,6 @@ class Runtime : public RuntimeBase, public HandleRootOwner {
   /// bit values, typically 1 as test and 0 as control.
   experiments::VMExperimentFlags vmExperimentFlags_{experiments::Default};
 
-  friend class GCScope;
-  friend class HandleBase;
   friend class Interpreter;
   friend class RuntimeModule;
   friend class MarkRootsPhaseTimer;
@@ -1397,13 +1441,25 @@ class Runtime : public RuntimeBase, public HandleRootOwner {
   /// Manages data to be used in the case of a crash.
   std::shared_ptr<CrashManager> crashMgr_;
 
-  /// Used to guard against stack overflow. Either uses real stack checking or
-  /// call depth counter checking.
+#ifdef HERMES_CHECK_NATIVE_STACK
+  /// Native stack remaining before assuming overflow. The bounds computed
+  /// with it are in SHRuntime::overflowGuard, where native code checks them
+  /// inline.
+  unsigned nativeStackGap_;
+#else
+  /// Used to guard against stack overflow by counting call depth.
   StackOverflowGuard overflowGuard_;
+#endif
 
   /// Caches for property lookups in non-JS code.
   WritePropertyCacheEntry fixedWritePropCache_[(size_t)PropCacheID::_COUNT];
   ReadPropertyCacheEntry fixedReadPropCache_[(size_t)PropCacheID::_COUNT];
+
+  /// The cache for computed puts with a uniqued string key.
+  ComputedPropertyCache computedPropertyCache_;
+
+  /// See RegExpFlagsFastPathCache.
+  RegExpFlagsFastPathCache regExpFlagsFastPathCache_;
 
   /// StringPrimitive representation of the first 256 characters.
   /// These are allocated as "long-lived" objects, so they don't need
@@ -1452,28 +1508,32 @@ class Runtime : public RuntimeBase, public HandleRootOwner {
   /// ScriptIDs to use for new RuntimeModules coming in.
   facebook::hermes::debugger::ScriptID nextScriptId_{1};
 
-  /// An epoch used to invalidate property write cache entries.
-  /// Incremented whenever a cached object's parent changes its parent or its
-  /// HiddenClass, because those operations could introduce parent chain changes
-  /// that prevent adding the property the way that was cached.
+  /// An epoch used to invalidate property write cache entries and GetById
+  /// chain entries. Incremented whenever a cached object's parent changes
+  /// its parent or its HiddenClass, because those operations could
+  /// introduce parent chain changes that prevent adding the property the
+  /// way that was cached.
   ///
-  /// If this number rolls over from kMaxParentEpoch to 0 (unlikely),
-  /// invalidate ALL property write caches.
-  /// Start at 1 so we are guaranteed that 0 is never used and can be used to
-  /// ensure the check fails.
-  uint32_t parentCacheEpoch_ = 1;
+  /// 64-bit and monotonic, so it never wraps in practice. The add cache
+  /// stores only its low 24 bits (getParentCacheEpoch()); when those wrap,
+  /// ALL property write caches are invalidated. Starts at 1, and the low
+  /// bits are never 0, so 0 can be used to ensure an add cache check
+  /// fails.
+  uint64_t parentCacheEpoch_ = 1;
 
-  /// The epoch when the array prototype was verified to allow us to use fast
-  /// paths in array JSLib functions. If parentCacheEpoch_ is different, we must
-  /// reverify the prototype chain.
-  uint32_t arrayFastPathParentCacheEpoch_ = 0;
+  /// The full epoch when the array prototype was verified to allow us to
+  /// use fast paths in array JSLib functions. If parentCacheEpoch_ is
+  /// different, we must reverify the prototype chain.
+  uint64_t arrayFastPathParentCacheEpoch_ = 0;
 
   /// Store a key for the function that is executed if a crash occurs.
   /// This key will be unregistered in the destructor.
   const CrashManager::CallbackKey crashCallbackKey_;
 
+#ifndef HERMESVM_DISABLE_CODE_COVERAGE_PROFILER
   /// Pointer to the code coverage profiler.
   const std::unique_ptr<CodeCoverageProfiler> codeCoverageProfiler_;
+#endif
 
   /// Bit flags for async break request reasons.
   enum class AsyncBreakReasonBits : uint8_t {
@@ -1750,8 +1810,8 @@ static_assert(
     "XorPtr must be trivial");
 
 /// Base for a stack allocated container for HermesValues, which are tracked by
-/// the GC. This allows us to reference GC managed values without incurring the
-/// dynamic allocation overhead of GCScope.
+/// the GC. This allows us to reference GC managed values without any dynamic
+/// allocation.
 struct Locals {
   /// Number of trailing values that need to be marked.
   uint32_t numLocals;
@@ -1871,21 +1931,20 @@ class ScopedNativeDepthReducer {
  public:
 #ifdef HERMES_CHECK_NATIVE_STACK
   explicit ScopedNativeDepthReducer(Runtime &runtime)
-      : runtime_(runtime),
-        nativeStackGapOld(runtime.overflowGuard_.nativeStackGap) {
+      : runtime_(runtime), nativeStackGapOld(runtime.nativeStackGap_) {
     // Temporarily reduce the gap to use that headroom for gathering the error.
     // If overflow is detected, the recomputation of the stack bounds will
     // result in no gap for the duration of the ScopedNativeDepthReducer's
     // lifetime.
-    runtime_.overflowGuard_.nativeStackGap = kReducedNativeStackGap;
+    runtime_.nativeStackGap_ = kReducedNativeStackGap;
   }
   ~ScopedNativeDepthReducer() {
     assert(
-        runtime_.overflowGuard_.nativeStackGap == kReducedNativeStackGap &&
+        runtime_.nativeStackGap_ == kReducedNativeStackGap &&
         "ScopedNativeDepthReducer gap was overridden");
-    runtime_.overflowGuard_.nativeStackGap = nativeStackGapOld;
+    runtime_.nativeStackGap_ = nativeStackGapOld;
     // Force the bounds to be recomputed the next time.
-    runtime_.overflowGuard_.clearStackBounds();
+    StackOverflowGuard::clearStackBounds(&runtime_.overflowGuard);
   }
 #else
   explicit ScopedNativeDepthReducer(Runtime &runtime) : runtime_(runtime) {
@@ -2052,8 +2111,8 @@ class ScopedNativeCallFrame {
 
 #ifdef NDEBUG
 
-/// NoAllocScope and NoHandleScope have no impact in release mode (except that
-/// if they are embedded into another struct/class, they will still use space!)
+/// NoAllocScope has no impact in release mode (except that if it is embedded
+/// into another struct/class, it will still use space!)
 class NoAllocScope {
  public:
   explicit NoAllocScope(Runtime &runtime) {}
@@ -2067,18 +2126,7 @@ class NoAllocScope {
  private:
   NoAllocScope() = delete;
 };
-using NoHandleScope = NoAllocScope;
 using NoRJSScope = NoAllocScope;
-
-class NoLeakHandleScope {
- public:
-  explicit NoLeakHandleScope(Runtime &runtime) {}
-
-  NoLeakHandleScope(const NoLeakHandleScope &) = delete;
-  NoLeakHandleScope &operator=(const NoLeakHandleScope &) = delete;
-  NoLeakHandleScope(NoLeakHandleScope &&) = delete;
-  NoLeakHandleScope &operator=(NoLeakHandleScope &&) = delete;
-};
 
 struct NoMutatorScope {
   explicit NoMutatorScope([[maybe_unused]] vm::Runtime &runtime) {}
@@ -2140,15 +2188,6 @@ class BaseNoScope {
   BaseNoScope() = delete;
 };
 
-/// RAII class to temporarily disallow handle creation.
-class NoHandleScope : public BaseNoScope {
- public:
-  explicit NoHandleScope(Runtime &runtime)
-      : BaseNoScope(&runtime.noHandleLevel_) {}
-  using BaseNoScope::BaseNoScope;
-  using BaseNoScope::operator=;
-};
-
 /// RAII class to temporarily disallow allocating cells in the JS heap.
 class NoAllocScope : public BaseNoScope {
  public:
@@ -2164,28 +2203,6 @@ class NoRJSScope : public BaseNoScope {
   explicit NoRJSScope(Runtime &runtime) : BaseNoScope(&runtime.noRJSLevel_) {}
   using BaseNoScope::BaseNoScope;
   using BaseNoScope::operator=;
-};
-
-/// RAII class that ensures all handles allocated during its lifetime are freed
-/// before it is destroyed.
-class NoLeakHandleScope {
-  Runtime &runtime_;
-  size_t handleCount_;
-
- public:
-  explicit NoLeakHandleScope(Runtime &runtime)
-      : runtime_(runtime),
-        handleCount_(runtime_.getTopGCScope()->getHandleCountDbg()) {}
-  ~NoLeakHandleScope() {
-    assert(
-        handleCount_ == runtime_.getTopGCScope()->getHandleCountDbg() &&
-        "Handle leak detected");
-  }
-
-  NoLeakHandleScope(const NoLeakHandleScope &) = delete;
-  NoLeakHandleScope &operator=(const NoLeakHandleScope &) = delete;
-  NoLeakHandleScope(NoLeakHandleScope &&) = delete;
-  NoLeakHandleScope &operator=(NoLeakHandleScope &&) = delete;
 };
 
 /// Asserts no allocation or JS execution when this scope is alive.
@@ -2311,16 +2328,6 @@ inline void Runtime::ttiReached() {
   getHeap().ttiReached();
 }
 
-template <class T>
-inline Handle<T> Runtime::makeHandle(const GCPointer<T> &p) {
-  return Handle<T>(*this, p.get(*this));
-}
-
-template <class T>
-inline MutableHandle<T> Runtime::makeMutableHandle(const GCPointer<T> &p) {
-  return MutableHandle<T>(*this, p.get(*this));
-}
-
 inline StringPrimitive *Runtime::getPredefinedString(
     Predefined::Str predefined) {
   return getStringPrimFromSymbolID(Predefined::getSymbolID(predefined));
@@ -2329,16 +2336,6 @@ inline StringPrimitive *Runtime::getPredefinedString(
 inline StringPrimitive *Runtime::getPredefinedString(
     Predefined::Sym predefined) {
   return getStringPrimFromSymbolID(Predefined::getSymbolID(predefined));
-}
-
-inline Handle<StringPrimitive> Runtime::getPredefinedStringHandle(
-    Predefined::Str predefined) {
-  return makeHandle(getPredefinedString(predefined));
-}
-
-inline Handle<StringPrimitive> Runtime::getPredefinedStringHandle(
-    Predefined::Sym predefined) {
-  return makeHandle(getPredefinedString(predefined));
 }
 
 inline StringPrimitive *Runtime::getStringPrimFromSymbolID(SymbolID id) {
@@ -2470,8 +2467,10 @@ inline llvh::iterator_range<ConstStackFrameIterator> Runtime::getStackFrames()
 };
 
 inline StackOverflowGuard Runtime::getOverflowGuardForRegex() {
+#ifdef HERMES_CHECK_NATIVE_STACK
+  return StackOverflowGuard::nativeStackGuard(nativeStackGap_, overflowGuard);
+#else
   StackOverflowGuard copy = overflowGuard_;
-#ifndef HERMES_CHECK_NATIVE_STACK
   // We should take into account the approximate difference in sizes between the
   // stack size of the interpreter vs the regex executor. The max call depth in
   // use here was calculated using call stack sizes of the interpreter. Since
@@ -2480,12 +2479,16 @@ inline StackOverflowGuard Runtime::getOverflowGuardForRegex() {
   // some number larger than 1.
   constexpr uint32_t kRegexMaxDepthMult = 5;
   copy.maxCallDepth *= kRegexMaxDepthMult;
-#endif
   return copy;
+#endif
 }
 
 inline bool Runtime::isStackOverflowing() {
+#ifdef HERMES_CHECK_NATIVE_STACK
+  return StackOverflowGuard::isOverflowing(&overflowGuard, nativeStackGap_);
+#else
   return overflowGuard_.isOverflowing();
+#endif
 }
 
 inline ExecutionStatus Runtime::setThrownValue(HermesValue value) {

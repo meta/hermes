@@ -1115,6 +1115,9 @@ class CreateFunctionInst : public BaseCreateCallableInst {
          llvh::isa<GeneratorFunction>(code) ||
          llvh::isa<AsyncFunction>(code)) &&
         "Only NormalFunction/GeneratorFunction supported by CreateFunctionInst");
+    // A closure's type is the function's type (object for untyped functions).
+    // Overrides the generic object inherent type from BaseCreateCallableInst.
+    setType(code->getFunctionType());
   }
   explicit CreateFunctionInst(
       const CreateFunctionInst *src,
@@ -3294,6 +3297,59 @@ class BinaryOperatorInst : public Instruction {
   /// its arguments.
   static SideEffect
   getBinarySideEffect(TypeContext &tc, Type leftTy, Type rightTy, ValueKind op);
+};
+
+class ImulInst : public Instruction {
+  ImulInst(const ImulInst &) = delete;
+  void operator=(const ImulInst &) = delete;
+
+ public:
+  enum { LeftIdx, RightIdx };
+
+  explicit ImulInst(Value *left, Value *right)
+      : Instruction(ValueKind::ImulInstKind) {
+    setType(*getInherentTypeImpl());
+    pushOperand(left);
+    pushOperand(right);
+  }
+  explicit ImulInst(const ImulInst *src, llvh::ArrayRef<Value *> operands)
+      : Instruction(src, operands) {}
+
+  /// Math.imul always produces an Int32 number, or throws. Unlike the bitwise
+  /// ops, it never produces BigInt: BigInt operands make ToInt32 throw a
+  /// TypeError instead of coercing.
+  static llvh::Optional<Type> getInherentTypeImpl() {
+    return Type::createInt32();
+  }
+
+  Value *getLeft() const {
+    return getOperand(LeftIdx);
+  }
+  Value *getRight() const {
+    return getOperand(RightIdx);
+  }
+
+  static bool hasOutput() {
+    return true;
+  }
+  static bool isTyped() {
+    return false;
+  }
+
+  SideEffect getSideEffectImpl() const {
+    // Math.imul semantics: ToInt32(left) then ToInt32(right), each of which
+    // may run arbitrary JS (valueOf) and may throw (BigInt/Symbol operands).
+    // When both operands are statically known to be Number, the coercions
+    // are pure conversions with no side effects.
+    if (getLeft()->getType().isNumberType() &&
+        getRight()->getType().isNumberType())
+      return SideEffect{}.setIdempotent();
+    return SideEffect::createExecute();
+  }
+
+  static bool classof(const Value *V) {
+    return V->getKind() == ValueKind::ImulInstKind;
+  }
 };
 
 class CatchInst : public Instruction {
@@ -5865,9 +5921,12 @@ class LoadParentNoTrapsInst : public Instruction {
 
   explicit LoadParentNoTrapsInst(Value *object)
       : Instruction(ValueKind::LoadParentNoTrapsInstKind) {
-    assert(
-        object->getType().isObjectType() &&
-        "object input must be of type object");
+    // Refined object kinds (e.g. classInstance) are also valid object inputs,
+    // but identifying them requires a TypeContext, which is not available in
+    // this constructor. IRBuilder::createLoadParentNoTrapsInst and the
+    // IRVerifier (visitLoadParentNoTrapsInst) check that the input is a subset
+    // of object.
+    assert(!object->getType().isNoType() && "object input must not be NoType");
     setType(*getInherentTypeImpl());
     pushOperand(object);
   }

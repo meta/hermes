@@ -6,10 +6,10 @@
  */
 
 #include "hermes/VM/JIT/Config.h"
-#if HERMESVM_JIT
+#if HERMESVM_JIT_ARM64
+#include "../JitHandlers.h"
 #include "JitEmitter-internal.h"
 #include "JitEmitter.h"
-#include "JitHandlers.h"
 
 namespace hermes::vm::arm64 {
 
@@ -87,28 +87,25 @@ void Emitter::createFunctionEnvironment(FR frRes, uint32_t size) {
 
   a.bind(contLab);
 
-  slowPaths_.push_back(
-      {.slowPathLab = slowPathLab,
-       .contLab = contLab,
-       .frRes = frRes,
-       .hwRes = hwRes,
-       .sizeOrIdx = size,
-       .emittingIP = emittingIP,
-       .emit = [](Emitter &em, SlowPath &sl) {
-         em.comment(
-             "// Slow path: CreateFunctionEnvironment r%u", sl.frRes.index());
-         em.a.bind(sl.slowPathLab);
-         em.a.mov(a64::x0, xRuntime);
-         em.a.mov(a64::x1, xFrame);
-         em.a.mov(a64::w2, sl.sizeOrIdx);
+  slowPaths_.emplace_back(
+      slowPathLab,
+      contLab,
+      emittingIP,
+      [frRes, hwRes, size](Emitter &em, SlowPath &sp) {
+        em.comment(
+            "// Slow path: CreateFunctionEnvironment r%u", frRes.index());
+        em.a.bind(sp.slowPathLab);
+        em.a.mov(a64::x0, xRuntime);
+        em.a.mov(a64::x1, xFrame);
+        em.a.mov(a64::w2, size);
 
-         EMIT_RUNTIME_CALL(
-             em,
-             SHLegacyValue (*)(SHRuntime *, SHLegacyValue *, uint32_t),
-             _sh_ljs_create_function_environment);
-         em.movHWFromHW<false>(sl.hwRes, HWReg::gpX(0));
-         em.a.b(sl.contLab);
-       }});
+        EMIT_RUNTIME_CALL(
+            em,
+            SHLegacyValue (*)(SHRuntime *, SHLegacyValue *, uint32_t),
+            _sh_ljs_create_function_environment);
+        em.movHWFromHW<false>(hwRes, HWReg::gpX(0));
+        em.a.b(sp.contLab);
+      });
 }
 
 void Emitter::createEnvironment(FR frRes, FR frParent, uint32_t size) {
@@ -164,33 +161,29 @@ void Emitter::createEnvironment(FR frRes, FR frParent, uint32_t size) {
 
   a.bind(contLab);
 
-  slowPaths_.push_back(
-      {.slowPathLab = slowPathLab,
-       .contLab = contLab,
-       .frRes = frRes,
-       .frInput1 = frParent,
-       .hwRes = hwRes,
-       .sizeOrIdx = size,
-       .emittingIP = emittingIP,
-       .emit = [](Emitter &em, SlowPath &sl) {
-         em.comment(
-             "// Slow path: CreateEnvironment r%u, r%u",
-             sl.frRes.index(),
-             sl.frInput1.index());
-         em.a.bind(sl.slowPathLab);
+  slowPaths_.emplace_back(
+      slowPathLab,
+      contLab,
+      emittingIP,
+      [frRes, frParent, hwRes, size](Emitter &em, SlowPath &sp) {
+        em.comment(
+            "// Slow path: CreateEnvironment r%u, r%u",
+            frRes.index(),
+            frParent.index());
+        em.a.bind(sp.slowPathLab);
 
-         em.a.mov(a64::x0, xRuntime);
-         em.loadFrameAddr(a64::x1, sl.frInput1);
-         em.a.mov(a64::w2, sl.sizeOrIdx);
+        em.a.mov(a64::x0, xRuntime);
+        em.loadFrameAddr(a64::x1, frParent);
+        em.a.mov(a64::w2, size);
 
-         EMIT_RUNTIME_CALL(
-             em,
-             SHLegacyValue (*)(SHRuntime *, const SHLegacyValue *, uint32_t),
-             _sh_ljs_create_environment);
+        EMIT_RUNTIME_CALL(
+            em,
+            SHLegacyValue (*)(SHRuntime *, const SHLegacyValue *, uint32_t),
+            _sh_ljs_create_environment);
 
-         em.movHWFromHW<false>(sl.hwRes, HWReg::gpX(0));
-         em.a.b(sl.contLab);
-       }});
+        em.movHWFromHW<false>(hwRes, HWReg::gpX(0));
+        em.a.b(sp.contLab);
+      });
 }
 
 void Emitter::getParentEnvironment(FR frRes, uint32_t level) {
@@ -291,7 +284,6 @@ void Emitter::loadFromEnvironment(FR frRes, FR frEnv, uint32_t slot) {
 }
 
 void Emitter::storeToEnvironment(bool np, FR frEnv, uint32_t slot, FR frValue) {
-  // TODO: this should really be inlined!
   comment(
       np ? "// StoreNPToEnvironment r%u, %u, r%u"
          : "// StoreToEnvironment r%u, %u, r%u",
@@ -299,6 +291,62 @@ void Emitter::storeToEnvironment(bool np, FR frEnv, uint32_t slot, FR frValue) {
       slot,
       frValue.index());
 
+#if HERMES_JIT_INLINE_SAFE_STORE
+  // The stores that need no write barrier run inline: of a value that may
+  // be a pointer, one into an Environment in the young generation; of one
+  // that is not, every store but one that overwrites a pointer or a symbol
+  // while the old generation is being marked. Every other store goes, out
+  // of line, to the function's store thunk, which may end in a call to the
+  // runtime: so every FR is synced before the store and no temp survives
+  // it.
+  asmjit::Label slowPathLab = newSlowPathLabel();
+  asmjit::Label contLab = newContLabel();
+  syncAllFRTempExcept({});
+  syncToFrame(frEnv);
+  syncToFrame(frValue);
+
+  HWReg hwEnv = getOrAllocFRInGpX(frEnv, true);
+  HWReg hwValue = getOrAllocFRInGpX(frValue, true);
+  // As in emitPutByIdInlineTier(), these allocs and frees emit no code:
+  // every FR is synced, so they only pick the registers of this sequence.
+  HWReg hwLoc = allocTempGpX();
+  HWReg hwTemp = allocTempGpX();
+  freeReg(hwLoc);
+  freeReg(hwTemp);
+  freeAllFRTempExcept({});
+
+  const a64::GpX xLoc = hwLoc.a64GpX();
+  const a64::GpX xValue = hwValue.a64GpX();
+  // xLoc = the address of the slot.
+  emit_sh_ljs_get_pointer(a, xLoc, hwEnv.a64GpX());
+  size_t ofs =
+      offsetof(SHEnvironment, slots) + sizeof(SHLegacyValue) * (size_t)slot;
+  assert(ofs <= 0xFFFFFF && "slot offset must fit emit_add_imm_u24()");
+  emit_add_imm_u24(a, xLoc, (uint32_t)ofs);
+  if (np) {
+    emitNonPointerStoreOrSlow(xLoc, xValue, slowPathLab);
+  } else {
+    emitYoungTargetOrSlow(xLoc, hwTemp.a64GpX(), slowPathLab);
+    a.str(xValue, a64::Mem(xLoc));
+  }
+  a.bind(contLab);
+
+  slowPaths_.emplace_back(
+      slowPathLab,
+      contLab,
+      emittingIP,
+      [np, frEnv, slot, frValue, xLoc, xValue](Emitter &em, SlowPath &sp) {
+        em.comment(
+            np ? "// Slow path: StoreNPToEnvironment r%u, %u, r%u"
+               : "// Slow path: StoreToEnvironment r%u, %u, r%u",
+            frEnv.index(),
+            slot,
+            frValue.index());
+        em.a.bind(sp.slowPathLab);
+        em.emitStoreHVThunkCall(xLoc, xValue);
+        em.a.b(sp.contLab);
+      });
+#else
   // Here we apply a technique that may be subtle. We have various FRs that we
   // want to load into parameter registers (x0, x1, etc) by value. Some of these
   // FRs may live in the parameter registers we want to use, but some may not.
@@ -336,6 +384,7 @@ void Emitter::storeToEnvironment(bool np, FR frEnv, uint32_t slot, FR frValue) {
         void (*)(SHRuntime *, SHLegacyValue, SHLegacyValue, uint32_t),
         _sh_ljs_store_to_env);
   }
+#endif
 }
 
 void Emitter::createClosure(
@@ -457,4 +506,4 @@ void Emitter::createGenerator(
 }
 
 } // namespace hermes::vm::arm64
-#endif // HERMESVM_JIT
+#endif // HERMESVM_JIT_ARM64

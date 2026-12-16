@@ -72,8 +72,11 @@ void FreelistBuildMeta(const GCCell *cell, Metadata::Builder &mb) {
 GCCell *HadesGC::OldGen::finishAlloc(GCCell *cell, uint32_t sz) {
   // Track the number of allocated bytes in a segment.
   incrementAllocatedBytes(sz);
-  // Write a mark bit so this entry doesn't get free'd by the sweeper.
-  AlignedHeapSegment::setCellMarkBit(cell);
+  // During an OG collection, mark the cell so that marking treats it as live
+  // and the sweeper doesn't free it. Outside of one, OG mark bits are not read
+  // (see concurrentPhase_), so skip the write.
+  if (gc_.concurrentPhase_ != Phase::None)
+    AlignedHeapSegment::setCellMarkBit(cell);
   // Could overwrite the VTable, but the allocator will write a new one in
   // anyway.
   return cell;
@@ -194,6 +197,21 @@ HadesGC::OldGen::FreelistCell *HadesGC::OldGen::removeCellFromFreelist(
   return cell;
 }
 
+void HadesGC::OldGen::prefetchFreelistHead(
+    size_t bucket,
+    const SegmentBucket *segBucket) const {
+  // An empty segBucket has been unlinked from the freelist for bucket, so the
+  // next search will start at the new first SegmentBucket instead.
+  const SegmentBucket *sb = segBucket->head ? segBucket : buckets_[bucket].next;
+  if (!sb)
+    return;
+  // The header of the cell will be read, and then overwritten either by the
+  // allocated object or by the new size when the cell is split, so prefetch it
+  // for writing.
+  LLVM_PREFETCH(
+      sb->head.getNonNull(gc_.getPointerBase()), /*rw*/ 1, /*locality*/ 3);
+}
+
 /* static */
 template <typename CallbackFunction>
 void HadesGC::forAllObjsInSegment(
@@ -307,6 +325,20 @@ class HadesGC::CollectionStats final {
         Clock::now() - beginTime_);
   }
 
+  /// Return the CPU time this thread has used since the current CPU time
+  /// section began. Fall back to the wall-clock time if the thread CPU time is
+  /// unavailable.
+  std::chrono::milliseconds getElapsedCPUTime() {
+    assert(
+        cpuTimeSectionStart_ != Duration{} &&
+        "Must be called inside a CPU time section");
+    const Duration now = oscompat::thread_cpu_time();
+    if (now == Duration::max() || cpuTimeSectionStart_ == Duration::max())
+      return getElapsedTime();
+    return std::chrono::duration_cast<std::chrono::milliseconds>(
+        now - cpuTimeSectionStart_);
+  }
+
   /// Record this amount of CPU time was taken.
   /// Call begin/end in each thread that does work to correctly count CPU time.
   /// NOTE: Can only be used by one thread at a time.
@@ -408,6 +440,59 @@ template <>
   return CompressedPointer::encodeNonNull(a, base);
 }
 
+/// \return true if a cell of kind \p kind may have fields that need to be
+/// updated after the cell is evacuated by a YG collection. Symbols are not
+/// collected by YG collections, so a cell whose only fields are GCSymbolIDs
+/// (or that has no fields) is complete once it has been copied.
+static inline bool needsVisitAfterEvacuation(CellKind kind) {
+  return Metadata::metadataTable[static_cast<size_t>(kind)].hasPointerSlots;
+}
+
+/// Cells of up to this many bytes are copied with a few fixed-size copies
+/// instead of a call to memcpy. Cells are larger when values and pointers take
+/// 8 bytes (HV64) rather than 4 (HV32).
+static constexpr uint32_t kMaxInlineCopySize =
+    sizeof(SmallHermesValue) == 4 ? 64 : 128;
+
+/// Copy \p size bytes from the cell at \p src to the cell at \p dst, which must
+/// not overlap. \p size must be heap aligned. Most cells are small, so copy
+/// those with a few fixed-size copies instead of a call to memcpy.
+static inline void copyCellContents(void *dst, const void *src, uint32_t size) {
+  static_assert(HeapAlign == 8, "The copy below assumes 8 byte alignment");
+  assert(isSizeHeapAligned(size) && "Cell size must be heap aligned");
+  char *const d = static_cast<char *>(dst);
+  const char *const s = static_cast<const char *>(src);
+  // Only expect cells of up to 64 bytes in HV32. In HV64, common cells such as
+  // plain objects are larger.
+  if (kMaxInlineCopySize == 64 ? LLVM_LIKELY(size <= 64) : size <= 64) {
+    if (HadesGC::minAllocationSize() < 16 && LLVM_UNLIKELY(size < 16)) {
+      assert(size == 8 && "Cells are at least 8 bytes");
+      std::memcpy(d, s, 8);
+      return;
+    }
+    // Copy the first and the last 16 bytes, which may overlap, and then the
+    // middle, if any.
+    std::memcpy(d, s, 16);
+    std::memcpy(d + size - 16, s + size - 16, 16);
+    if (size > 32) {
+      std::memcpy(d + 16, s + 16, 16);
+      if (size > 48)
+        std::memcpy(d + 32, s + 32, 16);
+    }
+    return;
+  }
+  if (kMaxInlineCopySize > 64 && LLVM_LIKELY(size <= kMaxInlineCopySize)) {
+    // Copy the first and the last 16 bytes, which may overlap, and then the
+    // 16 byte chunks between them.
+    std::memcpy(d, s, 16);
+    std::memcpy(d + size - 16, s + size - 16, 16);
+    for (uint32_t off = 16; off + 16 < size; off += 16)
+      std::memcpy(d + off, s + off, 16);
+    return;
+  }
+  std::memcpy(d, s, size);
+}
+
 template <bool CompactionEnabled>
 class HadesGC::EvacAcceptor final : public RootAcceptor,
                                     public WeakRootAcceptor {
@@ -415,6 +500,8 @@ class HadesGC::EvacAcceptor final : public RootAcceptor,
   EvacAcceptor(HadesGC &gc, bool doCompaction)
       : gc{gc},
         pointerBase_{gc.getPointerBase()},
+        youngGenStart_{gc.youngGen_.lowLim()},
+        youngGenStartCP_{gc.youngGenCP_},
         isTrackingIDs_{gc.isTrackingIDs()} {
     if constexpr (CompactionEnabled) {
       // If we are compacting, populate the compactee start pointer so we
@@ -422,6 +509,11 @@ class HadesGC::EvacAcceptor final : public RootAcceptor,
       if (doCompaction) {
         compacteeEvacStart = gc.compactee_.start;
         compacteeEvacStartCP = gc.compactee_.startCP;
+      } else {
+        // Otherwise the compaction is still pending: populate the compactee
+        // start pointer so we dirty the cards of pointers into it.
+        compacteeDirtyStart_ = gc.compactee_.start;
+        compacteeDirtyStartCP_ = gc.compactee_.startCP;
       }
     } else {
       assert(!doCompaction && "Compaction is not enabled");
@@ -431,61 +523,26 @@ class HadesGC::EvacAcceptor final : public RootAcceptor,
   ~EvacAcceptor() override {}
 
   inline bool shouldForward(const void *ptr) const {
-    return gc.inYoungGen(ptr) ||
-        (CompactionEnabled &&
-         compacteeEvacStart == FixedSizeHeapSegment::storageStart(ptr));
+    const void *const segStart = FixedSizeHeapSegment::storageStart(ptr);
+    assert(
+        (segStart == youngGenStart_) == gc.inYoungGen(ptr) &&
+        "Cached YG start is stale");
+    return segStart == youngGenStart_ ||
+        (CompactionEnabled && compacteeEvacStart == segStart);
   }
   inline bool shouldForward(CompressedPointer ptr) const {
-    return gc.inYoungGen(ptr) ||
-        (CompactionEnabled && compacteeEvacStartCP == ptr.getSegmentStart());
+    const CompressedPointer segStart = ptr.getSegmentStart();
+    assert(
+        (segStart == youngGenStartCP_) == gc.inYoungGen(ptr) &&
+        "Cached YG start is stale");
+    return segStart == youngGenStartCP_ ||
+        (CompactionEnabled && compacteeEvacStartCP == segStart);
   }
 
   LLVM_NODISCARD GCCell *acceptRoot(GCCell *ptr) {
     if (shouldForward(ptr))
       return forwardCell<GCCell *>(ptr);
     return ptr;
-  }
-
-  LLVM_NODISCARD GCCell *acceptHeap(GCCell *ptr, void *heapLoc) {
-    if (shouldForward(ptr)) {
-      assert(
-          AlignedHeapSegment::getCellMarkBit(ptr) &&
-          "Should only evacuate marked objects.");
-      return forwardCell<GCCell *>(ptr);
-    }
-    if (CompactionEnabled && gc.compactee_.contains(ptr)) {
-      assert(
-          currentCell_ < heapLoc &&
-          heapLoc < (reinterpret_cast<const char *>(currentCell_) +
-                     currentCell_->getAllocatedSizeSlow()) &&
-          "currentCell_ must be set for compaction");
-      // If a compaction is about to take place, dirty the card for any newly
-      // evacuated cells, since the marker may miss them.
-      AlignedHeapSegment::dirtyCardForAddressInLargeObj(currentCell_, heapLoc);
-    }
-    return ptr;
-  }
-
-  LLVM_NODISCARD CompressedPointer
-  acceptHeap(CompressedPointer cptr, void *heapLoc) {
-    if (shouldForward(cptr)) {
-      GCCell *ptr = cptr.getNonNull(pointerBase_);
-      assert(
-          AlignedHeapSegment::getCellMarkBit(ptr) &&
-          "Should only evacuate marked objects.");
-      return forwardCell<CompressedPointer>(ptr);
-    }
-    if (CompactionEnabled && gc.compactee_.contains(cptr)) {
-      assert(
-          currentCell_ < heapLoc &&
-          heapLoc < (reinterpret_cast<const char *>(currentCell_) +
-                     currentCell_->getAllocatedSizeSlow()) &&
-          "currentCell_ must be set for compaction");
-      // If a compaction is about to take place, dirty the card for any newly
-      // evacuated cells, since the marker may miss them.
-      AlignedHeapSegment::dirtyCardForAddressInLargeObj(currentCell_, heapLoc);
-    }
-    return cptr;
   }
 
   template <typename T>
@@ -508,12 +565,19 @@ class HadesGC::EvacAcceptor final : public RootAcceptor,
     HERMES_SLOW_ASSERT(
         gc.inOldGen(newCell) && "Evacuated cell not in the old gen");
     assert(
-        AlignedHeapSegment::getCellMarkBit(newCell) &&
-        "Cell must be marked when it is allocated into the old gen");
+        (gc.concurrentPhase_ == Phase::None ||
+         AlignedHeapSegment::getCellMarkBit(newCell)) &&
+        "Cell must be marked when it is allocated into the old gen during an "
+        "OG collection");
     // Copy the contents of the existing cell over before modifying it.
-    std::memcpy((void *)newCell, cell, cellSize);
+    copyCellContents(newCell, cell, cellSize);
+    HERMES_SLOW_ASSERT(
+        std::memcmp(newCell, cell, cellSize) == 0 &&
+        "Cell contents were copied incorrectly");
     assert(newCell->isValid() && "Cell was copied incorrectly");
     evacuatedBytes_ += cellSize;
+    // Read the kind before the forwarding pointer overwrites the header.
+    const bool needsVisit = needsVisitAfterEvacuation(cell->getKind());
     CopyListCell *const copyCell = static_cast<CopyListCell *>(cell);
     // Set the forwarding pointer in the old spot
     copyCell->setMarkedForwardingPointer(
@@ -521,8 +585,15 @@ class HadesGC::EvacAcceptor final : public RootAcceptor,
     if (isTrackingIDs_) {
       gc.moveObject(cell, cellSize, newCell, cellSize);
     }
-    // Push onto the copied list.
-    push(copyCell);
+    // Push onto the copied list, so that the fields of the new cell are
+    // updated later. A cell without such fields is complete once copied and
+    // never uses its link, so the link can hold its size (see CopyListCell).
+    if (needsVisit)
+      push(copyCell);
+    else if (
+        CompactionEnabled &&
+        compacteeEvacStart == FixedSizeHeapSegment::storageStart(cell))
+      copyCell->size_ = cellSize;
     return convertPtr<T>(pointerBase_, newCell);
   }
 
@@ -531,7 +602,15 @@ class HadesGC::EvacAcceptor final : public RootAcceptor,
   }
 
   void accept(GCPointerBase &ptr) {
-    ptr.setInGC(acceptHeap(ptr, &ptr));
+    // Like the other heap slot accepts, only write to the slot if its cell is
+    // forwarded, since most slots do not change.
+    const CompressedPointer cptr = ptr;
+    if (shouldForward(cptr)) {
+      ptr.setInGC(
+          forwardCell<CompressedPointer>(cptr.getNonNull(pointerBase_)));
+    } else {
+      dirtyCardForCompactee(cptr, &ptr);
+    }
   }
 
   void accept(PinnedHermesValue &hv) override {
@@ -555,18 +634,51 @@ class HadesGC::EvacAcceptor final : public RootAcceptor,
   }
 
   void accept(GCHermesValueBase &hv) {
-    if (hv.isPointer()) {
-      GCCell *forwardedPtr =
-          acceptHeap(static_cast<GCCell *>(hv.getPointer()), &hv);
-      hv.setInGC(hv.updatePointer(forwardedPtr), gc);
+    if (!hv.isPointer())
+      return;
+    GCCell *const ptr = static_cast<GCCell *>(hv.getPointer());
+    if (shouldForward(ptr)) {
+      hv.setInGC(hv.updatePointer(forwardCell<GCCell *>(ptr)), gc);
+    } else {
+      dirtyCardForCompactee(ptr, &hv);
     }
   }
 
   void accept(GCSmallHermesValueBase &hv) {
-    if (hv.isPointer()) {
-      CompressedPointer forwardedPtr = acceptHeap(hv.getPointer(), &hv);
-      hv.setInGC(hv.updatePointer(forwardedPtr), gc);
+#ifdef HERMESVM_BOXED_DOUBLES
+    // Check the segment before the tag. Most values either are not pointers or
+    // point outside the segments being evacuated, and a single comparison of
+    // the pointer bits rejects both. For a value that is not a pointer, these
+    // bits are only compared, never dereferenced.
+    const CompressedPointer cptr = hv.getPointerBitsUnsafe();
+    if (LLVM_LIKELY(!shouldForward(cptr))) {
+      assert(
+          (!hv.isPointer() ||
+           compacteeDirtyContains(cptr) ==
+               (CompactionEnabled && gc.compactee_.contains(cptr))) &&
+          "Cached compactee start is stale");
+      // Only check the tag if the value may point into a compactee that is
+      // not being evacuated.
+      if (CompactionEnabled && LLVM_UNLIKELY(compacteeDirtyContains(cptr)) &&
+          hv.isPointer())
+        dirtyCardForCompactee(cptr, &hv);
+      return;
     }
+    if (LLVM_UNLIKELY(!hv.isPointer()))
+      return;
+#else
+    if (!hv.isPointer())
+      return;
+    const CompressedPointer cptr = hv.getPointer();
+    if (!shouldForward(cptr)) {
+      dirtyCardForCompactee(cptr, &hv);
+      return;
+    }
+#endif
+    hv.setInGC(
+        hv.updatePointer(
+            forwardCell<CompressedPointer>(cptr.getNonNull(pointerBase_))),
+        gc);
   }
 
   void acceptWeak(WeakRootBase &wr) override {
@@ -613,6 +725,8 @@ class HadesGC::EvacAcceptor final : public RootAcceptor,
   // collection.
   void acceptWeakSym(WeakRootSymbolID &ws) override {}
   void accept(const RootSymbolID &sym) override {}
+  // needsVisitAfterEvacuation relies on this doing nothing, and leaves cells
+  // whose only fields are GCSymbolIDs off the copy list.
   void accept(const GCSymbolID &sym) {}
 
   uint64_t evacuatedBytes() const {
@@ -632,6 +746,11 @@ class HadesGC::EvacAcceptor final : public RootAcceptor,
  private:
   HadesGC &gc;
   PointerBase &pointerBase_;
+  /// The start of the YG segment, as a pointer and as a compressed pointer.
+  /// Keeping a copy here saves two dependent loads through gc for every
+  /// visited slot. The YG does not change during a collection.
+  const void *const youngGenStart_;
+  const CompressedPointer youngGenStartCP_;
   const bool isTrackingIDs_;
   uint64_t evacuatedBytes_{0};
 
@@ -643,9 +762,50 @@ class HadesGC::EvacAcceptor final : public RootAcceptor,
   AssignableCompressedPointer compacteeEvacStartCP{
       CompressedPointer::fromRaw(CompacteeState::kInvalidCompacteeStart)};
 
+  /// If a compaction is about to take place, but the compactee is not being
+  /// evacuated, then these are set to gc.compactee_.start and
+  /// gc.compactee_.startCP. This allows us to efficiently check for whether
+  /// we need to dirty the card of a pointer into the compactee.
+  void *compacteeDirtyStart_{
+      reinterpret_cast<void *>(CompacteeState::kInvalidCompacteeStart)};
+  AssignableCompressedPointer compacteeDirtyStartCP_{
+      CompressedPointer::fromRaw(CompacteeState::kInvalidCompacteeStart)};
+
   /// Current GCCell being visited. For heap locations that could be from a
   /// large object, we need this pointer to get the correct card table.
   const GCCell *currentCell_{nullptr};
+
+  /// \return true if \p p points into a compactee that is not being evacuated
+  /// (see compacteeDirtyStart_).
+  bool compacteeDirtyContains(const void *p) const {
+    return compacteeDirtyStart_ == FixedSizeHeapSegment::storageStart(p);
+  }
+  bool compacteeDirtyContains(CompressedPointer p) const {
+    return compacteeDirtyStartCP_ == p.getSegmentStart();
+  }
+
+  /// \p ptr is the value of the slot at \p heapLoc in currentCell_, and is not
+  /// forwarded by this collection. If a compaction is about to take place and
+  /// \p ptr points into the compactee, dirty the card for \p heapLoc for the
+  /// compaction to update it. This is needed both for newly evacuated cells,
+  /// which the marker may miss, and for the slots found by scanDirtyCards,
+  /// which clears each run of cards before scanning it.
+  template <typename PtrT>
+  void dirtyCardForCompactee(PtrT ptr, void *heapLoc) {
+    assert(!shouldForward(ptr) && "Forwarded pointers are updated instead");
+    assert(
+        compacteeDirtyContains(ptr) ==
+            (CompactionEnabled && gc.compactee_.contains(ptr)) &&
+        "Cached compactee start is stale");
+    if (CompactionEnabled && compacteeDirtyContains(ptr)) {
+      assert(
+          currentCell_ < heapLoc &&
+          heapLoc < (reinterpret_cast<const char *>(currentCell_) +
+                     currentCell_->getAllocatedSizeSlow()) &&
+          "currentCell_ must be set for compaction");
+      AlignedHeapSegment::dirtyCardForAddressInLargeObj(currentCell_, heapLoc);
+    }
+  }
 
   void push(CopyListCell *cell) {
     cell->next_ = copyListHead;
@@ -1061,13 +1221,18 @@ class HadesGC::Executor {
 };
 
 bool HadesGC::OldGen::sweepNext(bool backgroundThread) {
+  assert(gc_.gcMutex_ && "gcMutex_ must be held while sweeping.");
+  // Sweeping frees the cells that are not marked, and OG mark bits are only
+  // valid during a collection (see concurrentPhase_).
+  assert(
+      gc_.concurrentPhase_ == Phase::Sweep &&
+      "sweepNext should only be called during sweeping.");
   // Check if there are any more segments to sweep. This could be triggered when
   // OG has zero FixedSizeHeapSegment (but could have JumboHeapSegment).
   if (!sweepIterator_.segNumber) {
     endSweep();
     return false;
   }
-  assert(gc_.gcMutex_ && "gcMutex_ must be held while sweeping.");
 
   sweepIterator_.segNumber--;
 
@@ -1109,7 +1274,12 @@ bool HadesGC::OldGen::sweepNext(bool backgroundThread) {
       // Cannot concurrently trim storage. Technically just checking
       // backgroundThread would suffice, but the kConcurrentGC lets us compile
       // away this check in incremental mode.
-      if (kConcurrentGC && backgroundThread)
+      // Also don't trim during a YG collection: it may complete an OG
+      // collection while evacuating (see OldGen::allocSlow), and its heap walks
+      // (e.g. scanDirtyCardsForSegment, finalizeCompactee) rely on the sizes of
+      // cells not changing. In incremental mode, this also skips trimming in
+      // the sweeps done by yieldToOldGen.
+      if ((kConcurrentGC && backgroundThread) || gc_.ygCollectionStats_)
         continue;
       const uint32_t cellSize = cell->getAllocatedSize();
       const uint32_t trimmedSize =
@@ -1282,12 +1452,13 @@ HadesGC::HadesGC(
       promoteYGToOG_{!gcConfig.getAllocInYoung()},
       revertToYGAtTTI_{gcConfig.getRevertToYGAtTTI()},
       overwriteDeadYGObjects_{gcConfig.getOverwriteDeadYGObjects()},
+      ygSizeByCPUTime_{
+          (vmExperimentFlags & experiments::HadesYGSizeByCPUTime) != 0},
       occupancyTarget_(gcConfig.getOccupancyTarget()),
       ygAverageSurvivalBytes_{/*weight*/ 0.5,
                               /*init*/ kYGInitialSizeFactor *
                                   FixedSizeHeapSegment::maxSize() *
                                   kYGInitialSurvivalRatio} {
-  (void)vmExperimentFlags;
   std::lock_guard<Mutex> lk(gcMutex_);
   crashMgr_->setCustomData("HermesGC", getKindAsStr().c_str());
   // createSegment relies on member variables and should not be called until
@@ -1489,7 +1660,7 @@ void HadesGC::collectWithOptions(
     return;
   }
 
-  std::lock_guard<Mutex> lk = ensureBackgroundTaskPaused();
+  std::unique_lock<Mutex> lk = ensureBackgroundTaskPaused();
   // Major collections should reclaim YG garbage even in promotion mode.
   if (options.type == GCType::Major) {
     promoteYGToOG_ = false;
@@ -1531,6 +1702,12 @@ void HadesGC::waitForCollectionToFinish(std::string cause) {
         /* onMutator */ true,
         /* fromNewCollection */ false);
   }
+}
+
+void HadesGC::clearOldGenMarkBits() {
+  oldGen_.forAllSegments(
+      [](auto &&seg) { seg.markBitArray().reset(); },
+      [](auto &&seg) { seg.markBitArray().reset(); });
 }
 
 void HadesGC::oldGenCollection(std::string cause, bool forceCompaction) {
@@ -1575,10 +1752,9 @@ void HadesGC::oldGenCollection(std::string cause, bool forceCompaction) {
   promoteYGToOG_ = false;
 
   // First, clear any mark bits that were set by a previous collection or
-  // direct-to-OG allocation, they aren't needed anymore.
-  oldGen_.forAllSegments(
-      [](auto &&seg) { seg.markBitArray().reset(); },
-      [](auto &&seg) { seg.markBitArray().reset(); });
+  // direct-to-OG allocation, they aren't needed anymore. OG mark bits are only
+  // maintained from here until the collection ends, see concurrentPhase_.
+  clearOldGenMarkBits();
 
   // Mark phase: discover all pointers that are live.
   // Initialize the marking state.
@@ -1671,19 +1847,29 @@ void HadesGC::collectOGInBackground() {
   });
 }
 
-std::lock_guard<Mutex> HadesGC::pauseBackgroundTask() {
+std::unique_lock<Mutex> HadesGC::pauseBackgroundTask() {
   assert(kConcurrentGC && "Should not be called in incremental mode");
+  // Fast path: if gcMutex_ is free, the background thread is not in the
+  // middle of a step, so there is nothing to pause. It cannot be waiting for
+  // ogPaused_ to be cleared either, since ogPaused_ is only set below and is
+  // always cleared and notified before returning, so no notification is
+  // needed. This path is also taken when this thread already holds gcMutex_,
+  // which is always the case on the background thread. If try_lock fails
+  // spuriously, this just takes the slow path.
+  std::unique_lock<Mutex> lk(gcMutex_, std::try_to_lock);
+  if (lk.owns_lock())
+    return lk;
   assert(!calledByBackgroundThread() && "Must be called from mutator");
   // Signal to the background thread that it should stop and wait on
   // ogPauseCondVar_.
   ogPaused_.store(true, std::memory_order_relaxed);
   // Acquire gcMutex_ as soon as it is released by the background thread.
-  gcMutex_.lock();
+  lk.lock();
   // Signal to the background thread that it may resume. Note that it will just
   // go to wait on gcMutex_, since it is currently held by this thread.
   ogPaused_.store(false, std::memory_order_relaxed);
   ogPauseCondVar_.notify_one();
-  return std::lock_guard(gcMutex_, std::adopt_lock);
+  return lk;
 }
 
 void HadesGC::incrementalCollect(bool backgroundThread) {
@@ -1770,16 +1956,34 @@ void HadesGC::prepareCompactee(bool forceCompaction) {
 void HadesGC::finalizeCompactee() {
   char *stop = compactee_.segment->level();
   char *cur = compactee_.segment->start();
-  PointerBase &base = getPointerBase();
   // Calculate the total number of bytes that were allocated in the compactee at
   // the start of compaction.
   int32_t preAllocated = 0;
   while (cur < stop) {
     auto *cell = reinterpret_cast<GCCell *>(cur);
     if (cell->hasMarkedForwardingPointer()) {
-      auto size = cell->getMarkedForwardingPointer()
-                      .getNonNull(base)
-                      ->getAllocatedSize();
+      // The cell was evacuated, and its size is in place of its link (see
+      // CopyListCell).
+      const uint32_t size = static_cast<CopyListCell *>(cell)->size_;
+      assert(
+          size ==
+              cell->getMarkedForwardingPointer()
+                  .getNonNull(getPointerBase())
+                  ->getAllocatedSize() &&
+          "Wrong size stored in an evacuated compactee cell");
+      // Check the size in release builds too. If it was never stored, this
+      // loop would spin on a null link, or jump past the end of the compactee
+      // or into the middle of a cell, and skip the finalizers of its dead
+      // cells. A link left in next_ is either 0 or encodes a pointer into a
+      // segment, which in HV32 is at least FixedSizeHeapSegment::storageSize(),
+      // since segments are aligned to that size and none is encoded at 0. In
+      // HV64, size_ is only half of the link, so a link left there is not
+      // always caught.
+      if (LLVM_UNLIKELY(
+              size < minAllocationSize() ||
+              size > static_cast<size_t>(stop - cur) ||
+              !isSizeHeapAligned(size)))
+        hermes_fatal("Invalid size in an evacuated compactee cell");
       preAllocated += size;
       cur += size;
     } else {
@@ -1945,6 +2149,9 @@ void HadesGC::completeMarking() {
 void HadesGC::OldGen::freeUnusedJumboSegments() {
   assert(
       gc_.gcMutex_ && "GC mutex must be held when freeing dead jumbo segments");
+  assert(
+      gc_.concurrentPhase_ == Phase::Sweep &&
+      "Dead jumbo segments can only be identified during sweeping.");
   for (auto it = jumboSegments_.begin(); it != jumboSegments_.end();) {
     auto *cell = reinterpret_cast<GCCell *>(it->start());
     if (AlignedHeapSegment::getCellMarkBit(cell)) {
@@ -2046,7 +2253,7 @@ void HadesGC::creditExternalMemory(GCCell *cell, uint32_t sz) {
     auto adj = std::min<size_t>(sz, youngGen_.available());
     youngGen_.setEffectiveEnd(youngGen_.effectiveEnd() - adj);
   } else {
-    std::lock_guard<Mutex> lk{gcMutex_};
+    auto lk = ensureBackgroundTaskPaused();
     oldGen_.creditExternalMemory(sz);
     uint64_t totalBytes = oldGen_.allocatedBytes() + oldGen_.externalBytes();
     if (totalBytes > oldGen_.targetSizeBytes())
@@ -2064,7 +2271,10 @@ void HadesGC::debitExternalMemory(GCCell *cell, uint32_t sz) {
     // of tracking this. We don't expect many debits to not be from finalizers
     // anyway.
   } else {
-    std::lock_guard<Mutex> lk{gcMutex_};
+    // This may be called from a finalizer on the background thread while it
+    // is sweeping, with gcMutex_ already held. ensureBackgroundTaskPaused()
+    // then just locks gcMutex_ again.
+    auto lk = ensureBackgroundTaskPaused();
     oldGen_.debitExternalMemory(sz);
   }
 }
@@ -2199,6 +2409,8 @@ void HadesGC::forAllObjs(const std::function<void(GCCell *)> &callback) {
     // compaction, there might be some objects that are dead, and could
     // potentially have garbage in them. There's no need to check the
     // pointers of those objects.
+    // In Phase::None, only the compactee's mark bits are valid (see
+    // concurrentPhase_), so this is only used for OG segments during Sweep.
     if (AlignedHeapSegment::getCellMarkBit(cell)) {
       callback(cell);
     }
@@ -2563,8 +2775,10 @@ GCCell *HadesGC::OldGen::search(uint32_t sz) {
             "Found an incorrectly sized block in this bucket");
         // Check if the size is large enough that the cell could be split.
         if (cellSize >= sz + minAllocationSize()) {
-          // Remove the free cell from the freelist.
+          // Remove the free cell from the freelist, and prefetch the cell that
+          // is likely to be taken next from this bucket.
           removeCellFromFreelist(prevLoc, bucket, segBucket);
+          prefetchFreelistHead(bucket, segBucket);
           // Split the free cell. In order to avoid initializing
           // soon-to-be-unused values like the size and the next pointer, copy
           // the return path here.
@@ -2590,6 +2804,7 @@ GCCell *HadesGC::OldGen::search(uint32_t sz) {
         } else if (cellSize == sz) {
           // Exact match, take it.
           removeCellFromFreelist(prevLoc, bucket, segBucket);
+          prefetchFreelistHead(bucket, segBucket);
           return finishAlloc(cell, sz);
         }
         // Non-exact matches, or anything just barely too small to fit, will
@@ -2626,15 +2841,25 @@ uint64_t HadesGC::youngGenEvacuateImpl(bool doCompaction) {
   // may be dead, but we still end up evacuating their corresponding value.
   // This is done for simplicity, since it lets us avoid needing to iterate to
   // a fixed point as is done during a full collection.
-  weakMapEntrySlots_.forEach([&acceptor](WeakMapEntrySlot &slot) {
+  // Only the recorded entries can have a value in the YG (see
+  // weakMapEntrySlots_), but any entry can have one in the compactee.
+  auto markMappedValue = [&acceptor](WeakMapEntrySlot &slot) {
     acceptor.accept(slot.mappedValue);
-  });
+  };
+  if (doCompaction)
+    weakMapEntrySlots_.forEach(markMappedValue);
+  else
+    weakMapEntrySlots_.forEachRecorded(markMappedValue);
 
   // Find old-to-young pointers, as they are considered roots for YG
   // collection.
   scanDirtyCards(acceptor, doCompaction);
   // Iterate through the copy list to find new pointers.
   auto &pb = getPointerBase();
+  // The start of the compactee if it is being evacuated. No segment starts at
+  // null.
+  const void *const compacteeEvacStart =
+      doCompaction ? compactee_.start : nullptr;
   while (acceptor.copyListHead) {
     // Pop copyCell from the copy list.
     auto *copyCell = (CopyListCell *)acceptor.copyListHead.getNonNull(pb);
@@ -2652,13 +2877,25 @@ uint64_t HadesGC::youngGenEvacuateImpl(bool doCompaction) {
     // Update the pointers inside the forwarded object, since the old
     // object is only there for the forwarding pointer.
     GCCell *const cell = copyCell->getMarkedForwardingPointer().getNonNull(pb);
+    // copyCell is off the list, so its link can hold its size (see
+    // CopyListCell).
+    if (CompactionEnabled &&
+        FixedSizeHeapSegment::storageStart(copyCell) == compacteeEvacStart)
+      copyCell->size_ = cell->getAllocatedSize();
     acceptor.setCurrentCell(cell);
     markCell(acceptor, cell);
   }
 
   // Mark weak roots. We only need to update the long lived weak roots if we are
-  // evacuating part of the OG.
-  markWeakRoots(acceptor, /*markLongLived*/ doCompaction);
+  // evacuating part of the OG. Similarly, only the recorded weak slots can
+  // point into the YG, but any weak slot can point into the compactee.
+  markWeakRoots(
+      acceptor,
+      /*markLongLived*/ doCompaction,
+      /*onlyRecordedSlots*/ !doCompaction);
+  // No weak slot points into the YG anymore, so the records can be dropped.
+  weakSlots_.clearRecorded();
+  weakMapEntrySlots_.clearRecorded();
 
   return acceptor.evacuatedBytes();
 }
@@ -2681,6 +2918,16 @@ void HadesGC::youngGenCollection(
   checkWellFormed();
   // Check that the card tables are well-formed before the collection.
   verifyCardTable();
+  // Check that the weak slots referring to the YG are recorded.
+  verifyRecordedWeakSlots();
+  if (concurrentPhase_ == Phase::None) {
+    // Outside of an OG collection, OG mark bits are stale (see
+    // concurrentPhase_). Clear them, so that code relying on them would see
+    // every OG object as unmarked and fail in tests, rather than misjudge only
+    // the objects allocated since the last collection. The compactee is not in
+    // oldGen_, so it keeps the marks that the compaction needs.
+    clearOldGenMarkBits();
+  }
 #endif
   assert(
       youngGen().markBitArray().findNextZeroBitFrom(0) ==
@@ -2892,6 +3139,10 @@ bool HadesGC::promoteYoungGenToOldGen() {
   // require a marking pass through all objects.
   // This will also rename the segment in the crash data.
   oldGen_.addSegment(setYoungGen(std::move(newYoungGen.get())));
+  // Everything that was in the YG is now in the OG, so no weak slot points
+  // into the new YG.
+  weakSlots_.clearRecorded();
+  weakMapEntrySlots_.clearRecorded();
 
   return true;
 }
@@ -2940,7 +3191,12 @@ void HadesGC::transferExternalMemoryToOldGen() {
 void HadesGC::updateYoungGenSizeFactor() {
   assert(
       ygSizeFactor_ <= 1.0 && ygSizeFactor_ >= 0.25 && "YG size out of range.");
-  const auto ygDuration = ygCollectionStats_->getElapsedTime().count();
+  // With the HadesYGSizeByCPUTime experiment, use the CPU time of the
+  // collection, so that time spent descheduled doesn't shrink the YG.
+  const auto ygDuration =
+      (ygSizeByCPUTime_ ? ygCollectionStats_->getElapsedCPUTime()
+                        : ygCollectionStats_->getElapsedTime())
+          .count();
   // If the YG collection has taken less than 20% of our budgeted time, increase
   // the size of the YG by 10%.
   if (ygDuration < kTargetMaxPauseMs * 0.2)
@@ -2952,14 +3208,33 @@ void HadesGC::updateYoungGenSizeFactor() {
     ygSizeFactor_ = std::max(ygSizeFactor_ * 0.9, 0.25);
 }
 
+/// Prefetch the memory that is read first when the run of dirty cards
+/// [iBegin, iEnd) of \p seg is scanned: the head of the first object that
+/// extends onto the run, and the first cards of the run.
+static void
+prefetchDirtyCardRun(FixedSizeHeapSegment &seg, size_t iBegin, size_t iEnd) {
+  // The number of cards to prefetch, and the distance between prefetches (a
+  // common cache line size).
+  constexpr size_t kPrefetchCards = 2;
+  constexpr size_t kPrefetchStride = 64;
+  LLVM_PREFETCH(seg.getFirstCellHead(iBegin), 0, 3);
+  const char *const end =
+      seg.cardIndexToAddress(std::min(iEnd, iBegin + kPrefetchCards));
+  for (const char *p = seg.cardIndexToAddress(iBegin); p < end;
+       p += kPrefetchStride) {
+    LLVM_PREFETCH(p, 0, 3);
+  }
+}
+
 template <bool CompactionEnabled>
 void HadesGC::scanDirtyCardsForSegment(
     EvacAcceptor<CompactionEnabled> &acceptor,
-    FixedSizeHeapSegment &seg) {
+    FixedSizeHeapSegment &seg,
+    bool clearScannedCards) {
   // Use level instead of end in case the OG segment is still in bump alloc
   // mode.
   const char *const origSegLevel = seg.level();
-  size_t from = seg.addressToCardIndex(seg.start());
+  const size_t from = seg.addressToCardIndex(seg.start());
   const size_t to = seg.addressToCardIndex(origSegLevel - 1) + 1;
 
   // Do not scan unmarked objects in the OG if we are currently sweeping. We do
@@ -2972,13 +3247,29 @@ void HadesGC::scanDirtyCardsForSegment(
   // 3. If a compaction was completed during this cycle, unmarked objects may
   //    contain references into the now freed compactee. These pointers are not
   //    safe to visit.
+  // In any other phase, unmarked objects may be live: either marking is still
+  // in progress, or the mark bits are stale (see concurrentPhase_).
+  // If an evacuation below finds the OG full and finishes the sweep (see
+  // OldGen::allocSlow), the rest of this segment is still filtered by mark
+  // bits. That is safe: the only live cells left unmarked are the copies made
+  // after that point, which are visited through the copy list.
   const bool visitUnmarked = concurrentPhase_ != Phase::Sweep;
 
-  while (const auto oiBegin = seg.findNextDirtyCard(from, to)) {
-    const auto iBegin = *oiBegin;
-
+  // Return the end of the run of dirty cards that starts at \p iBegin.
+  auto findRunEnd = [&seg, to](size_t iBegin) {
     const auto oiEnd = seg.findNextCleanCard(iBegin, to);
-    const auto iEnd = oiEnd ? *oiEnd : to;
+    return oiEnd ? *oiEnd : to;
+  };
+
+  // Scan the runs of dirty cards in address order. Each run, [*oiNextBegin,
+  // nextEnd), is found before the previous run is scanned, so that its first
+  // object and cards, which are likely cache misses that the hardware
+  // prefetcher cannot predict, can be prefetched in the meantime.
+  OptValue<size_t> oiNextBegin = seg.findNextDirtyCard(from, to);
+  size_t nextEnd = oiNextBegin ? findRunEnd(*oiNextBegin) : to;
+  while (oiNextBegin) {
+    const size_t iBegin = *oiNextBegin;
+    const size_t iEnd = nextEnd;
 
     assert(
         (iEnd == to || !seg.isCardForIndexDirty(iEnd)) &&
@@ -2986,6 +3277,27 @@ void HadesGC::scanDirtyCardsForSegment(
         "end should either be the end of the card table, or the first "
         "non-dirty card after a sequence of dirty cards");
     assert(iBegin < iEnd && "Indices must be apart by at least one");
+
+    // Scanning this run (and clearing its cards, see below) does not change
+    // any card outside of it, so the next run found now is the one that would
+    // be found after scanning this run: write barriers cannot run, the
+    // background thread is blocked on gcMutex_, and the acceptor only dirties
+    // the cards of the slots it visits, which lie in this run.
+    oiNextBegin = seg.findNextDirtyCard(iEnd, to);
+    if (oiNextBegin) {
+      nextEnd = findRunEnd(*oiNextBegin);
+      prefetchDirtyCardRun(seg, *oiNextBegin, nextEnd);
+    }
+    // The exception is an allocation that finds the heap full and finishes
+    // the OG collection on this thread (see OldGen::allocSlow), whose marker
+    // may dirty the cards of pointers into the compactee anywhere. In that
+    // case, find the next run again after scanning this one.
+    const size_t numOldCollectionsBefore = numOldCollections_;
+
+    // The acceptor re-dirties the cards of the slots in this run that point
+    // into the compactee (see scanDirtyCards).
+    if (clearScannedCards)
+      seg.clearCardRange(iBegin, iEnd);
 
     const char *const begin = seg.cardIndexToAddress(iBegin);
     const char *const end = seg.cardIndexToAddress(iEnd);
@@ -3040,14 +3352,22 @@ void HadesGC::scanDirtyCardsForSegment(
       }
     }
 
-    from = iEnd;
+    if (LLVM_UNLIKELY(numOldCollections_ != numOldCollectionsBefore)) {
+      oiNextBegin = seg.findNextDirtyCard(iEnd, to);
+      nextEnd = oiNextBegin ? findRunEnd(*oiNextBegin) : to;
+    }
+    assert(
+        seg.findNextDirtyCard(iEnd, to) == oiNextBegin &&
+        (!oiNextBegin || findRunEnd(*oiNextBegin) == nextEnd) &&
+        "Scanning a run of dirty cards changed the cards after it");
   }
 }
 
 template <bool CompactionEnabled>
 void HadesGC::scanDirtyCardsForSegment(
     EvacAcceptor<CompactionEnabled> &acceptor,
-    JumboHeapSegment &seg) {
+    JumboHeapSegment &seg,
+    bool clearScannedCards) {
   auto *cell = reinterpret_cast<GCCell *>(seg.start());
 
   // If it's Sweep phase and the object is dead, don't scan it. For more
@@ -3078,6 +3398,10 @@ void HadesGC::scanDirtyCardsForSegment(
     const char *const begin = seg.cardIndexToAddress(iBegin);
     const char *const end = seg.cardIndexToAddress(iEnd);
 
+    // As for fixed-size segments, the acceptor re-dirties the cards of the
+    // slots in this run that point into the compactee.
+    if (clearScannedCards)
+      seg.clearCardRange(iBegin, iEnd);
     markCellWithinRange(acceptor, cell, begin, end);
 
     from = iEnd;
@@ -3100,10 +3424,17 @@ void HadesGC::scanDirtyCards(
     // It is safe to hold this reference across a push_back into
     // oldGen_.segments_ since references into a deque are not invalidated.
     FixedSizeHeapSegment &seg = oldGen_.getSegments()[i];
-    scanDirtyCardsForSegment(acceptor, seg);
-    // Do not clear the card table if the OG thread is currently marking to
-    // prepare for a compaction. Note that we should clear the card tables if
-    // the compaction is currently ongoing.
+    // While the OG collection is marking to prepare for a compaction, the
+    // cards of the pointers into the compactee must stay dirty until the
+    // compaction. Rather than keeping all cards dirty, clear each run of dirty
+    // cards right before scanning it: the scan visits every object in the
+    // run, marked or not, and the acceptor re-dirties the card of each slot
+    // that points into the compactee. This keeps old-to-young cards from
+    // accumulating until the compaction, and being scanned by every YG.
+    scanDirtyCardsForSegment(
+        acceptor, seg, /*clearScannedCards*/ preparingCompaction);
+    // Otherwise, including in the compacting YG, clear the whole card table
+    // after scanning it.
     if (!preparingCompaction)
       seg.clearAllCards();
   }
@@ -3113,15 +3444,22 @@ void HadesGC::scanDirtyCards(
     // during a YG collection, so we don't need to worry about that. But in
     // principle, it should still be safe to use reference in that case because
     // jumbo segments are stored in a list instead of vector.
-    scanDirtyCardsForSegment(acceptor, seg);
+    scanDirtyCardsForSegment(
+        acceptor, seg, /*clearScannedCards*/ preparingCompaction);
     if (!preparingCompaction)
       seg.clearAllCards();
   }
 
   // No need to search dirty cards in the compactee segment if it is
   // currently being evacuated, since it will be scanned fully.
-  if (preparingCompaction)
-    scanDirtyCardsForSegment(acceptor, *compactee_.segment);
+  if (preparingCompaction) {
+    scanDirtyCardsForSegment(
+        acceptor, *compactee_.segment, /*clearScannedCards*/ false);
+    // Unlike in the other segments, the cards of the pointers into the
+    // compactee need not stay dirty here: the compaction updates the pointers
+    // in the compactee when it scans the evacuated objects.
+    compactee_.segment->clearAllCards();
+  }
 }
 
 void HadesGC::finalizeYoungGenObjects() {
@@ -3554,8 +3892,8 @@ void HadesGC::checkWellFormed() {
   weakMapEntrySlots_.forEach([](WeakMapEntrySlot &slot) {
     if (slot.mappedValue.isEmpty()) {
       assert(
-          !slot.key ||
-          !slot.owner && "Reachable entry should have not have Empty value.");
+          (!slot.key || !slot.owner) &&
+          "Reachable entry should have not have Empty value.");
     }
   });
 
@@ -3672,6 +4010,58 @@ void HadesGC::verifyCardTable() {
     seg.cardBoundaryTable().verifyBoundaries(seg.start(), seg.level());
   }
   // JumboHeapSegment does not use card boundary table, so don't verify them.
+}
+
+void HadesGC::verifyRecordedWeakSlots() {
+  assert(inGC() && "Must be in GC to call verifyRecordedWeakSlots");
+  /// Determines whether any of the weak roots it accepts points into the YG.
+  struct YoungWeakRootFinder final : public WeakRootAcceptor {
+    HadesGC &gc;
+    bool found{false};
+
+    explicit YoungWeakRootFinder(HadesGC &gc) : gc(gc) {}
+
+    void acceptWeak(WeakRootBase &wr) override {
+      if (wr && gc.inYoungGen(wr.getNoBarrierUnsafe(gc.getPointerBase())))
+        found = true;
+    }
+    void acceptWeak(WeakSmallHermesValue &wshv) override {
+      if (wshv.isPointer() &&
+          gc.inYoungGen(wshv.getPointerNoBarrierUnsafe(gc.getPointerBase())))
+        found = true;
+    }
+    void acceptWeakSym(WeakRootSymbolID &) override {}
+  };
+
+  YoungWeakRootFinder finder{*this};
+  // If records were dropped, YG collections visit every slot of the list.
+  if (!weakSlots_.recordsDropped()) {
+    llvh::DenseSet<const WeakRefSlot *> recorded;
+    weakSlots_.forEachRecorded(
+        [&recorded](WeakRefSlot &slot) { recorded.insert(&slot); });
+    weakSlots_.forEach([&finder, &recorded](WeakRefSlot &slot) {
+      finder.found = false;
+      slot.markWeakRoots(finder);
+      assert(
+          (!finder.found || recorded.count(&slot)) &&
+          "Unrecorded WeakRefSlot refers to the YG");
+    });
+  }
+  if (!weakMapEntrySlots_.recordsDropped()) {
+    llvh::DenseSet<const WeakMapEntrySlot *> recorded;
+    weakMapEntrySlots_.forEachRecorded(
+        [&recorded](WeakMapEntrySlot &slot) { recorded.insert(&slot); });
+    weakMapEntrySlots_.forEach(
+        [this, &finder, &recorded](WeakMapEntrySlot &slot) {
+          // The mapped value is a root for YG collections (see
+          // youngGenEvacuateImpl), not a weak root.
+          finder.found = inYoungGen(slot.mappedValue);
+          slot.markWeakRoots(finder);
+          assert(
+              (!finder.found || recorded.count(&slot)) &&
+              "Unrecorded WeakMapEntrySlot refers to the YG");
+        });
+  }
 }
 
 #endif

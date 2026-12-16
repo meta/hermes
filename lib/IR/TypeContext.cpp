@@ -9,6 +9,7 @@
 #include "hermes/Support/HermesSafeMath.h"
 
 #include "hermes/IR/IR.h"
+#include "hermes/Platform/Unicode/CharacterProperties.h"
 
 #include "llvh/Support/MathExtras.h"
 #include "llvh/Support/raw_ostream.h"
@@ -100,7 +101,7 @@ bool isNumberKind(TypeKind k) {
 }
 
 /// \return true if \p k is a refined object kind that carries payload data.
-[[maybe_unused]] bool isRefinedKind(TypeKind k) {
+bool isRefinedKind(TypeKind k) {
   return k >= TypeKind::_RefinedFirst && k <= TypeKind::_RefinedLast;
 }
 
@@ -154,13 +155,12 @@ bool isNonPtrKind(TypeKind k) {
   }
 }
 
-/// \return true if leaf kind \p a is a subtype of leaf kind \p b.
+/// \return true if non-refined leaf kind \p a is a subtype of \p b.
+/// Refined kinds are handled by TypeContext::isLeafSubtypeById.
 bool isLeafSubtype(TypeKind a, TypeKind b) {
-  // Refined kinds carry payloads and require structural comparison that is
-  // not yet implemented.
-  hermes_assert(
-      !isRefinedKind(a) && !isRefinedKind(b),
-      "refined object kinds not yet supported in subtype check");
+  assert(
+      !isRefinedKind(a) && !isRefinedKind(b) &&
+      "refined kinds are handled by TypeContext::isLeafSubtypeById");
   if (a == b)
     return true;
   // Int32, Uint32, UInt31 are subtypes of Number.
@@ -170,23 +170,11 @@ bool isLeafSubtype(TypeKind a, TypeKind b) {
   // UInt31 is a subtype of both Int32 and Uint32.
   if (a == TypeKind::UInt31 && (b == TypeKind::Int32 || b == TypeKind::Uint32))
     return true;
-  // Object refinements are subtypes of Object.
-  if (b == TypeKind::Object) {
-    switch (a) {
-      case TypeKind::ClassInstance:
-      case TypeKind::Array:
-      case TypeKind::Tuple:
-      case TypeKind::Function:
-      case TypeKind::ExactObject:
-        return true;
-      default:
-        break;
-    }
-  }
   return false;
 }
 
-/// \return true if leaf kinds \p a and \p b have no values in common.
+/// \return true if non-refined leaf kinds \p a and \p b have no values in
+/// common. Refined kinds are handled by TypeContext::areLeafTypesDisjointById.
 bool areLeafKindsDisjoint(TypeKind a, TypeKind b) {
   // If one is a subtype of the other, not disjoint.
   if (isLeafSubtype(a, b) || isLeafSubtype(b, a))
@@ -196,6 +184,24 @@ bool areLeafKindsDisjoint(TypeKind a, TypeKind b) {
     return false;
   // All other pairs of different kinds are disjoint.
   return true;
+}
+
+/// Print the exact-object field name \p name: as is if it is an ASCII
+/// identifier, otherwise as a double-quoted string with backslash escapes
+/// (e.g. a key 'a-b' prints as "a-b").
+void printFieldName(llvh::raw_ostream &OS, llvh::StringRef name) {
+  bool isIdentifier = !name.empty() &&
+      isASCIIIdentifierStart((unsigned char)name.front()) &&
+      llvh::all_of(name.drop_front(), [](char c) {
+        return isASCIIIdentifierContinue((unsigned char)c);
+      });
+  if (isIdentifier) {
+    OS << name;
+    return;
+  }
+  OS << '"';
+  OS.write_escaped(name, /* UseHexEscapes */ true);
+  OS << '"';
 }
 
 /// \return the display name of a leaf kind. Matches the strings used by
@@ -276,6 +282,344 @@ llvh::ArrayRef<Type> TypeContext::getUnionArms(Type t) const {
       typeArrays_.data() + entry.union_.armOffset, entry.union_.armCount);
 }
 
+Type TypeContext::reserveClassInstance(Type superClass) {
+  uint32_t id = entries_.size();
+  TypeEntry e{}; // primMask defaults to kNotMaskable
+  e.kind = TypeKind::ClassInstance;
+  e.classInstance.superClassTypeId = superClass.id_;
+  e.classInstance.className = Identifier{};
+  e.classInstance.fieldOffset = 0;
+  e.classInstance.fieldCount = 0;
+  entries_.push_back(e);
+  return Type{id};
+}
+
+void TypeContext::fillClassInstance(
+    Type t,
+    Identifier className,
+    llvh::ArrayRef<ExactObjectField> fields) {
+  assert(t.id_ < entries_.size() && "Type ID out of range");
+  TypeEntry &e = entries_[t.id_];
+  assert(e.kind == TypeKind::ClassInstance && "Not a ClassInstance entry");
+  // Copy first: fields may point into fieldArrays_, which the append below
+  // can reallocate.
+  llvh::SmallVector<ExactObjectField, 8> copy(fields.begin(), fields.end());
+  e.classInstance.className = className;
+  e.classInstance.fieldOffset = safePossiblyNarrowingCast<uint32_t>(
+      fieldArrays_.size(), "field array offset overflow");
+  e.classInstance.fieldCount =
+      safePossiblyNarrowingCast<uint16_t>(copy.size(), "too many class fields");
+  fieldArrays_.insert(fieldArrays_.end(), copy.begin(), copy.end());
+}
+
+Type TypeContext::createClassInstance(
+    Type superClass,
+    Identifier className,
+    llvh::ArrayRef<ExactObjectField> fields) {
+  Type t = reserveClassInstance(superClass);
+  fillClassInstance(t, className, fields);
+  return t;
+}
+
+Type TypeContext::getClassSuperType(Type t) const {
+  assert(getKind(t) == TypeKind::ClassInstance && "Not a ClassInstance");
+  return Type{entries_[t.id_].classInstance.superClassTypeId};
+}
+
+Identifier TypeContext::getClassName(Type t) const {
+  assert(getKind(t) == TypeKind::ClassInstance && "Not a ClassInstance");
+  return entries_[t.id_].classInstance.className;
+}
+
+llvh::ArrayRef<ExactObjectField> TypeContext::getClassFields(Type t) const {
+  assert(getKind(t) == TypeKind::ClassInstance && "Not a ClassInstance");
+  const auto &ci = entries_[t.id_].classInstance;
+  return llvh::ArrayRef<ExactObjectField>(
+      fieldArrays_.data() + ci.fieldOffset, ci.fieldCount);
+}
+
+Type TypeContext::reserveArray() {
+  uint32_t id = entries_.size();
+  TypeEntry e{}; // primMask defaults to kNotMaskable
+  e.kind = TypeKind::Array;
+  e.array.elemTypeId = kNoTypeId;
+  entries_.push_back(e);
+  return Type{id};
+}
+
+void TypeContext::fillArray(Type t, Type elem) {
+  assert(t.id_ < entries_.size() && "Type ID out of range");
+  TypeEntry &e = entries_[t.id_];
+  assert(e.kind == TypeKind::Array && "not an Array entry");
+  e.array.elemTypeId = elem.id_;
+}
+
+Type TypeContext::createArray(Type elem) {
+  auto it = arrayInternTable_.find(elem.id_);
+  if (it != arrayInternTable_.end())
+    return Type{it->second};
+  Type t = reserveArray();
+  fillArray(t, elem);
+  arrayInternTable_[elem.id_] = t.id_;
+  return t;
+}
+
+Type TypeContext::getArrayElementType(Type t) const {
+  assert(getKind(t) == TypeKind::Array && "not an Array");
+  return Type{entries_[t.id_].array.elemTypeId};
+}
+
+Type TypeContext::reserveTuple() {
+  uint32_t id = entries_.size();
+  TypeEntry e{}; // primMask defaults to kNotMaskable
+  e.kind = TypeKind::Tuple;
+  e.tuple.elemOffset = 0;
+  e.tuple.elemCount = 0;
+  entries_.push_back(e);
+  return Type{id};
+}
+
+void TypeContext::fillTuple(Type t, llvh::ArrayRef<Type> elems) {
+  assert(t.id_ < entries_.size() && "Type ID out of range");
+  TypeEntry &e = entries_[t.id_];
+  assert(e.kind == TypeKind::Tuple && "not a Tuple entry");
+  // Copy first: elems may point into typeArrays_, which the append below can
+  // reallocate.
+  llvh::SmallVector<Type, 8> copy(elems.begin(), elems.end());
+  e.tuple.elemOffset = safePossiblyNarrowingCast<uint32_t>(
+      typeArrays_.size(), "type array offset overflow");
+  e.tuple.elemCount = safePossiblyNarrowingCast<uint16_t>(
+      copy.size(), "too many tuple elements");
+  typeArrays_.insert(typeArrays_.end(), copy.begin(), copy.end());
+}
+
+Type TypeContext::createTuple(llvh::ArrayRef<Type> elems) {
+  TupleInternKey key;
+  for (Type elem : elems)
+    key.elems.push_back(elem.id_);
+
+  auto it = tupleInternTable_.find(key);
+  if (it != tupleInternTable_.end())
+    return Type{it->second};
+
+  Type t = reserveTuple();
+  fillTuple(t, elems);
+  tupleInternTable_[std::move(key)] = t.id_;
+  return t;
+}
+
+llvh::ArrayRef<Type> TypeContext::getTupleElements(Type t) const {
+  assert(getKind(t) == TypeKind::Tuple && "not a Tuple");
+  const auto &tup = entries_[t.id_].tuple;
+  return llvh::ArrayRef<Type>(
+      typeArrays_.data() + tup.elemOffset, tup.elemCount);
+}
+
+Type TypeContext::reserveExactObject() {
+  uint32_t id = entries_.size();
+  TypeEntry e{}; // primMask defaults to kNotMaskable
+  e.kind = TypeKind::ExactObject;
+  e.exactObject.fieldOffset = 0;
+  e.exactObject.fieldCount = 0;
+  entries_.push_back(e);
+  return Type{id};
+}
+
+void TypeContext::fillExactObject(
+    Type t,
+    llvh::ArrayRef<ExactObjectField> fields) {
+  assert(t.id_ < entries_.size() && "Type ID out of range");
+  TypeEntry &e = entries_[t.id_];
+  assert(e.kind == TypeKind::ExactObject && "not an ExactObject entry");
+  // Copy first: fields may point into fieldArrays_, which the append below
+  // can reallocate.
+  llvh::SmallVector<ExactObjectField, 8> copy(fields.begin(), fields.end());
+  e.exactObject.fieldOffset = safePossiblyNarrowingCast<uint32_t>(
+      fieldArrays_.size(), "field array offset overflow");
+  e.exactObject.fieldCount = safePossiblyNarrowingCast<uint16_t>(
+      copy.size(), "too many exact object fields");
+  fieldArrays_.insert(fieldArrays_.end(), copy.begin(), copy.end());
+}
+
+Type TypeContext::createExactObject(llvh::ArrayRef<ExactObjectField> fields) {
+  ExactObjectInternKey key;
+  for (const ExactObjectField &f : fields)
+    key.fields.push_back({f.name, f.type.id_});
+
+  auto it = exactObjectInternTable_.find(key);
+  if (it != exactObjectInternTable_.end())
+    return Type{it->second};
+
+  Type t = reserveExactObject();
+  fillExactObject(t, fields);
+  exactObjectInternTable_[std::move(key)] = t.id_;
+  return t;
+}
+
+llvh::ArrayRef<ExactObjectField> TypeContext::getExactObjectFields(
+    Type t) const {
+  assert(getKind(t) == TypeKind::ExactObject && "not an ExactObject");
+  const auto &obj = entries_[t.id_].exactObject;
+  return llvh::ArrayRef<ExactObjectField>(
+      fieldArrays_.data() + obj.fieldOffset, obj.fieldCount);
+}
+
+Type TypeContext::reserveFunction() {
+  uint32_t id = entries_.size();
+  TypeEntry e{}; // primMask defaults to kNotMaskable
+  e.kind = TypeKind::Function;
+  e.function.returnTypeId = kNoTypeId;
+  e.function.thisTypeId = kNoTypeId;
+  e.function.restTypeId = kNoTypeId;
+  e.function.paramOffset = 0;
+  e.function.paramCount = 0;
+  e.function.isAsync = false;
+  e.function.isGenerator = false;
+  entries_.push_back(e);
+  return Type{id};
+}
+
+void TypeContext::fillFunction(
+    Type t,
+    Type ret,
+    Type thisTy,
+    Type restTy,
+    llvh::ArrayRef<FunctionParam> params,
+    bool isAsync,
+    bool isGenerator) {
+  assert(t.id_ < entries_.size() && "Type ID out of range");
+  TypeEntry &e = entries_[t.id_];
+  assert(e.kind == TypeKind::Function && "not a Function entry");
+  // Copy first: params may point into paramArrays_, which the append below
+  // can reallocate.
+  llvh::SmallVector<FunctionParam, 8> copy(params.begin(), params.end());
+  e.function.returnTypeId = ret.id_;
+  e.function.thisTypeId = thisTy.id_;
+  e.function.restTypeId = restTy.id_;
+  e.function.paramOffset = safePossiblyNarrowingCast<uint32_t>(
+      paramArrays_.size(), "param array offset overflow");
+  e.function.paramCount =
+      safePossiblyNarrowingCast<uint16_t>(copy.size(), "too many params");
+  e.function.isAsync = isAsync;
+  e.function.isGenerator = isGenerator;
+  paramArrays_.insert(paramArrays_.end(), copy.begin(), copy.end());
+}
+
+Type TypeContext::createFunction(
+    Type ret,
+    Type thisTy,
+    Type restTy,
+    llvh::ArrayRef<FunctionParam> params,
+    bool isAsync,
+    bool isGenerator) {
+  FunctionInternKey key;
+  key.returnTypeId = ret.id_;
+  key.thisTypeId = thisTy.id_;
+  key.restTypeId = restTy.id_;
+  key.isAsync = isAsync;
+  key.isGenerator = isGenerator;
+  key.params.assign(params.begin(), params.end());
+
+  auto it = functionInternTable_.find(key);
+  if (it != functionInternTable_.end())
+    return Type{it->second};
+
+  Type t = reserveFunction();
+  fillFunction(t, ret, thisTy, restTy, params, isAsync, isGenerator);
+  functionInternTable_[std::move(key)] = t.id_;
+  return t;
+}
+
+Type TypeContext::getFunctionReturn(Type t) const {
+  assert(getKind(t) == TypeKind::Function && "not a Function");
+  return Type{entries_[t.id_].function.returnTypeId};
+}
+
+Type TypeContext::getFunctionThis(Type t) const {
+  assert(getKind(t) == TypeKind::Function && "not a Function");
+  return Type{entries_[t.id_].function.thisTypeId};
+}
+
+Type TypeContext::getFunctionRest(Type t) const {
+  assert(getKind(t) == TypeKind::Function && "not a Function");
+  return Type{entries_[t.id_].function.restTypeId};
+}
+
+llvh::ArrayRef<FunctionParam> TypeContext::getFunctionParams(Type t) const {
+  assert(getKind(t) == TypeKind::Function && "not a Function");
+  const auto &fn = entries_[t.id_].function;
+  return llvh::ArrayRef<FunctionParam>(
+      paramArrays_.data() + fn.paramOffset, fn.paramCount);
+}
+
+bool TypeContext::getFunctionIsAsync(Type t) const {
+  assert(getKind(t) == TypeKind::Function && "not a Function");
+  return entries_[t.id_].function.isAsync;
+}
+
+bool TypeContext::getFunctionIsGenerator(Type t) const {
+  assert(getKind(t) == TypeKind::Function && "not a Function");
+  return entries_[t.id_].function.isGenerator;
+}
+
+bool TypeContext::isSubclass(Type a, Type b) const {
+  assert(getKind(a) == TypeKind::ClassInstance && "a is not a class");
+  assert(getKind(b) == TypeKind::ClassInstance && "b is not a class");
+  uint32_t cur = a.id_;
+  while (cur != kNoTypeId) {
+    if (cur == b.id_)
+      return true;
+    if (entries_[cur].kind != TypeKind::ClassInstance)
+      break;
+    cur = entries_[cur].classInstance.superClassTypeId;
+  }
+  return false;
+}
+
+bool TypeContext::isLeafSubtypeById(uint32_t a, uint32_t b) const {
+  if (a == b)
+    return true;
+  TypeKind ak = entries_[a].kind;
+  TypeKind bk = entries_[b].kind;
+  if (isRefinedKind(ak) || isRefinedKind(bk)) {
+    // Every refinement is a subtype of unrefined Object.
+    if (isRefinedKind(ak) && bk == TypeKind::Object)
+      return true;
+    // Nominal class subtyping via the superclass chain.
+    if (ak == TypeKind::ClassInstance && bk == TypeKind::ClassInstance)
+      return isSubclass(Type{a}, Type{b});
+    // Shallow model (D4): all other refined relationships -- different
+    // categories, distinct structural types, refined vs primitive -- are not
+    // subtypes. Factored here so deep structural subtyping can be added later
+    // without touching call sites.
+    return false;
+  }
+  return isLeafSubtype(ak, bk);
+}
+
+bool TypeContext::areLeafTypesDisjointById(uint32_t a, uint32_t b) const {
+  TypeKind ak = entries_[a].kind;
+  TypeKind bk = entries_[b].kind;
+  if (isRefinedKind(ak) || isRefinedKind(bk)) {
+    // Subtype either way => overlap.
+    if (isLeafSubtypeById(a, b) || isLeafSubtypeById(b, a))
+      return false;
+    // Two classes with no inheritance relation are disjoint.
+    if (ak == TypeKind::ClassInstance && bk == TypeKind::ClassInstance)
+      return true;
+    // Exactly one is refined: disjoint unless the other is Object (which the
+    // subtype check above already resolved as overlap).
+    if (isRefinedKind(ak) != isRefinedKind(bk)) {
+      TypeKind other = isRefinedKind(ak) ? bk : ak;
+      return other != TypeKind::Object;
+    }
+    // Two distinct structural refined types (or class vs structural):
+    // conservatively NOT disjoint (D5).
+    return false;
+  }
+  return areLeafKindsDisjoint(ak, bk);
+}
+
 bool TypeContext::isNoType(Type t) const {
   return entries_[t.id_].kind == TypeKind::NoType;
 }
@@ -332,9 +676,85 @@ TypeKind TypeContext::getFirstKind(Type t) const {
   return entries_[arms[0].id_].kind;
 }
 
-void TypeContext::print(llvh::raw_ostream &OS, Type t) const {
-  assert(t.id_ < entries_.size() && "Type ID out of range");
-  const auto &entry = entries_[t.id_];
+void TypeContext::printLeaf(
+    llvh::raw_ostream &OS,
+    uint32_t id,
+    llvh::SmallVectorImpl<uint32_t> &enclosing) const {
+  TypeKind k = entries_[id].kind;
+  if (k == TypeKind::ClassInstance) {
+    OS << "classInstance(";
+    Identifier name = entries_[id].classInstance.className;
+    if (name.isValid())
+      OS << name.str();
+    OS << ')';
+    return;
+  }
+  if (k == TypeKind::Array || k == TypeKind::Function || k == TypeKind::Tuple ||
+      k == TypeKind::ExactObject) {
+    // A type already being printed closes a cycle: print a back-reference to
+    // it, counting enclosing structural types from the innermost one.
+    auto it = std::find(enclosing.rbegin(), enclosing.rend(), id);
+    if (it != enclosing.rend()) {
+      OS << '^' << (it - enclosing.rbegin()) + 1;
+      return;
+    }
+    enclosing.push_back(id);
+    OS << kindName(k) << '(';
+    printStructuralPayload(OS, id, enclosing);
+    OS << ')';
+    enclosing.pop_back();
+    return;
+  }
+  OS << kindName(k);
+}
+
+void TypeContext::printStructuralPayload(
+    llvh::raw_ostream &OS,
+    uint32_t id,
+    llvh::SmallVectorImpl<uint32_t> &enclosing) const {
+  const TypeEntry &entry = entries_[id];
+  switch (entry.kind) {
+    case TypeKind::Array:
+      printType(OS, entry.array.elemTypeId, enclosing);
+      return;
+    case TypeKind::Function:
+      printType(OS, entry.function.returnTypeId, enclosing);
+      return;
+    case TypeKind::Tuple: {
+      bool first = true;
+      for (Type elem : getTupleElements(Type{id})) {
+        if (!first)
+          OS << ", ";
+        first = false;
+        printType(OS, elem.id_, enclosing);
+      }
+      return;
+    }
+    case TypeKind::ExactObject: {
+      bool first = true;
+      for (const ExactObjectField &field : getExactObjectFields(Type{id})) {
+        if (!first)
+          OS << ", ";
+        first = false;
+        if (field.name.isValid())
+          printFieldName(OS, field.name.str());
+        OS << ": ";
+        printType(OS, field.type.id_, enclosing);
+      }
+      return;
+    }
+    default:
+      llvm_unreachable("not a structural refined kind");
+  }
+}
+
+void TypeContext::printType(
+    llvh::raw_ostream &OS,
+    uint32_t id,
+    llvh::SmallVectorImpl<uint32_t> &enclosing) const {
+  assert(id < entries_.size() && "Type ID out of range");
+  Type t{id};
+  const auto &entry = entries_[id];
 
   if (entry.kind == TypeKind::NoType) {
     OS << "notype";
@@ -342,7 +762,7 @@ void TypeContext::print(llvh::raw_ostream &OS, Type t) const {
   }
 
   if (entry.kind != TypeKind::Union) {
-    OS << kindName(entry.kind);
+    printLeaf(OS, id, enclosing);
     return;
   }
 
@@ -352,11 +772,11 @@ void TypeContext::print(llvh::raw_ostream &OS, Type t) const {
     OS << "any";
     auto arms = getUnionArms(t);
     for (Type arm : arms) {
-      TypeKind k = entries_[arm.id_].kind;
       // Skip kinds that are part of AnyType.
       if (isSubsetOf(arm, Type{kAnyTypeId}))
         continue;
-      OS << '|' << kindName(k);
+      OS << '|';
+      printLeaf(OS, arm.id_, enclosing);
     }
     return;
   }
@@ -366,8 +786,13 @@ void TypeContext::print(llvh::raw_ostream &OS, Type t) const {
   for (size_t i = 0; i < arms.size(); ++i) {
     if (i != 0)
       OS << '|';
-    OS << kindName(entries_[arms[i].id_].kind);
+    printLeaf(OS, arms[i].id_, enclosing);
   }
+}
+
+void TypeContext::print(llvh::raw_ostream &OS, Type t) const {
+  llvh::SmallVector<uint32_t, 8> enclosing;
+  printType(OS, t.id_, enclosing);
 }
 
 bool TypeContext::isKnownPrimitiveType(Type t) const {
@@ -577,8 +1002,8 @@ bool TypeContext::isSubsetOf(Type a, Type b) const {
     return false;
   }
 
-  // Both leaf types.
-  return isLeafSubtype(aKind, bKind);
+  // Both leaf types (id-aware: distinguishes nominal classes).
+  return isLeafSubtypeById(a.id_, b.id_);
 }
 
 bool TypeContext::areDisjoint(Type a, Type b) const {
@@ -616,8 +1041,8 @@ bool TypeContext::areDisjoint(Type a, Type b) const {
     return true;
   }
 
-  // Both leaf types.
-  return areLeafKindsDisjoint(aKind, bKind);
+  // Both leaf types (id-aware, conservative for refined kinds).
+  return areLeafTypesDisjointById(a.id_, b.id_);
 }
 
 uint32_t TypeContext::createUnionImpl(uint32_t a, uint32_t b) {
@@ -638,9 +1063,8 @@ uint32_t TypeContext::createUnionImpl(uint32_t a, uint32_t b) {
   // Remove cross-subsumed arms. Arms within each input are already
   // canonical (no internal subsumption), so we only check across inputs.
   auto isSubsumedBy = [this](uint32_t id, llvh::ArrayRef<uint32_t> others) {
-    TypeKind k = entries_[id].kind;
     for (uint32_t o : others) {
-      if (o != id && isLeafSubtype(k, entries_[o].kind))
+      if (o != id && isLeafSubtypeById(id, o))
         return true;
     }
     return false;
@@ -719,9 +1143,9 @@ uint32_t TypeContext::intersectLeafTy(uint32_t a, uint32_t b) const {
   TypeKind bKind = entries_[b].kind;
   assert(aKind != TypeKind::Union && bKind != TypeKind::Union);
 
-  if (isLeafSubtype(aKind, bKind))
+  if (isLeafSubtypeById(a, b))
     return a;
-  if (isLeafSubtype(bKind, aKind))
+  if (isLeafSubtypeById(b, a))
     return b;
 
   // The only non-subset overlap in the number family is Int32 ∩ Uint32 =
@@ -729,7 +1153,18 @@ uint32_t TypeContext::intersectLeafTy(uint32_t a, uint32_t b) const {
   // above.
   if (isNumberKind(aKind) && isNumberKind(bKind))
     return kUInt31Id;
-  return kNoTypeId;
+  if (areLeafTypesDisjointById(a, b))
+    return kNoTypeId;
+
+  // The leaves overlap, but neither contains the other: two distinct
+  // structural refined types, or a class and a structural refined type (D5).
+  // Their exact meet is not expressible in the shallow model (D4), and NoType
+  // would claim that no value has both types. Return a, which contains the
+  // meet (D9). This makes the result a subtype of a but not necessarily of b.
+  assert(
+      isRefinedKind(aKind) && isRefinedKind(bKind) &&
+      "only refined leaves can overlap without a subtype relation");
+  return a;
 }
 
 uint32_t TypeContext::createUnionFromLeafArms(llvh::ArrayRef<uint32_t> arms) {
@@ -750,12 +1185,11 @@ uint32_t TypeContext::createUnionFromLeafArms(llvh::ArrayRef<uint32_t> arms) {
   llvh::SmallVector<uint32_t, 16> filtered;
   filtered.reserve(normalized.size());
   for (size_t i = 0; i < normalized.size(); ++i) {
-    TypeKind candidate = entries_[normalized[i]].kind;
     bool subsumed = false;
     for (size_t j = 0; j < normalized.size(); ++j) {
       if (i == j)
         continue;
-      if (isLeafSubtype(candidate, entries_[normalized[j]].kind)) {
+      if (isLeafSubtypeById(normalized[i], normalized[j])) {
         subsumed = true;
         break;
       }
@@ -856,6 +1290,13 @@ Type TypeContext::intersectTy(Type a, Type b) {
   if (aKind != TypeKind::Union && bKind != TypeKind::Union)
     return Type{intersectLeafTy(a.id_, b.id_)};
 
+  // If b is a subset of a, b is the exact meet (D9). The arm-by-arm meet
+  // below would not find it when an arm of a overlaps an arm of b without a
+  // subtype relation: that arm of a is kept, as in
+  // (array(number)|function(number)) ∩ array(number).
+  if (isSubsetOf(b, a))
+    return b;
+
   llvh::SmallVector<uint32_t, 16> intersections;
 
   if (aKind == TypeKind::Union && bKind == TypeKind::Union) {
@@ -872,11 +1313,14 @@ Type TypeContext::intersectTy(Type a, Type b) {
     return Type{createUnionFromLeafArms(intersections)};
   }
 
+  // Exactly one operand is a union. Keep a's leaves first in every
+  // intersectLeafTy call, so the result stays a subtype of a (D9).
   auto unionArms = aKind == TypeKind::Union ? getUnionArms(a) : getUnionArms(b);
-  uint32_t leaf = aKind == TypeKind::Union ? b.id_ : a.id_;
   intersections.reserve(unionArms.size());
   for (Type arm : unionArms) {
-    uint32_t intersection = intersectLeafTy(arm.id_, leaf);
+    uint32_t intersection = aKind == TypeKind::Union
+        ? intersectLeafTy(arm.id_, b.id_)
+        : intersectLeafTy(a.id_, arm.id_);
     if (intersection != kNoTypeId)
       intersections.push_back(intersection);
   }

@@ -378,6 +378,19 @@ class RegisterAllocator {
       llvh::DenseMap<Instruction *, Instruction *> &map,
       llvh::ArrayRef<BasicBlock *> order);
 
+  /// \returns true if the coalesced intervals rooted at \p a and \p b
+  /// cannot share a register: two of their members, whose own intervals before
+  /// coalescing are in \p ownInterval, are live at the same time and do not
+  /// copy the same value. Also returns true, conservatively, when the members
+  /// would form more than 256 pairs to check. \p members maps each root to the
+  /// other members of its interval.
+  bool coalescedIntervalsInterfere(
+      Instruction *a,
+      Instruction *b,
+      const llvh::DenseMap<Instruction *, llvh::SmallVector<Instruction *, 4>>
+          &members,
+      llvh::ArrayRef<Interval> ownInterval);
+
  protected:
   /// Keeps track of the already allocated values.
   llvh::DenseMap<Value *, Register> allocated{};
@@ -446,10 +459,6 @@ class RegisterAllocator {
 
   /// Performs target specific lowering for \p I.
   virtual void handleInstruction(Instruction *I) {}
-
-  /// Lower the PHI nodes in the program into a sequence of MOVs in the
-  /// predecessor blocks.
-  void lowerPhis(llvh::ArrayRef<BasicBlock *> order);
 
   /// Allocate the registers for the instructions in the function. The order of
   /// the block needs to match the order which we'll use for instruction

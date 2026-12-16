@@ -15,6 +15,7 @@
 #include "hermes/BCGen/HBC/SimpleBytecodeBuilder.h"
 #include "hermes/FrontEndDefs/Builtins.h"
 #include "hermes/Platform/Logging.h"
+#include "hermes/Regex/Executor.h"
 #include "hermes/Support/MemoryBuffer.h"
 #include "hermes/Support/OSCompat.h"
 #include "hermes/Support/PerfSection.h"
@@ -37,7 +38,9 @@
 #include "hermes/VM/JSProxy.h"
 #include "hermes/VM/Operations.h"
 #include "hermes/VM/PredefinedStringIDs.h"
+#ifndef HERMESVM_DISABLE_CODE_COVERAGE_PROFILER
 #include "hermes/VM/Profiler/CodeCoverageProfiler.h"
+#endif
 #include "hermes/VM/Profiler/SamplingProfiler.h"
 #include "hermes/VM/StackFrame-inline.h"
 #include "hermes/VM/StackTracesTree.h"
@@ -237,9 +240,13 @@ ExecutionStatus Runtime::putNamedThrowOnError(
     JSObject::setNamedSlotValueUnsafe(*obj, *this, desc.slot, shv);
     return ExecutionStatus::RETURNED;
   }
-  Handle<> value = makeHandle(shv.unboxToHV(*this));
+  struct : public Locals {
+    PinnedValue<> value;
+  } lv;
+  LocalsRAII lraii(*this, &lv);
+  lv.value = shv.unboxToHV(*this);
   return JSObject::putNamed_RJS(
-             obj, *this, sym, value, PropOpFlags().plusThrowOnError())
+             obj, *this, sym, lv.value, PropOpFlags().plusThrowOnError())
       .getStatus();
 }
 
@@ -256,6 +263,7 @@ RuntimeBase::RuntimeBase() {
   stackPointer = nullptr;
   currentFrame = nullptr;
   shLocals = nullptr;
+  sh_overflow_guard_clear(&overflowGuard);
 }
 
 void RuntimeBase::registerHeapSegment(unsigned idx, void *lowLim) {
@@ -309,11 +317,10 @@ Runtime::Runtime(
       jsLibStorage_(createJSLibStorage()),
       crashMgr_(runtimeConfig.getCrashMgr()),
 #ifdef HERMES_CHECK_NATIVE_STACK
-      overflowGuard_(
-          StackOverflowGuard::nativeStackGuard(
-              std::max(
-                  runtimeConfig.getNativeStackGap(),
-                  kMinSupportedNativeStackGap))),
+      nativeStackGap_(
+          std::max(
+              runtimeConfig.getNativeStackGap(),
+              kMinSupportedNativeStackGap)),
 #else
       overflowGuard_(
           StackOverflowGuard::depthCounterGuard(
@@ -324,7 +331,9 @@ Runtime::Runtime(
               checkedCalloc(BuiltinMethod::_count, sizeof(Callable *)))),
       crashCallbackKey_(
           crashMgr_->registerCallback([this](int fd) { crashCallback(fd); })),
+#ifndef HERMESVM_DISABLE_CODE_COVERAGE_PROFILER
       codeCoverageProfiler_(std::make_unique<CodeCoverageProfiler>(*this)),
+#endif
       gcEventCallback_(runtimeConfig.getGCConfig().getCallback()) {
   hermes_assert(
       runtimeConfig.getMicrotaskQueue(),
@@ -403,7 +412,10 @@ Runtime::Runtime(
   strForSymbolNoDescription = vmcast<StringPrimitive>(ignoreAllocationFailure(
       StringPrimitive::createLongLived(*this, ASCIIRef("", (size_t)0))));
 
-  GCScope scope(*this);
+  struct : public Locals {
+    PinnedValue<JSObject> jsBuiltinsObj;
+  } lv;
+  LocalsRAII lraii(*this, &lv);
 
   // Explicitly initialize the specialCodeBlockRuntimeModule_ without CJS
   // modules.
@@ -464,19 +476,27 @@ Runtime::Runtime(
 
   symbolRegistry_.init(*this);
 
+#ifndef HERMESVM_DISABLE_CODE_COVERAGE_PROFILER
   codeCoverageProfiler_->disable();
+#endif
   // FIXME: temporarily disable JIT for internal bytecode
   jitContext_.setEnabled(false);
   // Execute our internal bytecode.
-  auto jsBuiltinsObj = runInternalJavaScript();
+  lv.jsBuiltinsObj = runInternalJavaScript();
   jitContext_.setEnabled(runtimeConfig.getEnableJIT());
   jitContext_.setForceJIT(runtimeConfig.getForceJIT());
   jitContext_.setDefaultExecThreshold(runtimeConfig.getJITThreshold());
   jitContext_.setMemoryLimit(runtimeConfig.getJITMemoryLimit());
+  jitContext_.setMaxRecompiles(
+      std::min<uint32_t>(runtimeConfig.getJITMaxRecompiles(), 255));
+  jitContext_.setRecompileDeclineThreshold(
+      std::max<uint32_t>(runtimeConfig.getJITRecompileThreshold(), 1));
+#ifndef HERMESVM_DISABLE_CODE_COVERAGE_PROFILER
   codeCoverageProfiler_->restore();
+#endif
 
   // Populate JS builtins returned from internal bytecode to the builtins table.
-  initJSBuiltins(jsBuiltinsObj);
+  initJSBuiltins(lv.jsBuiltinsObj);
 
 #if HERMESVM_SAMPLING_PROFILER_AVAILABLE
   if (runtimeConfig.getEnableSampleProfiling())
@@ -706,13 +726,6 @@ void Runtime::markRoots(RootAcceptorWithNames &acceptor, bool markLongLived) {
   }
 
   {
-    MarkRootsPhaseTimer timer(*this, RootAcceptor::Section::GCScopes);
-    acceptor.beginRootSection(RootAcceptor::Section::GCScopes);
-    markGCScopes(acceptor);
-    acceptor.endRootSection();
-  }
-
-  {
     MarkRootsPhaseTimer timer(*this, RootAcceptor::Section::SymbolRegistry);
     acceptor.beginRootSection(RootAcceptor::Section::SymbolRegistry);
     symbolRegistry_.markRoots(acceptor);
@@ -729,6 +742,7 @@ void Runtime::markRoots(RootAcceptorWithNames &acceptor, bool markLongLived) {
   }
 #endif
 
+#ifndef HERMESVM_DISABLE_CODE_COVERAGE_PROFILER
   {
     MarkRootsPhaseTimer timer(
         *this, RootAcceptor::Section::CodeCoverageProfiler);
@@ -738,6 +752,7 @@ void Runtime::markRoots(RootAcceptorWithNames &acceptor, bool markLongLived) {
     }
     acceptor.endRootSection();
   }
+#endif
 
   {
     MarkRootsPhaseTimer timer(*this, RootAcceptor::Section::Serialization);
@@ -782,6 +797,13 @@ void Runtime::markWeakRoots(WeakRootAcceptor &acceptor, bool markLongLived) {
           "negMatchClazz is always zero for non-JS code property cache");
       acceptor.acceptWeak(entry.clazz);
     }
+    computedPropertyCache_.markWeakRoots(acceptor);
+  }
+  // The RegExp flags fast path cache refers to cells which may not be
+  // long-lived, so it is updated on every collection.
+  acceptor.acceptWeak(regExpFlagsFastPathCache_.protoClazz);
+  for (auto &accessor : regExpFlagsFastPathCache_.accessors) {
+    acceptor.acceptWeak(accessor);
   }
   for (auto &registry : finalizationRegistries_) {
     acceptor.acceptWeak(registry);
@@ -1184,12 +1206,22 @@ CallResult<HermesValue> Runtime::runBytecode(
     }
   }
 
-  GCScope scope(*this);
+  struct : public Locals {
+    PinnedValue<Domain> domain;
+    PinnedValue<StringPrimitive> str;
+    PinnedValue<RequireContext> requireContext;
+  } lv;
+  LocalsRAII lraii(*this, &lv);
 
-  Handle<Domain> domain = makeHandle(Domain::create(*this));
+  lv.domain = Domain::create(*this);
 
   auto runtimeModuleRes = RuntimeModule::create(
-      *this, domain, allocateScriptId(), std::move(bytecode), flags, sourceURL);
+      *this,
+      lv.domain,
+      allocateScriptId(),
+      std::move(bytecode),
+      flags,
+      sourceURL);
   if (LLVM_UNLIKELY(runtimeModuleRes == ExecutionStatus::EXCEPTION)) {
     return ExecutionStatus::EXCEPTION;
   }
@@ -1202,27 +1234,28 @@ CallResult<HermesValue> Runtime::runBytecode(
 #endif
 
   if (runtimeModule->hasCJSModules()) {
-    auto requireContext = RequireContext::create(
-        *this, domain, getPredefinedStringHandle(Predefined::dotSlash));
+    lv.str = getPredefinedString(Predefined::dotSlash);
+    lv.requireContext = RequireContext::create(*this, lv.domain, lv.str);
     return runRequireCall(
         *this,
-        requireContext,
-        domain,
-        *domain->getCJSModuleOffset(*this, domain->getCJSEntryModuleID()));
+        lv.requireContext,
+        lv.domain,
+        *lv.domain->getCJSModuleOffset(
+            *this, lv.domain->getCJSEntryModuleID()));
   } else if (runtimeModule->hasCJSModulesStatic()) {
     return runRequireCall(
         *this,
         makeNullHandle<RequireContext>(),
-        domain,
-        *domain->getCJSModuleOffset(*this, domain->getCJSEntryModuleID()));
+        lv.domain,
+        *lv.domain->getCJSModuleOffset(
+            *this, lv.domain->getCJSEntryModuleID()));
   } else {
     // Create a JSFunction which will reference count the runtime module.
-    // Note that its handle gets registered in the scope, so we don't need to
-    // save it. Also note that environment will often be null here, except if
-    // this is local eval.
+    // The call frame below roots it. Note that environment will often be null
+    // here, except if this is local eval.
     auto func = JSFunction::create(
         *this,
-        domain,
+        lv.domain,
         Handle<JSObject>::vmcast(&functionPrototype),
         environment,
         globalCode);
@@ -1241,25 +1274,33 @@ ExecutionStatus Runtime::loadSegment(
     std::shared_ptr<hbc::BCProvider> &&bytecode,
     Handle<RequireContext> requireContext,
     RuntimeModuleFlags flags) {
-  GCScopeMarkerRAII marker{*this};
-  auto domain = makeHandle(RequireContext::getDomain(*this, *requireContext));
+  struct : public Locals {
+    PinnedValue<Domain> domain;
+  } lv;
+  LocalsRAII lraii(*this, &lv);
+  lv.domain = RequireContext::getDomain(*this, *requireContext);
 
   if (LLVM_UNLIKELY(
           RuntimeModule::create(
-              *this, domain, nextScriptId_++, std::move(bytecode), flags, "") ==
-          ExecutionStatus::EXCEPTION)) {
+              *this,
+              lv.domain,
+              nextScriptId_++,
+              std::move(bytecode),
+              flags,
+              "") == ExecutionStatus::EXCEPTION)) {
     return ExecutionStatus::EXCEPTION;
   }
 
   return ExecutionStatus::RETURNED;
 }
 
-Handle<JSObject> Runtime::runInternalJavaScript() {
+PseudoHandle<JSObject> Runtime::runInternalJavaScript() {
 #ifdef HERMESVM_INTERNAL_JAVASCRIPT_NATIVE
   SHLegacyValue resOrExc;
   if (_sh_unit_init_guarded(
           getSHRuntime(*this), &sh_export_internal_unit, &resOrExc))
-    return makeHandle<JSObject>(HermesValue::fromRaw(resOrExc.raw));
+    return createPseudoHandle(
+        vmcast<JSObject>(HermesValue::fromRaw(resOrExc.raw)));
   hermes_fatal("Error evaluating internal unit.");
 #else
   llvh::ArrayRef<uint8_t> module = getInternalBytecode();
@@ -1315,11 +1356,15 @@ Handle<JSObject> Runtime::runInternalJavaScript() {
       res->isObject() &&
       "Completion value of internal bytecode must be an object");
 
-  return makeHandle<JSObject>(*res);
+  return createPseudoHandle(vmcast<JSObject>(*res));
 #endif
 }
 
 void Runtime::printException(llvh::raw_ostream &os, Handle<> valueHandle) {
+  struct : public Locals {
+    PinnedValue<> stack;
+  } lv;
+  LocalsRAII lraii(*this, &lv);
   os << "Uncaught ";
   clearThrownValue();
 
@@ -1371,7 +1416,8 @@ void Runtime::printException(llvh::raw_ostream &os, Handle<> valueHandle) {
     return;
   }
   // stack trace is available, try to convert it to string.
-  auto strRes = toString_RJS(*this, makeHandle(std::move(*propRes)));
+  lv.stack = std::move(*propRes);
+  auto strRes = toString_RJS(*this, lv.stack);
   if (LLVM_UNLIKELY(strRes == ExecutionStatus::EXCEPTION)) {
     os << "exception thrown in toString of stack trace\n";
     return;
@@ -1453,11 +1499,14 @@ static ExecutionStatus raisePlaceholder(
     Runtime &runtime,
     Handle<JSObject> prototype,
     Handle<> message) {
-  GCScopeMarkerRAII gcScope{runtime};
+  struct : public Locals {
+    PinnedValue<JSError> errorObj;
+  } lv;
+  LocalsRAII lraii(runtime, &lv);
 
   // Create the error object, initialize stack property and set message.
-  auto errorObj = runtime.makeHandle(JSError::create(runtime, prototype));
-  return raisePlaceholder(runtime, errorObj, message);
+  lv.errorObj = JSError::create(runtime, prototype);
+  return raisePlaceholder(runtime, Handle<JSError>(lv.errorObj), message);
 }
 
 /// A placeholder used to construct a Error Object that takes in a const
@@ -1467,9 +1516,10 @@ static ExecutionStatus raisePlaceholder(
     Runtime &runtime,
     Handle<JSObject> prototype,
     const TwineChar16 &msg) {
-  // Since this happens unexpectedly and rarely, don't rely on the parent
-  // GCScope.
-  GCScope gcScope{runtime};
+  struct : public Locals {
+    PinnedValue<StringPrimitive> str;
+  } lv;
+  LocalsRAII lraii(runtime, &lv);
 
   SmallU16String<64> buf;
   msg.toVector(buf);
@@ -1478,9 +1528,9 @@ static ExecutionStatus raisePlaceholder(
   if (strRes == ExecutionStatus::EXCEPTION) {
     return ExecutionStatus::EXCEPTION;
   }
-  auto str = runtime.makeHandle<StringPrimitive>(*strRes);
+  lv.str.castAndSetHermesValue<StringPrimitive>(*strRes);
   LLVM_DEBUG(llvh::errs() << buf.arrayRef() << "\n");
-  return raisePlaceholder(runtime, prototype, str);
+  return raisePlaceholder(runtime, prototype, lv.str);
 }
 
 ExecutionStatus Runtime::raiseError(const TwineChar16 &msg) {
@@ -1489,9 +1539,6 @@ ExecutionStatus Runtime::raiseError(const TwineChar16 &msg) {
 }
 
 ExecutionStatus Runtime::raiseTypeError(Handle<> message) {
-  // Since this happens unexpectedly and rarely, don't rely on the parent
-  // GCScope.
-  GCScope gcScope{*this};
   return raisePlaceholder(
       *this, Handle<JSObject>::vmcast(&TypeErrorPrototype), message);
 }
@@ -1598,15 +1645,19 @@ ExecutionStatus Runtime::raiseTimeoutError() {
 ExecutionStatus Runtime::raiseUncatchableError(
     Handle<JSObject> prototype,
     llvh::StringRef errMessage) {
-  Handle<JSError> err =
-      makeHandle(JSError::createUncatchable(*this, prototype));
+  struct : public Locals {
+    PinnedValue<JSError> err;
+    PinnedValue<> str;
+  } lv;
+  LocalsRAII lraii(*this, &lv);
+  lv.err = JSError::createUncatchable(*this, prototype);
   auto res = StringPrimitive::create(
       *this, llvh::ASCIIRef{errMessage.begin(), errMessage.end()});
   if (res == ExecutionStatus::EXCEPTION) {
     return ExecutionStatus::EXCEPTION;
   }
-  auto str = makeHandle(*res);
-  return raisePlaceholder(*this, err, str);
+  lv.str = *res;
+  return raisePlaceholder(*this, Handle<JSError>(lv.err), lv.str);
 }
 
 ExecutionStatus Runtime::raiseEvalUnsupported(llvh::StringRef code) {
@@ -1649,8 +1700,6 @@ std::unique_ptr<Buffer> Runtime::generateSpecialRuntimeBytecode() {
 }
 
 void Runtime::initPredefinedStrings() {
-  assert(!getTopGCScope() && "There shouldn't be any handles allocated yet");
-
   auto buffer = predefStringAndSymbolChars;
   auto propLengths = predefPropertyLengths;
   auto strLengths = predefStringLengths;
@@ -1700,18 +1749,11 @@ void Runtime::initPredefinedStrings() {
 
     offset += symLengths[idx];
   }
-
-  assert(
-      !getTopGCScope() &&
-      "There shouldn't be any handles allocated during initializing the predefined strings");
 }
 
 void Runtime::initCharacterStrings() {
-  GCScope gc(*this);
-  auto marker = gc.createMarker();
   charStrings_.reserve(256);
   for (char16_t ch = 0; ch < 256; ++ch) {
-    gc.flushToMarker(marker);
     charStrings_.push_back(allocateCharacterString(ch).getHermesValue());
   }
 }
@@ -1732,30 +1774,28 @@ void Runtime::initRootHiddenClasses() {
   lazyObjectClass_ = lv.clazz;
 }
 
-Handle<StringPrimitive> Runtime::allocateCharacterString(char16_t ch) {
+PseudoHandle<StringPrimitive> Runtime::allocateCharacterString(char16_t ch) {
   // This can in theory throw when called out of initialization phase.
   // However there is only that many character strings and in practice this
   // is not a problem.  Note that we allocate these as "long-lived" objects,
   // so we don't have to scan the charStrings_ array in
   // young-generation collections.
 
-  PinnedHermesValue strRes;
-  if (LLVM_LIKELY(ch < 128)) {
-    strRes = ignoreAllocationFailure(
-        StringPrimitive::createLongLived(*this, ASCIIRef(ch)));
-  } else {
-    strRes = ignoreAllocationFailure(
-        StringPrimitive::createLongLived(*this, UTF16Ref(ch)));
-  }
-  return makeHandle<StringPrimitive>(strRes);
+  HermesValue strRes = LLVM_LIKELY(ch < 128)
+      ? ignoreAllocationFailure(
+            StringPrimitive::createLongLived(*this, ASCIIRef(ch)))
+      : ignoreAllocationFailure(
+            StringPrimitive::createLongLived(*this, UTF16Ref(ch)));
+  return createPseudoHandle(vmcast<StringPrimitive>(strRes));
 }
 
-Handle<StringPrimitive> Runtime::getCharacterString(char16_t ch) {
+PseudoHandle<StringPrimitive> Runtime::getCharacterString(char16_t ch) {
   if (LLVM_LIKELY(ch < 256))
-    return Handle<StringPrimitive>::vmcast(&charStrings_[ch]);
+    return createPseudoHandle(vmcast<StringPrimitive>(charStrings_[ch]));
 
-  return makeHandle<StringPrimitive>(
-      ignoreAllocationFailure(StringPrimitive::create(*this, UTF16Ref(ch))));
+  return createPseudoHandle(
+      vmcast<StringPrimitive>(ignoreAllocationFailure(
+          StringPrimitive::create(*this, UTF16Ref(ch)))));
 }
 
 static constexpr uint16_t FROZEN_FLAG = 0x8000;
@@ -1805,12 +1845,17 @@ ExecutionStatus Runtime::forEachPublicNativeBuiltin(
         Predefined::Str objectName,
         Handle<JSObject> &object,
         SymbolID methodID)> &callback) {
-  MutableHandle<JSObject> lastObject{*this};
+  struct : public Locals {
+    PinnedValue<JSObject> lastObject;
+  } lv;
+  LocalsRAII lraii(*this, &lv);
+  // The callback takes a reference to a Handle, so keep one aliasing the
+  // pinned slot.
+  Handle<JSObject> lastObject = lv.lastObject;
   Predefined::Str lastObjectName = Predefined::_STRING_AFTER_LAST;
 
   for (unsigned methodIndex = 0; methodIndex < BuiltinMethod::_firstPrivate;
        ++methodIndex) {
-    GCScopeMarkerRAII marker{*this};
     LLVM_DEBUG(llvh::dbgs() << publicNativeBuiltins[methodIndex].name << "\n");
     // Find the object first, if it changed.
     bool frozen = (publicNativeBuiltins[methodIndex].object & FROZEN_FLAG) != 0;
@@ -1844,7 +1889,7 @@ ExecutionStatus Runtime::forEachPublicNativeBuiltin(
             getPredefinedString(objectName) + " is not an object");
       }
 
-      lastObject = vmcast<JSObject>(cr->get());
+      lv.lastObject = vmcast<JSObject>(cr->get());
       lastObjectName = objectName;
     }
 
@@ -1862,8 +1907,6 @@ ExecutionStatus Runtime::forEachPublicNativeBuiltin(
 }
 
 void Runtime::initNativeBuiltins() {
-  GCScopeMarkerRAII gcScope{*this};
-
   (void)forEachPublicNativeBuiltin([this](
                                        unsigned methodIndex,
                                        bool /*frozen*/,
@@ -1924,7 +1967,6 @@ void Runtime::initJSBuiltins(Handle<JSObject> jsBuiltinsObj) {
 
 ExecutionStatus Runtime::assertBuiltinsUnmodified() {
   assert(!builtinsFrozen_ && "Builtins are already frozen.");
-  GCScope gcScope(*this);
   NoRJSScope noRJS{*this};
 
   return forEachPublicNativeBuiltin([this](
@@ -1969,8 +2011,6 @@ ExecutionStatus Runtime::assertBuiltinsUnmodified() {
 
 void Runtime::freezeBuiltins() {
   assert(!builtinsFrozen_ && "Builtins are already frozen.");
-  GCScope gcScope{*this};
-
   // A list storing all the object ids that we will freeze on the global object
   // in the end.
   std::vector<SymbolID> objectList;
@@ -2034,18 +2074,18 @@ ExecutionStatus Runtime::drainJobs() {
   for (auto &cb : drainJobsCallbacks_)
     cb();
 
-  GCScope gcScope{*this};
-  MutableHandle<Callable> job{*this};
+  struct : public Locals {
+    PinnedValue<Callable> job;
+  } lv;
+  LocalsRAII lraii(*this, &lv);
   // Note that new jobs can be enqueued during the draining.
   while (!jobQueue_.empty()) {
-    GCScopeMarkerRAII marker{gcScope};
-
-    job = jobQueue_.front();
+    lv.job = jobQueue_.front();
     jobQueue_.pop_front();
 
     // Jobs are guaranteed to behave as thunks.
     auto callRes =
-        Callable::executeCall0(job, *this, Runtime::getUndefinedValue());
+        Callable::executeCall0(lv.job, *this, Runtime::getUndefinedValue());
 
     // Early return to signal the caller. Note that the exceptional job has been
     // popped, so re-invocation would pick up from the next available job.
@@ -2155,8 +2195,7 @@ uint64_t Runtime::gcStableHashJSObject(JSObject *object) {
 }
 
 bool Runtime::symbolEqualsToStringPrim(SymbolID id, StringPrimitive *strPrim) {
-  auto view = identifierTable_.getStringView(*this, id);
-  return strPrim->equals(view);
+  return identifierTable_.symbolEqualsToStringPrim(id, strPrim);
 }
 
 void Runtime::dumpCallFrames(llvh::raw_ostream &OS) {

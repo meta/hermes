@@ -6,10 +6,10 @@
  */
 
 #include "hermes/VM/JIT/Config.h"
-#if HERMESVM_JIT
+#if HERMESVM_JIT_ARM64
+#include "../JitHandlers.h"
 #include "JitEmitter-internal.h"
 #include "JitEmitter.h"
-#include "JitHandlers.h"
 
 #include "hermes/VM/CellKind.h"
 
@@ -80,23 +80,20 @@ void Emitter::throwIfEmptyUndefinedImpl(FR frRes, FR frInput, bool empty) {
   movHWFromHW<false>(hwRes, hwInput);
   frUpdatedWithHW(frRes, hwRes);
 
-  slowPaths_.push_back(
-      {.slowPathLab = slowPathLab,
-       .name = empty ? "ThrowIfEmpty" : "ThrowIfUndefined",
-       .frRes = frRes,
-       .frInput1 = frInput,
-       .emittingIP = emittingIP,
-       .emit = [](Emitter &em, SlowPath &sl) {
-         em.comment(
-             "// Slow path: %s r%u, r%u",
-             sl.name,
-             sl.frRes.index(),
-             sl.frInput1.index());
-         em.a.bind(sl.slowPathLab);
-         em.a.mov(a64::x0, xRuntime);
-         EMIT_RUNTIME_CALL(em, void (*)(SHRuntime *), _sh_throw_empty);
-         // Call does not return.
-       }});
+  slowPaths_.emplace_back(
+      slowPathLab,
+      emittingIP,
+      [empty, frRes, frInput](Emitter &em, SlowPath &sp) {
+        em.comment(
+            "// Slow path: %s r%u, r%u",
+            empty ? "ThrowIfEmpty" : "ThrowIfUndefined",
+            frRes.index(),
+            frInput.index());
+        em.a.bind(sp.slowPathLab);
+        em.a.mov(a64::x0, xRuntime);
+        EMIT_RUNTIME_CALL(em, void (*)(SHRuntime *), _sh_throw_empty);
+        // Call does not return.
+      });
 }
 
 void Emitter::throwIfThisInitialized(FR frInput) {
@@ -129,19 +126,15 @@ void Emitter::throwIfThisInitialized(FR frInput) {
   emit_sh_ljs_is_empty(a, hwTemp.a64GpX(), hwInput.a64GpX());
   a.b_ne(slowPathLab);
 
-  slowPaths_.push_back(
-      {.slowPathLab = slowPathLab,
-       .frInput1 = frInput,
-       .emittingIP = emittingIP,
-       .emit = [](Emitter &em, SlowPath &sl) {
-         em.comment(
-             "// Slow path: ThrowIfThisInitialized r%u", sl.frInput1.index());
-         em.a.bind(sl.slowPathLab);
-         em.a.mov(a64::x0, xRuntime);
-         EMIT_RUNTIME_CALL(
-             em, void (*)(SHRuntime *), _sh_throw_this_already_initialized);
-         // Call does not return.
-       }});
+  slowPaths_.emplace_back(
+      slowPathLab, emittingIP, [frInput](Emitter &em, SlowPath &sp) {
+        em.comment("// Slow path: ThrowIfThisInitialized r%u", frInput.index());
+        em.a.bind(sp.slowPathLab);
+        em.a.mov(a64::x0, xRuntime);
+        EMIT_RUNTIME_CALL(
+            em, void (*)(SHRuntime *), _sh_throw_this_already_initialized);
+        // Call does not return.
+      });
 }
 
 void Emitter::jmpTypeOfIs(
@@ -508,7 +501,9 @@ void Emitter::uintSwitchImm(
   comment(
       "// uintSwitchImm r%u, min %u, max %u", frInput.index(), minVal, maxVal);
 
-  asmjit::Error err;
+  // minVal is compared against and subtracted below; both are add/sub
+  // immediate forms with the same encoding limit.
+  const bool minValIsImm = a64::Utils::isAddSubImm(minVal);
 
   // End of the basic block.
   syncAllFRTempExcept({});
@@ -534,8 +529,9 @@ void Emitter::uintSwitchImm(
 
   // Check if the integer value in xTemp is in range.
   // First check minVal.
-  EXPECT_ERROR(asmjit::kErrorInvalidImmediate, err = a.cmp(wTempInput, minVal));
-  if (err) {
+  if (minValIsImm) {
+    a.cmp(wTempInput, minVal);
+  } else {
     a.mov(hwTempTarget.a64GpX().w(), minVal);
     a.cmp(wTempInput, hwTempTarget.a64GpX().w());
   }
@@ -543,8 +539,9 @@ void Emitter::uintSwitchImm(
   a.b_lo(defaultLabel);
 
   // Now check maxVal.
-  EXPECT_ERROR(asmjit::kErrorInvalidImmediate, err = a.cmp(wTempInput, maxVal));
-  if (err) {
+  if (a64::Utils::isAddSubImm(maxVal)) {
+    a.cmp(wTempInput, maxVal);
+  } else {
     a.mov(hwTempTarget.a64GpX().w(), maxVal);
     a.cmp(wTempInput, hwTempTarget.a64GpX().w());
   }
@@ -554,10 +551,9 @@ void Emitter::uintSwitchImm(
   // Compute the offset into the jump table, dereference, and jump.
   // Offset by the minVal if necessary.
   if (minVal != 0) {
-    EXPECT_ERROR(
-        asmjit::kErrorInvalidImmediate,
-        err = a.sub(wTempInput, wTempInput, minVal));
-    if (err) {
+    if (minValIsImm) {
+      a.sub(wTempInput, wTempInput, minVal);
+    } else {
       a.mov(hwTempTarget.a64GpX().w(), minVal);
       a.sub(wTempInput, wTempInput, hwTempTarget.a64GpX().w());
     }
@@ -600,8 +596,9 @@ void Emitter::stringSwitchImm(
     RuntimeModule *runtimeModule,
     uint32_t tableIndex,
     const asmjit::Label &defaultLabel,
-    llvh::ArrayRef<StringSwitchCase> cases) {
-  comment("// stringSwitchImm r%u, size %zu", frInput.index(), cases.size());
+    llvh::ArrayRef<const asmjit::Label *> caseLabels) {
+  comment(
+      "// stringSwitchImm r%u, size %zu", frInput.index(), caseLabels.size());
 
   // End of the basic block.
   syncAllFRTempExcept({});
@@ -615,12 +612,36 @@ void Emitter::stringSwitchImm(
 
   EMIT_RUNTIME_CALL_WITHOUT_SAVED_IP(
       *this,
-      void *(*)(RuntimeModule *, uint32_t, SHLegacyValue *),
+      int64_t (*)(RuntimeModule *, uint32_t, SHLegacyValue *),
       _jit_string_switch_imm_table_lookup);
 
-  a.cbz(a64::x0, defaultLabel);
-  // Otherwise, branch to the address that was returned.
-  a.br(a64::x0);
+  // The lookup returns a case index, or a negative value when the operand is
+  // not a string, or is a string that no case matches.
+  a.cmp(a64::x0, 0);
+  a.b_lt(defaultLabel);
+
+  // The index selects a slot in the jump table below, which belongs to this
+  // body alone. The shared runtime table maps strings to case indices only,
+  // so a switch executed in an older version of this function still lands in
+  // that older version's code. See _jit_string_switch_imm_table_lookup().
+  //
+  // The table holds deltas from its own start, and the adr that materializes
+  // that start doubles as the base of the br, exactly as in uintSwitchImm().
+  asmjit::Label tableLab = a.newLabel();
+
+  // x1 and w2 are dead here: they are argument registers this sequence itself
+  // clobbered above.
+  a.adr(a64::x1, tableLab);
+  a.ldr(a64::w2, a64::Mem(a64::x1, a64::x0, a64::Shift(a64::ShiftOp::kLSL, 2)));
+  a.add(a64::x1, a64::x1, a64::x2, a64::sxtw(0));
+  a.br(a64::x1);
+
+  // Emit the jump table. As in uintSwitchImm(), it goes immediately after the
+  // br that reads it; nothing falls into it.
+  a.bind(tableLab);
+  for (const asmjit::Label *label : caseLabels) {
+    a.embedLabelDelta(*label, tableLab, /* size */ 4);
+  }
 
   // Do this always, since this could be the end of the BB.
   freeAllFRTempExcept({});
@@ -637,6 +658,7 @@ void Emitter::jmpTrueFalse(
 
   if (isFRKnownType(frInput, FRType::Number)) {
     HWReg hwInput = getOrAllocFRInVecD(frInput, true);
+    emitTypeAssert(frInput, hwInput, TypePred::IsNumber);
     a.fcmp(hwInput.a64VecD(), 0.0);
     if (onTrue) {
       // Branch on < 0 and > 0. All that remains is 0 and NaN.
@@ -652,6 +674,7 @@ void Emitter::jmpTrueFalse(
   } else if (isFRKnownType(frInput, FRType::Bool)) {
     HWReg hwInput = getOrAllocFRInGpX(frInput, true);
     a64::GpX xInput = hwInput.a64GpX();
+    emitTypeAssert(frInput, hwInput, TypePred::IsBool);
 
     static_assert(
         HERMESVALUE_VERSION == 2, "bool is encoded as a bit at kHV_BoolBitIdx");
@@ -659,15 +682,81 @@ void Emitter::jmpTrueFalse(
     a.tst(xInput, 1ull << kHV_BoolBitIdx);
     a.b(onTrue ? a64::CondCode::kNotZero : a64::CondCode::kZero, target);
   } else {
-    // TODO: we should inline all of it.
-    syncAllFRTempExcept({});
-    movHWFromFR(HWReg::gpX(0), frInput);
-    EMIT_RUNTIME_CALL(*this, bool (*)(SHLegacyValue), _sh_ljs_to_boolean);
-    if (onTrue)
-      a.cbnz(a64::w0, target);
-    else
-      a.cbz(a64::w0, target);
+    // toBoolean() inline for objects, undefined, null, booleans, symbols
+    // and numbers; a string, a bigint and the empty value go to the helper,
+    // out of line. The helper is a call, so no temp survives this
+    // instruction on either path.
+    syncToFrame(frInput);
+    HWReg hwInput = getOrAllocFRInGpX(frInput, true);
+    // As in emitPutByIdInlineTier(), these allocs and frees emit no code:
+    // every FR is synced, so they only pick the registers of this sequence.
+    HWReg hwTag = allocTempGpX();
+    HWReg hwNum = allocTempVecD();
+    freeReg(hwTag);
+    freeReg(hwNum);
     freeAllFRTempExcept(FR());
+
+    const a64::GpX xInput = hwInput.a64GpX();
+    const a64::GpX xTag = hwTag.a64GpX();
+    asmjit::Label slowPathLab = newSlowPathLabel();
+    asmjit::Label contLab = newContLabel();
+    asmjit::Label numLab = a.newLabel();
+    // Where a truthy and a falsy value go.
+    const asmjit::Label &trueLab = onTrue ? target : contLab;
+    const asmjit::Label &falseLab = onTrue ? contLab : target;
+
+    static_assert(
+        HERMESVALUE_VERSION == 2,
+        "a number's tag is below HVTag_First; undefined and null share a tag");
+    emit_sh_ljs_get_tag(a, xTag, xInput);
+    emit_sh_ljs_tag_is_object(a, xTag);
+    a.b_eq(trueLab);
+    a.cmn(xTag, -HVTag_UndefinedNull);
+    a.b_eq(falseLab);
+    // Unsigned: every double, negative ones included, has a tag below the
+    // first non-number tag.
+    a.cmn(xTag, -HVTag_First);
+    a.b_lo(numLab);
+    a.cmn(xTag, -HVTag_BoolSymbol);
+    a.b_ne(slowPathLab);
+    // A boolean or a symbol: only `false` is falsy. The tag is dead, so its
+    // register holds the constant.
+    emit_sh_ljs_bool_const(a, xTag, false);
+    a.cmp(xInput, xTag);
+    a.b(onTrue ? a64::CondCode::kNE : a64::CondCode::kEQ, target);
+    a.b(contLab);
+
+    a.bind(numLab);
+    // As above: a truthy number is less or greater than zero; what remains
+    // is zero and NaN.
+    a.fmov(hwNum.a64VecD(), xInput);
+    a.fcmp(hwNum.a64VecD(), 0.0);
+    a.b_mi(trueLab);
+    a.b_gt(trueLab);
+    if (!onTrue)
+      a.b(target);
+    a.bind(contLab);
+
+    slowPaths_.emplace_back(
+        slowPathLab,
+        contLab,
+        emittingIP,
+        [onTrue, target, frInput](Emitter &em, SlowPath &sp) {
+          em.comment(
+              "// Slow path: Jmp%s r%u",
+              onTrue ? "True" : "False",
+              frInput.index());
+          em.a.bind(sp.slowPathLab);
+          // The value was synced to the frame before the tests.
+          em.loadFrameAddr(a64::x0, frInput);
+          em.a.ldr(a64::x0, a64::Mem(a64::x0));
+          EMIT_RUNTIME_CALL(em, bool (*)(SHLegacyValue), _sh_ljs_to_boolean);
+          if (onTrue)
+            em.a.cbnz(a64::w0, target);
+          else
+            em.a.cbz(a64::w0, target);
+          em.a.b(sp.contLab);
+        });
   }
 }
 
@@ -688,6 +777,10 @@ void Emitter::jmpUndefined(const asmjit::Label &target, FR frInput) {
 
   if (isFRKnownType(frInput, FRType::Number) ||
       isFRKnownType(frInput, FRType::Bool)) {
+    emitTypeAssertFR(
+        frInput,
+        isFRKnownType(frInput, FRType::Number) ? TypePred::IsNumber
+                                               : TypePred::IsBool);
     return;
   }
 
@@ -779,6 +872,11 @@ void Emitter::jCond(
   hwLeft = getOrAllocFRInVecD(frLeft, true);
   hwRight = getOrAllocFRInVecD(frRight, true);
 
+  if (leftIsNum)
+    emitTypeAssert(frLeft, hwLeft, TypePred::IsNumber);
+  if (rightIsNum)
+    emitTypeAssert(frRight, hwRight, TypePred::IsNumber);
+
   a.fcmp(hwLeft.a64VecD(), hwRight.a64VecD());
 
   // If the condition is not inverted, then it can only produce true if both
@@ -811,41 +909,40 @@ void Emitter::jCond(
   // Do this always, since this is the end of the BB.
   freeAllFRTempExcept(FR());
 
-  slowPaths_.push_back(
-      {.slowPathLab = slowPathLab,
-       .contLab = contLab,
-       .target = target,
-       .name = name,
-       .frInput1 = frLeft,
-       .frInput2 = frRight,
-       .invert = invert,
-       .passArgsByVal = passArgsByVal,
-       .slowCall = slowCall,
-       .slowCallName = slowCallName,
-       .emittingIP = emittingIP,
-       .emit = [](Emitter &em, SlowPath &sl) {
-         em.comment(
-             "// Slow path: j_%s%s Lx, r%u, r%u",
-             sl.invert ? "not_" : "",
-             sl.name,
-             sl.frInput1.index(),
-             sl.frInput2.index());
-         em.a.bind(sl.slowPathLab);
-         if (sl.passArgsByVal) {
-           em._loadFrame(HWReg::gpX(0), sl.frInput1);
-           em._loadFrame(HWReg::gpX(1), sl.frInput2);
-         } else {
-           em.a.mov(a64::x0, xRuntime);
-           em.loadFrameAddr(a64::x1, sl.frInput1);
-           em.loadFrameAddr(a64::x2, sl.frInput2);
-         }
-         em.callThunkWithSavedIP(sl.slowCall, sl.slowCallName);
-         if (!sl.invert)
-           em.a.cbnz(a64::w0, sl.target);
-         else
-           em.a.cbz(a64::w0, sl.target);
-         em.a.b(sl.contLab);
-       }});
+  slowPaths_.emplace_back(
+      slowPathLab,
+      contLab,
+      emittingIP,
+      [name,
+       slowCall,
+       slowCallName,
+       target,
+       frLeft,
+       frRight,
+       invert,
+       passArgsByVal](Emitter &em, SlowPath &sp) {
+        em.comment(
+            "// Slow path: j_%s%s Lx, r%u, r%u",
+            invert ? "not_" : "",
+            name,
+            frLeft.index(),
+            frRight.index());
+        em.a.bind(sp.slowPathLab);
+        if (passArgsByVal) {
+          em._loadFrame(HWReg::gpX(0), frLeft);
+          em._loadFrame(HWReg::gpX(1), frRight);
+        } else {
+          em.a.mov(a64::x0, xRuntime);
+          em.loadFrameAddr(a64::x1, frLeft);
+          em.loadFrameAddr(a64::x2, frRight);
+        }
+        em.callRuntimeWithSavedIP(slowCall, slowCallName);
+        if (!invert)
+          em.a.cbnz(a64::w0, target);
+        else
+          em.a.cbz(a64::w0, target);
+        em.a.b(sp.contLab);
+      });
 }
 
 void Emitter::jStrictEqual(
@@ -869,6 +966,11 @@ void Emitter::jStrictEqual(
     HWReg hwRight = getOrAllocFRInGpX(frRight, true);
     freeAllFRTempExcept({});
 
+    if (isFRKnownBool(frLeft) || isFRKnownOtherNonPtr(frLeft))
+      emitTypeAssert(frLeft, hwLeft, TypePred::BitComparable);
+    if (isFRKnownBool(frRight) || isFRKnownOtherNonPtr(frRight))
+      emitTypeAssert(frRight, hwRight, TypePred::BitComparable);
+
     a.cmp(hwLeft.a64GpX(), hwRight.a64GpX());
     a.b(!invert ? a64::CondCode::kEQ : a64::CondCode::kNE, target);
     return;
@@ -885,6 +987,12 @@ void Emitter::jStrictEqual(
     HWReg hwLeftD = getOrAllocFRInVecD(frLeft, true);
     HWReg hwRightD = getOrAllocFRInVecD(frRight, true);
     freeAllFRTempExcept({});
+
+    if (isFRKnownNumber(frLeft))
+      emitTypeAssert(frLeft, hwLeftD, TypePred::IsNumber);
+    if (isFRKnownNumber(frRight))
+      emitTypeAssert(frRight, hwRightD, TypePred::IsNumber);
+
     a.fcmp(hwLeftD.a64VecD(), hwRightD.a64VecD());
     a.b(!invert ? a64::CondCode::kEQ : a64::CondCode::kNE, target);
     return;
@@ -893,19 +1001,20 @@ void Emitter::jStrictEqual(
   // Do this always, since this could be the end of the BB.
   syncAllFRTempExcept(FR());
 
-  HWReg hwLeftD = getOrAllocFRInVecD(frLeft, true);
-  HWReg hwRightD = getOrAllocFRInVecD(frRight, true);
-
   HWReg hwTmpLeft = allocTempGpX();
   a64::GpX xTmpLeft = hwTmpLeft.a64GpX();
   HWReg hwTmpRight = allocTempGpX();
   a64::GpX xTmpRight = hwTmpRight.a64GpX();
+  HWReg hwTmpLeftD = allocTempVecD();
+  HWReg hwTmpRightD = allocTempVecD();
   HWReg hwLeft = getOrAllocFRInGpX(frLeft, true);
   HWReg hwRight = getOrAllocFRInGpX(frRight, true);
   freeReg(hwTmpLeft);
   freeReg(hwTmpRight);
+  freeReg(hwTmpLeftD);
+  freeReg(hwTmpRightD);
 
-  // Label for non-number comparisons.
+  // Label for the comparison of a left operand that is not a number.
   auto nonNumberLab = a.newLabel();
 
   // Set up slow path.
@@ -915,56 +1024,46 @@ void Emitter::jStrictEqual(
   syncToFrame(frRight);
   freeAllFRTempExcept(FR());
 
-  a.fcmp(hwLeftD.a64VecD(), hwRightD.a64VecD());
-  // If not inverted then equality here is real equality.
-  // If the equality check fails, we don't know anything.
-  if (!invert)
-    a.b_eq(target);
-  // Since HermesValue is NaN-boxed we know that all non-number values will be
-  // NaN. So we can conveniently test for non-number values by checking for
-  // NaN. We can do that with the VS condition code, which is set if either
-  // operand to fcmp is NaN.
-  static_assert(HERMESVALUE_VERSION == 2, "Non-numbers must be NaN");
-  a.b_vs(nonNumberLab);
-  // If neither number is NaN, then we can just jump to the correct endpoint.
-  // We already checked equality above for the non-inverted case,
-  // so just check the inverted case here to know if the values are not equal.
-  // If all that fails, then the branch failed and we go to contLab.
-  if (invert)
-    a.b_ne(target);
-  a.b(contLab);
-
   // Convenience labels so we don't have to think too hard about inverted logic
   // below.
   const asmjit::Label &equalLab = !invert ? target : contLab;
   const asmjit::Label &notEqualLab = !invert ? contLab : target;
 
-  a.bind(nonNumberLab);
+  // The type of the left operand selects the comparison, so that values that
+  // are not numbers, the common operands of a strict equality of unknown
+  // types, never go through a floating point compare.
+  static_assert(HERMESVALUE_VERSION == 2, "Non-numbers must be NaN");
   emit_sh_ljs_is_double(a, hwLeft.a64GpX(), xTmpLeft);
-  // Left is actually the JS NaN, which is never equal to anything.
-  // No need to check RHS for JS NaN, because it won't cause false positive
-  // on the raw bit check below.
-  a.b_lo(notEqualLab);
+  a.b_hs(nonNumberLab);
 
+  // The left operand is a number. Compare as doubles. Unordered means a JS
+  // NaN on either side or a right operand that is not a number, all of them
+  // not equal: EQ is false and NE true on unordered.
+  a.fmov(hwTmpLeftD.a64VecD(), hwLeft.a64GpX());
+  a.fmov(hwTmpRightD.a64VecD(), hwRight.a64GpX());
+  a.fcmp(hwTmpLeftD.a64VecD(), hwTmpRightD.a64VecD());
+  a.b(!invert ? a64::CondCode::kEQ : a64::CondCode::kNE, target);
+  a.b(contLab);
+
+  a.bind(nonNumberLab);
   // Compare bits directly.
   // If they match exactly, the two values are equal.
   a.cmp(hwLeft.a64GpX(), hwRight.a64GpX());
   a.b_eq(equalLab);
 
-  // First compare the tags. If they don't match, the two values are NOT equal.
+  // The bits differ. If the LHS is either a non-pointer or an object, the
+  // two values are NOT strictly equal.
   emit_sh_ljs_get_tag(a, xTmpLeft, hwLeft.a64GpX());
-  emit_sh_ljs_get_tag(a, xTmpRight, hwRight.a64GpX());
-  a.cmp(xTmpLeft, xTmpRight);
-  a.b_ne(notEqualLab);
-
-  // If the LHS is either a non-pointer or an object, we can compare raw values
-  // only. We've already checked and we know that the raw values are not the
-  // same, so if this is a non-pointer or an object, then the two values are NOT
-  // strictly equal.
   emit_sh_ljs_tag_is_pointer(a, xTmpLeft);
   a.b_lo(notEqualLab);
   emit_sh_ljs_tag_is_object(a, xTmpLeft);
   a.b_eq(notEqualLab);
+
+  // The LHS is a string or a bigint. If the tags don't match, the two values
+  // are NOT equal.
+  emit_sh_ljs_get_tag(a, xTmpRight, hwRight.a64GpX());
+  a.cmp(xTmpLeft, xTmpRight);
+  a.b_ne(notEqualLab);
 
   // Now we know that the LHS is a non-object pointer.
 
@@ -985,34 +1084,28 @@ void Emitter::jStrictEqual(
 
   a.bind(contLab);
 
-  slowPaths_.push_back(
-      {.slowPathLab = slowPathLab,
-       .contLab = contLab,
-       .target = target,
-       .name = invert ? "j_strict_not_eq" : "j_strict_eq",
-       .frInput1 = frLeft,
-       .frInput2 = frRight,
-       .invert = invert,
-       .slowCall = (void *)_sh_ljs_strict_equal,
-       .slowCallName = "_sh_ljs_strict_equal",
-       .emittingIP = emittingIP,
-       .emit = [](Emitter &em, SlowPath &sl) {
-         em.comment(
-             "// Slow path: %s Lx, r%u, r%u",
-             sl.name,
-             sl.frInput1.index(),
-             sl.frInput2.index());
-         em.a.bind(sl.slowPathLab);
-         em._loadFrame(HWReg::gpX(0), sl.frInput1);
-         em._loadFrame(HWReg::gpX(1), sl.frInput2);
-         em.callThunkWithSavedIP(sl.slowCall, sl.slowCallName);
-         if (!sl.invert)
-           em.a.cbnz(a64::w0, sl.target);
-         else
-           em.a.cbz(a64::w0, sl.target);
-         em.a.b(sl.contLab);
-       }});
+  slowPaths_.emplace_back(
+      slowPathLab,
+      contLab,
+      emittingIP,
+      [target, frLeft, frRight, invert](Emitter &em, SlowPath &sp) {
+        em.comment(
+            "// Slow path: %s Lx, r%u, r%u",
+            invert ? "j_strict_not_eq" : "j_strict_eq",
+            frLeft.index(),
+            frRight.index());
+        em.a.bind(sp.slowPathLab);
+        em._loadFrame(HWReg::gpX(0), frLeft);
+        em._loadFrame(HWReg::gpX(1), frRight);
+        em.callRuntimeWithSavedIP(
+            (void *)_sh_ljs_strict_equal, "_sh_ljs_strict_equal");
+        if (!invert)
+          em.a.cbnz(a64::w0, target);
+        else
+          em.a.cbz(a64::w0, target);
+        em.a.b(sp.contLab);
+      });
 }
 
 } // namespace hermes::vm::arm64
-#endif // HERMESVM_JIT
+#endif // HERMESVM_JIT_ARM64

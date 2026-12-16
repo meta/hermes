@@ -22,3 +22,6 @@ As of this writing, Hermes regexp supports
 1. ES9 lookbehinds.
 1. Named capture groups.
 1. Unicode property escapes.
+1. The `v` flag (`unicodeSets`): nested character classes, set intersection
+   (`&&`) and subtraction (`--`), class string disjunctions (`\q{...}`), and
+   properties of strings such as `\p{RGI_Emoji}`.

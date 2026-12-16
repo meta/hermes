@@ -1,3 +1,8 @@
 name: Hermes
 components:
+  - compiler
   - gc
+  - jit
+  - jslib
+  - sandbox
+  - vm

@@ -82,8 +82,6 @@ TEST_F(ArrayStorageTest, RandomResizeTest) {
   MutableHandle<StorageType> arrHandle{lv.arr};
 
   for (int i = 0; i < 1000; ++i) {
-    GCScopeMarkerRAII marker{runtime};
-
     auto size = randomInt();
     // We need to make sure capacity is always >= size.
     lv.arr.castAndSetHermesValue<StorageType>(
@@ -105,14 +103,24 @@ TEST_F(ArrayStorageTest, RandomResizeTest) {
 }
 
 TEST_F(ArrayStorageTest, PushBackTest) {
-  MutableHandle<ArrayStorage> st(runtime);
+  struct : public Locals {
+    PinnedValue<ArrayStorage> stSlot;
+    PinnedValue<> val;
+  } lv;
+  LocalsRAII lraii(runtime, &lv);
+  MutableHandle<ArrayStorage> st{lv.stSlot};
   st = vmcast<ArrayStorage>(*ArrayStorage::create(runtime, 4));
 
-  (void)ArrayStorage::push_back(st, runtime, runtime.makeHandle(1.0_hd));
-  (void)ArrayStorage::push_back(st, runtime, runtime.makeHandle(2.0_hd));
-  (void)ArrayStorage::push_back(st, runtime, runtime.makeHandle(3.0_hd));
-  (void)ArrayStorage::push_back(st, runtime, runtime.makeHandle(4.0_hd));
-  (void)ArrayStorage::push_back(st, runtime, runtime.makeHandle(5.0_hd));
+  lv.val = 1.0_hd;
+  (void)ArrayStorage::push_back(st, runtime, lv.val);
+  lv.val = 2.0_hd;
+  (void)ArrayStorage::push_back(st, runtime, lv.val);
+  lv.val = 3.0_hd;
+  (void)ArrayStorage::push_back(st, runtime, lv.val);
+  lv.val = 4.0_hd;
+  (void)ArrayStorage::push_back(st, runtime, lv.val);
+  lv.val = 5.0_hd;
+  (void)ArrayStorage::push_back(st, runtime, lv.val);
 
   ASSERT_EQ(5u, st->size());
   ASSERT_EQ(8u, st->capacity());
@@ -185,17 +193,80 @@ TEST_F(ArrayStorageTest, AppendExactCapacityTest) {
   EXPECT_EQ(4, lv.fastDstStorage->at(3).getNumber(runtime));
 }
 
+/// Append a sub-range of one storage to another with appendWithinCapacity. The
+/// destination is long-lived, so the copied pointer to a young object needs a
+/// write barrier to be updated when the GC moves the object.
+TEST_F(ArrayStorageTest, AppendRangeWithinCapacityTest) {
+  using StorageType = ArrayStorageSmall;
+  using HVType = SmallHermesValue;
+
+  struct : Locals {
+    PinnedValue<StorageType> src;
+    PinnedValue<StorageType> dst;
+    PinnedValue<JSObject> obj;
+  } lv;
+  LocalsRAII lraii{runtime, &lv};
+
+  // src = [0, empty, obj, 3, 4].
+  lv.src.castAndSetHermesValue<StorageType>(*StorageType::create(runtime, 5));
+  lv.obj = JSObject::create(runtime);
+  auto v0 = HVType::encodeNumberValue(0, runtime);
+  lv.src->pushWithinCapacity(runtime, v0);
+  lv.src->pushWithinCapacity(runtime, HVType::encodeEmptyValue());
+  auto vObj = HVType::encodeObjectValue(lv.obj.get(), runtime);
+  lv.src->pushWithinCapacity(runtime, vObj);
+  auto v3 = HVType::encodeNumberValue(3, runtime);
+  lv.src->pushWithinCapacity(runtime, v3);
+  auto v4 = HVType::encodeNumberValue(4, runtime);
+  lv.src->pushWithinCapacity(runtime, v4);
+
+  // dst = [9], with capacity for 4 elements.
+  lv.dst.castAndSetHermesValue<StorageType>(
+      *StorageType::createLongLived(runtime, 4));
+  auto v9 = HVType::encodeNumberValue(9, runtime);
+  lv.dst->pushWithinCapacity(runtime, v9);
+
+  // An empty range appends nothing.
+  lv.dst->appendWithinCapacity(runtime, lv.src.get(), 2, 2);
+  EXPECT_EQ(1u, lv.dst->size());
+
+  // Append [1, 4).
+  lv.dst->appendWithinCapacity(runtime, lv.src.get(), 1, 4);
+  ASSERT_EQ(4u, lv.dst->size());
+
+  // Move the object.
+  runtime.collect("test");
+
+  EXPECT_EQ(9, lv.dst->at(0).getNumber(runtime));
+  EXPECT_TRUE(lv.dst->at(1).isEmpty());
+  EXPECT_EQ(lv.obj.get(), lv.dst->at(2).getObject(runtime));
+  EXPECT_EQ(3, lv.dst->at(3).getNumber(runtime));
+
+  // The source is unchanged.
+  ASSERT_EQ(5u, lv.src->size());
+  EXPECT_EQ(0, lv.src->at(0).getNumber(runtime));
+  EXPECT_TRUE(lv.src->at(1).isEmpty());
+  EXPECT_EQ(lv.obj.get(), lv.src->at(2).getObject(runtime));
+  EXPECT_EQ(3, lv.src->at(3).getNumber(runtime));
+  EXPECT_EQ(4, lv.src->at(4).getNumber(runtime));
+}
+
 // ArrayStorage trimming is disabled for now. In the future, we may consider
 // re-enabling it only for specific ArrayStorages (e.g. property storage).
 TEST_F(ArrayStorageTest, DISABLED_AllowTrimming) {
-  MutableHandle<ArrayStorage> st(runtime);
+  struct : public Locals {
+    PinnedValue<ArrayStorage> stSlot;
+    PinnedValue<> val;
+  } lv;
+  LocalsRAII lraii(runtime, &lv);
+  MutableHandle<ArrayStorage> st{lv.stSlot};
   constexpr ArrayStorage::size_type originalCapacity = 8;
   // Create an array and put in an element so its size is 1 and its capacity
   // is 8.
   st = vmcast<ArrayStorage>(*ArrayStorage::create(runtime, originalCapacity));
   EXPECT_LE(st->capacity(), originalCapacity);
-  ASSERT_RETURNED(
-      ArrayStorage::push_back(st, runtime, runtime.makeHandle(0.0_hd)));
+  lv.val = 0.0_hd;
+  ASSERT_RETURNED(ArrayStorage::push_back(st, runtime, lv.val));
   EXPECT_EQ(1, st->size());
 
   // Now force some GCs to happen.

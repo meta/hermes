@@ -127,6 +127,10 @@ static Handle<JSObject> inferredParent(Runtime &runtime, FuncKind kind) {
 }
 
 void Callable::defineLazyProperties(Handle<Callable> fn, Runtime &runtime) {
+  struct : public Locals {
+    PinnedValue<JSObject> prototypeObject;
+  } lv;
+  LocalsRAII lraii(runtime, &lv);
   // lazy functions can be Bound or JS Functions.
   if (auto jsFun = Handle<JSFunction>::dyn_vmcast(fn)) {
     const CodeBlock *codeBlock = jsFun->getCodeBlock();
@@ -149,18 +153,17 @@ void Callable::defineLazyProperties(Handle<Callable> fn, Runtime &runtime) {
     // Functions that cannot be used with `new` should also not define a
     // 'prototype' property, such as arrow functions per 15.3.4, except for
     // generator functions.
-    auto prototypeObjectHandle =
-        codeBlock->getHeaderFlags().isCallProhibited(/* construct */ true) &&
-            !Callable::isGeneratorFunction(*jsFun)
-        ? Runtime::makeNullHandle<JSObject>()
-        : runtime.makeHandle(JSObject::create(runtime, prototypeParent));
+    if (!(codeBlock->getHeaderFlags().isCallProhibited(/* construct */ true) &&
+          !Callable::isGeneratorFunction(*jsFun))) {
+      lv.prototypeObject = JSObject::create(runtime, prototypeParent);
+    }
 
     auto cr = Callable::defineNameLengthAndPrototype(
         fn,
         runtime,
         codeBlock->getNameMayAllocate(),
         codeBlock->getParamCount() - 1,
-        prototypeObjectHandle,
+        lv.prototypeObject,
         Callable::WritablePrototype::Yes);
     assert(
         cr != ExecutionStatus::EXCEPTION && "failed to define length and name");
@@ -182,12 +185,11 @@ void Callable::defineLazyProperties(Handle<Callable> fn, Runtime &runtime) {
     // Functions that cannot be used with `new` should also not define a
     // 'prototype' property, such as arrow functions per 15.3.4, except for
     // generator functions.
-    auto prototypeObjectHandle =
-        nativeFun->getFunctionInfo()->prohibit_invoke ==
-                ProhibitInvoke::Construct &&
-            !Callable::isGeneratorFunction(*nativeFun)
-        ? Runtime::makeNullHandle<JSObject>()
-        : runtime.makeHandle(JSObject::create(runtime, prototypeParent));
+    if (!(nativeFun->getFunctionInfo()->prohibit_invoke ==
+              ProhibitInvoke::Construct &&
+          !Callable::isGeneratorFunction(*nativeFun))) {
+      lv.prototypeObject = JSObject::create(runtime, prototypeParent);
+    }
 
     const SHNativeFuncInfo *funcInfo = nativeFun->getFunctionInfo();
     assert(funcInfo && "funcInfo cannot be null for a lazy NativeJSFunction");
@@ -199,7 +201,7 @@ void Callable::defineLazyProperties(Handle<Callable> fn, Runtime &runtime) {
         runtime,
         name,
         argCount,
-        prototypeObjectHandle,
+        lv.prototypeObject,
         Callable::WritablePrototype::Yes);
     assert(
         cr != ExecutionStatus::EXCEPTION && "failed to define length and name");
@@ -223,7 +225,11 @@ ExecutionStatus Callable::defineNameLengthAndPrototype(
   pf.writable = 0;
   pf.configurable = 1;
 
-  GCScope scope{runtime, "defineNameLengthAndPrototype"};
+  struct : public Locals {
+    PinnedValue<> length;
+    PinnedValue<StringPrimitive> name;
+  } lv;
+  LocalsRAII lraii(runtime, &lv);
 
   namespace P = Predefined;
 /// Adds a property to the object in \p OBJ_HANDLE.  \p SYMBOL provides its name
@@ -243,14 +249,13 @@ ExecutionStatus Callable::defineNameLengthAndPrototype(
 
   // Length is the number of formal arguments.
   // 10.2.9 SetFunctionLength is performed during 10.2.3 OrdinaryFunctionCreate.
-  auto lengthHandle =
-      runtime.makeHandle(HermesValue::encodeTrustedNumberValue(paramCount));
-  DEFINE_PROP(selfHandle, P::length, lengthHandle);
+  lv.length = HermesValue::encodeTrustedNumberValue(paramCount);
+  DEFINE_PROP(selfHandle, P::length, lv.length);
 
   // Define the name.
   // 10.2.8 SetFunctionName is performed after 10.2.3 OrdinaryFunctionCreate.
-  auto nameHandle = runtime.makeHandle(runtime.getStringPrimFromSymbolID(name));
-  DEFINE_PROP(selfHandle, P::name, nameHandle);
+  lv.name = runtime.getStringPrimFromSymbolID(name);
+  DEFINE_PROP(selfHandle, P::name, lv.name);
 
   if (prototypeObjectHandle) {
     // Set its 'prototype' property.
@@ -550,6 +555,10 @@ CallResult<PseudoHandle<>> Callable::createThisForConstruct_RJS(
 CallResult<double> Callable::extractOwnLengthProperty_RJS(
     Handle<Callable> selfHandle,
     Runtime &runtime) {
+  struct : public Locals {
+    PinnedValue<> propValue;
+  } lv;
+  LocalsRAII lraii(runtime, &lv);
   CallResult<PseudoHandle<>> propRes{
       createPseudoHandle(HermesValue::encodeUndefinedValue())};
   NamedPropertyDescriptor desc;
@@ -562,12 +571,10 @@ CallResult<double> Callable::extractOwnLengthProperty_RJS(
         selfHandle, runtime, selfHandle, desc);
   } else if (selfHandle->isProxyObject(runtime)) {
     ComputedPropertyDescriptor desc;
+    lv.propValue = HermesValue::encodeStringValue(
+        runtime.getPredefinedString(Predefined::length));
     CallResult<bool> hasLength = JSProxy::getOwnProperty(
-        selfHandle,
-        runtime,
-        runtime.getPredefinedStringHandle(Predefined::length),
-        desc,
-        nullptr);
+        selfHandle, runtime, lv.propValue, desc, nullptr);
     if (LLVM_UNLIKELY(hasLength == ExecutionStatus::EXCEPTION)) {
       return ExecutionStatus::EXCEPTION;
     }
@@ -592,8 +599,8 @@ CallResult<double> Callable::extractOwnLengthProperty_RJS(
     }
   }
 
-  auto intRes =
-      toIntegerOrInfinity(runtime, runtime.makeHandle(std::move(*propRes)));
+  lv.propValue = std::move(*propRes);
+  auto intRes = toIntegerOrInfinity(runtime, lv.propValue);
   if (intRes == ExecutionStatus::EXCEPTION) {
     return ExecutionStatus::EXCEPTION;
   }
@@ -700,6 +707,12 @@ ExecutionStatus BoundFunction::initializeLengthAndName_RJS(
     Runtime &runtime,
     Handle<Callable> target,
     unsigned argCount) {
+  struct : public Locals {
+    PinnedValue<> length;
+    PinnedValue<StringPrimitive> name;
+    PinnedValue<StringPrimitive> boundName;
+  } lv;
+  LocalsRAII lraii(runtime, &lv);
   if (LLVM_UNLIKELY(target->isLazy(runtime))) {
     Callable::initializeLazyObject(runtime, target);
   }
@@ -716,16 +729,15 @@ ExecutionStatus BoundFunction::initializeLengthAndName_RJS(
   pf.configurable = 1;
 
   // Length is the number of formal arguments.
-  auto length = runtime.makeHandle(
-      HermesValue::encodeTrustedNumberValue(
-          argCount >= *targetLength ? 0.0 : *targetLength - argCount));
+  lv.length = HermesValue::encodeTrustedNumberValue(
+      argCount >= *targetLength ? 0.0 : *targetLength - argCount);
   if (LLVM_UNLIKELY(
           JSObject::defineNewOwnProperty(
               selfHandle,
               runtime,
               Predefined::getSymbolID(Predefined::length),
               pf,
-              length) == ExecutionStatus::EXCEPTION)) {
+              lv.length) == ExecutionStatus::EXCEPTION)) {
     return ExecutionStatus::EXCEPTION;
   }
 
@@ -735,22 +747,24 @@ ExecutionStatus BoundFunction::initializeLengthAndName_RJS(
   if (LLVM_UNLIKELY(propRes == ExecutionStatus::EXCEPTION)) {
     return ExecutionStatus::EXCEPTION;
   }
-  auto nameHandle = (*propRes)->isString()
-      ? runtime.makeHandle<StringPrimitive>(propRes->getHermesValue())
-      : runtime.getPredefinedStringHandle(Predefined::emptyString);
-  auto nameView = StringPrimitive::createStringView(runtime, nameHandle);
+  if ((*propRes)->isString()) {
+    lv.name.castAndSetHermesValue<StringPrimitive>(propRes->getHermesValue());
+  } else {
+    lv.name = runtime.getPredefinedString(Predefined::emptyString);
+  }
+  auto nameView = StringPrimitive::createStringView(runtime, lv.name);
   llvh::SmallU16String<32> boundName{"bound "};
   boundName.append(nameView.begin(), nameView.end());
   // Share name strings for repeatedly bound functions by using the
   // identifier table. If a new symbol is created, it will disappear
   // after the name string dies, since nothing else refers to it.
   auto &identifierTable = runtime.getIdentifierTable();
-  auto boundNameSym = identifierTable.getSymbolHandle(runtime, boundName);
+  auto boundNameSym = identifierTable.getSymbolID(runtime, boundName);
   if (LLVM_UNLIKELY(boundNameSym == ExecutionStatus::EXCEPTION)) {
     return ExecutionStatus::EXCEPTION;
   }
-  Handle<StringPrimitive> boundNameHandle = runtime.makeHandle(
-      identifierTable.getStringPrim(runtime, **boundNameSym));
+  // The string primitive roots the symbol from here on.
+  lv.boundName = identifierTable.getStringPrim(runtime, *boundNameSym);
   DefinePropertyFlags dpf = DefinePropertyFlags::getDefaultNewPropertyFlags();
   dpf.writable = 0;
   dpf.enumerable = 0;
@@ -761,7 +775,7 @@ ExecutionStatus BoundFunction::initializeLengthAndName_RJS(
               runtime,
               Predefined::getSymbolID(Predefined::name),
               dpf,
-              boundNameHandle) == ExecutionStatus::EXCEPTION)) {
+              lv.boundName) == ExecutionStatus::EXCEPTION)) {
     return ExecutionStatus::EXCEPTION;
   }
 
@@ -926,7 +940,6 @@ CallResult<PseudoHandle<>> BoundFunction::_callImpl(
 
 HermesValue BoundFunction::_jitCallImpl(Runtime *runtime, JSObject *self) {
   auto res = [&] {
-    GCScopeMarkerRAII marker{*runtime};
     return _boundCall(vmcast<BoundFunction>(self), *runtime);
   }();
   if (LLVM_UNLIKELY(res == ExecutionStatus::EXCEPTION))
@@ -979,7 +992,7 @@ std::string NativeJSFunction::_snapshotNameImpl(GCCell *cell, GC &gc) {
 }
 #endif
 
-Handle<NativeJSFunction> NativeJSFunction::create(
+PseudoHandle<NativeJSFunction> NativeJSFunction::create(
     Runtime &runtime,
     Handle<JSObject> parentHandle,
     Handle<Environment> parentEnvHandle,
@@ -994,12 +1007,12 @@ Handle<NativeJSFunction> NativeJSFunction::create(
       functionPtr,
       funcInfo,
       unit);
-  auto selfHandle = JSObjectInit::initToHandle(runtime, cell);
-  assert(selfHandle->isLazy(runtime) && "NativeJSFunction must be lazy");
-  return selfHandle;
+  auto self = JSObjectInit::initToPseudoHandle(runtime, cell);
+  assert(self->isLazy(runtime) && "NativeJSFunction must be lazy");
+  return self;
 }
 
-Handle<NativeJSFunction> NativeJSFunction::createWithInferredParent(
+PseudoHandle<NativeJSFunction> NativeJSFunction::createWithInferredParent(
     Runtime &runtime,
     Handle<Environment> parentEnvHandle,
     NativeJSFunctionPtr functionPtr,
@@ -1032,14 +1045,6 @@ CallResult<PseudoHandle<>> NativeJSFunction::_nativeCall(
 CallResult<PseudoHandle<>> NativeJSFunction::_callImpl(
     Handle<Callable> selfHandle,
     Runtime &runtime) {
-  // SHLJS code needs to run in the context of an existing GCScope:
-  // - When it is invoked from the interpreter, it uses the interpreter's
-  // GCScope.
-  // - When invoked directly from native as root, the caller must ensure a
-  // GCScope.
-  // - When invoked from an unknown context using this virtual call, we need
-  // a GCScope to ensure safety.
-  GCScope gcScope{runtime};
   return _nativeCall(vmcast<NativeJSFunction>(selfHandle.get()), runtime);
 }
 
@@ -1086,7 +1091,7 @@ void NativeJSClassBuildMeta(const GCCell *cell, Metadata::Builder &mb) {
   mb.setVTable(&NativeJSClass::vt);
 }
 
-Handle<NativeJSClass> NativeJSClass::create(
+PseudoHandle<NativeJSClass> NativeJSClass::create(
     Runtime &runtime,
     Handle<JSObject> parentHandle,
     Handle<Environment> parentEnvHandle,
@@ -1101,9 +1106,9 @@ Handle<NativeJSClass> NativeJSClass::create(
       functionPtr,
       funcInfo,
       unit);
-  auto selfHandle = JSObjectInit::initToHandle(runtime, cell);
-  assert(selfHandle->isLazy(runtime) && "NativeJSClass must be lazy");
-  return selfHandle;
+  auto self = JSObjectInit::initToPseudoHandle(runtime, cell);
+  assert(self->isLazy(runtime) && "NativeJSClass must be lazy");
+  return self;
 }
 
 //===----------------------------------------------------------------------===//
@@ -1152,7 +1157,7 @@ std::string NativeFunction::_snapshotNameImpl(GCCell *cell, GC &gc) {
 }
 #endif
 
-Handle<NativeFunction> NativeFunction::create(
+PseudoHandle<NativeFunction> NativeFunction::create(
     Runtime &runtime,
     Handle<JSObject> parentHandle,
     Handle<HiddenClass> clazz,
@@ -1164,16 +1169,20 @@ Handle<NativeFunction> NativeFunction::create(
     Handle<JSObject> prototypeObjectHandle) {
   auto *cell = runtime.makeAFixed<NativeFunction>(
       runtime, parentHandle, clazz, parentEnvHandle, context, functionPtr);
-  auto selfHandle = JSObjectInit::initToHandle(runtime, cell);
+  struct : public Locals {
+    PinnedValue<NativeFunction> self;
+  } lv;
+  LocalsRAII lraii(runtime, &lv);
+  lv.self = JSObjectInit::initToPseudoHandle(runtime, cell);
 
   size_t reservedSlots = clazz->getNumProperties();
 
   // Allocate a propStorage if the number of additional slots requires it.
   runtime.ignoreAllocationFailure(
-      JSObject::allocatePropStorage(selfHandle, runtime, reservedSlots));
+      JSObject::allocatePropStorage(lv.self, runtime, reservedSlots));
 
   auto st = defineNameLengthAndPrototype(
-      selfHandle,
+      lv.self,
       runtime,
       name,
       paramCount,
@@ -1183,7 +1192,7 @@ Handle<NativeFunction> NativeFunction::create(
   assert(
       st != ExecutionStatus::EXCEPTION && "defineLengthAndPrototype() failed");
 
-  return selfHandle;
+  return createPseudoHandle(*lv.self);
 }
 
 CallResult<PseudoHandle<>> NativeFunction::_callImpl(
@@ -1210,7 +1219,6 @@ HermesValue NativeFunction::_jitCallImpl(Runtime *rt, JSObject *self) {
             StackFrameLayout::DebugEnvironment &&
         StackFrameLayout::CalleeExtraRegistersAtStart == 1);
 
-    GCScopeMarkerRAII marker{runtime};
     auto *nfSelf = vmcast<NativeFunction>(self);
     return nfSelf->functionPtr_(nfSelf->context_, runtime);
   }();
@@ -1324,9 +1332,8 @@ CallResult<PseudoHandle<>> NativeConstructor::_callImpl(
   StackFramePtr newFrame{runtime.getStackPointer()};
   auto newTarget = newFrame.getNewTargetRef();
   assert(
-      newTarget.isUndefined() ||
-      vmisa<Callable>(newTarget) &&
-          "new.target for a NativeConstructor should either be undefined or a callable");
+      (newTarget.isUndefined() || vmisa<Callable>(newTarget)) &&
+      "new.target for a NativeConstructor should either be undefined or a callable");
   auto res = NativeFunction::_callImpl(selfHandle, runtime);
   if (LLVM_LIKELY(res != ExecutionStatus::EXCEPTION)) {
     assert(
@@ -1424,9 +1431,6 @@ void JSFunction::addLocationToSnapshot(
 CallResult<HermesValue> JSFunction::_jittedCall(
     JITCompiledFunctionPtr functionPtr,
     Runtime &runtime) {
-  // We should not need a GCScope here because all calls to _jittedCall
-  // originate either in the interpreter, NativeJSFunctions, or other JIT code.
-  // Deep recursion purely between these 3 should not produce excess handles.
   return _callWrapper<HermesValue>(functionPtr, runtime, [](uint64_t) {});
 }
 
@@ -1436,7 +1440,6 @@ CallResult<PseudoHandle<>> JSFunction::_callImpl(
   auto *self = vmcast<JSFunction>(selfHandle.get());
 
   if (auto *jitPtr = self->getCodeBlock()->getJITCompiled()) {
-    GCScope scope{runtime};
     return _callWrapper<PseudoHandle<>>(jitPtr, runtime, [](uint64_t) {});
   }
 

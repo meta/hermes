@@ -21,14 +21,16 @@ namespace vm {
 /// StringBuilder is a helper class that provides such feature.
 /// It ensures that the content never exceeds the length, and we can only
 /// obtain the string after we have filled in every character.
-/// It supports building both ASCII and UTF16 string. In cases where it does
-/// not matter and you are not sure, use default (UTF16). Only in places where
-/// it is obvious that this will be an ASCII string most of the time, we create
-/// an ASCII string builder. In the worst case when you start to append UTF16
-/// into an ASCII string, the builder will automatically take care of that
-/// and create a new UTF16 string internally.
+/// It supports building both ASCII and UTF16 string. The caller states which
+/// one to start with: ASCII when every appended piece is known to be ASCII,
+/// UTF16 when some piece is known not to be. When the content is not known in
+/// advance, starting with ASCII is still correct: appending UTF16 to an ASCII
+/// builder makes it create a UTF16 string internally and copy what it has.
+/// That copy ignores allocation failure, so a builder that may grow very large
+/// and probably needs UTF16 should start with UTF16.
 class StringBuilder {
-  /// Handle to the StringPrimitive we are constructing.
+  /// View of the caller-supplied slot that roots the StringPrimitive we are
+  /// constructing.
   MutableHandle<StringPrimitive> strPrim_;
 
   /// Current appending index.
@@ -39,10 +41,17 @@ class StringBuilder {
   Runtime *runtime_;
 
  public:
+  /// Create a builder for a string of exactly \p length code units, stored as
+  /// ASCII if \p isASCII is true and as UTF16 otherwise.
+  /// \param storage the caller's rooted slot (e.g. a PinnedValue in its
+  ///   Locals) that holds the string under construction. It must outlive the
+  ///   builder, and the string it holds is replaced if the builder has to
+  ///   switch from ASCII to UTF16.
   static CallResult<StringBuilder> createStringBuilder(
       Runtime &runtime,
+      MutableHandle<StringPrimitive> storage,
       SafeUInt32 length,
-      bool isASCII = false) {
+      bool isASCII) {
     if (length.isOverflowed()) {
       return runtime.raiseRangeError("String length exceeds limit");
     }
@@ -50,7 +59,7 @@ class StringBuilder {
     if (LLVM_UNLIKELY(crtRes == ExecutionStatus::EXCEPTION)) {
       return ExecutionStatus::EXCEPTION;
     }
-    return StringBuilder(runtime, crtRes->getString());
+    return StringBuilder(runtime, storage, crtRes->getString());
   }
 
   /// Number of characters accumulated in the StringBuilder so far.
@@ -157,7 +166,8 @@ class StringBuilder {
     return appendStringPrim(other, other->getStringLength());
   }
 
-  /// After appending finished, return the StringPrimitive.
+  /// After appending finished, return the StringPrimitive. The handle refers to
+  /// the storage slot passed to createStringBuilder.
   Handle<StringPrimitive> getStringPrimitive() const {
     assert(
         index_ == strPrim_->getStringLength() &&
@@ -166,8 +176,13 @@ class StringBuilder {
   }
 
  private:
-  StringBuilder(Runtime &runtime, StringPrimitive *strPrim)
-      : strPrim_(runtime, strPrim), index_(0), runtime_(&runtime) {}
+  StringBuilder(
+      Runtime &runtime,
+      MutableHandle<StringPrimitive> storage,
+      StringPrimitive *strPrim)
+      : strPrim_(storage), index_(0), runtime_(&runtime) {
+    strPrim_ = strPrim;
+  }
 };
 
 } // namespace vm

@@ -206,6 +206,7 @@ CallResult<bool> ArrayImpl::_setOwnIndexedImpl(
   struct : Locals {
     PinnedValue<StorageType> storage;
     PinnedValue<> nameVal;
+    PinnedValue<SymbolID> sym;
   } lv;
   LocalsRAII lraii{runtime, &lv};
 
@@ -270,16 +271,17 @@ CallResult<bool> ArrayImpl::_setOwnIndexedImpl(
     // In this case, we should just treat the index access as
     // a property access.
     lv.nameVal = HermesValue::encodeTrustedNumberValue(index);
-    auto vr = valueToSymbolID(runtime, lv.nameVal);
+    auto vr = valueToSymbolID(runtime, lv.nameVal, lv.sym);
     assert(
         vr != ExecutionStatus::EXCEPTION &&
         "valueToIdentifier() failed for uint32_t value");
+    (void)vr;
 
     if (LLVM_UNLIKELY(
             JSObject::defineNewOwnProperty(
                 selfHandle,
                 runtime,
-                **vr,
+                *lv.sym,
                 PropertyFlags::defaultNewNamedPropertyFlags(),
                 value) == ExecutionStatus::EXCEPTION)) {
       return ExecutionStatus::EXCEPTION;
@@ -406,6 +408,7 @@ CallResult<PseudoHandle<Arguments>> Arguments::create(
     bool strictMode) {
   struct : Locals {
     PinnedValue<Arguments> self;
+    PinnedValue<> lengthValue;
   } lv;
   LocalsRAII lraii{runtime, &lv};
   auto clazz = runtime.getHiddenClassForPrototype(
@@ -444,17 +447,15 @@ CallResult<PseudoHandle<Arguments>> Arguments::create(
   pf.writable = 1;
   pf.configurable = 1;
 
-  DEFINE_PROP(
-      lv.self,
-      P::length,
-      runtime.makeHandle(HermesValue::encodeTrustedNumberValue(length)));
+  lv.lengthValue = HermesValue::encodeTrustedNumberValue(length);
+  DEFINE_PROP(lv.self, P::length, lv.lengthValue);
 
   DEFINE_PROP(lv.self, P::SymbolIterator, runtime.arrayPrototypeValues);
 
   if (strictMode) {
-    // Define .callee and .caller properties: throw always in strict mode
-    // or for GeneratorInnerFunction, because GeneratorInnerFunction isn't
-    // visible to users.
+    // Define .callee to throw always in strict mode or for
+    // GeneratorInnerFunction, because GeneratorInnerFunction isn't visible to
+    // users. ES2017 removed the strict .caller property.
     auto accessor =
         Handle<PropertyAccessor>::vmcast(&runtime.throwTypeErrorAccessor);
 
@@ -465,7 +466,6 @@ CallResult<PseudoHandle<Arguments>> Arguments::create(
     pf.accessor = 1;
 
     DEFINE_PROP(lv.self, P::callee, accessor);
-    DEFINE_PROP(lv.self, P::caller, accessor);
   } else {
     // Define .callee in non-strict mode to point to the current function.
     // Leave .caller undefined, because it's a non-standard ES extension.
@@ -541,13 +541,16 @@ HiddenClass *JSArray::createClass(
   pf.internalSetter = 1;
 
   auto added = HiddenClass::addProperty(
-      lv.clazz, runtime, Predefined::getSymbolID(Predefined::length), pf);
+      lv.clazz,
+      runtime,
+      Predefined::getSymbolID(Predefined::length),
+      pf,
+      MutableHandle<HiddenClass>(lv.clazz));
   assert(
       added != ExecutionStatus::EXCEPTION &&
       "Adding the first properties shouldn't cause overflow");
-  assert(
-      added->second == lengthPropIndex() && "JSArray.length has invalid index");
-  lv.clazz = added->first;
+  assert(*added == lengthPropIndex() && "JSArray.length has invalid index");
+  (void)added;
 
   assert(
       lv.clazz->getNumProperties() == jsArrayPropertyCount() &&
@@ -741,6 +744,11 @@ CallResult<bool> JSArray::setLength(
     return true;
   }
 
+  struct : public Locals {
+    PinnedValue<HiddenClass> clazz;
+  } lv;
+  LocalsRAII lraii(runtime, &lv);
+
   // Length adjusted to the index of the highest non-deletable property + 1.
   // Nothing smaller than it can be deleted.
   uint32_t adjustedLength = newLength;
@@ -788,18 +796,16 @@ CallResult<bool> JSArray::setLength(
     using IndexProp = std::pair<uint32_t, SymbolID>;
     llvh::SmallVector<IndexProp, 8> toBeDeleted;
 
-    GCScope scope{runtime};
-
+    lv.clazz = selfHandle->getClass(runtime);
     HiddenClass::forEachProperty(
-        runtime.makeHandle(selfHandle->getClassGCPtr()),
+        lv.clazz,
         runtime,
-        [&runtime, &adjustedLength, &toBeDeleted, &scope](
+        [&runtime, &adjustedLength, &toBeDeleted](
             SymbolID id, NamedPropertyDescriptor desc) {
-          GCScopeMarkerRAII marker{scope};
           // If this property is not an integer index, or it doesn't need to be
           // deleted (it is less than 'adjustedLength'), ignore it.
-          auto propNameAsIndex = toArrayIndex(
-              runtime.getIdentifierTable().getStringView(runtime, id));
+          auto propNameAsIndex =
+              runtime.getIdentifierTable().symbolToArrayIndex(id);
           if (!propNameAsIndex || *propNameAsIndex < adjustedLength)
             return;
 
@@ -815,7 +821,6 @@ CallResult<bool> JSArray::setLength(
     for (auto it = toBeDeleted.rbegin(), e = toBeDeleted.rend(); it != e;
          ++it) {
       if (it->first >= adjustedLength) {
-        GCScopeMarkerRAII marker{scope};
         auto cr = JSObject::deleteNamed(selfHandle, runtime, it->second);
         assert(
             cr != ExecutionStatus::EXCEPTION && *cr &&
@@ -885,8 +890,7 @@ CallResult<HermesValue> JSArrayIterator::nextElement(
     Runtime &runtime) {
   if (!self->iteratedObject_) {
     // 5. If a is undefined, return CreateIterResultObject(undefined, true).
-    return createIterResultObject(runtime, Runtime::getUndefinedValue(), true)
-        .getHermesValue();
+    return createIterResultObject(runtime, Runtime::getUndefinedValue(), true);
   }
 
   struct : Locals {
@@ -894,6 +898,7 @@ CallResult<HermesValue> JSArrayIterator::nextElement(
     PinnedValue<> index;
     PinnedValue<> value;
     PinnedValue<JSArray> arr;
+    PinnedValue<> propValue;
   } lv;
   LocalsRAII lraii{runtime, &lv};
 
@@ -922,7 +927,8 @@ CallResult<HermesValue> JSArrayIterator::nextElement(
     if (LLVM_UNLIKELY(propRes == ExecutionStatus::EXCEPTION)) {
       return ExecutionStatus::EXCEPTION;
     }
-    auto lenRes = toLength(runtime, runtime.makeHandle(std::move(*propRes)));
+    lv.propValue = std::move(*propRes);
+    auto lenRes = toLength(runtime, lv.propValue);
     if (LLVM_UNLIKELY(lenRes == ExecutionStatus::EXCEPTION)) {
       return ExecutionStatus::EXCEPTION;
     }
@@ -935,8 +941,7 @@ CallResult<HermesValue> JSArrayIterator::nextElement(
     // undefined.
     self->iteratedObject_.setNull(runtime.getHeap());
     // b. Return CreateIterResultObject(undefined, true).
-    return createIterResultObject(runtime, Runtime::getUndefinedValue(), true)
-        .getHermesValue();
+    return createIterResultObject(runtime, Runtime::getUndefinedValue(), true);
   }
 
   // 11. Set the value of the [[ArrayIteratorNextIndex]] internal slot of O to
@@ -947,7 +952,7 @@ CallResult<HermesValue> JSArrayIterator::nextElement(
 
   if (self->iterationKind_ == IterationKind::Key) {
     // 12. If itemKind is "key", return CreateIterResultObject(index, false).
-    return createIterResultObject(runtime, lv.index, false).getHermesValue();
+    return createIterResultObject(runtime, lv.index, false);
   }
 
   // 13. Let elementKey be ToString(index).
@@ -963,7 +968,7 @@ CallResult<HermesValue> JSArrayIterator::nextElement(
       llvm_unreachable("Early return already occurred in Key case");
     case IterationKind::Value:
       // 16. If itemKind is "value", let result be elementValue.
-      return createIterResultObject(runtime, lv.value, false).getHermesValue();
+      return createIterResultObject(runtime, lv.value, false);
     case IterationKind::Entry: {
       // 17. b. Let result be CreateArrayFromList(«index, elementValue»).
       auto resultRes = JSArray::create(runtime, 2, 2);
@@ -980,7 +985,7 @@ CallResult<HermesValue> JSArrayIterator::nextElement(
               ExecutionStatus::EXCEPTION))
         return ExecutionStatus::EXCEPTION;
       // 18. Return CreateIterResultObject(result, false).
-      return createIterResultObject(runtime, lv.arr, false).getHermesValue();
+      return createIterResultObject(runtime, lv.arr, false);
     }
     case IterationKind::NumKinds:
       llvm_unreachable("Invalid iteration kind");

@@ -143,6 +143,143 @@ TEST(UnicodeTest, CodePointSet) {
   EXPECT_EQ("0-1000", flatten(cps));
 }
 
+#ifdef HERMES_ENABLE_UNICODE_REGEXP_PROPERTY_ESCAPES
+
+static CodePointSet propertySet(
+    std::string_view name,
+    std::string_view value = "",
+    bool inverted = false) {
+  CodePointSet result;
+  addRangeArrayPoolToBracket(
+      &result, unicodePropertyRanges(name, value), inverted);
+  return result;
+}
+
+TEST(UnicodeTest, PropertyRangeBoundaries) {
+  EXPECT_EQ("0-127", flatten(propertySet("ASCII")));
+  EXPECT_EQ("0-1114111", flatten(propertySet("Any")));
+  auto letters = propertySet("L");
+  EXPECT_TRUE(letters.contains('A'));
+  EXPECT_FALSE(letters.contains('0'));
+  EXPECT_TRUE(letters.contains(0x10400));
+  EXPECT_FALSE(letters.contains(UNICODE_MAX_VALUE));
+}
+
+TEST(UnicodeTest, InvertedPropertyRangeBoundaries) {
+  auto inverted = propertySet("ASCII", "", true);
+  EXPECT_FALSE(inverted.contains(0));
+  EXPECT_FALSE(inverted.contains(127));
+  EXPECT_TRUE(inverted.contains(128));
+  EXPECT_TRUE(inverted.contains(0x10400));
+  EXPECT_TRUE(inverted.contains(UNICODE_MAX_VALUE));
+}
+
+TEST(UnicodeTest, CompoundPropertyRangeResets) {
+  CodePointSet letters;
+  for (auto category : {"Ll", "Lt", "Lu", "Lm", "Lo"}) {
+    addRangeArrayPoolToBracket(
+        &letters, unicodePropertyRanges(category, ""), false);
+  }
+  EXPECT_EQ(flatten(letters), flatten(propertySet("L")));
+  EXPECT_EQ(flatten(propertySet("Cn")), flatten(propertySet("Script", "Zzzz")));
+}
+
+TEST(UnicodeTest, ScriptExtensionRangeResets) {
+  EXPECT_FALSE(propertySet("Script", "Hira").contains(0x30A0));
+  auto hiragana = propertySet("Script_Extensions", "Hira");
+  EXPECT_TRUE(hiragana.contains(0x30A0));
+  EXPECT_TRUE(hiragana.contains(0x3042));
+  EXPECT_FALSE(hiragana.contains('A'));
+
+  auto latin = propertySet("Script_Extensions", "Latin");
+  auto inverted = propertySet("Script_Extensions", "Latin", true);
+  EXPECT_TRUE(latin.contains(0x202F));
+  EXPECT_FALSE(inverted.contains(0x202F));
+  EXPECT_TRUE(latin.contains('A'));
+  EXPECT_FALSE(inverted.contains('A'));
+  EXPECT_FALSE(latin.contains(0x4F60));
+  EXPECT_TRUE(inverted.contains(0x4F60));
+  EXPECT_TRUE(inverted.contains(UNICODE_MAX_VALUE));
+}
+
+#endif
+
+/// Build a CodePointSet from a list of inclusive [first, last] pairs.
+static CodePointSet makeSet(
+    std::initializer_list<std::pair<uint32_t, uint32_t>> ranges) {
+  CodePointSet result;
+  for (const auto &r : ranges)
+    result.add(CodePointRange{r.first, r.second - r.first + 1});
+  return result;
+}
+
+TEST(UnicodeTest, CodePointSetIntersect) {
+  auto intersect = [](CodePointSet a, const CodePointSet &b) {
+    a.intersectWith(b);
+    return flatten(a);
+  };
+  // Empty and disjoint sets.
+  EXPECT_EQ("", intersect({}, {}));
+  EXPECT_EQ("", intersect(makeSet({{1, 5}}), {}));
+  EXPECT_EQ("", intersect({}, makeSet({{1, 5}})));
+  EXPECT_EQ("", intersect(makeSet({{1, 5}}), makeSet({{6, 10}})));
+  EXPECT_EQ("", intersect(makeSet({{6, 10}}), makeSet({{1, 5}})));
+  // Identical, nested, and partially overlapping ranges.
+  EXPECT_EQ("1-5", intersect(makeSet({{1, 5}}), makeSet({{1, 5}})));
+  EXPECT_EQ("2-4", intersect(makeSet({{1, 5}}), makeSet({{2, 4}})));
+  EXPECT_EQ("2-4", intersect(makeSet({{2, 4}}), makeSet({{1, 5}})));
+  EXPECT_EQ("3-5", intersect(makeSet({{1, 5}}), makeSet({{3, 8}})));
+  EXPECT_EQ("3-5", intersect(makeSet({{3, 8}}), makeSet({{1, 5}})));
+  EXPECT_EQ("5-5", intersect(makeSet({{1, 5}}), makeSet({{5, 8}})));
+  // One range of the left set overlapping several of the right, and vice
+  // versa.
+  EXPECT_EQ(
+      "2-3, 5-6, 8-9",
+      intersect(makeSet({{0, 10}}), makeSet({{2, 3}, {5, 6}, {8, 9}})));
+  EXPECT_EQ(
+      "2-3, 5-6, 8-9",
+      intersect(makeSet({{2, 3}, {5, 6}, {8, 9}}), makeSet({{0, 10}})));
+  EXPECT_EQ(
+      "3-3, 6-6, 8-8, 10-12",
+      intersect(
+          makeSet({{0, 3}, {6, 8}, {10, 20}}),
+          makeSet({{3, 6}, {8, 12}, {30, 40}})));
+  // Self intersection is the identity.
+  CodePointSet self = makeSet({{1, 2}, {4, 4}, {100, 200}});
+  self.intersectWith(self);
+  EXPECT_EQ("1-2, 4-4, 100-200", flatten(self));
+}
+
+TEST(UnicodeTest, CodePointSetSubtract) {
+  auto subtract = [](CodePointSet a, const CodePointSet &b) {
+    a.subtract(b);
+    return flatten(a);
+  };
+  EXPECT_EQ("", subtract({}, {}));
+  EXPECT_EQ("", subtract({}, makeSet({{1, 5}})));
+  EXPECT_EQ("1-5", subtract(makeSet({{1, 5}}), {}));
+  EXPECT_EQ("1-5", subtract(makeSet({{1, 5}}), makeSet({{6, 10}})));
+  EXPECT_EQ("", subtract(makeSet({{1, 5}}), makeSet({{1, 5}})));
+  EXPECT_EQ("", subtract(makeSet({{2, 4}}), makeSet({{1, 5}})));
+  EXPECT_EQ("1-1, 5-5", subtract(makeSet({{1, 5}}), makeSet({{2, 4}})));
+  EXPECT_EQ("1-2", subtract(makeSet({{1, 5}}), makeSet({{3, 8}})));
+  EXPECT_EQ("6-8", subtract(makeSet({{3, 8}}), makeSet({{1, 5}})));
+  EXPECT_EQ(
+      "0-1, 4-4, 7-7, 10-10",
+      subtract(makeSet({{0, 10}}), makeSet({{2, 3}, {5, 6}, {8, 9}})));
+  EXPECT_EQ(
+      "0-2, 7-7, 13-20",
+      subtract(
+          makeSet({{0, 3}, {6, 8}, {10, 20}}),
+          makeSet({{3, 6}, {8, 12}, {30, 40}})));
+  // Subtracting a set that extends beyond the maximum code point of the
+  // left set.
+  EXPECT_EQ("0-4", subtract(makeSet({{0, 10}}), makeSet({{5, 0x10FFFF}})));
+  EXPECT_EQ(
+      "0-0, 1114111-1114111",
+      subtract(makeSet({{0, 0x10FFFF}}), makeSet({{1, 0x10FFFE}})));
+}
+
 TEST(UnicodeTest, AddLegacyCanonicalEquivalentCharacters) {
   auto flattenCanonically = [](const CodePointSet &cps) {
     return flatten(makeCanonicallyEquivalent(cps, false /* not unicode */));

@@ -27,14 +27,15 @@ return new C().method();
 // CHECK-NEXT:  %1 = AllocStackInst (:any) $?anon_0_ret: any
 // CHECK-NEXT:       StoreStackInst undefined: undefined, %1: any
 // CHECK-NEXT:  %3 = CreateFunctionInst (:object) %0: environment, %VS0: any, %""(): functionCode
-// CHECK-NEXT:  %4 = AllocObjectLiteralInst (:object) empty: any
-// CHECK-NEXT:  %5 = CallInst [njsf] (:any) %3: object, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, %4: object
-// CHECK-NEXT:       StoreStackInst %5: any, %1: any
-// CHECK-NEXT:  %7 = LoadStackInst (:any) %1: any
-// CHECK-NEXT:       ReturnInst %7: any
+// CHECK-NEXT:  %4 = AllocTypedObjectInst (:object) empty: any
+// CHECK-NEXT:  %5 = UnionNarrowTrustedInst (:exactObject()) %4: object
+// CHECK-NEXT:  %6 = CallInst [njsf] (:any) %3: object, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, %5: exactObject()
+// CHECK-NEXT:       StoreStackInst %6: any, %1: any
+// CHECK-NEXT:  %8 = LoadStackInst (:any) %1: any
+// CHECK-NEXT:       ReturnInst %8: any
 // CHECK-NEXT:function_end
 
-// CHECK:scope %VS1 [exports: any, C: any, ?C.prototype: object]
+// CHECK:scope %VS1 [exports: any, C: any, ?C.prototype: classInstance()]
 
 // CHECK:function ""(exports: any): any
 // CHECK-NEXT:%BB0:
@@ -45,19 +46,20 @@ return new C().method();
 // CHECK-NEXT:       StoreFrameInst %1: environment, undefined: undefined, [%VS1.C]: any
 // CHECK-NEXT:  %5 = CreateFunctionInst (:object) %1: environment, %VS1: any, %C(): functionCode
 // CHECK-NEXT:       StoreFrameInst %1: environment, %5: object, [%VS1.C]: any
-// CHECK-NEXT:  %7 = CreateFunctionInst (:object) %1: environment, %VS1: any, %method(): functionCode
-// CHECK-NEXT:  %8 = AllocTypedNonEnumObjectInst (:object) null: null, "method": string, %7: object
-// CHECK-NEXT:       StoreFrameInst %1: environment, %8: object, [%VS1.?C.prototype]: object
-// CHECK-NEXT:        StorePropertyStrictInst %8: object, %5: object, "prototype": string
-// CHECK-NEXT:  %11 = LoadFrameInst (:any) %1: environment, [%VS1.C]: any
-// CHECK-NEXT:  %12 = CheckedTypeCastInst (:object) %11: any, type(object)
-// CHECK-NEXT:  %13 = LoadFrameInst (:object) %1: environment, [%VS1.?C.prototype]: object
-// CHECK-NEXT:  %14 = UnionNarrowTrustedInst (:object) %13: object
-// CHECK-NEXT:  %15 = AllocTypedObjectInst (:object) %14: object
-// CHECK-NEXT:  %16 = TypedLoadParentInst (:object) %15: object
-// CHECK-NEXT:  %17 = PrLoadInst (:object) %16: object, 0: number, "method": string
-// CHECK-NEXT:  %18 = CallInst [njsf] (:number) %17: object, %method(): functionCode, true: boolean, empty: any, undefined: undefined, %15: object
-// CHECK-NEXT:        ReturnInst %18: number
+// CHECK-NEXT:  %7 = CreateFunctionInst (:function(number)) %1: environment, %VS1: any, %method(): functionCode
+// CHECK-NEXT:  %8 = AllocTypedNonEnumObjectInst (:object) null: null, "method": string, %7: function(number)
+// CHECK-NEXT:  %9 = UnionNarrowTrustedInst (:classInstance()) %8: object
+// CHECK-NEXT:        StoreFrameInst %1: environment, %9: classInstance(), [%VS1.?C.prototype]: classInstance()
+// CHECK-NEXT:        StorePropertyStrictInst %9: classInstance(), %5: object, "prototype": string
+// CHECK-NEXT:  %12 = LoadFrameInst (:any) %1: environment, [%VS1.C]: any
+// CHECK-NEXT:  %13 = CheckedTypeCastInst (:object) %12: any, type(object)
+// CHECK-NEXT:  %14 = LoadFrameInst (:classInstance()) %1: environment, [%VS1.?C.prototype]: classInstance()
+// CHECK-NEXT:  %15 = AllocTypedObjectInst (:object) %14: classInstance()
+// CHECK-NEXT:  %16 = UnionNarrowTrustedInst (:classInstance(C)) %15: object
+// CHECK-NEXT:  %17 = TypedLoadParentInst (:object) %16: classInstance(C)
+// CHECK-NEXT:  %18 = PrLoadInst (:function(number)) %17: object, 0: number, "method": string
+// CHECK-NEXT:  %19 = CallInst [njsf] (:number) %18: function(number), %method(): functionCode, true: boolean, empty: any, undefined: undefined, %16: classInstance(C)
+// CHECK-NEXT:        ReturnInst %19: number
 // CHECK-NEXT:function_end
 
 // CHECK:scope %VS2 []

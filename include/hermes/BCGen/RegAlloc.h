@@ -260,12 +260,10 @@ struct Interval {
     return false;
   }
 
-  /// \return true if this interval intersects \p other.
-  bool intersects(const Interval &other) const {
-    Segment a(start(), end());
-    Segment b(other.start(), other.end());
-    return a.intersects(b);
-  }
+  /// \return true if a segment of this interval intersects a segment of
+  /// \p other. Intervals that only overlap within each other's holes do not
+  /// intersect. Takes O((n + m) log(n + m)) time for n and m segments.
+  bool intersects(const Interval &other) const;
 
   /// Join the range of the other interval into the current interval.
   void add(const Interval &other) {
@@ -392,6 +390,19 @@ class RegisterAllocator {
       DenseMap<Instruction *, Instruction *> &map,
       ArrayRef<BasicBlock *> order);
 
+  /// \returns true if the coalesced intervals rooted at \p a and \p b
+  /// cannot share a register: two of their members, whose own intervals before
+  /// coalescing are in \p ownInterval, are live at the same time and do not
+  /// copy the same value. Also returns true, conservatively, when the members
+  /// would form more than 256 pairs to check. \p members maps each root to the
+  /// other members of its interval.
+  bool coalescedIntervalsInterfere(
+      Instruction *a,
+      Instruction *b,
+      const DenseMap<Instruction *, llvh::SmallVector<Instruction *, 4>>
+          &members,
+      llvh::ArrayRef<Interval> ownInterval);
+
  protected:
   /// Keeps track of the already allocated values.
   llvh::DenseMap<Value *, Register> allocated{};
@@ -462,10 +473,6 @@ class RegisterAllocator {
 
   /// Performs target specific lowering for \p I.
   virtual void handleInstruction(Instruction *I) {}
-
-  /// Lower the PHI nodes in the program into a sequence of MOVs in the
-  /// predecessor blocks.
-  void lowerPhis(ArrayRef<BasicBlock *> order);
 
   /// Allocate the registers for the instructions in the function. The blocks
   /// must be in reverse-post-order, and must match the order which we'll use

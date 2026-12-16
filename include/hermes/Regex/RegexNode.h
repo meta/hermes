@@ -22,11 +22,16 @@
 #include "hermes/Platform/Unicode/CodePointSet.h"
 
 #include "hermes/Regex/RegexBytecode.h"
+#include "hermes/Regex/RegexTraits.h"
 #include "hermes/Regex/RegexTypes.h"
 
 #include "llvh/ADT/SmallVector.h"
 
+#include <algorithm>
+#include <cstring>
+#include <map>
 #include <string>
+#include <tuple>
 #include <vector>
 
 namespace hermes {
@@ -39,11 +44,91 @@ using NodeList = std::vector<Node *>;
 /// A NodeHolder is list of owned Nodes. Note it is move-only.
 using NodeHolder = std::vector<std::unique_ptr<Node>>;
 
+/// The result of Node::addStartSet().
+enum class StartSetResult : uint8_t {
+  /// Every match of the node consumes input and begins with a code unit of
+  /// the set.
+  Consumes,
+  /// The node can match without consuming input, so what follows it also
+  /// contributes to the start set.
+  Nullable,
+  /// The analysis cannot bound the first code unit: no filter.
+  Unknown,
+};
+
+/// The nesting depth of node lists at which the start-set analysis gives
+/// up. The node tree has no depth limit (test/hermes/regexp.js:94 nests
+/// 50000 groups), so the recursive analysis is bounded instead.
+constexpr unsigned kMaxStartSetDepth = 64;
+
+/// A superset of the code units that can begin a match: exact for ASCII
+/// code units, and one bit standing for every code unit >= 0x80. Treating
+/// every non-ASCII unit alike keeps a /u search from stopping on a low
+/// surrogate whose high surrogate it skipped.
+class StartSet {
+ public:
+  /// Add the ASCII code unit \p u.
+  inline void addASCII(uint32_t u);
+
+  /// Add every code unit >= 0x80.
+  void addNonASCII() {
+    nonASCII_ = true;
+  }
+
+  /// \return whether the ASCII code unit \p u is in the set.
+  inline bool hasASCII(uint32_t u) const;
+
+  /// \return whether the code units >= 0x80 are in the set.
+  bool hasNonASCII() const {
+    return nonASCII_;
+  }
+
+  /// Store this set as the start filter of \p header.
+  inline void writeTo(RegexBytecodeHeader &header) const;
+
+ private:
+  /// Bit u % 8 of ascii_[u / 8] is set if the ASCII unit u is in the set.
+  uint8_t ascii_[16] = {};
+
+  /// Whether every code unit >= 0x80 is in the set.
+  bool nonASCII_ = false;
+};
+
+void StartSet::addASCII(uint32_t u) {
+  assert(u < 128 && "not an ASCII code unit");
+  ascii_[u >> 3] |= 1u << (u & 7);
+}
+
+bool StartSet::hasASCII(uint32_t u) const {
+  assert(u < 128 && "not an ASCII code unit");
+  return (ascii_[u >> 3] >> (u & 7)) & 1;
+}
+
+void StartSet::writeTo(RegexBytecodeHeader &header) const {
+  header.startFlags = StartFilterPresent;
+  if (nonASCII_)
+    header.startFlags |= StartFilterNonASCII;
+  unsigned count = 0;
+  uint32_t only = 0;
+  for (uint32_t u = 0; u < 128; ++u) {
+    if (hasASCII(u)) {
+      ++count;
+      only = u;
+    }
+  }
+  if (count == 1) {
+    header.startFlags |= StartFilterSingleChar;
+    header.startChar = static_cast<uint8_t>(only);
+  }
+  static_assert(
+      sizeof(header.startASCII) == sizeof(ascii_), "bitmap size mismatch");
+  std::memcpy(header.startASCII, ascii_, sizeof(ascii_));
+}
+
 /// Base class representing some part of a compiled regular expression.
 /// A Node is part of an expression that knows how to match against a State.
 /// There are nodes for Alternations, Literals, etc.
-/// Node itself is useful as an empty matcher: it always succeeds while
-/// consuming nothing.
+/// Node itself emits nothing; EmptyNode is the concrete empty matcher.
 class Node {
  public:
   /// Nodes may not be copied or moved.
@@ -91,6 +176,14 @@ class Node {
   inline static void
   optimizeNodeList(NodeList &nodes, SyntaxFlags flags, NodeHolder &nodeHolder);
 
+  /// Add to \p set the start sets of the nodes of \p nodes, in order, up to
+  /// and including the first node that consumes input. \p depth is the
+  /// nesting depth of \p nodes: 0 for the root list.
+  /// \return Consumes if a node of the list consumes, Nullable if none
+  /// does, Unknown if the analysis gave up.
+  inline static StartSetResult
+  addStartSetForList(const NodeList &nodes, StartSet &set, unsigned depth);
+
   /// \return whether the node always matches exactly one character.
   virtual bool matchesExactlyOneCharacter() const {
     return false;
@@ -111,6 +204,18 @@ class Node {
   }
 
  protected:
+  /// Add to \p set every code unit that can begin a match of this node.
+  /// \p depth is the nesting depth of the list holding this node; a node
+  /// that descends into a child list passes depth + 1.
+  /// \return Nullable if the node can match without consuming input, so
+  /// the caller must also add the start set of what follows; Consumes if
+  /// every match consumes; Unknown to give up (no filter).
+  /// The default is Unknown, so that a node kind that does not override
+  /// this disables the filter rather than producing a wrong one.
+  virtual StartSetResult addStartSet(StartSet &set, unsigned depth) const {
+    return StartSetResult::Unknown;
+  }
+
   /// \return the match constraints for this node.
   /// This should be overridden by subclasses to report the constraints for that
   /// node.
@@ -147,6 +252,16 @@ class Node {
   }
 };
 
+/// EmptyNode matches the empty string and emits nothing. A regex's node
+/// list starts with one, so that the list is never empty.
+class EmptyNode final : public Node {
+ protected:
+  /// Matching the empty string consumes nothing.
+  StartSetResult addStartSet(StartSet &, unsigned) const override {
+    return StartSetResult::Nullable;
+  }
+};
+
 /// GoalNode is the terminal Node that represents successful execution.
 class GoalNode final : public Node {
  private:
@@ -156,6 +271,11 @@ class GoalNode final : public Node {
   }
 
  protected:
+  /// Reaching the goal means the list can match the empty string.
+  StartSetResult addStartSet(StartSet &, unsigned) const override {
+    return StartSetResult::Nullable;
+  }
+
   bool isGoal() const override {
     return true;
   }
@@ -234,6 +354,15 @@ class LoopNode final : public Node {
   }
 
  protected:
+  /// The loopee's set is added even for {0}: a superset is safe. The loop is
+  /// nullable if it may run zero times or its loopee is nullable.
+  StartSetResult addStartSet(StartSet &set, unsigned depth) const override {
+    StartSetResult result = addStartSetForList(loopee_, set, depth + 1);
+    if (result == StartSetResult::Unknown)
+      return result;
+    return min_ == 0 ? StartSetResult::Nullable : result;
+  }
+
   void reverseChildren() override {
     reverseNodeList(loopee_);
   }
@@ -375,6 +504,21 @@ class AlternationNode final : public Node {
     }
   }
 
+ protected:
+  /// The union over the alternatives. An alternative may be empty (/a|/).
+  StartSetResult addStartSet(StartSet &set, unsigned depth) const override {
+    StartSetResult result = StartSetResult::Consumes;
+    for (const NodeList &alternative : alternatives_) {
+      StartSetResult altResult =
+          addStartSetForList(alternative, set, depth + 1);
+      if (altResult == StartSetResult::Unknown)
+        return altResult;
+      if (altResult == StartSetResult::Nullable)
+        result = StartSetResult::Nullable;
+    }
+    return result;
+  }
+
  private:
   virtual NodeList *emitStep(RegexBytecodeStream &bcs) override {
     // Instruction stream looks like:
@@ -455,6 +599,12 @@ class MarkedSubexpressionNode final : public Node {
     return contentsConstraints_ | Super::matchConstraints();
   }
 
+ protected:
+  /// A capture group matches what its contents match.
+  StartSetResult addStartSet(StartSet &set, unsigned depth) const override {
+    return addStartSetForList(contents_, set, depth + 1);
+  }
+
  private:
   virtual NodeList *emitStep(RegexBytecodeStream &bcs) override {
     if (!emitEnd_) {
@@ -470,26 +620,54 @@ class MarkedSubexpressionNode final : public Node {
 
 /// BackRefNode represents a backreference node.
 class BackRefNode final : public Node {
-  // The backreference like \3.
-  uint16_t mexp_;
+  /// The referenced capture groups, normally just one. \k<name> holds several
+  /// when the name is shared by several mutually exclusive capture groups
+  /// (ES2025 duplicate named capture groups).
+  llvh::SmallVector<uint16_t, 1> mexps_;
 
   /// Whether the ignoreCase flag is set.
   bool icase_;
 
  public:
-  explicit BackRefNode(unsigned mexp, bool icase)
-      : mexp_(mexp), icase_(icase) {}
+  explicit BackRefNode(unsigned mexp, bool icase) : icase_(icase) {
+    mexps_.push_back(mexp);
+  }
 
-  void setBackRef(unsigned mexp) {
-    mexp_ = mexp;
+  /// Refer to every capture group sharing one name, given their match array
+  /// indices \p matchIndices, as stored in the group name mapping. A match
+  /// array index is one more than the group's zero-based mexp, because index 0
+  /// of the match array holds the entire match. This function subtracts the 1
+  /// itself, so callers pass the indices unchanged.
+  void setBackRefs(llvh::ArrayRef<uint32_t> matchIndices) {
+    assert(
+        !matchIndices.empty() &&
+        "backreference must reference a capture group");
+    mexps_.clear();
+    mexps_.reserve(matchIndices.size());
+    for (uint32_t matchIndex : matchIndices) {
+      assert(matchIndex > 0 && "match array index 0 is the entire match");
+      mexps_.push_back(static_cast<uint16_t>(matchIndex - 1));
+    }
+  }
+
+ protected:
+  /// A back-reference can repeat text captured inside a lookahead, e.g.
+  /// /(?=(a))\1/, so its first unit is unknown.
+  StartSetResult addStartSet(StartSet &, unsigned) const override {
+    return StartSetResult::Unknown;
   }
 
  private:
   virtual NodeList *emitStep(RegexBytecodeStream &bcs) override {
-    if (icase_)
-      bcs.emit<BackRefICaseInsn>()->mexp = mexp_;
-    else
-      bcs.emit<BackRefInsn>()->mexp = mexp_;
+    // At most one of the groups sharing a name can have participated, and a
+    // backreference to one that did not matches the empty string, so a
+    // reference to several groups is just a reference to each in turn.
+    for (uint16_t mexp : mexps_) {
+      if (icase_)
+        bcs.emit<BackRefICaseInsn>()->mexp = mexp;
+      else
+        bcs.emit<BackRefInsn>()->mexp = mexp;
+    }
     return nullptr;
   }
 };
@@ -506,6 +684,12 @@ class WordBoundaryNode final : public Node {
 
  public:
   WordBoundaryNode(bool invert, bool icase) : invert_(invert), icase_(icase) {}
+
+ protected:
+  /// A zero-width assertion consumes nothing.
+  StartSetResult addStartSet(StartSet &, unsigned) const override {
+    return StartSetResult::Nullable;
+  }
 
  private:
   virtual NodeList *emitStep(RegexBytecodeStream &bcs) override {
@@ -536,6 +720,12 @@ class LeftAnchorNode final : public Node {
     return result | Super::matchConstraints();
   }
 
+ protected:
+  /// A zero-width assertion consumes nothing.
+  StartSetResult addStartSet(StartSet &, unsigned) const override {
+    return StartSetResult::Nullable;
+  }
+
  private:
   virtual NodeList *emitStep(RegexBytecodeStream &bcs) override {
     if (multiline_)
@@ -554,6 +744,12 @@ class RightAnchorNode : public Node {
 
  public:
   RightAnchorNode(bool multiline) : multiline_(multiline) {}
+
+ protected:
+  /// A zero-width assertion consumes nothing.
+  StartSetResult addStartSet(StartSet &, unsigned) const override {
+    return StartSetResult::Nullable;
+  }
 
  private:
   virtual NodeList *emitStep(RegexBytecodeStream &bcs) override {
@@ -589,6 +785,18 @@ class MatchAnyNode final : public Node {
     return !unicode_;
   }
 
+ protected:
+  /// Without dotAll, '.' rejects the line terminators: 0x0A and 0x0D in
+  /// ASCII, U+2028 and U+2029 beyond (Executor.cpp isLineTerminator).
+  StartSetResult addStartSet(StartSet &set, unsigned) const override {
+    for (uint32_t u = 0; u < 128; ++u) {
+      if (dotAll_ || (u != u'\n' && u != u'\r'))
+        set.addASCII(u);
+    }
+    set.addNonASCII();
+    return StartSetResult::Consumes;
+  }
+
  private:
   virtual NodeList *emitStep(RegexBytecodeStream &bcs) override {
     if (unicode_) {
@@ -607,6 +815,32 @@ class MatchAnyNode final : public Node {
     return nullptr;
   }
 };
+
+/// Add to \p set the code units that can begin a match of the character \p c,
+/// as matched by a MatchChar instruction with the given \p icase and \p unicode
+/// flags. When \p icase is set, \p c must already be canonical.
+inline void
+addCharToStartSet(uint32_t c, bool icase, bool unicode, StartSet &set) {
+  if (!isASCII(c)) {
+    // An astral character starts with its high surrogate, a lone
+    // surrogate is non-ASCII, and no ASCII unit canonicalizes to a
+    // non-ASCII character.
+    set.addNonASCII();
+  } else if (!icase) {
+    set.addASCII(c);
+  } else {
+    // Every ASCII unit the executor accepts for c: u == c or
+    // canonicalize(u) == c (MatchCharICase8, MatchNCharICase8).
+    for (uint32_t u = 0; u < 128; ++u) {
+      if (u == c || UTF16RegexTraits::canonicalize(u, unicode) == c)
+        set.addASCII(u);
+    }
+    // Under /iu, U+017F and U+212A canonicalize to 's' and 'k'. Setting
+    // the bit for every /iu character is a deliberate superset.
+    if (unicode)
+      set.addNonASCII();
+  }
+}
 
 /// MatchChar matches one or more characters, specified as a parameter to the
 /// constructor.
@@ -674,6 +908,14 @@ class MatchCharNode final : public Node {
   }
 
  protected:
+  /// The first unit of a match is the first unit of chars_[0], which is
+  /// already canonical when icase_ (Regex::pushChar).
+  StartSetResult addStartSet(StartSet &set, unsigned) const override {
+    assert(!chars_.empty() && "MatchCharNode without characters");
+    addCharToStartSet(chars_.front(), icase_, unicode_, set);
+    return StartSetResult::Consumes;
+  }
+
   virtual bool matchesExactlyOneCharacter() const override {
     // If our character is astral it will need to match a surrogate pair, which
     // requires two characters.
@@ -811,6 +1053,18 @@ class BracketNode : public Node {
     }
   }
 
+  /// \return the code point set this bracket emits: the parsed set, closed
+  /// under canonical equivalence when icase_. emitStep() and addStartSet()
+  /// both use it, so they cannot diverge. \p storage holds the canonicalized
+  /// set when icase_, and must outlive the returned reference.
+  const CodePointSet &emittedCodePointSet(CodePointSet &storage) const {
+    if (!icase_) {
+      return codePointSet_;
+    }
+    storage = makeCanonicallyEquivalent(codePointSet_, unicode_);
+    return storage;
+  }
+
   /// Helper implementation of emit(). Given that we have emitted an instruction
   /// \p insn (which is either BracketInsn or U16BracketInsn), emit our bracket
   /// ranges and populate the instruction's fields.
@@ -825,10 +1079,8 @@ class BracketNode : public Node {
       }
     }
 
-    // Canonicalize our code point set if needed.
-    CodePointSet cps = icase_
-        ? makeCanonicallyEquivalent(codePointSet_, unicode_)
-        : codePointSet_;
+    CodePointSet storage;
+    const CodePointSet &cps = emittedCodePointSet(storage);
     for (const CodePointRange &range : cps.ranges()) {
       assert(range.length > 0 && "Ranges should never be empty");
       bcs.emitBracketRange(
@@ -849,6 +1101,13 @@ class BracketNode : public Node {
     assert(a <= b && "Invalid range");
     uint32_t length = b - a + 1;
     codePointSet_.add(CodePointRange{a, length});
+  }
+
+  /// Add every code point in \p set to this bracket.
+  void addCodePointSet(const CodePointSet &set) {
+    for (const CodePointRange &range : set.ranges()) {
+      codePointSet_.add(range);
+    }
   }
 
   void addClass(CharacterClass cls) {
@@ -877,6 +1136,45 @@ class BracketNode : public Node {
     return !unicode_;
   }
 
+ protected:
+  /// The ASCII bits are the executor's own answers: bracketMatchesCodePoint
+  /// on the emitted ranges. Non-ASCII units are a superset: they are in the
+  /// set unless the bracket is not negated, has no class other than a
+  /// positive \d, and has no emitted range reaching 0x80.
+  StartSetResult addStartSet(StartSet &set, unsigned) const override {
+    CodePointSet storage;
+    const CodePointSet &cps = emittedCodePointSet(storage);
+    llvh::SmallVector<BracketRange32, 8> ranges;
+    for (const CodePointRange &range : cps.ranges())
+      ranges.push_back(
+          BracketRange32{range.first, range.first + range.length - 1});
+    uint8_t positive = 0;
+    uint8_t negative = 0;
+    for (CharacterClass cc : classes_) {
+      if (cc.inverted_)
+        negative |= cc.type_;
+      else
+        positive |= cc.type_;
+    }
+    for (uint32_t u = 0; u < 128; ++u) {
+      if (bracketMatchesCodePoint(
+              traits_,
+              positive,
+              negative,
+              negate_,
+              ranges,
+              u,
+              icase_,
+              unicode_))
+        set.addASCII(u);
+    }
+    if (negate_ || negative != 0 ||
+        (positive & ~uint8_t(CharacterClass::Digits)) != 0 ||
+        (!cps.ranges().empty() && cps.end() > 0x80))
+      set.addNonASCII();
+    return StartSetResult::Consumes;
+  }
+
  private:
   virtual NodeList *emitStep(RegexBytecodeStream &bcs) override {
     if (unicode_) {
@@ -890,6 +1188,285 @@ class BracketNode : public Node {
       else
         populateInstruction(bcs, bcs.emit<BracketInsn>());
     }
+    return nullptr;
+  }
+};
+
+/// StringSetNode matches one of a set of strings, longest first, as required
+/// for the strings of a UnicodeSets character class (ES2024 22.2.2.7
+/// CompileAtom, "Atom :: CharacterClass"). Properties of strings such as
+/// \p{RGI_Emoji} contain thousands of strings, so rather than an alternation
+/// with one alternative per string, the strings are compiled to the minimal
+/// deterministic automaton accepting them: a trie in which identical subtrees,
+/// such as the skin tone and ZWJ tails shared by many emoji, are merged.
+///
+/// Matching the automaton is equivalent to trying the strings longest first.
+/// Two strings can only both match at a position if one is a prefix of the
+/// other in the direction of matching. They then share the path of the shorter
+/// one, at whose end the longer one continues along an edge, and every edge of
+/// a state is tried before accepting there. Strings which are not prefix
+/// related never compete, so the order of the edges does not matter. Inside a
+/// lookbehind, where the input is read backwards, the automaton is built from
+/// the reversed strings so that this still holds.
+class StringSetNode final : public Node {
+  using Super = Node;
+
+  /// The strings to match: sorted, without duplicates, nonempty, and already
+  /// case folded if icase_ is set.
+  std::vector<std::u32string> strings_;
+
+  /// Whether we are case insensitive.
+  const bool icase_;
+
+  /// Whether the input is read forwards, i.e. we are not in a lookbehind.
+  bool forwards_ = true;
+
+  /// A state of the automaton.
+  struct State {
+    /// Whether a string ends in this state.
+    bool accepting = false;
+
+    /// The outgoing edges as (code point, target state), sorted by code point.
+    std::vector<std::pair<uint32_t, uint32_t>> edges;
+
+    bool operator<(const State &other) const {
+      return std::tie(accepting, edges) <
+          std::tie(other.accepting, other.edges);
+    }
+  };
+
+  /// An outgoing transition of a state as emitted: a set of code points, any
+  /// of which leads to the state \c target.
+  struct Transition {
+    CodePointSet chars;
+    uint32_t target;
+  };
+
+  /// Target used for jumps to the end of the node.
+  static constexpr uint32_t kExit = UINT32_MAX;
+
+ public:
+  StringSetNode(std::vector<std::u32string> strings, bool icase)
+      : strings_(std::move(strings)), icase_(icase) {
+    assert(!strings_.empty() && "StringSetNode without strings");
+    assert(
+        std::is_sorted(strings_.begin(), strings_.end()) &&
+        std::adjacent_find(strings_.begin(), strings_.end()) ==
+            strings_.end() &&
+        "Strings must be sorted and unique");
+    assert(
+        std::none_of(
+            strings_.begin(),
+            strings_.end(),
+            [](const std::u32string &str) { return str.empty(); }) &&
+        "Strings must be nonempty");
+  }
+
+  virtual MatchConstraintSet matchConstraints() const override {
+    MatchConstraintSet result = MatchConstraintNonEmpty;
+    // If every string has a non-ASCII character, then we cannot match
+    // pure-ASCII strings.
+    auto hasNonASCII = [](const std::u32string &str) {
+      return std::any_of(
+          str.begin(), str.end(), [](char32_t c) { return !isASCII(c); });
+    };
+    if (std::all_of(strings_.begin(), strings_.end(), hasNonASCII))
+      result |= MatchConstraintNonASCII;
+    return result | Super::matchConstraints();
+  }
+
+  void reverseChildren() override {
+    forwards_ = !forwards_;
+  }
+
+ protected:
+  /// The union of the start sets of the first characters of the strings.
+  StartSetResult addStartSet(StartSet &set, unsigned) const override {
+    // The start set describes the first code unit of a forwards match.
+    if (!forwards_)
+      return StartSetResult::Unknown;
+    for (size_t i = 0; i < strings_.size(); ++i) {
+      // The strings are sorted, so equal first characters are adjacent.
+      char32_t c = strings_[i].front();
+      if (i == 0 || strings_[i - 1].front() != c)
+        addCharToStartSet(c, icase_, /*unicode*/ true, set);
+    }
+    return StartSetResult::Consumes;
+  }
+
+ private:
+  /// \return the states of the minimal automaton accepting the strings, read
+  /// in the direction of matching. The start state is the first one. Some of
+  /// the returned states are unreachable, having been merged into equivalent
+  /// ones.
+  std::vector<State> buildAutomaton() const {
+    const std::vector<std::u32string> *words = &strings_;
+    std::vector<std::u32string> reversed;
+    if (!forwards_) {
+      reversed = strings_;
+      for (std::u32string &str : reversed)
+        std::reverse(str.begin(), str.end());
+      std::sort(reversed.begin(), reversed.end());
+      words = &reversed;
+    }
+
+    // Build the minimal automaton incrementally from the sorted words (Daciuk
+    // et al., "Incremental Construction of Minimal Acyclic Finite-State
+    // Automata"). Once a word has been added, the states only reachable
+    // through the part of it not shared with the next word are complete, and
+    // are replaced by an equivalent registered state or registered, deepest
+    // first so that their own targets are already canonical.
+    std::vector<State> states(1);
+    std::map<State, uint32_t> registry;
+    // path[i] is the state reached by the first i code points of the last
+    // added word.
+    std::vector<uint32_t> path{0};
+    auto minimizeBelow = [&](size_t depth) {
+      while (path.size() > depth + 1) {
+        uint32_t state = path.back();
+        path.pop_back();
+        auto inserted = registry.emplace(states[state], state);
+        if (!inserted.second)
+          states[path.back()].edges.back().second = inserted.first->second;
+      }
+    };
+    const std::u32string *prev = nullptr;
+    for (const std::u32string &word : *words) {
+      size_t common = 0;
+      if (prev) {
+        while (common < prev->size() && common < word.size() &&
+               (*prev)[common] == word[common])
+          ++common;
+      }
+      minimizeBelow(common);
+      for (size_t i = common; i < word.size(); ++i) {
+        uint32_t next = states.size();
+        states.emplace_back();
+        states[path.back()].edges.emplace_back(word[i], next);
+        path.push_back(next);
+      }
+      states[path.back()].accepting = true;
+      prev = &word;
+    }
+    minimizeBelow(0);
+    return states;
+  }
+
+  /// Emit an instruction matching the character \p c into \p bcs.
+  void emitChar(uint32_t c, RegexBytecodeStream &bcs) const {
+    if (isASCII(c)) {
+      if (icase_)
+        bcs.emit<MatchCharICase8Insn>()->c = c;
+      else
+        bcs.emit<MatchChar8Insn>()->c = c;
+    } else if (isMemberOfBMP(c) && !isHighSurrogate(c) && !isLowSurrogate(c)) {
+      if (icase_)
+        bcs.emit<MatchCharICase16Insn>()->c = c;
+      else
+        bcs.emit<MatchChar16Insn>()->c = c;
+    } else {
+      // Astral characters and lone surrogates need surrogate pair decoding,
+      // see MatchCharNode::mayRequireDecodingSurrogatePair().
+      if (icase_)
+        bcs.emit<U16MatchCharICase32Insn>()->c = c;
+      else
+        bcs.emit<U16MatchChar32Insn>()->c = c;
+    }
+  }
+
+  /// Emit an instruction matching any character of \p chars into \p bcs.
+  void emitChars(const CodePointSet &chars, RegexBytecodeStream &bcs) const {
+    auto ranges = chars.ranges();
+    if (ranges.size() == 1 && ranges.front().length == 1) {
+      emitChar(ranges.front().first, bcs);
+      return;
+    }
+    // A bracket does not canonicalize its ranges, so case insensitive
+    // transitions always hold a single character.
+    assert(!icase_ && "Case insensitive transitions cannot be merged");
+    auto insn = bcs.emit<U16BracketInsn>();
+    for (const CodePointRange &range : ranges) {
+      bcs.emitBracketRange(
+          BracketRange32{range.first, range.first + range.length - 1});
+    }
+    insn->rangeCount = ranges.size();
+  }
+
+  virtual NodeList *emitStep(RegexBytecodeStream &bcs) override {
+    std::vector<State> states = buildAutomaton();
+
+    // Group the edges of each state by target, so that each group can be
+    // matched by a single bracket. The groups are disjoint, so their order
+    // does not matter.
+    std::vector<std::vector<Transition>> transitions(states.size());
+    for (size_t s = 0; s < states.size(); ++s) {
+      for (const auto &edge : states[s].edges) {
+        auto it = std::find_if(
+            transitions[s].begin(),
+            transitions[s].end(),
+            [&](const Transition &t) { return t.target == edge.second; });
+        if (icase_ || it == transitions[s].end()) {
+          transitions[s].push_back(Transition{CodePointSet{}, edge.second});
+          it = transitions[s].end() - 1;
+        }
+        it->chars.add(edge.first);
+      }
+    }
+
+    // Lay out the reachable states depth first, placing the target of a
+    // state's last transition right after it when possible, so that the jump
+    // to it can be omitted.
+    std::vector<uint32_t> order;
+    {
+      std::vector<bool> placed(states.size());
+      std::vector<uint32_t> stack{0};
+      while (!stack.empty()) {
+        uint32_t s = stack.back();
+        stack.pop_back();
+        if (placed[s])
+          continue;
+        placed[s] = true;
+        order.push_back(s);
+        for (const Transition &t : transitions[s])
+          stack.push_back(t.target);
+      }
+    }
+
+    // Each state is emitted as an alternation over its transitions, followed
+    // by acceptance (a jump to the end of the node) if a string ends there:
+    //   [Alternation][match t0][Jump s0][Alternation][match t1][Jump s1]...
+    // where each Alternation's secondary branch is the next Alternation.
+    std::vector<RegexInstrOffset> offsets(states.size());
+    std::vector<std::pair<
+        RegexBytecodeStream::InstructionWrapper<Jump32Insn>,
+        uint32_t>>
+        jumps;
+    for (size_t k = 0; k < order.size(); ++k) {
+      uint32_t s = order[k];
+      uint32_t next = k + 1 < order.size() ? order[k + 1] : kExit;
+      offsets[s] = bcs.currentOffset();
+      const std::vector<Transition> &ts = transitions[s];
+      size_t count = ts.size() + (states[s].accepting ? 1 : 0);
+      for (size_t i = 0; i < count; ++i) {
+        bool last = i + 1 == count;
+        llvh::Optional<RegexBytecodeStream::InstructionWrapper<AlternationInsn>>
+            alt;
+        if (!last)
+          alt.emplace(bcs.emit<AlternationInsn>());
+        uint32_t target = kExit;
+        if (i < ts.size()) {
+          emitChars(ts[i].chars, bcs);
+          target = ts[i].target;
+        }
+        if (!last || target != next)
+          jumps.emplace_back(bcs.emit<Jump32Insn>(), target);
+        if (alt)
+          (*alt)->secondaryBranch = bcs.currentOffset();
+      }
+    }
+    RegexInstrOffset exit = bcs.currentOffset();
+    for (auto &jump : jumps)
+      jump.first->target = jump.second == kExit ? exit : offsets[jump.second];
     return nullptr;
   }
 };
@@ -956,6 +1533,14 @@ class LookaroundNode : public Node {
     return {&exp_};
   }
 
+ protected:
+  /// Every lookaround is zero-width at the match start. Its body is not
+  /// descended into: a lookbehind body is reversed and reads the text to
+  /// the left.
+  StartSetResult addStartSet(StartSet &, unsigned) const override {
+    return StartSetResult::Nullable;
+  }
+
  private:
   // Override emitStep() to compile our lookahead expression.
   virtual NodeList *emitStep(RegexBytecodeStream &bcs) override {
@@ -999,6 +1584,18 @@ void Node::reverseNodeList(NodeList &nodes) {
   }
 }
 
+StartSetResult
+Node::addStartSetForList(const NodeList &nodes, StartSet &set, unsigned depth) {
+  if (depth >= kMaxStartSetDepth)
+    return StartSetResult::Unknown;
+  for (const Node *node : nodes) {
+    StartSetResult result = node->addStartSet(set, depth);
+    if (result != StartSetResult::Nullable)
+      return result;
+  }
+  return StartSetResult::Nullable;
+}
+
 void Node::optimizeNodeList(
     NodeList &rootNodes,
     SyntaxFlags flags,
@@ -1027,8 +1624,8 @@ void Node::optimizeNodeList(
       if (idx - rangeStart >= 2) {
         // We successfully coalesced some nodes.
         // Replace the range with a new node.
-        nodeHolder.emplace_back(
-            new MatchCharNode(std::move(chars), *runICase, flags.unicode));
+        nodeHolder.emplace_back(new MatchCharNode(
+            std::move(chars), *runICase, flags.hasEitherUnicodeFlag()));
         nodes[rangeStart] = nodeHolder.back().get();
         // Fill the remainder of the range with null (we'll clean them up after
         // the loop) and skip to the end of the range.

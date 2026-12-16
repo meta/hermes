@@ -359,6 +359,51 @@ class InstSimplifyImpl {
         typeofInst->getArgument(), builder_.getLiteralTypeOfIsTypes(types));
   }
 
+  /// Fold a TypeOfIs check for exactly null|undefined, or its inverse, when
+  /// the argument's type is known to be entirely inside or entirely outside
+  /// null|undefined. Other type sets are not folded.
+  Value *simplifyTypeOfIs(TypeOfIsInst *typeOfIs) {
+    TypeOfIsTypes nullOrUndef =
+        TypeOfIsTypes{}.withNull(true).withUndefined(true);
+    TypeOfIsTypes types = typeOfIs->getTypes()->getData();
+    bool invert;
+    if (types.getRaw() == nullOrUndef.getRaw())
+      invert = false;
+    else if (types.getRaw() == nullOrUndef.invert().getRaw())
+      invert = true;
+    else
+      return nullptr;
+
+    Type argTy = typeOfIs->getArgument()->getType();
+    if (typeCtx_.isSubsetOf(argTy, kNullOrUndef))
+      return builder_.getLiteralBool(!invert);
+    if (typeCtx_.intersectTy(argTy, kNullOrUndef).isNoType())
+      return builder_.getLiteralBool(invert);
+    return nullptr;
+  }
+
+  /// Simplify a loose equality/inequality comparison where one of the operands
+  /// is known to be null or undefined. Such a comparison only checks whether
+  /// the other operand is null or undefined (Hermes has no [[IsHTMLDDA]]
+  /// objects), which is a TypeOfIs check.
+  /// \param invert whether the comparison is != instead of ==.
+  /// \return a TypeOfIsInst that replaces the comparison, or nullptr.
+  Value *simplifyLooseNullCheck(Value *lhs, Value *rhs, bool invert) {
+    Value *other;
+    if (typeCtx_.isSubsetOf(rhs->getType(), kNullOrUndef))
+      other = lhs;
+    else if (typeCtx_.isSubsetOf(lhs->getType(), kNullOrUndef))
+      other = rhs;
+    else
+      return nullptr;
+
+    TypeOfIsTypes types = TypeOfIsTypes{}.withNull(true).withUndefined(true);
+    if (invert)
+      types = types.invert();
+    return builder_.createTypeOfIsInst(
+        other, builder_.getLiteralTypeOfIsTypes(types));
+  }
+
   Value *simplifyBinOp(BinaryOperatorInst *binary) {
     const Keywords &kw = builder_.getModule()->getContext().keywords();
     Value *lhs = binary->getLeftHandSide();
@@ -424,6 +469,10 @@ class InstSimplifyImpl {
              typeCtx_.isSubsetOf(leftTy, kNullOrUndef))) {
           return builder_.getLiteralBool(false);
         }
+
+        // x == null|undefined only checks whether x is null or undefined.
+        if (Value *res = simplifyLooseNullCheck(lhs, rhs, false))
+          return res;
         break;
 
       case ValueKind::BinaryNotEqualInstKind: // !=
@@ -446,6 +495,10 @@ class InstSimplifyImpl {
              typeCtx_.isSubsetOf(leftTy, kNullOrUndef))) {
           return builder_.getLiteralBool(true);
         }
+
+        // x != null|undefined only checks whether x is not null or undefined.
+        if (Value *res = simplifyLooseNullCheck(lhs, rhs, true))
+          return res;
         break;
 
       case ValueKind::BinaryStrictlyEqualInstKind: // ===
@@ -454,8 +507,14 @@ class InstSimplifyImpl {
           return builder_.getLiteralBool(true);
         }
 
-        // Operands of different types can't be strictly equal.
-        if (typeCtx_.intersectTy(leftTy, rightTy).isNoType()) {
+        // Operands whose value sets are disjoint can't be strictly equal.
+        // areDisjoint is conservative for refined types (D5): two distinct
+        // structural types (e.g. two function types with different
+        // signatures) are not disjoint, because one runtime value can have
+        // both (subtyping / variance / an over-narrowed cast such as
+        // new.target), so they are not folded. It stays exact for the
+        // primitive / unrelated-class cases this fold targets.
+        if (typeCtx_.areDisjoint(leftTy, rightTy)) {
           return builder_.getLiteralBool(false);
         }
         break;
@@ -465,8 +524,9 @@ class InstSimplifyImpl {
         if (identicalForEquality) {
           return builder_.getLiteralBool(false);
         }
-        // Operands of different types can't be strictly equal.
-        if (typeCtx_.intersectTy(leftTy, rightTy).isNoType()) {
+        // Operands whose value sets are disjoint are always strictly unequal.
+        // See the note on areDisjoint in the === case above.
+        if (typeCtx_.areDisjoint(leftTy, rightTy)) {
           return builder_.getLiteralBool(true);
         }
         break;
@@ -693,7 +753,7 @@ class InstSimplifyImpl {
     // If we can statically determine whether the return value of the
     // constructor will be an object, we can eliminate this instruction.
     auto opTy = GCOI->getConstructorReturnValue()->getType();
-    if (opTy.isObjectType())
+    if (typeCtx_.isSubsetOf(opTy, Type::createObject()))
       return GCOI->getConstructorReturnValue();
     // Ideally, all we would need to check is that opTy cannot be an object.
     // However, there might be cases where we have inferred the return type of
@@ -702,7 +762,8 @@ class InstSimplifyImpl {
     // GetConstructedObject, which is of type object, with ThisValue, which is
     // not of type object.
     if (!typeCtx_.canBeObject(opTy) &&
-        GCOI->getThisValue()->getType().isObjectType())
+        typeCtx_.isSubsetOf(
+            GCOI->getThisValue()->getType(), Type::createObject()))
       return GCOI->getThisValue();
     return nullptr;
   }
@@ -756,6 +817,33 @@ class InstSimplifyImpl {
     return (reduced == asUint32) ? nullptr : reduced;
   }
 
+  /// Math.imul on two literals is a pure 32-bit multiply, so evaluate it
+  /// here. Both operands must be literals that evalToInt32 can convert, and
+  /// it converts only literals whose ToInt32 runs nothing and cannot throw:
+  /// numbers, booleans, null and undefined (not yet strings). It refuses
+  /// BigInt, whose ToInt32 throws a TypeError, so that instruction is left
+  /// alone to throw at run time. Getting this wrong would be silent -- the
+  /// driver destroys the instruction as soon as we hand back a replacement, so
+  /// a coercion we skipped is a coercion nobody performs.
+  Value *simplifyImul(ImulInst *imul) {
+    auto *left = llvh::dyn_cast<Literal>(imul->getLeft());
+    auto *right = llvh::dyn_cast<Literal>(imul->getRight());
+    if (!left || !right)
+      return nullptr;
+
+    LiteralNumber *leftInt = evalToInt32(builder_, left);
+    LiteralNumber *rightInt = evalToInt32(builder_, right);
+    if (!leftInt || !rightInt)
+      return nullptr;
+
+    // Multiply as unsigned to avoid signed overflow UB, then reinterpret the
+    // result as signed: that is the product modulo 2^32 that Math.imul is
+    // defined to return.
+    uint32_t product = static_cast<uint32_t>(leftInt->truncateToInt32()) *
+        static_cast<uint32_t>(rightInt->truncateToInt32());
+    return builder_.getLiteralNumber(static_cast<int32_t>(product));
+  }
+
   Value *simplifyAddEmptyString(AddEmptyStringInst *AES) {
     auto *op = AES->getSingleOperand();
 
@@ -794,7 +882,7 @@ class InstSimplifyImpl {
     }
 
     // Objects are unchanged.
-    if (operand->getType().isObjectType())
+    if (typeCtx_.isSubsetOf(operand->getType(), Type::createObject()))
       return operand;
 
     return nullptr;
@@ -813,7 +901,7 @@ class InstSimplifyImpl {
 
     // The subset of invalid types that the operand could actually be.
     Type invalidSubset =
-        typeCtx_.intersectTy(TIE->getCheckedValue()->getType(), invalidTypes);
+        typeCtx_.intersectTy(invalidTypes, TIE->getCheckedValue()->getType());
     // If all invalid types are possible, there is nothing we can optimize.
     if (invalidSubset == invalidTypes)
       return nullptr;
@@ -1087,6 +1175,8 @@ class InstSimplifyImpl {
         return simplifyAsInt32(cast<AsInt32Inst>(I));
       case ValueKind::AsUint32InstKind:
         return simplifyAsUint32(cast<AsUint32Inst>(I));
+      case ValueKind::ImulInstKind:
+        return simplifyImul(cast<ImulInst>(I));
       case ValueKind::AddEmptyStringInstKind:
         return simplifyAddEmptyString(cast<AddEmptyStringInst>(I));
       case ValueKind::ToPropertyKeyInstKind:
@@ -1112,6 +1202,8 @@ class InstSimplifyImpl {
         return simplifyResolveScopeInst(cast<ResolveScopeInst>(I));
       case ValueKind::TypeOfInstKind:
         return simplifyTypeOf(cast<TypeOfInst>(I));
+      case ValueKind::TypeOfIsInstKind:
+        return simplifyTypeOfIs(cast<TypeOfIsInst>(I));
       case ValueKind::CreateThisInstKind:
         return simplifyCreateThisInst(cast<CreateThisInst>(I));
 

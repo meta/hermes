@@ -6,10 +6,10 @@
  */
 
 #include "hermes/VM/JIT/Config.h"
-#if HERMESVM_JIT
+#if HERMESVM_JIT_ARM64
+#include "../JitHandlers.h"
 #include "JitEmitter-internal.h"
 #include "JitEmitter.h"
-#include "JitHandlers.h"
 
 #include "hermes/BCGen/SerializedLiteralParser.h"
 #include "hermes/VM/JSObject-inline.h"
@@ -54,21 +54,19 @@ void Emitter::newObject(FR frRes) {
 
   a.bind(contLab);
 
-  slowPaths_.push_back(
-      {.slowPathLab = slowPathLab,
-       .contLab = contLab,
-       .frRes = frRes,
-       .hwRes = hwRes,
-       .emittingIP = emittingIP,
-       .emit = [](Emitter &em, SlowPath &sl) {
-         em.comment("// Slow path: NewObject r%u", sl.frRes.index());
-         em.a.bind(sl.slowPathLab);
-         em.a.mov(a64::x0, xRuntime);
-         EMIT_RUNTIME_CALL(
-             em, SHLegacyValue (*)(SHRuntime *), _sh_ljs_new_object);
-         em.movHWFromHW<false>(sl.hwRes, HWReg::gpX(0));
-         em.a.b(sl.contLab);
-       }});
+  slowPaths_.emplace_back(
+      slowPathLab,
+      contLab,
+      emittingIP,
+      [frRes, hwRes](Emitter &em, SlowPath &sp) {
+        em.comment("// Slow path: NewObject r%u", frRes.index());
+        em.a.bind(sp.slowPathLab);
+        em.a.mov(a64::x0, xRuntime);
+        EMIT_RUNTIME_CALL(
+            em, SHLegacyValue (*)(SHRuntime *), _sh_ljs_new_object);
+        em.movHWFromHW<false>(hwRes, HWReg::gpX(0));
+        em.a.b(sp.contLab);
+      });
 }
 
 void Emitter::newObjectWithParent(
@@ -191,33 +189,29 @@ void Emitter::newObjectWithParent(
 
   a.bind(contLab);
 
-  slowPaths_.push_back(
-      {.slowPathLab = slowPathLab,
-       .contLab = contLab,
-       .frRes = frRes,
-       .frInput1 = frParent,
-       .hwRes = hwRes,
-       .sizeOrIdx = shapeTableIndex,
-       .emittingIP = emittingIP,
-       .emit = [](Emitter &em, SlowPath &sl) {
-         em.comment(
-             "// Slow path: NewObjectWithParent r%u, r%u",
-             sl.frRes.index(),
-             sl.frInput1.index());
-         em.a.bind(sl.slowPathLab);
-         em.a.mov(a64::x0, xRuntime);
-         em.loadBits64InGp(a64::x1, (uint64_t)em.codeBlock_, "CodeBlock");
-         em.loadFrameAddr(a64::x2, sl.frInput1);
-         em.a.mov(a64::w3, sl.sizeOrIdx);
+  slowPaths_.emplace_back(
+      slowPathLab,
+      contLab,
+      emittingIP,
+      [frRes, frParent, hwRes, shapeTableIndex](Emitter &em, SlowPath &sp) {
+        em.comment(
+            "// Slow path: NewObjectWithParent r%u, r%u",
+            frRes.index(),
+            frParent.index());
+        em.a.bind(sp.slowPathLab);
+        em.a.mov(a64::x0, xRuntime);
+        em.loadBits64InGp(a64::x1, (uint64_t)em.codeBlock_, "CodeBlock");
+        em.loadFrameAddr(a64::x2, frParent);
+        em.a.mov(a64::w3, shapeTableIndex);
 
-         EMIT_RUNTIME_CALL(
-             em,
-             SHLegacyValue (*)(
-                 Runtime &, CodeBlock *, PinnedHermesValue *, uint32_t),
-             _interpreter_create_object_with_parent);
-         em.movHWFromHW<false>(sl.hwRes, HWReg::gpX(0));
-         em.a.b(sl.contLab);
-       }});
+        EMIT_RUNTIME_CALL(
+            em,
+            SHLegacyValue (*)(
+                Runtime &, CodeBlock *, PinnedHermesValue *, uint32_t),
+            _interpreter_create_object_with_parent);
+        em.movHWFromHW<false>(hwRes, HWReg::gpX(0));
+        em.a.b(sp.contLab);
+      });
 }
 
 void Emitter::newObjectWithBuffer(
@@ -230,7 +224,7 @@ void Emitter::newObjectWithBuffer(
 
   // If the object and the property storage can't be guaranteed to be in the
   // young gen, bail.
-  // TODO: Fix this once we can inline write barriers.
+  // TODO: apply the inline write barrier (emitSafeStoreOrSlow) here.
   if (shapeInfo.numProps > JSObject::maxYoungGenAllocationPropCount()) {
     newObjectWithBufferSlow(frRes, shapeTableIndex, valBufferOffset);
     return;
@@ -509,33 +503,31 @@ void Emitter::newObjectWithBuffer(
   // This slow path only allocates the new object.
   // Property population is always done in JIT-emitted code specialized for this
   // shape table entry.
-  slowPaths_.push_back(
-      {.slowPathLab = slowPathLab,
-       .contLab = contLab,
-       .frRes = frRes,
-       .hwRes = hwObj,
-       .sizeOrIdx = shapeTableIndex,
-       .emittingIP = emittingIP,
-       .emit = [](Emitter &em, SlowPath &sl) {
-         em.comment(
-             "// Slow path: NewObjectWithBuffer r%u, %u, %u",
-             sl.frRes.index(),
-             sl.sizeOrIdx,
-             sl.sizeOrIdx2);
-         em.a.bind(sl.slowPathLab);
-         em.a.mov(a64::x0, xRuntime);
-         em.loadBits64InGp(a64::x1, (uint64_t)em.codeBlock_, "CodeBlock");
-         em.a.mov(a64::w2, sl.sizeOrIdx);
-         em.loadFrameAddr(a64::x3, sl.frRes);
-         EMIT_RUNTIME_CALL(
-             em,
-             JSObject *
-                 (*)(Runtime &, CodeBlock *, uint32_t, PinnedHermesValue *),
-             _jit_new_empty_object_for_buffer);
-         // Move into xObj.
-         em.movHWFromHW<false>(sl.hwRes, HWReg::gpX(0));
-         em.a.b(sl.contLab);
-       }});
+  slowPaths_.emplace_back(
+      slowPathLab,
+      contLab,
+      emittingIP,
+      [frRes, hwObj, shapeTableIndex, valBufferOffset](
+          Emitter &em, SlowPath &sp) {
+        em.comment(
+            "// Slow path: NewObjectWithBuffer r%u, %u, %u",
+            frRes.index(),
+            shapeTableIndex,
+            valBufferOffset);
+        em.a.bind(sp.slowPathLab);
+        em.a.mov(a64::x0, xRuntime);
+        em.loadBits64InGp(a64::x1, (uint64_t)em.codeBlock_, "CodeBlock");
+        em.a.mov(a64::w2, shapeTableIndex);
+        em.loadFrameAddr(a64::x3, frRes);
+        EMIT_RUNTIME_CALL(
+            em,
+            JSObject *
+                (*)(Runtime &, CodeBlock *, uint32_t, PinnedHermesValue *),
+            _jit_new_empty_object_for_buffer);
+        // Move into xObj.
+        em.movHWFromHW<false>(hwObj, HWReg::gpX(0));
+        em.a.b(sp.contLab);
+      });
 }
 
 void Emitter::newObjectWithBufferSlow(
@@ -710,4 +702,4 @@ void Emitter::instanceOf(FR frRes, FR frLeft, FR frRight) {
 
 } // namespace hermes::vm::arm64
 
-#endif // HERMESVM_JIT
+#endif // HERMESVM_JIT_ARM64

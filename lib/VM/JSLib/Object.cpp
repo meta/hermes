@@ -424,7 +424,6 @@ CallResult<HermesValue> objectGetOwnPropertyDescriptors(
     void *,
     Runtime &runtime) {
   NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
-  GCScope gcScope{runtime};
 
   // 1. Let obj be ? ToObject(O).
   auto objRes = toObject(runtime, args.getArgHandle(0));
@@ -436,6 +435,7 @@ CallResult<HermesValue> objectGetOwnPropertyDescriptors(
     PinnedValue<JSObject> descriptors;
     PinnedValue<> key;
     PinnedValue<> descriptor;
+    PinnedValue<JSArray> ownKeys;
   } lv;
   LocalsRAII lraii(runtime, &lv);
   lv.obj.castAndSetHermesValue<JSObject>(objRes.getValue());
@@ -451,19 +451,17 @@ CallResult<HermesValue> objectGetOwnPropertyDescriptors(
   if (LLVM_UNLIKELY(ownKeysRes == ExecutionStatus::EXCEPTION)) {
     return ExecutionStatus::EXCEPTION;
   }
-  Handle<JSArray> ownKeys = *ownKeysRes;
-  uint32_t len = JSArray::getLength(*ownKeys, runtime);
+  lv.ownKeys = std::move(*ownKeysRes);
+  uint32_t len = JSArray::getLength(*lv.ownKeys, runtime);
 
   // 3. Let descriptors be ! ObjectCreate(%ObjectPrototype%).
   lv.descriptors = JSObject::create(runtime);
 
   DefinePropertyFlags dpf = DefinePropertyFlags::getDefaultNewPropertyFlags();
 
-  auto marker = gcScope.createMarker();
   // 4. For each element key of ownKeys in List order, do
   for (uint32_t i = 0; i < len; ++i) {
-    gcScope.flushToMarker(marker);
-    lv.key = ownKeys->at(runtime, i).unboxToHV(runtime);
+    lv.key = lv.ownKeys->at(runtime, i).unboxToHV(runtime);
     // a. Let desc be ? obj.[[GetOwnProperty]](key).
     // b. Let descriptor be ! FromPropertyDescriptor(desc).
     auto descriptorRes = getOwnPropertyDescriptor(runtime, lv.obj, lv.key);
@@ -498,17 +496,26 @@ CallResult<HermesValue> getOwnPropertyKeysAsStrings(
   if (cr == ExecutionStatus::EXCEPTION) {
     return ExecutionStatus::EXCEPTION;
   }
-  auto array = *cr;
   struct : public Locals {
+    PinnedValue<JSArray> array;
     PinnedValue<> prop;
     PinnedValue<> stringValue;
   } lv;
   LocalsRAII lraii(runtime, &lv);
-  GCScope gcScope(runtime);
-  auto marker = gcScope.createMarker();
-  for (unsigned i = 0, e = array->getEndIndex(); i < e; ++i) {
-    gcScope.flushToMarker(marker);
-    lv.prop = array->at(runtime, i).unboxToHV(runtime);
+  lv.array = std::move(*cr);
+  // Only an index is not a string or a symbol yet, and an object with no
+  // indexed elements and no index-like property names has no index among
+  // its keys. A proxy and a host object report keys of their own.
+  if (LLVM_LIKELY(
+          !selfHandle->isProxyObject(runtime) &&
+          !selfHandle->isHostObject(runtime) &&
+          !selfHandle->getClass(runtime)->getHasIndexLikeProperties())) {
+    auto range = JSObject::getOwnIndexedRange(*selfHandle, runtime);
+    if (range.first == range.second)
+      return lv.array.getHermesValue();
+  }
+  for (unsigned i = 0, e = lv.array->getEndIndex(); i < e; ++i) {
+    lv.prop = lv.array->at(runtime, i).unboxToHV(runtime);
     if (lv.prop->isString() || lv.prop->isSymbol()) {
       // Nothing to do if it's already a string or symbol.
       continue;
@@ -521,11 +528,11 @@ CallResult<HermesValue> getOwnPropertyKeysAsStrings(
         "toString() on property name cannot fail");
     lv.stringValue = std::move(*status);
     if (LLVM_UNLIKELY(
-            JSArray::setElementAt(array, runtime, i, lv.stringValue) ==
+            JSArray::setElementAt(lv.array, runtime, i, lv.stringValue) ==
             ExecutionStatus::EXCEPTION))
       return ExecutionStatus::EXCEPTION;
   }
-  return array.getHermesValue();
+  return lv.array.getHermesValue();
 }
 
 CallResult<HermesValue> objectGetOwnPropertyNames(void *, Runtime &runtime) {
@@ -583,17 +590,19 @@ defineProperty(Runtime &runtime, NativeArgs args, PropOpFlags opFlags) {
   // converting the key argument to a primitive happens before
   // toPropertyDescriptor (which can fail, so the order is
   // observable).
-  CallResult<Handle<>> keyRes =
-      toPropertyKeyIfObject(runtime, args.getArgHandle(1));
-  if (LLVM_UNLIKELY(keyRes == ExecutionStatus::EXCEPTION))
-    return ExecutionStatus::EXCEPTION;
-
-  // 3. Let desc be ? ToPropertyDescriptor(Attributes).
-  DefinePropertyFlags descFlags;
   struct : public Locals {
+    PinnedValue<> key;
     PinnedValue<> descValueOrAccessor;
   } lv;
   LocalsRAII lraii(runtime, &lv);
+  CallResult<PseudoHandle<>> keyRes =
+      toPropertyKeyIfObject(runtime, args.getArgHandle(1));
+  if (LLVM_UNLIKELY(keyRes == ExecutionStatus::EXCEPTION))
+    return ExecutionStatus::EXCEPTION;
+  lv.key = std::move(*keyRes);
+
+  // 3. Let desc be ? ToPropertyDescriptor(Attributes).
+  DefinePropertyFlags descFlags;
   MutableHandle<> valueAccessor{lv.descValueOrAccessor};
   if (toPropertyDescriptor(
           args.getArgHandle(2), runtime, descFlags, valueAccessor) ==
@@ -604,7 +613,7 @@ defineProperty(Runtime &runtime, NativeArgs args, PropOpFlags opFlags) {
   // 4[throwOnError]. Perform ? DefinePropertyOrThrow(O, key, desc).
   // 4[!throwOnError]. Return ? O.[[DefineOwnProperty]](key, desc).
   return JSObject::defineOwnComputedPrimitive(
-      O, runtime, *keyRes, descFlags, lv.descValueOrAccessor, opFlags);
+      O, runtime, lv.key, descFlags, lv.descValueOrAccessor, opFlags);
 }
 
 CallResult<HermesValue> objectDefineProperty(void *, Runtime &runtime) {
@@ -635,6 +644,7 @@ objectDefinePropertiesInternal(Runtime &runtime, Handle<> obj, Handle<> props) {
     PinnedValue<> propName;
     PinnedValue<ArrayStorage> valueOrAccessorStorage;
     PinnedValue<> tempValueOrAccessor;
+    PinnedValue<JSArray> propNames;
   } lv;
   LocalsRAII lraii(runtime, &lv);
   lv.objHandle = objPtr;
@@ -660,10 +670,7 @@ objectDefinePropertiesInternal(Runtime &runtime, Handle<> obj, Handle<> props) {
   if (cr == ExecutionStatus::EXCEPTION) {
     return ExecutionStatus::EXCEPTION;
   }
-  auto propNames = *cr;
-
-  // This function may create an unbounded number of GC handles.
-  GCScope scope{runtime, "objectDefinePropertiesInternal", UINT_MAX};
+  lv.propNames = std::move(*cr);
 
   // Iterate through every identifier, get the property descriptor
   // object, and store it in a list, according to Step 5.  What the
@@ -680,7 +687,7 @@ objectDefinePropertiesInternal(Runtime &runtime, Handle<> obj, Handle<> props) {
   llvh::SmallVector<NewProps, 4> newProps;
 
   // Initialize ArrayStorage to hold valueOrAccessor values
-  uint32_t numProps = propNames->getEndIndex();
+  uint32_t numProps = lv.propNames->getEndIndex();
   auto storageRes = ArrayStorage::create(runtime, numProps, numProps);
   if (LLVM_UNLIKELY(storageRes == ExecutionStatus::EXCEPTION)) {
     return ExecutionStatus::EXCEPTION;
@@ -688,7 +695,7 @@ objectDefinePropertiesInternal(Runtime &runtime, Handle<> obj, Handle<> props) {
   lv.valueOrAccessorStorage.castAndSetHermesValue<ArrayStorage>(*storageRes);
 
   for (unsigned i = 0, e = numProps; i < e; ++i) {
-    lv.propName = propNames->at(runtime, i).unboxToHV(runtime);
+    lv.propName = lv.propNames->at(runtime, i).unboxToHV(runtime);
     ComputedPropertyDescriptor desc;
     CallResult<bool> descRes = JSObject::getOwnComputedDescriptor(
         lv.propsHandle, runtime, lv.propName, desc);
@@ -727,7 +734,7 @@ objectDefinePropertiesInternal(Runtime &runtime, Handle<> obj, Handle<> props) {
   for (unsigned propIdx = 0; propIdx < newProps.size(); ++propIdx) {
     const auto &newProp = newProps[propIdx];
     lv.propName =
-        propNames->at(runtime, newProp.propNameIndex).unboxToHV(runtime);
+        lv.propNames->at(runtime, newProp.propNameIndex).unboxToHV(runtime);
 
     // Get the value from ArrayStorage using the same index as newProps
     lv.tempValueOrAccessor = lv.valueOrAccessorStorage->at(propIdx);
@@ -885,8 +892,6 @@ CallResult<HermesValue> enumerableOwnProperties_RJS(
     Runtime &runtime,
     Handle<JSObject> objHandle,
     EnumerableOwnPropertiesKind kind) {
-  GCScope gcScope{runtime};
-
   auto namesRes = getOwnPropertyKeysAsStrings(
       objHandle,
       runtime,
@@ -923,11 +928,8 @@ CallResult<HermesValue> enumerableOwnProperties_RJS(
   // We must keep track of the targetIdx because elements' enumerability may be
   // modified by a getter at any point in the loop, so `i` will not necessarily
   // correspond to `targetIdx`.
-  auto marker = gcScope.createMarker();
   for (uint32_t i = 0, len = JSArray::getLength(*lv.names, runtime); i < len;
        ++i) {
-    gcScope.flushToMarker(marker);
-
     lv.name = lv.names->at(runtime, i).getString(runtime);
     // By calling getString, name is guaranteed to be primitive.
     ComputedPropertyDescriptor desc;
@@ -1021,46 +1023,42 @@ CallResult<HermesValue> enumerableOwnProperties_RJS(
 namespace {
 
 /// Slots of the "0" and "1" properties of an entry tuple. Tuple element access
-/// reads these slots directly, so they must match what IRGen assigns to tuple
-/// literals: the first two named slots of an ordinary object.
+/// reads these slots directly, so they must match the slots of a tuple literal.
 constexpr SlotIndex kEntryTupleKeySlot = JSObject::numOverlapSlots<JSObject>();
 constexpr SlotIndex kEntryTupleValueSlot = kEntryTupleKeySlot + 1;
 
 /// Populate runtime.tupleEntryClass, the hidden class shared by every tuple
-/// returned by Object.entries, if it hasn't been created yet.
+/// returned by Object.entries, if it hasn't been created yet. Like tuple
+/// literals, entry tuples are typed objects, frozen to untyped code.
 /// \param clazz scratch handle used while building the class.
-static ExecutionStatus ensureTupleEntryClass(
+static void ensureTupleEntryClass(
     Runtime &runtime,
     MutableHandle<HiddenClass> clazz) {
   // The class records Object.prototype as its parent, which every entry tuple
   // uses.
   if (LLVM_LIKELY(runtime.tupleEntryClass.get()))
-    return ExecutionStatus::RETURNED;
+    return;
 
-  clazz = *runtime.getHiddenClassForPrototype(
-      runtime.objectPrototype.get(), runtime.classJSObject);
+  clazz = HiddenClass::createForTypedObject(
+      runtime, Handle<JSObject>::vmcast(&runtime.objectPrototype), 2);
   for (auto name : {Predefined::zero, Predefined::one}) {
-    auto added = HiddenClass::addProperty(
+    [[maybe_unused]] SlotIndex slot = HiddenClass::addNewTypedPublicProperty(
         clazz,
         runtime,
         Predefined::getSymbolID(name),
-        PropertyFlags::defaultNewNamedPropertyFlags());
-    if (LLVM_UNLIKELY(added == ExecutionStatus::EXCEPTION))
-      return ExecutionStatus::EXCEPTION;
+        /* propertiesEnumerable */ true);
     assert(
-        added->second ==
+        slot ==
             (name == Predefined::zero ? kEntryTupleKeySlot
                                       : kEntryTupleValueSlot) &&
         "entry tuple property landed in an unexpected slot");
-    clazz = *added->first;
   }
   runtime.tupleEntryClass = *clazz;
-  return ExecutionStatus::RETURNED;
 }
 
 /// Create the [key, value] tuple object returned by Object.entries in typed
 /// code. It must have the shape IRGen gives tuple literals: own properties
-/// "0" and "1", in that order, on an ordinary object.
+/// "0" and "1", in that order, on a typed object.
 /// ensureTupleEntryClass() must have been called first.
 /// \param tuple scratch handle keeping the new object alive; also the result.
 static void createEntryTuple(
@@ -1099,13 +1097,9 @@ CallResult<HermesValue> fastArrayPropsFastArray(
     PinnedValue<> value;
   } lv;
   LocalsRAII lraii(runtime, &lv);
-  GCScopeMarkerRAII marker{runtime};
 
-  if (kind == EnumerableOwnPropertiesKind::KeyValue &&
-      LLVM_UNLIKELY(
-          ensureTupleEntryClass(runtime, lv.tupleClass) ==
-          ExecutionStatus::EXCEPTION))
-    return ExecutionStatus::EXCEPTION;
+  if (kind == EnumerableOwnPropertiesKind::KeyValue)
+    ensureTupleEntryClass(runtime, lv.tupleClass);
 
   const uint32_t length = obj->getLengthAsUint32(runtime);
   auto arrRes = FastArray::create(runtime, prototype, length);
@@ -1161,13 +1155,9 @@ CallResult<HermesValue> genericPropsFastArray(
     PinnedValue<> value;
   } lv;
   LocalsRAII lraii(runtime, &lv);
-  GCScopeMarkerRAII marker{runtime};
 
-  if (kind == EnumerableOwnPropertiesKind::KeyValue &&
-      LLVM_UNLIKELY(
-          ensureTupleEntryClass(runtime, lv.tupleClass) ==
-          ExecutionStatus::EXCEPTION))
-    return ExecutionStatus::EXCEPTION;
+  if (kind == EnumerableOwnPropertiesKind::KeyValue)
+    ensureTupleEntryClass(runtime, lv.tupleClass);
 
   auto propsRes = enumerableOwnProperties_RJS(runtime, obj, kind);
   if (LLVM_UNLIKELY(propsRes == ExecutionStatus::EXCEPTION))
@@ -1230,10 +1220,6 @@ CallResult<HermesValue> objectPropsFastArray(
     PinnedValue<> value;
   } lv;
   LocalsRAII lraii(runtime, &lv);
-  // The property scan and the FastArray internals allocate handles; without a
-  // marker they accumulate in the caller's GCScope, which on the SH path lives
-  // for the whole enclosing function.
-  GCScopeMarkerRAII marker{runtime};
 
   class PropEntry {
    public:
@@ -1249,7 +1235,6 @@ CallResult<HermesValue> objectPropsFastArray(
   bool anyArrayIndex = false;
 
   lv.clazz = obj->getClass(runtime);
-  // forEachPropertyWhile flushes the handles getStringView creates.
   HiddenClass::forEachPropertyWhile(
       lv.clazz,
       runtime,
@@ -1258,8 +1243,7 @@ CallResult<HermesValue> objectPropsFastArray(
         if (desc.flags.privateName || !desc.flags.enumerable ||
             !isPropertyNamePrimitive(id))
           return true;
-        auto arrayIndex = toArrayIndex(
-            runtime.getIdentifierTable().getStringView(runtime, id));
+        auto arrayIndex = runtime.getIdentifierTable().symbolToArrayIndex(id);
         anyArrayIndex |= arrayIndex.hasValue();
         props.emplace_back(arrayIndex ? *arrayIndex : UINT32_MAX, id, desc);
         return true;
@@ -1275,11 +1259,8 @@ CallResult<HermesValue> objectPropsFastArray(
         });
   }
 
-  if (kind == EnumerableOwnPropertiesKind::KeyValue &&
-      LLVM_UNLIKELY(
-          ensureTupleEntryClass(runtime, lv.tupleClass) ==
-          ExecutionStatus::EXCEPTION))
-    return ExecutionStatus::EXCEPTION;
+  if (kind == EnumerableOwnPropertiesKind::KeyValue)
+    ensureTupleEntryClass(runtime, lv.tupleClass);
 
   auto arrRes = FastArray::create(runtime, prototype, props.size());
   if (LLVM_UNLIKELY(arrRes == ExecutionStatus::EXCEPTION))
@@ -1396,8 +1377,6 @@ CallResult<HermesValue> objectFromEntries(void *, Runtime &runtime) {
         "fromEntries argument is not coercible to Object");
   }
 
-  GCScopeMarkerRAII marker{runtime};
-
   // 2. Let obj be ObjectCreate(%ObjectPrototype%).
   struct : public Locals {
     PinnedValue<JSObject> obj;
@@ -1427,7 +1406,6 @@ CallResult<HermesValue> objectFromEntries(void *, Runtime &runtime) {
 
 CallResult<HermesValue> objectAssign(void *, Runtime &runtime) {
   NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
-  vm::GCScope gcScope(runtime);
 
   // 1. Let to be ToObject(target).
   auto objRes = toObject(runtime, args.getArgHandle(0));
@@ -1440,6 +1418,7 @@ CallResult<HermesValue> objectAssign(void *, Runtime &runtime) {
     PinnedValue<JSObject> fromHandle;
     PinnedValue<> nextKeyHandle;
     PinnedValue<> propValueHandle;
+    PinnedValue<JSArray> keys;
   } lv;
   LocalsRAII lraii(runtime, &lv);
   lv.toHandle.castAndSetHermesValue<JSObject>(objRes.getValue());
@@ -1461,7 +1440,6 @@ CallResult<HermesValue> objectAssign(void *, Runtime &runtime) {
   MutableHandle<> propValueHandle{lv.propValueHandle};
 
   for (uint32_t argIdx = 1; argIdx < args.getArgCount(); argIdx++) {
-    GCScopeMarkerRAII markerOuter(gcScope);
     auto nextSource = args.getArgHandle(argIdx);
     // 5.a. If nextSource is undefined or null, let keys be an empty List.
     if (nextSource->isNull() || nextSource->isUndefined()) {
@@ -1489,15 +1467,13 @@ CallResult<HermesValue> objectAssign(void *, Runtime &runtime) {
       return ExecutionStatus::EXCEPTION;
     }
 
-    auto keys = *cr;
+    lv.keys = std::move(*cr);
     ComputedPropertyDescriptor desc;
     // 5.c. Repeat for each element nextKey of keys in List order,
-    for (uint32_t nextKeyIdx = 0, endIdx = keys->getEndIndex();
+    for (uint32_t nextKeyIdx = 0, endIdx = lv.keys->getEndIndex();
          nextKeyIdx < endIdx;
          ++nextKeyIdx) {
-      GCScopeMarkerRAII markerInner(gcScope);
-
-      nextKeyHandle = keys->at(runtime, nextKeyIdx).unboxToHV(runtime);
+      nextKeyHandle = lv.keys->at(runtime, nextKeyIdx).unboxToHV(runtime);
 
       // 5.c.i. Let desc be from.[[GetOwnProperty]](nextKey).
       auto descCr = JSObject::getOwnComputedDescriptor(
@@ -1634,6 +1610,7 @@ CallResult<HermesValue> directObjectPrototypeToString(
     struct : public Locals {
       PinnedValue<JSObject> O;
       PinnedValue<StringPrimitive> tag;
+      PinnedValue<StringPrimitive> result;
     } lv;
     LocalsRAII lraii(runtime, &lv);
     lv.O.castAndSetHermesValue<JSObject>(res.getValue());
@@ -1648,8 +1625,8 @@ CallResult<HermesValue> directObjectPrototypeToString(
       lv.tag = PseudoHandle<StringPrimitive>::vmcast(std::move(*tagRes)).get();
       SafeUInt32 tagLen(lv.tag->getStringLength());
       tagLen.add(9);
-      CallResult<StringBuilder> builder =
-          StringBuilder::createStringBuilder(runtime, tagLen);
+      CallResult<StringBuilder> builder = StringBuilder::createStringBuilder(
+          runtime, lv.result, tagLen, lv.tag->isASCII());
       if (LLVM_UNLIKELY(builder == ExecutionStatus::EXCEPTION)) {
         return ExecutionStatus::EXCEPTION;
       }
@@ -1717,7 +1694,6 @@ CallResult<HermesValue> objectPrototypeToLocaleString(
     void *,
     Runtime &runtime) {
   NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
-  GCScope gcScope(runtime);
   auto objRes = toObject(runtime, args.getThisHandle());
   if (LLVM_UNLIKELY(objRes == ExecutionStatus::EXCEPTION)) {
     return ExecutionStatus::EXCEPTION;
@@ -1728,14 +1704,19 @@ CallResult<HermesValue> objectPrototypeToLocaleString(
   } lv;
   LocalsRAII lraii(runtime, &lv);
   lv.selfHandle.castAndSetHermesValue<JSObject>(objRes.getValue());
-  auto propRes = JSObject::getNamed_RJS(
-      lv.selfHandle, runtime, Predefined::getSymbolID(Predefined::toString));
+  // Return ? Invoke(O, "toString"), where O is the this value, so a primitive
+  // this is not boxed for the getter or the call.
+  auto propRes = JSObject::getNamedWithReceiver_RJS(
+      lv.selfHandle,
+      runtime,
+      Predefined::getSymbolID(Predefined::toString),
+      args.getThisHandle());
   if (LLVM_UNLIKELY(propRes == ExecutionStatus::EXCEPTION)) {
     return ExecutionStatus::EXCEPTION;
   }
   lv.propValue = std::move(*propRes);
   if (auto func = Handle<Callable>::dyn_vmcast(Handle<>{lv.propValue})) {
-    return Callable::executeCall0(func, runtime, lv.selfHandle)
+    return Callable::executeCall0(func, runtime, args.getThisHandle())
         .toCallResultHermesValue();
   }
   return runtime.raiseTypeError("toString must be callable");
@@ -1748,6 +1729,33 @@ CallResult<HermesValue> objectPrototypeValueOf(void *, Runtime &runtime) {
     return ExecutionStatus::EXCEPTION;
   }
   return res;
+}
+
+/// HasOwnProperty(\p obj, \p key) when it can be answered from the class of
+/// \p obj alone: \p obj is an object and \p key a uniqued string, for
+/// which neither ToObject nor ToPropertyKey has an effect.
+/// A named own property is a yes. Its absence is a no only where the slow
+/// path stops at it: not for an object with indexed storage, a lazy object,
+/// a proxy, or a host object, which claims every property.
+/// Does not allocate.
+/// \return the answer, or llvh::None if the slow path must give it.
+static inline OptValue<bool>
+objectHasOwnFast(Runtime &runtime, HermesValue obj, HermesValue key) {
+  if (!obj.isObject())
+    return llvh::None;
+  JSObject *self = vmcast<JSObject>(obj);
+  NamedPropertyDescriptor desc;
+  OptValue<bool> found =
+      JSObject::tryGetOwnNamedDescriptorOfKeyFast(self, runtime, key, desc);
+  if (!found)
+    return llvh::None;
+  if (*found)
+    return true;
+  const HiddenClass *clazz = self->getClass(runtime);
+  if (clazz->hasIndexedStorage() || clazz->isLazyObject() ||
+      clazz->isProxyObject() || clazz->isHostObject())
+    return llvh::None;
+  return false;
 }
 
 static CallResult<HermesValue>
@@ -1782,11 +1790,20 @@ CallResult<HermesValue> objectPrototypeHasOwnProperty(
     void *,
     Runtime &runtime) {
   NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
+  if (OptValue<bool> fast =
+          objectHasOwnFast(runtime, args.getThisArg(), args.getArg(0)))
+    return HermesValue::encodeBoolValue(*fast);
   /// 1. Let P be ? ToPropertyKey(V).
+  struct : public Locals {
+    PinnedValue<JSObject> O;
+    PinnedValue<> P;
+  } lv;
+  LocalsRAII lraii(runtime, &lv);
   auto PRes = toPropertyKey(runtime, args.getArgHandle(0));
   if (LLVM_UNLIKELY(PRes == ExecutionStatus::EXCEPTION)) {
     return ExecutionStatus::EXCEPTION;
   }
+  lv.P = std::move(*PRes);
 
   /// 2. Let O be ? ToObject(this value).
   auto ORes = toObject(runtime, args.getThisHandle());
@@ -1794,16 +1811,15 @@ CallResult<HermesValue> objectPrototypeHasOwnProperty(
     return ExecutionStatus::EXCEPTION;
   }
   /// 3. Return ? HasOwnProperty(O, P).
-  struct : public Locals {
-    PinnedValue<JSObject> O;
-  } lv;
-  LocalsRAII lraii(runtime, &lv);
   lv.O.castAndSetHermesValue<JSObject>(ORes.getValue());
-  return objectHasOwnHelper(runtime, lv.O, *PRes);
+  return objectHasOwnHelper(runtime, lv.O, lv.P);
 }
 
 CallResult<HermesValue> objectHasOwn(void *, Runtime &runtime) {
   NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
+  if (OptValue<bool> fast =
+          objectHasOwnFast(runtime, args.getArg(0), args.getArg(1)))
+    return HermesValue::encodeBoolValue(*fast);
   /// 1. Let O be ? ToObject(O).
   auto ORes = toObject(runtime, args.getArgHandle(0));
   if (LLVM_UNLIKELY(ORes == ExecutionStatus::EXCEPTION)) {
@@ -1811,6 +1827,7 @@ CallResult<HermesValue> objectHasOwn(void *, Runtime &runtime) {
   }
   struct : public Locals {
     PinnedValue<JSObject> O;
+    PinnedValue<> P;
   } lv;
   LocalsRAII lraii(runtime, &lv);
   lv.O.castAndSetHermesValue<JSObject>(ORes.getValue());
@@ -1820,8 +1837,9 @@ CallResult<HermesValue> objectHasOwn(void *, Runtime &runtime) {
   if (LLVM_UNLIKELY(PRes == ExecutionStatus::EXCEPTION)) {
     return ExecutionStatus::EXCEPTION;
   }
+  lv.P = std::move(*PRes);
   /// 3. Return ? HasOwnProperty(O, P).
-  return objectHasOwnHelper(runtime, lv.O, *PRes);
+  return objectHasOwnHelper(runtime, lv.O, lv.P);
 }
 
 CallResult<HermesValue> objectPrototypeIsPrototypeOf(void *, Runtime &runtime) {

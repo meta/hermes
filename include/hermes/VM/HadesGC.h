@@ -632,12 +632,21 @@ class HadesGC final : public GCBase {
   bool inYoungGen(CompressedPointer p) const {
     return p.getSegmentStart() == youngGenCP_;
   }
+  /// Also allow checking SmallHermesValues and HermesValues.
+  using GCBase::inYoungGen;
 
   /// Approximate the dirty memory footprint of the GC's heap. Note that this
   /// does not return the number of dirty pages in the heap, but instead returns
   /// a number that goes up if pages are dirtied, and goes down if pages are
   /// cleaned.
   llvh::ErrorOr<size_t> getVMFootprintForTest() const;
+
+#ifdef UNIT_TEST
+  /// \return the fraction of the YG segment that the YG may currently fill.
+  double getYoungGenSizeFactorForTest() const {
+    return ygSizeFactor_;
+  }
+#endif
 
 #ifndef NDEBUG
   /// \name Debug APIs
@@ -695,9 +704,22 @@ class HadesGC final : public GCBase {
   class OldGen;
   class Executor;
 
+  /// A cell that a YG collection has evacuated. Its header holds the
+  /// forwarding pointer to the copy.
   struct CopyListCell final : public GCCell {
-    // Linked list of cells pointing to the next cell that was copied.
-    AssignableCompressedPointer next_;
+    union {
+      /// Linked list of cells pointing to the next cell that was copied.
+      AssignableCompressedPointer next_;
+      /// In a compacting YG, the size of an evacuated compactee cell, once it
+      /// is off the list, or if it never goes on the list.
+      /// finalizeCompactee() depends on this to walk the compactee without
+      /// following the forwarding pointers.
+      uint32_t size_;
+    };
+
+    static_assert(
+        sizeof(size_) <= sizeof(next_),
+        "The link must be able to hold the size of a cell");
   };
 
   /// Call \p callback on every non-freelist cell allocated in this segment.
@@ -955,6 +977,15 @@ class HadesGC final : public GCBase {
         size_t bucket,
         SegmentBucket *segBucket);
 
+    /// Prefetch the free cell that search() will most likely take the next
+    /// time it allocates from \p bucket: the head of \p segBucket, or the head
+    /// of the first SegmentBucket in the freelist for \p bucket if \p segBucket
+    /// is empty. Called right after a cell is removed from \p segBucket, so
+    /// that the next allocation does not stall on a cache miss on the free
+    /// cell's header. This is only a hint and does not change any state.
+    void prefetchFreelistHead(size_t bucket, const SegmentBucket *segBucket)
+        const;
+
     /// Adds the given region of memory to the free list for the segment that is
     /// currently being swept. \p buckets is a pointer to the array of
     /// SegmentBuckets for the segment. This does not update the Freelist bits,
@@ -1050,7 +1081,8 @@ class HadesGC final : public GCBase {
     ///   if no such space exists.
     GCCell *search(uint32_t sz);
 
-    /// Common path for when an allocation has succeeded.
+    /// Common path for when an allocation has succeeded. During an OG
+    /// collection, this also marks \p cell, so that it is treated as live.
     /// \param cell The free memory that will soon have an object allocated into
     ///   it.
     /// \param sz The number of bytes associated with the free memory.
@@ -1126,6 +1158,14 @@ class HadesGC final : public GCBase {
   /// Represents the current phase the concurrent GC is in. The main difference
   /// between phases is their effect on read and write barriers. Should only be
   /// accessed if gcMutex_ is acquired.
+  /// OG mark bits are only maintained from their reset at the start of
+  /// oldGenCollection(), which marks the roots while the phase is still None,
+  /// until sweeping ends. Outside of that window they are stale, because OG
+  /// allocations in Phase::None do not set them (see OldGen::finishAlloc), so
+  /// nothing may rely on them. The exception is the compactee, which receives
+  /// no allocations and keeps the marks of the collection that chose it. With
+  /// HERMES_SLOW_DEBUG, every YG collection that starts in Phase::None clears
+  /// the other OG mark bits, to catch code that relies on them.
   Phase concurrentPhase_{Phase::None};
 
   /// Represents whether the background thread is currently marking. Should only
@@ -1247,6 +1287,10 @@ class HadesGC final : public GCBase {
   /// If true, overwrite the allocation region in the YG with kInvalidHeapValue
   /// at the end of each YG collection.
   bool overwriteDeadYGObjects_;
+
+  /// If true, size the YG by the CPU time of each YG collection instead of its
+  /// wall-clock time (the HadesYGSizeByCPUTime experiment).
+  const bool ygSizeByCPUTime_;
 
   /// Target OG occupancy ratio at the end of an OG collection.
   const double occupancyTarget_;
@@ -1389,6 +1433,10 @@ class HadesGC final : public GCBase {
   ///   the collection regardless of heap conditions.
   void oldGenCollection(std::string cause, bool forceCompaction);
 
+  /// Clear the mark bits of every OG segment. The compactee is not in the OG,
+  /// so it keeps its marks.
+  void clearOldGenMarkBits();
+
   /// If there's an OG collection going on, wait for it to complete. This
   /// function is synchronous and will block the caller if the GC background
   /// thread is still running.
@@ -1403,11 +1451,11 @@ class HadesGC final : public GCBase {
 
   /// Ensures that work on the background thread to be suspended when
   /// concurrent GC is enabled.
-  LLVM_NODISCARD std::lock_guard<Mutex> ensureBackgroundTaskPaused() {
+  LLVM_NODISCARD std::unique_lock<Mutex> ensureBackgroundTaskPaused() {
     if constexpr (kConcurrentGC) {
       return pauseBackgroundTask();
     }
-    return std::lock_guard(gcMutex_);
+    return std::unique_lock(gcMutex_);
   }
 
   /// Forces work on the background thread to be suspended and returns a lock
@@ -1415,7 +1463,12 @@ class HadesGC final : public GCBase {
   /// priority in acquiring gcMutex_, and does not remain blocked on the
   /// background thread for an extended period of time. The background thread
   /// will resume once the lock is released.
-  LLVM_NODISCARD std::lock_guard<Mutex> pauseBackgroundTask();
+  /// The background thread may only call this while it holds gcMutex_ (e.g.
+  /// in finalizers run while sweeping), in which case this just locks
+  /// gcMutex_ again. Must not be called from any other thread, since only a
+  /// single thread may pause the background thread: entry points that other
+  /// threads may call, such as getHeapInfo(), must lock gcMutex_ directly.
+  LLVM_NODISCARD std::unique_lock<Mutex> pauseBackgroundTask();
 
   /// Perform a single step of an OG collection. \p backgroundThread indicates
   /// whether this call was made from the background thread.
@@ -1459,22 +1512,29 @@ class HadesGC final : public GCBase {
   void finalizeCompactee();
 
   /// Search a single segment for pointers that may need to be updated as the
-  /// YG/compactee are evacuated.
+  /// YG/compactee are evacuated. If \p clearScannedCards is true, each run of
+  /// dirty cards is cleared right before it is scanned, and \p acceptor
+  /// re-dirties the cards of the slots in it that point into the compactee.
   template <bool CompactionEnabled>
   void scanDirtyCardsForSegment(
       EvacAcceptor<CompactionEnabled> &acceptor,
-      FixedSizeHeapSegment &segment);
+      FixedSizeHeapSegment &segment,
+      bool clearScannedCards);
   template <bool CompactionEnabled>
   void scanDirtyCardsForSegment(
       EvacAcceptor<CompactionEnabled> &acceptor,
-      JumboHeapSegment &segment);
+      JumboHeapSegment &segment,
+      bool clearScannedCards);
 
   /// Find all pointers from OG into the YG/compactee during a YG collection.
   /// This is done quickly through use of write barriers that detect the
   /// creation of such pointers. By default cards are cleared after they are
   /// scanned, but if \p CompactionEnabled is true, and \p doCompaction is
-  /// false, the cards will be preserved, as they may represent pointers into
-  /// the compactee which is not being evacuated yet.
+  /// false, the compactee is not being evacuated yet, and the cards of the
+  /// pointers into it from other segments must stay dirty until the
+  /// compaction. Then each run of dirty cards in these segments is cleared
+  /// right before it is scanned, and \p acceptor re-dirties the card of every
+  /// scanned slot that points into the compactee.
   template <bool CompactionEnabled>
   void scanDirtyCards(
       EvacAcceptor<CompactionEnabled> &acceptor,
@@ -1621,6 +1681,11 @@ class HadesGC final : public GCBase {
   /// Verify that the card table used to find pointers from OG into YG has the
   /// correct cards dirtied, given the contents of the OG currently.
   void verifyCardTable();
+
+  /// Verify that every weak slot that refers to the YG is recorded in its list
+  /// (see GCBase::weakSlots_ and GCBase::weakMapEntrySlots_), and is therefore
+  /// visited by non-compacting YG collections.
+  void verifyRecordedWeakSlots();
 #endif
 };
 
@@ -1737,7 +1802,7 @@ std::pair<T1 *, T2 *> HadesGC::make2YoungGenUnsafeImpl(
   uint32_t totalSize = size1 + size2;
 
   assert(
-      ((uint64_t)size1 + (uint64_t)size2) <
+      ((uint64_t)size1 + (uint64_t)size2) <=
           (uint64_t)maxYoungGenAllocationSize() &&
       "must be able to allocate in young gen");
 

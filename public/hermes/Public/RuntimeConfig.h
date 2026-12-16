@@ -140,6 +140,13 @@ using ThreadRunner = std::function<void(std::function<void()>)>;
   /* JIT memory limit, after which no more code will be JIT'ed. */     \
   F(constexpr, uint32_t, JITMemoryLimit, 32u << 20)                    \
                                                                        \
+  /* Maximum recompiles per function; 0 disables recompilation. */     \
+  F(constexpr, uint32_t, JITMaxRecompiles, 2)                          \
+                                                                       \
+  /* ById declines in one body before a recompile is considered.  */   \
+  /* 0 is clamped to 1. Mirrors kDefaultRecompileDeclineThreshold. */  \
+  F(constexpr, uint32_t, JITRecompileThreshold, 64)                    \
+                                                                       \
   /* Increase compliance with test262 (stricter checks at runtime). */ \
   F(constexpr, bool, Test262, false)                                   \
                                                                        \
@@ -147,9 +154,10 @@ using ThreadRunner = std::function<void(std::function<void()>)>;
   /* HostObject, HostFunction and NativeState destructors run */       \
   /* there, and like the runner itself they must not throw. */         \
   /* std::nullopt, the default, selects the platform default, which */ \
-  /* on Android wraps the thread in a JNI ThreadScope. Setting an */   \
-  /* empty ThreadRunner suppresses that and leaves the thread */       \
-  /* unwrapped -- note that this must be spelled */                    \
+  /* in builds with fbjni wraps the thread in a JNI ThreadScope */     \
+  /* when fbjni has a JavaVM. Setting an empty ThreadRunner */         \
+  /* suppresses that and leaves the thread unwrapped -- note that */   \
+  /* this must be spelled */                                           \
   /* withFinalizerThreadRunner(ThreadRunner{}), since a bare {} is */  \
   /* nullopt and so selects the platform default instead. */           \
   F(HERMES_NON_CONSTEXPR,                                              \

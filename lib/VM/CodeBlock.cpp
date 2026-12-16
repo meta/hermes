@@ -15,6 +15,7 @@
 #include "hermes/Support/PerfSection.h"
 #include "hermes/Support/SimpleDiagHandler.h"
 #include "hermes/VM/GCPointer-inline.h"
+#include "hermes/VM/JIT/JitFunctionData.h"
 #include "hermes/VM/Runtime.h"
 #include "hermes/VM/RuntimeModule.h"
 
@@ -25,6 +26,44 @@ namespace hermes {
 namespace vm {
 
 using namespace hermes::inst;
+
+CodeBlock::CodeBlock(
+    RuntimeModule *runtimeModule,
+    hbc::RuntimeFunctionHeader header,
+    const uint8_t *bytecode,
+    uint32_t functionID,
+    uint16_t readCacheSize,
+    uint16_t writeCacheSize,
+    uint16_t privateNameCacheSize)
+    : runtimeModule_(runtimeModule),
+      functionHeader_(header),
+      bytecode_(bytecode),
+      frameSize_(header.getFrameSize()),
+      headerFlags_(header.getFlags()),
+      privateNameCacheSize_(privateNameCacheSize),
+      functionID_(functionID),
+      readPropertyCacheSize_(readCacheSize),
+      writePropertyCacheSize_(writeCacheSize) {
+  assert(
+      readCacheSize <= 256 && writeCacheSize <= 256 &&
+      privateNameCacheSize <= 256 && "cache size too large");
+  std::uninitialized_fill_n(
+      readPropertyCache(), readCacheSize, ReadPropertyCacheEntry{});
+  std::uninitialized_fill_n(
+      writePropertyCache(), writeCacheSize, WritePropertyCacheEntry{});
+  std::uninitialized_fill_n(
+      privateNameCache(), privateNameCacheSize, PrivateNameCacheEntry{});
+}
+
+CodeBlock::~CodeBlock() = default;
+
+#if HERMESVM_JIT
+JitFunctionData *CodeBlock::ensureJitData(uint8_t budget) {
+  if (!jitData_)
+    jitData_.reset(new JitFunctionData(budget));
+  return jitData_.get();
+}
+#endif
 
 #ifdef HERMES_SLOW_DEBUG
 
@@ -137,14 +176,14 @@ std::unique_ptr<CodeBlock> CodeBlock::createCodeBlock(
   // actually 255 elements, or that there are 256.  Here we make sure
   // that the cache is big enough in that case, by conservatively
   // adding one element when the size is 255.
-  auto sizeComputer = [](uint8_t size) -> uint32_t {
+  auto sizeComputer = [](uint8_t size) -> uint16_t {
     static_assert(hbc::PROPERTY_CACHING_DISABLED == 255);
     return size == hbc::PROPERTY_CACHING_DISABLED ? 256 : size;
   };
 
-  uint32_t readCacheSize = sizeComputer(header.getReadCacheSize());
-  uint32_t writeCacheSize = sizeComputer(header.getWriteCacheSize());
-  uint32_t privateNameCacheSize =
+  uint16_t readCacheSize = sizeComputer(header.getReadCacheSize());
+  uint16_t writeCacheSize = sizeComputer(header.getWriteCacheSize());
+  uint16_t privateNameCacheSize =
       sizeComputer(header.getPrivateNameCacheSize());
 
   bool isCodeBlockLazy = !bytecode;
@@ -240,7 +279,11 @@ ExecutionStatus CodeBlock::compileLazyFunction(Runtime &runtime) {
 
   functionHeader_ =
       runtimeModule_->getBytecode()->getFunctionHeader(functionID_);
+  cacheHeaderFields();
   bytecode_ = runtimeModule_->getBytecode()->getBytecode(functionID_);
+#ifdef HERMES_SLOW_DEBUG
+  validateInstructions(getOpcodeArray(), frameSize_);
+#endif
   runtimeModule_->initAfterLazyCompilation();
 
   return ExecutionStatus::RETURNED;
@@ -300,20 +343,63 @@ OptValue<uint32_t> CodeBlock::getFunctionSourceID() const {
 void CodeBlock::markWeakElementsInCaches(
     Runtime &runtime,
     WeakRootAcceptor &acceptor) {
+  // Most cache entries are empty. Acceptors ignore empty weak roots, so skip
+  // them here instead of making a virtual call for each of them.
   for (auto &prop :
        llvh::makeMutableArrayRef(readPropertyCache(), readPropertyCacheSize_)) {
-    acceptor.acceptWeak(prop.clazz);
-    acceptor.acceptWeak(prop.negMatchClazz);
+    if (prop.clazz)
+      acceptor.acceptWeak(prop.clazz);
+    if (prop.negMatchClazz)
+      acceptor.acceptWeak(prop.negMatchClazz);
   }
   for (auto &prop : llvh::makeMutableArrayRef(
            writePropertyCache(), writePropertyCacheSize_)) {
-    acceptor.acceptWeak(prop.clazz);
+    if (prop.clazz)
+      acceptor.acceptWeak(prop.clazz);
   }
   for (auto &prop :
        llvh::makeMutableArrayRef(privateNameCache(), privateNameCacheSize_)) {
-    acceptor.acceptWeak(prop.clazz);
-    acceptor.acceptWeakSym(prop.nameVal);
+    if (prop.clazz)
+      acceptor.acceptWeak(prop.clazz);
+    if (!prop.nameVal.isInvalid())
+      acceptor.acceptWeakSym(prop.nameVal);
   }
+#if HERMESVM_JIT
+  // Polymorphic GetById shape records hold weak hidden-class references.
+  // Only the current body's records and a compile candidate's are read
+  // again; retirement nulls a retired record's classes.
+  if (JitFunctionData *jd = jitData_.get()) {
+    auto markById = [&acceptor](JitVersionData *vd) {
+      if (!vd || !vd->consumerRecords)
+        return;
+      for (auto &site : vd->consumerRecords->byIdSites) {
+        for (auto &e : site->entries) {
+          acceptor.acceptWeak(e.objClass);
+          acceptor.acceptWeak(e.protoClass);
+        }
+      }
+    };
+    markById(jd->current.get());
+    markById(jd->compiling);
+#ifndef NDEBUG
+    // Retired records are not traced, which is sound only because their
+    // entries hold no classes: retirement nulls every weak root, and the
+    // recording helper's staleness gate keeps them null (a retired body
+    // may still run and read its chain entries' epochs, so the entries
+    // themselves stay). Check it on every collection, so a violation
+    // fails loudly in Debug builds.
+    for (auto &vd : jd->retired) {
+      if (!vd->consumerRecords)
+        continue;
+      for (auto &site : vd->consumerRecords->byIdSites)
+        for (auto &e : site->entries)
+          assert(
+              !e.objClass && !e.protoClass &&
+              "retired ById entry holds a class");
+    }
+#endif
+  }
+#endif
 }
 
 uint32_t CodeBlock::getVirtualOffset() const {

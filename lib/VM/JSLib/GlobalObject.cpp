@@ -182,6 +182,7 @@ CallResult<HermesValue> parseFloat(void *, Runtime &runtime) {
 
   struct : public Locals {
     PinnedValue<StringPrimitive> strHandle;
+    PinnedValue<StringPrimitive> specialStr;
   } lv;
   LocalsRAII lraii(runtime, &lv);
   lv.strHandle = std::move(*res);
@@ -204,28 +205,30 @@ CallResult<HermesValue> parseFloat(void *, Runtime &runtime) {
   // substring.
   if (LLVM_UNLIKELY(isPrefix(
           idTable.getStringView(
-              runtime, Predefined::getSymbolID(Predefined::Infinity)),
+              Predefined::getSymbolID(Predefined::Infinity), lv.specialStr),
           str16))) {
     return HermesValue::encodeTrustedNumberValue(
         std::numeric_limits<double>::infinity());
   }
   if (LLVM_UNLIKELY(isPrefix(
           idTable.getStringView(
-              runtime, Predefined::getSymbolID(Predefined::PositiveInfinity)),
+              Predefined::getSymbolID(Predefined::PositiveInfinity),
+              lv.specialStr),
           str16))) {
     return HermesValue::encodeTrustedNumberValue(
         std::numeric_limits<double>::infinity());
   }
   if (LLVM_UNLIKELY(isPrefix(
           idTable.getStringView(
-              runtime, Predefined::getSymbolID(Predefined::NegativeInfinity)),
+              Predefined::getSymbolID(Predefined::NegativeInfinity),
+              lv.specialStr),
           str16))) {
     return HermesValue::encodeTrustedNumberValue(
         -std::numeric_limits<double>::infinity());
   }
   if (LLVM_UNLIKELY(isPrefix(
           idTable.getStringView(
-              runtime, Predefined::getSymbolID(Predefined::NaN)),
+              Predefined::getSymbolID(Predefined::NaN), lv.specialStr),
           str16))) {
     return HermesValue::encodeNaNValue();
   }
@@ -279,13 +282,14 @@ CallResult<HermesValue> throwTypeError(void *ctx, Runtime &runtime) {
 // NOTE: when declaring more global symbols, don't forget to update
 // "Libhermes.h".
 void initGlobalObject(Runtime &runtime, const JSLibFlags &jsLibFlags) {
-  GCScope gcScope{runtime, "initGlobalObject", 350};
-
   struct : public Locals {
     PinnedValue<JSObject> tempHandle;
     PinnedValue<HiddenClass> tempClazzCreateRoot;
     PinnedValue<HiddenClass> tempClazzForPrototype;
     PinnedValue<> value;
+    PinnedValue<StringPrimitive> str;
+    PinnedValue<NativeFunction> func;
+    PinnedValue<NativeFunction> throwTypeErrorFunction;
   } lv;
   LocalsRAII lraii(runtime, &lv);
 
@@ -328,14 +332,12 @@ void initGlobalObject(Runtime &runtime, const JSLibFlags &jsLibFlags) {
   // Allocates a NativeObject and puts it in the global object.
   auto defineGlobalFunc =
       [&](SymbolID name, NativeFunctionPtr functionPtr, unsigned paramCount) {
-        gcScope.clearAllHandles();
-
-        auto func = NativeFunction::create(
+        lv.func = NativeFunction::create(
             runtime, nullptr, functionPtr, name, paramCount);
         runtime.ignoreAllocationFailure(
             JSObject::defineOwnProperty(
-                runtime.getGlobal(), runtime, name, normalDPF, func));
-        return func;
+                runtime.getGlobal(), runtime, name, normalDPF, lv.func));
+        return createPseudoHandle(*lv.func);
       };
 
   /// Create a root HiddenClass for the given CellKind.
@@ -349,13 +351,14 @@ void initGlobalObject(Runtime &runtime, const JSLibFlags &jsLibFlags) {
     lv.tempClazzCreateRoot = HiddenClass::createRoot(runtime, parent, flags);
     // Add the base number of slots.
     for (size_t i = 0; i < baseNumSlots; ++i) {
-      GCScopeMarkerRAII marker{runtime};
-      auto addResult =
-          HiddenClass::reserveSlot(lv.tempClazzCreateRoot, runtime);
+      auto addResult = HiddenClass::reserveSlot(
+          lv.tempClazzCreateRoot,
+          runtime,
+          MutableHandle<HiddenClass>(lv.tempClazzCreateRoot));
       assert(
           addResult != ExecutionStatus::EXCEPTION &&
           "Could not possibly grow larger than the limit");
-      lv.tempClazzCreateRoot = *addResult->first;
+      (void)addResult;
     }
     return *lv.tempClazzCreateRoot;
   };
@@ -457,21 +460,21 @@ void initGlobalObject(Runtime &runtime, const JSLibFlags &jsLibFlags) {
   {
     Handle<HiddenClass> prev =
         Handle<HiddenClass>::vmcast(&runtime.classNativeFunction);
-    auto addResult = runtime.ignoreAllocationFailure(
-        HiddenClass::reserveSlot(prev, runtime));
-    runtime.classNativeFunction1Reserved = addResult.first.get();
+    runtime.ignoreAllocationFailure(
+        HiddenClass::reserveSlot(
+            prev,
+            runtime,
+            MutableHandle<HiddenClass>(runtime.classNativeFunction1Reserved)));
   }
 
   // "Forward declaration" of String.prototype. Its properties will be
   // populated later.
   lv.tempClazzForPrototype = createRootHiddenClassWithParent(
       CellKind::JSStringKind, runtime.objectPrototype, indexedStorageFlags);
+  lv.str = runtime.getPredefinedString(Predefined::emptyString);
   runtime.stringPrototype = runtime.ignoreAllocationFailure(
       JSString::create(
-          runtime,
-          runtime.getPredefinedStringHandle(Predefined::emptyString),
-          runtime.objectPrototype,
-          lv.tempClazzForPrototype));
+          runtime, lv.str, runtime.objectPrototype, lv.tempClazzForPrototype));
 
   // "Forward declaration" of BigInt.prototype. Its properties will be
   // populated later.
@@ -655,16 +658,22 @@ void initGlobalObject(Runtime &runtime, const JSLibFlags &jsLibFlags) {
   runtime.regExpMatchClass =
       JSRegExp::createMatchClass(runtime, runtime.classJSArray);
 
+  // Declare the iterator result object class.
+  runtime.iterResultClass = createIterResultClass(runtime);
+
   {
     Handle<HiddenClass> prev =
         Handle<HiddenClass>::vmcast(&runtime.classDecoratedObject);
-    auto addResult = runtime.ignoreAllocationFailure(
-        HiddenClass::reserveSlot(prev, runtime));
-    runtime.classDecoratedObject1Reserved = addResult.first.get();
+    runtime.ignoreAllocationFailure(
+        HiddenClass::reserveSlot(
+            prev,
+            runtime,
+            MutableHandle<HiddenClass>(runtime.classDecoratedObject1Reserved)));
   }
 
-  // [[ThrowTypeError]].
-  auto throwTypeErrorFunction = NativeFunction::create(
+  // [[ThrowTypeError]]. Its length and name are non-configurable and it is
+  // not extensible.
+  lv.throwTypeErrorFunction = NativeFunction::create(
       runtime,
       (void *)TypeErrorKind::RestrictedProperty,
       throwTypeError,
@@ -672,13 +681,21 @@ void initGlobalObject(Runtime &runtime, const JSLibFlags &jsLibFlags) {
       0);
   runtime.ignoreAllocationFailure(
       JSObject::defineOwnProperty(
-          throwTypeErrorFunction,
+          lv.throwTypeErrorFunction,
           runtime,
           Predefined::getSymbolID(Predefined::length),
           clearConfigurableDPF,
           Runtime::getUndefinedValue()));
+  runtime.ignoreAllocationFailure(
+      JSObject::defineOwnProperty(
+          lv.throwTypeErrorFunction,
+          runtime,
+          Predefined::getSymbolID(Predefined::name),
+          clearConfigurableDPF,
+          Runtime::getUndefinedValue()));
+  JSObject::preventExtensionsNonProxy(lv.throwTypeErrorFunction, runtime);
   runtime.throwTypeErrorAccessor = PropertyAccessor::create(
-      runtime, throwTypeErrorFunction, throwTypeErrorFunction);
+      runtime, lv.throwTypeErrorFunction, lv.throwTypeErrorFunction);
 
   // Define the 'parseInt' function.
   runtime.parseIntFunction = defineGlobalFunc(
@@ -695,8 +712,7 @@ void initGlobalObject(Runtime &runtime, const JSLibFlags &jsLibFlags) {
 // All Error constructors.
 #define ALL_ERROR_TYPE(name)                                          \
   runtime.name##Constructor.castAndSetHermesValue<NativeConstructor>( \
-      create##name##Constructor(runtime));                            \
-  gcScope.clearAllHandles();
+      create##name##Constructor(runtime));
 #include "hermes/VM/NativeErrorTypes.def"
 
   // Populate the internal CallSite prototype.
@@ -747,8 +763,7 @@ void initGlobalObject(Runtime &runtime, const JSLibFlags &jsLibFlags) {
 
 #define TYPED_ARRAY(name, type)                                            \
   runtime.name##ArrayConstructor.castAndSetHermesValue<NativeConstructor>( \
-      create##name##ArrayConstructor(runtime));                            \
-  gcScope.clearAllHandles();
+      create##name##ArrayConstructor(runtime));
 #include "hermes/VM/TypedArrays.def"
 
   // Add Uint8Array-specific base64/hex methods.

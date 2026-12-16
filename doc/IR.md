@@ -433,6 +433,16 @@ Arguments | %x and %y are the operands of the binary operation.
 Semantics | The instruction follows the rules of JavaScript for each one of the binary operators defined in the instruction.
 Effects | May read and write memory.
 
+### ImulInst
+
+ImulInst | _
+--- | --- |
+Description | Computes `Math.imul(left, right)`: the signed 32-bit-wrapped product of `ToInt32(left)` and `ToInt32(right)`.
+Example | %0 = ImulInst %left, %right
+Arguments | %left and %right may be values of any type.
+Semantics | Evaluates `ToInt32(%left)`, then `ToInt32(%right)`, in that order, exactly as `Math.imul` does. Each `ToInt32` may run arbitrary JS (e.g. a `valueOf`/`toString` method) and throws a TypeError if the operand is a BigInt or a Symbol. The result is the mathematical product of the two resulting int32 values, taken modulo 2^32 and reinterpreted as a signed 32-bit number.
+Effects | If both operands are statically known to be of Number type, the instruction is idempotent and does not read or write memory. Otherwise it may execute arbitrary JS and throw.
+
 ### DirectEvalInst
 
 DirectEvalInst | _
@@ -657,9 +667,9 @@ Effects | Does not read or write to memory.
 
 AllocTypedObjectInst | _
 --- | --- |
-Description | Allocates a new typed object on the heap. During lowering pass it will be lowered to either an AllocObjectInst or a LIRAllocObjectFromBufferInst.
+Description | Allocates a new typed object on the heap. During lowering pass it will be lowered to a LIRAllocTypedObjectFromBufferInst. An empty one with an EmptySentinel parent is not lowered and allocates a plain object.
 Example |  %0 = AllocTypedObjectInst %parent, "prop1" : string, 10 : number
-Arguments | %parent is the parent of the new object, and the other operands are alternating (Literal*, value*) pairs which represent the properties and their keys in the typed class.
+Arguments | %parent is the parent of the new object, or EmptySentinel for Object.prototype, and the other operands are alternating (Literal*, value*) pairs which represent the properties and their keys in the typed class.
 Semantics | The instruction creates a new JavaScript object on the heap with an initial list of properties, which may include 'uninit' values. Properties are enumerable.
 Effects | Does not read or write to memory.
 

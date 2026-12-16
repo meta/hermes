@@ -326,3 +326,9 @@ print(Math.sumPrecise([8.988465674311579e+307, 7.999999999999998, 7.029158107234
 
 print(Math.sumPrecise([8.98846567431158e+307, 8.98846567431158e+307]));
 // CHECK-NEXT: Infinity
+
+// Like other built-in functions, sumPrecise is not a constructor.
+try { new Math.sumPrecise([]); } catch (e) { print(e.name); }
+// CHECK-NEXT: TypeError
+print(Math.sumPrecise.hasOwnProperty('prototype'), Math.sumPrecise.name, Math.sumPrecise.length);
+// CHECK-NEXT: false sumPrecise 1

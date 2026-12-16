@@ -176,7 +176,7 @@ void FlowChecker::populateBuiltinMethods() {
   for (ESTree::FunctionDeclarationNode *funcDecl :
        semContext_.getBuiltinDeclarations()) {
     // Extract the 'this' parameter type for keying.
-    // We only need the TypeKind for lookup via findBuiltinMethod.
+    // We only need the receiver kind for lookup via findBuiltinMethod.
     if (funcDecl->_params.empty()) {
       sm_.error(
           funcDecl->getStartLoc(),
@@ -194,19 +194,19 @@ void FlowChecker::populateBuiltinMethods() {
       continue;
     }
 
-    // Determine the TypeKind from the AST structure without parsing.
+    // Determine the receiver kind from the AST structure without parsing.
     // This avoids creating types with placeholders.
     auto *typeAnnotation =
         llvh::cast<ESTree::TypeAnnotationNode>(firstParam->_typeAnnotation);
     ESTree::Node *innerType = typeAnnotation->_typeAnnotation;
 
-    TypeKind thisTypeKind = TypeKind::InferencePlaceholder;
+    BuiltinReceiverKind receiverKind;
     if (llvh::isa<ESTree::ArrayTypeAnnotationNode>(innerType)) {
-      thisTypeKind = TypeKind::Array;
+      receiverKind = BuiltinReceiverKind::Array;
     } else if (llvh::isa<ESTree::StringTypeAnnotationNode>(innerType)) {
-      thisTypeKind = TypeKind::String;
+      receiverKind = BuiltinReceiverKind::String;
     } else if (llvh::isa<ESTree::NumberTypeAnnotationNode>(innerType)) {
-      thisTypeKind = TypeKind::Number;
+      receiverKind = BuiltinReceiverKind::Number;
     } else {
       sm_.error(
           funcDecl->getStartLoc(),
@@ -214,9 +214,6 @@ void FlowChecker::populateBuiltinMethods() {
           "(only T[], string and number supported right now)");
       continue;
     }
-
-    assert(
-        thisTypeKind != TypeKind::InferencePlaceholder && "must find a type");
 
     // Generic builtins are not supported.
     if (funcDecl->_typeParameters) {
@@ -226,12 +223,19 @@ void FlowChecker::populateBuiltinMethods() {
       continue;
     }
 
+    if (!funcDecl->_returnType) {
+      sm_.error(
+          funcDecl->getStartLoc(),
+          "ft: builtin function must have a return type annotation");
+      continue;
+    }
+
     // Name of the function being called.
     auto *id = llvh::cast<ESTree::IdentifierNode>(funcDecl->_id);
 
     // Currently all builtin functions from TypedLib are non-static.
     BuiltinMethodKey key{
-        thisTypeKind,
+        receiverKind,
         id->_name,
         /* isStatic */ false};
     flowContext_.registerBuiltinMethod(key, funcDecl);
@@ -526,6 +530,17 @@ class FlowChecker::ParseClassType {
             superClassType,
             nextFieldLayoutSlotIR,
             classConsType_);
+
+    // Instances of classes deriving from Array<T> are allocated as fast
+    // arrays, which cannot hold stored fields. The layout includes the
+    // inherited slots, so subclasses of a rejected class are rejected too.
+    auto *classTypeInfo = llvh::cast<ClassType>(classType->info);
+    if (classTypeInfo->getNumLayoutSlots() > 0 &&
+        outer_.flowContext_.derivesFromArrayClass(classTypeInfo)) {
+      outer_.sm_.error(
+          superClass ? superClass->getSourceRange() : body->getSourceRange(),
+          "ft: a class deriving from Array cannot have instance fields");
+    }
   }
 
  private:
@@ -1901,7 +1916,7 @@ void FlowChecker::visitClassProperty(
       ScopeRAII staticTypeParamScope(*this);
       if (isStatic)
         shadowClassTypeParamsInStatic();
-      visitExpression(value, node, nullptr);
+      visitExpression(value, node, flowContext_.findNodeType(node));
     }
 
     Type *lt = getNodeTypeOrAny(node);
@@ -2616,6 +2631,7 @@ void FlowChecker::drainTypecheckQueue() {
         << llvh::cast<ESTree::IdentifierNode>(specialization->_id)->_name->str()
         << "\n");
     bindingTable_.activateScope(deferred.scope);
+    llvh::SaveAndRestore savedDepth{genericClassDepth_, deferred.depth};
     visitClassNode(
         deferred.specialization,
         llvh::cast<ESTree::ClassBodyNode>(specialization->_body),
@@ -2836,8 +2852,9 @@ Type *FlowChecker::parseFunctionType(
     // but it must be the same type as the given type.
     if (thisParamType &&
         !thisParamType->info->equals(paramsRef.front().type->info)) {
+      // The type may be shared and have no node, so use the param.
       sm_.error(
-          paramsRef.front().type->node->getSourceRange(),
+          params.front().getSourceRange(),
           "ft: incompatible 'this' type annotation");
     }
 
@@ -3030,7 +3047,7 @@ Type *FlowChecker::parseGenericTypeAnnotation(
     if (td->genericClassDecl) {
       // Array<T> is equivalent to T[], so use the same code path which
       // properly handles inference placeholders.
-      if (td->genericClassDecl == arrayClassDecl_) {
+      if (td->genericClassDecl == flowContext_.getArrayGenericClassDecl()) {
         auto *typeArgsNode = llvh::cast<ESTree::TypeParameterInstantiationNode>(
             node->_typeParameters);
         if (typeArgsNode->_params.size() == 1) {
@@ -3074,8 +3091,79 @@ Type *FlowChecker::parseFunctionTypeAnnotation(
   return result;
 }
 
-void FlowChecker::validateGenericBound(const GenericBoundCheck &check) {
-  if (!canAFlowIntoB(check.argument, check.bound).canFlowWithoutCast()) {
+bool FlowChecker::validateAndBindTypeParameters(
+    ESTree::TypeParameterDeclarationNode *params,
+    SMRange errorRange,
+    llvh::ArrayRef<Type *> typeArgTypes,
+    sema::LexicalScope *scope) {
+  if (params->_params.size() != typeArgTypes.size()) {
+    sm_.error(
+        errorRange,
+        llvh::Twine("type argument mismatch, expected ") +
+            llvh::Twine(params->_params.size()) + ", found " +
+            llvh::Twine(typeArgTypes.size()));
+    return false;
+  }
+
+  // Bind every parameter before queueing any bound, so that bounds see the
+  // parameters rather than outer types of the same name.
+  size_t i = 0;
+  for (ESTree::Node &tparam : params->_params) {
+    if (auto *paramName = llvh::dyn_cast<ESTree::TypeParameterNode>(&tparam)) {
+      bindingTable_.try_emplace(
+          paramName->_name, TypeDecl{typeArgTypes[i], scope, &tparam});
+    } else {
+      sm_.error(
+          tparam.getSourceRange(),
+          "only named type parameters supported in generics");
+    }
+    ++i;
+  }
+
+  i = 0;
+  for (ESTree::Node &tparam : params->_params) {
+    auto *paramName = llvh::dyn_cast<ESTree::TypeParameterNode>(&tparam);
+    if (paramName && paramName->_bound) {
+      GenericBoundCheck check{
+          typeArgTypes[i],
+          llvh::cast<ESTree::TypeAnnotationNode>(paramName->_bound)
+              ->_typeAnnotation,
+          bindingTable_.getCurrentScope(),
+          genericClassDepth_,
+          paramName->_name,
+          errorRange};
+      if (deferredGenericBoundChecks_) {
+        deferredGenericBoundChecks_->push_back(check);
+      } else {
+        validateGenericBound(check);
+      }
+    }
+    if (paramName && paramName->_variance) {
+      sm_.warning(
+          paramName->_variance->getSourceRange(),
+          "type parameter variance not yet supported");
+    }
+    ++i;
+  }
+
+  return true;
+}
+
+void FlowChecker::validateGenericBound(GenericBoundCheck check) {
+  Type *bound;
+  {
+    auto savedScope = bindingTable_.getCurrentScope();
+    bindingTable_.activateScope(check.scope);
+    auto restoreScope = llvh::make_scope_exit(
+        [this, &savedScope]() { bindingTable_.activateScope(savedScope); });
+    // The scope types are resolved by now, so specializations created by the
+    // bound can be parsed immediately.
+    llvh::SaveAndRestore<std::vector<DeferredGenericClass> *>
+        savedDeferredGenerics{deferredParseGenerics_, nullptr};
+    llvh::SaveAndRestore savedDepth{genericClassDepth_, check.depth};
+    bound = parseTypeAnnotation(check.boundAnnotation);
+  }
+  if (!canAFlowIntoB(check.argument, bound).canFlowWithoutCast()) {
     sm_.error(
         check.errorRange,
         llvh::Twine("ft: type argument for type parameter '") +
@@ -3293,8 +3381,11 @@ FlowChecker::CanFlowResult FlowChecker::canAFlowIntoB(
     } else {
       // Source has named fields (possibly none). An empty object flows into any
       // indexer; a named field requires a string-keyed indexer since field
-      // names are strings.
-      if (!a->getFields().empty() && !llvh::isa<StringType>(bi.keyType->info))
+      // names are strings, and a read-only one since a delete through the
+      // indexer would break the field's type.
+      if (!a->getFields().empty() &&
+          (!llvh::isa<StringType>(bi.keyType->info) ||
+           bi.variance != FieldVariance::ReadOnly))
         return {};
       for (const auto &f : a->getFields()) {
         if (!valueFlows(f.type, f.variance, bi.valueType, bi.variance))
@@ -3612,8 +3703,11 @@ sema::Decl *FlowChecker::specializeGeneric(
       .first;
 }
 
-/// Get the NodeList from a parent node for inserting specializations.
-static ESTree::NodeList &getParentNodeList(ESTree::Node *parent) {
+/// Get the NodeList in \p parent containing \p node, for inserting
+/// specializations.
+static ESTree::NodeList &getParentNodeList(
+    ESTree::Node *parent,
+    ESTree::Node *node) {
   switch (parent->getKind()) {
     case ESTree::NodeKind::Program:
       return llvh::cast<ESTree::ProgramNode>(parent)->_body;
@@ -3621,6 +3715,18 @@ static ESTree::NodeList &getParentNodeList(ESTree::Node *parent) {
       return llvh::cast<ESTree::BlockStatementNode>(parent)->_body;
     case ESTree::NodeKind::ClassBody:
       return llvh::cast<ESTree::ClassBodyNode>(parent)->_body;
+    case ESTree::NodeKind::SwitchStatement:
+      // Declarations in a switch are in the consequent of one of its cases.
+      for (ESTree::Node &c :
+           llvh::cast<ESTree::SwitchStatementNode>(parent)->_cases) {
+        ESTree::NodeList &consequent =
+            llvh::cast<ESTree::SwitchCaseNode>(&c)->_consequent;
+        for (ESTree::Node &n : consequent) {
+          if (&n == node)
+            return consequent;
+        }
+      }
+      hermes_fatal("generic not found in its switch statement");
     default:
       hermes_fatal("invalid parent node for generic specialization");
   }
@@ -3632,6 +3738,17 @@ std::pair<ESTree::Node *, bool> FlowChecker::specializeGenericImpl(
     SMRange errorRange,
     llvh::ArrayRef<Type *> typeArgTypes) {
   assert(cloneScope && "must have cloneScope");
+
+  // Check the count before creating the specialization, because it is cached
+  // even if binding the type parameters fails.
+  if (typeArgTypes.size() != generic.numTypeParams) {
+    sm_.error(
+        errorRange,
+        llvh::Twine("type argument mismatch, expected ") +
+            llvh::Twine(generic.numTypeParams) + ", found " +
+            llvh::Twine(typeArgTypes.size()));
+    return {nullptr, false};
+  }
 
   // Extract info from types.
   GenericInfo<ESTree::Node>::TypeArgsVector typeArgs{};
@@ -3648,6 +3765,12 @@ std::pair<ESTree::Node *, bool> FlowChecker::specializeGenericImpl(
 
   // Create specialization if it doesn't exist.
   if (wasNewlyCreated) {
+    if (llvh::isa<ESTree::ClassDeclarationNode>(generic.originalNode) &&
+        genericClassDepth_ >= kMaxGenericClassDepth) {
+      sm_.error(
+          errorRange, "ft: too deeply nested generic class specialization");
+      return {nullptr, false};
+    }
     LLVM_DEBUG(llvh::dbgs() << "Creating specialization for generic\n");
     // Avoid stack overflow in the clone by executing in a separate stack.
     executeInStack(
@@ -3664,7 +3787,7 @@ std::pair<ESTree::Node *, bool> FlowChecker::specializeGenericImpl(
       sm_.error(errorRange, "failed to create specialization for generic");
       return {nullptr, false};
     }
-    auto &nodeList = getParentNodeList(generic.parent);
+    auto &nodeList = getParentNodeList(generic.parent, generic.originalNode);
     nodeList.insert(generic.originalNode->getIterator(), *specialization);
     typeArgsRef =
         generic.addSpecialization(*this, std::move(typeArgs), specialization);
@@ -3693,8 +3816,9 @@ FlowChecker::specializeGenericWithParsedTypes(
       llvh::make_scope_exit([this, ownsBoundChecks, &boundChecks]() {
         if (!ownsBoundChecks)
           return;
-        for (const auto &check : boundChecks)
-          validateGenericBound(check);
+        // Resolving a bound may queue more checks.
+        for (size_t i = 0; i < boundChecks.size(); ++i)
+          validateGenericBound(boundChecks[i]);
       });
 
   auto [specialization, wasNewlyCreated] =
@@ -3738,13 +3862,15 @@ FlowChecker::specializeGenericWithParsedTypes(
 
       assert(typeParamsNode);
 
+      // Specializations created by the bounds or body of a class
+      // specialization are nested in it.
+      llvh::SaveAndRestore savedDepth{
+          genericClassDepth_,
+          genericClassDepth_ +
+              llvh::isa<ESTree::ClassDeclarationNode>(specialization)};
       ScopeRAII paramScope{*this};
       bool populated = validateAndBindTypeParameters(
-          typeParamsNode,
-          errorRange,
-          typeArgTypes,
-          oldDecl->scope,
-          [this](ESTree::Node *n) { return parseTypeAnnotation(n); });
+          typeParamsNode, errorRange, typeArgTypes, oldDecl->scope);
       if (!populated) {
         LLVM_DEBUG(llvh::dbgs() << "Failed to bind type parameters\n");
         return {nullptr, nullptr};
@@ -3762,17 +3888,6 @@ FlowChecker::specializeGenericWithParsedTypes(
       }
     }
     assert(flowContext_.findDeclType(newDecl) && "expected valid type");
-  }
-
-  // Register Array<T> specializations here so every path that creates or
-  // reaches one is covered, including the Array body referencing its own
-  // in-flight specialization.
-  if (oldDecl == arrayClassDecl_) {
-    if (Type *classConsType = flowContext_.findDeclType(newDecl)) {
-      flowContext_.registerArrayClassType(
-          llvh::cast<ClassConstructorType>(classConsType->info)->getClassType(),
-          typeArgTypes[0]);
-    }
   }
 
   return {newDecl, specialization};
@@ -3834,6 +3949,8 @@ bool FlowChecker::inferPlaceholdersFromCallArgs(
     bindingTable_.activateScope(paramParsingScope);
   }
 
+  // Whether every param could be parsed into a constraint.
+  bool paramsParsed = true;
   {
     ScopeRAII paramScope{*this};
     // Bind type parameters to our type arguments.
@@ -3852,7 +3969,8 @@ bool FlowChecker::inferPlaceholdersFromCallArgs(
 
       if (!ident) {
         // Cannot infer anything.
-        return false;
+        paramsParsed = false;
+        break;
       }
 
       // 'this' type annotation needs to be handled specially.
@@ -3887,6 +4005,8 @@ bool FlowChecker::inferPlaceholdersFromCallArgs(
   if (savedScope) {
     bindingTable_.activateScope(savedScope);
   }
+  if (!paramsParsed)
+    return false;
 
   // Snapshot which constraints are simple (direct InferencePlaceholder),
   // since pass 1 will mutate them.
@@ -3967,7 +4087,8 @@ bool FlowChecker::inferPlaceholdersFromCallArgs(
 Type *FlowChecker::getSpecializedArrayClassType(
     Type *elementType,
     SMRange errorRange) {
-  if (!arrayClassDecl_) {
+  sema::Decl *arrayClassDecl = flowContext_.getArrayGenericClassDecl();
+  if (!arrayClassDecl) {
     return nullptr;
   }
   // Avoid specializing if the element type is not concrete (e.g., it is a
@@ -3978,7 +4099,7 @@ Type *FlowChecker::getSpecializedArrayClassType(
     return nullptr;
   }
   auto [newDecl, specialization] = specializeGenericWithParsedTypes(
-      arrayClassDecl_, errorRange, {elementType}, arrayClassDecl_->scope);
+      arrayClassDecl, errorRange, {elementType}, arrayClassDecl->scope);
   if (!newDecl)
     return nullptr;
   Type *classConsType = getDeclType(newDecl);
@@ -4220,7 +4341,7 @@ void FlowChecker::typecheckGenericClassSpecialization(
   assert(newDecl == getDecl(id) && "expected same decl");
   Type *classType = flowContext_.createType(
       flowContext_.createClass(
-          Identifier::getFromPointer(id->_name), typeArgTypes),
+          Identifier::getFromPointer(id->_name), typeArgTypes, oldDecl),
       specialization);
   Type *classConsType = flowContext_.createType(
       flowContext_.createClassConstructor(classType), specialization);
@@ -4242,7 +4363,8 @@ void FlowChecker::typecheckGenericClassSpecialization(
         bindingTable_.getCurrentScope(),
         classType,
         classConsType,
-        specialization->getScope());
+        specialization->getScope(),
+        genericClassDepth_);
   } else {
     bool success = parseClassType(
         specialization->_superClass,
@@ -4259,7 +4381,8 @@ void FlowChecker::typecheckGenericClassSpecialization(
           bindingTable_.getCurrentScope(),
           classType,
           classConsType,
-          specialization->getScope());
+          specialization->getScope(),
+          genericClassDepth_);
     }
   }
 }
@@ -4277,14 +4400,8 @@ Type *FlowChecker::resolveGenericClassSpecialization(
     return flowContext_.getAny();
 
   Type *classConsType = flowContext_.findDeclType(newDecl);
-  if (!classConsType) {
-    // Still in-flight: a bound re-entered it through a superclass
-    // (e.g. "class A<T: B<Base>>; class B<T> extends A<T>").
-    sm_.error(
-        nameNode->getSourceRange(),
-        "ft: type parameter bound cannot reference the generic being declared");
-    return flowContext_.getAny();
-  }
+  // Bounds are resolved after the specialization's type is recorded.
+  assert(classConsType && "class specialization is still in flight");
   // Set these unconditionally, but it's not actually necessary if this is
   // called from a GenericTypeAnnotation.
   semContext_.setExpressionDecl(nameNode, newDecl);
@@ -4323,16 +4440,8 @@ Type *FlowChecker::resolveGenericClassSpecializationForType(
     return flowContext_.getAny();
 
   Type *classConsType = flowContext_.findDeclType(newDecl);
-  if (!classConsType) {
-    // The specialization is still in-flight: reaching it again means its own
-    // bound re-entered it (e.g. "class Node<T: Node<Base>>"). A bound may not
-    // reference the generic being declared, so report it instead of silently
-    // resolving to "any" (which would accept any argument).
-    sm_.error(
-        genericTypeNode->getSourceRange(),
-        "ft: type parameter bound cannot reference the generic being declared");
-    return flowContext_.getAny();
-  }
+  // Bounds are resolved after the specialization's type is recorded.
+  assert(classConsType && "class specialization is still in flight");
   return llvh::cast<ClassConstructorType>(classConsType->info)->getClassType();
 }
 
@@ -4542,11 +4651,7 @@ FlowChecker::specializeGenericMethodWithParsedTypes(
 
     ScopeRAII paramScope{*this};
     if (!validateAndBindTypeParameters(
-            typeParamsNode,
-            errorRange,
-            typeArgTypes,
-            generic.classScope,
-            [this](ESTree::Node *n) { return parseTypeAnnotation(n); })) {
+            typeParamsNode, errorRange, typeArgTypes, generic.classScope)) {
       LLVM_DEBUG(llvh::dbgs() << "Failed to bind type parameters\n");
       return {};
     }

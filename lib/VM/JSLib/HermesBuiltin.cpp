@@ -86,8 +86,6 @@ CallResult<HermesValue> hermesBuiltinGetTemplateObject(
   } lv;
   LocalsRAII lraii(runtime, &lv);
 
-  GCScope gcScope{runtime};
-
   // Try finding the template object in the template object cache.
   uint32_t templateObjID = args.getArg(0).getNumberAs<uint32_t>();
 
@@ -132,7 +130,6 @@ CallResult<HermesValue> hermesBuiltinGetTemplateObject(
   dpf.writable = 0;
   dpf.configurable = 0;
   uint32_t cookedBegin = dup ? 2 : 2 + count;
-  auto marker = gcScope.createMarker();
   for (uint32_t i = 0; i < count; ++i) {
     lv.idx = HermesValue::encodeTrustedNumberValue(i);
 
@@ -149,8 +146,6 @@ CallResult<HermesValue> hermesBuiltinGetTemplateObject(
     assert(
         putRes != ExecutionStatus::EXCEPTION && *putRes &&
         "Failed to set raw value to raw object.");
-
-    gcScope.flushToMarker(marker);
   }
 
   if (LLVM_UNLIKELY(
@@ -235,6 +230,7 @@ CallResult<HermesValue> copyDataPropertiesSlowPath_RJS(
   struct : public Locals {
     PinnedValue<> nextKeyHandle;
     PinnedValue<> propValueHandle;
+    PinnedValue<JSArray> keys;
   } lv;
   LocalsRAII lraii(runtime, &lv);
 
@@ -249,15 +245,13 @@ CallResult<HermesValue> copyDataPropertiesSlowPath_RJS(
   if (LLVM_UNLIKELY(cr == ExecutionStatus::EXCEPTION)) {
     return ExecutionStatus::EXCEPTION;
   }
-  auto keys = *cr;
+  lv.keys = std::move(*cr);
 
-  GCScopeMarkerRAII marker{runtime};
   // 6. For each element nextKey of keys in List order, do
-  for (uint32_t nextKeyIdx = 0, endIdx = keys->getEndIndex();
+  for (uint32_t nextKeyIdx = 0, endIdx = lv.keys->getEndIndex();
        nextKeyIdx < endIdx;
        ++nextKeyIdx) {
-    marker.flush();
-    lv.nextKeyHandle = keys->at(runtime, nextKeyIdx).unboxToHV(runtime);
+    lv.nextKeyHandle = lv.keys->at(runtime, nextKeyIdx).unboxToHV(runtime);
     if (lv.nextKeyHandle->isNumber()) {
       CallResult<PseudoHandle<StringPrimitive>> strRes =
           toString_RJS(runtime, lv.nextKeyHandle);
@@ -310,11 +304,9 @@ CallResult<HermesValue> copyDataPropertiesSlowPath_RJS(
           lv.nextKeyHandle,
           DefinePropertyFlags::getDefaultNewPropertyFlags(),
           lv.propValueHandle);
-      if (LLVM_UNLIKELY(cr == ExecutionStatus::EXCEPTION))
+      if (LLVM_UNLIKELY(crb == ExecutionStatus::EXCEPTION))
         return ExecutionStatus::EXCEPTION;
-      assert(
-          crb != ExecutionStatus::EXCEPTION && *crb &&
-          "CreateDataProperty failed");
+      assert(*crb && "CreateDataProperty failed");
     }
   }
   return target.getHermesValue();
@@ -342,8 +334,6 @@ CallResult<HermesValue> hermesBuiltinCopyDataProperties(
   } lv;
   LocalsRAII lraii(runtime, &lv);
 
-  GCScope gcScope{runtime};
-
   // 1. Assert: Type(target) is Object.
   Handle<JSObject> target = args.dyncastArg<JSObject>(0);
   // To be safe, ignore non-objects.
@@ -356,13 +346,15 @@ CallResult<HermesValue> hermesBuiltinCopyDataProperties(
     return target.getHermesValue();
 
   // 4. Let from be ! ToObject(source).
-  Handle<JSObject> source = untypedSource->isObject()
-      ? Handle<JSObject>::vmcast(untypedSource)
-      : [&]() {
-          lv.source.castAndSetHermesValue<JSObject>(
-              *toObject(runtime, untypedSource));
-          return Handle<JSObject>{lv.source};
-        }();
+  Handle<JSObject> source{lv.source};
+  if (untypedSource->isObject()) {
+    source = Handle<JSObject>::vmcast(untypedSource);
+  } else {
+    auto sourceRes = toObject(runtime, untypedSource);
+    if (LLVM_UNLIKELY(sourceRes == ExecutionStatus::EXCEPTION))
+      return ExecutionStatus::EXCEPTION;
+    lv.source.castAndSetHermesValue<JSObject>(*sourceRes);
+  }
 
   // 2. Assert: excludedItems is a List of property keys.
   // In Hermes, excludedItems is represented as a JSObject, created by
@@ -484,6 +476,7 @@ CallResult<HermesValue> hermesBuiltinCopyRestArgsFast(
   NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
   struct : public Locals {
     PinnedValue<FastArray> array;
+    PinnedValue<> val;
   } lv;
   LocalsRAII lraii(runtime, &lv);
 
@@ -506,10 +499,9 @@ CallResult<HermesValue> hermesBuiltinCopyRestArgsFast(
   lv.array.castAndSetHermesValue<FastArray>(*cr);
 
   for (uint32_t i = 0; i != length; ++i) {
-    GCScopeMarkerRAII marker{runtime};
-    auto valHandle = runtime.makeHandle(it->getArgRef(from));
+    lv.val = it->getArgRef(from);
     if (LLVM_UNLIKELY(
-            FastArray::push(lv.array, runtime, valHandle) ==
+            FastArray::push(lv.array, runtime, lv.val) ==
             ExecutionStatus::EXCEPTION))
       return ExecutionStatus::EXCEPTION;
     ++from;
@@ -529,8 +521,6 @@ CallResult<HermesValue> hermesBuiltinCopyRestArgs(void *, Runtime &runtime) {
     PinnedValue<JSArray> array;
   } lv;
   LocalsRAII lraii(runtime, &lv);
-
-  GCScopeMarkerRAII marker{runtime};
 
   // Obtain the caller's stack frame.
   auto frames = runtime.getStackFrames();
@@ -575,12 +565,13 @@ CallResult<HermesValue> hermesBuiltinCopyRestArgs(void *, Runtime &runtime) {
 CallResult<HermesValue> hermesBuiltinArraySpread(void *, Runtime &runtime) {
   NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
   struct : public Locals {
+    PinnedValue<JSObject> next;
     PinnedValue<> nextValue;
     PinnedValue<> idxHandle;
+    CheckedIteratorRecordStorage iterStorage;
   } lv;
   LocalsRAII lraii(runtime, &lv);
 
-  GCScopeMarkerRAII topMarker{runtime};
   Handle<JSArray> target = args.dyncastArg<JSArray>(0);
   // To be safe, check for non-arrays.
   if (!target) {
@@ -604,10 +595,8 @@ CallResult<HermesValue> hermesBuiltinArraySpread(void *, Runtime &runtime) {
               slotValue.isObject() &&
               slotValue.getObject(runtime) == *runtime.arrayPrototypeValues)) {
         auto nextIndex = args.getArg(2).getNumberAs<JSArray::size_type>();
-        GCScopeMarkerRAII marker{runtime};
         for (JSArray::size_type i = 0; i < JSArray::getLength(*arr, runtime);
              ++i) {
-          marker.flush();
           // Fast path: look up the property in indexed storage.
           lv.nextValue = arr->at(runtime, i).unboxToHV(runtime);
           if (LLVM_UNLIKELY(lv.nextValue->isEmpty())) {
@@ -648,7 +637,8 @@ CallResult<HermesValue> hermesBuiltinArraySpread(void *, Runtime &runtime) {
   }
 
   // 3. Let iteratorRecord be ? GetIterator(spreadObj).
-  auto iteratorRecordRes = getCheckedIterator(runtime, args.getArgHandle(1));
+  auto iteratorRecordRes =
+      getCheckedIterator(runtime, args.getArgHandle(1), lv.iterStorage);
   if (LLVM_UNLIKELY(iteratorRecordRes == ExecutionStatus::EXCEPTION)) {
     return ExecutionStatus::EXCEPTION;
   }
@@ -657,16 +647,15 @@ CallResult<HermesValue> hermesBuiltinArraySpread(void *, Runtime &runtime) {
   auto nextIndex = args.getArg(2).getNumberAs<JSArray::size_type>();
 
   // 4. Repeat,
-  for (GCScopeMarkerRAII marker{runtime}; /* nothing */; marker.flush()) {
+  for (;;) {
     // a. Let next be ? IteratorStep(iteratorRecord).
     auto nextRes = iteratorStep(runtime, iteratorRecord);
     if (LLVM_UNLIKELY(nextRes == ExecutionStatus::EXCEPTION)) {
       return ExecutionStatus::EXCEPTION;
     }
-    Handle<JSObject> next = *nextRes;
 
     // b. If next is false, return nextIndex.
-    if (!next) {
+    if (!*nextRes) {
       // Set the length even if nothing was copied, so that it also covers any
       // elisions right before the spread.
       if (LLVM_UNLIKELY(
@@ -676,9 +665,10 @@ CallResult<HermesValue> hermesBuiltinArraySpread(void *, Runtime &runtime) {
       }
       return HermesValue::encodeTrustedNumberValue(nextIndex);
     }
+    lv.next = std::move(*nextRes);
     // c. Let nextValue be ? IteratorValue(next).
     auto nextItemRes = JSObject::getNamed_RJS(
-        next, runtime, Predefined::getSymbolID(Predefined::value));
+        lv.next, runtime, Predefined::getSymbolID(Predefined::value));
     if (LLVM_UNLIKELY(nextItemRes == ExecutionStatus::EXCEPTION)) {
       return ExecutionStatus::EXCEPTION;
     }
@@ -715,8 +705,6 @@ CallResult<HermesValue> hermesBuiltinApply(void *, Runtime &runtime) {
     PinnedValue<> thisVal;
   } lv;
   LocalsRAII lraii(runtime, &lv);
-
-  GCScopeMarkerRAII marker{runtime};
 
   Handle<Callable> fn = args.dyncastArg<Callable>(0);
   if (LLVM_UNLIKELY(!fn)) {
@@ -773,6 +761,9 @@ CallResult<HermesValue> hermesBuiltinApply(void *, Runtime &runtime) {
 /// /endcode
 /// Faster version of Function.prototype.apply which copies the arguments
 /// from the caller to the callee.
+/// JIT code runs _jit_forward_arguments() (lib/VM/JIT/JitHandlers.cpp) instead
+/// of this function when the target is callable and the register stack has
+/// room. The two must build the same frame and return the same result.
 CallResult<HermesValue> hermesBuiltinApplyArguments(void *, Runtime &runtime) {
   NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
   // Copy 'arguments' from the caller's stack, then call the callee.
@@ -786,9 +777,8 @@ CallResult<HermesValue> hermesBuiltinApplyArguments(void *, Runtime &runtime) {
   Handle<> newTarget = args.getArgHandle(2);
   bool isConstructCall = !newTarget->isUndefined();
   assert(
-      newTarget->isUndefined() ||
-      isConstructor(runtime, *newTarget) &&
-          "new.target can only be undefined or a constructor.");
+      (newTarget->isUndefined() || isConstructor(runtime, *newTarget)) &&
+      "new.target can only be undefined or a constructor.");
 
   Handle<> thisHandle = args.getArgHandle(1);
 
@@ -840,7 +830,6 @@ CallResult<HermesValue> hermesBuiltinApplyWithNewTarget(
   assert(
       args.getArgCount() == 4 &&
       "builtinApplyWithNewTarget expected 4 arguments");
-  GCScopeMarkerRAII marker{runtime};
 
   Handle<Callable> fn = args.dyncastArg<Callable>(0);
   if (LLVM_UNLIKELY(!fn)) {
@@ -1004,6 +993,7 @@ CallResult<HermesValue> hermesBuiltinSetFunctionName(void *, Runtime &runtime) {
   struct : public Locals {
     PinnedValue<JSObject> F;
     PinnedValue<StringPrimitive> computedName;
+    PinnedValue<StringPrimitive> result;
   } lv;
   LocalsRAII lraii(runtime, &lv);
 
@@ -1049,7 +1039,8 @@ CallResult<HermesValue> hermesBuiltinSetFunctionName(void *, Runtime &runtime) {
   }
 
   len.add(lv.computedName->getStringLength());
-  auto builderRes = StringBuilder::createStringBuilder(runtime, len);
+  auto builderRes = StringBuilder::createStringBuilder(
+      runtime, lv.result, len, lv.computedName->isASCII());
   if (LLVM_UNLIKELY(builderRes == ExecutionStatus::EXCEPTION))
     return ExecutionStatus::EXCEPTION;
   auto builder = *builderRes;
@@ -1184,13 +1175,12 @@ void createHermesBuiltins(Runtime &runtime) {
                                 Predefined::Str symID,
                                 NativeFunctionPtr func,
                                 uint8_t count = 0) {
-    auto methodRes = NativeFunction::create(
+    lv.method = NativeFunction::create(
         runtime,
         nullptr /* context */,
         func,
         Predefined::getSymbolID(symID),
         count);
-    lv.method = std::move(*methodRes);
     runtime.registerBuiltin(builtinIndex, *lv.method);
   };
 

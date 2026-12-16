@@ -25,6 +25,8 @@
 #include "hermes/Support/Algorithms.h"
 #include "hermes/Support/Compiler.h"
 
+#include "llvh/ADT/Optional.h"
+
 #include <deque>
 #include <string>
 #include <vector>
@@ -73,7 +75,13 @@ class Regex {
   // Constraints on the type of strings that can match this regex.
   MatchConstraintSet matchConstraints_ = 0;
 
-  // This holds the named capture groups in the order they were defined.
+  /// The code units that can begin a match, or None if there is no start
+  /// filter: the regex can match the empty string, or the analysis gave up.
+  llvh::Optional<StartSet> startSet_;
+
+  // This holds the named capture groups in the order they were defined. Each
+  // distinct name appears exactly once, even if it is used by several capture
+  // groups.
   std::deque<llvh::SmallVector<char16_t, 5>> orderedGroupNames_{};
 
   ParsedGroupNamesMapping nameMapping_{};
@@ -82,8 +90,9 @@ class Regex {
   // before the definition of the first named capture group.
   bool sawNamedBackrefBeforeGroup_{false};
 
-  // Named backrefs that might be invalid.
-  std::vector<std::pair<GroupName, BackRefNode *>> unresolvedNamedBackRefs_;
+  // Named backrefs, which are resolved once the whole pattern has been parsed.
+  llvh::SmallVector<std::pair<GroupName, BackRefNode *>, 2>
+      unresolvedNamedBackRefs_;
 
   /// Construct and and append a node of type NodeType at the end of the nodes_
   /// list. The node should be constructible from \p args.
@@ -95,6 +104,19 @@ class Regex {
     NodeType *nodePtr = node.get();
     nodeHolder_.push_back(std::move(node));
     nodes_.push_back(nodePtr);
+    return nodePtr;
+  }
+
+  /// Construct a node of type NodeType which is owned by this Regex, but not
+  /// appended to the nodes_ list. This is used to build nodes that are nested
+  /// inside other nodes. The node should be constructible from \p args.
+  /// \return an observer pointer to the new node.
+  template <typename NodeType, typename... Args>
+  NodeType *makeNode(Args &&...args) {
+    std::unique_ptr<NodeType> node =
+        std::make_unique<NodeType>(std::forward<Args>(args)...);
+    NodeType *nodePtr = node.get();
+    nodeHolder_.push_back(std::move(node));
     return nodePtr;
   }
 
@@ -147,11 +169,13 @@ class Regex {
         markedCount_ <= constants::kMaxCaptureGroupCount &&
         "Too many capture groups");
     assert(loopCount_ <= constants::kMaxLoopCount && "Too many loops");
-    RegexBytecodeHeader header = {
-        markedCount_,
-        static_cast<uint16_t>(loopCount_),
-        globalFlags_.toByte(),
-        matchConstraints_};
+    RegexBytecodeHeader header{};
+    header.markedCount = markedCount_;
+    header.loopCount = static_cast<uint16_t>(loopCount_);
+    header.syntaxFlags = globalFlags_.toByte();
+    header.constraints = matchConstraints_;
+    if (startSet_)
+      startSet_->writeTo(header);
     RegexBytecodeStream bcs(header);
     Node::compile(nodes_, bcs);
     return bcs.acquireBytecode();
@@ -242,8 +266,15 @@ class Regex {
       uint32_t *outMaxBackRef);
 
   // Note- this method does not insert into the AST, it populates a different
-  // datastructure. Returns false if the given name was already defined.
-  bool addNamedCaptureGroup(GroupName &&identifier, uint32_t groupNum);
+  // datastructure. \p identifier may already be in use, which is only legal if
+  // the two groups can never both participate in a match; that is the parser's
+  // job to check.
+  // \param mexp the zero-based mexp of the capture group being named.
+  // \return the mexp of the previous capture group using \p identifier, or
+  //   None if this is the first use of the name.
+  llvh::Optional<uint32_t> addNamedCaptureGroup(
+      GroupName &&identifier,
+      uint32_t mexp);
 
   bool resolveNamedBackRefs();
 
@@ -257,6 +288,11 @@ class Regex {
       uint32_t mexp_begin,
       bool greedy);
   BracketNode *startBracketList(bool negate, bool icase);
+  void pushClassSet(
+      CodePointSet singles,
+      std::vector<std::u32string> strings,
+      bool negate,
+      bool icase);
   void pushChar(CodePoint c, bool icase);
   void pushCharClass(CharacterClass c, bool icase);
   void pushBackRef(uint32_t i, bool icase);
@@ -283,7 +319,7 @@ constants::ErrorType Regex<Traits>::parse(
     ForwardIterator first,
     ForwardIterator last) {
   uint32_t maxBackRef = 0;
-  bool hasNamedGroups = globalFlags_.unicode;
+  bool hasNamedGroups = globalFlags_.hasEitherUnicodeFlag();
   auto result = parseWithBackRefLimit(
       first,
       last,
@@ -308,24 +344,19 @@ constants::ErrorType Regex<Traits>::parse(
   // We must also reparse if there were any named capture groups used and it is
   // not unicode mode.
   bool reparseForNamedBackref = false;
-  if (!globalFlags_.unicode && nameMapping_.size() > 0 &&
+  if (!globalFlags_.hasEitherUnicodeFlag() && nameMapping_.size() > 0 &&
       sawNamedBackrefBeforeGroup_) {
     reparseForNamedBackref = true;
     hasNamedGroups = true;
   }
 
   if (reparseForNumberedBackref || reparseForNamedBackref) {
-    if (globalFlags_.unicode) {
+    if (globalFlags_.hasEitherUnicodeFlag()) {
       return constants::ErrorType::EscapeInvalid;
     }
 
     uint32_t backRefLimit = markedCount_;
     uint32_t reparsedMaxBackRef = 0;
-    loopCount_ = 0;
-    markedCount_ = 0;
-    matchConstraints_ = 0;
-    nameMapping_.clear();
-    orderedGroupNames_.clear();
     result = parseWithBackRefLimit(
         first, last, backRefLimit, hasNamedGroups, &reparsedMaxBackRef);
     assert(
@@ -344,9 +375,17 @@ constants::ErrorType Regex<Traits>::parseWithBackRefLimit(
     uint32_t backRefLimit,
     bool hasNamedGroups,
     uint32_t *outMaxBackRef) {
+  // Discard everything a previous pass produced; parse() may run two.
+  loopCount_ = 0;
+  markedCount_ = 0;
+  matchConstraints_ = 0;
+  nameMapping_.clear();
+  orderedGroupNames_.clear();
+  unresolvedNamedBackRefs_.clear();
   // Initialize our node list with a single no-op node (it must never be empty.)
   nodes_.clear();
-  appendNode<Node>();
+  startSet_ = llvh::None;
+  appendNode<EmptyNode>();
   auto result = parseRegex(
       first,
       last,
@@ -369,6 +408,13 @@ constants::ErrorType Regex<Traits>::parseWithBackRefLimit(
   // Compute any match constraints.
   matchConstraints_ = Node::matchConstraintsForList(nodes_);
 
+  // Compute the start-position filter.
+  if (result == constants::ErrorType::None) {
+    StartSet set;
+    if (Node::addStartSetForList(nodes_, set, 0) == StartSetResult::Consumes)
+      startSet_ = set;
+  }
+
   return result;
 }
 
@@ -379,8 +425,7 @@ bool Regex<Traits>::resolveNamedBackRefs() {
     if (search == nameMapping_.end()) {
       return false;
     }
-    auto groupNum = search->second;
-    backRef->setBackRef(groupNum - 1);
+    backRef->setBackRefs(search->second);
   }
   return true;
 }
@@ -404,7 +449,7 @@ void Regex<Traits>::pushLoop(
 
 template <class Traits>
 void Regex<Traits>::pushChar(CodePoint c, bool icase) {
-  bool unicode = globalFlags_.unicode;
+  bool unicode = globalFlags_.hasEitherUnicodeFlag();
   if (icase)
     c = traits_.canonicalize(c, unicode);
   appendNode<MatchCharNode>(Node::CodePointList{c}, icase, unicode);
@@ -433,7 +478,7 @@ void Regex<Traits>::pushRightAnchor(bool multiline) {
 
 template <class Traits>
 void Regex<Traits>::pushMatchAny(bool dotAll) {
-  bool unicode = globalFlags_.unicode;
+  bool unicode = globalFlags_.hasEitherUnicodeFlag();
   appendNode<MatchAnyNode>(dotAll, unicode);
 }
 
@@ -449,18 +494,11 @@ void Regex<Traits>::pushBackRef(uint32_t i, bool icase) {
 
 template <class Traits>
 void Regex<Traits>::pushNamedBackRef(GroupName &&identifier, bool icase) {
-  auto search = nameMapping_.find(identifier);
-  if (search == nameMapping_.end()) {
-    // If this name hasn't been defined yet, we have a case of an ambiguous
-    // named backref. It could be valid or not, because the group name could be
-    // defined in the future. We will revist these nodes at the end to see if
-    // they are valid.
-    BackRefNode *backRef = appendNode<BackRefNode>(0, icase);
-    unresolvedNamedBackRefs_.emplace_back(std::move(identifier), backRef);
-    return;
-  }
-  auto groupNum = search->second;
-  appendNode<BackRefNode>(groupNum - 1, icase);
+  // A named backreference refers to every capture group using that name,
+  // including any not parsed yet, and the name may turn out never to be
+  // defined at all, so resolve it once the whole pattern has been parsed.
+  BackRefNode *backRef = appendNode<BackRefNode>(0, icase);
+  unresolvedNamedBackRefs_.emplace_back(std::move(identifier), backRef);
 }
 
 template <class Traits>
@@ -470,8 +508,62 @@ void Regex<Traits>::pushAlternation(std::vector<NodeList> alternatives) {
 
 template <class Traits>
 BracketNode<Traits> *Regex<Traits>::startBracketList(bool negate, bool icase) {
-  bool unicode = globalFlags_.unicode;
+  bool unicode = globalFlags_.hasEitherUnicodeFlag();
   return appendNode<BracketNode>(traits_, negate, icase, unicode);
+}
+
+template <class Traits>
+void Regex<Traits>::pushClassSet(
+    CodePointSet singles,
+    std::vector<std::u32string> strings,
+    bool negate,
+    bool icase) {
+  // The singles set has already been case folded and closed under canonical
+  // equivalence by the parser when ignoreCase is set (ES2024
+  // MaybeSimpleCaseFolding), so the bracket must not canonicalize it again:
+  // create it with icase=false. Note this is only used in UnicodeSets mode, so
+  // the resulting bracket always decodes surrogate pairs.
+  assert(
+      globalFlags_.unicodeSets &&
+      "Class sets are only produced in UnicodeSets mode");
+  if (strings.empty()) {
+    BracketNode *bracket = startBracketList(negate, /*icase*/ false);
+    bracket->addCodePointSet(singles);
+    return;
+  }
+  assert(!negate && "Negated class sets cannot contain strings");
+
+  // ES2024 22.2.2.7 CompileAtom, "Atom :: CharacterClass": a class containing
+  // strings compiles to a disjunction of the strings, longest first, followed
+  // by the single characters, followed by the empty string if present. The
+  // strings are sorted, so the empty string, if present, comes first.
+  bool hasEmptyString = strings.front().empty();
+  if (hasEmptyString)
+    strings.erase(strings.begin());
+  std::vector<NodeList> alternatives;
+  if (!strings.empty()) {
+    alternatives.push_back(
+        NodeList{makeNode<StringSetNode>(std::move(strings), icase)});
+  }
+  if (!singles.empty()) {
+    BracketNode *bracket = makeNode<BracketNode>(
+        traits_, /*negate*/ false, /*icase*/ false, /*unicode*/ true);
+    bracket->addCodePointSet(singles);
+    alternatives.push_back(NodeList{bracket});
+  }
+  if (hasEmptyString) {
+    alternatives.push_back(NodeList{});
+  }
+  assert(!alternatives.empty() && "Class set with strings must be nonempty");
+  if (alternatives.size() == 1) {
+    // A single alternative can be appended directly. Note that an empty
+    // alternative (the class only contains the empty string) appends nothing,
+    // which correctly matches the empty string.
+    for (Node *node : alternatives.front())
+      nodes_.push_back(node);
+    return;
+  }
+  pushAlternation(std::move(alternatives));
 }
 
 template <class Traits>
@@ -491,16 +583,23 @@ void Regex<Traits>::pushLookaround(
 }
 
 template <class Traits>
-bool Regex<Traits>::addNamedCaptureGroup(
+llvh::Optional<uint32_t> Regex<Traits>::addNamedCaptureGroup(
     GroupName &&identifier,
-    uint32_t groupNum) {
-  // Add one to the given group number because later on this is used to index
-  // into the whole matches array, which will be prepended with the entire match
-  // string so all these group numbers will be off by one if we don't offset it
-  // here.
+    uint32_t mexp) {
+  uint32_t matchIndex = mexp + 1;
+  auto existing = nameMapping_.find(identifier);
+  if (LLVM_UNLIKELY(existing != nameMapping_.end())) {
+    // Keep one entry per distinct name, so orderedGroupNames_ stays in
+    // first-appearance order and without repeats.
+    uint32_t prevMexp = existing->second.back() - 1;
+    existing->second.push_back(matchIndex);
+    return prevMexp;
+  }
+  // The name is interned in orderedGroupNames_, a deque, so the map key stays
+  // valid as more names are added.
   auto &elm = orderedGroupNames_.emplace_back(std::move(identifier));
-  auto res = nameMapping_.try_emplace(elm, groupNum + 1);
-  return res.second;
+  nameMapping_.try_emplace(elm, GroupNums{matchIndex});
+  return llvh::None;
 }
 
 } // namespace regex

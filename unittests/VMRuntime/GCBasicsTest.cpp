@@ -7,14 +7,19 @@
 
 #include "EmptyCell.h"
 #include "VMRuntimeTestHelpers.h"
+#include "hermes/Support/OSCompat.h"
+#include "hermes/VM/ArrayStorage.h"
 #include "hermes/VM/BuildMetadata.h"
+#include "hermes/VM/CardBoundaryTable.h"
 #include "hermes/VM/CompressedPointer.h"
 #include "hermes/VM/DummyObject.h"
+#include "hermes/VM/FillerCell.h"
 #include "hermes/VM/GC.h"
 #include "hermes/VM/LargeDummyObject.h"
 #include "hermes/VM/WeakRef.h"
 #include "hermes/VM/WeakRoot-inline.h"
 
+#include <algorithm>
 #include <chrono>
 #include <functional>
 #include <new>
@@ -188,7 +193,8 @@ TEST_F(GCBasicsTest, WeakRefSlotTest) {
 
   // Update pointer of unmarked slot.
   auto obj2 = (void *)0x76543210;
-  s.setPointer(CompressedPointer::encode(static_cast<GCCell *>(obj2), rt));
+  s.setPointerForTest(
+      CompressedPointer::encode(static_cast<GCCell *>(obj2), rt));
   EXPECT_FALSE(s.isFree());
   EXPECT_TRUE(s.hasValue());
   EXPECT_EQ(obj2, s.getObjectNoBarrierUnsafe(rt));
@@ -442,6 +448,270 @@ TEST(GCBasicsTestNCGen, TestIDPersistsAcrossMultipleCollections) {
   EXPECT_GT(newHeapInfo.numCollections, oldHeapInfo.numCollections);
 }
 #endif // #if HERMESVM_GCKIND != _HERMESVM_GCVALUE_MALLOC
+
+#if HERMESVM_GCKIND == _HERMESVM_GCVALUE_HADES
+/// The smallest cell without pointer fields. Its payload is just the word that
+/// holds the copy list link of an evacuated cell.
+using SmallCell = EmptyCell<GC::minAllocationSize()>;
+using SegmentCell = EmptyCell<FixedSizeHeapSegment::maxSize()>;
+
+/// The byte that fills the payload of the EmptyCells in the tests below.
+constexpr char kPayloadByte = 0x5a;
+
+/// \return the GC config of the compaction tests below. It disables handle
+/// sanitization, which would collect at random allocations and move the cells
+/// before the compactions.
+GCConfig compactionTestGCConfig() {
+  return TestGCConfigFixedSize(
+      8 * FixedSizeHeapSegment::storageSize(),
+      GCConfig::Builder(kTestGCConfigBuilder)
+          .withSanitizeConfig(
+              GCSanitizeConfig::Builder().withSanitizeRate(0).build()));
+}
+
+/// Fill the payload of \p cell, which has no pointer fields, with
+/// kPayloadByte.
+template <size_t Size>
+void fillPayload(EmptyCell<Size> *cell) {
+  char *const p = reinterpret_cast<char *>(cell);
+  std::fill(p + sizeof(EmptyCell<Size>), p + Size, kPayloadByte);
+}
+
+/// \return true if the payload of \p cell is filled with kPayloadByte.
+template <size_t Size>
+bool isPayloadFilled(const EmptyCell<Size> *cell) {
+  const char *const p = reinterpret_cast<const char *>(cell);
+  return std::all_of(p + sizeof(EmptyCell<Size>), p + Size, [](char c) {
+    return c == kPayloadByte;
+  });
+}
+
+/// Compact a segment that holds dead cells and live cells with and without
+/// pointer fields. A YG collection does not put evacuated cells without
+/// pointer fields on its copy list, and finalizeCompactee() must still find
+/// their sizes. Check that the live cells survive intact, that every dead cell
+/// with a finalizer is finalized once, and that the allocated bytes are exact.
+TEST(GCCompactionTest, CompactCellsWithAndWithoutPointers) {
+  using LargeCell = EmptyCell<128>;
+  constexpr size_t N = 32;
+
+  // Declared before the runtime, which may run finalizers until destroyed.
+  size_t numFinalized = 0;
+  auto runtime = DummyRuntime::create(compactionTestGCConfig());
+  DummyRuntime &rt = *runtime;
+  auto &gc = rt.getHeap();
+
+  struct : Locals {
+    PinnedValue<SegmentCell> segmentCell;
+    PinnedValue<SmallCell> smallCells[N];
+    PinnedValue<LargeCell> largeCells[N];
+    PinnedValue<DummyObject> objs[N];
+    PinnedValue<DummyObject> child;
+  } lv;
+  DummyLocalsRAII lraii{rt, &lv};
+
+  // Take a whole OG segment, so that the cells below go to a second segment,
+  // the newest one, which the next collection compacts.
+  lv.segmentCell = SegmentCell::createLongLived(rt);
+  for (size_t i = 0; i < N; ++i) {
+    // Interleave dead and live cells, with and without pointer fields.
+    DummyObject *dead = DummyObject::createLongLived(gc);
+    dead->finalizerCallback = std::make_unique<DummyObject::Callback>(
+        [&numFinalized] { ++numFinalized; });
+    fillPayload(SmallCell::createLongLived(rt));
+    lv.smallCells[i] = SmallCell::createLongLived(rt);
+    fillPayload(lv.smallCells[i].get());
+    fillPayload(LargeCell::createLongLived(rt));
+    lv.largeCells[i] = LargeCell::createLongLived(rt);
+    fillPayload(lv.largeCells[i].get());
+    lv.objs[i] = DummyObject::createLongLived(gc);
+    // Only reachable from objs[i], so it is found while visiting its copy.
+    lv.child = DummyObject::createLongLived(gc);
+    lv.objs[i]->setPointer(gc, lv.child.get());
+  }
+  lv.child = nullptr;
+
+  // Get the addresses of the live cells, which are only compared.
+  const auto liveAddresses = [&lv, &rt]() {
+    std::vector<const void *> addresses;
+    for (size_t i = 0; i < N; ++i) {
+      addresses.push_back(lv.smallCells[i].get());
+      addresses.push_back(lv.largeCells[i].get());
+      addresses.push_back(lv.objs[i].get());
+      addresses.push_back(lv.objs[i]->other.get(rt));
+    }
+    return addresses;
+  };
+  const uint64_t liveBytes = SegmentCell::size() +
+      N * (SmallCell::size() + LargeCell::size() + 2 * cellSize<DummyObject>());
+
+  // The first collection compacts the segment with the cells above, and the
+  // second one the segment with their copies, which are all live.
+  for (unsigned numCompactions = 1; numCompactions <= 2; ++numCompactions) {
+    const std::vector<const void *> before = liveAddresses();
+    rt.collect();
+    GCBase::HeapInfo info;
+    gc.getHeapInfo(info);
+    EXPECT_EQ(numCompactions, info.numCompactions);
+    EXPECT_EQ(N, numFinalized);
+    EXPECT_EQ(liveBytes, info.allocatedBytes);
+    const std::vector<const void *> after = liveAddresses();
+    for (size_t i = 0; i < before.size(); ++i)
+      EXPECT_NE(before[i], after[i]) << "Live cell " << i << " did not move";
+    for (size_t i = 0; i < N; ++i) {
+      EXPECT_TRUE(isPayloadFilled(lv.smallCells[i].get()));
+      EXPECT_TRUE(isPayloadFilled(lv.largeCells[i].get()));
+      const DummyObject *child = lv.objs[i]->other.get(rt);
+      ASSERT_TRUE(child && child->isValid());
+      EXPECT_EQ(1u, child->x);
+      EXPECT_FALSE(child->other);
+    }
+  }
+}
+
+/// Compact a segment while the YG holds live cells that point into it, or
+/// that cells in it point to, so that YG and compactee cells are on the copy
+/// list together, and cells without pointer fields are found while it is
+/// processed. Before that, a YG collection runs while the compaction is
+/// pending. If \p trackIDs, every collection tracks object IDs. Check that the
+/// live cells survive intact and keep their IDs, that every dead cell with a
+/// finalizer is finalized once, and that the allocated bytes are exact.
+void compactWithYoungGenCells(bool trackIDs) {
+  constexpr size_t N = 32;
+
+  // Declared before the runtime, which may run finalizers until destroyed.
+  size_t numFinalized = 0;
+  auto runtime = DummyRuntime::create(compactionTestGCConfig());
+  DummyRuntime &rt = *runtime;
+  auto &gc = rt.getHeap();
+
+  struct : Locals {
+    PinnedValue<SegmentCell> segmentCell;
+    /// Live cells in the compactee.
+    PinnedValue<SmallCell> oldSmallCells[N];
+    PinnedValue<DummyObject> oldObjs[N];
+    /// Cells in the compactee that only YG cells point to once the OG
+    /// collection has started.
+    PinnedValue<SmallCell> hiddenSmallCells[N];
+    PinnedValue<DummyObject> hiddenObjs[N];
+    /// Evacuated by the YG collection that runs while the compaction is
+    /// pending.
+    PinnedValue<DummyObject> pendingObjs[N];
+    /// In the YG during the compaction.
+    PinnedValue<SmallCell> youngSmallCells[N];
+    PinnedValue<DummyObject> youngObjs[N];
+    PinnedValue<DummyObject> child;
+  } lv;
+  DummyLocalsRAII lraii{rt, &lv};
+
+  // Take a whole OG segment, so that the cells below go to a second segment,
+  // the newest one, which the OG collection started below compacts.
+  lv.segmentCell = SegmentCell::createLongLived(rt);
+  if (trackIDs)
+    gc.getObjectID(lv.segmentCell.get());
+  for (size_t i = 0; i < N; ++i) {
+    DummyObject *dead = DummyObject::createLongLived(gc);
+    dead->finalizerCallback = std::make_unique<DummyObject::Callback>(
+        [&numFinalized] { ++numFinalized; });
+    fillPayload(SmallCell::createLongLived(rt));
+    lv.oldSmallCells[i] = SmallCell::createLongLived(rt);
+    fillPayload(lv.oldSmallCells[i].get());
+    lv.oldObjs[i] = DummyObject::createLongLived(gc);
+    lv.hiddenSmallCells[i] = SmallCell::createLongLived(rt);
+    fillPayload(lv.hiddenSmallCells[i].get());
+    lv.hiddenObjs[i] = DummyObject::createLongLived(gc);
+  }
+
+  // Start an OG collection, which is forced to compact. The hidden cells are
+  // still roots when it starts marking, so it marks them.
+  gc.collectWithOptions(
+      "test",
+      GCBase::GCOptions{
+          GCBase::GCType::Major, GCBase::GCExecutionPolicy::Async});
+
+  // The compaction stays pending until the OG collection is done marking,
+  // which takes a YG collection. This one evacuates pendingObjs[i], the only
+  // cell that points to hiddenObjs[i], so the compaction only updates that
+  // pointer if this collection dirtied its card.
+  for (size_t i = 0; i < N; ++i) {
+    lv.pendingObjs[i] = DummyObject::create(gc, rt);
+    lv.pendingObjs[i]->setPointer(gc, lv.hiddenObjs[i].get());
+    lv.hiddenObjs[i] = nullptr;
+  }
+  gc.collectWithOptions("test", GCBase::GCOptions{});
+  GCBase::HeapInfo info;
+  gc.getHeapInfo(info);
+  EXPECT_EQ(0u, info.numCompactions);
+
+  // Interleave dead and live YG cells, with and without pointer fields.
+  for (size_t i = 0; i < N; ++i) {
+    fillPayload(SmallCell::create(rt));
+    lv.youngSmallCells[i] = SmallCell::create(rt);
+    fillPayload(lv.youngSmallCells[i].get());
+    // youngObjs[i] is the only cell that points to hiddenSmallCells[i], which
+    // is found while visiting the copy of youngObjs[i]. A HermesValue field
+    // holds it, since DummyObject has no pointer field for other cells.
+    lv.youngObjs[i] = DummyObject::create(gc, rt);
+    lv.youngObjs[i]->hvNull.set(
+        HermesValue::encodeObjectValue(lv.hiddenSmallCells[i].get()), gc);
+    lv.hiddenSmallCells[i] = nullptr;
+    // Only reachable from oldObjs[i], so it is found while visiting the copy
+    // of oldObjs[i].
+    lv.child = DummyObject::create(gc, rt);
+    lv.oldObjs[i]->setPointer(gc, lv.child.get());
+  }
+  lv.child = nullptr;
+
+  // Get the IDs of some of the live cells.
+  const auto liveIDs = [&lv, &gc]() {
+    std::vector<HeapSnapshot::NodeID> ids;
+    for (size_t i = 0; i < N; ++i) {
+      ids.push_back(gc.getObjectID(lv.oldSmallCells[i].get()));
+      ids.push_back(gc.getObjectID(lv.oldObjs[i].get()));
+      ids.push_back(gc.getObjectID(lv.youngSmallCells[i].get()));
+      ids.push_back(gc.getObjectID(lv.youngObjs[i].get()));
+    }
+    return ids;
+  };
+  std::vector<HeapSnapshot::NodeID> idsBefore;
+  if (trackIDs)
+    idsBefore = liveIDs();
+
+  // The first YG collection of collect() runs the compaction, once the OG
+  // collection is done. collect() then runs a second OG collection, and its
+  // compaction, of the newest segment, in its second YG collection.
+  rt.collect();
+  gc.getHeapInfo(info);
+  EXPECT_EQ(2u, info.numCompactions);
+  EXPECT_EQ(N, numFinalized);
+  EXPECT_EQ(
+      SegmentCell::size() +
+          N * (3 * SmallCell::size() + 5 * cellSize<DummyObject>()),
+      info.allocatedBytes);
+  if (trackIDs)
+    EXPECT_EQ(idsBefore, liveIDs());
+  for (size_t i = 0; i < N; ++i) {
+    EXPECT_TRUE(isPayloadFilled(lv.oldSmallCells[i].get()));
+    EXPECT_TRUE(isPayloadFilled(lv.youngSmallCells[i].get()));
+    EXPECT_TRUE(isPayloadFilled(
+        static_cast<const SmallCell *>(lv.youngObjs[i]->hvNull.getPointer())));
+    for (const DummyObject *obj :
+         {lv.oldObjs[i]->other.get(rt), lv.pendingObjs[i]->other.get(rt)}) {
+      ASSERT_TRUE(obj && obj->isValid());
+      EXPECT_EQ(1u, obj->x);
+      EXPECT_FALSE(obj->other);
+    }
+  }
+}
+
+TEST(GCCompactionTest, CompactWithYoungGenCells) {
+  compactWithYoungGenCells(/*trackIDs*/ false);
+}
+
+TEST(GCCompactionTest, CompactWithYoungGenCellsTrackingIDs) {
+  compactWithYoungGenCells(/*trackIDs*/ true);
+}
+#endif // HERMESVM_GCKIND == _HERMESVM_GCVALUE_HADES
 
 // handlesan allows allocation beyond the max heap size limit, so we need to
 // disable it here.
@@ -833,6 +1103,298 @@ TEST_F(GCBasicsTestGCOptions, CollectWithGCOptionsMajorAsyncCoalesces) {
   ASSERT_TRUE(collectUntilCompleted(2));
   EXPECT_EQ(2u, info.fullStats.numCollections);
   EXPECT_EQ(0u, info.allocatedBytes);
+}
+
+/// Test scanning a dirty card when an OG collection completes while an object
+/// in the card is being marked. Marking the object promotes a YG object, and
+/// since the OG is full and the heap is at its maximum size, OldGen::allocSlow
+/// completes the OG collection on the mutator. Its sweep must not trim the
+/// object being marked: the scan has already computed where the object ends,
+/// and the trimmed space would be coalesced with the dead cell after it.
+/// ArrayStorage trimming is currently disabled, in which case nothing is
+/// trimmed anyway, but the OG collection still completes in the middle of the
+/// scan.
+TEST(GCDirtyCardScanTest, OGCollectionCompletesWhileMarking) {
+  // Only room for the YG segment and a single OG segment, so no OG segment can
+  // be added, and the OG collection doesn't choose a compactee.
+  auto runtime = DummyRuntime::create(
+      TestGCConfigFixedSize(2 * FixedSizeHeapSegment::storageSize()));
+  DummyRuntime &rt = *runtime;
+  auto &gc = rt.getHeap();
+  struct : Locals {
+    PinnedValue<ArrayStorage> x;
+    PinnedValue<ArrayStorage> a;
+  } lv;
+  DummyLocalsRAII lraii{rt, &lv};
+
+  auto allocDeadCell = [&rt](uint32_t size) {
+    return rt.makeAVariable<FillerCell, HasFinalizer::No, LongLived::Yes>(size);
+  };
+  auto allocStorage = [&rt, &gc](
+                          ArrayStorage::size_type capacity,
+                          ArrayStorage::size_type size) {
+    auto *storage =
+        rt.makeAVariable<ArrayStorage, HasFinalizer::No, LongLived::Yes>(
+            ArrayStorage::allocationSize(capacity));
+    ArrayStorage::resizeWithinCapacity(storage, gc, size);
+    return storage;
+  };
+
+  // The first OG allocation is at the start of the new segment, and the rest
+  // of the segment becomes a free cell. Later allocations are carved from the
+  // end of that free cell, which gives the layout [p][free][d][x][a][b].
+  FillerCell *p = allocDeadCell(heapAlignSize(64));
+  FillerCell *b = allocDeadCell(heapAlignSize(64));
+  // a has spare capacity, so a sweep that trims would trim it.
+  ArrayStorage *a = allocStorage(16, 1);
+  lv.a = a;
+  ArrayStorage *x = allocStorage(4, 4);
+  lv.x = x;
+  // d leaves only a small free cell, so the OG has no room to promote y below.
+  const uint32_t used = p->getAllocatedSize() + b->getAllocatedSize() +
+      a->getAllocatedSize() + x->getAllocatedSize();
+  FillerCell *d = allocDeadCell(
+      (FixedSizeHeapSegment::maxSize() - used - GC::minAllocationSize() - 64) &
+      ~(HeapAlign - 1));
+
+  // x, a and b are adjacent and in the same card, so a is marked in the middle
+  // of the scan of that card, and the cell after it is dead.
+  auto *xStart = reinterpret_cast<char *>(x);
+  auto *aStart = reinterpret_cast<char *>(a);
+  auto *bStart = reinterpret_cast<char *>(b);
+  ASSERT_EQ(reinterpret_cast<char *>(d) + d->getAllocatedSize(), xStart);
+  ASSERT_EQ(xStart + x->getAllocatedSize(), aStart);
+  ASSERT_EQ(aStart + a->getAllocatedSize(), bStart);
+  auto cardOf = [](const char *ptr) {
+    return reinterpret_cast<uintptr_t>(ptr) >> CardBoundaryTable::kLogCardSize;
+  };
+  ASSERT_EQ(cardOf(xStart), cardOf(bStart + b->getAllocatedSize() - 1));
+  const ArrayStorage::size_type aCapacity = a->capacity();
+
+  // Start an OG collection.
+  gc.collectWithOptions(
+      "test", {GCBase::GCType::Major, GCBase::GCExecutionPolicy::Async});
+  GCBase::HeapInfo info;
+  gc.getHeapInfo(info);
+  ASSERT_EQ(0u, info.fullStats.numCollections);
+
+  // y is only reachable from a, so it is promoted when a's card is scanned.
+  auto *y = rt.makeAVariable<ArrayStorage>(ArrayStorage::allocationSize(500));
+  lv.a->set(0, HermesValue::encodeObjectValue(y), gc);
+  gc.collectWithOptions(
+      "test", {GCBase::GCType::Minor, GCBase::GCExecutionPolicy::Sync});
+
+  // Promoting y required completing the OG collection, which did not trim a.
+  gc.getHeapInfo(info);
+  EXPECT_EQ(1u, info.fullStats.numCollections);
+  EXPECT_EQ(aCapacity, lv.a->capacity());
+  ASSERT_TRUE(lv.a->at(0).isObject());
+  EXPECT_FALSE(
+      gc.inYoungGen(static_cast<const GCCell *>(lv.a->at(0).getObject())));
+}
+
+/// Run YG collections that each call \p finalizer from a finalizer, and return
+/// the ratio of the YG size factor after them to the factor before them. Hades
+/// shrinks the YG after a collection that takes more than 20 ms.
+static double ygSizeFactorRatioAfterCollections(
+    experiments::VMExperimentFlags flags,
+    const DummyObject::Callback &finalizer) {
+  auto runtime = DummyRuntime::create(
+      TestGCConfigFixedSize(4 * FixedSizeHeapSegment::storageSize()), flags);
+  DummyRuntime &rt = *runtime;
+  auto &gc = rt.getHeap();
+  const double before = gc.getYoungGenSizeFactorForTest();
+  for (int i = 0; i < 3; ++i) {
+    DummyObject::create(gc, rt)->finalizerCallback =
+        std::make_unique<DummyObject::Callback>(finalizer);
+    gc.collectWithOptions(
+        "test", {GCBase::GCType::Minor, GCBase::GCExecutionPolicy::Sync});
+  }
+  return gc.getYoungGenSizeFactorForTest() / before;
+}
+
+/// Take 25 ms of wall-clock time, more than the 20 ms above which Hades shrinks
+/// the YG, but almost no CPU time.
+static void sleepFor25ms() {
+  std::this_thread::sleep_for(std::chrono::milliseconds(25));
+}
+
+/// Take 25 ms of this thread's CPU time.
+static void spinFor25msOfCPUTime() {
+  const auto start = hermes::oscompat::thread_cpu_time();
+  while (hermes::oscompat::thread_cpu_time() - start <
+         std::chrono::milliseconds(25)) {
+  }
+}
+
+/// Time a YG collection spends off the CPU shrinks the YG by default, but not
+/// with the HadesYGSizeByCPUTime experiment.
+TEST(GCYoungGenSizeTest, OffCPUTimeShrinksYGOnlyWithoutCPUTimeSizing) {
+  EXPECT_LT(
+      ygSizeFactorRatioAfterCollections(experiments::Default, sleepFor25ms), 1);
+  EXPECT_GE(
+      ygSizeFactorRatioAfterCollections(
+          experiments::HadesYGSizeByCPUTime, sleepFor25ms),
+      1);
+}
+
+/// Time a YG collection spends on the CPU still shrinks the YG with the
+/// HadesYGSizeByCPUTime experiment.
+TEST(GCYoungGenSizeTest, CPUTimeShrinksYGWithCPUTimeSizing) {
+  // This gtest has no GTEST_SKIP: without thread CPU time the spin would never
+  // end, so return.
+  if (hermes::oscompat::thread_cpu_time() == std::chrono::microseconds::max())
+    return;
+  EXPECT_LT(
+      ygSizeFactorRatioAfterCollections(
+          experiments::HadesYGSizeByCPUTime, spinFor25msOfCPUTime),
+      1);
+}
+
+/// Test that the external memory of OG objects can be credited and debited
+/// while an OG collection is marking and sweeping, both by the mutator and by
+/// the finalizers that run while sweeping (on the background thread if the GC
+/// is concurrent). This checks the accounting, that the finalizers on the
+/// background thread do not try to pause it (which would assert in debug
+/// builds), and that nothing deadlocks. It does not check how long the
+/// mutator waits for gcMutex_: whether an update overlaps a step of the
+/// background thread depends on timing.
+TEST_F(GCBasicsTestGCOptions, ExternalMemoryDuringOldGenCollection) {
+  auto &gc = rt.getHeap();
+  GCBase::HeapInfo info;
+  struct : Locals {
+    PinnedValue<DummyObject> live;
+    PinnedValue<DummyObject> obj;
+  } lv;
+  DummyLocalsRAII lraii{rt, &lv};
+
+  // Allocate OG objects that hold external memory, and keep every other one
+  // reachable from a linked list.
+  constexpr uint32_t kNumObjects = 10000;
+  constexpr uint32_t kExtBytes = 16;
+  for (uint32_t i = 0; i < kNumObjects; ++i) {
+    lv.obj = DummyObject::createLongLived(gc);
+    lv.obj->acquireExtMem(gc, kExtBytes);
+    if (i % 2 == 0) {
+      lv.obj->setPointer(gc, *lv.live);
+      lv.live = *lv.obj;
+    }
+  }
+  lv.obj = nullptr;
+  gc.getHeapInfo(info);
+  EXPECT_EQ(kNumObjects * kExtBytes, info.externalBytes);
+
+  // Debit and credit the external memory of every reachable object. This does
+  // not allocate, so the objects cannot move.
+  const auto updateExtMem = [&]() {
+    for (DummyObject *obj = *lv.live; obj;
+         obj = obj->other.get(gc.getPointerBase())) {
+      obj->releaseExtMem(gc);
+      obj->acquireExtMem(gc, kExtBytes);
+    }
+  };
+
+  // Start an OG collection, and update the external memory while it runs. The
+  // YG collections complete the marking, and publish the OG collection stats
+  // once it has finished.
+  const GCBase::GCOptions options{
+      GCBase::GCType::Major, GCBase::GCExecutionPolicy::Async};
+  gc.collectWithOptions("test", options);
+  const auto deadline =
+      std::chrono::steady_clock::now() + std::chrono::seconds(30);
+  do {
+    gc.collectWithOptions("test", GCBase::GCOptions{});
+    updateExtMem();
+    gc.getHeapInfo(info);
+  } while (info.fullStats.numCollections == 0 &&
+           std::chrono::steady_clock::now() < deadline);
+  ASSERT_EQ(1u, info.fullStats.numCollections);
+  // The unreachable objects were swept, and their finalizers debited their
+  // external memory.
+  EXPECT_EQ(kNumObjects / 2 * cellSize<DummyObject>(), info.allocatedBytes);
+  EXPECT_EQ(kNumObjects / 2 * kExtBytes, info.externalBytes);
+}
+#endif
+
+/// Compactions and card tables are specific to Hades. Handle-SAN collects on
+/// allocation and forces a compaction in every OG collection, so the
+/// compaction below could happen before the pointers it should update exist.
+#if HERMESVM_GCKIND == _HERMESVM_GCVALUE_HADES && HERMESVM_SANITIZE_HANDLES == 0
+/// Test that a compaction updates the pointers into the compactee whose cards
+/// were scanned, and cleared, by the YG collections that ran while the OG
+/// collection was marking.
+TEST(GCCompactionTest, CompacteePointersSurviveCardClearing) {
+  using SegmentCell = EmptyCell<FixedSizeHeapSegment::maxSize()>;
+  constexpr size_t kNumTargets = 64;
+  auto runtime = DummyRuntime::create(
+      TestGCConfigFixedSize(8 * FixedSizeHeapSegment::storageSize()));
+  DummyRuntime &rt = *runtime;
+  auto &gc = rt.getHeap();
+  struct : Locals {
+    PinnedValue<SegmentCell> filler;
+    /// Objects in the compactee.
+    PinnedValue<DummyObject> targets[kNumTargets];
+    /// OG objects that point to the targets.
+    PinnedValue<DummyObject> holders[kNumTargets];
+    /// OG objects that point to YG objects.
+    PinnedValue<DummyObject> others[kNumTargets];
+  } lv;
+  DummyLocalsRAII lraii{rt, &lv};
+
+  // Fill an OG segment, so that the targets are allocated in a new one. As the
+  // last OG segment, it is the compactee of the OG collection started below,
+  // which is forced to compact.
+  lv.filler = SegmentCell::createLongLived(rt);
+  for (auto &target : lv.targets)
+    target = DummyObject::createLongLived(gc);
+  gc.collectWithOptions(
+      "test",
+      GCBase::GCOptions{
+          GCBase::GCType::Major, GCBase::GCExecutionPolicy::Async});
+
+  // Make each holder point into the compactee. The holders are allocated
+  // while the OG collection is marking, so they are allocated marked and the
+  // marker never visits them: only the write barrier dirties their cards. The
+  // others, allocated in between, add old-to-young pointers to the cards.
+  // The previous addresses of the targets are only compared, never read.
+  const void *oldTargets[kNumTargets];
+  for (size_t i = 0; i < kNumTargets; ++i) {
+    lv.holders[i] = DummyObject::createLongLived(gc);
+    lv.holders[i]->setPointer(gc, *lv.targets[i]);
+    lv.others[i] = DummyObject::createLongLived(gc);
+    DummyObject *young = DummyObject::create(gc, rt);
+    lv.others[i]->setPointer(gc, young);
+    oldTargets[i] = *lv.targets[i];
+  }
+
+  // Collect the YG until the compaction, which happens in the first YG
+  // collection after the end of marking. The YG collections before it clear
+  // the cards that they scan, so the compaction only updates the holders if
+  // those collections re-dirtied their cards.
+  GCBase::HeapInfo info;
+  gc.getHeapInfo(info);
+  const unsigned numCompactions = info.numCompactions;
+  const auto deadline =
+      std::chrono::steady_clock::now() + std::chrono::seconds(30);
+  do {
+    gc.collectWithOptions("test", GCBase::GCOptions{});
+    gc.getHeapInfo(info);
+    std::this_thread::yield();
+  } while (info.numCompactions == numCompactions &&
+           std::chrono::steady_clock::now() < deadline);
+  ASSERT_EQ(numCompactions + 1, info.numCompactions);
+
+  // Decode the pointers without GCPointer::get, whose vmcast would read the
+  // cell that a pointer that was not updated still points to, which is freed.
+  PointerBase &base = gc.getPointerBase();
+  for (size_t i = 0; i < kNumTargets; ++i) {
+    // The target was evacuated, and the pointer to it updated.
+    EXPECT_NE(oldTargets[i], *lv.targets[i]);
+    const CompressedPointer holderPtr = lv.holders[i]->other;
+    EXPECT_EQ(static_cast<GCCell *>(*lv.targets[i]), holderPtr.get(base));
+    const CompressedPointer otherPtr = lv.others[i]->other;
+    EXPECT_FALSE(gc.inYoungGen(otherPtr.get(base)));
+  }
 }
 #endif
 

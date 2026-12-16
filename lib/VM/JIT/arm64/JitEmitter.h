@@ -9,6 +9,8 @@
 
 #include "asmjit/a64.h"
 
+#include "../JitHandlers.h"
+
 #include "hermes/ADT/DenseUInt64.h"
 #include "hermes/ADT/SimpleLRU.h"
 #include "hermes/Support/OptValue.h"
@@ -22,9 +24,14 @@
 #include "hermes/VMLayouts/StackFrameLayout.h"
 
 #include "llvh/ADT/DenseMap.h"
+#include "llvh/ADT/SmallVector.h"
 
 #include <cstdarg>
 #include <deque>
+#include <new>
+#include <type_traits>
+#include <utility>
+#include <vector>
 
 namespace hermes::vm::arm64 {
 
@@ -197,10 +204,11 @@ static constexpr auto xRuntime = a64::x19;
 // x20 is frame
 static constexpr auto xFrame = a64::x20;
 
-/// Scratch register. x16/x17 sit outside the register allocator and are used
-/// as scratch (thunk targets, IP materialization); nothing holds a value in
-/// them across an emitter call.
+/// Scratch registers. x16/x17 sit outside the register allocator and are
+/// used as scratch (call targets, IP materialization, type assert check
+/// sequences); nothing holds a value in them across an emitter call.
 static constexpr auto xScratch = a64::x16;
+static constexpr auto xScratch2 = a64::x17;
 
 /// GP arg registers (inclusive).
 // static constexpr std::pair<uint8_t, uint8_t> kGPArgs(0, 7);
@@ -302,6 +310,8 @@ class Emitter {
   unsigned const dumpJitCode_;
   /// Whether to emit asserts in the JIT'ed code.
   bool const emitAsserts_;
+  /// Whether to verify FR type assumptions in the JIT'ed code.
+  bool const emitTypeAsserts_;
   /// Whether to emit counters in the JIT'ed code.
   bool const emitCounters_;
 
@@ -320,44 +330,94 @@ class Emitter {
   /// VecD temp registers.
   TempRegAlloc vecTemp_{kVecTemp1, kVecTemp2};
 
-  /// Keep enough information to generate a slow path at the end of the
-  /// function.
-  struct SlowPath {
+  /// A deferred slow path, emitted at the end of the function.
+  ///
+  /// Everything the slow path needs beyond the common fields below is held in
+  /// the lambda passed to the constructor, stored inline in \c storage_. This
+  /// keeps each slow path's state private to the one place that produces and
+  /// consumes it, instead of a shared set of fields that any slow path could
+  /// read whether or not its producer set them.
+  class SlowPath {
+   public:
     /// Label of the slow path.
     asmjit::Label slowPathLab;
     /// Label to jump to after the slow path.
     asmjit::Label contLab;
-    /// Target if this is a branch.
-    asmjit::Label target;
-
-    /// Name of the slow path.
-    const char *name;
-    /// Frame register indexes;
-    FR frRes, frInput1, frInput2;
-    /// Optional hardware register for the result.
-    HWReg hwRes;
-    /// Whether to invert a condition.
-    bool invert;
-    /// Whether to pass arguments by value to the slow path.
-    bool passArgsByVal;
-    /// Some number or index that needs to be passed to the slow path.
-    unsigned sizeOrIdx;
-    /// Another number or index that needs to be passed to the slow path.
-    unsigned sizeOrIdx2;
-
-    /// Pointer to the slow path function that must be called.
-    void *slowCall;
-    /// The name of the slow path function.
-    const char *slowCallName;
-
     /// Bytecode IP of the instruction that this is a slow path for.
     const inst::Inst *emittingIP;
 
-    /// Callback to actually emit.
-    void (*emit)(Emitter &em, SlowPath &sl);
+    /// \param l is invoked as l(Emitter &, SlowPath &) to emit the slow path.
+    /// Its captures are copied into \c storage_ and never destroyed, so they
+    /// must be trivially destructible and must fit.
+    template <typename L>
+    SlowPath(
+        asmjit::Label slowPathLab,
+        asmjit::Label contLab,
+        const inst::Inst *emittingIP,
+        L &&l)
+        : slowPathLab(slowPathLab),
+          contLab(contLab),
+          emittingIP(emittingIP),
+          emit_([](Emitter &em, SlowPath &sp) {
+            (*reinterpret_cast<std::decay_t<L> *>(sp.storage_))(em, sp);
+          }) {
+      using Lambda = std::decay_t<L>;
+      static_assert(
+          sizeof(Lambda) <= sizeof(storage_),
+          "slow path captures too much; enlarge storage_ or capture less");
+      static_assert(
+          alignof(Lambda) <= alignof(void *),
+          "slow path captures are over-aligned");
+      static_assert(
+          std::is_trivially_destructible_v<Lambda>,
+          "slow path captures must be trivially destructible");
+      ::new (storage_) Lambda(std::forward<L>(l));
+    }
+
+    /// Overload for slow paths that do not branch back to a continuation.
+    template <typename L>
+    SlowPath(asmjit::Label slowPathLab, const inst::Inst *emittingIP, L &&l)
+        : SlowPath(
+              slowPathLab,
+              asmjit::Label(),
+              emittingIP,
+              std::forward<L>(l)) {}
+
+    /// Non-copyable and non-movable: \c storage_ holds a type-erased lambda
+    /// that cannot be relocated by the implicit memberwise copy. std::deque
+    /// never relocates existing elements, so emplace_back and pop_front are
+    /// all that is needed.
+    SlowPath(const SlowPath &) = delete;
+    SlowPath &operator=(const SlowPath &) = delete;
+
+    /// Emit this slow path.
+    void emit(Emitter &em) {
+      emit_(em, *this);
+    }
+
+   private:
+    void (*emit_)(Emitter &em, SlowPath &sp);
+    /// Inline storage for the lambda's captures. Sized to the largest current
+    /// slow path, jCond, whose captures include an asmjit::Label (16 bytes, an
+    /// Operand) plus three pointers, two FRs and two bools. Raising this is
+    /// fine; the static_assert above is what keeps a too-large capture from
+    /// becoming a silent heap allocation.
+    alignas(void *) char storage_[56];
   };
   /// Queue of slow paths.
   std::deque<SlowPath> slowPaths_{};
+
+  /// Records for every emitted type check, in site-index order. Owned by
+  /// JITContext::Impl, which outlives the emitted code that refers to it;
+  /// this is only a pointer to that entry, claimed on first use.
+  std::vector<TypeAssertSite> *typeAssertSites_ = nullptr;
+  /// The shared failure tail, bound only if there is at least one site.
+  asmjit::Label typeAssertFailLab_{};
+
+  /// FRs written by the bytecode instruction currently being emitted whose
+  /// global register class requires a check. Drained at each instruction
+  /// boundary by emitPendingTypeAsserts().
+  llvh::SmallVector<FR, 4> typeAssertPendingWrites_{};
 
   /// Descriptor for a single RO data entry.
   struct DataDesc {
@@ -373,16 +433,27 @@ class Emitter {
   std::vector<uint8_t> roData_{};
   asmjit::Label roDataLabel_{};
 
-  /// Each thunk contains the offset of the function pointer in roData.
-  std::vector<std::pair<asmjit::Label, int32_t>> thunks_{};
-  llvh::DenseMap<void *, size_t> thunkMap_{};
-
   /// Map from the bit pattern of a double value to offset in constant pool.
   llvh::DenseMap<hermes::DenseUInt64, int32_t> fp64ConstMap_{};
 
   /// Label to branch to when returning from a function. Return value will be
   /// in x22.
   asmjit::Label returnLabel_{};
+
+#if HERMES_JIT_INLINE_SAFE_STORE
+  /// The label of this function's PutById add thunk, valid once a site has
+  /// called it. See emitPutByIdAddThunkCall().
+  asmjit::Label putAddThunkLab_{};
+  /// The label of this function's store thunk, valid once a store site has
+  /// called it. See emitStoreHVThunkCall().
+  asmjit::Label storeThunkHVLab_{};
+  /// The labels of this function's snapshot barrier thunks, valid once a
+  /// store site has called one. See emitSnapshotBarrierCall().
+  asmjit::Label snapshotThunkHVLab_{};
+#ifdef HERMESVM_BOXED_DOUBLES
+  asmjit::Label snapshotThunkSHVLab_{};
+#endif
+#endif
 
   /// Label to branch to when catching an exception with setjmp.
   /// Invalid if there's no try/catch in the function.
@@ -395,6 +466,12 @@ class Emitter {
 
   /// The bytecode codeblock.
   CodeBlock *const codeBlock_;
+
+  /// The version record of the body being emitted, owned by the compile
+  /// driver until install. Its address is embedded as the identity
+  /// argument of the recording runtime helpers, so the body they are
+  /// called from is the body they report about.
+  JitVersionData *const versionData_;
 
   /// Optionally, the offset of the string name, used for debug printing.
   int32_t roOfsDebugFunctionName_ = -1;
@@ -417,6 +494,36 @@ class Emitter {
   a64::Assembler a{};
   /// The IP of the instruction being emitted.
   const inst::Inst *emittingIP{nullptr};
+  /// Write-cache indices of PutById sites whose specialization was
+  /// skipped in this compile because the cache had no class yet. Fresh
+  /// per compile (the Emitter is per-compile); moved into the candidate
+  /// JitVersionData::coldWriteCacheIdxs by the compile driver, which
+  /// uses them to require that one of these specific sites -- not some
+  /// unrelated cache -- has warmed before spending recompile budget.
+  llvh::SmallVector<uint8_t, 4> coldWriteCacheIdxs_;
+  /// Read-cache indices of GetById sites whose specialization was
+  /// skipped in this compile because the cache had no class yet. Same
+  /// role as coldWriteCacheIdxs_, for GetById sites.
+  llvh::SmallVector<uint8_t, 4> coldReadCacheIdxs_;
+
+  /// \return the candidate version record's ByVal site entry for
+  /// \p siteId, creating the records and/or entry if absent. The
+  /// entry is its own allocation, so its address is stable and may be
+  /// embedded in code.
+  JitByValSiteRecord &byValSiteRecord(uint32_t siteId) {
+    if (!versionData_->consumerRecords)
+      versionData_->consumerRecords = std::make_unique<JitConsumerRecords>();
+    return versionData_->consumerRecords->findOrCreateByValSite(siteId);
+  }
+
+  /// \return the candidate version record's ById site entry for
+  /// \p siteId, creating the records and/or entry if absent. The
+  /// entry's address is stable and may be embedded in code.
+  JitByIdSiteRecord &byIdSiteRecord(uint32_t siteId) {
+    if (!versionData_->consumerRecords)
+      versionData_->consumerRecords = std::make_unique<JitConsumerRecords>();
+    return versionData_->consumerRecords->findOrCreateByIdSite(siteId);
+  }
 
   /// Create an Emitter, but do not emit any actual code.
   /// Use \c enter to set up the stack frame before emitting the actual code.
@@ -425,9 +532,11 @@ class Emitter {
       JITContext::Impl &jitImpl,
       unsigned dumpJitCode,
       bool emitAsserts,
+      bool emitTypeAsserts,
       bool emitCounters,
       PerfJitDump *perfJitDump,
       CodeBlock *codeBlock,
+      JitVersionData *versionData,
       const std::function<void(std::string &&message)> &longjmpError);
 
   /// Add the jitted function to the JIT runtime and return a pointer to it.
@@ -456,7 +565,7 @@ class Emitter {
   /// line so that vsnprintf is not duplicated into every caller.
   void commentV(const char *fmt, va_list args);
 
-  /// Emit the catch table, slow paths, thunks and RO data,
+  /// Emit the catch table, slow paths and RO data,
   /// then reset the stack, end any try, and return.
   /// \param exceptionHandlers the labels for the exception handler table.
   void leave(llvh::ArrayRef<const asmjit::Label *> exceptionHandlers);
@@ -564,6 +673,9 @@ class Emitter {
   })
   DECL_BIT_BINOP(urShift, true, "rshiftu", _sh_ljs_unsigned_right_shift_rjs, {
     a.lsr(res.w(), dl.w(), dr.w());
+  })
+  DECL_BIT_BINOP(imul, false, "imul", _sh_ljs_imul_rjs, {
+    a.mul(res.w(), dl.w(), dr.w());
   })
 
 #undef DECL_BIT_BINOP
@@ -716,42 +828,32 @@ class Emitter {
       uint32_t minVal,
       uint32_t maxVal);
 
-  /// Information for a case of a StringSwitchImm instruction.
-  struct StringSwitchCase {
-    // The string id of the case label.
-    uint32_t caseLabelStringId;
-    // A JIT label for the start of JITted code for the the basic block
-    // corresponding to the case.
-    const asmjit::Label *target;
-
-    StringSwitchCase(uint32_t caseLabelStringId, const asmjit::Label *target)
-        : caseLabelStringId(caseLabelStringId), target(target) {}
-  };
-
   /// Emit a string switch. The lookup table is identified at runtime by
   /// (\p runtimeModule, \p tableIndex) rather than by baking its address into
   /// the code, since the module's table vector may be reallocated after this
   /// code is compiled (e.g. by lazy compilation).
+  ///
+  /// \p caseLabels is indexed by the case index the lookup helper returns --
+  /// so it has one entry per distinct case string, in the order the runtime
+  /// table numbered them, not in bytecode order. Any index with no case in
+  /// this body must be filled with \p defaultLabel by the caller.
   void stringSwitchImm(
       FR frInput,
       RuntimeModule *runtimeModule,
       uint32_t tableIndex,
       const asmjit::Label &defaultLabel,
-      llvh::ArrayRef<StringSwitchCase> cases);
+      llvh::ArrayRef<const asmjit::Label *> caseLabels);
 
   void getByVal(FR frRes, FR frSource, FR frKey);
   void getByIndex(FR frRes, FR frSource, uint32_t key);
 
-#define DECL_PUT_BY_VAL(methodName, commentStr, shFn)                \
-  void methodName(FR frTarget, FR frKey, FR frValue) {               \
-    putByValImpl(frTarget, frKey, frValue, commentStr, shFn, #shFn); \
+#define DECL_PUT_BY_VAL(methodName, commentStr, strict)         \
+  void methodName(FR frTarget, FR frKey, FR frValue) {          \
+    putByValImpl(frTarget, frKey, frValue, commentStr, strict); \
   }
 
-  DECL_PUT_BY_VAL(putByValLoose, "putByValLoose", _sh_ljs_put_by_val_loose_rjs);
-  DECL_PUT_BY_VAL(
-      putByValStrict,
-      "putByValStrict",
-      _sh_ljs_put_by_val_strict_rjs);
+  DECL_PUT_BY_VAL(putByValLoose, "putByValLoose", false);
+  DECL_PUT_BY_VAL(putByValStrict, "putByValStrict", true);
 
   void putByValWithReceiver(
       FR frTarget,
@@ -760,9 +862,10 @@ class Emitter {
       FR frReceiver,
       bool isStrict);
 
-#define DECL_GET_BY_ID(methodName, commentStr, shFn)                           \
+#define DECL_GET_BY_ID(methodName, commentStr, shFn, recording)                \
   void methodName(FR frRes, SHSymbolID symID, FR frSource, uint8_t cacheIdx) { \
-    getByIdImpl(frRes, symID, frSource, cacheIdx, commentStr, shFn, #shFn);    \
+    getByIdImpl(                                                               \
+        frRes, symID, frSource, cacheIdx, commentStr, shFn, #shFn, recording); \
   }
 
   void getByIdWithReceiver(
@@ -773,8 +876,8 @@ class Emitter {
       uint8_t cacheIdx);
   void getByValWithReceiver(FR frRes, FR frSource, FR frKey, FR frReceiver);
 
-  DECL_GET_BY_ID(getById, "getById", _sh_ljs_get_by_id_rjs)
-  DECL_GET_BY_ID(tryGetById, "tryGetById", _sh_ljs_try_get_by_id_rjs)
+  DECL_GET_BY_ID(getById, "getById", _sh_ljs_get_by_id_rjs, true)
+  DECL_GET_BY_ID(tryGetById, "tryGetById", _sh_ljs_try_get_by_id_rjs, false)
 
 #define DECL_PUT_BY_ID(methodName, strictMode, tryProp)                   \
   void methodName(                                                        \
@@ -931,6 +1034,41 @@ class Emitter {
 
   void loadParentNoTraps(FR frRes, FR frObj);
   void typedLoadParent(FR frRes, FR frObj);
+
+  /// Emit, only when emitTypeAsserts_ is set, a trap-on-violation check
+  /// that the value of \p fr, currently held in \p hwVal, satisfies
+  /// \p pred.
+  ///
+  /// Uses only xScratch/xScratch2 and never touches the register
+  /// allocator, so it is a pure insertion. It clobbers NZCV, so the caller
+  /// must have verified that flags are dead at the insertion point. That
+  /// is an obligation, not a property emitters have in general: see
+  /// selectObject, which holds flags across getOrAllocFRInGpX.
+  ///
+  /// Where an emitter knows a type fact per operand, guard each check on
+  /// that operand's own fact, never on the emitter's combined fast-path
+  /// condition: the point is to assert every fact the JIT holds, not only
+  /// the ones the chosen code shape happens to rely on.
+  void emitTypeAssert(FR fr, HWReg hwVal, TypePred pred);
+
+  /// Emit, at a bytecode instruction boundary, the global-register-class
+  /// checks for every FR recorded by recordFRWriteForAssert() since the
+  /// last call, then clear the recorded set. Called from compileBB as a
+  /// sibling of assertPostInstructionInvariants(), never from inside it:
+  /// that function's body is compiled out under NDEBUG, and emitting
+  /// checks from within it would silently disable Class C in
+  /// release-with-flag builds.
+  ///
+  /// This checks the value each FR holds at the boundary, not at the
+  /// instruction's write to it. An instruction that writes a
+  /// non-conforming value, calls the runtime (a GC safepoint), and then
+  /// overwrites it with a conforming one is not caught; only the value
+  /// that survives the instruction is.
+  void emitPendingTypeAsserts() {
+    if (LLVM_LIKELY(typeAssertPendingWrites_.empty()))
+      return;
+    emitPendingTypeAssertsSlow();
+  }
 
  private:
   /// \return the byte offset of \p fr's slot from xFrame.
@@ -1202,25 +1340,42 @@ class Emitter {
   /// Register a 64-bit constant in RO DATA and return its offset.
   int32_t uint64Const(uint64_t bits, const char *comment);
 
-  /// Register \p fn as a thunk and return its label.
-  /// \param name is an optional name for the thunk.
-  asmjit::Label registerThunk(void *fn, const char *name = nullptr);
+  /// Emit a call to \p fn, saving the bytecode IP to Runtime::currentIP
+  /// before making the call. This should be used for all calls that may
+  /// observe the IP, such as calls that may throw exceptions, or perform
+  /// allocations.
+  void callRuntimeWithSavedIP(void *fn, const char *name);
 
-  /// Register a call as a thunk and emit a call to it. Note that most calls
-  /// into runtime functions should use \c callThunkWithSavedIP below.
-  void callThunk(void *fn, const char *name);
+  /// Emit a call to \p fn without saving the IP. This should be used only
+  /// where saving the IP is unnecessary or incorrect.
+  void callRuntime(void *fn, const char *name);
 
-  /// Register a call as a thunk and emit a call to it, saving the bytecode IP
-  /// to Runtime::currentIP before making the call. This should be used for all
-  /// calls that may observe the IP, such as calls that may throw exceptions, or
-  /// perform allocations.
-  void callThunkWithSavedIP(void *fn, const char *name);
+  /// Indirect sibling of callRuntimeWithSavedIP: saves the bytecode IP,
+  /// then calls through the mutable function pointer slot at
+  /// \p slotAddr rather than a compile-time-constant address. Used for
+  /// per-site helper slots (e.g. JitByValSiteRecord::helper) that the
+  /// runtime may flip, after emission, from a recording helper to a
+  /// plain one; the callee currently stored in the slot is called, and
+  /// both possible callees follow the ordinary saved-IP call protocol.
+  /// \p name is used only for the disassembly comment.
+  void callRuntimeWithSavedIPIndirect(uint64_t slotAddr, const char *name);
 
-  /// Call a function without registering it as a thunk. This should be used for
-  /// functions that will only have a single call site in the emitted function,
-  /// and therefore do not benefit from a thunk. Note that like \c callThunk,
-  /// this does not save the IP.
-  void callWithoutThunk(void *fn, const char *name);
+  /// Like the uint64_t overload, but the helper pointer is loaded from
+  /// \p slot, a memory operand whose base register is already set up
+  /// (e.g. a site record passed as an argument). The base must not be
+  /// xScratch, which saving the IP clobbers.
+  void callRuntimeWithSavedIPIndirect(const a64::Mem &slot, const char *name);
+
+  /// Indirect sibling of callRuntime: emits
+  /// `mov xScratch, slotAddr; ldr xScratch, [xScratch]; blr xScratch`,
+  /// calling whatever function pointer currently lives at \p slotAddr
+  /// instead of a compile-time-constant address. Clobbers only
+  /// xScratch, exactly as the direct form does. A callee reached this
+  /// way may take fewer than the six argument registers the caller sets
+  /// up: under AAPCS64, extra argument registers (e.g. x4/x5 for a
+  /// four-argument callee) are simply unread, so one call sequence
+  /// serves every callee the slot may hold.
+  void callRuntimeIndirect(uint64_t slotAddr, const char *name);
 
   /// Emit the code that runs when this function is longjmped to.
   /// Performs the catch table lookup and jumps to the appropriate catch block,
@@ -1228,8 +1383,42 @@ class Emitter {
   /// exception.
   void emitCatchTable(llvh::ArrayRef<const asmjit::Label *> exceptionHandlers);
   void emitSlowPaths();
-  void emitThunks();
   void emitROData();
+
+  /// Emit \c emitTypeAssert's check sequence for \p pred against \p xVal,
+  /// which holds the current value of \p fr, recording a TypeAssertSite.
+  /// The caller emits the dump comment, so that it precedes any load it
+  /// had to emit to produce \p xVal.
+  void emitTypeAssertGpX(FR fr, const a64::GpX &xVal, TypePred pred);
+
+  /// Like \c emitTypeAssert, but for an \p fr that the fast path never
+  /// materializes into a register: reads it with \c readFRForAssert first.
+  /// Like \c emitTypeAssert, it does nothing unless emitTypeAsserts_ is
+  /// set, so callers need not check it themselves.
+  void emitTypeAssertFR(FR fr, TypePred pred);
+
+  /// Read the current value of \p fr into xScratch, for use immediately
+  /// before an \c emitTypeAssertGpX call, without allocating or perturbing
+  /// any FRState. Honors the FRState up-to-date invariants rather than
+  /// merely the location priority: the local register if any (locals are
+  /// always current), else the global register only if
+  /// globalRegUpToDate, else the frame slot (asserting frameUpToDate).
+  /// \pre \p fr is not dirty (regIsDirty).
+  void readFRForAssert(FR fr);
+
+  /// The out-of-line body of \c emitPendingTypeAsserts.
+  /// \pre the pending set is not empty.
+  void emitPendingTypeAssertsSlow();
+
+  /// Emit the shared out-of-line tail that all type assert failure stubs
+  /// jump to, if any type assert was emitted for this function.
+  void emitTypeAssertFailTail();
+
+  /// Record that \p fr was written, so that the instruction boundary can
+  /// check the value against its global register class. Records nothing
+  /// unless the FR owns a global register. Callers must check
+  /// emitTypeAsserts_ themselves; this does not.
+  void recordFRWriteForAssert(FR fr);
 
  private:
   /// Set up the call frame and perform the call. The caller should have already
@@ -1312,14 +1501,19 @@ class Emitter {
       FR frKey,
       FR frValue,
       const char *name,
-      void (*shImpl)(
-          SHRuntime *shr,
-          SHLegacyValue *target,
-          SHLegacyValue *key,
-          SHLegacyValue *value),
-      const char *shImplName);
+      bool strict);
+
+  /// Split out of getByVal(): the full tier-selection sequence, mirroring
+  /// putByValImpl() -- the evidence-driven typed-array tier first (kind
+  /// miss chains into the next tier), then the unconditional JSArray
+  /// tier, then the indirect recording helper call as the shared slow
+  /// path. The result lands in the same register on every path.
+  void getByValImpl(FR frRes, FR frSource, FR frKey);
 
   class GetByIdImpl;
+  /// Emit a GetById-style read through the read property cache.
+  /// \param recording true for the GetById family: record shapes through
+  ///   the site's helper slot.
   void getByIdImpl(
       FR frRes,
       SHSymbolID symID,
@@ -1331,7 +1525,8 @@ class Emitter {
           const SHLegacyValue *source,
           SHSymbolID symID,
           SHReadPropertyCacheEntry *propCacheEntry),
-      const char *shImplName);
+      const char *shImplName,
+      bool recording);
 
   void putByIdImpl(
       FR frTarget,
@@ -1340,6 +1535,743 @@ class Emitter {
       uint8_t cacheIdx,
       bool strictMode,
       bool tryProp);
+
+  /// Emit the call to the PutOwnBySlotIdx helper for \p slotIdx. \p frTarget
+  /// and \p frValue must be synced to the frame.
+  void emitPutOwnBySlotIdxCall(FR frTarget, FR frValue, uint32_t slotIdx);
+
+#if HERMES_JIT_INLINE_SAFE_STORE
+  /// Emit an inline store of \p value to the heap slot whose address is in
+  /// \p loc, performed only when the Hades write barrier for that store is
+  /// at most an append to the marker's push chunk and a card-dirty. In every
+  /// other case -- a store into the segment being compacted, a segment whose
+  /// card array is not the inline one, and, while the old generation is
+  /// being marked, an old value that is a symbol or a full push chunk --
+  /// nothing is stored and control jumps to \p slowLab, whose code is
+  /// expected to perform the store through the runtime, barrier included.
+  ///
+  /// A heap slot holds a SmallHermesValue, not a HermesValue, and under
+  /// HERMESVM_BOXED_DOUBLES the two differ. There this function encodes
+  /// \p value itself, with emit_shv_encode_or_slow(), after the structural
+  /// and barrier checks, and stores a double the encoding cannot hold inline
+  /// through a box arm: it bump-allocates a BoxedDouble in the young
+  /// generation, writes the double into it, and stores the tagged
+  /// compressed pointer. The box arm's only decline is a full young
+  /// generation, taken before anything is published or stored, through an
+  /// out-of-line block that counts it (JitCounter::NumStoreBoxFallbacks)
+  /// under -Xjit-emit-counters. In the default heap-value mode a slot holds
+  /// the HermesValue itself, nothing is encoded, and the caller passes
+  /// \p value as \p shv.
+  ///
+  /// The card decision for an inline-encoded value is phrased in terms of
+  /// the ORIGINAL 64-bit \p value: the two agree on which values are
+  /// pointers, and a HermesValue carries its pointer uncompressed, which is
+  /// what the segment compare needs. A box is young by construction, so the
+  /// box arm dirties an old target's card unconditionally.
+  ///
+  /// The emitted predicate mirrors HadesGC::writeBarrier() and
+  /// HadesGC::relocationWriteBarrier() exactly:
+  ///
+  ///     segLoc = loc & ~(kSegmentUnitSize-1)
+  ///     if (segLoc == runtime.heap_.youngGen_.lowLim_)  // young target:
+  ///       goto store                                    //   no barrier
+  ///     if (segLoc's size != 1 unit)           goto slow
+  ///     if (segLoc == compactee start)         goto slow  // a store into
+  ///     if (runtime.heap_.ogMarkingBarriers_) {           //   the compactee
+  ///       old = *loc                                      // snapshot barrier
+  ///       if (old is a symbol)                 goto slow
+  ///       if (old is a pointer && old's segment != youngGen lowLim) {
+  ///         if (barrierChunkIndex_ == kBarrierChunkSize)  goto slow
+  ///         barrierPushChunk_[barrierChunkIndex_++] = old
+  ///       }
+  ///     }
+  ///   store:
+  ///     shv = encode(value)            // boxed doubles; a box: goto box
+  ///     *loc = shv
+  ///     if (segLoc == youngGen lowLim)  goto done         // young: no card
+  ///     if (value is a pointer) {
+  ///       segVal = value.ptr & ~(kSegmentUnitSize-1)
+  ///       if (segVal == youngGen lowLim || segVal == compactee start)
+  ///         segLoc[(loc - segLoc) >> kLogCardSize] = CardStatus::Dirty
+  ///     }
+  ///     goto done
+  ///   box:                             // boxed doubles only
+  ///     cell = bump-allocate a BoxedDouble    // young gen full: goto slow
+  ///     cell->value_ = value
+  ///     *loc = compress(cell) | Tag::BoxedDouble
+  ///     if (segLoc != youngGen lowLim)
+  ///       segLoc[(loc - segLoc) >> kLogCardSize] = CardStatus::Dirty
+  ///   done:
+  ///
+  /// The snapshot barrier reads the OLD contents of the slot, so it precedes
+  /// the store. It is HadesGC::snapshotWriteBarrierInternal() with
+  /// barrierEnqueue()'s append, in a thunk the function's store sites call
+  /// (emitSnapshotBarrierCall()); a symbol and a full chunk decline before
+  /// anything is written. With no compactee the compactee start
+  /// holds kHadesNoCompactee, which is no segment's start, so neither
+  /// compare against it matches. In the default heap-value mode nothing
+  /// declines after the snapshot. Under boxed doubles the encode's own
+  /// rejection and a full young generation still can; the helper then
+  /// appends the same cell again, and the marker marks it once. Every
+  /// decline precedes the slot store and the publication of a successful
+  /// box allocation, so a box is never allocated and then abandoned.
+  ///
+  /// PRECONDITION on \p loc: it must lie within the first kSegmentUnitSize
+  /// bytes of its segment. Everything here derives the segment start as
+  /// `loc & ~(kSegmentUnitSize-1)`, which is the true start only under that
+  /// bound: a JumboHeapSegment is aligned to kSegmentUnitSize but is N units
+  /// long, so for a \p loc further in, that mask yields the start of a later
+  /// unit, and the segment-size test below then reads object payload instead
+  /// of SHSegmentInfo. Should those bytes happen to hold a 1, the guard
+  /// passes and the card-dirty store writes a byte into the cell's own data
+  /// while the real, out-of-line card stays clean -- a missed old-to-young
+  /// root. Callers are responsible for the bound:
+  ///  - PutById: WritePropertyCacheEntry::kMaxSlot is 0xff, which puts \p loc
+  ///    at most ~2KB past a cell head, and every cell head lives in the first
+  ///    unit of its segment (see the AlignedHeapSegment class comment).
+  ///  - Array element stores must gate on the storage cell's size; a large
+  ///    array's indexed storage genuinely is a jumbo cell.
+  ///
+  /// Note the asymmetry that makes this bound load-bearing: the runtime's
+  /// large-object barrier derives the segment start from the OWNING CELL
+  /// (AlignedHeapSegment::dirtyCardForAddressInLargeObj takes owningObj),
+  /// whereas this code derives it from \p loc. The two coincide only while
+  /// \p loc is in the same unit as the cell head.
+  ///
+  /// Given the bound, the segment-size test is what makes the card math
+  /// valid: only a segment exactly one unit long keeps its card status array
+  /// inline at offset 0, which is what the card-dirty store assumes. A jumbo
+  /// segment holds that array out of line, so its stores go to the helper.
+  ///
+  /// \param loc address of the slot; preserved.
+  /// \param shv (default heap-value mode only) the value to store, which is
+  ///   \p value: there a slot holds the HermesValue itself.
+  /// \param value the original 64-bit HermesValue; preserved.
+  /// \param t1 scratch, clobbered. Must differ from \p loc and \p value.
+  /// \param t2 scratch, clobbered. Must differ from \p loc and \p value.
+  /// \param t3 (boxed doubles only) scratch, clobbered: the encode's
+  ///   temporary and the box allocation's second one. Must differ from
+  ///   \p loc, \p value, \p t1 and \p t2.
+  /// \param boxCounter (boxed doubles only) the counter the box arm
+  ///   increments after its store under -Xjit-emit-counters.
+  /// \param fullCounter (boxed doubles only) the counter of box allocations
+  ///   that found the young generation full, under -Xjit-emit-counters.
+  /// \param slowLab where to jump when the store was NOT performed.
+  ///
+  /// NZCV is clobbered, and so are xScratch, xScratch2 and x30: unlike
+  /// x86-64, which compares against memory directly, arm64 has to load each
+  /// of the runtime words it tests into a register, and no temporary is
+  /// free to be it -- \p t1 holds the segment start the card store indexes
+  /// off, and \p t2 and \p t3 belong to the encode and the box arm -- and
+  /// the snapshot barrier's thunk takes the slot's contents in xScratch and
+  /// works in xScratch2. In the default heap-value mode nothing else is
+  /// touched and no runtime call is emitted, so no register needs to be
+  /// synced or freed around it. Under boxed doubles the same holds except
+  /// in ASan builds, where the box allocation calls
+  /// __asan_unpoison_memory_region with x0-x15 saved around it
+  /// (bumpAllocAndUnpoison()): no live value may be held in a vector temp
+  /// across this function.
+  ///
+  /// emitSafeStoreHVOrSlow() is the same store into a slot that holds a
+  /// whole HermesValue in every heap-value mode, such as an Environment's;
+  /// in the default mode emitSafeStoreOrSlow() is that function.
+  void emitSafeStoreHVOrSlow(
+      const a64::GpX &loc,
+      const a64::GpX &value,
+      const a64::GpX &t1,
+      const a64::GpX &t2,
+      const asmjit::Label &slowLab);
+
+  /// Emit an inline store of \p value to the object slot at \p loc when
+  /// the slot is in the young generation, where a store needs no write
+  /// barrier; a slot anywhere else jumps to \p slowLab with nothing stored.
+  /// For a target that was just allocated, such as PutOwnBySlotIdx's. The
+  /// parameters are emitSafeStoreOrSlow()'s, and so is what is clobbered;
+  /// under boxed doubles it encodes \p value and boxes a double the same
+  /// way.
+#ifdef HERMESVM_BOXED_DOUBLES
+  void emitYoungStoreOrSlow(
+      const a64::GpX &loc,
+      const a64::GpX &value,
+      const a64::GpX &t1,
+      const a64::GpX &t2,
+      const a64::GpX &t3,
+      JitCounter boxCounter,
+      const asmjit::Label &slowLab,
+      JitCounter fullCounter);
+
+  /// Emit the box arm of the two functions above: bump-allocate a
+  /// BoxedDouble in the young generation, write \p value into it and store
+  /// the tagged pointer into the slot at \p loc. A full young generation
+  /// jumps to \p fullLab before anything is published or stored. \p t2 is
+  /// the cell, \p t1 and \p t3 the allocation's temporaries; see
+  /// allocInYoung() for what else is clobbered.
+  void emitBoxDoubleAndStore(
+      const a64::GpX &loc,
+      const a64::GpX &value,
+      const a64::GpX &t1,
+      const a64::GpX &t2,
+      const a64::GpX &t3,
+      JitCounter boxCounter,
+      const asmjit::Label &fullLab);
+#else
+  void emitYoungStoreOrSlow(
+      const a64::GpX &loc,
+      const a64::GpX &value,
+      const a64::GpX &t1,
+      const asmjit::Label &slowLab);
+#endif
+
+  /// Emit the test that the slot at \p loc is in the young generation,
+  /// where a store needs no write barrier: a slot anywhere else jumps to
+  /// \p slowLab. \p t1 is clobbered, and so are the flags and xScratch.
+  void emitYoungTargetOrSlow(
+      const a64::GpX &loc,
+      const a64::GpX &t1,
+      const asmjit::Label &slowLab);
+
+  /// Emit an inline store of \p value, which is not a pointer, into the
+  /// slot at \p loc, which holds a whole HermesValue in every heap-value
+  /// mode. Such a store needs no card, so it needs no barrier at all unless
+  /// the old generation is being marked and the slot holds a symbol or a
+  /// pointer: that case jumps to \p slowLab with nothing stored. xScratch
+  /// and the flags are clobbered.
+  void emitNonPointerStoreOrSlow(
+      const a64::GpX &loc,
+      const a64::GpX &value,
+      const asmjit::Label &slowLab);
+
+  /// Emit a store of \p value into the slot at \p loc, which holds a whole
+  /// HermesValue in every heap-value mode and belongs to a cell that is
+  /// not a large one, such as an Environment: a call to the function's
+  /// store thunk, emitted once after the slow paths by emitStoreHVThunk().
+  /// The thunk is emitSafeStoreHVOrSlow(), and what that declines it hands
+  /// to _jit_store_hv_slot(), so the store always happens.
+  ///
+  /// For a site at which every FR is synced and no temp is live: the thunk
+  /// clobbers the temps, and its runtime call everything a call does. The
+  /// runtime function neither allocates nor throws.
+  void emitStoreHVThunkCall(const a64::GpX &loc, const a64::GpX &value);
+
+  /// Emit the store thunk, if a store site called it. In: xScratch, the slot's
+  /// address; xScratch2, the value.
+  void emitStoreHVThunk();
+
+  /// Emit the cached property add of a PutById site: a call to the
+  /// function's add thunk, emitted once after the slow paths by
+  /// emitPutByIdAddThunk(), and a branch to \p helperLab if it declines,
+  /// with nothing changed. Falling through means the property was added.
+  ///
+  /// The thunk does what _jit_put_by_id() does on a hit of the site's
+  /// AddPropertyCacheEntry: the object's class is the entry's start class,
+  /// the result class is still alive, and the parent cache epoch and the
+  /// parent are the ones the entry recorded. It handles the case that
+  /// needs neither a write barrier nor a larger property storage: a young
+  /// object, a start class not cached by epoch (JSObject::updateClass()
+  /// bumps the epoch for one), and a slot that is direct or within the
+  /// capacity of a young property storage. While the old generation is
+  /// being marked it runs the weak read barrier of the result class itself.
+  /// Under boxed doubles it boxes a double that needs it in the young
+  /// generation, and declines when that is full.
+  ///
+  /// For a site at which every FR is synced and no temp is live: the thunk
+  /// uses the temps, xScratch, xScratch2 and x30.
+  /// \param objPtr the object, as a pointer.
+  /// \param value the value, as a HermesValue.
+  /// \param cacheIdx the site's write cache index.
+  void emitPutByIdAddThunkCall(
+      const a64::GpX &objPtr,
+      const a64::GpX &value,
+      uint8_t cacheIdx,
+      const asmjit::Label &helperLab);
+
+  /// Emit the PutById add thunk, if a site called it. In: xScratch, the
+  /// object; xScratch2, the value; x0, the byte offset of the site's entry
+  /// in the write property cache. Out: Z set if the property was added,
+  /// clear to decline.
+  void emitPutByIdAddThunk();
+
+  /// Emit the snapshot write barrier for a store into the slot at \p loc,
+  /// HadesGC::snapshotWriteBarrierInternal(): the slot's contents, if they
+  /// are a pointer to a cell outside the young generation, are appended to
+  /// the marker's push chunk, as HadesGC::barrierEnqueue() does. Contents
+  /// that are a symbol, and a full chunk, jump to \p slowLab with nothing
+  /// written. To be emitted only on a path where the OG marking barriers
+  /// are on.
+  ///
+  /// The work is in a thunk that the function's store sites share, emitted
+  /// once after the slow paths by emitSnapshotBarrierThunks(): the site
+  /// loads the slot into xScratch, jumps to \p skipLab if its contents are
+  /// a number, undefined, null or a boolean, which need no barrier, and
+  /// otherwise calls the thunk and branches on its answer. The thunk
+  /// preserves every allocatable register.
+  /// xScratch, xScratch2, x30 and NZCV are clobbered.
+  /// \param slotIsSHV whether the slot holds a SmallHermesValue rather than
+  ///   a HermesValue. The two differ only under boxed doubles.
+  void emitSnapshotBarrierCall(
+      const a64::GpX &loc,
+      bool slotIsSHV,
+      const asmjit::Label &skipLab,
+      const asmjit::Label &slowLab);
+
+  /// Emit the body of a snapshot barrier thunk. In: xScratch, the slot's
+  /// contents. Out: Z set to store, clear to decline.
+  void emitSnapshotBarrierThunk(bool slotIsSHV);
+
+  /// Emit the snapshot barrier thunks this function's store sites called.
+  void emitSnapshotBarrierThunks();
+
+#ifdef HERMESVM_BOXED_DOUBLES
+  void emitSafeStoreOrSlow(
+      const a64::GpX &loc,
+      const a64::GpX &value,
+      const a64::GpX &t1,
+      const a64::GpX &t2,
+      const a64::GpX &t3,
+      JitCounter boxCounter,
+      const asmjit::Label &slowLab,
+      JitCounter fullCounter = JitCounter::NumStoreBoxFallbacks);
+#else
+  void emitSafeStoreOrSlow(
+      const a64::GpX &loc,
+      const a64::GpX &shv,
+      const a64::GpX &value,
+      const a64::GpX &t1,
+      const a64::GpX &t2,
+      const asmjit::Label &slowLab);
+#endif
+
+  /// Emit the PutById inline tiers, each followed by the same inline store
+  /// through emitSafeStoreOrSlow():
+  ///  - the specialization, when \p clazzID is non-zero: a guard that the
+  ///    target is an object of the hidden class the write cache recorded at
+  ///    compile time, storing into the slot it recorded;
+  ///  - the write cache tier: a guard that the target's class is the one in
+  ///    the site's write cache entry when the store runs, storing into the
+  ///    slot the entry names. It serves a site whose class changed after
+  ///    the compile.
+  /// Falling through means the store is done; a target that is not an
+  /// object, a class neither tier matches, and a store the barrier
+  /// predicate declines all jump to \p helperLab.
+  ///
+  /// On entry \p frTarget and \p frValue must already be synced to the frame,
+  /// because \p helperLab reads them from there. On return every temp this
+  /// used is free again and no FR is registered in one, so the helper call
+  /// that follows is safe (see the free-after-call invariant in doc/JIT.md).
+  ///
+  /// \param clazzID the lazy JIT id of the cached hidden class, or 0 when
+  ///   there is none to specialize on: \p addSite must then be set.
+  /// \param slot the cached slot index; unused when \p clazzID is 0.
+  /// \param cacheIdx the site's write cache index; must not be
+  ///   PROPERTY_CACHING_DISABLED.
+  /// \param addSite whether the site has cached a property add. A class
+  ///   that no tier matches then goes to the add thunk
+  ///   (emitPutByIdAddThunkCall()) before \p helperLab, and with a zero
+  ///   \p clazzID the add is all that is emitted.
+  void emitPutByIdInlineTier(
+      FR frTarget,
+      FR frValue,
+      uint16_t clazzID,
+      SlotIndex slot,
+      uint8_t cacheIdx,
+      bool addSite,
+      const asmjit::Label &helperLab);
+
+  /// Emit the PutByVal inline fast array store: a chain of guards that the
+  /// target is a fast JSArray and the key an existing element of it,
+  /// followed by an inline store into that element through
+  /// emitSafeStoreOrSlow(). Falling through means the store is done; every
+  /// guard that fails jumps to \p helperLab.
+  ///
+  /// The guards replicate, one for one, the fast path
+  /// putByValWithReceiver_RJS() takes in StaticH.cpp -- which is itself
+  /// JSObject::putComputedWithReceiver_RJS()'s first branch. Anything the
+  /// runtime would not have handled there is declined:
+  ///   - the target is an object;
+  ///   - of CellKind JSArray exactly, which is what pins haveOwnIndexed()
+  ///     and setOwnIndexed() to ArrayImpl's implementations (Arguments,
+  ///     FastArray, JSTypedArray and friends have their own);
+  ///   - hasFastIndexProperties() holds and the class is not frozen, the
+  ///     latter because ArrayImpl::_setOwnIndexedImpl() refuses a frozen
+  ///     array and freezing does not make the index properties slow;
+  ///   - the key is a double that converts to a uint32 and back unchanged
+  ///     and is not 0xFFFFFFFF -- exactly toArrayIndexFastPath();
+  ///   - `index - beginIndex_ < elemCount_` unsigned, the storage range test
+  ///     of _haveOwnIndexedImpl() and of _setOwnIndexedImpl()'s in-range
+  ///     branch;
+  ///   - the element is not a hole. _haveOwnIndexedImpl() reports false for
+  ///     an `empty` element, so a write to a hole is NOT a fast-path write:
+  ///     the runtime resolves the property normally and may find a setter on
+  ///     the prototype chain.
+  /// The receiver-equals-target test of putByValWithReceiver_RJS() needs no
+  /// code: PutByVal passes the target as the receiver.
+  ///
+  /// One further guard has no counterpart in the runtime and exists only for
+  /// emitSafeStoreOrSlow()'s precondition: the indexed storage cell's
+  /// allocated size must be at most RuntimeOffsets::kMaxInlineStorage, which
+  /// is what proves the cell -- and therefore the element address -- lies in
+  /// a one-unit FixedSizeHeapSegment. A large array's indexed storage
+  /// genuinely is a multi-unit jumbo cell whose card status array is out of
+  /// line, and for an element more than one unit into it the predicate's own
+  /// segment-size test would read object payload instead of SHSegmentInfo.
+  ///
+  /// On entry all three operands must already be synced to the frame,
+  /// because \p helperLab reads them from there. On return every temp this
+  /// used is free again and no FR is registered in one, so the helper call
+  /// that follows is safe (see the free-after-call invariant in doc/JIT.md).
+  ///
+  /// \param targetKnownObject true when an earlier tier at this site has
+  ///   already proved the target an object, in which case the object check
+  ///   below is skipped. Everything else is still emitted: this tier derives
+  ///   its own object pointer and re-reads the cell kind.
+  void emitPutByValFastArrayTier(
+      FR frTarget,
+      FR frKey,
+      FR frValue,
+      const asmjit::Label &helperLab,
+      bool targetKnownObject);
+#endif // HERMES_JIT_INLINE_SAFE_STORE
+
+  /// Emit the inline typed-array store tier specialized for exactly \p kind.
+  /// A kind mismatch on an object target branches to \p kindMissLab (the
+  /// JSArray tier at duo sites, else the helper); every other guard declines
+  /// to \p helperLab, whose helper call preserves exact JS semantics and
+  /// keeps recording. Emits no write barrier: typed-array storage holds no
+  /// GC pointers, so unlike the fast array tier this one is not gated on
+  /// HERMES_JIT_INLINE_SAFE_STORE and exists under every GC.
+  ///
+  /// The guards, in emission order (which is not the spec's listing order --
+  /// the object and kind checks come first so that a duo site's non-number
+  /// stores reach the JSArray tier rather than the helper):
+  ///   - the target is an object of CellKind \p kind exactly;
+  ///   - hasFastIndexProperties() holds and the class is not frozen, the
+  ///     same masked compare the fast array tier emits: an out-of-range
+  ///     defineProperty gives the class index-like properties, and a frozen
+  ///     typed array must throw on a strict store rather than be written;
+  ///   - the value is a number that the element type can hold without a
+  ///     helper -- see the conversion comments at the emission site;
+  ///   - the key is a double that converts to a uint32 and back unchanged,
+  ///     exactly emit_double_is_uint32() as in the fast array tier;
+  ///   - the index is below length_;
+  ///   - the buffer is attached, i.e. its data_ is non-null.
+  ///
+  /// On entry all three operands must already be synced to the frame,
+  /// because \p helperLab and \p kindMissLab read them from there. On return
+  /// every temp this used is free again and no FR is registered in one, so
+  /// the helper call that follows is safe (see the free-after-call invariant
+  /// in doc/JIT.md).
+  void emitPutByValTypedArrayTier(
+      FR frTarget,
+      FR frKey,
+      FR frValue,
+      CellKind kind,
+      const asmjit::Label &kindMissLab,
+      const asmjit::Label &helperLab);
+
+  /// The register assignment the inline GetByVal tiers run on. It is made
+  /// ONCE, by getByValImpl(), and handed to every tier, for two reasons:
+  /// the tiers must agree on which register the result lands in (they are
+  /// alternatives reached by a chain of kind guards, and the shared slow
+  /// path and the frame update that follow them name one register), and
+  /// the source and the key are loaded once for the whole chain rather
+  /// than reloaded per tier. Contrast the PutByVal tiers, which each own
+  /// their prologue: a store has no result register to agree on.
+  ///
+  /// Every field is a temp the caller has ALREADY released back to the
+  /// allocator (see getByValImpl()), so a tier may clobber any of them
+  /// freely -- except that \c source and \c key must survive a tier that
+  /// declines, because the next tier in the chain reads them, and \c res
+  /// must be written LAST, since it may alias \c loc or \c idx.
+  struct GetByValRegs {
+    /// The source operand, as a raw HermesValue.
+    a64::GpX source;
+    /// The key operand, as the raw 64 bits of the double it has to be.
+    a64::VecD key;
+    /// Scratch: the object pointer, then the storage or buffer, then the
+    /// element base address.
+    a64::GpX loc;
+    /// Scratch: the key converted to a uint32 element index, zero-extended
+    /// so its W view is directly usable as a UXTW-scaled index.
+    a64::GpX idx;
+    /// General scratch.
+    a64::GpX temp1;
+    /// Scratch for the key conversion's round trip.
+    a64::VecD keyTmp;
+    /// Scratch holding the typed-array element as a double. Invalid unless
+    /// a typed-array tier is emitted at this site.
+    a64::VecD valTmp;
+    /// Where the result HermesValue must land, on every path.
+    a64::GpX res;
+  };
+
+  /// Emit the GetByVal inline fast array load: a chain of guards that the
+  /// source is a fast JSArray and the key an existing, non-hole element of
+  /// it, followed by an inline unbox of that element's SmallHermesValue
+  /// into \c regs.res. Falling through means the load is done and
+  /// \c regs.res holds it; every guard that fails jumps to \p helperLab,
+  /// whose helper call resolves the read exactly (the prototype chain may
+  /// carry the answer).
+  ///
+  /// Unconditional: this tier is emitted at every GetByVal site, in every
+  /// version, on every build configuration and every GC/heap-value mode --
+  /// unlike emitPutByValFastArrayTier() it needs no
+  /// HERMES_JIT_INLINE_SAFE_STORE gate, because a load takes no write
+  /// barrier. Nothing observes its hits, so it is a static prior rather
+  /// than an evidence-driven decision.
+  ///
+  /// The guards mirror ArrayImpl::at() (JSArray.h) and
+  /// tryFastGetComputedNoAlloc()'s JSArray branch (JSObject-inline.h),
+  /// reusing emitPutByValFastArrayTier()'s object/kind/key-conversion
+  /// sequence VERBATIM but dropping everything that exists only for the
+  /// store side:
+  ///   - the source is an object (unless \p sourceKnownObject);
+  ///   - of CellKind JSArray exactly -- the same narrower-than-ArrayImpl
+  ///     guard the put tier uses, which is why an Arguments object (a
+  ///     different CellKind that shares ArrayImpl's storage layout)
+  ///     declines here instead of being read inline;
+  ///   - NO flags_.fastIndexProperties/frozen check: unlike the store side,
+  ///     the read side needs none. tryFastGetComputedNoAlloc()'s own
+  ///     comment explains why -- "We don't need to check for fast index
+  ///     properties here, because if there are non-fast ones, the
+  ///     corresponding slot will be empty" -- so the empty check below
+  ///     already subsumes it;
+  ///   - the key is a double that converts to a uint32 and back unchanged
+  ///     and is not 0xFFFFFFFF -- exactly toArrayIndexFastPath(), the put
+  ///     tier's own key-conversion sequence, unchanged;
+  ///   - `index - beginIndex_ < elemCount_` unsigned, ArrayImpl::at()'s
+  ///     range test. Out of range is a DECLINE to \p helperLab, not an
+  ///     inline `undefined`: the prototype chain may carry indexed
+  ///     properties at that index, so only the full path can answer;
+  ///   - the loaded SmallHermesValue element is not `empty` (a hole):
+  ///     ArrayImpl::at() returns `empty` for one, and a hole read must
+  ///     resolve through the prototype chain (a data property or an
+  ///     accessor may live there), so it is also a decline, not
+  ///     `undefined`.
+  ///
+  /// The one guard emitPutByValFastArrayTier() has that this omits besides
+  /// the flags check: the "not a jumbo cell" size gate. That guard exists
+  /// solely to satisfy emitSafeStoreOrSlow()'s precondition on the write
+  /// barrier's card math; a load touches no card and needs no such bound.
+  ///
+  /// \param sourceKnownObject true when an earlier tier at this site has
+  ///   already proved the source an object, in which case the object check
+  ///   is skipped. Everything else is still emitted: this tier derives its
+  ///   own object pointer and re-reads the cell kind.
+  ///
+  /// On entry the source and the key must already be synced to the frame,
+  /// because \p helperLab reads them from there, and they must be live in
+  /// \c regs.source and \c regs.key. This emits no register-allocator
+  /// bookkeeping at all -- getByValImpl() has already left the allocator
+  /// in the state the shared helper call needs.
+  void emitGetByValFastArrayTier(
+      const GetByValRegs &regs,
+      const asmjit::Label &helperLab,
+      bool sourceKnownObject);
+
+  /// Emit the inline typed-array load tier specialized for exactly \p kind,
+  /// the load-side sibling of emitPutByValTypedArrayTier(). A kind mismatch
+  /// on an object source branches to \p kindMissLab (the JSArray tier,
+  /// which is always emitted after this one); a non-object source or a key
+  /// that is not an exact uint32 declines to \p helperLab.
+  ///
+  /// Semantics authority: tryFastGetComputedNoAlloc()'s typed-array branch
+  /// (JSObject-inline.h). Two differences from the store tier follow from
+  /// it, and both are load-side ONLY:
+  ///   - NO object-flags check. The read path tests neither
+  ///     fastIndexProperties nor frozen for a typed array: an element read
+  ///     is answered by length and attachedness alone, so a tier that
+  ///     checked the flags would decline where the interpreter does not.
+  ///   - An out-of-bounds index, and a detached buffer, are NOT declines.
+  ///     Both read as `undefined`, so both branch to this tier's own inline
+  ///     `undefined`, never to the helper -- which also means they record
+  ///     nothing, and rightly so: the site's shape at that point IS the
+  ///     specialized kind, and there is nothing left to learn.
+  ///
+  /// The element is loaded, widened to a double per \p kind, and encoded as
+  /// a number HermesValue. For the two float kinds the widened value is
+  /// NaN-canonicalized first: a raw f32/f64 element may hold ANY NaN bit
+  /// pattern, including one that aliases the NaN-box tag space, and
+  /// encoding that verbatim would forge a non-number HermesValue. The
+  /// integer kinds always produce a finite double and skip it.
+  ///
+  /// On entry the source and the key must already be synced to the frame,
+  /// because \p helperLab reads them from there, and they must be live in
+  /// \c regs.source and \c regs.key. \c regs.valTmp must be valid. Like the
+  /// fast array tier, this emits no register-allocator bookkeeping.
+  void emitGetByValTypedArrayTier(
+      const GetByValRegs &regs,
+      CellKind kind,
+      const asmjit::Label &kindMissLab,
+      const asmjit::Label &helperLab);
+
+  /// Emit the per-kind element access of an inline typed-array load: the
+  /// sized load of one element of \p kind, its widening to a double, the
+  /// NaN canonicalization the two float kinds need, and the encode of the
+  /// result as a number HermesValue in \p xRes. Every path ends in a jump
+  /// to \p doneLab, so nothing falls out of this.
+  ///
+  /// \p elemBase is the address of the element to load, in one of the two
+  /// natural AArch64 addressing forms: a base register plus a W index
+  /// register extended with `uxtw #logWidth` (an ELEMENT index, which the
+  /// Mem itself scales -- there is no separate scaled add here), or a base
+  /// register plus a scaled unsigned immediate. The caller builds it,
+  /// because only the caller knows which form its index is; this asserts
+  /// that whichever form arrived is the one \p kind's width can encode.
+  ///
+  /// This is the tail shared by the typed-array load tiers; everything
+  /// before it -- the guards, the bounds check, and the materialization of
+  /// \p elemBase -- belongs to the individual tier, as does the
+  /// `undefined` block \p doneLab's binding follows.
+  ///
+  /// Allocates nothing: \p xRes, \p xTemp1 and \p dValTmp are all chosen by
+  /// the tier's caller, which must have finished its register-allocator
+  /// bookkeeping before any of the chain was emitted.
+  void emitTypedArrayElementLoad(
+      CellKind kind,
+      const a64::Mem &elemBase,
+      const a64::GpX &xRes,
+      const a64::GpX &xTemp1,
+      const a64::VecD &dValTmp,
+      const asmjit::Label &doneLab);
+
+  /// The register assignment the inline GetByIndex tiers run on -- the
+  /// GetByValRegs of the constant-key opcode. It is made ONCE, by
+  /// getByIndexImpl(), and handed to every tier, for the same two reasons
+  /// GetByValRegs exists: the tiers must agree on which register the
+  /// result lands in, and the source is loaded once for the whole chain.
+  /// There is no \c key/\c keyTmp pair: the key is an emit-time uint8
+  /// constant, never a frame value, so there is nothing to load or
+  /// convert. The typed-array tier reuses \c loc/\c temp1/\c res exactly
+  /// as GetByValRegs's typed-array tier does, plus its own \c valTmp; it
+  /// has no use for \c idx at all, since the constant element index is
+  /// folded into the element access's displacement.
+  ///
+  /// Every field is a temp the caller has ALREADY released back to the
+  /// allocator (see getByIndexImpl()), so a tier may clobber any of them
+  /// freely -- except that \c source must survive a tier that declines,
+  /// because the next tier in the chain reads it, and \c res must be
+  /// written LAST, since it may alias \c loc or \c idx.
+  struct GetByIndexRegs {
+    /// The source operand, as a raw HermesValue.
+    a64::GpX source;
+    /// Scratch: the object pointer, then the storage or buffer, then the
+    /// element base address.
+    a64::GpX loc;
+    /// Scratch: the constant key K, then K's storage-relative index
+    /// (K - beginIndex_), zero-extended so its X view is directly usable
+    /// as a scaled 64-bit index.
+    a64::GpX idx;
+    /// General scratch.
+    a64::GpX temp1;
+    /// Scratch holding the typed-array element as a double. Invalid unless
+    /// a typed-array tier is emitted at this site.
+    a64::VecD valTmp;
+    /// Where the result HermesValue must land, on every path.
+    a64::GpX res;
+  };
+
+  /// Emit the GetByIndex inline fast array load: the constant-key twin of
+  /// emitGetByValFastArrayTier(), reusing its object/kind guard and its
+  /// hole-check/unbox tail verbatim but replacing the key-conversion block
+  /// with nothing (K is an emit-time constant) and its range test with the
+  /// constant-K begin-relative form. Falling through means the load is
+  /// done and \c regs.res holds it; every guard that fails jumps to
+  /// \p helperLab, whose helper call resolves the read exactly (the
+  /// prototype chain may carry the answer).
+  ///
+  /// Unconditional, for the same reason as emitGetByValFastArrayTier(): a
+  /// load takes no write barrier, so this needs no
+  /// HERMES_JIT_INLINE_SAFE_STORE gate and is emitted at every GetByIndex
+  /// site, in every version, under every GC/heap-value mode.
+  ///
+  /// The guards mirror ArrayImpl::at() (JSArray.h) and
+  /// tryFastGetComputedNoAlloc()'s JSArray branch (JSObject-inline.h),
+  /// exactly as emitGetByValFastArrayTier()'s doc comment describes, with
+  /// one storage-layout correction the constant key does NOT remove: K
+  /// being constant does not make the storage offset constant, because the
+  /// stored fields are \c beginIndex_ and \c elemCount_ (JSArray.h) and a
+  /// first indexed write can set \c beginIndex_ to any index
+  /// (JSArray.cpp). The range test is therefore still
+  /// `K - beginIndex_ < elemCount_` unsigned -- one comparison that covers
+  /// both `K < beginIndex_` (via unsigned wrap) and
+  /// `K >= beginIndex_ + elemCount_` -- emitted as
+  /// `mov wIdx, #K`, `ldr wTemp1, [loc, #beginIndex_]`,
+  /// `sub wIdx, wIdx, wTemp1`, `ldr wTemp1, [loc, #elemCount_]`,
+  /// `cmp wIdx, wTemp1`, `b.hs helperLab`. Out of range is a DECLINE, not
+  /// `undefined`, and so is a hole (an `empty` slot), exactly as on the
+  /// ByVal side.
+  ///
+  /// \param sourceKnownObject true when an earlier tier at this site -- a
+  ///   typed-array tier, at a site that earned one -- has already proved
+  ///   the source an object, in which case the object check is skipped.
+  ///
+  /// On entry the source must already be synced to the frame, because
+  /// \p helperLab reads it from there, and it must be live in
+  /// \c regs.source. This emits no register-allocator bookkeeping at all
+  /// -- getByIndexImpl() has already left the allocator in the state the
+  /// shared helper call needs.
+  void emitGetByIndexFastArrayTier(
+      const GetByIndexRegs &regs,
+      uint32_t key,
+      const asmjit::Label &helperLab,
+      bool sourceKnownObject);
+
+  /// Emit the inline typed-array load tier of GetByIndex, specialized for
+  /// exactly \p kind at the emit-time constant index \p key -- the
+  /// constant-key twin of emitGetByValTypedArrayTier(). A kind mismatch on
+  /// an object source branches to \p kindMissLab (the JSArray tier, which
+  /// is always emitted after this one); a non-object source declines to
+  /// \p helperLab. There is nothing else left to decline: with the key a
+  /// constant there is no key conversion and so no parity exit.
+  ///
+  /// Semantics authority, and the two load-side-only differences from the
+  /// store tier (no object-flags check; an out-of-bounds index and a
+  /// detached buffer are inline `undefined` rather than declines, and
+  /// therefore record nothing), are exactly as
+  /// emitGetByValTypedArrayTier()'s doc comment describes.
+  ///
+  /// Two things differ from that tier, both consequences of the constant
+  /// key:
+  ///   - the bounds test compares the length field against Imm(K)
+  ///     DIRECTLY -- `ldr wTemp1, [loc, #length_]`, `cmp wTemp1, #K`,
+  ///     `b.ls undefined` -- the reverse operand order of the ByVal tier's
+  ///     `cmp idx, length_` / `b.hs`, and therefore the reverse condition.
+  ///     Both accept STRICTLY: `b.ls` is taken when `length_ <= K`, i.e.
+  ///     exactly when K is NOT a valid index. K is a uint8, so it is
+  ///     always an `cmp` immediate;
+  ///   - the shared element-load tail is handed the IMMEDIATE addressing
+  ///     form -- the `data_ + offset_` base register plus a
+  ///     `K * elementWidth` scaled unsigned displacement, and NO index
+  ///     register -- rather than the UXTW base+index form. The product is
+  ///     at most 255 * 8 = 2040, which is inside every width's scaled
+  ///     12-bit range.
+  ///
+  /// On entry the source must already be synced to the frame, because
+  /// \p helperLab reads it from there, and it must be live in
+  /// \c regs.source. \c regs.valTmp must be valid. Like the fast array
+  /// tier, this emits no register-allocator bookkeeping.
+  void emitGetByIndexTypedArrayTier(
+      const GetByIndexRegs &regs,
+      uint32_t key,
+      CellKind kind,
+      const asmjit::Label &kindMissLab,
+      const asmjit::Label &helperLab);
+
+  /// Split out of getByIndex(): the tier-selection sequence for the
+  /// constant-key twin of getByValImpl(), and the same shape -- the
+  /// evidence-driven typed-array tier first (its kind miss chaining into
+  /// the JSArray tier, never into the helper), the unconditional JSArray
+  /// tier second, and the per-site INDIRECT recording call to
+  /// _jit_get_by_index as the shared slow path. Registers, including the
+  /// result register, are allocated ONCE here and handed to the tiers via
+  /// GetByIndexRegs, never allocated by a tier itself.
+  ///
+  /// Tier selection reads the PRIOR version's record for this site, with
+  /// the LOAD predicate, exactly as getByValImpl() does; GetByIndex sites
+  /// join the same JitConsumerRecords::byValSites records (siteId is the
+  /// bytecode offset, and GetByIndex is a distinct opcode, so no
+  /// collision with a ByVal site is possible).
+  void getByIndexImpl(FR frRes, FR frSource, uint32_t key);
 
   void getArgumentsPropByValImpl(
       FR frRes,
@@ -1364,6 +2296,13 @@ class Emitter {
   /// \param xTemp1 is a temporary register.
   /// \param xTemp2 is a temporary register.
   /// \param slowPathLab is the label to jump to if the allocation fails.
+  ///
+  /// Precondition (ASan builds only): no live value may be held in any
+  /// vector temp, nor in xScratch (x16) or xScratch2 (x17), across this
+  /// call -- the ASan save loop pushes only the 16 GP temps (x0-x15), and the
+  /// call to __asan_unpoison_memory_region may clobber every other
+  /// caller-saved register. \p xOut, \p xTemp1, and \p xTemp2 must not be
+  /// xScratch or xScratch2 either.
   void bumpAllocAndUnpoison(
       uint32_t sz,
       const a64::GpX &xOut,
@@ -1390,6 +2329,10 @@ class Emitter {
   /// \param xTemp1 is a temporary register.
   /// \param xTemp2 is a temporary register.
   /// \param slowPathLab is the label to jump to if the allocation fails.
+  ///
+  /// Precondition (ASan builds only): same as bumpAllocAndUnpoison() -- no
+  /// live value in any vector temp, xScratch or xScratch2 across the call,
+  /// and \p xOut, \p xTemp1, \p xTemp2 must not be either scratch register.
   void allocInYoung(
       CellKind kind,
       uint32_t sz,

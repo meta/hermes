@@ -6,9 +6,15 @@
  */
 
 // RUN: %hermes -target=HBC -dump-bytecode -O %s | %FileCheck --match-full-lines %s
-function f() {}
-function foo() {
-  // Use up available registers
+// RUN: %hermes -O %s | %FileCheck --match-full-lines --check-prefix=EXEC %s
+
+var k = 0;
+function f() {
+  return ++k;
+}
+
+function foo(obj, n) {
+  // Use up available registers.
   var x001 = f(), x002 = f(), x003 = f(), x004 = f(), x005 = f(), x006 = f(),
       x007 = f(), x008 = f(), x009 = f(), x010 = f(), x011 = f(), x012 = f(),
       x013 = f(), x014 = f(), x015 = f(), x016 = f(), x017 = f(), x018 = f(),
@@ -53,43 +59,55 @@ function foo() {
       x247 = f(), x248 = f(), x249 = f(), x250 = f(), x251 = f(), x252 = f(),
       x253 = f(), x254 = f(), x255 = f(), x256 = f();
 
-
-// Now try to GetNextPName and ensure that values are spilled after.
-// This instruction is especially interesting because it's a terminator
-// with multiple branches (in IR), so we need to insert spilling code
-// in all of them while also not ruining Phi nodes.
-
-//CHECK:      {{.*}} GetNextPName {{.*}}
-//CHECK-NEXT: {{.*}} JmpUndefined {{.*}}
-  var count=0;
-  for(var arg in count) {
-    count++;
+  // GetNextPName is a terminator that writes its operands and has two
+  // successors in IR, so a spilled operand must be written back on both
+  // paths without ruining the phi nodes. The values above are used in a doubly
+  // nested loop below, so they get the low registers and the operands of
+  // GetNextPName are the ones that are spilled.
+  var keys = '';
+  // CHECK:      {{.*}} GetPNameList {{.*}}
+  // CHECK:      {{.*}} MovLong {{ *}}r0, [[SPILL:r[0-9]+]]
+  // CHECK-NEXT: {{.*}} GetNextPName {{.*}}, r0{{(,.*)?}}
+  // CHECK-NEXT: {{.*}} JmpUndefined {{ *}}[[EXIT:L[0-9]+]], {{.*}}
+  // CHECK-NEXT: {{.*}} MovLong {{ *}}[[SPILL]], r0
+  // CHECK:      [[EXIT]]:
+  // CHECK-NEXT: {{.*}} MovLong {{ *}}[[SPILL]], r0
+  for (var key in obj) {
+    keys += key;
   }
 
-  // Make sure registers are still in use
-  return x001 + x002 + x003 + x004 + x005 + x006 + x007 + x008 + x009 + x010 +
-    x011 + x012 + x013 + x014 + x015 + x016 + x017 + x018 + x019 + x020 + x021
-    + x022 + x023 + x024 + x025 + x026 + x027 + x028 + x029 + x030 + x031 +
-    x032 + x033 + x034 + x035 + x036 + x037 + x038 + x039 + x040 + x041 + x042
-    + x043 + x044 + x045 + x046 + x047 + x048 + x049 + x050 + x051 + x052 +
-    x053 + x054 + x055 + x056 + x057 + x058 + x059 + x060 + x061 + x062 + x063
-    + x064 + x065 + x066 + x067 + x068 + x069 + x070 + x071 + x072 + x073 +
-    x074 + x075 + x076 + x077 + x078 + x079 + x080 + x081 + x082 + x083 + x084
-    + x085 + x086 + x087 + x088 + x089 + x090 + x091 + x092 + x093 + x094 +
-    x095 + x096 + x097 + x098 + x099 + x100 + x101 + x102 + x103 + x104 + x105
-    + x106 + x107 + x108 + x109 + x110 + x111 + x112 + x113 + x114 + x115 +
-    x116 + x117 + x118 + x119 + x120 + x121 + x122 + x123 + x124 + x125 + x126
-    + x127 + x128 + x129 + x130 + x131 + x132 + x133 + x134 + x135 + x136 +
-    x137 + x138 + x139 + x140 + x141 + x142 + x143 + x144 + x145 + x146 + x147
-    + x148 + x149 + x150 + x151 + x152 + x153 + x154 + x155 + x156 + x157 +
-    x158 + x159 + x160 + x161 + x162 + x163 + x164 + x165 + x166 + x167 + x168
-    + x169 + x170 + x171 + x172 + x173 + x174 + x175 + x176 + x177 + x178 +
-    x179 + x180 + x181 + x182 + x183 + x184 + x185 + x186 + x187 + x188 + x189
-    + x190 + x191 + x192 + x193 + x194 + x195 + x196 + x197 + x198 + x199 +
-    x200 + x201 + x202 + x203 + x204 + x205 + x206 + x207 + x208 + x209 + x210
-    + x211 + x212 + x213 + x214 + x215 + x216 + x217 + x218 + x219 + x220 +
-    x221 + x222 + x223 + x224 + x225 + x226 + x227 + x228 + x229 + x230 + x231
-    + x232 + x233 + x234 + x235 + x236 + x237 + x238 + x239 + x240 + x241 +
-    x242 + x243 + x244 + x245 + x246 + x247 + x248 + x249 + x250 + x251 + x252
-    + x253 + x254 + x255 + x256;
+  var sum = 0;
+  for (var i = 0; i < n; ++i)
+    for (var j = 0; j < n; ++j)
+      sum += x001 + x002 + x003 + x004 + x005 + x006 + x007 + x008 + x009 + x010
+        + x011 + x012 + x013 + x014 + x015 + x016 + x017 + x018 + x019 + x020 +
+        x021 + x022 + x023 + x024 + x025 + x026 + x027 + x028 + x029 + x030 + x031
+        + x032 + x033 + x034 + x035 + x036 + x037 + x038 + x039 + x040 + x041 +
+        x042 + x043 + x044 + x045 + x046 + x047 + x048 + x049 + x050 + x051 + x052
+        + x053 + x054 + x055 + x056 + x057 + x058 + x059 + x060 + x061 + x062 +
+        x063 + x064 + x065 + x066 + x067 + x068 + x069 + x070 + x071 + x072 + x073
+        + x074 + x075 + x076 + x077 + x078 + x079 + x080 + x081 + x082 + x083 +
+        x084 + x085 + x086 + x087 + x088 + x089 + x090 + x091 + x092 + x093 + x094
+        + x095 + x096 + x097 + x098 + x099 + x100 + x101 + x102 + x103 + x104 +
+        x105 + x106 + x107 + x108 + x109 + x110 + x111 + x112 + x113 + x114 + x115
+        + x116 + x117 + x118 + x119 + x120 + x121 + x122 + x123 + x124 + x125 +
+        x126 + x127 + x128 + x129 + x130 + x131 + x132 + x133 + x134 + x135 + x136
+        + x137 + x138 + x139 + x140 + x141 + x142 + x143 + x144 + x145 + x146 +
+        x147 + x148 + x149 + x150 + x151 + x152 + x153 + x154 + x155 + x156 + x157
+        + x158 + x159 + x160 + x161 + x162 + x163 + x164 + x165 + x166 + x167 +
+        x168 + x169 + x170 + x171 + x172 + x173 + x174 + x175 + x176 + x177 + x178
+        + x179 + x180 + x181 + x182 + x183 + x184 + x185 + x186 + x187 + x188 +
+        x189 + x190 + x191 + x192 + x193 + x194 + x195 + x196 + x197 + x198 + x199
+        + x200 + x201 + x202 + x203 + x204 + x205 + x206 + x207 + x208 + x209 +
+        x210 + x211 + x212 + x213 + x214 + x215 + x216 + x217 + x218 + x219 + x220
+        + x221 + x222 + x223 + x224 + x225 + x226 + x227 + x228 + x229 + x230 +
+        x231 + x232 + x233 + x234 + x235 + x236 + x237 + x238 + x239 + x240 + x241
+        + x242 + x243 + x244 + x245 + x246 + x247 + x248 + x249 + x250 + x251 +
+        x252 + x253 + x254 + x255 + x256;
+  return keys + ' ' + sum;
 }
+
+print(foo({a: 1, b: 2, c: 3}, 2));
+print('empty:' + foo(null, 0));
+// EXEC: abc 131584
+// EXEC-NEXT: empty: 0

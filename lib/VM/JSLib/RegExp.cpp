@@ -15,10 +15,12 @@
 #include "hermes/VM/JSObject.h"
 #include "hermes/VM/JSRegExpStringIterator.h"
 #include "hermes/VM/Operations.h"
+#include "hermes/VM/PropertyAccessor.h"
 #include "hermes/VM/SmallXString.h"
 #include "hermes/VM/StringPrimitive.h"
 #include "hermes/VM/StringView.h"
 
+#include "llvh/ADT/ArrayRef.h"
 #include "llvh/ADT/StringExtras.h"
 
 namespace hermes {
@@ -79,7 +81,7 @@ HermesValue createRegExpConstructor(Runtime &runtime) {
       regExpEscape,
       1);
 
-  defineMethod(
+  runtime.regExpPrototypeExec = defineMethod(
       runtime,
       proto,
       Predefined::getSymbolID(Predefined::exec),
@@ -130,6 +132,7 @@ HermesValue createRegExpConstructor(Runtime &runtime) {
   defineGetter(proto, Predefined::ignoreCase, regExpFlagPropertyGetter, 'i');
   defineGetter(proto, Predefined::global, regExpFlagPropertyGetter, 'g');
   defineGetter(proto, Predefined::unicode, regExpFlagPropertyGetter, 'u');
+  defineGetter(proto, Predefined::unicodeSets, regExpFlagPropertyGetter, 'v');
   defineGetter(proto, Predefined::sticky, regExpFlagPropertyGetter, 'y');
   defineGetter(proto, Predefined::dotAll, regExpFlagPropertyGetter, 's');
   defineGetter(proto, Predefined::hasIndices, regExpFlagPropertyGetter, 'd');
@@ -688,13 +691,62 @@ static ExecutionStatus regExpConstructorFastCopy(
   return ExecutionStatus::RETURNED;
 }
 
+/// The rare path of resolveGroupValue(), taken when several mutually exclusive
+/// capture groups share one name. At most one of them can have participated.
+/// \param mapping the name's entry in the mapping object: a JSArray of the
+///   match array indices of every capture group using the name.
+/// \param getCapture maps a match array index to that element's result, or
+///   undefined if it did not participate, and must not allocate.
+/// \return the first result named by \p mapping that is defined, or
+///   undefined.
+template <typename GetCapture>
+static SmallHermesValue resolveSharedNameGroup(
+    Runtime &runtime,
+    SmallHermesValue mapping,
+    const GetCapture &getCapture) {
+  NoAllocScope noAlloc{runtime};
+  auto *matchIndices = vmcast<JSArray>(mapping.getObject(runtime));
+  for (uint32_t i = 0, e = JSArray::getLength(matchIndices, runtime); i < e;
+       ++i) {
+    SmallHermesValue value = getCapture(
+        static_cast<uint32_t>(matchIndices->at(runtime, i).getNumber(runtime)));
+    if (!value.isUndefined())
+      return value;
+  }
+  return SmallHermesValue::encodeUndefinedValue();
+}
+
+/// \param mapping one capture group name's entry in a JSRegExp's mapping
+///   object: normally that name's match array index, or a JSArray of indices
+///   when several mutually exclusive capture groups share the name.
+/// \param getCapture maps a match array index to that element's result, or
+///   undefined if it did not participate, and must not allocate.
+/// \return the value a groups object should hold for that name, which in the
+///   normal case is just `getCapture(mapping)`.
+template <typename GetCapture>
+static SmallHermesValue resolveGroupValue(
+    Runtime &runtime,
+    SmallHermesValue mapping,
+    const GetCapture &getCapture) {
+  // A name shared by several capture groups maps to a list of indices instead.
+  if (LLVM_UNLIKELY(mapping.isObject()))
+    return resolveSharedNameGroup(runtime, mapping, getCapture);
+  return getCapture(static_cast<uint32_t>(mapping.getNumber(runtime)));
+}
+
 /// Build an object whose property keys are identical to \p mappingObj. Each
 /// value for a given property key `k` in this object is
-/// `source[mappingObj[k]]`. The result has a null prototype.
+/// `resolveGroupValue(mappingObj[k], getCapture)`: normally
+/// `getCapture(mappingObj[k])`, or the first defined capture among the
+/// indices when `mappingObj[k]` is an array of them. \p getCapture maps an
+/// index of the match (0 is the whole match, n the n-th group) to that element
+/// as a SmallHermesValue, and must not allocate. The result has a null
+/// prototype.
+template <typename GetCapture>
 static CallResult<PseudoHandle<JSObject>> buildGroupsObject(
     Runtime &runtime,
     Handle<JSObject> mappingObj,
-    Handle<JSArray> source) {
+    const GetCapture &getCapture) {
   struct : public Locals {
     PinnedValue<HiddenClass> clazz;
     PinnedValue<JSObject> groupsObj;
@@ -715,11 +767,12 @@ static CallResult<PseudoHandle<JSObject>> buildGroupsObject(
           assert(
               !desc.flags.privateName &&
               "private name not expected in regex mapping object");
-          auto idx =
-              JSObject::getNamedSlotValueUnsafe(*mappingObj, runtime, desc.slot)
-                  .getNumber(runtime);
+          auto mapping = JSObject::getNamedSlotValueUnsafe(
+              *mappingObj, runtime, desc.slot);
+          SmallHermesValue value =
+              resolveGroupValue(runtime, mapping, getCapture);
           JSObject::setNamedSlotValueUnsafe(
-              lv.groupsObj.get(), runtime, desc.slot, source->at(runtime, idx));
+              lv.groupsObj.get(), runtime, desc.slot, value);
         });
     return PseudoHandle<JSObject>::create(lv.groupsObj.get());
   }
@@ -732,8 +785,7 @@ static CallResult<PseudoHandle<JSObject>> buildGroupsObject(
   //
   // Calling defineNewOwnProperty inside HiddenClass::forEachPropertyWhile is
   // safe: it only touches groupsObj's class chain (independent from
-  // lv.clazz), and forEachPropertyWhile flushes the GCScope after each
-  // callback so handle counts stay bounded.
+  // lv.clazz).
   lv.groupsObj =
       JSObject::create(runtime, Runtime::makeNullHandle<JSObject>()).get();
   ExecutionStatus status = ExecutionStatus::RETURNED;
@@ -741,10 +793,11 @@ static CallResult<PseudoHandle<JSObject>> buildGroupsObject(
       lv.clazz,
       runtime,
       [&](Runtime &, SymbolID id, NamedPropertyDescriptor desc) -> bool {
-        auto idx =
-            JSObject::getNamedSlotValueUnsafe(*mappingObj, runtime, desc.slot)
-                .getNumber(runtime);
-        lv.tmpVal = source->at(runtime, idx).unboxToHV(runtime);
+        auto mapping =
+            JSObject::getNamedSlotValueUnsafe(*mappingObj, runtime, desc.slot);
+        SmallHermesValue value =
+            resolveGroupValue(runtime, mapping, getCapture);
+        lv.tmpVal = value.unboxToHV(runtime);
         if (LLVM_UNLIKELY(
                 JSObject::defineNewOwnProperty(
                     lv.groupsObj,
@@ -787,7 +840,10 @@ static ExecutionStatus setMatchGroups(
   // The `__proto__` property on the groups object is not special,
   // and does not affect the [[Prototype]] of the resulting groups object.
   // This means that the prototype of the resulting groups object is null.
-  auto groupsRes = buildGroupsObject(runtime, mappingObj, matchObj);
+  auto groupsRes = buildGroupsObject(
+      runtime, mappingObj, [&](uint32_t i) -> SmallHermesValue {
+        return matchObj->at(runtime, i);
+      });
   if (LLVM_UNLIKELY(groupsRes == ExecutionStatus::EXCEPTION))
     return ExecutionStatus::EXCEPTION;
 
@@ -868,7 +924,10 @@ static ExecutionStatus makeMatchIndicesIndexPairArray(
     // 9.e. If i > 0 and groupNames[i - 1] is not undefined, then
     // ii. Perform ! CreateDataPropertyOrThrow(groups, groupNames[i-1],
     // matchIndexPair).
-    auto groupsRes = buildGroupsObject(runtime, mappingObj, lv.A);
+    auto groupsRes = buildGroupsObject(
+        runtime, mappingObj, [&](uint32_t i) -> SmallHermesValue {
+          return lv.A->at(runtime, i);
+        });
     if (LLVM_UNLIKELY(groupsRes == ExecutionStatus::EXCEPTION))
       return ExecutionStatus::EXCEPTION;
     lv.groupsObj = groupsRes->get();
@@ -895,21 +954,20 @@ static ExecutionStatus makeMatchIndicesIndexPairArray(
   return ExecutionStatus::RETURNED;
 }
 
-// ES6 21.2.5.2.2
-ExecutionStatus directRegExpExec(
+/// ES6 21.2.5.2.2 RegExpBuiltinExec ( R, S ) up to, but not including,
+/// building the result array: the Get and ToLength of lastIndex, the
+/// search, the Set of lastIndex, and the unicode adjustment of the ranges.
+/// \return false on no match, leaving \p match empty; on a match, set
+/// \p match to its ranges (element 0 is the whole match) and \return true.
+static CallResult<bool> regExpBuiltinExecMatch(
     Handle<JSRegExp> regexp,
     Runtime &runtime,
     Handle<StringPrimitive> S,
-    MutableHandle<JSArray> resultOut) {
+    RegExpMatch &match) {
   struct : public Locals {
-    PinnedValue<JSArray> A;
     PinnedValue<> propHandle;
-    PinnedValue<StringPrimitive> strHandle;
-    PinnedValue<JSArray> indicesArray;
   } lv;
   LocalsRAII lraii(runtime, &lv);
-
-  GCScope gcScope{runtime};
 
   // Let length be the number of code units in S.
   const uint32_t length = S->getStringLength();
@@ -931,14 +989,11 @@ ExecutionStatus directRegExpExec(
 
   // If flags contains "g", let global be true, else let global be false
   // If flags contains "y", let sticky be true, else let sticky be false.
-  // If flags contains "d", let hasIndices be true, else let hasIndices be
-  // false.
-  // If flags contains "u", let fullUnicode be true, else let fullUnicode be
-  // false.
+  // If flags contains "u" or flags contains "v", let fullUnicode be true, else
+  // let fullUnicode be false.
   const bool global = flags.global;
   const bool sticky = flags.sticky;
-  const bool hasIndices = flags.hasIndices;
-  const bool fullUnicode = flags.unicode;
+  const bool fullUnicode = flags.hasEitherUnicodeFlag();
 
   // If global is false and sticky is false, set lastIndex to 0.
   if (!global && !sticky) {
@@ -949,18 +1004,18 @@ ExecutionStatus directRegExpExec(
   // handled internally by JSRegExp::search for efficiency reasons.
   // (Note that lastIndex == length is allowed: it may match an empty range at
   // the end of the string.)
-  CallResult<RegExpMatch> matchResult = RegExpMatch{};
+  match.clear();
   if (lastIndex <= length) {
     assert(
         lastIndex <= UINT32_MAX &&
         "lastIndex should fit in u32 because it is <= a string length");
     uint32_t searchStartOffset = static_cast<uint32_t>(lastIndex);
-    matchResult = JSRegExp::search(regexp, runtime, S, searchStartOffset);
+    auto matchResult = JSRegExp::search(regexp, runtime, S, searchStartOffset);
+    if (LLVM_UNLIKELY(matchResult == ExecutionStatus::EXCEPTION))
+      return ExecutionStatus::EXCEPTION;
+    match = std::move(*matchResult);
   }
 
-  if (LLVM_UNLIKELY(matchResult == ExecutionStatus::EXCEPTION))
-    return ExecutionStatus::EXCEPTION;
-  RegExpMatch &match = *matchResult;
   if (match.empty()) {
     // No match. The following implements both:
     //   If lastIndex > length, then
@@ -980,16 +1035,10 @@ ExecutionStatus directRegExpExec(
         return ExecutionStatus::EXCEPTION;
       }
     }
-    resultOut.clear();
-    return ExecutionStatus::RETURNED;
+    return false;
   }
 
   // We have a match!
-  // "If global is true or sticky is true, Let setStatus be Set(R, "lastIndex",
-  // e, true)."
-  // Here 'e' is the end of the total match.
-  assert(!match.empty() && "Match should not be empty");
-
   // If using unicode, ensure that no indices can be set to a trailing
   // surrogate.
   if (fullUnicode) {
@@ -1002,6 +1051,9 @@ ExecutionStatus directRegExpExec(
     }
   }
 
+  // "If global is true or sticky is true, Let setStatus be Set(R, "lastIndex",
+  // e, true)."
+  // Here 'e' is the end of the total match.
   if (global || sticky) {
     auto totalMatch = *match.front();
     uint32_t e = totalMatch.location + totalMatch.length;
@@ -1010,6 +1062,35 @@ ExecutionStatus directRegExpExec(
       return ExecutionStatus::EXCEPTION;
     }
   }
+  return true;
+}
+
+// ES6 21.2.5.2.2
+ExecutionStatus directRegExpExec(
+    Handle<JSRegExp> regexp,
+    Runtime &runtime,
+    Handle<StringPrimitive> S,
+    MutableHandle<JSArray> resultOut) {
+  struct : public Locals {
+    PinnedValue<JSArray> A;
+    PinnedValue<StringPrimitive> strHandle;
+    PinnedValue<JSArray> indicesArray;
+    PinnedValue<JSObject> groupNames;
+  } lv;
+  LocalsRAII lraii(runtime, &lv);
+
+  RegExpMatch match;
+  auto matchRes = regExpBuiltinExecMatch(regexp, runtime, S, match);
+  if (LLVM_UNLIKELY(matchRes == ExecutionStatus::EXCEPTION))
+    return ExecutionStatus::EXCEPTION;
+  if (!*matchRes) {
+    resultOut.clear();
+    return ExecutionStatus::RETURNED;
+  }
+
+  // If flags contains "d", let hasIndices be true, else let hasIndices be
+  // false.
+  const bool hasIndices = JSRegExp::getSyntaxFlags(regexp.get()).hasIndices;
 
   auto arrRes = JSArray::createAndAllocPropStorage(
       runtime,
@@ -1041,14 +1122,12 @@ ExecutionStatus directRegExpExec(
   JSObject::setNamedSlotValueUnsafe(lv.A.get(), runtime, inputDesc, inputSHV);
 
   // If R contains any GroupName, then let hasGroups be true.
-  Handle<JSObject> groupNames = regexp->getGroupNameMappings(runtime);
-  bool hasGroups = (bool)groupNames;
+  lv.groupNames = regexp->getGroupNameMappings(runtime);
+  bool hasGroups = (bool)*lv.groupNames;
 
   // Set capture groups (including the initial full match)
   size_t idx = 0;
-  auto marker = gcScope.createMarker();
   for (const auto &mg : match) {
-    gcScope.flushToMarker(marker);
     if (!mg) {
       // Match groups that did not match anything become undefined.
       if (LLVM_UNLIKELY(
@@ -1083,7 +1162,7 @@ ExecutionStatus directRegExpExec(
         runtime,
         S,
         match,
-        groupNames,
+        lv.groupNames,
         hasGroups,
         MutableHandle<JSArray>{lv.indicesArray});
     if (LLVM_UNLIKELY(indicesStatus == ExecutionStatus::EXCEPTION)) {
@@ -1103,7 +1182,7 @@ ExecutionStatus directRegExpExec(
   }
 
   if (LLVM_UNLIKELY(
-          setMatchGroups(runtime, lv.A, groupNames) ==
+          setMatchGroups(runtime, lv.A, lv.groupNames) ==
           ExecutionStatus::EXCEPTION))
     return ExecutionStatus::EXCEPTION;
   resultOut.castAndSetHermesValue<JSArray>(lv.A.getHermesValue());
@@ -1145,6 +1224,38 @@ advanceStringIndex(const StringPrimitive *S, uint64_t index, bool unicode) {
   return index + 1;
 }
 
+/// Run \p body as the body of a call of the builtin RegExp.prototype.exec
+/// with this \p R and the argument \p S: inside a native frame for
+/// runtime.regExpPrototypeExec built as Callable::executeCall1,
+/// Callable::call and NativeFunction::_nativeCall build it. Stack traces,
+/// the debugger and the sampling profiler then see the same exec frame as
+/// for a real call. \p body returns CallResult<HermesValue>.
+template <typename Body>
+static CallResult<HermesValue> runInBuiltinExecFrame(
+    Runtime &runtime,
+    Handle<JSObject> R,
+    Handle<StringPrimitive> S,
+    const Body &body) {
+  // As Callable::executeCall1.
+  ScopedNativeCallFrame newFrame{
+      runtime,
+      1,
+      runtime.regExpPrototypeExec.getHermesValue(),
+      HermesValue::encodeUndefinedValue(),
+      R.getHermesValue()};
+  if (LLVM_UNLIKELY(newFrame.overflowed()))
+    return runtime.raiseStackOverflow(Runtime::StackOverflowKind::NativeStack);
+  newFrame->getArgRef(0) = S.getHermesValue();
+  // As Callable::call. The callee is read again from its root below.
+  runtime.potentiallyMoveHeap();
+  // As NativeFunction::_nativeCall.
+  auto res = NativeFunction::runNativeCallBody(
+      *runtime.regExpPrototypeExec, runtime, body);
+  if (LLVM_UNLIKELY(res == ExecutionStatus::EXCEPTION))
+    return ExecutionStatus::EXCEPTION;
+  return res->get();
+}
+
 /// ES6.0 21.2.5.2.1 Runtime Semantics: RegExpExec ( R, S )
 CallResult<HermesValue>
 regExpExec(Runtime &runtime, Handle<JSObject> R, Handle<StringPrimitive> S) {
@@ -1163,6 +1274,18 @@ regExpExec(Runtime &runtime, Handle<JSObject> R, Handle<StringPrimitive> S) {
   lv.exec = std::move(propRes.getValue());
   // 5. If IsCallable(exec) is true, then
   if (auto execCallable = Handle<Callable>::dyn_vmcast(Handle<>{lv.exec})) {
+    // The builtin exec on a JSRegExp would run ToString(S), a no-op on a
+    // string, and then RegExpBuiltinExec, whose result is an object or null.
+    // Run that in the exec frame without the dispatch through
+    // Callable::call.
+    if (lv.exec.getHermesValue().getRaw() ==
+        runtime.regExpPrototypeExec.getHermesValue().getRaw()) {
+      if (auto regExpObj = Handle<JSRegExp>::dyn_vmcast(R)) {
+        return runInBuiltinExecFrame(runtime, R, S, [&]() {
+          return regExpBuiltinExec(runtime, regExpObj, S);
+        });
+      }
+    }
     // a. Let result be Call(exec, R, «S»).
     // b. ReturnIfAbrupt(result).
     auto callRes =
@@ -1233,16 +1356,33 @@ CallResult<HermesValue> regExpPrototypeExec(void *, Runtime &runtime) {
 }
 
 /// Implementation of RegExp.prototype.test
-/// Returns true if a match is found, false otherwise
-/// TODO optimization: avoid constructing the submatch array. Instead simply
-/// check for a match.
+/// Returns true if a match is found, false otherwise. It runs the effects
+/// of the builtin exec (lastIndex, the statics) without building the
+/// result array. As before, it never looks up exec.
 CallResult<HermesValue> regExpPrototypeTest(void *context, Runtime &runtime) {
-  NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
-  CallResult<HermesValue> res = regExpPrototypeExecImpl(runtime, args);
-  if (res == ExecutionStatus::EXCEPTION)
-    return ExecutionStatus::EXCEPTION;
+  struct : public Locals {
+    PinnedValue<StringPrimitive> S;
+  } lv;
+  LocalsRAII lraii(runtime, &lv);
 
-  return HermesValue::encodeBoolValue(!res.getValue().isNull());
+  NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
+  Handle<JSRegExp> regexp = args.dyncastThis<JSRegExp>();
+  if (!regexp) {
+    return runtime.raiseTypeError(
+        "RegExp function called on non-RegExp object");
+  }
+
+  auto strRes = toString_RJS(runtime, args.getArgHandle(0));
+  if (strRes == ExecutionStatus::EXCEPTION) {
+    return ExecutionStatus::EXCEPTION;
+  }
+  lv.S = std::move(*strRes);
+
+  RegExpMatch match;
+  auto matchRes = regExpBuiltinExecMatch(regexp, runtime, lv.S, match);
+  if (LLVM_UNLIKELY(matchRes == ExecutionStatus::EXCEPTION))
+    return ExecutionStatus::EXCEPTION;
+  return HermesValue::encodeBoolValue(*matchRes);
 }
 
 /// Return the ith capture group in the most recent successful RegExp search.
@@ -1339,6 +1479,8 @@ CallResult<HermesValue> regExpFlagPropertyGetter(void *ctx, Runtime &runtime) {
       return HermesValue::encodeBoolValue(syntaxFlags.global);
     case 'u':
       return HermesValue::encodeBoolValue(syntaxFlags.unicode);
+    case 'v':
+      return HermesValue::encodeBoolValue(syntaxFlags.unicodeSets);
     case 'y':
       return HermesValue::encodeBoolValue(syntaxFlags.sticky);
     case 's':
@@ -1440,6 +1582,7 @@ CallResult<HermesValue> getSubstitution(
   struct : public Locals {
     PinnedValue<StringPrimitive> captureStrHandle;
     PinnedValue<> captureValueHandle;
+    PinnedValue<SymbolID> sym;
   } lv;
   LocalsRAII lraii(runtime, &lv);
 
@@ -1590,12 +1733,13 @@ CallResult<HermesValue> getSubstitution(
         auto identifier =
             replacementView.slice(i + 2, gtPos - (i + 2)).getUTF16Ref(storage);
         auto symbolRes =
-            runtime.getIdentifierTable().getSymbolHandle(runtime, identifier);
+            runtime.getIdentifierTable().getSymbolID(runtime, identifier);
         if (LLVM_UNLIKELY(symbolRes == ExecutionStatus::EXCEPTION)) {
           return ExecutionStatus::EXCEPTION;
         }
+        lv.sym = *symbolRes;
         auto captureRes =
-            JSObject::getNamed_RJS(namedCaptures, runtime, symbolRes->get());
+            JSObject::getNamed_RJS(namedCaptures, runtime, *lv.sym);
         if (LLVM_UNLIKELY(captureRes == ExecutionStatus::EXCEPTION))
           return ExecutionStatus::EXCEPTION;
         // 5. If capture is undefined, then
@@ -1629,7 +1773,6 @@ CallResult<HermesValue> regExpPrototypeSymbolMatchAll(
     void *,
     Runtime &runtime) {
   NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
-  GCScope gcScope{runtime};
 
   struct : public Locals {
     PinnedValue<StringPrimitive> S;
@@ -1702,7 +1845,7 @@ CallResult<HermesValue> regExpPrototypeSymbolMatchAll(
 
   // 9. If flags contains "g", let global be true.
   // 10. Else, let global be false.
-  // 11. If flags contains "u", let fullUnicode be true.
+  // 11. If flags contains "u" or flags contains "v", let fullUnicode be true.
   // 12. Else, let fullUnicode be false.
   bool global = false;
   bool fullUnicode = false;
@@ -1710,7 +1853,7 @@ CallResult<HermesValue> regExpPrototypeSymbolMatchAll(
   for (auto it = strView.begin(); it < strView.end(); it++) {
     if (*it == 'g')
       global = true;
-    if (*it == 'u')
+    if (*it == 'u' || *it == 'v')
       fullUnicode = true;
   }
 
@@ -1776,7 +1919,291 @@ CallResult<HermesValue> regExpPrototypeToString(void *, Runtime &runtime) {
   return StringPrimitive::create(runtime, result);
 }
 
+/// \return true if \p R is a JSRegExp and Get(R, "exec") would return the
+/// builtin exec from a plain data property, with no proxy, host object or
+/// accessor on the lookup path. Such a Get runs no user code, so skipping
+/// it is unobservable.
+static bool hasBuiltinExec(Runtime &runtime, Handle<JSObject> R) {
+  if (!vmisa<JSRegExp>(R.getHermesValue()))
+    return false;
+  NamedPropertyDescriptor desc;
+  JSObject *owner = JSObject::getNamedDescriptorPredefined(
+      R, runtime, Predefined::exec, desc);
+  if (!owner || desc.flags.proxyObject || desc.flags.hostObject ||
+      desc.flags.accessor)
+    return false;
+  SmallHermesValue slot =
+      JSObject::getNamedSlotValueUnsafe(owner, runtime, desc);
+  return slot.isObject() &&
+      slot.getObject(runtime) == *runtime.regExpPrototypeExec;
+}
+
+/// Run regExpBuiltinExecMatch(\p R, \p S, \p match) inside a frame for the
+/// builtin exec, as a call of RegExp.prototype.exec would. \return whether
+/// it matched.
+static CallResult<bool> execMatchInBuiltinExecFrame(
+    Runtime &runtime,
+    Handle<JSRegExp> R,
+    Handle<StringPrimitive> S,
+    RegExpMatch &match) {
+  bool matched = false;
+  auto res =
+      runInBuiltinExecFrame(runtime, R, S, [&]() -> CallResult<HermesValue> {
+        auto matchRes = regExpBuiltinExecMatch(R, runtime, S, match);
+        if (LLVM_UNLIKELY(matchRes == ExecutionStatus::EXCEPTION))
+          return ExecutionStatus::EXCEPTION;
+        matched = *matchRes;
+        return HermesValue::encodeUndefinedValue();
+      });
+  if (LLVM_UNLIKELY(res == ExecutionStatus::EXCEPTION))
+    return ExecutionStatus::EXCEPTION;
+  return matched;
+}
+
+/// RegExpExec(\p rx, \p S) for @@match, @@search or @@replace. If \p fast
+/// (hasBuiltinExec(rx) held), run the builtin exec in its frame and store
+/// the match in \p match, leaving \p result untouched; otherwise run
+/// RegExpExec and store its result in \p result, and \p match is
+/// meaningless. \return whether there was a match (the result is not null).
+static CallResult<bool> execBuiltinOrGeneric(
+    Runtime &runtime,
+    bool fast,
+    Handle<JSObject> rx,
+    Handle<StringPrimitive> S,
+    RegExpMatch &match,
+    MutableHandle<> result) {
+  if (fast)
+    return execMatchInBuiltinExecFrame(
+        runtime, Handle<JSRegExp>::vmcast(rx), S, match);
+  auto execRes = regExpExec(runtime, rx, S);
+  if (LLVM_UNLIKELY(execRes == ExecutionStatus::EXCEPTION))
+    return ExecutionStatus::EXCEPTION;
+  result.set(*execRes);
+  return !result->isNull();
+}
+
+/// After an empty match in the loop of @@match or @@replace: set lastIndex
+/// of \p rx to AdvanceStringIndex(\p S, ToLength(Get(rx, "lastIndex")),
+/// \p fullUnicode).
+static ExecutionStatus advanceLastIndexAfterEmptyMatch(
+    Runtime &runtime,
+    Handle<JSObject> rx,
+    Handle<StringPrimitive> S,
+    bool fullUnicode) {
+  struct : public Locals {
+    PinnedValue<> lastIndex;
+  } lv;
+  LocalsRAII lraii(runtime, &lv);
+
+  // a. Let thisIndex be ToLength(Get(rx, "lastIndex")).
+  // b. ReturnIfAbrupt(thisIndex).
+  auto propRes = runtime.getNamed(rx, PropCacheID::RegExpLastIndex);
+  if (LLVM_UNLIKELY(propRes == ExecutionStatus::EXCEPTION))
+    return ExecutionStatus::EXCEPTION;
+  lv.lastIndex = std::move(*propRes);
+  auto thisIndex = toLength(runtime, lv.lastIndex);
+  if (LLVM_UNLIKELY(thisIndex == ExecutionStatus::EXCEPTION))
+    return ExecutionStatus::EXCEPTION;
+  // c. Let nextIndex be AdvanceStringIndex(S, thisIndex, fullUnicode).
+  double nextIndex = advanceStringIndex(
+      S.get(), thisIndex->getNumberAs<uint64_t>(), fullUnicode);
+  // d. Let setStatus be Set(rx, "lastIndex", nextIndex, true).
+  // e. ReturnIfAbrupt(setStatus).
+  return setLastIndex(rx, runtime, nextIndex);
+}
+
 // TODO: consider writing this in JS.
+
+/// The result of reading the flags of a RegExp-like object.
+struct RegExpFlagsInfo {
+  /// Whether the flags contain "g".
+  bool global;
+  /// Whether the flags contain "u" or "v".
+  bool fullUnicode;
+};
+
+/// The built-in accessors of %RegExp.prototype% that ToString(Get(rx, "flags"))
+/// invokes on an unmodified RegExp: "flags" itself, and the eight flag getters
+/// it reads (see regExpFlagsGetter).
+static const struct {
+  Predefined::Str name;
+  NativeFunctionPtr getter;
+  intptr_t context;
+} kBuiltinRegExpFlagGetters[RegExpFlagsFastPathCache::kNumAccessors] = {
+    {Predefined::flags, regExpFlagsGetter, 0},
+    {Predefined::hasIndices, regExpFlagPropertyGetter, 'd'},
+    {Predefined::global, regExpFlagPropertyGetter, 'g'},
+    {Predefined::ignoreCase, regExpFlagPropertyGetter, 'i'},
+    {Predefined::multiline, regExpFlagPropertyGetter, 'm'},
+    {Predefined::dotAll, regExpFlagPropertyGetter, 's'},
+    {Predefined::unicode, regExpFlagPropertyGetter, 'u'},
+    {Predefined::unicodeSets, regExpFlagPropertyGetter, 'v'},
+    {Predefined::sticky, regExpFlagPropertyGetter, 'y'},
+};
+
+/// \return the PropertyAccessor in slot \p slot of \p proto if that slot holds
+/// an accessor whose getter is the built-in native function described by
+/// \p builtin, nullptr otherwise.
+template <typename Builtin>
+static PropertyAccessor *slotHoldsBuiltinGetter(
+    Runtime &runtime,
+    JSObject *proto,
+    SlotIndex slot,
+    const Builtin &builtin) {
+  SmallHermesValue value =
+      JSObject::getNamedSlotValueUnsafe(proto, runtime, slot);
+  if (!value.isObject())
+    return nullptr;
+  GCCell *cell = value.getObject(runtime);
+  if (!vmisa<PropertyAccessor>(cell))
+    return nullptr;
+  auto *accessor = vmcast<PropertyAccessor>(cell);
+  auto *fn = dyn_vmcast<NativeFunction>(accessor->getter.get(runtime));
+  if (!fn || fn->getFunctionPtr() != builtin.getter ||
+      fn->getContext() != reinterpret_cast<void *>(builtin.context)) {
+    return nullptr;
+  }
+  return accessor;
+}
+
+/// \return whether ToString(Get(rx, "flags")) on the JSRegExp \p rx would run
+/// nothing but the built-in %RegExp.prototype%.flags accessor and the built-in
+/// flag getters, with the built-in behavior. In that case the result is fully
+/// determined by the [[OriginalFlags]] internal slot and has no observable side
+/// effects, so callers may read the flags from the slot instead.
+static bool canReadFlagsFromInternalSlot(
+    Runtime &runtime,
+    Handle<JSRegExp> rx) {
+  // The only own property of an untouched RegExp instance is the
+  // non-configurable "lastIndex" (on top of the anonymous slots reserved for
+  // the JSRegExp fields that overlap the direct property storage), so any
+  // other own property count means that "flags" or one of the flag
+  // properties may be shadowed on the instance.
+  constexpr unsigned kUntouchedRegExpProperties =
+      JSObject::numOverlapSlots<JSRegExp>() + 1;
+  if (rx->getClass(runtime)->getNumProperties() != kUntouchedRegExpProperties) {
+    return false;
+  }
+  // The prototype must be the intrinsic %RegExp.prototype%, on which every
+  // property read by the "flags" accessor is an own property.
+  if (rx->getParent(runtime) != *runtime.regExpPrototype) {
+    return false;
+  }
+  Handle<JSObject> proto = Handle<JSObject>::vmcast(&runtime.regExpPrototype);
+  constexpr unsigned kNum = RegExpFlagsFastPathCache::kNumAccessors;
+  RegExpFlagsFastPathCache &cache = runtime.regExpFlagsFastPathCache();
+
+  // If the prototype's HiddenClass is the one the cache was filled for, the
+  // properties are still at the cached slots (any property addition, removal
+  // or reconfiguration transitions the class), and if each slot still holds
+  // the PropertyAccessor cell that was verified, its getter is unchanged.
+  const bool classHit = cache.protoClazz == proto->getClassGCPtr();
+  if (LLVM_LIKELY(classHit)) {
+    bool allSame = true;
+    for (unsigned i = 0; i < kNum; i++) {
+      SmallHermesValue value =
+          JSObject::getNamedSlotValueUnsafe(*proto, runtime, cache.slots[i]);
+      if (!value.isObject() ||
+          value.getPointer() != cache.accessors[i].getNoBarrierUnsafe()) {
+        allSame = false;
+        break;
+      }
+    }
+    if (LLVM_LIKELY(allSame))
+      return true;
+  }
+
+  // Slow path: find the slots (unless the class matched), verify every getter
+  // by identity, and refresh the cache. The cache is not filled for no-cache
+  // dictionary classes, whose slots may change without a class transition. A
+  // cacheable dictionary only grows in place, and transitions to a new class
+  // on deletes and flag changes.
+  SlotIndex slots[kNum];
+  if (classHit) {
+    std::copy(std::begin(cache.slots), std::end(cache.slots), slots);
+  } else {
+    for (unsigned i = 0; i < kNum; i++) {
+      NamedPropertyDescriptor desc;
+      // Note this may allocate; proto is a handle and no raw pointers are
+      // held across the loop.
+      if (!JSObject::getOwnNamedDescriptor(
+              proto,
+              runtime,
+              Predefined::getSymbolID(kBuiltinRegExpFlagGetters[i].name),
+              desc) ||
+          !desc.flags.accessor) {
+        return false;
+      }
+      slots[i] = desc.slot;
+    }
+  }
+  PropertyAccessor *accessors[kNum];
+  for (unsigned i = 0; i < kNum; i++) {
+    accessors[i] = slotHoldsBuiltinGetter(
+        runtime, *proto, slots[i], kBuiltinRegExpFlagGetters[i]);
+    if (!accessors[i])
+      return false;
+  }
+  if (!proto->getClass(runtime)->isDictionaryNoCache()) {
+    cache.protoClazz = proto->getClassGCPtr();
+    for (unsigned i = 0; i < kNum; i++) {
+      cache.slots[i] = slots[i];
+      cache.accessors[i] = CompressedPointer::encode(accessors[i], runtime);
+    }
+  }
+  return true;
+}
+
+/// Implements the common prologue of RegExp.prototype[@@match] and
+/// RegExp.prototype[@@replace] (ES2024 22.2.6.8 and 22.2.6.11):
+///   Let flags be ? ToString(? Get(rx, "flags")).
+/// and \return whether \p flags contains "g", and whether it contains "u" or
+/// "v". Note that the flags are read as a string property (rather than via the
+/// individual "global" and "unicode" properties) so that RegExp-like objects
+/// only need to provide "flags".
+static CallResult<RegExpFlagsInfo> getRegExpFlagsInfo(
+    Runtime &runtime,
+    Handle<JSObject> rx) {
+  // Fast path: an unmodified RegExp instance with the unmodified built-in
+  // accessors. The property reads would be unobservable, so read the
+  // [[OriginalFlags]] slot directly and skip the accessor calls and the
+  // string allocation.
+  if (auto regexp = Handle<JSRegExp>::dyn_vmcast(rx);
+      regexp && canReadFlagsFromInternalSlot(runtime, regexp)) {
+    regex::SyntaxFlags flags = JSRegExp::getSyntaxFlags(*regexp);
+    return RegExpFlagsInfo{
+        static_cast<bool>(flags.global), flags.hasEitherUnicodeFlag()};
+  }
+
+  struct : public Locals {
+    PinnedValue<> flagsValue;
+    PinnedValue<StringPrimitive> flags;
+  } lv;
+  LocalsRAII lraii(runtime, &lv);
+
+  CallResult<PseudoHandle<>> flagsRes = JSObject::getNamed_RJS(
+      rx, runtime, Predefined::getSymbolID(Predefined::flags));
+  if (LLVM_UNLIKELY(flagsRes == ExecutionStatus::EXCEPTION)) {
+    return ExecutionStatus::EXCEPTION;
+  }
+  lv.flagsValue = std::move(*flagsRes);
+  CallResult<PseudoHandle<StringPrimitive>> flagsStrRes =
+      toString_RJS(runtime, lv.flagsValue);
+  if (LLVM_UNLIKELY(flagsStrRes == ExecutionStatus::EXCEPTION)) {
+    return ExecutionStatus::EXCEPTION;
+  }
+  lv.flags = std::move(*flagsStrRes);
+  RegExpFlagsInfo info{false, false};
+  auto strView = StringPrimitive::createStringView(runtime, lv.flags);
+  for (char16_t c : strView) {
+    if (c == u'g')
+      info.global = true;
+    else if (c == u'u' || c == u'v')
+      info.fullUnicode = true;
+  }
+  return info;
+}
+
 /// ES6.0 21.2.5.6
 CallResult<HermesValue> regExpPrototypeSymbolMatch(void *, Runtime &runtime) {
   struct : public Locals {
@@ -1789,7 +2216,6 @@ CallResult<HermesValue> regExpPrototypeSymbolMatch(void *, Runtime &runtime) {
   LocalsRAII lraii(runtime, &lv);
 
   NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
-  GCScope gcScope{runtime};
 
   // 1. Let rx be the this value.
   Handle<JSObject> rx = args.dyncastThis<JSObject>();
@@ -1806,31 +2232,24 @@ CallResult<HermesValue> regExpPrototypeSymbolMatch(void *, Runtime &runtime) {
     return ExecutionStatus::EXCEPTION;
   }
   lv.S = std::move(*strRes);
-  // 5. Let global be ToBoolean(Get(rx, "global")).
-  // 6. ReturnIfAbrupt(global).
-  auto propRes = JSObject::getNamed_RJS(
-      rx, runtime, Predefined::getSymbolID(Predefined::global));
-  if (LLVM_UNLIKELY(propRes == ExecutionStatus::EXCEPTION)) {
+  // 4. Let flags be ? ToString(? Get(rx, "flags")).
+  auto flagsInfo = getRegExpFlagsInfo(runtime, rx);
+  if (LLVM_UNLIKELY(flagsInfo == ExecutionStatus::EXCEPTION)) {
     return ExecutionStatus::EXCEPTION;
   }
-  auto global = toBoolean(propRes->get());
-  // 7. If global is false, then
-  //   a. Return RegExpExec(rx, S).
-  if (!global) {
+  // 5. If flags does not contain "g", then
+  //   a. Return ? RegExpExec(rx, S).
+  if (!flagsInfo->global) {
     return regExpExec(runtime, rx, lv.S);
   }
-  // 8. Else global is true,
-  // a. Let fullUnicode be ToBoolean(Get(rx, "unicode"))
-  // b. ReturnIfAbrupt(fullUnicode)
-  auto unicodePropRes = JSObject::getNamed_RJS(
-      rx, runtime, Predefined::getSymbolID(Predefined::unicode));
-  if (LLVM_UNLIKELY(unicodePropRes == ExecutionStatus::EXCEPTION)) {
-    return ExecutionStatus::EXCEPTION;
-  }
-  bool fullUnicode = toBoolean(unicodePropRes->get());
+  // 6. Else,
+  //   a. If flags contains "u" or flags contains "v", let fullUnicode be true.
+  //      Otherwise, let fullUnicode be false.
+  bool fullUnicode = flagsInfo->fullUnicode;
+  // Reused for property reads below.
+  CallResult<PseudoHandle<>> propRes{ExecutionStatus::EXCEPTION};
 
-  // c. Let setStatus be Set(rx, "lastIndex", 0, true).
-  // d. ReturnIfAbrupt(setStatus).
+  //   b. Perform ? Set(rx, "lastIndex", +0, true).
   if (setLastIndex(rx, runtime, 0) == ExecutionStatus::EXCEPTION) {
     return ExecutionStatus::EXCEPTION;
   }
@@ -1843,19 +2262,24 @@ CallResult<HermesValue> regExpPrototypeSymbolMatch(void *, Runtime &runtime) {
   // e. Let n be 0.
   uint32_t n = 0;
 
+  // Whether exec is the builtin. Besides exec, every step of the loop below
+  // runs no user code (ToString of a string, Get and ToLength of the number
+  // that lastIndex holds, Set of lastIndex), so exec cannot change during
+  // the loop and one check covers every iteration.
+  const bool fast = hasBuiltinExec(runtime, rx);
+
   // g. Repeat,
-  auto marker = gcScope.createMarker();
+  RegExpMatch match;
   while (true) {
-    gcScope.flushToMarker(marker);
     // i. Let result be RegExpExec(rx, S).
-    auto callRes = regExpExec(runtime, rx, lv.S);
     // ii. ReturnIfAbrupt(result).
-    if (LLVM_UNLIKELY(callRes == ExecutionStatus::EXCEPTION)) {
+    auto matchedRes =
+        execBuiltinOrGeneric(runtime, fast, rx, lv.S, match, lv.result);
+    if (LLVM_UNLIKELY(matchedRes == ExecutionStatus::EXCEPTION)) {
       return ExecutionStatus::EXCEPTION;
     }
-    lv.result = callRes.getValue();
     // iii. If result is null, then
-    if (lv.result->isNull()) {
+    if (!*matchedRes) {
       if (n == 0) {
         return HermesValue::encodeNullValue();
       } else {
@@ -1867,19 +2291,29 @@ CallResult<HermesValue> regExpPrototypeSymbolMatch(void *, Runtime &runtime) {
       }
     }
     // iv. Else result is not null,
-    auto resultObj = Handle<JSObject>::vmcast(&lv.result);
     // 1. Let matchStr be ToString(Get(result, "0")).
     // 2. ReturnIfAbrupt(matchStr).
-    auto propRes2 = getIndexed_RJS(runtime, resultObj, 0);
-    if (propRes2 == ExecutionStatus::EXCEPTION) {
-      return ExecutionStatus::EXCEPTION;
+    if (fast) {
+      // Element 0 of the builtin's result is this slice of S.
+      auto strRes = StringPrimitive::slice(
+          runtime, lv.S, match[0]->location, match[0]->length);
+      if (LLVM_UNLIKELY(strRes == ExecutionStatus::EXCEPTION)) {
+        return ExecutionStatus::EXCEPTION;
+      }
+      lv.matchStr.castAndSetHermesValue<StringPrimitive>(*strRes);
+    } else {
+      auto resultObj = Handle<JSObject>::vmcast(&lv.result);
+      auto propRes2 = getIndexed_RJS(runtime, resultObj, 0);
+      if (propRes2 == ExecutionStatus::EXCEPTION) {
+        return ExecutionStatus::EXCEPTION;
+      }
+      lv.propValue = std::move(propRes2.getValue());
+      auto strRes2 = toString_RJS(runtime, lv.propValue);
+      if (strRes2 == ExecutionStatus::EXCEPTION) {
+        return ExecutionStatus::EXCEPTION;
+      }
+      lv.matchStr = strRes2->get();
     }
-    lv.propValue = std::move(propRes2.getValue());
-    auto strRes2 = toString_RJS(runtime, lv.propValue);
-    if (strRes2 == ExecutionStatus::EXCEPTION) {
-      return ExecutionStatus::EXCEPTION;
-    }
-    lv.matchStr = strRes2->get();
     // 3. Let status be CreateDataProperty(A, ToString(n), matchStr).
     // 4. Assert: status is true.
     if (LLVM_UNLIKELY(
@@ -1887,25 +2321,11 @@ CallResult<HermesValue> regExpPrototypeSymbolMatch(void *, Runtime &runtime) {
             ExecutionStatus::EXCEPTION))
       return ExecutionStatus::EXCEPTION;
     // 5. If matchStr is the empty String, then
+    //   a-e. Set lastIndex to AdvanceStringIndex(S, thisIndex, fullUnicode).
     if (lv.matchStr->getStringLength() == 0) {
-      // a. Let thisIndex be ToLength(Get(rx, "lastIndex")).
-      // b. ReturnIfAbrupt(thisIndex).
-      if ((propRes = runtime.getNamed(rx, PropCacheID::RegExpLastIndex)) ==
-          ExecutionStatus::EXCEPTION) {
-        return ExecutionStatus::EXCEPTION;
-      }
-      lv.propValue = std::move(propRes.getValue());
-      auto thisIndex = toLength(runtime, lv.propValue);
-      if (thisIndex == ExecutionStatus::EXCEPTION) {
-        return ExecutionStatus::EXCEPTION;
-      }
-      // c. Let nextIndex be AdvanceStringIndex(S, thisIndex, fullUnicode).
-      double nextIndex = advanceStringIndex(
-          lv.S.get(), thisIndex->getNumberAs<uint64_t>(), fullUnicode);
-      // d. Let setStatus be Set(rx, "lastIndex", nextIndex, true).
-      auto setStatus = setLastIndex(rx, runtime, nextIndex);
-      // e. ReturnIfAbrupt(setStatus).
-      if (setStatus == ExecutionStatus::EXCEPTION) {
+      if (LLVM_UNLIKELY(
+              advanceLastIndexAfterEmptyMatch(runtime, rx, lv.S, fullUnicode) ==
+              ExecutionStatus::EXCEPTION)) {
         return ExecutionStatus::EXCEPTION;
       }
     }
@@ -1926,7 +2346,6 @@ CallResult<HermesValue> regExpPrototypeSymbolSearch(void *, Runtime &runtime) {
   LocalsRAII lraii(runtime, &lv);
 
   NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
-  GCScope gcScope{runtime};
 
   // 1. Let rx be the this value.
   // 2. If Type(rx) is not Object, throw a TypeError exception.
@@ -1957,11 +2376,15 @@ CallResult<HermesValue> regExpPrototypeSymbolSearch(void *, Runtime &runtime) {
   }
   // 9. Let result be RegExpExec(rx, S).
   // 10. ReturnIfAbrupt(result).
-  auto execRes = regExpExec(runtime, rx, lv.S);
-  if (LLVM_UNLIKELY(execRes == ExecutionStatus::EXCEPTION)) {
+  // When exec is the builtin, only the position of the match is needed.
+  const bool fast = hasBuiltinExec(runtime, rx);
+  RegExpMatch match;
+  auto matchedRes =
+      execBuiltinOrGeneric(runtime, fast, rx, lv.S, match, lv.result);
+  if (LLVM_UNLIKELY(matchedRes == ExecutionStatus::EXCEPTION)) {
     return ExecutionStatus::EXCEPTION;
   }
-  lv.result = execRes.getValue();
+  const bool matched = *matchedRes;
   // 11. Let status be Set(rx, "lastIndex", previousLastIndex, true).
   auto previousLastIndexSHV = SmallHermesValue::encodeHermesValue(
       lv.previousLastIndex.getHermesValue(), runtime);
@@ -1970,11 +2393,15 @@ CallResult<HermesValue> regExpPrototypeSymbolSearch(void *, Runtime &runtime) {
   if (LLVM_UNLIKELY(status == ExecutionStatus::EXCEPTION)) {
     return ExecutionStatus::EXCEPTION;
   }
-  // 13. If result is null, return –1.
-  if (lv.result.getHermesValue().isNull()) {
+  // 13. If result is null, return -1.
+  if (!matched) {
     return HermesValue::encodeTrustedNumberValue(-1);
   }
   // 14. Return Get(result, "index").
+  if (fast) {
+    // The builtin's index is the start of the whole match.
+    return HermesValue::encodeTrustedNumberValue(match[0]->location);
+  }
   auto resultObj = Handle<JSObject>::dyn_vmcast(Handle<>{lv.result});
   if (LLVM_UNLIKELY(!resultObj)) {
     return ExecutionStatus::EXCEPTION;
@@ -1982,6 +2409,220 @@ CallResult<HermesValue> regExpPrototypeSymbolSearch(void *, Runtime &runtime) {
   return JSObject::getNamed_RJS(
              resultObj, runtime, Predefined::getSymbolID(Predefined::index))
       .toCallResultHermesValue();
+}
+
+/// ES6.0 21.2.5.8 steps 16.m-p of RegExp.prototype[@@replace], for one
+/// match: compute the replacement of the match \p matched at \p position of
+/// \p S, whose captures are \p captures (each a string or undefined) and
+/// whose named captures are \p namedCaptures (undefined if none), by calling
+/// \p replaceFn if it is not null and by GetSubstitution with
+/// \p replaceValueStr otherwise. If \p position is not before
+/// \p nextSourcePosition, append the text of \p stringView (a view of S)
+/// from nextSourcePosition up to position, and the replacement, to
+/// \p accumulatedResult, and move \p nextSourcePosition past the match.
+static ExecutionStatus replaceOneMatch(
+    Runtime &runtime,
+    Handle<StringPrimitive> S,
+    const StringView &stringView,
+    Handle<Callable> replaceFn,
+    Handle<StringPrimitive> replaceValueStr,
+    Handle<StringPrimitive> matched,
+    uint32_t position,
+    Handle<ArrayStorageSmall> captures,
+    Handle<> namedCaptures,
+    SmallU16String<32> &accumulatedResult,
+    uint32_t &nextSourcePosition) {
+  struct : public Locals {
+    PinnedValue<HermesValue> namedCapturesObj;
+    PinnedValue<> replValue;
+    PinnedValue<StringPrimitive> replacement;
+  } lv;
+  LocalsRAII lraii(runtime, &lv);
+
+  const bool hasNamedCaptures = !namedCaptures->isUndefined();
+  // f. Let matchLength be the number of code units in matched.
+  const uint32_t matchLength = matched->getStringLength();
+
+  // m. If functionalReplace is true, then
+  if (replaceFn) {
+    CallResult<PseudoHandle<>> callRes{ExecutionStatus::EXCEPTION};
+    {
+      // i. Let replacerArgs be «matched».
+      // Arguments: matched, captures, position, S (, groups).
+      size_t replacerArgsCount =
+          1 + (size_t)captures->size() + 2 + hasNamedCaptures;
+      if (LLVM_UNLIKELY(replacerArgsCount >= UINT32_MAX))
+        return runtime.raiseStackOverflow(
+            Runtime::StackOverflowKind::JSRegisterStack);
+      ScopedNativeCallFrame newFrame{
+          runtime,
+          static_cast<uint32_t>(replacerArgsCount),
+          *replaceFn,
+          false,
+          HermesValue::encodeUndefinedValue()};
+      if (LLVM_UNLIKELY(newFrame.overflowed()))
+        return runtime.raiseStackOverflow(
+            Runtime::StackOverflowKind::NativeStack);
+
+      uint32_t argIdx = 0;
+      newFrame->getArgRef(argIdx++) = matched.getHermesValue();
+      // ii. Append in list order the elements of captures to the end of the
+      // List replacerArgs.
+      for (; argIdx <= captures->size(); ++argIdx) {
+        newFrame->getArgRef(argIdx) =
+            captures->at(argIdx - 1).unboxToHV(runtime);
+      }
+      // iii. Append position and S.
+      newFrame->getArgRef(argIdx++) =
+          HermesValue::encodeTrustedNumberValue(position);
+      newFrame->getArgRef(argIdx++) = S.getHermesValue();
+      // iv. If namedCaptures is not undefined, then
+      if (hasNamedCaptures) {
+        newFrame->getArgRef(argIdx++) = namedCaptures.getHermesValue();
+      }
+      // v. Let replValue be Call(replaceValue, undefined, replacerArgs).
+      callRes = Callable::call(replaceFn, runtime);
+      if (callRes == ExecutionStatus::EXCEPTION) {
+        return ExecutionStatus::EXCEPTION;
+      }
+    }
+    // vi. Let replacement be ToString(replValue).
+    lv.replValue = std::move(callRes.getValue());
+    auto strRes = toString_RJS(runtime, lv.replValue);
+    if (LLVM_UNLIKELY(strRes == ExecutionStatus::EXCEPTION)) {
+      return ExecutionStatus::EXCEPTION;
+    }
+    lv.replacement = strRes->get();
+  } else {
+    // n. Else,
+    // i. If namedCaptures is not undefined, then
+    if (hasNamedCaptures) {
+      // 1. Set namedCaptures to ? ToObject(namedCaptures).
+      auto objRes = toObject(runtime, namedCaptures);
+      if (LLVM_UNLIKELY(objRes == ExecutionStatus::EXCEPTION)) {
+        return ExecutionStatus::EXCEPTION;
+      }
+      lv.namedCapturesObj = *objRes;
+    }
+    // ii. Let replacement be GetSubstitution(matched, S, position, captures,
+    // replaceValue).
+    auto callRes = getSubstitution(
+        runtime,
+        matched,
+        S,
+        position,
+        captures,
+        hasNamedCaptures ? Handle<JSObject>::vmcast(&lv.namedCapturesObj)
+                         : Runtime::makeNullHandle<JSObject>(),
+        replaceValueStr);
+    if (LLVM_UNLIKELY(callRes == ExecutionStatus::EXCEPTION)) {
+      return ExecutionStatus::EXCEPTION;
+    }
+    lv.replacement.castAndSetHermesValue<StringPrimitive>(callRes.getValue());
+  }
+  // o. ReturnIfAbrupt(replacement).
+  // p. If position ≥ nextSourcePosition, then
+  if (position >= nextSourcePosition) {
+    // i. NOTE position should not normally move backwards. If it does, it is
+    // an indication of an ill-behaving RegExp subclass or use of an access
+    // triggered side-effect to change the global flag or other
+    // characteristics of rx. In such cases, the corresponding substitution is
+    // ignored.
+    // ii. Let accumulatedResult be the String formed by concatenating the
+    // code units of the current value of accumulatedResult with the
+    // substring of S consisting of the code units from nextSourcePosition
+    // (inclusive) up to position (exclusive) and with the code units of
+    // replacement.
+    stringView.slice(nextSourcePosition, position - nextSourcePosition)
+        .appendUTF16String(accumulatedResult);
+    lv.replacement->appendUTF16String(accumulatedResult);
+    // iii. Let nextSourcePosition be position + matchLength.
+    nextSourcePosition = position + matchLength;
+  }
+  return ExecutionStatus::RETURNED;
+}
+
+/// Phase 2 of RegExp.prototype[@@replace] for a match \p match of the
+/// builtin exec on \p S, given as its ranges in RegExpMatch order: build
+/// matched, the captures and the groups object (from \p groupNames, the
+/// regexp's group-name mapping, if not null) as the builtin's result array
+/// would hold them, then run replaceOneMatch().
+/// The Gets this replaces read own properties of an array user code never
+/// sees, so skipping them is unobservable.
+static ExecutionStatus replaceBuiltinMatch(
+    Runtime &runtime,
+    Handle<StringPrimitive> S,
+    const StringView &stringView,
+    Handle<Callable> replaceFn,
+    Handle<StringPrimitive> replaceValueStr,
+    Handle<JSObject> groupNames,
+    llvh::ArrayRef<OptValue<RegExpMatchRange>> match,
+    SmallU16String<32> &accumulatedResult,
+    uint32_t &nextSourcePosition) {
+  struct : public Locals {
+    PinnedValue<StringPrimitive> matched;
+    PinnedValue<ArrayStorageSmall> captures;
+    PinnedValue<> capN;
+    PinnedValue<> namedCaptures;
+  } lv;
+  LocalsRAII lraii(runtime, &lv);
+
+  // matched: element 0, the whole match.
+  const RegExpMatchRange whole = *match[0];
+  auto matchedRes =
+      StringPrimitive::slice(runtime, S, whole.location, whole.length);
+  if (LLVM_UNLIKELY(matchedRes == ExecutionStatus::EXCEPTION))
+    return ExecutionStatus::EXCEPTION;
+  lv.matched.castAndSetHermesValue<StringPrimitive>(*matchedRes);
+
+  // captures: a string per matched group, undefined per unmatched one.
+  const uint32_t nCaptures = match.size() - 1;
+  auto capturesRes = ArrayStorageSmall::create(runtime, nCaptures);
+  if (LLVM_UNLIKELY(capturesRes == ExecutionStatus::EXCEPTION))
+    return ExecutionStatus::EXCEPTION;
+  lv.captures.castAndSetHermesValue<ArrayStorageSmall>(*capturesRes);
+  MutableHandle<ArrayStorageSmall> captures{lv.captures};
+  for (uint32_t n = 1; n <= nCaptures; ++n) {
+    if (!match[n]) {
+      lv.capN = HermesValue::encodeUndefinedValue();
+    } else {
+      auto capRes = StringPrimitive::slice(
+          runtime, S, match[n]->location, match[n]->length);
+      if (LLVM_UNLIKELY(capRes == ExecutionStatus::EXCEPTION))
+        return ExecutionStatus::EXCEPTION;
+      lv.capN = *capRes;
+    }
+    if (LLVM_UNLIKELY(
+            ArrayStorageSmall::push_back(captures, runtime, lv.capN) ==
+            ExecutionStatus::EXCEPTION))
+      return ExecutionStatus::EXCEPTION;
+  }
+
+  // namedCaptures: the groups object, or undefined without named groups.
+  if (groupNames) {
+    auto groupsRes = buildGroupsObject(
+        runtime, groupNames, [&](uint32_t i) -> SmallHermesValue {
+          return captures->at(i - 1);
+        });
+    if (LLVM_UNLIKELY(groupsRes == ExecutionStatus::EXCEPTION))
+      return ExecutionStatus::EXCEPTION;
+    lv.namedCaptures = groupsRes->getHermesValue();
+  } else {
+    lv.namedCaptures = HermesValue::encodeUndefinedValue();
+  }
+
+  return replaceOneMatch(
+      runtime,
+      S,
+      stringView,
+      replaceFn,
+      replaceValueStr,
+      lv.matched,
+      whole.location,
+      captures,
+      lv.namedCaptures,
+      accumulatedResult,
+      nextSourcePosition);
 }
 
 /// ES6.0 21.2.5.8
@@ -2000,13 +2641,12 @@ CallResult<HermesValue> regExpPrototypeSymbolReplace(void *, Runtime &runtime) {
     PinnedValue<ArrayStorageSmall> capturesHandle;
     PinnedValue<> capN;
     PinnedValue<HermesValue> namedCaptures;
-    PinnedValue<StringPrimitive> replacement;
-    PinnedValue<> replValueHandle;
+    PinnedValue<> execResult;
+    PinnedValue<JSObject> groupNames;
   } lv;
   LocalsRAII lraii(runtime, &lv);
 
   NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
-  GCScope gcScope{runtime};
 
   // 1. Let rx be the this value.
   // 2. If Type(rx) is not Object, throw a TypeError exception.
@@ -2037,75 +2677,95 @@ CallResult<HermesValue> regExpPrototypeSymbolReplace(void *, Runtime &runtime) {
     }
     lv.replaceValueStr = strRes->get();
   }
-  // 8. Let global be ToBoolean(Get(rx, "global")).
-  // 9. ReturnIfAbrupt(global).
-  auto propRes = JSObject::getNamed_RJS(
-      rx, runtime, Predefined::getSymbolID(Predefined::global));
-  if (LLVM_UNLIKELY(propRes == ExecutionStatus::EXCEPTION)) {
+  // 7. Let flags be ? ToString(? Get(rx, "flags")).
+  auto flagsInfo = getRegExpFlagsInfo(runtime, rx);
+  if (LLVM_UNLIKELY(flagsInfo == ExecutionStatus::EXCEPTION)) {
     return ExecutionStatus::EXCEPTION;
   }
-  bool global = toBoolean(propRes->get());
+  // 8. If flags contains "g", let global be true. Otherwise, let global be
+  //    false.
+  bool global = flagsInfo->global;
+  // Reused for property reads below.
+  CallResult<PseudoHandle<>> propRes{ExecutionStatus::EXCEPTION};
 
   // Note: fullUnicode is only used if global is set.
   bool fullUnicode = false;
 
-  // 10. If global is true, then
+  // 9. If global is true, then
   if (global) {
-    //   a. Let fullUnicode be ToBoolean(Get(rx, "unicode")).
-    //   b. ReturnIfAbrupt(fullUnicode).
-    auto unicodePropRes = JSObject::getNamed_RJS(
-        rx, runtime, Predefined::getSymbolID(Predefined::unicode));
-    if (LLVM_UNLIKELY(unicodePropRes == ExecutionStatus::EXCEPTION)) {
-      return ExecutionStatus::EXCEPTION;
-    }
-    fullUnicode = toBoolean(unicodePropRes->get());
+    //   a. If flags contains "u" or flags contains "v", let fullUnicode be
+    //      true. Otherwise, let fullUnicode be false.
+    fullUnicode = flagsInfo->fullUnicode;
 
-    //   c. Let setStatus be Set(rx, "lastIndex", 0, true).
+    //   b. Perform ? Set(rx, "lastIndex", +0, true).
     auto setStatus = setLastIndex(rx, runtime, 0);
     //   d. ReturnIfAbrupt(setStatus).
     if (LLVM_UNLIKELY(setStatus == ExecutionStatus::EXCEPTION)) {
       return ExecutionStatus::EXCEPTION;
     }
   }
-  // 11. Let results be a new empty List.
-  auto arrRes = ArrayStorageSmall::create(runtime, 16 /* capacity */);
-  if (LLVM_UNLIKELY(arrRes == ExecutionStatus::EXCEPTION)) {
-    return ExecutionStatus::EXCEPTION;
-  }
-  lv.resultsHandle.castAndSetHermesValue<ArrayStorageSmall>(arrRes.getValue());
+  // Whether exec is the builtin. From here to the end of phase 1 no user
+  // code runs outside exec (ToString of a string, Get and ToLength of the
+  // number that lastIndex holds, Set of lastIndex), so one check covers
+  // every exec; callbacks run in phase 2, after the last exec.
+  const bool fast = hasBuiltinExec(runtime, rx);
+  // The matches of phase 1 when fast, back to back: each holds
+  // fastMatchStride ranges, the whole match and one per group. One flat
+  // vector keeps the memory outside the GC heap to the ranges themselves.
+  std::vector<OptValue<RegExpMatchRange>> fastMatches;
+  size_t fastMatchStride = 0;
   MutableHandle<ArrayStorageSmall> resultsHandle{lv.resultsHandle};
+  if (!fast) {
+    // 11. Let results be a new empty List.
+    auto arrRes = ArrayStorageSmall::create(runtime, 16 /* capacity */);
+    if (LLVM_UNLIKELY(arrRes == ExecutionStatus::EXCEPTION)) {
+      return ExecutionStatus::EXCEPTION;
+    }
+    lv.resultsHandle.castAndSetHermesValue<ArrayStorageSmall>(
+        arrRes.getValue());
+  }
 
   // 12. Let done be false.
-  bool done = false;
-
   // 13. Repeat, while done is false
   auto stringView = StringPrimitive::createStringView(runtime, lv.S);
-  while (!done) {
-    GCScopeMarkerRAII marker{runtime};
+  while (true) {
+    bool emptyMatch = false;
     // a. Let result be RegExpExec(rx, S).
     // b. ReturnIfAbrupt(result).
-    auto execRes = regExpExec(runtime, rx, lv.S);
-    if (LLVM_UNLIKELY(execRes == ExecutionStatus::EXCEPTION)) {
+    RegExpMatch match;
+    auto matchedRes =
+        execBuiltinOrGeneric(runtime, fast, rx, lv.S, match, lv.execResult);
+    if (LLVM_UNLIKELY(matchedRes == ExecutionStatus::EXCEPTION)) {
       return ExecutionStatus::EXCEPTION;
     }
     // c. If result is null, set done to true.
-    if (execRes->isNull()) {
-      done = true;
+    if (!*matchedRes)
       break;
-    }
-    // d. Else result is not null,
-    // If result is not null, it must be an object.
-    lv.result.castAndSetHermesValue<JSObject>(execRes.getValue());
-    // i. Append result to the end of results.
-    if (LLVM_UNLIKELY(
-            ArrayStorageSmall::push_back(resultsHandle, runtime, lv.result) ==
-            ExecutionStatus::EXCEPTION)) {
-      return ExecutionStatus::EXCEPTION;
-    }
-    // ii. If global is false, set done to true.
-    if (!global) {
-      done = true;
+    if (fast) {
+      // Element 0 of the builtin's result is this range of S.
+      emptyMatch = match[0]->length == 0;
+      // d.i. Append result to the end of results.
+      assert(
+          (fastMatchStride == 0 || fastMatchStride == match.size()) &&
+          "every match of a regexp has the same number of ranges");
+      fastMatchStride = match.size();
+      fastMatches.insert(fastMatches.end(), match.begin(), match.end());
+      // ii. If global is false, set done to true.
+      if (!global)
+        break;
     } else {
+      // d. Else result is not null,
+      // If result is not null, it must be an object.
+      lv.result.castAndSetHermesValue<JSObject>(lv.execResult.get());
+      // i. Append result to the end of results.
+      if (LLVM_UNLIKELY(
+              ArrayStorageSmall::push_back(resultsHandle, runtime, lv.result) ==
+              ExecutionStatus::EXCEPTION)) {
+        return ExecutionStatus::EXCEPTION;
+      }
+      // ii. If global is false, set done to true.
+      if (!global)
+        break;
       // iii. Else,
       // 1. Let matchStr be ToString(Get(result, "0")).
       // 2. ReturnIfAbrupt(matchStr).
@@ -2119,28 +2779,15 @@ CallResult<HermesValue> regExpPrototypeSymbolReplace(void *, Runtime &runtime) {
         return ExecutionStatus::EXCEPTION;
       }
       lv.matchStr = strRes->get();
-      // 3. If matchStr is the empty String, then
-      if (lv.matchStr->getStringLength() == 0) {
-        // a. Let thisIndex be ToLength(Get(rx, "lastIndex")).
-        // b. ReturnIfAbrupt(thisIndex).
-        if ((propRes = runtime.getNamed(rx, PropCacheID::RegExpLastIndex)) ==
-            ExecutionStatus::EXCEPTION) {
-          return ExecutionStatus::EXCEPTION;
-        }
-        lv.propValue = std::move(propRes.getValue());
-        auto thisIndex = toLength(runtime, lv.propValue);
-        if (thisIndex == ExecutionStatus::EXCEPTION) {
-          return ExecutionStatus::EXCEPTION;
-        }
-        // c. Let nextIndex be AdvanceStringIndex(S, thisIndex, fullUnicode).
-        double nextIndex = advanceStringIndex(
-            lv.S.get(), thisIndex->getNumberAs<uint64_t>(), fullUnicode);
-        // d. Let setStatus be Set(rx, "lastIndex", nextIndex, true).
-        auto setStatus = setLastIndex(rx, runtime, nextIndex);
-        // e. ReturnIfAbrupt(setStatus).
-        if (setStatus == ExecutionStatus::EXCEPTION) {
-          return ExecutionStatus::EXCEPTION;
-        }
+      emptyMatch = lv.matchStr->getStringLength() == 0;
+    }
+    // iii.3. If matchStr is the empty String, then
+    //   a-e. Set lastIndex to AdvanceStringIndex(S, thisIndex, fullUnicode).
+    if (emptyMatch) {
+      if (LLVM_UNLIKELY(
+              advanceLastIndexAfterEmptyMatch(runtime, rx, lv.S, fullUnicode) ==
+              ExecutionStatus::EXCEPTION)) {
+        return ExecutionStatus::EXCEPTION;
       }
     }
   }
@@ -2150,214 +2797,148 @@ CallResult<HermesValue> regExpPrototypeSymbolReplace(void *, Runtime &runtime) {
   // 15. Let nextSourcePosition be 0.
   uint32_t nextSourcePosition = 0;
   // 16. Repeat, for each result in results,
-  for (uint32_t i = 0, size = resultsHandle->size(); i < size; ++i) {
-    GCScopeMarkerRAII marker1{runtime};
-    lv.result = vmcast<JSObject>(resultsHandle->at(i).getObject(runtime));
-    // a. Let nCaptures be ToLength(Get(result, "length")).
-    // b. ReturnIfAbrupt(nCaptures).
-    propRes = JSObject::getNamed_RJS(
-        lv.result, runtime, Predefined::getSymbolID(Predefined::length));
-    if (LLVM_UNLIKELY(propRes == ExecutionStatus::EXCEPTION)) {
-      return ExecutionStatus::EXCEPTION;
+  if (fast) {
+    lv.groupNames = Handle<JSRegExp>::vmcast(rx)->getGroupNameMappings(runtime);
+    for (size_t i = 0, e = fastMatches.size(); i < e; i += fastMatchStride) {
+      if (LLVM_UNLIKELY(
+              replaceBuiltinMatch(
+                  runtime,
+                  lv.S,
+                  stringView,
+                  replaceFn,
+                  lv.replaceValueStr,
+                  lv.groupNames,
+                  llvh::makeArrayRef(&fastMatches[i], fastMatchStride),
+                  accumulatedResult,
+                  nextSourcePosition) == ExecutionStatus::EXCEPTION)) {
+        return ExecutionStatus::EXCEPTION;
+      }
     }
-    lv.valueHandle = std::move(propRes.getValue());
-    auto lengthRes = toLength(runtime, lv.valueHandle);
-    if (LLVM_UNLIKELY(lengthRes == ExecutionStatus::EXCEPTION)) {
-      return ExecutionStatus::EXCEPTION;
-    }
-    // Use uint64_t so it can fit the result of toLength.
-    uint64_t nCaptures = lengthRes->getNumberAs<uint64_t>();
-    // c. Let nCaptures be max(nCaptures − 1, 0).
-    nCaptures = nCaptures > 0 ? nCaptures - 1 : 0;
-
-    // Throw RangeError if nCaptures exceeds uint32_t, since
-    // ArrayStorageSmall::create() takes uint32_t capacity and the loop below
-    // would run for an impractical number of iterations.
-    if (LLVM_UNLIKELY(nCaptures > UINT32_MAX)) {
-      return runtime.raiseRangeError("Too many capture groups in exec result");
-    }
-    // d. Let matched be ToString(Get(result, "0")).
-    // e. ReturnIfAbrupt(matched).
-    propRes = getIndexed_RJS(runtime, lv.result, 0);
-    if (LLVM_UNLIKELY(propRes == ExecutionStatus::EXCEPTION)) {
-      return ExecutionStatus::EXCEPTION;
-    }
-    lv.indexedPropValue = std::move(propRes.getValue());
-    auto strRes = toString_RJS(runtime, lv.indexedPropValue);
-    if (LLVM_UNLIKELY(strRes == ExecutionStatus::EXCEPTION)) {
-      return ExecutionStatus::EXCEPTION;
-    }
-    lv.matched = std::move(*strRes);
-    // f. Let matchLength be the number of code units in matched.
-    uint32_t matchLength = lv.matched->getStringLength();
-    // g. Let position be ToIntegerOrInfinity(Get(result, "index")).
-    // h. ReturnIfAbrupt(position).
-    propRes = JSObject::getNamed_RJS(
-        lv.result, runtime, Predefined::getSymbolID(Predefined::index));
-    if (LLVM_UNLIKELY(propRes == ExecutionStatus::EXCEPTION)) {
-      return ExecutionStatus::EXCEPTION;
-    }
-    lv.indexPropValue = std::move(propRes.getValue());
-    auto intRes = toIntegerOrInfinity(runtime, lv.indexPropValue);
-    if (LLVM_UNLIKELY(intRes == ExecutionStatus::EXCEPTION)) {
-      return ExecutionStatus::EXCEPTION;
-    }
-    // position could potentially be negative or Infinity here, so use double.
-    double positionDouble = intRes->getNumber();
-    // i. Let position be max(min(position, lengthS), 0).
-    // Now we can clamp to uint32_t because we've bounds checked
-    // and `lengthS` is `uint32_t`.
-    uint32_t position = (int64_t)std::fmax(
-        std::fmin(positionDouble, (double)lengthS), (double)0);
-    // j. Let n be 1.
-    // Match the type of nCaptures.
-    uint64_t n = 1;
-    // k. Let captures be an empty List.
-    arrRes =
-        ArrayStorageSmall::create(runtime, static_cast<uint32_t>(nCaptures));
-    if (LLVM_UNLIKELY(arrRes == ExecutionStatus::EXCEPTION)) {
-      return ExecutionStatus::EXCEPTION;
-    }
-    lv.capturesHandle.castAndSetHermesValue<ArrayStorageSmall>(
-        arrRes.getValue());
-    MutableHandle<ArrayStorageSmall> capturesHandle{lv.capturesHandle};
-    // l. Repeat while n ≤ nCaptures
-    while (n <= nCaptures) {
-      GCScopeMarkerRAII marker2{runtime};
-      // i. Let capN be Get(result, ToString(n)).
-      // ii. ReturnIfAbrupt(capN).
-      propRes = getIndexed_RJS(runtime, lv.result, n);
+  } else {
+    for (uint32_t i = 0, size = resultsHandle->size(); i < size; ++i) {
+      lv.result = vmcast<JSObject>(resultsHandle->at(i).getObject(runtime));
+      // a. Let nCaptures be ToLength(Get(result, "length")).
+      // b. ReturnIfAbrupt(nCaptures).
+      propRes = JSObject::getNamed_RJS(
+          lv.result, runtime, Predefined::getSymbolID(Predefined::length));
       if (LLVM_UNLIKELY(propRes == ExecutionStatus::EXCEPTION)) {
         return ExecutionStatus::EXCEPTION;
       }
-      lv.capN = std::move(propRes.getValue());
-      // iii. If capN is not undefined, then
-      if (!lv.capN->isUndefined()) {
-        // 1. Let capN be ToString(capN).
-        // 2. ReturnIfAbrupt(capN).
-        auto strRes = toString_RJS(runtime, lv.capN);
-        if (LLVM_UNLIKELY(strRes == ExecutionStatus::EXCEPTION)) {
-          return ExecutionStatus::EXCEPTION;
-        }
-        lv.capN = strRes->getHermesValue();
-      }
-      // iv. Append capN as the last element of captures.
-      if (LLVM_UNLIKELY(
-              ArrayStorageSmall::push_back(capturesHandle, runtime, lv.capN) ==
-              ExecutionStatus::EXCEPTION)) {
+      lv.valueHandle = std::move(propRes.getValue());
+      auto lengthRes = toLength(runtime, lv.valueHandle);
+      if (LLVM_UNLIKELY(lengthRes == ExecutionStatus::EXCEPTION)) {
         return ExecutionStatus::EXCEPTION;
       }
-      // v. Let n be n+1
-      n++;
-    }
+      // Use uint64_t so it can fit the result of toLength.
+      uint64_t nCaptures = lengthRes->getNumberAs<uint64_t>();
+      // c. Let nCaptures be max(nCaptures − 1, 0).
+      nCaptures = nCaptures > 0 ? nCaptures - 1 : 0;
 
-    // j. Let namedCaptures be ? Get(result, "groups").
-    bool hasNamedCaptures = false;
-    auto namedCapturesRes = JSObject::getNamed_RJS(
-        lv.result, runtime, Predefined::getSymbolID(Predefined::groups));
-    if (LLVM_UNLIKELY(namedCapturesRes == ExecutionStatus::EXCEPTION)) {
-      return ExecutionStatus::EXCEPTION;
-    }
-    if (!(*namedCapturesRes)->isUndefined()) {
-      lv.namedCaptures = namedCapturesRes->get();
-      hasNamedCaptures = true;
-    }
-
-    // m. If functionalReplace is true, then
-    if (replaceFn) {
-      CallResult<PseudoHandle<>> callRes{ExecutionStatus::EXCEPTION};
-      {
-        // i. Let replacerArgs be «matched».
-        // Arguments: matched, captures, position, S (, groups).
-        size_t replacerArgsCount = 1 + nCaptures + 2 + hasNamedCaptures;
-        if (LLVM_UNLIKELY(replacerArgsCount >= UINT32_MAX))
-          return runtime.raiseStackOverflow(
-              Runtime::StackOverflowKind::JSRegisterStack);
-        ScopedNativeCallFrame newFrame{
-            runtime,
-            static_cast<uint32_t>(replacerArgsCount),
-            *replaceFn,
-            false,
-            HermesValue::encodeUndefinedValue()};
-        if (LLVM_UNLIKELY(newFrame.overflowed()))
-          return runtime.raiseStackOverflow(
-              Runtime::StackOverflowKind::NativeStack);
-
-        uint32_t argIdx = 0;
-        newFrame->getArgRef(argIdx++) = lv.matched.getHermesValue();
-        // ii. Append in list order the elements of captures to the end of the
-        // List replacerArgs.
-        for (; argIdx <= capturesHandle->size(); ++argIdx) {
-          newFrame->getArgRef(argIdx) =
-              capturesHandle->at(argIdx - 1).unboxToHV(runtime);
-        }
-        // iii. Append position and S.
-        newFrame->getArgRef(argIdx++) =
-            HermesValue::encodeTrustedNumberValue(position);
-        newFrame->getArgRef(argIdx++) = lv.S.getHermesValue();
-        // iv. If namedCaptures is not undefined, then
-        if (hasNamedCaptures) {
-          newFrame->getArgRef(argIdx++) = lv.namedCaptures.getHermesValue();
-        }
-        // v. Let replValue be Call(replaceValue, undefined, replacerArgs).
-        callRes = Callable::call(replaceFn, runtime);
-        if (callRes == ExecutionStatus::EXCEPTION) {
-          return ExecutionStatus::EXCEPTION;
-        }
+      // Throw RangeError if nCaptures exceeds uint32_t, since
+      // ArrayStorageSmall::create() takes uint32_t capacity and the loop
+      // below would run for an impractical number of iterations.
+      if (LLVM_UNLIKELY(nCaptures > UINT32_MAX)) {
+        return runtime.raiseRangeError(
+            "Too many capture groups in exec result");
       }
-      // vi. Let replacement be ToString(replValue).
-      lv.replValueHandle = std::move(callRes.getValue());
-      auto strRes = toString_RJS(runtime, lv.replValueHandle);
+      // d. Let matched be ToString(Get(result, "0")).
+      // e. ReturnIfAbrupt(matched).
+      propRes = getIndexed_RJS(runtime, lv.result, 0);
+      if (LLVM_UNLIKELY(propRes == ExecutionStatus::EXCEPTION)) {
+        return ExecutionStatus::EXCEPTION;
+      }
+      lv.indexedPropValue = std::move(propRes.getValue());
+      auto strRes = toString_RJS(runtime, lv.indexedPropValue);
       if (LLVM_UNLIKELY(strRes == ExecutionStatus::EXCEPTION)) {
         return ExecutionStatus::EXCEPTION;
       }
-      lv.replacement = strRes->get();
-    } else {
-      // n. Else,
-      // i. If namedCaptures is not undefined, then
-      if (hasNamedCaptures) {
-        auto objRes = toObject(runtime, lv.namedCaptures);
-        if (LLVM_UNLIKELY(objRes == ExecutionStatus::EXCEPTION)) {
-          return ExecutionStatus::EXCEPTION;
-        }
-        // 1. Set namedCaptures to ? ToObject(namedCaptures).
-        lv.namedCaptures = *objRes;
-      }
-
-      // ii. Let replacement be GetSubstitution(matched, S, position, captures,
-      // replaceValue).
-      auto callRes = getSubstitution(
-          runtime,
-          lv.matched,
-          lv.S,
-          position,
-          capturesHandle,
-          hasNamedCaptures ? Handle<JSObject>::vmcast(&lv.namedCaptures)
-                           : Runtime::makeNullHandle<JSObject>(),
-          lv.replaceValueStr);
-      if (LLVM_UNLIKELY(callRes == ExecutionStatus::EXCEPTION)) {
+      lv.matched = std::move(*strRes);
+      // g. Let position be ToIntegerOrInfinity(Get(result, "index")).
+      // h. ReturnIfAbrupt(position).
+      propRes = JSObject::getNamed_RJS(
+          lv.result, runtime, Predefined::getSymbolID(Predefined::index));
+      if (LLVM_UNLIKELY(propRes == ExecutionStatus::EXCEPTION)) {
         return ExecutionStatus::EXCEPTION;
       }
-      lv.replacement.castAndSetHermesValue<StringPrimitive>(callRes.getValue());
-    }
-    // o. ReturnIfAbrupt(replacement).
-    // p. If position ≥ nextSourcePosition, then
-    if (position >= nextSourcePosition) {
-      // i. NOTE position should not normally move backwards. If it does, it is
-      // an indication of an ill-behaving RegExp subclass or use of an access
-      // triggered side-effect to change the global flag or other
-      // characteristics of rx. In such cases, the corresponding substitution is
-      // ignored.
-      // ii. Let accumulatedResult be the String formed by
-      // concatenating the code units of the current value of accumulatedResult
-      // with the substring of S consisting of the code units from
-      // nextSourcePosition (inclusive) up to position (exclusive) and with the
-      // code units of replacement.
-      stringView.slice(nextSourcePosition, position - nextSourcePosition)
-          .appendUTF16String(accumulatedResult);
-      lv.replacement->appendUTF16String(accumulatedResult);
-      // iii. Let nextSourcePosition be position + matchLength.
-      nextSourcePosition = position + matchLength;
+      lv.indexPropValue = std::move(propRes.getValue());
+      auto intRes = toIntegerOrInfinity(runtime, lv.indexPropValue);
+      if (LLVM_UNLIKELY(intRes == ExecutionStatus::EXCEPTION)) {
+        return ExecutionStatus::EXCEPTION;
+      }
+      // position could potentially be negative or Infinity here, so use
+      // double.
+      double positionDouble = intRes->getNumber();
+      // i. Let position be max(min(position, lengthS), 0).
+      // Now we can clamp to uint32_t because we've bounds checked
+      // and `lengthS` is `uint32_t`.
+      uint32_t position = (int64_t)std::fmax(
+          std::fmin(positionDouble, (double)lengthS), (double)0);
+      // j. Let n be 1.
+      // Match the type of nCaptures.
+      uint64_t n = 1;
+      // k. Let captures be an empty List.
+      auto capturesRes =
+          ArrayStorageSmall::create(runtime, static_cast<uint32_t>(nCaptures));
+      if (LLVM_UNLIKELY(capturesRes == ExecutionStatus::EXCEPTION)) {
+        return ExecutionStatus::EXCEPTION;
+      }
+      lv.capturesHandle.castAndSetHermesValue<ArrayStorageSmall>(
+          capturesRes.getValue());
+      MutableHandle<ArrayStorageSmall> capturesHandle{lv.capturesHandle};
+      // l. Repeat while n ≤ nCaptures
+      while (n <= nCaptures) {
+        // i. Let capN be Get(result, ToString(n)).
+        // ii. ReturnIfAbrupt(capN).
+        propRes = getIndexed_RJS(runtime, lv.result, n);
+        if (LLVM_UNLIKELY(propRes == ExecutionStatus::EXCEPTION)) {
+          return ExecutionStatus::EXCEPTION;
+        }
+        lv.capN = std::move(propRes.getValue());
+        // iii. If capN is not undefined, then
+        if (!lv.capN->isUndefined()) {
+          // 1. Let capN be ToString(capN).
+          // 2. ReturnIfAbrupt(capN).
+          auto capStrRes = toString_RJS(runtime, lv.capN);
+          if (LLVM_UNLIKELY(capStrRes == ExecutionStatus::EXCEPTION)) {
+            return ExecutionStatus::EXCEPTION;
+          }
+          lv.capN = capStrRes->getHermesValue();
+        }
+        // iv. Append capN as the last element of captures.
+        if (LLVM_UNLIKELY(
+                ArrayStorageSmall::push_back(
+                    capturesHandle, runtime, lv.capN) ==
+                ExecutionStatus::EXCEPTION)) {
+          return ExecutionStatus::EXCEPTION;
+        }
+        // v. Let n be n+1
+        n++;
+      }
+
+      // j. Let namedCaptures be ? Get(result, "groups").
+      auto namedCapturesRes = JSObject::getNamed_RJS(
+          lv.result, runtime, Predefined::getSymbolID(Predefined::groups));
+      if (LLVM_UNLIKELY(namedCapturesRes == ExecutionStatus::EXCEPTION)) {
+        return ExecutionStatus::EXCEPTION;
+      }
+      lv.namedCaptures = std::move(*namedCapturesRes);
+
+      // m-p.
+      if (LLVM_UNLIKELY(
+              replaceOneMatch(
+                  runtime,
+                  lv.S,
+                  stringView,
+                  replaceFn,
+                  lv.replaceValueStr,
+                  lv.matched,
+                  position,
+                  capturesHandle,
+                  lv.namedCaptures,
+                  accumulatedResult,
+                  nextSourcePosition) == ExecutionStatus::EXCEPTION)) {
+        return ExecutionStatus::EXCEPTION;
+      }
     }
   }
 
@@ -2379,7 +2960,6 @@ CallResult<HermesValue> regExpPrototypeSymbolReplace(void *, Runtime &runtime) {
 // TODO(T35212035): make this ES6 compliant once we support species constructor.
 CallResult<HermesValue> regExpPrototypeSymbolSplit(void *, Runtime &runtime) {
   NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
-  GCScope gcScope{runtime};
 
   struct : public Locals {
     PinnedValue<StringPrimitive> S;
@@ -2438,9 +3018,10 @@ CallResult<HermesValue> regExpPrototypeSymbolSplit(void *, Runtime &runtime) {
   newFlags.sticky = 0;
   JSRegExp::setSyntaxFlags(lv.splitter.get(), newFlags);
 
-  // 6. If flags contains "u", let unicodeMatching be true.
+  // 6. If flags contains "u" or flags contains "v", let unicodeMatching be
+  //    true.
   // 7. Else, let unicodeMatching be false.
-  bool unicodeMatching = newFlags.unicode;
+  bool unicodeMatching = newFlags.hasEitherUnicodeFlag();
 
   // 11. Let A be ArrayCreate(0).
   auto arrRes = JSArray::create(runtime, 0, 0);
@@ -2510,13 +3091,9 @@ CallResult<HermesValue> regExpPrototypeSymbolSplit(void *, Runtime &runtime) {
   // Place to attempt the start of the next match.
   uint32_t q = p;
 
-  auto marker = gcScope.createMarker();
-
   // 19. Repeat, while q < size
   // Main loop: continue while we have space to find another match.
   while (q < size) {
-    gcScope.flushToMarker(marker);
-
     // a. Perform ? Set(splitter, "lastIndex", q, true).
     // b. Let z be ? RegExpExec(splitter, S).
     // c. If z is null, set q to AdvanceStringIndex(S, q, unicodeMatching).
@@ -2528,7 +3105,7 @@ CallResult<HermesValue> regExpPrototypeSymbolSplit(void *, Runtime &runtime) {
     if (LLVM_UNLIKELY(matchResult == ExecutionStatus::EXCEPTION))
       return ExecutionStatus::EXCEPTION;
 
-    auto match = *matchResult;
+    RegExpMatch match = std::move(*matchResult);
 
     if (match.empty() || match[0]->location >= size) {
       // There's no matches between index q and the end of the string, so we're
@@ -2599,7 +3176,6 @@ CallResult<HermesValue> regExpPrototypeSymbolSplit(void *, Runtime &runtime) {
       // 9. Repeat, while i <= numberOfCaptures.
       // Add all the capture groups to A. Start at i=1 to skip the full match.
       for (uint32_t i = 1, m = match.size(); i < m; ++i) {
-        GCScopeMarkerRAII captureMarker{runtime};
         // a. Let nextCapture be ? Get(z, ! ToString(i)).
         const auto &range = match[i];
         // b. Perform ! CreateDataPropertyOrThrow(A, ! ToString(lengthA),
@@ -2676,7 +3252,7 @@ CallResult<HermesValue> regExpFlagsGetter(void *ctx, Runtime &runtime) {
         "RegExp.prototype.flags getter called on non-object");
   }
 
-  llvh::SmallString<7> result;
+  llvh::SmallString<8> result;
   static const struct FlagProp {
     char flagChar;
     Predefined::Str name;
@@ -2687,6 +3263,7 @@ CallResult<HermesValue> regExpFlagsGetter(void *ctx, Runtime &runtime) {
       {'m', Predefined::multiline},
       {'s', Predefined::dotAll},
       {'u', Predefined::unicode},
+      {'v', Predefined::unicodeSets},
       {'y', Predefined::sticky},
   };
   for (FlagProp f : flagProps) {

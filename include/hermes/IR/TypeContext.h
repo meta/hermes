@@ -226,12 +226,6 @@ struct FunctionParam {
   bool isOptional;
 };
 
-/// Side array element for exact object fields.
-struct ExactObjectField {
-  Identifier name;
-  uint32_t typeId;
-};
-
 /// Pre-allocated type IDs (assigned by TypeContext constructor).
 /// These are constants, valid for any TypeContext instance.
 /// The well-known ID assignment is frozen: IDs are never removed or reordered.
@@ -308,6 +302,131 @@ struct UnionInternKeyInfo {
   }
   static bool isEqual(const UnionInternKey &a, const UnionInternKey &b) {
     return a.arms == b.arms;
+  }
+};
+
+/// Hashable key for interning tuple types: the element type ids, in order.
+/// Unlike UnionInternKey, the ids are neither sorted nor deduplicated, since
+/// the position and the count of the elements are part of a tuple type.
+struct TupleInternKey {
+  llvh::SmallVector<uint32_t, 4> elems;
+};
+
+/// DenseMap info for TupleInternKey.
+struct TupleInternKeyInfo {
+  static TupleInternKey getEmptyKey() {
+    TupleInternKey k;
+    k.elems.push_back(UINT32_MAX);
+    return k;
+  }
+  static TupleInternKey getTombstoneKey() {
+    TupleInternKey k;
+    k.elems.push_back(UINT32_MAX - 1);
+    return k;
+  }
+  static unsigned getHashValue(const TupleInternKey &k) {
+    return llvh::hash_combine_range(k.elems.begin(), k.elems.end());
+  }
+  static bool isEqual(const TupleInternKey &a, const TupleInternKey &b) {
+    return a.elems == b.elems;
+  }
+};
+
+/// Hashable key for interning exact object types: the name and the type id of
+/// every field, in order. Field order is significant, so {x, y} and {y, x}
+/// have different keys. Field variance is not part of the key (D8, see
+/// TypeContext::createExactObject).
+struct ExactObjectInternKey {
+  /// One field of the key.
+  struct Field {
+    Identifier name;
+    uint32_t typeId;
+  };
+  llvh::SmallVector<Field, 4> fields;
+};
+
+/// DenseMap info for ExactObjectInternKey.
+struct ExactObjectInternKeyInfo {
+  static ExactObjectInternKey getEmptyKey() {
+    ExactObjectInternKey k;
+    k.fields.push_back({Identifier{}, UINT32_MAX});
+    return k;
+  }
+  static ExactObjectInternKey getTombstoneKey() {
+    ExactObjectInternKey k;
+    k.fields.push_back({Identifier{}, UINT32_MAX - 1});
+    return k;
+  }
+  static unsigned getHashValue(const ExactObjectInternKey &k) {
+    llvh::hash_code h = llvh::hash_value(k.fields.size());
+    for (const ExactObjectInternKey::Field &f : k.fields)
+      h = llvh::hash_combine(h, f.name.getUnderlyingPointer(), f.typeId);
+    return (unsigned)h;
+  }
+  static bool isEqual(
+      const ExactObjectInternKey &a,
+      const ExactObjectInternKey &b) {
+    if (a.fields.size() != b.fields.size())
+      return false;
+    for (size_t i = 0, e = a.fields.size(); i < e; ++i) {
+      if (a.fields[i].name != b.fields[i].name ||
+          a.fields[i].typeId != b.fields[i].typeId)
+        return false;
+    }
+    return true;
+  }
+};
+
+/// Hashable key for interning function types. Captures the whole shallow
+/// signature: return/this/rest ids, the ordered params (id + optional), and
+/// the async/generator flags.
+struct FunctionInternKey {
+  uint32_t returnTypeId;
+  uint32_t thisTypeId;
+  uint32_t restTypeId;
+  bool isAsync;
+  bool isGenerator;
+  llvh::SmallVector<FunctionParam, 4> params;
+};
+
+/// DenseMap info for FunctionInternKey.
+struct FunctionInternKeyInfo {
+  static FunctionInternKey getEmptyKey() {
+    FunctionInternKey k;
+    k.returnTypeId = UINT32_MAX;
+    k.thisTypeId = 0;
+    k.restTypeId = 0;
+    k.isAsync = false;
+    k.isGenerator = false;
+    return k;
+  }
+  static FunctionInternKey getTombstoneKey() {
+    FunctionInternKey k;
+    k.returnTypeId = UINT32_MAX - 1;
+    k.thisTypeId = 0;
+    k.restTypeId = 0;
+    k.isAsync = false;
+    k.isGenerator = false;
+    return k;
+  }
+  static unsigned getHashValue(const FunctionInternKey &k) {
+    llvh::hash_code h = llvh::hash_combine(
+        k.returnTypeId, k.thisTypeId, k.restTypeId, k.isAsync, k.isGenerator);
+    for (const FunctionParam &p : k.params)
+      h = llvh::hash_combine(h, p.typeId, p.isOptional);
+    return (unsigned)h;
+  }
+  static bool isEqual(const FunctionInternKey &a, const FunctionInternKey &b) {
+    if (a.returnTypeId != b.returnTypeId || a.thisTypeId != b.thisTypeId ||
+        a.restTypeId != b.restTypeId || a.isAsync != b.isAsync ||
+        a.isGenerator != b.isGenerator || a.params.size() != b.params.size())
+      return false;
+    for (size_t i = 0, e = a.params.size(); i < e; ++i) {
+      if (a.params[i].typeId != b.params[i].typeId ||
+          a.params[i].isOptional != b.params[i].isOptional)
+        return false;
+    }
+    return true;
   }
 };
 
@@ -464,6 +583,12 @@ class Type {
   }
   /// @}
 
+  /// \return the raw type id. Used by lowering to populate side-array entries
+  /// that store raw ids (e.g. FunctionParam.typeId).
+  uint32_t getRawId() const {
+    return id_;
+  }
+
   /// Diagnostic placeholder used by streams that have no TypeContext
   /// available; prints `type#<id>`. For pretty names use
   /// `TypeContext::print(OS, t)` or `tc.fmt(t)` in a chained stream.
@@ -496,6 +621,12 @@ class Type {
 };
 
 static_assert(sizeof(Type) == 4, "Type must be 4 bytes");
+
+/// Side array element for exact object fields (and class fields).
+struct ExactObjectField {
+  Identifier name;
+  Type type;
+};
 
 /// An iterator over the types in a Type. For non-union types, yields
 /// the type itself as the single element. For unions, fetches arms fresh
@@ -564,10 +695,200 @@ class TypeContext {
   /// Union.
   /// \warning The returned ArrayRef points into an internal vector. It is
   /// invalidated by any operation that creates a new union type (e.g.
-  /// unionTy, intersectTy, subtractTy), since that may reallocate the
-  /// underlying typeArrays_. Copy the arms into a local container before
-  /// calling such operations during iteration.
+  /// unionTy, intersectTy, subtractTy) and by any later tuple creation or
+  /// fill, since they may reallocate the underlying typeArrays_. Copy the arms
+  /// into a local container before calling such operations during iteration.
   llvh::ArrayRef<Type> getUnionArms(Type t) const;
+
+  /// Create a nominal class instance type. NOT interned: each call returns a
+  /// fresh entry, so two structurally identical class declarations are
+  /// different types. \p superClass is the parent ClassInstance, or NoType for
+  /// a root class.
+  Type createClassInstance(
+      Type superClass,
+      Identifier className,
+      llvh::ArrayRef<ExactObjectField> fields);
+
+  /// Reserve a ClassInstance entry whose superclass is \p superClass (the IR
+  /// type of the parent class, or NoType for a root class) and return its
+  /// Type. Used together with fillClassInstance to break self/mutual
+  /// recursion when lowering a class whose fields reference the class itself.
+  /// Between reserve and fill, only the kind, the id and the superclass of
+  /// the entry are valid. They are all the type algebra reads from a class,
+  /// so subtyping, union, intersection and disjointness involving the entry
+  /// are already exact. Its name and fields (getClassName, getClassFields,
+  /// printing) are valid only after fill.
+  Type reserveClassInstance(Type superClass);
+
+  /// Fill a previously reserved ClassInstance entry with its name and fields.
+  /// \p t must come from reserveClassInstance. \p fields may point into this
+  /// context (e.g. come from getClassFields).
+  void fillClassInstance(
+      Type t,
+      Identifier className,
+      llvh::ArrayRef<ExactObjectField> fields);
+
+  /// \return the superclass of class \p t, or NoType if it is a root class.
+  Type getClassSuperType(Type t) const;
+  /// \return the name of class \p t.
+  Identifier getClassName(Type t) const;
+  /// \return the fields of class \p t.
+  /// \warning The returned ArrayRef points into an internal vector. It is
+  /// invalidated by any later class or exact object creation or fill, since
+  /// that may reallocate the underlying fieldArrays_. Copy the fields into a
+  /// local container before creating more such types during iteration.
+  llvh::ArrayRef<ExactObjectField> getClassFields(Type t) const;
+
+  /// \return true if class \p a is the same as or a subclass of class \p b.
+  /// Both must be ClassInstance types.
+  bool isSubclass(Type a, Type b) const;
+
+  /// Create an Array type with element type \p elem. Interned: two calls with
+  /// the same element type return the same Type. Allocates an entry only on a
+  /// cache miss.
+  Type createArray(Type elem);
+
+  /// Reserve an empty Array entry and return its Type. Used with fillArray to
+  /// break cycles when lowering a recursive array type. The entry is NOT
+  /// interned. Its kind and id are valid immediately, so it may be passed to
+  /// the type algebra (unionTy, isSubsetOf, areDisjoint, ...) before it is
+  /// filled: the algebra reads only the kind and the id of an Array entry. Its
+  /// payload (the element type) is valid only after fillArray, so accessors
+  /// and printing must not be applied to it before then.
+  Type reserveArray();
+
+  /// Fill a previously reserved Array entry. \p t must come from reserveArray.
+  void fillArray(Type t, Type elem);
+
+  /// \return the element type of Array \p t.
+  Type getArrayElementType(Type t) const;
+
+  /// Create a Tuple type with element types \p elems, in order. Interned: two
+  /// calls with the same element types in the same order return the same
+  /// Type. Allocates an entry only on a cache miss.
+  Type createTuple(llvh::ArrayRef<Type> elems);
+
+  /// Reserve an empty Tuple entry and return its Type. Used with fillTuple to
+  /// break cycles when lowering a recursive tuple type. The entry is NOT
+  /// interned. Its kind and id are valid immediately, so it may be passed to
+  /// the type algebra (unionTy, isSubsetOf, areDisjoint, ...) before it is
+  /// filled: the algebra reads only the kind and the id of a Tuple entry. Its
+  /// payload (the element types) is valid only after fillTuple, so accessors
+  /// and printing must not be applied to it before then.
+  Type reserveTuple();
+
+  /// Fill a previously reserved Tuple entry with element types \p elems, in
+  /// order. \p t must come from reserveTuple. \p elems may point into this
+  /// context (e.g. come from getTupleElements).
+  void fillTuple(Type t, llvh::ArrayRef<Type> elems);
+
+  /// \return the element types of Tuple \p t, in order.
+  /// \warning The returned ArrayRef points into an internal vector. It is
+  /// invalidated by any later tuple creation or fill and by any operation that
+  /// creates a new union type (e.g. unionTy, intersectTy, subtractTy), since
+  /// that may reallocate the underlying typeArrays_. Copy the elements into a
+  /// local container before calling such operations during iteration.
+  llvh::ArrayRef<Type> getTupleElements(Type t) const;
+
+  /// Create an ExactObject type with fields \p fields, in order. Interned by
+  /// the ordered list of (name, type id) pairs: two calls with the same field
+  /// names and types in the same order return the same Type. Field order is
+  /// significant, so {x: number, y: string} and {y: string, x: number} are
+  /// different types. Allocates an entry only on a cache miss. \p fields may
+  /// point into this context.
+  ///
+  /// An ExactObject is a closed field list; a Flow exact object with an
+  /// indexer is not represented by one (D7).
+  ///
+  /// Field variance is not part of the type (D8, phase3-5-design.md).
+  /// ExactObjectField has no variance and the intern key has none, so the
+  /// Flow types {+x: number}, {-x: number} and {x: number} all map to the same
+  /// Type. The IR has no use for it: ExactObject types are compared by id
+  /// only (D4), the IR never checks a write against a field type, and IRGen
+  /// types a field read from the Flow field type. Because of this, the field
+  /// types here are not an upper bound on the stored values (Flow lets
+  /// {x: number | string} flow into {-x: number}), so do not type a loaded
+  /// value from them. Adding deep structural subtyping, or any consumer of
+  /// these field types, requires adding variance to the entry and the key.
+  Type createExactObject(llvh::ArrayRef<ExactObjectField> fields);
+
+  /// Reserve an empty ExactObject entry and return its Type. Used with
+  /// fillExactObject to break cycles when lowering a recursive object type.
+  /// The entry is NOT interned. Its kind and id are valid immediately, so it
+  /// may be passed to the type algebra (unionTy, isSubsetOf, areDisjoint, ...)
+  /// before it is filled: the algebra reads only the kind and the id of an
+  /// ExactObject entry. Its payload (the fields) is valid only after
+  /// fillExactObject, so accessors and printing must not be applied to it
+  /// before then.
+  Type reserveExactObject();
+
+  /// Fill a previously reserved ExactObject entry with fields \p fields, in
+  /// order. \p t must come from reserveExactObject. \p fields may point into
+  /// this context (e.g. come from getExactObjectFields or getClassFields).
+  void fillExactObject(Type t, llvh::ArrayRef<ExactObjectField> fields);
+
+  /// \return the fields of ExactObject \p t, in order.
+  /// \warning The returned ArrayRef points into an internal vector. It is
+  /// invalidated by any later class or exact object creation or fill, since
+  /// that may reallocate the underlying fieldArrays_. Copy the fields into a
+  /// local container before creating more such types during iteration.
+  llvh::ArrayRef<ExactObjectField> getExactObjectFields(Type t) const;
+
+  /// Create a Function type. Interned: two calls with an identical signature
+  /// return the same Type. Allocates an entry only on a cache miss. \p thisTy
+  /// and \p restTy may be NoType when absent.
+  ///
+  /// When \p isAsync or \p isGenerator is set, \p ret is the annotated return
+  /// type (the promise's value type, or the generator's return value), not
+  /// the type of a call, which returns a promise or a generator object. Until
+  /// the type system has promise and generator types, such a call is
+  /// 'mixed' in Flow and 'object' in the IR. Deep structural subtyping (D10)
+  /// will compare these return types, so it must use the same definition.
+  Type createFunction(
+      Type ret,
+      Type thisTy,
+      Type restTy,
+      llvh::ArrayRef<FunctionParam> params,
+      bool isAsync,
+      bool isGenerator);
+
+  /// Reserve an empty Function entry. Used with fillFunction to break cycles
+  /// when lowering a recursive function type. The entry is NOT interned. Its
+  /// kind and id are valid immediately, so it may be passed to the type
+  /// algebra (unionTy, isSubsetOf, areDisjoint, ...) before it is filled: the
+  /// algebra reads only the kind and the id of a Function entry. Its payload
+  /// (the signature) is valid only after fillFunction, so accessors and
+  /// printing must not be applied to it before then.
+  Type reserveFunction();
+
+  /// Fill a previously reserved Function entry. \p t must come from
+  /// reserveFunction. \p params may point into this context (e.g. come from
+  /// getFunctionParams).
+  void fillFunction(
+      Type t,
+      Type ret,
+      Type thisTy,
+      Type restTy,
+      llvh::ArrayRef<FunctionParam> params,
+      bool isAsync,
+      bool isGenerator);
+
+  /// \return the return type of Function \p t.
+  Type getFunctionReturn(Type t) const;
+  /// \return the "this" param type of Function \p t (NoType if absent).
+  Type getFunctionThis(Type t) const;
+  /// \return the rest param type of Function \p t (NoType if absent).
+  Type getFunctionRest(Type t) const;
+  /// \return the params of Function \p t, in order.
+  /// \warning The returned ArrayRef points into an internal vector. It is
+  /// invalidated by any later function creation or fill, since that may
+  /// reallocate the underlying paramArrays_. Copy the params into a local
+  /// container before creating more function types during iteration.
+  llvh::ArrayRef<FunctionParam> getFunctionParams(Type t) const;
+  /// \return whether Function \p t is async.
+  bool getFunctionIsAsync(Type t) const;
+  /// \return whether Function \p t is a generator.
+  bool getFunctionIsGenerator(Type t) const;
 
   /// \return true if \p t is NoType (empty set).
   bool isNoType(Type t) const;
@@ -642,7 +963,22 @@ class TypeContext {
   /// union type.
   Type unionTy(Type a, Type b);
 
-  /// \return the intersection of types \p a and \p b.
+  /// \return the intersection of types \p a and \p b, or, where that is not
+  /// expressible, a type that contains it and is a subset of \p a.
+  ///
+  /// The result is exact, and symmetric, except when neither operand is a
+  /// subset of the other and a leaf of \p a and a leaf of \p b overlap
+  /// without either being a subtype of the other: two distinct structural
+  /// refined types (e.g. two different function types), or a class and a
+  /// structural refined type. Shallow subtyping (D4) cannot express their
+  /// meet, so the leaf of \p a stands in for it (decision D9 in
+  /// doc/plans/ir-type/phase3-5-design.md). The result is therefore always a
+  /// subset of \p a, but not necessarily of \p b.
+  ///
+  /// Argument-order contract: pass the type whose shape the caller keeps (the
+  /// target type of a cast or a narrow, a declared type that bounds an
+  /// inferred one) as \p a. Whether the result is NoType does not depend on
+  /// the order, so callers that only test for NoType may pass either order.
   Type intersectTy(Type a, Type b);
 
   /// \return type \p a minus type \p b (conservative approximation).
@@ -658,7 +994,27 @@ class TypeContext {
 
   /// Print the human-readable type name to \p OS. Leaf kinds print their name
   /// (e.g. "number"). Unions print pipe-separated arms (e.g. "number|string").
-  /// NoType prints "notype". AnyType prints "any".
+  /// NoType prints "notype". AnyType prints "any". A class instance prints
+  /// "classInstance(<name>)". The structural kinds print their payload:
+  /// - an array prints "array(<element>)";
+  /// - a function prints "function(<return>)" (parameters are not printed);
+  /// - a tuple prints "tuple(<e1>, <e2>, ...)", and the empty tuple "tuple()";
+  /// - an exact object prints "exactObject(<name1>: <t1>, <name2>: <t2>, ...)"
+  ///   in field order, and the empty object "exactObject()".
+  /// Each payload type is printed recursively by these same rules, so a union
+  /// payload prints its arms (e.g. "array(string|number)",
+  /// "tuple(string|number, null)").
+  ///
+  /// Printing terminates on recursive types. A structural type (array,
+  /// function, tuple or exact object) that is reached again while its own
+  /// payload is being printed prints as the back-reference "^N", where N
+  /// counts the enclosing structural types, of all four kinds, from the
+  /// innermost one (N = 1) outwards to the one being referenced.
+  /// For example, `type A = A[]` prints "array(^1)",
+  /// `type F = () => F | null` prints "function(null|^1)",
+  /// `type M = M[][]` prints "array(array(^2))", which differs from the
+  /// "array(array(^1))" of `N[]` with `type N = N[]`, and
+  /// `type T = [number, T[]]` prints "tuple(number, array(^2))".
   void print(llvh::raw_ostream &OS, Type t) const;
 
   /// \return a range over the component types of \p t, suitable for
@@ -686,15 +1042,86 @@ class TypeContext {
  private:
   friend class Type;
 
+  /// Append the printed form of the type with id \p id, in the format
+  /// documented at print(), to \p OS. \p enclosing holds the ids of the
+  /// structural types (arrays, functions, tuples and exact objects) whose
+  /// payload is currently being printed, outermost first; it is used to print
+  /// back-references and is restored on return.
+  void printType(
+      llvh::raw_ostream &OS,
+      uint32_t id,
+      llvh::SmallVectorImpl<uint32_t> &enclosing) const;
+
+  /// Append the printed form of the single non-union, non-NoType type with id
+  /// \p id to \p OS, in the format documented at print(). If \p id is a
+  /// structural type already in \p enclosing (see printType()), print the
+  /// back-reference "^N" instead of its payload. Otherwise a structural type
+  /// is pushed onto \p enclosing while its payload is printed.
+  void printLeaf(
+      llvh::raw_ostream &OS,
+      uint32_t id,
+      llvh::SmallVectorImpl<uint32_t> &enclosing) const;
+
+  /// Append the payload of the array, function, tuple or exact object with id
+  /// \p id to \p OS: the text between the parentheses in the format
+  /// documented at print(). \p id must already be the innermost entry of
+  /// \p enclosing (see printType()).
+  void printStructuralPayload(
+      llvh::raw_ostream &OS,
+      uint32_t id,
+      llvh::SmallVectorImpl<uint32_t> &enclosing) const;
+
+  /// Id-aware leaf subtype test for two non-union types. Distinguishes nominal
+  /// classes (which share the ClassInstance kind). Falls back to the
+  /// kind-based isLeafSubtype for non-refined kinds.
+  bool isLeafSubtypeById(uint32_t a, uint32_t b) const;
+
+  /// Id-aware disjointness test for two non-union types. Conservative for
+  /// structural refined kinds (D5): only unrelated classes and refined-vs-
+  /// primitive are declared disjoint.
+  bool areLeafTypesDisjointById(uint32_t a, uint32_t b) const;
+
   /// Type table. Index 0 = NoType. Pre-allocated entries for primitives.
   std::vector<TypeEntry> entries_;
 
-  /// Side array storing union arm types (and in the future, tuple element
-  /// types). Type is layout-compatible with uint32_t (it wraps a uint32_t id).
+  /// Side array storing union arm types and tuple element types, referenced by
+  /// (armOffset, armCount) in Union entries and (elemOffset, elemCount) in
+  /// Tuple entries. Type is layout-compatible with uint32_t (it wraps a
+  /// uint32_t id).
   std::vector<Type> typeArrays_;
+
+  /// Side array storing class and exact object field descriptors, referenced
+  /// by (fieldOffset, fieldCount) in ClassInstance/ExactObject entries.
+  std::vector<ExactObjectField> fieldArrays_;
+
+  /// Side array storing function parameters, referenced by
+  /// (paramOffset, paramCount) in Function entries.
+  std::vector<FunctionParam> paramArrays_;
 
   /// Intern table mapping sorted arm sets to existing union type IDs.
   llvh::DenseMap<UnionInternKey, uint32_t, UnionInternKeyInfo> internTable_;
+
+  /// Intern table mapping an element type id to the canonical Array type id.
+  /// Non-recursive arrays only; recursive arrays are built via reserve/fill.
+  llvh::DenseMap<uint32_t, uint32_t> arrayInternTable_;
+
+  /// Intern table mapping an ordered element type id list to the canonical
+  /// Tuple id. Non-recursive tuples only; recursive tuples are built via
+  /// reserve/fill.
+  llvh::DenseMap<TupleInternKey, uint32_t, TupleInternKeyInfo>
+      tupleInternTable_;
+
+  /// Intern table mapping an ordered (name, type id) field list to the
+  /// canonical ExactObject id. Non-recursive objects only; recursive objects
+  /// are built via reserve/fill.
+  llvh::DenseMap<ExactObjectInternKey, uint32_t, ExactObjectInternKeyInfo>
+      exactObjectInternTable_;
+
+  /// Intern table mapping a function signature to the canonical Function id.
+  /// Non-recursive functions only; recursive functions are built via
+  /// reserve/fill.
+  llvh::DenseMap<FunctionInternKey, uint32_t, FunctionInternKeyInfo>
+      functionInternTable_;
 
   /// Number of distinct primitive masks (the kPrimMaskBits index space).
   static constexpr uint32_t kNumPrimMasks = 1u << type_internal::kPrimMaskBits;
@@ -718,7 +1145,12 @@ class TypeContext {
   /// Helper to append arms to typeArrays_ and create a union entry.
   uint32_t addUnionEntry(llvh::ArrayRef<uint32_t> arms);
 
-  /// Intersect two non-union, non-empty type IDs.
+  /// Intersect two non-union, non-empty type IDs. The result is exact unless
+  /// \p a and \p b overlap without either being a subtype of the other (two
+  /// distinct structural refined types, or a class and a structural refined
+  /// type). Their meet is not expressible, so \p a is returned (D9). The
+  /// result is therefore always a subtype of \p a but not necessarily of \p b,
+  /// and callers must pass the leaf whose type they keep as \p a.
   uint32_t intersectLeafTy(uint32_t a, uint32_t b) const;
 
   /// Create a union from two operands with full canonicalization and interning.

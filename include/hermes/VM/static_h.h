@@ -8,6 +8,7 @@
 #ifndef HERMES_STATIC_H_H
 #define HERMES_STATIC_H_H
 
+#include "hermes/FrontEndDefs/TypeOfIsTypes.h"
 #include "hermes/Support/sh_tryfast_fp_cvt.h"
 #include "hermes/VM/sh_legacy_value.h"
 #include "hermes/VM/sh_mirror.h"
@@ -36,6 +37,14 @@ typedef struct SHShapeTableEntry {
   /// The number of properties in this shape.
   uint32_t num_props;
 } SHShapeTableEntry;
+
+/// Locates the bytecode of one regexp literal in SHUnit::regexp_storage.
+typedef struct SHRegExpTableEntry {
+  /// Offset of the bytecode in regexp_storage, in bytes.
+  uint32_t offset;
+  /// Length of the bytecode, in bytes.
+  uint32_t length;
+} SHRegExpTableEntry;
 
 /// This represents a source JS location. This is only valid in a particular
 /// SHUnit, since the filename is stored as an index into the SHUnit's global
@@ -141,6 +150,15 @@ typedef struct SHUnit {
   /// barrier is needed to safely read out the value.
   SHCompressedPointer *object_literal_class_cache;
 
+  /// Concatenated bytecode of the unit's regexp literals, compiled ahead of
+  /// time.
+  const unsigned char *regexp_storage;
+  /// One entry per regexp literal, indexed by the id passed to
+  /// _sh_ljs_create_regexp.
+  const SHRegExpTableEntry *regexp_table;
+  /// Number of entries in regexp_table.
+  uint32_t num_regexps;
+
   /// The module exports cache: a map from non-negative integer module indexes
   /// to the export of the module.  An empty value indicates that the module has
   /// not yet been initialized.
@@ -215,8 +233,20 @@ SHERMES_EXPORT void _sh_done(SHRuntime *shr);
 
 /// Check on the native stack and throw a stack overflow error if it overflows.
 /// When compiled without HERMES_CHECK_NATIVE_STACK, does nothing.
-/// TODO: Inline the fast path to allow for faster execution.
 SHERMES_EXPORT void _sh_check_native_stack_overflow(SHRuntime *shr);
+
+/// Same as _sh_check_native_stack_overflow(), with the in-bounds check inline.
+/// \p frameLow is an address near the bottom of the caller's frame, such as
+/// its locals. Using it instead of the frame address avoids forcing a frame
+/// pointer and accounts for the caller's locals.
+static inline void _sh_check_native_stack_overflow_inline(
+    SHRuntime *shr,
+    void *frameLow) {
+  if (SH_LIKELY(
+          !sh_overflow_guard_out_of_bounds(&shr->overflowGuard, frameLow)))
+    return;
+  _sh_check_native_stack_overflow(shr);
+}
 
 /// Register, initialize and execute a main function of the unit returned by the
 /// given creator function. The unit is freed when the runtime is destroyed.
@@ -730,23 +760,42 @@ _sh_prload(SHRuntime *shr, SHLegacyValue source, uint32_t propIndex) {
   }
 }
 
-static inline SHLegacyValue
-_sh_prload_inline(SHRuntime *shr, SHLegacyValue source, uint32_t propIndex) {
+/// \return the still-boxed value of property slot \p propIndex of \p source.
+static inline SHGCSmallHermesValue
+_sh_prload_shv(SHRuntime *shr, SHLegacyValue source, uint32_t propIndex) {
   if (propIndex < HERMESVM_DIRECT_PROPERTY_SLOTS) {
-    SHGCSmallHermesValue shv =
-        ((SHJSObjectAndDirectProps *)_sh_ljs_get_pointer(source))
-            ->directProps[propIndex];
-    return _sh_shv_unbox_inline(shr, shv);
+    return ((SHJSObjectAndDirectProps *)_sh_ljs_get_pointer(source))
+        ->directProps[propIndex];
   } else {
     // Inline indirect property access
     SHCompressedPointer propStoragePtr = {
         .raw = ((SHJSObject *)_sh_ljs_get_pointer(source))->propStorage};
     SHArrayStorageSmall *propStorage =
         (SHArrayStorageSmall *)_sh_cp_decode_non_null(shr, propStoragePtr);
-    SHGCSmallHermesValue shv =
-        propStorage->storage[propIndex - HERMESVM_DIRECT_PROPERTY_SLOTS];
-    return _sh_shv_unbox_inline(shr, shv);
+    return propStorage->storage[propIndex - HERMESVM_DIRECT_PROPERTY_SLOTS];
   }
+}
+
+static inline SHLegacyValue
+_sh_prload_inline(SHRuntime *shr, SHLegacyValue source, uint32_t propIndex) {
+  return _sh_shv_unbox_inline(shr, _sh_prload_shv(shr, source, propIndex));
+}
+
+/// Like _sh_prload_inline, but the property must not be a number or symbol.
+static inline SHLegacyValue _sh_prload_nonnumsym_inline(
+    SHRuntime *shr,
+    SHLegacyValue source,
+    uint32_t propIndex) {
+  return _sh_shv_unbox_nonnumsym_inline(
+      shr, _sh_prload_shv(shr, source, propIndex));
+}
+
+/// Like _sh_prload_inline, but the property must be a pointer.
+static inline SHLegacyValue _sh_prload_ptr_inline(
+    SHRuntime *shr,
+    SHLegacyValue source,
+    uint32_t propIndex) {
+  return _sh_shv_unbox_ptr_inline(shr, _sh_prload_shv(shr, source, propIndex));
 }
 
 SHERMES_EXPORT SHLegacyValue _sh_ljs_try_get_by_id_rjs(
@@ -888,8 +937,15 @@ SHERMES_EXPORT SHLegacyValue _sh_ljs_del_by_val_loose(
 SHERMES_EXPORT SHLegacyValue
 _sh_ljs_get_string(SHRuntime *shr, SHSymbolID symID);
 
-SHERMES_EXPORT SHLegacyValue
-_sh_ljs_create_regexp(SHRuntime *shr, SHSymbolID pattern, SHSymbolID flags);
+/// Create a regexp from literal \p regexp_id of \p unit, whose pattern and
+/// flags are the symbols \p pattern and \p flags. The bytecode was compiled
+/// ahead of time and is shared by every evaluation of the literal.
+SHERMES_EXPORT SHLegacyValue _sh_ljs_create_regexp(
+    SHRuntime *shr,
+    SHUnit *unit,
+    SHSymbolID pattern,
+    SHSymbolID flags,
+    uint32_t regexp_id);
 
 /// \param value the string of the BigInt.
 /// \param size  the size of the string \c value.
@@ -1020,6 +1076,12 @@ static inline bool _sh_ljs_equal_rjs_inline(
   if (a->raw == b->raw) {
     return !_sh_ljs_is_double(*a);
   }
+  // Fast path: comparison with null or undefined, usually a constant.
+  // Null and undefined share a tag.
+  if (_sh_ljs_get_tag(*b) == HVTag_UndefinedNull)
+    return _sh_ljs_get_tag(*a) == HVTag_UndefinedNull;
+  if (_sh_ljs_get_tag(*a) == HVTag_UndefinedNull)
+    return false;
 
   // Otherwise: go to out-of-line slow path.
   return _sh_ljs_equal_rjs(shr, a, b);
@@ -1029,9 +1091,8 @@ SHERMES_EXPORT bool _sh_ljs_strict_equal(SHLegacyValue a, SHLegacyValue b);
 
 /// Inline fast path for strict equality (===).
 /// Handles the common cases inline: same raw bits (identity check for objects,
-/// bools, null, undefined, symbols) and both-number comparison. Falls back to
-/// out-of-line for string/bigint deep compare, different types, and mixed NaN
-/// patterns.
+/// bools, null, undefined, symbols), both-number comparison, and different
+/// types. Falls back to out-of-line only for string/bigint deep compare.
 static inline bool _sh_ljs_strict_equal_inline(
     SHLegacyValue a,
     SHLegacyValue b) {
@@ -1045,7 +1106,13 @@ static inline bool _sh_ljs_strict_equal_inline(
   // Handles +0 === -0 (true) and different numeric values.
   if (_sh_ljs_are_both_non_nan_numbers(a, b))
     return a.f64 == b.f64;
-  // Out-of-line: string/bigint deep compare, different types, mixed NaN.
+  // Only two strings or two bigints with different bits can still be equal.
+  // Str and BigInt are adjacent tags (asserted in _sh_ljs_strict_equal), so
+  // one range check covers both.
+  enum HVTag tag = _sh_ljs_get_tag(a);
+  if (tag != _sh_ljs_get_tag(b) || (unsigned)(tag - HVTag_Str) > 1)
+    return false;
+  // Out-of-line: string/bigint deep compare.
   return _sh_ljs_strict_equal(a, b);
 }
 
@@ -1250,6 +1317,28 @@ static inline SHLegacyValue _sh_ljs_bit_xor_rjs_inline(
   }
   return _sh_ljs_bit_xor_rjs(shr, a, b);
 }
+/// Math.imul(a, b): unlike the other bitwise binops above, it is not
+/// BigInt-aware -- it always converts both operands with ToInt32 (which
+/// throws a TypeError for a BigInt operand) and never falls back to a
+/// BigInt result.
+SHERMES_EXPORT SHLegacyValue _sh_ljs_imul_rjs(
+    SHRuntime *shr,
+    const SHLegacyValue *a,
+    const SHLegacyValue *b);
+static inline SHLegacyValue _sh_ljs_imul_rjs_inline(
+    SHRuntime *shr,
+    const SHLegacyValue *a,
+    const SHLegacyValue *b) {
+  int32_t aInt, bInt;
+  if (SH_LIKELY(
+          _sh_ljs_tryfast_truncate_to_int32(*a, &aInt) &&
+          _sh_ljs_tryfast_truncate_to_int32(*b, &bInt))) {
+    // Multiply as unsigned 32-bit values (to avoid signed overflow UB) and
+    // reinterpret the result as signed.
+    return _sh_ljs_double((double)(int32_t)((uint32_t)aInt * (uint32_t)bInt));
+  }
+  return _sh_ljs_imul_rjs(shr, a, b);
+}
 SHERMES_EXPORT SHLegacyValue _sh_ljs_right_shift_rjs(
     SHRuntime *shr,
     const SHLegacyValue *a,
@@ -1330,6 +1419,44 @@ _sh_string_concat(SHRuntime *shr, uint32_t argCount, ...);
 
 SHERMES_EXPORT SHLegacyValue _sh_ljs_typeof(SHRuntime *shr, SHLegacyValue *v);
 SHERMES_EXPORT bool _sh_ljs_typeof_is(SHLegacyValue val, uint16_t types);
+
+/// Bit positions of the TypeOfIsTypes passed to _sh_ljs_typeof_is().
+enum {
+#define HERMES_TYPEOF_IS_TYPES_TYPE(name) SH_TYPEOF_IS_##name##_INDEX,
+  HERMES_TYPEOF_IS_TYPES
+#undef HERMES_TYPEOF_IS_TYPES_TYPE
+};
+
+/// Bits of the TypeOfIsTypes passed to _sh_ljs_typeof_is().
+enum {
+#define HERMES_TYPEOF_IS_TYPES_TYPE(name) \
+  SH_TYPEOF_IS_##name = 1 << SH_TYPEOF_IS_##name##_INDEX,
+  HERMES_TYPEOF_IS_TYPES
+#undef HERMES_TYPEOF_IS_TYPES_TYPE
+};
+
+/// Inline version of _sh_ljs_typeof_is(). Meant to be called with constant
+/// \p types, so that it folds to the few checks that matter.
+static inline bool _sh_ljs_typeof_is_inline(SHLegacyValue val, uint16_t types) {
+  if (_sh_ljs_is_object(val)) {
+    const uint16_t objOrFunc = SH_TYPEOF_IS_Object | SH_TYPEOF_IS_Function;
+    if ((types & objOrFunc) == 0)
+      return false;
+    if ((types & objOrFunc) == objOrFunc)
+      return true;
+    unsigned kind = ((SHGCCell *)_sh_ljs_get_pointer(val))->kindAndSize.kind;
+    bool isCallable =
+        kind >= SHCellKind_Callable_first && kind <= SHCellKind_Callable_last;
+    return (types & SH_TYPEOF_IS_Function) ? isCallable : !isCallable;
+  }
+  return ((types & SH_TYPEOF_IS_Undefined) && _sh_ljs_is_undefined(val)) ||
+      ((types & SH_TYPEOF_IS_Null) && _sh_ljs_is_null(val)) ||
+      ((types & SH_TYPEOF_IS_String) && _sh_ljs_is_string(val)) ||
+      ((types & SH_TYPEOF_IS_Symbol) && _sh_ljs_is_symbol(val)) ||
+      ((types & SH_TYPEOF_IS_Boolean) && _sh_ljs_is_bool(val)) ||
+      ((types & SH_TYPEOF_IS_Number) && _sh_ljs_is_double(val)) ||
+      ((types & SH_TYPEOF_IS_Bigint) && _sh_ljs_is_bigint(val));
+}
 
 SHERMES_EXPORT SHLegacyValue _sh_ljs_new_object(SHRuntime *shr);
 SHERMES_EXPORT SHLegacyValue _sh_ljs_new_object_with_parent(

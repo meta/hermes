@@ -361,6 +361,12 @@ _micros = Category(
             "regExpSearch", "micros/regExpSearch.js", gcMinHeap="1M", gcMaxHeap="1M"
         ),
         ResourceBenchmark(
+            "regExpMatchReplaceShort",
+            "micros/regExpMatchReplaceShort.js",
+            gcMinHeap="1M",
+            gcMaxHeap="1M",
+        ),
+        ResourceBenchmark(
             "regExpToString",
             "micros/regExpToString.js",
             gcMinHeap="1M",

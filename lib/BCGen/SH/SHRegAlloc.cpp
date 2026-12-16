@@ -8,8 +8,8 @@
 #include "SHRegAlloc.h"
 
 #include "../LivenessRegAllocIRPrinter.h"
+#include "hermes/BCGen/PhiLowering.h"
 #include "hermes/IR/CFG.h"
-#include "hermes/IR/IRBuilder.h"
 #include "hermes/Support/PerfSection.h"
 #include "hermes/Utils/Dumper.h"
 
@@ -108,115 +108,6 @@ RegisterAllocator::RegisterAllocator(Function *func) : F(func) {
     if (llvh::isa<TryStartInst>(BB.getTerminator())) {
       hasTry_ = true;
       break;
-    }
-  }
-}
-
-/// \returns true if the PHI node has an external user (that requires a
-/// register read) and a local writer.
-static bool phiReadWrite(PhiInst *P) {
-  bool localPhiUse = false;
-  bool externalUse = false;
-  bool terminatorUse = false;
-
-  BasicBlock *parent = P->getParent();
-
-  for (auto *U : P->getUsers()) {
-    terminatorUse |= llvh::isa<TerminatorInst>(U);
-    localPhiUse |=
-        (llvh::isa<PhiInst>(U) && U->getParent() == parent && P != U);
-    externalUse |= U->getParent() != parent;
-  }
-
-  // TODO: the code used to perform a stricter check which missed some cases.
-  // TODO: need to come up with a better condition.
-  // bool localWrite = false;
-  // for (int i = 0, limit = P->getNumEntries(); !localWrite && i < limit; ++i)
-  // {
-  //   auto entry = P->getEntry(i);
-  //   localWrite |= entry.first != P && entry.second == parent;
-  // }
-  // return terminatorUse || localPhiUse || (externalUse && localWrite);
-
-  return terminatorUse || localPhiUse || externalUse;
-}
-
-void RegisterAllocator::lowerPhis(ArrayRef<BasicBlock *> order) {
-  llvh::SmallVector<PhiInst *, 8> PHIs;
-  IRBuilder builder(F);
-
-  // Collect all PHIs.
-  for (auto &BB : order) {
-    for (auto &Inst : *BB) {
-      if (auto *P = llvh::dyn_cast<PhiInst>(&Inst)) {
-        PHIs.push_back(P);
-      }
-    }
-  }
-
-  // The MOV sequence at the end of the block writes the values that need to go
-  // into the PHI node registers in the jump-destination basic blocks. In the
-  // case of cycles we may need to read a value from a current PHI node and also
-  // prepare the value of the same PHI node for the next iteration. To make sure
-  // that we read an up-to-date value we copy the value using a MOV before we
-  // emit the MOV sequence and replace all external uses.
-  for (PhiInst *P : PHIs) {
-    if (!phiReadWrite(P))
-      continue;
-
-    // The MOV sequence may clobber the PHI. Insert a copy.
-    builder.setInsertionPoint(P->getParent()->getTerminator());
-    auto *mov = builder.createMovInst(P);
-
-    Value::UseListTy users = P->getUsers();
-    // Update all external users:
-    for (auto *U : users) {
-      // Local uses of the PHI are allowed.
-      if (!llvh::isa<PhiInst>(U) && !llvh::isa<TerminatorInst>(U) &&
-          U->getParent() == P->getParent())
-        continue;
-
-      U->replaceFirstOperandWith(P, mov);
-    }
-  }
-
-  /// A list of registers that were copied to prevent clobbering. Maps the
-  /// original PHI node to the copied value.
-  llvh::DenseMap<Value *, MovInst *> copied;
-
-  // Lower all PHI nodes into a sequence of MOVs in the predecessor blocks.
-  for (PhiInst *P : PHIs) {
-    for (unsigned i = 0, e = P->getNumEntries(); i < e; ++i) {
-      auto E = P->getEntry(i);
-      auto *term = E.second->getTerminator();
-      builder.setInsertionPoint(term);
-      auto *mov = builder.createMovInst(E.first);
-      P->updateEntry(i, mov, E.second);
-
-      // If the terminator uses the value that we are inserting then we can fix
-      // the lifetime by making it use the MOV. We can do this because we know
-      // that terminators don't modify values in destination PHI nodes and this
-      // allows us to merge the lifetime of the value and save a register.
-      copied[E.first] = mov;
-    }
-  }
-
-  // The terminator comes after the MOV sequence, so make sure it uses the
-  // updated registers.
-  for (auto &BB : order) {
-    auto *term = BB->getTerminator();
-
-    for (int i = 0, e = term->getNumOperands(); i < e; i++) {
-      auto *op = term->getOperand(i);
-      if (llvh::isa<Literal>(op))
-        continue;
-      auto it = copied.find(op);
-      if (it != copied.end()) {
-        if (it->second->getParent() == BB) {
-          term->setOperand(it->second, i);
-          it->second->moveBefore(term);
-        }
-      }
     }
   }
 }
@@ -379,9 +270,87 @@ bool RegisterAllocator::isManuallyAllocatedInterval(Instruction *I) {
   return false;
 }
 
+/// \returns the root of the coalesced interval that \p I belongs to.
+static Instruction *findCoalescedRoot(
+    const llvh::DenseMap<Instruction *, Instruction *> &map,
+    Instruction *I) {
+  for (auto it = map.find(I); it != map.end(); it = map.find(I))
+    I = it->second;
+  return I;
+}
+
+/// \returns true if a register of class \p outer can hold every value that a
+/// register of class \p inner can.
+static bool regClassContains(RegClass outer, RegClass inner) {
+  return outer == inner ||
+      (outer == RegClass::LocalPtr && inner == RegClass::LocalNonPtr);
+}
+
+/// \returns the value that \p V copies through a chain of MOVs. A MOV of
+/// stack storage, which is written in place, is its own source.
+static Value *copySource(Value *V) {
+  while (auto *mov = llvh::dyn_cast<MovInst>(V)) {
+    Value *src = mov->getSingleOperand();
+    if (llvh::isa<AllocStackInst>(src))
+      return mov;
+    V = src;
+  }
+  return V;
+}
+
+bool RegisterAllocator::coalescedIntervalsInterfere(
+    Instruction *a,
+    Instruction *b,
+    const llvh::DenseMap<Instruction *, llvh::SmallVector<Instruction *, 4>>
+        &members,
+    llvh::ArrayRef<Interval> ownInterval) {
+  if (!instructionInterval_[getInstructionNumber(a)].intersects(
+          instructionInterval_[getInstructionNumber(b)]))
+    return false;
+
+  // The merged intervals overlap. They can still share a register if every
+  // two members whose own intervals overlap copy the same value: a copy is
+  // never live across a redefinition of its source, so at any point where
+  // both are live they hold the same value.
+  auto countMembers = [&members](Instruction *root) -> size_t {
+    auto it = members.find(root);
+    return 1 + (it != members.end() ? it->second.size() : 0);
+  };
+  // Bound the cost of the pairwise check.
+  static constexpr size_t kMaxPairs = 256;
+  if (countMembers(a) > kMaxPairs / countMembers(b))
+    return true;
+
+  auto collect = [&members](Instruction *root) {
+    llvh::SmallVector<Instruction *, 8> all{root};
+    auto it = members.find(root);
+    if (it != members.end())
+      all.append(it->second.begin(), it->second.end());
+    return all;
+  };
+  auto as = collect(a);
+  auto bs = collect(b);
+
+  for (Instruction *x : as) {
+    const Interval &xIvl = ownInterval[getInstructionNumber(x)];
+    Value *xSrc = copySource(x);
+    for (Instruction *y : bs) {
+      if (copySource(y) != xSrc &&
+          xIvl.intersects(ownInterval[getInstructionNumber(y)]))
+        return true;
+    }
+  }
+  return false;
+}
+
 void RegisterAllocator::coalesce(
     llvh::DenseMap<Instruction *, Instruction *> &map,
     llvh::ArrayRef<BasicBlock *> order) {
+  // The interval of each instruction before any merging, and the members
+  // merged into each root of `map` (the root itself is not included).
+  const llvh::SmallVector<Interval, 32> ownInterval(instructionInterval_);
+  llvh::DenseMap<Instruction *, llvh::SmallVector<Instruction *, 4>> members;
+
   // Merge all PHI nodes into a single interval. This part is required for
   // correctness because it bounds the MOV and the PHIs into a single interval.
   for (BasicBlock *BB : order) {
@@ -407,6 +376,7 @@ void RegisterAllocator::coalesce(
 
         // Record the fact that the mov should use the same register as the phi.
         map[mov] = P;
+        members[P].push_back(mov);
       }
     }
   }
@@ -450,15 +420,9 @@ void RegisterAllocator::coalesce(
       if (!op)
         continue;
 
-      // Don't coalesce intervals that are already coalesced to other intervals
-      // or that there are other intervals that are coalesced into it, or if
-      // the interval is pre-allocated.
-      if (map.count(op) || isAllocated(op) || isAllocated(mov))
+      // Don't coalesce pre-allocated intervals.
+      if (isAllocated(op) || isAllocated(mov))
         continue;
-
-      // If the MOV is already coalesced into some other interval then merge the
-      // operand into that interval.
-      Instruction *dest = mov;
 
       // Don't handle instructions with target specific lowering because this
       // means that we won't release them (and call the target specific hook)
@@ -466,35 +430,49 @@ void RegisterAllocator::coalesce(
       if (isManuallyAllocatedInterval(op))
         continue;
 
-      // If the mov is already merged into another interval then find the
-      // destination interval and try to merge the current interval into it.
-      while (map.count(dest)) {
-        dest = map[dest];
-      }
-
-      unsigned destIdx = getInstructionNumber(dest);
-      unsigned opIdx = getInstructionNumber(op);
-      Interval &destIvl = instructionInterval_[destIdx];
-      Interval &opIvl = instructionInterval_[opIdx];
-
-      if (destIvl.intersects(opIvl))
+      // Merge the interval that the operand belongs to into the interval that
+      // the MOV belongs to.
+      Instruction *dest = findCoalescedRoot(map, mov);
+      Instruction *src = findCoalescedRoot(map, op);
+      if (src == dest || isAllocated(src) || isAllocated(dest) ||
+          isManuallyAllocatedInterval(src))
         continue;
 
+      // The merged interval gets the register class of `dest`, which must be
+      // able to hold every value of `src`.
+      if (!regClassContains(getRegClass(dest), getRegClass(src)))
+        continue;
+
+      if (coalescedIntervalsInterfere(dest, src, members, ownInterval))
+        continue;
+
+      unsigned destIdx = getInstructionNumber(dest);
+      unsigned srcIdx = getInstructionNumber(src);
       LLVM_DEBUG(
-          llvh::dbgs() << "Coalescing instruction @" << opIdx << "  " << opIvl
-                       << " -> @" << destIdx << "  " << destIvl << "\n");
+          llvh::dbgs() << "Coalescing instruction @" << srcIdx << "  "
+                       << instructionInterval_[srcIdx] << " -> @" << destIdx
+                       << "  " << instructionInterval_[destIdx] << "\n");
 
       for (auto &it : map) {
-        if (it.second == op) {
+        if (it.second == src) {
           LLVM_DEBUG(
               llvh::dbgs() << "Remapping @" << getInstructionNumber(it.first)
-                           << " from @" << opIdx << " to @" << destIdx << "\n");
+                           << " from @" << srcIdx << " to @" << destIdx
+                           << "\n");
           it.second = dest;
         }
       }
+      instructionInterval_[destIdx].add(instructionInterval_[srcIdx]);
+      map[src] = dest;
 
-      instructionInterval_[destIdx].add(opIvl);
-      map[op] = dest;
+      llvh::SmallVector<Instruction *, 4> moved{src};
+      auto srcMembers = members.find(src);
+      if (srcMembers != members.end()) {
+        moved.append(srcMembers->second.begin(), srcMembers->second.end());
+        members.erase(srcMembers);
+      }
+      auto &destMembers = members[dest];
+      destMembers.append(moved.begin(), moved.end());
     }
   }
 }
@@ -571,7 +549,7 @@ void RegisterAllocator::allocate(ArrayRef<BasicBlock *> order) {
   PerfSection regAlloc("Register Allocation");
 
   // Lower PHI nodes into a sequence of MOVs.
-  lowerPhis(order);
+  lowerPhisToMovs(F, order);
 
   {
     // We have two forms of register allocation: classic and fast pass.
@@ -781,18 +759,14 @@ void RegisterAllocator::calculateLiveIntervals(ArrayRef<BasicBlock *> order) {
             "Livein but also killed in this block?");
       }
 
-      // Extend the lifetime of the operands.
-      for (int i = 0, e = it.getNumOperands(); i < e; i++) {
+      // Extend the lifetime of the operands. A PhiInst reads its operands at
+      // the end of the predecessors, which is handled below.
+      for (int i = 0, e = llvh::isa<PhiInst>(it) ? 0 : it.getNumOperands();
+           i < e;
+           i++) {
         auto instOp = llvh::dyn_cast<Instruction>(it.getOperand(i));
         if (!instOp)
           continue;
-
-        if (!hasInstructionNumber(instOp)) {
-          assert(
-              llvh::isa<PhiInst>(&it) &&
-              "Only PhiInst should reference values from dead code");
-          continue;
-        }
 
         auto operandIdx = getInstructionNumber(instOp);
         // Extend the lifetime of the interval to reach this instruction.
@@ -818,15 +792,17 @@ void RegisterAllocator::calculateLiveIntervals(ArrayRef<BasicBlock *> order) {
             continue;
 
           unsigned termIdx = getInstructionNumber(E.second->getTerminator());
-          Segment S(termIdx, termIdx + 1);
-          instructionInterval_[instOffset].add(S);
 
-          // Extend the lifetime of the predecessor to the end of the BB.
-          if (auto *instOp = llvh::dyn_cast<Instruction>(E.first)) {
-            auto predIdx = getInstructionNumber(instOp);
-            auto S2 = Segment(predIdx + 1, termIdx);
-            instructionInterval_[predIdx].add(S2);
-          }
+          // Extend the lifetime of the incoming value through the terminator
+          // of the predecessor, where it occupies the PHI's register. The
+          // value is merged into the PHI's interval by coalesce(), but keeping
+          // the terminator in its own interval records that the register holds
+          // the incoming value there, not the PHI. lowerPhisToMovs() made
+          // every incoming value a MOV in the predecessor.
+          auto *mov = llvh::cast<MovInst>(E.first);
+          auto predIdx = getInstructionNumber(mov);
+          instructionInterval_[predIdx].add(Segment(predIdx + 1, termIdx));
+          instructionInterval_[predIdx].add(Segment(termIdx, termIdx + 1));
         } // each pred.
       }
 

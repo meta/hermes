@@ -42,7 +42,8 @@ struct CodePointRange {
 };
 
 /// A class which manages a set of Unicode codepoints as a list of sorted,
-/// disjoint ranges. Deletion is not supported.
+/// disjoint ranges. Code points are removed only in bulk, by intersectWith(),
+/// subtract() or invert().
 
 // N.B.: This may seem a natural use case for llvh::IntervalMap. However it is
 // not for a few reasons:
@@ -123,6 +124,38 @@ class CodePointSet {
     if (last <= maxCodePoint)
       inverted.push_back(CodePointRange{last, maxCodePoint - last + 1});
     ranges_ = std::move(inverted);
+  }
+
+  /// Replace the contents with the intersection of this set and \p other.
+  void intersectWith(const CodePointSet &other) {
+    llvh::SmallVector<CodePointRange, 4> result;
+    auto lhs = ranges_.begin(), lhsEnd = ranges_.end();
+    auto rhs = other.ranges_.begin(), rhsEnd = other.ranges_.end();
+    // Both lists are sorted and disjoint, so walk them in lockstep.
+    while (lhs != lhsEnd && rhs != rhsEnd) {
+      uint32_t start = std::max(lhs->first, rhs->first);
+      uint32_t end = std::min(lhs->end(), rhs->end());
+      if (start < end)
+        result.push_back(CodePointRange{start, end - start});
+      // Advance whichever range ends first; the other may still overlap the
+      // next range of the advanced list.
+      if (lhs->end() < rhs->end())
+        ++lhs;
+      else
+        ++rhs;
+    }
+    ranges_ = std::move(result);
+  }
+
+  /// Remove every code point of \p other from this set.
+  void subtract(const CodePointSet &other) {
+    if (other.empty() || empty())
+      return;
+    CodePointSet complement = other;
+    // Invert over a universe large enough to cover both sets. Any code point
+    // outside our own set is irrelevant to the intersection.
+    complement.invert(std::max(end(), other.end()) - 1);
+    intersectWith(complement);
   }
 
   /// \return whether a code point \p cp is contained within this set.

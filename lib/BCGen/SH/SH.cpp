@@ -25,6 +25,7 @@
 #include "hermes/IR/IR.h"
 #include "hermes/IR/IRVerifier.h"
 #include "hermes/IR/Instrs.h"
+#include "hermes/Regex/RegexSerialization.h"
 #include "hermes/Support/BigIntSupport.h"
 #include "hermes/Support/DenseMapInfoSpecializations.h"
 #include "hermes/Support/HashString.h"
@@ -174,6 +175,33 @@ class SHStringTable {
   }
 };
 
+/// Emit \p buf as a C array of unsigned char named \p name.
+static void generateBuffer(
+    llvh::raw_ostream &os,
+    llvh::StringRef name,
+    llvh::ArrayRef<unsigned char> buf) {
+  os << "static unsigned char " << name << "[" << buf.size() << "] = {";
+  for (unsigned char c : buf) {
+    os << (int)c << ",";
+  }
+  os << "};\n";
+}
+
+/// Emit the regexp bytecode storage and the table that locates each
+/// regexp in it.
+static void generateRegExpTable(
+    llvh::raw_ostream &os,
+    const UniquingRegExpTable &table) {
+  generateBuffer(os, "s_regexp_storage", table.getBytecodeBuffer());
+  os << "static const SHRegExpTableEntry s_regexp_table[] = {\n";
+  for (const RegExpTableEntry &entry : table.getEntryList()) {
+    os.indent(2);
+    os << "{ .offset = " << entry.offset << ", .length = " << entry.length
+       << " },\n";
+  }
+  os << "};\n";
+}
+
 class SHLiteralBuffers {
  public:
   /// Table of constants used to initialize constant arrays/object values.
@@ -228,18 +256,6 @@ class SHLiteralBuffers {
       os.indent(2);
       os << "{ .key_buffer_offset = " << entry.keyBufferOffset
          << ", .num_props = " << entry.numProps << " },\n";
-    }
-    os << "};\n";
-  }
-
- private:
-  void generateBuffer(
-      llvh::raw_ostream &os,
-      llvh::StringRef name,
-      llvh::ArrayRef<unsigned char> buf) const {
-    os << "static unsigned char " << name << "[" << buf.size() << "] = {";
-    for (unsigned char c : buf) {
-      os << (int)c << ",";
     }
     os << "};\n";
   }
@@ -439,6 +455,9 @@ struct ModuleGen {
 
   /// Table of JS native functions
   SHNativeJSFunctionTable nativeFunctionTable;
+
+  /// Uniqued table of the module's regexp literals and their bytecode.
+  UniquingRegExpTable regExpTable{};
 
   explicit ModuleGen(Module *M, bool optimizationEnabled)
       : literalBuffers{M, stringTable, optimizationEnabled},
@@ -833,9 +852,16 @@ class InstrGen {
   void generateTypeOfIsInst(TypeOfIsInst &inst) {
     os_.indent(2);
     generateRegister(inst);
-    os_ << " = _sh_ljs_bool(_sh_ljs_typeof_is(";
+    // Every value has exactly one type, so test whichever of the set and its
+    // complement has fewer types: the inline check grows with each type.
+    TypeOfIsTypes types = inst.getTypes()->getData();
+    bool negate = types.count() > types.invert().count();
+    if (negate)
+      types = types.invert();
+    os_ << " = _sh_ljs_bool(" << (negate ? "!" : "")
+        << "_sh_ljs_typeof_is_inline(";
     generateValue(*inst.getArgument());
-    os_ << ", " << inst.getTypes()->getData().getRaw() << "));\n";
+    os_ << ", " << types.getRaw() << "));\n";
   }
   void generateUnaryOperatorInst(UnaryOperatorInst &inst) {
     os_.indent(2);
@@ -1242,6 +1268,19 @@ class InstrGen {
     else if (infixDoubleOp || funcDoubleOp || funcInt32Op)
       os_ << ")";
     os_ << ";\n";
+  }
+
+  void generateImulInst(ImulInst &inst) {
+    os_.indent(2);
+    generateRegister(inst);
+    os_ << " = ";
+    os_
+        << (options_.smallC ? "_sh_ljs_imul_rjs(shr, "
+                            : "_sh_ljs_imul_rjs_inline(shr, ");
+    generateRegisterPtr(*inst.getLeft());
+    os_ << ", ";
+    generateRegisterPtr(*inst.getRight());
+    os_ << ");\n";
   }
 
   void generateStorePropertyWithReceiverInst(
@@ -1790,26 +1829,19 @@ class InstrGen {
     uint32_t flagsStrID =
         moduleGen_.stringTable.add(inst.getFlags()->getValue().str());
 
-    // Compile the regexp. We expect this to succeed because the AST went
-    // through the SemanticValidator. This is a bit of a hack: what we would
-    // really like to do is have the Parser emit a CompiledRegExp that can be
-    // threaded through the AST and then through the IR to this instruction
-    // selection, but that is too awkward, so we compile again here.
-    // uint32_t reBytecodeID = UINT32_MAX;
-    // if (auto regexp = CompiledRegExp::tryCompile(
-    //         inst.getPattern()->getValue().str(),
-    //         inst.getFlags()->getValue().str())) {
-    //   reBytecodeID = moduleGen_.regexpTable.addRegExp(std::move(*regexp));
-    // }
+    // Semantic resolution compiled every regexp literal into the Context.
+    CompiledRegExp &regexp = F_.getContext().getCompiledRegExp(
+        inst.getPattern()->getValue().getUnderlyingPointer(),
+        inst.getFlags()->getValue().getUnderlyingPointer());
+    uint32_t regExpID = moduleGen_.regExpTable.addRegExp(&regexp);
 
-    // TODO(T132343328): Compile the regexp bytecode ahead of time.
     generateValue(inst);
     os_ << " = ";
-    os_ << "_sh_ljs_create_regexp(shr, ";
+    os_ << "_sh_ljs_create_regexp(shr, shUnit, ";
     os_ << llvh::format("get_symbols(shUnit)[%u]", patternStrID);
     os_ << ", ";
     os_ << llvh::format("get_symbols(shUnit)[%u]", flagsStrID);
-    os_ << ");\n";
+    os_ << ", " << regExpID << ");\n";
   }
   void generateTryEndInst(TryEndInst &inst) {
     // Restore the tryState to the state of the Try enclosing the catch.
@@ -2322,7 +2354,17 @@ class InstrGen {
     os_.indent(2);
     generateValue(inst);
     os_ << " = ";
-    os_ << "_sh_prload(shr, ";
+    // Only inline loads whose HV32 unboxing is cheap; numbers and symbols
+    // would inline every unboxing path.
+    Type type = inst.getType();
+    if (options_.smallC)
+      os_ << "_sh_prload(shr, ";
+    else if (type.isObjectType() || type.isStringType())
+      os_ << "_sh_prload_ptr_inline(shr, ";
+    else if (!typeCtx_.canBeNumber(type) && !typeCtx_.canBeSymbol(type))
+      os_ << "_sh_prload_nonnumsym_inline(shr, ";
+    else
+      os_ << "_sh_prload(shr, ";
     generateRegister(*inst.getObject());
     os_ << ", " << inst.getPropIndex() << ");\n";
   }
@@ -2334,7 +2376,7 @@ class InstrGen {
       suffix = "_number";
     } else if (propType.isBooleanType()) {
       suffix = "_bool";
-    } else if (propType.isObjectType()) {
+    } else if (typeCtx_.isSubsetOf(propType, Type::createObject())) {
       suffix = "_object";
     } else if (propType.isStringType()) {
       suffix = "_string";
@@ -2396,6 +2438,15 @@ class InstrGen {
       case TypeKind::FunctionCode:
         hermes_fatal("cannot check for functionCode type");
       case TypeKind::Object:
+      // Refined object kinds are ordinary objects at runtime. Until precise
+      // runtime type descriptors exist (a later phase), a cast to a refined
+      // object type is enforced as a plain object check -- the same code that
+      // was emitted before these types flowed through the IR.
+      case TypeKind::ClassInstance:
+      case TypeKind::Array:
+      case TypeKind::Tuple:
+      case TypeKind::Function:
+      case TypeKind::ExactObject:
         return "_sh_ljs_is_object";
       default:
         break;
@@ -2414,9 +2465,14 @@ class InstrGen {
     os_ << "if (";
 
     // Are there fewer "bad" types than "good" types? That determines which we
-    // check.
-    auto [checkTypes, negativeCheck] =
-        typeCtx_.countKinds(badTypes) < typeCtx_.countKinds(resultType)
+    // check. Every object kind, refined or not, is checked with the same
+    // plain object check (see nameOfFunctionCheckingForType), so when both
+    // sides can be objects, checking the bad arms would also reject the valid
+    // objects. Check the good arms then.
+    bool canCheckBad =
+        !(typeCtx_.canBeObject(badTypes) && typeCtx_.canBeObject(resultType));
+    auto [checkTypes, negativeCheck] = canCheckBad &&
+            typeCtx_.countKinds(badTypes) < typeCtx_.countKinds(resultType)
         ? std::make_pair(badTypes, true)
         : std::make_pair(resultType, false);
 
@@ -2867,11 +2923,10 @@ void generateFunction(
           ->getContext()
           .getNativeContext()
           .settings.emitCheckNativeStack) {
-    // This call contains the fast path out of line for now,
-    // but _sh_check_native_stack_overflow can be updated to contain inline
-    // code and avoid the function call in the future, when SHRuntime
-    // has better visibility into the fields of vm::Runtime.
-    OS << "  _sh_check_native_stack_overflow(shr);\n";
+    OS
+        << (options.smallC
+                ? "  _sh_check_native_stack_overflow(shr);\n"
+                : "  _sh_check_native_stack_overflow_inline(shr, &locals);\n");
   }
 
   // Emit instructions for native stack traces if the debug info level is set to
@@ -3184,6 +3239,7 @@ static SHNativeFuncInfo s_function_info_table[];
 
   if (options.format == DumpBytecode || options.format == EmitBundle) {
     moduleGen.literalBuffers.generate(OS);
+    generateRegExpTable(OS, moduleGen.regExpTable);
     moduleGen.srcLocationTable.generate(
         OS, M->getContext().getSourceErrorManager());
     moduleGen.nativeFunctionTable.generate(OS);
@@ -3225,6 +3281,10 @@ static SHNativeFuncInfo s_function_info_table[];
        << ".obj_shape_table_count = "
        << moduleGen.literalBuffers.objShapeTable.size() << ", "
        << ".object_literal_class_cache = unit_data->object_literal_class_cache, "
+       << ".regexp_storage = s_regexp_storage, "
+       << ".regexp_table = s_regexp_table, "
+       << ".num_regexps = " << moduleGen.regExpTable.getEntryList().size()
+       << ", "
        << ".source_locations = s_source_locations, "
        << ".source_locations_size = " << moduleGen.srcLocationTable.size()
        << ", " << ".unit_main = _0_global, "

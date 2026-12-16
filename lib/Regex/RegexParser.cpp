@@ -10,6 +10,11 @@
 
 #include "hermes/Regex/Regex.h"
 #include "hermes/Regex/RegexTraits.h"
+
+#include <algorithm>
+#include <cstring>
+#include <iterator>
+#include <string>
 namespace hermes {
 namespace regex {
 
@@ -42,6 +47,85 @@ class Parser {
         : codePointRanges(CharacterClassCodepointRanges(ranges, invert)) {}
   };
 
+  /// The result of compiling a ClassSetExpression (character class contents in
+  /// UnicodeSets mode, i.e. with the v flag). See ES2024 22.2.2.9
+  /// CompileToCharSet.
+  struct ClassSet {
+    /// The single code points in the set. When ignoreCase is set, this is
+    /// already closed under canonical equivalence (see leafClassSet()).
+    CodePointSet singles;
+
+    /// Strings of length != 1 in the set, including possibly the empty string.
+    /// Each string is already case folded if ignoreCase is set. This vector is
+    /// always sorted and free of duplicates.
+    std::vector<std::u32string> strings;
+
+    /// ES2024 22.2.1.6 Static Semantics: MayContainStrings. This is a property
+    /// of the syntax, and may be true even when \p strings is empty, e.g. for
+    /// [\q{ab}--\q{ab}].
+    bool mayContainStrings = false;
+
+    /// Replace the contents with the union of this set and \p other.
+    void unionWith(ClassSet &&other) {
+      for (const CodePointRange &range : other.singles.ranges())
+        singles.add(range);
+      // Both lists are sorted and free of duplicates, so a linear merge keeps
+      // them that way. Re-sorting instead would make a union with many
+      // operands quadratic in the size of a large set such as \p{RGI_Emoji}.
+      if (strings.empty()) {
+        strings = std::move(other.strings);
+      } else if (!other.strings.empty()) {
+        std::vector<std::u32string> merged;
+        merged.reserve(strings.size() + other.strings.size());
+        std::set_union(
+            std::make_move_iterator(strings.begin()),
+            std::make_move_iterator(strings.end()),
+            std::make_move_iterator(other.strings.begin()),
+            std::make_move_iterator(other.strings.end()),
+            std::back_inserter(merged));
+        strings = std::move(merged);
+      }
+      mayContainStrings |= other.mayContainStrings;
+    }
+
+    /// Replace the contents with the intersection of this set and \p other.
+    void intersectWith(const ClassSet &other) {
+      singles.intersectWith(other.singles);
+      std::vector<std::u32string> result;
+      std::set_intersection(
+          strings.begin(),
+          strings.end(),
+          other.strings.begin(),
+          other.strings.end(),
+          std::back_inserter(result));
+      strings = std::move(result);
+      mayContainStrings = mayContainStrings && other.mayContainStrings;
+    }
+
+    /// Remove every element of \p other from this set.
+    void subtract(const ClassSet &other) {
+      singles.subtract(other.singles);
+      std::vector<std::u32string> result;
+      std::set_difference(
+          strings.begin(),
+          strings.end(),
+          other.strings.begin(),
+          other.strings.end(),
+          std::back_inserter(result));
+      strings = std::move(result);
+      // MayContainStrings of a subtraction is that of its first operand.
+    }
+
+    /// Replace the contents with the complement of this set. This must only
+    /// be called on sets which cannot contain strings.
+    void complement() {
+      assert(
+          !mayContainStrings && strings.empty() &&
+          "Cannot complement a class set containing strings");
+      singles.invert(UNICODE_MAX_VALUE);
+    }
+  };
+
   // The regexp that we are building. This receives the results of our
   // productions. This may be a real regex or a dummy regex.
   RegexType *re_;
@@ -63,6 +147,72 @@ class Parser {
   // When parsing, this is the default assumption we make for if there are
   // groups or not. That means this value may not reflect reality.
   bool hasNamedGroups_;
+
+  /// State for the ES2025 duplicate named capture groups early error. Two
+  /// capture groups may share a name only if some enclosing Disjunction puts
+  /// them in different Alternatives, so they can never both participate in a
+  /// match. Groups are identified by mexp.
+  ///
+  /// An earlier group is separated from the one being declared now if some open
+  /// Disjunction both encloses it (mexp >= firstMexp) and has since moved on to
+  /// another Alternative (mexp < curAltFirstMexp). Both halves matter: checking
+  /// only the second would wrongly accept (a|(?<n>b))((?<n>c)|d), where the two
+  /// Disjunctions are siblings rather than one enclosing both groups.
+  ///
+  /// Only the most recent earlier use of a name needs checking. Every earlier
+  /// use is separated from that one, or parsing would already have failed, and
+  /// whichever Disjunction separates them either is still open, and so
+  /// separates the older use from the new one too, or was nested in an earlier
+  /// Alternative of the Disjunction found by the check, which then separates it
+  /// as well.
+  struct OpenDisjunction {
+    /// markedCount() when this Disjunction was opened, so every capture group
+    /// inside it has a mexp at least this large.
+    uint32_t firstMexp;
+
+    /// markedCount() when the Alternative being parsed now began.
+    uint32_t curAltFirstMexp;
+  };
+
+  /// One entry per Disjunction currently being parsed, outermost first. The
+  /// first entry is the pattern's own Disjunction, so this is never empty.
+  llvh::SmallVector<OpenDisjunction, 4> openDisjunctions_;
+
+  /// Enter the Disjunction inside a group that has just been opened.
+  void openDisjunction() {
+    // A capturing group's own mexp has already been allocated, and belongs to
+    // the enclosing Disjunction rather than to this one.
+    uint32_t firstMexp = re_->markedCount();
+    openDisjunctions_.push_back(OpenDisjunction{firstMexp, firstMexp});
+  }
+
+  /// Leave the Disjunction of a group that has just been closed.
+  void closeDisjunction() {
+    assert(
+        openDisjunctions_.size() > 1 &&
+        "cannot close the pattern's Disjunction");
+    openDisjunctions_.pop_back();
+  }
+
+  /// Begin a new Alternative of the innermost Disjunction.
+  void beginAlternative() {
+    openDisjunctions_.back().curAltFirstMexp = re_->markedCount();
+  }
+
+  /// \return true if the capture group with mexp \p prevMexp sits in an earlier
+  /// Alternative of a Disjunction that also encloses the current position, so
+  /// the two can never both participate in a match.
+  bool isSeparatedFromHere(uint32_t prevMexp) const {
+    for (const OpenDisjunction &disjunction : openDisjunctions_) {
+      if (disjunction.firstMexp <= prevMexp &&
+          prevMexp < disjunction.curAltFirstMexp)
+        return true;
+    }
+    return false;
+  }
+
+  // Current nesting depth of character classes in UnicodeSets mode.
+  uint32_t classSetNestingDepth_ = 0;
 
   /// Set the error \p err, if not already set to a different error.
   /// Also move our input to end, to abort parsing.
@@ -156,6 +306,18 @@ class Parser {
     return current_ != end_ && *current_ == c;
   }
 
+  /// Check if the next characters to be consumed are \p seq, without
+  /// consuming anything.
+  bool checkSeq(const char *seq) const {
+    auto cursor = current_;
+    for (size_t i = 0; seq[i]; i++) {
+      if (cursor == end_ || *cursor != seq[i])
+        return false;
+      ++cursor;
+    }
+    return true;
+  }
+
   /// If the cursor is on a character (i.e. not at end_), and that character
   /// satisfies a predicate \p pred, then advance the cursor.
   /// \return the character if it satisfies the predicate, otherwise None.
@@ -231,6 +393,14 @@ class Parser {
 
   using ParseStack = llvh::SmallVector<ParseStackElement, 4>;
 
+  /// Finish opening a group of any kind: push \p elem onto \p stack and enter
+  /// the Disjunction inside it. Every parenthesized construct, lookarounds
+  /// included, is `( ... Disjunction )`. The inverse is closeGroup().
+  void openGroup(ParseStack &stack, ParseStackElement &&elem) {
+    openDisjunction();
+    stack.push_back(std::move(elem));
+  }
+
   /// Push an empty alternation onto the parse stack \p stack.
   void openAlternation(ParseStack &stack) {
     // Should never have two adjacent alternations on the stack
@@ -265,7 +435,7 @@ class Parser {
     }
     elem.mexp = re_->incrementMarkedCount();
     elem.splicePoint = re_->currentNode();
-    stack.push_back(std::move(elem));
+    openGroup(stack, std::move(elem));
   }
 
   /// Open a named group, pushing it onto \p stack.
@@ -288,21 +458,24 @@ class Parser {
       return;
     }
 
-    // If we couldn't add this named group, that means a name already existed.
-    if (!re_->addNamedCaptureGroup(std::move(identifier), elem.mexp)) {
+    // The name belongs to the enclosing Alternative, so check it before
+    // openGroup() enters the group's own Disjunction.
+    llvh::Optional<uint32_t> prevMexp =
+        re_->addNamedCaptureGroup(std::move(identifier), elem.mexp);
+    if (LLVM_UNLIKELY(prevMexp && !isSeparatedFromHere(*prevMexp))) {
       setError(constants::ErrorType::DuplicateCaptureGroupName);
       return;
     }
 
     hasNamedGroups_ = true;
-    stack.push_back(std::move(elem));
+    openGroup(stack, std::move(elem));
   }
   /// Open a non-capturing group, pushing it onto \p stack.
   void openNonCapturingGroup(ParseStack &stack) {
     ParseStackElement elem(ParseStackElement::NonCapturingGroup);
     elem.quant = prepareQuantifier();
     elem.splicePoint = re_->currentNode();
-    stack.push_back(std::move(elem));
+    openGroup(stack, std::move(elem));
   }
 
   /// Consume modifiers after '(?' has been consumed:
@@ -391,7 +564,7 @@ class Parser {
     elem.splicePoint = re_->currentNode();
     elem.savedFlags = curFlags_;
     curFlags_ = newFlags;
-    stack.push_back(std::move(elem));
+    openGroup(stack, std::move(elem));
   }
 
   /// Open a lookaround, pushing it onto \p stack.
@@ -402,7 +575,7 @@ class Parser {
     elem.negateLookaround = negate;
     elem.quant = prepareQuantifier();
     elem.splicePoint = re_->currentNode();
-    stack.push_back(std::move(elem));
+    openGroup(stack, std::move(elem));
   }
 
   /// Close a group or lookaround on top of \p stack, emitting the proper nodes
@@ -411,6 +584,7 @@ class Parser {
     assert(!stack.empty() && "Stack must not be empty");
     ParseStackElement elem = std::move(stack.back());
     stack.pop_back();
+    closeDisjunction();
     bool quantifierAllowed = true;
     switch (elem.type) {
       case ParseStackElement::Alternation:
@@ -435,7 +609,7 @@ class Parser {
         bool forwards = elem.forwardLookaround;
         // ES11 Annex B.1.4 extends RegExp to allow quantifiers for
         // lookaheads when unicode is disabled.
-        quantifierAllowed = !(curFlags_.unicode) && forwards;
+        quantifierAllowed = !(curFlags_.hasEitherUnicodeFlag()) && forwards;
         auto mexpStart = elem.mexp;
         auto mexpEnd = re_->markedCount();
         auto expr = re_->spliceOut(elem.splicePoint);
@@ -464,6 +638,7 @@ class Parser {
       switch (*current_) {
         case '|': {
           consume('|');
+          beginAlternative();
           auto *splicePoint =
               stack.empty() ? firstNode : stack.back().splicePoint;
           auto nodes = re_->spliceOut(splicePoint);
@@ -595,7 +770,7 @@ class Parser {
           if (tryConsumeQuantifier(&tmp)) {
             setError(constants::ErrorType::InvalidRepeat);
             return;
-          } else if (curFlags_.unicode) {
+          } else if (curFlags_.hasEitherUnicodeFlag()) {
             setError(constants::ErrorType::InvalidQuantifierBracket);
             return;
           }
@@ -618,7 +793,7 @@ class Parser {
           // ExtendedPatternCharacter production of ES9 Annex B 1.4.
           // However they are disallowed under Unicode, where Annex B does not
           // apply.
-          if (curFlags_.unicode) {
+          if (curFlags_.hasEitherUnicodeFlag()) {
             setError(
                 c == '}' ? constants::ErrorType::InvalidQuantifierBracket
                          : constants::ErrorType::UnbalancedBracket);
@@ -651,7 +826,7 @@ class Parser {
 
   /// If Unicode is set, try to consume a surrogate pair.
   Optional<CodePoint> tryConsumeSurrogatePair() {
-    if (!(curFlags_.unicode))
+    if (!(curFlags_.hasEitherUnicodeFlag()))
       return llvh::None;
     auto saved = current_;
     auto hi = consumeCharIf(isHighSurrogate);
@@ -826,7 +1001,11 @@ class Parser {
   /// ES6 21.2.2.13 CharacterClass.
   void consumeCharacterClass() {
     consume('[');
-    bool unicode = curFlags_.unicode;
+    if (curFlags_.unicodeSets) {
+      consumeUnicodeSetsClass();
+      return;
+    }
+    bool unicode = curFlags_.hasEitherUnicodeFlag();
     bool negate = tryConsume('^');
     auto bracket = re_->startBracketList(negate, curFlags_.ignoreCase);
 
@@ -911,6 +1090,507 @@ class Parser {
     }
   }
 
+  /// ES2024 22.2.1 CharacterClass[+UnicodeSetsMode]. The opening '[' has been
+  /// consumed. This consumes the class contents and the closing ']' and pushes
+  /// the resulting class set into the regex.
+  void consumeUnicodeSetsClass() {
+    bool negate = tryConsume('^');
+    Optional<ClassSet> set = consumeClassSetExpression();
+    if (!set)
+      return;
+    assert(check(']') && "Class set expression must stop at ']'");
+    consume(']');
+    if (negate && set->mayContainStrings) {
+      // Early error: "It is a Syntax Error if MayContainStrings of the
+      // ClassContents is true."
+      setError(constants::ErrorType::NegatedCharacterClassWithStrings);
+      return;
+    }
+    pushClassSet(std::move(*set), negate);
+  }
+
+  /// Push \p set into the regex, negated if \p negate is set.
+  void pushClassSet(ClassSet &&set, bool negate) {
+    assert(
+        (!negate || set.strings.empty()) &&
+        "Negated class sets cannot contain strings");
+    re_->pushClassSet(
+        std::move(set.singles),
+        std::move(set.strings),
+        negate,
+        curFlags_.ignoreCase);
+  }
+
+  /// Convert a raw set of code points \p raw into a ClassSet leaf, applying
+  /// ES2024 22.2.2.9.7 MaybeSimpleCaseFolding if necessary.
+  /// Note that instead of storing the case folded set, we store its closure
+  /// under canonical equivalence. Closure distributes over union, intersection
+  /// and subtraction, and complementing the closure of a folded set is the
+  /// same as taking the closure of its complement within the set of code
+  /// points that fold to themselves. This lets the resulting bracket be
+  /// matched by simple containment, just like a case-sensitive bracket.
+  ClassSet leafClassSet(CodePointSet raw) const {
+    ClassSet result;
+    if (curFlags_.ignoreCase) {
+      result.singles = makeCanonicallyEquivalent(raw, /*unicode*/ true);
+    } else {
+      result.singles = std::move(raw);
+    }
+    return result;
+  }
+
+  /// \return a ClassSet leaf for the single code point \p cp.
+  ClassSet charClassSet(CodePoint cp) const {
+    CodePointSet raw;
+    raw.add(cp);
+    return leafClassSet(std::move(raw));
+  }
+
+  /// \return a ClassSet for the CharacterClassEscape \p type (\d \s \w), or
+  /// its complement if \p invert is set (\D \S \W).
+  ClassSet classEscapeClassSet(CharacterClass::Type type, bool invert) const {
+    CodePointSet raw;
+    auto addRange = [&raw](uint32_t first, uint32_t last) {
+      raw.add(CodePointRange{first, last - first + 1});
+    };
+    switch (type) {
+      case CharacterClass::Digits:
+        addRange('0', '9');
+        break;
+      case CharacterClass::Spaces:
+        // ES2024 12.2 WhiteSpace and 12.3 LineTerminator.
+        addRange(0x0009, 0x000D);
+        addRange(0x0020, 0x0020);
+        addRange(0x00A0, 0x00A0);
+        addRange(0x1680, 0x1680);
+        addRange(0x2000, 0x200A);
+        addRange(0x2028, 0x2029);
+        addRange(0x202F, 0x202F);
+        addRange(0x205F, 0x205F);
+        addRange(0x3000, 0x3000);
+        addRange(0xFEFF, 0xFEFF);
+        break;
+      case CharacterClass::Words:
+        addRange('0', '9');
+        addRange('A', 'Z');
+        addRange('_', '_');
+        addRange('a', 'z');
+        break;
+    }
+    // Note the closure under case folding (for \w with the i flag, this adds
+    // U+017F and U+212A per ES2024 22.2.2.9.3 WordCharacters) is applied
+    // before the complement.
+    ClassSet result = leafClassSet(std::move(raw));
+    if (invert)
+      result.complement();
+    return result;
+  }
+
+  /// \return whether \p c is a ClassSetSyntaxCharacter, which may not appear
+  /// unescaped inside a class in UnicodeSets mode.
+  static bool isClassSetSyntaxCharacter(CodePoint c) {
+    return c < 128 && c != 0 && strchr("()[]{}/-\\|", (int)c) != nullptr;
+  }
+
+  /// \return whether \p c is a ClassSetReservedPunctuator, which may be
+  /// escaped with a backslash inside a class in UnicodeSets mode.
+  static bool isClassSetReservedPunctuator(CodePoint c) {
+    return c < 128 && c != 0 && strchr("&-!#%,:;<=>@`~", (int)c) != nullptr;
+  }
+
+  /// \return whether \p c doubled forms a ClassSetReservedDoublePunctuator.
+  static bool isClassSetReservedDoublePunctuatorChar(CodePoint c) {
+    return c < 128 && c != 0 &&
+        strchr("&!#$%*+,.:;<=>?@^`~", (int)c) != nullptr;
+  }
+
+  /// ES2024 22.2.1 ClassSetExpression. Parses ClassContents[+UnicodeSetsMode]
+  /// up to (but not including) the closing ']'.
+  /// \return the compiled set, or None if an error was set.
+  Optional<ClassSet> consumeClassSetExpression() {
+    if (current_ == end_) {
+      setError(constants::ErrorType::UnbalancedBracket);
+      return llvh::None;
+    }
+    if (check(']')) {
+      // Empty class.
+      return ClassSet{};
+    }
+
+    // Parse the first operand, then decide which production we are in by
+    // looking at what follows it.
+    Optional<CodePoint> lastChar;
+    Optional<ClassSet> result = tryConsumeClassSetOperand(&lastChar);
+    if (!result)
+      return llvh::None;
+
+    if (checkSeq("&&")) {
+      // ClassIntersection :: ClassSetOperand && [lookahead != &]
+      // ClassSetOperand
+      for (;;) {
+        if (current_ == end_) {
+          setError(constants::ErrorType::UnbalancedBracket);
+          return llvh::None;
+        }
+        if (check(']'))
+          return result;
+        if (!tryConsume("&&")) {
+          setError(constants::ErrorType::InvalidClassSetOperation);
+          return llvh::None;
+        }
+        if (check('&')) {
+          setError(constants::ErrorType::InvalidCharacterInClass);
+          return llvh::None;
+        }
+        Optional<CodePoint> ignored;
+        Optional<ClassSet> operand = tryConsumeClassSetOperand(&ignored);
+        if (!operand)
+          return llvh::None;
+        result->intersectWith(*operand);
+      }
+    }
+
+    if (checkSeq("--")) {
+      // ClassSubtraction :: ClassSetOperand -- ClassSetOperand
+      for (;;) {
+        if (current_ == end_) {
+          setError(constants::ErrorType::UnbalancedBracket);
+          return llvh::None;
+        }
+        if (check(']'))
+          return result;
+        if (!tryConsume("--")) {
+          setError(constants::ErrorType::InvalidClassSetOperation);
+          return llvh::None;
+        }
+        Optional<CodePoint> ignored;
+        Optional<ClassSet> operand = tryConsumeClassSetOperand(&ignored);
+        if (!operand)
+          return llvh::None;
+        result->subtract(*operand);
+      }
+    }
+
+    // ClassUnion :: (ClassSetRange | ClassSetOperand) ClassUnion?
+    for (;;) {
+      if (current_ == end_) {
+        setError(constants::ErrorType::UnbalancedBracket);
+        return llvh::None;
+      }
+      if (check(']'))
+        return result;
+      if (checkSeq("&&") || checkSeq("--")) {
+        // Set operators may not be mixed with a union.
+        setError(constants::ErrorType::InvalidClassSetOperation);
+        return llvh::None;
+      }
+      if (check('-')) {
+        // ClassSetRange :: ClassSetCharacter - ClassSetCharacter
+        // The previous operand must have been a lone ClassSetCharacter (not a
+        // range, nested class, etc).
+        if (!lastChar) {
+          setError(constants::ErrorType::InvalidCharacterClass);
+          return llvh::None;
+        }
+        consume('-');
+        Optional<CodePoint> secondChar;
+        Optional<ClassSet> second = tryConsumeClassSetOperand(&secondChar);
+        if (!second)
+          return llvh::None;
+        if (!secondChar) {
+          setError(constants::ErrorType::InvalidCharacterClass);
+          return llvh::None;
+        }
+        // "It is a Syntax Error if the CharacterValue of the first
+        // ClassSetCharacter is strictly greater than the CharacterValue of the
+        // second ClassSetCharacter."
+        if (*lastChar > *secondChar) {
+          setError(constants::ErrorType::CharacterRange);
+          return llvh::None;
+        }
+        CodePointSet range;
+        range.add(CodePointRange{*lastChar, *secondChar - *lastChar + 1});
+        result->unionWith(leafClassSet(std::move(range)));
+        lastChar = llvh::None;
+        continue;
+      }
+      Optional<CodePoint> ch;
+      Optional<ClassSet> operand = tryConsumeClassSetOperand(&ch);
+      if (!operand)
+        return llvh::None;
+      result->unionWith(std::move(*operand));
+      lastChar = ch;
+    }
+  }
+
+  /// ES2024 22.2.1 ClassSetOperand. Parses a NestedClass,
+  /// ClassStringDisjunction or ClassSetCharacter. If the operand was a
+  /// ClassSetCharacter, its value is stored in \p outChar (so that the caller
+  /// may build a ClassSetRange).
+  /// \return the compiled set, or None if an error was set.
+  Optional<ClassSet> tryConsumeClassSetOperand(Optional<CodePoint> *outChar) {
+    *outChar = llvh::None;
+    if (current_ == end_) {
+      setError(constants::ErrorType::UnbalancedBracket);
+      return llvh::None;
+    }
+    const CharT c = *current_;
+
+    if (c == '[') {
+      // NestedClass :: [ ClassContents ] or [^ ClassContents ]
+      consume('[');
+      if (classSetNestingDepth_ >= constants::kMaxClassSetNestingDepth) {
+        setError(constants::ErrorType::PatternExceedsParseLimits);
+        return llvh::None;
+      }
+      classSetNestingDepth_++;
+      bool negate = tryConsume('^');
+      Optional<ClassSet> inner = consumeClassSetExpression();
+      classSetNestingDepth_--;
+      if (!inner)
+        return llvh::None;
+      assert(check(']') && "Class set expression must stop at ']'");
+      consume(']');
+      if (negate) {
+        if (inner->mayContainStrings) {
+          setError(constants::ErrorType::NegatedCharacterClassWithStrings);
+          return llvh::None;
+        }
+        inner->complement();
+      }
+      return inner;
+    }
+
+    if (c == '\\') {
+      consume('\\');
+      return tryConsumeClassSetEscape(outChar);
+    }
+
+    Optional<CodePoint> cp = tryConsumeClassSetCharacter();
+    if (!cp)
+      return llvh::None;
+    *outChar = *cp;
+    return charClassSet(*cp);
+  }
+
+  /// ES2024 22.2.1 ClassSetCharacter, in any of its forms (including escapes).
+  /// \return the code point, or None if an error was set.
+  Optional<CodePoint> tryConsumeClassSetCharacter() {
+    if (current_ == end_) {
+      setError(constants::ErrorType::UnbalancedBracket);
+      return llvh::None;
+    }
+    const CharT c = *current_;
+    if (c == '\\') {
+      consume('\\');
+      return tryConsumeClassSetCharacterEscape();
+    }
+
+    // ClassSetCharacter :: [lookahead ∉ ClassSetReservedDoublePunctuator]
+    //   SourceCharacter but not ClassSetSyntaxCharacter
+    if (isClassSetSyntaxCharacter(c)) {
+      setError(constants::ErrorType::InvalidCharacterInClass);
+      return llvh::None;
+    }
+    if (isClassSetReservedDoublePunctuatorChar(c)) {
+      auto next = current_ + 1;
+      if (next != end_ && *next == c) {
+        setError(constants::ErrorType::InvalidClassSetOperation);
+        return llvh::None;
+      }
+    }
+    if (auto pair = tryConsumeSurrogatePair()) {
+      return *pair;
+    }
+    return consume(c);
+  }
+
+  /// The escaped forms of ES2024 22.2.1 ClassSetCharacter. The backslash has
+  /// been consumed.
+  /// \return the code point, or None if an error was set.
+  Optional<CodePoint> tryConsumeClassSetCharacterEscape() {
+    if (current_ == end_) {
+      setError(constants::ErrorType::EscapeIncomplete);
+      return llvh::None;
+    }
+    const CharT ec = *current_;
+
+    // ClassSetCharacter :: \b
+    if (ec == 'b') {
+      consume('b');
+      return 0x08;
+    }
+
+    // ClassSetCharacter :: \ ClassSetReservedPunctuator
+    if (isClassSetReservedPunctuator(ec)) {
+      consume(ec);
+      return ec;
+    }
+
+    // ClassSetCharacter :: \ CharacterEscape[+UnicodeMode]
+    // Note this also rejects \q outside of a ClassStringDisjunction, \d and
+    // friends inside of one, and any other invalid identity escape, because we
+    // are in unicode mode.
+    CodePoint cp = ec == 'c'
+        ? tryConsumeControlEscape(true /* inClass */).getValueOr(0)
+        : consumeCharacterEscape();
+    if (error_ != constants::ErrorType::None)
+      return llvh::None;
+    return cp;
+  }
+
+  /// ES2024 22.2.1 ClassStringDisjunction :: \q{ ClassStringDisjunctionContents
+  /// } The `\q` has been consumed.
+  /// \return the compiled set, or None if an error was set.
+  Optional<ClassSet> consumeClassStringDisjunction() {
+    if (!tryConsume('{')) {
+      // \q is not a valid identity escape in unicode mode.
+      setError(constants::ErrorType::EscapeInvalid);
+      return llvh::None;
+    }
+    ClassSet result;
+    std::u32string str;
+    auto finishString = [&]() {
+      if (str.size() == 1) {
+        // Single characters are ordinary members of the set.
+        result.unionWith(charClassSet(str[0]));
+      } else {
+        // Strings (including the empty string) are case folded character by
+        // character (ES2024 22.2.2.9.7 MaybeSimpleCaseFolding).
+        if (curFlags_.ignoreCase) {
+          for (auto &cp : str)
+            cp = canonicalize(cp, /*unicode*/ true);
+        }
+        result.strings.push_back(str);
+        result.mayContainStrings = true;
+      }
+      str.clear();
+    };
+    for (;;) {
+      if (current_ == end_) {
+        setError(constants::ErrorType::UnbalancedBracket);
+        return llvh::None;
+      }
+      if (tryConsume('}')) {
+        finishString();
+        break;
+      }
+      if (tryConsume('|')) {
+        finishString();
+        continue;
+      }
+      Optional<CodePoint> cp = tryConsumeClassSetCharacter();
+      if (!cp)
+        return llvh::None;
+      str.push_back(*cp);
+    }
+    std::sort(result.strings.begin(), result.strings.end());
+    result.strings.erase(
+        std::unique(result.strings.begin(), result.strings.end()),
+        result.strings.end());
+    return result;
+  }
+
+  /// Parses the remainder of an escape sequence inside a class in UnicodeSets
+  /// mode, or of a top-level \d \D \s \S \w \W \p \P AtomEscape in UnicodeSets
+  /// mode. The backslash has been consumed. See ES2024 22.2.1 NestedClass,
+  /// ClassStringDisjunction and ClassSetCharacter.
+  /// If the escape denotes a single character, its value is stored in
+  /// \p outChar.
+  /// \return the compiled set, or None if an error was set.
+  Optional<ClassSet> tryConsumeClassSetEscape(Optional<CodePoint> *outChar) {
+    *outChar = llvh::None;
+    if (current_ == end_) {
+      setError(constants::ErrorType::EscapeIncomplete);
+      return llvh::None;
+    }
+    const CharT ec = *current_;
+    switch (ec) {
+      // NestedClass :: \ CharacterClassEscape
+      case 'd':
+      case 'D':
+        consume(ec);
+        return classEscapeClassSet(CharacterClass::Digits, ec == 'D');
+      case 's':
+      case 'S':
+        consume(ec);
+        return classEscapeClassSet(CharacterClass::Spaces, ec == 'S');
+      case 'w':
+      case 'W':
+        consume(ec);
+        return classEscapeClassSet(CharacterClass::Words, ec == 'W');
+
+#ifdef HERMES_ENABLE_UNICODE_REGEXP_PROPERTY_ESCAPES
+      case 'p':
+      case 'P': {
+        consume(ec);
+        std::string propertyName;
+        std::string propertyValue;
+        if (!tryConsume('{') ||
+            !tryConsumeUnicodePropertyValueExpression(
+                propertyName, propertyValue)) {
+          setError(constants::ErrorType::InvalidPropertyName);
+          return llvh::None;
+        }
+        CodePointSet raw;
+        std::vector<std::u32string> strings;
+        if (propertyValue.empty() &&
+            addUnicodePropertyOfStrings(propertyName, &raw, &strings)) {
+          // A binary property of strings, such as \p{RGI_Emoji}. These are
+          // only valid in UnicodeSets mode (we only get here in that mode),
+          // and may not be negated.
+          if (ec == 'P') {
+            setError(constants::ErrorType::NegatedCharacterClassWithStrings);
+            return llvh::None;
+          }
+          ClassSet result = leafClassSet(std::move(raw));
+          if (curFlags_.ignoreCase) {
+            for (auto &str : strings)
+              for (auto &cp : str)
+                cp = canonicalize(cp, /*unicode*/ true);
+          }
+          // The table is grouped by property rather than globally sorted, and
+          // ClassSet requires sorted, unique strings.
+          std::sort(strings.begin(), strings.end());
+          strings.erase(
+              std::unique(strings.begin(), strings.end()), strings.end());
+          result.strings = std::move(strings);
+          result.mayContainStrings = true;
+          return result;
+        }
+        auto codePointRanges =
+            unicodePropertyRanges(propertyName, propertyValue);
+        if (codePointRanges.empty()) {
+          setError(constants::ErrorType::InvalidPropertyName);
+          return llvh::None;
+        }
+        addRangeArrayPoolToBracket(&raw, codePointRanges, /*inverted*/ false);
+        // Case folding is applied before the complement, so \P{..} with the
+        // i flag differs from u mode here.
+        ClassSet result = leafClassSet(std::move(raw));
+        if (ec == 'P')
+          result.complement();
+        return result;
+      }
+#endif
+
+      // ClassStringDisjunction :: \q{ ClassStringDisjunctionContents }
+      case 'q':
+        consume('q');
+        return consumeClassStringDisjunction();
+
+      default:
+        break;
+    }
+
+    // ClassSetCharacter, escaped forms.
+    Optional<CodePoint> cp = tryConsumeClassSetCharacterEscape();
+    if (!cp)
+      return llvh::None;
+    *outChar = *cp;
+    return charClassSet(*cp);
+  }
+
   Optional<ClassAtom> tryConsumeBracketClassAtom() {
     if (current_ == end_) {
       return llvh::None;
@@ -930,6 +1610,10 @@ class Parser {
         }
         CharT ec = *current_;
         switch (ec) {
+          case 'c':
+            return ClassAtom(
+                tryConsumeControlEscape(true /* inClass */).getValueOr('\\'));
+
             /// ES6 21.2.2.12 CharacterClassEscape.
             /// Note this is used inside brackets only, like /[\d]/.
           case 'd':
@@ -951,7 +1635,7 @@ class Parser {
 #ifdef HERMES_ENABLE_UNICODE_REGEXP_PROPERTY_ESCAPES
           case 'p':
           case 'P': {
-            if (curFlags_.unicode) {
+            if (curFlags_.hasEitherUnicodeFlag()) {
               consume(ec);
               std::string propertyName;
               std::string propertyValue;
@@ -987,7 +1671,7 @@ class Parser {
           case '-':
             // ES6 21.2.1 ClassEscape: \- escapes -, in Unicode expressions
             // only.
-            if ((curFlags_.unicode) && tryConsume('-')) {
+            if ((curFlags_.hasEitherUnicodeFlag()) && tryConsume('-')) {
               return ClassAtom('-');
             }
             [[fallthrough]];
@@ -1019,7 +1703,7 @@ class Parser {
     //   ZeroToThree OctalDigit OctalDigit
     // We implement this more directly.
     // Note this is forbidden in Unicode.
-    if (curFlags_.unicode) {
+    if (curFlags_.hasEitherUnicodeFlag()) {
       setError(constants::ErrorType::EscapeInvalid);
       return 0;
     }
@@ -1096,13 +1780,15 @@ class Parser {
   /// Given that we have consumed a backslash and there is a following
   /// character, consume the next character as a CharacterEscape. \return the
   /// escaped character. Note this cannot fail as IdentityEscape is a fallback
-  /// (e.g. /\q/ is the same as /q/).
+  /// (e.g. /\q/ is the same as /q/). The caller must handle \c, whose meaning
+  /// depends on context (see tryConsumeControlEscape).
   CodePoint consumeCharacterEscape() {
     if (current_ == end_) {
       setError(constants::ErrorType::EscapeIncomplete);
       return 0;
     }
     const CharT c = *current_;
+    assert(c != 'c' && "\\c must be handled by tryConsumeControlEscape");
     switch (c) {
       case 'f':
         consume('f');
@@ -1119,18 +1805,6 @@ class Parser {
       case 'v':
         consume('v');
         return 0xB;
-
-      case 'c': {
-        consume('c');
-        auto isControlLetter = [](CharT c) {
-          return ('a' <= c && c <= 'z') || ('A' <= c && c <= 'Z');
-        };
-        if (auto cc = consumeCharIf(isControlLetter)) {
-          return *cc % 32;
-        } else {
-          return identityEscape('c');
-        }
-      }
 
       case '0': {
         // CharacterEscape :: "0 [lookahead != DecimalDigit]"
@@ -1185,13 +1859,39 @@ class Parser {
   /// ES6 21.2.1 IdentityEscape
   CodePoint identityEscape(CharT c) {
     // In Unicode regexps, only syntax characters and '/' may be escaped.
-    if (curFlags_.unicode) {
+    if (curFlags_.hasEitherUnicodeFlag()) {
       if (c == 0 || c > 127 || !strchr("^$\\.*+?()[]{}|/", c)) {
         setError(constants::ErrorType::EscapeInvalid);
       }
     }
     // TODO: disallow "UnicodeIDContinue".
     return c;
+  }
+
+  /// CharacterEscape :: c AsciiLetter, with the Annex B extensions that apply
+  /// without Unicode. Here the backslash has been consumed and the cursor is
+  /// on the 'c'. If \p inClass, a decimal digit or '_' following the 'c' also
+  /// forms a control character (Annex B ClassEscape :: c ClassControlLetter).
+  /// \return the control character, or None if the backslash is a literal
+  /// (Annex B ExtendedAtom and ClassAtomNoDash :: \ [lookahead = c]). The 'c'
+  /// is not consumed in that case, so it is parsed as the next atom.
+  Optional<CodePoint> tryConsumeControlEscape(bool inClass) {
+    assert(check('c') && "Cursor must be on the 'c' of a control escape");
+    const bool unicode = curFlags_.hasEitherUnicodeFlag();
+    auto isControlLetter = [inClass, unicode](CharT c) {
+      return ('a' <= c && c <= 'z') || ('A' <= c && c <= 'Z') ||
+          (inClass && !unicode && (('0' <= c && c <= '9') || c == '_'));
+    };
+    auto next = std::next(current_);
+    if (next != end_ && isControlLetter(*next)) {
+      consume('c');
+      return consume(*next) % 32;
+    }
+    if (unicode) {
+      // Annex B does not apply, so \c must begin a valid control escape.
+      setError(constants::ErrorType::EscapeInvalid);
+    }
+    return llvh::None;
   }
 
   /// ES6 21.2.2.10 RegExpUnicodeEscapeSequence
@@ -1203,7 +1903,7 @@ class Parser {
     }
 
     // Non-unicode path only supports \uABCD style escapes.
-    if (!overrideUnicodeFlag && !(curFlags_.unicode)) {
+    if (!overrideUnicodeFlag && !(curFlags_.hasEitherUnicodeFlag())) {
       if (auto ret = tryConsumeHexDigits(4)) {
         return *ret;
       }
@@ -1291,7 +1991,7 @@ class Parser {
       std::string &propertyName,
       std::string &propertyValue) {
     assert(
-        curFlags_.unicode &&
+        curFlags_.hasEitherUnicodeFlag() &&
         "Non-unicode regexps do not support property escapes");
 
     // Unicode path.
@@ -1317,6 +2017,20 @@ class Parser {
     }
 
     CharT c = *current_;
+
+    // In UnicodeSets mode, character class escapes and property escapes go
+    // through the class set machinery, which implements the v flag's case
+    // folding semantics and (for property escapes) properties of strings.
+    if (curFlags_.unicodeSets &&
+        (c == 'd' || c == 'D' || c == 's' || c == 'S' || c == 'w' || c == 'W' ||
+         c == 'p' || c == 'P')) {
+      Optional<CodePoint> ignored;
+      if (Optional<ClassSet> set = tryConsumeClassSetEscape(&ignored)) {
+        pushClassSet(std::move(*set), /*negate*/ false);
+      }
+      return;
+    }
+
     switch (c) {
       case 'd':
       case 'D':
@@ -1345,7 +2059,7 @@ class Parser {
 #ifdef HERMES_ENABLE_UNICODE_REGEXP_PROPERTY_ESCAPES
       case 'p':
       case 'P': {
-        if (curFlags_.unicode) {
+        if (curFlags_.hasEitherUnicodeFlag()) {
           consume(c);
           std::string propertyName;
           std::string propertyValue;
@@ -1389,7 +2103,7 @@ class Parser {
         // if its value is octal. Otherwise it is IdentityEscape.
         auto saved = current_;
         uint32_t decimal = consumeDecimalIntegerLiteral();
-        bool unicode = curFlags_.unicode;
+        bool unicode = curFlags_.hasEitherUnicodeFlag();
         if (unicode || decimal <= backRefLimit_) {
           // Backreference.
           maxBackRef_ = std::max(maxBackRef_, decimal);
@@ -1409,8 +2123,14 @@ class Parser {
         break;
       }
 
+      case 'c':
+        re_->pushChar(
+            tryConsumeControlEscape(false /* inClass */).getValueOr('\\'),
+            curFlags_.ignoreCase);
+        break;
+
       case 'k': {
-        if (curFlags_.unicode || hasNamedGroups_) {
+        if (curFlags_.hasEitherUnicodeFlag() || hasNamedGroups_) {
           consume('k');
           GroupName refIdentifer;
           if (!tryConsume('<') || !tryConsumeGroupName(refIdentifer)) {
@@ -1448,7 +2168,10 @@ class Parser {
         end_(end),
         curFlags_(flags),
         backRefLimit_(backRefLimit),
-        hasNamedGroups_(hasNamedGroups) {}
+        hasNamedGroups_(hasNamedGroups) {
+    // Seed the level for the pattern's own Disjunction.
+    openDisjunctions_.push_back(OpenDisjunction{0, 0});
+  }
 
   constants::ErrorType performParse() {
     consumeDisjunction();

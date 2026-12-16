@@ -515,12 +515,14 @@ class JSObject : public GCCell {
 
   /// Set the HiddenClass of \p self to \p clazz and write \p value to index \p
   /// slot.
-  /// Used by PutById caching path.
-  /// May reallocate the property storage if it needs to expand.
+  /// Used by the PutById and computed property add caches.
+  /// May reallocate the property storage if it needs to expand. The storage
+  /// may already be longer than \p slot needs (JSON.parse sizes it for
+  /// duplicate keys too); the value is then stored in place.
   /// \param clazz the HiddenClass to transition to, non-null.
-  /// \return true if the HiddenClass was able to be transitioned and the new
-  /// property was added, false if reallocation is required, in which case the
-  /// caller must call the potentially allocating transitionHiddenClassSlowPath.
+  /// \pre \p slot is the slot that adding the property to the current class
+  ///   of \p self gives, so it is at most the size of the indirect storage
+  ///   plus DIRECT_PROPERTY_SLOTS.
   static void addNewOwnPropertyInSlot(
       JSObject *self,
       Runtime &runtime,
@@ -565,10 +567,10 @@ class JSObject : public GCCell {
       JSObject *parent,
       PropOpFlags opFlags = PropOpFlags());
 
-  /// This is the proxy-aware version of getParent.  It has to
-  /// allocate handles, so it's neither as simple or efficient as
-  /// getParent, but it's needed.  If selfHandle has no parent, this
-  /// will return a null JSObject (not a null value).
+  /// This is the proxy-aware version of getParent.  It may run proxy
+  /// traps, so it's neither as simple or efficient as getParent, but
+  /// it's needed.  If selfHandle has no parent, this will return a null
+  /// JSObject (not a null value).
   static CallResult<PseudoHandle<JSObject>> getPrototypeOf(
       PseudoHandle<JSObject> selfHandle,
       Runtime &runtime);
@@ -581,7 +583,7 @@ class JSObject : public GCCell {
   /// okFlags can be used to exclude names and/or symbols, or include
   /// non-enumerable properties.
   /// \returns a JSArray containing the names.
-  static CallResult<Handle<JSArray>> getOwnPropertyKeys(
+  static CallResult<PseudoHandle<JSArray>> getOwnPropertyKeys(
       Handle<JSObject> selfHandle,
       Runtime &runtime,
       OwnKeysFlags okFlags);
@@ -593,7 +595,7 @@ class JSObject : public GCCell {
   /// \param onlyEnumerable if true, only enumerable properties will be
   ///   returned.
   /// \returns a JSArray containing the names.
-  static CallResult<Handle<JSArray>> getOwnPropertyNames(
+  static CallResult<PseudoHandle<JSArray>> getOwnPropertyNames(
       Handle<JSObject> selfHandle,
       Runtime &runtime,
       bool onlyEnumerable) {
@@ -607,7 +609,7 @@ class JSObject : public GCCell {
   /// Return a list of property symbols keys belonging to this object.
   /// The order of properties follows ES2015 - insertion order.
   /// \returns a JSArray containing the symbols.
-  static CallResult<Handle<JSArray>> getOwnPropertySymbols(
+  static CallResult<PseudoHandle<JSArray>> getOwnPropertySymbols(
       Handle<JSObject> selfHandle,
       Runtime &runtime) {
     return getOwnPropertyKeys(
@@ -643,13 +645,12 @@ class JSObject : public GCCell {
       PointerBase &runtime,
       NamedPropertyDescriptor desc) {
     assert(
-        desc.flags.privateName ||
-        !self->isProxyObject(runtime) && !desc.flags.proxyObject &&
-            "getNamedSlotValueUnsafe called on a Proxy");
+        (desc.flags.privateName ||
+         (!self->isProxyObject(runtime) && !desc.flags.proxyObject)) &&
+        "getNamedSlotValueUnsafe called on a Proxy");
     assert(
-        desc.flags.privateName ||
-        !desc.flags.hostObject &&
-            "getNamedSlotValueUnsafe called on a HostObject");
+        (desc.flags.privateName || !desc.flags.hostObject) &&
+        "getNamedSlotValueUnsafe called on a HostObject");
     return getNamedSlotValueUnsafe(self, runtime, desc.slot);
   }
 
@@ -814,6 +815,21 @@ class JSObject : public GCCell {
       JSObject *self,
       Runtime &runtime,
       SymbolID name,
+      NamedPropertyDescriptor &desc);
+
+  /// \c tryGetOwnNamedDescriptorFast() for a computed key that is a uniqued
+  /// string. A uniqued string holds its SymbolID, so this is the lookup of a
+  /// named own property with which the computed slow paths begin for a
+  /// string key, without the conversion of the key. Does not allocate.
+  /// \return true or false if \p nameVal is a uniqued string and the lookup
+  /// could be done, llvh::None otherwise. True stores the descriptor in
+  /// \p desc. False only says that \p self has no named own property of that
+  /// name: an object with indexed storage, a lazy object, a proxy or a host
+  /// object can still have the property.
+  static OptValue<bool> tryGetOwnNamedDescriptorOfKeyFast(
+      JSObject *self,
+      Runtime &runtime,
+      HermesValue nameVal,
       NamedPropertyDescriptor &desc);
 
   /// Tries to get a property without doing any allocation, while searching the
@@ -1131,9 +1147,8 @@ class JSObject : public GCCell {
 #ifdef HERMES_SLOW_DEBUG
     // In slow debug, check if the symbol looks like an array index. If that's
     // the case, it should be using defineOwnComputed instead.
-    auto nameView = runtime.getIdentifierTable().getStringView(runtime, name);
     assert(
-        !toArrayIndex(nameView) &&
+        !runtime.getIdentifierTable().symbolToArrayIndex(name) &&
         "Array index property should use defineOwnComputed instead");
 #endif
     return defineOwnPropertyInternal(
@@ -1285,9 +1300,6 @@ class JSObject : public GCCell {
   ///
   /// Obviously the callbacks shouldn't be doing naughty things like modifying
   /// the property map or creating new hidden classes (even implicitly).
-  ///
-  /// A marker for the current gcScope is obtained in the beginning and the
-  /// scope is flushed after every callback.
   /// \return false if the callback returned false, true otherwise.
   template <typename IndexedCB, typename NamedCB>
   static bool forEachOwnPropertyWhile(
@@ -1484,6 +1496,13 @@ class JSObject : public GCCell {
     clazzDoNotAccessDirectly_.setNonNull(runtime, clazz, runtime.getHeap());
   }
 
+  /// Replace the hidden class of this object with the one returned by \p f.
+  /// \p f is called with a rooted handle to the current class and must return
+  /// the new class. The definition is in JSObject.cpp.
+  template <typename F>
+  static void
+  replaceClass(Handle<JSObject> selfHandle, Runtime &runtime, F &&f);
+
   /// Allocate storage for a new slot after the slot index itself has been
   /// allocated by the hidden class.
   /// Note that slot storage is never truly released once allocated. Released
@@ -1514,6 +1533,9 @@ class JSObject : public GCCell {
       SHUnit *unit = nullptr,
       WritePropertyCacheEntry *cacheEntry = nullptr);
   /// Performs the actual adding of the property for \c addOwnProperty()
+  /// \param cacheComputedAdd record the add in the computed property cache,
+  ///   as tryCacheComputedAdd describes.
+  /// \pre cacheEntry is null if cacheComputedAdd is set.
   static ExecutionStatus addOwnPropertyImpl(
       Handle<JSObject> selfHandle,
       Runtime &runtime,
@@ -1522,7 +1544,8 @@ class JSObject : public GCCell {
       Handle<> valueOrAccessor,
       RuntimeModule *runtimeModule,
       SHUnit *unit,
-      WritePropertyCacheEntry *cacheEntry);
+      WritePropertyCacheEntry *cacheEntry,
+      bool cacheComputedAdd = false);
 
   /// Try to cache property addition.
   /// May fail if unable to allocate an AddPropertyCacheEntry, e.g.
@@ -1546,6 +1569,34 @@ class JSObject : public GCCell {
       RuntimeModule *runtimeModule,
       SHUnit *unit,
       WritePropertyCacheEntry *writeCacheEntry,
+      Handle<HiddenClass> startClazz,
+      SlotIndex slot,
+      Handle<HiddenClass> resultClazz);
+
+  /// \return false if an object on \p self's prototype chain is a proxy,
+  /// a host object or a dictionary: the parent epoch cannot track those.
+  static bool parentsAllowEpochCaching(JSObject *self, PointerBase &base);
+
+  /// Mark every object on \p self's prototype chain with
+  /// setCachedUsingEpoch, skipping objects already marked and typed objects,
+  /// which setCachedUsingEpoch leaves unchanged. Allocates only if some
+  /// object on the chain is neither.
+  static void markParentsCachedUsingEpoch(
+      Handle<JSObject> self,
+      Runtime &runtime);
+
+  /// Record in the computed property cache that adding \p name to
+  /// \p startClazz in \p slot gave \p resultClazz. Does nothing if the add
+  /// is not cacheable. On success, marks the prototype chain of \p self as
+  /// tryCacheAddProperty does, which may allocate.
+  /// \pre called only from addOwnPropertyImpl, for an add that
+  ///   putComputedWithReceiver_RJS reached with a uniqued string key whose
+  ///   SymbolID is \p name and with \p self as the receiver.
+  /// \pre \p resultClazz is not a dictionary.
+  static void tryCacheComputedAdd(
+      Handle<JSObject> self,
+      Runtime &runtime,
+      SymbolID name,
       Handle<HiddenClass> startClazz,
       SlotIndex slot,
       Handle<HiddenClass> resultClazz);
@@ -1723,7 +1774,7 @@ void JSObject::staticAsserts() {
 /// * a Number which corresponds to an array index
 /// \param[out] beginIndex beginning of the range of indices storing names
 /// \param[out] endIndex end (exclusive) of the range of indices storing names
-CallResult<Handle<ArrayStorageSmall>> getForInPropertyNames(
+CallResult<PseudoHandle<ArrayStorageSmall>> getForInPropertyNames(
     Runtime &runtime,
     Handle<JSObject> obj,
     uint32_t &beginIndex,
@@ -1734,17 +1785,9 @@ CallResult<Handle<ArrayStorageSmall>> getForInPropertyNames(
 /// or with GC::makeA, whose result is passed through one of the init* methods:
 ///
 ///   MyObjectType *obj = runtime.makeAFixed<MyObjectType>();
-///   return JSObjectInit::initToHandle(runtime, obj);
+///   return JSObjectInit::initToPseudoHandle(runtime, obj);
 ///
 namespace JSObjectInit {
-/// Initialize direct properties of obj and return it in a handle.
-template <typename JSObjectType>
-Handle<JSObjectType> initToHandle(Runtime &runtime, JSObjectType *obj) {
-  // Check that the object looks well-formed.
-  assert(JSObjectType::classof(obj) && "Mismatched CellKind");
-  return runtime.makeHandle(JSObjectType::initDirectPropStorage(runtime, obj));
-}
-
 /// Initialize direct properties of \p obj and return the object pointer
 /// directly.
 template <typename JSObjectType>
@@ -1781,7 +1824,6 @@ bool JSObject::forEachOwnPropertyWhile(
     const IndexedCB &indexedCB,
     const NamedCB &namedCB) {
   auto range = getOwnIndexedRange(*selfHandle, runtime);
-  GCScopeMarkerRAII gcMarker{runtime};
   for (auto i = range.first; i != range.second; ++i) {
     auto optPF = getOwnIndexedPropertyFlags(*selfHandle, runtime, i);
     if (!optPF)
@@ -1790,11 +1832,14 @@ bool JSObject::forEachOwnPropertyWhile(
     desc.flags.indexed = true;
     if (!indexedCB(runtime, i, desc))
       return false;
-    gcMarker.flush();
   }
 
-  return HiddenClass::forEachPropertyWhile(
-      runtime.makeHandle(selfHandle->getClassGCPtr()), runtime, namedCB);
+  struct : public Locals {
+    PinnedValue<HiddenClass> clazz;
+  } lv;
+  LocalsRAII lraii{runtime, &lv};
+  lv.clazz = selfHandle->getClassGCPtr().getNonNull(runtime);
+  return HiddenClass::forEachPropertyWhile(lv.clazz, runtime, namedCB);
 }
 
 inline ExecutionStatus JSObject::allocatePropStorage(
@@ -1941,7 +1986,12 @@ inline CallResult<PseudoHandle<>> JSObject::getNamedSlotValue(
       LLVM_UNLIKELY(desc.flags.hostObject)) {
     SymbolID name = SymbolID::unsafeCreate(desc.slot);
     assert(name.isValid() && "invalid SymbolID in descriptor");
-    return getNamed_RJS(runtime.makeHandle(std::move(self)), runtime, name);
+    struct : public Locals {
+      PinnedValue<JSObject> self;
+    } lv;
+    LocalsRAII lraii{runtime, &lv};
+    lv.self = std::move(self);
+    return getNamed_RJS(lv.self, runtime, name);
   }
   return createPseudoHandle(
       getNamedSlotValueUnsafe(self.get(), runtime, desc).unboxToHV(runtime));
@@ -1970,11 +2020,14 @@ inline CallResult<bool> JSObject::setNamedSlotValue(
       LLVM_UNLIKELY(desc.flags.hostObject)) {
     SymbolID name = SymbolID::unsafeCreate(desc.slot);
     assert(name.isValid() && "invalid SymbolID in descriptor");
-    return putNamed_RJS(
-        runtime.makeHandle(std::move(self)),
-        runtime,
-        name,
-        runtime.makeHandle(std::move(value)));
+    struct : public Locals {
+      PinnedValue<JSObject> self;
+      PinnedValue<> value;
+    } lv;
+    LocalsRAII lraii{runtime, &lv};
+    lv.self = std::move(self);
+    lv.value = std::move(value);
+    return putNamed_RJS(lv.self, runtime, name, lv.value);
   }
   auto shv = SmallHermesValue::encodeHermesValue(value.get(), runtime);
   setNamedSlotValueUnsafe(self.get(), runtime, desc, shv);
@@ -2030,10 +2083,14 @@ inline CallResult<PseudoHandle<>> JSObject::getComputedSlotValue(
       LLVM_UNLIKELY(desc.flags.hostObject)) {
     SymbolID name = SymbolID::unsafeCreate(desc.slot);
     assert(name.isValid() && "invalid SymbolID in descriptor");
-    return getComputed_RJS(
-        runtime.makeHandle(std::move(self)),
-        runtime,
-        runtime.makeHandle(HermesValue::encodeSymbolValue(name)));
+    struct : public Locals {
+      PinnedValue<JSObject> self;
+      PinnedValue<> key;
+    } lv;
+    LocalsRAII lraii{runtime, &lv};
+    lv.self = std::move(self);
+    lv.key = HermesValue::encodeSymbolValue(name);
+    return getComputed_RJS(lv.self, runtime, lv.key);
   }
   return createPseudoHandle(
       getNamedSlotValueUnsafe(
@@ -2072,11 +2129,12 @@ inline CallResult<bool> JSObject::setComputedSlotValue(
       LLVM_UNLIKELY(desc.flags.hostObject)) {
     SymbolID name = SymbolID::unsafeCreate(desc.slot);
     assert(name.isValid() && "invalid SymbolID in descriptor");
-    return putComputed_RJS(
-        selfHandle,
-        runtime,
-        runtime.makeHandle(HermesValue::encodeSymbolValue(name)),
-        value);
+    struct : public Locals {
+      PinnedValue<> key;
+    } lv;
+    LocalsRAII lraii{runtime, &lv};
+    lv.key = HermesValue::encodeSymbolValue(name);
+    return putComputed_RJS(selfHandle, runtime, lv.key, value);
   }
   auto shv = SmallHermesValue::encodeHermesValue(value.get(), runtime);
   setNamedSlotValueUnsafe(
@@ -2116,6 +2174,20 @@ inline OptValue<bool> JSObject::tryGetOwnNamedDescriptorFast(
     NamedPropertyDescriptor &desc) {
   return HiddenClass::tryFindPropertyFast(
       self->getClass(runtime), runtime, name, desc);
+}
+
+inline OptValue<bool> JSObject::tryGetOwnNamedDescriptorOfKeyFast(
+    JSObject *self,
+    Runtime &runtime,
+    HermesValue nameVal,
+    NamedPropertyDescriptor &desc) {
+  if (!nameVal.isString())
+    return llvh::None;
+  const StringPrimitive *str = nameVal.getString();
+  if (!str->isUniqued())
+    return llvh::None;
+  return tryGetOwnNamedDescriptorFast(
+      self, runtime, str->getUniqueID(runtime), desc);
 }
 
 inline OptValue<SmallHermesValue>

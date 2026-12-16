@@ -734,6 +734,10 @@ static double parseISODate(
   if (!scanInt(it, end, y)) {
     return nan;
   }
+  // Date Time String Format, Expanded Years: -000000 is not a valid year.
+  if (sign < 0 && y == 0) {
+    return nan;
+  }
   y *= sign;
   if (consume(u'-')) {
     // Try to read the month.

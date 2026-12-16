@@ -222,6 +222,161 @@ cons.forEach(function(TypedArray) {
   assert.equal(view[2], 3);
 });
 
+(function checkArrayCopyWithDeletedElement() {
+  var source = [1, 2, 3];
+  delete source[1];
+
+  // The deleted element reads as undefined, which converts to NaN for a float
+  // type and to 0 for an integer type.
+  var view = new Float64Array(source);
+  assert.arrayEqual([view[0], view[1], view[2]], [1, NaN, 3]);
+
+  view = Uint8Array.from(source);
+  assert.arrayEqual([view[0], view[1], view[2]], [1, 0, 3]);
+
+  // The mapper visits every index once and gets undefined for the deleted
+  // element, and the source keeps its hole.
+  var visited = [];
+  view = Float64Array.from(source, function(value, index) {
+    visited.push(index);
+    if (index === 1) {
+      assert.equal(value, undefined);
+      return 7;
+    }
+    return value;
+  });
+  assert.arrayEqual([view[0], view[1], view[2]], [1, 7, 3]);
+  assert.arrayEqual(visited, [0, 1, 2]);
+  assert.equal(source.length, 3);
+  assert.equal(1 in source, false);
+
+  // The holes are read while the source is iterated, before the mapper runs,
+  // so the mapper must not observe the elements it adds to Array.prototype.
+  source = [1, 2, 3, 4];
+  delete source[1];
+  delete source[3];
+  try {
+    view = Float64Array.from(source, function(value, index) {
+      if (index === 0) {
+        Array.prototype[1] = 41;
+        Array.prototype[3] = 43;
+      }
+      return value;
+    });
+  } finally {
+    // Truncate rather than delete: deleting would leave holes in
+    // Array.prototype, which disables the array fast path for later tests.
+    Array.prototype.length = 0;
+  }
+  assert.equal(Array.prototype.length, 0);
+  assert.arrayEqual([view[0], view[1], view[2], view[3]], [1, NaN, 3, NaN]);
+})();
+
+// Check constructor from dense Array
+(function() {
+  var dense = [1, 2, 3];
+  var view = new Float64Array(dense);
+  assert.arrayEqual([view[0], view[1], view[2]], dense);
+})();
+
+// Check constructor from Array with a hole, which reads as undefined
+(function() {
+  var sparse = [1, , 3];
+  var view = new Float64Array(sparse);
+  assert.equal(view[0], 1);
+  assert.equal(view[1], NaN);
+  assert.equal(view[2], 3);
+})();
+
+// Check constructor from Array with a hole, which reads through the
+// prototype chain
+(function() {
+  var sparse = [1, , 3];
+  Array.prototype[1] = 7;
+  try {
+    var view = new Float64Array(sparse);
+    assert.equal(view[1], 7);
+  } finally {
+    // Truncate rather than delete: deleting would leave holes in
+    // Array.prototype, which disables the array fast path for later tests.
+    Array.prototype.length = 0;
+  }
+  assert.equal(Array.prototype.length, 0);
+})();
+
+// Check constructor from Array that a getter grows during iteration
+(function() {
+  var growing = [1, 2];
+  Object.defineProperty(growing, 0, {
+    get: function() {
+      growing.push(3);
+      return 1;
+    },
+  });
+  var view = new Float64Array(growing);
+  assert.equal(view.length, 3);
+  assert.equal(view[2], 3);
+})();
+
+// Check constructor from Array that a getter shrinks during iteration
+(function() {
+  var shrinking = [];
+  shrinking.length = 0xffffffff;
+  Object.defineProperty(shrinking, 0, {
+    get: function() {
+      shrinking.length = 1;
+      return 7;
+    },
+  });
+  var view = new Float64Array(shrinking);
+  assert.equal(view.length, 1);
+  assert.equal(view[0], 7);
+})();
+
+// Check that constructor reads every element of an Array before converting
+// any of them
+(function() {
+  var source = [
+    {
+      valueOf: function() {
+        source[1] = 9;
+        return 1;
+      },
+    },
+    2,
+  ];
+  var view = new Float64Array(source);
+  assert.equal(view[0], 1);
+  assert.equal(view[1], 2);
+})();
+
+// Check constructor from Array with its own Symbol.iterator
+(function() {
+  var source = [1, 2];
+  source[Symbol.iterator] = function*() {
+    yield 7;
+    yield 8;
+  };
+  var view = new Float64Array(source);
+  assert.equal(view[0], 7);
+  assert.equal(view[1], 8);
+})();
+
+// Check constructor from Array when %ArrayIteratorPrototype%.next is replaced
+(function() {
+  var iteratorPrototype = Object.getPrototypeOf([][Symbol.iterator]());
+  var originalNext = iteratorPrototype.next;
+  iteratorPrototype.next = function() {
+    return {value: 11, done: true};
+  };
+  try {
+    var view = new Float64Array([1, 2]);
+    assert.equal(view.length, 0);
+  } finally {
+    iteratorPrototype.next = originalNext;
+  }
+})();
+
 // Check constructor from Array with arbitrary types
 cons.forEach(function(TypedArray) {
   var view = new TypedArray(['1', {}, false]);
@@ -282,6 +437,42 @@ cons.forEach(function(TypedArray) {
   assert.equal(view[0], 4);
   assert.equal(view[1], 5);
   assert.equal(view[2], 6);
+});
+
+// Check that create(iterable) propagates the error thrown by the value getter
+// of an iterator result without calling the iterator's return method, as
+// IteratorStepValue specifies.
+function ValueError() {}
+function checkValueErrorDoesNotClose(create) {
+  var returnCalls = 0;
+  var iterable = {};
+  iterable[Symbol.iterator] = function() {
+    return {
+      next: function() {
+        return {
+          done: false,
+          get value() {
+            throw new ValueError();
+          },
+        };
+      },
+      return: function() {
+        ++returnCalls;
+        return {};
+      },
+    };
+  };
+  assert.throws(function() {
+    create(iterable);
+  }, ValueError);
+  assert.equal(returnCalls, 0);
+}
+
+// Check constructor from iterable whose value getter throws
+cons.forEach(function(TypedArray) {
+  checkValueErrorDoesNotClose(function(iterable) {
+    return new TypedArray(iterable);
+  });
 });
 
 // Empty constructor
@@ -582,6 +773,15 @@ cons.forEach(function(c, i) {
   }
   assert.equal(ta[4], 3);
 
+  // An undefined mapfn means no mapping; anything else must be callable.
+  ta = c.from([1, 2], undefined);
+  assert.equal(ta.length, 2);
+  assert.equal(ta[0], 1);
+  assert.equal(ta[1], 2);
+  assert.throws(function() {
+    c.from([], null);
+  }, TypeError);
+
   // Test calling without the this argument.
   var from = c.from;
   assert.throws(function() {
@@ -631,7 +831,40 @@ cons.forEach(function(c, i) {
   assert.equal(ta[0], 2);
   assert.equal(ta[1], 4);
   assert.equal(ta[2], 6);
+
+  // Doesn't close the iterator when a value getter throws.
+  checkValueErrorDoesNotClose(function(iterable) {
+    return c.from(iterable);
+  });
 });
+
+(function checkFromArrayIteratorFastPathSemantics() {
+  // All the values are read before any of them is converted, so the valueOf
+  // of the first element does not change the second value.
+  var source = [
+    {
+      valueOf: function() {
+        source[1] = 9;
+        return 1;
+      },
+    },
+    2,
+  ];
+  var ta = Float64Array.from(source);
+  assert.equal(ta[0], 1);
+  assert.equal(ta[1], 2);
+
+  // Likewise, all the values are read before the mapper runs.
+  source = [1, 2];
+  ta = Float64Array.from(source, function(value, index) {
+    if (index === 0) {
+      source[1] = 9;
+    }
+    return value;
+  });
+  assert.equal(ta[0], 1);
+  assert.equal(ta[1], 2);
+})();
 
 /// @}
 

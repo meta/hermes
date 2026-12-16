@@ -52,7 +52,7 @@ class JSArrayBuffer final : public JSObject {
   /// ES7 24.1.1.4
   /// NOTE: since SharedArrayBuffer does not exist, this does not use the
   /// SpeciesConstructor, it always allocates a normal ArrayBuffer.
-  static CallResult<Handle<JSArrayBuffer>> clone(
+  static CallResult<PseudoHandle<JSArrayBuffer>> clone(
       Runtime &runtime,
       Handle<JSArrayBuffer> src,
       size_type srcByteOffset,
@@ -177,6 +177,11 @@ class JSArrayBuffer final : public JSObject {
   size_type size_;
   bool external_;
   bool attached_;
+
+  /// The x86-64 JIT emits an inline typed-array element store that reads
+  /// data_ directly; RuntimeOffsets is where its offset is derived with
+  /// offsetof().
+  friend struct RuntimeOffsets;
 
  public:
   JSArrayBuffer(

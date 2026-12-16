@@ -198,7 +198,7 @@ class ArrayStorageBase final : public VariableSizeRuntimeCell,
 
   /// Append the given element to the end, where we know that there is no need
   /// to allocate additional capacity. This is more efficient than push_back,
-  /// since the caller does not need to allocate a handle for the ArrayStorage,
+  /// since the caller does not need to pin the ArrayStorage,
   /// check for exceptions, or write back the resulting pointer in case it
   /// moves.
   void pushWithinCapacity(Runtime &runtime, HVType value) {
@@ -258,19 +258,31 @@ class ArrayStorageBase final : public VariableSizeRuntimeCell,
   /// Append the contents of the given ArrayStorage \p other starting at
   /// index \p fromIndex to this ArrayStorage, where we know that there is no
   /// need to allocate additional capacity. This is more efficient than
-  /// append, since the caller does not need to allocate a handle for the
-  /// ArrayStorage, check for exceptions, or write back the resulting pointer
-  /// in case it moves.
+  /// append, since the caller does not need to pin the ArrayStorage, check
+  /// for exceptions, or write back the resulting pointer in case it moves.
   void appendWithinCapacity(
       Runtime &runtime,
       ArrayStorageBase *other,
       size_type fromIndex = 0) {
-    size_t sz = size(), otherSz = other->size();
-    assert(fromIndex <= otherSz && "fromIndex out of range");
-    size_t copyLen = otherSz - fromIndex;
+    appendWithinCapacity(runtime, other, fromIndex, other->size());
+  }
+
+  /// Append the elements of the given ArrayStorage \p other in the range
+  /// [\p fromIndex, \p toIndex) to this ArrayStorage, where we know that there
+  /// is no need to allocate additional capacity.
+  void appendWithinCapacity(
+      Runtime &runtime,
+      ArrayStorageBase *other,
+      size_type fromIndex,
+      size_type toIndex) {
+    size_t sz = size();
+    assert(
+        fromIndex <= toIndex && toIndex <= other->size() &&
+        "range out of bounds");
+    size_t copyLen = toIndex - fromIndex;
     assert(sz + copyLen <= capacity() && "Insufficient capacity");
     auto *fromStart = other->data() + fromIndex;
-    auto *fromEnd = other->data() + otherSz;
+    auto *fromEnd = other->data() + toIndex;
     GCHVType::uninitialized_copy(
         fromStart, fromEnd, data() + sz, this, runtime.getHeap());
     size_.store(sz + copyLen, std::memory_order_release);

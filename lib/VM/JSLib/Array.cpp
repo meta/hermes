@@ -24,6 +24,9 @@
 
 #include "llvh/ADT/ScopeExit.h"
 
+#include <algorithm>
+#include <vector>
+
 namespace hermes {
 namespace vm {
 
@@ -54,6 +57,77 @@ lengthOfArrayLike(Runtime &runtime, Handle<JSObject> O, Handle<JSArray> jsArr) {
   }
 
   return lenRes->getNumber();
+}
+
+/// Try to perform the HasProperty(O, k) and Get(O, k) steps of the array
+/// iteration methods without calling into JS. This succeeds if \p O is a
+/// JSArray with fast index properties and its indexed storage holds a value
+/// at index \p k. Such an element is an own data property, so it is present
+/// and Get returns the stored value.
+/// \p k must be below the length of \p O when the caller read it. A JSArray's
+/// length is at most 2^32 - 1, so \p k then fits in the storage's index type.
+/// This function does not allocate, so the caller can pass the result to a
+/// function without rooting it, as long as nothing allocates in between.
+/// \return the value of the element, or empty if the caller must use
+///   getElementGeneric() instead, for example for a hole or a non-array \p O.
+static inline HermesValue
+tryGetFastArrayElement(Runtime &runtime, JSObject *O, uint64_t k) {
+  auto *arr = dyn_vmcast<JSArray>(O);
+  // An array without fast index properties has index-like named properties
+  // (accessors, or elements with non-default attributes). Its non-empty slots
+  // would still be own data properties, since no element is stored both in
+  // the indexed storage and as a named property, but such arrays are rare, so
+  // leave them to the generic lookup. The check only reads the hidden class,
+  // and it matches the condition under which the generic lookup reads only the
+  // indexed storage.
+  if (LLVM_UNLIKELY(!arr || !arr->hasFastIndexProperties(runtime)))
+    return HermesValue::encodeEmptyValue();
+  assert(k < UINT32_MAX && "k must be below the length of a JSArray");
+  // An empty slot (a hole) unboxes to empty.
+  return arr->at(runtime, static_cast<uint32_t>(k)).unboxToHV(runtime);
+}
+
+/// Perform the HasProperty(O, k) and Get(O, k) steps of the array iteration
+/// methods for any object \p O: look up property \p k on \p O and its
+/// prototype chain, invoking getters and Proxy traps as needed. This is the
+/// fallback for tryGetFastArrayElement(). It is not inlined, so that the
+/// callers' loops stay small and do not reserve stack for its Locals.
+/// \return the value of the property, or empty if it is not present. The
+///   value is not rooted.
+LLVM_ATTRIBUTE_NOINLINE
+static CallResult<HermesValue>
+getElementGeneric(Runtime &runtime, Handle<JSObject> O, uint64_t k) {
+  struct : Locals {
+    PinnedValue<> key;
+    PinnedValue<JSObject> propObj;
+    PinnedValue<SymbolID> tmpPropNameStorage;
+  } lv;
+  LocalsRAII lraii{runtime, &lv};
+
+  lv.key = HermesValue::encodeTrustedNumberValue(k);
+  ComputedPropertyDescWithSymStorage desc{lv.tmpPropNameStorage};
+  if (LLVM_UNLIKELY(
+          JSObject::getComputedPrimitiveDescriptor(
+              O, runtime, lv.key, lv.propObj, desc) ==
+          ExecutionStatus::EXCEPTION)) {
+    return ExecutionStatus::EXCEPTION;
+  }
+  return JSObject::getComputedPropertyValue_RJS(
+             O, runtime, lv.propObj, desc.get(), lv.key)
+      .toCallResultHermesValue();
+}
+
+/// Perform the HasProperty(O, k) and Get(O, k) steps of the array iteration
+/// methods for any object \p O, using tryGetFastArrayElement() if possible and
+/// getElementGeneric() otherwise.
+/// \return the value of the property, or empty if it is not present. The
+///   value is not rooted.
+static inline CallResult<HermesValue>
+getElementIfPresent(Runtime &runtime, Handle<JSObject> O, uint64_t k) {
+  HermesValue value = tryGetFastArrayElement(runtime, *O, k);
+  if (LLVM_LIKELY(!value.isEmpty()))
+    return value;
+  return getElementGeneric(runtime, O, k);
 }
 
 HermesValue createArrayConstructor(Runtime &runtime) {
@@ -543,6 +617,37 @@ bool arrayFastPathCheck(
   return true;
 }
 
+void arrayFastPathCopy(
+    Runtime &runtime,
+    Handle<JSArray> dest,
+    Handle<JSArray> src,
+    uint32_t len) {
+  assert(
+      arrayFastPathCheck(
+          runtime, src, Runtime::makeNullHandle<HiddenClass>(), len) &&
+      "src must pass arrayFastPathCheck");
+  // An empty array may have no storage, and there is nothing to copy.
+  if (len == 0)
+    return;
+  // dest is freshly created with the default class, so length is writable.
+  // May allocate, so encode before NoAllocScope.
+  auto newLen = SmallHermesValue::encodeNumberValue(len, runtime);
+  NoAllocScope noAllocScope{runtime};
+  auto *srcStorage = src->getIndexedStorageNullable(runtime);
+  auto *destStorage = dest->getIndexedStorageNullable(runtime);
+  assert(srcStorage && destStorage && "storage should not be null");
+  destStorage->appendWithinCapacity(runtime, srcStorage);
+  dest->setElemCountUnsafe(len);
+  JSArray::putLengthUnsafe(dest.get(), runtime, newLen);
+  // Replace holes (empty values) with undefined.
+  for (uint32_t k = 0; k < len; ++k) {
+    if (LLVM_UNLIKELY(destStorage->at(k).isEmpty())) {
+      destStorage->set(
+          k, SmallHermesValue::encodeUndefinedValue(), runtime.getHeap());
+    }
+  }
+}
+
 CallResult<HermesValue> arrayConstructor(void *, Runtime &runtime) {
   NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
   // NativeConstructors create their own this when called with new. The array
@@ -613,13 +718,11 @@ CallResult<HermesValue> arrayConstructor(void *, Runtime &runtime) {
 
   // Initialize the elements.
   uint32_t index = 0;
-  GCScopeMarkerRAII marker(runtime);
   for (Handle<> arg : args.handles()) {
     if (LLVM_UNLIKELY(
             JSArray::setElementAt(lv.self, runtime, index++, arg) ==
             ExecutionStatus::EXCEPTION))
       return ExecutionStatus::EXCEPTION;
-    marker.flush();
   }
 
   return lv.self.getHermesValue();
@@ -665,7 +768,6 @@ CallResult<HermesValue> arrayPrototypeToString(void *, Runtime &runtime) {
 
 CallResult<HermesValue> arrayPrototypeToLocaleString(void *, Runtime &runtime) {
   NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
-  GCScope gcScope{runtime};
   auto objRes = toObject(runtime, args.getThisHandle());
   if (LLVM_UNLIKELY(objRes == ExecutionStatus::EXCEPTION)) {
     return ExecutionStatus::EXCEPTION;
@@ -680,15 +782,17 @@ CallResult<HermesValue> arrayPrototypeToLocaleString(void *, Runtime &runtime) {
     PinnedValue<JSArray> strings;
     PinnedValue<StringPrimitive> strElement;
     PinnedValue<> tmpValue;
+    PinnedValue<StringPrimitive> emptyString;
+    PinnedValue<StringPrimitive> result;
   } lv;
   LocalsRAII lraii{runtime, &lv};
 
   lv.array.castAndSetHermesValue<JSObject>(objRes.getValue());
 
-  auto emptyString = runtime.getPredefinedStringHandle(Predefined::emptyString);
+  lv.emptyString = runtime.getPredefinedString(Predefined::emptyString);
 
   if (runtime.insertVisitedObject(*lv.array))
-    return emptyString.getHermesValue();
+    return lv.emptyString.getHermesValue();
   auto cycleScope = llvh::make_scope_exit(
       [&lv, &runtime] { runtime.removeVisitedObject(*lv.array); });
 
@@ -703,7 +807,7 @@ CallResult<HermesValue> arrayPrototypeToLocaleString(void *, Runtime &runtime) {
   }
   uint64_t len = *lenRes;
   if (len == 0) {
-    return emptyString.getHermesValue();
+    return lv.emptyString.getHermesValue();
   }
   // We use a JSArray to store intermediate strings, which is limited to
   // uint32_t elements.
@@ -718,6 +822,8 @@ CallResult<HermesValue> arrayPrototypeToLocaleString(void *, Runtime &runtime) {
 
   // Final size of the result string. Initialize to account for the separators.
   SafeUInt32 size(len32 - 1);
+  // Whether every element string is ASCII; the separator is.
+  bool allASCII = true;
 
   // Array to store each of the strings of the elements.
   auto arrRes = JSArray::create(runtime, len32, len32);
@@ -726,10 +832,8 @@ CallResult<HermesValue> arrayPrototypeToLocaleString(void *, Runtime &runtime) {
   }
   lv.strings = std::move(*arrRes);
 
-  auto marker = gcScope.createMarker();
   for (uint32_t i = 0; i < len32; ++i) {
     auto propRes = getIndexed_RJS(runtime, lv.array, i);
-    gcScope.flushToMarker(marker);
     if (LLVM_UNLIKELY(propRes == ExecutionStatus::EXCEPTION)) {
       return ExecutionStatus::EXCEPTION;
     }
@@ -737,7 +841,7 @@ CallResult<HermesValue> arrayPrototypeToLocaleString(void *, Runtime &runtime) {
     if (lv.E->isUndefined() || lv.E->isNull()) {
       // Empty string for undefined or null element. No need to add to size.
       if (LLVM_UNLIKELY(
-              JSArray::setElementAt(lv.strings, runtime, i, emptyString) ==
+              JSArray::setElementAt(lv.strings, runtime, i, lv.emptyString) ==
               ExecutionStatus::EXCEPTION))
         return ExecutionStatus::EXCEPTION;
     } else {
@@ -748,13 +852,15 @@ CallResult<HermesValue> arrayPrototypeToLocaleString(void *, Runtime &runtime) {
       }
       lv.elementObj.castAndSetHermesValue<JSObject>(objRes.getValue());
 
-      // Retrieve the toLocaleString function.
+      // Retrieve the toLocaleString function. Invoke(E, "toLocaleString")
+      // uses the element itself, not its wrapper object, as the receiver and
+      // the this value.
       if (LLVM_UNLIKELY(
-              (propRes = JSObject::getNamed_RJS(
+              (propRes = JSObject::getNamedWithReceiver_RJS(
                    lv.elementObj,
                    runtime,
-                   Predefined::getSymbolID(Predefined::toLocaleString))) ==
-              ExecutionStatus::EXCEPTION)) {
+                   Predefined::getSymbolID(Predefined::toLocaleString),
+                   lv.E)) == ExecutionStatus::EXCEPTION)) {
         return ExecutionStatus::EXCEPTION;
       }
       if (vmisa<Callable>(propRes->get())) {
@@ -768,13 +874,9 @@ CallResult<HermesValue> arrayPrototypeToLocaleString(void *, Runtime &runtime) {
         auto callRes =
 #ifdef HERMES_ENABLE_INTL
             Callable::executeCall2(
-                lv.func,
-                runtime,
-                lv.elementObj,
-                args.getArg(0),
-                args.getArg(1));
+                lv.func, runtime, lv.E, args.getArg(0), args.getArg(1));
 #else
-            Callable::executeCall0(lv.func, runtime, lv.elementObj);
+            Callable::executeCall0(lv.func, runtime, lv.E);
 #endif
         if (LLVM_UNLIKELY(callRes == ExecutionStatus::EXCEPTION)) {
           return ExecutionStatus::EXCEPTION;
@@ -786,6 +888,7 @@ CallResult<HermesValue> arrayPrototypeToLocaleString(void *, Runtime &runtime) {
         }
         lv.strElement = std::move(*strRes);
         uint32_t strLength = lv.strElement->getStringLength();
+        allASCII &= lv.strElement->isASCII();
         // Throw RangeError on overflow.
         size.add(strLength);
         if (LLVM_UNLIKELY(size.isOverflowed())) {
@@ -803,7 +906,8 @@ CallResult<HermesValue> arrayPrototypeToLocaleString(void *, Runtime &runtime) {
   }
 
   // Create and then populate the result string.
-  auto builder = StringBuilder::createStringBuilder(runtime, size);
+  auto builder =
+      StringBuilder::createStringBuilder(runtime, lv.result, size, allASCII);
   if (builder == ExecutionStatus::EXCEPTION) {
     return ExecutionStatus::EXCEPTION;
   }
@@ -826,7 +930,6 @@ CallResult<HermesValue> arrayPrototypeAt(void *, Runtime &runtime) {
   } lv;
   LocalsRAII lraii{runtime, &lv};
 
-  GCScope gcScope(runtime);
   // 1. Let O be ? ToObject(this value).
   auto objRes = toObject(runtime, args.getThisHandle());
   if (LLVM_UNLIKELY(objRes == ExecutionStatus::EXCEPTION)) {
@@ -885,6 +988,7 @@ CallResult<HermesValue> arrayPrototypeConcat(void *, Runtime &runtime) {
     PinnedValue<JSArray> A;
     PinnedValue<> k;
     PinnedValue<> n;
+    PinnedValue<SymbolID> sym;
     PinnedValue<> tmp;
     PinnedValue<JSObject> obj;
     PinnedValue<JSObject> prop;
@@ -892,7 +996,6 @@ CallResult<HermesValue> arrayPrototypeConcat(void *, Runtime &runtime) {
   } lv;
   LocalsRAII lraii{runtime, &lv};
 
-  GCScope gcScope(runtime);
   auto objRes = toObject(runtime, args.getThisHandle());
   if (LLVM_UNLIKELY(objRes == ExecutionStatus::EXCEPTION)) {
     return ExecutionStatus::EXCEPTION;
@@ -933,7 +1036,6 @@ CallResult<HermesValue> arrayPrototypeConcat(void *, Runtime &runtime) {
 
   // Index to insert into A.
   uint64_t n = 0;
-  auto marker = gcScope.createMarker();
   ComputedPropertyDescWithSymStorage desc{lv.tmpPropNameStorage};
 
   // Loop first through the "this" value and then through the arguments.
@@ -1025,10 +1127,8 @@ CallResult<HermesValue> arrayPrototypeConcat(void *, Runtime &runtime) {
               return ExecutionStatus::EXCEPTION;
             }
           }
-          gcScope.flushToMarker(marker);
         }
       }
-      gcScope.flushToMarker(marker);
     } else {
       // 5.d.i. NOTE: E is added as a single item rather than spread.
       // 5.d.ii. If n >= 2**53 - 1, throw a TypeError exception.
@@ -1044,7 +1144,7 @@ CallResult<HermesValue> arrayPrototypeConcat(void *, Runtime &runtime) {
           return ExecutionStatus::EXCEPTION;
       } else {
         lv.n = HermesValue::encodeTrustedNumberValue(n);
-        auto cr = valueToSymbolID(runtime, lv.n);
+        auto cr = valueToSymbolID(runtime, lv.n, lv.sym);
         if (LLVM_UNLIKELY(cr == ExecutionStatus::EXCEPTION)) {
           return ExecutionStatus::EXCEPTION;
         }
@@ -1052,13 +1152,12 @@ CallResult<HermesValue> arrayPrototypeConcat(void *, Runtime &runtime) {
                 JSArray::defineOwnProperty(
                     lv.A,
                     runtime,
-                    **cr,
+                    *lv.sym,
                     DefinePropertyFlags::getDefaultNewPropertyFlags(),
                     lv.tmp) == ExecutionStatus::EXCEPTION)) {
           return ExecutionStatus::EXCEPTION;
         }
       }
-      gcScope.flushToMarker(marker);
       ++n;
     }
   }
@@ -1088,10 +1187,10 @@ CallResult<HermesValue> arrayPrototypeJoin(void *, Runtime &runtime) {
     PinnedValue<> elem;
     PinnedValue<StringPrimitive> elementStr;
     PinnedValue<JSArray::StorageType> inputStorage;
+    PinnedValue<StringPrimitive> result;
   } lv;
   LocalsRAII lraii{runtime, &lv};
 
-  GCScope gcScope(runtime);
   auto objRes = toObject(runtime, args.getThisHandle());
   if (LLVM_UNLIKELY(objRes == ExecutionStatus::EXCEPTION)) {
     return ExecutionStatus::EXCEPTION;
@@ -1137,6 +1236,8 @@ CallResult<HermesValue> arrayPrototypeJoin(void *, Runtime &runtime) {
 
   // Track the size of the resultant string.
   SafeUInt32 size;
+  // Whether the separator, if used, and every element string are ASCII.
+  bool allASCII = len < 2 || lv.sep->isASCII();
 
   // The first element not processed by the fast path.
   uint32_t fastPathEnd = 0;
@@ -1164,9 +1265,11 @@ CallResult<HermesValue> arrayPrototypeJoin(void *, Runtime &runtime) {
       NoAllocScope noAlloc{runtime};
       SmallHermesValue elem = storage->at(i); // Direct access
       uint32_t elemLen;
-      if (elem.isString())
-        elemLen = elem.getString(runtime)->getStringLength();
-      else if (elem.isNull() || elem.isUndefined() || elem.isEmpty())
+      if (elem.isString()) {
+        StringPrimitive *s = elem.getString(runtime);
+        elemLen = s->getStringLength();
+        allASCII &= s->isASCII();
+      } else if (elem.isNull() || elem.isUndefined() || elem.isEmpty())
         elemLen = 0;
       else
         break;
@@ -1200,11 +1303,9 @@ CallResult<HermesValue> arrayPrototypeJoin(void *, Runtime &runtime) {
       return ExecutionStatus::EXCEPTION;
     lv.strings.castAndSetHermesValue<JSArray::StorageType>(*arrRes);
 
-    auto marker = gcScope.createMarker();
     // Call toString on the remaining elements of the array.
     // i can't be larger than UINT32_MAX as checked above.
-    for (uint32_t i = fastPathEnd; i < len;
-         gcScope.flushToMarker(marker), ++i) {
+    for (uint32_t i = fastPathEnd; i < len; ++i) {
       // Add the size of the separator, except the first time.
       if (i)
         size.add(lv.sep->getStringLength());
@@ -1253,6 +1354,7 @@ CallResult<HermesValue> arrayPrototypeJoin(void *, Runtime &runtime) {
 
         StringPrimitive *s = strRes.getValue().get();
         size.add(s->getStringLength());
+        allASCII &= s->isASCII();
 
         lv.strings->set(
             i,
@@ -1270,7 +1372,8 @@ CallResult<HermesValue> arrayPrototypeJoin(void *, Runtime &runtime) {
   }
 
   // Allocate the complete result.
-  auto builder = StringBuilder::createStringBuilder(runtime, size);
+  auto builder =
+      StringBuilder::createStringBuilder(runtime, lv.result, size, allASCII);
   if (builder == ExecutionStatus::EXCEPTION) {
     return ExecutionStatus::EXCEPTION;
   }
@@ -1359,19 +1462,12 @@ static CallResult<HermesValue> arrayPrototypePushSlowPath(
   NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
   uint32_t argCount = args.getArgCount();
 
-  // Ensure the fast path does not leak any handles.
-  NoLeakHandleScope noLeaks{runtime};
-
   struct : Locals {
     PinnedValue<JSObject> O;
     PinnedValue<JSArray> arr;
     PinnedValue<> len;
   } lv;
   LocalsRAII lraii{runtime, &lv};
-
-  // The slow path may create additional handles, so create a GCScope to avoid
-  // leaking them.
-  GCScope gcScope(runtime);
 
   // If the fast path did not populate the length, then get it the slow way.
   if (lenOpt) {
@@ -1404,7 +1500,6 @@ static CallResult<HermesValue> arrayPrototypePushSlowPath(
     return runtime.raiseTypeError("Array length exceeded in push()");
   }
 
-  auto marker = gcScope.createMarker();
   // 6. Repeat, while items is not empty
   for (auto arg : args.handles()) {
     // a. Remove the first element from items and let E be the value of the
@@ -1422,7 +1517,6 @@ static CallResult<HermesValue> arrayPrototypePushSlowPath(
             ExecutionStatus::EXCEPTION)) {
       return ExecutionStatus::EXCEPTION;
     }
-    gcScope.flushToMarker(marker);
     // c. Let len be len+1.
     lv.len = HermesValue::encodeTrustedNumberValue(lv.len->getNumber() + 1);
   }
@@ -1446,9 +1540,6 @@ static CallResult<HermesValue> arrayPrototypePushSlowPath(
 /// ES9.0 22.1.3.18.
 CallResult<HermesValue> arrayPrototypePush(void *, Runtime &runtime) {
   NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
-
-  // Ensure the fast path does not leak any handles.
-  NoLeakHandleScope noLeaks{runtime};
 
   // 3. Let items be a List whose elements are, in left to right order, the
   // arguments that were passed to this function invocation.
@@ -1475,289 +1566,20 @@ CallResult<HermesValue> arrayPrototypePush(void *, Runtime &runtime) {
 }
 
 namespace {
-/// General object sorting model used by custom sorting routines.
-/// Provides a model by which to less and swap elements, using the [[Get]],
-/// [[Put]], and [[Delete]] internal methods of a supplied Object. Should be
-/// allocated on the stack, because it creates its own internal GCScope, with
-/// reusable MutableHandle<>-s that are used in the less and swap methods.
-/// These allow for quick accesses without allocating a great number of new
-/// handles every time we want to compare different elements.
-/// Usage example:
-///   StandardSortModel sm{runtime, obj, compareFn};
-///   quickSort(sm, 0, length);
-/// Note that this is generic and does nothing different if passed a JSArray.
-class StandardSortModel : public SortModel {
- private:
-  /// Runtime to sort in.
-  Runtime &runtime_;
-
-  /// Scope to allocate handles in, gets destroyed with this.
-  GCScope gcScope_;
-
-  /// JS comparison function, return -1 for less, 0 for equal, 1 for greater.
-  /// If null, then use the built in < operator.
-  Handle<Callable> compareFn_;
-
-  /// Object to sort elements [0, length).
-  Handle<JSObject> obj_;
-
-  /// Preallocate these PVs so that we don't need to create them locally in
-  /// every method call.
-  struct : Locals {
-    /// Temporary handles for property name.
-    PinnedValue<SymbolID> aTmpNameStorage;
-    PinnedValue<SymbolID> bTmpNameStorage;
-    /// Handles for two indices.
-    PinnedValue<> a;
-    PinnedValue<> b;
-    /// Handles for the values at two indices.
-    PinnedValue<> aValue;
-    PinnedValue<> bValue;
-    /// Handles for the objects the values are retrieved from.
-    PinnedValue<JSObject> aDescObj;
-    PinnedValue<JSObject> bDescObj;
-    PinnedValue<> tmpValue;
-
-  } lv_;
-  LocalsRAII lraii_;
-
-  /// Marker created after initializing all fields so handles allocated later
-  /// can be flushed.
-  GCScope::Marker gcMarker_;
-
- public:
-  StandardSortModel(
-      Runtime &runtime,
-      Handle<JSObject> obj,
-      Handle<Callable> compareFn)
-      : runtime_(runtime),
-        gcScope_(runtime),
-        compareFn_(compareFn),
-        obj_(obj),
-        lraii_(runtime_, &lv_),
-        gcMarker_(gcScope_.createMarker()) {}
-
-  /// Use getComputed and putComputed to swap the values at obj[a] and obj[b].
-  ExecutionStatus swap(uint32_t a, uint32_t b) override {
-    // Ensure that we don't leave here with any new handles.
-    GCScopeMarkerRAII gcMarker{gcScope_, gcMarker_};
-
-    lv_.a = HermesValue::encodeTrustedNumberValue(a);
-    lv_.b = HermesValue::encodeTrustedNumberValue(b);
-
-    ComputedPropertyDescWithSymStorage aDesc{lv_.aTmpNameStorage};
-    JSObject::getComputedPrimitiveDescriptor(
-        obj_, runtime_, lv_.a, lv_.aDescObj, aDesc);
-
-    if (lv_.aDescObj.get()) {
-      if (LLVM_LIKELY(!aDesc.flags.proxyObject)) {
-        auto res = JSObject::getComputedPropertyValue_RJS(
-            obj_, runtime_, lv_.aDescObj, aDesc.get(), lv_.aDescObj);
-        if (res == ExecutionStatus::EXCEPTION) {
-          return ExecutionStatus::EXCEPTION;
-        }
-        if (LLVM_LIKELY(!(*res)->isEmpty())) {
-          lv_.aValue = std::move(*res);
-        }
-      } else {
-        auto keyRes = toPropertyKey(runtime_, lv_.a);
-        if (keyRes == ExecutionStatus::EXCEPTION) {
-          return ExecutionStatus::EXCEPTION;
-        }
-        lv_.a = keyRes->get();
-        CallResult<bool> hasPropRes = JSProxy::getOwnProperty(
-            lv_.aDescObj, runtime_, lv_.a, aDesc, nullptr);
-        if (hasPropRes == ExecutionStatus::EXCEPTION) {
-          return ExecutionStatus::EXCEPTION;
-        }
-        if (*hasPropRes) {
-          auto res = JSProxy::getComputed(lv_.aDescObj, runtime_, lv_.a, obj_);
-          if (res == ExecutionStatus::EXCEPTION) {
-            return ExecutionStatus::EXCEPTION;
-          }
-          lv_.aValue = std::move(*res);
-        } else {
-          lv_.aDescObj = nullptr;
-        }
-      }
-    }
-
-    ComputedPropertyDescWithSymStorage bDesc{lv_.bTmpNameStorage};
-    JSObject::getComputedPrimitiveDescriptor(
-        obj_, runtime_, lv_.b, lv_.bDescObj, bDesc);
-
-    if (lv_.bDescObj.get()) {
-      if (LLVM_LIKELY(!bDesc.flags.proxyObject)) {
-        auto res = JSObject::getComputedPropertyValue_RJS(
-            obj_, runtime_, lv_.bDescObj, bDesc.get(), lv_.bDescObj);
-        if (res == ExecutionStatus::EXCEPTION) {
-          return ExecutionStatus::EXCEPTION;
-        }
-        if (LLVM_LIKELY(!(*res)->isEmpty())) {
-          lv_.bValue = std::move(*res);
-        }
-      } else {
-        auto keyRes = toPropertyKey(runtime_, lv_.b);
-        if (keyRes == ExecutionStatus::EXCEPTION) {
-          return ExecutionStatus::EXCEPTION;
-        }
-        lv_.b = keyRes->get();
-        CallResult<bool> hasPropRes = JSProxy::getOwnProperty(
-            lv_.bDescObj, runtime_, lv_.b, bDesc, nullptr);
-        if (hasPropRes == ExecutionStatus::EXCEPTION) {
-          return ExecutionStatus::EXCEPTION;
-        }
-        if (*hasPropRes) {
-          auto res = JSProxy::getComputed(lv_.bDescObj, runtime_, lv_.b, obj_);
-          if (res == ExecutionStatus::EXCEPTION) {
-            return ExecutionStatus::EXCEPTION;
-          }
-          lv_.bValue = std::move(*res);
-        } else {
-          lv_.bDescObj = nullptr;
-        }
-      }
-    }
-
-    if (lv_.bDescObj.get()) {
-      if (LLVM_UNLIKELY(
-              JSObject::putComputed_RJS(
-                  obj_,
-                  runtime_,
-                  lv_.a,
-                  lv_.bValue,
-                  PropOpFlags().plusThrowOnError()) ==
-              ExecutionStatus::EXCEPTION)) {
-        return ExecutionStatus::EXCEPTION;
-      }
-    } else {
-      if (LLVM_UNLIKELY(
-              JSObject::deleteComputed(
-                  obj_, runtime_, lv_.a, PropOpFlags().plusThrowOnError()) ==
-              ExecutionStatus::EXCEPTION)) {
-        return ExecutionStatus::EXCEPTION;
-      }
-    }
-
-    if (lv_.aDescObj.get()) {
-      if (LLVM_UNLIKELY(
-              JSObject::putComputed_RJS(
-                  obj_,
-                  runtime_,
-                  lv_.b,
-                  lv_.aValue,
-                  PropOpFlags().plusThrowOnError()) ==
-              ExecutionStatus::EXCEPTION)) {
-        return ExecutionStatus::EXCEPTION;
-      }
-    } else {
-      if (LLVM_UNLIKELY(
-              JSObject::deleteComputed(
-                  obj_, runtime_, lv_.b, PropOpFlags().plusThrowOnError()) ==
-              ExecutionStatus::EXCEPTION)) {
-        return ExecutionStatus::EXCEPTION;
-      }
-    }
-
-    return ExecutionStatus::RETURNED;
-  }
-
-  /// If compareFn isn't null, return compareFn(obj[a], obj[b])
-  /// If compareFn is null, return -1 if obj[a] < obj[b], 1 if obj[a] > obj[b],
-  /// 0 otherwise
-  CallResult<int> compare(uint32_t a, uint32_t b) override {
-    // Ensure that we don't leave here with any new handles.
-    GCScopeMarkerRAII gcMarker{gcScope_, gcMarker_};
-
-    lv_.a = HermesValue::encodeTrustedNumberValue(a);
-    lv_.b = HermesValue::encodeTrustedNumberValue(b);
-
-    ComputedPropertyDescWithSymStorage aDesc{lv_.aTmpNameStorage};
-    JSObject::getComputedPrimitiveDescriptor(
-        obj_, runtime_, lv_.a, lv_.aDescObj, aDesc);
-    CallResult<PseudoHandle<>> propRes = JSObject::getComputedPropertyValue_RJS(
-        obj_, runtime_, lv_.aDescObj, aDesc.get(), lv_.a);
-    if (propRes == ExecutionStatus::EXCEPTION) {
-      return ExecutionStatus::EXCEPTION;
-    }
-    if ((*propRes)->isEmpty()) {
-      // Spec defines empty as greater than everything.
-      return 1;
-    }
-    lv_.aValue = std::move(*propRes);
-    assert(!lv_.aValue->isEmpty());
-
-    ComputedPropertyDescWithSymStorage bDesc{lv_.bTmpNameStorage};
-    JSObject::getComputedPrimitiveDescriptor(
-        obj_, runtime_, lv_.b, lv_.bDescObj, bDesc);
-    if ((propRes = JSObject::getComputedPropertyValue_RJS(
-             obj_, runtime_, lv_.bDescObj, bDesc.get(), lv_.b)) ==
-        ExecutionStatus::EXCEPTION) {
-      return ExecutionStatus::EXCEPTION;
-    }
-    if ((*propRes)->isEmpty()) {
-      // Spec defines empty as greater than everything.
-      return -1;
-    }
-    lv_.bValue = std::move(*propRes);
-    assert(!lv_.bValue->isEmpty());
-
-    if (lv_.aValue->isUndefined()) {
-      return lv_.bValue->isUndefined() ? 0 : 1;
-    }
-    if (lv_.bValue->isUndefined()) {
-      return -1;
-    }
-
-    if (compareFn_) {
-      // If we have a compareFn, just use that.
-      auto callRes = Callable::executeCall2(
-          compareFn_,
-          runtime_,
-          Runtime::getUndefinedValue(),
-          lv_.aValue.get(),
-          lv_.bValue.get());
-      if (LLVM_UNLIKELY(callRes == ExecutionStatus::EXCEPTION)) {
-        return ExecutionStatus::EXCEPTION;
-      }
-      lv_.tmpValue = std::move(*callRes);
-      auto intRes = toNumber_RJS(runtime_, lv_.tmpValue);
-      if (LLVM_UNLIKELY(intRes == ExecutionStatus::EXCEPTION)) {
-        return ExecutionStatus::EXCEPTION;
-      }
-      // Cannot return intRes's value directly because it can be NaN
-      auto res = intRes->getNumber();
-      return (res < 0) ? -1 : (res > 0 ? 1 : 0);
-    } else {
-      // Convert both arguments to strings and compare
-      auto aValueRes = toString_RJS(runtime_, lv_.aValue);
-      if (LLVM_UNLIKELY(aValueRes == ExecutionStatus::EXCEPTION)) {
-        return ExecutionStatus::EXCEPTION;
-      }
-      lv_.aValue = aValueRes->getHermesValue();
-
-      auto bValueRes = toString_RJS(runtime_, lv_.bValue);
-      if (LLVM_UNLIKELY(bValueRes == ExecutionStatus::EXCEPTION)) {
-        return ExecutionStatus::EXCEPTION;
-      }
-      lv_.bValue = bValueRes->getHermesValue();
-
-      return lv_.aValue->getString()->compare(lv_.bValue->getString());
-    }
-  }
-};
-
 /// A sort model that operates directly on a JSArray's indexed storage.
 /// This is only safe when the caller owns the array and user code has no
-/// reference to it (e.g. the fresh array created by toSorted). Unlike
-/// StandardSortModel, this bypasses the full property descriptor machinery
-/// and reads/writes via storage->at()/storage->set() directly.
+/// reference to it (e.g. the fresh array created by toSorted). It bypasses
+/// the property descriptor machinery and reads/writes via
+/// storage->at()/storage->set() directly.
 /// The array must not contain any holes (empty values). Its beginIndex must be
 /// 0 and elements count must be equal to length.
+/// Without a comparator, it caches ToString of the elements that are
+/// primitives but not strings. ToString of a primitive has no side effects,
+/// so converting it once is unobservable. Objects are converted on every
+/// comparison, as the spec does.
 class DirectSortModel : public SortModel {
  private:
   Runtime &runtime_;
-  GCScope gcScope_;
   Handle<Callable> compareFn_;
   Handle<JSArray> arr_;
 
@@ -1765,13 +1587,58 @@ class DirectSortModel : public SortModel {
     PinnedValue<> aValue;
     PinnedValue<> bValue;
     PinnedValue<> tmpValue;
+    /// The cached ToString of the element at the same index of arr_, or
+    /// empty. Created when the first one is cached.
+    PinnedValue<JSArray> keys;
   } lv_;
   LocalsRAII lraii_;
-  GCScope::Marker gcMarker_;
 
   /// Get the indexed storage, which must be re-fetched after any GC safepoint.
   JSArray::StorageType *storage() {
     return arr_->getIndexedStorageUnsafe(runtime_);
+  }
+
+  /// Swap the elements at \p a and \p b of \p arr.
+  void swapElements(JSArray *arr, uint32_t a, uint32_t b) {
+    auto *s = arr->getIndexedStorageUnsafe(runtime_);
+    auto tmp = s->at(a);
+    s->set(a, s->at(b), runtime_.getHeap());
+    s->set(b, tmp, runtime_.getHeap());
+  }
+
+  /// \return ToString of \p value, the element at \p i, if it is \p value
+  /// itself or cached, and null otherwise.
+  StringPrimitive *knownString(uint32_t i, SmallHermesValue value) {
+    if (value.isString())
+      return value.getString(runtime_);
+    if (!lv_.keys.get())
+      return nullptr;
+    SmallHermesValue key = lv_.keys->getIndexedStorageUnsafe(runtime_)->at(i);
+    return key.isEmpty() ? nullptr : key.getString(runtime_);
+  }
+
+  /// Replace \p value, the element at \p i, with its ToString, and cache the
+  /// result if \p value is a primitive.
+  ExecutionStatus convertToString(uint32_t i, PinnedValue<> &value) {
+    bool isPrimitive = !value->isObject();
+    auto strRes = toString_RJS(runtime_, value);
+    if (LLVM_UNLIKELY(strRes == ExecutionStatus::EXCEPTION))
+      return ExecutionStatus::EXCEPTION;
+    value = strRes->getHermesValue();
+    if (!isPrimitive)
+      return ExecutionStatus::RETURNED;
+    if (!lv_.keys.get()) {
+      uint32_t len = arr_->getElemCount();
+      auto keysRes = JSArray::create(runtime_, len, len);
+      if (LLVM_UNLIKELY(keysRes == ExecutionStatus::EXCEPTION))
+        return ExecutionStatus::EXCEPTION;
+      lv_.keys = std::move(*keysRes);
+    }
+    lv_.keys->getIndexedStorageUnsafe(runtime_)->set(
+        i,
+        SmallHermesValue::encodeStringValue(value->getString(), runtime_),
+        runtime_.getHeap());
+    return ExecutionStatus::RETURNED;
   }
 
  public:
@@ -1780,11 +1647,9 @@ class DirectSortModel : public SortModel {
       Handle<JSArray> arr,
       Handle<Callable> compareFn)
       : runtime_(runtime),
-        gcScope_(runtime),
         compareFn_(compareFn),
         arr_(arr),
-        lraii_(runtime_, &lv_),
-        gcMarker_(gcScope_.createMarker()) {
+        lraii_(runtime_, &lv_) {
     assert(arr_->getIndexedStorageUnsafe(runtime_) && "Empty array");
 #ifndef NDEBUG
     NoAllocScope noAlloc{runtime};
@@ -1801,10 +1666,9 @@ class DirectSortModel : public SortModel {
 
   ExecutionStatus swap(uint32_t a, uint32_t b) override {
     NoAllocScope noAlloc{runtime_};
-    auto *s = storage();
-    auto tmp = s->at(a);
-    s->set(a, s->at(b), runtime_.getHeap());
-    s->set(b, tmp, runtime_.getHeap());
+    swapElements(arr_.get(), a, b);
+    if (lv_.keys.get())
+      swapElements(lv_.keys.get(), a, b);
     return ExecutionStatus::RETURNED;
   }
 
@@ -1820,11 +1684,21 @@ class DirectSortModel : public SortModel {
       if (bSmall.isUndefined()) {
         return -1;
       }
-      lv_.aValue = aSmall.unboxToHV(runtime_);
-      lv_.bValue = bSmall.unboxToHV(runtime_);
+      if (compareFn_) {
+        lv_.aValue = aSmall.unboxToHV(runtime_);
+        lv_.bValue = bSmall.unboxToHV(runtime_);
+      } else {
+        StringPrimitive *aStr = knownString(a, aSmall);
+        StringPrimitive *bStr = knownString(b, bSmall);
+        if (aStr && bStr)
+          return aStr->compare(bStr);
+        lv_.aValue = aStr ? HermesValue::encodeStringValue(aStr)
+                          : aSmall.unboxToHV(runtime_);
+        lv_.bValue = bStr ? HermesValue::encodeStringValue(bStr)
+                          : bSmall.unboxToHV(runtime_);
+      }
     }
 
-    GCScopeMarkerRAII gcMarker{gcScope_, gcMarker_};
     if (compareFn_) {
       auto callRes = Callable::executeCall2(
           compareFn_,
@@ -1843,147 +1717,457 @@ class DirectSortModel : public SortModel {
       auto res = intRes->getNumber();
       return (res < 0) ? -1 : (res > 0 ? 1 : 0);
     } else {
-      auto aValueRes = toString_RJS(runtime_, lv_.aValue);
-      if (LLVM_UNLIKELY(aValueRes == ExecutionStatus::EXCEPTION)) {
+      if (!lv_.aValue->isString() &&
+          LLVM_UNLIKELY(
+              convertToString(a, lv_.aValue) == ExecutionStatus::EXCEPTION)) {
         return ExecutionStatus::EXCEPTION;
       }
-      lv_.aValue = aValueRes->getHermesValue();
-
-      auto bValueRes = toString_RJS(runtime_, lv_.bValue);
-      if (LLVM_UNLIKELY(bValueRes == ExecutionStatus::EXCEPTION)) {
+      if (!lv_.bValue->isString() &&
+          LLVM_UNLIKELY(
+              convertToString(b, lv_.bValue) == ExecutionStatus::EXCEPTION)) {
         return ExecutionStatus::EXCEPTION;
       }
-      lv_.bValue = bValueRes->getHermesValue();
-
       return lv_.aValue->getString()->compare(lv_.bValue->getString());
     }
   }
 };
 
-/// Perform a sort of a sparse object by querying its properties first.
-/// It cannot be a proxy or a host object because they are not guaranteed to
-/// be able to list their properties.
-CallResult<HermesValue> sortSparse(
+/// \return the number of elements of \p arr, an array of length \p len, that
+/// are not holes.
+/// \pre \p arr passes arrayFastPathCheck with length \p len.
+uint32_t arrayFastPathCountNonHoles(
     Runtime &runtime,
-    Handle<JSObject> O,
-    Handle<Callable> compareFn,
-    uint64_t len) {
-  GCScope gcScope{runtime};
-
+    Handle<JSArray> arr,
+    uint32_t len) {
   assert(
-      !O->isHostObject(runtime) && !O->isProxyObject(runtime) &&
-      "only non-exotic objects can be sparsely sorted");
+      arrayFastPathCheck(
+          runtime, arr, Runtime::makeNullHandle<HiddenClass>(), len) &&
+      "arr must pass arrayFastPathCheck");
+  NoAllocScope noAlloc{runtime};
+  auto *storage = arr->getIndexedStorageUnsafe(runtime);
+  uint32_t count = 0;
+  for (uint32_t k = 0; k < len; ++k)
+    count += !storage->at(k).isEmpty();
+  return count;
+}
 
+/// Copy the elements of \p src, an array of length \p len, into \p dest,
+/// skipping holes. Since arrayFastPathCheck ensured that the prototype chain
+/// has no indexed properties, a hole has no property, so
+/// SortIndexedProperties skips it too.
+/// \pre \p src passes arrayFastPathCheck with length \p len.
+/// \pre \p dest is a new array from JSArray::create whose length is the
+///   number of elements of \p src that are not holes.
+void arrayFastPathCopySkipHoles(
+    Runtime &runtime,
+    Handle<JSArray> dest,
+    Handle<JSArray> src,
+    uint32_t len) {
+  assert(
+      arrayFastPathCheck(
+          runtime, src, Runtime::makeNullHandle<HiddenClass>(), len) &&
+      "src must pass arrayFastPathCheck");
+  NoAllocScope noAlloc{runtime};
+  auto *srcStorage = src->getIndexedStorageUnsafe(runtime);
+  auto *destStorage = dest->getIndexedStorageUnsafe(runtime);
+  uint32_t count = 0;
+  for (uint32_t k = 0; k < len; ++k) {
+    SmallHermesValue v = srcStorage->at(k);
+    if (!v.isEmpty())
+      destStorage->set(count++, v, runtime.getHeap());
+  }
+  assert(count == destStorage->size() && "dest has the wrong length");
+}
+
+/// Sort \p arr, an array of length \p len, as ES2025 23.1.3.30 does: copy the
+/// elements into a list, sort the list, write it back, and delete the
+/// remaining indices, which were holes.
+/// \pre \p arr passes arrayFastPathCheck with length \p len.
+ExecutionStatus arrayFastPathSort(
+    Runtime &runtime,
+    Handle<JSArray> arr,
+    Handle<Callable> compareFn,
+    uint32_t len) {
+  assert(
+      arrayFastPathCheck(
+          runtime, arr, Runtime::makeNullHandle<HiddenClass>(), len) &&
+      "arr must pass arrayFastPathCheck");
   struct : Locals {
-    PinnedValue<JSArray::StorageType> names;
-    PinnedValue<JSArray> array;
-    PinnedValue<> propName;
-    PinnedValue<> propVal;
+    PinnedValue<JSArray> items;
+    PinnedValue<> index;
+    PinnedValue<> value;
   } lv;
   LocalsRAII lraii{runtime, &lv};
-
-  // This is a "non-fast" object, meaning we need to create a symbol for every
-  // property name. On the assumption that it is sparse, get all properties
-  // first, so that we only have to read the existing properties.
-
-  auto crNames = JSObject::getOwnPropertyNames(O, runtime, false);
-  if (crNames == ExecutionStatus::EXCEPTION)
+  uint32_t count = arrayFastPathCountNonHoles(runtime, arr, len);
+  // With only holes, there is nothing to sort or write back.
+  if (count == 0)
+    return ExecutionStatus::RETURNED;
+  auto itemsRes = JSArray::create(runtime, count, count);
+  if (LLVM_UNLIKELY(itemsRes == ExecutionStatus::EXCEPTION))
     return ExecutionStatus::EXCEPTION;
-  // Get the underlying storage containing the names.
-  lv.names = (*crNames)->getIndexedStorageNullable(runtime);
-  if (!lv.names.get()) {
-    // Indexed storage can be null if there's nothing to store.
-    return O.getHermesValue();
-  }
-
-  // Find out how many sortable numeric properties we have.
-  JSArray::StorageType::size_type numProps = 0;
-  for (JSArray::StorageType::size_type e = lv.names->size(); numProps != e;
-       ++numProps) {
-    SmallHermesValue hv = lv.names->at(numProps);
-    // Stop at the first non-number.
-    if (!hv.isNumber())
-      break;
-    // Stop if the property name is beyond "len".
-    if (hv.getNumber(runtime) >= len)
-      break;
-  }
-
-  // If we didn't find any numeric properties, there is nothing to do.
-  if (numProps == 0)
-    return O.getHermesValue();
-
-  // Create a new array which we will actually sort.
-  auto crArray = JSArray::create(runtime, numProps, numProps);
-  if (crArray == ExecutionStatus::EXCEPTION)
-    return ExecutionStatus::EXCEPTION;
-  lv.array = std::move(*crArray);
-  if (JSArray::setStorageEndIndex(lv.array, runtime, numProps) ==
-      ExecutionStatus::EXCEPTION) {
-    return ExecutionStatus::EXCEPTION;
-  }
-
-  GCScopeMarkerRAII gcMarker{gcScope};
-
-  // Copy all sortable properties into the array and delete them from the
-  // source. Deleting all sortable properties makes it easy to just copy the
-  // sorted result back in the end.
-  for (decltype(numProps) i = 0; i != numProps; ++i) {
-    gcMarker.flush();
-
-    lv.propName = lv.names->at(i).unboxToHV(runtime);
-    auto res = JSObject::getComputed_RJS(O, runtime, lv.propName);
-    if (res == ExecutionStatus::EXCEPTION)
-      return ExecutionStatus::EXCEPTION;
-    // Skip empty values.
-    if (res->getHermesValue().isEmpty())
-      continue;
-
-    const auto shv = SmallHermesValue::encodeHermesValue(res->get(), runtime);
-    JSArray::unsafeSetExistingElementAt(*lv.array, runtime, i, shv);
-
-    if (JSObject::deleteComputed(
-            O, runtime, lv.propName, PropOpFlags().plusThrowOnError()) ==
-        ExecutionStatus::EXCEPTION) {
-      return ExecutionStatus::EXCEPTION;
-    }
-  }
-  gcMarker.flush();
-
+  lv.items = std::move(*itemsRes);
+  arrayFastPathCopySkipHoles(runtime, lv.items, arr, len);
   {
-    StandardSortModel sm(runtime, lv.array, compareFn);
-    if (LLVM_UNLIKELY(
-            quickSort(&sm, 0u, numProps) == ExecutionStatus::EXCEPTION))
+    DirectSortModel sm(runtime, lv.items, compareFn);
+    if (LLVM_UNLIKELY(quickSort(&sm, 0u, count) == ExecutionStatus::EXCEPTION))
       return ExecutionStatus::EXCEPTION;
   }
 
-  // Time to copy back the values.
-  for (decltype(numProps) i = 0; i != numProps; ++i) {
-    gcMarker.flush();
+  // The comparator may have changed arr, so check the fast path again. In
+  // such an array, deleting an element leaves a hole.
+  if (arrayFastPathCheck(
+          runtime, arr, Runtime::makeNullHandle<HiddenClass>(), len)) {
+    NoAllocScope noAlloc{runtime};
+    auto *src = lv.items->getIndexedStorageUnsafe(runtime);
+    auto *dest = arr->getIndexedStorageUnsafe(runtime);
+    for (uint32_t k = 0; k < count; ++k)
+      dest->set(k, src->at(k), runtime.getHeap());
+    for (uint32_t k = count; k < len; ++k)
+      dest->setNonPtr(
+          k, SmallHermesValue::encodeEmptyValue(), runtime.getHeap());
+    return ExecutionStatus::RETURNED;
+  }
 
-    auto hv = lv.array->at(runtime, i).unboxToHV(runtime);
-    assert(
-        !hv.isEmpty() &&
-        "empty values cannot appear in the array out of nowhere");
-    lv.propVal = hv;
-
-    lv.propName = HermesValue::encodeTrustedNumberValue(i);
-
-    if (JSObject::putComputed_RJS(
-            O,
-            runtime,
-            lv.propName,
-            lv.propVal,
-            PropOpFlags().plusThrowOnError()) == ExecutionStatus::EXCEPTION) {
-      return ExecutionStatus::EXCEPTION;
+  for (uint32_t k = 0; k < len; ++k) {
+    lv.index = HermesValue::encodeTrustedNumberValue(k);
+    if (k >= count) {
+      if (LLVM_UNLIKELY(
+              JSObject::deleteComputed(
+                  arr, runtime, lv.index, PropOpFlags().plusThrowOnError()) ==
+              ExecutionStatus::EXCEPTION))
+        return ExecutionStatus::EXCEPTION;
+      continue;
     }
+    lv.value = lv.items->at(runtime, k).unboxToHV(runtime);
+    if (LLVM_UNLIKELY(
+            JSObject::putComputed_RJS(
+                arr,
+                runtime,
+                lv.index,
+                lv.value,
+                PropOpFlags().plusThrowOnError()) ==
+            ExecutionStatus::EXCEPTION))
+      return ExecutionStatus::EXCEPTION;
+  }
+  return ExecutionStatus::RETURNED;
+}
+
+/// \return whether \p obj or an object on its prototype chain is a proxy or a
+/// host object. Only such objects can run code in [[HasProperty]] and
+/// [[Delete]], or list their own properties incompletely.
+bool hasProxyOrHostOnChain(Runtime &runtime, JSObject *obj) {
+  NoAllocScope noAlloc{runtime};
+  for (; obj; obj = obj->getParent(runtime)) {
+    if (obj->isProxyObject(runtime) || obj->isHostObject(runtime))
+      return true;
+  }
+  return false;
+}
+
+/// Append to \p keys, in ascending order, the indices in [\p from, \p len) of
+/// the own properties of \p obj, listing all of its property names.
+ExecutionStatus appendOwnIndexKeysFromNames(
+    Runtime &runtime,
+    Handle<JSObject> obj,
+    uint32_t from,
+    uint32_t len,
+    std::vector<uint32_t> &keys) {
+  auto namesRes = JSObject::getOwnPropertyNames(obj, runtime, false);
+  if (LLVM_UNLIKELY(namesRes == ExecutionStatus::EXCEPTION))
+    return ExecutionStatus::EXCEPTION;
+  NoAllocScope noAlloc{runtime};
+  auto *names = (*namesRes)->getIndexedStorageNullable(runtime);
+  if (!names)
+    return ExecutionStatus::RETURNED;
+  // Index names come first, as numbers in ascending order.
+  for (uint32_t i = 0, e = names->size(); i < e; ++i) {
+    SmallHermesValue name = names->at(i);
+    if (!name.isNumber())
+      break;
+    double index = name.getNumber(runtime);
+    if (index >= len)
+      break;
+    if (index >= from)
+      keys.push_back(static_cast<uint32_t>(index));
+  }
+  return ExecutionStatus::RETURNED;
+}
+
+/// Append to \p keys, in ascending order, the indices in [\p from, \p len) of
+/// the own properties of \p obj.
+/// \pre \p obj is not a proxy or a host object.
+ExecutionStatus appendOwnIndexKeys(
+    Runtime &runtime,
+    Handle<JSObject> obj,
+    uint32_t from,
+    uint32_t len,
+    std::vector<uint32_t> &keys) {
+  // Only the indexed storage can hold indices, unless the class has a named
+  // property with an index-like name.
+  if (LLVM_UNLIKELY(obj->getClass(runtime)->getHasIndexLikeProperties()))
+    return appendOwnIndexKeysFromNames(runtime, obj, from, len, keys);
+  JSObject::forEachOwnPropertyWhile(
+      obj,
+      runtime,
+      [from, len, &keys](
+          Runtime &, uint32_t index, ComputedPropertyDescriptor) {
+        if (index >= len)
+          return false;
+        if (index >= from)
+          keys.push_back(index);
+        return true;
+      },
+      [](Runtime &, SymbolID, NamedPropertyDescriptor) { return false; });
+  return ExecutionStatus::RETURNED;
+}
+
+/// Set \p keys to the indices below \p len, in ascending order, of the own
+/// properties of \p obj and of the objects on its prototype chain.
+/// \pre No object on the chain is a proxy or a host object.
+ExecutionStatus collectIndexKeys(
+    Runtime &runtime,
+    Handle<JSObject> obj,
+    uint32_t len,
+    std::vector<uint32_t> &keys) {
+  struct : Locals {
+    PinnedValue<JSObject> cur;
+  } lv;
+  LocalsRAII lraii{runtime, &lv};
+  keys.clear();
+  for (lv.cur = obj.get(); lv.cur.get(); lv.cur = lv.cur->getParent(runtime)) {
+    if (LLVM_UNLIKELY(
+            appendOwnIndexKeys(runtime, lv.cur, 0, len, keys) ==
+            ExecutionStatus::EXCEPTION))
+      return ExecutionStatus::EXCEPTION;
+  }
+  // Keys from different objects may interleave or repeat.
+  std::sort(keys.begin(), keys.end());
+  keys.erase(std::unique(keys.begin(), keys.end()), keys.end());
+  return ExecutionStatus::RETURNED;
+}
+
+/// If HasProperty(\p obj, \p index) is true, append Get(\p obj, \p index) to
+/// \p items, whose length is \p count, and increment \p count.
+/// \return whether a getter ran, which can change the elements.
+CallResult<bool> readElementAt(
+    Runtime &runtime,
+    Handle<JSObject> obj,
+    uint32_t index,
+    Handle<JSArray> items,
+    uint32_t &count) {
+  struct : Locals {
+    PinnedValue<> index;
+    PinnedValue<> value;
+    PinnedValue<JSObject> propObj;
+    PinnedValue<SymbolID> tmpName;
+  } lv;
+  LocalsRAII lraii{runtime, &lv};
+  lv.index = HermesValue::encodeTrustedNumberValue(index);
+  ComputedPropertyDescWithSymStorage desc{lv.tmpName};
+  if (LLVM_UNLIKELY(
+          JSObject::getComputedPrimitiveDescriptor(
+              obj, runtime, lv.index, lv.propObj, desc) ==
+          ExecutionStatus::EXCEPTION))
+    return ExecutionStatus::EXCEPTION;
+  if (!lv.propObj.get())
+    return false;
+  auto valueRes = JSObject::getComputedPropertyValue_RJS(
+      obj, runtime, lv.propObj, desc.get(), lv.index);
+  if (LLVM_UNLIKELY(valueRes == ExecutionStatus::EXCEPTION))
+    return ExecutionStatus::EXCEPTION;
+  // A proxy whose has trap returns false gives an empty value.
+  if ((*valueRes)->isEmpty())
+    return false;
+  lv.value = std::move(*valueRes);
+  if (LLVM_UNLIKELY(
+          JSArray::setElementAt(items, runtime, count, lv.value) ==
+          ExecutionStatus::EXCEPTION))
+    return ExecutionStatus::EXCEPTION;
+  ++count;
+  return desc.flags.accessor;
+}
+
+/// Read the elements of \p obj at every index in [\p from, \p len) into
+/// \p items, whose length is \p count, as SortIndexedProperties does with
+/// skip-holes.
+ExecutionStatus readEveryIndex(
+    Runtime &runtime,
+    Handle<JSObject> obj,
+    uint32_t from,
+    uint32_t len,
+    Handle<JSArray> items,
+    uint32_t &count) {
+  for (uint32_t k = from; k < len; ++k) {
+    if (LLVM_UNLIKELY(
+            readElementAt(runtime, obj, k, items, count) ==
+            ExecutionStatus::EXCEPTION))
+      return ExecutionStatus::EXCEPTION;
+  }
+  return ExecutionStatus::RETURNED;
+}
+
+/// Read the elements of \p obj below \p len into \p items, whose length is
+/// \p count, visiting only the indices that have a property, own or
+/// inherited. HasProperty runs no code on the other indices, since no object
+/// on the prototype chain is a proxy or a host object. A getter can add or
+/// delete elements, so the indices are collected again after one runs. Once
+/// the collections have cost as much as visiting every index left, stop, so
+/// the work stays linear in \p len when most elements are getters.
+/// \return the index from which readEveryIndex must read the rest, or \p len
+///   if all were read.
+/// \pre No object on the prototype chain is a proxy or a host object.
+CallResult<uint32_t> readExistingIndices(
+    Runtime &runtime,
+    Handle<JSObject> obj,
+    uint32_t len,
+    Handle<JSArray> items,
+    uint32_t &count) {
+  std::vector<uint32_t> keys;
+  if (LLVM_UNLIKELY(
+          collectIndexKeys(runtime, obj, len, keys) ==
+          ExecutionStatus::EXCEPTION))
+    return ExecutionStatus::EXCEPTION;
+  uint64_t collectionCost = 0;
+  size_t i = 0;
+  while (i < keys.size()) {
+    uint32_t k = keys[i++];
+    auto getterRanRes = readElementAt(runtime, obj, k, items, count);
+    if (LLVM_UNLIKELY(getterRanRes == ExecutionStatus::EXCEPTION))
+      return ExecutionStatus::EXCEPTION;
+    if (!*getterRanRes)
+      continue;
+    collectionCost += keys.size();
+    if (collectionCost >= len - (k + 1) ||
+        hasProxyOrHostOnChain(runtime, obj.get()))
+      return k + 1;
+    if (LLVM_UNLIKELY(
+            collectIndexKeys(runtime, obj, len, keys) ==
+            ExecutionStatus::EXCEPTION))
+      return ExecutionStatus::EXCEPTION;
+    i = std::upper_bound(keys.begin(), keys.end(), k) - keys.begin();
+  }
+  return len;
+}
+
+/// Read the elements of \p obj below \p len into \p items, as
+/// SortIndexedProperties does with skip-holes.
+/// \return the number of elements read.
+CallResult<uint32_t> readElements(
+    Runtime &runtime,
+    Handle<JSObject> obj,
+    uint32_t len,
+    Handle<JSArray> items) {
+  uint32_t count = 0;
+  uint32_t from = 0;
+  if (!hasProxyOrHostOnChain(runtime, obj.get())) {
+    auto fromRes = readExistingIndices(runtime, obj, len, items, count);
+    if (LLVM_UNLIKELY(fromRes == ExecutionStatus::EXCEPTION))
+      return ExecutionStatus::EXCEPTION;
+    from = *fromRes;
+  }
+  if (LLVM_UNLIKELY(
+          readEveryIndex(runtime, obj, from, len, items, count) ==
+          ExecutionStatus::EXCEPTION))
+    return ExecutionStatus::EXCEPTION;
+  return count;
+}
+
+/// DeletePropertyOrThrow(\p obj, \p index).
+ExecutionStatus
+deleteIndex(Runtime &runtime, Handle<JSObject> obj, uint32_t index) {
+  struct : Locals {
+    PinnedValue<> index;
+  } lv;
+  LocalsRAII lraii{runtime, &lv};
+  lv.index = HermesValue::encodeTrustedNumberValue(index);
+  return JSObject::deleteComputed(
+             obj, runtime, lv.index, PropOpFlags().plusThrowOnError())
+      .getStatus();
+}
+
+/// Write the \p count sorted \p items back to \p obj, then delete its other
+/// indices below \p len, as Array.prototype.sort does.
+ExecutionStatus writeBackElements(
+    Runtime &runtime,
+    Handle<JSObject> obj,
+    Handle<JSArray> items,
+    uint32_t count,
+    uint32_t len) {
+  struct : Locals {
+    PinnedValue<> index;
+    PinnedValue<> value;
+  } lv;
+  LocalsRAII lraii{runtime, &lv};
+  for (uint32_t j = 0; j < count; ++j) {
+    lv.index = HermesValue::encodeTrustedNumberValue(j);
+    lv.value = items->at(runtime, j).unboxToHV(runtime);
+    if (LLVM_UNLIKELY(
+            JSObject::putComputed_RJS(
+                obj,
+                runtime,
+                lv.index,
+                lv.value,
+                PropOpFlags().plusThrowOnError()) ==
+            ExecutionStatus::EXCEPTION))
+      return ExecutionStatus::EXCEPTION;
   }
 
-  return O.getHermesValue();
+  // A proxy or a host object sees every deletion.
+  if (obj->isProxyObject(runtime) || obj->isHostObject(runtime)) {
+    for (uint32_t k = count; k < len; ++k) {
+      if (LLVM_UNLIKELY(
+              deleteIndex(runtime, obj, k) == ExecutionStatus::EXCEPTION))
+        return ExecutionStatus::EXCEPTION;
+    }
+    return ExecutionStatus::RETURNED;
+  }
+  // Deleting a missing property of any other object runs no code, so only
+  // its existing indices need deleting.
+  std::vector<uint32_t> keys;
+  if (LLVM_UNLIKELY(
+          appendOwnIndexKeys(runtime, obj, count, len, keys) ==
+          ExecutionStatus::EXCEPTION))
+    return ExecutionStatus::EXCEPTION;
+  for (uint32_t k : keys) {
+    if (LLVM_UNLIKELY(
+            deleteIndex(runtime, obj, k) == ExecutionStatus::EXCEPTION))
+      return ExecutionStatus::EXCEPTION;
+  }
+  return ExecutionStatus::RETURNED;
+}
+
+/// Sort \p obj, an object of length \p len, as ES2025 23.1.3.30 does: read the
+/// elements into a list, sort the list, write it back, and delete the
+/// remaining indices.
+ExecutionStatus sortGeneric(
+    Runtime &runtime,
+    Handle<JSObject> obj,
+    Handle<Callable> compareFn,
+    uint32_t len) {
+  struct : Locals {
+    PinnedValue<JSArray> items;
+  } lv;
+  LocalsRAII lraii{runtime, &lv};
+  auto itemsRes = JSArray::create(runtime, 0, 0);
+  if (LLVM_UNLIKELY(itemsRes == ExecutionStatus::EXCEPTION))
+    return ExecutionStatus::EXCEPTION;
+  lv.items = std::move(*itemsRes);
+  auto countRes = readElements(runtime, obj, len, lv.items);
+  if (LLVM_UNLIKELY(countRes == ExecutionStatus::EXCEPTION))
+    return ExecutionStatus::EXCEPTION;
+  uint32_t count = *countRes;
+  auto newLen = SmallHermesValue::encodeNumberValue(count, runtime);
+  JSArray::putLengthUnsafe(lv.items.get(), runtime, newLen);
+  if (count > 1) {
+    DirectSortModel sm(runtime, lv.items, compareFn);
+    if (LLVM_UNLIKELY(quickSort(&sm, 0u, count) == ExecutionStatus::EXCEPTION))
+      return ExecutionStatus::EXCEPTION;
+  }
+  return writeBackElements(runtime, obj, lv.items, count, len);
 }
 } // anonymous namespace
 
-/// ES5.1 15.4.4.11.
+/// ES2025 23.1.3.30.
 CallResult<HermesValue> arrayPrototypeSort(void *, Runtime &runtime) {
   NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
   // Null if not a callable compareFn.
@@ -2020,99 +2204,99 @@ CallResult<HermesValue> arrayPrototypeSort(void *, Runtime &runtime) {
   // takes uint32_t, and even iterating over that many indices is impractical.
   if (LLVM_UNLIKELY(len > UINT32_MAX))
     return runtime.raiseRangeError("Array sort length exceeds uint32_t");
+  auto len32 = static_cast<uint32_t>(len);
 
-  // If we are not sorting a regular dense array, use a special routine which
-  // first copies all existing properties into an array and sorts that.
-  // Proxies and host objects however are excluded because they are weird.
-  if (!lv.O->isProxyObject(runtime) && !lv.O->isHostObject(runtime) &&
-      !lv.O->hasFastIndexProperties(runtime))
-    return sortSparse(runtime, lv.O, compareFn, len);
+  if (vmisa<JSArray>(*lv.O)) {
+    auto arr = Handle<JSArray>::vmcast(&lv.O);
+    if (arrayFastPathCheck(
+            runtime, arr, Runtime::makeNullHandle<HiddenClass>(), len32)) {
+      // Writing back fewer than two elements of such an array is
+      // unobservable.
+      if (len32 > 1 &&
+          LLVM_UNLIKELY(
+              arrayFastPathSort(runtime, arr, compareFn, len32) ==
+              ExecutionStatus::EXCEPTION))
+        return ExecutionStatus::EXCEPTION;
+      return lv.O.getHermesValue();
+    }
+  }
 
-  // This is the "fast" path. We are sorting an array with indexed storage.
-  StandardSortModel sm(runtime, lv.O, compareFn);
-
-  // Use our custom sort routine. We can't use std::sort because it performs
-  // optimizations that allow it to bypass calls to std::swap, but our swap
-  // function is special, since it needs to use the internal Object functions.
-  assert(len <= UINT32_MAX && "sort length exceeds uint32_t");
   if (LLVM_UNLIKELY(
-          quickSort(&sm, 0u, static_cast<uint32_t>(len)) ==
+          sortGeneric(runtime, lv.O, compareFn, len32) ==
           ExecutionStatus::EXCEPTION))
     return ExecutionStatus::EXCEPTION;
-
   return lv.O.getHermesValue();
 }
 
+/// ES2025 23.1.3.15 Array.prototype.forEach.
 inline CallResult<HermesValue> arrayPrototypeForEach(void *, Runtime &runtime) {
   NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
   struct : Locals {
     PinnedValue<JSObject> O;
-    PinnedValue<> lenProp;
-    PinnedValue<> k;
-    PinnedValue<JSObject> descObj;
-    PinnedValue<SymbolID> tmpPropNameStorage;
   } lv;
   LocalsRAII lraii{runtime, &lv};
 
-  GCScope gcScope(runtime);
-  auto objRes = toObject(runtime, args.getThisHandle());
-  if (LLVM_UNLIKELY(objRes == ExecutionStatus::EXCEPTION)) {
-    return ExecutionStatus::EXCEPTION;
+  // 1. Let O be ? ToObject(this value).
+  // ToObject is the identity on objects, so it is only called for primitives.
+  if (LLVM_LIKELY(args.getThisArg().isObject())) {
+    lv.O.castAndSetHermesValue<JSObject>(args.getThisArg());
+  } else {
+    auto objRes = toObject(runtime, args.getThisHandle());
+    if (LLVM_UNLIKELY(objRes == ExecutionStatus::EXCEPTION)) {
+      return ExecutionStatus::EXCEPTION;
+    }
+    lv.O.castAndSetHermesValue<JSObject>(*objRes);
   }
-  lv.O.castAndSetHermesValue<JSObject>(*objRes);
 
-  auto propRes = JSObject::getNamed_RJS(
-      lv.O, runtime, Predefined::getSymbolID(Predefined::length));
-  if (LLVM_UNLIKELY(propRes == ExecutionStatus::EXCEPTION)) {
+  // 2. Let len be ? LengthOfArrayLike(O).
+  auto jsArr = vmisa<JSArray>(*lv.O) ? Handle<JSArray>::vmcast(&lv.O)
+                                     : Runtime::makeNullHandle<JSArray>();
+  auto lenRes = lengthOfArrayLike(runtime, lv.O, jsArr);
+  if (LLVM_UNLIKELY(lenRes == ExecutionStatus::EXCEPTION)) {
     return ExecutionStatus::EXCEPTION;
   }
-  lv.lenProp = std::move(*propRes);
-  auto intRes = toLengthU64(runtime, lv.lenProp);
-  if (LLVM_UNLIKELY(intRes == ExecutionStatus::EXCEPTION)) {
-    return ExecutionStatus::EXCEPTION;
-  }
-  uint64_t len = *intRes;
+  const uint64_t len = *lenRes;
 
+  // 3. If IsCallable(callbackfn) is false, throw a TypeError exception.
   auto callbackFn = args.dyncastArg<Callable>(0);
   if (!callbackFn) {
     return runtime.raiseTypeError(
         "Array.prototype.forEach() requires a callable argument");
   }
 
-  // Index to execute the callback on.
-  lv.k = HermesValue::encodeTrustedNumberValue(0);
-
-  // Loop through and execute the callback on all existing values.
-  // TODO: Implement a fast path for actual arrays.
-  auto marker = gcScope.createMarker();
-  while (lv.k->getDouble() < len) {
-    gcScope.flushToMarker(marker);
-
-    ComputedPropertyDescWithSymStorage desc{lv.tmpPropNameStorage};
-    JSObject::getComputedPrimitiveDescriptor(
-        lv.O, runtime, lv.k, lv.descObj, desc);
-    CallResult<PseudoHandle<>> propRes = JSObject::getComputedPropertyValue_RJS(
-        lv.O, runtime, lv.descObj, desc.get(), lv.k);
-    if (LLVM_UNLIKELY(propRes == ExecutionStatus::EXCEPTION)) {
+  // 4. Let k be 0.
+  // 5. Repeat, while k < len
+  for (uint64_t k = 0; k < len; ++k) {
+    // 5a. Let Pk be ! ToString(𝔽(k)).
+    // 5b. Let kPresent be ? HasProperty(O, Pk).
+    // 5c. If kPresent is true, then
+    // 5c.i. Let kValue be ? Get(O, Pk).
+    // The callback may have modified O, for example shrunk it or added an
+    // accessor, so the fast path is checked again on every iteration.
+    CallResult<HermesValue> kValueRes = getElementIfPresent(runtime, lv.O, k);
+    if (LLVM_UNLIKELY(kValueRes == ExecutionStatus::EXCEPTION)) {
       return ExecutionStatus::EXCEPTION;
     }
-    if (LLVM_LIKELY(!(*propRes)->isEmpty())) {
-      auto kValue = std::move(*propRes);
-      if (LLVM_UNLIKELY(
-              Callable::executeCall3(
-                  callbackFn,
-                  runtime,
-                  args.getArgHandle(1),
-                  kValue.get(),
-                  lv.k.get(),
-                  lv.O.getHermesValue()) == ExecutionStatus::EXCEPTION)) {
-        return ExecutionStatus::EXCEPTION;
-      }
-    }
+    // Skip the index if it is not present.
+    if (LLVM_UNLIKELY(kValueRes->isEmpty()))
+      continue;
 
-    lv.k = HermesValue::encodeTrustedNumberValue(lv.k->getDouble() + 1);
+    // 5c.ii. Perform ? Call(callbackfn, thisArg, « kValue, 𝔽(k), O »).
+    // kValue is not rooted, but executeCall3() stores it in the new frame
+    // before anything can allocate.
+    if (LLVM_UNLIKELY(
+            Callable::executeCall3(
+                callbackFn,
+                runtime,
+                args.getArgHandle(1),
+                *kValueRes,
+                HermesValue::encodeTrustedNumberValue(k),
+                lv.O.getHermesValue()) == ExecutionStatus::EXCEPTION)) {
+      return ExecutionStatus::EXCEPTION;
+    }
   }
 
+  // 6. Return undefined.
   return HermesValue::encodeUndefinedValue();
 }
 
@@ -2148,7 +2332,6 @@ static CallResult<uint64_t> flattenIntoArray(
   } lv;
   LocalsRAII lraii{runtime, &lv};
 
-  GCScope gcScope{runtime};
   // 1. Let targetIndex be start.
   uint64_t targetIndex = start;
   // 2. Let sourceIndex be 0.
@@ -2157,12 +2340,8 @@ static CallResult<uint64_t> flattenIntoArray(
   // Temporary storage for sourceIndex and targetIndex.
   MutableHandle<JSObject> propObj{lv.propObj};
 
-  auto marker = gcScope.createMarker();
-
   // 3. Repeat, while sourceIndex < sourceLen
   while (sourceIndex < sourceLen) {
-    gcScope.flushToMarker(marker);
-
     // a. Let P be ! ToString(sourceIndex).
     // b. Let exists be ? HasProperty(source, P).
     ComputedPropertyDescWithSymStorage desc{lv.tmpPropNameStorage};
@@ -2421,7 +2600,6 @@ CallResult<HermesValue> arrayPrototypeSlice(void *, Runtime &runtime) {
   NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
   struct : Locals {
     PinnedValue<JSObject> O;
-    PinnedValue<> lenProp;
     PinnedValue<> k;
     PinnedValue<JSArray> A;
     PinnedValue<JSObject> descObj;
@@ -2430,20 +2608,17 @@ CallResult<HermesValue> arrayPrototypeSlice(void *, Runtime &runtime) {
   } lv;
   LocalsRAII lraii{runtime, &lv};
 
-  GCScope gcScope(runtime);
   auto objRes = toObject(runtime, args.getThisHandle());
   if (LLVM_UNLIKELY(objRes == ExecutionStatus::EXCEPTION)) {
     return ExecutionStatus::EXCEPTION;
   }
   lv.O.castAndSetHermesValue<JSObject>(*objRes);
 
-  auto propRes = JSObject::getNamed_RJS(
-      lv.O, runtime, Predefined::getSymbolID(Predefined::length));
-  if (LLVM_UNLIKELY(propRes == ExecutionStatus::EXCEPTION)) {
-    return ExecutionStatus::EXCEPTION;
-  }
-  lv.lenProp = std::move(*propRes);
-  auto lenRes = toLengthU64(runtime, lv.lenProp);
+  // 2. Let len be ? LengthOfArrayLike(O).
+  // jsArr is O if it is a JSArray, and null otherwise.
+  auto jsArr = vmisa<JSArray>(*lv.O) ? Handle<JSArray>::vmcast(&lv.O)
+                                     : Runtime::makeNullHandle<JSArray>();
+  auto lenRes = lengthOfArrayLike(runtime, lv.O, jsArr);
   if (LLVM_UNLIKELY(lenRes == ExecutionStatus::EXCEPTION)) {
     return ExecutionStatus::EXCEPTION;
   }
@@ -2482,6 +2657,48 @@ CallResult<HermesValue> arrayPrototypeSlice(void *, Runtime &runtime) {
   if (LLVM_UNLIKELY(count32 != count)) {
     return runtime.raiseRangeError("invalid array length");
   }
+
+  // Fast path for arrays that pass arrayFastPathCheck(): all elements of O
+  // are plain data properties stored at [0, len) of its indexed storage, and
+  // no object on its prototype chain has index-like properties. Then reading
+  // an element cannot run user code and a hole reads as absent, so [k, fin)
+  // can be copied directly from the storage, holes included. This must be
+  // checked after the ToIntegerOrInfinity() calls above, since they may run
+  // user code that modifies O. The copied values may share BoxedDoubles with
+  // O, which is fine because BoxedDoubles are immutable.
+  // Like the slow path, this does not implement ArraySpeciesCreate. If that
+  // is ever implemented, this path must also check that it would create a
+  // plain Array.
+  if (jsArr &&
+      arrayFastPathCheck(
+          runtime,
+          jsArr,
+          Runtime::makeNullHandle<HiddenClass>(),
+          static_cast<uint32_t>(len))) {
+    auto arrRes = JSArray::create(runtime, count32, 0);
+    if (LLVM_UNLIKELY(arrRes == ExecutionStatus::EXCEPTION)) {
+      return ExecutionStatus::EXCEPTION;
+    }
+    lv.A = std::move(*arrRes);
+    // An empty result has no storage to copy into.
+    if (count32 == 0)
+      return lv.A.getHermesValue();
+    // A is freshly created with the default class, so length is writable.
+    // May allocate, so encode before NoAllocScope.
+    auto newLen = SmallHermesValue::encodeNumberValue(count32, runtime);
+    NoAllocScope noAlloc{runtime};
+    // Read the storages only now, since the allocations above may move them.
+    auto *srcStorage = jsArr->getIndexedStorageNullable(runtime);
+    auto *destStorage = lv.A->getIndexedStorageNullable(runtime);
+    assert(srcStorage && destStorage && "storage must not be null");
+    uint32_t from = static_cast<uint32_t>(k);
+    destStorage->appendWithinCapacity(
+        runtime, srcStorage, from, from + count32);
+    lv.A->setElemCountUnsafe(count32);
+    JSArray::putLengthUnsafe(lv.A.get(), runtime, newLen);
+    return lv.A.getHermesValue();
+  }
+
   auto arrRes = JSArray::create(runtime, count, count);
   if (LLVM_UNLIKELY(arrRes == ExecutionStatus::EXCEPTION)) {
     return ExecutionStatus::EXCEPTION;
@@ -2491,10 +2708,7 @@ CallResult<HermesValue> arrayPrototypeSlice(void *, Runtime &runtime) {
   // Next index in A to write to.
   uint32_t n = 0;
 
-  auto marker = gcScope.createMarker();
-
   // Copy the elements between the actual start and end indices into A.
-  // TODO: Implement a fast path for actual arrays.
   while (k < fin) {
     lv.k = HermesValue::encodeTrustedNumberValue(k);
     ComputedPropertyDescWithSymStorage desc{lv.tmpPropNameStorage};
@@ -2514,8 +2728,6 @@ CallResult<HermesValue> arrayPrototypeSlice(void *, Runtime &runtime) {
     }
     k += 1;
     ++n;
-
-    gcScope.flushToMarker(marker);
   }
 
   if (LLVM_UNLIKELY(
@@ -2668,8 +2880,6 @@ CallResult<HermesValue> arrayPrototypeSplice(void *, Runtime &runtime) {
   } lv;
   LocalsRAII lraii{runtime, &lv};
 
-  GCScope gcScope(runtime);
-
   uint64_t len;
   if (LLVM_LIKELY(vmisa<JSArray>(args.getThisArg()))) {
     lv.O.castAndSetHermesValue<JSObject>(args.getThisArg());
@@ -2771,7 +2981,6 @@ CallResult<HermesValue> arrayPrototypeSplice(void *, Runtime &runtime) {
         args);
   }
 
-  auto gcMarker = gcScope.createMarker();
   {
     // Copy actualDeleteCount elements to A, starting at actualStart.
     for (uint32_t j = 0; j < actualDeleteCount; ++j) {
@@ -2793,8 +3002,6 @@ CallResult<HermesValue> arrayPrototypeSplice(void *, Runtime &runtime) {
                 ExecutionStatus::EXCEPTION))
           return ExecutionStatus::EXCEPTION;
       }
-
-      gcScope.flushToMarker(gcMarker);
     }
 
     if (LLVM_UNLIKELY(
@@ -2853,8 +3060,6 @@ CallResult<HermesValue> arrayPrototypeSplice(void *, Runtime &runtime) {
           return ExecutionStatus::EXCEPTION;
         }
       }
-
-      gcScope.flushToMarker(gcMarker);
     }
 
     // Use i here to refer to (k-1) in the spec, and reindex the loop.
@@ -2870,7 +3075,6 @@ CallResult<HermesValue> arrayPrototypeSplice(void *, Runtime &runtime) {
         return ExecutionStatus::EXCEPTION;
       }
       i -= 1;
-      gcScope.flushToMarker(gcMarker);
     }
   } else if (itemCount > actualDeleteCount) {
     // Inserting more items than deleting.
@@ -2912,8 +3116,6 @@ CallResult<HermesValue> arrayPrototypeSplice(void *, Runtime &runtime) {
           return ExecutionStatus::EXCEPTION;
         }
       }
-
-      gcScope.flushToMarker(gcMarker);
     }
   }
 
@@ -2932,7 +3134,6 @@ CallResult<HermesValue> arrayPrototypeSplice(void *, Runtime &runtime) {
         return ExecutionStatus::EXCEPTION;
       }
       lv.k = HermesValue::encodeTrustedNumberValue(lv.k->getDouble() + 1);
-      gcScope.flushToMarker(gcMarker);
     }
   }
 
@@ -2964,7 +3165,6 @@ CallResult<HermesValue> arrayPrototypeCopyWithin(void *, Runtime &runtime) {
     PinnedValue<SymbolID> fromNameTmpStorage;
   } lv;
   LocalsRAII lraii{runtime, &lv};
-  GCScope gcScope{runtime};
 
   // 1. Let O be ToObject(this value).
   // 2. ReturnIfAbrupt(O).
@@ -3057,8 +3257,7 @@ CallResult<HermesValue> arrayPrototypeCopyWithin(void *, Runtime &runtime) {
   lv.from = HermesValue::encodeTrustedNumberValue(from);
   lv.to = HermesValue::encodeTrustedNumberValue(to);
 
-  GCScopeMarkerRAII marker{gcScope};
-  for (; count > 0; marker.flush()) {
+  while (count > 0) {
     // 17. Repeat, while count > 0
     // a. Let fromKey be ToString(from).
     // b. Let toKey be ToString(to).
@@ -3159,9 +3358,6 @@ CallResult<HermesValue> arrayPrototypePop(void *, Runtime &runtime) {
   } lv;
   LocalsRAII lraii{runtime, &lv};
 
-  // Ensure the fast path does not leak any handles.
-  NoLeakHandleScope noLeaks{runtime};
-
   uint64_t len;
   if (LLVM_LIKELY(vmisa<JSArray>(args.getThisArg()))) {
     // Fast path for getting the length.
@@ -3177,10 +3373,6 @@ CallResult<HermesValue> arrayPrototypePop(void *, Runtime &runtime) {
     // slow path.
     lv.O = args.vmcastThis<JSObject>();
   }
-
-  // The slow path may create additional handles, so create a GCScope to avoid
-  // leaking them.
-  GCScope gcScope(runtime);
 
   // If the fast path has not populated the object, do that now.
   if (!*lv.O) {
@@ -3254,7 +3446,6 @@ CallResult<HermesValue> arrayPrototypeShift(void *, Runtime &runtime) {
   } lv;
   LocalsRAII lraii{runtime, &lv};
 
-  GCScope gcScope(runtime);
   auto objRes = toObject(runtime, args.getThisHandle());
   if (LLVM_UNLIKELY(objRes == ExecutionStatus::EXCEPTION)) {
     return ExecutionStatus::EXCEPTION;
@@ -3298,8 +3489,6 @@ CallResult<HermesValue> arrayPrototypeShift(void *, Runtime &runtime) {
   // Move every element to the left one slot.
   // TODO: Add a fast path for actual arrays.
   while (lv.from->getDouble() < len) {
-    GCScopeMarkerRAII marker{gcScope};
-
     // Moving an element from "from" to "from - 1".
     lv.to = HermesValue::encodeTrustedNumberValue(lv.from->getDouble() - 1);
 
@@ -3385,7 +3574,6 @@ static int64_t fastSearch(
 /// \p reverse true if searching in reverse (lastIndexOf), false otherwise.
 static inline CallResult<HermesValue>
 indexOfHelper(Runtime &runtime, NativeArgs args, const bool reverse) {
-  GCScope gcScope(runtime);
   struct : Locals {
     PinnedValue<JSObject> obj;
     PinnedValue<> lenProp;
@@ -3592,9 +3780,7 @@ indexOfHelper(Runtime &runtime, NativeArgs args, const bool reverse) {
 
   // Slow path for non-array objects or arrays with holes.
   lv.k = HermesValue::encodeTrustedNumberValue(k);
-  auto marker = gcScope.createMarker();
   while (true) {
-    gcScope.flushToMarker(marker);
     // Check that we're not done yet.
     if (!reverse) {
       if (lv.k->getDouble() >= len) {
@@ -3639,7 +3825,6 @@ CallResult<HermesValue> arrayPrototypeUnshift(void *, Runtime &runtime) {
     PinnedValue<SymbolID> fromNameTmpStorage;
   } lv;
   LocalsRAII lraii{runtime, &lv};
-  GCScope gcScope(runtime);
 
   auto objRes = toObject(runtime, args.getThisHandle());
   if (LLVM_UNLIKELY(objRes == ExecutionStatus::EXCEPTION)) {
@@ -3674,9 +3859,7 @@ CallResult<HermesValue> arrayPrototypeUnshift(void *, Runtime &runtime) {
 
     // Move elements to the right by argCount to account for the new elements.
     // TODO: Add a fast path for actual arrays.
-    auto marker = gcScope.createMarker();
     while (k > 0) {
-      gcScope.flushToMarker(marker);
       lv.from = HermesValue::encodeTrustedNumberValue(k - 1);
       lv.to = HermesValue::encodeTrustedNumberValue(k + argCount - 1);
 
@@ -3723,7 +3906,6 @@ CallResult<HermesValue> arrayPrototypeUnshift(void *, Runtime &runtime) {
               ExecutionStatus::EXCEPTION)) {
         return ExecutionStatus::EXCEPTION;
       }
-      gcScope.flushToMarker(marker);
       j += 1;
     }
   }
@@ -3765,7 +3947,6 @@ everySomeHelper(Runtime &runtime, NativeArgs args, const bool every) {
     PinnedValue<SymbolID> tmpPropNameStorage;
   } lv;
   LocalsRAII lraii{runtime, &lv};
-  GCScope gcScope(runtime);
 
   auto objRes = toObject(runtime, args.getThisHandle());
   if (LLVM_UNLIKELY(objRes == ExecutionStatus::EXCEPTION)) {
@@ -3792,12 +3973,9 @@ everySomeHelper(Runtime &runtime, NativeArgs args, const bool every) {
   }
 
   // Loop through and run the callback.
-  auto marker = gcScope.createMarker();
   // Index to check the callback on.
   uint64_t k = 0;
   while (k < len) {
-    gcScope.flushToMarker(marker);
-
     ComputedPropertyDescWithSymStorage desc{lv.tmpPropNameStorage};
     lv.k = HermesValue::encodeTrustedNumberValue(k);
     JSObject::getComputedPrimitiveDescriptor(
@@ -3865,7 +4043,6 @@ CallResult<HermesValue> arrayPrototypeMap(void *, Runtime &runtime) {
   } lv;
   LocalsRAII lraii{runtime, &lv};
 
-  GCScope gcScope(runtime);
   auto objRes = toObject(runtime, args.getThisHandle());
   if (LLVM_UNLIKELY(objRes == ExecutionStatus::EXCEPTION)) {
     return ExecutionStatus::EXCEPTION;
@@ -3905,10 +4082,7 @@ CallResult<HermesValue> arrayPrototypeMap(void *, Runtime &runtime) {
 
   // Main loop to execute callback and store the results in A.
   // TODO: Implement a fast path for actual arrays.
-  auto marker = gcScope.createMarker();
   while (lv.k->getDouble() < len) {
-    gcScope.flushToMarker(marker);
-
     ComputedPropertyDescWithSymStorage desc{lv.tmpPropNameStorage};
     JSObject::getComputedPrimitiveDescriptor(
         lv.O, runtime, lv.k, lv.descObj, desc);
@@ -3957,7 +4131,6 @@ CallResult<HermesValue> arrayPrototypeFilter(void *, Runtime &runtime) {
   } lv;
   LocalsRAII lraii{runtime, &lv};
 
-  GCScope gcScope(runtime);
   auto objRes = toObject(runtime, args.getThisHandle());
   if (LLVM_UNLIKELY(objRes == ExecutionStatus::EXCEPTION)) {
     return ExecutionStatus::EXCEPTION;
@@ -3996,10 +4169,7 @@ CallResult<HermesValue> arrayPrototypeFilter(void *, Runtime &runtime) {
   // Index to copy to in the new array.
   uint32_t to = 0;
 
-  auto marker = gcScope.createMarker();
   while (k < len) {
-    gcScope.flushToMarker(marker);
-
     ComputedPropertyDescWithSymStorage desc{lv.tmpPropNameStorage};
     lv.k = HermesValue::encodeTrustedNumberValue(k);
     JSObject::getComputedPrimitiveDescriptor(
@@ -4052,7 +4222,6 @@ CallResult<HermesValue> arrayPrototypeFill(void *, Runtime &runtime) {
   } lv;
   LocalsRAII lraii{runtime, &lv};
 
-  GCScope gcScope(runtime);
   auto objRes = toObject(runtime, args.getThisHandle());
   if (LLVM_UNLIKELY(objRes == ExecutionStatus::EXCEPTION)) {
     return ExecutionStatus::EXCEPTION;
@@ -4096,7 +4265,6 @@ CallResult<HermesValue> arrayPrototypeFill(void *, Runtime &runtime) {
   double actualEnd = relativeEnd < 0 ? std::max(len + relativeEnd, 0.0)
                                      : std::min(relativeEnd, len);
   lv.k = HermesValue::encodeTrustedNumberValue(actualStart);
-  auto marker = gcScope.createMarker();
   while (lv.k->getDouble() < actualEnd) {
     if (LLVM_UNLIKELY(
             JSObject::putComputed_RJS(
@@ -4109,7 +4277,6 @@ CallResult<HermesValue> arrayPrototypeFill(void *, Runtime &runtime) {
       return ExecutionStatus::EXCEPTION;
     }
     lv.k = HermesValue::encodeTrustedNumberValue(lv.k->getDouble() + 1);
-    gcScope.flushToMarker(marker);
   }
   return lv.O.getHermesValue();
 }
@@ -4124,7 +4291,6 @@ findHelper(void *ctx, bool reverse, Runtime &runtime, NativeArgs args) {
   } lv;
   LocalsRAII lraii{runtime, &lv};
 
-  GCScope gcScope{runtime};
   bool findIndex = ctx != nullptr;
   auto objRes = toObject(runtime, args.getThisHandle());
   if (LLVM_UNLIKELY(objRes == ExecutionStatus::EXCEPTION)) {
@@ -4152,11 +4318,9 @@ findHelper(void *ctx, bool reverse, Runtime &runtime, NativeArgs args) {
 
   // "this" argument to the callback function.
   auto T = args.getArgHandle(1);
-  auto marker = gcScope.createMarker();
   for (size_t i = 0; i < len; ++i) {
     uint64_t k = reverse ? len - i - 1 : i;
     lv.k = HermesValue::encodeTrustedNumberValue(k);
-    gcScope.flushToMarker(marker);
     if (LLVM_UNLIKELY(
             (propRes = getIndexed_RJS(runtime, lv.O, k)) ==
             ExecutionStatus::EXCEPTION)) {
@@ -4212,7 +4376,6 @@ reduceHelper(Runtime &runtime, NativeArgs args, const bool reverse) {
   } lv;
   LocalsRAII lraii{runtime, &lv};
 
-  GCScope gcScope(runtime);
   auto objRes = toObject(runtime, args.getThisHandle());
   if (LLVM_UNLIKELY(objRes == ExecutionStatus::EXCEPTION)) {
     return ExecutionStatus::EXCEPTION;
@@ -4248,8 +4411,6 @@ reduceHelper(Runtime &runtime, NativeArgs args, const bool reverse) {
   // Current index in the reduction iteration.
   double k = reverse ? (len - 1) : 0;
 
-  auto marker = gcScope.createMarker();
-
   // How much to increment k by each iteration of a loop.
   int increment = reverse ? -1 : 1;
 
@@ -4260,7 +4421,6 @@ reduceHelper(Runtime &runtime, NativeArgs args, const bool reverse) {
   } else {
     bool kPresent = false;
     while (!kPresent) {
-      gcScope.flushToMarker(marker);
       if (!reverse) {
         if (k >= len) {
           break;
@@ -4294,7 +4454,6 @@ reduceHelper(Runtime &runtime, NativeArgs args, const bool reverse) {
 
   // Perform the reduce.
   while (true) {
-    gcScope.flushToMarker(marker);
     if (!reverse) {
       if (k >= len) {
         break;
@@ -4386,14 +4545,11 @@ CallResult<HermesValue> arrayPrototypeReverse(void *, Runtime &runtime) {
   } lv;
   LocalsRAII lraii{runtime, &lv};
 
-  GCScope gcScope(runtime);
   auto objRes = toObject(runtime, args.getThisHandle());
   if (LLVM_UNLIKELY(objRes == ExecutionStatus::EXCEPTION)) {
     return ExecutionStatus::EXCEPTION;
   }
   lv.O.castAndSetHermesValue<JSObject>(*objRes);
-
-  auto marker = gcScope.createMarker();
 
   auto propRes = JSObject::getNamed_RJS(
       lv.O, runtime, Predefined::getSymbolID(Predefined::length));
@@ -4411,8 +4567,6 @@ CallResult<HermesValue> arrayPrototypeReverse(void *, Runtime &runtime) {
   uint64_t middle = len / 2;
   uint64_t lower = 0;
   while (lower != middle) {
-    gcScope.flushToMarker(marker);
-
     lv.upper = HermesValue::encodeTrustedNumberValue(len - lower - 1);
     lv.lower = HermesValue::encodeTrustedNumberValue(lower);
     CallResult<bool> lowerExistsRes =
@@ -4427,7 +4581,6 @@ CallResult<HermesValue> arrayPrototypeReverse(void *, Runtime &runtime) {
         return ExecutionStatus::EXCEPTION;
       }
       lv.lowerValue = std::move(*lowerValueRes);
-      gcScope.flushToMarker(marker);
     }
 
     CallResult<bool> upperExistsRes =
@@ -4442,7 +4595,6 @@ CallResult<HermesValue> arrayPrototypeReverse(void *, Runtime &runtime) {
         return ExecutionStatus::EXCEPTION;
       }
       lv.upperValue = std::move(*upperValueRes);
-      gcScope.flushToMarker(marker);
     }
 
     // Handle cases in which lower/upper do/don't exist.
@@ -4516,7 +4668,6 @@ CallResult<HermesValue> arrayPrototypeIncludes(void *, Runtime &runtime) {
     PinnedValue<> lenProp;
   } lv;
   LocalsRAII lraii{runtime, &lv};
-  GCScope gcScope{runtime};
 
   // 1. Let O be ? ToObject(this value).
   auto oRes = toObject(runtime, args.getThisHandle());
@@ -4690,10 +4841,7 @@ CallResult<HermesValue> arrayPrototypeIncludes(void *, Runtime &runtime) {
   }
 
   // 7. Repeat, while k < len
-  auto marker = gcScope.createMarker();
   while (k < len) {
-    gcScope.flushToMarker(marker);
-
     // 7a. Let elementK be the result of ? Get(O, ! ToString(k)).
     auto elementKRes = getIndexed_RJS(runtime, lv.O, k);
     if (LLVM_UNLIKELY(elementKRes == ExecutionStatus::EXCEPTION)) {
@@ -4793,7 +4941,6 @@ CallResult<HermesValue> arrayPrototypeToReversed(void *, Runtime &runtime) {
     }
 
     // Slow path
-    GCScopeMarkerRAII marker{runtime};
     // It is OK to have a PinnedValue here, because we are only storing a number
     // in it.
     PinnedValue<> fromV = HermesValue::encodeTrustedNumberValue(from);
@@ -4880,24 +5027,7 @@ CallResult<HermesValue> arrayPrototypeToSorted(void *, Runtime &runtime) {
   if (jsArr &&
       arrayFastPathCheck(
           runtime, jsArr, Runtime::makeNullHandle<HiddenClass>(), len32)) {
-    // A is freshly created with the default class, so length is writable.
-    // May allocate, so encode before NoAllocScope.
-    auto newLen = SmallHermesValue::encodeNumberValue(len32, runtime);
-    NoAllocScope noAllocScope{runtime};
-    auto *srcStorage = jsArr->getIndexedStorageNullable(runtime);
-    auto *destStorage = lv.A->getIndexedStorageNullable(runtime);
-    assert(srcStorage && destStorage && "storage should not be null");
-    // Bulk copy the source storage into the destination.
-    destStorage->appendWithinCapacity(runtime, srcStorage);
-    lv.A->setElemCountUnsafe(len32);
-    JSArray::putLengthUnsafe(lv.A.get(), runtime, newLen);
-    // Replace holes (empty values) with undefined.
-    for (uint32_t k = 0; k < len32; ++k) {
-      if (LLVM_UNLIKELY(destStorage->at(k).isEmpty())) {
-        destStorage->set(
-            k, SmallHermesValue::encodeUndefinedValue(), runtime.getHeap());
-      }
-    }
+    arrayFastPathCopy(runtime, lv.A, jsArr, len32);
   } else {
     if (LLVM_UNLIKELY(
             JSArray::setStorageEndIndex(lv.A, runtime, len32) ==
@@ -4907,10 +5037,7 @@ CallResult<HermesValue> arrayPrototypeToSorted(void *, Runtime &runtime) {
     // A is freshly created with the default class, so length is writable.
     auto newLen = SmallHermesValue::encodeNumberValue(len32, runtime);
     JSArray::putLengthUnsafe(lv.A.get(), runtime, newLen);
-    GCScope gcScope{runtime};
-    auto marker = gcScope.createMarker();
     for (uint32_t k = 0; k < len32; ++k) {
-      gcScope.flushToMarker(marker);
       CallResult<PseudoHandle<>> propRes = getIndexed_RJS(runtime, lv.O, k);
       if (LLVM_UNLIKELY(propRes == ExecutionStatus::EXCEPTION)) {
         return ExecutionStatus::EXCEPTION;
@@ -4937,7 +5064,6 @@ CallResult<HermesValue> arrayPrototypeToSorted(void *, Runtime &runtime) {
 /// Copies \p count elements from \p from (or \p fromArr if is simple array)
 static inline CallResult<uint32_t> arrayCopyHelper(
     Runtime &runtime,
-    GCScope &gcScope,
     Handle<JSObject> from,
     uint64_t fromStartIndex,
     Handle<JSArray> to,
@@ -4948,12 +5074,9 @@ static inline CallResult<uint32_t> arrayCopyHelper(
   } lv;
   LocalsRAII lraii{runtime, &lv};
 
-  auto marker = gcScope.createMarker();
   uint64_t i = 0;
 
   while (i < count) {
-    gcScope.flushToMarker(marker);
-
     auto propRes = getIndexed_RJS(runtime, from, fromStartIndex + i);
     if (LLVM_UNLIKELY(propRes == ExecutionStatus::EXCEPTION))
       return ExecutionStatus::EXCEPTION;
@@ -4982,7 +5105,6 @@ static inline CallResult<uint32_t> arrayCopyHelper(
 /// ES14.0 23.1.3.35
 CallResult<HermesValue> arrayPrototypeToSpliced(void *, Runtime &runtime) {
   NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
-  GCScope gcScope{runtime};
   struct : Locals {
     PinnedValue<JSObject> O;
     PinnedValue<> insertIndex;
@@ -5088,8 +5210,7 @@ CallResult<HermesValue> arrayPrototypeToSpliced(void *, Runtime &runtime) {
   // 16a - 16d
   // Copy elements from original array O from beginning until actualStart into
   // new array A
-  auto copyRes =
-      arrayCopyHelper(runtime, gcScope, lv.O, 0, lv.A, 0, actualStart);
+  auto copyRes = arrayCopyHelper(runtime, lv.O, 0, lv.A, 0, actualStart);
   if (LLVM_UNLIKELY(copyRes == ExecutionStatus::EXCEPTION)) {
     return ExecutionStatus::EXCEPTION;
   }
@@ -5121,8 +5242,7 @@ CallResult<HermesValue> arrayPrototypeToSpliced(void *, Runtime &runtime) {
   // 18a - 18f
   // Copy remaining elements from original array O including skipCount into new
   // array A
-  copyRes =
-      arrayCopyHelper(runtime, gcScope, lv.O, r, lv.A, i, lenAfterInsert - i);
+  copyRes = arrayCopyHelper(runtime, lv.O, r, lv.A, i, lenAfterInsert - i);
   if (LLVM_UNLIKELY(copyRes == ExecutionStatus::EXCEPTION)) {
     return ExecutionStatus::EXCEPTION;
   }
@@ -5140,7 +5260,6 @@ CallResult<HermesValue> arrayPrototypeWith(void *, Runtime &runtime) {
     PinnedValue<> fromValue;
   } lv;
   LocalsRAII lraii{runtime, &lv};
-  GCScope gcScope{runtime};
 
   // 1. Let O be ? ToObject(this value).
   auto oRes = toObject(runtime, args.getThisHandle());
@@ -5197,11 +5316,8 @@ CallResult<HermesValue> arrayPrototypeWith(void *, Runtime &runtime) {
   // 8. Let k be 0.
   uint64_t k = 0;
 
-  auto marker = gcScope.createMarker();
   // 9. Repeat, while k < len,
   while (k < len) {
-    gcScope.flushToMarker(marker);
-
     // 9a. Let Pk be ! ToString(𝔽(k)).
     // 9b. If k is actualIndex, let fromValue be value.
     if (k == actualIndex) {
@@ -5245,7 +5361,6 @@ CallResult<HermesValue> arrayOf(void *, Runtime &runtime) {
     PinnedValue<> lenProp;
   } lv;
   LocalsRAII lraii{runtime, &lv};
-  GCScope gcScope{runtime};
 
   // 1. Let len be the actual number of arguments passed to this function.
   uint32_t len = args.getArgCount();
@@ -5275,9 +5390,8 @@ CallResult<HermesValue> arrayOf(void *, Runtime &runtime) {
   // 7. Let k be 0.
   lv.k = HermesValue::encodeTrustedNumberValue(0);
 
-  GCScopeMarkerRAII marker{gcScope};
   // 8. Repeat, while k < len
-  for (; lv.k->getNumberAs<uint32_t>() < len; marker.flush()) {
+  while (lv.k->getNumberAs<uint32_t>() < len) {
     // a. Let kValue be items[k].
     lv.kValue = args.getArg(lv.k->getNumber());
 
@@ -5321,6 +5435,7 @@ CallResult<HermesValue> arrayFrom(void *, Runtime &runtime) {
   struct : Locals {
     PinnedValue<Callable> mapfn;
     PinnedValue<> T;
+    PinnedValue<JSObject> next;
     PinnedValue<> iteratorSym;
     PinnedValue<JSObject> A;
     PinnedValue<> usingIterator;
@@ -5329,9 +5444,9 @@ CallResult<HermesValue> arrayFrom(void *, Runtime &runtime) {
     PinnedValue<> nextValue;
     PinnedValue<> lenProp;
     PinnedValue<JSObject> arrayLike;
+    CheckedIteratorRecordStorage iterStorage;
   } lv;
   LocalsRAII lraii{runtime, &lv};
-  GCScope gcScope{runtime};
   auto itemsHandle = args.getArgHandle(0);
   // 1. Let C be the this value.
   auto C = args.getThisHandle();
@@ -5364,7 +5479,6 @@ CallResult<HermesValue> arrayFrom(void *, Runtime &runtime) {
   if (!lv.usingIterator->isUndefined()) {
     // a. If IsConstructor(C) is true, then
     if (isConstructor(runtime, *C)) {
-      GCScopeMarkerRAII markerConstruct{gcScope};
       // i. Let A be Construct(C).
       auto callRes =
           Callable::executeConstruct0(Handle<Callable>::vmcast(C), runtime);
@@ -5389,6 +5503,7 @@ CallResult<HermesValue> arrayFrom(void *, Runtime &runtime) {
     auto iterRes = getCheckedIterator(
         runtime,
         args.getArgHandle(0),
+        lv.iterStorage,
         Handle<Callable>::vmcast(&lv.usingIterator));
     if (LLVM_UNLIKELY(iterRes == ExecutionStatus::EXCEPTION)) {
       return ExecutionStatus::EXCEPTION;
@@ -5398,7 +5513,6 @@ CallResult<HermesValue> arrayFrom(void *, Runtime &runtime) {
     lv.k = HermesValue::encodeTrustedNumberValue(0);
     // g. Repeat
     while (true) {
-      GCScopeMarkerRAII marker1{runtime};
       // ii. Let next be IteratorStep(iteratorRecord).
       // iii. ReturnIfAbrupt(next).
       auto next = iteratorStep(runtime, iteratorRecord);
@@ -5406,7 +5520,7 @@ CallResult<HermesValue> arrayFrom(void *, Runtime &runtime) {
         return ExecutionStatus::EXCEPTION;
       }
       // iv. If next is false, then
-      if (!next.getValue()) {
+      if (!*next) {
         // 1. Let setStatus be Set(A, "length", k, true).
         // 2. ReturnIfAbrupt(setStatus).
         // 3. Return A.
@@ -5423,8 +5537,9 @@ CallResult<HermesValue> arrayFrom(void *, Runtime &runtime) {
       }
       // v. Let nextValue be IteratorValue(next).
       // vi. ReturnIfAbrupt(nextValue).
+      lv.next = std::move(*next);
       auto propRes = JSObject::getNamed_RJS(
-          *next, runtime, Predefined::getSymbolID(Predefined::value));
+          lv.next, runtime, Predefined::getSymbolID(Predefined::value));
       if (LLVM_UNLIKELY(propRes == ExecutionStatus::EXCEPTION)) {
         return ExecutionStatus::EXCEPTION;
       }
@@ -5512,7 +5627,6 @@ CallResult<HermesValue> arrayFrom(void *, Runtime &runtime) {
   lv.k = HermesValue::encodeTrustedNumberValue(0);
   // 16. Repeat, while k < len
   while (lv.k->getNumber() < (double)len) {
-    GCScopeMarkerRAII marker2{runtime};
     // b. Let kValue be Get(arrayLike, Pk).
     propRes =
         getIndexed_RJS(runtime, lv.arrayLike, (uint64_t)lv.k->getNumber());

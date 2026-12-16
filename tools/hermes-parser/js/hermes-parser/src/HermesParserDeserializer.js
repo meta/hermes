@@ -26,7 +26,7 @@ export default class HermesParserDeserializer {
   programBufferIdx: number;
   positionBufferIdx: number;
   readonly positionBufferSize: number;
-  readonly locMap: {[number]: HermesSourceLocation};
+  readonly locMap: {[offset: number]: HermesSourceLocation};
   readonly HEAPU8: HermesParserWASM['HEAPU8'];
   readonly HEAPU32: HermesParserWASM['HEAPU32'];
   readonly HEAPF64: HermesParserWASM['HEAPF64'];

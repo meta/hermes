@@ -38,7 +38,6 @@ CallResult<HermesValue> reflectApply(void *, Runtime &runtime) {
 
 CallResult<HermesValue> reflectConstruct(void *, Runtime &runtime) {
   NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
-  GCScope gcScope(runtime);
   Handle<Callable> target = args.dyncastArg<Callable>(0);
   if (LLVM_UNLIKELY(!target)) {
     return runtime.raiseTypeError("target is not constructible");
@@ -223,6 +222,7 @@ CallResult<HermesValue> reflectSetPrototypeOf(void *, Runtime &runtime) {
 void createReflectObject(Runtime &runtime, MutableHandle<JSObject> result) {
   struct : public Locals {
     PinnedValue<JSObject> reflect;
+    PinnedValue<StringPrimitive> str;
   } lv;
   LocalsRAII lraii(runtime, &lv);
   lv.reflect = JSObject::create(runtime);
@@ -258,11 +258,12 @@ void createReflectObject(Runtime &runtime, MutableHandle<JSObject> result) {
   dpf.writable = 0;
   dpf.enumerable = 0;
   dpf.configurable = 1;
+  lv.str = runtime.getPredefinedString(Predefined::Reflect);
   defineProperty(
       runtime,
       lv.reflect,
       Predefined::getSymbolID(Predefined::SymbolToStringTag),
-      runtime.getPredefinedStringHandle(Predefined::Reflect),
+      lv.str,
       dpf);
 
   result.castAndSetHermesValue<JSObject>(lv.reflect.getHermesValue());

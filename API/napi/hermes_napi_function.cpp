@@ -186,7 +186,12 @@ napi_status NAPI_CDECL napi_create_function(
   using namespace hermes::vm;
 
   Runtime &runtime = env->runtime;
-  GCScope gcScope(runtime);
+  struct : public Locals {
+    PinnedValue<Callable> func;
+    PinnedValue<JSObject> proto;
+    PinnedValue<SymbolID> name;
+  } lv;
+  LocalsRAII lraii(runtime, &lv);
 
   // Allocate a callback bundle owned by the env. The bundle's
   // address is stable because we use a deque.
@@ -194,7 +199,7 @@ napi_status NAPI_CDECL napi_create_function(
   CallbackBundle *bundle = &env->callbackBundles_.back();
 
   // Determine the function name symbol.
-  SymbolID nameSym = Predefined::getSymbolID(Predefined::emptyString);
+  lv.name = Predefined::getSymbolID(Predefined::emptyString);
   if (utf8name != nullptr) {
     size_t nameLen =
         (length == NAPI_AUTO_LENGTH) ? std::strlen(utf8name) : length;
@@ -207,15 +212,15 @@ napi_status NAPI_CDECL napi_create_function(
         env->callbackBundles_.pop_back();
         return captureRuntimeException(env, napi_generic_failure);
       }
-      auto symRes = runtime.getIdentifierTable().getSymbolHandleFromPrimitive(
-          runtime,
-          PseudoHandle<StringPrimitive>::create(
-              vmcast<StringPrimitive>(*strRes)));
-      if (LLVM_UNLIKELY(symRes == ExecutionStatus::EXCEPTION)) {
+      if (LLVM_UNLIKELY(
+              runtime.getIdentifierTable().getSymbolFromPrimitive(
+                  runtime,
+                  PseudoHandle<StringPrimitive>::create(
+                      vmcast<StringPrimitive>(*strRes)),
+                  lv.name) == ExecutionStatus::EXCEPTION)) {
         env->callbackBundles_.pop_back();
         return captureRuntimeException(env, napi_generic_failure);
       }
-      nameSym = **symRes;
     }
   }
 
@@ -233,28 +238,28 @@ napi_status NAPI_CDECL napi_create_function(
   // Root the function handle before creating the prototype, since
   // JSObject::create is a GC safepoint that can invalidate the
   // PseudoHandle.
-  auto funcHV = runtime.makeHandle(funcHandle.getHermesValue());
+  lv.func.castAndSetHermesValue<Callable>(funcHandle.getHermesValue());
 
   // Create a prototype object so the function can be used as a base class
   // (class Foo extends napiFunc {}). Without .prototype, JS would see
   // undefined and throw "Base class .prototype is neither null nor object".
   auto protoObj = JSObject::create(runtime);
-  auto protoHandle = runtime.makeHandle(protoObj.getHermesValue());
+  lv.proto = std::move(protoObj);
 
   // Set .name, .length, and .prototype properties.
   auto defRes = Callable::defineNameLengthAndPrototype(
-      Handle<Callable>::vmcast(funcHV),
+      lv.func,
       runtime,
-      nameSym,
+      *lv.name,
       0, // paramCount (.length)
-      Handle<JSObject>::vmcast(protoHandle),
+      lv.proto,
       Callable::WritablePrototype::Yes);
   if (LLVM_UNLIKELY(defRes == ExecutionStatus::EXCEPTION)) {
     env->callbackBundles_.pop_back();
     return captureRuntimeException(env, napi_generic_failure);
   }
 
-  *result = env->addToCurrentScope(funcHV.getHermesValue());
+  *result = env->addToCurrentScope(lv.func.getHermesValue());
   return napi_clear_last_error(env);
 }
 
@@ -286,10 +291,6 @@ napi_status NAPI_CDECL napi_call_function(
       env, phvFunc->isObject() && vmisa<Callable>(*phvFunc), napi_invalid_arg);
 
   auto *callable = vmcast<Callable>(*phvFunc);
-
-  // A GCScope is needed because ScopedNativeCallFrame and
-  // Callable::call may allocate internal handles.
-  GCScope gcScope(runtime);
 
   auto *phvRecv = reinterpret_cast<const PinnedHermesValue *>(recv);
 
@@ -356,10 +357,6 @@ napi_status NAPI_CDECL napi_new_instance(
     PinnedValue<> proto;
   } lv;
   LocalsRAII lraii(runtime, &lv);
-
-  // A GCScope is needed because getNamed_RJS and JSObject::create
-  // may internally allocate temporary Handle objects.
-  GCScope gcScope(runtime);
 
   // Get the constructor's .prototype property. If it's an
   // object, use it as the new object's prototype; otherwise
@@ -446,6 +443,10 @@ hermes::vm::CallResult<hermes::vm::HermesValue> napiConstructorTrampoline(
   napi_env env = bundle->env;
 
   NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
+  struct : public Locals {
+    PinnedValue<JSObject> parent;
+  } lv;
+  LocalsRAII lraii(runtime, &lv);
 
   // Open a handle scope for the callback.
   napi_handle_scope scope = nullptr;
@@ -462,7 +463,6 @@ hermes::vm::CallResult<hermes::vm::HermesValue> napiConstructorTrampoline(
 
   if (!args.getNewTarget().isUndefined()) {
     // Constructor call: create a new 'this' object.
-    GCScope gcScope(runtime);
 
     auto newTarget = Handle<Callable>::vmcast(&args.getNewTarget());
 
@@ -476,8 +476,8 @@ hermes::vm::CallResult<hermes::vm::HermesValue> napiConstructorTrampoline(
       return ExecutionStatus::EXCEPTION;
     }
 
-    auto parentHandle = runtime.makeHandle(std::move(*protoRes));
-    auto thisObj = JSObject::create(runtime, parentHandle);
+    lv.parent = std::move(*protoRes);
+    auto thisObj = JSObject::create(runtime, lv.parent);
 
     // Store the 'this' object in the handle scope so it's rooted
     // across the user's callback (which may trigger GC).
@@ -559,19 +559,17 @@ napi_status NAPI_CDECL napi_define_class(
 
   Runtime &runtime = env->runtime;
 
-  // Use Locals for values that must survive across GCScope flushes.
   struct : public Locals {
     PinnedValue<Callable> ctor;
     PinnedValue<JSObject> proto;
     PinnedValue<SymbolID> name;
+    PinnedValue<Callable> getter;
+    PinnedValue<Callable> setter;
+    PinnedValue<PropertyAccessor> accessor;
+    PinnedValue<NativeFunction> method;
+    PinnedValue<SymbolID> propSym;
   } lv;
   LocalsRAII lraii(runtime, &lv);
-
-  // GCScope is needed because NativeConstructor::create,
-  // defineNameLengthAndPrototype, and property definition APIs
-  // allocate temporary Handle objects internally.
-  GCScope gcScope(runtime);
-  auto marker = gcScope.createMarker();
 
   // Allocate a callback bundle for the constructor.
   env->callbackBundles_.push_back({env, constructor, data});
@@ -590,19 +588,17 @@ napi_status NAPI_CDECL napi_define_class(
         env->callbackBundles_.pop_back();
         return captureRuntimeException(env, napi_generic_failure);
       }
-      auto symRes = runtime.getIdentifierTable().getSymbolHandleFromPrimitive(
-          runtime,
-          PseudoHandle<StringPrimitive>::create(
-              vmcast<StringPrimitive>(*strRes)));
-      if (LLVM_UNLIKELY(symRes == ExecutionStatus::EXCEPTION)) {
+      if (LLVM_UNLIKELY(
+              runtime.getIdentifierTable().getSymbolFromPrimitive(
+                  runtime,
+                  PseudoHandle<StringPrimitive>::create(
+                      vmcast<StringPrimitive>(*strRes)),
+                  lv.name) == ExecutionStatus::EXCEPTION)) {
         env->callbackBundles_.pop_back();
         return captureRuntimeException(env, napi_generic_failure);
       }
-      lv.name = **symRes;
     }
   }
-
-  gcScope.flushToMarker(marker);
 
   // Create the NativeConstructor. Using NativeConstructor (not
   // NativeFunction) ensures isConstructor() returns true, so
@@ -614,8 +610,6 @@ napi_status NAPI_CDECL napi_define_class(
       napiConstructorTrampoline,
       0 /* paramCount */);
   lv.ctor.castAndSetHermesValue<Callable>(ctorPH.getHermesValue());
-
-  gcScope.flushToMarker(marker);
 
   // Create the prototype object.
   auto protoObj = JSObject::create(runtime);
@@ -635,16 +629,12 @@ napi_status NAPI_CDECL napi_define_class(
     return captureRuntimeException(env, napi_generic_failure);
   }
 
-  gcScope.flushToMarker(marker);
-
   // Separate instance properties from static properties.
   // Instance properties go on the prototype; static properties
   // go on the constructor.
   std::vector<napi_property_descriptor> staticDescs;
 
   for (size_t i = 0; i < property_count; ++i) {
-    gcScope.flushToMarker(marker);
-
     const napi_property_descriptor *p = &properties[i];
 
     if ((p->attributes & napi_static) != 0) {
@@ -654,14 +644,11 @@ napi_status NAPI_CDECL napi_define_class(
 
     // Instance property: define on the prototype.
     // Resolve the property key.
-    SymbolID propertySym{};
     if (p->utf8name != nullptr) {
-      CallResult<Handle<SymbolID>> symRes = ExecutionStatus::EXCEPTION;
-      auto internStatus = internUtf8AsSymbol(env, p->utf8name, symRes);
+      auto internStatus = internUtf8AsSymbol(env, p->utf8name, lv.propSym);
       if (internStatus != napi_ok) {
         return internStatus;
       }
-      propertySym = **symRes;
     } else {
       auto *namePhv = reinterpret_cast<PinnedHermesValue *>(p->name);
       RETURN_STATUS_IF_FALSE(
@@ -670,16 +657,16 @@ napi_status NAPI_CDECL napi_define_class(
           napi_name_expected);
 
       if (namePhv->isString()) {
-        auto symRes = runtime.getIdentifierTable().getSymbolHandleFromPrimitive(
-            runtime,
-            PseudoHandle<StringPrimitive>::create(
-                vmcast<StringPrimitive>(*namePhv)));
-        if (LLVM_UNLIKELY(symRes == ExecutionStatus::EXCEPTION)) {
+        if (LLVM_UNLIKELY(
+                runtime.getIdentifierTable().getSymbolFromPrimitive(
+                    runtime,
+                    PseudoHandle<StringPrimitive>::create(
+                        vmcast<StringPrimitive>(*namePhv)),
+                    lv.propSym) == ExecutionStatus::EXCEPTION)) {
           return captureRuntimeException(env, napi_pending_exception);
         }
-        propertySym = **symRes;
       } else {
-        propertySym = namePhv->getSymbol();
+        lv.propSym = namePhv->getSymbol();
       }
     }
 
@@ -691,21 +678,21 @@ napi_status NAPI_CDECL napi_define_class(
       if (p->getter != nullptr) {
         PseudoHandle<NativeFunction> getterFunc{};
         STATUS_CALL(createNapiNativeFunction(
-            env, p->getter, p->data, propertySym, 0, getterFunc));
-        getterHandle =
-            runtime.makeHandle<Callable>(getterFunc.getHermesValue());
+            env, p->getter, p->data, *lv.propSym, 0, getterFunc));
+        lv.getter.castAndSetHermesValue<Callable>(getterFunc.getHermesValue());
+        getterHandle = lv.getter;
       }
       if (p->setter != nullptr) {
         PseudoHandle<NativeFunction> setterFunc{};
         STATUS_CALL(createNapiNativeFunction(
-            env, p->setter, p->data, propertySym, 1, setterFunc));
-        setterHandle =
-            runtime.makeHandle<Callable>(setterFunc.getHermesValue());
+            env, p->setter, p->data, *lv.propSym, 1, setterFunc));
+        lv.setter.castAndSetHermesValue<Callable>(setterFunc.getHermesValue());
+        setterHandle = lv.setter;
       }
 
       auto accessor =
           PropertyAccessor::create(runtime, getterHandle, setterHandle);
-      auto accessorHandle = runtime.makeHandle(accessor.getHermesValue());
+      lv.accessor = std::move(accessor);
 
       DefinePropertyFlags dpf{};
       dpf.setEnumerable = 1;
@@ -718,9 +705,9 @@ napi_status NAPI_CDECL napi_define_class(
       auto propRes = JSObject::defineOwnProperty(
           lv.proto,
           runtime,
-          propertySym,
+          *lv.propSym,
           dpf,
-          accessorHandle,
+          lv.accessor,
           PropOpFlags().plusThrowOnError());
       if (LLVM_UNLIKELY(propRes == ExecutionStatus::EXCEPTION)) {
         return captureRuntimeException(env, napi_pending_exception);
@@ -730,8 +717,8 @@ napi_status NAPI_CDECL napi_define_class(
       // Method property on prototype.
       PseudoHandle<NativeFunction> methodFunc{};
       STATUS_CALL(createNapiNativeFunction(
-          env, p->method, p->data, propertySym, 0, methodFunc));
-      auto methodHandle = runtime.makeHandle(methodFunc.getHermesValue());
+          env, p->method, p->data, *lv.propSym, 0, methodFunc));
+      lv.method = std::move(methodFunc);
 
       DefinePropertyFlags dpf{};
       dpf.setEnumerable = 1;
@@ -745,9 +732,9 @@ napi_status NAPI_CDECL napi_define_class(
       auto propRes = JSObject::defineOwnProperty(
           lv.proto,
           runtime,
-          propertySym,
+          *lv.propSym,
           dpf,
-          methodHandle,
+          lv.method,
           PropOpFlags().plusThrowOnError());
       if (LLVM_UNLIKELY(propRes == ExecutionStatus::EXCEPTION)) {
         return captureRuntimeException(env, napi_pending_exception);
@@ -770,7 +757,7 @@ napi_status NAPI_CDECL napi_define_class(
       auto propRes = JSObject::defineOwnProperty(
           lv.proto,
           runtime,
-          propertySym,
+          *lv.propSym,
           dpf,
           valHandle,
           PropOpFlags().plusThrowOnError());

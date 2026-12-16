@@ -227,6 +227,41 @@ CallResult<HermesValue> StringPrimitive::createDynamicWithKnownEncoding(
   }
 }
 
+CallResult<HermesValue> StringPrimitive::createExternal(
+    Runtime &runtime,
+    UTF16Ref str) {
+  // Reject before scanning an oversized input.
+  if (LLVM_UNLIKELY(str.size() > MAX_STRING_LENGTH))
+    return runtime.raiseRangeError("String length exceeds limit");
+  return createExternal(runtime, str, isAllASCII(str));
+}
+
+CallResult<HermesValue>
+StringPrimitive::createExternal(Runtime &runtime, UTF16Ref str, bool isASCII) {
+  assert(isExternalLength(str.size()) && "length should be external");
+  // Reject before narrowing the length to uint32_t.
+  if (LLVM_UNLIKELY(str.size() > MAX_STRING_LENGTH))
+    return runtime.raiseRangeError("String length exceeds limit");
+  auto res = create(runtime, str.size(), isASCII);
+  if (LLVM_UNLIKELY(res == ExecutionStatus::EXCEPTION)) {
+    return ExecutionStatus::EXCEPTION;
+  }
+  auto *strPrim = vmcast<StringPrimitive>(*res);
+  if (isASCII) {
+#ifdef _MSC_VER
+#pragma warning(push)
+#pragma warning(disable : 4244)
+#endif
+    std::copy(str.begin(), str.end(), strPrim->castToASCIIPointerForWrite());
+#ifdef _MSC_VER
+#pragma warning(pop)
+#endif
+  } else {
+    std::copy(str.begin(), str.end(), strPrim->castToUTF16PointerForWrite());
+  }
+  return *res;
+}
+
 bool StringPrimitive::sliceEquals(
     uint32_t start,
     uint32_t length,
@@ -301,8 +336,12 @@ CallResult<HermesValue> StringPrimitive::concat(
         .getHermesValue();
   }
 
+  struct : public Locals {
+    PinnedValue<StringPrimitive> result;
+  } lv;
+  LocalsRAII lraii(runtime, &lv);
   auto builder = StringBuilder::createStringBuilder(
-      runtime, xyLen, xPtr->isASCII() && yPtr->isASCII());
+      runtime, lv.result, xyLen, xPtr->isASCII() && yPtr->isASCII());
   if (builder == ExecutionStatus::EXCEPTION) {
     return ExecutionStatus::EXCEPTION;
   }
@@ -330,8 +369,12 @@ CallResult<HermesValue> StringPrimitive::slice(
     return runtime.getCharacterString(ch).getHermesValue();
   }
 
-  auto builder =
-      StringBuilder::createStringBuilder(runtime, safeLen, str->isASCII());
+  struct : public Locals {
+    PinnedValue<StringPrimitive> result;
+  } lv;
+  LocalsRAII lraii(runtime, &lv);
+  auto builder = StringBuilder::createStringBuilder(
+      runtime, lv.result, safeLen, str->isASCII());
   if (builder == ExecutionStatus::EXCEPTION) {
     return ExecutionStatus::EXCEPTION;
   }
@@ -348,8 +391,7 @@ CallResult<HermesValue> StringPrimitive::slice(
 StringView StringPrimitive::createStringView(
     Runtime &runtime,
     Handle<StringPrimitive> self) {
-  ensureFlat(runtime, self);
-  return createStringViewMustBeFlat(self);
+  return createStringViewMustBeFlat(ensureFlat(runtime, self));
 }
 
 void StringPrimitive::appendUTF16String(

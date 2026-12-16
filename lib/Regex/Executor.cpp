@@ -14,6 +14,9 @@
 #include "llvh/Support/TrailingObjects.h"
 #include "llvh/Support/raw_ostream.h"
 
+#include <cstring>
+#include <type_traits>
+
 // This file contains the machinery for executing a regexp compiled to bytecode.
 
 namespace hermes {
@@ -224,7 +227,10 @@ class Cursor {
     if ((constraints & MatchConstraintNonASCII) &&
         (flags & constants::matchInputAllAscii))
       return false;
-    if ((constraints & MatchConstraintAnchoredAtStart) && current_ != first_)
+    // Backwards (in a lookbehind), the current position is where the
+    // constrained expression ends, not where it starts.
+    if ((constraints & MatchConstraintAnchoredAtStart) && forwards_ &&
+        current_ != first_)
       return false;
     return true;
   }
@@ -312,8 +318,9 @@ struct Context {
     /// Fields used by EnterNonGreedyLoop instruction.
     struct {
       BacktrackOp op;
-      uint32_t bodyIp; /// The IP of the loop body.
-      LoopData loopData; /// Data for the loop to set.
+      /// Index of the CodeUnit where the deferred iteration starts.
+      uint32_t iterationStart;
+      LoopData loopData; /// Data for the loop before entering the body.
       const BeginLoopInsn *loopInsn; /// The loop instruction.
     } enterNonGreedyLoop;
 
@@ -358,10 +365,10 @@ struct Context {
     /// \return an EnterNonGreedyLoop instruction.
     static BacktrackInsn makeEnterNonGreedyLoop(
         const BeginLoopInsn *loopInsn,
-        uint32_t bodyIp,
+        uint32_t iterationStart,
         LoopData loopData) {
       BacktrackInsn result = BacktrackOp::EnterNonGreedyLoop;
-      result.enterNonGreedyLoop.bodyIp = bodyIp;
+      result.enterNonGreedyLoop.iterationStart = iterationStart;
       result.enterNonGreedyLoop.loopInsn = loopInsn;
       result.enterNonGreedyLoop.loopData = loopData;
       return result;
@@ -443,13 +450,14 @@ struct Context {
   LLVM_NODISCARD
   ExecutorResult<bool> backtrack(BacktrackStack &bts, State<Traits> *s);
 
-  /// Set the state's position to the body of a non-greedy loop.
+  /// Restore \p loopData and enter the body of the non-greedy \p loop at
+  /// CodeUnit index \p iterationStart.
   /// \return RETURNED if backtracking was prepared, STACK_OVERFLOW otherwise.
   LLVM_NODISCARD
   ExecutionStatus performEnterNonGreedyLoop(
       State<Traits> *s,
       const BeginLoopInsn *loop,
-      uint32_t bodyIp,
+      uint32_t iterationStart,
       LoopData loopData,
       BacktrackStack &backtrackStack);
 
@@ -651,7 +659,7 @@ bool Context<Traits>::matchesNCharICase8(
   Cursor<Traits> &c = s.cursor_;
   auto insnCharPtr = reinterpret_cast<const char *>(insn + 1);
   auto charCount = insn->charCount;
-  bool unicode = syntaxFlags_.unicode;
+  bool unicode = syntaxFlags_.hasEitherUnicodeFlag();
   for (int idx = 0; idx < charCount; idx++) {
     auto c1 = c.consume();
     char instC = insnCharPtr[idx];
@@ -675,7 +683,7 @@ bool matchBackRef(
     Cursor<Traits> &c,
     bool icase) {
   // TODO: this can be optimized by hoisting the branches out of the loop.
-  bool unicode = ctx.syntaxFlags_.unicode;
+  bool unicode = ctx.syntaxFlags_.hasEitherUnicodeFlag();
   auto capturedStart = ctx.first_ + cr.start;
   auto capturedEnd = ctx.first_ + cr.end;
   Cursor<Traits> cursor2(
@@ -726,34 +734,15 @@ bool bracketMatchesChar(
     const BracketRange32 *ranges,
     typename Traits::CodePoint ch,
     bool icase) {
-  const auto &traits = ctx.traits_;
-  // Note that if the bracket is negated /[^abc]/, we want to return true if we
-  // do not match, false if we do. Implement this by xor with the negate flag.
-
-  // Check character classes.
-  // When both ignoreCase and unicode are set (/iu), canonicalize the character
-  // before testing, because per ES spec 22.2.2.9.2 (WordCharacters), \w with
-  // /iu must match any character whose canonical form is a word character
-  // (e.g. U+212A KELVIN SIGN canonicalizes to 'k').
-  if (insn->positiveCharClasses || insn->negativeCharClasses) {
-    auto testCh =
-        icase && ctx.syntaxFlags_.unicode ? Traits::canonicalize(ch, true) : ch;
-    for (auto charClass :
-         {CharacterClass::Digits,
-          CharacterClass::Spaces,
-          CharacterClass::Words}) {
-      if ((insn->positiveCharClasses & charClass) &&
-          traits.characterHasType(testCh, charClass))
-        return true ^ insn->negate;
-      if ((insn->negativeCharClasses & charClass) &&
-          !traits.characterHasType(testCh, charClass))
-        return true ^ insn->negate;
-    }
-  }
-
-  bool contained =
-      traits.rangesContain(llvh::makeArrayRef(ranges, insn->rangeCount), ch);
-  return contained ^ insn->negate;
+  return bracketMatchesCodePoint(
+      ctx.traits_,
+      insn->positiveCharClasses,
+      insn->negativeCharClasses,
+      insn->negate,
+      llvh::makeArrayRef(ranges, insn->rangeCount),
+      ch,
+      icase,
+      ctx.syntaxFlags_.hasEitherUnicodeFlag());
 }
 
 template <class Traits>
@@ -787,16 +776,19 @@ template <class Traits>
 ExecutionStatus Context<Traits>::performEnterNonGreedyLoop(
     State<Traits> *s,
     const BeginLoopInsn *loop,
-    uint32_t bodyIp,
+    uint32_t iterationStart,
     LoopData loopData,
     BacktrackStack &backtrackStack) {
   assert(loop->opcode == Opcode::BeginLoop && "Not a BeginLoopInsn");
+  // prepareToEnterLoopBody() records this value, so backtracking out of the
+  // body restores the iteration that preceded it.
   s->getLoop(loop->loopId) = loopData;
 
-  // Set the IP and input position, and initialize the state for entering the
-  // loop.
-  s->ip_ = bodyIp;
-  s->cursor_.setCurrentPointer(first_ + loopData.entryPosition);
+  // Set the IP to the loop body and the input position, and initialize the
+  // state for entering the loop.
+  const uint8_t *bytecode = &bytecodeStream_[sizeof(RegexBytecodeHeader)];
+  s->ip_ = reinterpret_cast<const uint8_t *>(loop + 1) - bytecode;
+  s->cursor_.setCurrentPointer(first_ + iterationStart);
   return prepareToEnterLoopBody(s, loop, backtrackStack);
 }
 
@@ -828,7 +820,7 @@ ExecutorResult<bool> Context<Traits>::backtrack(
         auto fields = binsn.enterNonGreedyLoop;
         bts.pop_back();
         auto res = performEnterNonGreedyLoop(
-            s, fields.loopInsn, fields.bodyIp, fields.loopData, bts);
+            s, fields.loopInsn, fields.iterationStart, fields.loopData, bts);
         if (res != ExecutionStatus::RETURNED) {
           return res;
         }
@@ -892,15 +884,15 @@ bool Context<Traits>::matchWidth1(const Insn *base, CodeUnit c) const {
     case Width1Opcode::MatchCharICase8: {
       const auto *insn = llvh::cast<MatchCharICase8Insn>(base);
       return c == (CodePoint)insn->c ||
-          (CodePoint)traits_.canonicalize(c, syntaxFlags_.unicode) ==
-          (CodePoint)insn->c;
+          (CodePoint)traits_.canonicalize(
+              c, syntaxFlags_.hasEitherUnicodeFlag()) == (CodePoint)insn->c;
     }
 
     case Width1Opcode::MatchCharICase16: {
       const auto *insn = llvh::cast<MatchCharICase16Insn>(base);
       return c == insn->c ||
-          (char32_t)traits_.canonicalize(c, syntaxFlags_.unicode) ==
-          (char32_t)insn->c;
+          (char32_t)traits_.canonicalize(
+              c, syntaxFlags_.hasEitherUnicodeFlag()) == (char32_t)insn->c;
     }
 
     case Width1Opcode::MatchAny:
@@ -912,7 +904,7 @@ bool Context<Traits>::matchWidth1(const Insn *base, CodeUnit c) const {
     case Width1Opcode::Bracket: {
       // BracketInsn is followed by a list of BracketRange32s.
       assert(
-          !(syntaxFlags_.unicode) &&
+          !(syntaxFlags_.hasEitherUnicodeFlag()) &&
           "Unicode should not be set for Width 1 brackets");
       const BracketInsn *insn = llvh::cast<BracketInsn>(base);
       const BracketRange32 *ranges =
@@ -922,7 +914,7 @@ bool Context<Traits>::matchWidth1(const Insn *base, CodeUnit c) const {
 
     case Width1Opcode::BracketICase: {
       assert(
-          !(syntaxFlags_.unicode) &&
+          !(syntaxFlags_.hasEitherUnicodeFlag()) &&
           "Unicode should not be set for Width 1 brackets");
       const BracketICaseInsn *insn = llvh::cast<BracketICaseInsn>(base);
       const BracketRange32 *ranges =
@@ -1043,7 +1035,8 @@ inline size_t Context<Traits>::advanceStringIndex(
   }
   // "If unicode is false, return index+1."
   // "If index+1 >= length, return index+1."
-  if (LLVM_LIKELY(!(syntaxFlags_.unicode)) || (index + 1 >= length))
+  if (LLVM_LIKELY(!(syntaxFlags_.hasEitherUnicodeFlag())) ||
+      (index + 1 >= length))
     return index + 1;
 
   // Let first be the code unit value at index index in S
@@ -1058,6 +1051,50 @@ inline size_t Context<Traits>::advanceStringIndex(
   }
   // Return index+2.
   return index + 2;
+}
+
+/// The number of consecutive attempted start positions that pass the start
+/// filter after which a search stops consulting it. Dropping the filter
+/// only adds positions to try, so the search still finds the same match.
+static constexpr unsigned kMaxStartFilterPasses = 16;
+
+/// \return whether the code unit \p cu can begin a match according to the
+/// start filter of \p header. A unit >= 0x80 passes iff StartFilterNonASCII
+/// is set. The char path is not always 7-bit: the VM passes only ASCII
+/// strings, but other callers of searchWithBytecode(const char *) pass
+/// UTF-8 bytes, which are then units >= 0x80 like any other.
+template <typename CU>
+static inline bool startUnitPasses(const RegexBytecodeHeader &header, CU cu) {
+  const uint32_t u = static_cast<typename std::make_unsigned<CU>::type>(cu);
+  return u >= 0x80 ? (header.startFlags & StartFilterNonASCII) != 0
+                   : startSetHasASCII(header, u);
+}
+
+/// \return the first index i in [\p from, \p length) such that the code
+/// unit \p start[i] can begin a match according to the start filter of
+/// \p header (see startUnitPasses()), or \p length if there is none.
+template <typename CU>
+static inline size_t findStartCandidate(
+    const RegexBytecodeHeader &header,
+    const CU *start,
+    size_t from,
+    size_t length) {
+  if (from >= length)
+    return length;
+  if constexpr (sizeof(CU) == 1) {
+    // With one ASCII member and no unit >= 0x80, a byte search finds it.
+    if ((header.startFlags & (StartFilterSingleChar | StartFilterNonASCII)) ==
+        StartFilterSingleChar) {
+      const void *found =
+          std::memchr(start + from, header.startChar, length - from);
+      return found ? static_cast<const CU *>(found) - start : length;
+    }
+  }
+  for (size_t i = from; i < length; ++i) {
+    if (startUnitPasses(header, start[i]))
+      return i;
+  }
+  return length;
 }
 
 template <class Traits>
@@ -1085,6 +1122,22 @@ auto Context<Traits>::match(State<Traits> *s, bool onlyAtStart)
   // Note that we do want to check the empty range at the end, so add one to
   // charsToRight.
   const size_t locsToCheckCount = onlyAtStart ? 1 : 1 + charsToRight;
+
+  // The start-position filter. Only a search that tries several positions
+  // uses it: sticky and anchored searches and every lookaround recursion
+  // (which may run a backwards cursor) pass onlyAtStart.
+  // startFilterPasses counts the consecutive attempted positions whose unit
+  // passed the filter. The filter is in use while it is below
+  // kMaxStartFilterPasses: past that, the filter is not paying for itself
+  // and is dropped for the rest of this search. One variable holds both, to
+  // keep register pressure off the matching loop below.
+  const auto *header =
+      reinterpret_cast<const RegexBytecodeHeader *>(bytecodeStream_.data());
+  unsigned startFilterPasses = !onlyAtStart &&
+          (header->startFlags & StartFilterPresent) &&
+          !(flags_ & constants::matchNoStartFilter)
+      ? 0
+      : kMaxStartFilterPasses;
 
   // If we are tracking backwards, we should only ever have one potential match
   // location. This is because advanceStringIndex only ever tracks forwards.
@@ -1115,6 +1168,25 @@ auto Context<Traits>::match(State<Traits> *s, bool onlyAtStart)
 
   for (size_t locIndex = 0; locIndex < locsToCheckCount;
        locIndex = advanceStringIndex(startLoc, locIndex, charsToRight)) {
+    if (startFilterPasses < kMaxStartFilterPasses) {
+      // A filtered regex cannot match the empty string, so the position at
+      // the end of the input needs no attempt.
+      if (LLVM_UNLIKELY(locIndex >= charsToRight))
+        return nullptr;
+      if (startUnitPasses(*header, startLoc[locIndex])) {
+        ++startFilterPasses;
+      } else {
+        // Skip to the next position whose unit can begin a match. Under /u,
+        // every non-ASCII unit is treated alike, so the scan stops on a high
+        // surrogate before its low surrogate, and advanceStringIndex then
+        // steps over the pair.
+        startFilterPasses = 0;
+        locIndex =
+            findStartCandidate(*header, startLoc, locIndex + 1, charsToRight);
+        if (locIndex >= charsToRight)
+          return nullptr;
+      }
+    }
     const CodeUnit *potentialMatchLocation = startLoc + locIndex;
     c.setCurrentPointer(potentialMatchLocation);
     s->ip_ = startIp;
@@ -1194,7 +1266,9 @@ auto Context<Traits>::match(State<Traits> *s, bool onlyAtStart)
 
         case Opcode::U16MatchChar32: {
           const auto *insn = llvh::cast<U16MatchChar32Insn>(base);
-          if (c.atEnd() || c.consumeUTF16() != (CodePoint)insn->c)
+          // Compare as uint32_t: casting the operand to CodePoint would
+          // truncate it to a byte in the char executor.
+          if (c.atEnd() || (uint32_t)c.consumeUTF16() != insn->c)
             BACKTRACK();
           s->ip_ += sizeof(U16MatchChar32Insn);
           break;
@@ -1220,10 +1294,12 @@ auto Context<Traits>::match(State<Traits> *s, bool onlyAtStart)
           const auto *insn = llvh::cast<U16MatchCharICase32Insn>(base);
           bool matched = false;
           if (!c.atEnd()) {
-            CodePoint cp = c.consumeUTF16();
+            // Compare as uint32_t so a wide operand is not truncated to
+            // CodePoint (a byte in the char executor).
+            uint32_t cp = c.consumeUTF16();
             matched =
-                (cp == (CodePoint)insn->c ||
-                 traits_.canonicalize(cp, true) == (CodePoint)insn->c);
+                (cp == insn->c ||
+                 (uint32_t)traits_.canonicalize(cp, true) == insn->c);
           }
           if (!matched)
             BACKTRACK();
@@ -1333,7 +1409,7 @@ auto Context<Traits>::match(State<Traits> *s, bool onlyAtStart)
 
         case Opcode::WordBoundaryICase: {
           const auto *insn = llvh::cast<WordBoundaryICaseInsn>(base);
-          bool unicode = syntaxFlags_.unicode;
+          bool unicode = syntaxFlags_.hasEitherUnicodeFlag();
           if (matchesWordBoundary(c, insn->invert, [&](auto ch) {
                 return traits_.characterHasType(ch, CharacterClass::Words) ||
                     traits_.characterHasType(
@@ -1483,7 +1559,18 @@ auto Context<Traits>::match(State<Traits> *s, bool onlyAtStart)
           // Here we are entering a loop from outside, not jumping back into
           // it.
           const BeginLoopInsn *loop = llvh::cast<BeginLoopInsn>(base);
-          s->getLoop(loop->loopId).iterations = 0;
+          LoopData &loopData = s->getLoop(loop->loopId);
+          // A loop nested in another loop is entered again on each outer
+          // iteration, and backtracking may resume inside an earlier entry,
+          // which needs its iteration count back.
+          if (loopData.iterations != 0) {
+            auto res = pushBacktrack(
+                backtrackStack,
+                BacktrackInsn::makeSetLoopData(loop->loopId, loopData));
+            if (res != ExecutionStatus::RETURNED)
+              return res;
+          }
+          loopData.iterations = 0;
           // Check to see if the loop body is viable. If not, and the loop has
           // a nonzero minimum iteration, then we know we won't match and we
           // can reject the state. If it does have a minimum iteration, we can
@@ -1539,12 +1626,13 @@ auto Context<Traits>::match(State<Traits> *s, bool onlyAtStart)
             // should continue or exit.
             assert(iteration >= loop->min && iteration < loop->max);
             if (!loop->greedy) {
-              // Backtrack by entering this non-greedy loop.
-              loopData.entryPosition = c.offsetFromLeft();
+              // Backtrack by entering this non-greedy loop. Leave loopData
+              // alone: backtracking may still resume inside the iteration
+              // that just finished, which needs its own entry position.
               auto res = pushBacktrack(
                   backtrackStack,
                   BacktrackInsn::makeEnterNonGreedyLoop(
-                      loop, loopTakenIp, loopData));
+                      loop, c.offsetFromLeft(), loopData));
               if (res != ExecutionStatus::RETURNED) {
                 return res;
               }

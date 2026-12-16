@@ -24,18 +24,40 @@ namespace {
 using HiddenClassTest = LargeHeapRuntimeTestFixture;
 
 TEST_F(HiddenClassTest, SmokeTest) {
-  GCScope gcScope{runtime, "HiddenClassTest.SmokeTest", 48};
+  struct : public Locals {
+    PinnedValue<SymbolID> aHnd;
+    PinnedValue<SymbolID> bHnd;
+    PinnedValue<SymbolID> cHnd;
+    PinnedValue<SymbolID> dHnd;
+    PinnedValue<HiddenClass> addRes;
+    PinnedValue<HiddenClass> addRes2;
+    PinnedValue<HiddenClass> addRes3;
+    PinnedValue<HiddenClass> addRes4;
+    PinnedValue<HiddenClass> addRes5;
+    PinnedValue<HiddenClass> addRes6;
+    PinnedValue<HiddenClass> addRes7;
+    PinnedValue<HiddenClass> addRes8;
+    PinnedValue<HiddenClass> addRes9;
+    PinnedValue<HiddenClass> addRes10;
+    PinnedValue<HiddenClass> xSlot;
+    PinnedValue<HiddenClass> ySlot;
+    PinnedValue<HiddenClass> zSlot;
+    PinnedValue<HiddenClass> rootHnd;
+    PinnedValue<HiddenClass> newClz;
+    PinnedValue<HiddenClass> newClz2;
+    PinnedValue<HiddenClass> y1;
+    PinnedValue<HiddenClass> y2;
+    PinnedValue<HiddenClass> y3;
+    PinnedValue<HiddenClass> x1;
+  } lv;
+  LocalsRAII lraii_lv(runtime, &lv);
 
   runtime.collect("test");
 
-  auto aHnd = *runtime.getIdentifierTable().getSymbolHandle(
-      runtime, createUTF16Ref(u"a"));
-  auto bHnd = *runtime.getIdentifierTable().getSymbolHandle(
-      runtime, createUTF16Ref(u"b"));
-  auto cHnd = *runtime.getIdentifierTable().getSymbolHandle(
-      runtime, createUTF16Ref(u"c"));
-  auto dHnd = *runtime.getIdentifierTable().getSymbolHandle(
-      runtime, createUTF16Ref(u"d"));
+  auto aHnd = *getSymbolHandleForTest(runtime, createUTF16Ref(u"a"), lv.aHnd);
+  auto bHnd = *getSymbolHandleForTest(runtime, createUTF16Ref(u"b"), lv.bHnd);
+  auto cHnd = *getSymbolHandleForTest(runtime, createUTF16Ref(u"c"), lv.cHnd);
+  auto dHnd = *getSymbolHandleForTest(runtime, createUTF16Ref(u"d"), lv.dHnd);
 
   // We will simulate and verify the following property operations, starting
   // from the same root.
@@ -48,15 +70,16 @@ TEST_F(HiddenClassTest, SmokeTest) {
   /// read-only z.b
   /// all-read-only y twice
 
-  MutableHandle<HiddenClass> x{runtime};
-  MutableHandle<HiddenClass> y{runtime};
-  MutableHandle<HiddenClass> y1{runtime};
-  MutableHandle<HiddenClass> y2{runtime};
-  MutableHandle<HiddenClass> y3{runtime};
-  MutableHandle<HiddenClass> z{runtime};
+  MutableHandle<HiddenClass> x{lv.xSlot};
+  MutableHandle<HiddenClass> y{lv.ySlot};
+  MutableHandle<HiddenClass> y1{lv.y1};
+  MutableHandle<HiddenClass> y2{lv.y2};
+  MutableHandle<HiddenClass> y3{lv.y3};
+  MutableHandle<HiddenClass> z{lv.zSlot};
 
-  auto rootHnd = runtime.makeHandle<HiddenClass>(HiddenClass::createRoot(
-      runtime, Runtime::makeNullHandle<JSObject>(), ClassFlags{}));
+  lv.rootHnd = HiddenClass::createRoot(
+      runtime, Runtime::makeNullHandle<JSObject>(), ClassFlags{});
+  Handle<HiddenClass> rootHnd = lv.rootHnd;
 
   ASSERT_EQ(0u, rootHnd->getNumProperties());
   ASSERT_FALSE(rootHnd->isDictionary());
@@ -67,8 +90,12 @@ TEST_F(HiddenClassTest, SmokeTest) {
   x = *rootHnd;
   {
     // x.a
-    auto addRes = HiddenClass::addProperty(
-        x, runtime, *aHnd, PropertyFlags::defaultNewNamedPropertyFlags());
+    auto addRes = addPropertyForTest(
+        x,
+        runtime,
+        *aHnd,
+        PropertyFlags::defaultNewNamedPropertyFlags(),
+        lv.addRes);
     ASSERT_RETURNED(addRes);
     ASSERT_EQ(0u, addRes->second);
     ASSERT_NE(*rootHnd, *addRes->first);
@@ -76,8 +103,12 @@ TEST_F(HiddenClassTest, SmokeTest) {
   }
   {
     // x.b
-    auto addRes = HiddenClass::addProperty(
-        x, runtime, *bHnd, PropertyFlags::defaultNewNamedPropertyFlags());
+    auto addRes = addPropertyForTest(
+        x,
+        runtime,
+        *bHnd,
+        PropertyFlags::defaultNewNamedPropertyFlags(),
+        lv.addRes2);
     ASSERT_RETURNED(addRes);
     ASSERT_EQ(1u, addRes->second);
     ASSERT_NE(*x, *addRes->first);
@@ -87,16 +118,24 @@ TEST_F(HiddenClassTest, SmokeTest) {
   y = *rootHnd;
   {
     // y.a
-    auto addRes = HiddenClass::addProperty(
-        y, runtime, *aHnd, PropertyFlags::defaultNewNamedPropertyFlags());
+    auto addRes = addPropertyForTest(
+        y,
+        runtime,
+        *aHnd,
+        PropertyFlags::defaultNewNamedPropertyFlags(),
+        lv.addRes3);
     ASSERT_RETURNED(addRes);
     ASSERT_EQ(0u, addRes->second);
     y = *addRes->first;
   }
   {
     // y.b
-    auto addRes = HiddenClass::addProperty(
-        y, runtime, *bHnd, PropertyFlags::defaultNewNamedPropertyFlags());
+    auto addRes = addPropertyForTest(
+        y,
+        runtime,
+        *bHnd,
+        PropertyFlags::defaultNewNamedPropertyFlags(),
+        lv.addRes4);
     ASSERT_RETURNED(addRes);
     ASSERT_EQ(1u, addRes->second);
     y = *addRes->first;
@@ -104,8 +143,12 @@ TEST_F(HiddenClassTest, SmokeTest) {
   }
   {
     // x.c
-    auto addRes = HiddenClass::addProperty(
-        x, runtime, *cHnd, PropertyFlags::defaultNewNamedPropertyFlags());
+    auto addRes = addPropertyForTest(
+        x,
+        runtime,
+        *cHnd,
+        PropertyFlags::defaultNewNamedPropertyFlags(),
+        lv.addRes5);
     ASSERT_RETURNED(addRes);
     ASSERT_EQ(2u, addRes->second);
     ASSERT_NE(*x, *addRes->first);
@@ -116,8 +159,12 @@ TEST_F(HiddenClassTest, SmokeTest) {
   }
   {
     // y.d
-    auto addRes = HiddenClass::addProperty(
-        y, runtime, *dHnd, PropertyFlags::defaultNewNamedPropertyFlags());
+    auto addRes = addPropertyForTest(
+        y,
+        runtime,
+        *dHnd,
+        PropertyFlags::defaultNewNamedPropertyFlags(),
+        lv.addRes6);
     ASSERT_RETURNED(addRes);
     ASSERT_EQ(2u, addRes->second);
     y = *addRes->first;
@@ -151,7 +198,8 @@ TEST_F(HiddenClassTest, SmokeTest) {
     ASSERT_TRUE(desc.flags.writable);
 
     desc.flags.writable = false;
-    auto newClz = HiddenClass::updateProperty(x, runtime, *found, desc.flags);
+    lv.newClz = HiddenClass::updateProperty(x, runtime, *found, desc.flags);
+    Handle<HiddenClass> newClz = lv.newClz;
     ASSERT_NE(*x, *newClz);
     ASSERT_EQ(x->getNumProperties(), newClz->getNumProperties());
     x = *newClz;
@@ -166,24 +214,36 @@ TEST_F(HiddenClassTest, SmokeTest) {
   z = *rootHnd;
   {
     // z.a
-    auto addRes = HiddenClass::addProperty(
-        z, runtime, *aHnd, PropertyFlags::defaultNewNamedPropertyFlags());
+    auto addRes = addPropertyForTest(
+        z,
+        runtime,
+        *aHnd,
+        PropertyFlags::defaultNewNamedPropertyFlags(),
+        lv.addRes7);
     ASSERT_RETURNED(addRes);
     ASSERT_EQ(0u, addRes->second);
     z = *addRes->first;
   }
   {
     // z.b
-    auto addRes = HiddenClass::addProperty(
-        z, runtime, *bHnd, PropertyFlags::defaultNewNamedPropertyFlags());
+    auto addRes = addPropertyForTest(
+        z,
+        runtime,
+        *bHnd,
+        PropertyFlags::defaultNewNamedPropertyFlags(),
+        lv.addRes8);
     ASSERT_RETURNED(addRes);
     ASSERT_EQ(1u, addRes->second);
     z = *addRes->first;
   }
   {
     // z.c
-    auto addRes = HiddenClass::addProperty(
-        z, runtime, *cHnd, PropertyFlags::defaultNewNamedPropertyFlags());
+    auto addRes = addPropertyForTest(
+        z,
+        runtime,
+        *cHnd,
+        PropertyFlags::defaultNewNamedPropertyFlags(),
+        lv.addRes9);
     ASSERT_RETURNED(addRes);
     ASSERT_EQ(2u, addRes->second);
     z = *addRes->first;
@@ -197,7 +257,8 @@ TEST_F(HiddenClassTest, SmokeTest) {
     ASSERT_TRUE(desc.flags.writable);
 
     desc.flags.writable = false;
-    auto newClz = HiddenClass::updateProperty(z, runtime, *found, desc.flags);
+    lv.newClz2 = HiddenClass::updateProperty(z, runtime, *found, desc.flags);
+    Handle<HiddenClass> newClz = lv.newClz2;
     ASSERT_NE(*z, *newClz);
     ASSERT_EQ(z->getNumProperties(), newClz->getNumProperties());
     z = *newClz;
@@ -210,10 +271,10 @@ TEST_F(HiddenClassTest, SmokeTest) {
     ASSERT_EQ(*x, *z);
   }
 
-  y1 = HiddenClass::freeze(y, runtime);
-  y2 = HiddenClass::freeze(y, runtime);
+  lv.y1 = HiddenClass::freeze(y, runtime);
+  lv.y2 = HiddenClass::freeze(y, runtime);
   ASSERT_EQ(*y1, *y2);
-  y3 = HiddenClass::freeze(y1, runtime);
+  lv.y3 = HiddenClass::freeze(y1, runtime);
   ASSERT_EQ(*y1, *y3);
 
   // Turn x into a dictionary by erasing x.a
@@ -223,7 +284,8 @@ TEST_F(HiddenClassTest, SmokeTest) {
     ASSERT_TRUE(found);
     ASSERT_EQ(0u, desc.slot);
 
-    auto x1 = HiddenClass::deleteProperty(x, runtime, *found);
+    lv.x1 = HiddenClass::deleteProperty(x, runtime, *found);
+    Handle<HiddenClass> x1 = lv.x1;
     ASSERT_NE(*x, *x1);
     ASSERT_FALSE(x->isDictionary());
     ASSERT_TRUE(x1->isDictionary());
@@ -237,8 +299,12 @@ TEST_F(HiddenClassTest, SmokeTest) {
 
   {
     // x.a (again)
-    auto addRes = HiddenClass::addProperty(
-        x, runtime, *aHnd, PropertyFlags::defaultNewNamedPropertyFlags());
+    auto addRes = addPropertyForTest(
+        x,
+        runtime,
+        *aHnd,
+        PropertyFlags::defaultNewNamedPropertyFlags(),
+        lv.addRes10);
     ASSERT_RETURNED(addRes);
     ASSERT_EQ(0u, addRes->second);
     ASSERT_EQ(*x, *addRes->first);
@@ -247,16 +313,28 @@ TEST_F(HiddenClassTest, SmokeTest) {
 }
 
 TEST_F(HiddenClassTest, AccessorsTest) {
-  GCScope gcScope{runtime, "HiddenClassTest.SmokeTest", 48};
+  struct : public Locals {
+    PinnedValue<SymbolID> aSym;
+    PinnedValue<SymbolID> bSym;
+    PinnedValue<SymbolID> cSym;
+    PinnedValue<SymbolID> dSym;
+    PinnedValue<HiddenClass> addRes;
+    PinnedValue<HiddenClass> addRes2;
+    PinnedValue<HiddenClass> addRes3;
+    PinnedValue<HiddenClass> addRes4;
+    PinnedValue<HiddenClass> addRes5;
+    PinnedValue<HiddenClass> addRes6;
+    PinnedValue<HiddenClass> addRes7;
+    PinnedValue<HiddenClass> xSlot;
+    PinnedValue<HiddenClass> ySlot;
+    PinnedValue<HiddenClass> rootCls;
+  } lv;
+  LocalsRAII lraii_lv(runtime, &lv);
   runtime.collect("test");
-  auto aSym = *runtime.getIdentifierTable().getSymbolHandle(
-      runtime, createUTF16Ref(u"a"));
-  auto bSym = *runtime.getIdentifierTable().getSymbolHandle(
-      runtime, createUTF16Ref(u"b"));
-  auto cSym = *runtime.getIdentifierTable().getSymbolHandle(
-      runtime, createUTF16Ref(u"c"));
-  auto dSym = *runtime.getIdentifierTable().getSymbolHandle(
-      runtime, createUTF16Ref(u"d"));
+  auto aSym = *getSymbolHandleForTest(runtime, createUTF16Ref(u"a"), lv.aSym);
+  auto bSym = *getSymbolHandleForTest(runtime, createUTF16Ref(u"b"), lv.bSym);
+  auto cSym = *getSymbolHandleForTest(runtime, createUTF16Ref(u"c"), lv.cSym);
+  auto dSym = *getSymbolHandleForTest(runtime, createUTF16Ref(u"d"), lv.dSym);
   auto defaultFlags = PropertyFlags::defaultNewNamedPropertyFlags();
   auto accessorFlags = PropertyFlags::defaultNewNamedPropertyFlags();
   accessorFlags.accessor = true;
@@ -266,11 +344,12 @@ TEST_F(HiddenClassTest, AccessorsTest) {
   /// x.a, x.b, x.c accessor, x.d
   /// y.a accessor, y.b, delete y.a, y.c
 
-  MutableHandle<HiddenClass> x{runtime};
-  MutableHandle<HiddenClass> y{runtime};
+  MutableHandle<HiddenClass> x{lv.xSlot};
+  MutableHandle<HiddenClass> y{lv.ySlot};
 
-  auto rootCls = runtime.makeHandle<HiddenClass>(HiddenClass::createRoot(
-      runtime, Runtime::makeNullHandle<JSObject>(), ClassFlags{}));
+  lv.rootCls = HiddenClass::createRoot(
+      runtime, Runtime::makeNullHandle<JSObject>(), ClassFlags{});
+  Handle<HiddenClass> rootCls = lv.rootCls;
 
   ASSERT_FALSE(rootCls->getMayHaveAccessor());
 
@@ -278,25 +357,29 @@ TEST_F(HiddenClassTest, AccessorsTest) {
   x = *rootCls;
   {
     // x.a
-    auto addRes = HiddenClass::addProperty(x, runtime, *aSym, defaultFlags);
+    auto addRes =
+        addPropertyForTest(x, runtime, *aSym, defaultFlags, lv.addRes);
     x = *addRes->first;
     ASSERT_FALSE(x->getMayHaveAccessor());
   }
   {
     // x.b
-    auto addRes = HiddenClass::addProperty(x, runtime, *bSym, defaultFlags);
+    auto addRes =
+        addPropertyForTest(x, runtime, *bSym, defaultFlags, lv.addRes2);
     x = *addRes->first;
     ASSERT_FALSE(x->getMayHaveAccessor());
   }
   {
     // x.c accessor
-    auto addRes = HiddenClass::addProperty(x, runtime, *cSym, accessorFlags);
+    auto addRes =
+        addPropertyForTest(x, runtime, *cSym, accessorFlags, lv.addRes3);
     x = *addRes->first;
     ASSERT_TRUE(x->getMayHaveAccessor());
   }
   {
     // x.d
-    auto addRes = HiddenClass::addProperty(x, runtime, *dSym, defaultFlags);
+    auto addRes =
+        addPropertyForTest(x, runtime, *dSym, defaultFlags, lv.addRes4);
     x = *addRes->first;
     // Since there may be an accessor in the chain, we must still return
     // true.
@@ -307,13 +390,15 @@ TEST_F(HiddenClassTest, AccessorsTest) {
   y = *rootCls;
   {
     // y.a
-    auto addRes = HiddenClass::addProperty(y, runtime, *aSym, accessorFlags);
+    auto addRes =
+        addPropertyForTest(y, runtime, *aSym, accessorFlags, lv.addRes5);
     y = *addRes->first;
     ASSERT_TRUE(y->getMayHaveAccessor());
   }
   {
     // y.b
-    auto addRes = HiddenClass::addProperty(y, runtime, *bSym, defaultFlags);
+    auto addRes =
+        addPropertyForTest(y, runtime, *bSym, defaultFlags, lv.addRes6);
     y = *addRes->first;
     ASSERT_TRUE(y->getMayHaveAccessor());
   }
@@ -328,7 +413,8 @@ TEST_F(HiddenClassTest, AccessorsTest) {
   }
   {
     // y.d
-    auto addRes = HiddenClass::addProperty(y, runtime, *cSym, defaultFlags);
+    auto addRes =
+        addPropertyForTest(y, runtime, *cSym, defaultFlags, lv.addRes7);
     y = *addRes->first;
     // Since there may still be an accessor in the chain, we must still return
     // true.
@@ -336,46 +422,162 @@ TEST_F(HiddenClassTest, AccessorsTest) {
   }
 }
 
-TEST_F(HiddenClassTest, UpdatePropertyFlagsWithoutTransitionsTest) {
-  GCScope gcScope{
-      runtime, "HiddenClassTest.UpdatePropertyFlagsWithoutTransitionsTest", 48};
+/// findPropertyNoAlloc() on classes without a property map, below a flags
+/// transition of the property looked up: the slot must come from the class
+/// that added the property, the flags from the newest flags transition.
+TEST_F(HiddenClassTest, FindPropertyNoAllocFlagsTransitionTest) {
+  struct : public Locals {
+    PinnedValue<SymbolID> aHnd;
+    PinnedValue<SymbolID> bHnd;
+    PinnedValue<SymbolID> cHnd;
+    PinnedValue<SymbolID> dHnd;
+    PinnedValue<SymbolID> eHnd;
+    PinnedValue<HiddenClass> clazzSlot;
+    PinnedValue<HiddenClass> cClass;
+    PinnedValue<HiddenClass> flagsClass;
+    PinnedValue<HiddenClass> dClass;
+  } lv;
+  LocalsRAII lraii_lv(runtime, &lv);
 
+  auto aHnd = *getSymbolHandleForTest(runtime, createUTF16Ref(u"a"), lv.aHnd);
+  auto bHnd = *getSymbolHandleForTest(runtime, createUTF16Ref(u"b"), lv.bHnd);
+  auto cHnd = *getSymbolHandleForTest(runtime, createUTF16Ref(u"c"), lv.cHnd);
+  auto dHnd = *getSymbolHandleForTest(runtime, createUTF16Ref(u"d"), lv.dHnd);
+  auto eHnd = *getSymbolHandleForTest(runtime, createUTF16Ref(u"e"), lv.eHnd);
+
+  MutableHandle<HiddenClass> clazz{lv.clazzSlot};
+  clazz = HiddenClass::createRoot(
+      runtime, Runtime::makeNullHandle<JSObject>(), ClassFlags{});
+  auto add = [this, &clazz](Handle<SymbolID> name) {
+    auto addRes = addPropertyForTest(
+        clazz,
+        runtime,
+        *name,
+        PropertyFlags::defaultNewNamedPropertyFlags(),
+        clazz);
+    ASSERT_RETURNED(addRes);
+  };
+  // Make the existing property \p name non-writable, then non-enumerable:
+  // two flags transitions.
+  auto update = [this, &clazz](Handle<SymbolID> name) {
+    NamedPropertyDescriptor desc;
+    auto found = HiddenClass::findProperty(clazz, runtime, *name, desc);
+    ASSERT_TRUE(found);
+    desc.flags.writable = false;
+    clazz =
+        HiddenClass::updateProperty(clazz, runtime, *found, desc.flags).get();
+    found = HiddenClass::findProperty(clazz, runtime, *name, desc);
+    ASSERT_TRUE(found);
+    desc.flags.enumerable = false;
+    clazz =
+        HiddenClass::updateProperty(clazz, runtime, *found, desc.flags).get();
+  };
+
+  // {a, b, c}, then b's flags change twice. b keeps slot 1, while the
+  // transition classes for b have three properties.
+  add(aHnd);
+  add(bHnd);
+  add(cHnd);
+  lv.cClass = *clazz;
+  Handle<HiddenClass> cClass = lv.cClass;
+  update(bHnd);
+  lv.flagsClass = *clazz;
+  Handle<HiddenClass> flagsClass = lv.flagsClass;
+  // Adding d moves the map from flagsClass to the new class, and adding e
+  // moves it on again, so neither flagsClass nor dClass has a map.
+  add(dHnd);
+  lv.dClass = *clazz;
+  Handle<HiddenClass> dClass = lv.dClass;
+  add(eHnd);
+
+  for (Handle<HiddenClass> start : {flagsClass, dClass}) {
+    auto desc = HiddenClass::findPropertyNoAlloc(*start, runtime, *bHnd);
+    ASSERT_TRUE(desc.hasValue());
+    EXPECT_EQ(1u, desc->slot);
+    EXPECT_FALSE(desc->flags.writable);
+    EXPECT_FALSE(desc->flags.enumerable);
+    EXPECT_FALSE(desc->flags.flagsTransition);
+  }
+  // findProperty() rebuilds a map on cClass, which predates the flags
+  // transitions. The walk from flagsClass then takes b's slot from that map,
+  // and the newest flags must still replace the map's stale ones.
+  {
+    NamedPropertyDescriptor cDesc;
+    ASSERT_TRUE(HiddenClass::findProperty(cClass, runtime, *bHnd, cDesc));
+    ASSERT_TRUE(cDesc.flags.writable);
+    auto desc = HiddenClass::findPropertyNoAlloc(*flagsClass, runtime, *bHnd);
+    ASSERT_TRUE(desc.hasValue());
+    EXPECT_EQ(1u, desc->slot);
+    EXPECT_FALSE(desc->flags.writable);
+    EXPECT_FALSE(desc->flags.enumerable);
+    EXPECT_FALSE(desc->flags.flagsTransition);
+  }
+  // A property added below the flags transitions is unaffected.
+  auto dDesc = HiddenClass::findPropertyNoAlloc(*dClass, runtime, *dHnd);
+  ASSERT_TRUE(dDesc.hasValue());
+  EXPECT_EQ(3u, dDesc->slot);
+}
+
+TEST_F(HiddenClassTest, UpdatePropertyFlagsWithoutTransitionsTest) {
+  struct : public Locals {
+    PinnedValue<SymbolID> aHnd;
+    PinnedValue<SymbolID> bHnd;
+    PinnedValue<SymbolID> cHnd;
+    PinnedValue<SymbolID> dHnd;
+    PinnedValue<HiddenClass> addRes;
+    PinnedValue<HiddenClass> addRes2;
+    PinnedValue<HiddenClass> addRes3;
+    PinnedValue<HiddenClass> addRes4;
+    PinnedValue<HiddenClass> ySlot;
+    PinnedValue<HiddenClass> yClone;
+    PinnedValue<HiddenClass> y3;
+    PinnedValue<HiddenClass> y4;
+    PinnedValue<HiddenClass> partlyFrozenSingleton;
+  } lv;
+  LocalsRAII lraii_lv(runtime, &lv);
   runtime.collect("test");
 
-  auto aHnd = *runtime.getIdentifierTable().getSymbolHandle(
-      runtime, createUTF16Ref(u"a"));
-  auto bHnd = *runtime.getIdentifierTable().getSymbolHandle(
-      runtime, createUTF16Ref(u"b"));
-  auto cHnd = *runtime.getIdentifierTable().getSymbolHandle(
-      runtime, createUTF16Ref(u"c"));
-  auto dHnd = *runtime.getIdentifierTable().getSymbolHandle(
-      runtime, createUTF16Ref(u"d"));
+  auto aHnd = *getSymbolHandleForTest(runtime, createUTF16Ref(u"a"), lv.aHnd);
+  auto bHnd = *getSymbolHandleForTest(runtime, createUTF16Ref(u"b"), lv.bHnd);
+  auto cHnd = *getSymbolHandleForTest(runtime, createUTF16Ref(u"c"), lv.cHnd);
+  auto dHnd = *getSymbolHandleForTest(runtime, createUTF16Ref(u"d"), lv.dHnd);
 
   // Add y.a, y.b, y.c
-  MutableHandle<HiddenClass> y{
-      runtime,
-      HiddenClass::createRoot(
-          runtime, Runtime::makeNullHandle<JSObject>(), ClassFlags{})};
+  lv.ySlot = HiddenClass::createRoot(
+      runtime, Runtime::makeNullHandle<JSObject>(), ClassFlags{});
+  MutableHandle<HiddenClass> y{lv.ySlot};
   {
     // y.a
-    auto addRes = HiddenClass::addProperty(
-        y, runtime, *aHnd, PropertyFlags::defaultNewNamedPropertyFlags());
+    auto addRes = addPropertyForTest(
+        y,
+        runtime,
+        *aHnd,
+        PropertyFlags::defaultNewNamedPropertyFlags(),
+        lv.addRes);
     ASSERT_RETURNED(addRes);
     ASSERT_EQ(0u, addRes->second);
     y = *addRes->first;
   }
   {
     // y.b
-    auto addRes = HiddenClass::addProperty(
-        y, runtime, *bHnd, PropertyFlags::defaultNewNamedPropertyFlags());
+    auto addRes = addPropertyForTest(
+        y,
+        runtime,
+        *bHnd,
+        PropertyFlags::defaultNewNamedPropertyFlags(),
+        lv.addRes2);
     ASSERT_RETURNED(addRes);
     ASSERT_EQ(1u, addRes->second);
     y = *addRes->first;
   }
   {
     // y.c
-    auto addRes = HiddenClass::addProperty(
-        y, runtime, *cHnd, PropertyFlags::defaultNewNamedPropertyFlags());
+    auto addRes = addPropertyForTest(
+        y,
+        runtime,
+        *cHnd,
+        PropertyFlags::defaultNewNamedPropertyFlags(),
+        lv.addRes3);
     ASSERT_RETURNED(addRes);
     ASSERT_EQ(2u, addRes->second);
     y = *addRes->first;
@@ -390,8 +592,9 @@ TEST_F(HiddenClassTest, UpdatePropertyFlagsWithoutTransitionsTest) {
 
   ASSERT_FALSE(y->isDictionary());
   // y is not a dictionary so we will get a new hidden class.
-  auto yClone = HiddenClass::updatePropertyFlagsWithoutTransitions(
+  lv.yClone = HiddenClass::updatePropertyFlagsWithoutTransitions(
       y, runtime, clearFlags, setFlags, llvh::None);
+  Handle<HiddenClass> yClone = lv.yClone;
   ASSERT_NE(*y, *yClone);
   ASSERT_EQ(y->getNumProperties(), yClone->getNumProperties());
   ASSERT_TRUE(yClone->isDictionary());
@@ -419,13 +622,15 @@ TEST_F(HiddenClassTest, UpdatePropertyFlagsWithoutTransitionsTest) {
   ASSERT_TRUE(found);
   ASSERT_EQ(0u, desc.slot);
 
-  auto y3 = HiddenClass::deleteProperty(y, runtime, *found);
+  lv.y3 = HiddenClass::deleteProperty(y, runtime, *found);
+  Handle<HiddenClass> y3 = lv.y3;
   ASSERT_NE(*y, *y3);
   ASSERT_TRUE(y3->isDictionary());
   ASSERT_EQ(2u, y3->getNumProperties());
   // We should not create a new hidden class in this case.
-  auto y4 = HiddenClass::updatePropertyFlagsWithoutTransitions(
+  lv.y4 = HiddenClass::updatePropertyFlagsWithoutTransitions(
       y3, runtime, clearFlags, setFlags, llvh::None);
+  Handle<HiddenClass> y4 = lv.y4;
   ASSERT_EQ(*y4, *y3);
 
   // Only freeze y.a and y.c
@@ -434,13 +639,13 @@ TEST_F(HiddenClassTest, UpdatePropertyFlagsWithoutTransitionsTest) {
   propsToFreeze.push_back(*cHnd);
   propsToFreeze.push_back(*dHnd); // This is not in the map yet.
   // Freeze while only create a singleton hidden class.
-  auto partlyFrozenSingleton =
-      HiddenClass::updatePropertyFlagsWithoutTransitions(
-          y,
-          runtime,
-          clearFlags,
-          setFlags,
-          llvh::ArrayRef<SymbolID>(propsToFreeze));
+  lv.partlyFrozenSingleton = HiddenClass::updatePropertyFlagsWithoutTransitions(
+      y,
+      runtime,
+      clearFlags,
+      setFlags,
+      llvh::ArrayRef<SymbolID>(propsToFreeze));
+  Handle<HiddenClass> partlyFrozenSingleton = lv.partlyFrozenSingleton;
 
   ASSERT_NE(*y, *partlyFrozenSingleton);
   ASSERT_EQ(y->getNumProperties(), partlyFrozenSingleton->getNumProperties());
@@ -468,11 +673,12 @@ TEST_F(HiddenClassTest, UpdatePropertyFlagsWithoutTransitionsTest) {
   ASSERT_FALSE(desc.flags.configurable);
 
   // We can still add another property to it.
-  auto addRes = HiddenClass::addProperty(
+  auto addRes = addPropertyForTest(
       partlyFrozenSingleton,
       runtime,
       *dHnd,
-      PropertyFlags::defaultNewNamedPropertyFlags());
+      PropertyFlags::defaultNewNamedPropertyFlags(),
+      lv.addRes4);
   ASSERT_RETURNED(addRes);
   ASSERT_EQ(3u, addRes->second);
   ASSERT_EQ(*addRes->first, *partlyFrozenSingleton);
@@ -480,28 +686,41 @@ TEST_F(HiddenClassTest, UpdatePropertyFlagsWithoutTransitionsTest) {
 }
 
 TEST_F(HiddenClassTest, ForEachProperty) {
-  MutableHandle<HiddenClass> clazz{
-      runtime,
-      HiddenClass::createRoot(
-          runtime, Runtime::makeNullHandle<JSObject>(), ClassFlags{})};
+  struct : public Locals {
+    PinnedValue<SymbolID> aHnd;
+    PinnedValue<SymbolID> bHnd;
+    PinnedValue<HiddenClass> addRes;
+    PinnedValue<HiddenClass> addRes2;
+    PinnedValue<HiddenClass> clazzSlot;
+  } lv;
+  LocalsRAII lraii_lv(runtime, &lv);
+  lv.clazzSlot = HiddenClass::createRoot(
+      runtime, Runtime::makeNullHandle<JSObject>(), ClassFlags{});
+  MutableHandle<HiddenClass> clazz{lv.clazzSlot};
 
-  auto aHnd = *runtime.getIdentifierTable().getSymbolHandle(
-      runtime, createUTF16Ref(u"a"));
-  auto bHnd = *runtime.getIdentifierTable().getSymbolHandle(
-      runtime, createUTF16Ref(u"b"));
+  auto aHnd = *getSymbolHandleForTest(runtime, createUTF16Ref(u"a"), lv.aHnd);
+  auto bHnd = *getSymbolHandleForTest(runtime, createUTF16Ref(u"b"), lv.bHnd);
 
   {
     // clazz.a
-    auto addRes = HiddenClass::addProperty(
-        clazz, runtime, *aHnd, PropertyFlags::defaultNewNamedPropertyFlags());
+    auto addRes = addPropertyForTest(
+        clazz,
+        runtime,
+        *aHnd,
+        PropertyFlags::defaultNewNamedPropertyFlags(),
+        lv.addRes);
     ASSERT_RETURNED(addRes);
     ASSERT_EQ(0u, addRes->second);
     clazz = *addRes->first;
   }
   {
     // clazz.b
-    auto addRes = HiddenClass::addProperty(
-        clazz, runtime, *bHnd, PropertyFlags::defaultNewNamedPropertyFlags());
+    auto addRes = addPropertyForTest(
+        clazz,
+        runtime,
+        *bHnd,
+        PropertyFlags::defaultNewNamedPropertyFlags(),
+        lv.addRes2);
     ASSERT_RETURNED(addRes);
     ASSERT_EQ(1u, addRes->second);
     clazz = *addRes->first;
@@ -534,12 +753,13 @@ TEST_F(HiddenClassTest, ForEachProperty) {
 
 TEST_F(HiddenClassTest, TypedObjectTest) {
   struct : public Locals {
+    PinnedValue<SymbolID> aHnd;
     PinnedValue<HiddenClass> hc;
   } lv;
   LocalsRAII lraii{runtime, &lv};
 
-  Handle<SymbolID> aHnd = *runtime.getIdentifierTable().getSymbolHandle(
-      runtime, createASCIIRef("a"));
+  Handle<SymbolID> aHnd =
+      *getSymbolHandleForTest(runtime, createASCIIRef("a"), lv.aHnd);
 
   lv.hc = vmcast<HiddenClass>(HiddenClass::createForTypedObject(
       runtime, Runtime::makeNullHandle<JSObject>(), 2));
@@ -668,16 +888,13 @@ TEST_F(HiddenClassTest, ObjectParentTransitionCycleIsCollectedTest) {
       lv.root, runtime, createPseudoHandle(*lv.proto));
   lv.instance = JSObject::create(runtime, lv.proto, lv.child);
 
-  {
-    GCScopeMarkerRAII marker{runtime};
-    ASSERT_NE(
-        JSObject::putNamed_RJS(
-            lv.proto,
-            runtime,
-            Predefined::getSymbolID(Predefined::length),
-            lv.instance),
-        ExecutionStatus::EXCEPTION);
-  }
+  ASSERT_NE(
+      JSObject::putNamed_RJS(
+          lv.proto,
+          runtime,
+          Predefined::getSymbolID(Predefined::length),
+          lv.instance),
+      ExecutionStatus::EXCEPTION);
 
   WeakRef<HiddenClass> weakChild{runtime, lv.child};
   WeakRef<JSObject> weakProto{runtime, lv.proto};

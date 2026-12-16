@@ -69,7 +69,10 @@ ExecutionStatus Interpreter::caseCreateClass(
     Runtime &runtime,
     PinnedHermesValue *frameRegs) {
   const Inst *ip = runtime.getCurrentIP();
-  GCScopeMarkerRAII mark{runtime};
+  struct : public Locals {
+    PinnedValue<Domain> domain;
+  } lv;
+  LocalsRAII lraii{runtime, &lv};
   /// Obtain the function index and value of the super class based on the IP.
   auto funcIdxAndSuper = [ip, frameRegs]() -> std::pair<uint32_t, Handle<>> {
     // We use toRValue here because the accesses into the ip fields will not
@@ -101,7 +104,7 @@ ExecutionStatus Interpreter::caseCreateClass(
   auto classRes = createClass(
       runtime,
       funcIdxAndSuper.second,
-      [&runtime, frameRegs, ip, funcIdx = funcIdxAndSuper.first](
+      [&runtime, &lv, frameRegs, ip, funcIdx = funcIdxAndSuper.first](
           Handle<JSObject> ctorParent) {
         CodeBlock *curCodeBlock =
             runtime.getCurrentFrame().getCalleeCodeBlock();
@@ -110,9 +113,10 @@ ExecutionStatus Interpreter::caseCreateClass(
         auto envHandle = O3REG(CreateBaseClass).isUndefined()
             ? Runtime::makeNullHandle<Environment>()
             : Handle<Environment>::vmcast(&O3REG(CreateBaseClass));
+        lv.domain = runtimeModule->getDomainUnsafe(runtime);
         return JSClass::create(
                    runtime,
-                   runtimeModule->getDomain(runtime),
+                   lv.domain,
                    ctorParent,
                    envHandle,
                    runtimeModule->getCodeBlockMayAllocate(funcIdx))
@@ -163,9 +167,8 @@ ExecutionStatus Interpreter::casePrivateIsIn(
       O2REG(PrivateIsIn).getSymbol(),
       desc);
   assert(
-      !res ||
-      desc.flags.privateName &&
-          "if a property exists here it should be a private property.");
+      (!res || desc.flags.privateName) &&
+      "if a property exists here it should be a private property.");
   auto *obj = vmcast<JSObject>(O3REG(PrivateIsIn));
   auto cacheIdx = ip->iPrivateIsIn.op4;
   // We want to be able to cache negative results here, as in cache the answer
@@ -197,8 +200,6 @@ ExecutionStatus Interpreter::caseDirectEval(
     *result = *evalText;
     return ExecutionStatus::RETURNED;
   }
-
-  GCScopeMarkerRAII gcMarker{runtime};
 
   auto cr = vm::directEval(
       runtime,
@@ -293,29 +294,32 @@ ExecutionStatus Interpreter::caseDefineOwnGetterSetterByVal(
   dpFlags.setEnumerable = 1;
   dpFlags.enumerable = ip->iDefineOwnGetterSetterByVal.op5;
 
-  MutableHandle<Callable> getter(runtime);
-  MutableHandle<Callable> setter(runtime);
+  struct : public Locals {
+    PinnedValue<Callable> getter;
+    PinnedValue<Callable> setter;
+    PinnedValue<PropertyAccessor> accessor;
+  } lv;
+  LocalsRAII lraii{runtime, &lv};
   if (LLVM_LIKELY(!O3REG(DefineOwnGetterSetterByVal).isUndefined())) {
     dpFlags.setGetter = 1;
-    getter = vmcast<Callable>(O3REG(DefineOwnGetterSetterByVal));
+    lv.getter = vmcast<Callable>(O3REG(DefineOwnGetterSetterByVal));
   }
   if (LLVM_LIKELY(!O4REG(DefineOwnGetterSetterByVal).isUndefined())) {
     dpFlags.setSetter = 1;
-    setter = vmcast<Callable>(O4REG(DefineOwnGetterSetterByVal));
+    lv.setter = vmcast<Callable>(O4REG(DefineOwnGetterSetterByVal));
   }
   assert(
       (dpFlags.setSetter || dpFlags.setGetter) &&
       "No accessor set in DefineOwnGetterSetterByVal");
 
-  auto accessor = runtime.makeHandle<PropertyAccessor>(
-      PropertyAccessor::create(runtime, getter, setter));
+  lv.accessor = PropertyAccessor::create(runtime, lv.getter, lv.setter);
 
   return JSObject::defineOwnComputed(
              Handle<JSObject>::vmcast(&O1REG(DefineOwnGetterSetterByVal)),
              runtime,
              Handle<>(&O2REG(DefineOwnGetterSetterByVal)),
              dpFlags,
-             accessor,
+             lv.accessor,
              PropOpFlags().plusThrowOnError())
       .getStatus();
 }
@@ -347,9 +351,12 @@ ExecutionStatus Interpreter::caseIteratorBegin(
       }
     }
   }
-  GCScopeMarkerRAII marker{runtime};
+  struct : public Locals {
+    UncheckedIteratorRecordStorage iterStorage;
+  } lv;
+  LocalsRAII lraii(runtime, &lv);
   CallResult<UncheckedIteratorRecord> iterRecord =
-      getIterator(runtime, Handle<>(&O2REG(IteratorBegin)));
+      getIterator(runtime, Handle<>(&O2REG(IteratorBegin)), lv.iterStorage);
   if (LLVM_UNLIKELY(iterRecord == ExecutionStatus::EXCEPTION)) {
     return ExecutionStatus::EXCEPTION;
   }
@@ -392,7 +399,6 @@ ExecutionStatus Interpreter::caseIteratorNext(
       }
     }
     // Slow path, just run the full getComputedPropertyValue_RJS path.
-    GCScopeMarkerRAII marker{runtime};
     Handle<> idxHandle{&O2REG(IteratorNext)};
     CallResult<PseudoHandle<>> valueRes =
         JSObject::getComputed_RJS(arr, runtime, idxHandle);
@@ -413,7 +419,10 @@ ExecutionStatus Interpreter::caseIteratorNext(
     return runtime.raiseTypeError("'next' method on iterator must be callable");
   }
 
-  GCScopeMarkerRAII marker{runtime};
+  struct : public Locals {
+    PinnedValue<JSObject> resultObj;
+  } lv;
+  LocalsRAII lraii{runtime, &lv};
 
   CheckedIteratorRecord iterRecord{
       Handle<JSObject>::vmcast(&O2REG(IteratorNext)),
@@ -424,9 +433,9 @@ ExecutionStatus Interpreter::caseIteratorNext(
   if (LLVM_UNLIKELY(resultObjRes == ExecutionStatus::EXCEPTION)) {
     return ExecutionStatus::EXCEPTION;
   }
-  Handle<JSObject> resultObj = runtime.makeHandle(std::move(*resultObjRes));
+  lv.resultObj = std::move(*resultObjRes);
   CallResult<PseudoHandle<>> doneRes = JSObject::getNamed_RJS(
-      resultObj, runtime, Predefined::getSymbolID(Predefined::done));
+      lv.resultObj, runtime, Predefined::getSymbolID(Predefined::done));
   if (LLVM_UNLIKELY(doneRes == ExecutionStatus::EXCEPTION)) {
     return ExecutionStatus::EXCEPTION;
   }
@@ -439,7 +448,7 @@ ExecutionStatus Interpreter::caseIteratorNext(
     // Not done iterating, so get the `value` property and store it
     // as the result.
     CallResult<PseudoHandle<>> propRes = JSObject::getNamed_RJS(
-        resultObj, runtime, Predefined::getSymbolID(Predefined::value));
+        lv.resultObj, runtime, Predefined::getSymbolID(Predefined::value));
     if (LLVM_UNLIKELY(propRes == ExecutionStatus::EXCEPTION)) {
       return ExecutionStatus::EXCEPTION;
     }
@@ -482,12 +491,14 @@ ExecutionStatus Interpreter::caseGetPNameList(
   if (LLVM_UNLIKELY(cr == ExecutionStatus::EXCEPTION)) {
     return ExecutionStatus::EXCEPTION;
   }
-  Handle<ArrayStorageSmall> arr = *cr;
+  // No safepoint between here and the last write, so the PseudoHandle needs no
+  // pinning.
+  HermesValue arr = cr->getHermesValue();
   O3REG(GetPNameList) = HermesValue::encodeTrustedNumberValue(beginIndex);
   O4REG(GetPNameList) = HermesValue::encodeTrustedNumberValue(endIndex);
   // Write the result last in case it is the same register as one of the in/out
   // operands.
-  O1REG(GetPNameList) = arr.getHermesValue();
+  O1REG(GetPNameList) = arr;
   return ExecutionStatus::RETURNED;
 }
 
@@ -600,8 +611,6 @@ PseudoHandle<JSRegExp> Interpreter::createRegExp(
     SymbolID patternID,
     SymbolID flagsID,
     uint32_t regexpID) {
-  GCScopeMarkerRAII marker{runtime};
-
   struct : public Locals {
     PinnedValue<JSRegExp> re;
     PinnedValue<StringPrimitive> pattern;
@@ -615,8 +624,12 @@ PseudoHandle<JSRegExp> Interpreter::createRegExp(
   RuntimeModule *runtimeModule = curCodeBlock->getRuntimeModule();
   lv.pattern = runtime.getStringPrimFromSymbolID(patternID);
   lv.flags = runtime.getStringPrimFromSymbolID(flagsID);
-  auto bytecode = runtimeModule->getRegExpBytecodeFromRegExpID(regexpID);
-  JSRegExp::initialize(lv.re, runtime, lv.pattern, lv.flags, bytecode);
+  JSRegExp::initialize(
+      lv.re,
+      runtime,
+      lv.pattern,
+      lv.flags,
+      runtimeModule->getRegExpBytecode(regexpID));
 
   return createPseudoHandle(*lv.re);
 }
@@ -724,8 +737,13 @@ CallResult<PseudoHandle<>> Interpreter::getByValTransientWithReceiver_RJS(
   if (LLVM_UNLIKELY(res == ExecutionStatus::EXCEPTION))
     return ExecutionStatus::EXCEPTION;
 
-  return JSObject::getComputedWithReceiver_RJS(
-      runtime.makeHandle<JSObject>(res.getValue()), runtime, name, receiver);
+  struct : public Locals {
+    PinnedValue<JSObject> obj;
+  } lv;
+  LocalsRAII lraii{runtime, &lv};
+  lv.obj.castAndSetHermesValue<JSObject>(res.getValue());
+
+  return JSObject::getComputedWithReceiver_RJS(lv.obj, runtime, name, receiver);
 }
 
 ExecutionStatus Interpreter::caseGetByVal(
@@ -787,11 +805,14 @@ ExecutionStatus Interpreter::putByValTransient_RJS(
     Handle<> name,
     Handle<> value,
     bool strictMode) {
-  auto idRes = valueToSymbolID(runtime, name);
-  if (idRes == ExecutionStatus::EXCEPTION)
+  struct : public Locals {
+    PinnedValue<SymbolID> id;
+  } lv;
+  LocalsRAII lraii(runtime, &lv);
+  if (valueToSymbolID(runtime, name, lv.id) == ExecutionStatus::EXCEPTION)
     return ExecutionStatus::EXCEPTION;
 
-  return putByIdTransient_RJS(runtime, base, **idRes, value, strictMode);
+  return putByIdTransient_RJS(runtime, base, *lv.id, value, strictMode);
 }
 
 ExecutionStatus Interpreter::casePutByVal(
@@ -949,7 +970,6 @@ CallResult<HermesValue> Interpreter::createThisImpl(
       lv.newTargetPrototype = runtime.objectPrototype;
     }
   } else {
-    GCScopeMarkerRAII marker{runtime};
     auto newTargetProtoRes = JSObject::getNamed_RJS(
         lv.newTarget,
         runtime,
@@ -1026,7 +1046,6 @@ ExecutionStatus Interpreter::declareGlobalVarImpl(
     Runtime &runtime,
     CodeBlock *curCodeBlock,
     const Inst *ip) {
-  GCScopeMarkerRAII mark{runtime};
   DefinePropertyFlags dpf = DefinePropertyFlags::getDefaultNewPropertyFlags();
   dpf.configurable = 0;
   // Do not overwrite existing globals with undefined.
@@ -1080,7 +1099,12 @@ static CallResult<HermesValue> doBigIntBinOp(
   if (!res->isBigInt()) {
     return runtime.raiseTypeErrorForValue("Cannot convert ", rhs, " to BigInt");
   }
-  return Oper(runtime, lhs, runtime.makeHandle(res->getBigInt()));
+  struct : public Locals {
+    PinnedValue<BigIntPrimitive> rhsBigInt;
+  } lv;
+  LocalsRAII lraii{runtime, &lv};
+  lv.rhsBigInt = res->getBigInt();
+  return Oper(runtime, lhs, lv.rhsBigInt);
 }
 
 namespace {
@@ -1134,13 +1158,19 @@ ExecutionStatus doOperSlowPath_RJS(
     const InstType *inst) {
   Handle<> lhs(&REG(inst->op2));
   Handle<> rhs(&REG(inst->op3));
+  struct : public Locals {
+    PinnedValue<> tmp;
+    PinnedValue<BigIntPrimitive> bigint;
+  } lv;
+  LocalsRAII lraii{runtime, &lv};
   CallResult<HermesValue> res =
       toPrimitive_RJS(runtime, lhs, PreferredType::NUMBER);
   if (LLVM_UNLIKELY(res == ExecutionStatus::EXCEPTION)) {
     return ExecutionStatus::EXCEPTION;
   }
   if (LLVM_LIKELY(!res->isBigInt())) {
-    res = toNumber_RJS(runtime, runtime.makeHandle(*res));
+    lv.tmp = *res;
+    res = toNumber_RJS(runtime, lv.tmp);
     if (LLVM_UNLIKELY(res == ExecutionStatus::EXCEPTION)) {
       return ExecutionStatus::EXCEPTION;
     }
@@ -1153,8 +1183,8 @@ ExecutionStatus doOperSlowPath_RJS(
         HermesValue::encodeTrustedNumberValue(Oper(left, res->getDouble()));
     return ExecutionStatus::RETURNED;
   }
-  res = doBigIntBinOp(
-      runtime, BigIntOper<Oper>, runtime.makeHandle(res->getBigInt()), rhs);
+  lv.bigint = res->getBigInt();
+  res = doBigIntBinOp(runtime, BigIntOper<Oper>, lv.bigint, rhs);
   if (LLVM_UNLIKELY(res == ExecutionStatus::EXCEPTION)) {
     return ExecutionStatus::EXCEPTION;
   }
@@ -1189,13 +1219,19 @@ ExecutionStatus doBitOperSlowPath_RJS(
     const InstType *inst) {
   Handle<> lhs(&REG(inst->op2));
   Handle<> rhs(&REG(inst->op3));
+  struct : public Locals {
+    PinnedValue<> tmp;
+    PinnedValue<BigIntPrimitive> bigint;
+  } lv;
+  LocalsRAII lraii{runtime, &lv};
   CallResult<HermesValue> res =
       toPrimitive_RJS(runtime, lhs, PreferredType::NUMBER);
   if (LLVM_UNLIKELY(res == ExecutionStatus::EXCEPTION)) {
     return ExecutionStatus::EXCEPTION;
   }
   if (LLVM_LIKELY(!res->isBigInt())) {
-    res = toInt32_RJS(runtime, runtime.makeHandle(*res));
+    lv.tmp = *res;
+    res = toInt32_RJS(runtime, lv.tmp);
     if (LLVM_UNLIKELY(res == ExecutionStatus::EXCEPTION)) {
       return ExecutionStatus::EXCEPTION;
     }
@@ -1208,11 +1244,8 @@ ExecutionStatus doBitOperSlowPath_RJS(
         Oper(left, res->getNumberAs<int32_t>()));
     return ExecutionStatus::RETURNED;
   }
-  res = doBigIntBinOp(
-      runtime,
-      BigIntOper<Oper>,
-      runtime.makeHandle(res->getBigInt()),
-      Handle<>(rhs));
+  lv.bigint = res->getBigInt();
+  res = doBigIntBinOp(runtime, BigIntOper<Oper>, lv.bigint, Handle<>(rhs));
   if (LLVM_UNLIKELY(res == ExecutionStatus::EXCEPTION)) {
     return ExecutionStatus::EXCEPTION;
   }
@@ -1260,6 +1293,11 @@ ExecutionStatus doShiftOperSlowPath_RJS(
     const InstType *inst) {
   Handle<> lhs(&REG(inst->op2));
   Handle<> rhs(&REG(inst->op3));
+  struct : public Locals {
+    PinnedValue<> tmp;
+    PinnedValue<BigIntPrimitive> bigint;
+  } lv;
+  LocalsRAII lraii{runtime, &lv};
   CallResult<HermesValue> res =
       toPrimitive_RJS(runtime, std::move(lhs), PreferredType::NUMBER);
 
@@ -1268,7 +1306,8 @@ ExecutionStatus doShiftOperSlowPath_RJS(
   }
 
   if (LLVM_LIKELY(!res->isBigInt())) {
-    res = ToIntegral<Oper>(runtime, runtime.makeHandle(*res));
+    lv.tmp = *res;
+    res = ToIntegral<Oper>(runtime, lv.tmp);
     if (LLVM_UNLIKELY(res == ExecutionStatus::EXCEPTION)) {
       return ExecutionStatus::EXCEPTION;
     }
@@ -1281,11 +1320,8 @@ ExecutionStatus doShiftOperSlowPath_RJS(
     REG(inst->op1) = HermesValue::encodeTrustedNumberValue((*Oper)(lnum, rnum));
     return ExecutionStatus::RETURNED;
   }
-  res = doBigIntBinOp(
-      runtime,
-      BigIntOper<Oper>,
-      runtime.makeHandle(res->getBigInt()),
-      std::move(rhs));
+  lv.bigint = res->getBigInt();
+  res = doBigIntBinOp(runtime, BigIntOper<Oper>, lv.bigint, std::move(rhs));
   if (LLVM_UNLIKELY(res == ExecutionStatus::EXCEPTION)) {
     return ExecutionStatus::EXCEPTION;
   }
@@ -1313,6 +1349,11 @@ ExecutionStatus doIncDecOperSlowPath_RJS(
     Runtime &runtime,
     PinnedHermesValue *frameRegs,
     const InstType *inst) {
+  struct : public Locals {
+    PinnedValue<> tmp;
+    PinnedValue<BigIntPrimitive> bigint;
+  } lv;
+  LocalsRAII lraii{runtime, &lv};
   CallResult<HermesValue> res = toPrimitive_RJS(
       runtime, Handle<>(&REG(inst->op2)), PreferredType::NUMBER);
   if (LLVM_UNLIKELY(res == ExecutionStatus::EXCEPTION)) {
@@ -1320,7 +1361,8 @@ ExecutionStatus doIncDecOperSlowPath_RJS(
   }
 
   if (LLVM_LIKELY(!res->isBigInt())) {
-    res = toNumber_RJS(runtime, runtime.makeHandle(*res));
+    lv.tmp = *res;
+    res = toNumber_RJS(runtime, lv.tmp);
     if (LLVM_UNLIKELY(res == ExecutionStatus::EXCEPTION)) {
       return ExecutionStatus::EXCEPTION;
     }
@@ -1329,7 +1371,8 @@ ExecutionStatus doIncDecOperSlowPath_RJS(
     return ExecutionStatus::RETURNED;
   }
 
-  res = BigIntOper<Oper>(runtime, runtime.makeHandle(res->getBigInt()));
+  lv.bigint = res->getBigInt();
+  res = BigIntOper<Oper>(runtime, lv.bigint);
   if (LLVM_UNLIKELY(res == ExecutionStatus::EXCEPTION)) {
     return ExecutionStatus::EXCEPTION;
   }
@@ -1364,8 +1407,12 @@ ExecutionStatus doBitNotSlowPath_RJS(
   }
 
   // The result is a BigInt, perform a BigInt bitwise not.
-  auto bigint = runtime.makeHandle(numRes->getBigInt());
-  auto res = BigIntPrimitive::unaryNOT(runtime, bigint);
+  struct : public Locals {
+    PinnedValue<BigIntPrimitive> bigint;
+  } lv;
+  LocalsRAII lraii{runtime, &lv};
+  lv.bigint = numRes->getBigInt();
+  auto res = BigIntPrimitive::unaryNOT(runtime, lv.bigint);
   if (LLVM_UNLIKELY(res == ExecutionStatus::EXCEPTION))
     return ExecutionStatus::EXCEPTION;
   O1REG(BitNot) = *res;
@@ -1388,11 +1435,35 @@ ExecutionStatus doNegateSlowPath_RJS(
   }
 
   // The result is a BigInt, perform a BigInt unary minus.
-  auto bigint = runtime.makeHandle(numRes->getBigInt());
-  auto res = BigIntPrimitive::unaryMinus(runtime, bigint);
+  struct : public Locals {
+    PinnedValue<BigIntPrimitive> bigint;
+  } lv;
+  LocalsRAII lraii{runtime, &lv};
+  lv.bigint = numRes->getBigInt();
+  auto res = BigIntPrimitive::unaryMinus(runtime, lv.bigint);
   if (LLVM_UNLIKELY(res == ExecutionStatus::EXCEPTION))
     return ExecutionStatus::EXCEPTION;
   O1REG(Negate) = *res;
+  return ExecutionStatus::RETURNED;
+}
+
+ExecutionStatus doImulSlowPath_RJS(
+    Runtime &runtime,
+    PinnedHermesValue *frameRegs,
+    const Inst *ip) {
+  // Math.imul(a, b) always converts both operands with ToInt32 (which
+  // raises a TypeError for a BigInt operand) and never falls back to a
+  // BigInt result, unlike the other bitwise binops. So, unlike
+  // doBitOperSlowPath_RJS, there is no BigInt path here.
+  auto leftRes = toInt32_RJS(runtime, Handle<>(&O2REG(Imul)));
+  if (LLVM_UNLIKELY(leftRes == ExecutionStatus::EXCEPTION))
+    return ExecutionStatus::EXCEPTION;
+  int32_t left = leftRes->getNumberAs<int32_t>();
+  auto rightRes = toInt32_RJS(runtime, Handle<>(&O3REG(Imul)));
+  if (LLVM_UNLIKELY(rightRes == ExecutionStatus::EXCEPTION))
+    return ExecutionStatus::EXCEPTION;
+  int32_t right = rightRes->getNumberAs<int32_t>();
+  O1REG(Imul) = HermesValue::encodeTrustedNumberValue(doImul(left, right));
   return ExecutionStatus::RETURNED;
 }
 
@@ -1629,20 +1700,25 @@ static ExecutionStatus
 transientObjectPutErrorMessage(Runtime &runtime, Handle<> base, SymbolID id) {
   // Emit an error message that looks like:
   // "Cannot create property '%{id}' on ${typeof base} '${String(base)}'".
-  StringView propName = runtime.getIdentifierTable().getStringView(runtime, id);
-  Handle<StringPrimitive> baseType =
-      runtime.makeHandle(vmcast<StringPrimitive>(typeOf(runtime, base)));
+  struct : public Locals {
+    PinnedValue<StringPrimitive> propNameStr;
+    PinnedValue<StringPrimitive> baseType;
+    PinnedValue<StringPrimitive> valueAsString;
+  } lv;
+  LocalsRAII lraii{runtime, &lv};
+  StringView propName =
+      runtime.getIdentifierTable().getStringView(id, lv.propNameStr);
+  lv.baseType = vmcast<StringPrimitive>(typeOf(runtime, base));
   StringView baseTypeAsString =
-      StringPrimitive::createStringView(runtime, baseType);
-  MutableHandle<StringPrimitive> valueAsString{runtime};
+      StringPrimitive::createStringView(runtime, lv.baseType);
   if (base->isSymbol()) {
     // Special workaround for Symbol which can't be stringified.
     auto str = symbolDescriptiveString(runtime, Handle<SymbolID>::vmcast(base));
     if (str != ExecutionStatus::EXCEPTION) {
-      valueAsString = *str;
+      lv.valueAsString = std::move(*str);
     } else {
       runtime.clearThrownValue();
-      valueAsString = StringPrimitive::createNoThrow(
+      lv.valueAsString = StringPrimitive::createNoThrow(
           runtime, "<<Exception occurred getting the value>>");
     }
   } else {
@@ -1650,10 +1726,10 @@ transientObjectPutErrorMessage(Runtime &runtime, Handle<> base, SymbolID id) {
     assert(
         str != ExecutionStatus::EXCEPTION &&
         "Primitives should be convertible to string without exceptions");
-    valueAsString = std::move(*str);
+    lv.valueAsString = std::move(*str);
   }
   StringView valueAsStringPrintable =
-      StringPrimitive::createStringView(runtime, valueAsString);
+      StringPrimitive::createStringView(runtime, lv.valueAsString);
 
   SmallU16String<32> tmp1;
   SmallU16String<32> tmp2;
@@ -1681,17 +1757,23 @@ ExecutionStatus Interpreter::putByIdTransient_RJS(
     return amendPropAccessErrorMsgWithPropName(runtime, base, "set", id);
   }
 
-  auto O = runtime.makeHandle<JSObject>(res.getValue());
+  struct : public Locals {
+    PinnedValue<JSObject> O;
+    PinnedValue<Callable> setter;
+    PinnedValue<JSObject> proxy;
+  } lv;
+  LocalsRAII lraii{runtime, &lv};
+  lv.O.castAndSetHermesValue<JSObject>(res.getValue());
 
   NamedPropertyDescriptor desc;
-  JSObject *propObj = JSObject::getNamedDescriptorUnsafe(O, runtime, id, desc);
+  JSObject *propObj =
+      JSObject::getNamedDescriptorUnsafe(lv.O, runtime, id, desc);
 
   // Is this a missing property, or a data property defined in the prototype
   // chain? In both cases we would need to create an own property on the
   // transient object, which is prohibited.
   if (!propObj ||
-      (propObj != O.get() &&
-       (!desc.flags.accessor && !desc.flags.proxyObject))) {
+      (propObj != *lv.O && (!desc.flags.accessor && !desc.flags.proxyObject))) {
     if (strictMode) {
       return transientObjectPutErrorMessage(runtime, base, id);
     }
@@ -1721,15 +1803,17 @@ ExecutionStatus Interpreter::putByIdTransient_RJS(
       return ExecutionStatus::RETURNED;
     }
 
-    CallResult<PseudoHandle<>> setRes = Callable::executeCall1(
-        runtime.makeHandle(accessor->setter), runtime, base, *value);
+    lv.setter = accessor->setter.getNonNull(runtime);
+    CallResult<PseudoHandle<>> setRes =
+        Callable::executeCall1(lv.setter, runtime, base, *value);
     if (setRes == ExecutionStatus::EXCEPTION) {
       return ExecutionStatus::EXCEPTION;
     }
   } else {
     assert(desc.flags.proxyObject && "descriptor flags are impossible");
-    CallResult<bool> setRes = JSProxy::setNamed(
-        runtime.makeHandle(propObj), runtime, id, value, base);
+    lv.proxy = propObj;
+    CallResult<bool> setRes =
+        JSProxy::setNamed(lv.proxy, runtime, id, value, base);
     if (setRes == ExecutionStatus::EXCEPTION) {
       return ExecutionStatus::EXCEPTION;
     }
@@ -2036,7 +2120,12 @@ CallResult<PseudoHandle<>> Interpreter::createArrayFromBuffer(
     return ExecutionStatus::EXCEPTION;
   }
   // Resize the array storage in advance.
-  Handle<JSArray> arr = runtime.makeHandle(std::move(*arrRes));
+  struct : public Locals {
+    PinnedValue<JSArray> arr;
+  } lv;
+  LocalsRAII lraii{runtime, &lv};
+  lv.arr = std::move(*arrRes);
+  Handle<JSArray> arr = lv.arr;
   JSArray::setStorageEndIndex(arr, runtime, numElements);
 
   // Set up the visitor to populate literal elements in the array.

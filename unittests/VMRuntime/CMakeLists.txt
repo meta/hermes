@@ -20,6 +20,7 @@ set(RTSources
   CardTableNCTest.cpp
   CastingTest.cpp
   CodeCoverageProfilerTest.cpp
+  ComputedPropertyCacheTest.cpp
   CopyableVectorTest.cpp
   CrashManagerTest.cpp
   DateUtilTest.cpp
@@ -42,6 +43,8 @@ set(RTSources
   InstrumentationAPITest.cpp
   InternalPropertiesTest.cpp
   InterpreterTest.cpp
+  JitChainWalkTest.cpp
+  JitStringPrepTest.cpp
   JSLibTest.cpp
   JSONParseTest.cpp
   JSTypedArrayTest.cpp
@@ -52,10 +55,11 @@ set(RTSources
   ObjectModelTest.cpp
   OperationsTest.cpp
   OrderedHashMapTest.cpp
+  PinnedValueTest.cpp
   PredefinedStringsTest.cpp
   PropertyCacheTest.cpp
   ProfileGeneratorTest.cpp
-  HandleTest.cpp
+  RegExpBytecodeTest.cpp
   RuntimeConfigTest.cpp
   SamplingHeapProfilerTest.cpp
   SamplingProfilerTest.cpp

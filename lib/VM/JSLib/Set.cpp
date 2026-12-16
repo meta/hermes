@@ -22,6 +22,7 @@ HermesValue createSetConstructor(Runtime &runtime) {
 
   struct : public Locals {
     PinnedValue<NativeConstructor> cons;
+    PinnedValue<StringPrimitive> str;
   } lv;
   LocalsRAII lraii(runtime, &lv);
 
@@ -169,11 +170,12 @@ HermesValue createSetConstructor(Runtime &runtime) {
   dpf = DefinePropertyFlags::getDefaultNewPropertyFlags();
   dpf.writable = 0;
   dpf.enumerable = 0;
+  lv.str = runtime.getPredefinedString(Predefined::Set);
   defineProperty(
       runtime,
       setPrototype,
       Predefined::getSymbolID(Predefined::SymbolToStringTag),
-      runtime.getPredefinedStringHandle(Predefined::Set),
+      lv.str,
       dpf);
 
   defineSystemConstructor(
@@ -217,7 +219,6 @@ setFromSetFastPath(Runtime &runtime, Handle<JSSet> target, Handle<JSSet> src) {
 
 CallResult<HermesValue> setConstructor(void *, Runtime &runtime) {
   NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
-  GCScope gcScope{runtime};
   if (LLVM_UNLIKELY(!args.isConstructorCall())) {
     return runtime.raiseTypeError("Constructor Set requires 'new'");
   }
@@ -230,6 +231,7 @@ CallResult<HermesValue> setConstructor(void *, Runtime &runtime) {
     PinnedValue<Callable> adder;
     PinnedValue<> iterMethodHandle;
     PinnedValue<Callable> iterMethod;
+    CheckedIteratorRecordStorage iterStorage;
   } lv;
   LocalsRAII lraii(runtime, &lv);
   if (LLVM_LIKELY(
@@ -297,8 +299,6 @@ CallResult<HermesValue> setConstructor(void *, Runtime &runtime) {
                     runtime.arrayPrototypeValues.getHermesValue().getRaw())) {
       for (JSArray::size_type i = 0; i < JSArray::getLength(arr.get(), runtime);
            i++) {
-        GCScopeMarkerRAII marker{runtime};
-
         // Add each element to the set.
         auto element = arr.get()->at(runtime, i);
         if (LLVM_LIKELY(!element.isEmpty())) {
@@ -341,20 +341,21 @@ CallResult<HermesValue> setConstructor(void *, Runtime &runtime) {
   }
   // Slow path
   CallResult<CheckedIteratorRecord> iterRes = getCheckedIterator(
-      runtime, args.getArgHandle(0), Handle<Callable>{lv.iterMethod});
+      runtime,
+      args.getArgHandle(0),
+      lv.iterStorage,
+      Handle<Callable>{lv.iterMethod});
   if (LLVM_UNLIKELY(iterRes == ExecutionStatus::EXCEPTION)) {
     return ExecutionStatus::EXCEPTION;
   }
   auto iteratorRecord = *iterRes;
 
   // Iterate the array and add every element.
-  auto marker = gcScope.createMarker();
 
   // Check the length of the array after every iteration,
   // to allow for the fact that the length could be modified during iteration.
   for (;;) {
-    gcScope.flushToMarker(marker);
-    CallResult<Handle<JSObject>> nextRes =
+    CallResult<PseudoHandle<JSObject>> nextRes =
         iteratorStep(runtime, iteratorRecord);
     if (LLVM_UNLIKELY(nextRes == ExecutionStatus::EXCEPTION)) {
       return ExecutionStatus::EXCEPTION;
@@ -363,7 +364,7 @@ CallResult<HermesValue> setConstructor(void *, Runtime &runtime) {
       // Done with iteration.
       return lv.self.getHermesValue();
     }
-    lv.tmpObjHandle = vmcast<JSObject>(nextRes->getHermesValue());
+    lv.tmpObjHandle = std::move(*nextRes);
     auto nextValueRes = JSObject::getNamed_RJS(
         lv.tmpObjHandle, runtime, Predefined::getSymbolID(Predefined::value));
     if (LLVM_UNLIKELY(nextValueRes == ExecutionStatus::EXCEPTION)) {
@@ -502,6 +503,7 @@ CallResult<HermesValue> setPrototypeValues(void *, Runtime &runtime) {
 HermesValue createSetIteratorPrototype(Runtime &runtime) {
   struct : public Locals {
     PinnedValue<JSObject> parentHandle;
+    PinnedValue<StringPrimitive> str;
   } lv;
   LocalsRAII lraii(runtime, &lv);
   lv.parentHandle = JSObject::create(
@@ -517,11 +519,12 @@ HermesValue createSetIteratorPrototype(Runtime &runtime) {
   auto dpf = DefinePropertyFlags::getDefaultNewPropertyFlags();
   dpf.writable = 0;
   dpf.enumerable = 0;
+  lv.str = runtime.getPredefinedString(Predefined::SetIterator);
   defineProperty(
       runtime,
       lv.parentHandle,
       Predefined::getSymbolID(Predefined::SymbolToStringTag),
-      runtime.getPredefinedStringHandle(Predefined::SetIterator),
+      lv.str,
       dpf);
 
   return lv.parentHandle.getHermesValue();
@@ -557,6 +560,7 @@ CallResult<HermesValue> setPrototypeDifference(void *, Runtime &runtime) {
     PinnedValue<Callable> otherKeysMethod;
     PinnedValue<JSSet> resultSet;
     PinnedValue<> tmp;
+    CheckedIteratorRecordStorage iterStorage;
   } lv;
   LocalsRAII lraii(runtime, &lv);
 
@@ -657,14 +661,16 @@ CallResult<HermesValue> setPrototypeDifference(void *, Runtime &runtime) {
     // otherRec.[[Keys]])
     // b. Let next be NOT-STARTED
     auto keysIterRes = getCheckedIterator(
-        runtime, other, llvh::Optional<Handle<Callable>>(lv.otherKeysMethod));
+        runtime,
+        other,
+        lv.iterStorage,
+        llvh::Optional<Handle<Callable>>(lv.otherKeysMethod));
     if (LLVM_UNLIKELY(keysIterRes == ExecutionStatus::EXCEPTION)) {
       return ExecutionStatus::EXCEPTION;
     }
     auto keysIteratorRecord = *keysIterRes;
     // c. Repeat, while next is not DONE
     for (;;) {
-      GCScopeMarkerRAII marker{runtime};
       // i. Set next to ?IteratorStepValue(keysIters)
       auto stepValRes = iteratorStepValue(runtime, keysIteratorRecord, &lv.tmp);
       if (LLVM_UNLIKELY(stepValRes == ExecutionStatus::EXCEPTION)) {
@@ -707,6 +713,7 @@ CallResult<HermesValue> setPrototypeIntersection(void *, Runtime &runtime) {
     PinnedValue<Callable> otherKeysMethod;
     PinnedValue<JSSet> resultSet;
     PinnedValue<> tmp;
+    CheckedIteratorRecordStorage iterStorage;
   } lv;
   LocalsRAII lraii(runtime, &lv);
   // 3. Let otherRec be ?GetSetRecord(other)
@@ -817,14 +824,16 @@ CallResult<HermesValue> setPrototypeIntersection(void *, Runtime &runtime) {
     // a. Let keysIter be ?GetIteratorFromMethod(otherRec.[[SetObject]],
     // otherRec.[[Keys]])
     auto keysIterRes = getCheckedIterator(
-        runtime, other, llvh::Optional<Handle<Callable>>(lv.otherKeysMethod));
+        runtime,
+        other,
+        lv.iterStorage,
+        llvh::Optional<Handle<Callable>>(lv.otherKeysMethod));
     if (LLVM_UNLIKELY(keysIterRes == ExecutionStatus::EXCEPTION)) {
       return ExecutionStatus::EXCEPTION;
     }
     auto keysIterRecord = *keysIterRes;
     // c. Repeat while next is not DONE
     for (;;) {
-      GCScopeMarkerRAII marker{runtime};
       // i. Set next to ?IteratorStepValue(keysIter)
       auto stepValRes = iteratorStepValue(runtime, keysIterRecord, &lv.tmp);
       if (LLVM_UNLIKELY(stepValRes == ExecutionStatus::EXCEPTION)) {
@@ -870,6 +879,7 @@ CallResult<HermesValue> setPrototypeIsDisjointFrom(void *, Runtime &runtime) {
     PinnedValue<Callable> otherHasMethod;
     PinnedValue<Callable> otherKeysMethod;
     PinnedValue<> tmp;
+    CheckedIteratorRecordStorage iterStorage;
   } lv;
   LocalsRAII lraii(runtime, &lv);
 
@@ -924,7 +934,6 @@ CallResult<HermesValue> setPrototypeIsDisjointFrom(void *, Runtime &runtime) {
     //   iii. If e is not EMPTY, then
     JSSet::IteratorContext iterCtx = selfHandle->newIterator(runtime);
     while (selfHandle->advanceIterator(runtime, iterCtx)) {
-      GCScopeMarkerRAII marker{runtime};
       // 1. Let inOther be ToBoolean(?Call(otherRec.[[Has]],
       //    otherRec.[[SetObject]], e))
       auto hasRes = Callable::executeCall1(
@@ -945,7 +954,10 @@ CallResult<HermesValue> setPrototypeIsDisjointFrom(void *, Runtime &runtime) {
     // a. Let keysIter be ?GetIteratorFromMethod(otherRec.[[SetObject]],
     // otherRec.[[Keys]])
     auto keysIterRes = getCheckedIterator(
-        runtime, other, llvh::Optional<Handle<Callable>>(lv.otherKeysMethod));
+        runtime,
+        other,
+        lv.iterStorage,
+        llvh::Optional<Handle<Callable>>(lv.otherKeysMethod));
     if (LLVM_UNLIKELY(keysIterRes == ExecutionStatus::EXCEPTION)) {
       return ExecutionStatus::EXCEPTION;
     }
@@ -953,7 +965,6 @@ CallResult<HermesValue> setPrototypeIsDisjointFrom(void *, Runtime &runtime) {
     // b. Let next be NOT-STARTED
     // c. Repeat, while next is not DONE,
     for (;;) {
-      GCScopeMarkerRAII marker{runtime};
       // i. Set next to ?IteratorStepValue(keysIter)
       auto stepValRes = iteratorStepValue(runtime, keysIterRecord, &lv.tmp);
       if (LLVM_UNLIKELY(stepValRes == ExecutionStatus::EXCEPTION)) {
@@ -1020,7 +1031,6 @@ CallResult<HermesValue> setPrototypeIsSubsetOf(void *, Runtime &runtime) {
   //   c. If e is not EMPTY, then
   JSSet::IteratorContext iterCtx = selfHandle->newIterator(runtime);
   while (selfHandle->advanceIterator(runtime, iterCtx)) {
-    GCScopeMarkerRAII marker{runtime};
     // i. Let inOther be ToBoolean(?Call(otherRec.[[Has]],
     //    otherRec.[[SetObject]], e))
     auto hasRes = Callable::executeCall1(
@@ -1055,6 +1065,7 @@ CallResult<HermesValue> setPrototypeIsSupersetOf(void *, Runtime &runtime) {
     PinnedValue<Callable> otherHasMethod;
     PinnedValue<Callable> otherKeysMethod;
     PinnedValue<> tmp;
+    CheckedIteratorRecordStorage iterStorage;
   } lv;
   LocalsRAII lraii(runtime, &lv);
 
@@ -1093,7 +1104,10 @@ CallResult<HermesValue> setPrototypeIsSupersetOf(void *, Runtime &runtime) {
   // 5. Let keysIter be ?GetIteratorFromMethod(otherRec.[[SetObject]],
   // otherRec.[[Keys]])
   auto keysIterRes = getCheckedIterator(
-      runtime, other, llvh::Optional<Handle<Callable>>(lv.otherKeysMethod));
+      runtime,
+      other,
+      lv.iterStorage,
+      llvh::Optional<Handle<Callable>>(lv.otherKeysMethod));
   if (LLVM_UNLIKELY(keysIterRes == ExecutionStatus::EXCEPTION)) {
     return ExecutionStatus::EXCEPTION;
   }
@@ -1101,7 +1115,6 @@ CallResult<HermesValue> setPrototypeIsSupersetOf(void *, Runtime &runtime) {
   // 6. Let next be NON-STARTED
   // 7. Repeat, while next is not DONE
   for (;;) {
-    GCScopeMarkerRAII marker{runtime};
     // a. Set next to ?IteratorStepValue(keysIter)
     auto stepValRes = iteratorStepValue(runtime, keysIterRecord, &lv.tmp);
     if (LLVM_UNLIKELY(stepValRes == ExecutionStatus::EXCEPTION)) {
@@ -1145,6 +1158,7 @@ CallResult<HermesValue> setPrototypeSymmetricDifference(
     PinnedValue<Callable> otherKeysMethod;
     PinnedValue<JSSet> resultSet;
     PinnedValue<> tmp;
+    CheckedIteratorRecordStorage iterStorage;
   } lv;
   LocalsRAII lraii(runtime, &lv);
 
@@ -1201,7 +1215,10 @@ CallResult<HermesValue> setPrototypeSymmetricDifference(
   // 4. Let keysIters be ?GetIteratorFromMethod(otherRec.[[SetObject]],
   // otherRec.[[Keys]])
   auto keysIterRes = getCheckedIterator(
-      runtime, other, llvh::Optional<Handle<Callable>>(lv.otherKeysMethod));
+      runtime,
+      other,
+      lv.iterStorage,
+      llvh::Optional<Handle<Callable>>(lv.otherKeysMethod));
   if (LLVM_UNLIKELY(keysIterRes == ExecutionStatus::EXCEPTION)) {
     return ExecutionStatus::EXCEPTION;
   }
@@ -1217,7 +1234,6 @@ CallResult<HermesValue> setPrototypeSymmetricDifference(
   // 6. Let next be NON-STARTED
   // 7. Repeat, while next is not DONE,
   for (;;) {
-    GCScopeMarkerRAII marker{runtime};
     // a. Set next to ?IteratorStepValue(keysIter)
     auto stepValRes = iteratorStepValue(runtime, keysIterRecord, &lv.tmp);
     if (LLVM_UNLIKELY(stepValRes == ExecutionStatus::EXCEPTION)) {
@@ -1277,6 +1293,7 @@ CallResult<HermesValue> setPrototypeUnion(void *, Runtime &runtime) {
     PinnedValue<Callable> otherKeysMethod;
     PinnedValue<JSSet> resultSet;
     PinnedValue<> tmp;
+    CheckedIteratorRecordStorage iterStorage;
   } lv;
   LocalsRAII lraii(runtime, &lv);
 
@@ -1327,7 +1344,10 @@ CallResult<HermesValue> setPrototypeUnion(void *, Runtime &runtime) {
   // 4. Let keysIter be ?GetIteratorFromMethod(otherRec.[[SetObject]],
   // otherRec.[[Keys]])
   auto keysIterRes = getCheckedIterator(
-      runtime, other, llvh::Optional<Handle<Callable>>(lv.otherKeysMethod));
+      runtime,
+      other,
+      lv.iterStorage,
+      llvh::Optional<Handle<Callable>>(lv.otherKeysMethod));
   if (LLVM_UNLIKELY(keysIterRes == ExecutionStatus::EXCEPTION)) {
     return ExecutionStatus::EXCEPTION;
   }
@@ -1343,7 +1363,6 @@ CallResult<HermesValue> setPrototypeUnion(void *, Runtime &runtime) {
   // 6. Let next be NOT-STARTED
   // 7. Repeat, while next is not DONE,
   for (;;) {
-    GCScopeMarkerRAII marker{runtime};
     // a. Set next to ?IteratorStepValue(keysIter)
     auto stepValRes = iteratorStepValue(runtime, keysIterRecord, &lv.tmp);
     if (LLVM_UNLIKELY(stepValRes == ExecutionStatus::EXCEPTION)) {

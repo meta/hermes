@@ -424,7 +424,6 @@ CallResult<HermesValue> stringConstructor(void *, Runtime &runtime) {
 
 CallResult<HermesValue> stringFromCharCode(void *, Runtime &runtime) {
   NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
-  GCScope gcScope(runtime);
   uint32_t n = args.getArgCount();
   if (LLVM_LIKELY(n == 1)) {
     // Fast path for when only one argument is provided.
@@ -435,10 +434,11 @@ CallResult<HermesValue> stringFromCharCode(void *, Runtime &runtime) {
     char16_t ch = res->getNumber();
     return runtime.getCharacterString(ch).getHermesValue();
   }
-  auto builder = StringBuilder::createStringBuilder(runtime, SafeUInt32{n});
-  if (builder == ExecutionStatus::EXCEPTION) {
-    return ExecutionStatus::EXCEPTION;
-  }
+  // Convert every argument first, so the result is allocated once with its
+  // encoding known.
+  llvh::SmallVector<char16_t, 32> codeUnits;
+  codeUnits.reserve(n);
+  bool allASCII = true;
   for (unsigned i = 0; i < n; ++i) {
     // Call a function that may throw, let the runtime record it.
     auto res = toUInt16(runtime, args.getArgHandle(i));
@@ -446,14 +446,25 @@ CallResult<HermesValue> stringFromCharCode(void *, Runtime &runtime) {
       return ExecutionStatus::EXCEPTION;
     }
     char16_t ch = res->getNumber();
-    builder->appendCharacter(ch);
+    allASCII &= ch < 128;
+    codeUnits.push_back(ch);
   }
+  struct : public Locals {
+    PinnedValue<StringPrimitive> result;
+  } lv;
+  LocalsRAII lraii(runtime, &lv);
+  auto builder = StringBuilder::createStringBuilder(
+      runtime, lv.result, SafeUInt32{n}, allASCII);
+  if (builder == ExecutionStatus::EXCEPTION) {
+    return ExecutionStatus::EXCEPTION;
+  }
+  for (char16_t ch : codeUnits)
+    builder->appendCharacter(ch);
   return HermesValue::encodeStringValue(*builder->getStringPrimitive());
 }
 
 CallResult<HermesValue> stringFromCodePoint(void *, Runtime &runtime) {
   NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
-  GCScope gcScope{runtime};
 
   // 1. Let codePoints be a List containing the arguments passed to this
   // function.
@@ -470,10 +481,8 @@ CallResult<HermesValue> stringFromCodePoint(void *, Runtime &runtime) {
   } lv;
   LocalsRAII lraii{runtime, &lv};
 
-  GCScopeMarkerRAII marker{gcScope};
   // 5. Repeat while nextIndex < length
-  for (; nextIndex < length; marker.flush()) {
-    marker.flush();
+  while (nextIndex < length) {
     // 5a. Let next be codePoints[nextIndex].
     lv.next = args.getArg(nextIndex);
     // 5b. Let nextCP be toNumber_RJS(next).
@@ -518,7 +527,6 @@ CallResult<HermesValue> stringFromCodePoint(void *, Runtime &runtime) {
 /// ES6.0 21.1.2.4 String.raw ( template , ...substitutions )
 CallResult<HermesValue> stringRaw(void *, Runtime &runtime) {
   NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
-  GCScope gcScope{runtime};
 
   struct : public Locals {
     PinnedValue<JSObject> cooked;
@@ -585,8 +593,7 @@ CallResult<HermesValue> stringRaw(void *, Runtime &runtime) {
   lv.nextIndex = HermesValue::encodeTrustedNumberValue(0);
 
   // 12. Repeat
-  GCScopeMarkerRAII marker{gcScope};
-  for (;; marker.flush()) {
+  for (;;) {
     // 12. a. Let nextKey be ToString(nextIndex).
     // 12. b. Let nextSeg be ToString(Get(raw, nextKey)).
     auto nextSegPropRes =
@@ -644,7 +651,6 @@ CallResult<HermesValue> stringRaw(void *, Runtime &runtime) {
 /// 22.1.3.1
 CallResult<HermesValue> stringPrototypeAt(void *, Runtime &runtime) {
   NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
-  GCScope gcScope(runtime);
 
   struct : public Locals {
     PinnedValue<StringPrimitive> S;
@@ -813,12 +819,12 @@ CallResult<HermesValue> stringPrototypeCodePointAt(void *, Runtime &runtime) {
 
 CallResult<HermesValue> stringPrototypeConcat(void *, Runtime &runtime) {
   NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
-  GCScope gcScope(runtime);
 
   struct : public Locals {
     PinnedValue<StringPrimitive> S;
     PinnedValue<ArrayStorageSmall> strings;
     PinnedValue<StringPrimitive> element;
+    PinnedValue<StringPrimitive> result;
   } lv;
   LocalsRAII lraii{runtime, &lv};
 
@@ -846,7 +852,6 @@ CallResult<HermesValue> stringPrototypeConcat(void *, Runtime &runtime) {
   // Track if all strings are ASCII.
   bool allASCII = lv.S->isASCII();
   // Run toString on the arguments to figure out the final size.
-  auto marker = gcScope.createMarker();
   for (uint32_t i = 0; i < argCount; ++i) {
     auto strRes = toString_RJS(runtime, args.getArgHandle(i));
     if (LLVM_UNLIKELY(strRes == ExecutionStatus::EXCEPTION)) {
@@ -866,12 +871,11 @@ CallResult<HermesValue> stringPrototypeConcat(void *, Runtime &runtime) {
     if (LLVM_UNLIKELY(size.isOverflowed())) {
       return runtime.raiseRangeError("resulting string length exceeds limit");
     }
-
-    gcScope.flushToMarker(marker);
   }
 
   // Allocate the complete result.
-  auto builder = StringBuilder::createStringBuilder(runtime, size, allASCII);
+  auto builder =
+      StringBuilder::createStringBuilder(runtime, lv.result, size, allASCII);
   if (builder == ExecutionStatus::EXCEPTION) {
     return ExecutionStatus::EXCEPTION;
   }
@@ -989,8 +993,14 @@ static CallResult<HermesValue> convertCase(
         }
       }
 
+      struct : public Locals {
+        PinnedValue<StringPrimitive> result;
+      } lv;
+      LocalsRAII lraii(runtime, &lv);
       SafeUInt32 len(S->getStringLength());
-      auto builder = StringBuilder::createStringBuilder(runtime, len);
+      // Every character is ASCII (mask <= 127), and so is its case mapping.
+      auto builder =
+          StringBuilder::createStringBuilder(runtime, lv.result, len, true);
       if (builder == ExecutionStatus::EXCEPTION) {
         return ExecutionStatus::EXCEPTION;
       }
@@ -1399,6 +1409,7 @@ CallResult<HermesValue> stringPrototypeRepeat(void *, Runtime &runtime) {
   NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
   struct : public Locals {
     PinnedValue<StringPrimitive> S;
+    PinnedValue<StringPrimitive> result;
   } lv;
   LocalsRAII lraii(runtime, &lv);
 
@@ -1451,7 +1462,9 @@ CallResult<HermesValue> stringPrototypeRepeat(void *, Runtime &runtime) {
   // It's safe to multiply as the overflow check is done above.
   SafeUInt32 finalLen(strLen * n);
 
-  auto builderRes = StringBuilder::createStringBuilder(runtime, finalLen);
+  // The result is ASCII exactly when S is.
+  auto builderRes = StringBuilder::createStringBuilder(
+      runtime, lv.result, finalLen, lv.S->isASCII());
   if (LLVM_UNLIKELY(builderRes == ExecutionStatus::EXCEPTION)) {
     return ExecutionStatus::EXCEPTION;
   }
@@ -1581,11 +1594,9 @@ CallResult<HermesValue> stringPrototypeMatchAll(void *, Runtime &runtime) {
   lv.S = std::move(*strRes);
 
   // 4. Let rx be ? RegExpCreate(regexp, "g").
+  lv.flagsStr = runtime.getCharacterString('g');
   auto regRes = regExpCreate(
-      runtime,
-      regexp,
-      runtime.getCharacterString('g'),
-      MutableHandle<JSRegExp>{lv.rx});
+      runtime, regexp, lv.flagsStr, MutableHandle<JSRegExp>{lv.rx});
   if (regRes == ExecutionStatus::EXCEPTION) {
     return ExecutionStatus::EXCEPTION;
   }
@@ -1769,7 +1780,6 @@ static CallResult<HermesValue> stringIndexOf(
 /// ES12 21.1.3.18 String.prototype.replaceAll ( searchValue, replaceValue )
 CallResult<HermesValue> stringPrototypeReplaceAll(void *, Runtime &runtime) {
   NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
-  GCScope gcScope{runtime};
 
   struct : public Locals {
     PinnedValue<> flags;
@@ -1895,7 +1905,6 @@ CallResult<HermesValue> stringPrototypeReplaceAll(void *, Runtime &runtime) {
 
   // 11. Repeat, while position is not -1,
   while (position != -1) {
-    GCScopeMarkerRAII marker{runtime};
     // a. Append position to the end of matchPositions.
     matchPositions.push_back(position);
     // b. Set position to ! StringIndexOf(string, searchString, position +
@@ -1916,7 +1925,6 @@ CallResult<HermesValue> stringPrototypeReplaceAll(void *, Runtime &runtime) {
   // 14. For each position in matchPositions, do
   auto stringView = StringPrimitive::createStringView(runtime, lv.string);
   for (uint32_t i = 0, size = matchPositions.size(); i < size; ++i) {
-    GCScopeMarkerRAII marker{runtime};
     uint32_t position = matchPositions[i];
     // a. Let preserved be the substring of string from endOfLastMatch to
     // position.
@@ -2065,6 +2073,7 @@ CallResult<HermesValue> stringPrototypePad(void *ctx, Runtime &runtime) {
   struct : public Locals {
     PinnedValue<StringPrimitive> S;
     PinnedValue<StringPrimitive> filler;
+    PinnedValue<StringPrimitive> result;
   } lv;
   LocalsRAII lraii(runtime, &lv);
 
@@ -2132,7 +2141,8 @@ CallResult<HermesValue> stringPrototypePad(void *ctx, Runtime &runtime) {
         runtime.getPredefinedString(Predefined::emptyString));
   }
 
-  auto builderRes = StringBuilder::createStringBuilder(runtime, size);
+  auto builderRes = StringBuilder::createStringBuilder(
+      runtime, lv.result, size, lv.S->isASCII() && lv.filler->isASCII());
   if (LLVM_UNLIKELY(builderRes == ExecutionStatus::EXCEPTION)) {
     return ExecutionStatus::EXCEPTION;
   }
@@ -2175,6 +2185,7 @@ CallResult<HermesValue> stringPrototypeReplace(void *, Runtime &runtime) {
 
   struct : public Locals {
     PinnedValue<> replaceSymbol;
+    PinnedValue<Callable> replacer;
     PinnedValue<StringPrimitive> string;
     PinnedValue<StringPrimitive> searchString;
     PinnedValue<> callRes;
@@ -2205,10 +2216,9 @@ CallResult<HermesValue> stringPrototypeReplace(void *, Runtime &runtime) {
     //   i. Return Call(replacer, searchValue, «‍O, replaceValue»).
     if (!methodRes->getHermesValue().isUndefined()) {
       // If methodRes is not Callable, step 3a would have thrown a TypeError.
-      Handle<Callable> replacer =
-          Handle<Callable>::vmcast(runtime, methodRes->getHermesValue());
+      lv.replacer.castAndSetHermesValue<Callable>(methodRes->getHermesValue());
       return Callable::executeCall2(
-                 replacer,
+                 lv.replacer,
                  runtime,
                  searchValue,
                  O.getHermesValue(),
@@ -2327,6 +2337,7 @@ CallResult<HermesValue> stringPrototypeSearch(void *, Runtime &runtime) {
 
   struct : public Locals {
     PinnedValue<> searchSymbol;
+    PinnedValue<Callable> searcher;
     PinnedValue<StringPrimitive> string;
     PinnedValue<JSRegExp> rx;
     PinnedValue<> propValue;
@@ -2354,10 +2365,9 @@ CallResult<HermesValue> stringPrototypeSearch(void *, Runtime &runtime) {
     //   i. Return Call(searcher, regexp, «‍O»).
     if (!methodRes->getHermesValue().isUndefined()) {
       // If methodRes is not Callable, step 3a would have thrown a TypeError.
-      Handle<Callable> searcher =
-          Handle<Callable>::vmcast(runtime, methodRes->getHermesValue());
+      lv.searcher.castAndSetHermesValue<Callable>(methodRes->getHermesValue());
       return Callable::executeCall1(
-                 searcher, runtime, regexp, O.getHermesValue())
+                 lv.searcher, runtime, regexp, O.getHermesValue())
           .toCallResultHermesValue();
     }
   }
@@ -2429,9 +2439,10 @@ CallResult<HermesValue> stringPrototypeCharAt(void *, Runtime &runtime) {
     return HermesValue::encodeStringValue(
         runtime.getPredefinedString(Predefined::emptyString));
   }
-  auto result = runtime.getCharacterString(
-      StringPrimitive::createStringView(runtime, lv.S)[position]);
-  return HermesValue::encodeStringValue(result.get());
+  return runtime
+      .getCharacterString(
+          StringPrimitive::createStringView(runtime, lv.S)[position])
+      .getHermesValue();
 }
 
 CallResult<HermesValue> stringPrototypeSlice(void *, Runtime &runtime) {
@@ -2635,9 +2646,7 @@ static CallResult<HermesValue> splitEmptySep(
     }
   } else {
     // UTF16 path with allocations.
-    GCScopeMarkerRAII marker{runtime};
     for (uint32_t i = 0; i != len; ++i) {
-      marker.flush();
       auto str = SmallHermesValue::encodeStringValue(
           runtime.getCharacterString(S->at(i)).get(), runtime);
       JSArray::unsafeSetExistingElementAt(A.get(), runtime, i, str);
@@ -2650,10 +2659,10 @@ static CallResult<HermesValue> splitEmptySep(
 // ES11 21.1.3.20 String.prototype.split ( separator, limit )
 CallResult<HermesValue> stringPrototypeSplit(void *, Runtime &runtime) {
   NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
-  GCScope gcScope{runtime};
 
   struct : public Locals {
     PinnedValue<> splitSymbol;
+    PinnedValue<Callable> splitter;
     PinnedValue<StringPrimitive> S;
     PinnedValue<JSArray> A;
     PinnedValue<StringPrimitive> R;
@@ -2680,10 +2689,9 @@ CallResult<HermesValue> stringPrototypeSplit(void *, Runtime &runtime) {
     // b. If splitter is not undefined, then
     // i. Return ? Call(splitter, separator, «‍O, limit»).
     if (!methodRes->getHermesValue().isUndefined()) {
-      Handle<Callable> splitter =
-          Handle<Callable>::vmcast(runtime, methodRes->getHermesValue());
+      lv.splitter.castAndSetHermesValue<Callable>(methodRes->getHermesValue());
       return Callable::executeCall2(
-                 splitter,
+                 lv.splitter,
                  runtime,
                  separator,
                  O.getHermesValue(),
@@ -2789,13 +2797,9 @@ CallResult<HermesValue> stringPrototypeSplit(void *, Runtime &runtime) {
   // Place to attempt the start of the next match.
   uint32_t q = p;
 
-  auto marker = gcScope.createMarker();
-
   // 18. Repeat, while q ≠ s
   // Main loop: continue while we have space to find another match.
   while (q != s) {
-    gcScope.flushToMarker(marker);
-
     // a. Let e be SplitMatch(S, q, R).
     // b. If e is false, let q = q+1.
 

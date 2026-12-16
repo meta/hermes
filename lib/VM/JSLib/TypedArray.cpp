@@ -13,6 +13,7 @@
 #include "hermes/Support/FastArraySearch.h"
 #include "hermes/VM/ArrayStorage.h"
 #include "hermes/VM/JSArrayBuffer.h"
+#include "hermes/VM/JSLib.h"
 #include "hermes/VM/JSLib/Base64Util.h"
 #include "hermes/VM/JSLib/Sorting.h"
 #include "hermes/VM/JSTypedArray.h"
@@ -30,6 +31,76 @@ namespace {
 /// @name Abstract Operations and Helper functions
 /// @{
 
+/// IterableToArrayLike for an array \p sourceArray whose @@iterator is the
+/// builtin Array.prototype.values, when %ArrayIteratorPrototype%.next is the
+/// builtin next too. Iterating such an array only reads its elements by index,
+/// so read them directly, without creating the iterator and an iterator result
+/// object for every element.
+/// \return a new JSArray with the values that the iteration would produce.
+CallResult<HermesValue> iterableToArrayLikeFastPath(
+    Runtime &runtime,
+    Handle<JSArray> sourceArray) {
+  struct : public Locals {
+    PinnedValue<> nextValue;
+    PinnedValue<JSArray> A;
+  } lv;
+  LocalsRAII lraii{runtime, &lv};
+
+  uint32_t length = JSArray::getLength(*sourceArray, runtime);
+  // JSArray fast path: copy the elements directly from indexed storage.
+  if (arrayFastPathCheck(
+          runtime,
+          sourceArray,
+          Runtime::makeNullHandle<HiddenClass>(),
+          length)) {
+    auto arrRes = JSArray::create(runtime, length, 0);
+    if (LLVM_UNLIKELY(arrRes == ExecutionStatus::EXCEPTION)) {
+      return ExecutionStatus::EXCEPTION;
+    }
+    lv.A = std::move(*arrRes);
+    arrayFastPathCopy(runtime, lv.A, sourceArray, length);
+    return lv.A.getHermesValue();
+  }
+
+  auto arrRes = JSArray::create(runtime, 0, 0);
+  if (LLVM_UNLIKELY(arrRes == ExecutionStatus::EXCEPTION)) {
+    return ExecutionStatus::EXCEPTION;
+  }
+  lv.A = std::move(*arrRes);
+
+  // Like the iterator, read the length again before every element, since a
+  // getter may have changed it.
+  uint32_t k = 0;
+  while (k < JSArray::getLength(*sourceArray, runtime)) {
+    // Get(array, k). Use the value in indexed storage if there is one. Holes,
+    // accessors and elements stored as named properties need the full Get,
+    // which may run a getter.
+    lv.nextValue = sourceArray->at(runtime, k).unboxToHV(runtime);
+    if (LLVM_UNLIKELY(lv.nextValue->isEmpty())) {
+      auto valueRes = getIndexed_RJS(runtime, sourceArray, k);
+      if (LLVM_UNLIKELY(valueRes == ExecutionStatus::EXCEPTION)) {
+        return ExecutionStatus::EXCEPTION;
+      }
+      lv.nextValue = std::move(*valueRes);
+    }
+
+    if (LLVM_UNLIKELY(
+            JSArray::setElementAt(lv.A, runtime, k, lv.nextValue) ==
+            ExecutionStatus::EXCEPTION)) {
+      return ExecutionStatus::EXCEPTION;
+    }
+    ++k;
+  }
+
+  // Update the dest array length.
+  if (LLVM_UNLIKELY(
+          JSArray::setLengthProperty(lv.A, runtime, k) ==
+          ExecutionStatus::EXCEPTION)) {
+    return ExecutionStatus::EXCEPTION;
+  }
+  return lv.A.getHermesValue();
+}
+
 /// ES7 22.2.2.1.1 IterableToArrayLike
 /// If items has an @@iterator method, iterate through it and collect
 /// values into an array. Otherwise, return ToObject(items).
@@ -39,9 +110,9 @@ CallResult<HermesValue> iterableToArrayLike(Runtime &runtime, Handle<> items) {
     PinnedValue<> usingIterator;
     PinnedValue<> nextValue;
     PinnedValue<JSArray> A;
+    CheckedIteratorRecordStorage iterStorage;
   } lv;
   LocalsRAII lraii{runtime, &lv};
-  GCScope gcScope{runtime};
 
   // 1. Let usingIterator be ? GetMethod(items, @@iterator).
   lv.iteratorSymbol = HermesValue::encodeSymbolValue(
@@ -58,9 +129,43 @@ CallResult<HermesValue> iterableToArrayLike(Runtime &runtime, Handle<> items) {
     return toObject(runtime, items);
   }
 
+  // Avoid allocating iterator and iterator-result objects for ordinary arrays.
+  // Both methods must be unmodified because the generic iterator protocol
+  // observes each of them.
+  auto sourceArray = Handle<JSArray>::dyn_vmcast(items);
+  if (sourceArray && lv.usingIterator->isObject() &&
+      lv.usingIterator->getObject() == *runtime.arrayPrototypeValues) {
+    auto iteratorPrototype =
+        Handle<JSObject>::vmcast(&runtime.arrayIteratorPrototype);
+    NamedPropertyDescriptor desc;
+    JSObject *propObj = JSObject::getNamedDescriptorPredefined(
+        iteratorPrototype, runtime, Predefined::next, desc);
+    if (LLVM_LIKELY(propObj) && LLVM_LIKELY(!desc.flags.accessor) &&
+        LLVM_LIKELY(!desc.flags.proxyObject) &&
+        LLVM_LIKELY(!desc.flags.hostObject)) {
+      // `next` must be the builtin %ArrayIteratorPrototype%.next,
+      // which is the native function arrayIteratorPrototypeNext with no
+      // context.
+      SmallHermesValue nextMethod =
+          JSObject::getNamedSlotValueUnsafe(propObj, runtime, desc);
+      auto *nativeNext = nextMethod.isObject()
+          ? dyn_vmcast<NativeFunction>(nextMethod.getObject(runtime))
+          : nullptr;
+      if (LLVM_LIKELY(nativeNext) &&
+          LLVM_LIKELY(
+              nativeNext->getFunctionPtr() == arrayIteratorPrototypeNext) &&
+          LLVM_LIKELY(nativeNext->getContext() == nullptr)) {
+        return iterableToArrayLikeFastPath(runtime, sourceArray);
+      }
+    }
+  }
+
   // 3. Let iteratorRecord be ? GetIterator(items, sync, usingIterator).
   auto iterRes = getCheckedIterator(
-      runtime, items, Handle<Callable>::vmcast(&lv.usingIterator));
+      runtime,
+      items,
+      lv.iterStorage,
+      Handle<Callable>::vmcast(&lv.usingIterator));
   if (LLVM_UNLIKELY(iterRes == ExecutionStatus::EXCEPTION)) {
     return ExecutionStatus::EXCEPTION;
   }
@@ -76,16 +181,15 @@ CallResult<HermesValue> iterableToArrayLike(Runtime &runtime, Handle<> items) {
   // 5. Repeat,
   uint32_t k = 0;
   while (true) {
-    GCScopeMarkerRAII marker{gcScope};
-
-    // Get next iterator result.
-    auto next = iteratorStep(runtime, iteratorRecord);
-    if (LLVM_UNLIKELY(next == ExecutionStatus::EXCEPTION)) {
+    // Get the next value. As in IteratorToList, errors from next(), done or
+    // value propagate without closing the iterator.
+    auto stepRes = iteratorStepValue(runtime, iteratorRecord, &lv.nextValue);
+    if (LLVM_UNLIKELY(stepRes == ExecutionStatus::EXCEPTION)) {
       return ExecutionStatus::EXCEPTION;
     }
 
     // If done, return the array.
-    if (!next.getValue()) {
+    if (!*stepRes) {
       if (LLVM_UNLIKELY(
               JSArray::setLengthProperty(lv.A, runtime, k) ==
               ExecutionStatus::EXCEPTION)) {
@@ -93,14 +197,6 @@ CallResult<HermesValue> iterableToArrayLike(Runtime &runtime, Handle<> items) {
       }
       return lv.A.getHermesValue();
     }
-
-    // Get the value from the iterator result.
-    auto valueRes = JSObject::getNamed_RJS(
-        *next, runtime, Predefined::getSymbolID(Predefined::value));
-    if (LLVM_UNLIKELY(valueRes == ExecutionStatus::EXCEPTION)) {
-      return iteratorCloseAndRethrow(runtime, iteratorRecord.iterator);
-    }
-    lv.nextValue = std::move(*valueRes);
 
     // Check for overflow before appending.
     if (LLVM_UNLIKELY(k == UINT32_MAX)) {
@@ -334,11 +430,9 @@ CallResult<HermesValue> typedArrayConstructorFromObject(
       ExecutionStatus::EXCEPTION) {
     return ExecutionStatus::EXCEPTION;
   }
-  GCScope scope(runtime);
   // 8. Let k be 0.
   // Note: createBuffer validates that len fits in size_type.
   JSTypedArrayBase::size_type i = 0;
-  auto marker = scope.createMarker();
   // 9. Repeat, while k < len.
   for (; i < len; ++i) {
     // a. Let Pk be ! ToString(k).
@@ -352,7 +446,6 @@ CallResult<HermesValue> typedArrayConstructorFromObject(
         ExecutionStatus::EXCEPTION) {
       return ExecutionStatus::EXCEPTION;
     }
-    scope.flushToMarker(marker);
     // d. Increase k by 1.
   }
   // 10. Return O.
@@ -480,7 +573,6 @@ CallResult<HermesValue> mapFilterLoop(
     PinnedValue<> val;
   } lv;
   LocalsRAII lraii(runtime, &lv);
-  GCScopeMarkerRAII marker{runtime};
   for (JSTypedArrayBase::size_type i = 0; i < len; ++i) {
     lv.val =
         JSObject::getOwnIndexed(createPseudoHandle(self.get()), runtime, i);
@@ -508,7 +600,6 @@ CallResult<HermesValue> mapFilterLoop(
               ExecutionStatus::EXCEPTION))
         return ExecutionStatus::EXCEPTION;
     }
-    marker.flush();
   }
   return HermesValue::encodeTrustedNumberValue(insert);
 }
@@ -522,9 +613,6 @@ class TypedArraySortModel : public SortModel {
  protected:
   /// Runtime to sort in.
   Runtime &runtime_;
-
-  /// Scope to allocate handles in, gets destroyed with this.
-  GCScope gcScope_;
 
   /// JS comparison function, return -1 for less, 0 for equal, 1 for greater.
   Handle<Callable> compareFn_;
@@ -542,10 +630,6 @@ class TypedArraySortModel : public SortModel {
     PinnedValue<> callResult;
   } lv_;
   LocalsRAII lraii_;
-
-  /// Marker created after initializing all fields so handles allocated later
-  /// can be flushed.
-  GCScope::Marker gcMarker_;
 
   /// Get the element at index from items_. This does not allocate.
   HermesValue getElement(uint32_t index) const {
@@ -574,11 +658,9 @@ class TypedArraySortModel : public SortModel {
       Handle<> items,
       Handle<Callable> compareFn)
       : runtime_(runtime),
-        gcScope_(runtime),
         compareFn_(compareFn),
         items_(items),
-        lraii_(runtime, &lv_),
-        gcMarker_(gcScope_.createMarker()) {
+        lraii_(runtime, &lv_) {
     inputIsTypedArray_ = vmisa<JSTypedArrayBase>(items_.get());
     assert(inputIsTypedArray_ || vmisa<ArrayStorage>(items_.get()));
 #ifndef NDEBUG
@@ -603,8 +685,6 @@ class TypedArraySortModel : public SortModel {
 
   // Compare elements at index a and at index b.
   virtual CallResult<int> compare(uint32_t a, uint32_t b) override {
-    GCScopeMarkerRAII gcMarker{gcScope_, gcMarker_};
-
     lv_.a = getElement(a);
     lv_.b = getElement(b);
     auto callRes = Callable::executeCall2(
@@ -724,9 +804,7 @@ CallResult<HermesValue> typedArrayPrototypeSetObject(
   }
   // Read everything from the other array and write it into self starting from
   // offset.
-  GCScope scope(runtime);
   uint64_t k = 0;
-  auto marker = scope.createMarker();
   for (; k < srcLength; ++k) {
     if ((propRes = getIndexed_RJS(runtime, lv.src, k)) ==
         ExecutionStatus::EXCEPTION) {
@@ -737,7 +815,6 @@ CallResult<HermesValue> typedArrayPrototypeSetObject(
         ExecutionStatus::EXCEPTION) {
       return ExecutionStatus::EXCEPTION;
     }
-    scope.flushToMarker(marker);
   }
   return HermesValue::encodeUndefinedValue();
 }
@@ -777,22 +854,22 @@ CallResult<HermesValue> typedArrayPrototypeSetTypedArray(
   // array.
   // TODO: This could be implemented via a directional copy which either
   // copies forwards or backwards depending on how the regions overlap.
-  auto possibleTA = src->allocate(runtime, srcLength);
-  if (possibleTA == ExecutionStatus::EXCEPTION) {
-    return ExecutionStatus::EXCEPTION;
-  }
-  auto newSrc = possibleTA.getValue();
-  // Create a handle directly without going through Locals since this is a
-  // simple operation
   struct : public Locals {
+    PinnedValue<JSTypedArrayBase> newSrc;
     PinnedValue<JSArrayBuffer> srcBuffer;
   } lv;
   LocalsRAII lraii(runtime, &lv);
 
+  auto possibleTA = src->allocate(runtime, srcLength);
+  if (possibleTA == ExecutionStatus::EXCEPTION) {
+    return ExecutionStatus::EXCEPTION;
+  }
+  lv.newSrc = std::move(*possibleTA);
+
   lv.srcBuffer = src->getBuffer(runtime);
   if (JSTypedArrayBase::setToCopyOfBuffer(
           runtime,
-          newSrc,
+          lv.newSrc,
           0,
           lv.srcBuffer,
           src->getByteOffset(),
@@ -801,7 +878,7 @@ CallResult<HermesValue> typedArrayPrototypeSetTypedArray(
   }
   // Now copy from newSrc into self.
   if (JSTypedArrayBase::setToCopyOfTypedArray(
-          runtime, self, offset, newSrc, 0, srcLength) ==
+          runtime, self, offset, lv.newSrc, 0, srcLength) ==
       ExecutionStatus::EXCEPTION) {
     return ExecutionStatus::EXCEPTION;
   }
@@ -856,18 +933,15 @@ CallResult<HermesValue> typedArrayFrom(void *, Runtime &runtime) {
     return runtime.raiseTypeError(
         "Cannot invoke when the this is not a constructor");
   }
-  auto C = Handle<Callable>::vmcast(runtime, args.getThisArg());
-  // 3. If mapfn was supplied and mapfn is not undefined, then
+  auto C = Handle<Callable>::vmcast(args.getThisHandle());
+  // 3. If mapfn is undefined, let mapping be false.
+  // 4. Else, if IsCallable(mapfn) is false, throw a TypeError exception;
+  //    otherwise let mapping be true. A non-null mapfn stands in for mapping.
   auto mapfn = Handle<Callable>::dyn_vmcast(args.getArgHandle(1));
-  if (!mapfn) {
-    // a. If IsCallable(mapfn) is false, throw a TypeError exception.
-    if (args.getArgCount() >= 2 && !vmisa<Callable>(args.getArg(1))) {
-      return runtime.raiseTypeError(
-          "Second argument to TypedArray.from must be callable");
-    }
-    // b. Let mapping be true
+  if (!mapfn && !args.getArg(1).isUndefined()) {
+    return runtime.raiseTypeError(
+        "Second argument to TypedArray.from must be callable");
   }
-  // 4. Else, let mapping be false. (mapfn can act as a bool for mapping).
   // 5. If thisArg was supplied, let T be thisArg; else let T be undefined.
   auto T = args.getArgCount() >= 3 ? args.getArgHandle(2)
                                    : Runtime::getUndefinedValue();
@@ -900,7 +974,6 @@ CallResult<HermesValue> typedArrayFrom(void *, Runtime &runtime) {
   JSTypedArrayBase::size_type k = 0;
   // 10. Repeat, while k < len.
   for (; k < len; ++k) {
-    GCScopeMarkerRAII marker{runtime};
     // a - b. Get the value of the property at k.
     if ((propRes = getIndexed_RJS(runtime, lv.arrayLike, k)) ==
         ExecutionStatus::EXCEPTION) {
@@ -964,8 +1037,6 @@ CallResult<HermesValue> typedArrayOf(void *, Runtime &runtime) {
     return ExecutionStatus::EXCEPTION;
   }
   // 6. Let k be 0.
-  GCScope scope(runtime);
-  auto marker = scope.createMarker();
   // 7. Repeat, while k < len.
   // Note: typedArrayCreate validates that len fits in size_type.
   for (JSTypedArrayBase::size_type k = 0; k < len; ++k) {
@@ -978,7 +1049,6 @@ CallResult<HermesValue> typedArrayOf(void *, Runtime &runtime) {
       return ExecutionStatus::EXCEPTION;
     }
     // d. Increase k by 1. (In the loop increment).
-    scope.flushToMarker(marker);
   }
   // Return newObj.
   return lv.newObj.getHermesValue();
@@ -1039,7 +1109,6 @@ CallResult<HermesValue> typedArrayPrototypeAt(void *, Runtime &runtime) {
           ExecutionStatus::EXCEPTION)) {
     return ExecutionStatus::EXCEPTION;
   }
-  GCScope gcScope{runtime};
 
   auto O = args.vmcastThis<JSTypedArrayBase>();
 
@@ -1092,8 +1161,6 @@ CallResult<HermesValue> typedArrayPrototypeCopyWithin(
           runtime, args.getThisHandle(), true) == ExecutionStatus::EXCEPTION) {
     return ExecutionStatus::EXCEPTION;
   }
-
-  GCScope gcScope{runtime};
 
   auto O = args.vmcastThis<JSTypedArrayBase>();
 
@@ -1173,7 +1240,6 @@ CallResult<HermesValue> typedArrayPrototypeEverySome(
   NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
   // NOTE: this was implemented as separate from Array.prototype.every to take
   // advantage of the known contiguous memory region.
-  GCScope gcScope(runtime);
   auto every = static_cast<bool>(ctx);
   if (JSTypedArrayBase::validateTypedArray(runtime, args.getThisHandle()) ==
       ExecutionStatus::EXCEPTION) {
@@ -1186,7 +1252,6 @@ CallResult<HermesValue> typedArrayPrototypeEverySome(
   }
   auto thisArg = args.getArgHandle(1);
   // Run the callback over every element.
-  auto marker = gcScope.createMarker();
   for (JSTypedArrayBase::size_type i = 0; i < self->getLength(); ++i) {
     HermesValue val =
         JSObject::getOwnIndexed(createPseudoHandle(self.get()), runtime, i);
@@ -1200,7 +1265,6 @@ CallResult<HermesValue> typedArrayPrototypeEverySome(
     if (callRes == ExecutionStatus::EXCEPTION) {
       return ExecutionStatus::EXCEPTION;
     }
-    gcScope.flushToMarker(marker);
     auto testResult = toBoolean(callRes->get());
     if (every && !testResult) {
       return HermesValue::encodeBoolValue(false);
@@ -1321,8 +1385,6 @@ typedFindHelper(void *ctx, bool reverse, Runtime &runtime, NativeArgs args) {
     return runtime.raiseTypeError("callbackfn must be a Callable");
   }
   auto thisArg = args.getArgHandle(1);
-  GCScope gcScope(runtime);
-  auto marker = gcScope.createMarker();
   for (JSTypedArrayBase::size_type counter = 0; counter < len; counter++) {
     auto i = reverse ? (len - counter - 1) : counter;
     lv.val =
@@ -1342,7 +1404,6 @@ typedFindHelper(void *ctx, bool reverse, Runtime &runtime, NativeArgs args) {
       // Found one, return it.
       return index ? idx : lv.val.getHermesValue();
     }
-    gcScope.flushToMarker(marker);
   }
   return index ? HermesValue::encodeTrustedNumberValue(-1)
                : HermesValue::encodeUndefinedValue();
@@ -1373,8 +1434,6 @@ CallResult<HermesValue> typedArrayPrototypeForEach(void *, Runtime &runtime) {
     return runtime.raiseTypeError("callbackfn must be a Callable");
   }
   auto thisArg = args.getArgHandle(1);
-  GCScope gcScope(runtime);
-  auto marker = gcScope.createMarker();
   for (JSTypedArrayBase::size_type i = 0; i < len; ++i) {
     HermesValue val =
         JSObject::getOwnIndexed(createPseudoHandle(self.get()), runtime, i);
@@ -1387,7 +1446,6 @@ CallResult<HermesValue> typedArrayPrototypeForEach(void *, Runtime &runtime) {
             self.getHermesValue()) == ExecutionStatus::EXCEPTION) {
       return ExecutionStatus::EXCEPTION;
     }
-    gcScope.flushToMarker(marker);
   }
   return HermesValue::encodeUndefinedValue();
 }
@@ -1706,7 +1764,6 @@ CallResult<HermesValue> typedArrayPrototypeMapFilter(
     void *ctx,
     Runtime &runtime) {
   NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
-  GCScope gcScope{runtime};
 
   // Whether this call is "map" or "filter".
   bool map = static_cast<bool>(ctx);
@@ -1724,10 +1781,11 @@ CallResult<HermesValue> typedArrayPrototypeMapFilter(
   struct : public Locals {
     PinnedValue<JSArray> values;
     PinnedValue<> storage;
+    PinnedValue<JSTypedArrayBase> TA;
   } lv;
   LocalsRAII lraii(runtime, &lv);
 
-  // Can't use a vector since this could store an unbounded number of handles.
+  // Can't use a vector since this could store an unbounded number of values.
   auto arrRes = JSArray::create(runtime, len, 0);
   if (LLVM_UNLIKELY(arrRes == ExecutionStatus::EXCEPTION)) {
     return ExecutionStatus::EXCEPTION;
@@ -1754,17 +1812,15 @@ CallResult<HermesValue> typedArrayPrototypeMapFilter(
   if (result == ExecutionStatus::EXCEPTION) {
     return ExecutionStatus::EXCEPTION;
   }
-  auto TA = result.getValue();
-  auto marker = gcScope.createMarker();
+  lv.TA = std::move(*result);
   for (JSTypedArrayBase::size_type i = 0; i < insert; ++i) {
     lv.storage = lv.values->at(runtime, i).unboxToHV(runtime);
-    if (JSObject::setOwnIndexed(TA, runtime, i, lv.storage) ==
+    if (JSObject::setOwnIndexed(lv.TA, runtime, i, lv.storage) ==
         ExecutionStatus::EXCEPTION) {
       return ExecutionStatus::EXCEPTION;
     }
-    gcScope.flushToMarker(marker);
   }
-  return TA.getHermesValue();
+  return lv.TA.getHermesValue();
 }
 
 /// ES6 22.2.3.17
@@ -1795,6 +1851,7 @@ CallResult<HermesValue> typedArrayPrototypeJoin(void *, Runtime &runtime) {
     PinnedValue<JSArray> strings;
     PinnedValue<> elem;
     PinnedValue<StringPrimitive> element;
+    PinnedValue<StringPrimitive> result;
   } lv;
   LocalsRAII lraii(runtime, &lv);
 
@@ -1826,6 +1883,8 @@ CallResult<HermesValue> typedArrayPrototypeJoin(void *, Runtime &runtime) {
   // Final size of the resultant string.
   // Its safe to multiply as overflow check is done above
   SafeUInt32 size(sepLength * (len - 1));
+  // Whether the separator, if used, and every element string are ASCII.
+  bool allASCII = len < 2 || lv.sep->isASCII();
 
   // Storage for the strings for each element.
   auto arrRes = JSArray::create(runtime, len, 0);
@@ -1835,38 +1894,36 @@ CallResult<HermesValue> typedArrayPrototypeJoin(void *, Runtime &runtime) {
   lv.strings = std::move(*arrRes);
 
   // Call toString on all the elements of the array.
-  {
-    // Make sure to drop the Handle early, it's not needed outside of the loop.
-    for (decltype(len) i = 0; i < len; ++i) {
-      GCScope gcScope(runtime);
-      lv.elem =
-          JSObject::getOwnIndexed(createPseudoHandle(self.get()), runtime, i);
+  for (decltype(len) i = 0; i < len; ++i) {
+    lv.elem =
+        JSObject::getOwnIndexed(createPseudoHandle(self.get()), runtime, i);
 
-      if (LLVM_UNLIKELY(lv.elem->isUndefined())) {
-        lv.elem = HermesValue::encodeStringValue(
-            runtime.getPredefinedString(Predefined::emptyString));
-      } else {
-        auto res2 = toString_RJS(runtime, lv.elem);
-        if (LLVM_UNLIKELY(res2 == ExecutionStatus::EXCEPTION)) {
-          return ExecutionStatus::EXCEPTION;
-        }
-        lv.elem = std::move(*res2);
-      }
-      auto stringPtr = vmcast<StringPrimitive>(lv.elem.getHermesValue());
-      size.add(stringPtr->getStringLength());
-      if (LLVM_UNLIKELY(
-              JSArray::setElementAt(
-                  lv.strings,
-                  runtime,
-                  i,
-                  Handle<StringPrimitive>::vmcast(&lv.elem)) ==
-              ExecutionStatus::EXCEPTION))
+    if (LLVM_UNLIKELY(lv.elem->isUndefined())) {
+      lv.elem = HermesValue::encodeStringValue(
+          runtime.getPredefinedString(Predefined::emptyString));
+    } else {
+      auto res2 = toString_RJS(runtime, lv.elem);
+      if (LLVM_UNLIKELY(res2 == ExecutionStatus::EXCEPTION)) {
         return ExecutionStatus::EXCEPTION;
+      }
+      lv.elem = std::move(*res2);
     }
+    auto stringPtr = vmcast<StringPrimitive>(lv.elem.getHermesValue());
+    size.add(stringPtr->getStringLength());
+    allASCII &= stringPtr->isASCII();
+    if (LLVM_UNLIKELY(
+            JSArray::setElementAt(
+                lv.strings,
+                runtime,
+                i,
+                Handle<StringPrimitive>::vmcast(&lv.elem)) ==
+            ExecutionStatus::EXCEPTION))
+      return ExecutionStatus::EXCEPTION;
   }
 
   // Allocate the complete result.
-  auto builder = StringBuilder::createStringBuilder(runtime, size);
+  auto builder =
+      StringBuilder::createStringBuilder(runtime, lv.result, size, allASCII);
   if (builder == ExecutionStatus::EXCEPTION) {
     return ExecutionStatus::EXCEPTION;
   }
@@ -1926,8 +1983,6 @@ CallResult<HermesValue> typedArrayPrototypeReduce(void *ctx, Runtime &runtime) {
   }
 
   Handle<> undefinedThis = Runtime::getUndefinedValue();
-  GCScope scope(runtime);
-  auto marker = scope.createMarker();
   for (; inRange(i, len); i += right ? -1 : 1) {
     HermesValue val =
         JSObject::getOwnIndexed(createPseudoHandle(self.get()), runtime, i);
@@ -1943,7 +1998,6 @@ CallResult<HermesValue> typedArrayPrototypeReduce(void *ctx, Runtime &runtime) {
       return ExecutionStatus::EXCEPTION;
     }
     lv.accumulator = std::move(*callRes);
-    scope.flushToMarker(marker);
   }
   return lv.accumulator.getHermesValue();
 }
@@ -2045,7 +2099,7 @@ CallResult<HermesValue> typedArrayPrototypeSort(void *, Runtime &runtime) {
       if (LLVM_UNLIKELY(newTypedArrayRes == ExecutionStatus::EXCEPTION)) {
         return ExecutionStatus::EXCEPTION;
       }
-      lv.newTypedArray = *newTypedArrayRes;
+      lv.newTypedArray = std::move(*newTypedArrayRes);
       // This should just call setToCopyOfBytes() and should not throw
       // exception.
       [[maybe_unused]] auto status = JSTypedArrayBase::setToCopyOfTypedArray(
@@ -2113,6 +2167,10 @@ CallResult<HermesValue> typedArrayPrototypeSlice(void *, Runtime &runtime) {
       ExecutionStatus::EXCEPTION) {
     return ExecutionStatus::EXCEPTION;
   }
+  struct : public Locals {
+    PinnedValue<JSTypedArrayBase> A;
+  } lv;
+  LocalsRAII lraii(runtime, &lv);
   auto self = args.vmcastThis<JSTypedArrayBase>();
   double len = self->getLength();
   auto res = toIntegerOrInfinity(runtime, args.getArgHandle(0));
@@ -2142,11 +2200,11 @@ CallResult<HermesValue> typedArrayPrototypeSlice(void *, Runtime &runtime) {
     return runtime.raiseTypeError(
         "Detached the buffer in the species constructor");
   }
-  auto A = status.getValue();
+  lv.A = std::move(*status);
   if (count > 0) {
-    JSTypedArrayBase::setToCopyOfTypedArray(runtime, A, 0, self, k, count);
+    JSTypedArrayBase::setToCopyOfTypedArray(runtime, lv.A, 0, self, k, count);
   }
-  return A.getHermesValue();
+  return lv.A.getHermesValue();
 }
 
 // ES7 22.2.3.27
@@ -2181,7 +2239,7 @@ CallResult<HermesValue> typedArrayPrototypeSubarray(void *, Runtime &runtime) {
   if (result == ExecutionStatus::EXCEPTION) {
     return ExecutionStatus::EXCEPTION;
   }
-  return result.getValue().getHermesValue();
+  return result->getHermesValue();
 }
 
 CallResult<HermesValue> typedArrayPrototypeSymbolToStringTag(
@@ -2209,18 +2267,16 @@ CallResult<HermesValue> typedArrayPrototypeToLocaleString(
     void *,
     Runtime &runtime) {
   NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
-  GCScope gcScope(runtime);
   if (JSTypedArrayBase::validateTypedArray(runtime, args.getThisHandle()) ==
       ExecutionStatus::EXCEPTION) {
     return ExecutionStatus::EXCEPTION;
   }
   Handle<JSTypedArrayBase> self = args.vmcastThis<JSTypedArrayBase>();
 
-  auto emptyString = runtime.getPredefinedStringHandle(Predefined::emptyString);
-
   const JSTypedArrayBase::size_type len = self->getLength();
   if (len == 0) {
-    return emptyString.getHermesValue();
+    return HermesValue::encodeStringValue(
+        runtime.getPredefinedString(Predefined::emptyString));
   }
 
   // TODO: Get a list-separator String for the host environment's locale.
@@ -2229,6 +2285,8 @@ CallResult<HermesValue> typedArrayPrototypeToLocaleString(
 
   // Final size of the result string. Initialize to account for the separators.
   SafeUInt32 size(len - 1);
+  // Whether every element string is ASCII; the separator is.
+  bool allASCII = true;
 
   struct : public Locals {
     PinnedValue<JSArray> strings;
@@ -2237,8 +2295,12 @@ CallResult<HermesValue> typedArrayPrototypeToLocaleString(
     PinnedValue<> funcValue;
     PinnedValue<StringPrimitive> elementStr;
     PinnedValue<StringPrimitive> element;
+    PinnedValue<StringPrimitive> emptyString;
+    PinnedValue<StringPrimitive> result;
   } lv;
   LocalsRAII lraii(runtime, &lv);
+
+  lv.emptyString = runtime.getPredefinedString(Predefined::emptyString);
 
   // Array to store each of the strings of the elements.
   auto arrRes = JSArray::create(runtime, len, len);
@@ -2247,14 +2309,13 @@ CallResult<HermesValue> typedArrayPrototypeToLocaleString(
   }
   lv.strings = std::move(*arrRes);
 
-  auto marker = gcScope.createMarker();
   for (JSTypedArrayBase::size_type i = 0; i < len; ++i) {
     lv.storage =
         JSObject::getOwnIndexed(createPseudoHandle(self.get()), runtime, i);
     if (lv.storage.getHermesValue().isUndefined() ||
         lv.storage.getHermesValue().isNull()) {
       if (LLVM_UNLIKELY(
-              JSArray::setElementAt(lv.strings, runtime, i, emptyString) ==
+              JSArray::setElementAt(lv.strings, runtime, i, lv.emptyString) ==
               ExecutionStatus::EXCEPTION))
         return ExecutionStatus::EXCEPTION;
       continue;
@@ -2296,13 +2357,14 @@ CallResult<HermesValue> typedArrayPrototypeToLocaleString(
               ExecutionStatus::EXCEPTION))
         return ExecutionStatus::EXCEPTION;
       size.add(lv.elementStr->getStringLength());
+      allASCII &= lv.elementStr->isASCII();
     } else {
       return runtime.raiseTypeError("toLocaleString() not callable");
     }
-    gcScope.flushToMarker(marker);
   }
 
-  auto builder = StringBuilder::createStringBuilder(runtime, size);
+  auto builder =
+      StringBuilder::createStringBuilder(runtime, lv.result, size, allASCII);
   if (builder == ExecutionStatus::EXCEPTION) {
     return ExecutionStatus::EXCEPTION;
   }
@@ -2509,7 +2571,6 @@ CallResult<HermesValue> createReadWrittenResult(
 /// Uint8Array.prototype.toBase64([options])
 CallResult<HermesValue> uint8ArrayPrototypeToBase64(void *, Runtime &runtime) {
   NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
-  GCScope gcScope{runtime};
 
   auto selfRes = validateUint8Array(runtime, args.getThisHandle());
   if (selfRes == ExecutionStatus::EXCEPTION)
@@ -2547,7 +2608,12 @@ CallResult<HermesValue> uint8ArrayPrototypeToBase64(void *, Runtime &runtime) {
   }
 
   SafeUInt32 safeOutLen{static_cast<uint32_t>(outLen)};
-  auto builder = StringBuilder::createStringBuilder(runtime, safeOutLen, true);
+  struct : public Locals {
+    PinnedValue<StringPrimitive> result;
+  } lv;
+  LocalsRAII lraii(runtime, &lv);
+  auto builder =
+      StringBuilder::createStringBuilder(runtime, lv.result, safeOutLen, true);
   if (builder == ExecutionStatus::EXCEPTION)
     return ExecutionStatus::EXCEPTION;
 
@@ -2596,7 +2662,6 @@ CallResult<HermesValue> uint8ArrayPrototypeToHex(void *, Runtime &runtime) {
 /// Uint8Array.fromBase64(string[, options])
 CallResult<HermesValue> uint8ArrayFromBase64(void *, Runtime &runtime) {
   NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
-  GCScope gcScope{runtime};
 
   // 1. Validate the string argument.
   auto strArg = args.getArgHandle(0);
@@ -2630,7 +2695,7 @@ CallResult<HermesValue> uint8ArrayFromBase64(void *, Runtime &runtime) {
   auto arrRes = Uint8Array::allocate(runtime, decoded.bytes.size());
   if (arrRes == ExecutionStatus::EXCEPTION)
     return ExecutionStatus::EXCEPTION;
-  auto arr = arrRes.getValue();
+  auto arr = std::move(*arrRes);
 
   // Copy decoded bytes.
   if (!decoded.bytes.empty()) {
@@ -2643,7 +2708,6 @@ CallResult<HermesValue> uint8ArrayFromBase64(void *, Runtime &runtime) {
 /// Uint8Array.fromHex(string)
 CallResult<HermesValue> uint8ArrayFromHex(void *, Runtime &runtime) {
   NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
-  GCScope gcScope{runtime};
 
   auto strArg = args.getArgHandle(0);
   if (!strArg->isString()) {
@@ -2669,7 +2733,7 @@ CallResult<HermesValue> uint8ArrayFromHex(void *, Runtime &runtime) {
   auto arrRes = Uint8Array::allocate(runtime, decoded.bytes.size());
   if (arrRes == ExecutionStatus::EXCEPTION)
     return ExecutionStatus::EXCEPTION;
-  auto arr = arrRes.getValue();
+  auto arr = std::move(*arrRes);
 
   if (!decoded.bytes.empty()) {
     std::memcpy(arr->data(runtime), decoded.bytes.data(), decoded.bytes.size());
@@ -2683,7 +2747,6 @@ CallResult<HermesValue> uint8ArrayPrototypeSetFromBase64(
     void *,
     Runtime &runtime) {
   NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
-  GCScope gcScope{runtime};
 
   auto selfRes = validateUint8Array(runtime, args.getThisHandle());
   if (selfRes == ExecutionStatus::EXCEPTION)
@@ -2735,7 +2798,6 @@ CallResult<HermesValue> uint8ArrayPrototypeSetFromHex(
     void *,
     Runtime &runtime) {
   NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
-  GCScope gcScope{runtime};
 
   auto selfRes = validateUint8Array(runtime, args.getThisHandle());
   if (selfRes == ExecutionStatus::EXCEPTION)

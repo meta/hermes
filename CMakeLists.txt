@@ -59,10 +59,6 @@ if(HERMES_APPLE_TARGET_PLATFORM MATCHES "catalyst")
   set(THREADS_PREFER_PTHREAD_FLAG ON)
 endif()
 
-if (WIN32)
-add_definitions(-D_WINDOWS)
-endif()
-
 # This must be consistent with the release_version in:
 # - android/build.gradle
 # - npm/package.json
@@ -70,6 +66,12 @@ endif()
 project(Hermes
         VERSION 1.0.0
         LANGUAGES C CXX)
+
+# Has to be checked after `project`, before which WIN32 describes the host
+# https://github.com/Kitware/CMake/blob/v4.1.2/Modules/CMakeSystemSpecificInitialize.cmake#L8-L17
+if (WIN32)
+add_definitions(-D_WINDOWS)
+endif()
 
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake/modules/")
 
@@ -97,6 +99,16 @@ set(HERMES_ENABLE_NAPI ON CACHE BOOL
 
 set(HERMES_IS_ANDROID OFF CACHE BOOL
   "Building for Android")
+
+set(HERMES_HAS_FBJNI OFF CACHE BOOL
+  "Build with fbjni (always ON when HERMES_IS_ANDROID is ON)")
+
+# HERMES_IS_ANDROID builds, like the Gradle ones, run in an app with fbjni.
+# hermes.cpp uses it to attach the finalizer thread to the JVM, and the Java
+# Unicode and Android Intl backends link it when they are built.
+if(HERMES_IS_ANDROID)
+  set(HERMES_HAS_FBJNI ON)
+endif()
 
 if(HERMES_IS_ANDROID OR HERMES_APPLE_TARGET_PLATFORM MATCHES "iphone|appletv")
   set(_HERMES_IS_MOBILE_BUILD_DEFAULT ON)
@@ -625,9 +637,10 @@ elseif ("${CMAKE_CXX_COMPILER_ID}" MATCHES "MSVC")
   set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -wd4201")
   # C4530 C++ exception handler used, but unwind semantics are not enabled
   set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -wd4530")
-  # Parallelize build
+  # Parallelize build. Only the C and C++ compilers take /MP: ml64, which
+  # assembles boost.context, warns A4018 on it.
   if (HERMES_MSVC_MP)
-    add_definitions( /MP )
+    add_compile_options($<$<COMPILE_LANGUAGE:C,CXX>:/MP>)
   endif()
   # MSVC does not have strict aliasing so there is no need to support it.
   # Similar to GCC/Clang above, disable strict signed integer overflow.
@@ -701,7 +714,7 @@ include_directories(BEFORE
   ${CMAKE_CURRENT_SOURCE_DIR}/external
   )
 
-if(HERMES_IS_ANDROID)
+if(HERMES_HAS_FBJNI)
   find_package(fbjni REQUIRED CONFIG)
 endif()
 
@@ -790,6 +803,7 @@ if(HERMES_ENABLE_TEST_SUITE)
     unittests_dir=${CMAKE_CURRENT_BINARY_DIR}/unittests
     debugger_enabled=${HERMES_ENABLE_DEBUGGER}
     jit_enabled=${HERMESVM_ALLOW_JIT}
+    jit_arch=${CMAKE_SYSTEM_PROCESSOR}
     intl_enabled=${HERMES_ENABLE_INTL}
     regexp_unicode_properties_enabled=${HERMES_ENABLE_UNICODE_REGEXP_PROPERTY_ESCAPES}
     hbc_deltaprep=${HERMES_TOOLS_OUTPUT_DIR}/hbc-deltaprep
@@ -806,8 +820,10 @@ if(HERMES_ENABLE_TEST_SUITE)
     exception_on_oom_enabled=${HERMESVM_EXCEPTION_ON_OOM}
     profiler=${HERMES_PROFILER_MODE_IN_LIT_TEST}
     gc=${HERMESVM_GCKIND}
+    heap_hv_mode=${HERMESVM_HEAP_HV_MODE}
     ubsan=${HERMES_ENABLE_UNDEFINED_BEHAVIOR_SANITIZER}
     asan=${HERMES_ENABLE_ADDRESS_SANITIZER}
+    handle_san=${HERMESVM_SANITIZE_HANDLES}
     coverage=${coverage_directory}
     shermes=${HERMES_TOOLS_OUTPUT_DIR}/shermes
     check_native_stack=${HERMES_CHECK_NATIVE_STACK}

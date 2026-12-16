@@ -24,16 +24,20 @@ using namespace ::hermes::parser;
 
 namespace {
 
-static const std::unordered_map<std::string, SynthTrace::JSErrorType>
-    kStringToJSErrorType = {
-        {"Error", SynthTrace::JSErrorType::Error},
-        {"EvalError", SynthTrace::JSErrorType::EvalError},
-        {"RangeError", SynthTrace::JSErrorType::RangeError},
-        {"ReferenceError", SynthTrace::JSErrorType::ReferenceError},
-        {"SyntaxError", SynthTrace::JSErrorType::SyntaxError},
-        {"TypeError", SynthTrace::JSErrorType::TypeError},
-        {"URIError", SynthTrace::JSErrorType::URIError},
-};
+static const std::unordered_map<std::string, SynthTrace::JSErrorType> &
+stringToJSErrorType() {
+  static const std::unordered_map<std::string, SynthTrace::JSErrorType> value =
+      {
+          {"Error", SynthTrace::JSErrorType::Error},
+          {"EvalError", SynthTrace::JSErrorType::EvalError},
+          {"RangeError", SynthTrace::JSErrorType::RangeError},
+          {"ReferenceError", SynthTrace::JSErrorType::ReferenceError},
+          {"SyntaxError", SynthTrace::JSErrorType::SyntaxError},
+          {"TypeError", SynthTrace::JSErrorType::TypeError},
+          {"URIError", SynthTrace::JSErrorType::URIError},
+      };
+  return value;
+}
 
 SynthTrace::StringEncodingType getStringEncodingType(
     const std::string &encodingStr) {
@@ -563,9 +567,9 @@ SynthTrace getTrace(
       case RecordType::CreateJSError: {
         auto *errorTypeStr = llvh::cast<JSONString>(obj->get("errorType"));
         auto *messageID = llvh::cast<JSONNumber>(obj->get("messageID"));
-        auto it = kStringToJSErrorType.find(errorTypeStr->str());
+        auto it = stringToJSErrorType().find(errorTypeStr->str());
         assert(
-            it != kStringToJSErrorType.end() && "Unknown error type in trace");
+            it != stringToJSErrorType().end() && "Unknown error type in trace");
         trace.emplace_back<SynthTrace::CreateJSErrorRecord>(
             timeFromStart,
             objID->getValue(),
@@ -714,6 +718,19 @@ SynthTrace getTrace(
             timeFromStart, offsets, contents, strings);
         break;
       }
+      case RecordType::MathCall: {
+        std::vector<double> args;
+        for (const SynthTrace::TraceValue &arg :
+             getListOfTraceValues(callArgs)) {
+          args.push_back(arg.getNumber());
+        }
+        trace.emplace_back<SynthTrace::MathCallRecord>(
+            timeFromStart,
+            llvh::cast<JSONString>(obj->get("function"))->str().str(),
+            std::move(args),
+            SynthTrace::decode(retval->c_str()).getNumber());
+        break;
+      }
       case RecordType::Global: {
         trace.emplace_back<SynthTrace::GlobalRecord>(
             timeFromStart, objID->getValue());
@@ -734,15 +751,21 @@ parseSynthTrace(std::unique_ptr<llvh::MemoryBuffer> trace) {
   JSLexer::Allocator alloc;
   JSONObject *root = llvh::cast<JSONObject>(parseJSON(alloc, std::move(trace)));
   if (auto *ver = root->get("version")) {
-    // Version exists, validate that it is a number, and the correct version.
+    // Version exists, validate that it is a number, and a supported version.
     if (auto *verNum = llvh::dyn_cast<JSONNumber>(ver)) {
-      // version is a number.
+      // Traces from before version 6 may lack MathCallRecords. They still
+      // replay unless they hit precision differences between this platform's
+      // Math functions and the recording platform's. Before version 5, strings
+      // were encoded differently.
+      constexpr uint32_t kOldestSupportedVersion = 5;
       const uint32_t version = verNum->getValue();
-      if (version != SynthTrace::synthVersion()) {
+      if (version < kOldestSupportedVersion ||
+          version > SynthTrace::synthVersion()) {
         ::hermes::hermes_fatal(
             "Trace version mismatch, expected " +
-            std::to_string(SynthTrace::synthVersion()) + ", actual: " +
-            std::to_string(static_cast<uint32_t>(verNum->getValue())));
+            std::to_string(kOldestSupportedVersion) + " to " +
+            std::to_string(SynthTrace::synthVersion()) +
+            ", actual: " + std::to_string(version));
       }
     } else {
       ::hermes::hermes_fatal(

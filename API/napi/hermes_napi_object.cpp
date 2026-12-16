@@ -41,9 +41,6 @@ napi_status NAPI_CDECL napi_set_property(
   auto valHandle = hermes::vm::Handle<>(
       reinterpret_cast<hermes::vm::PinnedHermesValue *>(value));
 
-  // A GCScope is needed because putComputed_RJS internally allocates
-  // temporary handles (MutableHandle, etc.).
-  hermes::vm::GCScope gcScope(env->runtime);
   auto putRes = hermes::vm::JSObject::putComputed_RJS(
       objHandle, env->runtime, keyHandle, valHandle);
   if (LLVM_UNLIKELY(putRes == hermes::vm::ExecutionStatus::EXCEPTION)) {
@@ -70,7 +67,6 @@ napi_status NAPI_CDECL napi_get_property(
   auto keyHandle = hermes::vm::Handle<>(
       reinterpret_cast<hermes::vm::PinnedHermesValue *>(key));
 
-  hermes::vm::GCScope gcScope(env->runtime);
   auto getRes =
       hermes::vm::JSObject::getComputed_RJS(objHandle, env->runtime, keyHandle);
   if (LLVM_UNLIKELY(getRes == hermes::vm::ExecutionStatus::EXCEPTION)) {
@@ -98,7 +94,6 @@ napi_status NAPI_CDECL napi_has_property(
   auto keyHandle = hermes::vm::Handle<>(
       reinterpret_cast<hermes::vm::PinnedHermesValue *>(key));
 
-  hermes::vm::GCScope gcScope(env->runtime);
   auto hasRes =
       hermes::vm::JSObject::hasComputed(objHandle, env->runtime, keyHandle);
   if (LLVM_UNLIKELY(hasRes == hermes::vm::ExecutionStatus::EXCEPTION)) {
@@ -125,7 +120,6 @@ napi_status NAPI_CDECL napi_delete_property(
   auto keyHandle = hermes::vm::Handle<>(
       reinterpret_cast<hermes::vm::PinnedHermesValue *>(key));
 
-  hermes::vm::GCScope gcScope(env->runtime);
   auto delRes =
       hermes::vm::JSObject::deleteComputed(objHandle, env->runtime, keyHandle);
   if (LLVM_UNLIKELY(delRes == hermes::vm::ExecutionStatus::EXCEPTION)) {
@@ -160,12 +154,13 @@ napi_status NAPI_CDECL napi_set_named_property(
   auto valHandle = hermes::vm::Handle<>(
       reinterpret_cast<hermes::vm::PinnedHermesValue *>(value));
 
-  hermes::vm::GCScope gcScope(env->runtime);
+  struct : public hermes::vm::Locals {
+    hermes::vm::PinnedValue<hermes::vm::SymbolID> sym;
+  } lv;
+  hermes::vm::LocalsRAII lraii(env->runtime, &lv);
 
   // Intern the property name.
-  hermes::vm::CallResult<hermes::vm::Handle<hermes::vm::SymbolID>> symRes =
-      hermes::vm::ExecutionStatus::EXCEPTION;
-  auto internStatus = internUtf8AsSymbol(env, utf8name, symRes);
+  auto internStatus = internUtf8AsSymbol(env, utf8name, lv.sym);
   if (internStatus != napi_ok) {
     return internStatus;
   }
@@ -173,7 +168,7 @@ napi_status NAPI_CDECL napi_set_named_property(
   // Use putNamedOrIndexed because the property name could be
   // index-like (e.g. "0", "1").
   auto putRes = hermes::vm::JSObject::putNamedOrIndexed(
-      objHandle, env->runtime, **symRes, valHandle);
+      objHandle, env->runtime, *lv.sym, valHandle);
   if (LLVM_UNLIKELY(putRes == hermes::vm::ExecutionStatus::EXCEPTION)) {
     return captureRuntimeException(env, napi_pending_exception);
   }
@@ -196,20 +191,21 @@ napi_status NAPI_CDECL napi_get_named_property(
 
   auto objHandle = hermes::vm::Handle<hermes::vm::JSObject>::vmcast(objPhv);
 
-  hermes::vm::GCScope gcScope(env->runtime);
+  struct : public hermes::vm::Locals {
+    hermes::vm::PinnedValue<hermes::vm::SymbolID> sym;
+  } lv;
+  hermes::vm::LocalsRAII lraii(env->runtime, &lv);
 
   // Intern the property name.
-  hermes::vm::CallResult<hermes::vm::Handle<hermes::vm::SymbolID>> symRes =
-      hermes::vm::ExecutionStatus::EXCEPTION;
-  auto internStatus = internUtf8AsSymbol(env, utf8name, symRes);
+  auto internStatus = internUtf8AsSymbol(env, utf8name, lv.sym);
   if (internStatus != napi_ok) {
     return internStatus;
   }
 
   // Use getNamedOrIndexed because the property name could be
   // index-like (e.g. "0", "1").
-  auto getRes = hermes::vm::JSObject::getNamedOrIndexed(
-      objHandle, env->runtime, **symRes);
+  auto getRes =
+      hermes::vm::JSObject::getNamedOrIndexed(objHandle, env->runtime, *lv.sym);
   if (LLVM_UNLIKELY(getRes == hermes::vm::ExecutionStatus::EXCEPTION)) {
     return captureRuntimeException(env, napi_pending_exception);
   }
@@ -233,20 +229,21 @@ napi_status NAPI_CDECL napi_has_named_property(
 
   auto objHandle = hermes::vm::Handle<hermes::vm::JSObject>::vmcast(objPhv);
 
-  hermes::vm::GCScope gcScope(env->runtime);
+  struct : public hermes::vm::Locals {
+    hermes::vm::PinnedValue<hermes::vm::SymbolID> sym;
+  } lv;
+  hermes::vm::LocalsRAII lraii(env->runtime, &lv);
 
   // Intern the property name.
-  hermes::vm::CallResult<hermes::vm::Handle<hermes::vm::SymbolID>> symRes =
-      hermes::vm::ExecutionStatus::EXCEPTION;
-  auto internStatus = internUtf8AsSymbol(env, utf8name, symRes);
+  auto internStatus = internUtf8AsSymbol(env, utf8name, lv.sym);
   if (internStatus != napi_ok) {
     return internStatus;
   }
 
   // Use hasNamedOrIndexed because the property name could be
   // index-like (e.g. "0", "1").
-  auto hasRes = hermes::vm::JSObject::hasNamedOrIndexed(
-      objHandle, env->runtime, **symRes);
+  auto hasRes =
+      hermes::vm::JSObject::hasNamedOrIndexed(objHandle, env->runtime, *lv.sym);
   if (LLVM_UNLIKELY(hasRes == hermes::vm::ExecutionStatus::EXCEPTION)) {
     return captureRuntimeException(env, napi_pending_exception);
   }
@@ -277,11 +274,13 @@ napi_status NAPI_CDECL napi_set_element(
 
   // Convert the uint32_t index to a HermesValue number for use as a
   // computed property key.
-  hermes::vm::GCScope gcScope(env->runtime);
-  auto idxHandle = env->runtime.makeHandle(
-      hermes::vm::HermesValue::encodeTrustedNumberValue(index));
+  struct : public hermes::vm::Locals {
+    hermes::vm::PinnedValue<> idx;
+  } lv;
+  hermes::vm::LocalsRAII lraii(env->runtime, &lv);
+  lv.idx = hermes::vm::HermesValue::encodeTrustedNumberValue(index);
   auto putRes = hermes::vm::JSObject::putComputed_RJS(
-      objHandle, env->runtime, idxHandle, valHandle);
+      objHandle, env->runtime, lv.idx, valHandle);
   if (LLVM_UNLIKELY(putRes == hermes::vm::ExecutionStatus::EXCEPTION)) {
     return captureRuntimeException(env, napi_pending_exception);
   }
@@ -303,11 +302,13 @@ napi_status NAPI_CDECL napi_get_element(
 
   auto objHandle = hermes::vm::Handle<hermes::vm::JSObject>::vmcast(objPhv);
 
-  hermes::vm::GCScope gcScope(env->runtime);
-  auto idxHandle = env->runtime.makeHandle(
-      hermes::vm::HermesValue::encodeTrustedNumberValue(index));
+  struct : public hermes::vm::Locals {
+    hermes::vm::PinnedValue<> idx;
+  } lv;
+  hermes::vm::LocalsRAII lraii(env->runtime, &lv);
+  lv.idx = hermes::vm::HermesValue::encodeTrustedNumberValue(index);
   auto getRes =
-      hermes::vm::JSObject::getComputed_RJS(objHandle, env->runtime, idxHandle);
+      hermes::vm::JSObject::getComputed_RJS(objHandle, env->runtime, lv.idx);
   if (LLVM_UNLIKELY(getRes == hermes::vm::ExecutionStatus::EXCEPTION)) {
     return captureRuntimeException(env, napi_pending_exception);
   }
@@ -330,11 +331,13 @@ napi_status NAPI_CDECL napi_has_element(
 
   auto objHandle = hermes::vm::Handle<hermes::vm::JSObject>::vmcast(objPhv);
 
-  hermes::vm::GCScope gcScope(env->runtime);
-  auto idxHandle = env->runtime.makeHandle(
-      hermes::vm::HermesValue::encodeTrustedNumberValue(index));
+  struct : public hermes::vm::Locals {
+    hermes::vm::PinnedValue<> idx;
+  } lv;
+  hermes::vm::LocalsRAII lraii(env->runtime, &lv);
+  lv.idx = hermes::vm::HermesValue::encodeTrustedNumberValue(index);
   auto hasRes =
-      hermes::vm::JSObject::hasComputed(objHandle, env->runtime, idxHandle);
+      hermes::vm::JSObject::hasComputed(objHandle, env->runtime, lv.idx);
   if (LLVM_UNLIKELY(hasRes == hermes::vm::ExecutionStatus::EXCEPTION)) {
     return captureRuntimeException(env, napi_pending_exception);
   }
@@ -356,11 +359,13 @@ napi_status NAPI_CDECL napi_delete_element(
 
   auto objHandle = hermes::vm::Handle<hermes::vm::JSObject>::vmcast(objPhv);
 
-  hermes::vm::GCScope gcScope(env->runtime);
-  auto idxHandle = env->runtime.makeHandle(
-      hermes::vm::HermesValue::encodeTrustedNumberValue(index));
+  struct : public hermes::vm::Locals {
+    hermes::vm::PinnedValue<> idx;
+  } lv;
+  hermes::vm::LocalsRAII lraii(env->runtime, &lv);
+  lv.idx = hermes::vm::HermesValue::encodeTrustedNumberValue(index);
   auto delRes =
-      hermes::vm::JSObject::deleteComputed(objHandle, env->runtime, idxHandle);
+      hermes::vm::JSObject::deleteComputed(objHandle, env->runtime, lv.idx);
   if (LLVM_UNLIKELY(delRes == hermes::vm::ExecutionStatus::EXCEPTION)) {
     return captureRuntimeException(env, napi_pending_exception);
   }
@@ -406,7 +411,7 @@ napi_status NAPI_CDECL napi_get_all_property_names(
   if (!(key_filter & napi_key_skip_strings))
     okFlags = okFlags.plusIncludeNonSymbols();
   if (!(key_filter & napi_key_skip_symbols))
-    okFlags = okFlags.plusIncludeSymbols().plusKeepSymbols();
+    okFlags = okFlags.plusIncludeSymbols();
   // At least one of IncludeSymbols or IncludeNonSymbols must be set.
   if ((key_filter & napi_key_skip_strings) &&
       (key_filter & napi_key_skip_symbols))
@@ -416,11 +421,27 @@ napi_status NAPI_CDECL napi_get_all_property_names(
   // for all attribute filters (writable, enumerable, configurable).
   okFlags = okFlags.plusIncludeNonEnumerable();
 
+  // Always request KeepSymbols: string-named properties of ordinary objects
+  // come back as uniqued SymbolIDs and indices as numbers, which are
+  // GC-stable identities that can be used for deduplication. (Proxy and
+  // HostObject results can still contain plain strings; those are uniqued
+  // below.) With IncludeSymbols not set, only string-named properties are
+  // returned; real Symbols are never uniqued.
+  okFlags = okFlags.plusKeepSymbols();
+
   bool needAttrFilter =
       (key_filter &
        (napi_key_writable | napi_key_enumerable | napi_key_configurable)) != 0;
 
-  hermes::vm::GCScope gcScope(env->runtime);
+  struct : public hermes::vm::Locals {
+    hermes::vm::PinnedValue<hermes::vm::JSArray> resultArray;
+    hermes::vm::PinnedValue<hermes::vm::JSObject> curObj;
+    hermes::vm::PinnedValue<hermes::vm::JSArray> keysArray;
+    hermes::vm::PinnedValue<hermes::vm::JSArray> seenArray;
+    hermes::vm::PinnedValue<hermes::vm::SymbolID> sym;
+    hermes::vm::PinnedValue<> tmp;
+  } lv;
+  hermes::vm::LocalsRAII lraii(env->runtime, &lv);
 
   // Create the result array.
   auto arrRes = hermes::vm::JSArray::create(
@@ -432,78 +453,105 @@ napi_status NAPI_CDECL napi_get_all_property_names(
   if (LLVM_UNLIKELY(arrRes == hermes::vm::ExecutionStatus::EXCEPTION)) {
     return captureRuntimeException(env, napi_pending_exception);
   }
-  auto resultArray = env->runtime.makeHandle(std::move(*arrRes));
+  lv.resultArray = std::move(*arrRes);
   uint32_t resultIndex = 0;
 
-  // For prototype chain deduplication, track seen keys.
-  // String keys from getOwnPropertyKeys come from the identifier
-  // table, so equal names share the same StringPrimitive pointer.
-  // Use uintptr_t to store raw pointer values for dedup.
-  llvh::SmallDenseSet<uintptr_t, 16> seenKeys;
+  // For prototype chain deduplication, track seen keys by GC-stable
+  // identity. The set key is 64 bits wide with disjoint domains: array
+  // indices have kIndexTag set, and all other keys are the raw SymbolID
+  // (uniqued or not) with the tag clear. Raw GC pointers must not be used,
+  // since strings move.
+  constexpr uint64_t kIndexTag = uint64_t(1) << 63;
+  const bool useDedup = key_mode == napi_key_include_prototypes;
+  llvh::SmallDenseSet<uint64_t, 16> seenKeys;
   bool needDedup = false;
+  // Nothing else roots the symbols recorded in seenKeys once the object they
+  // came from goes out of scope, and an unrooted SymbolID can be freed and
+  // reused for a different name. Keep every recorded symbol alive in seenArray.
+  // It is created when the first symbol is recorded.
+  uint32_t seenCount = 0;
 
-  // Use MutableHandle for the current object so we can update it
-  // in-place without allocating new GCScope handles.
-  auto curObj = env->runtime.makeMutableHandle(
-      hermes::vm::vmcast<hermes::vm::JSObject>(*objPhv));
-  // Temporary handle for element values.
-  auto tmpHandle = env->runtime.makeMutableHandle(
-      hermes::vm::HermesValue::encodeUndefinedValue());
-  auto marker = gcScope.createMarker();
+  lv.curObj = hermes::vm::vmcast<hermes::vm::JSObject>(*objPhv);
 
   // Walk the object (and optionally its prototype chain).
   for (;;) {
-    gcScope.flushToMarker(marker);
-
-    auto keysRes =
-        hermes::vm::JSObject::getOwnPropertyKeys(curObj, env->runtime, okFlags);
+    auto keysRes = hermes::vm::JSObject::getOwnPropertyKeys(
+        lv.curObj, env->runtime, okFlags);
     if (LLVM_UNLIKELY(keysRes == hermes::vm::ExecutionStatus::EXCEPTION)) {
       return captureRuntimeException(env, napi_pending_exception);
     }
 
-    auto keysArray = *keysRes;
+    lv.keysArray = std::move(*keysRes);
     uint32_t len =
-        hermes::vm::JSArray::getLength(keysArray.get(), env->runtime);
+        hermes::vm::JSArray::getLength(lv.keysArray.get(), env->runtime);
 
-    auto innerMarker = gcScope.createMarker();
     for (uint32_t i = 0; i < len; ++i) {
-      gcScope.flushToMarker(innerMarker);
-      hermes::vm::HermesValue elem =
-          keysArray->at(env->runtime, i).unboxToHV(env->runtime);
+      // Every element is read from the rooted keys array at its point of use,
+      // because the calls below can move the key.
+      auto keyAt = [&lv, env, i]() {
+        return lv.keysArray->at(env->runtime, i).unboxToHV(env->runtime);
+      };
 
-      // Compute a dedup key for this element.
-      // Numbers: encode the index value with a tag bit to
-      // distinguish from pointer values.
-      // Strings: use the StringPrimitive pointer (unique per name
-      // from the identifier table).
-      // Symbols: use the raw SymbolID value with a tag bit.
-      uintptr_t dedupKey;
-      if (elem.isNumber()) {
-        // Use odd values for numeric keys (pointers are even).
-        dedupKey =
-            (static_cast<uintptr_t>(static_cast<uint32_t>(elem.getNumber()))
-             << 1) |
-            1;
-      } else if (elem.isString()) {
-        dedupKey = reinterpret_cast<uintptr_t>(elem.getString());
-      } else {
-        // Symbol: use raw SymbolID.
-        dedupKey = static_cast<uintptr_t>(elem.getSymbol().unsafeGetRaw());
-      }
+      if (useDedup) {
+        // Compute the dedup key. Numbers are indices; Symbol values are
+        // uniqued string names or real Symbols; strings (from Proxy or
+        // HostObject results) are uniqued to a SymbolID.
+        uint64_t dedupKey;
+        bool isSym = true;
+        hermes::vm::HermesValue elem = keyAt();
+        if (elem.isNumber()) {
+          dedupKey = kIndexTag | static_cast<uint32_t>(elem.getNumber());
+          isSym = false;
+        } else if (elem.isSymbol()) {
+          lv.sym = elem.getSymbol();
+          dedupKey = lv.sym.get().unsafeGetRaw();
+        } else {
+          if (LLVM_UNLIKELY(
+                  env->runtime.getIdentifierTable().getSymbolFromPrimitive(
+                      env->runtime,
+                      hermes::vm::createPseudoHandle(elem.getString()),
+                      lv.sym) == hermes::vm::ExecutionStatus::EXCEPTION)) {
+            return captureRuntimeException(env, napi_pending_exception);
+          }
+          // An ordinary object reports an index-like name as a number, so map
+          // an index-like string into the index domain to dedup against it.
+          if (auto idx = env->runtime.getIdentifierTable().symbolToArrayIndex(
+                  lv.sym.get())) {
+            dedupKey = kIndexTag | *idx;
+            isSym = false;
+          } else {
+            dedupKey = lv.sym.get().unsafeGetRaw();
+          }
+        }
 
-      if (needDedup) {
-        if (!seenKeys.insert(dedupKey).second)
+        bool inserted = seenKeys.insert(dedupKey).second;
+        if (needDedup && !inserted)
           continue;
-      } else if (key_mode == napi_key_include_prototypes) {
-        seenKeys.insert(dedupKey);
+        if (inserted && isSym) {
+          if (!lv.seenArray.get()) {
+            auto seenRes = hermes::vm::JSArray::create(env->runtime, 0, 0);
+            if (LLVM_UNLIKELY(
+                    seenRes == hermes::vm::ExecutionStatus::EXCEPTION)) {
+              return captureRuntimeException(env, napi_pending_exception);
+            }
+            lv.seenArray = std::move(*seenRes);
+          }
+          lv.tmp = hermes::vm::HermesValue::encodeSymbolValue(lv.sym.get());
+          if (LLVM_UNLIKELY(
+                  hermes::vm::JSArray::setElementAt(
+                      lv.seenArray, env->runtime, seenCount++, lv.tmp) ==
+                  hermes::vm::ExecutionStatus::EXCEPTION)) {
+            return captureRuntimeException(env, napi_pending_exception);
+          }
+        }
       }
 
       // Apply attribute filters if needed.
       if (needAttrFilter) {
         hermes::vm::ComputedPropertyDescriptor desc;
-        tmpHandle = elem;
+        lv.tmp = keyAt();
         auto found = hermes::vm::JSObject::getOwnComputedDescriptor(
-            curObj, env->runtime, tmpHandle, desc);
+            lv.curObj, env->runtime, lv.tmp, desc);
         if (LLVM_UNLIKELY(found == hermes::vm::ExecutionStatus::EXCEPTION)) {
           return captureRuntimeException(env, napi_pending_exception);
         }
@@ -519,33 +567,36 @@ napi_status NAPI_CDECL napi_get_all_property_names(
           continue;
       }
 
-      // When KeepSymbols is set, getOwnPropertyKeys returns ALL
-      // property names as Hermes SymbolValues, including plain string
-      // properties. Convert uniqued SymbolIDs (which represent
-      // regular string property names) back to StringPrimitive values
-      // so NAPI consumers see them as JS strings, not JS Symbols.
-      tmpHandle = elem;
-      if (elem.isSymbol()) {
-        hermes::vm::SymbolID symId = elem.getSymbol();
+      // The calls above may have run Proxy traps and triggered a GC that
+      // moved the key. Re-read it from the rooted keys array.
+      hermes::vm::HermesValue key = keyAt();
+
+      // Because KeepSymbols is set, getOwnPropertyKeys returns string-named
+      // properties as uniqued Hermes SymbolValues. Convert them back to
+      // StringPrimitive values so NAPI consumers see them as JS strings, not
+      // JS Symbols. Real Symbols are not uniqued and are kept as is.
+      lv.tmp = key;
+      if (key.isSymbol()) {
+        hermes::vm::SymbolID symId = key.getSymbol();
         if (symId.isUniqued()) {
-          tmpHandle = hermes::vm::HermesValue::encodeStringValue(
+          lv.tmp = hermes::vm::HermesValue::encodeStringValue(
               env->runtime.getStringPrimFromSymbolID(symId));
         }
       }
 
       // Convert number to string if requested.
-      if (key_conversion == napi_key_numbers_to_strings && elem.isNumber()) {
-        auto strRes = hermes::vm::toString_RJS(env->runtime, tmpHandle);
+      if (key_conversion == napi_key_numbers_to_strings && key.isNumber()) {
+        auto strRes = hermes::vm::toString_RJS(env->runtime, lv.tmp);
         if (LLVM_UNLIKELY(strRes == hermes::vm::ExecutionStatus::EXCEPTION)) {
           return captureRuntimeException(env, napi_pending_exception);
         }
-        tmpHandle = strRes->getHermesValue();
+        lv.tmp = strRes->getHermesValue();
       }
 
       // Append to result array.
       if (LLVM_UNLIKELY(
               hermes::vm::JSArray::setElementAt(
-                  resultArray, env->runtime, resultIndex, tmpHandle) ==
+                  lv.resultArray, env->runtime, resultIndex, lv.tmp) ==
               hermes::vm::ExecutionStatus::EXCEPTION)) {
         return captureRuntimeException(env, napi_pending_exception);
       }
@@ -558,26 +609,26 @@ napi_status NAPI_CDECL napi_get_all_property_names(
 
     // Move to the prototype.
     auto protoRes = hermes::vm::JSObject::getPrototypeOf(
-        hermes::vm::createPseudoHandle(curObj.get()), env->runtime);
+        hermes::vm::createPseudoHandle(*lv.curObj), env->runtime);
     if (LLVM_UNLIKELY(protoRes == hermes::vm::ExecutionStatus::EXCEPTION)) {
       return captureRuntimeException(env, napi_pending_exception);
     }
     if (!protoRes->get())
       break;
-    curObj = protoRes->get();
+    lv.curObj = std::move(*protoRes);
     needDedup = true;
   }
 
   // Set the final length of the result array.
   if (resultIndex > 0) {
     auto setLenRes = hermes::vm::JSArray::setLengthProperty(
-        resultArray, env->runtime, resultIndex);
+        lv.resultArray, env->runtime, resultIndex);
     if (LLVM_UNLIKELY(setLenRes == hermes::vm::ExecutionStatus::EXCEPTION)) {
       return captureRuntimeException(env, napi_pending_exception);
     }
   }
 
-  *result = env->addToCurrentScope(resultArray.getHermesValue());
+  *result = env->addToCurrentScope(lv.resultArray.getHermesValue());
   return napi_clear_last_error(env);
 }
 
@@ -620,7 +671,6 @@ napi_status NAPI_CDECL napi_has_own_property(
 
   // Use getOwnComputedDescriptor to check if the property exists on
   // the object itself (no prototype chain traversal).
-  hermes::vm::GCScope gcScope(env->runtime);
   hermes::vm::ComputedPropertyDescriptor desc;
   auto hasRes = hermes::vm::JSObject::getOwnComputedDescriptor(
       objHandle, env->runtime, keyHandle, desc);
@@ -646,7 +696,6 @@ napi_get_prototype(napi_env env, napi_value object, napi_value *result) {
   // Use getPrototypeOf which is the proxy-aware version.
   // It returns a null JSObject pointer (not a null JS value) if
   // there is no prototype.
-  hermes::vm::GCScope gcScope(env->runtime);
   auto protoRes = hermes::vm::JSObject::getPrototypeOf(
       hermes::vm::createPseudoHandle(*objHandle), env->runtime);
   if (LLVM_UNLIKELY(protoRes == hermes::vm::ExecutionStatus::EXCEPTION)) {
@@ -672,7 +721,7 @@ napi_get_prototype(napi_env env, napi_value object, napi_value *result) {
 /// Helper: create a NativeFunction wrapping a napi_callback for use as
 /// a method, getter, or setter in napi_define_properties and
 /// napi_define_class. The callback bundle is stored in the env's deque
-/// for lifetime management. Requires an active GCScope.
+/// for lifetime management.
 napi_status createNapiNativeFunction(
     napi_env env,
     napi_callback cb,
@@ -683,6 +732,11 @@ napi_status createNapiNativeFunction(
   using namespace hermes::vm;
 
   Runtime &runtime = env->runtime;
+  struct : public Locals {
+    PinnedValue<NativeFunction> ctor;
+    PinnedValue<JSObject> proto;
+  } lv;
+  LocalsRAII lraii(runtime, &lv);
 
   // Allocate a callback bundle owned by the env.
   env->callbackBundles_.push_back({env, cb, data});
@@ -692,7 +746,7 @@ napi_status createNapiNativeFunction(
   // matching V8/Node behavior where all NAPI functions are
   // constructable. napiConstructorTrampoline handles both regular
   // calls and constructor calls.
-  auto ctor = NativeConstructor::create(
+  auto ctorPH = NativeConstructor::create(
       runtime,
       Handle<JSObject>::vmcast(&runtime.functionPrototype),
       bundle,
@@ -702,28 +756,27 @@ napi_status createNapiNativeFunction(
   // Root the constructor before creating the prototype, since
   // JSObject::create is a GC safepoint that can invalidate the
   // PseudoHandle.
-  auto ctorHandle = runtime.makeHandle(ctor.getHermesValue());
+  lv.ctor.castAndSetHermesValue<NativeFunction>(ctorPH.getHermesValue());
 
   // Create a prototype object so the function can be used as a
   // base class with extends.
   auto protoObj = JSObject::create(runtime);
-  auto protoHandle = runtime.makeHandle(protoObj.getHermesValue());
+  lv.proto = std::move(protoObj);
 
   // Set .name, .length, and .prototype on the function.
   auto defRes = Callable::defineNameLengthAndPrototype(
-      Handle<Callable>::vmcast(ctorHandle),
+      Handle<Callable>::vmcast(&lv.ctor),
       runtime,
       name,
       paramCount,
-      Handle<JSObject>::vmcast(protoHandle),
+      lv.proto,
       Callable::WritablePrototype::Yes);
   if (LLVM_UNLIKELY(defRes == ExecutionStatus::EXCEPTION)) {
     env->callbackBundles_.pop_back();
     return napi_generic_failure;
   }
 
-  out = PseudoHandle<NativeFunction>::create(
-      vmcast<NativeFunction>(ctorHandle.getHermesValue()));
+  out = PseudoHandle<NativeFunction>::create(*lv.ctor);
 
   return napi_ok;
 }
@@ -744,26 +797,27 @@ napi_status NAPI_CDECL napi_define_properties(
 
   using namespace hermes::vm;
   Runtime &runtime = env->runtime;
-  GCScope gcScope(runtime);
-  auto marker = gcScope.createMarker();
+  struct : public Locals {
+    PinnedValue<Callable> getter;
+    PinnedValue<Callable> setter;
+    PinnedValue<PropertyAccessor> accessor;
+    PinnedValue<NativeFunction> method;
+    PinnedValue<SymbolID> propSym;
+  } lv;
+  LocalsRAII lraii(runtime, &lv);
 
   auto objHandle = Handle<JSObject>::vmcast(objPhv);
 
   for (size_t i = 0; i < property_count; ++i) {
-    gcScope.flushToMarker(marker);
-
     const napi_property_descriptor *p = &properties[i];
 
     // Resolve the property key. Either utf8name (C string) or name
     // (napi_value that must be a string or symbol).
-    SymbolID propertySym{};
     if (p->utf8name != nullptr) {
-      CallResult<Handle<SymbolID>> symRes = ExecutionStatus::EXCEPTION;
-      auto internStatus = internUtf8AsSymbol(env, p->utf8name, symRes);
+      auto internStatus = internUtf8AsSymbol(env, p->utf8name, lv.propSym);
       if (internStatus != napi_ok) {
         return internStatus;
       }
-      propertySym = **symRes;
     } else {
       auto *namePhv = reinterpret_cast<PinnedHermesValue *>(p->name);
       RETURN_STATUS_IF_FALSE(
@@ -773,17 +827,17 @@ napi_status NAPI_CDECL napi_define_properties(
 
       if (namePhv->isString()) {
         // Intern the string to get a SymbolID.
-        auto symRes = runtime.getIdentifierTable().getSymbolHandleFromPrimitive(
-            runtime,
-            PseudoHandle<StringPrimitive>::create(
-                vmcast<StringPrimitive>(*namePhv)));
-        if (LLVM_UNLIKELY(symRes == ExecutionStatus::EXCEPTION)) {
+        if (LLVM_UNLIKELY(
+                runtime.getIdentifierTable().getSymbolFromPrimitive(
+                    runtime,
+                    PseudoHandle<StringPrimitive>::create(
+                        vmcast<StringPrimitive>(*namePhv)),
+                    lv.propSym) == ExecutionStatus::EXCEPTION)) {
           return captureRuntimeException(env, napi_pending_exception);
         }
-        propertySym = **symRes;
       } else {
         // Symbol value — extract the SymbolID directly.
-        propertySym = namePhv->getSymbol();
+        lv.propSym = namePhv->getSymbol();
       }
     }
 
@@ -795,21 +849,21 @@ napi_status NAPI_CDECL napi_define_properties(
       if (p->getter != nullptr) {
         PseudoHandle<NativeFunction> getterFunc{};
         STATUS_CALL(createNapiNativeFunction(
-            env, p->getter, p->data, propertySym, 0, getterFunc));
-        getterHandle =
-            runtime.makeHandle<Callable>(getterFunc.getHermesValue());
+            env, p->getter, p->data, *lv.propSym, 0, getterFunc));
+        lv.getter.castAndSetHermesValue<Callable>(getterFunc.getHermesValue());
+        getterHandle = lv.getter;
       }
       if (p->setter != nullptr) {
         PseudoHandle<NativeFunction> setterFunc{};
         STATUS_CALL(createNapiNativeFunction(
-            env, p->setter, p->data, propertySym, 1, setterFunc));
-        setterHandle =
-            runtime.makeHandle<Callable>(setterFunc.getHermesValue());
+            env, p->setter, p->data, *lv.propSym, 1, setterFunc));
+        lv.setter.castAndSetHermesValue<Callable>(setterFunc.getHermesValue());
+        setterHandle = lv.setter;
       }
 
       auto accessor =
           PropertyAccessor::create(runtime, getterHandle, setterHandle);
-      auto accessorHandle = runtime.makeHandle(accessor.getHermesValue());
+      lv.accessor = std::move(accessor);
 
       DefinePropertyFlags dpf{};
       dpf.setEnumerable = 1;
@@ -822,9 +876,9 @@ napi_status NAPI_CDECL napi_define_properties(
       auto defRes = JSObject::defineOwnProperty(
           objHandle,
           runtime,
-          propertySym,
+          *lv.propSym,
           dpf,
-          accessorHandle,
+          lv.accessor,
           PropOpFlags().plusThrowOnError());
       if (LLVM_UNLIKELY(defRes == ExecutionStatus::EXCEPTION)) {
         return captureRuntimeException(env, napi_pending_exception);
@@ -834,8 +888,8 @@ napi_status NAPI_CDECL napi_define_properties(
       // Case 2: Method property.
       PseudoHandle<NativeFunction> methodFunc{};
       STATUS_CALL(createNapiNativeFunction(
-          env, p->method, p->data, propertySym, 0, methodFunc));
-      auto methodHandle = runtime.makeHandle(methodFunc.getHermesValue());
+          env, p->method, p->data, *lv.propSym, 0, methodFunc));
+      lv.method = std::move(methodFunc);
 
       DefinePropertyFlags dpf{};
       dpf.setEnumerable = 1;
@@ -849,9 +903,9 @@ napi_status NAPI_CDECL napi_define_properties(
       auto defRes = JSObject::defineOwnProperty(
           objHandle,
           runtime,
-          propertySym,
+          *lv.propSym,
           dpf,
-          methodHandle,
+          lv.method,
           PropOpFlags().plusThrowOnError());
       if (LLVM_UNLIKELY(defRes == ExecutionStatus::EXCEPTION)) {
         return captureRuntimeException(env, napi_pending_exception);
@@ -874,7 +928,7 @@ napi_status NAPI_CDECL napi_define_properties(
       auto defRes = JSObject::defineOwnProperty(
           objHandle,
           runtime,
-          propertySym,
+          *lv.propSym,
           dpf,
           valHandle,
           PropOpFlags().plusThrowOnError());
@@ -897,7 +951,6 @@ napi_status NAPI_CDECL napi_object_freeze(napi_env env, napi_value object) {
 
   using namespace hermes::vm;
   Runtime &runtime = env->runtime;
-  GCScope gcScope(runtime);
 
   auto objHandle = Handle<JSObject>::vmcast(objPhv);
   auto status = JSObject::freeze(objHandle, runtime);
@@ -917,7 +970,6 @@ napi_status NAPI_CDECL napi_object_seal(napi_env env, napi_value object) {
 
   using namespace hermes::vm;
   Runtime &runtime = env->runtime;
-  GCScope gcScope(runtime);
 
   auto objHandle = Handle<JSObject>::vmcast(objPhv);
   auto status = JSObject::seal(objHandle, runtime);

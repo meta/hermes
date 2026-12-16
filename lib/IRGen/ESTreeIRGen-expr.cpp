@@ -32,6 +32,21 @@ Value *ESTreeIRGen::narrowToFlowType(
     return value;
 
   if (!tc.isSubsetOf(targetIRType, valueType)) {
+    // Refined object types (e.g. function types) use shallow, identity-based
+    // subtyping (D4), so structurally compatible ones that the FlowChecker
+    // accepted can be neither a subset nor a superset of each other. The
+    // FlowChecker proved that this value has the target Flow type, so a
+    // trusted narrow to the target IR type is sound, and it gives the value
+    // the type that typed slots require. Type inference keeps the narrow's
+    // type because intersectTy keeps its first operand for such pairs (D9).
+    if (!tc.areDisjoint(targetIRType, valueType) &&
+        tc.isSubsetOf(
+            tc.subtractTy(valueType, targetIRType), Type::createObject())) {
+      Instruction *narrow =
+          Builder.createUnionNarrowTrustedInst(value, targetIRType);
+      narrow->setLocation(loc->getDebugLoc());
+      return narrow;
+    }
     Mod->getContext().getSourceErrorManager().error(
         loc->getSourceRange(),
         "Internal error: Flow expr type is not a subset of value type");
@@ -464,22 +479,32 @@ Value *ESTreeIRGen::genFastArrayFromElements(
   Value *prototype =
       emitLoadTypedHomeObject(llvh::cast<flow::ClassType>(arrayType->info));
 
-  auto *array = Builder.createAllocFastArrayInst(
-      Builder.getLiteralNumber(list.size()), prototype);
+  // The allocation is typed as plain object; narrow it to the lowered
+  // array(T) so that it matches typed slots without a runtime cast.
+  Value *array = Builder.createUnionNarrowTrustedInst(
+      Builder.createAllocFastArrayInst(
+          Builder.getLiteralNumber(list.size()), prototype),
+      flowTypeToIRType(arrayType));
   for (auto &node : list)
     genFastArrayPush(array, node);
   return array;
 }
 
-Value *ESTreeIRGen::genTupleFromElements(ESTree::NodeList &list) {
-  AllocObjectLiteralInst::ObjectPropertyMap propMap{};
+Value *ESTreeIRGen::genTupleFromElements(
+    ESTree::NodeList &list,
+    flow::TupleType *tupleType) {
+  AllocTypedObjectInst::ObjectPropertyMap propMap{};
   size_t i = 0;
   for (ESTree::Node &node : list) {
     propMap.emplace_back(
         Builder.getLiteralString(llvh::Twine(i)), genExpression(&node));
     ++i;
   }
-  return Builder.createAllocObjectLiteralInst(propMap);
+  // The allocation is typed as plain object; narrow it to the lowered tuple
+  // type so that it matches typed slots without a runtime cast.
+  return Builder.createUnionNarrowTrustedInst(
+      Builder.createAllocTypedObjectInst(propMap, Builder.getEmptySentinel()),
+      flowTypeToIRType(tupleType));
 }
 
 Value *ESTreeIRGen::genArrayExpr(ESTree::ArrayExpressionNode *Expr) {
@@ -488,8 +513,9 @@ Value *ESTreeIRGen::genArrayExpr(ESTree::ArrayExpressionNode *Expr) {
     return genFastArrayFromElements(
         Expr->_elements, flowContext_.getNodeTypeOrAny(Expr));
   // If the array literal is a tuple, produce a tuple object.
-  if (llvh::isa<flow::TupleType>(flowContext_.getNodeTypeOrAny(Expr)->info))
-    return genTupleFromElements(Expr->_elements);
+  if (auto *tupleType = llvh::dyn_cast<flow::TupleType>(
+          flowContext_.getNodeTypeOrAny(Expr)->info))
+    return genTupleFromElements(Expr->_elements, tupleType);
   return genArrayFromElements(Expr->_elements);
 }
 
@@ -862,7 +888,8 @@ Value *ESTreeIRGen::genSHBuiltinObjectProps(
       emitLoadTypedHomeObject(llvh::cast<flow::ClassType>(arrayType->info));
   Value *res = genBuiltinCall(builtin, {obj, prototype});
   res->setType(Type::createObject());
-  return res;
+  // The builtin always returns a new FastArray of the checked element type.
+  return Builder.createUnionNarrowTrustedInst(res, flowTypeToIRType(arrayType));
 }
 
 Value *ESTreeIRGen::genTypedFunctionPrototypeCall(
@@ -971,8 +998,15 @@ Value *ESTreeIRGen::genSHBuiltinModuleFactory(
 
 Value *ESTreeIRGen::genSHBuiltinImport(ESTree::CallExpressionNode *call) {
   ESTree::NodeList &args = getArguments(call);
-  assert(
-      call->_arguments.size() == 3 && "Ensured by checks in SemanticResolver.");
+  // SemanticResolver allows two arguments for an import-of-export, but the
+  // arguments of $SHBuiltin.export are never generated.
+  if (args.size() != 3) {
+    Mod->getContext().getSourceErrorManager().error(
+        call->getSourceRange(),
+        "$SHBuiltin.import with two arguments is only allowed inside "
+        "$SHBuiltin.export");
+    return Builder.getLiteralUndefined();
+  }
   auto argsIter = args.begin();
   ++argsIter;
   ++argsIter;
@@ -1057,7 +1091,12 @@ Value *ESTreeIRGen::emitCall(
       callInst->getAttributesRef(Mod).isNativeJSFunction = true;
       if (auto *typedFunc =
               llvh::dyn_cast<flow::TypedFunctionType>(baseFunctionType)) {
-        callInst->setType(flowTypeToIRType(typedFunc->getReturnType()));
+        // A call to an async function returns a promise, and a call to a
+        // generator a generator object, not a value of the return type.
+        callInst->setType(
+            typedFunc->callWrapsReturnType()
+                ? Type::createObject()
+                : flowTypeToIRType(typedFunc->getReturnType()));
       }
     }
     return callInst;
@@ -1937,7 +1976,13 @@ ESTreeIRGen::MemberExpressionResult ESTreeIRGen::genOptionalMemberExpression(
     auto *insertionBB = Builder.getInsertionBlock();
     shortCircuitBB = Builder.createBasicBlock(Builder.getFunction());
     Builder.setInsertionBlock(shortCircuitBB);
-    values.push_back(Builder.getLiteralUndefined());
+    // A short-circuited chain evaluates to undefined (ES2026 13.3.9.1),
+    // which is not a reference, so deleting it yields true
+    // (ES2026 13.5.1.2, step 2).
+    if (op == MemberExpressionOperation::Delete)
+      values.push_back(Builder.getLiteralBool(true));
+    else
+      values.push_back(Builder.getLiteralUndefined());
     // When short circuiting, just use 'undefined' as this, because the short
     // circuit will result in an attempt to call 'undefined' that will throw
     // anyway.
@@ -1964,7 +2009,7 @@ ESTreeIRGen::MemberExpressionResult ESTreeIRGen::genOptionalMemberExpression(
   if (mem->_optional) {
     BasicBlock *evalRHSBB = Builder.createBasicBlock(Builder.getFunction());
 
-    // If baseValue is undefined or null, then return undefined.
+    // If baseValue is undefined or null, short-circuit the chain.
     // NOTE: We use `obj == null` to account for both null and undefined.
     Builder.createCondBranchInst(
         Builder.createBinaryOperatorInst(
@@ -2434,14 +2479,9 @@ Value *ESTreeIRGen::genObjectExpr(ESTree::ObjectExpressionNode *Expr) {
 Value *ESTreeIRGen::genTypedObjectExpr(
     ESTree::ObjectExpressionNode *Expr,
     flow::ExactObjectType *type) {
-  // Evaluate the value expressions and keep pointers to the vales.
-  // Mapping from property name to value and PrLoad index.
-  // If Value is nullptr, then the value was already emitted as part of the
-  // object literal and shouldn't be PrStored.
-  // The order of PrStores doesn't matter because they have no side effects,
-  // it just needs to be deterministic, so use MapVector for iteration.
-  llvh::SmallMapVector<Identifier, std::pair<Value *, size_t>, 8>
-      storedValues{};
+  // Evaluate the value expressions in source order. A later property
+  // overwrites an earlier one, but both are evaluated for side effects.
+  llvh::SmallDenseMap<Identifier, Value *, 8> storedValues{};
   llvh::SmallVector<char, 32> stringStorage{};
   for (auto &node : Expr->_properties) {
     if (auto *spread = llvh::dyn_cast<ESTree::SpreadElementNode>(&node)) {
@@ -2457,16 +2497,14 @@ Value *ESTreeIRGen::genTypedObjectExpr(
       Value *src = genExpression(spread->_argument);
       for (size_t i = 0, e = srcType->getFields().size(); i < e; ++i) {
         const auto &srcField = srcType->getFields()[i];
-        Value *loaded = Builder.createPrLoadInst(
+        assert(
+            type->findField(srcField.name).hasValue() &&
+            "Spread field must exist in destination type");
+        storedValues[srcField.name] = Builder.createPrLoadInst(
             src,
             i,
             Builder.getLiteralString(srcField.name),
             flowTypeToIRType(srcField.type));
-        auto optIndex = type->findField(srcField.name);
-        assert(
-            optIndex.hasValue() &&
-            "Spread field must exist in destination type");
-        storedValues[srcField.name] = {loaded, *optIndex};
       }
       continue;
     }
@@ -2479,65 +2517,26 @@ Value *ESTreeIRGen::genTypedObjectExpr(
     stringStorage.clear();
     Identifier propName = Builder.createIdentifier(
         propertyKeyAsString(stringStorage, prop->_key));
-
-    auto optIndex = type->findField(propName);
-    assert(optIndex.hasValue() && "Expected field to exist");
-
-    Value *storedValue = genExpression(prop->_value);
-    // Overwrite the previous value if there is one.
-    // We've already run the expression for side effects.
-    storedValues[propName] = {storedValue, *optIndex};
+    assert(type->findField(propName).hasValue() && "Expected field to exist");
+    storedValues[propName] = genExpression(prop->_value);
   }
 
-  // TODO: Have a specific instruction for allocating an object
-  // that uses the prop map, makes a sealed object, uses uninitialized fields
-  // instead of default init value, etc.
-
-  // Allocate the object with the correct property names.
-  AllocObjectLiteralInst::ObjectPropertyMap propMap{};
+  AllocTypedObjectInst::ObjectPropertyMap propMap{};
   propMap.reserve(type->getFields().size());
-  for (size_t i = 0, e = type->getFields().size(); i < e; ++i) {
-    const auto &field = type->getFields()[i];
+  for (const auto &field : type->getFields()) {
     auto it = storedValues.find(field.name);
     assert(
         it != storedValues.end() &&
         "Missing stored value in typechecked object literal");
-    // Use a literal if possible, otherwise use the default init value.
-    // Avoid putting non-literals here because we want to emit PrStore
-    // instead of DefineOwnPropertyInst.
-    Value *initValue = nullptr;
-    if (llvh::isa<Literal>(it->second.first)) {
-      initValue = it->second.first;
-      // Prevent emitting PrStore later for literals.
-      it->second.first = nullptr;
-      assert(it->second.second == i && "Stored value must have same index");
-    } else {
-      initValue = getDefaultInitValue(field.type);
-    }
-    propMap.emplace_back(Builder.getLiteralString(field.name), initValue);
+    propMap.emplace_back(Builder.getLiteralString(field.name), it->second);
   }
+  Value *result =
+      Builder.createAllocTypedObjectInst(propMap, Builder.getEmptySentinel());
 
-  Value *result = propMap.empty()
-      ? Builder.createAllocObjectLiteralInst()
-      : Builder.createAllocObjectLiteralInst(propMap);
-
-  // Store the remaining non-literal properties.
-  for (const auto &[name, valueAndIdx] : storedValues) {
-    const auto &[storedValue, idx] = valueAndIdx;
-    if (storedValue) {
-      // We only put strings into propMap.
-      auto *name = llvh::cast<LiteralString>(propMap[idx].first);
-      Builder.createPrStoreInst(
-          storedValue,
-          result,
-          idx,
-          name,
-          getTypeContext().isNonPtr(
-              flowTypeToIRType(type->getFields()[idx].type)));
-    }
-  }
-
-  return result;
+  // The allocation is typed as plain object; narrow the initialized object to
+  // the lowered exactObject type so that it matches typed slots without a
+  // runtime cast.
+  return Builder.createUnionNarrowTrustedInst(result, flowTypeToIRType(type));
 }
 
 Value *ESTreeIRGen::genSequenceExpr(ESTree::SequenceExpressionNode *Sq) {
@@ -3098,7 +3097,7 @@ Value *ESTreeIRGen::genAssignmentExpr(ESTree::AssignmentExpressionNode *AE) {
           .Case("\?\?=", LogicalAssignmentOp::NullishCoalesceKind)
           .Default(llvh::None);
   if (logicalAssign) {
-    return genLogicalAssignmentExpr(AE, *logicalAssign, lref, nameHint);
+    return genLogicalAssignmentExpr(AE, *logicalAssign, left, lref, nameHint);
   }
 
   auto AssignmentKind = BinaryOperatorInst::parseAssignmentOperator(opStr);
@@ -3151,8 +3150,22 @@ Value *ESTreeIRGen::genRegExpLiteral(ESTree::RegExpLiteralNode *RE) {
       assert(
           groupIdxRes != mapping.end() &&
           "identifier not found in named groups");
-      auto groupIdx = groupIdxRes->second;
-      auto *val = Builder.getLiteralNumber(groupIdx);
+      const regex::GroupNums &groupIdxs = groupIdxRes->second;
+      Value *val;
+      if (LLVM_LIKELY(groupIdxs.size() == 1)) {
+        val = Builder.getLiteralNumber(groupIdxs.front());
+      } else {
+        // Several mutually exclusive capture groups share this name, so it maps
+        // to an array of their match array indices rather than to a single one.
+        // This is the same encoding JSRegExp::initializeGroupNameMappingObj
+        // builds on the `new RegExp` path, where the pattern is only known at
+        // runtime. The array is not a Literal, so lowering stores it into the
+        // object after allocating it.
+        AllocArrayInst::ArrayValueList elems;
+        for (uint32_t groupIdx : groupIdxs)
+          elems.push_back(Builder.getLiteralNumber(groupIdx));
+        val = Builder.createAllocArrayInst(elems, elems.size());
+      }
       propMap.emplace_back(key, val);
     }
     auto literalObj =
@@ -3169,6 +3182,7 @@ Value *ESTreeIRGen::genRegExpLiteral(ESTree::RegExpLiteralNode *RE) {
 Value *ESTreeIRGen::genLogicalAssignmentExpr(
     ESTree::AssignmentExpressionNode *AE,
     LogicalAssignmentOp assignmentKind,
+    ESTree::Node *left,
     LReference lref,
     Identifier nameHint) {
   // Logical assignment expressions must use short-circuiting logic.
@@ -3176,7 +3190,7 @@ Value *ESTreeIRGen::genLogicalAssignmentExpr(
   BasicBlock *assignBB = Builder.createBasicBlock(Builder.getFunction());
   // BB which simply continues without performing the assignment.
   BasicBlock *continueBB = Builder.createBasicBlock(Builder.getFunction());
-  auto *lhs = lref.emitLoad();
+  auto *lhs = enforceExprType(lref.emitLoad(), left);
 
   PhiInst::ValueListType values;
   PhiInst::BasicBlockListType blocks;
@@ -3382,11 +3396,28 @@ Value *ESTreeIRGen::genNewExpr(ESTree::NewExpressionNode *N) {
     // do not need to perform any TDZ check on the home object variable.
     auto *RSI =
         emitResolveScopeInstIfNeeded(it->second.homeObjectVar->getParent());
-    auto *proto = Builder.createUnionNarrowTrustedInst(
-        Builder.createLoadFrameInst(RSI, it->second.homeObjectVar),
-        Type::createObject());
-    Value *newInst = emitTypedClassAllocation(
-        classType, proto, /* propertiesEnumerable */ true);
+    auto *proto = Builder.createLoadFrameInst(RSI, it->second.homeObjectVar);
+    Value *newInst;
+    if (flowContext_.derivesFromArrayClass(classType)) {
+      // Instances of Array<T> and of its subclasses are fast arrays. The
+      // FlowChecker rejects such classes with stored fields, so there is
+      // nothing to allocate besides the array. Narrow the allocation to the
+      // class's lowered type, as genFastArrayFromElements does.
+      assert(
+          classType->getNumLayoutSlots() == 0 &&
+          "a class deriving from Array cannot have stored fields");
+      assert(
+          (!flowContext_.isArrayClassType(classType) ||
+           (!classType->getConstructorType() && !classType->getSuperClass() &&
+            !classFieldInitInfo_.count(classType))) &&
+          "Array<T> must not need a constructor call");
+      newInst = Builder.createUnionNarrowTrustedInst(
+          Builder.createAllocFastArrayInst(Builder.getLiteralNumber(0), proto),
+          flowTypeToIRType(classType));
+    } else {
+      newInst = emitTypedClassAllocation(
+          classType, proto, /* propertiesEnumerable */ true);
+    }
 
     // Call the constructor, if necessary. There is always a constructor,
     // either explicit or implicit. We must invoke it if it has an explicit

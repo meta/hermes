@@ -31,6 +31,16 @@ using IdentifierTableLargeHeapTest = LargeHeapRuntimeTestFixture;
 // in the test, so we can't reliably assert about the create symbol index.
 #if HERMESVM_SANITIZE_HANDLES == 0
 TEST_F(IdentifierTableLargeHeapTest, LookupTest) {
+  struct : public Locals {
+    PinnedValue<StringPrimitive> storageSlot;
+    PinnedValue<StringPrimitive> d;
+    PinnedValue<SymbolID> tmp;
+    PinnedValue<StringPrimitive> e;
+    PinnedValue<SymbolID> tmp2;
+    PinnedValue<SymbolID> sa;
+    PinnedValue<SymbolID> sb;
+  } lv;
+  LocalsRAII lraii_lv(runtime, &lv);
   IdentifierTable &table = runtime.getIdentifierTable();
 
   uint32_t predefinedCount = table.getSymbolsEnd();
@@ -39,47 +49,50 @@ TEST_F(IdentifierTableLargeHeapTest, LookupTest) {
   UTF16Ref b{u"ab", 2};
   UTF16Ref c{u"foo", 3};
 
-  SymbolID sa = table.getSymbolHandle(runtime, a).getValue().get();
+  lv.sa = table.getSymbolID(runtime, a).getValue();
+  SymbolID sa = *lv.sa;
   ASSERT_GE(sa.unsafeGetIndex(), predefinedCount);
-  SymbolID sb = table.getSymbolHandle(runtime, b).getValue().get();
+  lv.sb = table.getSymbolID(runtime, b).getValue();
+  SymbolID sb = *lv.sb;
   ASSERT_GE(sb.unsafeGetIndex(), predefinedCount);
 
   EXPECT_EQ(0u, sa.unsafeGetIndex() - predefinedCount);
   EXPECT_EQ(1u, sb.unsafeGetIndex() - predefinedCount);
   EXPECT_EQ(
       0u,
-      table.getSymbolHandle(runtime, a).getValue().get().unsafeGetIndex() -
+      table.getSymbolID(runtime, a).getValue().unsafeGetIndex() -
           predefinedCount);
   EXPECT_EQ(
       0u,
-      table.getSymbolHandle(runtime, c).getValue().get().unsafeGetIndex() -
+      table.getSymbolID(runtime, c).getValue().unsafeGetIndex() -
           predefinedCount);
 
-  auto d = StringPrimitive::createNoThrow(runtime, llvh::StringRef("foo"));
+  auto d = createNoThrowForTest(runtime, llvh::StringRef("foo"), lv.d);
   EXPECT_EQ(
       0u,
-      table.getSymbolHandleFromPrimitive(runtime, d)
+      stringToSymbolIDForTest(runtime, d, lv.tmp)
               .getValue()
               .get()
               .unsafeGetIndex() -
           predefinedCount);
 
-  auto e = StringPrimitive::createNoThrow(runtime, llvh::StringRef("ab"));
+  auto e = createNoThrowForTest(runtime, llvh::StringRef("ab"), lv.e);
   EXPECT_EQ(
       1u,
-      table.getSymbolHandleFromPrimitive(runtime, e)
+      stringToSymbolIDForTest(runtime, e, lv.tmp2)
               .getValue()
               .get()
               .unsafeGetIndex() -
           predefinedCount);
 
-  EXPECT_TRUE(table.getStringView(runtime, sa).equals(a));
-  EXPECT_TRUE(table.getStringView(runtime, sb).equals(b));
+  MutableHandle<StringPrimitive> storage{lv.storageSlot};
+  EXPECT_TRUE(table.getStringView(sa, storage).equals(a));
+  EXPECT_TRUE(table.getStringView(sb, storage).equals(b));
   SmallU16String<8> tmp;
-  table.getStringView(runtime, sa).appendUTF16String(tmp);
+  table.getStringView(sa, storage).appendUTF16String(tmp);
   EXPECT_EQ(a, tmp.arrayRef());
   tmp.clear();
-  table.getStringView(runtime, sb).appendUTF16String(tmp);
+  table.getStringView(sb, storage).appendUTF16String(tmp);
   EXPECT_EQ(b, tmp.arrayRef());
 
   // Ensure allocations are aligned.
@@ -109,12 +122,8 @@ TEST_F(IdentifierTableLargeHeapTest, HashTableBoundedWithDeletedEntries) {
   size_t counter = 0;
   auto internAndDropBatch = [&]() {
     for (size_t i = 0; i < kBatch; ++i) {
-      // Flush handles each iteration so the interned symbols are not kept
-      // alive by the handle scope and can be freed by the collection below.
-      GCScopeMarkerRAII marker{runtime};
       std::string s = "unique_ident_" + std::to_string(counter++);
-      auto symRes =
-          table.getSymbolHandle(runtime, ASCIIRef{s.data(), s.size()});
+      auto symRes = table.getSymbolID(runtime, ASCIIRef{s.data(), s.size()});
       ASSERT_FALSE(isException(symRes));
     }
     // With no remaining references, the just-interned symbols are freed,
@@ -178,17 +187,24 @@ TEST_F(IdentifierTableTest, DeletedEntryReuseDoesNotGrowHashTable) {
 }
 
 TEST_F(IdentifierTableTest, NotUniquedSymbol) {
+  struct : public Locals {
+    PinnedValue<StringPrimitive> storageSlot;
+    PinnedValue<StringPrimitive> id1;
+    PinnedValue<SymbolID> sym;
+  } lv;
+  LocalsRAII lraii(runtime, &lv);
   auto &idTable = runtime.getIdentifierTable();
 
   {
     ASCIIRef asdf{"asdf", 4};
-    Handle<StringPrimitive> id1 = runtime.makeHandle<StringPrimitive>(
+    lv.id1.castAndSetHermesValue<StringPrimitive>(
         *StringPrimitive::create(runtime, asdf));
-    Handle<SymbolID> sym =
-        runtime.makeHandle(*idTable.createNotUniquedSymbol(runtime, id1));
+    lv.sym = *idTable.createNotUniquedSymbol(runtime, lv.id1);
+    Handle<SymbolID> sym = lv.sym;
     EXPECT_TRUE((*sym).isNotUniqued());
     EXPECT_FALSE((*sym).isUniqued());
-    EXPECT_TRUE(idTable.getStringView(runtime, *sym).equals(asdf));
+    MutableHandle<StringPrimitive> storage{lv.storageSlot};
+    EXPECT_TRUE(idTable.getStringView(*sym, storage).equals(asdf));
   }
 }
 
@@ -197,7 +213,6 @@ TEST(IdentifierTableDeathTest, LazyExternalSymbolTooBig) {
     auto rt = Runtime::create(
         RuntimeConfig::Builder().withGCConfig(kTestGCConfig).build());
     auto &runtime = *rt;
-    GCScope gcScope{runtime};
     auto &idTable = runtime.getIdentifierTable();
 
     const size_t extSize =

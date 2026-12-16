@@ -568,6 +568,9 @@ class TypeInferenceImpl {
   Type inferBinaryOperatorInst(BinaryOperatorInst *inst) {
     return inferBinaryInst(typeCtx_, inst);
   }
+  Type inferImulInst(ImulInst *inst) {
+    return *inst->getInherentType();
+  }
   Type inferStorePropertyWithReceiverInst(StorePropertyWithReceiverInst *inst) {
     return Type::createNoType();
   }
@@ -720,7 +723,9 @@ class TypeInferenceImpl {
   }
 
   Type inferCreateFunctionInst(CreateFunctionInst *inst) {
-    return *inst->getInherentType();
+    // The closure's type is the function's own type (object if untyped), so it
+    // survives inference instead of being reset to the generic object inherent.
+    return inst->getFunctionCode()->getFunctionType();
   }
   Type inferCreateGeneratorInst(CreateGeneratorInst *inst) {
     return *inst->getInherentType();
@@ -788,7 +793,7 @@ class TypeInferenceImpl {
   Type inferHBCCallWithArgCountInst(HBCCallWithArgCountInst *inst) {
     // If the target of this call is known, propagate its return type.
     if (auto *F = llvh::dyn_cast<Function>(inst->getTarget()))
-      return F->getType();
+      return F->getReturnType();
     return Type::createAnyType();
   }
   Type inferCallBuiltinInst(CallBuiltinInst *inst) {

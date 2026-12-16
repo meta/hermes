@@ -8,6 +8,7 @@
 #ifndef HERMES_SH_RUNTIME_H
 #define HERMES_SH_RUNTIME_H
 
+#include "hermes/Support/sh_overflow_guard.h"
 #include "hermes/VM/sh_legacy_value.h"
 #include "hermes/VM/sh_segment_info.h"
 
@@ -15,6 +16,7 @@
 
 #include <assert.h>
 #include <setjmp.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #ifdef __cplusplus
@@ -96,6 +98,10 @@ typedef struct SHRuntime {
   /// [SH] head of locals list.
   SHLocals *shLocals;
 
+  /// Native stack bounds, checked inline by native code. Unknown (null) when
+  /// the native stack is not checked.
+  SHOverflowGuard overflowGuard;
+
 #define SHRUNTIME_HV_FIELD(name) SHLegacyValue name;
 #include "hermes/VM/SHRuntimeHermesValueFields.def"
 } SHRuntime;
@@ -103,6 +109,7 @@ typedef struct SHRuntime {
 #ifdef HERMESVM_COMPRESSED_POINTERS
 
 /// A struct representing a compressed pointer in C code.
+#define SH_COMPRESSED_POINTER_SIZE 4
 typedef struct SHCompressedPointer {
   uint32_t raw;
 } SHCompressedPointer;
@@ -206,6 +213,7 @@ static inline void *_sh_cp_decode_non_null(
 
 /// A struct that wraps an ordinary pointer, to be used in place of a compressed
 /// pointer when compressed pointers are disabled.
+#define SH_COMPRESSED_POINTER_SIZE HERMESVM_SIZEOF_VOID_P
 typedef struct SHCompressedPointer {
   uintptr_t raw;
 } SHCompressedPointer;

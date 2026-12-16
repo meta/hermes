@@ -142,14 +142,6 @@ void FlowChecker::matchConstraintToType(
         // looping union arms.
         continue;
 
-      case TypeKind::Array: {
-        // Visit the array element.
-        auto *constraintArr = llvh::cast<ArrayType>(constraint->info);
-        auto *typeArr = llvh::cast<ArrayType>(type->info);
-        worklist.insert({constraintArr->getElement(), typeArr->getElement()});
-        continue;
-      }
-
       case TypeKind::Tuple: {
         // Visit the tuple elements.
         auto *constraintTuple = llvh::cast<TupleType>(constraint->info);
@@ -987,7 +979,7 @@ class FlowChecker::ExprVisitor {
     if (id->_name == outer_.kw_.identLength)
       return outer_.flowContext_.getNumber();
     if (auto *builtinDecl = outer_.flowContext_.findBuiltinMethod(
-            {TypeKind::String, id->_name, /* isStatic */ false})) {
+            {BuiltinReceiverKind::String, id->_name, /* isStatic */ false})) {
       // Found a builtin method - store for CallExpression to use.
       // The actual type will be determined by CallExpression.
       // For now, use any.
@@ -1004,7 +996,7 @@ class FlowChecker::ExprVisitor {
   Type *visitMemberNumber(ESTree::MemberExpressionNode *node) {
     auto *id = llvh::cast<ESTree::IdentifierNode>(node->_property);
     if (auto *builtinDecl = outer_.flowContext_.findBuiltinMethod(
-            {TypeKind::Number, id->_name, /* isStatic */ false})) {
+            {BuiltinReceiverKind::Number, id->_name, /* isStatic */ false})) {
       // Found a builtin method - store for CallExpression to use.
       // The actual type will be determined by CallExpression.
       outer_.setBuiltinMethodDecl(node, builtinDecl);
@@ -1725,6 +1717,16 @@ class FlowChecker::ExprVisitor {
         f.type = outer_.widenLiteralType(f.type);
     }
 
+    // A literal constrained to an indexer is a fresh dictionary, so its named
+    // fields fold into the indexer. Objects with named fields only flow into
+    // read-only indexers.
+    if (indexerValueTypes.empty() && !fields.empty() && constraintObjectType &&
+        constraintObjectType->hasIndexer()) {
+      indexerKeyType = constraintObjectType->getIndexer()->keyType;
+      for (const auto &f : fields)
+        indexerValueTypes.insert(f.type);
+    }
+
     // Produce an indexer object if any spread had an indexer or any computed
     // property was present. The key and value types are the unions of all
     // contributing key and value types.
@@ -2363,15 +2365,12 @@ class FlowChecker::ExprVisitor {
     outer_.setNodeType(node, res);
   }
 
-  void visit(
-      ESTree::LogicalExpressionNode *node,
-      ESTree::Node *parent,
-      Type *constraint) {
-    visitESTreeNode(*this, node->_left, node, constraint);
-    visitESTreeNode(*this, node->_right, node, constraint);
-    Type *left = outer_.flowContext_.getNodeTypeOrAny(node->_left);
-    Type *right = outer_.flowContext_.getNodeTypeOrAny(node->_right);
-
+  /// \return the result type of a short-circuiting operation whose operands
+  /// have types \p left and \p right. The result is the union of both sides,
+  /// however when \p dropLeftNullish is set (the operator is ?? or ||, or
+  /// their assignment forms) we can discard any null/void that only appears
+  /// on the left, because those can never be returned via the left.
+  Type *shortCircuitResultType(Type *left, Type *right, bool dropLeftNullish) {
     auto hasNull = [](TypeInfo *t) -> bool {
       if (llvh::isa<NullType>(t))
         return true;
@@ -2388,27 +2387,33 @@ class FlowChecker::ExprVisitor {
       return false;
     };
 
-    // The result of a logical expression is the union of both sides,
-    // however if the operator is ?? or ||, then we can discard any null/void
-    // that only appears on the left, because those can never be returned via
-    // the left.
     FlowContext::UnionExcludes excludes{};
-    if (node->_operator == outer_.kw_.identLogicalOr ||
-        node->_operator == outer_.kw_.identNullishCoalesce) {
+    if (dropLeftNullish) {
       if (hasVoid(left->info) && !hasVoid(right->info))
         excludes.excludeVoid = true;
       if (hasNull(left->info) && !hasNull(right->info))
         excludes.excludeNull = true;
     }
 
-    Type *types[2]{
-        outer_.flowContext_.getNodeTypeOrAny(node->_left),
-        outer_.flowContext_.getNodeTypeOrAny(node->_right)};
-
-    Type *unionType = outer_.flowContext_.createType(
+    Type *types[2]{left, right};
+    return outer_.flowContext_.createType(
         outer_.flowContext_.maybeCreateUnion(types, excludes));
+  }
 
-    outer_.setNodeType(node, unionType);
+  void visit(
+      ESTree::LogicalExpressionNode *node,
+      ESTree::Node *parent,
+      Type *constraint) {
+    visitESTreeNode(*this, node->_left, node, constraint);
+    visitESTreeNode(*this, node->_right, node, constraint);
+
+    outer_.setNodeType(
+        node,
+        shortCircuitResultType(
+            outer_.flowContext_.getNodeTypeOrAny(node->_left),
+            outer_.flowContext_.getNodeTypeOrAny(node->_right),
+            node->_operator == outer_.kw_.identLogicalOr ||
+                node->_operator == outer_.kw_.identNullishCoalesce));
   }
 
   enum class LogicalAssignmentOp : uint8_t {
@@ -2428,10 +2433,6 @@ class FlowChecker::ExprVisitor {
             .Case("&&=", LogicalAssignmentOp::ShortCircuitAndKind)
             .Case("\?\?=", LogicalAssignmentOp::NullishCoalesceKind)
             .Default(llvh::None);
-    if (logicalAssign) {
-      outer_.sm_.error(node->getSourceRange(), "ft: unsupported");
-      return;
-    }
 
     // Destructuring evaluates the RHS first. Use its type as the constraint
     // when typing the target pattern.
@@ -2471,9 +2472,9 @@ class FlowChecker::ExprVisitor {
     Type *lt = outer_.getNodeTypeOrAny(node->_left);
 
     Type *res;
-    if (node->_operator->str() == "=") {
+    if (logicalAssign || node->_operator == outer_.kw_.identEqual) {
       if (!destructuringLHS) {
-        // Use the type of the LHS as the constraint for the RHS for '='.
+        // Use the type of the LHS as the constraint for the RHS.
         visitESTreeNode(*this, node->_right, node, lt);
       }
       Type *rt = outer_.getNodeTypeOrAny(node->_right);
@@ -2493,6 +2494,16 @@ class FlowChecker::ExprVisitor {
         // This helps with cases like:
         //  let a: number|string, n: number; n = a = 5;
         res = cf.needCheckedCast ? lt : rt;
+      }
+
+      // The result is the LHS when the operation short circuits, or the newly
+      // assigned value otherwise. '||=' and '??=' only short circuit when the
+      // LHS is not null/void.
+      if (logicalAssign) {
+        res = shortCircuitResultType(
+            lt,
+            res,
+            *logicalAssign != LogicalAssignmentOp::ShortCircuitAndKind);
       }
     } else {
       visitESTreeNode(*this, node->_right, node, nullptr);
@@ -3018,7 +3029,8 @@ class FlowChecker::ExprVisitor {
           llvh::ArrayRef<TypedFunctionType::Param> params = ftype->getParams();
           if (shouldVisitArguments)
             visitCallArgumentsWithConstraints(node->_arguments, node, params);
-          outer_.setNodeType(node, ftype->getReturnType());
+          outer_.setNodeType(
+              node, outer_.flowContext_.getCallResultType(ftype));
           checkCallArgumentTypes(params, node, node->_arguments, "function");
           return;
         }
@@ -3043,7 +3055,7 @@ class FlowChecker::ExprVisitor {
     llvh::ArrayRef<TypedFunctionType::Param> params{};
 
     if (auto *ftype = llvh::dyn_cast<TypedFunctionType>(calleeType->info)) {
-      returnType = ftype->getReturnType();
+      returnType = outer_.flowContext_.getCallResultType(ftype);
       params = ftype->getParams();
     } else {
       auto *nftype = llvh::cast<NativeFunctionType>(calleeType->info);
@@ -3340,7 +3352,7 @@ class FlowChecker::ExprVisitor {
       return;
     }
 
-    outer_.setNodeType(call, ftype->getReturnType());
+    outer_.setNodeType(call, outer_.flowContext_.getCallResultType(ftype));
 
     ++it;
     if (it == call->_arguments.end()) {
@@ -3415,7 +3427,7 @@ class FlowChecker::ExprVisitor {
       return;
     }
 
-    outer_.setNodeType(call, ftype->getReturnType());
+    outer_.setNodeType(call, outer_.flowContext_.getCallResultType(ftype));
 
     if (it == call->_arguments.end()) {
       outer_.sm_.error(
@@ -3520,7 +3532,9 @@ class FlowChecker::ExprVisitor {
     }
     name = llvh::cast<ESTree::IdentifierNode>(func->_id)->_name;
     funcType = outer_.flowContext_.findNodeType(func);
-    assert(funcType && "function expression type must be set");
+    // Unset for generic function expressions, which were already reported.
+    if (!funcType)
+      return;
     if (!llvh::isa<TypedFunctionType>(funcType->info)) {
       outer_.sm_.error(
           arg->getSourceRange(),
@@ -3563,7 +3577,13 @@ class FlowChecker::ExprVisitor {
       return;
 
     for (auto &node : func->_params) {
-      auto *param = llvh::cast<ESTree::IdentifierNode>(&node);
+      auto *param = llvh::dyn_cast<ESTree::IdentifierNode>(&node);
+      if (!param || param->_optional) {
+        outer_.sm_.error(
+            node.getSourceRange(),
+            "ft: extern_c requires simple identifier parameters");
+        return;
+      }
       if (!param->_typeAnnotation) {
         outer_.sm_.error(
             param->getSourceRange(),
@@ -3624,9 +3644,12 @@ class FlowChecker::ExprVisitor {
 
   void checkSHBuiltinImport(ESTree::CallExpressionNode *call) {
     visitESTreeChildren(*this, call, nullptr);
-    assert(
-        call->_arguments.size() == 3 &&
-        "Ensured by checks in SemanticResolver.");
+    // SemanticResolver ensures two or three arguments.
+    if (call->_arguments.size() != 3) {
+      // Without the third argument the imported value is untyped.
+      outer_.setNodeType(call, outer_.flowContext_.getAny());
+      return;
+    }
     auto argsIter = call->_arguments.begin();
     argsIter++;
     argsIter++;
@@ -3727,7 +3750,8 @@ class FlowChecker::ExprVisitor {
       // The dyn_cast could perhaps be a cast, but just to be safe.
       auto *prop = llvh::dyn_cast<ESTree::PropertyNode>(&n);
       if (!prop || prop->_kind != outer_.kw_.identInit || prop->_computed ||
-          prop->_method || prop->_shorthand) {
+          prop->_method || prop->_shorthand ||
+          !llvh::isa<ESTree::IdentifierNode>(prop->_key)) {
         outer_.sm_.error(
             n.getSourceRange(), "ft: extern_c: unsupported property format");
         return llvh::None;
@@ -3822,6 +3846,16 @@ class FlowChecker::ExprVisitor {
       return;
     }
 
+    // The arguments are visited once the constructor is known, so that fresh
+    // literals are constrained by its parameter types. Error paths visit them
+    // unconstrained.
+    bool argsVisited = false;
+    auto visitArgsUnconstrained = [this, node, &argsVisited]() {
+      if (!argsVisited)
+        visitESTreeNodeList(*this, node->_arguments, node, nullptr);
+      argsVisited = true;
+    };
+
     auto *identCallee = llvh::dyn_cast<ESTree::IdentifierNode>(node->_callee);
     sema::Decl *genericDecl = nullptr;
     if (identCallee && outer_.getDecl(identCallee)->generic)
@@ -3835,6 +3869,7 @@ class FlowChecker::ExprVisitor {
             outer_.getGenericInfoMustExist(genericDecl).numTypeParams) {
       auto [visited, typeArgs] =
           outer_.inferTypeArgumentsForGenericClassNew(node, genericDecl);
+      argsVisited = visited;
       if (typeArgs.empty()) {
         if (!visited)
           outer_.sm_.error(
@@ -3845,10 +3880,11 @@ class FlowChecker::ExprVisitor {
       outer_.resolveGenericClassSpecializationWithParsedTypes(
           identCallee, node->getSourceRange(), typeArgs, genericDecl);
     } else {
-      visitESTreeChildren(*this, node, nullptr);
+      visitESTreeNode(*this, node->_callee, node, nullptr);
       // Resolve generics using type arguments if necessary.
       if (genericDecl) {
         if (!node->_typeArguments) {
+          visitArgsUnconstrained();
           outer_.sm_.error(
               node->_callee->getSourceRange(), "ft: type arguments required");
           return;
@@ -3861,6 +3897,7 @@ class FlowChecker::ExprVisitor {
       }
     }
     if (!identCallee && node->_typeArguments) {
+      visitArgsUnconstrained();
       // Generics handled above.
       outer_.sm_.error(
           node->_callee->getSourceRange(),
@@ -3871,11 +3908,13 @@ class FlowChecker::ExprVisitor {
     Type *calleeType = outer_.getNodeTypeOrAny(node->_callee);
     // If the callee has no type, we have nothing to do/check.
     if (llvh::isa<AnyType>(calleeType->info)) {
+      visitArgsUnconstrained();
       checkMixedSpreads(node->_arguments);
       return;
     }
 
     if (!llvh::isa<ClassConstructorType>(calleeType->info)) {
+      visitArgsUnconstrained();
       outer_.sm_.error(
           node->_callee->getSourceRange(),
           "ft: callee is not a class constructor");
@@ -3895,12 +3934,16 @@ class FlowChecker::ExprVisitor {
         break;
     }
     if (consFType) {
+      auto params = llvh::cast<TypedFunctionType>(consFType->info)->getParams();
+      if (!argsVisited)
+        visitCallArgumentsWithConstraints(node->_arguments, node, params);
       checkCallArgumentTypes(
-          llvh::cast<TypedFunctionType>(consFType->info)->getParams(),
+          params,
           node,
           node->_arguments,
           "class " + classTypeInfo->getClassNameOrDefault() + " constructor");
     } else if (!node->_arguments.empty()) {
+      visitArgsUnconstrained();
       outer_.sm_.error(
           node->getSourceRange(),
           "ft: class " + classTypeInfo->getClassNameOrDefault() +

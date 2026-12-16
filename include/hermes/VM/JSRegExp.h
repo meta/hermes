@@ -11,6 +11,7 @@
 #include "hermes/Regex/Regex.h"
 #include "hermes/Regex/RegexTypes.h"
 #include "hermes/VM/JSObject.h"
+#include "hermes/VM/RegExpBytecode.h"
 #include "hermes/VM/RegExpMatch.h"
 #include "hermes/VM/SmallXString.h"
 
@@ -43,19 +44,21 @@ class JSRegExp final : public JSObject {
   /// Creates the hidden class for Regular Expression match objects.
   /// \p arrayClass should be hidden class for JSArray objects, and it will be
   /// augmented with properties "index", "input", and "groups".
-  static Handle<HiddenClass> createMatchClass(
+  static PseudoHandle<HiddenClass> createMatchClass(
       Runtime &runtime,
       Handle<HiddenClass> arrayClass);
 
   /// Initializes RegExp with existing bytecode. Populates fields for the
   /// pattern and flags, but performs no validation on them. It is assumed that
   /// the bytecode is correct and corresponds to the given pattern/flags.
+  /// \p bytecode is shared, not copied. The regexp must not have been
+  /// initialized before.
   static void initialize(
       Handle<JSRegExp> selfHandle,
       Runtime &runtime,
       Handle<StringPrimitive> pattern,
       Handle<StringPrimitive> flags,
-      llvh::ArrayRef<uint8_t> bytecode);
+      llvh::IntrusiveRefCntPtr<RegExpBytecode> bytecode);
 
   /// Initialize a RegExp based on another RegExp \p otherHandle. If \p flags
   /// matches the internal flags of the other RegExp, this lets us avoid
@@ -100,7 +103,20 @@ class JSRegExp final : public JSObject {
     self->syntaxFlags_ = flags;
   }
 
-  Handle<JSObject> getGroupNameMappings(Runtime &runtime);
+  /// \return the bytecode. The regexp must have been initialized.
+  llvh::ArrayRef<uint8_t> getBytecode() const {
+    return bytecode_->bytecode();
+  }
+
+  /// \return the object holding the bytecode, or null before
+  /// initialization.
+  const RegExpBytecode *getBytecodeEntry() const {
+    return bytecode_.get();
+  }
+
+  /// \return the group name mappings object, or null if there are none. The
+  /// pointer is not rooted: pin it before the next allocation.
+  JSObject *getGroupNameMappings(Runtime &runtime);
 
   void setGroupNameMappings(Runtime &runtime, JSObject *groupObj);
 
@@ -133,8 +149,12 @@ class JSRegExp final : public JSObject {
  private:
   ~JSRegExp();
 
-  /// Store a copy of the \p bytecode array.
-  void initializeBytecode(llvh::ArrayRef<uint8_t> bytecode);
+  /// Take the reference \p bytecode and set syntaxFlags_ from its header.
+  void setBytecode(llvh::IntrusiveRefCntPtr<RegExpBytecode> bytecode);
+
+  /// \return the bytecode object if this regexp owns it exclusively and so
+  /// reports its memory, otherwise null.
+  const RegExpBytecode *exclusiveBytecode() const;
 
   static ExecutionStatus initializeGroupNameMappingObj(
       Runtime &runtime,
@@ -148,11 +168,16 @@ class JSRegExp final : public JSObject {
   /// that the native pointer is always 8 byte aligned without extra padding.
   GCPointer<StringPrimitive> pattern_;
 
-  uint8_t *bytecode_{};
-  uint32_t bytecodeSize_{0};
+  /// The bytecode, owned exclusively or shared with a literal cache. One
+  /// pointer, so the GC may relocate the cell by copying it.
+  llvh::IntrusiveRefCntPtr<RegExpBytecode> bytecode_{};
 
   regex::SyntaxFlags syntaxFlags_ = {};
 
+  /// Maps each distinct capture group name to its match array index, or to a
+  /// JSArray of indices if several mutually exclusive capture groups share the
+  /// name. Never exposed to JS and never modified after initialization, so
+  /// JSRegExps compiled from the same pattern may share one.
   GCPointer<JSObject> groupNameMappings_{nullptr};
 
   // Finalizer to clean up stored native regex

@@ -87,24 +87,22 @@ napi_status NAPI_CDECL napi_create_promise(
   struct : public Locals {
     PinnedValue<Callable> promiseCtor;
     PinnedValue<Callable> executor;
+    PinnedValue<SymbolID> promiseSym;
   } lv;
   LocalsRAII lraii(runtime, &lv);
 
-  // GCScope is needed for internal Handle allocations by
-  // getNamed_RJS, NativeFunction::create, and construct calls.
-  GCScope gcScope(runtime);
-
   // Look up the global Promise constructor.
-  auto promiseSymRes = runtime.getIdentifierTable().getSymbolHandle(
-      runtime, ASCIIRef("Promise", 7));
+  auto promiseSymRes =
+      runtime.getIdentifierTable().getSymbolID(runtime, ASCIIRef("Promise", 7));
   if (LLVM_UNLIKELY(promiseSymRes == ExecutionStatus::EXCEPTION)) {
     return captureRuntimeException(env, napi_generic_failure);
   }
+  lv.promiseSym = *promiseSymRes;
 
   auto promiseCtorRes = JSObject::getNamed_RJS(
       Handle<JSObject>::vmcast(toPHV(&runtime.global_)),
       runtime,
-      **promiseSymRes);
+      *lv.promiseSym);
   if (LLVM_UNLIKELY(promiseCtorRes == ExecutionStatus::EXCEPTION)) {
     return captureRuntimeException(env, napi_generic_failure);
   }
@@ -123,13 +121,12 @@ napi_status NAPI_CDECL napi_create_promise(
 
   // Create a NativeFunction executor that will capture resolve/reject
   // into the deferred when called by the Promise constructor.
-  auto executorFunc = NativeFunction::create(
+  lv.executor = NativeFunction::create(
       runtime,
       def, // context: pointer to the deferred
       promiseExecutorTrampoline,
       Predefined::getSymbolID(Predefined::emptyString),
       2 /* paramCount: resolve, reject */);
-  lv.executor.castAndSetHermesValue<Callable>(executorFunc.getHermesValue());
 
   // Call `new Promise(executor)` using the standard construct helper.
   auto constructRes =
@@ -162,7 +159,6 @@ static napi_status concludeDeferred(
   using namespace hermes::vm;
 
   Runtime &runtime = env->runtime;
-  GCScope gcScope(runtime);
 
   auto *resPhv = reinterpret_cast<const PinnedHermesValue *>(resolution);
 
@@ -240,21 +236,26 @@ napi_is_promise(napi_env env, napi_value value, bool *is_promise) {
   }
 
   Runtime &runtime = env->runtime;
-  GCScope gcScope(runtime);
+  struct : public Locals {
+    PinnedValue<Callable> promiseCtor;
+    PinnedValue<SymbolID> promiseSym;
+  } lv;
+  LocalsRAII lraii(runtime, &lv);
 
   // Look up the global Promise constructor.
-  auto promiseSymRes = runtime.getIdentifierTable().getSymbolHandle(
-      runtime, ASCIIRef("Promise", 7));
+  auto promiseSymRes =
+      runtime.getIdentifierTable().getSymbolID(runtime, ASCIIRef("Promise", 7));
   if (LLVM_UNLIKELY(promiseSymRes == ExecutionStatus::EXCEPTION)) {
     // If we can't look up Promise, just return false.
     runtime.clearThrownValue();
     return napi_clear_last_error(env);
   }
+  lv.promiseSym = *promiseSymRes;
 
   auto promiseCtorRes = JSObject::getNamed_RJS(
       Handle<JSObject>::vmcast(toPHV(&runtime.global_)),
       runtime,
-      **promiseSymRes);
+      *lv.promiseSym);
   if (LLVM_UNLIKELY(promiseCtorRes == ExecutionStatus::EXCEPTION)) {
     runtime.clearThrownValue();
     return napi_clear_last_error(env);
@@ -267,9 +268,9 @@ napi_is_promise(napi_env env, napi_value value, bool *is_promise) {
 
   // Use the instanceof operator: value instanceof Promise.
   auto valHandle = Handle<>(phv);
-  auto ctorHandle = runtime.makeHandle(promiseCtorRes->get());
+  lv.promiseCtor.castAndSetHermesValue<Callable>(promiseCtorRes->get());
 
-  auto instRes = instanceOfOperator_RJS(runtime, valHandle, ctorHandle);
+  auto instRes = instanceOfOperator_RJS(runtime, valHandle, lv.promiseCtor);
   if (LLVM_UNLIKELY(instRes == ExecutionStatus::EXCEPTION)) {
     runtime.clearThrownValue();
     return napi_clear_last_error(env);

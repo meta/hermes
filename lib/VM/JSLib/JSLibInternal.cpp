@@ -73,19 +73,22 @@ NativeFunction *defineMethod(
     NativeFunctionPtr nativeFunctionPtr,
     unsigned paramCount,
     DefinePropertyFlags dpf) {
-  GCScope gcScope{runtime};
+  struct : public Locals {
+    PinnedValue<NativeFunction> method;
+  } lv;
+  LocalsRAII lraii(runtime, &lv);
 
-  auto method = NativeFunction::create(
+  lv.method = NativeFunction::create(
       runtime, context, nativeFunctionPtr, methodName, paramCount);
 
   auto res = JSObject::defineOwnProperty(
-      objectHandle, runtime, propertyName, dpf, method);
+      objectHandle, runtime, propertyName, dpf, lv.method);
   (void)res;
   assert(
       res != ExecutionStatus::EXCEPTION && *res &&
       "defineOwnProperty() failed");
 
-  return method.get();
+  return lv.method.get();
 }
 
 Handle<NativeConstructor> defineSystemConstructor(
@@ -140,17 +143,18 @@ void defineAccessor(
   ExecutionStatus status{};
   (void)status;
 
-  GCScope gcScope{runtime};
-
   struct : public Locals {
     PinnedValue<NativeFunction> getter;
     PinnedValue<NativeFunction> setter;
     PinnedValue<PropertyAccessor> accessor;
+    PinnedValue<SymbolID> getterName;
+    PinnedValue<SymbolID> setterName;
+    PinnedValue<StringPrimitive> methodNameStr;
   } lv;
   LocalsRAII lraii(runtime, &lv);
 
   StringView nameView =
-      runtime.getIdentifierTable().getStringView(runtime, methodName);
+      runtime.getIdentifierTable().getStringView(methodName, lv.methodNameStr);
   assert(nameView.isASCII() && "Only ASCII accessors are supported");
   if (getterFunc) {
     // Set the name by prepending "get ".
@@ -160,16 +164,14 @@ void defineAccessor(
 
     auto strRes = runtime.ignoreAllocationFailure(
         StringPrimitive::create(runtime, getterName));
-    SymbolID getterFuncName =
-        runtime
-            .ignoreAllocationFailure(
-                runtime.getIdentifierTable().getSymbolHandleFromPrimitive(
-                    runtime,
-                    createPseudoHandle(vmcast<StringPrimitive>(strRes))))
-            .get();
+    runtime.ignoreAllocationFailure(
+        runtime.getIdentifierTable().getSymbolFromPrimitive(
+            runtime,
+            createPseudoHandle(vmcast<StringPrimitive>(strRes)),
+            lv.getterName));
 
     auto funcRes =
-        NativeFunction::create(runtime, context, getterFunc, getterFuncName, 0);
+        NativeFunction::create(runtime, context, getterFunc, *lv.getterName, 0);
     lv.getter = funcRes.get();
   }
   if (setterFunc) {
@@ -180,16 +182,14 @@ void defineAccessor(
 
     auto strRes = runtime.ignoreAllocationFailure(
         StringPrimitive::create(runtime, setterName));
-    SymbolID setterFuncName =
-        runtime
-            .ignoreAllocationFailure(
-                runtime.getIdentifierTable().getSymbolHandleFromPrimitive(
-                    runtime,
-                    createPseudoHandle(vmcast<StringPrimitive>(strRes))))
-            .get();
+    runtime.ignoreAllocationFailure(
+        runtime.getIdentifierTable().getSymbolFromPrimitive(
+            runtime,
+            createPseudoHandle(vmcast<StringPrimitive>(strRes)),
+            lv.setterName));
 
     auto funcRes =
-        NativeFunction::create(runtime, context, setterFunc, setterFuncName, 1);
+        NativeFunction::create(runtime, context, setterFunc, *lv.setterName, 1);
     lv.setter = funcRes.get();
   }
 
@@ -280,8 +280,6 @@ CallResult<HermesValue> createDynamicFunction(
     Runtime &runtime,
     NativeArgs args,
     DynamicFunctionKind kind) {
-  GCScope gcScope(runtime);
-
   // Number of arguments supplied to Function().
   uint32_t argCount = args.getArgCount();
 
@@ -298,6 +296,7 @@ CallResult<HermesValue> createDynamicFunction(
     PinnedValue<StringPrimitive> body;
     PinnedValue<StringPrimitive> param;
     PinnedValue<StringPrimitive> element;
+    PinnedValue<StringPrimitive> result;
     PinnedValue<JSFunction> function;
     PinnedValue<JSObject> fallbackProto;
     PinnedValue<JSObject> selfParent;
@@ -359,14 +358,14 @@ CallResult<HermesValue> createDynamicFunction(
     lv.selfParent = std::move(*thisParentRes);
   }
 
+  // Whether the params and body are all ASCII; the rest of the source is.
+  bool allASCII = true;
   if (argCount == 0) {
     // No arguments, just set body to be the empty string.
     lv.body = runtime.getPredefinedString(Predefined::emptyString);
   } else {
     // If there's arguments, store the parameters and the provided body.
-    auto marker = gcScope.createMarker();
     for (uint32_t i = 0; i < paramCount; ++i) {
-      gcScope.flushToMarker(marker);
       auto strRes = toString_RJS(runtime, args.getArgHandle(i));
       if (LLVM_UNLIKELY(strRes == ExecutionStatus::EXCEPTION)) {
         return ExecutionStatus::EXCEPTION;
@@ -377,6 +376,7 @@ CallResult<HermesValue> createDynamicFunction(
               ExecutionStatus::EXCEPTION))
         return ExecutionStatus::EXCEPTION;
       size.add(lv.param->getStringLength());
+      allASCII &= lv.param->isASCII();
     }
 
     // Last parameter is the body.
@@ -386,6 +386,7 @@ CallResult<HermesValue> createDynamicFunction(
     }
     lv.body = strRes->get();
     size.add(lv.body->getStringLength());
+    allASCII &= lv.body->isASCII();
 
     if (kind == DynamicFunctionKind::Normal && argCount == 1 &&
         isReturnThis(lv.body, runtime)) {
@@ -428,7 +429,8 @@ CallResult<HermesValue> createDynamicFunction(
 
   auto separator = createASCIIRef(",");
 
-  auto builder = StringBuilder::createStringBuilder(runtime, size);
+  auto builder =
+      StringBuilder::createStringBuilder(runtime, lv.result, size, allASCII);
   if (builder == ExecutionStatus::EXCEPTION) {
     return ExecutionStatus::EXCEPTION;
   }

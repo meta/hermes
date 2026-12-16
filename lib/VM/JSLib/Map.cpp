@@ -22,6 +22,7 @@ HermesValue createMapConstructor(Runtime &runtime) {
 
   struct : public Locals {
     PinnedValue<NativeConstructor> cons;
+    PinnedValue<StringPrimitive> str;
   } lv;
   LocalsRAII lraii(runtime, &lv);
 
@@ -136,11 +137,12 @@ HermesValue createMapConstructor(Runtime &runtime) {
   dpf = DefinePropertyFlags::getDefaultNewPropertyFlags();
   dpf.writable = 0;
   dpf.enumerable = 0;
+  lv.str = runtime.getPredefinedString(Predefined::Map);
   defineProperty(
       runtime,
       mapPrototype,
       Predefined::getSymbolID(Predefined::SymbolToStringTag),
-      runtime.getPredefinedStringHandle(Predefined::Map),
+      lv.str,
       dpf);
 
   defineSystemConstructor(
@@ -195,7 +197,6 @@ mapFromMapFastPath(Runtime &runtime, Handle<JSMap> target, Handle<JSMap> src) {
 
 CallResult<HermesValue> mapConstructor(void *, Runtime &runtime) {
   NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
-  GCScope gcScope{runtime};
   if (LLVM_UNLIKELY(!args.isConstructorCall())) {
     return runtime.raiseTypeError("Constructor Map requires 'new'");
   }
@@ -501,6 +502,7 @@ CallResult<HermesValue> mapPrototypeValues(void *, Runtime &runtime) {
 HermesValue createMapIteratorPrototype(Runtime &runtime) {
   struct : public Locals {
     PinnedValue<JSObject> parentHandle;
+    PinnedValue<StringPrimitive> str;
   } lv;
   LocalsRAII lraii(runtime, &lv);
   lv.parentHandle.castAndSetHermesValue<JSObject>(
@@ -518,11 +520,12 @@ HermesValue createMapIteratorPrototype(Runtime &runtime) {
   auto dpf = DefinePropertyFlags::getDefaultNewPropertyFlags();
   dpf.writable = 0;
   dpf.enumerable = 0;
+  lv.str = runtime.getPredefinedString(Predefined::MapIterator);
   defineProperty(
       runtime,
       lv.parentHandle,
       Predefined::getSymbolID(Predefined::SymbolToStringTag),
-      runtime.getPredefinedStringHandle(Predefined::MapIterator),
+      lv.str,
       dpf);
 
   return lv.parentHandle.getHermesValue();

@@ -40,12 +40,13 @@ static inline bool shouldSingleStep(OpCode opCode) {
 
 static StringView getFunctionName(
     Runtime &runtime,
-    const CodeBlock *codeBlock) {
+    const CodeBlock *codeBlock,
+    MutableHandle<StringPrimitive> storage) {
   auto functionName = codeBlock->getNameMayAllocate();
   if (functionName == Predefined::getSymbolID(Predefined::emptyString)) {
     functionName = Predefined::getSymbolID(Predefined::anonymous);
   }
-  return runtime.getIdentifierTable().getStringView(runtime, functionName);
+  return runtime.getIdentifierTable().getStringView(functionName, storage);
 }
 
 static std::string getFileNameAsUTF8(
@@ -328,19 +329,18 @@ ExecutionStatus Debugger::debuggerLoop(
   const bool startException = pauseReason == PauseReason::Exception;
   EvalResultMetadata evalResultMetadata;
   CallResult<InterpreterState> result{ExecutionStatus::EXCEPTION};
-  GCScope gcScope{runtime_};
-  MutableHandle<> evalResult{runtime_};
-  // Keep the evalResult alive, even if all other handles are flushed.
-  static constexpr unsigned KEEP_HANDLES = 1;
+  struct : public Locals {
+    PinnedValue<> evalResult;
+  } lv;
+  LocalsRAII lraii{runtime_, &lv};
 #if HERMESVM_SAMPLING_PROFILER_AVAILABLE
   SuspendSamplingProfilerRAII ssp{
       runtime_, SamplingProfiler::SuspendFrameInfo::Kind::Debugger};
 #endif // HERMESVM_SAMPLING_PROFILER_AVAILABLE
   while (true) {
-    GCScopeMarkerRAII marker{runtime_};
     auto command = getNextCommand(
-        state, pauseReason, *evalResult, evalResultMetadata, breakpoint);
-    evalResult.clear();
+        state, pauseReason, *lv.evalResult, evalResultMetadata, breakpoint);
+    lv.evalResult = HermesValue::encodeUndefinedValue();
     switch (command.type) {
       case DebugCommandType::NONE:
         break;
@@ -349,7 +349,7 @@ ExecutionStatus Debugger::debuggerLoop(
         curStepMode_ = llvh::None;
         return ExecutionStatus::RETURNED;
       case DebugCommandType::EVAL:
-        evalResult = evalInFrame(
+        lv.evalResult = evalInFrame(
             command.evalArgs, command.text, startState, &evalResultMetadata);
         pauseReason = PauseReason::EvalComplete;
         break;
@@ -375,9 +375,6 @@ ExecutionStatus Debugger::debuggerLoop(
             return ExecutionStatus::RETURNED;
           }
           while (true) {
-            // NOTE: this loop doesn't actually allocate any handles presently,
-            // but it could, and clearing all handles is really cheap.
-            gcScope.flushToSmallCount(KEEP_HANDLES);
             OpCode curCode = getRealOpCode(state.codeBlock, state.offset);
 
             if (curCode == OpCode::Ret) {
@@ -584,18 +581,17 @@ void Debugger::resolveBreakpoints(CodeBlock *codeBlock) {
 
 auto Debugger::getCallFrameInfo(const CodeBlock *codeBlock, uint32_t ipOffset)
     const -> CallFrameInfo {
-  GCScopeMarkerRAII marker{runtime_};
   CallFrameInfo frameInfo;
   if (!codeBlock) {
     frameInfo.functionName = "(native)";
   } else {
-    // The caller doesn't expect that this function is allocating new handles,
-    // so make sure we aren't.
-    GCScopeMarkerRAII gcMarker{runtime_};
-
+    struct : public Locals {
+      PinnedValue<StringPrimitive> nameStr;
+    } lv;
+    LocalsRAII lraii(runtime_, &lv);
     llvh::SmallVector<char16_t, 64> storage;
     UTF16Ref functionName =
-        getFunctionName(runtime_, codeBlock).getUTF16Ref(storage);
+        getFunctionName(runtime_, codeBlock, lv.nameStr).getUTF16Ref(storage);
     convertUTF16ToUTF8WithReplacements(frameInfo.functionName, functionName);
     auto locationOpt = codeBlock->getSourceLocation(ipOffset);
     if (locationOpt) {
@@ -635,9 +631,11 @@ auto Debugger::getStackTrace() const -> StackTrace {
       runtime_.getCurrentFrame() &&
       "Must have at least one stack frame to call this function");
   using fhd::CallFrameInfo;
-  GCScopeMarkerRAII marker{runtime_};
-  MutableHandle<> displayName{runtime_};
-  MutableHandle<JSObject> propObj{runtime_};
+  struct : public Locals {
+    PinnedValue<> displayName;
+    PinnedValue<JSObject> propObj;
+  } lv;
+  LocalsRAII lraii{runtime_, &lv};
   std::vector<CallFrameInfo> frames;
   // Note that we are iterating backwards from the top.
   // Also note that each frame saves its caller's code block and IP (the
@@ -645,26 +643,24 @@ auto Debugger::getStackTrace() const -> StackTrace {
   // the Callee CodeBlock of the top frame.
   const CodeBlock *codeBlock = runtime_.getCurrentFrame()->getCalleeCodeBlock();
   const inst::Inst *ip = runtime_.getCurrentIP();
-  GCScopeMarkerRAII marker2{runtime_};
   for (auto cf : runtime_.getStackFrames()) {
-    marker2.flush();
     uint32_t ipOffset = (codeBlock && ip) ? codeBlock->getOffsetOf(ip) : 0;
     CallFrameInfo frameInfo = getCallFrameInfo(codeBlock, ipOffset);
     if (auto callableHandle = Handle<Callable>::dyn_vmcast(
             Handle<>(&cf.getCalleeClosureOrCBRef()))) {
       NamedPropertyDescriptor desc;
-      propObj = JSObject::getNamedDescriptorPredefined(
+      lv.propObj = JSObject::getNamedDescriptorPredefined(
           callableHandle, runtime_, Predefined::displayName, desc);
-      if (propObj) {
+      if (*lv.propObj) {
         auto displayNameRes = JSObject::getNamedSlotValue(
-            createPseudoHandle(*propObj), runtime_, desc);
+            createPseudoHandle(*lv.propObj), runtime_, desc);
         if (LLVM_UNLIKELY(displayNameRes == ExecutionStatus::EXCEPTION)) {
-          displayName = HermesValue::encodeUndefinedValue();
+          lv.displayName = HermesValue::encodeUndefinedValue();
         } else {
-          displayName = std::move(*displayNameRes);
-          if (displayName->isString()) {
+          lv.displayName = std::move(*displayNameRes);
+          if (lv.displayName->isString()) {
             llvh::SmallVector<char16_t, 64> storage;
-            displayName->getString()->appendUTF16String(storage);
+            lv.displayName->getString()->appendUTF16String(storage);
             convertUTF16ToUTF8WithReplacements(frameInfo.functionName, storage);
           }
         }
@@ -1191,7 +1187,6 @@ HermesValue Debugger::getVariableInFrame(
     uint32_t scopeDepth,
     uint32_t variableIndex,
     std::string *outName) const {
-  GCScope gcScope{runtime_};
   auto frameInfo = runtime_.stackFrameInfoByIndex(frame);
   assert(frameInfo && "Invalid frame");
 
@@ -1254,13 +1249,17 @@ HermesValue Debugger::getExceptionAsEvalResult(
     EvalResultMetadata *outMetadata) {
   outMetadata->isException = true;
 
-  Handle<> thrownValue = runtime_.makeHandle(runtime_.getThrownValue());
-  assert(!thrownValue->isEmpty() && "Runtime did not throw");
+  struct : public Locals {
+    PinnedValue<> thrownValue;
+  } lv;
+  LocalsRAII lraii{runtime_, &lv};
+  lv.thrownValue = runtime_.getThrownValue();
+  assert(!lv.thrownValue->isEmpty() && "Runtime did not throw");
   runtime_.clearThrownValue();
 
   // Set the exceptionDetails.text to toString_RJS() of the thrown value.
   // TODO: rationalize what should happen if toString_RJS() itself throws.
-  auto res = toString_RJS(runtime_, thrownValue);
+  auto res = toString_RJS(runtime_, lv.thrownValue);
   if (res != ExecutionStatus::EXCEPTION) {
     llvh::SmallVector<char16_t, 64> errorText;
     res->get()->appendUTF16String(errorText);
@@ -1271,7 +1270,8 @@ HermesValue Debugger::getExceptionAsEvalResult(
   // Try to fetch the stack trace. It may not exist; for example, if the
   // exception was a parse error in eval(), then the exception will be set
   // directly and the stack trace will not be collected.
-  if (auto errorHandle = Handle<JSError>::dyn_vmcast(thrownValue)) {
+  if (auto errorHandle =
+          Handle<JSError>::dyn_vmcast(Handle<>(lv.thrownValue))) {
     if (auto stackTracePtr = errorHandle->getStackTrace()) {
       // Copy the stack trace to ensure it's not moved out from under us.
       const auto stackTraceCopy = *stackTracePtr;
@@ -1292,7 +1292,7 @@ HermesValue Debugger::getExceptionAsEvalResult(
       outMetadata->exceptionDetails.stackTrace_ = StackTrace{std::move(frames)};
     }
   }
-  return *thrownValue;
+  return *lv.thrownValue;
 }
 
 HermesValue Debugger::evalInFrame(
@@ -1300,7 +1300,6 @@ HermesValue Debugger::evalInFrame(
     const std::string &src,
     const InterpreterState &state,
     EvalResultMetadata *outMetadata) {
-  GCScope gcScope{runtime_};
   *outMetadata = EvalResultMetadata{};
   uint32_t frame = args.frameIdx;
   auto frameInfo = runtime_.stackFrameInfoByIndex(frame);
@@ -1406,7 +1405,6 @@ bool Debugger::resolveBreakpointLocation(Breakpoint &breakpoint) const {
   // exactly when a CodeBlock is lazy, because that's only when the AST exists.
   // If it is, we compile the CodeBlock and start over,
   // skipping any CodeBlocks we've seen before.
-  GCScope gcScope{runtime_};
   for (auto &runtimeModule : runtime_.getRuntimeModules()) {
     const auto &request = breakpoint.requestedLocation;
     if (request.fileId != kInvalidLocation &&
@@ -1418,7 +1416,6 @@ bool Debugger::resolveBreakpointLocation(Breakpoint &breakpoint) const {
     llvh::DenseSet<CodeBlock *> visited{};
     std::vector<CodeBlock *> toVisit{};
     for (uint32_t i = 0, e = runtimeModule.getNumCodeBlocks(); i < e; ++i) {
-      GCScopeMarkerRAII marker{gcScope};
       // Use getCodeBlock to ensure they get initialized (but not compiled).
       toVisit.push_back(runtimeModule.getCodeBlockMayAllocate(i));
     }
@@ -1442,7 +1439,6 @@ bool Debugger::resolveBreakpointLocation(Breakpoint &breakpoint) const {
     }
 
     while (!toVisit.empty()) {
-      GCScopeMarkerRAII marker{gcScope};
       CodeBlock *codeBlock = toVisit.back();
       toVisit.pop_back();
 
@@ -1479,7 +1475,6 @@ bool Debugger::resolveBreakpointLocation(Breakpoint &breakpoint) const {
         // Compiling the function will add more functions to the runtimeModule.
         // Re-add them all so we can continue the search.
         for (uint32_t i = 0, e = runtimeModule.getNumCodeBlocks(); i < e; ++i) {
-          GCScopeMarkerRAII marker2{gcScope};
           // Use getCodeBlock to ensure they get initialized (but not compiled).
           toVisit.push_back(runtimeModule.getCodeBlockMayAllocate(i));
         }
@@ -1496,7 +1491,6 @@ bool Debugger::resolveBreakpointLocation(Breakpoint &breakpoint) const {
        it != runtime_.getRuntimeModules().rend();
        ++it) {
     auto &runtimeModule = *it;
-    GCScope gcScope{runtime_};
 
     if (!runtimeModule.getBytecode()->getDebugInfo()) {
       // No debug info in this module, keep going.

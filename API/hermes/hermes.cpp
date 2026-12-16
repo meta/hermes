@@ -37,7 +37,9 @@
 #include "hermes/VM/JSTypedArray.h"
 #include "hermes/VM/NativeState.h"
 #include "hermes/VM/Operations.h"
+#ifndef HERMESVM_DISABLE_CODE_COVERAGE_PROFILER
 #include "hermes/VM/Profiler/CodeCoverageProfiler.h"
+#endif
 #include "hermes/VM/Profiler/SamplingProfiler.h"
 #include "hermes/VM/Runtime.h"
 #include "hermes/VM/SerializedValue.h"
@@ -72,7 +74,7 @@
 #include <jsi/instrumentation.h>
 #include <jsi/threadsafe.h>
 
-#ifdef __ANDROID__
+#if HERMES_HAS_FBJNI
 #include <fbjni/fbjni.h>
 #endif
 
@@ -276,16 +278,22 @@ using EventLoopCallback = const std::function<void()>;
 using ScheduleCallbackFunc = std::function<void(EventLoopCallback)>;
 
 /// Return the runner to install on the finalizer worker thread when the
-/// embedder did not configure one: a JNI ThreadScope wrapper on Android, and
-/// an empty runner, which leaves the thread unwrapped, everywhere else.
+/// embedder did not configure one. In builds with fbjni, it attaches the
+/// thread to the JVM, if there is one, with a JNI ThreadScope. Without fbjni,
+/// it is empty, which leaves the thread unwrapped.
 vm::ThreadRunner makeDefaultFinalizerThreadRunner() {
-#ifdef __ANDROID__
+#if HERMES_HAS_FBJNI
   return [](std::function<void()> run) {
     // Finalizers may release JNI references, which requires the thread to be
-    // attached to the JVM. ThreadScope's constructor throws when fbjni has no
-    // JavaVM. Nothing may escape into SerialExecutor, which is compiled
-    // without exceptions, so report any failure as a Hermes fatal error
-    // instead of letting it terminate the process without a diagnostic.
+    // attached to the JVM. Without a JavaVM, as in a command-line tool, there
+    // is nothing to attach to, and ThreadScope's constructor would throw.
+    if (!facebook::jni::Environment::isGlobalJvmAvailable()) {
+      run();
+      return;
+    }
+    // Nothing may escape into SerialExecutor, which is compiled without
+    // exceptions, so report any failure as a Hermes fatal error instead of
+    // letting it terminate the process without a diagnostic.
     try {
       const facebook::jni::ThreadScope scope;
       run();
@@ -1061,16 +1069,24 @@ class HermesRuntimeImpl final : public HermesRuntime,
         return rt_.runtime_.setThrownValue(hvFromValue(error.value()));
       } catch (const std::exception &ex) {
         llvh::SmallVector<llvh::UTF16, 16> buf;
+        struct : public vm::Locals {
+          vm::PinnedValue<vm::StringPrimitive> nameStr;
+        } lv;
+        vm::LocalsRAII lraii(rt_.runtime_, &lv);
         return rt_.runtime_.raiseError(
             vm::TwineChar16{"Exception in HostObject::get for prop '"} +
             rt_.runtime_.getIdentifierTable().getStringViewForDev(
-                rt_.runtime_, id) +
+                id, lv.nameStr) +
             "': " + rt_.utf16FromErrorWhat(ex, buf));
       } catch (...) {
+        struct : public vm::Locals {
+          vm::PinnedValue<vm::StringPrimitive> nameStr;
+        } lv;
+        vm::LocalsRAII lraii(rt_.runtime_, &lv);
         return rt_.runtime_.raiseError(
             vm::TwineChar16{"Exception in HostObject::get: for prop '"} +
             rt_.runtime_.getIdentifierTable().getStringViewForDev(
-                rt_.runtime_, id) +
+                id, lv.nameStr) +
             "': <unknown exception>");
       }
 
@@ -1092,16 +1108,24 @@ class HermesRuntimeImpl final : public HermesRuntime,
         return rt_.runtime_.setThrownValue(hvFromValue(error.value()));
       } catch (const std::exception &ex) {
         llvh::SmallVector<llvh::UTF16, 16> buf;
+        struct : public vm::Locals {
+          vm::PinnedValue<vm::StringPrimitive> nameStr;
+        } lv;
+        vm::LocalsRAII lraii(rt_.runtime_, &lv);
         return rt_.runtime_.raiseError(
             vm::TwineChar16{"Exception in HostObject::set for prop '"} +
             rt_.runtime_.getIdentifierTable().getStringViewForDev(
-                rt_.runtime_, id) +
+                id, lv.nameStr) +
             "': " + rt_.utf16FromErrorWhat(ex, buf));
       } catch (...) {
+        struct : public vm::Locals {
+          vm::PinnedValue<vm::StringPrimitive> nameStr;
+        } lv;
+        vm::LocalsRAII lraii(rt_.runtime_, &lv);
         return rt_.runtime_.raiseError(
             vm::TwineChar16{"Exception in HostObject::set: for prop '"} +
             rt_.runtime_.getIdentifierTable().getStringViewForDev(
-                rt_.runtime_, id) +
+                id, lv.nameStr) +
             "': <unknown exception>");
       }
       return true;
@@ -1124,7 +1148,6 @@ class HermesRuntimeImpl final : public HermesRuntime,
         }
         result.castAndSetHermesValue<vm::JSArray>(arrayRes->getHermesValue());
 
-        vm::GCScope gcScope{rt_.runtime_};
         size_t i = 0;
         for (auto &name : names) {
           lv.tmpHandle = phv(name).getSymbol();
@@ -1708,6 +1731,7 @@ void HermesRootAPI::dumpSampledTraceToStream(std::ostream &stream) {
 
 std::unordered_map<std::string, std::vector<std::string>>
 HermesRootAPI::getExecutedFunctions() {
+#ifndef HERMESVM_DISABLE_CODE_COVERAGE_PROFILER
   std::unordered_map<
       std::string,
       std::vector<::hermes::vm::CodeCoverageProfiler::FuncInfo>>
@@ -1733,18 +1757,29 @@ HermesRootAPI::getExecutedFunctions() {
     result.emplace(x.first, res);
   }
   return result;
+#else
+  return {};
+#endif
 }
 
 bool HermesRootAPI::isCodeCoverageProfilerEnabled() {
+#ifndef HERMESVM_DISABLE_CODE_COVERAGE_PROFILER
   return ::hermes::vm::CodeCoverageProfiler::globallyEnabled();
+#else
+  return false;
+#endif
 }
 
 void HermesRootAPI::enableCodeCoverageProfiler() {
+#ifndef HERMESVM_DISABLE_CODE_COVERAGE_PROFILER
   ::hermes::vm::CodeCoverageProfiler::enableGlobal();
+#endif
 }
 
 void HermesRootAPI::disableCodeCoverageProfiler() {
+#ifndef HERMESVM_DISABLE_CODE_COVERAGE_PROFILER
   ::hermes::vm::CodeCoverageProfiler::disableGlobal();
+#endif
 }
 
 namespace {
@@ -1812,7 +1847,6 @@ auto HermesRuntimeImpl::attachNativeStates(const NativeStateMap &nativeStates) {
     if (it == nativeStates.end()) {
       return vm::ExecutionStatus::RETURNED;
     }
-    vm::GCScopeMarkerRAII marker{runtime_};
     auto res = defineNativeState(obj, it->second);
     if (LLVM_UNLIKELY(res == vm::ExecutionStatus::EXCEPTION)) {
       return vm::ExecutionStatus::EXCEPTION;
@@ -1843,7 +1877,6 @@ jsi::Value HermesRuntimeImpl::deserialize(
         "Cannot deserialize non-Hermes serialized objects");
   }
 
-  vm::GCScope gcScope(runtime_);
   const auto &nativeStates = hermesSerialized->nativeStates_;
   auto deserializedRes = nativeStates.empty()
       ? vm::deserialize(runtime_, hermesSerialized->serialized_)
@@ -1876,7 +1909,6 @@ jsi::Array HermesRuntimeImpl::deserializeWithTransfer(
         "Cannot deserialize non-Hermes serialized objects");
   }
 
-  vm::GCScope gcScope(runtime_);
   const auto &nativeStates = hermesSerialized->nativeStates_;
   auto deserializedRes = nativeStates.empty()
       ? vm::deserializeWithTransfer(runtime_, hermesSerialized->serialized_)
@@ -1913,7 +1945,6 @@ vm::SerializedValue HermesRuntimeImpl::serializeValue(
     const jsi::Value &value,
     vm::SerializedObjectCallback onObject) {
   ExecutionScopeRAII scopeRAII(mutatorScope);
-  vm::GCScope gcScope(runtime_);
   vm::PinnedHermesValue numberStorage;
   auto serializedRes = vm::serialize_RJS(
       runtime_, vmHandleFromValue(value, &numberStorage), onObject);
@@ -1929,7 +1960,6 @@ vm::SerializedValue HermesRuntimeImpl::serializeValueWithTransfer(
   if (LLVM_UNLIKELY(!vm::vmisa<vm::JSArray>(phv(transferList)))) {
     throw jsi::JSINativeException("Transfer array must not be a Proxy.");
   }
-  vm::GCScope gcScope(runtime_);
   vm::PinnedHermesValue numberStorage;
 
   auto arrHandle = vm::Handle<vm::JSArray>::vmcast(&phv(transferList));
@@ -2083,7 +2113,6 @@ void HermesRuntimeImpl::debugJavaScript(
 #ifdef HERMES_ENABLE_DEBUGGER
   ExecutionScopeRAII scopeRAII(mutatorScope);
   vm::Runtime &runtime = runtime_;
-  vm::GCScope gcScope(runtime);
   vm::ExecutionStatus res =
       runtime.run(src, sourceURL, compileFlags_).getStatus();
   checkStatus(res);
@@ -2211,7 +2240,6 @@ jsi::Value HermesRuntimeImpl::evaluateJavaScriptWithSourceMap(
         ", sourceURL: " + sourceURL);
   }
 
-  vm::GCScope gcScope(runtime_);
   auto res = runtime_.runBytecode(
       std::move(bcErr.first),
       runtimeFlags,
@@ -2242,7 +2270,6 @@ jsi::Value HermesRuntimeImpl::evaluateSHUnit(SHUnitCreator shUnitCreator) {
           vm::getSHRuntime(runtime), shUnitCreator, &resOrExc)) {
     return valueFromHermesValue(vm::HermesValue::fromRaw(resOrExc.raw));
   } else {
-    vm::GCScope gcScope{runtime};
     runtime.setThrownValue(vm::HermesValue::fromRaw(resOrExc.raw));
     checkStatus(vm::ExecutionStatus::EXCEPTION);
     LLVM_BUILTIN_UNREACHABLE;
@@ -2406,7 +2433,6 @@ jsi::Value HermesRuntimeImpl::evaluatePreparedJavaScript(
           "Failed to create BCProvider from bytecode: " + bcErr.second);
     }
 
-    vm::GCScope gcScope(runtime_);
     vm::RuntimeModuleFlags runtimeFlags{};
     runtimeFlags.persistent = true;
     auto res = runtime_.runBytecode(
@@ -2520,47 +2546,62 @@ jsi::PropNameID HermesRuntimeImpl::createPropNameIDFromAscii(
   }
 #endif
 
-  vm::GCScope gcScope(runtime_);
-  auto cr = vm::stringToSymbolID(
+  struct : public vm::Locals {
+    vm::PinnedValue<vm::SymbolID> sym;
+  } lv;
+  vm::LocalsRAII lraii(runtime_, &lv);
+  auto status = vm::stringToSymbolID(
       runtime_,
       vm::StringPrimitive::createNoThrow(
-          runtime_, llvh::StringRef(str, length)));
-  checkStatus(cr.getStatus());
-  return add<jsi::PropNameID>(cr->getHermesValue());
+          runtime_, llvh::StringRef(str, length)),
+      lv.sym);
+  checkStatus(status);
+  return add<jsi::PropNameID>(lv.sym.getHermesValue());
 }
 
 jsi::PropNameID HermesRuntimeImpl::createPropNameIDFromUtf8(
     const uint8_t *utf8,
     size_t length) {
   ExecutionScopeRAII scopeRAII(mutatorScope);
-  vm::GCScope gcScope(runtime_);
-  auto cr = vm::stringToSymbolID(
+  struct : public vm::Locals {
+    vm::PinnedValue<vm::SymbolID> sym;
+  } lv;
+  vm::LocalsRAII lraii(runtime_, &lv);
+  auto status = vm::stringToSymbolID(
       runtime_,
-      vm::createPseudoHandle(stringHVFromUtf8(utf8, length).getString()));
-  checkStatus(cr.getStatus());
-  return add<jsi::PropNameID>(cr->getHermesValue());
+      vm::createPseudoHandle(stringHVFromUtf8(utf8, length).getString()),
+      lv.sym);
+  checkStatus(status);
+  return add<jsi::PropNameID>(lv.sym.getHermesValue());
 }
 
 jsi::PropNameID HermesRuntimeImpl::createPropNameIDFromUtf16(
     const char16_t *utf16,
     size_t length) {
   ExecutionScopeRAII scopeRAII(mutatorScope);
-  vm::GCScope gcScope(runtime_);
-  auto cr = vm::stringToSymbolID(
+  struct : public vm::Locals {
+    vm::PinnedValue<vm::SymbolID> sym;
+  } lv;
+  vm::LocalsRAII lraii(runtime_, &lv);
+  auto status = vm::stringToSymbolID(
       runtime_,
-      vm::createPseudoHandle(stringHVFromUtf16(utf16, length).getString()));
-  checkStatus(cr.getStatus());
-  return add<jsi::PropNameID>(cr->getHermesValue());
+      vm::createPseudoHandle(stringHVFromUtf16(utf16, length).getString()),
+      lv.sym);
+  checkStatus(status);
+  return add<jsi::PropNameID>(lv.sym.getHermesValue());
 }
 
 jsi::PropNameID HermesRuntimeImpl::createPropNameIDFromString(
     const jsi::String &str) {
   ExecutionScopeRAII scopeRAII(mutatorScope);
-  vm::GCScope gcScope(runtime_);
-  auto cr = vm::stringToSymbolID(
-      runtime_, vm::createPseudoHandle(phv(str).getString()));
-  checkStatus(cr.getStatus());
-  return add<jsi::PropNameID>(cr->getHermesValue());
+  struct : public vm::Locals {
+    vm::PinnedValue<vm::SymbolID> sym;
+  } lv;
+  vm::LocalsRAII lraii(runtime_, &lv);
+  auto status = vm::stringToSymbolID(
+      runtime_, vm::createPseudoHandle(phv(str).getString()), lv.sym);
+  checkStatus(status);
+  return add<jsi::PropNameID>(lv.sym.getHermesValue());
 }
 
 jsi::PropNameID HermesRuntimeImpl::createPropNameIDFromSymbol(
@@ -2570,9 +2611,12 @@ jsi::PropNameID HermesRuntimeImpl::createPropNameIDFromSymbol(
 
 std::string HermesRuntimeImpl::utf8(const jsi::PropNameID &sym) {
   ExecutionScopeRAII scopeRAII(mutatorScope);
-  vm::GCScope gcScope(runtime_);
+  struct : public vm::Locals {
+    vm::PinnedValue<vm::StringPrimitive> nameStr;
+  } lv;
+  vm::LocalsRAII lraii(runtime_, &lv);
   vm::SymbolID id = phv(sym).getSymbol();
-  auto view = runtime_.getIdentifierTable().getStringView(runtime_, id);
+  auto view = runtime_.getIdentifierTable().getStringView(id, lv.nameStr);
   return utf8FromStringView(view);
 }
 
@@ -2606,19 +2650,22 @@ vm::UTF16Ref HermesRuntimeImpl::utf16FromErrorWhat(
 
 std::string HermesRuntimeImpl::symbolToString(const jsi::Symbol &sym) {
   ExecutionScopeRAII scopeRAII(mutatorScope);
-  vm::GCScope gcScope(runtime_);
+  struct : public vm::Locals {
+    vm::PinnedValue<vm::StringPrimitive> str;
+  } lv;
+  vm::LocalsRAII lraii(runtime_, &lv);
   auto res = symbolDescriptiveString(
       runtime_,
       ::hermes::vm::Handle<::hermes::vm::SymbolID>::vmcast(&phv(sym)));
   checkStatus(res.getStatus());
+  lv.str = std::move(*res);
 
   return utf8FromStringView(
-      vm::StringPrimitive::createStringView(runtime_, *res));
+      vm::StringPrimitive::createStringView(runtime_, lv.str));
 }
 
 jsi::BigInt HermesRuntimeImpl::createBigIntFromInt64(int64_t value) {
   ExecutionScopeRAII scopeRAII(mutatorScope);
-  vm::GCScope gcScope(runtime_);
   vm::CallResult<vm::HermesValue> res =
       vm::BigIntPrimitive::fromSigned(runtime_, value);
   checkStatus(res.getStatus());
@@ -2627,7 +2674,6 @@ jsi::BigInt HermesRuntimeImpl::createBigIntFromInt64(int64_t value) {
 
 jsi::BigInt HermesRuntimeImpl::createBigIntFromUint64(uint64_t value) {
   ExecutionScopeRAII scopeRAII(mutatorScope);
-  vm::GCScope gcScope(runtime_);
   vm::CallResult<vm::HermesValue> res =
       vm::BigIntPrimitive::fromUnsigned(runtime_, value);
   checkStatus(res.getStatus());
@@ -2662,7 +2708,6 @@ jsi::String HermesRuntimeImpl::bigintToString(
     throwJSErrorWithMessage("Invalid radix ", radix, " to BigInt.toString");
   }
 
-  vm::GCScope gcScope(runtime_);
   vm::CallResult<vm::HermesValue> toStringRes = vm::BigIntPrimitive::toString(
       runtime_, vm::createPseudoHandle(phv(bigint).getBigInt()), radix);
 
@@ -2681,7 +2726,6 @@ jsi::String HermesRuntimeImpl::createStringFromAscii(
         "non-ASCII character in string");
   }
 #endif
-  vm::GCScope gcScope(runtime_);
   return add<jsi::String>(stringHVFromAscii(str, length));
 }
 
@@ -2689,7 +2733,6 @@ jsi::String HermesRuntimeImpl::createStringFromUtf8(
     const uint8_t *utf8,
     size_t length) {
   ExecutionScopeRAII scopeRAII(mutatorScope);
-  vm::GCScope gcScope(runtime_);
   return add<jsi::String>(stringHVFromUtf8(utf8, length));
 }
 
@@ -2697,7 +2740,6 @@ jsi::String HermesRuntimeImpl::createStringFromUtf16(
     const char16_t *utf16,
     size_t length) {
   ExecutionScopeRAII scopeRAII(mutatorScope);
-  vm::GCScope gcScope(runtime_);
   return add<jsi::String>(stringHVFromUtf16(utf16, length));
 }
 
@@ -2769,7 +2811,6 @@ jsi::Value HermesRuntimeImpl::createValueFromJsonUtf8(
     const uint8_t *json,
     size_t length) {
   ExecutionScopeRAII scopeRAII(mutatorScope);
-  vm::GCScope gcScope(runtime_);
   llvh::ArrayRef<uint8_t> ref(json, length);
   vm::CallResult<vm::HermesValue> res =
       runtimeJSONParseRef(runtime_, ::hermes::UTF16Stream(ref));
@@ -2779,14 +2820,12 @@ jsi::Value HermesRuntimeImpl::createValueFromJsonUtf8(
 
 jsi::Object HermesRuntimeImpl::createObject() {
   ExecutionScopeRAII scopeRAII(mutatorScope);
-  vm::GCScope gcScope(runtime_);
   return add<jsi::Object>(vm::JSObject::create(runtime_).getHermesValue());
 }
 
 jsi::Object HermesRuntimeImpl::createObject(
     std::shared_ptr<jsi::HostObject> ho) {
   ExecutionScopeRAII scopeRAII(mutatorScope);
-  vm::GCScope gcScope(runtime_);
 
   auto objRes = vm::HostObject::createWithoutPrototype(
       runtime_, std::make_unique<JsiProxy>(*this, ho));
@@ -2820,7 +2859,6 @@ std::shared_ptr<jsi::HostObject> HermesRuntimeImpl::getHostObject(
 
 bool HermesRuntimeImpl::hasNativeState(const jsi::Object &obj) {
   ExecutionScopeRAII scopeRAII(mutatorScope);
-  vm::GCScope gcScope(runtime_);
   auto h = handle(obj);
   if (h->isProxyObject(runtime_) || h->isHostObject(runtime_)) {
     return false;
@@ -2837,7 +2875,6 @@ void HermesRuntimeImpl::setNativeState(
     const jsi::Object &obj,
     std::shared_ptr<jsi::NativeState> state) {
   ExecutionScopeRAII scopeRAII(mutatorScope);
-  vm::GCScope gcScope(runtime_);
   auto h = handle(obj);
   if (h->isProxyObject(runtime_)) {
     throw jsi::JSINativeException("native state unsupported on Proxy");
@@ -2883,7 +2920,6 @@ vm::CallResult<bool> HermesRuntimeImpl::defineNativeState(
 std::shared_ptr<jsi::NativeState> HermesRuntimeImpl::getNativeState(
     const jsi::Object &obj) {
   ExecutionScopeRAII scopeRAII(mutatorScope);
-  vm::GCScope gcScope(runtime_);
   assert(hasNativeState(obj) && "object lacks native state");
   auto h = handle(obj);
   vm::NamedPropertyDescriptor desc;
@@ -2933,7 +2969,6 @@ void HermesRuntimeImpl::setExternalMemoryPressure(
   } lv;
   vm::LocalsRAII lraii(runtime_, &lv);
 
-  vm::GCScope gcScope(runtime_);
   auto h = handle(obj);
   if (h->isProxyObject(runtime_))
     throw jsi::JSINativeException("Cannot set external memory on Proxy");
@@ -3041,7 +3076,6 @@ jsi::Value HermesRuntimeImpl::getProperty(
     const jsi::Object &obj,
     const jsi::String &name) {
   ExecutionScopeRAII scopeRAII(mutatorScope);
-  vm::GCScope gcScope(runtime_);
   auto h = handle(obj);
   auto res = h->getComputed_RJS(h, runtime_, stringHandle(name));
   checkStatus(res.getStatus());
@@ -3052,7 +3086,6 @@ jsi::Value HermesRuntimeImpl::getProperty(
     const jsi::Object &obj,
     const jsi::PropNameID &name) {
   ExecutionScopeRAII scopeRAII(mutatorScope);
-  vm::GCScope gcScope(runtime_);
   auto h = handle(obj);
   vm::SymbolID nameID = phv(name).getSymbol();
   auto res = h->getNamedOrIndexed(h, runtime_, nameID);
@@ -3064,7 +3097,6 @@ jsi::Value HermesRuntimeImpl::getProperty(
     const jsi::Object &obj,
     const jsi::Value &name) {
   ExecutionScopeRAII scopeRAII(mutatorScope);
-  vm::GCScope gcScope(runtime_);
   vm::PinnedHermesValue numStorage;
   auto nameHandle = vmHandleFromValue(name, &numStorage);
   auto objHandle = handle(obj);
@@ -3077,7 +3109,6 @@ bool HermesRuntimeImpl::hasProperty(
     const jsi::Object &obj,
     const jsi::String &name) {
   ExecutionScopeRAII scopeRAII(mutatorScope);
-  vm::GCScope gcScope(runtime_);
   auto h = handle(obj);
   auto result = h->hasComputed(h, runtime_, stringHandle(name));
   checkStatus(result.getStatus());
@@ -3088,7 +3119,6 @@ bool HermesRuntimeImpl::hasProperty(
     const jsi::Object &obj,
     const jsi::PropNameID &name) {
   ExecutionScopeRAII scopeRAII(mutatorScope);
-  vm::GCScope gcScope(runtime_);
   auto h = handle(obj);
   vm::SymbolID nameID = phv(name).getSymbol();
   auto result = h->hasNamedOrIndexed(h, runtime_, nameID);
@@ -3100,7 +3130,6 @@ bool HermesRuntimeImpl::hasProperty(
     const jsi::Object &obj,
     const jsi::Value &name) {
   ExecutionScopeRAII scopeRAII(mutatorScope);
-  vm::GCScope gcScope(runtime_);
   vm::PinnedHermesValue numStorage;
   auto nameHandle = vmHandleFromValue(name, &numStorage);
   auto objHandle = handle(obj);
@@ -3114,7 +3143,6 @@ void HermesRuntimeImpl::setPropertyValue(
     const jsi::String &name,
     const jsi::Value &value) {
   ExecutionScopeRAII scopeRAII(mutatorScope);
-  vm::GCScope gcScope(runtime_);
   vm::PinnedHermesValue valueStorage;
   auto h = handle(obj);
   checkStatus(h->putComputed_RJS(
@@ -3131,7 +3159,6 @@ void HermesRuntimeImpl::setPropertyValue(
     const jsi::PropNameID &name,
     const jsi::Value &value) {
   ExecutionScopeRAII scopeRAII(mutatorScope);
-  vm::GCScope gcScope(runtime_);
   vm::PinnedHermesValue valueStorage;
   auto h = handle(obj);
   vm::SymbolID nameID = phv(name).getSymbol();
@@ -3149,7 +3176,6 @@ void HermesRuntimeImpl::setPropertyValue(
     const jsi::Value &name,
     const jsi::Value &value) {
   ExecutionScopeRAII scopeRAII(mutatorScope);
-  vm::GCScope gcScope(runtime_);
   vm::PinnedHermesValue nameNumStorage;
   vm::PinnedHermesValue valNumStorage;
   auto nameHandle = vmHandleFromValue(name, &nameNumStorage);
@@ -3168,7 +3194,6 @@ void HermesRuntimeImpl::deleteProperty(
     const jsi::Object &obj,
     const jsi::PropNameID &name) {
   ExecutionScopeRAII scopeRAII(mutatorScope);
-  vm::GCScope gcScope(runtime_);
   auto res = vm::JSObject::deleteNamed(
       handle(obj),
       runtime_,
@@ -3181,7 +3206,6 @@ void HermesRuntimeImpl::deleteProperty(
     const jsi::Object &obj,
     const jsi::String &name) {
   ExecutionScopeRAII scopeRAII(mutatorScope);
-  vm::GCScope gcScope(runtime_);
   auto res = vm::JSObject::deleteComputed(
       handle(obj),
       runtime_,
@@ -3194,7 +3218,6 @@ void HermesRuntimeImpl::deleteProperty(
     const jsi::Object &obj,
     const jsi::Value &name) {
   ExecutionScopeRAII scopeRAII(mutatorScope);
-  vm::GCScope gcScope(runtime_);
   vm::PinnedHermesValue numStorage;
   auto res = vm::JSObject::deleteComputed(
       handle(obj),
@@ -3233,44 +3256,53 @@ bool HermesRuntimeImpl::isHostFunction(const jsi::Function &func) const {
 
 jsi::Array HermesRuntimeImpl::getPropertyNames(const jsi::Object &obj) {
   ExecutionScopeRAII scopeRAII(mutatorScope);
-  vm::GCScope gcScope(runtime_);
+  struct : public vm::Locals {
+    vm::PinnedValue<vm::ArrayStorageSmall> arr;
+    vm::PinnedValue<vm::JSArray> ret;
+  } lv;
+  vm::LocalsRAII lraii(runtime_, &lv);
+
   uint32_t beginIndex;
   uint32_t endIndex;
-  vm::CallResult<vm::Handle<vm::ArrayStorageSmall>> cr =
+  vm::CallResult<vm::PseudoHandle<vm::ArrayStorageSmall>> cr =
       vm::getForInPropertyNames(runtime_, handle(obj), beginIndex, endIndex);
   checkStatus(cr.getStatus());
-  vm::Handle<vm::ArrayStorageSmall> arr = *cr;
+  lv.arr = std::move(*cr);
   size_t length = endIndex - beginIndex;
 
-  auto ret = createArray(length);
+  // Fill the new array directly, as the interpreter does for array literals.
+  // Setting each element through jsi::Array::setValueAtIndex would create a
+  // jsi::Value and go through a generic property put for every name.
+  auto arrRes = vm::JSArray::create(runtime_, length, length);
+  checkStatus(arrRes.getStatus());
+  lv.ret = std::move(*arrRes);
+  checkStatus(vm::JSArray::setStorageEndIndex(lv.ret, runtime_, length));
+
   for (size_t i = 0; i < length; ++i) {
-    vm::SmallHermesValue name = arr->at(beginIndex + i);
+    vm::SmallHermesValue name = lv.arr->at(beginIndex + i);
+    vm::StringPrimitive *str;
     if (name.isString()) {
-      ret.setValueAtIndex(
-          *this,
-          i,
-          valueFromHermesValue(
-              vm::HermesValue::encodeStringValue(name.getString(runtime_))));
+      str = name.getString(runtime_);
     } else if (name.isSymbol()) {
       // May allocate. 'name' must not be used afterwards.
-      vm::StringPrimitive *str =
-          runtime_.getStringPrimFromSymbolID(name.getSymbol());
-      ret.setValueAtIndex(
-          *this,
-          i,
-          valueFromHermesValue(vm::HermesValue::encodeStringValue(str)));
+      str = runtime_.getStringPrimFromSymbolID(name.getSymbol());
     } else if (name.isNumber()) {
-      std::string s;
-      llvh::raw_string_ostream os(s);
-      os << static_cast<size_t>(name.getNumber(runtime_));
-      ret.setValueAtIndex(
-          *this, i, jsi::String::createFromAscii(*this, os.str()));
+      // May allocate. 'name' must not be used afterwards.
+      auto strRes =
+          vm::numberToStringPrimitive(runtime_, name.getNumber(runtime_));
+      checkStatus(strRes.getStatus());
+      str = strRes->get();
     } else {
       llvm_unreachable("property name is not String or Number");
     }
+    vm::JSArray::unsafeSetExistingElementAt(
+        *lv.ret,
+        runtime_,
+        i,
+        vm::SmallHermesValue::encodeStringValue(str, runtime_));
   }
 
-  return ret;
+  return add<jsi::Array>(lv.ret.getHermesValue());
 }
 
 jsi::WeakObject HermesRuntimeImpl::createWeakObject(const jsi::Object &obj) {
@@ -3292,7 +3324,6 @@ jsi::Value HermesRuntimeImpl::lockWeakObject(const jsi::WeakObject &wo) {
 
 jsi::Array HermesRuntimeImpl::createArray(size_t length) {
   ExecutionScopeRAII scopeRAII(mutatorScope);
-  vm::GCScope gcScope(runtime_);
   auto result = vm::JSArray::create(runtime_, length, length);
   checkStatus(result.getStatus());
   return add<jsi::Array>(result->getHermesValue());
@@ -3306,7 +3337,6 @@ jsi::ArrayBuffer HermesRuntimeImpl::createArrayBuffer(
   } lv;
   vm::LocalsRAII lraii(runtime_, &lv);
 
-  vm::GCScope gcScope(runtime_);
   lv.buf = vm::JSArrayBuffer::create(
       runtime_,
       vm::Handle<vm::JSObject>::vmcast(&runtime_.arrayBufferPrototype));
@@ -3322,7 +3352,6 @@ size_t HermesRuntimeImpl::size(const jsi::Array &arr) {
     return vm::JSArray::getLength(vm::vmcast<vm::JSArray>(phv(arr)), runtime_);
   }
 
-  vm::GCScope gcScope(runtime_);
   struct : vm::Locals {
     vm::PinnedValue<> lenProp;
   } lv;
@@ -3362,7 +3391,6 @@ bool HermesRuntimeImpl::detached(const jsi::ArrayBuffer &arr) {
 
 jsi::Value HermesRuntimeImpl::getValueAtIndex(const jsi::Array &arr, size_t i) {
   ExecutionScopeRAII scopeRAII(mutatorScope);
-  vm::GCScope gcScope(runtime_);
   if (LLVM_UNLIKELY(i >= size(arr))) {
     throwJSErrorWithMessage(
         "getValueAtIndex: index ", i, " is out of bounds [0, ", size(arr), ")");
@@ -3379,7 +3407,6 @@ void HermesRuntimeImpl::setValueAtIndexImpl(
     size_t i,
     const jsi::Value &value) {
   ExecutionScopeRAII scopeRAII(mutatorScope);
-  vm::GCScope gcScope(runtime_);
   if (LLVM_UNLIKELY(i >= size(arr))) {
     throwJSErrorWithMessage(
         "setValueAtIndex: index ", i, " is out of bounds [0, ", size(arr), ")");
@@ -3401,7 +3428,6 @@ size_t HermesRuntimeImpl::push(
     const jsi::Value *elements,
     size_t count) {
   ExecutionScopeRAII scopeRAII(mutatorScope);
-  vm::GCScope gcScope(runtime_);
   size_t oldLen = arr.length(*this);
   auto newLen = oldLen + count;
   bool isJSArray = vm::vmisa<vm::JSArray>(phv(arr));
@@ -3433,7 +3459,10 @@ size_t HermesRuntimeImpl::push(
     }
   }
 
-  // Slow-path: Set the property at [oldLen, oldLen + count - 1].
+  // Slow-path: Set the property at [oldLen, oldLen + count - 1], then set
+  // 'length', throwing on failure as Array.prototype.push does. Set 'length'
+  // even for a JSArray: an element store handled by a setter on the prototype
+  // chain doesn't grow it.
   vm::PinnedHermesValue numStorage;
   vm::PinnedHermesValue valStorage;
   for (size_t i = 0; i < count; i++) {
@@ -3443,21 +3472,19 @@ size_t HermesRuntimeImpl::push(
         handle(arr),
         runtime_,
         vm::Handle<>(&numStorage),
-        vmHandleFromValue(elements[i], &valStorage));
-    checkStatus(res.getStatus());
-  }
-
-  // If it's not a JS Array, we need to update the 'length' property explicitly
-  if (LLVM_UNLIKELY(!isJSArray)) {
-    numStorage = vm::HermesValue::encodeTrustedNumberValue(newLen);
-    auto res = vm::JSObject::putNamed_RJS(
-        handle(arr),
-        runtime_,
-        vm::Predefined::getSymbolID(vm::Predefined::length),
-        vm::Handle<>(&numStorage),
+        vmHandleFromValue(elements[i], &valStorage),
         vm::PropOpFlags().plusThrowOnError());
     checkStatus(res.getStatus());
   }
+
+  numStorage = vm::HermesValue::encodeTrustedNumberValue(newLen);
+  auto res = vm::JSObject::putNamed_RJS(
+      handle(arr),
+      runtime_,
+      vm::Predefined::getSymbolID(vm::Predefined::length),
+      vm::Handle<>(&numStorage),
+      vm::PropOpFlags().plusThrowOnError());
+  checkStatus(res.getStatus());
 
   return newLen;
 }
@@ -3480,7 +3507,6 @@ jsi::Function HermesRuntimeImpl::createFunctionFromHostFunction(
     const jsi::PropNameID &name,
     unsigned int paramCount) {
   ExecutionScopeRAII scopeRAII(mutatorScope);
-  vm::GCScope gcScope(runtime_);
   vm::SymbolID nameID = phv(name).getSymbol();
   auto funcRes = vm::FinalizableNativeFunction::createWithoutPrototype(
       runtime_,
@@ -3508,7 +3534,6 @@ jsi::Value HermesRuntimeImpl::call(
     const jsi::Value *args,
     size_t count) {
   ExecutionScopeRAII scopeRAII(mutatorScope);
-  vm::GCScope gcScope(runtime_);
   vm::Handle<vm::Callable> handle =
       vm::Handle<vm::Callable>::vmcast(&phv(func));
   if (count > std::numeric_limits<uint32_t>::max()) {
@@ -3548,7 +3573,6 @@ jsi::Value HermesRuntimeImpl::callAsConstructor(
   } lv;
   vm::LocalsRAII lraii(runtime_, &lv);
 
-  vm::GCScope gcScope(runtime_);
   vm::Handle<vm::Callable> funcHandle =
       vm::Handle<vm::Callable>::vmcast(&phv(func));
 
@@ -3634,7 +3658,6 @@ const void *HermesRuntimeImpl::getRuntimeDataImpl(const jsi::UUID &uuid) {
 std::shared_ptr<jsi::MutableBuffer> HermesRuntimeImpl::tryGetMutableBuffer(
     const jsi::ArrayBuffer &arrayBuffer) {
   ExecutionScopeRAII scopeRAII(mutatorScope);
-  vm::GCScope gcScope(runtime_);
   auto abHandle = arrayBufferHandle(arrayBuffer);
   if (LLVM_UNLIKELY(!abHandle->attached())) {
     return nullptr;
@@ -3653,7 +3676,6 @@ std::shared_ptr<jsi::MutableBuffer> HermesRuntimeImpl::tryGetMutableBuffer(
 
 jsi::Uint8Array HermesRuntimeImpl::createUint8Array(size_t length) {
   ExecutionScopeRAII scopeRAII(mutatorScope);
-  vm::GCScope gcScope(runtime_);
   auto result =
       vm::JSTypedArray<uint8_t, vm::CellKind::Uint8ArrayKind>::allocate(
           runtime_, length);
@@ -3666,7 +3688,6 @@ jsi::Uint8Array HermesRuntimeImpl::createUint8Array(
     size_t offset,
     size_t length) {
   ExecutionScopeRAII scopeRAII(mutatorScope);
-  vm::GCScope gcScope(runtime_);
   auto abHandle = arrayBufferHandle(buffer);
 
   auto typedArrayRes =
@@ -3687,7 +3708,6 @@ jsi::Uint8Array HermesRuntimeImpl::createUint8Array(
 
 jsi::ArrayBuffer HermesRuntimeImpl::buffer(const jsi::TypedArray &typedArray) {
   vm::NoMutatorScope noMutatorScope{runtime_};
-  vm::GCScope gcScope(runtime_);
   auto taHandle = typedArrayHandle(typedArray);
   return add<jsi::ArrayBuffer>(
       vm::HermesValue::encodeObjectValue(taHandle->getBuffer(runtime_)));
@@ -3728,7 +3748,6 @@ bool HermesRuntimeImpl::isUint8Array(const jsi::Object &obj) const {
 
 jsi::Value HermesRuntimeImpl::createError(const jsi::String &msg) {
   ExecutionScopeRAII scopeRAII(mutatorScope);
-  vm::GCScope gcScope(runtime_);
   struct : public vm::Locals {
     vm::PinnedValue<vm::JSError> errorObj;
   } lv;
@@ -3743,7 +3762,6 @@ jsi::Value HermesRuntimeImpl::createError(const jsi::String &msg) {
 
 jsi::Value HermesRuntimeImpl::createEvalError(const jsi::String &msg) {
   ExecutionScopeRAII scopeRAII(mutatorScope);
-  vm::GCScope gcScope(runtime_);
   struct : public vm::Locals {
     vm::PinnedValue<vm::JSError> errorObj;
   } lv;
@@ -3758,7 +3776,6 @@ jsi::Value HermesRuntimeImpl::createEvalError(const jsi::String &msg) {
 
 jsi::Value HermesRuntimeImpl::createRangeError(const jsi::String &msg) {
   ExecutionScopeRAII scopeRAII(mutatorScope);
-  vm::GCScope gcScope(runtime_);
   struct : public vm::Locals {
     vm::PinnedValue<vm::JSError> errorObj;
   } lv;
@@ -3773,7 +3790,6 @@ jsi::Value HermesRuntimeImpl::createRangeError(const jsi::String &msg) {
 
 jsi::Value HermesRuntimeImpl::createReferenceError(const jsi::String &msg) {
   ExecutionScopeRAII scopeRAII(mutatorScope);
-  vm::GCScope gcScope(runtime_);
   struct : public vm::Locals {
     vm::PinnedValue<vm::JSError> errorObj;
   } lv;
@@ -3788,7 +3804,6 @@ jsi::Value HermesRuntimeImpl::createReferenceError(const jsi::String &msg) {
 
 jsi::Value HermesRuntimeImpl::createSyntaxError(const jsi::String &msg) {
   ExecutionScopeRAII scopeRAII(mutatorScope);
-  vm::GCScope gcScope(runtime_);
   struct : public vm::Locals {
     vm::PinnedValue<vm::JSError> errorObj;
   } lv;
@@ -3803,7 +3818,6 @@ jsi::Value HermesRuntimeImpl::createSyntaxError(const jsi::String &msg) {
 
 jsi::Value HermesRuntimeImpl::createTypeError(const jsi::String &msg) {
   ExecutionScopeRAII scopeRAII(mutatorScope);
-  vm::GCScope gcScope(runtime_);
   struct : public vm::Locals {
     vm::PinnedValue<vm::JSError> errorObj;
   } lv;
@@ -3818,7 +3832,6 @@ jsi::Value HermesRuntimeImpl::createTypeError(const jsi::String &msg) {
 
 jsi::Value HermesRuntimeImpl::createURIError(const jsi::String &msg) {
   ExecutionScopeRAII scopeRAII(mutatorScope);
-  vm::GCScope gcScope(runtime_);
   struct : public vm::Locals {
     vm::PinnedValue<vm::JSError> errorObj;
   } lv;
@@ -3855,7 +3868,6 @@ bool HermesRuntimeImpl::instanceOf(
     const jsi::Object &o,
     const jsi::Function &f) {
   ExecutionScopeRAII scopeRAII(mutatorScope);
-  vm::GCScope gcScope(runtime_);
   auto result = vm::instanceOfOperator_RJS(runtime_, handle(o), handle(f));
   checkStatus(result.getStatus());
   return *result;
@@ -3910,8 +3922,6 @@ void HermesRuntimeImpl::throwPendingError() {
     vm::PinnedValue<vm::StringPrimitive> propHandle;
   } lv;
   vm::LocalsRAII lraii(runtime_, &lv);
-
-  vm::GCScope scope{runtime_};
 
   // Retrieve the exception value and clear as we will rethrow it as a C++
   // exception.
@@ -3983,7 +3993,7 @@ void HermesRuntimeImpl::throwJSErrorWithMessage(Args &&...args) {
   LOG_EXCEPTION_CAUSE("JSError: %s", os.str().c_str());
   // Raise an error with this message in the Runtime and rethrow it with
   // throwPendingError.
-  (void)runtime_.raiseError(vm::TwineChar16(s));
+  (void)runtime_.raiseError(vm::TwineChar16(os.str()));
   throwPendingError();
 }
 

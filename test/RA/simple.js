@@ -33,24 +33,24 @@ function main(x, y, z) {
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  {r1}      %0 = LoadParamInst (:any) %x: any
 // CHECK-NEXT:  {r0}      %1 = LoadParamInst (:any) %y: any
-// CHECK-NEXT:  {n4}      %2 = LIRLoadConstInst (:number) 0: number
-// CHECK-NEXT:  {n3}      %3 = LIRLoadConstInst (:number) 3: number
+// CHECK-NEXT:  {n3}      %2 = LIRLoadConstInst (:number) 0: number
+// CHECK-NEXT:  {n0}      %3 = LIRLoadConstInst (:number) 3: number
 // CHECK-NEXT:  {n2}      %4 = LIRLoadConstInst (:number) 1: number
 // CHECK-NEXT:  {n1}      %5 = LIRLoadConstInst (:number) 10: number
-// CHECK-NEXT:  {n4}      %6 = MovInst (:number) {n4} %2: number
-// CHECK-NEXT:  {n3}      %7 = MovInst (:number) {n3} %3: number
+// CHECK-NEXT:  {n3}      %6 = MovInst (:number) {n3} %2: number
+// CHECK-NEXT:  {n0}      %7 = MovInst (:number) {n0} %3: number
 // CHECK-NEXT:                 BranchInst %BB1
 // CHECK-NEXT:%BB1:
-// CHECK-NEXT:  {n4}      %9 = PhiInst (:number) {n4} %6: number, %BB0, {n4} %17: number, %BB1
-// CHECK-NEXT:  {n3}     %10 = PhiInst (:number) {n3} %7: number, %BB0, {n3} %16: number, %BB1
-// CHECK-NEXT:  {r3}     %11 = BinaryAddInst (:string|number) {r1} %0: any, {n4} %9: number
-// CHECK-NEXT:  {r2}     %12 = BinaryAddInst (:string|number) {r0} %1: any, {n4} %9: number
-// CHECK-NEXT:  {n0}     %13 = BinaryMultiplyInst (:number) {r3} %11: string|number, {r2} %12: string|number
-// CHECK-NEXT:  {n0}     %14 = FAddInst (:number) {n3} %10: number, {n0} %13: number
-// CHECK-NEXT:  {n5}     %15 = FAddInst (:number) {n4} %9: number, {n2} %4: number
-// CHECK-NEXT:  {n3}     %16 = MovInst (:number) {n0} %14: number
-// CHECK-NEXT:  {n4}     %17 = MovInst (:number) {n5} %15: number
-// CHECK-NEXT:                 HBCFCmpBrLessThanInst {n4} %17: number, {n1} %5: number, %BB1, %BB2
+// CHECK-NEXT:  {n3}      %9 = PhiInst (:number) {n3} %6: number, %BB0, {n3} %17: number, %BB1
+// CHECK-NEXT:  {n0}     %10 = PhiInst (:number) {n0} %7: number, %BB0, {n0} %16: number, %BB1
+// CHECK-NEXT:  {r3}     %11 = BinaryAddInst (:string|number) {r1} %0: any, {n3} %9: number
+// CHECK-NEXT:  {r2}     %12 = BinaryAddInst (:string|number) {r0} %1: any, {n3} %9: number
+// CHECK-NEXT:  {n4}     %13 = BinaryMultiplyInst (:number) {r3} %11: string|number, {r2} %12: string|number
+// CHECK-NEXT:  {n0}     %14 = FAddInst (:number) {n0} %10: number, {n4} %13: number
+// CHECK-NEXT:  {n3}     %15 = FAddInst (:number) {n3} %9: number, {n2} %4: number
+// CHECK-NEXT:  {n0}     %16 = MovInst (:number) {n0} %14: number
+// CHECK-NEXT:  {n3}     %17 = MovInst (:number) {n3} %15: number
+// CHECK-NEXT:                 HBCFCmpBrLessThanInst {n3} %17: number, {n1} %5: number, %BB1, %BB2
 // CHECK-NEXT:%BB2:
 // CHECK-NEXT:                 ReturnInst {n0} %14: number
 // CHECK-NEXT:function_end

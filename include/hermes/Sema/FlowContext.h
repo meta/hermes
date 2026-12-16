@@ -42,7 +42,6 @@ namespace flow {
 /// _HERMES_SEMA_FLOW_LITERAL_BASES.
 #define _HERMES_SEMA_FLOW_COMPLEX_TYPES                \
   _HERMES_SEMA_FLOW_DEFKIND(Union)                     \
-  _HERMES_SEMA_FLOW_DEFKIND(Array)                     \
   _HERMES_SEMA_FLOW_DEFKIND(Tuple)                     \
   _HERMES_SEMA_FLOW_DEFKIND(ExactObject)               \
   _HERMES_SEMA_FLOW_DEFKIND(UntypedFunction)           \
@@ -442,31 +441,6 @@ class UnionType : public SingleType<TypeKind::Union, TypeInfo> {
   void setHasAnyMixed();
 };
 
-class ArrayType : public SingleType<TypeKind::Array, TypeInfo> {
-  Type *element_ = nullptr;
-
- public:
-  /// Initialize a new instance.
-  explicit ArrayType(Type *element) : element_(element) {}
-
-  Type *getElement() const {
-    assert(isInitialized());
-    return element_;
-  }
-
-  /// Compare two instances of the same TypeKind.
-  int _compareImpl(const ArrayType *other, CompareState &state) const;
-  /// Compare two instances of the same TypeKind.
-  bool _equalsImpl(const ArrayType *other, CompareState &state) const;
-  /// Calculate the type-specific hash.
-  unsigned _hashImpl() const;
-
- private:
-  bool isInitialized() const {
-    return element_ != nullptr;
-  }
-};
-
 /// Array type used as a constraint during type argument inference.
 /// Wraps an element type that is an InferencePlaceholderType, allowing
 /// matchConstraintToType to recurse into the element to resolve the
@@ -721,6 +695,17 @@ class BaseFunctionType : public TypeInfo {
   }
 };
 
+/// The type of a typed function: its parameters, optional "this" parameter,
+/// return type and async/generator flags.
+///
+/// The return type is the annotation. For a plain function it is also the
+/// type of a call. For an async function it is the type of the promise's
+/// value, and for a generator the type of its return value, so it is not the
+/// type of a call, which is a promise or a generator object. Typed mode has
+/// no promise or generator types yet, so FlowContext::getCallResultType
+/// types such a call 'mixed', and IRGen types it 'object' in the IR. Function
+/// assignability (canAFlowIntoB) compares the annotations and requires equal
+/// async and generator flags.
 class TypedFunctionType : public BaseFunctionType {
  public:
   struct Param {
@@ -737,7 +722,8 @@ class TypedFunctionType : public BaseFunctionType {
   };
 
  private:
-  /// Result type.
+  /// Return type annotation: for an async function or a generator, not the
+  /// type of a call (see the class comment).
   Type *return_ = nullptr;
   /// Optional "this" parameter type.
   Type *thisParam_ = nullptr;
@@ -760,6 +746,12 @@ class TypedFunctionType : public BaseFunctionType {
 
   Type *getReturnType() const {
     return return_;
+  }
+  /// \return true if a call to this function does not return a value of the
+  /// return type: an async function returns a promise and a generator
+  /// returns a generator object.
+  bool callWrapsReturnType() const {
+    return isAsync() || isGenerator();
   }
   Type *getThisParam() const {
     return thisParam_;
@@ -1074,6 +1066,11 @@ class ClassType : public TypeWithId {
   /// Used mostly for error reporting.
   llvh::SmallVector<Type *, 2> typeArgs_{};
 
+  /// The generic class Decl this class was specialized from, or nullptr if this
+  /// class is not a generic specialization. Identifies builtin generics (e.g.
+  /// Array<T>) without a name-based or side-table lookup.
+  sema::Decl *genericClassDecl_ = nullptr;
+
   /// Super class, nullptr if this class doesn't extend anything.
   Type *superClass_ = nullptr;
 
@@ -1092,7 +1089,8 @@ class ClassType : public TypeWithId {
   explicit ClassType(
       size_t id,
       Identifier className,
-      llvh::ArrayRef<Type *> typeArgs);
+      llvh::ArrayRef<Type *> typeArgs,
+      sema::Decl *genericClassDecl = nullptr);
 
   /// Initialize an empty (freshly created) instance. Note that fields are
   /// immutable after this.
@@ -1187,6 +1185,11 @@ class ClassType : public TypeWithId {
     return typeArgs_;
   }
 
+  /// \return the generic class Decl this was specialized from, or nullptr.
+  sema::Decl *getGenericClassDecl() const {
+    return genericClassDecl_;
+  }
+
   Type *getSuperClass() const {
     assert(isInitialized());
     return superClass_;
@@ -1258,17 +1261,24 @@ class ClassConstructorType : public TypeWithId {
   }
 };
 
+/// Discriminator for the receiver of a builtin method (TypedLib functions
+/// declared with a "builtin" directive). populateBuiltinMethods registers
+/// methods whose 'this' is annotated T[], string or number under Array, String
+/// or Number. Only String and Number receivers are looked up when member
+/// accesses are checked (visitMemberString, visitMemberNumber); a method
+/// registered under Array is never found.
+enum class BuiltinReceiverKind : uint8_t { Array, String, Number };
+
 /// Key for looking up builtin methods.
 ///
 /// Methods with "builtin" directive are stored here, so they can be looked up
 /// when typechecking builtin method calls.
 struct BuiltinMethodKey {
-  /// The TypeKind of the 'this' parameter (e.g., TypeKind::Array for Array
-  /// methods).
+  /// The kind of the receiver ('this' parameter) of the builtin method.
   /// Note that we don't store a real Type here because it's easier to match
-  /// against builtin types with just the TypeKind, and we're only using this
-  /// key to lookup a small number of registered "builtin" methods.
-  TypeKind thisTypeKind;
+  /// against builtin types with just the receiver kind, and we're only using
+  /// this key to lookup a small number of registered "builtin" methods.
+  BuiltinReceiverKind receiverKind;
   /// The method name.
   UniqueString *name;
   /// Whether this is a static method (vs prototype/instance method).
@@ -1277,13 +1287,13 @@ struct BuiltinMethodKey {
   /// \return a hash value for the key.
   unsigned getHashValue() const {
     return llvh::hash_combine(
-        (uint8_t)thisTypeKind,
+        (uint8_t)receiverKind,
         llvh::hash_value(name),
         llvh::hash_value(isStatic));
   }
 
   bool operator==(const BuiltinMethodKey &other) const {
-    return thisTypeKind == other.thisTypeKind && name == other.name &&
+    return receiverKind == other.receiverKind && name == other.name &&
         isStatic == other.isStatic;
   }
 };
@@ -1292,11 +1302,13 @@ struct BuiltinMethodKey {
 struct BuiltinMethodKeyInfo {
   static inline BuiltinMethodKey getEmptyKey() {
     return {
-        (TypeKind)0, llvh::DenseMapInfo<UniqueString *>::getEmptyKey(), false};
+        BuiltinReceiverKind::Array,
+        llvh::DenseMapInfo<UniqueString *>::getEmptyKey(),
+        false};
   }
   static inline BuiltinMethodKey getTombstoneKey() {
     return {
-        (TypeKind)0,
+        BuiltinReceiverKind::Array,
         llvh::DenseMapInfo<UniqueString *>::getTombstoneKey(),
         false};
   }
@@ -1367,6 +1379,20 @@ class FlowContext {
   /// Get a singleton type by index.
   Type *getSingletonType(TypeKind kind) const;
 
+  /// \return the type of a call to a function of type \p ft: its return type,
+  /// or 'mixed' for an async function or a generator, whose call returns a
+  /// promise or a generator object. Flow has no general object type (exact
+  /// objects are fixed shapes and classes are nominal, so either would be
+  /// false). 'any' would flow implicitly into any concrete type through a
+  /// checked cast, and a cast to a refined object kind checks only that the
+  /// value is an object, so a promise could be used as a class instance.
+  /// 'mixed' flows only into 'any' and 'mixed' (or through an explicit
+  /// cast), and still allows typeof and await, until promise and generator
+  /// types exist.
+  Type *getCallResultType(const TypedFunctionType *ft) const {
+    return ft->callWrapsReturnType() ? getMixed() : ft->getReturnType();
+  }
+
   /// Options on which arms to exclude from a created union.
   struct UnionExcludes {
     /// Whether to remove 'void' from the result.
@@ -1393,10 +1419,6 @@ class FlowContext {
   /// Create an initialized "maybe" type (void | null | type).
   UnionType *createPopulatedNullable(Type *type);
 
-  ArrayType *createArray(Type *element) {
-    assert(element);
-    return &allocArray_.emplace_back(element);
-  }
   InferencePlaceholderArrayType *createInferencePlaceholderArray(
       Type *element) {
     assert(element);
@@ -1442,8 +1464,10 @@ class FlowContext {
   }
   ClassType *createClass(
       Identifier name,
-      llvh::ArrayRef<Type *> typeArgs = {}) {
-    return &allocClass_.emplace_back(allocClass_.size(), name, typeArgs);
+      llvh::ArrayRef<Type *> typeArgs = {},
+      sema::Decl *genericClassDecl = nullptr) {
+    return &allocClass_.emplace_back(
+        allocClass_.size(), name, typeArgs, genericClassDecl);
   }
   ClassConstructorType *createClassConstructor(Type *classType) {
     return &allocClassConstructor_.emplace_back(
@@ -1484,25 +1508,50 @@ class FlowContext {
     return it != builtinCallTargets_.end() ? it->second : nullptr;
   }
 
-  /// Register an Array<T> ClassType specialization with its element type.
-  /// This is idempotent — re-registering the same classType is a no-op.
-  void registerArrayClassType(Type *classType, Type *elementType) {
-    arrayClassTypes_.try_emplace(
-        llvh::cast<ClassType>(classType->info), elementType);
+  /// Record the generic Decl of the builtin Array<T> class (@Hermes.array).
+  void setArrayGenericClassDecl(sema::Decl *decl) {
+    arrayGenericClassDecl_ = decl;
   }
 
-  /// Check if a Type has ClassType info that is an Array<T> specialization.
+  /// \return the generic Decl of the builtin Array<T> class (@Hermes.array),
+  /// or nullptr if it has not been declared.
+  sema::Decl *getArrayGenericClassDecl() const {
+    return arrayGenericClassDecl_;
+  }
+
+  /// \return true if \p info is a specialization of the builtin Array<T>
+  /// class.
+  bool isArrayClassType(const TypeInfo *info) const {
+    auto *ct = llvh::dyn_cast_or_null<ClassType>(info);
+    return ct && arrayGenericClassDecl_ &&
+        ct->getGenericClassDecl() == arrayGenericClassDecl_;
+  }
+
+  /// \return true if \p t is a specialization of the builtin Array<T> class.
   bool isArrayClassType(const Type *t) const {
-    auto *classType = t ? llvh::dyn_cast_or_null<ClassType>(t->info) : nullptr;
-    return classType && arrayClassTypes_.count(classType);
+    return t && isArrayClassType(t->info);
   }
 
-  /// Return the element type for an Array<T> ClassType specialization.
-  /// \pre isArrayClassType(t) must be true.
+  /// \return true if \p classType is a specialization of the builtin Array<T>
+  /// class or derives from one. Instances of such classes are fast arrays.
+  bool derivesFromArrayClass(const ClassType *classType) const {
+    for (const ClassType *cur = classType; cur; cur = cur->getSuperClassInfo())
+      if (isArrayClassType(cur))
+        return true;
+    return false;
+  }
+
+  /// \return the element type of an Array<T> specialization.
+  /// \pre isArrayClassType(info).
+  Type *getArrayElementType(const TypeInfo *info) const {
+    assert(isArrayClassType(info) && "not an Array ClassType");
+    return llvh::cast<ClassType>(info)->getTypeArgs()[0];
+  }
+
+  /// \return the element type of an Array<T> specialization.
+  /// \pre isArrayClassType(t).
   Type *getArrayElementType(const Type *t) const {
-    auto it = arrayClassTypes_.find(llvh::cast<ClassType>(t->info));
-    assert(it != arrayClassTypes_.end() && "not an Array ClassType");
-    return it->second;
+    return getArrayElementType(t->info);
   }
 
  private:
@@ -1540,9 +1589,9 @@ class FlowContext {
       DenseMap<ESTree::CallExpressionNode *, ESTree::FunctionDeclarationNode *>
           builtinCallTargets_{};
 
-  /// Maps Array<T> ClassType specializations to their element Type.
-  /// Populated by FlowChecker during specialization, used by IRGen.
-  llvh::DenseMap<const ClassType *, Type *> arrayClassTypes_{};
+  /// The generic Decl of the builtin Array<T> class (@Hermes.array), or nullptr
+  /// before it is discovered. Used to identify Array specializations.
+  sema::Decl *arrayGenericClassDecl_ = nullptr;
 
   std::deque<Type> allocTypes_{};
 

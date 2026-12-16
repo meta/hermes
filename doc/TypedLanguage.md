@@ -71,9 +71,9 @@ When instantiating a tuple, it is typically necessary to specify the type to avo
 var x: [number, string] = [1, "abc"];
 ```
 
-Tuples are plain objects with properties `"0"`, `"1"`, ..., not arrays, so
+Tuples are objects with properties `"0"`, `"1"`, ..., not arrays, so
 untyped code that expects an iterable (e.g. `new Map(Object.entries(o))`)
-does not accept them.
+does not accept them. Like object literals, they are frozen to untyped code.
 
 ### Objects
 
@@ -83,6 +83,8 @@ var obj: {a: number, b: string} = {a: 1, b: "xyz"};
 ```
 
 They must have exactly the set of properties listed in their type (no extra properties allowed). Properties must be in the same order as the type requires. This allows the compiler to make access extremely efficient.
+
+Object literals with exact types are frozen to untyped code, even when assigned to `any`: untyped code cannot add, delete or write their properties. The empty literal `{}` is an ordinary extensible object. Use an indexer type, e.g. `({a: 1}: {[string]: number})`, for an object that untyped code may modify.
 
 #### Variance
 
@@ -108,6 +110,8 @@ An object type has at most one indexer, and an indexer cannot be combined with n
 Reads yield `T` but are checked by a checked cast at runtime (so a read of a missing key throws if `undefined` is not in `T`). Writes require the value type `T`.
 
 Non-computed access (`dict.x`) routes through the indexer using a `string` key, so it requires a `string`-keyed indexer.
+
+An object with named properties flows into a `string`-keyed indexer type only if the indexer is read-only, since `delete` through the indexer would break the properties' types. An object literal constrained to an indexer type is itself an indexer object.
 
 Spreading an object that has an indexer produces an object with an indexer of the same key type. If the result also has named properties, they fold into the indexer and its value type becomes the union of all the value types:
 ```

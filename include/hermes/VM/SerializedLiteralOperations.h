@@ -35,20 +35,23 @@ HiddenClass *addBufferPropertiesToHiddenClass(
   struct : public Locals {
     PinnedValue<HiddenClass> clazz;
     PinnedValue<> tmpKey;
+    PinnedValue<SymbolID> tmpSym;
   } lv;
   LocalsRAII lraii(runtime, &lv);
 
   lv.clazz = rootClazz;
 
-  GCScopeMarkerRAII marker{runtime};
   // Set up the visitor to populate keys in the hidden class.
   struct {
     void visitStringID(StringID id) {
       SymbolID sym = getSym(id);
       auto addResult = HiddenClass::addProperty(
-          clazz, runtime, sym, PropertyFlags::defaultNewNamedPropertyFlags());
-      clazz = addResult->first;
-      marker.flush();
+          clazz,
+          runtime,
+          sym,
+          PropertyFlags::defaultNewNamedPropertyFlags(),
+          MutableHandle<HiddenClass>(clazz));
+      runtime.ignoreAllocationFailure(addResult);
     }
     void visitPrivateName() {
       hermes_fatal("private string IDs unimplemented");
@@ -56,22 +59,23 @@ HiddenClass *addBufferPropertiesToHiddenClass(
     void visitNumber(double d) {
       tmpHandleKey = HermesValue::encodeTrustedNumberValue(d);
       // valueToSymbolID cannot fail because the key is known to be uint32.
-      Handle<SymbolID> symHandle = *valueToSymbolID(runtime, tmpHandleKey);
+      runtime.ignoreAllocationFailure(
+          valueToSymbolID(runtime, tmpHandleKey, tmpSym));
       auto addResult = HiddenClass::addProperty(
           clazz,
           runtime,
-          *symHandle,
-          PropertyFlags::defaultNewNamedPropertyFlags());
-      clazz = addResult->first;
-      marker.flush();
+          *tmpSym,
+          PropertyFlags::defaultNewNamedPropertyFlags(),
+          MutableHandle<HiddenClass>(clazz));
+      runtime.ignoreAllocationFailure(addResult);
     }
 
     PinnedValue<HiddenClass> &clazz;
     PinnedValue<> &tmpHandleKey;
-    GCScopeMarkerRAII &marker;
+    PinnedValue<SymbolID> &tmpSym;
     Runtime &runtime;
     F getSym;
-  } v{lv.clazz, lv.tmpKey, marker, runtime, std::move(getSym)};
+  } v{lv.clazz, lv.tmpKey, lv.tmpSym, runtime, std::move(getSym)};
 
   // Visit each literal in the buffer and add it as a property.
   SerializedLiteralParser::parseKeyBuffer(buffer, numProps, v);
@@ -96,40 +100,38 @@ void addTypedBufferPropertiesToHiddenClass(
     F getSym) {
   struct : public Locals {
     PinnedValue<> tmpKey;
+    PinnedValue<SymbolID> tmpSym;
   } lv;
   LocalsRAII lraii(runtime, &lv);
 
-  GCScopeMarkerRAII marker{runtime};
   // Set up the visitor to populate keys in the hidden class.
   struct {
     void visitStringID(StringID id) {
       auto sym = getSym(id);
       HiddenClass::addNewTypedPublicProperty(
           clazz, runtime, sym, propertiesEnumerable);
-      marker.flush();
     }
     void visitPrivateName() {
       HiddenClass::addNewTypedPrivateProperty(clazz, runtime);
-      marker.flush();
     }
     void visitNumber(double d) {
       tmpHandleKey = HermesValue::encodeTrustedNumberValue(d);
       // valueToSymbolID cannot fail because the key is known to be uint32.
-      Handle<SymbolID> symHandle = *valueToSymbolID(runtime, tmpHandleKey);
+      runtime.ignoreAllocationFailure(
+          valueToSymbolID(runtime, tmpHandleKey, tmpSym));
       HiddenClass::addNewTypedPublicProperty(
-          clazz, runtime, *symHandle, propertiesEnumerable);
-      marker.flush();
+          clazz, runtime, *tmpSym, propertiesEnumerable);
     }
 
     Handle<HiddenClass> clazz;
     PinnedValue<> &tmpHandleKey;
-    GCScopeMarkerRAII &marker;
+    PinnedValue<SymbolID> &tmpSym;
     Runtime &runtime;
     bool propertiesEnumerable;
     F getSym;
   } v{clazz,
       lv.tmpKey,
-      marker,
+      lv.tmpSym,
       runtime,
       propertiesEnumerable,
       std::move(getSym)};

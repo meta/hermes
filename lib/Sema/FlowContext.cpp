@@ -176,12 +176,6 @@ static void messageStringImpl(
     return;
   }
 
-  if (auto *arrayType = llvh::dyn_cast<ArrayType>(type->info)) {
-    messageStringImpl(arrayType->getElement(), os, active);
-    os << "[]";
-    return;
-  }
-
   if (auto *tupleType = llvh::dyn_cast<TupleType>(type->info)) {
     bool first = true;
     os << '[';
@@ -279,8 +273,6 @@ llvh::StringRef TypeInfo::getKindName() const {
       return "class";
     case TypeKind::ClassConstructor:
       return "class constructor";
-    case TypeKind::Array:
-      return "array";
     case TypeKind::Tuple:
       return "tuple";
     case TypeKind::ExactObject:
@@ -615,18 +607,6 @@ unsigned UnionType::_hashImpl() const {
       (unsigned)TypeKind::Union, numNonLoopingTypes_);
 }
 
-int ArrayType::_compareImpl(const ArrayType *other, CompareState &state) const {
-  return element_->info->compare(other->element_->info, state);
-}
-
-bool ArrayType::_equalsImpl(const ArrayType *other, CompareState &state) const {
-  return element_->info->equals(other->element_->info, state);
-}
-
-unsigned ArrayType::_hashImpl() const {
-  return (unsigned)llvh::hash_combine((unsigned)TypeKind::Array);
-}
-
 int InferencePlaceholderArrayType::_compareImpl(
     const InferencePlaceholderArrayType *other,
     CompareState &state) const {
@@ -937,8 +917,11 @@ unsigned TypeWithId::_hashImpl() const {
 ClassType::ClassType(
     size_t id,
     Identifier className,
-    llvh::ArrayRef<Type *> typeArgs)
-    : TypeWithId(TypeKind::Class, id), className_(className) {
+    llvh::ArrayRef<Type *> typeArgs,
+    sema::Decl *genericClassDecl)
+    : TypeWithId(TypeKind::Class, id),
+      className_(className),
+      genericClassDecl_(genericClassDecl) {
   typeArgs_.append(typeArgs.begin(), typeArgs.end());
 }
 

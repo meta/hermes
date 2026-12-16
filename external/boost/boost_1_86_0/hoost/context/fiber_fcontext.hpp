@@ -87,7 +87,29 @@ transfer_t fiber_exit( transfer_t t) noexcept {
     return { nullptr, nullptr };
 }
 
+// fiber_entry() never returns: it ends with a tail call to
+// hoost_ontop_fcontext(), which switches stacks. Its return address is the
+// `finish` stub that hoost_make_fcontext() stores, and nothing returns to it.
+// With -mbranch-protection=pac-ret, the compiler still authenticates that
+// address before the tail call. The fiber can exit long after it started, and
+// if the PAC key in effect then differs (Linux keeps PAC keys per thread), the
+// check fails: SIGILL / ILL_ILLOPN on CPUs with FEAT_FPAC. Signing this one
+// return address protects nothing, so build this function without return
+// address signing and keep its BTI landing pad.
+#if defined(__clang__) && defined(__aarch64__) && defined(__ARM_FEATURE_PAC_DEFAULT)
+#if defined(__ARM_FEATURE_BTI_DEFAULT)
+#define HOOST_CONTEXT_FIBER_ENTRY_BRANCH_PROTECTION \
+    __attribute__((target("branch-protection=bti")))
+#else
+#define HOOST_CONTEXT_FIBER_ENTRY_BRANCH_PROTECTION \
+    __attribute__((target("branch-protection=none")))
+#endif
+#else
+#define HOOST_CONTEXT_FIBER_ENTRY_BRANCH_PROTECTION
+#endif
+
 template< typename Rec >
+HOOST_CONTEXT_FIBER_ENTRY_BRANCH_PROTECTION
 void fiber_entry( transfer_t t) noexcept {
     // transfer control structure to the context-stack
     Rec * rec = static_cast< Rec * >( t.data);

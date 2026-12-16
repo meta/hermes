@@ -28,7 +28,9 @@
 #include "hermes/VM/JSTypedArray.h"
 #include "hermes/VM/Operations.h"
 #include "hermes/VM/Profiler.h"
+#ifndef HERMESVM_DISABLE_CODE_COVERAGE_PROFILER
 #include "hermes/VM/Profiler/CodeCoverageProfiler.h"
+#endif
 #include "hermes/VM/PropertyAccessor.h"
 #include "hermes/VM/RuntimeModule-inline.h"
 #include "hermes/VM/StackFrame-inline.h"
@@ -123,13 +125,20 @@ CallResult<PseudoHandle<JSGeneratorObject>> Interpreter::createGenerator_RJS(
     unsigned funcIndex,
     Handle<Environment> envHandle,
     NativeArgs args) {
+  struct : public Locals {
+    PinnedValue<JSFunction> innerFunc;
+    PinnedValue<JSObject> prototype;
+    PinnedValue<Domain> domain;
+  } lv;
+  LocalsRAII lraii{runtime, &lv};
+  lv.domain = runtimeModule->getDomainUnsafe(runtime);
   auto innerFuncPH = JSFunction::create(
       runtime,
-      runtimeModule->getDomain(runtime),
+      lv.domain,
       Handle<JSObject>::vmcast(&runtime.functionPrototype),
       envHandle,
       runtimeModule->getCodeBlockMayAllocate(funcIndex));
-  auto innerFunc = runtime.makeHandle(std::move(innerFuncPH));
+  lv.innerFunc = std::move(innerFuncPH);
 
   auto generatorFunction = Handle<JSFunction>::vmcast(
       runtime.getCurrentFrame().getCalleeClosureHandleUnsafe());
@@ -140,7 +149,7 @@ CallResult<PseudoHandle<JSGeneratorObject>> Interpreter::createGenerator_RJS(
       FuncKind::Async) {
     return JSGeneratorObject::create(
         runtime,
-        innerFunc,
+        lv.innerFunc,
         Handle<JSObject>::vmcast(&runtime.generatorPrototype));
   }
 
@@ -151,14 +160,17 @@ CallResult<PseudoHandle<JSGeneratorObject>> Interpreter::createGenerator_RJS(
   if (LLVM_UNLIKELY(prototypeProp == ExecutionStatus::EXCEPTION)) {
     return ExecutionStatus::EXCEPTION;
   }
-  Handle<JSObject> prototype = vmisa<JSObject>(prototypeProp->get())
-      ? runtime.makeHandle<JSObject>(prototypeProp->get())
-      : Handle<JSObject>::vmcast(&runtime.generatorPrototype);
+  Handle<JSObject> prototype =
+      Handle<JSObject>::vmcast(&runtime.generatorPrototype);
+  if (vmisa<JSObject>(prototypeProp->get())) {
+    lv.prototype.castAndSetHermesValue<JSObject>(prototypeProp->get());
+    prototype = lv.prototype;
+  }
 
-  return JSGeneratorObject::create(runtime, innerFunc, prototype);
+  return JSGeneratorObject::create(runtime, lv.innerFunc, prototype);
 }
 
-CallResult<Handle<Arguments>> Interpreter::reifyArgumentsSlowPath(
+CallResult<PseudoHandle<Arguments>> Interpreter::reifyArgumentsSlowPath(
     Runtime &runtime,
     Handle<Callable> curFunction,
     bool strictMode) {
@@ -169,16 +181,20 @@ CallResult<Handle<Arguments>> Interpreter::reifyArgumentsSlowPath(
   if (LLVM_UNLIKELY(argRes == ExecutionStatus::EXCEPTION)) {
     return ExecutionStatus::EXCEPTION;
   }
-  Handle<Arguments> args = runtime.makeHandle(std::move(*argRes));
+  struct : public Locals {
+    PinnedValue<Arguments> args;
+  } lv;
+  LocalsRAII lraii{runtime, &lv};
+  lv.args = std::move(*argRes);
 
   for (uint32_t argIndex = 0; argIndex < argCount; ++argIndex) {
     SmallHermesValue shv =
         SmallHermesValue::encodeHermesValue(frame.getArgRef(argIndex), runtime);
-    Arguments::unsafeSetExistingElementAt(*args, runtime, argIndex, shv);
+    Arguments::unsafeSetExistingElementAt(*lv.args, runtime, argIndex, shv);
   }
 
   // The returned value should already be set from the create call.
-  return args;
+  return createPseudoHandle(*lv.args);
 }
 
 CallResult<PseudoHandle<>> Interpreter::getArgumentsPropByValSlowPath_RJS(
@@ -199,6 +215,13 @@ CallResult<PseudoHandle<>> Interpreter::getArgumentsPropByValSlowPath_RJS(
         Handle<JSObject>::vmcast(lazyReg), runtime, Handle<>(valueReg));
   }
 
+  struct : public Locals {
+    PinnedValue<StringPrimitive> strPrim;
+    PinnedValue<JSObject> inObject;
+    PinnedValue<SymbolID> descSymStorage;
+  } lv;
+  LocalsRAII lraii{runtime, &lv};
+
   if (!valueReg->isSymbol()) {
     // Attempt a fast path in the case that the key is not a symbol.
     // If it is a symbol, force reification for now.
@@ -206,10 +229,10 @@ CallResult<PseudoHandle<>> Interpreter::getArgumentsPropByValSlowPath_RJS(
     auto strRes = toString_RJS(runtime, Handle<>(valueReg));
     if (strRes == ExecutionStatus::EXCEPTION)
       return ExecutionStatus::EXCEPTION;
-    auto strPrim = runtime.makeHandle(std::move(*strRes));
+    lv.strPrim = std::move(*strRes);
 
     // Check if the string is a valid argument index.
-    if (auto index = toArrayIndex(*strPrim)) {
+    if (auto index = toArrayIndex(*lv.strPrim)) {
       if (*index < frame.getArgCount()) {
         return createPseudoHandle(frame.getArgRef(*index));
       }
@@ -219,26 +242,25 @@ CallResult<PseudoHandle<>> Interpreter::getArgumentsPropByValSlowPath_RJS(
       // OK, they are requesting an index that either doesn't exist or is
       // somewhere up in the prototype chain. Since we want to avoid reifying,
       // check which it is:
-      MutableHandle<JSObject> inObject{runtime};
-      ComputedPropertyDescWithSymStorage desc{MutableHandle<SymbolID>{runtime}};
+      ComputedPropertyDescWithSymStorage desc{lv.descSymStorage};
       JSObject::getComputedPrimitiveDescriptor(
-          objectPrototype, runtime, strPrim, inObject, desc);
+          objectPrototype, runtime, lv.strPrim, lv.inObject, desc);
 
       // If we couldn't find the property, just return 'undefined'.
-      if (!inObject)
+      if (!*lv.inObject)
         return createPseudoHandle(HermesValue::encodeUndefinedValue());
 
       // If the property isn't an accessor, we can just return it without
       // reifying.
       if (!desc.flags.accessor) {
         return JSObject::getComputedSlotValue(
-            createPseudoHandle(inObject.get()), runtime, desc);
+            createPseudoHandle(*lv.inObject), runtime, desc);
       }
     }
 
     // Are they requesting "arguments.length"?
     if (runtime.symbolEqualsToStringPrim(
-            Predefined::getSymbolID(Predefined::length), *strPrim)) {
+            Predefined::getSymbolID(Predefined::length), *lv.strPrim)) {
       return createPseudoHandle(
           HermesValue::encodeTrustedNumberValue(frame.getArgCount()));
     }
@@ -628,7 +650,6 @@ CallResult<HermesValue> Interpreter::interpretFunction(
     ip = (Inst const *)curCodeBlock->begin();
   }
 
-  GCScope gcScope(runtime);
   struct : public Locals {
     PinnedValue<> tmp;
   } lv;
@@ -636,17 +657,10 @@ CallResult<HermesValue> Interpreter::interpretFunction(
   LocalsRAII lvraii(runtime, &lv);
   CallResult<HermesValue> res{ExecutionStatus::EXCEPTION};
   CallResult<PseudoHandle<>> resPH{ExecutionStatus::EXCEPTION};
-  CallResult<Handle<Arguments>> resArgs{ExecutionStatus::EXCEPTION};
+  CallResult<PseudoHandle<Arguments>> resArgs{ExecutionStatus::EXCEPTION};
   CallResult<bool> boolRes{ExecutionStatus::EXCEPTION};
   // Start of the bytecode file, used to calculate IP offset in crash traces.
   const uint8_t *bytecodeFileStart;
-
-  // Mark the gcScope so we can clear all allocated handles.
-  // Remember how many handles the scope has so we can clear them in the loop.
-  static constexpr unsigned KEEP_HANDLES = 0;
-  assert(
-      gcScope.getHandleCountDbg() == KEEP_HANDLES &&
-      "scope has unexpected number of handles");
 
   INIT_OPCODE_PROFILER;
 
@@ -657,7 +671,9 @@ tailCall:
   runtime.getDebugger().willEnterCodeBlock(curCodeBlock);
 #endif
 
+#ifndef HERMESVM_DISABLE_CODE_COVERAGE_PROFILER
   runtime.getCodeCoverageProfiler().markExecuted(curCodeBlock);
+#endif
 
   // Update function executionCount_ count
   curCodeBlock->incrementExecutionCount();
@@ -706,9 +722,6 @@ tailCall:
     HERMES_SLOW_ASSERT(                                                      \
         curCodeBlock->contains(ip) && "curCodeBlock must contain ip");       \
     HERMES_SLOW_ASSERT((printDebugInfo(curCodeBlock, frameRegs, ip), true)); \
-    HERMES_SLOW_ASSERT(                                                      \
-        gcScope.getHandleCountDbg() == KEEP_HANDLES &&                       \
-        "unaccounted handles were created");                                 \
     HERMES_SLOW_ASSERT(lv.tmp.isCleared() && "lv.tmp not cleared");          \
     RECORD_OPCODE_START_TIME;                                                \
     INC_OPCODE_COUNT;                                                        \
@@ -821,7 +834,6 @@ tailCall:
     if (LLVM_UNLIKELY(res == ExecutionStatus::EXCEPTION)) {          \
       goto exception;                                                \
     }                                                                \
-    gcScope.flushToSmallCount(KEEP_HANDLES);                         \
     ip = NEXTINST(name);                                             \
     DISPATCH;                                                        \
   }
@@ -845,7 +857,6 @@ tailCall:
         doOperSlowPath_RJS<do##name>(runtime, frameRegs, &ip->i##name));   \
     if (LLVM_UNLIKELY(status == ExecutionStatus::EXCEPTION))               \
       goto exception;                                                      \
-    gcScope.flushToSmallCount(KEEP_HANDLES);                               \
     ip = NEXTINST(name);                                                   \
     DISPATCH;                                                              \
   }                                                                        \
@@ -870,7 +881,6 @@ tailCall:
     if (LLVM_UNLIKELY(status == ExecutionStatus::EXCEPTION)) {                 \
       goto exception;                                                          \
     }                                                                          \
-    gcScope.flushToSmallCount(KEEP_HANDLES);                                   \
     ip = NEXTINST(name);                                                       \
     DISPATCH;                                                                  \
   }
@@ -897,7 +907,6 @@ tailCall:
     if (LLVM_UNLIKELY(status == ExecutionStatus::EXCEPTION)) {                \
       goto exception;                                                         \
     }                                                                         \
-    gcScope.flushToSmallCount(KEEP_HANDLES);                                  \
     ip = NEXTINST(name);                                                      \
     DISPATCH;                                                                 \
   }
@@ -923,7 +932,6 @@ tailCall:
     if (LLVM_UNLIKELY(status == ExecutionStatus::EXCEPTION)) {              \
       goto exception;                                                       \
     }                                                                       \
-    gcScope.flushToSmallCount(KEEP_HANDLES);                                \
     ip = NEXTINST(name);                                                    \
     DISPATCH;                                                               \
   }
@@ -948,7 +956,6 @@ tailCall:
             runtime, Handle<>(&O2REG(name)), Handle<>(&O3REG(name))));     \
     if (boolRes == ExecutionStatus::EXCEPTION)                             \
       goto exception;                                                      \
-    gcScope.flushToSmallCount(KEEP_HANDLES);                               \
     O1REG(name) = HermesValue::encodeBoolValue(boolRes.getValue());        \
     ip = NEXTINST(name);                                                   \
     DISPATCH;                                                              \
@@ -984,7 +991,6 @@ tailCall:
             Handle<>(&O3REG(name##suffix))));                             \
     if (boolRes == ExecutionStatus::EXCEPTION)                            \
       goto exception;                                                     \
-    gcScope.flushToSmallCount(KEEP_HANDLES);                              \
     if (boolRes.getValue()) {                                             \
       ip = trueDest;                                                      \
       DISPATCH;                                                           \
@@ -1037,7 +1043,6 @@ tailCall:
     if (eqRes == ExecutionStatus::EXCEPTION) {           \
       goto exception;                                    \
     }                                                    \
-    gcScope.flushToSmallCount(KEEP_HANDLES);             \
     if (*eqRes) {                                        \
       ip = trueDest;                                     \
       DISPATCH;                                          \
@@ -1166,7 +1171,6 @@ tailCall:
       }
       O1REG(CoerceThisNS) = res.getValue();
       lv.tmp.clear();
-      gcScope.flushToSmallCount(KEEP_HANDLES);
       ip = nextIP;
       DISPATCH;
     }
@@ -1249,7 +1253,6 @@ tailCall:
       if (uint8_t asyncFlags =
               runtime.testAndClearDebuggerAsyncBreakRequest()) {
         RUN_DEBUGGER_ASYNC_BREAK(asyncFlags);
-        gcScope.flushToSmallCount(KEEP_HANDLES);
         DISPATCH;
       }
 #endif
@@ -1347,7 +1350,6 @@ tailCall:
       SLOW_DEBUG(
           dbgs() << "native return value r" << (unsigned)ip->iCall.op1 << "="
                  << DumpHermesValue(O1REG(Call)) << "\n");
-      gcScope.flushToSmallCount(KEEP_HANDLES);
       ip = nextIP;
       DISPATCH;
     }
@@ -1366,7 +1368,6 @@ tailCall:
               doCallRequireSlowPath_RJS(runtime, frameRegs, ip, runtimeModule));
           if (LLVM_UNLIKELY(res == ExecutionStatus::EXCEPTION))
             goto exception;
-          gcScope.flushToSmallCount(KEEP_HANDLES);
         }
         ip = NEXTINST(CallRequire);
         DISPATCH;
@@ -1387,7 +1388,6 @@ tailCall:
                 runtime, frameRegs, curCodeBlock, ip->iCallBuiltin.op3));
         if (LLVM_UNLIKELY(cres == ExecutionStatus::EXCEPTION))
           goto exception;
-        gcScope.flushToSmallCount(KEEP_HANDLES);
         ip = NEXTINST(CallBuiltin);
         DISPATCH;
       }
@@ -1398,7 +1398,6 @@ tailCall:
                 runtime, frameRegs, curCodeBlock, ip->iCallBuiltinLong.op3));
         if (LLVM_UNLIKELY(cres == ExecutionStatus::EXCEPTION))
           goto exception;
-        gcScope.flushToSmallCount(KEEP_HANDLES);
         ip = NEXTINST(CallBuiltinLong);
         DISPATCH;
       }
@@ -1423,7 +1422,6 @@ tailCall:
           if (uint8_t asyncFlags =
                   runtime.testAndClearDebuggerAsyncBreakRequest()) {
             RUN_DEBUGGER_ASYNC_BREAK(asyncFlags);
-            gcScope.flushToSmallCount(KEEP_HANDLES);
             DISPATCH;
           }
         }
@@ -1581,7 +1579,6 @@ tailCall:
               frameRegs = &runtime.getCurrentFrame().getFirstLocalRef();
             }
           }
-          gcScope.flushToSmallCount(KEEP_HANDLES);
         }
         DISPATCH;
 #else
@@ -1605,7 +1602,6 @@ tailCall:
             }
           }
         }
-        gcScope.flushToSmallCount(KEEP_HANDLES);
 
         ip = NEXTINST(AsyncBreakCheck);
         DISPATCH;
@@ -1652,7 +1648,6 @@ tailCall:
       if (LLVM_UNLIKELY(res == ExecutionStatus::EXCEPTION)) {
         goto exception;
       }
-      gcScope.flushToSmallCount(KEEP_HANDLES);
       ip = nextIP;
       DISPATCH;
     }
@@ -1669,17 +1664,21 @@ tailCall:
       }
     createClosure: {
       auto *runtimeModule = curCodeBlock->getRuntimeModule();
+      // Pin the domain in the loop's scratch slot: getCodeBlockMayAllocate and
+      // the closure allocation are safepoints.
+      lv.tmp = HermesValue::encodeObjectValue(
+          runtimeModule->getDomainUnsafe(runtime));
       CAPTURE_IP(
           O1REG(CreateClosure) =
               JSFunction::createWithInferredParent(
                   runtime,
-                  runtimeModule->getDomain(runtime),
+                  Handle<Domain>::vmcast(Handle<>(lv.tmp)),
                   O2REG(CreateClosure).isUndefined()
                       ? Runtime::makeNullHandle<Environment>()
                       : Handle<Environment>::vmcast(&O2REG(CreateClosure)),
                   runtimeModule->getCodeBlockMayAllocate(idVal))
                   .getHermesValue());
-      gcScope.flushToSmallCount(KEEP_HANDLES);
+      lv.tmp.clear();
       ip = nextIP;
       DISPATCH;
     }
@@ -1700,7 +1699,6 @@ tailCall:
         }
         O1REG(CreateGenerator) = res->getHermesValue();
         res->invalidate();
-        gcScope.flushToSmallCount(KEEP_HANDLES);
         ip = NEXTINST(CreateGenerator);
         DISPATCH;
       }
@@ -1718,7 +1716,6 @@ tailCall:
         }
         O1REG(CreateGeneratorLongIndex) = res->getHermesValue();
         res->invalidate();
-        gcScope.flushToSmallCount(KEEP_HANDLES);
         ip = NEXTINST(CreateGeneratorLongIndex);
         DISPATCH;
       }
@@ -1938,7 +1935,6 @@ tailCall:
           runtime, frameRegs, ip, curCodeBlock, idVal, tryProp));             \
   if (LLVM_UNLIKELY(res == ExecutionStatus::EXCEPTION))                       \
     goto exception;                                                           \
-  gcScope.flushToSmallCount(KEEP_HANDLES);                                    \
   ip = NEXTINST(name);                                                        \
   DISPATCH;
 
@@ -1995,7 +1991,6 @@ tailCall:
                 runtime, frameRegs, ip, curCodeBlock));
         if (LLVM_UNLIKELY(res == ExecutionStatus::EXCEPTION))
           goto exception;
-        gcScope.flushToSmallCount(KEEP_HANDLES);
         ip = NEXTINST(GetByIdWithReceiverLong);
         DISPATCH;
       }
@@ -2111,7 +2106,6 @@ tailCall:
               tryProp));
       if (LLVM_UNLIKELY(res == ExecutionStatus::EXCEPTION))
         goto exception;
-      gcScope.flushToSmallCount(KEEP_HANDLES);
       ip = nextIP;
       DISPATCH;
     }
@@ -2138,7 +2132,6 @@ tailCall:
         if (LLVM_UNLIKELY(resPH == ExecutionStatus::EXCEPTION)) {
           goto exception;
         }
-        gcScope.flushToSmallCount(KEEP_HANDLES);
         O1REG(GetByIndex) = resPH->get();
         ip = NEXTINST(GetByIndex);
         DISPATCH;
@@ -2175,7 +2168,6 @@ tailCall:
             ExecutionStatus res, caseGetByVal(runtime, frameRegs, ip));
         if (LLVM_UNLIKELY(res == ExecutionStatus::EXCEPTION))
           goto exception;
-        gcScope.flushToSmallCount(KEEP_HANDLES);
         ip = NEXTINST(GetByVal);
         DISPATCH;
       }
@@ -2205,7 +2197,6 @@ tailCall:
         if (LLVM_UNLIKELY(status == ExecutionStatus::EXCEPTION)) {
           goto exception;
         }
-        gcScope.flushToSmallCount(KEEP_HANDLES);
         ip = NEXTINST(DefineOwnById);
         DISPATCH;
       }
@@ -2235,7 +2226,6 @@ tailCall:
         if (LLVM_UNLIKELY(status == ExecutionStatus::EXCEPTION)) {
           goto exception;
         }
-        gcScope.flushToSmallCount(KEEP_HANDLES);
         ip = NEXTINST(DefineOwnByIdLong);
         DISPATCH;
       }
@@ -2246,7 +2236,6 @@ tailCall:
             ExecutionStatus status, casePutByVal(runtime, frameRegs, ip));
         if (LLVM_UNLIKELY(status == ExecutionStatus::EXCEPTION))
           goto exception;
-        gcScope.flushToSmallCount(KEEP_HANDLES);
         ip = NEXTINST(PutByValLoose);
         DISPATCH;
       }
@@ -2272,7 +2261,6 @@ tailCall:
               DefinePropertyFlags::getDefaultNewPropertyFlags(),
               Handle<>(&O2REG(DefineOwnByIndex)),
               PropOpFlags().plusThrowOnError()));
-      gcScope.flushToSmallCount(KEEP_HANDLES);
       lv.tmp.clear();
       ip = nextIP;
       DISPATCH;
@@ -2317,7 +2305,6 @@ tailCall:
             goto exception;
           }
           O1REG(ToPropertyKey) = res->getHermesValue();
-          gcScope.flushToSmallCount(KEEP_HANDLES);
         }
         ip = NEXTINST(ToPropertyKey);
         DISPATCH;
@@ -2331,7 +2318,6 @@ tailCall:
           CAPTURE_IP(res = toNumber_RJS(runtime, Handle<>(&O2REG(ToNumber))));
           if (res == ExecutionStatus::EXCEPTION)
             goto exception;
-          gcScope.flushToSmallCount(KEEP_HANDLES);
           O1REG(ToNumber) = res.getValue();
           ip = NEXTINST(ToNumber);
         }
@@ -2346,7 +2332,6 @@ tailCall:
           CAPTURE_IP(res = toNumeric_RJS(runtime, Handle<>(&O2REG(ToNumeric))));
           if (res == ExecutionStatus::EXCEPTION)
             goto exception;
-          gcScope.flushToSmallCount(KEEP_HANDLES);
           O1REG(ToNumeric) = res.getValue();
           ip = NEXTINST(ToNumeric);
         }
@@ -2363,7 +2348,6 @@ tailCall:
           CAPTURE_IP(res = toInt32_RJS(runtime, Handle<>(&O2REG(ToInt32))));
           if (LLVM_UNLIKELY(res == ExecutionStatus::EXCEPTION))
             goto exception;
-          gcScope.flushToSmallCount(KEEP_HANDLES);
           O1REG(ToInt32) = res.getValue();
         }
         ip = NEXTINST(ToInt32);
@@ -2380,7 +2364,6 @@ tailCall:
           CAPTURE_IP(res = toUInt32_RJS(runtime, Handle<>(&O2REG(ToUint32))));
           if (LLVM_UNLIKELY(res == ExecutionStatus::EXCEPTION))
             goto exception;
-          gcScope.flushToSmallCount(KEEP_HANDLES);
           O1REG(ToUint32) = res.getValue();
         }
         ip = NEXTINST(ToUint32);
@@ -2404,7 +2387,6 @@ tailCall:
           if (LLVM_UNLIKELY(strRes == ExecutionStatus::EXCEPTION))
             goto exception;
           lv.tmp.clear();
-          gcScope.flushToSmallCount(KEEP_HANDLES);
           O1REG(AddEmptyString) = strRes->getHermesValue();
           ip = NEXTINST(AddEmptyString);
         }
@@ -2529,7 +2511,6 @@ tailCall:
         if (res == ExecutionStatus::EXCEPTION) {
           goto exception;
         }
-        gcScope.flushToSmallCount(KEEP_HANDLES);
         O1REG(Add) = res.getValue();
         ip = NEXTINST(Add);
         DISPATCH;
@@ -2543,7 +2524,6 @@ tailCall:
         if (LLVM_UNLIKELY(res == ExecutionStatus::EXCEPTION)) {
           goto exception;
         }
-        gcScope.flushToSmallCount(KEEP_HANDLES);
         O1REG(AddS) = res.getValue();
         ip = NEXTINST(AddS);
         DISPATCH;
@@ -2564,7 +2544,6 @@ tailCall:
         if (LLVM_UNLIKELY(status == ExecutionStatus::EXCEPTION)) {
           goto exception;
         }
-        gcScope.flushToSmallCount(KEEP_HANDLES);
         ip = NEXTINST(BitNot);
         DISPATCH;
       }
@@ -2590,7 +2569,6 @@ tailCall:
         if (resPH == ExecutionStatus::EXCEPTION) {
           goto exception;
         }
-        gcScope.flushToSmallCount(KEEP_HANDLES);
         O1REG(GetArgumentsLength) = resPH->get();
         ip = NEXTINST(GetArgumentsLength);
         DISPATCH;
@@ -2624,7 +2602,6 @@ tailCall:
         if (res == ExecutionStatus::EXCEPTION) {
           goto exception;
         }
-        gcScope.flushToSmallCount(KEEP_HANDLES);
         O1REG(GetArgumentsPropByValLoose) = res->getHermesValue();
         ip = NEXTINST(GetArgumentsPropByValLoose);
         DISPATCH;
@@ -2648,7 +2625,6 @@ tailCall:
           goto exception;
         }
         O1REG(ReifyArgumentsLoose) = resArgs->getHermesValue();
-        gcScope.flushToSmallCount(KEEP_HANDLES);
         ip = NEXTINST(ReifyArgumentsLoose);
         DISPATCH;
       }
@@ -2659,9 +2635,6 @@ tailCall:
         // it.
         CAPTURE_IP(
             O1REG(NewObject) = JSObject::create(runtime).getHermesValue());
-        assert(
-            gcScope.getHandleCountDbg() == KEEP_HANDLES &&
-            "Should not create handles.");
         ip = NEXTINST(NewObject);
         DISPATCH;
       }
@@ -2677,9 +2650,6 @@ tailCall:
                     ? Runtime::makeNullHandle<JSObject>()
                     : Handle<JSObject>::vmcast(&runtime.objectPrototype),
                 ip->iNewObjectWithParent.op3));
-        assert(
-            gcScope.getHandleCountDbg() == KEEP_HANDLES &&
-            "Should not create handles.");
         ip = NEXTINST(NewObjectWithParent);
         DISPATCH;
       }
@@ -2735,8 +2705,11 @@ tailCall:
             resPH = Interpreter::createObjectFromBuffer(
                 runtime,
                 curCodeBlock,
-                Handle<JSObject>::dyn_vmcast(
-                    Handle<>(&O2REG(NewTypedObjectWithBuffer))),
+                O2REG(NewTypedObjectWithBuffer).isObject()
+                    ? Handle<JSObject>::vmcast(&O2REG(NewTypedObjectWithBuffer))
+                    : O2REG(NewTypedObjectWithBuffer).isNull()
+                    ? Runtime::makeNullHandle<JSObject>()
+                    : Handle<JSObject>::vmcast(&runtime.objectPrototype),
                 ip->iNewTypedObjectWithBuffer.op3,
                 ip->iNewTypedObjectWithBuffer.op4,
                 nonEnumerable ? ObjectAllocKind::TypedNonEnumerable
@@ -2768,9 +2741,7 @@ tailCall:
 
       CASE(NewFastArray) {
         {
-          GCScopeMarkerRAII marker{runtime};
-          auto protoHandle =
-              Handle<JSObject>::vmcast(runtime.makeHandle(O2REG(NewFastArray)));
+          auto protoHandle = Handle<JSObject>::vmcast(&O2REG(NewFastArray));
           CAPTURE_IP_ASSIGN(
               auto createRes,
               FastArray::create(runtime, protoHandle, ip->iNewFastArray.op3));
@@ -2856,7 +2827,6 @@ tailCall:
           goto exception;
         }
         O1REG(NewArrayWithBuffer) = resPH->get();
-        gcScope.flushToSmallCount(KEEP_HANDLES);
         lv.tmp.clear();
         ip = NEXTINST(NewArrayWithBuffer);
         DISPATCH;
@@ -2874,7 +2844,6 @@ tailCall:
           goto exception;
         }
         O1REG(NewArrayWithBufferLong) = resPH->get();
-        gcScope.flushToSmallCount(KEEP_HANDLES);
         lv.tmp.clear();
         ip = NEXTINST(NewArrayWithBufferLong);
         DISPATCH;
@@ -2894,7 +2863,6 @@ tailCall:
           goto exception;
         }
         O1REG(CreateThisForSuper) = *res;
-        gcScope.flushToSmallCount(KEEP_HANDLES);
         ip = NEXTINST(CreateThisForSuper);
         DISPATCH;
       }
@@ -2937,7 +2905,6 @@ tailCall:
         if (eqRes == ExecutionStatus::EXCEPTION) {
           goto exception;
         }
-        gcScope.flushToSmallCount(KEEP_HANDLES);
         O1REG(Eq) = HermesValue::encodeBoolValue(
             ip->opCode == OpCode::Eq ? *eqRes : !*eqRes);
         ip = NEXTINST(Eq);
@@ -2972,7 +2939,6 @@ tailCall:
             doNegateSlowPath_RJS(runtime, frameRegs, ip));
         if (LLVM_UNLIKELY(status == ExecutionStatus::EXCEPTION))
           goto exception;
-        gcScope.flushToSmallCount(KEEP_HANDLES);
         ip = NEXTINST(Negate);
         DISPATCH;
       }
@@ -2996,7 +2962,6 @@ tailCall:
         if (LLVM_UNLIKELY(status == ExecutionStatus::EXCEPTION)) {
           goto exception;
         }
-        gcScope.flushToSmallCount(KEEP_HANDLES);
         ip = NEXTINST(Mod);
         DISPATCH;
       }
@@ -3011,7 +2976,6 @@ tailCall:
           goto exception;
         }
         O1REG(InstanceOf) = HermesValue::encodeBoolValue(*result);
-        gcScope.flushToSmallCount(KEEP_HANDLES);
         ip = NEXTINST(InstanceOf);
         DISPATCH;
       }
@@ -3033,7 +2997,6 @@ tailCall:
           }
           O1REG(IsIn) = HermesValue::encodeBoolValue(*cr);
         }
-        gcScope.flushToSmallCount(KEEP_HANDLES);
         ip = NEXTINST(IsIn);
         DISPATCH;
       }
@@ -3058,7 +3021,6 @@ tailCall:
         if (LLVM_UNLIKELY(res == ExecutionStatus::EXCEPTION)) {
           goto exception;
         }
-        gcScope.flushToSmallCount(KEEP_HANDLES);
         ip = NEXTINST(PrivateIsIn);
         DISPATCH;
       }
@@ -3122,7 +3084,6 @@ tailCall:
 
       CASE(CreateRegExp) {
         CAPTURE_IP(caseCreateRegExp(runtime, frameRegs, curCodeBlock, ip));
-        gcScope.flushToSmallCount(KEEP_HANDLES);
         ip = NEXTINST(CreateRegExp);
         DISPATCH;
       }
@@ -3230,6 +3191,29 @@ tailCall:
       BITWISEBINOP(BitAnd);
       BITWISEBINOP(BitOr);
       BITWISEBINOP(BitXor);
+      CASE(Imul) {
+        // Math.imul is not BigInt-aware: unlike the other bitwise binops,
+        // it always converts both operands with ToInt32 and throws on a
+        // BigInt operand instead of producing a BigInt result. So it cannot
+        // use BITWISEBINOP/doBitOperSlowPath_RJS, which are BigInt-aware.
+        int32_t lhsInt, rhsInt;
+        if (LLVM_LIKELY(
+                _sh_ljs_tryfast_truncate_to_int32(O2REG(Imul), &lhsInt) &&
+                _sh_ljs_tryfast_truncate_to_int32(O3REG(Imul), &rhsInt))) {
+          /* Fast-path. */
+          O1REG(Imul) =
+              HermesValue::encodeTrustedNumberValue(doImul(lhsInt, rhsInt));
+          ip = NEXTINST(Imul);
+          DISPATCH;
+        }
+        CAPTURE_IP_ASSIGN(
+            ExecutionStatus status, doImulSlowPath_RJS(runtime, frameRegs, ip));
+        if (LLVM_UNLIKELY(status == ExecutionStatus::EXCEPTION)) {
+          goto exception;
+        }
+        ip = NEXTINST(Imul);
+        DISPATCH;
+      }
       SHIFTOP(LShift);
       SHIFTOP(RShift);
       SHIFTOP(URshift);
@@ -3296,7 +3280,6 @@ tailCall:
         if (LLVM_UNLIKELY(res == ExecutionStatus::EXCEPTION)) {
           goto exception;
         }
-        gcScope.flushToSmallCount(KEEP_HANDLES);
         ip = NEXTINST(AddOwnPrivateBySym);
         DISPATCH;
       }
@@ -3330,7 +3313,6 @@ tailCall:
             goto exception;
           }
           O1REG(GetOwnPrivateBySym) = *res;
-          gcScope.flushToSmallCount(KEEP_HANDLES);
           ip = NEXTINST(GetOwnPrivateBySym);
           DISPATCH;
         } else {
@@ -3370,7 +3352,6 @@ tailCall:
           if (LLVM_UNLIKELY(res == ExecutionStatus::EXCEPTION)) {
             goto exception;
           }
-          gcScope.flushToSmallCount(KEEP_HANDLES);
           ip = NEXTINST(PutOwnPrivateBySym);
           DISPATCH;
         } else {
@@ -3406,7 +3387,6 @@ tailCall:
               goto exception;
             }
           }
-          gcScope.flushToSmallCount(KEEP_HANDLES);
         }
         ip = NEXTINST(IteratorClose);
         DISPATCH;
@@ -3440,7 +3420,6 @@ tailCall:
       catchable = jsError->catchable();
     }
 
-    gcScope.flushToSmallCount(KEEP_HANDLES);
     lv.tmp.clear();
 
 #ifdef HERMES_ENABLE_DEBUGGER
@@ -3479,7 +3458,6 @@ tailCall:
           assert(
               tmpState == InterpreterState(curCodeBlock, CUROFFSET) &&
               "not allowed to step internally in a pauseOnThrow");
-          gcScope.flushToSmallCount(KEEP_HANDLES);
         }
       }
     }

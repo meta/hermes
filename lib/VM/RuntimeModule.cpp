@@ -20,6 +20,8 @@
 #include "hermes/VM/StringPrimitiveValueDenseMapInfo-inline.h"
 #include "hermes/VM/WeakRoot-inline.h"
 
+#include "llvh/Support/Compiler.h"
+
 namespace hermes {
 namespace vm {
 
@@ -73,6 +75,14 @@ RuntimeModule::~RuntimeModule() {
     runtime_.getHeap().getIDTracker().untrackNative(block.get());
   }
   runtime_.getHeap().getIDTracker().untrackNative(&functionMap_);
+
+  // Entries may outlive the module, held by JSRegExps, but only the module
+  // reports them.
+  for (const auto &entry : regExpCache_) {
+    if (entry)
+      runtime_.getHeap().getIDTracker().untrackNative(entry.get());
+  }
+  runtime_.getHeap().getIDTracker().untrackNative(&regExpCache_);
 }
 
 void RuntimeModule::prepareForDestruction() {
@@ -167,7 +177,6 @@ CodeBlock *RuntimeModule::getCodeBlockSlowPath(unsigned index) {
 void RuntimeModule::importStringIDMapMayAllocate() {
   assert(bcProvider_ && "Uninitialized RuntimeModule");
   PerfSection perf("Import String ID Map");
-  GCScope scope(runtime_);
 
   auto strTableSize = bcProvider_->getStringCount();
 
@@ -254,7 +263,12 @@ void RuntimeModule::initializeFunctionMap() {
 
 ExecutionStatus RuntimeModule::importCJSModuleTable() {
   PerfSection perf("Import CJS Module Table");
-  return Domain::importCJSModuleTable(getDomain(runtime_), runtime_, this);
+  struct : public Locals {
+    PinnedValue<Domain> domain;
+  } lv;
+  LocalsRAII lraii(runtime_, &lv);
+  lv.domain = getDomainUnsafe(runtime_);
+  return Domain::importCJSModuleTable(lv.domain, runtime_, this);
 }
 
 StringPrimitive *RuntimeModule::getStringPrimFromStringIDMayAllocate(
@@ -295,6 +309,23 @@ llvh::ArrayRef<uint8_t> RuntimeModule::getRegExpBytecodeFromRegExpID(
   return bcProvider_->getRegExpStorage().slice(entry.offset, entry.length);
 }
 
+llvh::IntrusiveRefCntPtr<RegExpBytecode> RuntimeModule::getRegExpBytecode(
+    uint32_t regExpID) {
+  if (LLVM_UNLIKELY(regExpID >= regExpCache_.size())) {
+    // Lazy compilation adds regexps to the table as functions compile.
+    size_t tableSize = bcProvider_->getRegExpTable().size();
+    assert(regExpID < tableSize && "Invalid regexp id");
+    regExpCache_.resize(tableSize);
+  }
+  llvh::IntrusiveRefCntPtr<RegExpBytecode> &entry = regExpCache_[regExpID];
+  if (LLVM_UNLIKELY(!entry)) {
+    entry = RegExpBytecode::create(
+        getRegExpBytecodeFromRegExpID(regExpID),
+        RegExpBytecode::Ownership::Cached);
+  }
+  return entry;
+}
+
 template <typename T>
 SymbolID RuntimeModule::mapStringMayAllocate(
     llvh::ArrayRef<T> str,
@@ -307,16 +338,12 @@ SymbolID RuntimeModule::mapStringMayAllocate(
   // StringPrimitive when it is first required.
   SymbolID id;
   if (flags_.persistent) {
-    // Registering a lazy identifier does not allocate, so we do not need a
-    // GC scope.
+    // Registering a lazy identifier does not allocate.
     id = runtime_.getIdentifierTable().registerLazyIdentifier(
         runtime_, str, hash);
   } else {
-    // Accessing a symbol non-lazily may allocate in the GC heap, so add a scope
-    // marker.
-    GCScopeMarkerRAII scopeMarker{runtime_};
-    id = *runtime_.ignoreAllocationFailure(
-        runtime_.getIdentifierTable().getSymbolHandle(runtime_, str, hash));
+    id = runtime_.ignoreAllocationFailure(
+        runtime_.getIdentifierTable().getSymbolID(runtime_, str, hash));
   }
   stringIDMap_[stringID] = RootSymbolID(id);
   return id;
@@ -355,28 +382,55 @@ void RuntimeModule::markRoots(RootAcceptor &acceptor, bool markLongLived) {
 void RuntimeModule::markWeakRoots(
     WeakRootAcceptor &acceptor,
     bool markLongLived) {
+  // Many of these weak roots are empty. Acceptors ignore empty weak roots, so
+  // skip them here instead of making a virtual call for each of them.
   if (markLongLived) {
-    for (auto &cbPtr : functionMap_) {
-      // Only mark a CodeBlock is its non-null, and has not been scanned
+    // Each CodeBlock is a separate allocation, so this walk is dominated by
+    // cache misses on the CodeBlocks. Prefetch the first two 64-byte cache
+    // lines of the CodeBlock kPrefetchDistance slots ahead, which hold its
+    // header and its first cache entries. The distance counts functionMap_
+    // slots, and many of them are null because CodeBlocks are created lazily.
+    constexpr size_t kPrefetchDistance = 16;
+    for (size_t i = 0, e = functionMap_.size(); i < e; ++i) {
+      if (i + kPrefetchDistance < e) {
+        const auto &next = functionMap_[i + kPrefetchDistance];
+        if (next) {
+          LLVM_PREFETCH(next.get(), /*rw*/ 0, /*locality*/ 3);
+          // Compute the address in the second line as an integer, since it may
+          // be past the end of a small CodeBlock. A prefetch never faults.
+          LLVM_PREFETCH(
+              reinterpret_cast<const void *>(
+                  reinterpret_cast<uintptr_t>(next.get()) + 64),
+              /*rw*/ 0,
+              /*locality*/ 3);
+        }
+      }
+      CodeBlock *cb = functionMap_[i].get();
+      // Only mark a CodeBlock if it is non-null and has not been scanned
       // previously in this top-level markRoots invocation.
-      if (cbPtr != nullptr && cbPtr->getRuntimeModule() == this) {
-        cbPtr->markWeakElementsInCaches(runtime_, acceptor);
+      if (cb != nullptr && cb->getRuntimeModule() == this) {
+        cb->markWeakElementsInCaches(runtime_, acceptor);
       }
     }
     for (auto &entry : objectLiteralHiddenClasses_) {
-      acceptor.acceptWeak(entry);
+      if (entry)
+        acceptor.acceptWeak(entry);
     }
   }
 
   if (markLongLived) {
     for (auto &entry : addCacheEntries_) {
-      acceptor.acceptWeak(entry.startClazz);
-      acceptor.acceptWeak(entry.resultClazz);
-      acceptor.acceptWeak(entry.parent);
+      if (entry.startClazz)
+        acceptor.acceptWeak(entry.startClazz);
+      if (entry.resultClazz)
+        acceptor.acceptWeak(entry.resultClazz);
+      if (entry.parent)
+        acceptor.acceptWeak(entry.parent);
     }
   } else {
     for (auto &entry : addCacheEntries_) {
-      acceptor.acceptWeak(entry.parent);
+      if (entry.parent)
+        acceptor.acceptWeak(entry.parent);
     }
   }
 }
@@ -416,6 +470,15 @@ size_t RuntimeModule::additionalMemorySize() const {
       templateMap_.getMemorySize();
 }
 
+size_t RuntimeModule::regExpCacheMemorySize() const {
+  size_t size = regExpCache_.capacity() * sizeof(regExpCache_[0]);
+  for (const auto &entry : regExpCache_) {
+    if (entry)
+      size += entry->mallocSize();
+  }
+  return size;
+}
+
 /// Set the module export for module \p modIndex to \p modExport.
 void RuntimeModule::setModuleExport(
     Runtime &runtime,
@@ -431,11 +494,23 @@ void RuntimeModule::initializeStringSwitchImmTable(
   assert(
       table.empty() &&
       "precondition -- should only be called with empty table.");
+  // The index handed to the next case string seen for the first time. Cases
+  // are numbered densely in [0, table.size()), which is what lets a compiled
+  // body use the index to select a slot in its own jump table.
+  uint32_t nextCaseIndex = 0;
   for (unsigned i = 0; i < size; i++) {
     const hbc::StringSwitchTableCase &switchCase = cases[i];
+    // May run a GC, which visits this table as a root and updates the keys
+    // already in it. strPrim is used below without an intervening allocation.
     StringPrimitive *strPrim =
         getStringPrimFromStringIDMayAllocate(switchCase.caseLabelStringID);
-    table[strPrim].bytecodeOffset = switchCase.target;
+    auto [it, inserted] = table.try_emplace(strPrim);
+    // A repeated case label cannot occur in a well-formed switch, but if it
+    // did, the last one would win -- as it did when this was a plain
+    // table[strPrim] assignment -- and both would share one case index.
+    it->second.bytecodeOffset = switchCase.target;
+    if (inserted)
+      it->second.caseIndex = nextCaseIndex++;
   }
 }
 
@@ -476,6 +551,34 @@ void RuntimeModule::snapshotAddNodes(GC &gc, HeapSnapshot &snap) const {
       gc.getNativeID(&functionMap_),
       functionMap_.capacity() * sizeof(CodeBlock *),
       0);
+
+  // Create a native node for each cached regexp bytecode entry.
+  for (const auto &entry : regExpCache_) {
+    if (entry) {
+      snap.beginNode();
+      snap.endNode(
+          HeapSnapshot::NodeType::Native,
+          "RegExpBytecode",
+          gc.getNativeID(entry.get()),
+          entry->mallocSize(),
+          0);
+    }
+  }
+
+  // Create a node for regExpCache_, with an edge to each entry.
+  snap.beginNode();
+  for (int i = 0, e = regExpCache_.size(); i < e; i++) {
+    if (const RegExpBytecode *entry = regExpCache_[i].get()) {
+      snap.addIndexedEdge(
+          HeapSnapshot::EdgeType::Element, i, gc.getNativeID(entry));
+    }
+  }
+  snap.endNode(
+      HeapSnapshot::NodeType::Native,
+      "std::vector<RegExpBytecode *>",
+      gc.getNativeID(&regExpCache_),
+      regExpCache_.capacity() * sizeof(regExpCache_[0]),
+      0);
 }
 
 void RuntimeModule::snapshotAddEdges(GC &gc, HeapSnapshot &snap) const {
@@ -483,6 +586,10 @@ void RuntimeModule::snapshotAddEdges(GC &gc, HeapSnapshot &snap) const {
       HeapSnapshot::EdgeType::Internal,
       "functionMap",
       gc.getNativeID(&functionMap_));
+  snap.addNamedEdge(
+      HeapSnapshot::EdgeType::Internal,
+      "regExpCache",
+      gc.getNativeID(&regExpCache_));
 }
 #endif // HERMES_MEMORY_INSTRUMENTATION
 

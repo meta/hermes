@@ -13,6 +13,7 @@
 #include "hermes/Support/HashString.h"
 #include "hermes/VM/CodeBlock.h"
 #include "hermes/VM/IdentifierTable.h"
+#include "hermes/VM/RegExpBytecode.h"
 
 #include "hermes/VM/StringPrimitiveValueDenseMapInfo.h"
 #include "hermes/VM/StringRefUtils.h"
@@ -68,9 +69,13 @@ struct SwitchTargets {
   // The offset of the basic block target corresponding to this switch case.
   // The offset is relative to the address of the StringSwitchImm instruction.
   int32_t bytecodeOffset = 0;
-  // The (absolute) address of the JIT code for the basic block target
-  // corresponding to this switch case.
-  void *jitCodeTarget = 0;
+  // The index of this case in the switch: dense in [0, table size), assigned
+  // in the order the cases are inserted by initializeStringSwitchImmTable().
+  // This is what the JIT lookup helper returns. It is a property of the
+  // bytecode, not of any compiled body, so the table remains valid across
+  // recompilations; each compiled body carries its own table mapping case
+  // index to a code address inside that body.
+  uint32_t caseIndex = 0;
 };
 
 /// This DenseMap specialization is used at runtime to map string values
@@ -176,6 +181,11 @@ class RuntimeModule final : public llvh::ilist_node<RuntimeModule> {
   /// the module has not yet been initialized.
   ArrayStorageBase<HermesValue> *moduleExports_{nullptr};
 
+  /// The shared bytecode of each regexp literal, indexed by regexp ID and
+  /// created on first use. Grows with the regexp table under lazy
+  /// compilation. Mutator thread only.
+  std::vector<llvh::IntrusiveRefCntPtr<RegExpBytecode>> regExpCache_{};
+
   /// Registers the created RuntimeModule with \p domain, resulting in
   /// \p domain owning it. The RuntimeModule will be freed when the
   /// domain is collected..
@@ -275,6 +285,10 @@ class RuntimeModule final : public llvh::ilist_node<RuntimeModule> {
   llvh::ArrayRef<uint8_t> getRegExpBytecodeFromRegExpID(
       uint32_t regExpId) const;
 
+  /// \return the shared bytecode of regexp literal \p regExpID, creating
+  /// it from the module's bytecode on first use. Mutator thread only.
+  llvh::IntrusiveRefCntPtr<RegExpBytecode> getRegExpBytecode(uint32_t regExpID);
+
   /// \return the number of functions in the function map.
   uint32_t getNumCodeBlocks() const {
     return functionMap_.size();
@@ -313,10 +327,8 @@ class RuntimeModule final : public llvh::ilist_node<RuntimeModule> {
     return !getBytecode()->getCJSModuleTableStatic().empty();
   }
 
-  /// \return the domain which owns this RuntimeModule.
-  inline Handle<Domain> getDomain(Runtime &);
-
-  /// \return a raw pointer to the domain which owns this RuntimeModule.
+  /// \return a raw pointer to the domain which owns this RuntimeModule. It
+  /// must be pinned before the next GC safepoint.
   inline Domain *getDomainUnsafe(Runtime &);
 
   /// \return a raw pointer to the domain which owns this RuntimeModule.
@@ -408,6 +420,12 @@ class RuntimeModule final : public llvh::ilist_node<RuntimeModule> {
   /// RuntimeModule.
   size_t additionalMemorySize() const;
 
+  /// \return the malloc'd bytes held by the regexp literal cache: its
+  /// vector and the entries in it. Reported by the Domain separately from
+  /// additionalMemorySize(), because the entries have their own snapshot
+  /// nodes.
+  size_t regExpCacheMemorySize() const;
+
 #ifdef HERMES_MEMORY_INSTRUMENTATION
   /// Add native nodes and edges to heap snapshots.
   void snapshotAddNodes(GC &gc, HeapSnapshot &snap) const;
@@ -470,7 +488,8 @@ class RuntimeModule final : public llvh::ilist_node<RuntimeModule> {
   /// table for a StringSwitchImm instruction; \p size is the size of that
   /// table. Initializes \p table, which must be the runtime table dedicated to
   /// this instruction, to map the case labels to the right (bytecode) branch
-  /// offsets.  (JIT branch targets are left as 0.)
+  /// offsets and to a dense case index, assigned in insertion order, which the
+  /// JIT uses to index the per-body jump table of the code that is running.
   void initializeStringSwitchImmTable(
       StringSwitchDenseMap &table,
       const hbc::StringSwitchTableCase *cases,

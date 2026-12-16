@@ -93,6 +93,15 @@ class StringPrimitive : public VariableSizeRuntimeCell {
   static CallResult<HermesValue>
   createDynamicWithKnownEncoding(Runtime &runtime, UTF16Ref str, bool isASCII);
 
+  /// Create an ExternalStringPrimitive with the contents of \p str, which must
+  /// have an external length: ASCII if \p isASCII is true, otherwise UTF16.
+  /// Raises a RangeError if the GC cannot admit the external memory.
+  static CallResult<HermesValue>
+  createExternal(Runtime &runtime, UTF16Ref str, bool isASCII);
+
+  /// Like the above, storing \p str as ASCII if every code unit is ASCII.
+  static CallResult<HermesValue> createExternal(Runtime &runtime, UTF16Ref str);
+
   /// The following private overloads are to prevent creation of a
   /// StringPrimitive from a string literal. Naively allowing this would invoke
   /// ArrayRef's array template constructor, which would include the terminating
@@ -120,8 +129,9 @@ class StringPrimitive : public VariableSizeRuntimeCell {
 
   /// Returns true if a string of the given \p length should be allocated as an
   /// external string, outside the JS heap. Note that some external strings may
-  /// be shorter than this length.
-  static bool isExternalLength(uint32_t length) {
+  /// be shorter than this length. \p length is a size_t so that the length of
+  /// an input buffer is compared without truncation.
+  static bool isExternalLength(size_t length) {
     return length >= EXTERNAL_STRING_THRESHOLD;
   }
 
@@ -175,12 +185,12 @@ class StringPrimitive : public VariableSizeRuntimeCell {
   /// Proxy to {Dynamic,External}StringPrimitive<char>::create(runtime, str).
   static CallResult<HermesValue> create(Runtime &runtime, ASCIIRef str);
 
-  /// Proxy to {Dynamic,External}StringPrimitive<char16_t>::create(runtime,
-  /// str).
+  /// Create a string with the contents of \p str, stored as ASCII if every
+  /// code unit is ASCII and as UTF16 otherwise.
   static CallResult<HermesValue> create(Runtime &runtime, UTF16Ref str);
 
-  /// Proxy to {Dynamic,External}StringPrimitive<char16_t>::create(runtime,
-  /// str).
+  /// Like create(Runtime &, UTF16Ref), with the caller stating whether every
+  /// code unit of \p str is ASCII in \p isASCII.
   static CallResult<HermesValue>
   createWithKnownEncoding(Runtime &runtime, UTF16Ref str, bool isASCII);
 
@@ -229,15 +239,15 @@ class StringPrimitive : public VariableSizeRuntimeCell {
 
   /// Copy a UTF-16 sequence into a new StringPrim without throwing.
   /// This function should only be used during VM initialization, where OOM
-  /// should never happen.
-  static inline Handle<StringPrimitive> createNoThrow(
+  /// should never happen. The result is not rooted.
+  static inline PseudoHandle<StringPrimitive> createNoThrow(
       Runtime &runtime,
       UTF16Ref str);
 
   /// Copy a UTF-16 sequence into a new StringPrim without throwing.
   /// This function should only be used during VM initialization, where OOM
-  /// should never happen.
-  static inline Handle<StringPrimitive> createNoThrow(
+  /// should never happen. The result is not rooted.
+  static inline PseudoHandle<StringPrimitive> createNoThrow(
       Runtime &runtime,
       llvh::StringRef ascii);
 
@@ -250,6 +260,10 @@ class StringPrimitive : public VariableSizeRuntimeCell {
   bool isUniqued() const {
     return (lengthAndFlags_ & LENGTH_FLAG_UNIQUED) != 0;
   }
+
+  /// \return the unique id.
+  /// This requires and asserts that the string is uniqued.
+  SymbolID getUniqueID(Runtime &runtime) const;
 
   /// Compare a part of this string to \p other for equality.
   /// \return true if the section of this string from \p start of length \p
@@ -410,10 +424,6 @@ class StringPrimitive : public VariableSizeRuntimeCell {
   /// Convert a non-uniqued StringPrimitive to a unique one.
   /// \pre \c canBeUniqued() returns \c true.
   inline void convertToUniqued(SymbolID uniqueID);
-
-  /// \return the unique id.
-  /// This requires and asserts that the string is uniqued.
-  SymbolID getUniqueID(Runtime &runtime) const;
 
   /// Mark this string as not uniqued. This is used by IdentifierTable when
   /// the associated SymbolID is garbage collected.
@@ -931,24 +941,24 @@ inline llvh::raw_ostream &operator<<(
   return OS << str->castToUTF16Ref();
 }
 
-/*static*/ inline Handle<StringPrimitive> StringPrimitive::createNoThrow(
+/*static*/ inline PseudoHandle<StringPrimitive> StringPrimitive::createNoThrow(
     Runtime &runtime,
     UTF16Ref str) {
   auto strRes = create(runtime, str);
   if (strRes == ExecutionStatus::EXCEPTION) {
     hermes_fatal("String allocation failed");
   }
-  return runtime.makeHandle<StringPrimitive>(*strRes);
+  return createPseudoHandle(vmcast<StringPrimitive>(*strRes));
 }
 
-/*static*/ inline Handle<StringPrimitive> StringPrimitive::createNoThrow(
+/*static*/ inline PseudoHandle<StringPrimitive> StringPrimitive::createNoThrow(
     Runtime &runtime,
     llvh::StringRef ascii) {
   auto strRes = create(runtime, ASCIIRef(ascii.data(), ascii.size()));
   if (strRes == ExecutionStatus::EXCEPTION) {
     hermes_fatal("String allocation failed");
   }
-  return runtime.makeHandle<StringPrimitive>(*strRes);
+  return createPseudoHandle(vmcast<StringPrimitive>(*strRes));
 }
 
 inline CallResult<HermesValue>
@@ -996,8 +1006,7 @@ inline CallResult<HermesValue> StringPrimitive::create(
   if (LLVM_LIKELY(!isExternalLength(str.size()))) {
     return createDynamic(runtime, str);
   } else {
-    return ExternalStringPrimitive<char16_t>::create(
-        runtime, arrayToString(str));
+    return createExternal(runtime, str);
   }
 }
 
@@ -1011,8 +1020,7 @@ inline CallResult<HermesValue> StringPrimitive::createWithKnownEncoding(
   if (LLVM_LIKELY(!isExternalLength(str.size()))) {
     return createDynamicWithKnownEncoding(runtime, str, isASCII);
   } else {
-    return ExternalStringPrimitive<char16_t>::create(
-        runtime, arrayToString(str));
+    return createExternal(runtime, str, isASCII);
   }
 }
 

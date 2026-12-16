@@ -10,11 +10,14 @@
 
 #include "hermes/ADT/TransparentOwningPtr.h"
 #include "hermes/VM/CodeBlock.h"
+#include "hermes/VM/JIT/JitCounters.h"
+#include "hermes/VM/JIT/JitFunctionData.h"
 #include "hermes/VM/JIT/PerfJitDump.h"
 
 namespace hermes {
 namespace vm {
 struct RuntimeOffsets;
+struct JitVersionData;
 
 namespace arm64 {
 
@@ -27,20 +30,6 @@ enum : unsigned {
   EntryExit = 0x80,
 };
 }
-
-/// List of counters that can be incremented from JIT emitted code.
-#define JIT_COUNTERS(X) \
-  X(NumCall)            \
-  X(NumCallSlow)
-
-/// Enum with an entry for each JIT counter. This is used to index into the list
-/// of counters.
-enum class JitCounter : unsigned {
-#define COUNTER_NAME(name) name,
-  JIT_COUNTERS(COUNTER_NAME)
-#undef COUNTER_NAME
-      _Last,
-};
 
 /// All state related to JIT compilation.
 class JITContext {
@@ -134,6 +123,30 @@ class JITContext {
     memoryLimit_ = memoryLimit;
   }
 
+  /// Set the maximum number of recompiles per function (0 disables).
+  void setMaxRecompiles(uint8_t maxRecompiles) {
+    maxRecompiles_ = maxRecompiles;
+  }
+
+  /// \return the maximum number of recompiles per function.
+  uint8_t getMaxRecompiles() const {
+    return maxRecompiles_;
+  }
+
+  /// Set the number of ById helper declines within one compiled body
+  /// before a recompile is considered. Applies to versions compiled
+  /// from here on; each version snapshots it at its own compile.
+  /// \pre threshold >= 1.
+  void setRecompileDeclineThreshold(uint32_t threshold) {
+    assert(threshold >= 1 && "recompile decline threshold must be >= 1");
+    recompileDeclineThreshold_ = threshold;
+  }
+
+  /// \return the declines before a recompile is considered.
+  uint32_t getRecompileDeclineThreshold() const {
+    return recompileDeclineThreshold_;
+  }
+
   /// Set the largest lazy JIT id assignable to a HiddenClass. Exposed only so
   /// that tests can reach the exhaustion path without interning 65535 hidden
   /// classes; production code should leave this at the default.
@@ -142,6 +155,11 @@ class JITContext {
   /// Set the flag to emit asserts in the JIT'ed code.
   void setEmitAsserts(bool emitAsserts) {
     emitAsserts_ = emitAsserts;
+  }
+
+  /// Set the flag to verify FR type assumptions in the JIT'ed code.
+  void setEmitTypeAsserts(bool emitTypeAsserts) {
+    emitTypeAsserts_ = emitTypeAsserts;
   }
 
   /// Set whether we should emit counters in the JIT'ed code.
@@ -157,9 +175,21 @@ class JITContext {
   /// Dump the counters to the given stream. Counters must be enabled.
   void dumpCounters(llvh::raw_ostream &os);
 
+  /// Increment \p counter if counters are enabled. For runtime helpers;
+  /// emitted code increments counters inline.
+  void incrementCounter(JitCounter counter) {
+    if (counters_.get())
+      ++counters_.get()[(unsigned)counter];
+  }
+
   /// \return true if we should emit asserts in the JIT'ed code.
   bool getEmitAsserts() {
     return emitAsserts_;
+  }
+
+  /// \return true if we should verify FR type assumptions in JIT'ed code.
+  bool getEmitTypeAsserts() {
+    return emitTypeAsserts_;
   }
 
   /// Called by the GC at the beginning of a collection. This method informs the
@@ -168,6 +198,29 @@ class JITContext {
   /// references to long-lived objects (allocated directly as long lived)
   /// are required to be scanned.
   void markRoots(RootAcceptorWithNames &acceptor, bool markLongLived);
+
+  /// Compile \p codeBlock again, reading the current property-cache
+  /// state, and install the new body for future invocations. The
+  /// previous body is retired (kept alive; see JitFunctionData) and the
+  /// recompile budget is decremented. On compilation failure the budget
+  /// is zeroed so the function is never retried.
+  /// \pre codeBlock has been JIT-compiled (getJITCompiled() non-null).
+  /// \return true if a new version was installed.
+  bool recompile(Runtime &runtime, CodeBlock *codeBlock);
+
+  /// Called by JIT runtime helpers when the decline counter of the body
+  /// they were called from reaches that body's own
+  /// JitVersionData::declineThreshold (from -Xjit-recompile-threshold).
+  /// \p versionData is that body's record. Resets its counter, then
+  /// gates: a record that is no longer the function's current one
+  /// describes a retired body, whose
+  /// events influence nothing, and returns immediately. Otherwise spends
+  /// budget only when progress is possible: one of the SPECIFIC sites
+  /// this version's compile recorded as cold
+  /// (JitVersionData::coldWriteCacheIdxs / coldReadCacheIdxs) has since
+  /// warmed enough to change what the next compile would emit for it --
+  /// an unrelated warm cache does not count.
+  void considerRecompile(Runtime &runtime, JitVersionData *versionData);
 
  private:
   /// Slow path that actually performs the compilation of the specified
@@ -183,12 +236,19 @@ class JITContext {
   /// The memory limit for JIT'ed code in bytes.
   /// Once the limit is reached, no more code will be JIT'ed.
   uint32_t memoryLimit_{32u << 20};
+  /// Maximum number of recompiles per function. 0 disables recompilation.
+  uint8_t maxRecompiles_{2};
+  /// Declines within one compiled body before a recompile is considered.
+  uint32_t recompileDeclineThreshold_{
+      JitFunctionData::kDefaultRecompileDeclineThreshold};
   /// whether to dump JIT'ed code
   unsigned dumpJITCode_{0};
   /// whether to fatally crash on JIT compilation errors
   bool crashOnError_{false};
   /// Whether to emit asserts in the JIT'ed code.
   bool emitAsserts_{false};
+  /// Whether to verify FR type assumptions in the JIT'ed code.
+  bool emitTypeAsserts_{false};
   /// Whether to force jitting of all functions.
   /// If true, ignores the default exec threshold completely.
   bool forceJIT_{false};

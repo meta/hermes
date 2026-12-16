@@ -14,6 +14,7 @@
 #include <hermes/VM/SerializedValue.h>
 #include <hermes/VM/instrumentation/PerfEvents.h>
 #include <jsi/instrumentation.h>
+#include <llvh/ADT/ScopeExit.h>
 #include <llvh/Support/SHA1.h>
 #include <llvh/Support/SaveAndRestore.h>
 
@@ -22,6 +23,11 @@
 #include <iostream>
 #include <set>
 #include <sstream>
+
+#ifdef __LLVM_INSTR_PROFILE_GENERATE
+/// From the LLVM profile runtime, which -fprofile-generate links in.
+extern "C" void __llvm_profile_reset_counters(void);
+#endif
 
 #define TRACE_EXPECT_EQ(expected, actual)                                 \
   do {                                                                    \
@@ -202,6 +208,12 @@ bool isDoubleEqual(double a, double b) {
   return std::abs(a - b) <= ep;
 }
 
+/// \return Whether \p a and \p b hold the same numbers, bit for bit.
+bool isBitwiseEqual(llvh::ArrayRef<double> a, llvh::ArrayRef<double> b) {
+  return a.size() == b.size() &&
+      memcmp(a.data(), b.data(), a.size() * sizeof(double)) == 0;
+}
+
 } // namespace
 
 /// Assert that \p val seen at replay matches the recorded \p traceValue
@@ -229,6 +241,27 @@ void TraceInterpreter::assertMatch(
   } else if (traceValue.isBigInt()) {
     TRACE_EXPECT_TRUE(val.isBigInt());
   }
+}
+
+double TraceInterpreter::replayMathCall(
+    llvh::StringRef name,
+    llvh::ArrayRef<double> args,
+    double libmResult) {
+  const auto &records = trace_.records();
+  if (nextExecIndex_ >= records.size() ||
+      records[nextExecIndex_]->getType() != RecordType::MathCall) {
+    // If the trace was recorded without MathCallRecords, use this platform's
+    // libm result. The same goes for a call after a truncated trace ends, and
+    // for a Math call that the recording didn't make: replay doesn't check
+    // whether the trace has any MathCallRecords, so verification doesn't
+    // report such a call.
+    return libmResult;
+  }
+  const auto &mcr =
+      record_cast<const SynthTrace::MathCallRecord>(*records[nextExecIndex_++]);
+  TRACE_EXPECT_EQ(mcr.function_, name.str());
+  TRACE_EXPECT_TRUE(isBitwiseEqual(mcr.args_, args));
+  return mcr.retVal_;
 }
 
 TraceInterpreter::TraceInterpreter(
@@ -491,6 +524,11 @@ TraceInterpreter::execFromMemoryBuffer(
   const auto &rtConfig = merge(
       rtConfigBuilder, gcConfigBuilder, options, codeIsMmapped, isBytecode);
 
+#ifdef __LLVM_INSTR_PROFILE_GENERATE
+  // An app never parses a trace, so keep only the replay in the profile.
+  __llvm_profile_reset_counters();
+#endif
+
   std::vector<std::string> repGCStats(options.reps);
   std::shared_ptr<jsi::Runtime> rt;
   for (int rep = -options.warmupReps; rep < options.reps; ++rep) {
@@ -518,7 +556,6 @@ std::string TraceInterpreter::exec(
     const ExecuteOptions &options,
     const SynthTrace &trace,
     std::map<::hermes::SHA1, std::shared_ptr<const jsi::Buffer>> bundles) {
-  installTraceableBuiltinWrappers(rt);
   TraceInterpreter interpreter(rt, options, trace, std::move(bundles));
   std::string res = interpreter.executeRecordsWithMarkerOptions();
 #ifdef HERMESVM_PROFILER_BB
@@ -684,6 +721,21 @@ std::string TraceInterpreter::executeRecordsWithMarkerOptions() {
       (options_.action == ExecuteOptions::MarkerAction::NONE ||
        !options_.profileFileName.empty()) &&
       "If the action isn't none, need a profile output file");
+  // When tracing while replaying, the new trace records the replayed results.
+  auto *tracingRuntime = dynamic_cast<TracingRuntime *>(&rt_);
+  auto mathCallReplayer = std::make_shared<TraceableMathHook>(
+      [this, tracingRuntime](
+          llvh::StringRef name, llvh::ArrayRef<double> args, double result) {
+        result = replayMathCall(name, args, result);
+        if (tracingRuntime) {
+          tracingRuntime->recordMathCall(name, args, result);
+        }
+        return result;
+      });
+  installTraceableBuiltinWrappers(rt_, mathCallReplayer);
+  // The wrappers outlive the interpreter.
+  auto clearMathCallReplayer = llvh::make_scope_exit(
+      [&mathCallReplayer] { *mathCallReplayer = nullptr; });
   switch (options_.action) {
     case ExecuteOptions::MarkerAction::TIMELINE: {
       // Start tracking heap objects right before interpreting the trace.
@@ -1436,6 +1488,11 @@ void TraceInterpreter::executeRecords() {
           addToObjectMap(record.objID_, rt_.global(), currentExecIndex);
           break;
         }
+        case RecordType::MathCall:
+          // replayMathCall consumes this record when replay makes the call. It
+          // gets here only if the call ran in code that replay skips, such as
+          // inside callUntraced.
+          break;
       }
     } catch (const std::exception &e) {
       crashOnException(e, currentExecIndex);

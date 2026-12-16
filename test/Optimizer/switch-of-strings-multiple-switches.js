@@ -315,127 +315,127 @@ function stringSwitchSeveralSwitches(b, s, i) {
 
 // HBC:Function<stringSwitchSeveralSwitches>(4 params, 5 registers, 3 numbers, 0 non-pointers):
 // HBC-NEXT:    LoadParam         r3, 3
-// HBC-NEXT:    LoadConstZero     r0
+// HBC-NEXT:    LoadConstZero     r1
 // HBC-NEXT:    UIntSwitchImm     r3, 384, L11, 1, 10
 // HBC-NEXT:L10:
-// HBC-NEXT:    LoadConstInt      r0, 100000
+// HBC-NEXT:    LoadConstInt      r1, 100000
 // HBC-NEXT:    Jmp               L11
 // HBC-NEXT:L9:
-// HBC-NEXT:    LoadConstInt      r0, 90000
+// HBC-NEXT:    LoadConstInt      r1, 90000
 // HBC-NEXT:    Jmp               L11
 // HBC-NEXT:L8:
-// HBC-NEXT:    LoadConstInt      r0, 80000
+// HBC-NEXT:    LoadConstInt      r1, 80000
 // HBC-NEXT:    Jmp               L11
 // HBC-NEXT:L7:
-// HBC-NEXT:    LoadConstInt      r0, 70000
+// HBC-NEXT:    LoadConstInt      r1, 70000
 // HBC-NEXT:    Jmp               L11
 // HBC-NEXT:L6:
-// HBC-NEXT:    LoadConstInt      r0, 60000
+// HBC-NEXT:    LoadConstInt      r1, 60000
 // HBC-NEXT:    Jmp               L11
 // HBC-NEXT:L5:
-// HBC-NEXT:    LoadConstInt      r0, 50000
+// HBC-NEXT:    LoadConstInt      r1, 50000
 // HBC-NEXT:    Jmp               L11
 // HBC-NEXT:L4:
-// HBC-NEXT:    LoadConstInt      r0, 50000
+// HBC-NEXT:    LoadConstInt      r1, 50000
 // HBC-NEXT:    Jmp               L11
 // HBC-NEXT:L3:
-// HBC-NEXT:    LoadConstInt      r0, 30000
+// HBC-NEXT:    LoadConstInt      r1, 30000
 // HBC-NEXT:    Jmp               L11
 // HBC-NEXT:L2:
-// HBC-NEXT:    LoadConstInt      r0, 20000
+// HBC-NEXT:    LoadConstInt      r1, 20000
 // HBC-NEXT:    Jmp               L11
 // HBC-NEXT:L1:
-// HBC-NEXT:    LoadConstInt      r0, 10000
+// HBC-NEXT:    LoadConstInt      r1, 10000
 // HBC-NEXT:L11:
 // HBC-NEXT:    LoadParam         r4, 1
 // HBC-NEXT:    LoadParam         r3, 2
 // HBC-NEXT:    JmpTrueLong       L12, r4
-// HBC-NEXT:    Mov               r1, r0
+// HBC-NEXT:    Mov               r0, r1
 // HBC-NEXT:    StringSwitchImm   r3, 0, 313, L23, 10
 // HBC-NEXT:L22:
 // HBC-NEXT:    LoadConstInt      r2, 1900
-// HBC-NEXT:    AddN              r1, r0, r2
+// HBC-NEXT:    AddN              r0, r1, r2
 // HBC-NEXT:    JmpLong           L23
 // HBC-NEXT:L21:
 // HBC-NEXT:    LoadConstInt      r2, 1800
-// HBC-NEXT:    AddN              r1, r0, r2
+// HBC-NEXT:    AddN              r0, r1, r2
 // HBC-NEXT:    JmpLong           L23
 // HBC-NEXT:L20:
 // HBC-NEXT:    LoadConstInt      r2, 1700
-// HBC-NEXT:    AddN              r1, r0, r2
+// HBC-NEXT:    AddN              r0, r1, r2
 // HBC-NEXT:    JmpLong           L23
 // HBC-NEXT:L19:
 // HBC-NEXT:    LoadConstInt      r2, 1600
-// HBC-NEXT:    AddN              r1, r0, r2
+// HBC-NEXT:    AddN              r0, r1, r2
 // HBC-NEXT:    JmpLong           L23
 // HBC-NEXT:L18:
 // HBC-NEXT:    LoadConstInt      r2, 1500
-// HBC-NEXT:    AddN              r1, r0, r2
+// HBC-NEXT:    AddN              r0, r1, r2
 // HBC-NEXT:    JmpLong           L23
 // HBC-NEXT:L17:
 // HBC-NEXT:    LoadConstInt      r2, 1400
-// HBC-NEXT:    AddN              r1, r0, r2
+// HBC-NEXT:    AddN              r0, r1, r2
 // HBC-NEXT:    JmpLong           L23
 // HBC-NEXT:L16:
 // HBC-NEXT:    LoadConstInt      r2, 1300
-// HBC-NEXT:    AddN              r1, r0, r2
+// HBC-NEXT:    AddN              r0, r1, r2
 // HBC-NEXT:    JmpLong           L23
 // HBC-NEXT:L15:
 // HBC-NEXT:    LoadConstInt      r2, 1200
-// HBC-NEXT:    AddN              r1, r0, r2
+// HBC-NEXT:    AddN              r0, r1, r2
 // HBC-NEXT:    JmpLong           L23
 // HBC-NEXT:L14:
 // HBC-NEXT:    LoadConstInt      r2, 1100
-// HBC-NEXT:    AddN              r1, r0, r2
+// HBC-NEXT:    AddN              r0, r1, r2
 // HBC-NEXT:    Jmp               L23
 // HBC-NEXT:L13:
 // HBC-NEXT:    LoadConstInt      r2, 1000
-// HBC-NEXT:    AddN              r1, r0, r2
+// HBC-NEXT:    AddN              r0, r1, r2
 // HBC-NEXT:    Jmp               L23
 // HBC-NEXT:L12:
-// HBC-NEXT:    Mov               r1, r0
+// HBC-NEXT:    Mov               r0, r1
 // HBC-NEXT:    StringSwitchImm   r3, 1, 228, L23, 10
 // HBC-NEXT:L33:
 // HBC-NEXT:    LoadConstUInt8    r2, 19
-// HBC-NEXT:    AddN              r1, r0, r2
+// HBC-NEXT:    AddN              r0, r1, r2
 // HBC-NEXT:    Jmp               L23
 // HBC-NEXT:L32:
 // HBC-NEXT:    LoadConstUInt8    r2, 18
-// HBC-NEXT:    AddN              r1, r0, r2
+// HBC-NEXT:    AddN              r0, r1, r2
 // HBC-NEXT:    Jmp               L23
 // HBC-NEXT:L31:
 // HBC-NEXT:    LoadConstUInt8    r2, 17
-// HBC-NEXT:    AddN              r1, r0, r2
+// HBC-NEXT:    AddN              r0, r1, r2
 // HBC-NEXT:    Jmp               L23
 // HBC-NEXT:L30:
 // HBC-NEXT:    LoadConstUInt8    r2, 16
-// HBC-NEXT:    AddN              r1, r0, r2
+// HBC-NEXT:    AddN              r0, r1, r2
 // HBC-NEXT:    Jmp               L23
 // HBC-NEXT:L29:
 // HBC-NEXT:    LoadConstUInt8    r2, 15
-// HBC-NEXT:    AddN              r1, r0, r2
+// HBC-NEXT:    AddN              r0, r1, r2
 // HBC-NEXT:    Jmp               L23
 // HBC-NEXT:L28:
 // HBC-NEXT:    LoadConstUInt8    r2, 14
-// HBC-NEXT:    AddN              r1, r0, r2
+// HBC-NEXT:    AddN              r0, r1, r2
 // HBC-NEXT:    Jmp               L23
 // HBC-NEXT:L27:
 // HBC-NEXT:    LoadConstUInt8    r2, 13
-// HBC-NEXT:    AddN              r1, r0, r2
+// HBC-NEXT:    AddN              r0, r1, r2
 // HBC-NEXT:    Jmp               L23
 // HBC-NEXT:L26:
 // HBC-NEXT:    LoadConstUInt8    r2, 12
-// HBC-NEXT:    AddN              r1, r0, r2
+// HBC-NEXT:    AddN              r0, r1, r2
 // HBC-NEXT:    Jmp               L23
 // HBC-NEXT:L25:
 // HBC-NEXT:    LoadConstUInt8    r2, 11
-// HBC-NEXT:    AddN              r1, r0, r2
+// HBC-NEXT:    AddN              r0, r1, r2
 // HBC-NEXT:    Jmp               L23
 // HBC-NEXT:L24:
 // HBC-NEXT:    LoadConstUInt8    r2, 10
-// HBC-NEXT:    AddN              r1, r0, r2
+// HBC-NEXT:    AddN              r0, r1, r2
 // HBC-NEXT:L23:
-// HBC-NEXT:    Ret               r1
+// HBC-NEXT:    Ret               r0
 
 // HBC: Jump Tables:
 // HBC-NEXT:  offset 384

@@ -220,6 +220,14 @@ static SMRange getFunctionRange(
   return functionNode->getSourceRange();
 }
 
+void ESTreeIRGen::setFunctionTypeFromFlow(
+    Function *F,
+    ESTree::FunctionLikeNode *functionNode) {
+  flow::Type *flowType = flowContext_.getNodeTypeOrAny(functionNode);
+  if (llvh::isa<flow::TypedFunctionType>(flowType->info))
+    F->setFunctionType(flowTypeToIRType(flowType));
+}
+
 NormalFunction *ESTreeIRGen::genCapturingFunction(
     Identifier originalName,
     ESTree::FunctionLikeNode *functionNode,
@@ -237,6 +245,10 @@ NormalFunction *ESTreeIRGen::genCapturingFunction(
   if (llvh::isa<flow::TypedFunctionType>(
           flowContext_.getNodeTypeOrAny(functionNode)->info)) {
     newFunc->getAttributesRef(Mod).typed = true;
+    // The body of an async arrow is not a closure (CreateGeneratorInst
+    // creates it); the closure is the outer function's (genAsyncFunction).
+    if (functionKind != Function::DefinitionKind::GeneratorInnerArrow)
+      setFunctionTypeFromFlow(newFunc, functionNode);
   }
 
   if (auto *body = ESTree::getBlockStatement(functionNode);
@@ -333,6 +345,11 @@ NormalFunction *ESTreeIRGen::genBasicFunction(
   if (llvh::isa<flow::TypedFunctionType>(
           flowContext_.getNodeTypeOrAny(functionNode)->info)) {
     newFunction->getAttributesRef(Mod).typed = true;
+    // The inner function of a generator or async function is not a closure
+    // (CreateGeneratorInst creates it); the closure is the outer function's
+    // (genGeneratorFunction, genAsyncFunction).
+    if (!isGeneratorInnerFunction)
+      setFunctionTypeFromFlow(newFunction, functionNode);
   }
 
   if (body->isLazyFunctionBody) {
@@ -503,6 +520,7 @@ Function *ESTreeIRGen::genGeneratorFunction(
       functionNode->getSemInfo()->customDirectives,
       getFunctionRange(functionNode, parentNode),
       /* insertBefore */ nullptr);
+  setFunctionTypeFromFlow(outerFn, functionNode);
 
   auto *body = ESTree::getBlockStatement(functionNode);
   if (body->isLazyFunctionBody) {
@@ -638,6 +656,7 @@ Function *ESTreeIRGen::genAsyncFunction(
       functionNode->getSemInfo()->customDirectives,
       getFunctionRange(functionNode, parentNode),
       /* insertBefore */ nullptr);
+  setFunctionTypeFromFlow(asyncFn, functionNode);
 
   auto *body = ESTree::getBlockStatement(functionNode);
   if (body->isLazyFunctionBody) {
@@ -657,8 +676,12 @@ Function *ESTreeIRGen::genAsyncFunction(
                       functionNode,
                       originalName,
                       parentScope,
-                      capturedState]() {
+                      capturedState,
+                      legacyClsCtx = curFunction()->legacyClassContext]() {
     FunctionContext asyncFnContext{this, asyncFn, functionNode->getSemInfo()};
+    // The body of an async arrow (genCapturingFunction) inherits the class
+    // context from this function, and needs it for super() in a constructor.
+    asyncFnContext.legacyClassContext = legacyClsCtx;
     Function::ScopedLexicalScopeChange lexScopeChange(
         curFunction()->function,
         curFunction()->getSemInfo()->getFunctionBodyScope());
@@ -962,11 +985,29 @@ void ESTreeIRGen::emitScopeDeclarations(sema::LexicalScope *scope) {
 
     if (init) {
       assert(var);
-      Builder.createStoreFrameInst(
-          curFunction()->curScope(),
-          var->getObeysTDZ() ? (Literal *)Builder.getLiteralEmpty()
-                             : (Literal *)Builder.getLiteralUndefined(),
-          var);
+      Value *initValue = var->getObeysTDZ()
+          ? (Value *)Builder.getLiteralEmpty()
+          : (Value *)Builder.getLiteralUndefined();
+      // With parameter expressions, a body "var" that shares a parameter's name
+      // is a separate binding initialized from the parameter (ES2026 10.2.11,
+      // step 30.e.i.4).
+      sema::FunctionInfo *funcInfo = scope->parentFunction;
+      sema::LexicalScope *separateParamScope =
+          funcInfo->hasParameterExpressions &&
+              scope == funcInfo->getFunctionBodyScope()
+          ? funcInfo->getParameterScope()
+          : nullptr;
+      if (separateParamScope && decl->kind == sema::Decl::Kind::Var) {
+        for (sema::Decl *param : separateParamScope->decls) {
+          if (param->kind != sema::Decl::Kind::Parameter)
+            break;
+          if (param->name == decl->name) {
+            initValue = emitLoad(getDeclData(param), false);
+            break;
+          }
+        }
+      }
+      Builder.createStoreFrameInst(curFunction()->curScope(), initValue, var);
     }
 
     // A typed class's static elements and non-virtual methods live in

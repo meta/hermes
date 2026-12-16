@@ -10,6 +10,12 @@
 
 // Demonstrate the various JIT levels.
 // Update if JIT heuristics are updated to illustrate that they still work.
+//
+// loop1 and loop2 compile warm, so each `arr.length` read gets the
+// single-shape specialization, which the body records as an emitted
+// GetById shape: the `JIT ById sites` line counts those reads (loop
+// rotation duplicates each loop condition, hence 2 and 4 sites). Both
+// backends record GetById shapes and print the line.
 
 function loop0(arr) {
   var sum = 0;
@@ -47,6 +53,7 @@ for (var i = 0; i < 50; ++i) {
 // CHECK:JIT compilation of FunctionID 3, 'loop2'
 
 // CHECK:JIT successfully compiled FunctionID 3, 'loop2'
+// CHECK-NEXT:JIT ById sites: 4 recorded, 0 polymorphic, 0 chain, 0 megamorphic
 // CHECK-NEXT:3
 // CHECK-NEXT:4
 // CHECK-NEXT:5
@@ -57,6 +64,7 @@ for (var i = 0; i < 50; ++i) {
 // CHECK:JIT compilation of FunctionID 2, 'loop1'
 
 // CHECK:JIT successfully compiled FunctionID 2, 'loop1'
+// CHECK-NEXT:JIT ById sites: 2 recorded, 0 polymorphic, 0 chain, 0 megamorphic
 // CHECK-NEXT:9
 // CHECK-NEXT:10
 // CHECK-NEXT:11

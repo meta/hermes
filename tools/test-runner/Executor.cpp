@@ -180,10 +180,14 @@ struct TestRuntimeEnv {
 
 /// Capture the current exception message from the runtime and clear it.
 std::string captureException(vm::Runtime &runtime) {
-  auto thrownVal = runtime.makeHandle(runtime.getThrownValue());
+  struct : public vm::Locals {
+    vm::PinnedValue<> thrownVal;
+  } lv;
+  vm::LocalsRAII lraii(runtime, &lv);
+  lv.thrownVal = runtime.getThrownValue();
   std::string buf;
   llvh::raw_string_ostream sos(buf);
-  runtime.printException(sos, thrownVal);
+  runtime.printException(sos, lv.thrownVal);
   runtime.clearThrownValue();
   return sos.str();
 }
@@ -217,7 +221,10 @@ TestRuntimeEnv createTestRuntime(
           .withEnableJIT(config.runtimeFlags->JIT != JITMode::Off)
           .withForceJIT(config.runtimeFlags->JIT == JITMode::Force)
           .withJITThreshold(config.runtimeFlags->JITThreshold)
-          .withJITMemoryLimit(config.runtimeFlags->JITMemoryLimit);
+          .withJITMemoryLimit(config.runtimeFlags->JITMemoryLimit)
+          .withJITMaxRecompiles(config.runtimeFlags->JITMaxRecompiles)
+          .withJITRecompileThreshold(
+              config.runtimeFlags->JITRecompileThreshold);
   if (disableHandleSan) {
     auto gcConfig =
         baseConfig.getGCConfig()
@@ -270,14 +277,14 @@ bool drainTaskQueue(
     vm::Runtime &runtime,
     ConsoleHostContext &ctx,
     std::string &exceptionMsg) {
-  vm::GCScope scope{runtime};
-  vm::GCScopeMarkerRAII marker{scope};
-  vm::MutableHandle<vm::Callable> task{runtime};
+  struct : public vm::Locals {
+    vm::PinnedValue<vm::Callable> task;
+  } lv;
+  vm::LocalsRAII lraii(runtime, &lv);
   while (auto optTask = ctx.dequeueTask()) {
-    marker.flush();
-    task = std::move(*optTask);
+    lv.task = std::move(*optTask);
     auto callRes = vm::Callable::executeCall0(
-        task, runtime, vm::Runtime::getUndefinedValue(), false);
+        lv.task, runtime, vm::Runtime::getUndefinedValue(), false);
     if (callRes == vm::ExecutionStatus::EXCEPTION) {
       exceptionMsg = captureException(runtime);
       return true;
@@ -324,7 +331,6 @@ TestResult executeCompiledTest(
   auto env = createTestRuntime(config, disableHandleSan);
 
   // Install console bindings (including $262, alert, setTimeout, etc.).
-  vm::GCScope scope(*env.runtime);
   ConsoleHostContext ctx{*env.runtime};
   ctx.enableTestMethods_ = true;
   installConsoleBindings(*env.runtime, ctx);

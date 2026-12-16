@@ -13,6 +13,7 @@
 #include "hermes/Public/GCConfig.h"
 #include "hermes/Public/JSOutOfMemoryError.h"
 #include "hermes/Public/RuntimeConfig.h"
+#include "hermes/VM/BigIntPrimitive.h"
 #include "hermes/VM/Callable.h"
 #include "hermes/VM/CodeBlock.h"
 #include "hermes/VM/Domain.h"
@@ -96,6 +97,19 @@ template <typename T>
 
 /// A RuntimeTestFixture should be used by any test that requires a Runtime.
 /// For different heap sizes, use the different subclasses.
+///
+/// Rooting values in a test body: declare one Locals at the top of the body
+/// and hold values in PinnedValue fields (the fixture's \c runtime member is
+/// a Runtime &):
+/// \code
+///   struct : public Locals {
+///     PinnedValue<JSObject> obj;
+///     PinnedValue<StringPrimitive> str;
+///   } lv;
+///   LocalsRAII lraii(runtime, &lv);
+/// \endcode
+/// The "...ForTest" helpers below take a MutableHandle<T> slot (e.g. a
+/// PinnedValue<T> field of that Locals) to write their result into.
 class RuntimeTestFixtureBase : public ::testing::Test {
   std::shared_ptr<Runtime> rt;
 
@@ -105,16 +119,23 @@ class RuntimeTestFixtureBase : public ::testing::Test {
 
   RuntimeConfig rtConfig;
 
-  GCScope gcScope;
+  /// Roots for the fixture's own values.
+  struct FixtureLocals : public Locals {
+    PinnedValue<Domain> domain;
+  } fixtureLocals_;
+  LocalsRAII fixtureLocalsRAII_;
 
+  /// A fresh Domain, rooted in the fixture.
   Handle<Domain> domain;
 
   RuntimeTestFixtureBase(const RuntimeConfig &runtimeConfig)
       : rt(Runtime::create(runtimeConfig)),
         runtime(*rt),
         rtConfig(runtimeConfig),
-        gcScope(runtime),
-        domain(runtime.makeHandle(Domain::create(runtime))) {}
+        fixtureLocalsRAII_(runtime, &fixtureLocals_),
+        domain(fixtureLocals_.domain) {
+    fixtureLocals_.domain = Domain::create(runtime);
+  }
 
   /// Can't copy due to internal pointer.
   RuntimeTestFixtureBase(const RuntimeTestFixtureBase &) = delete;
@@ -178,14 +199,19 @@ inline const GCConfig TestGCConfigFixedSize(
 #define ASSERT_RETURNED(x) ASSERT_EQ(ExecutionStatus::RETURNED, x)
 
 /// Expect that 'x' is a string primitive with value 'str'
-#define EXPECT_STRINGPRIM(str, x)                                           \
-  do {                                                                      \
-    GCScopeMarkerRAII marker{runtime};                                      \
-    auto xHandle = runtime.makeHandle(x);                                   \
-    Handle<StringPrimitive> strHandle =                                     \
-        StringPrimitive::createNoThrow(runtime, str);                       \
-    EXPECT_TRUE(                                                            \
-        isSameValue(strHandle.getHermesValue(), xHandle.getHermesValue())); \
+#define EXPECT_STRINGPRIM(str, x)                               \
+  do {                                                          \
+    struct : public Locals {                                    \
+      PinnedValue<> expectStrPrimX_;                            \
+      PinnedValue<StringPrimitive> expectStrPrimStr_;           \
+    } expectStrPrimLv_;                                         \
+    LocalsRAII expectStrPrimLraii_(runtime, &expectStrPrimLv_); \
+    expectStrPrimLv_.expectStrPrimX_ = (x);                     \
+    Handle<StringPrimitive> strHandle = createNoThrowForTest(   \
+        runtime, str, expectStrPrimLv_.expectStrPrimStr_);      \
+    EXPECT_TRUE(isSameValue(                                    \
+        strHandle.getHermesValue(),                             \
+        expectStrPrimLv_.expectStrPrimX_.getHermesValue()));    \
   } while (0)
 
 /// Assert that execution of 'x' didn't throw and returned the expected bool.
@@ -287,7 +313,9 @@ class DummyRuntime final : public RuntimeBase, public HandleRootOwner {
   Locals *vmLocals{};
 
   /// Create a DummyRuntime with the default parameters.
-  static std::shared_ptr<DummyRuntime> create(const GCConfig &gcConfig);
+  static std::shared_ptr<DummyRuntime> create(
+      const GCConfig &gcConfig,
+      experiments::VMExperimentFlags vmExperimentFlags = experiments::Default);
 
   /// Use a custom storage provider and/or a custom crash manager.
   /// \param provider A pointer to a StorageProvider. It *must* use
@@ -297,7 +325,8 @@ class DummyRuntime final : public RuntimeBase, public HandleRootOwner {
       const GCConfig &gcConfig,
       std::shared_ptr<StorageProvider> provider,
       std::shared_ptr<CrashManager> crashMgr =
-          std::make_shared<NopCrashManager>());
+          std::make_shared<NopCrashManager>(),
+      experiments::VMExperimentFlags vmExperimentFlags = experiments::Default);
 
   /// Provide the correct storage provider based on build modes.
   /// All decorator StorageProviders must wrap the one returned from this
@@ -396,7 +425,8 @@ class DummyRuntime final : public RuntimeBase, public HandleRootOwner {
   DummyRuntime(
       const GCConfig &gcConfig,
       std::shared_ptr<StorageProvider> storageProvider,
-      std::shared_ptr<CrashManager> crashMgr);
+      std::shared_ptr<CrashManager> crashMgr,
+      experiments::VMExperimentFlags vmExperimentFlags);
 };
 
 /// RAII class to push/pop a Locals struct within a scope. This is a duplicate
@@ -443,10 +473,8 @@ class DummyRuntimeTestFixtureBase : public ::testing::Test {
   // Convenience accessor that points to rt.
   DummyRuntime &runtime;
 
-  GCScope gcScope;
-
   DummyRuntimeTestFixtureBase(const GCConfig &gcConfig)
-      : rt(DummyRuntime::create(gcConfig)), runtime(*rt), gcScope(runtime) {}
+      : rt(DummyRuntime::create(gcConfig)), runtime(*rt) {}
 
   /// Can't copy due to internal pointer.
   DummyRuntimeTestFixtureBase(const DummyRuntimeTestFixtureBase &) = delete;
@@ -471,6 +499,101 @@ inline CodeBlock *createSimpleCodeBlock(
       hbc::BCProviderFromBuffer::createBCProviderFromBuffer(std::move(buffer))
           .first);
   return runtimeModule->getCodeBlockMayAllocate(0);
+}
+
+/// Test-only convenience: uniqued SymbolID of \p str, written to the slot
+/// \p out. Returns a Handle viewing \p out.
+inline CallResult<Handle<SymbolID>> stringToSymbolIDForTest(
+    Runtime &runtime,
+    PseudoHandle<StringPrimitive> str,
+    MutableHandle<SymbolID> out) {
+  if (LLVM_UNLIKELY(
+          stringToSymbolID(runtime, std::move(str), out) ==
+          ExecutionStatus::EXCEPTION))
+    return ExecutionStatus::EXCEPTION;
+  return Handle<SymbolID>(out);
+}
+
+/// Test-only convenience: SymbolID of \p value, written to the slot \p out.
+/// Returns a Handle viewing \p out.
+inline CallResult<Handle<SymbolID>> valueToSymbolIDForTest(
+    Runtime &runtime,
+    Handle<> value,
+    MutableHandle<SymbolID> out) {
+  if (LLVM_UNLIKELY(
+          valueToSymbolID(runtime, value, out) == ExecutionStatus::EXCEPTION))
+    return ExecutionStatus::EXCEPTION;
+  return Handle<SymbolID>(out);
+}
+
+/// Test-only convenience: intern \p str and write the SymbolID to the slot
+/// \p out. Returns a Handle viewing \p out.
+template <typename Ref>
+inline CallResult<Handle<SymbolID>>
+getSymbolHandleForTest(Runtime &runtime, Ref str, MutableHandle<SymbolID> out) {
+  auto res = runtime.getIdentifierTable().getSymbolID(runtime, str);
+  if (LLVM_UNLIKELY(res == ExecutionStatus::EXCEPTION))
+    return ExecutionStatus::EXCEPTION;
+  out.set(*res);
+  return Handle<SymbolID>(out);
+}
+
+/// Test-only convenience: HiddenClass::addProperty writing the new class to
+/// the slot \p out. Returns a Handle viewing \p out.
+inline CallResult<std::pair<Handle<HiddenClass>, SlotIndex>> addPropertyForTest(
+    Handle<HiddenClass> selfHandle,
+    Runtime &runtime,
+    SymbolID name,
+    PropertyFlags propertyFlags,
+    MutableHandle<HiddenClass> out) {
+  auto res =
+      HiddenClass::addProperty(selfHandle, runtime, name, propertyFlags, out);
+  if (LLVM_UNLIKELY(res == ExecutionStatus::EXCEPTION))
+    return ExecutionStatus::EXCEPTION;
+  return std::make_pair(Handle<HiddenClass>(out), *res);
+}
+
+/// Test-only convenience: StringPrimitive::createNoThrow writing the string to
+/// the slot \p out. Returns a Handle viewing \p out.
+inline Handle<StringPrimitive> createNoThrowForTest(
+    Runtime &runtime,
+    UTF16Ref str,
+    MutableHandle<StringPrimitive> out) {
+  out = StringPrimitive::createNoThrow(runtime, str);
+  return out;
+}
+inline Handle<StringPrimitive> createNoThrowForTest(
+    Runtime &runtime,
+    llvh::StringRef ascii,
+    MutableHandle<StringPrimitive> out) {
+  out = StringPrimitive::createNoThrow(runtime, ascii);
+  return out;
+}
+
+/// Test-only convenience: a new BigIntPrimitive for a signed integer, written
+/// to the slot \p out. Returns a Handle viewing \p out. Brings down the VM on
+/// OOM.
+template <typename T>
+inline Handle<BigIntPrimitive> fromSignedNoThrowForTest(
+    Runtime &runtime,
+    T value,
+    MutableHandle<BigIntPrimitive> out) {
+  out.set(
+      vmcast<BigIntPrimitive>(runtime.ignoreAllocationFailure(
+          BigIntPrimitive::fromSigned(runtime, value))));
+  return out;
+}
+
+/// Test-only convenience: a new BigIntPrimitive from \p bytes, written to the
+/// slot \p out. Returns a Handle viewing \p out. Brings down the VM on OOM.
+inline Handle<BigIntPrimitive> fromBytesNoThrowForTest(
+    Runtime &runtime,
+    llvh::ArrayRef<uint8_t> bytes,
+    MutableHandle<BigIntPrimitive> out) {
+  out.set(
+      vmcast<BigIntPrimitive>(runtime.ignoreAllocationFailure(
+          BigIntPrimitive::fromBytes(runtime, bytes))));
+  return out;
 }
 
 } // namespace vm

@@ -9,6 +9,7 @@
 #include <hermes/BCGen/HBC/BytecodeFileFormat.h>
 #include <hermes/CompileJS.h>
 #include <hermes/Public/JSOutOfMemoryError.h>
+#include <hermes/VM/Profiler/SamplingProfilerDefs.h>
 #include <hermes/VM/TimeLimitMonitor.h>
 #include <hermes/VM/VMExperiments.h>
 #include <hermes/VM/sh_config.h>
@@ -23,6 +24,7 @@
 #include <mutex>
 #include <optional>
 #include <queue>
+#include <stdexcept>
 #include <thread>
 #include <tuple>
 
@@ -65,6 +67,29 @@ class HermesRuntimeCustomConfigTest : public ::testing::Test,
   HermesRuntimeCustomConfigTest(::hermes::vm::RuntimeConfig runtimeConfig)
       : HermesRuntimeTestBase(makeHermesRuntime(runtimeConfig)) {}
 };
+
+#if !HERMESVM_SAMPLING_PROFILER_AVAILABLE
+TEST(HermesRuntimeConfigTest, ThrowsWithoutSamplingProfiler) {
+  auto runtime = makeHermesRuntime();
+  EXPECT_THROW(runtime->registerForProfiling(), std::logic_error);
+  EXPECT_THROW(runtime->unregisterForProfiling(), std::logic_error);
+}
+
+TEST(HermesRuntimeConfigTest, ExecutesJavaScriptWithoutSamplingProfiler) {
+  auto runtime = makeHermesRuntime();
+  auto sourceResult = runtime->evaluateJavaScript(
+      std::make_shared<StringBuffer>("6 * 7"), "source.js");
+  ASSERT_TRUE(sourceResult.isNumber());
+  EXPECT_EQ(42, sourceResult.getNumber());
+
+  std::string bytecode;
+  ASSERT_TRUE(hermes::compileJS("20 + 22", bytecode));
+  auto bytecodeResult = runtime->evaluateJavaScript(
+      std::make_shared<StringBuffer>(std::move(bytecode)), "compiled.js");
+  ASSERT_TRUE(bytecodeResult.isNumber());
+  EXPECT_EQ(42, bytecodeResult.getNumber());
+}
+#endif
 
 TEST(HermesRuntimeConfigTest, FinalizerThreadRunner) {
   struct RunnerState {
@@ -691,6 +716,32 @@ TEST(HermesRuntimePreparedJavaScriptTest, BytecodeTest) {
   rt->evaluatePreparedJavaScript(prep);
   EXPECT_EQ(rt->global().getProperty(*rt, "q").getNumber(), 2);
 }
+
+#ifdef HERMESVM_DISABLE_CODE_COVERAGE_PROFILER
+TEST(HermesCodeCoverageProfilerTest, DisabledWithSourceAndBytecode) {
+  auto *api = castInterface<IHermesRootAPI>(makeHermesRootAPI());
+  ASSERT_NE(api, nullptr);
+  EXPECT_FALSE(api->isCodeCoverageProfilerEnabled());
+  api->enableCodeCoverageProfiler();
+  EXPECT_FALSE(api->isCodeCoverageProfilerEnabled());
+
+  auto rt = makeHermesRuntime();
+  auto result = rt->evaluateJavaScript(
+      std::make_unique<StringBuffer>(
+          "function answer() { return 42; } answer();"),
+      "coverage.js");
+  EXPECT_EQ(result.getNumber(), 42);
+
+  std::string bytecode;
+  ASSERT_TRUE(hermes::compileJS("answer() + 1;", bytecode));
+  result = rt->evaluateJavaScript(
+      std::make_unique<StringBuffer>(bytecode), "coverage.hbc");
+  EXPECT_EQ(result.getNumber(), 43);
+  EXPECT_TRUE(api->getExecutedFunctions().empty());
+  api->disableCodeCoverageProfiler();
+  EXPECT_FALSE(api->isCodeCoverageProfilerEnabled());
+}
+#endif
 
 TEST_P(HermesRuntimeBytecodeTest, CompileWithSourceMapTest) {
   /* original source:
@@ -1585,6 +1636,33 @@ TEST_P(HermesRuntimeTest, ArrayTest) {
   EXPECT_EQ(jsiArray.getValueAtIndex(*rt, 0).asNumber(), 4);
   jsiArray.setValueAtIndex(*rt, 1, 0);
   EXPECT_EQ(jsiArray.getValueAtIndex(*rt, 1).asNumber(), 0);
+}
+
+TEST_P(HermesRuntimeTest, InvalidJSICallErrorMessages) {
+  // HermesSandboxRuntime checks these arguments itself and throws
+  // JSINativeExceptions with messages of its own.
+  if (dynamic_cast<HermesSandboxRuntime *>(rt.get()))
+    return;
+
+  auto errorMessage = [](auto &&call) -> std::string {
+    try {
+      call();
+    } catch (const JSError &e) {
+      return e.getMessage();
+    }
+    return "<no JSError>";
+  };
+
+  Array array(*rt, 1);
+  const std::vector<std::string> messages{
+      errorMessage([&] { array.getValueAtIndex(*rt, 5); }),
+      errorMessage([&] { array.setValueAtIndex(*rt, 5, 0); }),
+      errorMessage([&] { BigInt::fromUint64(*rt, 1).toString(*rt, 1); })};
+  const std::vector<std::string> expected{
+      "getValueAtIndex: index 5 is out of bounds [0, 1)",
+      "setValueAtIndex: index 5 is out of bounds [0, 1)",
+      "Invalid radix 1 to BigInt.toString"};
+  EXPECT_EQ(messages, expected);
 }
 
 TEST_P(HermesRuntimeTest, HasComputedTest) {
@@ -2614,6 +2692,65 @@ TEST_P(HermesRuntimeTest, ArrayPush) {
   EXPECT_EQ(arr.getValueAtIndex(*rt, 1).getNumber(), 2);
   EXPECT_EQ(arr.getValueAtIndex(*rt, 2).getNumber(), 3);
   EXPECT_TRUE(arr.getValueAtIndex(*rt, 3).isUndefined());
+}
+
+TEST_P(HermesRuntimeTest, ArrayPushSlowPathMatchesJS) {
+  auto thrownName = [&](const std::function<void()> &f) -> std::string {
+    try {
+      f();
+    } catch (const JSError &e) {
+      return e.value()
+          .asObject(*rt)
+          .getProperty(*rt, "name")
+          .asString(*rt)
+          .utf8(*rt);
+    }
+    return "<no throw>";
+  };
+
+  // A setter on Array.prototype handles the element store, so nothing lands on
+  // the array. push must still set length, as [].push(1) does in JS.
+  eval(R"(
+Object.defineProperty(Array.prototype, 0, {
+  get() { return 'GETTER'; },
+  set(v) { globalThis.stored = v; },
+  configurable: true,
+});
+)");
+  Array arr(*rt, 0);
+  EXPECT_EQ(arr.push(*rt, 1), 1);
+  ASSERT_EQ(arr.length(*rt), 1);
+  EXPECT_EQ(arr.getValueAtIndex(*rt, 0).asString(*rt).utf8(*rt), "GETTER");
+  EXPECT_EQ(rt->global().getProperty(*rt, "stored").asNumber(), 1);
+
+  // A read-only index on Array.prototype makes the element store fail, so push
+  // must throw a TypeError, as [].push(1) does in JS.
+  eval(R"(
+delete Array.prototype[0];
+Object.defineProperty(Array.prototype, 0, {
+  value: 'READONLY',
+  writable: false,
+  configurable: true,
+});
+)");
+  arr = Array(*rt, 0);
+  const auto pushOne = [&] { arr.push(*rt, 1); };
+  EXPECT_EQ(thrownName(pushOne), "TypeError");
+  EXPECT_EQ(arr.length(*rt), 0);
+  eval("delete Array.prototype[0];");
+
+  // A failed element store on a non-JSArray must throw too.
+  arr = eval(R"(
+new Proxy([], {
+  set(target, key, value) {
+    return key !== '0' && Reflect.set(target, key, value);
+  },
+});
+)")
+            .asObject(*rt)
+            .getArray(*rt);
+  EXPECT_EQ(thrownName(pushOne), "TypeError");
+  EXPECT_EQ(arr.length(*rt), 0);
 }
 
 TEST_P(HermesRuntimeTest, TryGetMutableBuffer) {
@@ -3737,9 +3874,9 @@ arr;
 
 TEST_P(HermesSerializationTest, SerializeManyValues) {
   // https://github.com/facebook/hermes/issues/2189: the number of properties,
-  // elements and entries must not be bounded by the handle limit of a GCScope.
-  // Errors are included because serializing and deserializing them creates
-  // handles.
+  // elements and entries must not be bounded by a limit on rooted values.
+  // Errors are included because serializing and deserializing them roots
+  // values.
   auto code = R"(
 var objs = [];
 var dict = {};

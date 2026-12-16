@@ -101,6 +101,11 @@ TEST_F(SynthTraceParserTest, SynthVersionMismatch) {
 }
   )";
   EXPECT_DEATH_IF_SUPPORTED(parseSynthTrace(bufFromStr(src)), "");
+
+  const std::string newer =
+      "{\"version\": " + std::to_string(SynthTrace::synthVersion() + 1) +
+      ", \"globalObjID\": 258, \"runtimeConfig\": {}, \"trace\": []}";
+  EXPECT_DEATH_IF_SUPPORTED(parseSynthTrace(bufFromStr(newer)), "");
 }
 
 TEST_F(SynthTraceParserTest, ParsePropID) {
@@ -270,6 +275,33 @@ TEST_F(SynthTraceParserTest, ParseUtf8Record) {
   auto record2 =
       dynamic_cast<const SynthTrace::Utf8Record &>(*trace.records().at(2));
   ASSERT_EQ(record2.retVal_, "nice👍");
+}
+
+TEST_F(SynthTraceParserTest, ParseMathCallRecord) {
+  const char *src = R"(
+{
+  "version": 5,
+  "globalObjID": 258,
+  "runtimeConfig": {},
+  "trace": [
+    {
+      "type": "MathCallRecord",
+      "time": 1234,
+      "function": "pow",
+      "args": ["number:0x4000000000000000", "number:0x4024000000000000"],
+      "retval": "number:0x4090000000000000"
+    }
+  ]
+}
+  )";
+  auto parseResult = parseSynthTrace(bufFromStr(src));
+  SynthTrace &trace = std::get<0>(parseResult);
+
+  auto record =
+      dynamic_cast<const SynthTrace::MathCallRecord &>(*trace.records().at(0));
+  EXPECT_EQ("pow", record.function_);
+  EXPECT_EQ((std::vector<double>{2, 10}), record.args_);
+  EXPECT_EQ(1024, record.retVal_);
 }
 
 TEST_F(SynthTraceParserTest, ParseUtf16Record) {

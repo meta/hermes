@@ -107,15 +107,19 @@ TEST_F(NapiModuleLoadTest, LoadTestAddon) {
 
   // Verify the "hello" property is set to "world".
   {
-    vm::GCScope gcScope(*rt_);
-    auto objHandle = rt_->makeHandle(vm::vmcast<vm::JSObject>(hv));
+    struct : public vm::Locals {
+      vm::PinnedValue<vm::JSObject> obj;
+    } lv;
+    vm::LocalsRAII lraii(*rt_, &lv);
+    lv.obj = vm::vmcast<vm::JSObject>(hv);
+    vm::Handle<vm::JSObject> objHandle = lv.obj;
 
     // Look up "hello".
-    auto symRes = rt_->getIdentifierTable().getSymbolHandle(
-        *rt_, vm::ASCIIRef("hello", 5));
+    auto symRes =
+        rt_->getIdentifierTable().getSymbolID(*rt_, vm::ASCIIRef("hello", 5));
     ASSERT_EQ(symRes.getStatus(), vm::ExecutionStatus::RETURNED);
 
-    auto propRes = vm::JSObject::getNamed_RJS(objHandle, *rt_, **symRes);
+    auto propRes = vm::JSObject::getNamed_RJS(objHandle, *rt_, *symRes);
     ASSERT_EQ(propRes.getStatus(), vm::ExecutionStatus::RETURNED);
 
     vm::HermesValue propVal = propRes->get();

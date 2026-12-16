@@ -491,11 +491,10 @@ TEST_F(NapiTestFixture, ThrowErrorWithCode) {
 
   // Verify the "code" property is set by reading it through VM APIs.
   {
-    hermes::vm::GCScope gcScope(env_->runtime);
-    auto errHandle = env_->runtime.makeHandle(env_->pendingException);
+    auto errHandle = hermes::vm::Handle<>(&env_->pendingException);
 
     // Look up the "code" symbol.
-    auto codeSymRes = env_->runtime.getIdentifierTable().getSymbolHandle(
+    auto codeSymRes = env_->runtime.getIdentifierTable().getSymbolID(
         env_->runtime, hermes::vm::ASCIIRef{"code", 4});
     ASSERT_NE(hermes::vm::ExecutionStatus::EXCEPTION, codeSymRes.getStatus());
 
@@ -503,7 +502,7 @@ TEST_F(NapiTestFixture, ThrowErrorWithCode) {
     auto codeRes = JSObject::getNamed_RJS(
         hermes::vm::Handle<JSObject>::vmcast(errHandle),
         env_->runtime,
-        **codeSymRes);
+        *codeSymRes);
     ASSERT_NE(hermes::vm::ExecutionStatus::EXCEPTION, codeRes.getStatus());
 
     // Verify it's the string "ERR_TEST".
@@ -529,8 +528,7 @@ TEST_F(NapiTestFixture, ThrowErrorMessageIsCorrect) {
 
   // Verify the "message" property.
   {
-    hermes::vm::GCScope gcScope(env_->runtime);
-    auto errHandle = env_->runtime.makeHandle(env_->pendingException);
+    auto errHandle = hermes::vm::Handle<>(&env_->pendingException);
 
     auto msgRes = JSObject::getNamed_RJS(
         hermes::vm::Handle<JSObject>::vmcast(errHandle),
@@ -579,8 +577,7 @@ TEST_F(NapiTestFixture, ThrowTypeErrorSetsTypeError) {
 
   // Verify it has the TypeError prototype chain by checking "name".
   {
-    hermes::vm::GCScope gcScope(env_->runtime);
-    auto errHandle = env_->runtime.makeHandle(env_->pendingException);
+    auto errHandle = hermes::vm::Handle<>(&env_->pendingException);
 
     auto nameRes = JSObject::getNamed_RJS(
         hermes::vm::Handle<JSObject>::vmcast(errHandle),
@@ -609,16 +606,15 @@ TEST_F(NapiTestFixture, ThrowTypeErrorWithCode) {
 
   // Verify the "code" property.
   {
-    hermes::vm::GCScope gcScope(env_->runtime);
-    auto errHandle = env_->runtime.makeHandle(env_->pendingException);
-    auto codeSymRes = env_->runtime.getIdentifierTable().getSymbolHandle(
+    auto errHandle = hermes::vm::Handle<>(&env_->pendingException);
+    auto codeSymRes = env_->runtime.getIdentifierTable().getSymbolID(
         env_->runtime, hermes::vm::ASCIIRef{"code", 4});
     ASSERT_NE(hermes::vm::ExecutionStatus::EXCEPTION, codeSymRes.getStatus());
 
     auto codeRes = JSObject::getNamed_RJS(
         hermes::vm::Handle<JSObject>::vmcast(errHandle),
         env_->runtime,
-        **codeSymRes);
+        *codeSymRes);
     ASSERT_NE(hermes::vm::ExecutionStatus::EXCEPTION, codeRes.getStatus());
 
     auto codeVal = codeRes->get();
@@ -661,8 +657,7 @@ TEST_F(NapiTestFixture, ThrowRangeErrorSetsRangeError) {
 
   // Verify it has the RangeError prototype by checking "name".
   {
-    hermes::vm::GCScope gcScope(env_->runtime);
-    auto errHandle = env_->runtime.makeHandle(env_->pendingException);
+    auto errHandle = hermes::vm::Handle<>(&env_->pendingException);
 
     auto nameRes = JSObject::getNamed_RJS(
         hermes::vm::Handle<JSObject>::vmcast(errHandle),
@@ -691,8 +686,7 @@ TEST_F(NapiTestFixture, ThrowRangeErrorWithCode) {
 
   // Verify both "message" and "code" properties.
   {
-    hermes::vm::GCScope gcScope(env_->runtime);
-    auto errHandle = env_->runtime.makeHandle(env_->pendingException);
+    auto errHandle = hermes::vm::Handle<>(&env_->pendingException);
 
     // Check message.
     auto msgRes = JSObject::getNamed_RJS(
@@ -708,13 +702,13 @@ TEST_F(NapiTestFixture, ThrowRangeErrorWithCode) {
         std::string("range error"), std::string(msgRef.data(), msgRef.size()));
 
     // Check code.
-    auto codeSymRes = env_->runtime.getIdentifierTable().getSymbolHandle(
+    auto codeSymRes = env_->runtime.getIdentifierTable().getSymbolID(
         env_->runtime, hermes::vm::ASCIIRef{"code", 4});
     ASSERT_NE(hermes::vm::ExecutionStatus::EXCEPTION, codeSymRes.getStatus());
     auto codeRes = JSObject::getNamed_RJS(
         hermes::vm::Handle<JSObject>::vmcast(errHandle),
         env_->runtime,
-        **codeSymRes);
+        *codeSymRes);
     ASSERT_NE(hermes::vm::ExecutionStatus::EXCEPTION, codeRes.getStatus());
     auto codeVal = codeRes->get();
     ASSERT_TRUE(codeVal.isString());
@@ -739,16 +733,15 @@ TEST_F(NapiTestFixture, ThrowErrorWithNullCode) {
 
   // Verify the "code" property is undefined (not set).
   {
-    hermes::vm::GCScope gcScope(env_->runtime);
-    auto errHandle = env_->runtime.makeHandle(env_->pendingException);
-    auto codeSymRes = env_->runtime.getIdentifierTable().getSymbolHandle(
+    auto errHandle = hermes::vm::Handle<>(&env_->pendingException);
+    auto codeSymRes = env_->runtime.getIdentifierTable().getSymbolID(
         env_->runtime, hermes::vm::ASCIIRef{"code", 4});
     ASSERT_NE(hermes::vm::ExecutionStatus::EXCEPTION, codeSymRes.getStatus());
 
     auto codeRes = JSObject::getNamed_RJS(
         hermes::vm::Handle<JSObject>::vmcast(errHandle),
         env_->runtime,
-        **codeSymRes);
+        *codeSymRes);
     ASSERT_NE(hermes::vm::ExecutionStatus::EXCEPTION, codeRes.getStatus());
 
     // When code is null, the property should not exist (returns
@@ -783,8 +776,7 @@ TEST_F(NapiTestFixture, ThrowErrorExceptionSurvivesGC) {
 
   // Verify the message survived.
   {
-    hermes::vm::GCScope gcScope(env_->runtime);
-    auto errHandle = env_->runtime.makeHandle(env_->pendingException);
+    auto errHandle = hermes::vm::Handle<>(&env_->pendingException);
 
     auto msgRes = JSObject::getNamed_RJS(
         hermes::vm::Handle<JSObject>::vmcast(errHandle),
@@ -1025,8 +1017,7 @@ static std::string
 getStringProperty(napi_env env, napi_value obj, hermes::vm::SymbolID sym) {
   using namespace hermes::vm;
   auto *phv = reinterpret_cast<PinnedHermesValue *>(obj);
-  GCScope gcScope(env->runtime);
-  auto handle = env->runtime.makeHandle(*phv);
+  hermes::vm::Handle<> handle(phv);
   auto res = JSObject::getNamed_RJS(
       Handle<JSObject>::vmcast(handle), env->runtime, sym);
   assert(res != ExecutionStatus::EXCEPTION);
@@ -1187,11 +1178,10 @@ TEST_F(NapiTestFixture, CreateErrorWithCode) {
 
   // Verify code property.
   {
-    hermes::vm::GCScope gcScope(env_->runtime);
-    auto codeSymRes = env_->runtime.getIdentifierTable().getSymbolHandle(
+    auto codeSymRes = env_->runtime.getIdentifierTable().getSymbolID(
         env_->runtime, hermes::vm::ASCIIRef{"code", 4});
     ASSERT_NE(hermes::vm::ExecutionStatus::EXCEPTION, codeSymRes.getStatus());
-    EXPECT_EQ("ERR_TEST", getStringProperty(env_, error, **codeSymRes));
+    EXPECT_EQ("ERR_TEST", getStringProperty(env_, error, *codeSymRes));
   }
 
   // Should not be pending.
@@ -1212,16 +1202,15 @@ TEST_F(NapiTestFixture, CreateErrorWithNullCode) {
 
   // Verify code property is undefined.
   {
-    hermes::vm::GCScope gcScope(env_->runtime);
-    auto codeSymRes = env_->runtime.getIdentifierTable().getSymbolHandle(
+    auto codeSymRes = env_->runtime.getIdentifierTable().getSymbolID(
         env_->runtime, hermes::vm::ASCIIRef{"code", 4});
     ASSERT_NE(hermes::vm::ExecutionStatus::EXCEPTION, codeSymRes.getStatus());
     auto *phv = reinterpret_cast<hermes::vm::PinnedHermesValue *>(error);
-    auto handle = env_->runtime.makeHandle(*phv);
+    hermes::vm::Handle<> handle(phv);
     auto res = hermes::vm::JSObject::getNamed_RJS(
         hermes::vm::Handle<JSObject>::vmcast(handle),
         env_->runtime,
-        **codeSymRes);
+        *codeSymRes);
     ASSERT_NE(hermes::vm::ExecutionStatus::EXCEPTION, res.getStatus());
     EXPECT_TRUE(res->get().isUndefined());
   }
@@ -1292,11 +1281,10 @@ TEST_F(NapiTestFixture, CreateTypeErrorWithCode) {
 
   // Verify code.
   {
-    hermes::vm::GCScope gcScope(env_->runtime);
-    auto codeSymRes = env_->runtime.getIdentifierTable().getSymbolHandle(
+    auto codeSymRes = env_->runtime.getIdentifierTable().getSymbolID(
         env_->runtime, hermes::vm::ASCIIRef{"code", 4});
     ASSERT_NE(hermes::vm::ExecutionStatus::EXCEPTION, codeSymRes.getStatus());
-    EXPECT_EQ("ERR_TYPE", getStringProperty(env_, error, **codeSymRes));
+    EXPECT_EQ("ERR_TYPE", getStringProperty(env_, error, *codeSymRes));
   }
 
   ASSERT_EQ(napi_ok, napi_close_handle_scope(env_, scope));
@@ -1379,11 +1367,10 @@ TEST_F(NapiTestFixture, CreateRangeErrorWithCode) {
 
   // Verify code.
   {
-    hermes::vm::GCScope gcScope(env_->runtime);
-    auto codeSymRes = env_->runtime.getIdentifierTable().getSymbolHandle(
+    auto codeSymRes = env_->runtime.getIdentifierTable().getSymbolID(
         env_->runtime, hermes::vm::ASCIIRef{"code", 4});
     ASSERT_NE(hermes::vm::ExecutionStatus::EXCEPTION, codeSymRes.getStatus());
-    EXPECT_EQ("ERR_RANGE", getStringProperty(env_, error, **codeSymRes));
+    EXPECT_EQ("ERR_RANGE", getStringProperty(env_, error, *codeSymRes));
   }
 
   ASSERT_EQ(napi_ok, napi_close_handle_scope(env_, scope));
@@ -1434,8 +1421,7 @@ TEST_F(NapiTestFixture, ThrowSyntaxErrorSetsSyntaxError) {
 
   // Verify it has the SyntaxError prototype by checking "name".
   {
-    hermes::vm::GCScope gcScope(env_->runtime);
-    auto errHandle = env_->runtime.makeHandle(env_->pendingException);
+    auto errHandle = hermes::vm::Handle<>(&env_->pendingException);
 
     auto nameRes = JSObject::getNamed_RJS(
         hermes::vm::Handle<JSObject>::vmcast(errHandle),
@@ -1465,16 +1451,15 @@ TEST_F(NapiTestFixture, ThrowSyntaxErrorWithCode) {
 
   // Verify the "code" property.
   {
-    hermes::vm::GCScope gcScope(env_->runtime);
-    auto errHandle = env_->runtime.makeHandle(env_->pendingException);
-    auto codeSymRes = env_->runtime.getIdentifierTable().getSymbolHandle(
+    auto errHandle = hermes::vm::Handle<>(&env_->pendingException);
+    auto codeSymRes = env_->runtime.getIdentifierTable().getSymbolID(
         env_->runtime, hermes::vm::ASCIIRef{"code", 4});
     ASSERT_NE(hermes::vm::ExecutionStatus::EXCEPTION, codeSymRes.getStatus());
 
     auto codeRes = JSObject::getNamed_RJS(
         hermes::vm::Handle<JSObject>::vmcast(errHandle),
         env_->runtime,
-        **codeSymRes);
+        *codeSymRes);
     ASSERT_NE(hermes::vm::ExecutionStatus::EXCEPTION, codeRes.getStatus());
 
     auto codeVal = codeRes->get();
@@ -1566,11 +1551,10 @@ TEST_F(NapiTestFixture, CreateSyntaxErrorWithCode) {
 
   // Verify code.
   {
-    hermes::vm::GCScope gcScope(env_->runtime);
-    auto codeSymRes = env_->runtime.getIdentifierTable().getSymbolHandle(
+    auto codeSymRes = env_->runtime.getIdentifierTable().getSymbolID(
         env_->runtime, hermes::vm::ASCIIRef{"code", 4});
     ASSERT_NE(hermes::vm::ExecutionStatus::EXCEPTION, codeSymRes.getStatus());
-    EXPECT_EQ("ERR_SYNTAX", getStringProperty(env_, error, **codeSymRes));
+    EXPECT_EQ("ERR_SYNTAX", getStringProperty(env_, error, *codeSymRes));
   }
 
   ASSERT_EQ(napi_ok, napi_close_handle_scope(env_, scope));

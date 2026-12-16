@@ -32,11 +32,14 @@ extern "C" bool _sh_initialize_units(SHRuntime *shr, uint32_t count, ...) {
     SHUnitCreator unitCreator = va_arg(ap, SHUnitCreator);
     SHLegacyValue val;
     if (!_sh_unit_init_guarded(shr, unitCreator, &val)) {
-      GCScope gcScope{runtime};
+      struct : public Locals {
+        PinnedValue<> exc;
+      } lv;
+      LocalsRAII lraii{runtime, &lv};
+      lv.exc = HermesValue::fromRaw(val.raw);
       // Make sure stdout catches up to stderr.
       llvh::outs().flush();
-      runtime.printException(
-          llvh::errs(), runtime.makeHandle(HermesValue::fromRaw(val.raw)));
+      runtime.printException(llvh::errs(), lv.exc);
       success = false;
       break;
     }
@@ -51,7 +54,6 @@ extern "C" bool _sh_unit_init_guarded(
     SHUnitCreator unitCreator,
     SHLegacyValue *resOrExc) {
   Runtime &runtime = getRuntime(shr);
-  GCScope gcScope{runtime};
 
   SHLocals locals;
   SHLegacyValue *frame = runtime.getCurrentFrame().ptr();
@@ -114,7 +116,7 @@ extern "C" SHLegacyValue _sh_unit_init(
   // populating it.
   std::fill_n(unit->symbols, unit->num_symbols, SymbolID::EMPTY_ID);
 
-  unit->runtime_ext = new SHUnitExt{};
+  unit->runtime_ext = new SHUnitExt{unit->num_regexps};
 
   // Register the unit with the runtime before it is initialized, because the
   // GC could run in the middle of initialization and the already defined
@@ -204,9 +206,28 @@ void hermes::vm::sh_unit_done(Runtime &runtime, SHUnit *unit) {
 }
 
 size_t hermes::vm::sh_unit_additional_memory_size(const SHUnit *unit) {
-  return sizeof(unit->runtime_ext) +
-      unit->runtime_ext->templateMap.getMemorySize() +
-      unit->runtime_ext->addCacheEntries.capacity_in_bytes();
+  const SHUnitExt *ext = unit->runtime_ext;
+  size_t regExpSize = ext->regExpCache.capacity() * sizeof(ext->regExpCache[0]);
+  for (const auto &entry : ext->regExpCache) {
+    if (entry)
+      regExpSize += entry->mallocSize();
+  }
+  return sizeof(*ext) + ext->templateMap.getMemorySize() +
+      ext->addCacheEntries.capacity_in_bytes() + regExpSize;
+}
+
+llvh::IntrusiveRefCntPtr<RegExpBytecode>
+hermes::vm::sh_unit_get_regexp_bytecode(SHUnit *unit, uint32_t regExpID) {
+  auto &cache = unit->runtime_ext->regExpCache;
+  assert(regExpID < cache.size() && "Invalid regexp id");
+  llvh::IntrusiveRefCntPtr<RegExpBytecode> &entry = cache[regExpID];
+  if (LLVM_UNLIKELY(!entry)) {
+    const SHRegExpTableEntry &te = unit->regexp_table[regExpID];
+    entry = RegExpBytecode::create(
+        {unit->regexp_storage + te.offset, te.length},
+        RegExpBytecode::Ownership::Cached);
+  }
+  return entry;
 }
 
 void hermes::vm::sh_unit_mark_roots(
@@ -232,43 +253,55 @@ void hermes::vm::sh_unit_mark_weak_roots(
     SHUnit *unit,
     WeakRootAcceptor &acceptor,
     bool markLongLived) {
+  // Many of these weak roots are empty. Acceptors ignore empty weak roots, so
+  // skip them here instead of making a virtual call for each of them.
   if (markLongLived) {
     for (auto &prop : llvh::makeMutableArrayRef(
              reinterpret_cast<ReadPropertyCacheEntry *>(unit->read_prop_cache),
              unit->num_read_prop_cache_entries)) {
-      acceptor.acceptWeak(prop.clazz);
-      acceptor.acceptWeak(prop.negMatchClazz);
+      if (prop.clazz)
+        acceptor.acceptWeak(prop.clazz);
+      if (prop.negMatchClazz)
+        acceptor.acceptWeak(prop.negMatchClazz);
     }
     for (auto &prop : llvh::makeMutableArrayRef(
              reinterpret_cast<WritePropertyCacheEntry *>(
                  unit->write_prop_cache),
              unit->num_write_prop_cache_entries)) {
-      acceptor.acceptWeak(prop.clazz);
+      if (prop.clazz)
+        acceptor.acceptWeak(prop.clazz);
     }
     for (auto &prop : llvh::makeMutableArrayRef(
              reinterpret_cast<PrivateNameCacheEntry *>(
                  unit->private_name_cache),
              unit->num_private_name_cache_entries)) {
-      acceptor.acceptWeak(prop.clazz);
-      acceptor.acceptWeakSym(prop.nameVal);
+      if (prop.clazz)
+        acceptor.acceptWeak(prop.clazz);
+      if (!prop.nameVal.isInvalid())
+        acceptor.acceptWeakSym(prop.nameVal);
     }
 
     for (auto &entry : llvh::makeMutableArrayRef(
              reinterpret_cast<WeakRootBase *>(unit->object_literal_class_cache),
              unit->obj_shape_table_count)) {
-      acceptor.acceptWeak(entry);
+      if (entry)
+        acceptor.acceptWeak(entry);
     }
   }
 
   if (markLongLived) {
     for (auto &entry : unit->runtime_ext->addCacheEntries) {
-      acceptor.acceptWeak(entry.startClazz);
-      acceptor.acceptWeak(entry.resultClazz);
-      acceptor.acceptWeak(entry.parent);
+      if (entry.startClazz)
+        acceptor.acceptWeak(entry.startClazz);
+      if (entry.resultClazz)
+        acceptor.acceptWeak(entry.resultClazz);
+      if (entry.parent)
+        acceptor.acceptWeak(entry.parent);
     }
   } else {
     for (auto &entry : unit->runtime_ext->addCacheEntries) {
-      acceptor.acceptWeak(entry.parent);
+      if (entry.parent)
+        acceptor.acceptWeak(entry.parent);
     }
   }
 }
@@ -296,7 +329,12 @@ extern "C" SHLegacyValue _sh_get_template_object(
   va_start(args, argCount);
 
   CallResult<HermesValue> result = [&]() -> CallResult<HermesValue> {
-    GCScope gcScope{runtime};
+    struct : public Locals {
+      PinnedValue<JSObject> rawObj;
+      PinnedValue<JSObject> templateObj;
+      PinnedValue<> idx;
+    } lv;
+    LocalsRAII lraii{runtime, &lv};
 
     // Try finding the template object in the template object cache.
     // _sh_find_cached_template_object returns nullptr if cache entry hasn't
@@ -317,29 +355,26 @@ extern "C" SHLegacyValue _sh_get_template_object(
     if (LLVM_UNLIKELY(arrRes == ExecutionStatus::EXCEPTION)) {
       return ExecutionStatus::EXCEPTION;
     }
-    Handle<JSObject> rawObj = runtime.makeHandle(std::move(*arrRes));
+    lv.rawObj = std::move(*arrRes);
     auto arrRes2 = JSArray::create(runtime, count, 0);
     if (LLVM_UNLIKELY(arrRes2 == ExecutionStatus::EXCEPTION)) {
       return ExecutionStatus::EXCEPTION;
     }
-    Handle<JSObject> templateObj = runtime.makeHandle(std::move(*arrRes2));
+    lv.templateObj = std::move(*arrRes2);
 
     // Set cooked and raw strings as elements in template object and raw object,
     // respectively.
     DefinePropertyFlags dpf = DefinePropertyFlags::getDefaultNewPropertyFlags();
     dpf.writable = 0;
     dpf.configurable = 0;
-    MutableHandle<> idx{runtime};
-    auto marker = gcScope.createMarker();
     for (uint32_t i = 0; i < count; ++i) {
-      gcScope.flushToMarker(marker);
-      idx = HermesValue::encodeTrustedNumberValue(i);
+      lv.idx = HermesValue::encodeTrustedNumberValue(i);
 
       const SHLegacyValue *rawLegacyValue = va_arg(args, const SHLegacyValue *);
       Handle<> value{toPHV(rawLegacyValue)};
 
       auto putRes = JSObject::defineOwnComputedPrimitive(
-          rawObj, runtime, idx, dpf, value);
+          lv.rawObj, runtime, lv.idx, dpf, value);
       assert(
           putRes != ExecutionStatus::EXCEPTION && *putRes &&
           "Failed to set raw value to raw object.");
@@ -347,7 +382,7 @@ extern "C" SHLegacyValue _sh_get_template_object(
       if (dup) {
         // Cooked value is the same as the raw value.
         putRes = JSObject::defineOwnComputedPrimitive(
-            templateObj, runtime, idx, dpf, value);
+            lv.templateObj, runtime, lv.idx, dpf, value);
         assert(
             putRes != ExecutionStatus::EXCEPTION && *putRes &&
             "Failed to set cooked value to template object.");
@@ -355,14 +390,13 @@ extern "C" SHLegacyValue _sh_get_template_object(
     }
     if (!dup) {
       for (uint32_t i = 0; i < count; ++i) {
-        gcScope.flushToMarker(marker);
-        idx = HermesValue::encodeTrustedNumberValue(i);
+        lv.idx = HermesValue::encodeTrustedNumberValue(i);
 
         const SHLegacyValue *cookedLegacyValue =
             va_arg(args, const SHLegacyValue *);
         Handle<> value{toPHV(cookedLegacyValue)};
         auto putRes = JSObject::defineOwnComputedPrimitive(
-            templateObj, runtime, idx, dpf, value);
+            lv.templateObj, runtime, lv.idx, dpf, value);
         (void)putRes;
         assert(
             putRes != ExecutionStatus::EXCEPTION && *putRes &&
@@ -371,15 +405,15 @@ extern "C" SHLegacyValue _sh_get_template_object(
     }
 
     if (LLVM_UNLIKELY(
-            setTemplateObjectProps(runtime, templateObj, rawObj) ==
+            setTemplateObjectProps(runtime, lv.templateObj, lv.rawObj) ==
             ExecutionStatus::EXCEPTION))
       return ExecutionStatus::EXCEPTION;
 
     // Cache the template object.
     _sh_cache_template_object(
-        unit, templateObjID, templateObj.getHermesValue());
+        unit, templateObjID, lv.templateObj.getHermesValue());
 
-    return templateObj.getHermesValue();
+    return lv.templateObj.getHermesValue();
   }();
 
   va_end(args);

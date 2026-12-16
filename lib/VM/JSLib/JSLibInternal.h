@@ -322,6 +322,20 @@ advanceStringIndex(const StringPrimitive *S, uint64_t index, bool unicode);
 /// \return the global Array constructor.
 HermesValue createArrayConstructor(Runtime &runtime);
 
+/// Copy the elements of \p src, an array of length \p len, into \p dest, and
+/// set the length of \p dest to \p len. Holes become undefined, which is what
+/// reading them from \p src returns, since arrayFastPathCheck ensured that the
+/// prototype chain has no indexed properties in bounds.
+/// \pre \p src passes arrayFastPathCheck with length \p len.
+/// \pre \p dest is a new empty array from JSArray::create.
+/// \pre \p dest has capacity for at least \p len elements, since the copy
+///   does not grow its storage.
+void arrayFastPathCopy(
+    Runtime &runtime,
+    Handle<JSArray> dest,
+    Handle<JSArray> src,
+    uint32_t len);
+
 HermesValue createArrayBufferConstructor(Runtime &runtime);
 
 HermesValue createDataViewConstructor(Runtime &runtime);
@@ -423,29 +437,27 @@ CallResult<HermesValue> addEntriesFromIterable(
     Handle<> iterable,
     llvh::Optional<Handle<Callable>> method,
     AdderCB adder) {
-  GCScope gcScope{runtime};
   // 2. Assert: iterable is present, and is neither undefined nor null.
   assert(
       !iterable->isUndefined() && !iterable->isNull() &&
       "iterable cannot be undefined or null");
+  struct : public Locals {
+    PinnedValue<JSObject> nextItem;
+    PinnedValue<> key;
+    PinnedValue<> value;
+    CheckedIteratorRecordStorage iterStorage;
+  } lv;
+  LocalsRAII lraii(runtime, &lv);
   // 3. Let iteratorRecord be ? GetIterator(iterable).
   CallResult<CheckedIteratorRecord> iterRes =
-      getCheckedIterator(runtime, iterable, method);
+      getCheckedIterator(runtime, iterable, lv.iterStorage, method);
   if (LLVM_UNLIKELY(iterRes == ExecutionStatus::EXCEPTION)) {
     return ExecutionStatus::EXCEPTION;
   }
   auto iteratorRecord = *iterRes;
 
-  struct : public Locals {
-    PinnedValue<JSObject> nextItem;
-    PinnedValue<> key;
-    PinnedValue<> value;
-  } lv;
-  LocalsRAII lraii(runtime, &lv);
-  auto marker = gcScope.createMarker();
-
   // 4. Repeat,
-  for (;; gcScope.flushToMarker(marker)) {
+  for (;;) {
     // a. Let next be ? IteratorStep(iteratorRecord).
     auto nextRes = iteratorStep(runtime, iteratorRecord);
     if (LLVM_UNLIKELY(nextRes == ExecutionStatus::EXCEPTION)) {
@@ -456,8 +468,7 @@ CallResult<HermesValue> addEntriesFromIterable(
       return target.getHermesValue();
     }
     // c. Let nextItem be ? IteratorValue(next).
-    lv.nextItem.template castAndSetHermesValue<JSObject>(
-        nextRes->getHermesValue());
+    lv.nextItem = std::move(*nextRes);
     auto nextItemRes = JSObject::getNamed_RJS(
         lv.nextItem, runtime, Predefined::getSymbolID(Predefined::value));
     if (LLVM_UNLIKELY(nextItemRes == ExecutionStatus::EXCEPTION)) {

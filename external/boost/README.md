@@ -13,3 +13,12 @@ bz2.
 7. Rename the `boost` namespace to `hoost` using a preprocessor define.
 8. Rename the `xxx_fcontext()` globals to have a `hoost_` prefix.
 9. Change the include path from `boost/` to `hoost/`.
+10. Add a BTI landing pad (`hint #34`) at each `hoost_*_fcontext` entry and a
+    `GNU_PROPERTY_AARCH64_FEATURE_1_BTI` note to the AArch64 ELF assembly
+    (`*_arm64_aapcs_elf_gas.S`), both only when `__ARM_FEATURE_BTI_DEFAULT` is
+    set (`-mbranch-protection=bti` or `standard`).
+11. Build `fiber_entry()` in `hoost/context/fiber_fcontext.hpp` without
+    return address signing when `__ARM_FEATURE_PAC_DEFAULT` is set, keeping its
+    BTI landing pad. It never returns, so the signed return address protects
+    nothing, and its check can fail if the fiber exits under a different PAC
+    key than it started with (SIGILL / ILL_ILLOPN on CPUs with FEAT_FPAC).

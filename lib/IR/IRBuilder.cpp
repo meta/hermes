@@ -904,6 +904,12 @@ IRBuilder::createBinaryOperatorInst(Value *left, Value *right, ValueKind kind) {
   return BOI;
 }
 
+ImulInst *IRBuilder::createImulInst(Value *left, Value *right) {
+  auto *II = new ImulInst(left, right);
+  insert(II);
+  return II;
+}
+
 SwitchInst *IRBuilder::createSwitchInst(
     Value *input,
     BasicBlock *defaultBlock,
@@ -1351,6 +1357,9 @@ FastArrayLengthInst *IRBuilder::createFastArrayLengthInst(Value *array) {
 }
 
 LoadParentNoTrapsInst *IRBuilder::createLoadParentNoTrapsInst(Value *object) {
+  assert(
+      getTypeContext().isSubsetOf(object->getType(), Type::createObject()) &&
+      "object input must be of type object");
   auto *inst = new LoadParentNoTrapsInst(object);
   insert(inst);
   return inst;

@@ -147,8 +147,8 @@ function switch_neg(x) {
 // CHECK-NEXT:  {r0}      %3 = LIRLoadConstInst (:string) "multicase": string
 // CHECK-NEXT:                 ReturnInst {r0} %3: string
 // CHECK-NEXT:%BB3:
-// CHECK-NEXT:  {r0}      %5 = LIRLoadConstInst (:string) "fall": string
-// CHECK-NEXT:  {r1}      %6 = MovInst (:string) {r0} %5: string
+// CHECK-NEXT:  {r1}      %5 = LIRLoadConstInst (:string) "fall": string
+// CHECK-NEXT:  {r1}      %6 = MovInst (:string) {r1} %5: string
 // CHECK-NEXT:                 BranchInst %BB4
 // CHECK-NEXT:%BB4:
 // CHECK-NEXT:  {r1}      %8 = PhiInst (:string) {r1} %6: string, %BB3, {r1} %16: string, %BB6

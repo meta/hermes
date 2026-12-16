@@ -33,6 +33,10 @@ class ArrayImpl : public JSObject {
   GCPointer<StorageType> indexedStorage_;
 
   friend void ArrayImplBuildMeta(const GCCell *cell, Metadata::Builder &mb);
+  /// The x86-64 JIT emits an inline fast array element store that reads the
+  /// three fields above directly; RuntimeOffsets is where their offsets are
+  /// derived with offsetof().
+  friend struct RuntimeOffsets;
 
  public:
   static bool classof(const GCCell *cell) {
@@ -153,11 +157,6 @@ class ArrayImpl : public JSObject {
     index -= beginIndex_;
     return index < elemCount_ ? getIndexedStorageUnsafe(runtime)->at(index)
                               : SmallHermesValue::encodeEmptyValue();
-  }
-
-  /// Return the value at index \p index.
-  Handle<> handleAt(Runtime &runtime, size_type index) const {
-    return runtime.makeHandle(at(runtime, index).unboxToHV(runtime));
   }
 
   /// Get a pointer to the indexed storage for this array. The returned value
@@ -403,11 +402,14 @@ class JSArray final : public ArrayImpl {
       uint32_t newValue,
       PropOpFlags opFlags = PropOpFlags{}) {
     // TODO: optimize this now that we know the index of the property slot.
+    // A number is not a heap pointer, so a stack slot needs no rooting.
+    PinnedHermesValue newValueHV{
+        HermesValue::encodeTrustedNumberValue(newValue)};
     return putNamed_RJS(
         selfHandle,
         runtime,
         Predefined::getSymbolID(Predefined::length),
-        runtime.makeHandle(HermesValue::encodeTrustedNumberValue(newValue)),
+        Handle<>(&newValueHV),
         opFlags);
   }
 
