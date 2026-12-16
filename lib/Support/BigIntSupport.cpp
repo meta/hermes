@@ -1745,123 +1745,283 @@ static uint32_t getResultSize(ImmutableBigIntRef lhs, ImmutableBigIntRef rhs) {
   return std::max(lhs.numDigits, rhs.numDigits) + 1;
 }
 
-static OperationStatus compute(
-    MutableBigIntRef quoc,
-    MutableBigIntRef rem,
-    ImmutableBigIntRef lhs,
-    ImmutableBigIntRef rhs) {
-  assert(
-      ((quoc.digits != nullptr) != (rem.digits != nullptr)) &&
-      "untested -- calling with both or neither quoc and rem");
+/// The division routines below operate on the operands' magnitudes, split into
+/// 32-bit "half digits". That way every partial dividend and partial product
+/// fits in a uint64_t, so the code needs neither a 128-bit integer type nor a
+/// 128-by-64-bit division, which aren't available on every platform Hermes
+/// targets (e.g., MSVC, 32-bit ARM).
+using HalfDigit = uint32_t;
 
-  const uint32_t resultSize = divideResultSize(lhs, rhs);
-  // set quoc's and rem's numDigits if their digits buffer is nullptr, which
-  // allows querying either for determining the result size.
-  if (quoc.digits == nullptr) {
-    quoc.numDigits = resultSize;
-  } else {
-    rem.numDigits = resultSize;
+/// Number of bits in a HalfDigit.
+static constexpr uint32_t HalfDigitSizeInBits = 32;
+
+/// Number of HalfDigits in a BigIntDigitType.
+static constexpr uint32_t HalfDigitsPerDigit =
+    BigIntDigitSizeInBits / HalfDigitSizeInBits;
+
+static_assert(
+    HalfDigitsPerDigit == 2,
+    "the code below assumes a BigIntDigitType holds 2 HalfDigits");
+
+/// Writes the magnitude of \p src (i.e., -src if \p isSrcNegative, src
+/// otherwise) to \p dst, in little-endian HalfDigit order. \p dst must have
+/// room for src.numDigits * HalfDigitsPerDigit HalfDigits. The magnitude of a
+/// negative canonical bigint always fits in the same number of digits (e.g.,
+/// the magnitude of the 1-digit -2n**63n is the unsigned 1-digit 2n**63n).
+///
+/// \return the number of significant HalfDigits in \p dst (i.e., not counting
+/// leading zeros).
+static uint32_t
+loadMagnitude(HalfDigit *dst, ImmutableBigIntRef src, bool isSrcNegative) {
+  // -src == ~src + 1, so the +1 is propagated as a carry while the digits are
+  // copied.
+  bool carry = isSrcNegative;
+  for (uint32_t i = 0; i < src.numDigits; ++i) {
+    BigIntDigitType digit = src.digits[i];
+    if (isSrcNegative) {
+      digit = ~digit + carry;
+      carry = carry && digit == 0;
+    }
+    dst[HalfDigitsPerDigit * i] = static_cast<HalfDigit>(digit);
+    dst[HalfDigitsPerDigit * i + 1] =
+        static_cast<HalfDigit>(digit >> HalfDigitSizeInBits);
   }
 
-  // Ensure quoc is large enough; rem is the same size.
-  if (quoc.numDigits < resultSize) {
+  uint32_t len = src.numDigits * HalfDigitsPerDigit;
+  while (len > 0 && dst[len - 1] == 0) {
+    --len;
+  }
+  return len;
+}
+
+/// Divides the \p uLen HalfDigit number \p u by the single HalfDigit \p v,
+/// writing the uLen HalfDigit quotient to \p q.
+///
+/// \return the remainder.
+static HalfDigit divideByHalfDigit(
+    HalfDigit *q,
+    const HalfDigit *u,
+    uint32_t uLen,
+    HalfDigit v) {
+  assert(v != 0 && "division by zero");
+  uint64_t rem = 0;
+  for (uint32_t i = uLen; i-- > 0;) {
+    const uint64_t partial = (rem << HalfDigitSizeInBits) | u[i];
+    q[i] = static_cast<HalfDigit>(partial / v);
+    rem = partial % v;
+  }
+  return static_cast<HalfDigit>(rem);
+}
+
+/// Divides the \p uLen HalfDigit number \p u by the \p vLen HalfDigit number
+/// \p v using Knuth's Algorithm D (The Art of Computer Programming, Vol. 2,
+/// Section 4.3.1), writing the (uLen - vLen + 1) HalfDigit quotient to \p q.
+///
+/// Requires uLen >= vLen >= 2, and v[vLen - 1] != 0. \p u must have room for
+/// uLen + 1 HalfDigits. Both \p u and \p v are clobbered: on return, the
+/// remainder is in u[0, vLen).
+static void knuthDivide(
+    HalfDigit *q,
+    HalfDigit *u,
+    HalfDigit *v,
+    uint32_t uLen,
+    uint32_t vLen) {
+  assert(uLen >= vLen && vLen >= 2 && "invalid operand lengths");
+  assert(v[vLen - 1] != 0 && "v's most significant HalfDigit is zero");
+
+  constexpr uint64_t HalfDigitMax = std::numeric_limits<HalfDigit>::max();
+
+  // D1. [Normalize.] Shift u and v left so that v's most significant bit is
+  // set, which ensures the quotient digit estimate in D3 is at most 2 too
+  // large. u grows by one HalfDigit.
+  const uint32_t shift = llvh::countLeadingZeros(v[vLen - 1]);
+  if (shift != 0) {
+    const uint32_t rshift = HalfDigitSizeInBits - shift;
+    for (uint32_t i = vLen - 1; i > 0; --i) {
+      v[i] = (v[i] << shift) | (v[i - 1] >> rshift);
+    }
+    v[0] <<= shift;
+    u[uLen] = u[uLen - 1] >> rshift;
+    for (uint32_t i = uLen - 1; i > 0; --i) {
+      u[i] = (u[i] << shift) | (u[i - 1] >> rshift);
+    }
+    u[0] <<= shift;
+  } else {
+    u[uLen] = 0;
+  }
+
+  const uint64_t vTop = v[vLen - 1];
+  const uint64_t vNext = v[vLen - 2];
+
+  // D2. [Initialize j.] Loop over the quotient digits, most significant first.
+  for (uint32_t j = uLen - vLen + 1; j-- > 0;) {
+    // D3. [Calculate qhat.] Estimate the quotient digit from the top two
+    // HalfDigits of the current partial remainder, then refine the estimate
+    // using the next HalfDigit; afterwards, qhat is either exact or 1 too
+    // large.
+    const uint64_t partial =
+        (static_cast<uint64_t>(u[j + vLen]) << HalfDigitSizeInBits) |
+        u[j + vLen - 1];
+    uint64_t qhat = partial / vTop;
+    uint64_t rhat = partial % vTop;
+    while (qhat > HalfDigitMax ||
+           qhat * vNext > ((rhat << HalfDigitSizeInBits) | u[j + vLen - 2])) {
+      --qhat;
+      rhat += vTop;
+      if (rhat > HalfDigitMax) {
+        break;
+      }
+    }
+
+    // D4. [Multiply and subtract.] u[j, j + vLen] -= qhat * v. borrow is at
+    // most 2**32, so qhat * v[i] + borrow fits in a uint64_t.
+    uint64_t borrow = 0;
+    for (uint32_t i = 0; i < vLen; ++i) {
+      const uint64_t product = qhat * v[i] + borrow;
+      const HalfDigit productLow = static_cast<HalfDigit>(product);
+      const HalfDigit ui = u[i + j];
+      u[i + j] = ui - productLow;
+      borrow = (product >> HalfDigitSizeInBits) + (ui < productLow);
+    }
+    const HalfDigit uTop = u[j + vLen];
+    u[j + vLen] = uTop - static_cast<HalfDigit>(borrow);
+
+    // D5. [Test remainder.] / D6. [Add back.] If the subtraction went
+    // negative, qhat was 1 too large: decrement it and add v back. This is
+    // rare (probability ~2/2**32 for random inputs).
+    if (LLVM_UNLIKELY(uTop < borrow)) {
+      --qhat;
+      uint64_t carry = 0;
+      for (uint32_t i = 0; i < vLen; ++i) {
+        const uint64_t sum = static_cast<uint64_t>(u[i + j]) + v[i] + carry;
+        u[i + j] = static_cast<HalfDigit>(sum);
+        carry = sum >> HalfDigitSizeInBits;
+      }
+      // Discard the final carry: it cancels the borrow out of u[j + vLen].
+      u[j + vLen] += static_cast<HalfDigit>(carry);
+    }
+
+    q[j] = static_cast<HalfDigit>(qhat);
+  }
+
+  // D8. [Unnormalize.] The remainder is u[0, vLen) >> shift; u[vLen] is zero.
+  if (shift != 0) {
+    const uint32_t lshift = HalfDigitSizeInBits - shift;
+    for (uint32_t i = 0; i < vLen; ++i) {
+      u[i] = (u[i] >> shift) | (u[i + 1] << lshift);
+    }
+  }
+}
+
+/// Which result div_rem::compute should produce.
+enum class Result { Quotient, Remainder };
+
+/// Computes \p dst = \p lhs / \p rhs (if \p result is Result::Quotient) or
+/// \p dst = \p lhs % \p rhs (if \p result is Result::Remainder). The quotient
+/// is truncated towards zero, and the remainder has the sign of \p lhs, as per
+/// https://tc39.es/ecma262/#sec-numeric-types-bigint-divide and
+/// https://tc39.es/ecma262/#sec-numeric-types-bigint-remainder.
+static OperationStatus compute(
+    MutableBigIntRef dst,
+    ImmutableBigIntRef lhs,
+    ImmutableBigIntRef rhs,
+    Result result) {
+  const uint32_t resultSize = getResultSize(lhs, rhs);
+  if (dst.numDigits < resultSize) {
     return OperationStatus::DEST_TOO_SMALL;
   }
-
-  // make sure to drop any extraneous digits.
-  quoc.numDigits = resultSize;
-  rem.numDigits = resultSize;
 
   // Signal division by zero.
   if (compare(rhs, 0) == 0) {
     return OperationStatus::DIVISION_BY_ZERO;
   }
 
-  // tcDivide operates on unsigned number, so just like multiply, the operands
-  // must be negated (and the result as well, if appropriate) if they are
-  // negative.
   const bool isLhsNegative = isNegative(lhs);
   const bool isRhsNegative = isNegative(rhs);
 
-  // If rhs has fewer digits than quoc/rem it must be resized.
-  const bool needToResizeRhs = rhs.numDigits < resultSize;
+  // Temporary storage for the magnitudes of lhs (plus one HalfDigit for
+  // knuthDivide's normalization) and rhs, and for the quotient, which has at
+  // most as many HalfDigits as |lhs|. The inline capacity covers operands of
+  // up to 256 bits without allocating.
+  const uint32_t lhsHalves = lhs.numDigits * HalfDigitsPerDigit;
+  const uint32_t rhsHalves = rhs.numDigits * HalfDigitsPerDigit;
+  llvh::SmallVector<HalfDigit, 32> tmp(lhsHalves + 1 + rhsHalves + lhsHalves);
+  HalfDigit *u = tmp.data();
+  HalfDigit *v = u + lhsHalves + 1;
+  HalfDigit *q = v + rhsHalves;
 
-  // Figure out which temporary buffers are needed -- this determines how much
-  // temporary storage will be allocated for the division.
-  const bool needTmpQuoc = quoc.digits == nullptr;
-  const bool needTmpRem = rem.digits == nullptr;
-  const bool needTmpRhs = isRhsNegative || needToResizeRhs;
+  const uint32_t uLen = loadMagnitude(u, lhs, isLhsNegative);
+  const uint32_t vLen = loadMagnitude(v, rhs, isRhsNegative);
+  assert(vLen > 0 && "rhs is zero");
 
-  uint32_t tmpStorageSizeScratch = resultSize;
-  uint32_t tmpStorageSizeQuoc = needTmpQuoc ? resultSize : 0;
-  uint32_t tmpStorageSizeRem = needTmpRem ? resultSize : 0;
-  uint32_t tmpStorageSizeRhs = needTmpRhs ? resultSize : 0;
+  // The magnitude of the result, in HalfDigits.
+  const HalfDigit *res;
+  uint32_t resLen;
 
-  const uint32_t tmpStorageSize = tmpStorageSizeScratch + tmpStorageSizeQuoc +
-      tmpStorageSizeRem + tmpStorageSizeRhs;
-
-  TmpStorage tmpStorage(tmpStorageSize);
-
-  BigIntDigitType *scratch = tmpStorage.requestNumDigits(tmpStorageSizeScratch);
-
-  if (needTmpQuoc) {
-    assert(quoc.numDigits == tmpStorageSizeQuoc);
-    quoc.digits = tmpStorage.requestNumDigits(tmpStorageSizeQuoc);
+  if (uLen < vLen) {
+    // |lhs| < |rhs|, thus the quotient is 0 and the remainder is lhs.
+    res = u;
+    resLen = result == Result::Quotient ? 0 : uLen;
+  } else if (uLen <= HalfDigitsPerDigit) {
+    // Both magnitudes fit in a uint64_t, which is the common case.
+    // loadMagnitude wrote (at least) 2 HalfDigits to both u and v, and u has
+    // room for at least 3.
+    const uint64_t a = (static_cast<uint64_t>(u[1]) << HalfDigitSizeInBits) |
+        static_cast<uint64_t>(u[0]);
+    const uint64_t b = (static_cast<uint64_t>(v[1]) << HalfDigitSizeInBits) |
+        static_cast<uint64_t>(v[0]);
+    const uint64_t r = result == Result::Quotient ? a / b : a % b;
+    u[0] = static_cast<HalfDigit>(r);
+    u[1] = static_cast<HalfDigit>(r >> HalfDigitSizeInBits);
+    res = u;
+    resLen = HalfDigitsPerDigit;
+  } else if (vLen == 1) {
+    const HalfDigit rem = divideByHalfDigit(q, u, uLen, v[0]);
+    if (result == Result::Quotient) {
+      res = q;
+      resLen = uLen;
+    } else {
+      u[0] = rem;
+      res = u;
+      resLen = 1;
+    }
   } else {
-    assert(rem.numDigits == tmpStorageSizeRem);
-    rem.digits = tmpStorage.requestNumDigits(tmpStorageSizeRem);
-  }
-
-  if (needTmpRhs) {
-    MutableBigIntRef tmpRhs{
-        tmpStorage.requestNumDigits(tmpStorageSizeRhs), tmpStorageSizeRhs};
-    auto res = initNonCanonicalWithReadOnlyBigInt(tmpRhs, rhs);
-    assert(res == OperationStatus::RETURNED && "temporary array is too small");
-    (void)res;
-    if (isRhsNegative) {
-      llvh::APInt::tcNegate(tmpRhs.digits, tmpRhs.numDigits);
+    knuthDivide(q, u, v, uLen, vLen);
+    if (result == Result::Quotient) {
+      res = q;
+      resLen = uLen - vLen + 1;
+    } else {
+      res = u;
+      resLen = vLen;
     }
-    rhs = ImmutableBigIntRef{tmpRhs.digits, tmpRhs.numDigits};
   }
 
-  // tcDivide is in-place (i.e. quoc is lhs), so division will be expressed as
-  //
-  // quoc = signExt(lhs)
-  // quoc, rem, scratch /= signExt(rhs)
-  auto res = initNonCanonicalWithReadOnlyBigInt(quoc, lhs);
-  assert(res == OperationStatus::RETURNED && "quoc array is too small");
-  (void)res;
-
-  // lhs can't be modified, but it has been sign-extended into quoc; thus, if
-  // lhs < 0 negate quoc.
-  if (isLhsNegative) {
-    llvh::APInt::tcNegate(quoc.digits, quoc.numDigits);
+  // Pack the result's magnitude into dst. The quotient's magnitude is at most
+  // |lhs|, and the remainder's is less than |rhs|; either fits in
+  // resultSize - 1 digits, leaving the most significant digit zero so that the
+  // result can be negated below.
+  assert(
+      resLen <= (resultSize - 1) * HalfDigitsPerDigit &&
+      "result doesn't fit in dst");
+  dst.numDigits = resultSize;
+  for (uint32_t i = 0; i < resultSize; ++i) {
+    const uint32_t lo = HalfDigitsPerDigit * i;
+    const uint32_t hi = lo + 1;
+    const BigIntDigitType loBits = lo < resLen ? res[lo] : 0;
+    const BigIntDigitType hiBits = hi < resLen ? res[hi] : 0;
+    dst.digits[i] = (hiBits << HalfDigitSizeInBits) | loBits;
   }
 
-  llvh::APInt::tcDivide(
-      quoc.digits, rhs.digits, rem.digits, scratch, resultSize);
-
-  // post-process quoc if no space was allocated for it in the temporary storage
-  // -- i.e., the caller wants the quoc.
-  if (!needTmpQuoc) {
-    // quoc must be negated if lhs' and rhs' signs don't match.
-    const bool negateQuoc = isLhsNegative != isRhsNegative;
-    if (negateQuoc) {
-      llvh::APInt::tcNegate(quoc.digits, quoc.numDigits);
-    }
-    ensureCanonicalResult(quoc);
+  // The quotient is negative if the operands' signs differ, and the remainder
+  // has the sign of lhs.
+  const bool negateResult = result == Result::Quotient
+      ? isLhsNegative != isRhsNegative
+      : isLhsNegative;
+  if (negateResult) {
+    llvh::APInt::tcNegate(dst.digits, dst.numDigits);
   }
 
-  // post-process rem if no space was allocated for it in the temporary storage
-  // -- i.e., the caller wants the rem.
-  if (!needTmpRem) {
-    // rem must be negated if lhs is negative.
-    if (isLhsNegative) {
-      llvh::APInt::tcNegate(rem.digits, rem.numDigits);
-    }
-    ensureCanonicalResult(rem);
-  }
-
+  ensureCanonicalResult(dst);
   return OperationStatus::RETURNED;
 }
 } // namespace div_rem
@@ -1873,9 +2033,7 @@ uint32_t divideResultSize(ImmutableBigIntRef lhs, ImmutableBigIntRef rhs) {
 
 OperationStatus
 divide(MutableBigIntRef dst, ImmutableBigIntRef lhs, ImmutableBigIntRef rhs) {
-  uint32_t numRemDigits = 0;
-  MutableBigIntRef nullRem{nullptr, numRemDigits};
-  return div_rem::compute(dst, nullRem, lhs, rhs);
+  return div_rem::compute(dst, lhs, rhs, div_rem::Result::Quotient);
 }
 
 uint32_t remainderResultSize(ImmutableBigIntRef lhs, ImmutableBigIntRef rhs) {
@@ -1886,9 +2044,7 @@ OperationStatus remainder(
     MutableBigIntRef dst,
     ImmutableBigIntRef lhs,
     ImmutableBigIntRef rhs) {
-  uint32_t numQuocDigits = 0;
-  MutableBigIntRef nullQuoc{nullptr, numQuocDigits};
-  return div_rem::compute(nullQuoc, dst, lhs, rhs);
+  return div_rem::compute(dst, lhs, rhs, div_rem::Result::Remainder);
 }
 
 namespace {
