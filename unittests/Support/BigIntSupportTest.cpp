@@ -13,6 +13,7 @@
 #include "llvh/ADT/Optional.h"
 #include "llvh/ADT/bit.h"
 
+#include <algorithm>
 #include <limits>
 #include <random>
 #include <sstream>
@@ -713,13 +714,15 @@ ImmutableBigIntRef toRef(const Digits &d) {
 }
 
 /// \return the canonical form of the two's complement digits \p d.
-Digits canonicalize(Digits d) {
+Digits canonicalize(const Digits &input) {
+  // initWithBytes memcpys, so the source must not alias the destination.
+  Digits d(input.size());
   uint32_t numDigits = d.size();
   auto res = initWithBytes(
       MutableBigIntRef{d.data(), numDigits},
       llvh::makeArrayRef(
-          reinterpret_cast<const uint8_t *>(d.data()),
-          d.size() * BigIntDigitSizeInBytes));
+          reinterpret_cast<const uint8_t *>(input.data()),
+          input.size() * BigIntDigitSizeInBytes));
   EXPECT_EQ(res, OperationStatus::RETURNED);
   d.resize(numDigits);
   return d;
@@ -792,8 +795,10 @@ void checkDivideAndRemainder(const Digits &lhs, const Digits &rhs) {
   EXPECT_EQ(rem, expectedRemainder) << describeOperands(lhs, rhs);
 
   // lhs == quotient * rhs + remainder.
-  Digits product(multiplyResultSize(toRef(quotient), toRef(rhs)));
-  uint32_t productSize = product.size();
+  // Keep one backing digit so a zero-sized product doesn't pass a null
+  // pointer to memcpy in add.
+  uint32_t productSize = multiplyResultSize(toRef(quotient), toRef(rhs));
+  Digits product(std::max<uint32_t>(1, productSize));
   ASSERT_EQ(
       multiply(
           MutableBigIntRef{product.data(), productSize},
