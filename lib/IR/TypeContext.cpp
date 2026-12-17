@@ -11,7 +11,9 @@
 #include "hermes/IR/IR.h"
 #include "hermes/Platform/Unicode/CharacterProperties.h"
 
+#include "llvh/ADT/DenseSet.h"
 #include "llvh/ADT/STLExtras.h"
+#include "llvh/ADT/SmallString.h"
 #include "llvh/Support/MathExtras.h"
 #include "llvh/Support/raw_ostream.h"
 
@@ -889,10 +891,61 @@ TypeKind TypeContext::getFirstKind(Type t) const {
   return entries_[arms[0].id_].kind;
 }
 
-void TypeContext::printLeaf(
+/// The state of one call to TypeContext::print(). print() walks the type
+/// twice in the same order: the first walk finds the types reached again
+/// after their first occurrence has finished printing (reused), and the
+/// second labels them and prints references to them. A type without such
+/// sharing needs only the first walk, whose output is then kept.
+class TypeContext::PrintState {
+ public:
+  /// The ids of the structural types (arrays, functions, tuples and exact
+  /// objects) whose payload is currently being printed, and of the
+  /// signatures that FunctionCode types are printing, outermost first. Used
+  /// to print back-references.
+  llvh::SmallVector<uint32_t, 8> enclosing{};
+  /// The ids of the types whose first occurrence has started printing.
+  llvh::DenseSet<uint32_t> started{};
+  /// The ids of the types whose first occurrence has finished printing.
+  llvh::DenseSet<uint32_t> finished{};
+  /// The ids of the types reached again after their first occurrence has
+  /// finished printing. Filled by the first walk, read by the second.
+  llvh::DenseSet<uint32_t> reused{};
+  /// The label number of each labeled type printed so far by the second
+  /// walk.
+  llvh::DenseMap<uint32_t, unsigned> labels{};
+  /// Whether this is the second walk, which prints labels and references.
+  bool labeling = false;
+
+  /// Prepare for the second walk: keep reused and forget the rest.
+  void startLabeling() {
+    assert(enclosing.empty() && "walk did not finish");
+    started.clear();
+    finished.clear();
+    labeling = true;
+  }
+
+  /// Refer to the type with id \p id, whose first occurrence has finished
+  /// printing: append "#K" to \p OS in the second walk, and record the type
+  /// as reused in the first.
+  void printLabelReference(llvh::raw_ostream &OS, uint32_t id);
+};
+
+void TypeContext::PrintState::printLabelReference(
     llvh::raw_ostream &OS,
-    uint32_t id,
-    llvh::SmallVectorImpl<uint32_t> &enclosing) const {
+    uint32_t id) {
+  assert(finished.count(id) && "not printed yet");
+  if (!labeling) {
+    // The output of this walk is discarded once a type is reused.
+    reused.insert(id);
+    return;
+  }
+  auto it = labels.find(id);
+  assert(it != labels.end() && "reused type was not labeled");
+  OS << '#' << it->second;
+}
+
+void TypeContext::printLeaf(llvh::raw_ostream &OS, uint32_t id, PrintState &st)
+    const {
   TypeKind k = entries_[id].kind;
   if (k == TypeKind::ClassInstance) {
     OS << "classInstance(";
@@ -906,19 +959,21 @@ void TypeContext::printLeaf(
     if (entries_[instance].kind == TypeKind::ClassInstance)
       printClassName(OS, instance);
     else
-      printType(OS, instance, enclosing);
+      printType(OS, instance, st);
     OS << ')';
     return;
   }
   if (k == TypeKind::Array || k == TypeKind::Function || k == TypeKind::Tuple ||
       k == TypeKind::ExactObject) {
-    if (printBackReference(OS, id, enclosing))
+    if (printReference(OS, id, st))
       return;
-    enclosing.push_back(id);
-    OS << kindName(k) << '(';
-    printStructuralPayload(OS, id, enclosing);
-    OS << ')';
-    enclosing.pop_back();
+    printOccurrence(OS, id, st, false, [&]() {
+      st.enclosing.push_back(id);
+      OS << kindName(k) << '(';
+      printStructuralPayload(OS, id, st);
+      OS << ')';
+      st.enclosing.pop_back();
+    });
     return;
   }
   OS << kindName(k);
@@ -939,11 +994,14 @@ void TypeContext::printLeaf(
     return;
   }
   if (auto sig = getFunctionCodeSignature(Type{id})) {
+    uint32_t sigId = sig->id_;
     OS << '(';
-    if (!printBackReference(OS, sig->id_, enclosing)) {
-      enclosing.push_back(sig->id_);
-      printSignature(OS, sig->id_, enclosing);
-      enclosing.pop_back();
+    if (!printReference(OS, sigId, st)) {
+      printOccurrence(OS, sigId, st, false, [&]() {
+        st.enclosing.push_back(sigId);
+        printSignature(OS, sigId, st);
+        st.enclosing.pop_back();
+      });
     }
     OS << ')';
   }
@@ -967,10 +1025,65 @@ bool TypeContext::printBackReference(
   return true;
 }
 
+bool TypeContext::printReference(
+    llvh::raw_ostream &OS,
+    uint32_t id,
+    PrintState &st) const {
+  if (printBackReference(OS, id, st.enclosing))
+    return true;
+  if (!st.finished.count(id))
+    return false;
+  st.printLabelReference(OS, id);
+  return true;
+}
+
+void TypeContext::printOccurrence(
+    llvh::raw_ostream &OS,
+    uint32_t id,
+    PrintState &st,
+    bool parenthesize,
+    llvh::function_ref<void()> printBody) const {
+  bool first = st.started.insert(id).second;
+  assert(
+      (first || entries_[id].kind == TypeKind::Union) &&
+      "a structural type is printed again while it is being printed");
+  bool labeled = first && st.labeling && st.reused.count(id);
+  if (labeled) {
+    unsigned label = st.labels.size() + 1;
+    st.labels[id] = label;
+    OS << '#' << label << '=';
+    if (parenthesize)
+      OS << '(';
+  }
+  printBody();
+  if (labeled && parenthesize)
+    OS << ')';
+  if (first)
+    st.finished.insert(id);
+}
+
+bool TypeContext::printsPayloadType(uint32_t id) const {
+  const TypeEntry &entry = entries_[id];
+  switch (entry.kind) {
+    case TypeKind::Array:
+    case TypeKind::Function:
+    case TypeKind::Tuple:
+    case TypeKind::ExactObject:
+      return true;
+    case TypeKind::ClassConstructor:
+      return entries_[entry.classConstructor.instanceTypeId].kind !=
+          TypeKind::ClassInstance;
+    case TypeKind::FunctionCode:
+      return getFunctionCodeSignature(Type{id}).hasValue();
+    default:
+      return false;
+  }
+}
+
 void TypeContext::printSignature(
     llvh::raw_ostream &OS,
     uint32_t id,
-    llvh::SmallVectorImpl<uint32_t> &enclosing) const {
+    PrintState &st) const {
   const auto &fn = entries_[id].function;
   if (fn.isAsync)
     OS << "async ";
@@ -986,34 +1099,34 @@ void TypeContext::printSignature(
   if (fn.thisTypeId != kNoTypeId) {
     separate();
     OS << "this: ";
-    printType(OS, fn.thisTypeId, enclosing);
+    printType(OS, fn.thisTypeId, st);
   }
   for (const FunctionParam &param : getFunctionParams(Type{id})) {
     separate();
-    printType(OS, param.typeId, enclosing);
+    printType(OS, param.typeId, st);
     if (param.isOptional)
       OS << '=';
   }
   if (fn.restTypeId != kNoTypeId) {
     separate();
     OS << "...";
-    printType(OS, fn.restTypeId, enclosing);
+    printType(OS, fn.restTypeId, st);
   }
   OS << ") => ";
-  printType(OS, fn.returnTypeId, enclosing);
+  printType(OS, fn.returnTypeId, st);
 }
 
 void TypeContext::printStructuralPayload(
     llvh::raw_ostream &OS,
     uint32_t id,
-    llvh::SmallVectorImpl<uint32_t> &enclosing) const {
+    PrintState &st) const {
   const TypeEntry &entry = entries_[id];
   switch (entry.kind) {
     case TypeKind::Array:
-      printType(OS, entry.array.elemTypeId, enclosing);
+      printType(OS, entry.array.elemTypeId, st);
       return;
     case TypeKind::Function:
-      printSignature(OS, id, enclosing);
+      printSignature(OS, id, st);
       return;
     case TypeKind::Tuple: {
       bool first = true;
@@ -1021,7 +1134,7 @@ void TypeContext::printStructuralPayload(
         if (!first)
           OS << ", ";
         first = false;
-        printType(OS, elem.id_, enclosing);
+        printType(OS, elem.id_, st);
       }
       return;
     }
@@ -1038,7 +1151,7 @@ void TypeContext::printStructuralPayload(
         if (field.name.isValid())
           printFieldName(OS, field.name.str());
         OS << ": ";
-        printType(OS, field.type.id_, enclosing);
+        printType(OS, field.type.id_, st);
       }
       return;
     }
@@ -1047,10 +1160,8 @@ void TypeContext::printStructuralPayload(
   }
 }
 
-void TypeContext::printType(
-    llvh::raw_ostream &OS,
-    uint32_t id,
-    llvh::SmallVectorImpl<uint32_t> &enclosing) const {
+void TypeContext::printType(llvh::raw_ostream &OS, uint32_t id, PrintState &st)
+    const {
   assert(id < entries_.size() && "Type ID out of range");
   Type t{id};
   const auto &entry = entries_[id];
@@ -1061,37 +1172,61 @@ void TypeContext::printType(
   }
 
   if (entry.kind != TypeKind::Union) {
-    printLeaf(OS, id, enclosing);
+    printLeaf(OS, id, st);
     return;
   }
 
-  // Union: check for the "any" shorthand. If this union is a superset of
-  // AnyType, print "any" plus any extra arms (empty, uninit).
-  if (isSubsetOf(Type{kAnyTypeId}, t)) {
-    OS << "any";
-    auto arms = getUnionArms(t);
-    for (Type arm : arms) {
-      // Skip kinds that are part of AnyType.
-      if (isSubsetOf(arm, Type{kAnyTypeId}))
-        continue;
-      OS << '|';
-      printLeaf(OS, arm.id_, enclosing);
-    }
+  // A finished union is a shareable one already printed: refer to it before
+  // scanning its arms. No union is ever enclosing.
+  if (st.finished.count(id)) {
+    st.printLabelReference(OS, id);
     return;
   }
 
-  // General union: pipe-separated arms.
+  // The "any" shorthand: a superset of AnyType prints "any" and then its arms
+  // outside AnyType (empty, uninit, ...). Otherwise every arm is printed,
+  // pipe-separated.
   auto arms = getUnionArms(t);
-  for (size_t i = 0; i < arms.size(); ++i) {
-    if (i != 0)
-      OS << '|';
-    printLeaf(OS, arms[i].id_, enclosing);
+  bool anyForm = isSubsetOf(Type{kAnyTypeId}, t);
+  auto isPrinted = [&](Type arm) {
+    return !anyForm || !isSubsetOf(arm, Type{kAnyTypeId});
+  };
+  auto printArms = [&]() {
+    bool first = !anyForm;
+    if (anyForm)
+      OS << "any";
+    for (Type arm : arms) {
+      if (!isPrinted(arm))
+        continue;
+      if (!first)
+        OS << '|';
+      first = false;
+      printLeaf(OS, arm.id_, st);
+    }
+  };
+  bool shareable = llvh::any_of(arms, [&](Type arm) {
+    return isPrinted(arm) && printsPayloadType(arm.id_);
+  });
+  if (!shareable) {
+    printArms();
+    return;
   }
+  printOccurrence(OS, id, st, true, printArms);
 }
 
 void TypeContext::print(llvh::raw_ostream &OS, Type t) const {
-  llvh::SmallVector<uint32_t, 8> enclosing;
-  printType(OS, t.id_, enclosing);
+  PrintState st{};
+  // The first walk keeps its text in memory, so that a type without sharing
+  // is walked once, at the cost of a copy of the printed text.
+  llvh::SmallString<128> plain{};
+  llvh::raw_svector_ostream plainOS{plain};
+  printType(plainOS, t.id_, st);
+  if (st.reused.empty()) {
+    OS << plain;
+    return;
+  }
+  st.startLabeling();
+  printType(OS, t.id_, st);
 }
 
 bool TypeContext::isKnownPrimitiveType(Type t) const {

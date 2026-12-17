@@ -2120,12 +2120,12 @@ TEST_F(TypeContextTest, RecursiveTypePrint) {
   EXPECT_EQ(str(p), "array(function(() => ^2))");
   EXPECT_EQ(str(q), "function(() => array(^2))");
 
-  // A type that repeats a non-recursive entry on two arms is not a cycle and
-  // prints it in full both times.
+  // A type that repeats a non-recursive entry on two arms is not a cycle: it
+  // prints the entry once and refers to it the second time.
   Type arrNum = ctx.createArray(Type::createNumber());
   Type twice = ctx.createArray(
       ctx.unionTy(arrNum, ctx.createArray(ctx.createArray(arrNum))));
-  EXPECT_EQ(str(twice), "array(array(number)|array(array(array(number))))");
+  EXPECT_EQ(str(twice), "array(#1=array(number)|array(array(#1)))");
 }
 
 TEST_F(TypeContextTest, FunctionPrintFullSignature) {
@@ -2557,7 +2557,8 @@ TEST_F(TypeContextTest, RecursiveTupleExactObjectPrint) {
   Type node = ctx.reserveExactObject();
   Type tree = ctx.unionTy(Type::createNull(), node);
   ctx.fillExactObject(node, {{left, tree}, {right, tree}});
-  EXPECT_EQ(print(node), "exactObject(left: null|^1, right: null|^1)");
+  // The union is reached a second time after it has been printed.
+  EXPECT_EQ(print(node), "exactObject(left: #1=(null|^1), right: #1)");
   EXPECT_EQ(print(tree), "null|exactObject(left: null|^1, right: null|^1)");
 
   // type U = [number, U[]]: the back-reference skips the enclosing array.
@@ -2580,12 +2581,115 @@ TEST_F(TypeContextTest, RecursiveTupleExactObjectPrint) {
   EXPECT_EQ(print(arr), "array(tuple(exactObject(f: function(() => ^4))))");
   EXPECT_EQ(print(fn), "function(() => array(tuple(exactObject(f: ^4))))");
 
-  // A non-recursive tuple repeated on two arms is not a cycle and prints in
-  // full both times.
+  // A non-recursive tuple repeated on two arms is not a cycle: it prints once
+  // and is referred to the second time.
   Type tupNum = ctx.createTuple({num});
   EXPECT_EQ(
-      print(ctx.createTuple({tupNum, tupNum})),
-      "tuple(tuple(number), tuple(number))");
+      print(ctx.createTuple({tupNum, tupNum})), "tuple(#1=tuple(number), #1)");
+}
+
+/// A shared type prints in full once per printed type and is referred to
+/// as "#K" after that; a type without sharing prints as before. (Fails
+/// before: every occurrence printed in full, and the diamond chain printed
+/// 2^16 copies of its innermost array.)
+TEST_F(TypeContextTest, SharedTypePrint) {
+  hermes::BumpPtrAllocator alloc;
+  hermes::StringTable strTab{alloc};
+  TypeContext ctx;
+  Identifier a = strTab.getIdentifier("a");
+  Identifier b = strTab.getIdentifier("b");
+  Identifier c = strTab.getIdentifier("c");
+  Identifier next = strTab.getIdentifier("next");
+  Type num = Type::createNumber();
+  Type none = Type::createNoType();
+
+  auto print = [&](Type t) {
+    std::string s;
+    llvh::raw_string_ostream os{s};
+    ctx.print(os, t);
+    return os.str();
+  };
+  // \return a function type with no params that returns \p ret.
+  auto fn = [&](Type ret) {
+    return ctx.createFunction(ret, none, none, {}, false, false);
+  };
+
+  // A DAG: one tuple below three structural kinds.
+  //   type P = [number]; {a: P, b: P[], c: () => P}
+  Type p = ctx.createTuple({num});
+  Type dag =
+      ctx.createExactObject({{a, p}, {b, ctx.createArray(p)}, {c, fn(p)}});
+  EXPECT_EQ(
+      print(dag),
+      "exactObject(a: #1=tuple(number), b: array(#1), c: function(() => #1))");
+
+  // Labels are numbered in the order they appear, and a labeled type refers
+  // to the types shared inside it without printing them again.
+  Type arrNum = ctx.createArray(num);
+  Type arrStr = ctx.createArray(Type::createString());
+  EXPECT_EQ(
+      print(ctx.createTuple({arrNum, arrStr, arrNum, arrStr})),
+      "tuple(#1=array(number), #2=array(string), #1, #2)");
+  Type pair = ctx.createTuple({arrNum, arrNum});
+  EXPECT_EQ(
+      print(ctx.createTuple({pair, pair})),
+      "tuple(#1=tuple(#2=array(number), #2), #1)");
+
+  // A chain of diamonds, each level a pair of the level below, prints one
+  // label per level instead of 2^16 copies of the innermost array.
+  Type chain = arrNum;
+  for (int i = 0; i < 16; ++i)
+    chain = ctx.createTuple({chain, chain});
+  std::string chainStr = print(chain);
+  EXPECT_LT(chainStr.size(), 400u);
+  EXPECT_NE(chainStr.find("#16=array(number), #16)"), std::string::npos);
+
+  // A shared recursive type: its first occurrence keeps its back-reference.
+  //   type L = {next: L | null}; [L, L]
+  Type list = ctx.reserveExactObject();
+  ctx.fillExactObject(list, {{next, ctx.unionTy(list, Type::createNull())}});
+  EXPECT_EQ(
+      print(ctx.createTuple({list, list})),
+      "tuple(#1=exactObject(next: null|^1), #1)");
+
+  // A FunctionCode refers to a signature printed before it, and labels a
+  // signature that it prints first.
+  //   type F = () => F | null
+  Type f = ctx.reserveFunction();
+  ctx.fillFunction(
+      f, ctx.unionTy(f, Type::createNull()), none, none, {}, false, false);
+  Type fCode = ctx.createFunctionCode(f);
+  EXPECT_EQ(
+      print(ctx.createTuple({f, fCode})),
+      "tuple(#1=function(() => null|^1), functionCode(#1))");
+  EXPECT_EQ(
+      print(ctx.createTuple({fCode, f})),
+      "tuple(functionCode(#1=() => null|^1), #1)");
+
+  // A union printed with the "any" shorthand is labeled like any other: by
+  // the arms it prints, here the code outside AnyType.
+  Type anyCode =
+      ctx.unionTy(Type::createAnyType(), ctx.createFunctionCode(fn(num)));
+  EXPECT_EQ(
+      print(ctx.createTuple({anyCode, anyCode})),
+      "tuple(#1=(any|functionCode(() => number)), #1)");
+
+  // The class constructor of an Array<T> specialization refers to its
+  // array.
+  EXPECT_EQ(
+      print(ctx.createTuple({arrNum, ctx.createClassConstructor(arrNum)})),
+      "tuple(#1=array(number), classConstructor(#1))");
+
+  // Types without sharing print as before: a union of leaves is never
+  // labeled, and neither is a type reached only once.
+  Type numStr = ctx.unionTy(num, Type::createString());
+  EXPECT_EQ(
+      print(ctx.createTuple({numStr, numStr})),
+      "tuple(string|number, string|number)");
+  EXPECT_EQ(
+      print(ctx.createExactObject(
+          {{a, ctx.createArray(p)}, {b, fn(Type::createNull())}})),
+      "exactObject(a: array(tuple(number)), b: function(() => null))");
 }
 
 /// Fixture for the totality tests of the type algebra. It builds a sample of

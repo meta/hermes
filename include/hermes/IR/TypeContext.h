@@ -15,6 +15,7 @@
 #include "llvh/ADT/FoldingSet.h"
 #include "llvh/ADT/Hashing.h"
 #include "llvh/ADT/Optional.h"
+#include "llvh/ADT/STLExtras.h"
 #include "llvh/ADT/SmallVector.h"
 #include "llvh/ADT/iterator_range.h"
 #include "llvh/Support/Compiler.h"
@@ -1228,6 +1229,29 @@ class TypeContext {
   /// `type T = [number, T[]]` prints "tuple(number, array(^2))", and a
   /// signature that returns its own code prints
   /// "function(() => functionCode(^1))".
+  ///
+  /// Within one printed type, a shared type prints in full only once. A
+  /// structural type, or a union that prints an arm whose payload is a type
+  /// (a structural type, a FunctionCode with a signature, or the class
+  /// constructor of an Array<T> specialization; with the "any" shorthand,
+  /// only the arms after "any" count), that is reached again after
+  /// its first occurrence has finished printing prints as the reference "#K"
+  /// to that occurrence. The first occurrence is then labeled "#K=", and a
+  /// labeled union is parenthesized; K numbers the labels of the printed type
+  /// from 1, in the order they appear. A FunctionCode whose signature has
+  /// already been printed prints "functionCode(#K)", and a signature printed
+  /// first by a FunctionCode is labeled inside it, as in
+  /// "functionCode(#1=() => number)". A type that is not reached again, or
+  /// is reached again only while its first occurrence is still printing, has
+  /// no label, so a type without sharing prints as described above. For
+  /// example, `[[number], [number]]` prints
+  /// "tuple(#1=tuple(number), #1)", and with `type Tree = null | {left:
+  /// Tree, right: Tree}` the object prints
+  /// "exactObject(left: #1=(null|^1), right: #1)". A label names a type, not
+  /// text: a back-reference "^N" inside a labeled occurrence is resolved at
+  /// that occurrence. A union reached again while its first occurrence is
+  /// still printing, through one of its arms, is printed again, each arm by
+  /// these same rules.
   void print(llvh::raw_ostream &OS, Type t) const;
 
   /// \return a range over the component types of \p t, suitable for
@@ -1283,58 +1307,71 @@ class TypeContext {
   friend class Type;
   friend class SubtypeQuery;
 
+  /// The state of one call to print(), shared by the printing helpers: the
+  /// types being printed, the types already printed, and the labels of the
+  /// shared ones. Defined in TypeContext.cpp.
+  class PrintState;
+
   /// Append the printed form of the type with id \p id, in the format
-  /// documented at print(), to \p OS. \p enclosing holds the ids of the
-  /// structural types (arrays, functions, tuples and exact objects) whose
-  /// payload is currently being printed, and of the signatures that
-  /// FunctionCode types are printing, outermost first; it is used to print
-  /// back-references and is restored on return.
-  void printType(
-      llvh::raw_ostream &OS,
-      uint32_t id,
-      llvh::SmallVectorImpl<uint32_t> &enclosing) const;
+  /// documented at print(), to \p OS, updating \p st.
+  void printType(llvh::raw_ostream &OS, uint32_t id, PrintState &st) const;
 
   /// Append the printed form of the single non-union, non-NoType type with id
-  /// \p id to \p OS, in the format documented at print(). If \p id is a
-  /// structural type already in \p enclosing (see printType()), print the
-  /// back-reference "^N" instead of its payload, and if \p id is a
-  /// FunctionCode whose signature is in \p enclosing, print
-  /// "functionCode(^N)". Otherwise a structural type is pushed onto
-  /// \p enclosing while its payload is printed, and so is the signature of a
-  /// FunctionCode while the signature is printed.
-  void printLeaf(
-      llvh::raw_ostream &OS,
-      uint32_t id,
-      llvh::SmallVectorImpl<uint32_t> &enclosing) const;
+  /// \p id to \p OS, in the format documented at print(): a reference if it
+  /// is a structural type that is being printed or has been printed (see
+  /// printReference()), and likewise the signature of a FunctionCode.
+  /// Otherwise a structural type is pushed onto the enclosing types of \p st
+  /// while its payload is printed, and so is the signature of a FunctionCode
+  /// while the signature is printed.
+  void printLeaf(llvh::raw_ostream &OS, uint32_t id, PrintState &st) const;
 
   /// Append the name of the ClassInstance with id \p id to \p OS, or nothing
   /// if it has none (e.g. it is reserved and not filled yet).
   void printClassName(llvh::raw_ostream &OS, uint32_t id) const;
 
-  /// If the type with id \p id is in \p enclosing (see printType()), append
-  /// the back-reference "^N" that refers to it to \p OS. \return whether it
-  /// was there.
+  /// If the type with id \p id is in \p enclosing, the ids of the types
+  /// being printed (see PrintState), append the back-reference "^N" that
+  /// refers to it to \p OS. \return whether it was there.
   bool printBackReference(
       llvh::raw_ostream &OS,
       uint32_t id,
       llvh::ArrayRef<uint32_t> enclosing) const;
 
-  /// Append the signature of the Function with id \p id to \p OS, in the
-  /// format documented at print(). \p id must already be the innermost entry
-  /// of \p enclosing (see printType()).
-  void printSignature(
+  /// If the type with id \p id is one of the enclosing types of \p st,
+  /// append the back-reference "^N" to it to \p OS; otherwise, if its first
+  /// occurrence in \p st has finished printing, append the reference "#K"
+  /// to that occurrence. \return whether either was appended.
+  bool printReference(llvh::raw_ostream &OS, uint32_t id, PrintState &st) const;
+
+  /// Print an occurrence of the type with id \p id that is not printed as a
+  /// reference, to \p OS by calling \p printBody. If it is the first
+  /// occurrence in \p st and the type is reached again after it, precede it
+  /// with its label "#K=", and enclose it in parentheses if \p parenthesize.
+  void printOccurrence(
       llvh::raw_ostream &OS,
       uint32_t id,
-      llvh::SmallVectorImpl<uint32_t> &enclosing) const;
+      PrintState &st,
+      bool parenthesize,
+      llvh::function_ref<void()> printBody) const;
+
+  /// \return whether the single non-union type with id \p id prints a type
+  /// in its payload: it is a structural type, a FunctionCode with a
+  /// signature, or the class constructor of an Array<T> specialization.
+  bool printsPayloadType(uint32_t id) const;
+
+  /// Append the signature of the Function with id \p id to \p OS, in the
+  /// format documented at print(). \p id must already be the innermost
+  /// enclosing type of \p st.
+  void printSignature(llvh::raw_ostream &OS, uint32_t id, PrintState &st) const;
 
   /// Append the payload of the array, function, tuple or exact object with id
   /// \p id to \p OS: the text between the parentheses in the format
-  /// documented at print(). \p id must already be the innermost entry of
-  /// \p enclosing (see printType()).
+  /// documented at print(). \p id must already be the innermost enclosing
+  /// type of \p st.
   void printStructuralPayload(
       llvh::raw_ostream &OS,
       uint32_t id,
-      llvh::SmallVectorImpl<uint32_t> &enclosing) const;
+      PrintState &st) const;
 
   /// Id-aware leaf subtype test for two non-union types, the leaf rule of
   /// isSubsetOf: the shallow answer (shallowLeafSubtype) where there is one,
