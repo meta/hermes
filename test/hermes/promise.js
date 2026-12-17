@@ -27,6 +27,25 @@ print('any' in Promise);
 print('finally' in Promise.prototype);
 // CHECK-NEXT: true
 
+var trackedPromise;
+var reason = new Error('raw rejection');
+var handleCount = 0;
+HermesInternal.enablePromiseRejectionTracker({
+  onReject: function(promise, rejection) {
+    if (rejection === reason) trackedPromise = promise;
+  },
+  onHandle: function(promise) {
+    if (promise === trackedPromise) ++handleCount;
+  },
+});
+var rawRejected = Promise.reject(reason);
+print('Rejected synchronously:', trackedPromise === rawRejected);
+// CHECK-NEXT: Rejected synchronously: true
+rawRejected.catch(function() {});
+rawRejected.catch(function() {});
+print('Handled synchronously and once:', handleCount);
+// CHECK-NEXT: Handled synchronously and once: 1
+
 var promise = new Promise(function(res, rej) {
   res('success!');
 });
