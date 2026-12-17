@@ -399,6 +399,82 @@ TEST(IRVerifierTest, CreateClassInstOutsideCodeType) {
   EXPECT_FALSE(verifyModule(M, &llvh::nulls()));
 }
 
+// The closure of a function marked as a class constructor is within the class
+// constructor type, not the function's signature (DS8, FC5).
+TEST(IRVerifierTest, ClosureOfMarkedFunctionWithinClassConstructor) {
+  auto Ctx = std::make_shared<Context>();
+  Module M{Ctx};
+  IRBuilder builder(&M);
+  TypeContext &tc = M.getTypeContext();
+  Type cls =
+      tc.createClassInstance(Type::createNoType(), Ctx->getIdentifier("C"), {});
+  Type sig = createSignature(tc, Type::createUndefined(), cls, {});
+  NormalFunction *K = createTypedFunction(builder, sig);
+  K->setClassConstructorType(tc.createClassConstructor(cls));
+  addBody(builder, K, nullptr);
+
+  Function *top = builder.createTopLevelFunction("global", true);
+  builder.setInsertionBlock(builder.createBasicBlock(top));
+  auto *scope = builder.createCreateScopeInst(
+      builder.createVariableScope(nullptr), builder.getEmptySentinel());
+  auto *closure = builder.createCreateFunctionInst(scope, K);
+  builder.createReturnInst(closure);
+  EXPECT_TRUE(verifyModule(M, &llvh::nulls()));
+
+  closure->setType(sig);
+  EXPECT_FALSE(verifyModule(M, &llvh::nulls()));
+}
+
+// Only the closures of a function marked as C's constructor are within
+// classConstructor(C): the closure of an unmarked function is not (DS8, FC5).
+TEST(IRVerifierTest, ClosureOfUnmarkedFunctionNotClassConstructor) {
+  auto Ctx = std::make_shared<Context>();
+  Module M{Ctx};
+  IRBuilder builder(&M);
+  TypeContext &tc = M.getTypeContext();
+  Type cls =
+      tc.createClassInstance(Type::createNoType(), Ctx->getIdentifier("C"), {});
+  NormalFunction *K = createTypedFunction(
+      builder, createSignature(tc, Type::createUndefined(), cls, {}));
+  addBody(builder, K, nullptr);
+
+  Function *top = builder.createTopLevelFunction("global", true);
+  builder.setInsertionBlock(builder.createBasicBlock(top));
+  auto *scope = builder.createCreateScopeInst(
+      builder.createVariableScope(nullptr), builder.getEmptySentinel());
+  auto *closure = builder.createCreateFunctionInst(scope, K);
+  builder.createReturnInst(closure);
+  EXPECT_TRUE(verifyModule(M, &llvh::nulls()));
+
+  closure->setType(tc.createClassConstructor(cls));
+  EXPECT_FALSE(verifyModule(M, &llvh::nulls()));
+}
+
+// A function can be marked only with a class constructor type: a mark of any
+// other kind fails, even where its closure is typed by the mark, as
+// CreateFunctionInst types it, which FC5 alone accepts (DS8).
+TEST(IRVerifierTest, ClassConstructorMarkIsClassConstructor) {
+  auto Ctx = std::make_shared<Context>();
+  Module M{Ctx};
+  IRBuilder builder(&M);
+  TypeContext &tc = M.getTypeContext();
+  Type cls =
+      tc.createClassInstance(Type::createNoType(), Ctx->getIdentifier("C"), {});
+  NormalFunction *K = createTypedFunction(
+      builder, createSignature(tc, Type::createUndefined(), cls, {}));
+  K->setClassConstructorType(Type::createNumber());
+  addBody(builder, K, nullptr);
+
+  Function *top = builder.createTopLevelFunction("global", true);
+  builder.setInsertionBlock(builder.createBasicBlock(top));
+  auto *scope = builder.createCreateScopeInst(
+      builder.createVariableScope(nullptr), builder.getEmptySentinel());
+  auto *closure = builder.createCreateFunctionInst(scope, K);
+  builder.createReturnInst(closure);
+  ASSERT_EQ(closure->getType(), Type::createNumber());
+  EXPECT_FALSE(verifyModule(M, &llvh::nulls()));
+}
+
 #endif // HERMES_SLOW_DEBUG
 
 } // end anonymous namespace

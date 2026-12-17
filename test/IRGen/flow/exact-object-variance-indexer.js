@@ -7,7 +7,8 @@
 
 // RUN: %shermes -typed -dump-ir -O0 %s | %FileCheck --match-full-lines %s
 
-// D7 and D8 in doc/plans/ir-type/phase3-5-design.md.
+// D7 in doc/plans/ir-type/phase3-5-design.md and DS6 in
+// doc/plans/ir-type/deep-structural-subtyping-design.md.
 
 (function () {
 
@@ -18,25 +19,25 @@ function indexed(d: {[string]: number}): number {
 }
 // CHECK-LABEL: function indexed(d: object): number [typed]
 
-// D8: field variance is dropped, so {+x: number}, {-x: number} and
-// {x: number} lower to the same IR type.
+// DS6: field variance is part of the IR type, so {+x: number}, {-x: number}
+// and {x: number} lower to three types.
 function readOnly(o: {+x: number}): number {
   return 1;
 }
-// CHECK-LABEL: function readOnly(o: exactObject(x: number)): number [typed]
+// CHECK-LABEL: function readOnly(o: exactObject(+x: number)): number [typed]
 function writeOnly(o: {-x: number}): number {
   return 1;
 }
-// CHECK-LABEL: function writeOnly(o: exactObject(x: number)): number [typed]
+// CHECK-LABEL: function writeOnly(o: exactObject(-x: number)): number [typed]
 function readWrite(o: {x: number}): number {
   return 1;
 }
 // CHECK-LABEL: function readWrite(o: exactObject(x: number)): number [typed]
 
-// The printed types above could coincide for distinct ids. Static fields are
-// typed frame variables, and a {x: number} value is stored into the
-// {+x: number} and {-x: number} fields as is: had the IR types different ids,
-// IRGen would narrow the value to the field's type first.
+// Static fields are typed frame variables. A {x: number} value is stored into
+// the {+x: number} and {-x: number} fields as is: an invariant field flows
+// into a field of either variance (DS6), so {x: number} is a subtype of both
+// field types and IRGen needs no narrow.
 class S {
   static ro: {+x: number};
   static wo: {-x: number};
@@ -47,8 +48,21 @@ function store(o: {x: number}): void {
 }
 // CHECK-LABEL: function store(o: exactObject(x: number)): undefined [typed]
 // CHECK:  [[O1:%[0-9]+]] = CheckedTypeCastInst (:exactObject(x: number)) %{{[0-9]+}}: any, type(exactObject(x: number))
-// CHECK-NEXT:  StoreFrameInst %{{[0-9]+}}: environment, [[O1]]: exactObject(x: number), [%VS{{[0-9]+}}.ro]: empty|exactObject(x: number)
+// CHECK-NEXT:  StoreFrameInst %{{[0-9]+}}: environment, [[O1]]: exactObject(x: number), [%VS{{[0-9]+}}.ro]: empty|exactObject(+x: number)
 // CHECK:  [[O2:%[0-9]+]] = CheckedTypeCastInst (:exactObject(x: number)) %{{[0-9]+}}: any, type(exactObject(x: number))
-// CHECK-NEXT:  StoreFrameInst %{{[0-9]+}}: environment, [[O2]]: exactObject(x: number), [%VS{{[0-9]+}}.wo]: empty|exactObject(x: number)
+// CHECK-NEXT:  StoreFrameInst %{{[0-9]+}}: environment, [[O2]]: exactObject(x: number), [%VS{{[0-9]+}}.wo]: empty|exactObject(-x: number)
+
+// The type of a write-only field bounds the value stored through it, not the
+// value it replaces: w's field holds a string here. So the nonPointer flag of
+// the store through w, which says that both values are non-pointers, is
+// false. Through n's invariant number field, both are numbers.
+function storeThrough(s: {x: number | string}, n: {x: number}): void {
+  const w: {-x: number} = s;
+  w.x = 7;
+  n.x = 8;
+}
+// CHECK-LABEL: function storeThrough(s: exactObject(x: string|number), n: exactObject(x: number)): undefined [typed]
+// CHECK:  PrStoreInst 7: number, %{{[0-9]+}}: exactObject(-x: number), 0: number, "x": string, false: boolean
+// CHECK:  PrStoreInst 8: number, %{{[0-9]+}}: exactObject(x: number), 0: number, "x": string, true: boolean
 
 })();

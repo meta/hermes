@@ -398,6 +398,7 @@ NormalFunction *ESTreeIRGen::genBasicFunction(
     newFunction->getAttributesRef(Mod).typed = true;
     setFunctionTypeFromFlow(newFunction, functionNode);
   }
+  markTypedClassConstructor(newFunction, functionNode);
 
   if (body->isLazyFunctionBody) {
     // This function could be a method, in which case we need to remember what
@@ -1319,11 +1320,34 @@ llvh::Optional<Type> ESTreeIRGen::typedClassMethodThisType(
       continue;
     if (!method->_static)
       return flowTypeToIRType(typedClassContext.type);
-    sema::Decl *classDecl =
-        getIDDecl(llvh::cast<ESTree::IdentifierNode>(classNode->_id));
-    return flowTypeToIRType(flowContext_.findDeclType(classDecl));
+    return typedClassConstructorType();
   }
   return llvh::None;
+}
+
+void ESTreeIRGen::markTypedClassConstructor(
+    Function *F,
+    ESTree::FunctionLikeNode *functionNode) {
+  Function::DefinitionKind kind = F->getDefinitionKind();
+  if (kind != Function::DefinitionKind::ES6BaseConstructor &&
+      kind != Function::DefinitionKind::ES6DerivedConstructor)
+    return;
+  ESTree::ClassDeclarationNode *classNode =
+      curFunction()->typedClassContext.node;
+  if (!classNode)
+    return;
+  ESTree::MethodDefinitionNode *ctor = semCtx_.getConstructor(classNode);
+  if (ctor && ctor->_value == functionNode)
+    F->setClassConstructorType(typedClassConstructorType());
+}
+
+Type ESTreeIRGen::typedClassConstructorType() {
+  ESTree::ClassDeclarationNode *classNode =
+      curFunction()->typedClassContext.node;
+  assert(classNode && "no typed class context");
+  sema::Decl *classDecl =
+      getIDDecl(llvh::cast<ESTree::IdentifierNode>(classNode->_id));
+  return flowTypeToIRType(flowContext_.findDeclType(classDecl));
 }
 
 Function *ESTreeIRGen::genFieldInitFunction(
@@ -1418,7 +1442,11 @@ Function *ESTreeIRGen::genFieldInitFunction(
       if (isStatic != staticElements || !init)
         continue;
 
-      Value *value = genExpression(init);
+      // The property's Flow type is the field's declared type, which bounds
+      // the stored value like the type of a member expression does in
+      // emitMemberStore.
+      Value *value = narrowToFlowType(
+          genExpression(init), flowContext_.findNodeType(&it), &it);
       if (staticElements) {
         auto *id = llvh::cast<ESTree::IdentifierNode>(key);
         sema::Decl *decl = semCtx_.getExpressionDecl(id);

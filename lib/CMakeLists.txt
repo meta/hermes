@@ -47,9 +47,11 @@ add_hermes_library(hermesFrontend
   IRGen/ESTreeIRGen-except.cpp
   IRGen/ESTreeIRGen-typed-class.cpp
   IRGen/ESTreeIRGen-legacy-class.cpp
+  IRGen/FlowTypeLowering.cpp
   IR/Analysis.cpp
   IR/IR.cpp
   IR/TypeContext.cpp
+  IR/TypeContextSubtype.cpp
   IR/IREval.cpp
   IR/IRHash.cpp
   IR/CFG.cpp

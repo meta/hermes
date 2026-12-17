@@ -7,6 +7,10 @@ set(IRSources
   AttributesTest.cpp
   BasicBlockTest.cpp
   BuilderTest.cpp
+  DeepSubtypeDifferentialTest.cpp
+  DeepSubtypeTest.cpp
+  FlowLoweringTest.cpp
+  FlowRelationTest.cpp
   InstrTest.cpp
   IRHashTest.cpp
   TypeContextTest.cpp

@@ -723,9 +723,9 @@ class TypeInferenceImpl {
   }
 
   Type inferCreateFunctionInst(CreateFunctionInst *inst) {
-    // The closure's type is derived from its code's type (the signature, or
-    // untypedFunction if untyped), so it survives inference instead of being
-    // reset to the generic object inherent.
+    // The closure's type is its code's closure type (the class constructor
+    // type, the signature, or untypedFunction if untyped), so it survives
+    // inference instead of being reset to the generic object inherent.
     return inst->getFunctionCode()->getFunctionType();
   }
   Type inferCreateGeneratorInst(CreateGeneratorInst *inst) {
@@ -733,7 +733,7 @@ class TypeInferenceImpl {
   }
 
   Type inferCreateClassInst(CreateClassInst *inst) {
-    // Derived from the constructor's code, as in inferCreateFunctionInst.
+    // The constructor's closure type, as in inferCreateFunctionInst.
     return inst->getFunctionCode()->getFunctionType();
   }
 

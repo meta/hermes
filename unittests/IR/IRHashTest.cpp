@@ -235,6 +235,23 @@ TEST(IRHashTest, FunctionCodeTypeChangesHash) {
   EXPECT_NE(M.hash(), hash0);
 }
 
+// The class constructor type a Function is marked with, which is the type of
+// its closures, is part of its hash.
+TEST(IRHashTest, ClassConstructorMarkChangesHash) {
+  auto Ctx = std::make_shared<Context>();
+  Module M{Ctx};
+  TypeContext &tc = M.getTypeContext();
+  Function *F;
+  makeSimpleModule0(M, F);
+  Type ctorC = tc.createClassConstructor(tc.createClassInstance(
+      Type::createNoType(), Ctx->getIdentifier("C"), {}));
+
+  auto hash0 = M.hash();
+  F->setClassConstructorType(ctorC);
+
+  EXPECT_NE(M.hash(), hash0);
+}
+
 // Just check that llvh::hash_value(double) works, and yields different
 // vals for a couple of different inputs.
 TEST(IRHashTest, DoubleHash) {

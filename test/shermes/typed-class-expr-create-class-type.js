@@ -11,8 +11,9 @@
 // RUN: %hermes -typed -O -verify-ir %s | %FileCheck --match-full-lines %s
 
 // A class expression in a typed file is lowered as a legacy class, with a
-// typed constructor. Its CreateClassInst is typed from the constructor's
-// code, the constructor's signature, at -O0 and through TypeInference at -O.
+// typed constructor. Its CreateClassInst is typed classConstructor(C), from
+// the class expression's Flow type, while the constructor's code keeps its
+// signature, at -O0 and through TypeInference at -O.
 
 function main(): void {
   'noinline';
@@ -27,6 +28,6 @@ function main(): void {
 main();
 
 // IR-LABEL:function main(): undefined {{.*}}
-// IR:  %{{[0-9]+}} = CreateClassInst (:function((this: classInstance(), number) => object)) {{.*}}, %L(): functionCode((this: classInstance(), number) => object), {{.*}}
+// IR:  %{{[0-9]+}} = CreateClassInst (:classConstructor()) {{.*}}, %L(): functionCode((this: classInstance(), number) => object), {{.*}}
 
 // CHECK: 7

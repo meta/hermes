@@ -30,15 +30,15 @@ a.foo();
 // CHECK-NEXT:       StoreFrameInst %1: environment, %2: any, [%VS1.exports]: any
 // CHECK-NEXT:       StoreFrameInst %1: environment, undefined: undefined, [%VS1.a]: any
 // CHECK-NEXT:       StoreFrameInst %1: environment, undefined: undefined, [%VS1.A]: any
-// CHECK-NEXT:  %6 = CreateFunctionInst (:function((this: classInstance(A)) => undefined)) %1: environment, %VS1: any, %A(): functionCode((this: classInstance(A)) => undefined)
-// CHECK-NEXT:       StoreFrameInst %1: environment, %6: function((this: classInstance(A)) => undefined), [%VS1.A]: any
+// CHECK-NEXT:  %6 = CreateFunctionInst (:classConstructor(A)) %1: environment, %VS1: any, %A(): functionCode((this: classInstance(A)) => undefined)
+// CHECK-NEXT:       StoreFrameInst %1: environment, %6: classConstructor(A), [%VS1.A]: any
 // CHECK-NEXT:  %8 = CreateFunctionInst (:function((this: classInstance(A)) => undefined)) %1: environment, %VS1: any, %foo(): functionCode((this: classInstance(A)) => undefined)
 // CHECK-NEXT:  %9 = AllocTypedNonEnumObjectInst (:object) null: null, "foo": string, %8: function((this: classInstance(A)) => undefined)
 // CHECK-NEXT:  %10 = UnionNarrowTrustedInst (:classInstance()) %9: object
 // CHECK-NEXT:        StoreFrameInst %1: environment, %10: classInstance(), [%VS1.?A.prototype]: classInstance()
-// CHECK-NEXT:        StorePropertyStrictInst %10: classInstance(), %6: function((this: classInstance(A)) => undefined), "prototype": string
+// CHECK-NEXT:        StorePropertyStrictInst %10: classInstance(), %6: classConstructor(A), "prototype": string
 // CHECK-NEXT:  %13 = LoadFrameInst (:any) %1: environment, [%VS1.A]: any
-// CHECK-NEXT:  %14 = CheckedTypeCastInst (:object) %13: any, type(object)
+// CHECK-NEXT:  %14 = CheckedTypeCastInst (:classConstructor(A)) %13: any, type(classConstructor(A))
 // CHECK-NEXT:  %15 = LoadFrameInst (:classInstance()) %1: environment, [%VS1.?A.prototype]: classInstance()
 // CHECK-NEXT:  %16 = AllocTypedObjectInst (:object) %15: classInstance()
 // CHECK-NEXT:  %17 = UnionNarrowTrustedInst (:classInstance(A)) %16: object

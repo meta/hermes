@@ -42,12 +42,12 @@ try {} finally { class C {} }
 // CHECK-NEXT:%BB1:
 // CHECK-NEXT:  %5 = CatchInst (:any)
 // CHECK-NEXT:       StoreFrameInst %1: environment, undefined: undefined, [%VS1.C]: any
-// CHECK-NEXT:  %7 = CreateFunctionInst (:function((this: classInstance(C)) => undefined)) %1: environment, %VS1: any, %C(): functionCode((this: classInstance(C)) => undefined)
-// CHECK-NEXT:       StoreFrameInst %1: environment, %7: function((this: classInstance(C)) => undefined), [%VS1.C]: any
+// CHECK-NEXT:  %7 = CreateFunctionInst (:classConstructor(C)) %1: environment, %VS1: any, %C(): functionCode((this: classInstance(C)) => undefined)
+// CHECK-NEXT:       StoreFrameInst %1: environment, %7: classConstructor(C), [%VS1.C]: any
 // CHECK-NEXT:  %9 = AllocTypedNonEnumObjectInst (:object) null: null
 // CHECK-NEXT:  %10 = UnionNarrowTrustedInst (:classInstance()) %9: object
 // CHECK-NEXT:        StoreFrameInst %1: environment, %10: classInstance(), [%VS1.?C.prototype]: classInstance()
-// CHECK-NEXT:        StorePropertyStrictInst %10: classInstance(), %7: function((this: classInstance(C)) => undefined), "prototype": string
+// CHECK-NEXT:        StorePropertyStrictInst %10: classInstance(), %7: classConstructor(C), "prototype": string
 // CHECK-NEXT:        ThrowInst %5: any
 // CHECK-NEXT:%BB2:
 // CHECK-NEXT:        ReturnInst undefined: undefined
@@ -55,12 +55,12 @@ try {} finally { class C {} }
 // CHECK-NEXT:        TryEndInst %BB1, %BB4
 // CHECK-NEXT:%BB4:
 // CHECK-NEXT:        StoreFrameInst %1: environment, undefined: undefined, [%VS1.C]: any
-// CHECK-NEXT:  %17 = CreateFunctionInst (:function((this: classInstance(C)) => undefined)) %1: environment, %VS1: any, %C(): functionCode((this: classInstance(C)) => undefined)
-// CHECK-NEXT:        StoreFrameInst %1: environment, %17: function((this: classInstance(C)) => undefined), [%VS1.C]: any
+// CHECK-NEXT:  %17 = CreateFunctionInst (:classConstructor(C)) %1: environment, %VS1: any, %C(): functionCode((this: classInstance(C)) => undefined)
+// CHECK-NEXT:        StoreFrameInst %1: environment, %17: classConstructor(C), [%VS1.C]: any
 // CHECK-NEXT:  %19 = AllocTypedNonEnumObjectInst (:object) null: null
 // CHECK-NEXT:  %20 = UnionNarrowTrustedInst (:classInstance()) %19: object
 // CHECK-NEXT:        StoreFrameInst %1: environment, %20: classInstance(), [%VS1.?C.prototype]: classInstance()
-// CHECK-NEXT:        StorePropertyStrictInst %20: classInstance(), %17: function((this: classInstance(C)) => undefined), "prototype": string
+// CHECK-NEXT:        StorePropertyStrictInst %20: classInstance(), %17: classConstructor(C), "prototype": string
 // CHECK-NEXT:        BranchInst %BB2
 // CHECK-NEXT:function_end
 

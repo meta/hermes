@@ -150,10 +150,12 @@ class Verifier : public InstructionVisitor<Verifier, bool> {
   /// of \p bound and undefined, this creates no type.
   bool isSubsetOfOrUndefined(Type t, Type bound, bool orUndefined) const;
 
-  /// Verify that \p F has a signature or is untyped and, with a signature S,
-  /// that S has a parameter for each of F's parameters, and that the
-  /// parameters in use, including "this", and the return type of F stay
-  /// within S.
+  /// Verify that \p F has a signature or is untyped, that its class
+  /// constructor mark, if it has one, is a ClassConstructor type, and, with a
+  /// signature S, that the optional flags of S are canonical (no required
+  /// parameter has a type that includes undefined, DS4), that S has a
+  /// parameter for each of F's parameters, and that the parameters in use,
+  /// including "this", and the return type of F stay within S.
   LLVM_NODISCARD bool verifyFunctionSignature(const Function &F);
 
   /// Verify that TryStart/EndInsts are balanced. Also, verify all Try bodies
@@ -389,6 +391,13 @@ bool Verifier::verifyFunctionSignature(const Function &F) {
       isSignatureOrUntypedCode(codeTy),
       "Function type must be functionCode(S) or functionCode(untyped), not "
           << typeCtx_.fmt(codeTy));
+  // The mark types the function's closures (Function::findFunctionType).
+  Type ctorTy = F.getClassConstructorType();
+  AssertWithMsg(
+      ctorTy.isNoType() ||
+          typeCtx_.getKind(ctorTy) == TypeKind::ClassConstructor,
+      "Function is marked as a class constructor of type "
+          << typeCtx_.fmt(ctorTy) << ", not a classConstructor type");
   llvh::Optional<Type> sig = typeCtx_.getFunctionCodeSignature(codeTy);
   if (!sig)
     return true;
@@ -396,6 +405,13 @@ bool Verifier::verifyFunctionSignature(const Function &F) {
   const auto &params = F.getJSDynamicParams();
   size_t base = F.jsThisAdded() ? 1 : 0;
   llvh::ArrayRef<FunctionParam> sigParams = typeCtx_.getFunctionParams(*sig);
+  for (size_t i = 0, e = sigParams.size(); i < e; ++i) {
+    AssertWithMsg(
+        sigParams[i].isOptional ||
+            !typeCtx_.canBeUndefined(typeCtx_.getFunctionParamType(*sig, i)),
+        "Signature has a required parameter whose type includes undefined: "
+            << typeCtx_.fmt(*sig));
+  }
   AssertWithMsg(
       params.size() - base <= sigParams.size(),
       "Function has " << params.size() - base

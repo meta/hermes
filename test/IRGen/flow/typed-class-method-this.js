@@ -30,7 +30,7 @@ C.s();
 
 // CHECK-LABEL: function s(): any
 // CHECK-NEXT: %BB0:
-// CHECK-NEXT:   {{%[0-9]+}} = LoadParamInst (:function((this: classInstance(C)) => undefined)) %<this>: function((this: classInstance(C)) => undefined)
+// CHECK-NEXT:   {{%[0-9]+}} = LoadParamInst (:classConstructor(C)) %<this>: classConstructor(C)
 // CHECK-NOT:    UnionNarrowTrustedInst
 // CHECK:        function_end
 

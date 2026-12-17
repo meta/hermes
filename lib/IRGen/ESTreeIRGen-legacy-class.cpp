@@ -450,6 +450,13 @@ CreateClassInst *ESTreeIRGen::genLegacyClassLike(
         clsPrototypeVar,
         consMethodNode);
   }
+  // The closure of a typed class expression's constructor, explicit or
+  // implicit, is typed by its class (DS8).
+  if (flow::Type *classValueType = flowContext_.findNodeType(classNode);
+      classValueType &&
+      llvh::isa<flow::ClassConstructorType>(classValueType->info)) {
+    constructorCode->setClassConstructorType(flowTypeToIRType(classValueType));
+  }
   AllocStackInst *clsPrototypeOutput = Builder.createAllocStackInst(
       genAnonymousLabelName("clsPrototype"), Type::createObject());
   CreateClassInst *createClass = Builder.createCreateClassInst(

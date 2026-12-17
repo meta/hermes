@@ -22,31 +22,31 @@ sink(main);
 // CHECK:function global(): undefined
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = CreateScopeInst (:environment) %VS0: any, empty: any
-// CHECK-NEXT:  %1 = CreateFunctionInst (:function((this: array(string)) => undefined)) empty: any, empty: any, %Array(): functionCode((this: array(string)) => undefined)
+// CHECK-NEXT:  %1 = CreateFunctionInst (:classConstructor(array(string))) empty: any, empty: any, %Array(): functionCode((this: array(string)) => undefined)
 // CHECK-NEXT:  %2 = AllocTypedNonEnumObjectInst (:object) null: null
 // CHECK-NEXT:  %3 = UnionNarrowTrustedInst (:classInstance()) %2: object
-// CHECK-NEXT:       StorePropertyStrictInst %3: classInstance(), %1: function((this: array(string)) => undefined), "prototype": string
-// CHECK-NEXT:  %5 = CreateFunctionInst (:function((this: array(any)) => undefined)) empty: any, empty: any, %"Array 1#"(): functionCode((this: array(any)) => undefined)
+// CHECK-NEXT:       StorePropertyStrictInst %3: classInstance(), %1: classConstructor(array(string)), "prototype": string
+// CHECK-NEXT:  %5 = CreateFunctionInst (:classConstructor(array(any))) empty: any, empty: any, %"Array 1#"(): functionCode((this: array(any)) => undefined)
 // CHECK-NEXT:  %6 = AllocTypedNonEnumObjectInst (:object) null: null
 // CHECK-NEXT:  %7 = UnionNarrowTrustedInst (:classInstance()) %6: object
-// CHECK-NEXT:       StorePropertyStrictInst %7: classInstance(), %5: function((this: array(any)) => undefined), "prototype": string
-// CHECK-NEXT:  %9 = CreateFunctionInst (:function((this: array(tuple(string, any))) => undefined)) empty: any, empty: any, %"Array 2#"(): functionCode((this: array(tuple(string, any))) => undefined)
+// CHECK-NEXT:       StorePropertyStrictInst %7: classInstance(), %5: classConstructor(array(any)), "prototype": string
+// CHECK-NEXT:  %9 = CreateFunctionInst (:classConstructor(array(tuple(string, any)))) empty: any, empty: any, %"Array 2#"(): functionCode((this: array(tuple(string, any))) => undefined)
 // CHECK-NEXT:  %10 = AllocTypedNonEnumObjectInst (:object) null: null
 // CHECK-NEXT:  %11 = UnionNarrowTrustedInst (:classInstance()) %10: object
-// CHECK-NEXT:        StorePropertyStrictInst %11: classInstance(), %9: function((this: array(tuple(string, any))) => undefined), "prototype": string
-// CHECK-NEXT:  %13 = CreateFunctionInst (:function((this: array(number)) => undefined)) empty: any, empty: any, %"Array 3#"(): functionCode((this: array(number)) => undefined)
+// CHECK-NEXT:        StorePropertyStrictInst %11: classInstance(), %9: classConstructor(array(tuple(string, any))), "prototype": string
+// CHECK-NEXT:  %13 = CreateFunctionInst (:classConstructor(array(number))) empty: any, empty: any, %"Array 3#"(): functionCode((this: array(number)) => undefined)
 // CHECK-NEXT:  %14 = AllocTypedNonEnumObjectInst (:object) null: null
 // CHECK-NEXT:  %15 = UnionNarrowTrustedInst (:classInstance()) %14: object
 // CHECK-NEXT:        StoreFrameInst %0: environment, %15: classInstance(), [%VS0.?Array.prototype]: classInstance()
-// CHECK-NEXT:        StorePropertyStrictInst %15: classInstance(), %13: function((this: array(number)) => undefined), "prototype": string
-// CHECK-NEXT:  %18 = CreateFunctionInst (:function((this: classInstance(Symbol)) => undefined)) empty: any, empty: any, %Symbol(): functionCode((this: classInstance(Symbol)) => undefined)
+// CHECK-NEXT:        StorePropertyStrictInst %15: classInstance(), %13: classConstructor(array(number)), "prototype": string
+// CHECK-NEXT:  %18 = CreateFunctionInst (:classConstructor(Symbol)) empty: any, empty: any, %Symbol(): functionCode((this: classInstance(Symbol)) => undefined)
 // CHECK-NEXT:  %19 = AllocTypedNonEnumObjectInst (:object) null: null
 // CHECK-NEXT:  %20 = UnionNarrowTrustedInst (:classInstance()) %19: object
-// CHECK-NEXT:        StorePropertyStrictInst %20: classInstance(), %18: function((this: classInstance(Symbol)) => undefined), "prototype": string
-// CHECK-NEXT:  %22 = CreateFunctionInst (:function((this: classInstance(Object)) => undefined)) empty: any, empty: any, %Object(): functionCode((this: classInstance(Object)) => undefined)
+// CHECK-NEXT:        StorePropertyStrictInst %20: classInstance(), %18: classConstructor(Symbol), "prototype": string
+// CHECK-NEXT:  %22 = CreateFunctionInst (:classConstructor(Object)) empty: any, empty: any, %Object(): functionCode((this: classInstance(Object)) => undefined)
 // CHECK-NEXT:  %23 = AllocTypedNonEnumObjectInst (:object) null: null
 // CHECK-NEXT:  %24 = UnionNarrowTrustedInst (:classInstance()) %23: object
-// CHECK-NEXT:        StorePropertyStrictInst %24: classInstance(), %22: function((this: classInstance(Object)) => undefined), "prototype": string
+// CHECK-NEXT:        StorePropertyStrictInst %24: classInstance(), %22: classConstructor(Object), "prototype": string
 // CHECK-NEXT:  %26 = CreateFunctionInst (:untypedFunction) %0: environment, %VS0: any, %main(): functionCode(untyped)
 // CHECK-NEXT:  %27 = TryLoadGlobalPropertyInst (:any) globalObject: object, "sink": string
 // CHECK-NEXT:  %28 = CallInst (:any) %27: any, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, %26: untypedFunction

@@ -44,15 +44,15 @@ return new C().method();
 // CHECK-NEXT:  %2 = LoadParamInst (:any) %exports: any
 // CHECK-NEXT:       StoreFrameInst %1: environment, %2: any, [%VS1.exports]: any
 // CHECK-NEXT:       StoreFrameInst %1: environment, undefined: undefined, [%VS1.C]: any
-// CHECK-NEXT:  %5 = CreateFunctionInst (:function((this: classInstance(C)) => undefined)) %1: environment, %VS1: any, %C(): functionCode((this: classInstance(C)) => undefined)
-// CHECK-NEXT:       StoreFrameInst %1: environment, %5: function((this: classInstance(C)) => undefined), [%VS1.C]: any
+// CHECK-NEXT:  %5 = CreateFunctionInst (:classConstructor(C)) %1: environment, %VS1: any, %C(): functionCode((this: classInstance(C)) => undefined)
+// CHECK-NEXT:       StoreFrameInst %1: environment, %5: classConstructor(C), [%VS1.C]: any
 // CHECK-NEXT:  %7 = CreateFunctionInst (:function((this: classInstance(C)) => number)) %1: environment, %VS1: any, %method(): functionCode((this: classInstance(C)) => number)
 // CHECK-NEXT:  %8 = AllocTypedNonEnumObjectInst (:object) null: null, "method": string, %7: function((this: classInstance(C)) => number)
 // CHECK-NEXT:  %9 = UnionNarrowTrustedInst (:classInstance()) %8: object
 // CHECK-NEXT:        StoreFrameInst %1: environment, %9: classInstance(), [%VS1.?C.prototype]: classInstance()
-// CHECK-NEXT:        StorePropertyStrictInst %9: classInstance(), %5: function((this: classInstance(C)) => undefined), "prototype": string
+// CHECK-NEXT:        StorePropertyStrictInst %9: classInstance(), %5: classConstructor(C), "prototype": string
 // CHECK-NEXT:  %12 = LoadFrameInst (:any) %1: environment, [%VS1.C]: any
-// CHECK-NEXT:  %13 = CheckedTypeCastInst (:object) %12: any, type(object)
+// CHECK-NEXT:  %13 = CheckedTypeCastInst (:classConstructor(C)) %12: any, type(classConstructor(C))
 // CHECK-NEXT:  %14 = LoadFrameInst (:classInstance()) %1: environment, [%VS1.?C.prototype]: classInstance()
 // CHECK-NEXT:  %15 = AllocTypedObjectInst (:object) %14: classInstance()
 // CHECK-NEXT:  %16 = UnionNarrowTrustedInst (:classInstance(C)) %15: object

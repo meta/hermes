@@ -59,10 +59,10 @@ function main(): void {
 // LOWERED: %r(): functionCode(generator (number, ...array(number)) => object)
 // LOWERED: %ar(): functionCode(async (number) => object)
 // LOWERED-LABEL: function g(x: number, y: undefined|string): object
-// LOWERED: CreateGeneratorInst {{.*}} %"g 1#"(): functionCode((this: classInstance(C), number, any) => any)
+// LOWERED: CreateGeneratorInst {{.*}} %"g 1#"(): functionCode((this: classInstance(C), number, any=) => any)
 // LOWERED-LABEL: function d(x: undefined|number, {{.*}}: exactObject(a: number)): object
-// LOWERED: CreateGeneratorInst {{.*}} %"d 1#"(): functionCode((number, any) => any)
+// LOWERED: CreateGeneratorInst {{.*}} %"d 1#"(): functionCode((number, any=) => any)
 // LOWERED-LABEL: function r(x: number): object
-// LOWERED: CreateGeneratorInst {{.*}} %"r 1#"(): functionCode((number, any) => any)
+// LOWERED: CreateGeneratorInst {{.*}} %"r 1#"(): functionCode((number, any=) => any)
 // LOWERED-LABEL: function ar(x: number): object
-// LOWERED: CreateGeneratorInst {{.*}} %?anon_0_ar(): functionCode((number, any) => any)
+// LOWERED: CreateGeneratorInst {{.*}} %?anon_0_ar(): functionCode((number, any=) => any)

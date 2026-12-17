@@ -10,6 +10,7 @@
 
 #include "hermes/ADT/ScopedHashTable.h"
 #include "hermes/IR/IRBuilder.h"
+#include "hermes/IRGen/FlowTypeLowering.h"
 #include "hermes/IRGen/IRGen.h"
 #include "hermes/Sema/FlowContext.h"
 #include "hermes/Sema/SemContext.h"
@@ -40,19 +41,6 @@ inline Identifier getNameFieldFromID(const ESTree::Node *ID) {
 
 /// \returns true if \p node is known to be a constant expression.
 bool isConstantExpr(ESTree::Node *node);
-
-/// DenseMap traits that identify Flow types by Flow's structural equality
-/// (TypeInfo::equals, which is co-inductive and so terminates on recursive
-/// types) instead of by pointer. Flow accepts assignments between such types
-/// without any conversion, so they must lower to one IR type.
-struct FlowTypeStructuralInfo : llvh::DenseMapInfo<const flow::TypeInfo *> {
-  /// \return a hash of \p t consistent with TypeInfo::equals. It reads only
-  ///   \p t and its immediate children, so it terminates on recursive types.
-  static unsigned getHashValue(const flow::TypeInfo *t);
-  /// \return whether \p a and \p b are the same key: identical pointers, or
-  ///   two real types that Flow considers equal.
-  static bool isEqual(const flow::TypeInfo *a, const flow::TypeInfo *b);
-};
 
 //===----------------------------------------------------------------------===//
 // FunctionContext
@@ -432,11 +420,19 @@ class LReference {
   Value *emitLoad();
 
   /// Store \p value into the reference.
+  /// \param srcFlowType the Flow type of \p value when the store has no
+  ///   ImplicitCheckedCast (destructuring and for-of leaves), so that a flow
+  ///   Flow accepts only with a checked cast gets the cast. Null when Flow
+  ///   already cast the value, or when its IR type is `any`, which the
+  ///   narrow casts anyway.
   /// \param narrow whether to narrow \p value to a variable target's declared
   ///   Flow type. Member targets are always narrowed. Pass false only for
   ///   values that aren't user-provided, like the `undefined` placeholder of
   ///   TDZ, which lives outside the Flow-checked type.
-  void emitStore(Value *value, bool narrow = true);
+  void emitStore(
+      Value *value,
+      flow::Type *srcFlowType = nullptr,
+      bool narrow = true);
 
   /// \return the AST node associated with this LReference.
   ESTree::Node *getNode() const {
@@ -546,6 +542,8 @@ class ESTreeIRGen {
   const Keywords &kw_;
   /// Flow types context.
   flow::FlowContext &flowContext_;
+  /// Lowers Flow types to IR types in the Module's TypeContext.
+  FlowTypeLowering flowTypeLowering_;
   /// The root of the ESTree.
   ESTree::Node *Root;
   /// The IRBuilder we use to construct the module.
@@ -626,34 +624,6 @@ class ESTreeIRGen {
   /// Map from a class type to information related to field initializations for
   /// the class.
   llvh::DenseMap<flow::ClassType *, ClassFieldInitInfo> classFieldInitInfo_{};
-
-  /// Identity cache for lowering nominal Flow classes to IR ClassInstance
-  /// types, keyed by Flow ClassType (nominal identity). Persists for the whole
-  /// ESTreeIRGen instance, so references to the same class across functions
-  /// share one ClassInstance Type. Populated with the reserved IR Type, which
-  /// already carries its superclass, after the superclass is lowered and
-  /// before the fields are lowered, so self- and mutually-recursive classes
-  /// resolve without infinite recursion.
-  llvh::DenseMap<const flow::ClassType *, Type> loweredClassTypes_;
-
-  /// Structural Flow types (Array<T> class specializations, typed function
-  /// signatures, tuples and exact objects without an indexer) whose lowering
-  /// to an IR type has started but not finished.
-  /// The value is NoType until lowering reaches the same type again (or a
-  /// type Flow considers equal to it), which means the type is recursive;
-  /// then it is the IR entry reserved to break the cycle, which is filled
-  /// when the outermost lowering finishes.
-  llvh::DenseMap<const flow::TypeInfo *, Type, FlowTypeStructuralInfo>
-      loweringInProgress_;
-
-  /// Finished lowerings of structural Flow types (see loweringInProgress_).
-  /// Keyed by Flow's structural equality, so that every Flow type equal to a
-  /// lowered one yields the same IR Type. Recursive IR types are not interned
-  /// by TypeContext, so without this, two Flow-equal recursive types (e.g. an
-  /// alias `type F = (x: number) => F` and a function declared as
-  /// `(x: number): F`) would get unrelated IR ids.
-  llvh::DenseMap<const flow::TypeInfo *, Type, FlowTypeStructuralInfo>
-      loweredStructuralTypes_;
 
   /// Handles any methods that were not overridden on typed classes.
   /// This includes @Hermes.final annotated methods, as well as methods that
@@ -959,50 +929,14 @@ class ESTreeIRGen {
   /// Must be called at the top of the enclosing scope.
   void declareTypedClassMemberVars(sema::Decl *classDecl);
 
-  /// Convert a Flow type into an IR type. Non-static because it needs the
-  /// Module's TypeContext to construct unions.
-  Type flowTypeToIRType(flow::TypeInfo *flowType);
-  Type flowTypeToIRType(flow::Type *flowType);
-
-  /// Lower a Flow typed-function signature to an IR Function type: interned,
-  /// unless the signature is recursive. Used for both TypedFunction values and
-  /// class constructors.
-  Type lowerTypedFunction(flow::TypedFunctionType *ft);
-
-  /// Lower the Array<T> class specialization \p arrayClass to an IR Array
-  /// type: interned, unless the element type refers back to the array.
-  /// \pre flowContext_.isArrayClassType(arrayClass).
-  Type lowerArrayClassType(flow::ClassType *arrayClass);
-
-  /// Lower the Flow tuple type \p tt to an IR Tuple type: interned, unless an
-  /// element type refers back to the tuple.
-  Type lowerTupleType(flow::TupleType *tt);
-
-  /// Lower the Flow object type \p ot to an IR ExactObject type: interned,
-  /// unless a field type refers back to the object. An object type with an
-  /// indexer lowers to Object (D7), and field variance is dropped (D8).
-  Type lowerExactObjectType(flow::ExactObjectType *ot);
-
-  /// Start lowering the structural Flow type \p key (see loweringInProgress_).
-  /// \return the IR Type to use for \p key if it is already known: the
-  ///   finished lowering of a type equal to \p key, or, if a type equal to
-  ///   \p key is being lowered (a cycle), the entry reserved for that type,
-  ///   reserving one with \p reserve the first time.
-  ///   Otherwise, mark \p key in progress and return llvh::None; the caller
-  ///   must lower the children and call finishStructuralLowering.
-  llvh::Optional<Type> beginStructuralLowering(
-      const flow::TypeInfo *key,
-      Type (TypeContext::*reserve)());
-
-  /// End the lowering of \p key started by beginStructuralLowering.
-  /// \return the entry reserved for \p key because lowering its children
-  ///   reached it (or a type equal to it) again, or NoType if they did not. The
-  ///   caller must fill the reserved entry, or create an interned one if
-  ///   NoType, and record the result with recordStructuralLowering.
-  Type finishStructuralLowering(const flow::TypeInfo *key);
-
-  /// Record \p result as the finished lowering of \p key and return it.
-  Type recordStructuralLowering(const flow::TypeInfo *key, Type result);
+  /// Convert a Flow type into an IR type (see FlowTypeLowering).
+  Type flowTypeToIRType(flow::TypeInfo *flowType) {
+    return flowTypeLowering_.lower(flowType);
+  }
+  /// Convert a Flow type into an IR type (see FlowTypeLowering).
+  Type flowTypeToIRType(flow::Type *flowType) {
+    return flowTypeLowering_.lower(flowType);
+  }
 
   /// @}
 
@@ -1012,9 +946,15 @@ class ESTreeIRGen {
 
   /// Optionally emit a checked cast if the IR value type does not match
   /// \p flowType. \p loc supplies the location for the cast and any
-  /// diagnostic.
-  Value *
-  narrowToFlowType(Value *value, flow::Type *flowType, ESTree::Node *loc);
+  /// diagnostic. \p srcFlowType, if not null, is the Flow type of a value
+  /// stored without an ImplicitCheckedCast into a slot of type \p flowType:
+  /// if Flow accepts that flow only with a checked cast, the value gets the
+  /// cast even when its IR type is not a superset of the slot's.
+  Value *narrowToFlowType(
+      Value *value,
+      flow::Type *flowType,
+      ESTree::Node *loc,
+      flow::Type *srcFlowType = nullptr);
 
   /// Optionally emit a checked cast if the IR value type does not match the
   /// Flow type of the specified expression.
@@ -1025,8 +965,12 @@ class ESTreeIRGen {
   /// Optionally emit a checked cast if the IR value type does not match the
   /// Flow type of the variable \p id refers to. Used for stores that have no
   /// RHS expression node of their own (destructuring, for-in/of), where
-  /// enforceExprType has nothing to narrow against.
-  Value *enforceDeclType(Value *value, ESTree::IdentifierNode *id);
+  /// enforceExprType has nothing to narrow against. \p srcFlowType is as in
+  /// narrowToFlowType.
+  Value *enforceDeclType(
+      Value *value,
+      ESTree::IdentifierNode *id,
+      flow::Type *srcFlowType = nullptr);
 
   /// Generate IR for the expression \p Expr. Emit a checked cast if the Flow
   /// type of the expression doesn't match the compiled IR type.
@@ -1220,12 +1164,14 @@ class ESTreeIRGen {
       Value *propValue);
   /// \param thisValue is the value of `this` when the member expression was
   /// first evaluated. This is only populated in `super` references.
+  /// \param srcFlowType is as in narrowToFlowType.
   void emitMemberStore(
       ESTree::MemberExpressionNode *mem,
       Value *storedValue,
       Value *baseValue,
       Value *propValue,
-      Value *thisValue);
+      Value *thisValue,
+      flow::Type *srcFlowType = nullptr);
 
   /// Load the typed class field \p field out of \p object, IDZ-checking it
   /// when its type has no representable literal default and it is therefore
@@ -1524,6 +1470,21 @@ class ESTreeIRGen {
   /// when \p funcNode is null.
   llvh::Optional<Type> typedClassMethodThisType(
       ESTree::FunctionLikeNode *funcNode);
+
+  /// If \p F is a class constructor (by its definition kind) and
+  /// \p functionNode is the explicit constructor of the class of the current
+  /// typed class context, mark \p F as that class's constructor
+  /// (Function::setClassConstructorType) with typedClassConstructorType(),
+  /// before any closure of \p F is created.
+  void markTypedClassConstructor(
+      Function *F,
+      ESTree::FunctionLikeNode *functionNode);
+
+  /// \return the type of the class value of the class of the current typed
+  /// class context, the lowering of its Flow class constructor type:
+  /// classConstructor(C) (DS8).
+  /// \pre the current function has a typed class context.
+  Type typedClassConstructorType();
 
   /// Generate IR for a function which inherits the current captured state
   /// (this, arguments etc.), which may be lazy.

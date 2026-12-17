@@ -1,24 +1,24 @@
 # IR Type System v2 — Session Handoff
 
-Last updated: 2026-11-13. Purpose: let a fresh session continue the IR type
+Last updated: 2026-12-16. Purpose: let a fresh session continue the IR type
 work without context loss. Read this first, then the docs it points to.
 
 ## TL;DR
 
 - **Phases 1–5 are done and green.** Every refined Flow type now lowers to a
   live refined IR type: classes to `classInstance(C)`, `Array<T>` to
-  `array(T)`, typed functions and the constructors of classes with an
-  explicit constructor signature to `function(...)` (other class
-  constructors stay `object`), tuples to `tuple(...)`, indexer-free exact
-  objects to `exactObject(...)`.
+  `array(T)`, typed functions to `function(...)`, class constructors to
+  `classConstructor(C)` (since deep structural subtyping; before it, the
+  constructors of classes with an explicit constructor signature lowered
+  to `function(...)` and the others to `object`), tuples to `tuple(...)`,
+  indexer-free exact objects to `exactObject(...)`.
   Recursive types through any of these lower, print and run through the
   algebra without diverging.
 - The work is a stack of nine local draft commits (see "Commit stack"),
   squashed from the development history on 2026-11-08 and not resubmitted;
   the owner reviews and submits.
-- **What remains** is out of scope for Phases 3–5: deep structural subtyping,
-  runtime type descriptors, an `Intersection` kind, and the small open issues
-  listed at the end of this file.
+- **What remains**: runtime type descriptors, an `Intersection` kind, and
+  the open issues listed at the end of this file.
 - An external review (Codex) of every commit was addressed; the fixes are
   folded into the squashed commits. See "Codex review" below.
 - **Typed FunctionCode is done** (`typed-functioncode-design.md`, FC1–FC10;
@@ -26,6 +26,13 @@ work without context loss. Read this first, then the docs it points to.
   or `functionCode(untyped)`, its closures are typed from it, and the
   verifier keeps parameters, `this`, the return type and closures within
   it. Local draft commits on D131447051; see "Typed FunctionCode" below.
+- **Deep structural subtyping is done** (`deep-structural-subtyping-design.md`,
+  DS1–DS16; `deep-structural-subtyping-plan.md`): the IR subtype relation
+  is set inclusion and agrees with Flow's cast-free assignability outside
+  the recorded merges (DS3), class constructor values have the nominal kind
+  `classConstructor(C)`, exact-object fields keep their variance, and the
+  trusted narrow on store is gone. Local draft commits; see "Deep
+  structural subtyping" below.
 
 ## Commit stack (squashed 2026-11-08)
 
@@ -76,6 +83,11 @@ on 2026-11-10; the other diffs of the development history were abandoned.
   (`isLooping` routing, batch reserve/fill) was not used; see D3 below and
   the Phase 4 note in `progress.md`.
 - `memory.md` — quick reference for the Phase 1–2 `TypeContext` internals.
+- `typed-functioncode-design.md`, `typed-functioncode-plan.md` — typed
+  FunctionCode, decisions **FC1–FC10**.
+- `deep-structural-subtyping-design.md`, `deep-structural-subtyping-plan.md`
+  — deep structural subtyping, decisions **DS1–DS16**; the rulings made
+  while building it are recorded in the decisions.
 
 ## Decisions (one line each; full text in `phase3-5-design.md`)
 
@@ -85,25 +97,49 @@ on 2026-11-10; the other diffs of the development history were abandoned.
   like `Object` (sound because refined ⊂ object) until runtime type
   descriptors exist.
 - **D3**: recursive types are represented accurately as cycles in the
-  type-id graph; only lowering needs cycle handling (reserve → fill), the
-  algebra compares ids.
+  type-id graph; lowering breaks cycles (reserve → fill), and since deep
+  structural subtyping the subtype relation is co-inductive on them (DS10).
 - **D4**: shallow subtyping: classes nominal through the superclass chain;
   arrays, tuples, functions and exact objects equal only to themselves (by
-  id) and subtypes of `Object`.
+  id) and subtypes of `Object`. Its deferred part is done: deep
+  structural subtyping relates functions (variance), exact objects (field
+  by field, with variance) and arrays and tuples (equivalent elements),
+  and a class extending `Array<T>` is a subtype of the arrays equivalent
+  to `array(T)` (DS5–DS7, DS9).
 - **D5**: `areDisjoint` is conservative: only unrelated classes and
   refined-vs-primitive are disjoint; distinct structural types overlap.
+  Class constructors follow classes, except that two keyed by arrays
+  always overlap (DS8).
 - **D6**: `ClassInstance` stores its fields and is not interned (one entry per
   class declaration).
 - **D7**: an exact object type with an indexer lowers to `object`.
 - **D8**: field variance is not part of the IR exact-object type or its key.
+  Reversed by DS6: exact-object fields keep their variance, which is part
+  of the key.
 - **D9**: `intersectTy(a, b)` of two overlapping leaves with no subtype
-  relation returns `a` (approximating the meet from above).
+  relation returns `a` (approximating the meet from above). Fewer pairs
+  qualify since deep structural subtyping (DS12).
 - **D10**: precise runtime checks of structural kinds require deep
-  structural subtyping (Phase 7 depends on it, except for classes).
+  structural subtyping (Phase 7 depends on it, except for classes). Its
+  step 2, deep structural subtyping, is done.
 
 ## What landed in Phases 4–5 (file level)
 
 Trust this section and `progress.md` over the plans where they differ.
+Deep structural subtyping later changed parts of it (see "Deep structural
+subtyping" below): the algebra relates structural types by their
+payloads, `narrowToFlowType` no longer narrows on store, exact-object
+fields keep their variance, and class constructors lower to
+`classConstructor(C)`. The lowering left `ESTreeIRGen` (`[SH]: Make
+Flow-to-IR type lowering standalone`): `FlowTypeStructuralInfo`, the
+three caches and the `lower*` helpers named below are in
+`irgen::FlowTypeLowering` (`include/hermes/IRGen/FlowTypeLowering.h`,
+`lib/IRGen/FlowTypeLowering.cpp`), and `ESTreeIRGen::flowTypeToIRType`
+forwards to it (`ESTreeIRGen.h:933-939`). `lowerTypedFunction` now
+lowers only typed function signatures (`FlowTypeLowering.cpp:114-154`),
+a constructor's own code signature among them (`setFunctionTypeFromFlow`,
+`ESTreeIRGen-func.cpp:249-255`); it no longer lowers class constructor
+values, which are `classConstructor(C)` (`FlowTypeLowering.cpp:337-341`).
 
 ### `include/hermes/IR/TypeContext.h`, `lib/IR/TypeContext.cpp`
 - Interned factories, each with `reserve*`/`fill*` for recursive shapes and
@@ -227,6 +263,70 @@ One commit per task of `typed-functioncode-plan.md`, bottom first:
 `HermesIRTests` 144; full lit 4587 expected passes, 6 expected failures,
 345 unsupported, 0 unexpected; `update-lit` changes nothing.
 
+### Deep structural subtyping (2026-12-16)
+One commit per task of `deep-structural-subtyping-plan.md`, bottom first,
+above `[SH]: File dz issues found in review`, `[SH]: Design deep
+structural subtyping` and `[SH]: Plan deep structural subtyping`. Review
+fixes are `fold:` commits that go into their task's commit when the stack
+is squashed; the dz issues filed during the build are `fold:` commits that
+go into `[SH]: File dz issues found in review`.
+- `[SH]: Make Flow-to-IR type lowering standalone`: `irgen::FlowTypeLowering`
+  (`include/hermes/IRGen/FlowTypeLowering.h`) takes the lowering and its
+  caches out of `ESTreeIRGen`; D10 moves the strategy for values without
+  descriptors to step 3 (DS15, DS14).
+- `[SH]: Make Flow assignability relation standalone`:
+  `flow::FlowRelation` (`include/hermes/Sema/FlowRelation.h`) takes
+  `canAFlowIntoB` and `canAOverrideB` out of `FlowChecker` (DS15).
+- `[SH]: Reject flows that lose omittable params`: a function flows into a
+  type whose callers may omit a parameter only if the source may omit it
+  too, and every parameter a flow drops must be omittable; a callback's
+  unannotated identifier parameters take the optional flag from the
+  contextual type (an unannotated destructuring parameter keeps its own);
+  TypedLib's `Map.forEach` and `Set.forEach` callbacks take required
+  parameters (DS4).
+- `[SH]: Flag omittable IR signature params optional`: `createFunction`
+  and `fillFunction` flag a required parameter whose type includes
+  `undefined` optional; the verifier checks it (DS4).
+- `[SH]: Lower Flow empty to NoType` (DS3).
+- `[SH]: Test lowering order of recursive types`:
+  `FlowLoweringTest.RecursiveDedupIsOrderIndependent`; dz `01a1c623-7eed`
+  closed, no order dependence (DS9).
+- `[SH]: Add the deep subtyping differential test`:
+  `DeepSubtypeDifferentialTest`, with `FlowTypeBuilder`, `RandomFlowTypes`
+  and the oracle's normalization `FlowNormalizer` (DS16).
+- `[SH]: Add the classConstructor IR type kind`: `TypeKind::ClassConstructor`
+  and its nominal algebra (DS8).
+- `[SH]: Type class constructor values nominally`: Flow's `ClassConstructor`
+  lowers to `classConstructor(C)`; the constructor mark on `Function` types
+  its closures; the FC5 closure rule and the IR hash read it (DS8).
+- `[SH]: Deep subtyping for functions and arrays`: the co-inductive engine
+  (`lib/IR/TypeContextSubtype.cpp`: `SubtypeQuery` with reuse in Tarjan
+  form, the memo, the pre-filter, answers by id on unfilled entries) for
+  functions, arrays and tuples, deciding its pairs on a work stack of its
+  own, not by recursion (DS10 "Depth"); union, intersection and
+  `isProperSubsetOf` respect equivalence (DS5, DS7, DS9–DS11).
+- `[SH]: Deep subtyping for objects and array classes`: exact objects
+  (fields still invariant), classes extending `Array<T>`, constructors
+  keyed by arrays (DS6–DS8).
+- `[SH]: Add field variance to IR exact objects`: `ObjectFieldVariance` in
+  the field record and the intern key, printing, lowering and the field
+  rule; reverses D8 (DS6).
+- `[SH]: Remove the trusted narrow on store`: `narrowToFlowType` no longer
+  narrows on store; a store of a pair that Flow accepts only with a checked
+  cast (for-of and destructuring targets, destructuring defaults) gets that
+  cast; class field initializers check their stored value; a typed value
+  with a destructuring or parameter default is narrowed by `undefined`
+  before the merge, unless it can only be `undefined` (DS12).
+- `[SH]: Document deep structural subtyping`: these documents and a note on
+  dz `01a1d4ff-efd8`.
+
+**Green bar (2026-12-16, the whole stack with the fixes of the final and
+Codex code reviews; the documents change no code)**: `HermesIRTests` 191
+(144 before this work), `HermesOptimizerTests` 40; full lit
+(`LIT_OPTS=-j12`) 4769 expected passes, 6 expected failures, 356
+unsupported, 0 unexpected (4700, 6, 356 and 0 before); `update-lit`
+changes nothing.
+
 ## Publication review (2026-11-10)
 
 Before publishing, an independent reviewer read each of the nine commits.
@@ -323,7 +423,14 @@ Outcomes:
 - **`StoreFrameInst` is strict**: the verifier requires `isSubsetOf(value,
   variable)`. A slot typed with a refined type rejects a value typed
   `object` or an unrelated refined type. Type the value (narrow the
-  allocation, or narrow in `narrowToFlowType`) rather than widening slots.
+  allocation, or cast where Flow requires a cast) rather than widening
+  slots.
+- **No narrow on store** (DS12): `narrowToFlowType` emits a
+  `CheckedTypeCastInst` when the value's IR type is a superset of the
+  target's, or overlaps it while Flow needs a cast for the flow. A value
+  disjoint from its target, or neither a subset nor a superset of it where
+  Flow needs no cast, reports an internal error. Such an error is an IR
+  bug: every pair Flow accepts without a cast is an IR subset (DS1).
 - **D9 argument order**: `intersectTy(a, b)` is a subset of `a`, not
   necessarily of `b`. Callers pass the type they keep first (cast/narrow
   target, pre-pass type, invalid-types set). Emptiness (`isNoType()`) does
@@ -342,15 +449,26 @@ Outcomes:
   `ObjectStackPromotion`'s `collectObjectAliases`).
 - **Reserved entries**: for the structural kinds (array, function, tuple,
   exact object) kind and id are valid immediately, the payload only after
-  `fill*`; the algebra may run on them unfilled because it reads only their
-  kind and id. A class is reserved with its superclass
-  (`reserveClassInstance(superClass)`): kind, id and superclass are valid at
-  reserve, and they are all the algebra reads (`isSubclass`); name and
-  fields only after `fillClassInstance`. Any change that makes the algebra
-  read another payload breaks `ReservedUnfilledEntriesInAlgebra`,
-  `ClassInstanceReservedWithSuperclass` and the lazy lowering.
-- **D8 usage constraint**: never type a loaded value from an IR
-  `ExactObject` field type; for a write-only field it is a lower bound.
+  `fill*`, and each entry is filled once (asserted). The algebra may run on
+  an unfilled entry: a comparison that needs its payload answers by id and
+  is unresolved, so it is never memoized and never makes two types
+  disjoint (DS10); the deep answer appears after the fill, and a union
+  built before the fill may keep an arm that a later one drops (the two
+  are equivalent, DS9). A class is reserved with its superclass
+  (`reserveClassInstance(superClass)`): kind, id and superclass are valid
+  at reserve, and its chain (`isSubclass`, DS7's array at the end of it)
+  is exact before the fill; name and fields only after
+  `fillClassInstance`. `ReservedUnfilledEntriesInAlgebra`,
+  `ClassInstanceReservedWithSuperclass` and `DeepSubtypeTest`'s
+  `UnfilledEntries` pin this.
+- **Write-only fields** (DS6; replaces the D8 constraint): the type of an
+  invariant or read-only exact-object field bounds what the field holds,
+  that of a write-only field does not. Never bound a value by a write-only
+  field's type (IRGen's `nonPointer` flag of `PrStoreInst` leaves them
+  out).
+- **Ids are not canonical** (DS9): several ids can denote one type. Use
+  `TypeContext::equivalent` where "the same type" is meant; `==` is only a
+  fast path.
 - **Accessor invalidation**: `getClassFields`, `getExactObjectFields`,
   `getTupleElements`, `getFunctionParams` return views into side arrays that
   creation/fill and union creation can reallocate. Copy before creating
@@ -369,33 +487,35 @@ Outcomes:
 
 ## What remains
 
+Deep structural subtyping (function variance, exact-object depth subtyping
+with variance; deferred by D4) is done: see "Deep structural subtyping"
+above. The trusted narrow on store is deleted, D8 is reversed and D9
+applies to fewer pairs.
+
 Out of scope (from `remaining-plan.md`):
-- **Deep structural subtyping** (function variance, object width/depth;
-  deferred by D4). When it lands, delete the `narrowToFlowType` trusted
-  narrow for structurally compatible refined types, and revisit D8 and D9.
 - **Runtime type descriptors**, so codegen can check refined kinds precisely
   instead of as `object` (relaxing D2). Constrained by **D10**: precise checks
   of structural kinds (functions, exact objects, arrays, tuples) need deep
-  structural subtyping and a strategy for values without descriptors first;
-  on the shallow relation they would reject valid values. Within that work,
-  only class checks (nominal) can come before deep subtyping. Order: class
-  checks; deep subtyping plus the untyped-value strategy; structural checks.
+  structural subtyping first, which is now done; on the shallow relation
+  they would have rejected valid values. The strategy for values without
+  descriptors is chosen with the structural checks, not before them (D10
+  step 3; DS14 in `deep-structural-subtyping-design.md`). Class checks are
+  nominal and needed no deep subtyping. Order: class checks; deep
+  subtyping (this stack); then, with D10 step 3, the strategy for values
+  without descriptors and the structural checks. Before a structural check
+  exists, every recorded merge of DS3 that it depends on must go.
 - **An `Intersection` type kind** (the exact meet of two overlapping,
   unrelated types); it would replace D9.
-- **Structural dedup of independently declared, identical recursive types.**
-  Distinct ids are sound. (Flow-equal types are already deduplicated.)
+- **Canonical ids for recursive types** (dz `01a27822-f6b9`, DS9). Several
+  ids can denote one type; every type operation respects equivalence, so
+  duplicates cost only printing differences and missed `==` fast paths.
+  (Flow-equal types already share an id.)
 
 Open issues, filed in `dz/` (`dz show <id>`):
 - `01a1c623-785b`: at `-O`, after a class instance is scalar-replaced, the
   `LoadFrameInst` of its prototype (`?P.prototype`) stays behind unused.
 - `01a1c623-7bb6`: the program wrapper's `exports` argument `{}` is typed
   `exactObject()`, so every typed IRGen dump has a narrow on it.
-- `01a1c623-7eed`: doubt, unproven: recursive-type dedup may be
-  order-dependent, i.e. which of two Flow-equal types is lowered first
-  could decide whether they share a reserved entry or get different ids.
-  (A different order dependence, of class unions inside cached structural
-  types, was real and is fixed in "Lower Flow classes to IR ClassInstance
-  types".)
 - `01a1c623-822f`: home objects (`?P.prototype`, `?Array.prototype`) print as
   `classInstance()` with an empty name, in `-dump-ir` and `-dump-lir`.
 - `01a1c623-8582`: `mermes` (`tools/facebook/mermes`) does not link (missing
@@ -410,20 +530,74 @@ Open issues, filed in `dz/` (`dz show <id>`):
   into the plain object the legacy constructor allocates; predates this
   work.
 - `01a1d4ff-efd8`: the verifier checks that no `ReturnInst` operand is
-  disjoint from `returnType_`, but not that it is within it. Two producers
-  return overlapping values outside it today: a typed async outer function
-  at `-O0` returns `spawnAsync`'s `any` under an `object` return type, and
-  `widen` in `Optimizer/flow/tuple-object-literal-type.js` returns an
-  `exactObject(x: number)` value under a declared
-  `exactObject(x: string|number)`.
+  disjoint from `returnType_`, but not that it is within it. One producer
+  returns an overlapping value outside it today: a typed async outer
+  function at `-O0` returns `spawnAsync`'s `any` under an `object` return
+  type. The second, `widen` in `Optimizer/flow/tuple-object-literal-type.js`,
+  returned an `exactObject(x: number)` value under a declared
+  `exactObject(x: string|number)`; since DS6 (`[SH]: Add field variance to
+  IR exact objects`) its declared type is `exactObject(+x: string|number)`,
+  of which the value is a subtype (its `-O0` dump), and at `-O`
+  TypeInference infers its `returnType_` as `exactObject(x: number)` (the
+  test's line 106).
 - `01a1cb5b-f083`: typed mode has no promise or generator types. For an
   async function or a generator, the return type of the Flow
   `TypedFunctionType` is the annotation (the promise's value type, or the
   generator's return value), and that of the IR `Function` type is the type
   of a call. A call is `mixed` in Flow (`FlowContext::getCallResultType`)
-  and `object` in the IR (`lowerTypedFunction`) until real types exist;
-  deep structural subtyping compares IR return types with no special rule
-  (see the note after D10 in `phase3-5-design.md`).
+  and `object` in the IR (`FlowTypeLowering::lowerTypedFunction`) until
+  real types exist. So two async (or two generator) IR signatures are
+  related regardless of their annotations, which Flow compares: a recorded
+  merge (DS13 in `deep-structural-subtyping-design.md`; the note after D10
+  in `phase3-5-design.md`), which must go before any precise runtime check
+  of such a signature exists.
+
+Filed during deep structural subtyping (open):
+- `01a27822-f6b9`: canonical IR type ids for recursive types (task; see
+  "What remains").
+- `01a27f63-dd95`: in the default `HEAP_HV_64` build, SH typed property
+  stores of numbers and booleans pick a helper with no write barrier from
+  the stored value's type alone, so they skip the GC barrier when the old
+  value can be a pointer (a `number | string` field, or one written
+  through `{-x: number}`). Predates this work.
+- `01a27fac-4844`: `Array<T>.push` is typed `any`, so its arguments are
+  never checked against `T`.
+- `01a27feb-e3a1`: typed for-of over a tuple or an `Array<T>` subclass
+  compiles but throws "iterator method is not callable" at run time.
+- `01a27feb-e6c2`: the checker requires a for-of member target to have
+  exactly the element type, so `for (c.h of arr)` is rejected where
+  `[c.h] = t` and `c.h = arr[0]` are accepted, with a checked cast where
+  needed (task; it rejects programs, not a soundness issue).
+- `01a27d55-7c16`: a generic class with a static field holding one of its
+  own specializations, used through a subclass of another
+  specialization, miscompiles (a failed checked cast at `-O0`, an IR
+  verifier failure at `-O`).
+- `01a27833-c96c`: typed `new c()`, with `c` a class-constructor variable
+  holding a subclass constructor, allocates the static class and never
+  runs the subclass's constructor at `-O`. `classConstructor(C)` types
+  `c` correctly but does not change the allocation.
+- `01a27b2d-d376`: the three-file typed raytracer benchmark
+  (`benchmarks/raytracer/typed`) no longer type-checks (`c_ptr === 0` in
+  `asciiz.js`); `raytracer.js` alone compiles (task).
+- `01a2817a-8109`: Flow's `canAFlowIntoB` has no depth bound and
+  overflows the stack on two long read-only cycles (from 220 types in a
+  Release `hermesc`). Predates this work; the IR relation, which
+  overflowed on the same shape, now decides its pairs on a work stack
+  (DS10 "Depth").
+- `01a2817a-841a`: Flow's `TypeInfo::equals` takes about 100 s (Release)
+  on a recursive union of 25 variants that list the recursive field
+  first, 0.03 s with it last. Predates this work.
+- `01a2817a-ac81`: the IR type printer prints a type reached along several
+  paths once per path, so `-dump-ir` of that union writes over 4 GB
+  (debug output only). Predates this work.
+
+Closed: `01a1c623-7eed` asked whether recursive-type dedup is
+order-dependent. `[SH]: Test lowering order of recursive types` lowers
+Flow-equal recursive types in both orders
+(`FlowLoweringTest.RecursiveDedupIsOrderIndependent`) and found no order
+dependence; closed as wontfix. (A different order dependence, of class
+unions inside cached structural types, was real and is fixed in "Lower
+Flow classes to IR ClassInstance types".)
 
 Fixed after the review, following `typed-mode-bugs-plan.md`:
 - `01a1c623-71c5` (typed parameters of async and generator functions
@@ -455,8 +629,11 @@ Flow type.
    `progress.md`.
 2. Check the stack: `sl log -r 'draft() & ::.' -T '{node|short}
    {desc|firstline}\n'` from the checkout that holds the stack.
-3. Check the green bar: `ninja -C $B -j64 shermes hermes HermesIRTests`,
-   `HermesIRTests`, `ninja -C $B check-hermes`: expect the counts of the
-   latest **Green bar** entry above, 0 unexpected.
-4. New work starts with a design decision or plan of its own; the next
-   natural phase is deep structural subtyping (D4's deferred part).
+3. Check the green bar: `ninja -C $B -j64 shermes hermes HermesIRTests
+   HermesOptimizerTests`, `HermesIRTests`, `HermesOptimizerTests`
+   (`$B/unittests/Optimizer/HermesOptimizerTests`), `ninja -C $B
+   check-hermes`: expect the counts of the latest **Green bar** entry
+   above, 0 unexpected.
+4. New work starts with a design decision or plan of its own. Deep
+   structural subtyping (D4's deferred part) is done; what is next is in
+   "What remains".

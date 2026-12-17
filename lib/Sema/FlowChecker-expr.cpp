@@ -1106,10 +1106,11 @@ class FlowChecker::ExprVisitor {
   /// Check that the source type \p srcType supplied to the already-visited
   /// destructuring target \p target can reach it. \p kind names the kind of
   /// destructuring for the diagnostic. No ImplicitCheckedCast is inserted for
-  /// a narrowing source: there is no RHS expression node to hang one on, so
-  /// IRGen narrows the value instead, in LReference::emitStore. That only
-  /// covers identifier and member targets; a nested pattern target needs no
-  /// narrowing because it is typed equal to the source.
+  /// a source that needs a checked cast: there is no RHS expression node to
+  /// hang one on, so IRGen emits the cast at the store instead, in
+  /// LReference::emitStore, given the source type. That only covers
+  /// identifier and member targets; a nested pattern target needs no cast
+  /// because it is typed equal to the source.
   void checkDestructuringTarget(
       ESTree::Node *target,
       Type *srcType,
@@ -2678,6 +2679,8 @@ class FlowChecker::ExprVisitor {
           "cast from " +
               defaultType->messageString() + " to " +
               targetType->messageString());
+    } else {
+      node->_right = outer_.implicitCheckedCast(node->_right, targetType, cf);
     }
     outer_.setNodeType(node, targetType);
   }
@@ -4144,11 +4147,8 @@ class FlowChecker::ExprVisitor {
     bool hasRest = !params.empty() && params.back().rest;
     size_t numNonRestParams = hasRest ? params.size() - 1 : params.size();
 
-    // \return whether the param may be omitted at the call site if it is
-    // explicitly optional or if `void` flows into its type.
     auto paramOmittable = [this](const TypedFunctionType::Param &p) -> bool {
-      return p.optional ||
-          outer_.canAFlowIntoB(outer_.flowContext_.getVoid(), p.type).canFlow;
+      return outer_.relation_.isParamOmittable(p);
     };
 
     // Extract element type for rest param if present.

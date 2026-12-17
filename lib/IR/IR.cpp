@@ -259,6 +259,8 @@ Type Function::getFunctionType() const {
 }
 
 llvh::Optional<Type> Function::findFunctionType() const {
+  if (!classConstructorType_.isNoType())
+    return classConstructorType_;
   TypeContext &tc = parent_->getTypeContext();
   if (llvh::Optional<Type> sig = tc.getFunctionCodeSignature(getType()))
     return *sig;

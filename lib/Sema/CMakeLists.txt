@@ -14,6 +14,7 @@ add_hermes_library(hermesSema
     ESTreeClone.cpp ESTreeClone.h
     CheckImplicitReturn.cpp
     FlowContext.cpp
+    FlowRelation.cpp
     FlowTypesDumper.cpp FlowTypesDumper.h
     FlowChecker.cpp FlowChecker.h
     FlowChecker-expr.cpp

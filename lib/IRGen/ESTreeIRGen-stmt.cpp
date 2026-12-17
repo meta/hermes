@@ -258,7 +258,10 @@ void ESTreeIRGen::genVariableDeclarator(
     // This is the placeholder so it isn't narrowed.
     // NOTE: This narrow flag is a hack because the typed Variable isn't
     // always properly typed in IR yet.
-    lref.emitStore(Builder.getLiteralUndefined(), /* narrow */ false);
+    lref.emitStore(
+        Builder.getLiteralUndefined(),
+        /* srcFlowType */ nullptr,
+        /* narrow */ false);
   }
 }
 
@@ -1144,11 +1147,10 @@ void ESTreeIRGen::genForOfFastArrayStatement(
   }
 
   // Load the element from the array.
+  flow::Type *elemType = flowContext_.getArrayElementType(arrayType);
   auto *nextValue = Builder.createFastArrayLoadInst(
-      exprValue,
-      Builder.createLoadStackInst(idx),
-      flowTypeToIRType(flowContext_.getArrayElementType(arrayType)));
-  createLRef(forOfStmt->_left, false).emitStore(nextValue);
+      exprValue, Builder.createLoadStackInst(idx), flowTypeToIRType(elemType));
+  createLRef(forOfStmt->_left, false).emitStore(nextValue, elemType);
   // Run the body of the loop.
   genStatement(forOfStmt->_body);
   Builder.createBranchInst(incrementBlock);

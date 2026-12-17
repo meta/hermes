@@ -11,17 +11,18 @@
 // RUN: %shermes -typed -O -dump-ir %s | %FileCheck --check-prefix=IR %s
 
 // Two distinct function types overlap (D5) but neither is a subtype of the
-// other (D4), so their exact intersection is not expressible. intersectTy
-// returns its first operand for such a pair (D9); returning NoType would type
-// the cast below as `null` and make it reject the function.
+// other (DS5: number and string are unrelated parameter types), so their exact
+// intersection is not expressible. intersectTy returns its first operand for
+// such a pair (D9); returning NoType would type the cast below as `null` and
+// make it reject the function.
 
 (function () {
 
-function foo(x: number | string): number { return 2; }
+function foo(x: number): number { return 2; }
 
 // After optimization `v` is known to hold foo's function type or null. The
 // cast to the return type intersects that with a different function type.
-function pick(b: boolean): ((x: number) => number | string) | null {
+function pick(b: boolean): ((x: string) => number) | null {
   'noinline';
   let v: any;
   if (b) v = foo;
@@ -29,7 +30,7 @@ function pick(b: boolean): ((x: number) => number | string) | null {
   return v;
 }
 // IR-LABEL: function pick(
-// IR: CheckedTypeCastInst (:null|function((number) => string|number)) %{{[0-9]+}}: null|function((string|number) => number), type(null|function((number) => string|number))
+// IR: CheckedTypeCastInst (:null|function((string) => number)) %{{[0-9]+}}: null|function((number) => number), type(null|function((string) => number))
 
 function use(b: boolean): string {
   'noinline';

@@ -17,6 +17,7 @@
 #include "llvh/ADT/Optional.h"
 #include "llvh/ADT/SmallVector.h"
 #include "llvh/ADT/iterator_range.h"
+#include "llvh/Support/Compiler.h"
 
 #include <cassert>
 #include <cstdint>
@@ -60,7 +61,8 @@ enum class TypeKind : uint8_t {
   Function, ///< Callable with known signature.
   ExactObject, ///< Known exact field set.
   UntypedFunction, ///< Closure of untyped code.
-  _RefinedLast = UntypedFunction,
+  ClassConstructor, ///< Constructor closure of a class.
+  _RefinedLast = ClassConstructor,
 
   // --- Composite ---
   Union, ///< Union of two or more types.
@@ -157,6 +159,10 @@ static_assert(
 /// An entry in the TypeContext type table.
 struct TypeEntry {
   TypeKind kind;
+  /// True for a reserved Array, Tuple, Function or ExactObject entry that is
+  /// not filled yet: its payload must not be read, and the subtype relation
+  /// answers a comparison that needs the payload by id (DS10).
+  bool unfilled{false};
   /// Compact primitive-mask encoding of this type, or kNotMaskable if the type
   /// cannot be represented as a mask. See the type_internal namespace above for
   /// the layout and how the fast path uses it.
@@ -219,10 +225,22 @@ struct TypeEntry {
       bool isGenerator;
     } untypedFunction;
 
+    /// ClassConstructor payload.
+    struct {
+      /// Type ID of the class's instance type: a ClassInstance, or an Array
+      /// for an Array<T> specialization.
+      uint32_t instanceTypeId;
+    } classConstructor;
+
     /// Union payload.
     struct {
       uint32_t armOffset; ///< into typeArrays_
       uint16_t armCount; ///< >= 2
+      /// True if the arms may not be normalized: an answer the normalization
+      /// used read the payload of an unfilled entry (DS10), so two arms may
+      /// have become related since. False if they are pairwise unrelated
+      /// (DS9), which stays true: entries are filled once.
+      bool mayBeStale;
     } union_;
   };
 
@@ -233,21 +251,40 @@ struct TypeEntry {
   /// (kNoTypeId for none) and untyped flag \p isUntyped.
   static TypeEntry createFunctionCode(uint32_t sigTypeId, bool isUntyped);
 
-  /// Construct a union type entry.
-  static TypeEntry createUnion(uint32_t armOffset, uint16_t armCount) {
+  /// Construct a union type entry whose arms may be stale iff \p mayBeStale.
+  static TypeEntry
+  createUnion(uint32_t armOffset, uint16_t armCount, bool mayBeStale) {
     assert(armCount >= 2 && "Union must have at least 2 arms");
     TypeEntry e{};
     e.kind = TypeKind::Union;
     e.union_.armOffset = armOffset;
     e.union_.armCount = armCount;
+    e.union_.mayBeStale = mayBeStale;
     return e;
   }
 };
 
 /// Side array element for function parameters.
 struct FunctionParam {
+  /// The id of the parameter's type.
   uint32_t typeId;
+  /// Whether a caller may leave the argument out: the parameter is
+  /// omittable (DS4). In a stored signature the flag is canonical: it is set
+  /// iff the parameter was declared optional or its type includes undefined
+  /// (see TypeContext::createFunction).
   bool isOptional;
+};
+
+/// The variance of an exact-object field, Flow's FieldVariance: what code may
+/// do with the field, and so how the field takes part in subtyping (DS6 in
+/// doc/plans/ir-type/deep-structural-subtyping-design.md).
+enum class ObjectFieldVariance : uint8_t {
+  /// Read and written: invariant in the field type.
+  Invariant,
+  /// Read only, Flow's `+x`: covariant in the field type.
+  ReadOnly,
+  /// Written only, Flow's `-x`: contravariant in the field type.
+  WriteOnly,
 };
 
 /// Pre-allocated type IDs (assigned by TypeContext constructor).
@@ -356,15 +393,16 @@ struct TupleInternKeyInfo {
   }
 };
 
-/// Hashable key for interning exact object types: the name and the type id of
-/// every field, in order. Field order is significant, so {x, y} and {y, x}
-/// have different keys. Field variance is not part of the key (D8, see
-/// TypeContext::createExactObject).
+/// Hashable key for interning exact object types: the name, the type id and
+/// the variance of every field, in order. Field order is significant, so
+/// {x, y} and {y, x} have different keys, and so is field variance (DS6), so
+/// {x: number}, {+x: number} and {-x: number} have different keys.
 struct ExactObjectInternKey {
   /// One field of the key.
   struct Field {
     Identifier name;
     uint32_t typeId;
+    ObjectFieldVariance variance;
   };
   llvh::SmallVector<Field, 4> fields;
 };
@@ -373,18 +411,22 @@ struct ExactObjectInternKey {
 struct ExactObjectInternKeyInfo {
   static ExactObjectInternKey getEmptyKey() {
     ExactObjectInternKey k;
-    k.fields.push_back({Identifier{}, UINT32_MAX});
+    k.fields.push_back(
+        {Identifier{}, UINT32_MAX, ObjectFieldVariance::Invariant});
     return k;
   }
   static ExactObjectInternKey getTombstoneKey() {
     ExactObjectInternKey k;
-    k.fields.push_back({Identifier{}, UINT32_MAX - 1});
+    k.fields.push_back(
+        {Identifier{}, UINT32_MAX - 1, ObjectFieldVariance::Invariant});
     return k;
   }
   static unsigned getHashValue(const ExactObjectInternKey &k) {
     llvh::hash_code h = llvh::hash_value(k.fields.size());
-    for (const ExactObjectInternKey::Field &f : k.fields)
-      h = llvh::hash_combine(h, f.name.getUnderlyingPointer(), f.typeId);
+    for (const ExactObjectInternKey::Field &f : k.fields) {
+      h = llvh::hash_combine(
+          h, f.name.getUnderlyingPointer(), f.typeId, f.variance);
+    }
     return (unsigned)h;
   }
   static bool isEqual(
@@ -394,7 +436,8 @@ struct ExactObjectInternKeyInfo {
       return false;
     for (size_t i = 0, e = a.fields.size(); i < e; ++i) {
       if (a.fields[i].name != b.fields[i].name ||
-          a.fields[i].typeId != b.fields[i].typeId)
+          a.fields[i].typeId != b.fields[i].typeId ||
+          a.fields[i].variance != b.fields[i].variance)
         return false;
     }
     return true;
@@ -650,6 +693,8 @@ static_assert(sizeof(Type) == 4, "Type must be 4 bytes");
 struct ExactObjectField {
   Identifier name;
   Type type;
+  /// The variance of an exact-object field. Class fields are invariant.
+  ObjectFieldVariance variance{ObjectFieldVariance::Invariant};
 };
 
 /// An iterator over the types in a Type. For non-union types, yields
@@ -727,7 +772,8 @@ class TypeContext {
   /// Create a nominal class instance type. NOT interned: each call returns a
   /// fresh entry, so two structurally identical class declarations are
   /// different types. \p superClass is the parent ClassInstance, or NoType for
-  /// a root class.
+  /// a root class. Class fields are invariant: no field of \p fields may have
+  /// another variance.
   Type createClassInstance(
       Type superClass,
       Identifier className,
@@ -746,7 +792,8 @@ class TypeContext {
 
   /// Fill a previously reserved ClassInstance entry with its name and fields.
   /// \p t must come from reserveClassInstance. \p fields may point into this
-  /// context (e.g. come from getClassFields).
+  /// context (e.g. come from getClassFields). Class fields are invariant: no
+  /// field of \p fields may have another variance.
   void fillClassInstance(
       Type t,
       Identifier className,
@@ -776,12 +823,17 @@ class TypeContext {
   /// break cycles when lowering a recursive array type. The entry is NOT
   /// interned. Its kind and id are valid immediately, so it may be passed to
   /// the type algebra (unionTy, isSubsetOf, areDisjoint, ...) before it is
-  /// filled: the algebra reads only the kind and the id of an Array entry. Its
-  /// payload (the element type) is valid only after fillArray, so accessors
-  /// and printing must not be applied to it before then.
+  /// filled. Until then the subtype relation answers a comparison that needs
+  /// its payload by id (it holds only against the same id), and such an
+  /// answer is not memoized (DS10); the deep answer appears after the fill.
+  /// A union built before the fill may therefore keep an arm that a union
+  /// built after it drops; the two are equivalent. Its payload (the element
+  /// type) is valid only after fillArray, so accessors and printing must not
+  /// be applied to it before then.
   Type reserveArray();
 
-  /// Fill a previously reserved Array entry. \p t must come from reserveArray.
+  /// Fill a previously reserved Array entry. \p t must come from reserveArray
+  /// and must not be filled yet: an entry is filled once.
   void fillArray(Type t, Type elem);
 
   /// \return the element type of Array \p t.
@@ -796,14 +848,15 @@ class TypeContext {
   /// break cycles when lowering a recursive tuple type. The entry is NOT
   /// interned. Its kind and id are valid immediately, so it may be passed to
   /// the type algebra (unionTy, isSubsetOf, areDisjoint, ...) before it is
-  /// filled: the algebra reads only the kind and the id of a Tuple entry. Its
-  /// payload (the element types) is valid only after fillTuple, so accessors
-  /// and printing must not be applied to it before then.
+  /// filled; until then the subtype relation answers a comparison that needs
+  /// its payload by id, without memoizing the answer, as for reserveArray.
+  /// Its payload (the element types) is valid only after fillTuple, so
+  /// accessors and printing must not be applied to it before then.
   Type reserveTuple();
 
   /// Fill a previously reserved Tuple entry with element types \p elems, in
-  /// order. \p t must come from reserveTuple. \p elems may point into this
-  /// context (e.g. come from getTupleElements).
+  /// order. \p t must come from reserveTuple and must not be filled yet.
+  /// \p elems may point into this context (e.g. come from getTupleElements).
   void fillTuple(Type t, llvh::ArrayRef<Type> elems);
 
   /// \return the element types of Tuple \p t, in order.
@@ -815,40 +868,46 @@ class TypeContext {
   llvh::ArrayRef<Type> getTupleElements(Type t) const;
 
   /// Create an ExactObject type with fields \p fields, in order. Interned by
-  /// the ordered list of (name, type id) pairs: two calls with the same field
-  /// names and types in the same order return the same Type. Field order is
-  /// significant, so {x: number, y: string} and {y: string, x: number} are
-  /// different types. Allocates an entry only on a cache miss. \p fields may
-  /// point into this context.
+  /// the ordered list of (name, type id, variance) triples: two calls with the
+  /// same field names, types and variances in the same order return the same
+  /// Type. Field order is significant, so {x: number, y: string} and
+  /// {y: string, x: number} are different types, and so is field variance, so
+  /// {x: number}, {+x: number} and {-x: number} are three types. Allocates an
+  /// entry only on a cache miss. \p fields may point into this context.
   ///
   /// An ExactObject is a closed field list; a Flow exact object with an
   /// indexer is not represented by one (D7).
   ///
-  /// Field variance is not part of the type (D8, phase3-5-design.md).
-  /// ExactObjectField has no variance and the intern key has none, so the
-  /// Flow types {+x: number}, {-x: number} and {x: number} all map to the same
-  /// Type. The IR has no use for it: ExactObject types are compared by id
-  /// only (D4), the IR never checks a write against a field type, and IRGen
-  /// types a field read from the Flow field type. Because of this, the field
-  /// types here are not an upper bound on the stored values (Flow lets
-  /// {x: number | string} flow into {-x: number}), so do not type a loaded
-  /// value from them. Adding deep structural subtyping, or any consumer of
-  /// these field types, requires adding variance to the entry and the key.
+  /// The subtype relation relates two exact objects with the same field names
+  /// in the same order, field by field (DS6 in
+  /// deep-structural-subtyping-design.md). A read-only or write-only field of
+  /// the subtype matches only a field of the same variance. Against an
+  /// invariant field the two field types must be equivalent, against a
+  /// read-only one the subtype's must be a subtype (covariance), and against
+  /// a write-only one a supertype (contravariance). There is no width
+  /// subtyping. So the type of an invariant or read-only field is an upper
+  /// bound on what the field holds, and the type of a write-only field is
+  /// not: Flow lets {x: number | string} flow into {-x: number}. Code that
+  /// bounds a field's value by the field's type must leave write-only fields
+  /// out. IRGen does so for the nonPointer flag of a PrStoreInst (the old and
+  /// the new value are both non-pointers): it is never set for a write-only
+  /// field. IRGen types a field read from the Flow field type.
   Type createExactObject(llvh::ArrayRef<ExactObjectField> fields);
 
   /// Reserve an empty ExactObject entry and return its Type. Used with
   /// fillExactObject to break cycles when lowering a recursive object type.
   /// The entry is NOT interned. Its kind and id are valid immediately, so it
   /// may be passed to the type algebra (unionTy, isSubsetOf, areDisjoint, ...)
-  /// before it is filled: the algebra reads only the kind and the id of an
-  /// ExactObject entry. Its payload (the fields) is valid only after
-  /// fillExactObject, so accessors and printing must not be applied to it
-  /// before then.
+  /// before it is filled; until then a comparison that needs its payload
+  /// answers by id, as for reserveArray. Its payload (the fields) is valid
+  /// only after fillExactObject, so accessors and printing must not be
+  /// applied to it before then.
   Type reserveExactObject();
 
   /// Fill a previously reserved ExactObject entry with fields \p fields, in
-  /// order. \p t must come from reserveExactObject. \p fields may point into
-  /// this context (e.g. come from getExactObjectFields or getClassFields).
+  /// order. \p t must come from reserveExactObject and must not be filled
+  /// yet. \p fields may point into this context (e.g. come from
+  /// getExactObjectFields or getClassFields).
   void fillExactObject(Type t, llvh::ArrayRef<ExactObjectField> fields);
 
   /// \return the fields of ExactObject \p t, in order.
@@ -862,12 +921,21 @@ class TypeContext {
   /// return the same Type. Allocates an entry only on a cache miss. \p thisTy
   /// and \p restTy may be NoType when absent.
   ///
+  /// A parameter's optional flag means that a caller may leave its argument
+  /// out: the parameter is omittable. The stored signature is canonical: a
+  /// required parameter whose type includes undefined is flagged optional,
+  /// and its type is kept, so it gives the same signature as when it is
+  /// declared optional.
+  ///
   /// \p ret is the type of a call. When \p isAsync or \p isGenerator is set,
   /// a call returns a promise or a generator object, so \p ret is 'object'
   /// until the type system has promise and generator types; the annotation
   /// (the promise's value type, or the generator's return value) stays in
-  /// Flow. Deep structural subtyping (D10) then compares return types with no
-  /// special rule for async functions and generators.
+  /// Flow. So two async (or two generator) signatures are related by the
+  /// subtype relation regardless of their annotations, which Flow compares:
+  /// a recorded merge (DS13 in deep-structural-subtyping-design.md) that must
+  /// go, with dz 01a1cb5b-f083, before any precise runtime check of such a
+  /// signature exists.
   Type createFunction(
       Type ret,
       Type thisTy,
@@ -879,15 +947,17 @@ class TypeContext {
   /// Reserve an empty Function entry. Used with fillFunction to break cycles
   /// when lowering a recursive function type. The entry is NOT interned. Its
   /// kind and id are valid immediately, so it may be passed to the type
-  /// algebra (unionTy, isSubsetOf, areDisjoint, ...) before it is filled: the
-  /// algebra reads only the kind and the id of a Function entry. Its payload
-  /// (the signature) is valid only after fillFunction, so accessors and
-  /// printing must not be applied to it before then.
+  /// algebra (unionTy, isSubsetOf, areDisjoint, ...) before it is filled;
+  /// until then a comparison that needs its signature answers by id, as for
+  /// reserveArray. Its payload (the signature) is valid only after
+  /// fillFunction, so accessors and printing must not be applied to it before
+  /// then.
   Type reserveFunction();
 
   /// Fill a previously reserved Function entry. \p t must come from
-  /// reserveFunction. \p params may point into this context (e.g. come from
-  /// getFunctionParams).
+  /// reserveFunction and must not be filled yet. \p params may point into
+  /// this context (e.g. come from getFunctionParams). The stored parameters
+  /// are canonical, as in createFunction.
   void fillFunction(
       Type t,
       Type ret,
@@ -948,6 +1018,31 @@ class TypeContext {
   /// \return whether UntypedFunction \p t is a generator.
   bool getUntypedFunctionIsGenerator(Type t) const;
 
+  /// Create classConstructor(C), the type of the constructor closure of the
+  /// class C whose instance type is \p instance: a ClassInstance, or an Array
+  /// for an Array<T> specialization (DS8). Interned by the id of
+  /// \p instance, which may be a reserved, not yet filled entry: only its id
+  /// is stored. Allocates an entry only on a cache miss.
+  ///
+  /// It holds the constructors of C and of its subclasses, so it is a subtype
+  /// of object and is covariant in the class: classConstructor(B) is a
+  /// subtype of classConstructor(A) iff B's instance type is a subclass of
+  /// A's, where an Array key matches an equivalent Array at the end of a
+  /// superclass chain (DS7). Two class constructors that are not related are
+  /// disjoint, except in two cases, which overlap:
+  /// - two Array keys, whatever their element types: separately specialized
+  ///   Array<T> classes can have equivalent element types (the recursive
+  ///   array merge of DS9), so the IR cannot reliably tell their
+  ///   constructors apart, and treating them as overlapping is always sound;
+  /// - an Array key and a class whose chain ends at a different Array, until
+  ///   the relation establishes that the two Arrays are unrelated: an answer
+  ///   by id on an unfilled entry does not (DS10).
+  /// Against a refined type of another kind it is neither a subtype nor
+  /// disjoint (D5).
+  Type createClassConstructor(Type instance);
+  /// \return the instance type of ClassConstructor \p t.
+  Type getClassConstructorInstance(Type t) const;
+
   /// \return true if \p t is NoType (empty set).
   bool isNoType(Type t) const;
 
@@ -1005,34 +1100,70 @@ class TypeContext {
   bool canBeAny(Type t) const;
 
   /// \return true if all values of type \p a are also values of type \p b.
+  /// The relation is set inclusion: nominal for classes and class
+  /// constructors, structural and co-inductive for functions (DS5), exact
+  /// objects (DS6, by field variance, see createExactObject), arrays and
+  /// tuples (DS7, invariant elements compared with equivalent()). A class
+  /// whose superclass chain ends at an array is a subtype of every array
+  /// equivalent to that one (DS7), and its class constructor of every class
+  /// constructor keyed by such an array (DS8). Several ids can denote the
+  /// same set (DS9). Creates no type.
   bool isSubsetOf(Type a, Type b) const;
+
+  /// \return true if \p a and \p b denote the same set of values: the same id,
+  /// or each a subset of the other (DS9). Code that means "the same type"
+  /// compares with this rather than with ==.
+  bool equivalent(Type a, Type b) const;
 
   /// \return true if every value of \p b is a possible value of \p a.
   /// Equivalent to `isSubsetOf(b, a)`.
   bool canBeType(Type a, Type b) const;
 
-  /// \return true if \p a is a proper subset of \p b (subset and not equal).
+  /// \return true if \p a is a proper subset of \p b: a subset of \p b, and
+  /// \p b is not a subset of \p a. False for equivalent ids.
   bool isProperSubsetOf(Type a, Type b) const;
 
   /// \return true if types \p a and \p b have no values in common.
   bool areDisjoint(Type a, Type b) const;
 
   /// \return the union of types \p a and \p b. May create and intern a new
-  /// union type.
+  /// union type. The union keeps one arm per maximal class of its arms: an
+  /// arm that is a subset of another is dropped, and of equivalent arms (or
+  /// operands) the smallest id is kept (DS9). When the operands are the same
+  /// id, or one is NoType, the other is returned as it is, even a stale
+  /// union.
   Type unionTy(Type a, Type b);
+
+  /// \return the union of all of \p types, normalized once, as unionTy does
+  /// for two operands: one arm per maximal class of all their arms, the
+  /// smallest id of equivalent arms. A union of n leaves costs one
+  /// normalization, O(n^2) leaf subtype checks, and no intermediate unions.
+  /// If \p resolved is not null, set it to whether every answer the
+  /// normalization used was resolved (DS10): then the result is final, and
+  /// the same \p types give the same Type later, after any fill.
+  Type unionOf(llvh::ArrayRef<Type> types, bool *resolved = nullptr);
 
   /// \return the intersection of types \p a and \p b, or, where that is not
   /// expressible, a type that contains it and is a subset of \p a.
   ///
   /// The result is exact, and symmetric, except when neither operand is a
   /// subset of the other and a leaf of \p a and a leaf of \p b overlap
-  /// without either being a subtype of the other: two distinct structural
-  /// refined types (e.g. two different function types), a class and a
-  /// structural refined type, or an untyped function and any other refined
-  /// type (including an untyped function with other flags). Shallow
-  /// subtyping (D4) cannot express their meet, so the leaf of \p a stands in
-  /// for it (decision D9 in doc/plans/ir-type/phase3-5-design.md). The result
-  /// is therefore always a subset of \p a, but not necessarily of \p b.
+  /// without either being a subtype of the other: two refined leaves that
+  /// the relation does not relate in either direction and that are not
+  /// disjoint (D5), e.g. two function types of different arity or with
+  /// incompatible parts, two exact objects with different field names or
+  /// incompatible fields, two arrays or tuples with non-equivalent
+  /// elements, a class and a structural refined type, an untyped function and
+  /// any other refined type (including an untyped function with other flags),
+  /// a class constructor and a refined type of another kind, two class
+  /// constructors keyed by Arrays that are not equivalent, or the constructor
+  /// of a class whose chain ends at an Array and one keyed by another Array
+  /// until the relation establishes that the two Arrays are unrelated (see
+  /// createClassConstructor). Their meet is not expressible, so the leaf of
+  /// \p a stands in for it (decision D9 in
+  /// doc/plans/ir-type/phase3-5-design.md). The result is therefore always a
+  /// subset of \p a, but not necessarily of \p b. When each operand is a
+  /// subset of the other, the result is the smaller id (DS9).
   ///
   /// Argument-order contract: pass the type whose shape the caller keeps (the
   /// target type of a cast or a narrow, a declared type that bounds an
@@ -1054,12 +1185,18 @@ class TypeContext {
   /// Print the human-readable type name to \p OS. Leaf kinds print their name
   /// (e.g. "number"). Unions print pipe-separated arms (e.g. "number|string").
   /// NoType prints "notype". AnyType prints "any". A class instance prints
-  /// "classInstance(<name>)". The structural kinds print their payload:
+  /// "classInstance(<name>)". A class constructor prints
+  /// "classConstructor(<name>)" with the name of its class, or, for an
+  /// Array<T> specialization, "classConstructor(<array>)", e.g.
+  /// "classConstructor(array(number))". The structural kinds print their
+  /// payload:
   /// - an array prints "array(<element>)";
   /// - a function prints "function(<signature>)";
   /// - a tuple prints "tuple(<e1>, <e2>, ...)", and the empty tuple "tuple()";
   /// - an exact object prints "exactObject(<name1>: <t1>, <name2>: <t2>, ...)"
-  ///   in field order, and the empty object "exactObject()".
+  ///   in field order, and the empty object "exactObject()"; the name of a
+  ///   read-only field is preceded by "+" and that of a write-only field by
+  ///   "-", e.g. "exactObject(+x: number, -y: string)".
   /// A signature prints as "<flags>(<params>) => <return>": the flags are
   /// empty, "async ", "generator " or "async generator "; the params, joined
   /// by ", ", are "this: <this>" if there is a `this` type, each fixed
@@ -1113,10 +1250,38 @@ class TypeContext {
   Type testLookupPrimMask(uint16_t m) {
     return lookupPrimMask(m);
   }
+  /// \return the number of pairs the deep relation has walked so far: the
+  /// pairs whose rule ran, in every query of this context.
+  uint64_t testDeepWalks() const {
+    return deepWalks_;
+  }
+  /// \return the number of leaf subtype checks that union normalization has
+  /// made so far in this context.
+  uint64_t testUnionLeafChecks() const {
+    return unionLeafChecks_;
+  }
+  /// \return the number of arms that union normalization has visited so far
+  /// in this context as candidates to contain another arm.
+  uint64_t testUnionCandidateVisits() const {
+    return unionCandidateVisits_;
+  }
+  /// \return the number of pairs the deep relation has given to the
+  /// pre-filter (prefilterRejects) so far in this context, at the top of a
+  /// query and within one.
+  uint64_t testPrefilterChecks() const {
+    return prefilterChecks_;
+  }
+  /// \return whether the arms of the union \p t may be stale (see
+  /// TypeEntry::union_).
+  bool testUnionMayBeStale(Type t) const {
+    assert(getKind(t) == TypeKind::Union && "not a Union");
+    return entries_[t.id_].union_.mayBeStale;
+  }
 #endif
 
  private:
   friend class Type;
+  friend class SubtypeQuery;
 
   /// Append the printed form of the type with id \p id, in the format
   /// documented at print(), to \p OS. \p enclosing holds the ids of the
@@ -1141,6 +1306,10 @@ class TypeContext {
       llvh::raw_ostream &OS,
       uint32_t id,
       llvh::SmallVectorImpl<uint32_t> &enclosing) const;
+
+  /// Append the name of the ClassInstance with id \p id to \p OS, or nothing
+  /// if it has none (e.g. it is reserved and not filled yet).
+  void printClassName(llvh::raw_ostream &OS, uint32_t id) const;
 
   /// If the type with id \p id is in \p enclosing (see printType()), append
   /// the back-reference "^N" that refers to it to \p OS. \return whether it
@@ -1167,16 +1336,178 @@ class TypeContext {
       uint32_t id,
       llvh::SmallVectorImpl<uint32_t> &enclosing) const;
 
-  /// Id-aware leaf subtype test for two non-union types. Distinguishes nominal
-  /// classes (which share the ClassInstance kind) and the FunctionCode forms.
-  /// Falls back to the kind-based isLeafSubtype for other non-refined kinds.
+  /// Id-aware leaf subtype test for two non-union types, the leaf rule of
+  /// isSubsetOf: the shallow answer (shallowLeafSubtype) where there is one,
+  /// else the deep relation (deepLeafSubtype).
   bool isLeafSubtypeById(uint32_t a, uint32_t b) const;
+
+  /// The answer of a deep subtype query (deepLeafSubtype, SubtypeQuery::run).
+  struct DeepAnswer {
+    /// Whether the first type is a subtype of the second.
+    bool holds;
+    /// False if the answer read the payload of an unfilled entry on some
+    /// path and answered that comparison by id: it may change after the fill
+    /// and is not memoized, and it never establishes that two types are
+    /// unrelated (DS10).
+    bool resolved;
+  };
+
+  /// The checks at the top of isSubsetOf, which need no leaf rule: identity,
+  /// NoType and the mask fast path (leafMaskSubset). \return None if they do
+  /// not decide whether \p a is a subset of \p b. They are the common case of
+  /// isSubsetOf, so they are inlined into it; the deep relation asks them
+  /// first too.
+  LLVM_ATTRIBUTE_ALWAYS_INLINE llvh::Optional<bool> subsetFastPath(
+      Type a,
+      Type b) const;
+
+  /// The union rules of isSubsetOf, as a walk that asks for the answers of
+  /// leaf pairs one at a time and can be suspended between them: a union on
+  /// the left is a subset iff each of its arms is, and a leaf is a subset of
+  /// a union on the right iff it is a subset of some arm; for two leaves the
+  /// walk asks for the pair itself. An arm takes the checks of subsetFastPath
+  /// before any of its pairs is asked for. subsetByArms answers each pair
+  /// with isLeafSubtypeById at once; the deep relation keeps a suspended walk
+  /// on its work stack while it decides the pair the walk asked for
+  /// (SubtypeQuery), so both use these rules (DS10). A walk reads the arm
+  /// lists of its unions, which stay valid: the relation creates no type.
+  class ArmWalk {
+   public:
+    /// A walk that asks for nothing and answers false.
+    ArmWalk() = default;
+    /// Start the walk deciding whether \p a is a subset of \p b in \p tc, two
+    /// types that subsetFastPath does not decide.
+    ArmWalk(const TypeContext &tc, Type a, Type b);
+    /// Advance to the next leaf pair whose answer the walk needs. \return
+    /// true and set \p x and \p y to it, or false if the walk is decided
+    /// (result()). Always inlined, so that the walk of isSubsetOf keeps its
+    /// state in registers.
+    LLVM_ATTRIBUTE_ALWAYS_INLINE bool
+    next(const TypeContext &tc, uint32_t &x, uint32_t &y);
+    /// Record \p holds, the answer for the pair the last next() returned:
+    /// whether its first leaf is a subtype of its second.
+    LLVM_ATTRIBUTE_ALWAYS_INLINE void answer(bool holds);
+    /// \return whether a is a subset of b, once next() returned false.
+    bool result() const {
+      return result_;
+    }
+
+   private:
+    /// The candidate subset.
+    uint32_t a_ = kNoTypeId;
+    /// The candidate superset.
+    uint32_t b_ = kNoTypeId;
+    /// If a is a union, the offset of its arms in typeArrays_.
+    uint32_t aOffset_ = 0;
+    /// If b is a union, the offset of its arms in typeArrays_.
+    uint32_t bOffset_ = 0;
+    /// The number of arms of a; 1 for a leaf, which is its own only arm.
+    uint32_t aCount_ = 0;
+    /// The number of arms of b; 1 for a leaf.
+    uint32_t bCount_ = 0;
+    /// The arm of a being decided.
+    uint32_t aPos_ = 0;
+    /// The arm of b being tried for it, if b is a union.
+    uint32_t bPos_ = 0;
+    /// Whether the arm of a being decided has taken the checks of
+    /// subsetFastPath against all of b.
+    bool armChecked_ = false;
+    /// Whether the walk is decided.
+    bool decided_ = true;
+    /// The answer, once decided.
+    bool result_ = false;
+
+    /// Move on to the next arm of a: the current one is a subset of b.
+    void nextArm() {
+      ++aPos_;
+      bPos_ = 0;
+      armChecked_ = false;
+    }
+    /// Decide the walk: \p holds is the answer.
+    void decide(bool holds) {
+      decided_ = true;
+      result_ = holds;
+    }
+  };
+
+  /// The union rules and the leaf rule of isSubsetOf, for \p a and \p b that
+  /// subsetFastPath does not decide: an ArmWalk answered by
+  /// isLeafSubtypeById. Out of line, so that the checks of subsetFastPath,
+  /// the common case, are inlined into isSubsetOf.
+  LLVM_ATTRIBUTE_NOINLINE bool subsetByArms(Type a, Type b) const;
+
+  /// The mask fast path of subsetFastPath. \return None unless the entries of
+  /// \p a and \p b are both maskable, else whether \p a is a subset of \p b.
+  llvh::Optional<bool> leafMaskSubset(Type a, Type b) const;
+
+  /// \return the Type with id \p id, for SubtypeQuery, which is a friend of
+  /// TypeContext but not of Type.
+  static Type typeOf(uint32_t id) {
+    return Type(id);
+  }
+
+  /// \return whether the entry with id \p id is a reserved structural entry
+  /// that is not filled yet.
+  bool isUnfilled(uint32_t id) const {
+    return entries_[id].unfilled;
+  }
+
+  /// The leaf subtype rules that walk no payload, for two non-union types:
+  /// identity, the FunctionCode forms, every refined kind a subtype of
+  /// object, class chains, class constructors (see createClassConstructor)
+  /// and the rules between non-refined kinds. \return None where the answer
+  /// needs payloads (deepLeafSubtype): for two distinct leaves of the same
+  /// kind among Array, Tuple, Function and ExactObject, for a class whose
+  /// superclass chain ends at an Array against an Array, and for two class
+  /// constructors whose rule compares two Arrays
+  /// (shallowClassConstructorSubtype); false for every other pair of refined
+  /// leaves.
+  llvh::Optional<bool> shallowLeafSubtype(uint32_t a, uint32_t b) const;
+
+  /// The deep relation for two leaves \p a and \p b whose shallow answer is
+  /// None (shallowLeafSubtype). Two leaves of one structural kind answer
+  /// first by id if either is unfilled (DS10) and by the pre-filter
+  /// (prefilterRejects); neither answer is memoized. Otherwise \return the
+  /// memoized answer of an earlier top-level query, else the answer of a new
+  /// query (SubtypeQuery), memoized only if it is resolved. Defined in
+  /// TypeContextSubtype.cpp.
+  DeepAnswer deepLeafSubtype(uint32_t a, uint32_t b) const;
+
+  /// \return whether the cheap header predicates rule out a subtype relation
+  ///   between \p a and \p b, two filled leaves of the same kind: for
+  ///   functions, the non-rest parameter count, the presence of a rest
+  ///   parameter and the async and generator flags; for tuples, the length;
+  ///   for exact objects, the field count and the field names in order. The
+  ///   rules do not repeat these checks, they assert them. Defined in
+  ///   TypeContextSubtype.cpp.
+  bool prefilterRejects(uint32_t a, uint32_t b) const;
 
   /// Id-aware disjointness test for two non-union types. Conservative for
   /// structural refined kinds and untyped functions (D5): only unrelated
-  /// classes and refined-vs-primitive are declared disjoint. Distinct
-  /// FunctionCode forms other than the plain one are disjoint.
+  /// classes, unrelated class constructors (see createClassConstructor) and
+  /// refined-vs-primitive are declared disjoint. Distinct FunctionCode forms
+  /// other than the plain one are disjoint.
   bool areLeafTypesDisjointById(uint32_t a, uint32_t b) const;
+
+  /// \return whether ClassConstructor \p a is a subtype of ClassConstructor
+  ///   \p b (see createClassConstructor) where the superclass chains decide
+  ///   it, or None where the rule compares two Arrays: \p b's key is an Array
+  ///   and the chain of \p a's key ends at one.
+  llvh::Optional<bool> shallowClassConstructorSubtype(uint32_t a, uint32_t b)
+      const;
+
+  /// \return true if ClassConstructors \p a and \p b are disjoint (see
+  /// createClassConstructor): neither is a subtype of the other, established
+  /// by the superclass chains or by a resolved answer of the deep relation.
+  /// Each direction is decided once.
+  bool areClassConstructorsDisjoint(uint32_t a, uint32_t b) const;
+
+  /// \return the end of the superclass chain of \p k, a ClassInstance or an
+  /// Array (a class, or the key of a class constructor): \p k itself if it is
+  /// an Array, else the first entry on its superclass chain that is not a
+  /// ClassInstance, which is NoType for a root class. Reads only the
+  /// superclass of each class, which it has from its reservation.
+  Type arrayChainEnd(Type k) const;
 
   /// Type table. Index 0 = NoType. Pre-allocated entries for primitives.
   std::vector<TypeEntry> entries_;
@@ -1224,11 +1555,35 @@ class TypeContext {
   /// FunctionCode id of that signature.
   llvh::DenseMap<uint32_t, uint32_t> functionCodeInternTable_;
 
+  /// Intern table mapping an instance type id to the canonical
+  /// ClassConstructor id of that class.
+  llvh::DenseMap<uint32_t, uint32_t> classConstructorInternTable_;
+
   /// Id of the untyped FunctionCode entry, or kNoTypeId before its first use.
   uint32_t untypedFunctionCodeId_{kNoTypeId};
   /// Ids of the UntypedFunction entries, indexed by isAsync * 2 + isGenerator;
   /// kNoTypeId before first use.
   uint32_t untypedFunctionIds_[4]{kNoTypeId, kNoTypeId, kNoTypeId, kNoTypeId};
+
+  /// The answers of finished, resolved top-level deep queries, keyed by
+  /// (subtype id, supertype id). Entries are filled once, so an answer
+  /// between filled entries never changes (DS10).
+  mutable llvh::DenseMap<std::pair<uint32_t, uint32_t>, bool> subtypeMemo_{};
+  /// The number of pairs whose deep rule has run (testDeepWalks). Only the
+  /// unit tests read it, but it is not conditional on UNIT_TEST: the tests
+  /// link the library, so a conditional member would give TypeContext a
+  /// different layout in the library and in the tests.
+  mutable uint64_t deepWalks_{0};
+  /// The number of leaf subtype checks union normalization has made
+  /// (testUnionLeafChecks); unconditional for the same reason as deepWalks_.
+  uint64_t unionLeafChecks_{0};
+  /// The number of candidate arms union normalization has visited
+  /// (testUnionCandidateVisits); unconditional for the same reason as
+  /// deepWalks_.
+  uint64_t unionCandidateVisits_{0};
+  /// The number of pairs the deep relation has given to the pre-filter
+  /// (testPrefilterChecks); unconditional for the same reason as deepWalks_.
+  mutable uint64_t prefilterChecks_{0};
 
   /// Number of distinct primitive masks (the kPrimMaskBits index space).
   static constexpr uint32_t kNumPrimMasks = 1u << type_internal::kPrimMaskBits;
@@ -1249,23 +1604,72 @@ class TypeContext {
   template <typename Pred>
   bool allMatchKind(uint32_t id, Pred pred) const;
 
-  /// Helper to append arms to typeArrays_ and create a union entry.
-  uint32_t addUnionEntry(llvh::ArrayRef<uint32_t> arms);
+  /// Helper to append arms to typeArrays_ and create a union entry whose arms
+  /// may be stale iff \p mayBeStale (see TypeEntry::union_).
+  uint32_t addUnionEntry(llvh::ArrayRef<uint32_t> arms, bool mayBeStale);
 
-  /// Intersect two non-union, non-empty type IDs. The result is exact unless
-  /// \p a and \p b overlap without either being a subtype of the other (two
-  /// distinct structural refined types, a class and a structural refined
-  /// type, or an untyped function and any other refined type). Their meet is
-  /// not expressible, so \p a is returned (D9). The result is therefore always
-  /// a subtype of \p a but not necessarily of \p b, and callers must pass the
-  /// leaf whose type they keep as \p a.
+  /// Flag every parameter in \p params whose type includes undefined
+  /// optional, making a signature's parameters canonical (see
+  /// createFunction).
+  void flagOmittableParamsOptional(
+      llvh::MutableArrayRef<FunctionParam> params) const;
+
+  /// Intersect two non-union, non-empty type IDs. Of two equivalent leaves
+  /// the smaller id is returned (DS9). The result is exact unless \p a and
+  /// \p b overlap without either being a subtype of the other: two refined
+  /// leaves that the relation does not relate in either direction and that
+  /// are not disjoint (D5; see intersectTy). Their meet is not expressible,
+  /// so \p a is returned (D9). The result is therefore always a subtype of
+  /// \p a but not necessarily of \p b, and callers must pass the leaf whose
+  /// type they keep as \p a.
   uint32_t intersectLeafTy(uint32_t a, uint32_t b) const;
 
-  /// Create a union from two operands with full canonicalization and interning.
-  /// Flattens, deduplicates, removes subsumed arms, sorts, and interns.
+  /// \return whether \p sup, of which \p sub is a subset, is their union:
+  /// \p sup is not a stale union, whose arms may have become related since
+  /// it was built (DS10), and no arm of \p sub is equivalent to an arm of
+  /// \p sup with a larger id, which the union would replace with it (DS9).
+  bool absorbsSubset(Type sup, Type sub) const;
+
+  /// Create a union from two operands with full canonicalization and interning
+  /// (createUnionFromGroupedArms). The arms of an operand that is a union
+  /// whose arms may be stale (see TypeEntry::union_) are normalized against
+  /// each other too; those of any other union only against the other
+  /// operand's.
   uint32_t createUnionImpl(uint32_t a, uint32_t b);
 
-  /// Canonicalize a list of non-union type IDs into an interned union.
+  /// A leaf id to be normalized into a union, with its group: two arms of one
+  /// group are known to be unrelated, so normalization never compares them.
+  struct GroupedArm {
+    /// The leaf id.
+    uint32_t id;
+    /// The group of the arm.
+    uint32_t group;
+  };
+
+  /// Append to \p arms the arms of the operand \p id, a leaf, a union or
+  /// NoType: a union whose arms are not stale as one new group, and every
+  /// other arm in a new group of its own. \p nextGroup is the next unused
+  /// group number.
+  void addUnionOperand(
+      llvh::SmallVectorImpl<GroupedArm> &arms,
+      uint32_t id,
+      uint32_t &nextGroup) const;
+
+  /// Canonicalize \p arms, none of them NoType, into an interned union: keep
+  /// one arm per maximal class (an arm is dropped if an arm of another group
+  /// contains it strictly, or is equivalent to it and has a smaller id, DS9),
+  /// deduplicate, sort, and intern. The arms come group by group, as
+  /// addUnionOperand appends them, and the arms of one group must be pairwise
+  /// unrelated: they are never compared, so only the pairs across groups
+  /// cost a check. If \p resolved is not null, set it to whether every
+  /// answer used was resolved; the union is marked stale if not.
+  uint32_t createUnionFromGroupedArms(
+      llvh::ArrayRef<GroupedArm> arms,
+      bool *resolved = nullptr);
+
+  /// Canonicalize a list of non-union type IDs into an interned union, as
+  /// createUnionFromGroupedArms with every arm in its own group: every pair
+  /// of arms is compared.
   uint32_t createUnionFromLeafArms(llvh::ArrayRef<uint32_t> arms);
 
   /// Look up (or lazily create) the canonical Type for primitive mask \p m.
@@ -1282,6 +1686,89 @@ inline llvh::raw_ostream &operator<<(llvh::raw_ostream &OS, PrintedType pt) {
 
 inline PrintedType TypeContext::fmt(Type t) const {
   return PrintedType{this, t};
+}
+
+inline llvh::Optional<bool> TypeContext::subsetFastPath(Type a, Type b) const {
+  if (a.id_ == b.id_)
+    return true;
+  if (a.id_ == kNoTypeId)
+    return true;
+  if (b.id_ == kNoTypeId)
+    return false;
+  return leafMaskSubset(a, b);
+}
+
+inline TypeContext::ArmWalk::ArmWalk(const TypeContext &tc, Type a, Type b)
+    : a_(a.id_), b_(b.id_), aCount_(1), bCount_(1), decided_(false) {
+  const TypeEntry &ea = tc.entries_[a_];
+  if (ea.kind == TypeKind::Union) {
+    aOffset_ = ea.union_.armOffset;
+    aCount_ = ea.union_.armCount;
+  }
+  const TypeEntry &eb = tc.entries_[b_];
+  if (eb.kind == TypeKind::Union) {
+    bOffset_ = eb.union_.armOffset;
+    bCount_ = eb.union_.armCount;
+  }
+}
+
+inline bool
+TypeContext::ArmWalk::next(const TypeContext &tc, uint32_t &x, uint32_t &y) {
+  while (!decided_) {
+    if (aPos_ == aCount_) {
+      decide(true);
+      break;
+    }
+    uint32_t arm = aCount_ == 1 ? a_ : tc.typeArrays_[aOffset_ + aPos_].id_;
+    // An arm of a union takes the checks of subsetFastPath against all of b
+    // first; a leaf a took them before the walk.
+    if (!armChecked_) {
+      armChecked_ = true;
+      if (aCount_ > 1) {
+        if (llvh::Optional<bool> fast =
+                tc.subsetFastPath(Type{arm}, Type{b_})) {
+          if (*fast)
+            nextArm();
+          else
+            decide(false);
+          continue;
+        }
+      }
+    }
+    // A leaf b: the leaf rule decides the arm.
+    if (bCount_ == 1) {
+      x = arm;
+      y = b_;
+      return true;
+    }
+    // A union b: the arm must be a subset of some arm of b.
+    if (bPos_ == bCount_) {
+      decide(false);
+      break;
+    }
+    uint32_t other = tc.typeArrays_[bOffset_ + bPos_].id_;
+    if (llvh::Optional<bool> fast = tc.subsetFastPath(Type{arm}, Type{other})) {
+      if (*fast)
+        nextArm();
+      else
+        ++bPos_;
+      continue;
+    }
+    x = arm;
+    y = other;
+    return true;
+  }
+  return false;
+}
+
+inline void TypeContext::ArmWalk::answer(bool holds) {
+  assert(!decided_ && "the walk asked for no answer");
+  if (holds)
+    nextArm();
+  else if (bCount_ > 1)
+    ++bPos_;
+  else
+    decide(false);
 }
 } // namespace hermes
 

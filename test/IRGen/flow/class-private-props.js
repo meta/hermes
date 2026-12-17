@@ -58,19 +58,19 @@ new C(1, 2);
 // CHECK-NEXT:       StoreFrameInst %1: environment, %6: function((this: classInstance(C)) => number), [%VS1.#privateMethod]: empty|object
 // CHECK-NEXT:  %8 = CreateFunctionInst (:function((this: classInstance(C)) => undefined)) %1: environment, %VS1: any, %<instance_members_initializer:C>(): functionCode((this: classInstance(C)) => undefined)
 // CHECK-NEXT:       StoreFrameInst %1: environment, %8: function((this: classInstance(C)) => undefined), [%VS1.<fieldInitFuncVar:C>]: object
-// CHECK-NEXT:  %10 = CreateFunctionInst (:function((this: classInstance(C), any, any) => undefined)) %1: environment, %VS1: any, %C(): functionCode((this: classInstance(C), any, any) => undefined)
-// CHECK-NEXT:        StoreFrameInst %1: environment, %10: function((this: classInstance(C), any, any) => undefined), [%VS1.C]: any
+// CHECK-NEXT:  %10 = CreateFunctionInst (:classConstructor(C)) %1: environment, %VS1: any, %C(): functionCode((this: classInstance(C), any=, any=) => undefined)
+// CHECK-NEXT:        StoreFrameInst %1: environment, %10: classConstructor(C), [%VS1.C]: any
 // CHECK-NEXT:  %12 = CreateFunctionInst (:function((this: classInstance(C)) => number)) %1: environment, %VS1: any, %method(): functionCode((this: classInstance(C)) => number)
 // CHECK-NEXT:  %13 = AllocTypedNonEnumObjectInst (:object) null: null, "method": string, %12: function((this: classInstance(C)) => number)
 // CHECK-NEXT:  %14 = UnionNarrowTrustedInst (:classInstance()) %13: object
 // CHECK-NEXT:        StoreFrameInst %1: environment, %14: classInstance(), [%VS1.?C.prototype]: classInstance()
-// CHECK-NEXT:        StorePropertyStrictInst %14: classInstance(), %10: function((this: classInstance(C), any, any) => undefined), "prototype": string
+// CHECK-NEXT:        StorePropertyStrictInst %14: classInstance(), %10: classConstructor(C), "prototype": string
 // CHECK-NEXT:  %17 = LoadFrameInst (:any) %1: environment, [%VS1.C]: any
-// CHECK-NEXT:  %18 = CheckedTypeCastInst (:function((this: classInstance(C), any, any) => undefined)) %17: any, type(function((this: classInstance(C), any, any) => undefined))
+// CHECK-NEXT:  %18 = CheckedTypeCastInst (:classConstructor(C)) %17: any, type(classConstructor(C))
 // CHECK-NEXT:  %19 = LoadFrameInst (:classInstance()) %1: environment, [%VS1.?C.prototype]: classInstance()
 // CHECK-NEXT:  %20 = AllocTypedObjectInst (:object) %19: classInstance(), private "#x": any, 0: number, "y": string, 0: number
 // CHECK-NEXT:  %21 = UnionNarrowTrustedInst (:classInstance(C)) %20: object
-// CHECK-NEXT:  %22 = CallInst (:any) %18: function((this: classInstance(C), any, any) => undefined), %C(): functionCode((this: classInstance(C), any, any) => undefined), true: boolean, empty: any, %18: function((this: classInstance(C), any, any) => undefined), %21: classInstance(C), 1: number, 2: number
+// CHECK-NEXT:  %22 = CallInst (:any) %18: classConstructor(C), %C(): functionCode((this: classInstance(C), any=, any=) => undefined), true: boolean, empty: any, %18: classConstructor(C), %21: classInstance(C), 1: number, 2: number
 // CHECK-NEXT:        ReturnInst undefined: undefined
 // CHECK-NEXT:function_end
 

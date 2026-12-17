@@ -5,6 +5,10 @@ function). Step 2 of the agreed order: (1) typed-mode bugs (D131262352–
 D131262354), (2) typed FunctionCode, (3) deep structural subtyping (D10 in
 `phase3-5-design.md`).
 
+Deep structural subtyping (`deep-structural-subtyping-design.md`) later
+amended FC1, FC5 and FC10. The text added for it names it, and its line
+numbers are at `[SH]: Document deep structural subtyping`.
+
 ## What exists today
 
 **Function values never flow.** A `Function` (the IR value for a piece of
@@ -95,6 +99,23 @@ not what a call returns.
   and the inferred return type (`IRHash.cpp:244-250`). It also matches the
   original design. Typing the code value as `function(S)` itself is rejected:
   that is an object kind, and D2 consumers would treat code as an object.
+
+**Class constructors, since deep structural subtyping** (DS8,
+`[SH]: Type class constructor values nominally`). The constructor
+`Function` of a typed class `C` is marked with `classConstructor(C)`
+(`Function::setClassConstructorType`, `include/hermes/IR/IR.h:1728-1737`),
+and its closures have that type instead of the derived `S`:
+`findFunctionType`, and so `getFunctionType`, return the mark first
+(`lib/IR/IR.cpp:254-263`). The code keeps its type, `functionCode(S)`, or
+`functionCode(untyped)` for the legacy implicit constructor of a typed
+class expression. IRGen sets the mark before any closure exists: for an
+explicit constructor in `genBasicFunction`, through
+`markTypedClassConstructor` (called at `lib/IRGen/ESTreeIRGen-func.cpp:401`,
+defined at `:1324-1338`); for the typed implicit constructor right after
+its signature (`ESTreeIRGen-typed-class.cpp:428-432`); and for a class
+expression that Flow types as a `ClassConstructor`, before its
+`CreateClassInst` (`ESTreeIRGen-legacy-class.cpp:453-459`). The IR hash
+includes the mark (`lib/IR/IRHash.cpp:249-253`).
 
 ### FC2. The signature's return type is what a call returns
 
@@ -193,7 +214,19 @@ For a Function `F` whose type is `functionCode(S)`:
 - every closure of `F` (`CreateFunctionInst`, and `CreateClassInst` for
   legacy class constructors) is a subset of `S`. Both instructions are
   checked once, in `visitBaseCreateCallableInst`, which
-  `visitCreateFunctionInst` and `visitCreateClassInst` call.
+  `visitCreateFunctionInst` and `visitCreateClassInst` call. Since deep
+  structural subtyping, every closure of a marked class constructor (FC1's
+  note) is a subset of `classConstructor(C)` instead, whatever its code
+  type: the check compares the closure with `findFunctionType`, which
+  returns the mark (`lib/IR/IRVerifier.cpp:1088-1102`);
+- since deep structural subtyping, no parameter of `S` is required while
+  its type includes `undefined`: the verifier rejects such a parameter
+  (`IRVerifier.cpp:408-414`). The signature factories make the optional
+  flag canonical, set iff the parameter is omittable (DS4): they flag
+  every required parameter whose type includes `undefined` optional
+  (`flagOmittableParamsOptional`, `lib/IR/TypeContext.cpp:513-517`, called
+  by `fillFunction` and `createFunction`, `:534, 562`), so valid IR always
+  passes.
 
 **No function has more parameters than its signature.** Every producer of
 `JSDynamicParam`s for a function with `functionCode(S)` creates one per
@@ -393,14 +426,18 @@ it:
     with `copyRestArgs` and `applyWithNewTarget`), and optional
     parameters include `undefined`. Its `length` is 0, as for a JS
     default derived constructor; FC5 does not depend on it.
-  - The class constructor's Flow type still lowers to `object` without an
-    explicit constructor; a `function(S)` closure stored there is a
-    subset of `object`, so this only loses precision on loads.
+  - Since deep structural subtyping, the class constructor's Flow type
+    lowers to `classConstructor(C)` with or without an explicit
+    constructor (DS8, `lib/IRGen/FlowTypeLowering.cpp:337-341`), and the
+    implicit constructor's closures are `classConstructor(C)` too (FC1's
+    note). It used to lower to `object` without an explicit constructor,
+    which lost precision on loads.
 - **Instance field initializer** (`ESTreeIRGen-func.cpp:1266`):
   `(this: C) => undefined`.
 - **Static initializer:** `(this: K) => undefined`, where `K` is the type
   of the class constructor closure it is called with
-  (`ESTreeIRGen-typed-class.cpp:245-265`). Today `emitFunctionPrologue`
+  (`ESTreeIRGen-typed-class.cpp:245-265`); since deep structural
+  subtyping, `classConstructor(C)` (DS8). Today `emitFunctionPrologue`
   types every initializer's `this` as the instance type
   (`ESTreeIRGen-func.cpp:802-809`, with a comment that the two lower to
   the same IR type, which stops being true). It changes to initialize

@@ -7,7 +7,6 @@
 
 // RUN: %shermes -typed -exec %s | %FileCheck --match-full-lines %s
 // RUN: %shermes -typed -O0 -dump-ir %s | %FileCheck --check-prefix=IR %s
-// RUN: %shermes -typed -O0 -dump-ir -dump-source-location=loc %s | %FileCheck --check-prefix=LOC %s
 
 (function main() {
 
@@ -15,20 +14,13 @@ function foo(x: number|string): number { return 2; }
 function bar(x: number): number|string { return x; }
 
 // Ensure foo flows into bar.
-// The two function types are neither a subset nor a superset of each other
-// under shallow subtyping (D4), so no cast can express the relation.
-// narrowToFlowType narrows foo's value to bar's type with a trusted narrow,
-// relying on the FlowChecker having proved the assignment, and never with a
-// runtime CheckedTypeCast.
+// foo's function type is a subtype of bar's (DS5: the parameter type is
+// contravariant and the return type covariant), so foo's value is stored as
+// it is, with neither a narrow nor a runtime CheckedTypeCast.
 bar = foo;
 // IR-LABEL: function main(
 // IR: [[FOO:%[0-9]+]] = CheckedTypeCastInst (:function((string|number) => number)) %{{[0-9]+}}: any, type(function((string|number) => number))
-// IR-NEXT: [[NARROW:%[0-9]+]] = UnionNarrowTrustedInst (:function((number) => string|number)) [[FOO]]: function((string|number) => number)
-// IR-NEXT: StoreFrameInst %{{[0-9]+}}: environment, [[NARROW]]: function((number) => string|number), [%VS{{[0-9]+}}.bar]: any
-// The narrow has the location of the assignment target, like a checked cast.
-// LOC-LABEL: function main(
-// LOC: function-type-flow.js:[[@LINE-7]]:1
-// LOC-NEXT: UnionNarrowTrustedInst (:function((number) => string|number))
+// IR-NEXT: StoreFrameInst %{{[0-9]+}}: environment, [[FOO]]: function((string|number) => number), [%VS{{[0-9]+}}.bar]: any
 
 print(bar(1));
 // CHECK: 2

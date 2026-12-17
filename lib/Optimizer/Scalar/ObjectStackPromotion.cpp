@@ -21,8 +21,7 @@ namespace {
 /// through a chain of UnionNarrowTrustedInsts, into \p aliases. A trusted
 /// narrow only changes the static type of its operand, so each collected value
 /// is the object allocated by \p alloc, whoever emitted the narrow: IRGen's
-/// narrow of a typed allocation, its narrow of a value stored into a binding of
-/// a structurally compatible type, or any other. Every narrow appears after its
+/// narrow of a typed allocation, or any other. Every narrow appears after its
 /// operand.
 void collectObjectAliases(
     BaseAllocObjectLiteralInst *alloc,

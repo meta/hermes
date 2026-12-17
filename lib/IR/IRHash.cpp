@@ -249,6 +249,7 @@ llvh::hash_code hash_value(const FunctionWithSharedData &funcWithSharedData) {
   llvh::hash_code hc = llvh::hash_combine(
       std::string(F.getInternalNameStr()),
       F.getType().hash(),
+      F.getClassConstructorType().hash(),
       F.getReturnType().hash());
 
   FuncSharedData sharedData{funcWithSharedData.modSharedData};

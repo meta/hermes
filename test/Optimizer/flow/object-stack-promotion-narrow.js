@@ -54,12 +54,13 @@ function escapes(n: number): number {
   return sink(o) + o.x;
 }
 
-// A chain of two trusted narrows. The literal is narrowed to its exact object
-// type. Storing it into o2, whose field x is readonly with a wider type, narrows
-// it again (trusted): under shallow subtyping neither exact object type is a
-// subset of the other, so narrowToFlowType cannot cast. Both narrows survive
-// until stack promotion, and the loads of o2 go through the second one, so
-// promotion has to follow the chain from the allocation.
+// The literal is narrowed (trusted) to its exact object type. Storing it into
+// o2, whose field x is readonly with a wider type, needs no narrow of its own:
+// {x: number, y: number} is a subtype of {+x: number | string, y: number}
+// (DS6). The loads of o2 go through the allocation's narrow. IRGen no longer
+// emits a narrow of a narrow; the unit test
+// ObjectStackPromotionTest.FollowsTrustedNarrowChain checks that promotion
+// follows such a chain from the allocation.
 function chain(n: number): number {
   'noinline';
   const o1: {x: number, y: number} = {x: n, y: 2};

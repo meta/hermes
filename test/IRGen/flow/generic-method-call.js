@@ -64,8 +64,8 @@ let d: string = box.identity("hello");
 // CHECK-NEXT:       StoreFrameInst %1: environment, undefined: undefined, [%VS1.b]: any
 // CHECK-NEXT:        StoreFrameInst %1: environment, undefined: undefined, [%VS1.c]: any
 // CHECK-NEXT:        StoreFrameInst %1: environment, undefined: undefined, [%VS1.d]: any
-// CHECK-NEXT:  %12 = CreateFunctionInst (:function((this: classInstance(Box)) => undefined)) %1: environment, %VS1: any, %Box(): functionCode((this: classInstance(Box)) => undefined)
-// CHECK-NEXT:        StoreFrameInst %1: environment, %12: function((this: classInstance(Box)) => undefined), [%VS1.Box]: any
+// CHECK-NEXT:  %12 = CreateFunctionInst (:classConstructor(Box)) %1: environment, %VS1: any, %Box(): functionCode((this: classInstance(Box)) => undefined)
+// CHECK-NEXT:        StoreFrameInst %1: environment, %12: classConstructor(Box), [%VS1.Box]: any
 // CHECK-NEXT:  %14 = AllocTypedNonEnumObjectInst (:object) null: null
 // CHECK-NEXT:  %15 = UnionNarrowTrustedInst (:classInstance()) %14: object
 // CHECK-NEXT:  %16 = CreateFunctionInst (:function((this: classInstance(Box), number) => number)) %1: environment, %VS1: any, %identity(): functionCode((this: classInstance(Box), number) => number)
@@ -73,13 +73,13 @@ let d: string = box.identity("hello");
 // CHECK-NEXT:  %18 = CreateFunctionInst (:function((this: classInstance(Box), string) => string)) %1: environment, %VS1: any, %"identity 1#"(): functionCode((this: classInstance(Box), string) => string)
 // CHECK-NEXT:        StoreFrameInst %1: environment, %18: function((this: classInstance(Box), string) => string), [%VS1.identity#1]: empty|object
 // CHECK-NEXT:        StoreFrameInst %1: environment, %15: classInstance(), [%VS1.?Box.prototype]: classInstance()
-// CHECK-NEXT:        StorePropertyStrictInst %15: classInstance(), %12: function((this: classInstance(Box)) => undefined), "prototype": string
+// CHECK-NEXT:        StorePropertyStrictInst %15: classInstance(), %12: classConstructor(Box), "prototype": string
 // CHECK-NEXT:  %22 = LoadFrameInst (:any) %1: environment, [%VS1.Box]: any
-// CHECK-NEXT:  %23 = CheckedTypeCastInst (:function((this: classInstance(Box)) => undefined)) %22: any, type(function((this: classInstance(Box)) => undefined))
+// CHECK-NEXT:  %23 = CheckedTypeCastInst (:classConstructor(Box)) %22: any, type(classConstructor(Box))
 // CHECK-NEXT:  %24 = LoadFrameInst (:classInstance()) %1: environment, [%VS1.?Box.prototype]: classInstance()
 // CHECK-NEXT:  %25 = AllocTypedObjectInst (:object) %24: classInstance(), "value": string, 0: number
 // CHECK-NEXT:  %26 = UnionNarrowTrustedInst (:classInstance(Box)) %25: object
-// CHECK-NEXT:  %27 = CallInst (:any) %23: function((this: classInstance(Box)) => undefined), %Box(): functionCode((this: classInstance(Box)) => undefined), true: boolean, empty: any, %23: function((this: classInstance(Box)) => undefined), %26: classInstance(Box)
+// CHECK-NEXT:  %27 = CallInst (:any) %23: classConstructor(Box), %Box(): functionCode((this: classInstance(Box)) => undefined), true: boolean, empty: any, %23: classConstructor(Box), %26: classInstance(Box)
 // CHECK-NEXT:        StoreFrameInst %1: environment, %26: classInstance(Box), [%VS1.box]: any
 // CHECK-NEXT:  %29 = LoadFrameInst (:any) %1: environment, [%VS1.box]: any
 // CHECK-NEXT:  %30 = CheckedTypeCastInst (:classInstance(Box)) %29: any, type(classInstance(Box))

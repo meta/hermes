@@ -2448,6 +2448,7 @@ class InstrGen {
       case TypeKind::Function:
       case TypeKind::ExactObject:
       case TypeKind::UntypedFunction:
+      case TypeKind::ClassConstructor:
         return "_sh_ljs_is_object";
       default:
         break;

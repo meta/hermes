@@ -29,39 +29,39 @@ return [dotProduct, Vec2D];
 
 // CHECK:function global(): undefined
 // CHECK-NEXT:%BB0:
-// CHECK-NEXT:  %0 = CreateFunctionInst (:function((this: array(string)) => undefined)) empty: any, empty: any, %Array(): functionCode((this: array(string)) => undefined)
+// CHECK-NEXT:  %0 = CreateFunctionInst (:classConstructor(array(string))) empty: any, empty: any, %Array(): functionCode((this: array(string)) => undefined)
 // CHECK-NEXT:  %1 = AllocTypedNonEnumObjectInst (:object) null: null
 // CHECK-NEXT:  %2 = UnionNarrowTrustedInst (:classInstance()) %1: object
-// CHECK-NEXT:       StorePropertyStrictInst %2: classInstance(), %0: function((this: array(string)) => undefined), "prototype": string
-// CHECK-NEXT:  %4 = CreateFunctionInst (:function((this: array(any)) => undefined)) empty: any, empty: any, %"Array 1#"(): functionCode((this: array(any)) => undefined)
+// CHECK-NEXT:       StorePropertyStrictInst %2: classInstance(), %0: classConstructor(array(string)), "prototype": string
+// CHECK-NEXT:  %4 = CreateFunctionInst (:classConstructor(array(any))) empty: any, empty: any, %"Array 1#"(): functionCode((this: array(any)) => undefined)
 // CHECK-NEXT:  %5 = AllocTypedNonEnumObjectInst (:object) null: null
 // CHECK-NEXT:  %6 = UnionNarrowTrustedInst (:classInstance()) %5: object
-// CHECK-NEXT:       StorePropertyStrictInst %6: classInstance(), %4: function((this: array(any)) => undefined), "prototype": string
-// CHECK-NEXT:  %8 = CreateFunctionInst (:function((this: array(tuple(string, any))) => undefined)) empty: any, empty: any, %"Array 2#"(): functionCode((this: array(tuple(string, any))) => undefined)
+// CHECK-NEXT:       StorePropertyStrictInst %6: classInstance(), %4: classConstructor(array(any)), "prototype": string
+// CHECK-NEXT:  %8 = CreateFunctionInst (:classConstructor(array(tuple(string, any)))) empty: any, empty: any, %"Array 2#"(): functionCode((this: array(tuple(string, any))) => undefined)
 // CHECK-NEXT:  %9 = AllocTypedNonEnumObjectInst (:object) null: null
 // CHECK-NEXT:  %10 = UnionNarrowTrustedInst (:classInstance()) %9: object
-// CHECK-NEXT:        StorePropertyStrictInst %10: classInstance(), %8: function((this: array(tuple(string, any))) => undefined), "prototype": string
-// CHECK-NEXT:  %12 = CreateFunctionInst (:function((this: array(function((classInstance(Vec2D), classInstance(Vec2D)) => any)|function((this: classInstance(Vec2D), number, number) => undefined))) => undefined)) empty: any, empty: any, %"Array 3#"(): functionCode((this: array(function((classInstance(Vec2D), classInstance(Vec2D)) => any)|function((this: classInstance(Vec2D), number, number) => undefined))) => undefined)
+// CHECK-NEXT:        StorePropertyStrictInst %10: classInstance(), %8: classConstructor(array(tuple(string, any))), "prototype": string
+// CHECK-NEXT:  %12 = CreateFunctionInst (:classConstructor(array(function((classInstance(Vec2D), classInstance(Vec2D)) => any)|classConstructor(Vec2D)))) empty: any, empty: any, %"Array 3#"(): functionCode((this: array(function((classInstance(Vec2D), classInstance(Vec2D)) => any)|classConstructor(Vec2D))) => undefined)
 // CHECK-NEXT:  %13 = AllocTypedNonEnumObjectInst (:object) null: null
 // CHECK-NEXT:  %14 = UnionNarrowTrustedInst (:classInstance()) %13: object
-// CHECK-NEXT:        StorePropertyStrictInst %14: classInstance(), %12: function((this: array(function((classInstance(Vec2D), classInstance(Vec2D)) => any)|function((this: classInstance(Vec2D), number, number) => undefined))) => undefined), "prototype": string
-// CHECK-NEXT:  %16 = CreateFunctionInst (:function((this: classInstance(Symbol)) => undefined)) empty: any, empty: any, %Symbol(): functionCode((this: classInstance(Symbol)) => undefined)
+// CHECK-NEXT:        StorePropertyStrictInst %14: classInstance(), %12: classConstructor(array(function((classInstance(Vec2D), classInstance(Vec2D)) => any)|classConstructor(Vec2D))), "prototype": string
+// CHECK-NEXT:  %16 = CreateFunctionInst (:classConstructor(Symbol)) empty: any, empty: any, %Symbol(): functionCode((this: classInstance(Symbol)) => undefined)
 // CHECK-NEXT:  %17 = AllocTypedNonEnumObjectInst (:object) null: null
 // CHECK-NEXT:  %18 = UnionNarrowTrustedInst (:classInstance()) %17: object
-// CHECK-NEXT:        StorePropertyStrictInst %18: classInstance(), %16: function((this: classInstance(Symbol)) => undefined), "prototype": string
-// CHECK-NEXT:  %20 = CreateFunctionInst (:function((this: classInstance(Object)) => undefined)) empty: any, empty: any, %Object(): functionCode((this: classInstance(Object)) => undefined)
+// CHECK-NEXT:        StorePropertyStrictInst %18: classInstance(), %16: classConstructor(Symbol), "prototype": string
+// CHECK-NEXT:  %20 = CreateFunctionInst (:classConstructor(Object)) empty: any, empty: any, %Object(): functionCode((this: classInstance(Object)) => undefined)
 // CHECK-NEXT:  %21 = AllocTypedNonEnumObjectInst (:object) null: null
 // CHECK-NEXT:  %22 = UnionNarrowTrustedInst (:classInstance()) %21: object
-// CHECK-NEXT:        StorePropertyStrictInst %22: classInstance(), %20: function((this: classInstance(Object)) => undefined), "prototype": string
+// CHECK-NEXT:        StorePropertyStrictInst %22: classInstance(), %20: classConstructor(Object), "prototype": string
 // CHECK-NEXT:  %24 = CreateFunctionInst (:function((classInstance(Vec2D), classInstance(Vec2D)) => any)) empty: any, empty: any, %dotProduct(): functionCode((classInstance(Vec2D), classInstance(Vec2D)) => any)
-// CHECK-NEXT:  %25 = CreateFunctionInst (:function((this: classInstance(Vec2D), number, number) => undefined)) empty: any, empty: any, %Vec2D(): functionCode((this: classInstance(Vec2D), number, number) => undefined)
+// CHECK-NEXT:  %25 = CreateFunctionInst (:classConstructor(Vec2D)) empty: any, empty: any, %Vec2D(): functionCode((this: classInstance(Vec2D), number, number) => undefined)
 // CHECK-NEXT:  %26 = AllocTypedNonEnumObjectInst (:object) null: null
 // CHECK-NEXT:  %27 = UnionNarrowTrustedInst (:classInstance()) %26: object
-// CHECK-NEXT:        StorePropertyStrictInst %27: classInstance(), %25: function((this: classInstance(Vec2D), number, number) => undefined), "prototype": string
+// CHECK-NEXT:        StorePropertyStrictInst %27: classInstance(), %25: classConstructor(Vec2D), "prototype": string
 // CHECK-NEXT:  %29 = AllocFastArrayInst (:object) 2: number, %14: classInstance()
-// CHECK-NEXT:  %30 = UnionNarrowTrustedInst (:array(function((classInstance(Vec2D), classInstance(Vec2D)) => any)|function((this: classInstance(Vec2D), number, number) => undefined))) %29: object
-// CHECK-NEXT:        FastArrayPushInst %24: function((classInstance(Vec2D), classInstance(Vec2D)) => any), %30: array(function((classInstance(Vec2D), classInstance(Vec2D)) => any)|function((this: classInstance(Vec2D), number, number) => undefined))
-// CHECK-NEXT:        FastArrayPushInst %25: function((this: classInstance(Vec2D), number, number) => undefined), %30: array(function((classInstance(Vec2D), classInstance(Vec2D)) => any)|function((this: classInstance(Vec2D), number, number) => undefined))
+// CHECK-NEXT:  %30 = UnionNarrowTrustedInst (:array(function((classInstance(Vec2D), classInstance(Vec2D)) => any)|classConstructor(Vec2D))) %29: object
+// CHECK-NEXT:        FastArrayPushInst %24: function((classInstance(Vec2D), classInstance(Vec2D)) => any), %30: array(function((classInstance(Vec2D), classInstance(Vec2D)) => any)|classConstructor(Vec2D))
+// CHECK-NEXT:        FastArrayPushInst %25: classConstructor(Vec2D), %30: array(function((classInstance(Vec2D), classInstance(Vec2D)) => any)|classConstructor(Vec2D))
 // CHECK-NEXT:        ReturnInst undefined: undefined
 // CHECK-NEXT:function_end
 

@@ -1579,6 +1579,11 @@ class Function : public llvh::ilist_node_with_parent<Function, Module>,
   /// returned value overlaps it. For untyped code it is inferred.
   Type returnType_ = Type::createAnyType();
 
+  /// For the constructor of a typed class C, classConstructor(C): the type of
+  /// its closures, whatever its code type (DS8). NoType for any other
+  /// function.
+  Type classConstructorType_ = Type::createNoType();
+
   /// A name derived from \c originalOrInferredName_, but unique in the Module.
   /// Used only for printing and diagnostic.
   Identifier internalName_;
@@ -1720,16 +1725,34 @@ class Function : public llvh::ilist_node_with_parent<Function, Module>,
     returnType_ = returnType;
   }
 
-  /// \return the IR type of this function's closures, derived from its
+  /// Mark this function as the constructor of a typed class, whose closures
+  /// have the class constructor type \p t (classConstructorType_). Set
+  /// before any closure of this function is created, and only once: setting
+  /// it again must give the same type.
+  void setClassConstructorType(Type t) {
+    assert(
+        (classConstructorType_.isNoType() || classConstructorType_ == t) &&
+        "a function is the constructor of one class");
+    classConstructorType_ = t;
+  }
+  /// \return the class constructor type this function is marked with, or
+  /// NoType if it is not the constructor of a typed class
+  /// (classConstructorType_).
+  Type getClassConstructorType() const {
+    return classConstructorType_;
+  }
+
+  /// \return the IR type of this function's closures: the class constructor
+  /// type if this function is marked with one, else derived from its
   /// FunctionCode type: the signature S of functionCode(S), or for untyped
   /// code untypedFunction with the async or generator flag of this function's
   /// IR class.
   Type getFunctionType() const;
 
   /// \return the type getFunctionType() returns, without creating a type, or
-  /// None if it would create one: for untyped code whose untypedFunction
-  /// entry does not exist yet. The verifier uses it, so that it creates no
-  /// type.
+  /// None if it would create one: for unmarked untyped code whose
+  /// untypedFunction entry does not exist yet. The verifier uses it, so that
+  /// it creates no type.
   llvh::Optional<Type> findFunctionType() const;
 
   /// \return the new.target parameter.

@@ -68,11 +68,11 @@ return C;
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
 // CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS2: any, %0: environment
 // CHECK-NEXT:  %2 = LoadFrameInst (:any) %0: environment, [%VS0.C]: any
-// CHECK-NEXT:  %3 = CheckedTypeCastInst (:function((this: classInstance(C)) => undefined)) %2: any, type(function((this: classInstance(C)) => undefined))
+// CHECK-NEXT:  %3 = CheckedTypeCastInst (:classConstructor(C)) %2: any, type(classConstructor(C))
 // CHECK-NEXT:  %4 = LoadFrameInst (:classInstance()) %0: environment, [%VS0.?C.prototype]: classInstance()
 // CHECK-NEXT:  %5 = AllocTypedObjectInst (:object) %4: classInstance(), "p1": string, 0: number, "p2": string, 0: number, "p3": string, undefined: undefined, "p4": string, uninit: uninit, "p5": string, uninit: uninit, "p6": string, uninit: uninit
 // CHECK-NEXT:  %6 = UnionNarrowTrustedInst (:classInstance(C)) %5: object
-// CHECK-NEXT:  %7 = CallInst (:any) %3: function((this: classInstance(C)) => undefined), %C(): functionCode((this: classInstance(C)) => undefined), true: boolean, empty: any, %3: function((this: classInstance(C)) => undefined), %6: classInstance(C)
+// CHECK-NEXT:  %7 = CallInst (:any) %3: classConstructor(C), %C(): functionCode((this: classInstance(C)) => undefined), true: boolean, empty: any, %3: classConstructor(C), %6: classInstance(C)
 // CHECK-NEXT:       ReturnInst %6: classInstance(C)
 // CHECK-NEXT:function_end
 

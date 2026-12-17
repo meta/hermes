@@ -421,7 +421,8 @@ shallow subtyping (functions and exact objects equal only to themselves), so:
 - `Array` checks need an element type the runtime does not have today, and
   untyped functions have no signature metadata at all. Values without
   descriptors need a strategy (a checking wrapper, per-use checks, or
-  rejection) decided together with deep subtyping.
+  rejection) decided together with the precise structural checks (D10
+  step 3; DS14 in `deep-structural-subtyping-design.md`).
 - The compiler's `isSubsetOf` must imply that the runtime check passes, or
   redundant-cast elimination becomes unsound.
 

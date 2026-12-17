@@ -7,6 +7,7 @@
 
 #include "ESTreeIRGen.h"
 #include "hermes/Regex/RegexSerialization.h"
+#include "hermes/Sema/FlowRelation.h"
 #include "hermes/Support/UTF8.h"
 
 #include "llvh/ADT/ScopeExit.h"
@@ -18,7 +19,8 @@ namespace irgen {
 Value *ESTreeIRGen::narrowToFlowType(
     hermes::Value *value,
     flow::Type *flowType,
-    ESTree::Node *loc) {
+    ESTree::Node *loc,
+    flow::Type *srcFlowType) {
   if (!flowType)
     return value;
 
@@ -32,25 +34,29 @@ Value *ESTreeIRGen::narrowToFlowType(
     return value;
 
   if (!tc.isSubsetOf(targetIRType, valueType)) {
-    // Refined object types (e.g. function types) use shallow, identity-based
-    // subtyping (D4), so structurally compatible ones that the FlowChecker
-    // accepted can be neither a subset nor a superset of each other. The
-    // FlowChecker proved that this value has the target Flow type, so a
-    // trusted narrow to the target IR type is sound, and it gives the value
-    // the type that typed slots require. Type inference keeps the narrow's
-    // type because intersectTy keeps its first operand for such pairs (D9).
-    if (!tc.areDisjoint(targetIRType, valueType) &&
-        tc.isSubsetOf(
-            tc.subtractTy(valueType, targetIRType), Type::createObject())) {
-      Instruction *narrow =
-          Builder.createUnionNarrowTrustedInst(value, targetIRType);
-      narrow->setLocation(loc->getDebugLoc());
-      return narrow;
+    // The FlowChecker accepted a store of a srcFlowType value with
+    // tryNarrowType, which requires a checked cast for every pair that does
+    // not flow without one (DS2), including a nullable source narrowed to
+    // its non-null arm. An assignment gets that cast as an
+    // ImplicitCheckedCast; this store has none, so it is emitted here.
+    bool flowCast = srcFlowType &&
+        !flow::FlowRelation(flowContext_)
+             .canAFlowIntoB(srcFlowType, flowType)
+             .canFlowWithoutCast();
+    if (!flowCast) {
+      Mod->getContext().getSourceErrorManager().error(
+          loc->getSourceRange(),
+          "Internal error: the IR type of the value is neither a subset nor "
+          "a superset of its Flow type");
+      return value;
     }
-    Mod->getContext().getSourceErrorManager().error(
-        loc->getSourceRange(),
-        "Internal error: Flow expr type is not a subset of value type");
-    return value;
+    if (tc.areDisjoint(targetIRType, valueType)) {
+      Mod->getContext().getSourceErrorManager().error(
+          loc->getSourceRange(),
+          "Internal error: the IR type of the value is disjoint from the "
+          "Flow type it is cast to");
+      return value;
+    }
   }
 
   Instruction *cast = Builder.createCheckedTypeCastInst(value, targetIRType);
@@ -64,13 +70,15 @@ Value *ESTreeIRGen::enforceExprType(hermes::Value *value, ESTree::Node *expr) {
 
 Value *ESTreeIRGen::enforceDeclType(
     hermes::Value *value,
-    ESTree::IdentifierNode *id) {
+    ESTree::IdentifierNode *id,
+    flow::Type *srcFlowType) {
   if (id->isUnresolvable())
     return value;
   sema::Decl *decl = semCtx_.getExpressionDecl(id);
   if (!decl)
     return value;
-  return narrowToFlowType(value, flowContext_.findDeclType(decl), id);
+  return narrowToFlowType(
+      value, flowContext_.findDeclType(decl), id, srcFlowType);
 }
 
 Value *ESTreeIRGen::genExpression(ESTree::Node *expr, Identifier nameHint) {
@@ -1819,10 +1827,13 @@ void ESTreeIRGen::emitMemberStore(
     Value *storedValue,
     Value *baseValue,
     Value *propValue,
-    Value *thisValue) {
+    Value *thisValue,
+    flow::Type *srcFlowType) {
   // Destructuring and for-in/of stores have no ImplicitCheckedCast,
-  // so the stored value is typed wider than it should be.
-  storedValue = enforceExprType(storedValue, mem);
+  // so the stored value is typed wider than it should be, or needs the
+  // checked cast that Flow requires for it (srcFlowType).
+  storedValue = narrowToFlowType(
+      storedValue, flowContext_.findNodeType(mem), mem, srcFlowType);
 
   // Static fields/methods are stored in scope variables, not object properties.
   if (auto *decl = getTypedMemberExpressionDeclIfExists(mem)) {
@@ -1907,12 +1918,16 @@ void ESTreeIRGen::emitMemberStore(
       auto optIndex = objType->findField(propName);
       if (optIndex.hasValue()) {
         const auto &field = objType->getFields()[*optIndex];
+        // The type of a write-only field bounds the stored value, not the
+        // value it replaces, which may be a pointer (DS6).
+        bool nonPointer = field.variance != flow::FieldVariance::WriteOnly &&
+            getTypeContext().isNonPtr(flowTypeToIRType(field.type));
         Builder.createPrStoreInst(
             storedValue,
             baseValue,
             *optIndex,
             Builder.getLiteralString(propName),
-            getTypeContext().isNonPtr(flowTypeToIRType(field.type)));
+            nonPointer);
         return;
       }
       // No named field: this is an indexer object. Fall through to dynamic

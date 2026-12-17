@@ -280,6 +280,84 @@ TEST(BuilderTest, ClosureTypeFromFunctionCode) {
   EXPECT_EQ(tc.createUntypedFunction(false, true), G->getFunctionType());
 }
 
+// A function marked as the constructor of a class has the class constructor
+// type as its closure type, whatever its code type; an unmarked one has its
+// signature (DS8).
+TEST(BuilderTest, MarkedFunctionClosureIsClassConstructor) {
+  auto Ctx = std::make_shared<Context>();
+  Module M{Ctx};
+  TypeContext &tc = M.getTypeContext();
+  IRBuilder Builder(&M);
+  Function *outer = Builder.createFunction(
+      "outer", Function::DefinitionKind::ES5Function, true);
+  Function *F = Builder.createFunction(
+      "F", Function::DefinitionKind::ES6BaseConstructor, true);
+  Type cls =
+      tc.createClassInstance(Type::createNoType(), Ctx->getIdentifier("C"), {});
+  Type sig = tc.createFunction(
+      Type::createUndefined(),
+      cls,
+      Type::createNoType(),
+      {FunctionParam{Type::createNumber().getRawId(), false}},
+      false,
+      false);
+  Type ctorC = tc.createClassConstructor(cls);
+  F->setType(tc.createFunctionCode(sig));
+
+  EXPECT_TRUE(F->getClassConstructorType().isNoType());
+  EXPECT_EQ(sig, F->findFunctionType());
+
+  F->setClassConstructorType(ctorC);
+  Builder.setInsertionBlock(Builder.createBasicBlock(outer));
+  BaseScopeInst *scope = Builder.createCreateScopeInst(
+      Builder.createVariableScope(nullptr), Builder.getEmptySentinel());
+  CreateFunctionInst *closure = Builder.createCreateFunctionInst(scope, F);
+
+  EXPECT_EQ(ctorC, F->getClassConstructorType());
+  EXPECT_EQ(ctorC, F->findFunctionType());
+  EXPECT_EQ(ctorC, F->getFunctionType());
+  EXPECT_EQ(ctorC, closure->getType());
+  EXPECT_EQ(tc.createFunctionCode(sig), F->getType());
+
+  // Untyped code, as a legacy implicit constructor has: the mark is found
+  // without creating the untypedFunction entry.
+  NormalFunction *K = Builder.createFunction(
+      "K", Function::DefinitionKind::ES6BaseConstructor, true);
+  K->setClassConstructorType(ctorC);
+  EXPECT_EQ(ctorC, K->findFunctionType());
+  EXPECT_FALSE(tc.findUntypedFunction(false, false).hasValue());
+  auto *homeObject =
+      Builder.createAllocStackInst("homeObject", Type::createObject());
+  CreateClassInst *classClosure = Builder.createCreateClassInst(
+      scope, K, Builder.getEmptySentinel(), homeObject);
+  EXPECT_EQ(ctorC, classClosure->getType());
+}
+
+// The death test relies on an assertion firing.
+#ifndef NDEBUG
+// A function is marked as the constructor of one class only: marking it again
+// with the same type is allowed, with another asserts.
+TEST(BuilderDeathTest, ClassConstructorMarkSetOnce) {
+  auto Ctx = std::make_shared<Context>();
+  Module M{Ctx};
+  TypeContext &tc = M.getTypeContext();
+  IRBuilder Builder(&M);
+  Function *F = Builder.createFunction(
+      "F", Function::DefinitionKind::ES6BaseConstructor, true);
+  Type ctorC = tc.createClassConstructor(tc.createClassInstance(
+      Type::createNoType(), Ctx->getIdentifier("C"), {}));
+  Type ctorD = tc.createClassConstructor(tc.createClassInstance(
+      Type::createNoType(), Ctx->getIdentifier("D"), {}));
+
+  F->setClassConstructorType(ctorC);
+  F->setClassConstructorType(ctorC);
+  EXPECT_EQ(ctorC, F->getClassConstructorType());
+  EXPECT_DEATH_IF_SUPPORTED(
+      F->setClassConstructorType(ctorD),
+      "Assertion.*a function is the constructor of one class");
+}
+#endif // !NDEBUG
+
 TEST(BuilderTest, CreateAndManipulateFrameTest) {
   auto Ctx = std::make_shared<Context>();
   Module M{Ctx};

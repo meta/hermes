@@ -37,10 +37,11 @@ function rest(o: {a: number, b: string, c: number}): {b: string, c: number} {
 }
 
 // An object stored into bindings whose type is not its own exact type: Flow
-// lets {x: number} flow into {+x: number | string} (a readonly field is
-// covariant), but under shallow subtyping neither IR type is a subset of the
-// other. Each store narrows it again (trusted) to the binding's type, so the
-// value reaches the typed static field and the return without a runtime cast.
+// lets {x: number} flow into {+x: number | string}, since a readonly field is
+// covariant, and so does the IR (DS6). The value reaches the typed static
+// field and the return as it is, with neither a narrow nor a runtime cast,
+// and type inference narrows the static field and the return type to the
+// value's own type.
 type RO = {+x: number | string};
 class Store {
   static o: RO;
@@ -100,14 +101,13 @@ print(widen(5).x, Store.o.x);
 // CHECK-NEXT:       ReturnInst %4: exactObject(b: string, c: number)
 // CHECK-NEXT:function_end
 
-// CHECK:scope %VS0 [o: empty|exactObject(x: string|number)]
+// CHECK:scope %VS0 [o: empty|exactObject(x: number)]
 
-// CHECK:function widen(n: number): exactObject(x: string|number) [allCallsitesKnownInStrictMode,typed]
+// CHECK:function widen(n: number): exactObject(x: number) [allCallsitesKnownInStrictMode,typed]
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
 // CHECK-NEXT:  %1 = AllocTypedObjectInst (:object) empty: any, "x": string, 5: number
 // CHECK-NEXT:  %2 = UnionNarrowTrustedInst (:exactObject(x: number)) %1: object
-// CHECK-NEXT:  %3 = UnionNarrowTrustedInst (:exactObject(x: string|number)) %2: exactObject(x: number)
-// CHECK-NEXT:       StoreFrameInst %0: environment, %3: exactObject(x: string|number), [%VS0.o]: empty|exactObject(x: string|number)
+// CHECK-NEXT:       StoreFrameInst %0: environment, %2: exactObject(x: number), [%VS0.o]: empty|exactObject(x: number)
 // CHECK-NEXT:       ReturnInst %2: exactObject(x: number)
 // CHECK-NEXT:function_end

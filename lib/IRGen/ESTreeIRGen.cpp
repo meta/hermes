@@ -67,7 +67,7 @@ Value *LReference::emitLoad() {
   llvm_unreachable("invalid LReference kind");
 }
 
-void LReference::emitStore(Value *value, bool narrow) {
+void LReference::emitStore(Value *value, flow::Type *srcFlowType, bool narrow) {
   switch (kind_) {
     case Kind::Empty:
       return;
@@ -77,17 +77,19 @@ void LReference::emitStore(Value *value, bool narrow) {
           value,
           base_,
           property_,
-          thisValue_);
+          thisValue_,
+          srcFlowType);
     case Kind::VarOrGlobal:
       // Destructuring and for-in/of stores have no ImplicitCheckedCast,
-      // so the stored value is typed wider than it should be.
+      // so the stored value is typed wider than it should be, or needs the
+      // checked cast that Flow requires for it (srcFlowType).
       // Narrow it against the variable's declared type here, like
       // enforceExprType does for expressions.
       // When we actually enforce Variables being the correct type (requires
       // IRGen changes), we can remove the narrow flag.
       if (auto *id = llvh::dyn_cast_or_null<ESTree::IdentifierNode>(ast_);
           id && narrow)
-        value = irgen_->enforceDeclType(value, id);
+        value = irgen_->enforceDeclType(value, id, srcFlowType);
       irgen_->emitStore(value, base_, declInit_);
       return;
     case Kind::Error:
@@ -126,6 +128,7 @@ ESTreeIRGen::ESTreeIRGen(
       semCtx_(semCtx),
       kw_(M->getContext().keywords()),
       flowContext_(flowContext),
+      flowTypeLowering_(Mod->getTypeContext(), flowContext),
       Root(root),
       Builder(Mod),
       identDefaultExport_(Builder.createIdentifier("?default")) {}
@@ -1060,12 +1063,13 @@ void ESTreeIRGen::emitDestructuringTypedTuple(
     assert(
         i < type->getTypes().size() &&
         "index out of bounds on typechecked tuple");
+    flow::Type *elemType = type->getTypes()[i];
     Value *val = Builder.createPrLoadInst(
         source,
         i,
         Builder.getLiteralString(llvh::Twine(i)),
-        flowTypeToIRType(type->getTypes()[i]));
-    elemLRef.emitStore(val);
+        flowTypeToIRType(elemType));
+    elemLRef.emitStore(val, elemType);
     ++i;
   }
 }
@@ -1098,12 +1102,12 @@ void ESTreeIRGen::emitDestructuringTypedArray(
       auto *newArr = genBuiltinCall(
           BuiltinMethod::HermesBuiltin_fastArraySlice,
           {source, Builder.getLiteralNumber(i)});
-      restLRef.emitStore(newArr);
+      restLRef.emitStore(newArr, arrayClassType);
     } else {
       LReference lref = createLRef(&elem, declInit);
       Value *val = Builder.createFastArrayLoadInst(
           source, Builder.getLiteralNumber(i), irElemType);
-      lref.emitStore(val);
+      lref.emitStore(val, elemType);
     }
   }
 }
@@ -1368,9 +1372,13 @@ void ESTreeIRGen::emitDestructuringTypedObject(
         Value *cast = Builder.createCheckedTypeCastInst(
             loaded,
             getTypeContext().unionTy(valueIRType, Type::createUndefined()));
-        lref.emitStore(emitOptionalInitialization(cast, init, nameHint));
+        lref.emitStore(
+            emitOptionalInitialization(cast, init, nameHint),
+            indexer->valueType);
       } else {
-        lref.emitStore(Builder.createCheckedTypeCastInst(loaded, valueIRType));
+        lref.emitStore(
+            Builder.createCheckedTypeCastInst(loaded, valueIRType),
+            indexer->valueType);
       }
     }
     return;
@@ -1409,8 +1417,10 @@ void ESTreeIRGen::emitDestructuringTypedObject(
       flow::Type *restType = flowContext_.findNodeType(rest);
       assert(restType && "rest element of a typed object pattern is typed");
       LReference lref = createLRef(rest->_argument, declInit);
-      lref.emitStore(Builder.createUnionNarrowTrustedInst(
-          restObj, flowTypeToIRType(restType)));
+      lref.emitStore(
+          Builder.createUnionNarrowTrustedInst(
+              restObj, flowTypeToIRType(restType)),
+          restType);
       break;
     }
 
@@ -1445,7 +1455,8 @@ void ESTreeIRGen::emitDestructuringTypedObject(
         srcIdx,
         Builder.getLiteralString(field.name),
         flowTypeToIRType(field.type));
-    lref.emitStore(emitOptionalInitialization(loaded, init, nameHint));
+    lref.emitStore(
+        emitOptionalInitialization(loaded, init, nameHint), field.type);
   }
 }
 

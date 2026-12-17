@@ -1222,6 +1222,13 @@ TEST_F(TypeContextTest, FactoriesAllocateOnlyOnCacheMiss) {
   for (int i = 0; i < 3; ++i)
     EXPECT_EQ(ctx.createUntypedFunctionCode(), untyped);
   EXPECT_EQ(ctx.reserveArray().getRawId(), untyped.getRawId() + 1);
+
+  Type cls = ctx.createClassInstance(
+      Type::createNoType(), strTab.getIdentifier("C"), {});
+  Type ctor = ctx.createClassConstructor(cls);
+  for (int i = 0; i < 3; ++i)
+    EXPECT_EQ(ctx.createClassConstructor(cls), ctor);
+  EXPECT_EQ(ctx.reserveArray().getRawId(), ctor.getRawId() + 1);
 }
 
 TEST_F(TypeContextTest, ArrayReserveFillSelfReference) {
@@ -1334,6 +1341,24 @@ TEST_F(TypeContextTest, ExactObjectConstructionAndInterning) {
 
   // A prefix is a different type: {x: number} and {x: number, y: string}.
   EXPECT_NE(xNum, xy);
+
+  // Field variance is part of the type (DS6): {x: number}, {+x: number} and
+  // {-x: number} are three types, each interned.
+  Type roXNum =
+      ctx.createExactObject({{x, num, ObjectFieldVariance::ReadOnly}});
+  Type woXNum =
+      ctx.createExactObject({{x, num, ObjectFieldVariance::WriteOnly}});
+  EXPECT_NE(roXNum, xNum);
+  EXPECT_NE(woXNum, xNum);
+  EXPECT_NE(roXNum, woXNum);
+  EXPECT_EQ(
+      ctx.createExactObject({{x, num, ObjectFieldVariance::ReadOnly}}), roXNum);
+  EXPECT_EQ(
+      ctx.createExactObject({{x, num, ObjectFieldVariance::WriteOnly}}),
+      woXNum);
+  EXPECT_EQ(
+      ctx.getExactObjectFields(roXNum)[0].variance,
+      ObjectFieldVariance::ReadOnly);
 
   // The empty object {} is interned too.
   Type empty = ctx.createExactObject({});
@@ -1563,6 +1588,43 @@ TEST_F(TypeContextTest, FunctionFillFromOwnParams) {
   }
 }
 
+/// A signature parameter is optional iff it is omittable: the factories flag
+/// a required parameter whose type includes undefined optional, and keep its
+/// type. A required and an optional such parameter give the same signature.
+TEST_F(TypeContextTest, FunctionCanonicalOptionalFlags) {
+  TypeContext ctx;
+  Type undef = Type::createUndefined();
+  Type none = Type::createNoType();
+  Type num = Type::createNumber();
+  Type nu = ctx.unionTy(num, undef);
+
+  FunctionParam requiredNu[] = {{nu.getRawId(), /*isOptional*/ false}};
+  FunctionParam optionalNu[] = {{nu.getRawId(), /*isOptional*/ true}};
+  Type fn = ctx.createFunction(undef, none, none, requiredNu, false, false);
+  EXPECT_EQ(
+      ctx.createFunction(undef, none, none, optionalNu, false, false), fn);
+  ASSERT_EQ(ctx.getFunctionParams(fn).size(), 1u);
+  EXPECT_EQ(ctx.getFunctionParams(fn)[0].typeId, nu.getRawId());
+  EXPECT_TRUE(ctx.getFunctionParams(fn)[0].isOptional);
+
+  FunctionParam requiredAny[] = {{Type::createAnyType().getRawId(), false}};
+  Type anyFn = ctx.createFunction(undef, none, none, requiredAny, false, false);
+  EXPECT_TRUE(ctx.getFunctionParams(anyFn)[0].isOptional);
+
+  FunctionParam requiredNum[] = {{num.getRawId(), false}};
+  Type numFn = ctx.createFunction(undef, none, none, requiredNum, false, false);
+  EXPECT_FALSE(ctx.getFunctionParams(numFn)[0].isOptional);
+
+  // type R = (r: R | void) => void, filled through the reserved entry.
+  Type r = ctx.reserveFunction();
+  Type ru = ctx.unionTy(r, undef);
+  FunctionParam requiredRu[] = {{ru.getRawId(), false}};
+  ctx.fillFunction(r, undef, none, none, requiredRu, false, false);
+  ASSERT_EQ(ctx.getFunctionParams(r).size(), 1u);
+  EXPECT_EQ(ctx.getFunctionParams(r)[0].typeId, ru.getRawId());
+  EXPECT_TRUE(ctx.getFunctionParams(r)[0].isOptional);
+}
+
 /// functionCode(S) is interned by the signature S, which may be a reserved
 /// Function; the untyped form is a single entry, distinct from the plain one.
 TEST_F(TypeContextTest, FunctionCodeConstructionAndInterning) {
@@ -1704,6 +1766,99 @@ TEST_F(TypeContextTest, UntypedFunctionConstructionAndAlgebra) {
   }
 }
 
+/// classConstructor(C), the type of the constructor closure of class C (DS8):
+/// one entry per class, covariant along the superclass chain, and disjoint
+/// from the constructor of an unrelated class.
+TEST_F(TypeContextTest, ClassConstructorKind) {
+  hermes::BumpPtrAllocator alloc;
+  hermes::StringTable strTab{alloc};
+  TypeContext ctx;
+  Type none = Type::createNoType();
+  auto str = [&](Type t) {
+    std::string s;
+    llvh::raw_string_ostream os{s};
+    ctx.print(os, t);
+    return os.str();
+  };
+
+  Type animal =
+      ctx.createClassInstance(none, strTab.getIdentifier("Animal"), {});
+  Type dog = ctx.createClassInstance(animal, strTab.getIdentifier("Dog"), {});
+  Type plant = ctx.createClassInstance(none, strTab.getIdentifier("Plant"), {});
+  Type arrNum = ctx.createArray(Type::createNumber());
+  Type arrStr = ctx.createArray(Type::createString());
+  // class Foo extends Array<number> {}
+  // class Bar extends Array<number> {}
+  Type foo = ctx.createClassInstance(arrNum, strTab.getIdentifier("Foo"), {});
+  Type bar = ctx.createClassInstance(arrNum, strTab.getIdentifier("Bar"), {});
+  Type cA = ctx.createClassConstructor(animal);
+  Type cD = ctx.createClassConstructor(dog);
+  Type cP = ctx.createClassConstructor(plant);
+  Type cArrNum = ctx.createClassConstructor(arrNum);
+  Type cArrStr = ctx.createClassConstructor(arrStr);
+  Type cFoo = ctx.createClassConstructor(foo);
+  Type cBar = ctx.createClassConstructor(bar);
+
+  EXPECT_EQ(ctx.createClassConstructor(animal), cA);
+  EXPECT_NE(cA, cD);
+  EXPECT_EQ(ctx.getKind(cA), TypeKind::ClassConstructor);
+  EXPECT_EQ(ctx.getClassConstructorInstance(cA), animal);
+
+  EXPECT_TRUE(ctx.isSubsetOf(cD, cA));
+  EXPECT_FALSE(ctx.isSubsetOf(cA, cD));
+  EXPECT_TRUE(ctx.isSubsetOf(cA, Type::createObject()));
+  EXPECT_TRUE(ctx.canBeObject(cA));
+  EXPECT_TRUE(ctx.areDisjoint(cA, cP));
+  EXPECT_FALSE(ctx.areDisjoint(cA, cD));
+  EXPECT_TRUE(ctx.intersectTy(cA, cP).isNoType());
+  EXPECT_EQ(ctx.intersectTy(cA, cD), cD);
+  EXPECT_EQ(ctx.intersectTy(cD, cA), cD);
+  EXPECT_EQ(ctx.unionTy(cD, cA), cA);
+
+  // An array key holds the constructors of the classes whose superclass chain
+  // ends at an equivalent array, here array(number) itself.
+  EXPECT_TRUE(ctx.isSubsetOf(cFoo, cArrNum));
+  EXPECT_FALSE(ctx.isSubsetOf(cArrNum, cFoo));
+  EXPECT_TRUE(ctx.areDisjoint(cFoo, cBar));
+  EXPECT_EQ(ctx.unionTy(cFoo, cArrNum), cArrNum);
+  EXPECT_FALSE(ctx.isSubsetOf(cFoo, cArrStr));
+  // Foo's chain ends at array(number), which is filled and unrelated to
+  // array(string), so the constructors are disjoint (DS8).
+  EXPECT_TRUE(ctx.areDisjoint(cFoo, cArrStr));
+  // Two array keys always overlap, conservatively: separately specialized
+  // Array<T> classes can have equivalent element types (DS9), so the IR
+  // cannot reliably tell their constructors apart.
+  EXPECT_FALSE(ctx.areDisjoint(cArrNum, cArrStr));
+  EXPECT_EQ(ctx.intersectTy(cArrNum, cArrStr), cArrNum);
+  EXPECT_EQ(ctx.intersectTy(cArrStr, cArrNum), cArrStr);
+  EXPECT_EQ(ctx.countKinds(ctx.unionTy(cArrNum, cArrStr)), 2u);
+
+  // Against another refined kind: unrelated and overlapping (D5, D9).
+  Type fnNum =
+      ctx.createFunction(Type::createNumber(), none, none, {}, false, false);
+  Type untypedFn = ctx.createUntypedFunction(false, false);
+  for (Type other : {animal, fnNum, untypedFn}) {
+    EXPECT_FALSE(ctx.isSubsetOf(cA, other)) << str(other);
+    EXPECT_FALSE(ctx.isSubsetOf(other, cA)) << str(other);
+    EXPECT_FALSE(ctx.areDisjoint(cA, other)) << str(other);
+    EXPECT_EQ(ctx.intersectTy(cA, other), cA) << str(other);
+    EXPECT_EQ(ctx.intersectTy(other, cA), other) << str(other);
+  }
+  EXPECT_TRUE(ctx.areDisjoint(cA, Type::createNumber()));
+
+  // The chain of a reserved class is set at reservation.
+  Type rD = ctx.reserveClassInstance(animal);
+  Type cRD = ctx.createClassConstructor(rD);
+  EXPECT_TRUE(ctx.isSubsetOf(cRD, cA));
+  EXPECT_TRUE(ctx.areDisjoint(cRD, cP));
+  EXPECT_EQ(str(cRD), "classConstructor()");
+  ctx.fillClassInstance(rD, strTab.getIdentifier("Reserved"), {});
+  EXPECT_EQ(ctx.createClassConstructor(rD), cRD);
+
+  EXPECT_EQ(str(cA), "classConstructor(Animal)");
+  EXPECT_EQ(str(cArrNum), "classConstructor(array(number))");
+}
+
 TEST_F(TypeContextTest, ReservedUnfilledEntriesInAlgebra) {
   TypeContext ctx;
   // Lowering a recursive type such as
@@ -1750,8 +1905,10 @@ TEST_F(TypeContextTest, ReservedUnfilledEntriesInAlgebra) {
     EXPECT_FALSE(ctx.areDisjoint(r, u));
   }
 
-  // Filling changes only the payload: the union built before the fill is
-  // still the canonical union of the same arms.
+  // Filling changes only the payload. A union built before the fill is still
+  // the canonical union of these arms, numbers and strings against an array,
+  // tuple or exact object; it is not in general, since the fill can relate
+  // arms that the union kept (DS10).
   Type uArr = ctx.unionTy(numStr, reservedArr);
   ctx.fillArray(reservedArr, uArr);
   EXPECT_EQ(ctx.getArrayElementType(reservedArr), uArr);
@@ -1821,8 +1978,9 @@ TEST_F(TypeContextTest, ArrayFunctionAlgebra) {
   EXPECT_FALSE(ctx.isSubsetOf(arrNum, arrStr));
 
   // Invariance, not covariance: Array<number> and Array<number|string> are
-  // not subtypes of each other although number <: number|string, and
-  // likewise for function types whose return types are comparable.
+  // not subtypes of each other although number <: number|string (DS7). A
+  // function's return type is covariant (DS5), so () => number is a subtype
+  // of () => number|string, and not the reverse.
   Type numOrStr = ctx.unionTy(Type::createNumber(), Type::createString());
   Type arrNumOrStr = ctx.createArray(numOrStr);
   EXPECT_FALSE(ctx.isSubsetOf(arrNum, arrNumOrStr));
@@ -1836,7 +1994,7 @@ TEST_F(TypeContextTest, ArrayFunctionAlgebra) {
       false);
   Type fnNumOrStr = ctx.createFunction(
       numOrStr, Type::createNoType(), Type::createNoType(), {}, false, false);
-  EXPECT_FALSE(ctx.isSubsetOf(fnNum, fnNumOrStr));
+  EXPECT_TRUE(ctx.isSubsetOf(fnNum, fnNumOrStr));
   EXPECT_FALSE(ctx.isSubsetOf(fnNumOrStr, fnNum));
 
   // Conservative disjointness (D5): distinct structural refined types are NOT
@@ -2168,8 +2326,9 @@ TEST_F(TypeContextTest, TupleExactObjectAlgebra) {
     EXPECT_EQ(ctx.subtractTy(numOrT, num), t);
   }
 
-  // Shallow model (D4): a tuple or exact object is a subtype only of itself,
-  // even when another one has the same element or field types.
+  // Tuples of different lengths or with non-equivalent elements are
+  // unrelated (DS7), and so are exact objects with different field names,
+  // order or count (DS6).
   EXPECT_FALSE(ctx.isSubsetOf(tupNumStr, tupStrNum));
   EXPECT_FALSE(ctx.isSubsetOf(tupNumStr, ctx.createTuple({num})));
   EXPECT_FALSE(ctx.isSubsetOf(objXY, objYX));
@@ -2216,25 +2375,14 @@ TEST_F(TypeContextTest, IntersectOverlappingUnrelatedReturnsFirst) {
   Type null = Type::createNull();
   Type obj = Type::createObject();
 
-  // (x: number|string) => number and (x: number) => number|string: the
-  // function types of a value that Flow lets flow into the other.
-  FunctionParam numOrStrParam[] = {
-      {ctx.unionTy(num, str).getRawId(), /*isOptional*/ false}};
+  // (x: number) => number and (x: string) => number: neither is a subtype of
+  // the other (DS5: number and string are unrelated parameter types).
   FunctionParam numParam[] = {{num.getRawId(), /*isOptional*/ false}};
+  FunctionParam strParam[] = {{str.getRawId(), /*isOptional*/ false}};
   Type f1 = ctx.createFunction(
-      num,
-      Type::createNoType(),
-      Type::createNoType(),
-      numOrStrParam,
-      false,
-      false);
+      num, Type::createNoType(), Type::createNoType(), numParam, false, false);
   Type f2 = ctx.createFunction(
-      ctx.unionTy(num, str),
-      Type::createNoType(),
-      Type::createNoType(),
-      numParam,
-      false,
-      false);
+      num, Type::createNoType(), Type::createNoType(), strParam, false, false);
   Type arr = ctx.createArray(num);
   Type tup = ctx.createTuple({num, str});
   Type animal = ctx.createClassInstance(
@@ -2318,6 +2466,13 @@ TEST_F(TypeContextTest, TupleExactObjectPrint) {
       print(ctx.createExactObject({{y, str}, {x, num}})),
       "exactObject(y: string, x: number)");
   EXPECT_EQ(print(ctx.createExactObject({})), "exactObject()");
+  // A read-only or write-only field prints its variance before its name.
+  EXPECT_EQ(
+      print(ctx.createExactObject({{x, num, ObjectFieldVariance::ReadOnly}})),
+      "exactObject(+x: number)");
+  EXPECT_EQ(
+      print(ctx.createExactObject({{x, num, ObjectFieldVariance::WriteOnly}})),
+      "exactObject(-x: number)");
 
   // Elements and field types print their union arms, with the same "any"
   // shorthand as a top-level union.
@@ -2369,6 +2524,11 @@ TEST_F(TypeContextTest, ExactObjectPrintQuotesNonIdentifierNames) {
   EXPECT_EQ(
       print(ctx.createExactObject({field("q\"\\\n")})),
       "exactObject(\"q\\\"\\\\\\n\": number)");
+  // The variance precedes a quoted name.
+  EXPECT_EQ(
+      print(ctx.createExactObject(
+          {{strTab.getIdentifier("a-b"), num, ObjectFieldVariance::ReadOnly}})),
+      "exactObject(+\"a-b\": number)");
 }
 
 TEST_F(TypeContextTest, RecursiveTupleExactObjectPrint) {
@@ -2460,7 +2620,9 @@ class TypeAlgebraTotalityTest : public TypeContextTest {
 
   /// \return true if leaves \p x and \p y are a pair that D9 covers: two
   /// distinct structural refined types, a class and a structural refined
-  /// type, or an untyped function and any other refined type, that overlap
+  /// type, an untyped function and any other refined type, a class
+  /// constructor and a refined type of another kind, or two class
+  /// constructors keyed by arrays that are not equivalent, that overlap
   /// without either being a subtype of the other.
   bool isD9LeafPair(Type x, Type y) const;
 
@@ -2539,6 +2701,43 @@ TypeAlgebraTotalityTest::TypeAlgebraTotalityTest() {
   Type tree = ctx_.unionTy(null, treeNode);
   ctx_.fillExactObject(treeNode, {{left, tree}, {right, tree}});
 
+  // class Foo extends Array<number> {}
+  Type foo = ctx_.createClassInstance(arrNum, strTab_.getIdentifier("Foo"), {});
+  Type ctorDog = ctx_.createClassConstructor(dog);
+
+  // Signatures related by DS5: optional, required and undefined-including
+  // parameters, contravariant parameters and covariant return types.
+  Type numOrStr = ctx_.unionTy(num, str);
+  FunctionParam optNumParam[] = {{num.getRawId(), /*isOptional*/ true}};
+  FunctionParam undefOrNumParam[] = {
+      {ctx_.unionTy(Type::createUndefined(), num).getRawId(), false}};
+  FunctionParam numOrStrParam[] = {{numOrStr.getRawId(), false}};
+  Type und = Type::createUndefined();
+  Type fnNumUnd = ctx_.createFunction(und, none, none, numParam, false, false);
+  Type fnOptNumUnd =
+      ctx_.createFunction(und, none, none, optNumParam, false, false);
+  Type fnUndefOrNumUnd =
+      ctx_.createFunction(und, none, none, undefOrNumParam, false, false);
+  Type fnNumOrStrNum =
+      ctx_.createFunction(num, none, none, numOrStrParam, false, false);
+  Type fnNumNumOrStr =
+      ctx_.createFunction(numOrStr, none, none, numParam, false, false);
+  // A second type A = A[], equivalent to the first; and
+  //   type P = (x: Q) => number, type Q = (x: P) => number
+  Type selfArr2 = ctx_.reserveArray();
+  ctx_.fillArray(selfArr2, selfArr2);
+  Type recP = ctx_.reserveFunction();
+  Type recQ = ctx_.reserveFunction();
+  FunctionParam qParam[] = {{recQ.getRawId(), false}};
+  FunctionParam pParam[] = {{recP.getRawId(), false}};
+  ctx_.fillFunction(recP, num, none, none, qParam, false, false);
+  ctx_.fillFunction(recQ, num, none, none, pParam, false, false);
+  // The deep paths of DS6-DS8: class FooA extends A = A[] {}, against the
+  // second A as an array and through class constructors, and an exact object
+  // over each A.
+  Type fooA =
+      ctx_.createClassInstance(selfArr, strTab_.getIdentifier("FooA"), {});
+
   samples_ = {
       {"notype", none},
       {"empty", Type::createEmpty()},
@@ -2594,6 +2793,36 @@ TypeAlgebraTotalityTest::TypeAlgebraTotalityTest() {
       {"untypedFunction(async)", ctx_.createUntypedFunction(true, false)},
       {"untypedFunction|function(number)",
        ctx_.unionTy(ctx_.createUntypedFunction(false, false), fnNum)},
+      {"classConstructor(Animal)", ctx_.createClassConstructor(animal)},
+      {"classConstructor(Dog)", ctorDog},
+      {"classConstructor(Plant)", ctx_.createClassConstructor(plant)},
+      {"Foo extends array(number)", foo},
+      {"classConstructor(Foo)", ctx_.createClassConstructor(foo)},
+      {"classConstructor(array(number))", ctx_.createClassConstructor(arrNum)},
+      {"classConstructor(array(string))", ctx_.createClassConstructor(arrStr)},
+      {"classConstructor(Dog)|function(number)", ctx_.unionTy(ctorDog, fnNum)},
+      {"(number) => undefined", fnNumUnd},
+      {"(number=) => undefined", fnOptNumUnd},
+      {"(undefined|number=) => undefined", fnUndefOrNumUnd},
+      {"(string|number) => number", fnNumOrStrNum},
+      {"(number) => string|number", fnNumNumOrStr},
+      {"A = A[] (second)", selfArr2},
+      {"P = (x: Q) => number", recP},
+      {"Q = (x: P) => number", recQ},
+      {"classConstructor(A = A[])", ctx_.createClassConstructor(selfArr)},
+      {"classConstructor(A = A[] (second))",
+       ctx_.createClassConstructor(selfArr2)},
+      {"FooA extends A = A[]", fooA},
+      {"classConstructor(FooA)", ctx_.createClassConstructor(fooA)},
+      {"exactObject(x: A = A[])", ctx_.createExactObject({{x, selfArr}})},
+      {"exactObject(x: A = A[] (second))",
+       ctx_.createExactObject({{x, selfArr2}})},
+      {"exactObject(+x: number)",
+       ctx_.createExactObject({{x, num, ObjectFieldVariance::ReadOnly}})},
+      {"exactObject(-x: number)",
+       ctx_.createExactObject({{x, num, ObjectFieldVariance::WriteOnly}})},
+      {"exactObject(+x: string|number)",
+       ctx_.createExactObject({{x, numOrStr, ObjectFieldVariance::ReadOnly}})},
   };
 }
 
@@ -2704,7 +2933,8 @@ TEST_F(TypeAlgebraTotalityTest, IntersectionIsSubsetOfSecondOperandExceptD9) {
 /// meet at UInt31. Every other leaf pair intersects exactly and symmetrically,
 /// and so does every pair of types that has no D9 arm pair or where one type
 /// is a subset of the other. When one type is a subset of the other, the
-/// intersection is exactly the smaller type.
+/// intersection is exactly the smaller type; when each is a subset of the
+/// other, it is the smaller id (DS11).
 TEST_F(TypeAlgebraTotalityTest, IntersectionIsExactExceptD9) {
   Type int32 = asType(kInt32Id);
   Type uint32 = asType(kUint32Id);
@@ -2716,9 +2946,14 @@ TEST_F(TypeAlgebraTotalityTest, IntersectionIsExactExceptD9) {
         EXPECT_TRUE(ctx_.isSubsetOf(ab, b.type)) << pairName(a, b);
         EXPECT_EQ(ab, ctx_.intersectTy(b.type, a.type)) << pairName(a, b);
       }
-      if (ctx_.isSubsetOf(a.type, b.type)) {
+      bool aSubB = ctx_.isSubsetOf(a.type, b.type);
+      bool bSubA = ctx_.isSubsetOf(b.type, a.type);
+      if (aSubB && bSubA) {
+        EXPECT_EQ(ab, a.type.getRawId() < b.type.getRawId() ? a.type : b.type)
+            << pairName(a, b);
+      } else if (aSubB) {
         EXPECT_EQ(ab, a.type) << pairName(a, b);
-      } else if (ctx_.isSubsetOf(b.type, a.type)) {
+      } else if (bSubA) {
         EXPECT_EQ(ab, b.type) << pairName(a, b);
       }
       if (ctx_.countKinds(a.type) != 1 || ctx_.countKinds(b.type) != 1 ||
@@ -2759,9 +2994,17 @@ TEST_F(TypeAlgebraTotalityTest, SubsetIsPartialOrder) {
   for (size_t i = 0; i < n; ++i) {
     EXPECT_TRUE(sub[i][i]) << samples_[i].name;
     for (size_t j = 0; j < n; ++j) {
-      // Antisymmetric: mutual subsets are the same canonical type.
+      // Antisymmetric on equivalence classes (DS11): mutual subsets are
+      // equivalent, and their union and intersection are the smaller id.
       if (sub[i][j] && sub[j][i]) {
-        EXPECT_EQ(samples_[i].type, samples_[j].type)
+        Type a = samples_[i].type;
+        Type b = samples_[j].type;
+        Type smaller = a.getRawId() < b.getRawId() ? a : b;
+        EXPECT_TRUE(ctx_.equivalent(a, b))
+            << pairName(samples_[i], samples_[j]);
+        EXPECT_EQ(ctx_.unionTy(a, b), smaller)
+            << pairName(samples_[i], samples_[j]);
+        EXPECT_EQ(ctx_.intersectTy(a, b), smaller)
             << pairName(samples_[i], samples_[j]);
       }
       if (!sub[i][j])

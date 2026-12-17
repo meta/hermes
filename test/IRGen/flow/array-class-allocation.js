@@ -34,5 +34,5 @@ function main(): void {
 // CHECK: [[FPROTO:%[0-9]+]] = LoadFrameInst (:classInstance()) {{%[0-9]+}}: environment, [%VS{{[0-9]+}}.?Foo.prototype]: classInstance()
 // CHECK-NEXT: [[FALLOC:%[0-9]+]] = AllocFastArrayInst (:object) 0: number, [[FPROTO]]: classInstance()
 // CHECK-NEXT: [[FNARROW:%[0-9]+]] = UnionNarrowTrustedInst (:classInstance(Foo)) [[FALLOC]]: object
-// CHECK-NEXT: CallInst (:any) {{%[0-9]+}}: object, %Foo(): functionCode((this: classInstance(Foo)) => undefined), true: boolean, empty: any, {{%[0-9]+}}: object, [[FNARROW]]: classInstance(Foo)
+// CHECK-NEXT: CallInst (:any) {{%[0-9]+}}: classConstructor(Foo), %Foo(): functionCode((this: classInstance(Foo)) => undefined), true: boolean, empty: any, {{%[0-9]+}}: classConstructor(Foo), [[FNARROW]]: classInstance(Foo)
 // CHECK-NEXT: StoreFrameInst {{%[0-9]+}}: environment, [[FNARROW]]: classInstance(Foo), [%VS{{[0-9]+}}.f]: any
