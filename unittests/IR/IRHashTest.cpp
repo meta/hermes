@@ -206,6 +206,35 @@ TEST(IRHashTest, JSFunctionAsValueTest) {
   ASSERT_NE(hash0, M.hash());
 }
 
+// The type of a Function, which carries its signature, is part of its hash.
+TEST(IRHashTest, FunctionCodeTypeChangesHash) {
+  auto Ctx = std::make_shared<Context>();
+  Module M{Ctx};
+  TypeContext &tc = M.getTypeContext();
+  Function *F;
+  makeSimpleModule0(M, F);
+  Type numberToNumber = tc.createFunction(
+      Type::createNumber(),
+      Type::createNoType(),
+      Type::createNoType(),
+      {FunctionParam{Type::createNumber().getRawId(), false}},
+      false,
+      false);
+  Type numberToString = tc.createFunction(
+      Type::createString(),
+      Type::createNoType(),
+      Type::createNoType(),
+      {FunctionParam{Type::createNumber().getRawId(), false}},
+      false,
+      false);
+
+  F->setType(tc.createFunctionCode(numberToNumber));
+  auto hash0 = M.hash();
+  F->setType(tc.createFunctionCode(numberToString));
+
+  EXPECT_NE(M.hash(), hash0);
+}
+
 // Just check that llvh::hash_value(double) works, and yields different
 // vals for a couple of different inputs.
 TEST(IRHashTest, DoubleHash) {

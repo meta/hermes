@@ -1212,6 +1212,16 @@ TEST_F(TypeContextTest, FactoriesAllocateOnlyOnCacheMiss) {
         fn);
   }
   EXPECT_EQ(ctx.reserveFunction().getRawId(), fn.getRawId() + 1);
+
+  Type code = ctx.createFunctionCode(fn);
+  for (int i = 0; i < 3; ++i)
+    EXPECT_EQ(ctx.createFunctionCode(fn), code);
+  EXPECT_EQ(ctx.reserveArray().getRawId(), code.getRawId() + 1);
+
+  Type untyped = ctx.createUntypedFunctionCode();
+  for (int i = 0; i < 3; ++i)
+    EXPECT_EQ(ctx.createUntypedFunctionCode(), untyped);
+  EXPECT_EQ(ctx.reserveArray().getRawId(), untyped.getRawId() + 1);
 }
 
 TEST_F(TypeContextTest, ArrayReserveFillSelfReference) {
@@ -1553,6 +1563,147 @@ TEST_F(TypeContextTest, FunctionFillFromOwnParams) {
   }
 }
 
+/// functionCode(S) is interned by the signature S, which may be a reserved
+/// Function; the untyped form is a single entry, distinct from the plain one.
+TEST_F(TypeContextTest, FunctionCodeConstructionAndInterning) {
+  TypeContext ctx;
+  Type num = Type::createNumber();
+  Type str = Type::createString();
+  Type none = Type::createNoType();
+  Type plain = Type::createFunctionCode();
+  Type s1 = ctx.createFunction(num, none, none, {}, false, false);
+  Type s2 = ctx.createFunction(str, none, none, {}, false, false);
+
+  Type c1 = ctx.createFunctionCode(s1);
+  EXPECT_EQ(ctx.createFunctionCode(s1), c1);
+  EXPECT_NE(ctx.createFunctionCode(s2), c1);
+  EXPECT_EQ(ctx.getKind(c1), TypeKind::FunctionCode);
+  ASSERT_TRUE(ctx.getFunctionCodeSignature(c1).hasValue());
+  EXPECT_EQ(*ctx.getFunctionCodeSignature(c1), s1);
+  EXPECT_FALSE(ctx.getFunctionCodeSignature(plain).hasValue());
+
+  Type u = ctx.createUntypedFunctionCode();
+  EXPECT_EQ(ctx.createUntypedFunctionCode(), u);
+  EXPECT_NE(u, plain);
+  EXPECT_EQ(ctx.getKind(u), TypeKind::FunctionCode);
+  EXPECT_TRUE(ctx.isUntypedFunctionCode(u));
+  EXPECT_FALSE(ctx.getFunctionCodeSignature(u).hasValue());
+  EXPECT_FALSE(ctx.isUntypedFunctionCode(c1));
+  EXPECT_FALSE(ctx.isUntypedFunctionCode(plain));
+
+  // type R = () => R: the code of a recursive signature can be created while
+  // the signature is still unfilled.
+  Type r = ctx.reserveFunction();
+  Type cr = ctx.createFunctionCode(r);
+  ASSERT_TRUE(ctx.getFunctionCodeSignature(cr).hasValue());
+  EXPECT_EQ(*ctx.getFunctionCodeSignature(cr), r);
+  ctx.fillFunction(r, r, none, none, {}, false, false);
+  EXPECT_EQ(ctx.createFunctionCode(r), cr);
+  ASSERT_TRUE(ctx.getFunctionCodeSignature(cr).hasValue());
+  EXPECT_EQ(*ctx.getFunctionCodeSignature(cr), r);
+}
+
+/// functionCode(S) is a subset of plain functionCode; distinct signatures and
+/// the untyped form are pairwise disjoint; no form is an object.
+TEST_F(TypeContextTest, FunctionCodeAlgebra) {
+  TypeContext ctx;
+  Type num = Type::createNumber();
+  Type str = Type::createString();
+  Type none = Type::createNoType();
+  Type plain = Type::createFunctionCode();
+  Type s1 = ctx.createFunction(num, none, none, {}, false, false);
+  Type s2 = ctx.createFunction(str, none, none, {}, false, false);
+  Type c1 = ctx.createFunctionCode(s1);
+  Type c2 = ctx.createFunctionCode(s2);
+  Type u = ctx.createUntypedFunctionCode();
+
+  EXPECT_TRUE(ctx.isSubsetOf(c1, plain));
+  EXPECT_FALSE(ctx.isSubsetOf(plain, c1));
+  EXPECT_FALSE(ctx.isSubsetOf(c1, c2));
+  EXPECT_TRUE(ctx.areDisjoint(c1, c2));
+  EXPECT_TRUE(ctx.areDisjoint(c1, u));
+  EXPECT_TRUE(ctx.areDisjoint(c2, u));
+  EXPECT_FALSE(ctx.areDisjoint(c1, plain));
+  EXPECT_TRUE(ctx.isSubsetOf(u, plain));
+  EXPECT_FALSE(ctx.areDisjoint(u, plain));
+  EXPECT_EQ(ctx.intersectTy(u, plain), u);
+
+  EXPECT_TRUE(ctx.intersectTy(c1, c2).isNoType());
+  EXPECT_EQ(ctx.intersectTy(c1, plain), c1);
+  EXPECT_EQ(ctx.intersectTy(plain, c1), c1);
+  EXPECT_EQ(ctx.unionTy(c1, plain), plain);
+  EXPECT_EQ(ctx.countKinds(ctx.unionTy(c1, c2)), 2u);
+  EXPECT_EQ(ctx.subtractTy(c1, c2), c1);
+
+  // Code is not a closure: not an object and not a JS-observable value.
+  EXPECT_FALSE(ctx.isSubsetOf(c1, Type::createObject()));
+  EXPECT_FALSE(ctx.isSubsetOf(c1, Type::createAnyType()));
+  EXPECT_TRUE(ctx.areDisjoint(c1, s1));
+  EXPECT_FALSE(ctx.canBeObject(c1));
+  EXPECT_EQ(ctx.testPrimMask(c1), kNotMaskable);
+}
+
+/// untypedFunction is interned by its flags. It is an object, unrelated by
+/// subtyping to a typed Function, but not disjoint from it (FC6).
+TEST_F(TypeContextTest, UntypedFunctionConstructionAndAlgebra) {
+  TypeContext ctx;
+  Type none = Type::createNoType();
+  Type fnNum =
+      ctx.createFunction(Type::createNumber(), none, none, {}, false, false);
+
+  EXPECT_FALSE(ctx.findUntypedFunction(false, false).hasValue());
+  Type u = ctx.createUntypedFunction(false, false);
+  EXPECT_EQ(ctx.findUntypedFunction(false, false), u);
+  EXPECT_FALSE(ctx.findUntypedFunction(true, false).hasValue());
+  Type uAsync = ctx.createUntypedFunction(true, false);
+  Type uGen = ctx.createUntypedFunction(false, true);
+  Type uAsyncGen = ctx.createUntypedFunction(true, true);
+  EXPECT_EQ(ctx.createUntypedFunction(false, false), u);
+  EXPECT_EQ(ctx.createUntypedFunction(true, false), uAsync);
+  EXPECT_EQ(ctx.createUntypedFunction(false, true), uGen);
+  EXPECT_EQ(ctx.createUntypedFunction(true, true), uAsyncGen);
+  Type all[] = {u, uAsync, uGen, uAsyncGen};
+  for (size_t i = 0; i < 4; ++i)
+    for (size_t j = i + 1; j < 4; ++j)
+      EXPECT_NE(all[i], all[j]) << i << ", " << j;
+  EXPECT_EQ(ctx.getKind(u), TypeKind::UntypedFunction);
+  EXPECT_FALSE(ctx.getUntypedFunctionIsAsync(u));
+  EXPECT_FALSE(ctx.getUntypedFunctionIsGenerator(u));
+  EXPECT_TRUE(ctx.getUntypedFunctionIsAsync(uAsync));
+  EXPECT_FALSE(ctx.getUntypedFunctionIsGenerator(uAsync));
+  EXPECT_FALSE(ctx.getUntypedFunctionIsAsync(uGen));
+  EXPECT_TRUE(ctx.getUntypedFunctionIsGenerator(uGen));
+  EXPECT_TRUE(ctx.getUntypedFunctionIsAsync(uAsyncGen));
+  EXPECT_TRUE(ctx.getUntypedFunctionIsGenerator(uAsyncGen));
+
+  EXPECT_TRUE(ctx.isSubsetOf(u, Type::createObject()));
+  EXPECT_TRUE(ctx.isSubsetOf(u, Type::createAnyType()));
+  EXPECT_TRUE(ctx.canBeObject(u));
+  EXPECT_FALSE(ctx.isSubsetOf(u, fnNum));
+  EXPECT_FALSE(ctx.isSubsetOf(fnNum, u));
+  EXPECT_FALSE(ctx.areDisjoint(u, fnNum));
+  EXPECT_EQ(ctx.intersectTy(u, fnNum), u);
+  EXPECT_EQ(ctx.intersectTy(fnNum, u), fnNum);
+  EXPECT_TRUE(ctx.areDisjoint(u, Type::createNumber()));
+  EXPECT_TRUE(ctx.areDisjoint(u, ctx.createUntypedFunctionCode()));
+
+  // Flow keeps the flag variants apart, but a cast checks only that a value
+  // is an object, so they are unrelated by subtyping and overlap (D9).
+  auto name = [&](Type t) -> std::string {
+    std::string s;
+    llvh::raw_string_ostream os(s);
+    ctx.print(os, t);
+    return s;
+  };
+  for (Type flagged : {uAsync, uGen}) {
+    EXPECT_FALSE(ctx.isSubsetOf(u, flagged)) << name(flagged);
+    EXPECT_FALSE(ctx.isSubsetOf(flagged, u)) << name(flagged);
+    EXPECT_FALSE(ctx.areDisjoint(u, flagged)) << name(flagged);
+    EXPECT_EQ(ctx.intersectTy(u, flagged), u) << name(flagged);
+    EXPECT_EQ(ctx.intersectTy(flagged, u), flagged) << name(flagged);
+  }
+}
+
 TEST_F(TypeContextTest, ReservedUnfilledEntriesInAlgebra) {
   TypeContext ctx;
   // Lowering a recursive type such as
@@ -1730,7 +1881,7 @@ TEST_F(TypeContextTest, ArrayFunctionPrint) {
   };
 
   EXPECT_EQ(str(arrNum), "array(number)");
-  EXPECT_EQ(str(fn), "function(string)");
+  EXPECT_EQ(str(fn), "function((number) => string)");
 
   // A union element or return type prints its arms, using the same "any"
   // shorthand as a top-level union.
@@ -1742,11 +1893,11 @@ TEST_F(TypeContextTest, ArrayFunctionPrint) {
       "array(any|empty)");
   Type fnNumStr = ctx.createFunction(
       numStr, Type::createNoType(), Type::createNoType(), {}, false, false);
-  EXPECT_EQ(str(fnNumStr), "function(string|number)");
+  EXPECT_EQ(str(fnNumStr), "function(() => string|number)");
   // Parentheses keep a union payload apart from an enclosing union.
   EXPECT_EQ(
       str(ctx.unionTy(fnNumStr, Type::createNull())),
-      "null|function(string|number)");
+      "null|function(() => string|number)");
 }
 
 TEST_F(TypeContextTest, RecursiveTypePrint) {
@@ -1772,12 +1923,12 @@ TEST_F(TypeContextTest, RecursiveTypePrint) {
   // type F = () => F
   Type f = ctx.reserveFunction();
   fillFn(f, f);
-  EXPECT_EQ(str(f), "function(^1)");
+  EXPECT_EQ(str(f), "function(() => ^1)");
 
   // type G = () => G | null
   Type g = ctx.reserveFunction();
   fillFn(g, ctx.unionTy(g, Type::createNull()));
-  EXPECT_EQ(str(g), "function(null|^1)");
+  EXPECT_EQ(str(g), "function(() => null|^1)");
 
   // type Json = number | string | Json[]. The element union refers to the
   // array, so the array prints its own arms with a back-reference.
@@ -1808,8 +1959,8 @@ TEST_F(TypeContextTest, RecursiveTypePrint) {
   Type q = ctx.reserveFunction();
   fillFn(q, p);
   ctx.fillArray(p, q);
-  EXPECT_EQ(str(p), "array(function(^2))");
-  EXPECT_EQ(str(q), "function(array(^2))");
+  EXPECT_EQ(str(p), "array(function(() => ^2))");
+  EXPECT_EQ(str(q), "function(() => array(^2))");
 
   // A type that repeats a non-recursive entry on two arms is not a cycle and
   // prints it in full both times.
@@ -1817,6 +1968,124 @@ TEST_F(TypeContextTest, RecursiveTypePrint) {
   Type twice = ctx.createArray(
       ctx.unionTy(arrNum, ctx.createArray(ctx.createArray(arrNum))));
   EXPECT_EQ(str(twice), "array(array(number)|array(array(array(number))))");
+}
+
+TEST_F(TypeContextTest, FunctionPrintFullSignature) {
+  TypeContext ctx;
+  Type num = Type::createNumber();
+  Type str = Type::createString();
+  Type undef = Type::createUndefined();
+  Type none = Type::createNoType();
+
+  auto print = [&](Type t) {
+    std::string s;
+    llvh::raw_string_ostream os{s};
+    ctx.print(os, t);
+    return os.str();
+  };
+
+  FunctionParam numParam[] = {{num.getRawId(), false}};
+  EXPECT_EQ(
+      print(ctx.createFunction(str, none, none, numParam, false, false)),
+      "function((number) => string)");
+
+  // (this: number, a: number, b?: string | number, ...r: number[]) => void
+  FunctionParam params[] = {
+      {num.getRawId(), false}, {ctx.unionTy(str, num).getRawId(), true}};
+  EXPECT_EQ(
+      print(ctx.createFunction(
+          undef, num, ctx.createArray(num), params, false, false)),
+      "function((this: number, number, string|number=, ...array(number)) => "
+      "undefined)");
+
+  EXPECT_EQ(
+      print(ctx.createFunction(num, none, none, {}, true, false)),
+      "function(async () => number)");
+  EXPECT_EQ(
+      print(ctx.createFunction(num, none, none, {}, false, true)),
+      "function(generator () => number)");
+  EXPECT_EQ(
+      print(ctx.createFunction(num, none, none, {}, true, true)),
+      "function(async generator () => number)");
+
+  // Recursion through a parameter, `this` and the rest type terminates with
+  // a back-reference that counts every enclosing structural type.
+  // type G = (g: G) => number
+  Type g = ctx.reserveFunction();
+  FunctionParam gParam[] = {{g.getRawId(), false}};
+  ctx.fillFunction(g, num, none, none, gParam, false, false);
+  EXPECT_EQ(print(g), "function((^1) => number)");
+  // type H = (this: H) => void
+  Type h = ctx.reserveFunction();
+  ctx.fillFunction(h, undef, h, none, {}, false, false);
+  EXPECT_EQ(print(h), "function((this: ^1) => undefined)");
+  // type R = (...r: R[]) => void
+  Type r = ctx.reserveFunction();
+  ctx.fillFunction(r, undef, none, ctx.createArray(r), {}, false, false);
+  EXPECT_EQ(print(r), "function((...array(^2)) => undefined)");
+}
+
+TEST_F(TypeContextTest, FunctionCodePrint) {
+  TypeContext ctx;
+  Type num = Type::createNumber();
+  Type none = Type::createNoType();
+
+  auto print = [&](Type t) {
+    std::string s;
+    llvh::raw_string_ostream os{s};
+    ctx.print(os, t);
+    return os.str();
+  };
+
+  FunctionParam numParam[] = {{num.getRawId(), false}};
+  Type sig = ctx.createFunction(
+      Type::createString(), none, none, numParam, false, false);
+  EXPECT_EQ(
+      print(ctx.createFunctionCode(sig)), "functionCode((number) => string)");
+
+  // type F = (x: number) => F | null: the signature is on the enclosing
+  // stack while it is printed, so its recursive return is "^1".
+  Type f = ctx.reserveFunction();
+  ctx.fillFunction(
+      f,
+      ctx.unionTy(f, Type::createNull()),
+      none,
+      none,
+      numParam,
+      false,
+      false);
+  EXPECT_EQ(
+      print(ctx.createFunctionCode(f)), "functionCode((number) => null|^1)");
+
+  EXPECT_EQ(print(ctx.createUntypedFunctionCode()), "functionCode(untyped)");
+  EXPECT_EQ(print(Type::createFunctionCode()), "functionCode");
+
+  // A signature that returns its own code: printing terminates.
+  Type k = ctx.reserveFunction();
+  Type kCode = ctx.createFunctionCode(k);
+  ctx.fillFunction(k, kCode, none, none, {}, false, false);
+  EXPECT_EQ(print(k), "function(() => functionCode(^1))");
+  EXPECT_EQ(print(kCode), "functionCode(() => functionCode(^1))");
+}
+
+TEST_F(TypeContextTest, UntypedFunctionPrint) {
+  TypeContext ctx;
+  auto print = [&](Type t) {
+    std::string s;
+    llvh::raw_string_ostream os{s};
+    ctx.print(os, t);
+    return os.str();
+  };
+
+  EXPECT_EQ(print(ctx.createUntypedFunction(false, false)), "untypedFunction");
+  EXPECT_EQ(
+      print(ctx.createUntypedFunction(true, false)), "untypedFunction(async)");
+  EXPECT_EQ(
+      print(ctx.createUntypedFunction(false, true)),
+      "untypedFunction(generator)");
+  EXPECT_EQ(
+      print(ctx.createUntypedFunction(true, true)),
+      "untypedFunction(async generator)");
 }
 
 TEST_F(TypeContextTest, TupleExactObjectAlgebra) {
@@ -2067,10 +2336,11 @@ TEST_F(TypeContextTest, TupleExactObjectPrint) {
   Type nested = ctx.createTuple(
       {ctx.createArray(num), ctx.createExactObject({{x, fnStr}})});
   EXPECT_EQ(
-      print(nested), "tuple(array(number), exactObject(x: function(string)))");
+      print(nested),
+      "tuple(array(number), exactObject(x: function(() => string)))");
   EXPECT_EQ(
       print(ctx.unionTy(nested, Type::createNull())),
-      "null|tuple(array(number), exactObject(x: function(string)))");
+      "null|tuple(array(number), exactObject(x: function(() => string)))");
 }
 
 TEST_F(TypeContextTest, ExactObjectPrintQuotesNonIdentifierNames) {
@@ -2147,8 +2417,8 @@ TEST_F(TypeContextTest, RecursiveTupleExactObjectPrint) {
       ctx.createArray(ctx.createTuple({ctx.createExactObject({{f, fn}})}));
   ctx.fillFunction(
       fn, arr, Type::createNoType(), Type::createNoType(), {}, false, false);
-  EXPECT_EQ(print(arr), "array(tuple(exactObject(f: function(^4))))");
-  EXPECT_EQ(print(fn), "function(array(tuple(exactObject(f: ^4))))");
+  EXPECT_EQ(print(arr), "array(tuple(exactObject(f: function(() => ^4))))");
+  EXPECT_EQ(print(fn), "function(() => array(tuple(exactObject(f: ^4))))");
 
   // A non-recursive tuple repeated on two arms is not a cycle and prints in
   // full both times.
@@ -2160,7 +2430,8 @@ TEST_F(TypeContextTest, RecursiveTupleExactObjectPrint) {
 
 /// Fixture for the totality tests of the type algebra. It builds a sample of
 /// types that covers every leaf kind, every refined kind (including a
-/// self-referential entry of each), and unions that mix them.
+/// self-referential entry of each), the FunctionCode forms, and unions that
+/// mix them.
 /// The tests check algebraic laws over all ordered pairs of the sample instead
 /// of hand-written result tables, so a new kind or rule is checked against
 /// every other one.
@@ -2188,8 +2459,9 @@ class TypeAlgebraTotalityTest : public TypeContextTest {
   bool hasRefinedArm(Type t) const;
 
   /// \return true if leaves \p x and \p y are a pair that D9 covers: two
-  /// distinct structural refined types, or a class and a structural refined
-  /// type, that overlap without either being a subtype of the other.
+  /// distinct structural refined types, a class and a structural refined
+  /// type, or an untyped function and any other refined type, that overlap
+  /// without either being a subtype of the other.
   bool isD9LeafPair(Type x, Type y) const;
 
   /// \return true if some arm of \p a and some arm of \p b form a D9 pair.
@@ -2311,6 +2583,17 @@ TypeAlgebraTotalityTest::TypeAlgebraTotalityTest() {
       {"bits32|environment",
        ctx_.unionTy(asType(kBits32Id), Type::createEnvironment())},
       {"any", Type::createAnyType()},
+      {"functionCode(fnNum)", ctx_.createFunctionCode(fnNum)},
+      {"functionCode(fnStr)", ctx_.createFunctionCode(fnStr)},
+      {"functionCode(F)", ctx_.createFunctionCode(selfFn)},
+      {"functionCode(untyped)", ctx_.createUntypedFunctionCode()},
+      {"functionCode(fnNum)|functionCode(fnStr)",
+       ctx_.unionTy(
+           ctx_.createFunctionCode(fnNum), ctx_.createFunctionCode(fnStr))},
+      {"untypedFunction", ctx_.createUntypedFunction(false, false)},
+      {"untypedFunction(async)", ctx_.createUntypedFunction(true, false)},
+      {"untypedFunction|function(number)",
+       ctx_.unionTy(ctx_.createUntypedFunction(false, false), fnNum)},
   };
 }
 

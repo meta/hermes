@@ -17,7 +17,7 @@ function test_as(): number {
 
 // CHECK:scope %VS1 []
 
-// CHECK:function test_as(): any [typed]
+// CHECK:function test_as(): number [typed]
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
 // CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS1: any, %0: environment

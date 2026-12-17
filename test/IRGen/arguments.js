@@ -39,14 +39,14 @@ function shadow(arguments) {
 // CHECK-NEXT:       DeclareGlobalVarInst "expensive": string
 // CHECK-NEXT:       DeclareGlobalVarInst "cond": string
 // CHECK-NEXT:       DeclareGlobalVarInst "shadow": string
-// CHECK-NEXT:  %5 = CreateFunctionInst (:object) %0: environment, %VS0: any, %cheap(): functionCode
-// CHECK-NEXT:       StorePropertyLooseInst %5: object, globalObject: object, "cheap": string
-// CHECK-NEXT:  %7 = CreateFunctionInst (:object) %0: environment, %VS0: any, %expensive(): functionCode
-// CHECK-NEXT:       StorePropertyLooseInst %7: object, globalObject: object, "expensive": string
-// CHECK-NEXT:  %9 = CreateFunctionInst (:object) %0: environment, %VS0: any, %cond(): functionCode
-// CHECK-NEXT:        StorePropertyLooseInst %9: object, globalObject: object, "cond": string
-// CHECK-NEXT:  %11 = CreateFunctionInst (:object) %0: environment, %VS0: any, %shadow(): functionCode
-// CHECK-NEXT:        StorePropertyLooseInst %11: object, globalObject: object, "shadow": string
+// CHECK-NEXT:  %5 = CreateFunctionInst (:untypedFunction) %0: environment, %VS0: any, %cheap(): functionCode(untyped)
+// CHECK-NEXT:       StorePropertyLooseInst %5: untypedFunction, globalObject: object, "cheap": string
+// CHECK-NEXT:  %7 = CreateFunctionInst (:untypedFunction) %0: environment, %VS0: any, %expensive(): functionCode(untyped)
+// CHECK-NEXT:       StorePropertyLooseInst %7: untypedFunction, globalObject: object, "expensive": string
+// CHECK-NEXT:  %9 = CreateFunctionInst (:untypedFunction) %0: environment, %VS0: any, %cond(): functionCode(untyped)
+// CHECK-NEXT:        StorePropertyLooseInst %9: untypedFunction, globalObject: object, "cond": string
+// CHECK-NEXT:  %11 = CreateFunctionInst (:untypedFunction) %0: environment, %VS0: any, %shadow(): functionCode(untyped)
+// CHECK-NEXT:        StorePropertyLooseInst %11: untypedFunction, globalObject: object, "shadow": string
 // CHECK-NEXT:  %13 = AllocStackInst (:any) $?anon_0_ret: any
 // CHECK-NEXT:        StoreStackInst undefined: undefined, %13: any
 // CHECK-NEXT:  %15 = LoadStackInst (:any) %13: any

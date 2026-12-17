@@ -36,13 +36,13 @@
 
 // CHECK:scope %VS0 [arr: object]
 
-// CHECK:function global(): object
+// CHECK:function global(): untypedFunction
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = CreateScopeInst (:environment) %VS0: any, empty: any
-// CHECK-NEXT:  %1 = CreateFunctionInst (:object) %0: environment, %foo(): functionCode
+// CHECK-NEXT:  %1 = CreateFunctionInst (:untypedFunction) %0: environment, %foo(): functionCode(untyped)
 // CHECK-NEXT:  %2 = AllocArrayInst (:object) 0: number
 // CHECK-NEXT:       StoreFrameInst %0: environment, %2: object, [%VS0.arr]: object
-// CHECK-NEXT:       ReturnInst %1: object
+// CHECK-NEXT:       ReturnInst %1: untypedFunction
 // CHECK-NEXT:function_end
 
 // CHECK:scope %VS1 [i: number]
@@ -64,8 +64,8 @@
 // CHECK-NEXT:%BB4:
 // CHECK-NEXT:  %9 = LoadFrameInst (:object) %0: environment, [%VS0.arr]: object
 // CHECK-NEXT:  %10 = LoadPropertyInst (:any) %9: object, "push": string
-// CHECK-NEXT:  %11 = CreateFunctionInst (:object) %1: environment, %" 1#"(): functionCode
-// CHECK-NEXT:  %12 = CallInst (:any) %10: any, empty: any, false: boolean, empty: any, undefined: undefined, %9: object, %11: object
+// CHECK-NEXT:  %11 = CreateFunctionInst (:untypedFunction) %1: environment, %" 1#"(): functionCode(untyped)
+// CHECK-NEXT:  %12 = CallInst (:any) %10: any, empty: any, false: boolean, empty: any, undefined: undefined, %9: object, %11: untypedFunction
 // CHECK-NEXT:  %13 = FAddInst (:number) %7: number, 1: number
 // CHECK-NEXT:        BranchInst %BB5
 // CHECK-NEXT:%BB5:

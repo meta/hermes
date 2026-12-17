@@ -94,20 +94,20 @@ print(twoArgs, oneArg, noArgs, threeArgs, extraArgEffect, unusedResult,
 // CHECK-NEXT:       DeclareGlobalVarInst "extraArgEffect": string
 // CHECK-NEXT:       DeclareGlobalVarInst "unusedResult": string
 // CHECK-NEXT:       DeclareGlobalVarInst "shadowed": string
-// CHECK-NEXT:  %7 = CreateFunctionInst (:object) empty: any, empty: any, %twoArgs(): functionCode
-// CHECK-NEXT:       StorePropertyLooseInst %7: object, globalObject: object, "twoArgs": string
-// CHECK-NEXT:  %9 = CreateFunctionInst (:object) empty: any, empty: any, %oneArg(): functionCode
-// CHECK-NEXT:        StorePropertyLooseInst %9: object, globalObject: object, "oneArg": string
-// CHECK-NEXT:  %11 = CreateFunctionInst (:object) empty: any, empty: any, %noArgs(): functionCode
-// CHECK-NEXT:        StorePropertyLooseInst %11: object, globalObject: object, "noArgs": string
-// CHECK-NEXT:  %13 = CreateFunctionInst (:object) empty: any, empty: any, %threeArgs(): functionCode
-// CHECK-NEXT:        StorePropertyLooseInst %13: object, globalObject: object, "threeArgs": string
-// CHECK-NEXT:  %15 = CreateFunctionInst (:object) empty: any, empty: any, %extraArgEffect(): functionCode
-// CHECK-NEXT:        StorePropertyLooseInst %15: object, globalObject: object, "extraArgEffect": string
-// CHECK-NEXT:  %17 = CreateFunctionInst (:object) empty: any, empty: any, %unusedResult(): functionCode
-// CHECK-NEXT:        StorePropertyLooseInst %17: object, globalObject: object, "unusedResult": string
-// CHECK-NEXT:  %19 = CreateFunctionInst (:object) empty: any, empty: any, %shadowed(): functionCode
-// CHECK-NEXT:        StorePropertyLooseInst %19: object, globalObject: object, "shadowed": string
+// CHECK-NEXT:  %7 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %twoArgs(): functionCode(untyped)
+// CHECK-NEXT:       StorePropertyLooseInst %7: untypedFunction, globalObject: object, "twoArgs": string
+// CHECK-NEXT:  %9 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %oneArg(): functionCode(untyped)
+// CHECK-NEXT:        StorePropertyLooseInst %9: untypedFunction, globalObject: object, "oneArg": string
+// CHECK-NEXT:  %11 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %noArgs(): functionCode(untyped)
+// CHECK-NEXT:        StorePropertyLooseInst %11: untypedFunction, globalObject: object, "noArgs": string
+// CHECK-NEXT:  %13 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %threeArgs(): functionCode(untyped)
+// CHECK-NEXT:        StorePropertyLooseInst %13: untypedFunction, globalObject: object, "threeArgs": string
+// CHECK-NEXT:  %15 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %extraArgEffect(): functionCode(untyped)
+// CHECK-NEXT:        StorePropertyLooseInst %15: untypedFunction, globalObject: object, "extraArgEffect": string
+// CHECK-NEXT:  %17 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %unusedResult(): functionCode(untyped)
+// CHECK-NEXT:        StorePropertyLooseInst %17: untypedFunction, globalObject: object, "unusedResult": string
+// CHECK-NEXT:  %19 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %shadowed(): functionCode(untyped)
+// CHECK-NEXT:        StorePropertyLooseInst %19: untypedFunction, globalObject: object, "shadowed": string
 // CHECK-NEXT:  %21 = TryLoadGlobalPropertyInst (:any) globalObject: object, "print": string
 // CHECK-NEXT:  %22 = LoadPropertyInst (:any) globalObject: object, "twoArgs": string
 // CHECK-NEXT:  %23 = LoadPropertyInst (:any) globalObject: object, "oneArg": string
@@ -171,8 +171,8 @@ print(twoArgs, oneArg, noArgs, threeArgs, extraArgEffect, unusedResult,
 // CHECK-NEXT:  %0 = LoadParamInst (:any) %a: any
 // CHECK-NEXT:  %1 = LoadParamInst (:any) %b: any
 // CHECK-NEXT:  %2 = AllocObjectLiteralInst (:object) empty: any, "imul": string, null: null
-// CHECK-NEXT:  %3 = CreateFunctionInst (:object) empty: any, empty: any, %imul(): functionCode
-// CHECK-NEXT:       PrStoreInst %3: object, %2: object, 0: number, "imul": string, false: boolean
+// CHECK-NEXT:  %3 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %imul(): functionCode(untyped)
+// CHECK-NEXT:       PrStoreInst %3: untypedFunction, %2: object, 0: number, "imul": string, false: boolean
 // CHECK-NEXT:  %5 = LoadPropertyInst (:any) %2: object, "imul": string
 // CHECK-NEXT:  %6 = CallInst (:any) %5: any, empty: any, false: boolean, empty: any, undefined: undefined, %2: object, %0: any, %1: any
 // CHECK-NEXT:       ReturnInst %6: any

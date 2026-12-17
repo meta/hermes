@@ -34,9 +34,9 @@ function setF(b: boolean): void {
   K.f = pick(b);
 }
 // IR-LABEL: function setF(
-// IR: [[PICK:%[0-9]+]] = CallInst {{.*}}(:null|function(number))
-// IR-NEXT: [[NARROW:%[0-9]+]] = UnionNarrowTrustedInst (:null|function(string|number)) [[PICK]]: null|function(number)
-// IR-NEXT: StoreFrameInst %{{[0-9]+}}: environment, [[NARROW]]: null|function(string|number), [%VS{{[0-9]+}}.f]: null|function(string|number)
+// IR: [[PICK:%[0-9]+]] = CallInst {{.*}}(:null|function((string|number) => number))
+// IR-NEXT: [[NARROW:%[0-9]+]] = UnionNarrowTrustedInst (:null|function((number) => string|number)) [[PICK]]: null|function((string|number) => number)
+// IR-NEXT: StoreFrameInst %{{[0-9]+}}: environment, [[NARROW]]: null|function((number) => string|number), [%VS{{[0-9]+}}.f]: null|function((number) => string|number)
 
 function callF(): number | string {
   'noinline';

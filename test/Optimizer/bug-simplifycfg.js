@@ -22,10 +22,10 @@ function bug2() {
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:       DeclareGlobalVarInst "bug1": string
 // CHECK-NEXT:       DeclareGlobalVarInst "bug2": string
-// CHECK-NEXT:  %2 = CreateFunctionInst (:object) empty: any, empty: any, %bug1(): functionCode
-// CHECK-NEXT:       StorePropertyLooseInst %2: object, globalObject: object, "bug1": string
-// CHECK-NEXT:  %4 = CreateFunctionInst (:object) empty: any, empty: any, %bug2(): functionCode
-// CHECK-NEXT:       StorePropertyLooseInst %4: object, globalObject: object, "bug2": string
+// CHECK-NEXT:  %2 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %bug1(): functionCode(untyped)
+// CHECK-NEXT:       StorePropertyLooseInst %2: untypedFunction, globalObject: object, "bug1": string
+// CHECK-NEXT:  %4 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %bug2(): functionCode(untyped)
+// CHECK-NEXT:       StorePropertyLooseInst %4: untypedFunction, globalObject: object, "bug2": string
 // CHECK-NEXT:       ReturnInst undefined: undefined
 // CHECK-NEXT:function_end
 

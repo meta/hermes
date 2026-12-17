@@ -42,10 +42,10 @@ swapPrint('A', 'B', 2);
 // CHECK-NEXT:                 DeclareGlobalVarInst "swapPrint": string
 // CHECK-NEXT:  {r0}      %2 = LIRGetGlobalObjectInst (:object)
 // CHECK-NEXT:  {np0}     %3 = LIRLoadConstInst (:undefined) undefined: undefined
-// CHECK-NEXT:  {r1}      %4 = CreateFunctionInst (:object) {np0} %3: undefined, empty: any, %foo(): functionCode
-// CHECK-NEXT:                 StorePropertyLooseInst {r1} %4: object, {r0} %2: object, "foo": string
-// CHECK-NEXT:  {r1}      %6 = CreateFunctionInst (:object) {np0} %3: undefined, empty: any, %swapPrint(): functionCode
-// CHECK-NEXT:                 StorePropertyLooseInst {r1} %6: object, {r0} %2: object, "swapPrint": string
+// CHECK-NEXT:  {r1}      %4 = CreateFunctionInst (:untypedFunction) {np0} %3: undefined, empty: any, %foo(): functionCode(untyped)
+// CHECK-NEXT:                 StorePropertyLooseInst {r1} %4: untypedFunction, {r0} %2: object, "foo": string
+// CHECK-NEXT:  {r1}      %6 = CreateFunctionInst (:untypedFunction) {np0} %3: undefined, empty: any, %swapPrint(): functionCode(untyped)
+// CHECK-NEXT:                 StorePropertyLooseInst {r1} %6: untypedFunction, {r0} %2: object, "swapPrint": string
 // CHECK-NEXT:  {r2}      %8 = LoadPropertyInst (:any) {r0} %2: object, "swapPrint": string
 // CHECK-NEXT:  {n0}      %9 = LIRLoadConstInst (:number) 2: number
 // CHECK-NEXT:  {r1}     %10 = LIRLoadConstInst (:string) "B": string

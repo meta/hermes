@@ -22,10 +22,10 @@
 
 // Auto-generated content below. Please do not modify manually.
 
-// CHECK:function global(): object
+// CHECK:function global(): untypedFunction
 // CHECK-NEXT:%BB0:
-// CHECK-NEXT:  %0 = CreateFunctionInst (:object) empty: any, empty: any, %main(): functionCode
-// CHECK-NEXT:       ReturnInst %0: object
+// CHECK-NEXT:  %0 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %main(): functionCode(untyped)
+// CHECK-NEXT:       ReturnInst %0: untypedFunction
 // CHECK-NEXT:function_end
 
 // CHECK:function main(): undefined

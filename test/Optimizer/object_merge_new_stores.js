@@ -61,30 +61,30 @@ globalThis.MyClass = MyClass;
 
 // Auto-generated content below. Please do not modify manually.
 
-// CHECK:function global(): object
+// CHECK:function global(): untypedFunction
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:       DeclareGlobalVarInst "foo": string
 // CHECK-NEXT:       DeclareGlobalVarInst "inlineComputedKeys": string
 // CHECK-NEXT:       DeclareGlobalVarInst "repeatProperty": string
 // CHECK-NEXT:       DeclareGlobalVarInst "objPhiUser": string
-// CHECK-NEXT:  %4 = CreateFunctionInst (:object) empty: any, empty: any, %foo(): functionCode
-// CHECK-NEXT:       StorePropertyLooseInst %4: object, globalObject: object, "foo": string
-// CHECK-NEXT:  %6 = CreateFunctionInst (:object) empty: any, empty: any, %inlineComputedKeys(): functionCode
-// CHECK-NEXT:       StorePropertyLooseInst %6: object, globalObject: object, "inlineComputedKeys": string
-// CHECK-NEXT:  %8 = CreateFunctionInst (:object) empty: any, empty: any, %repeatProperty(): functionCode
-// CHECK-NEXT:       StorePropertyLooseInst %8: object, globalObject: object, "repeatProperty": string
-// CHECK-NEXT:  %10 = CreateFunctionInst (:object) empty: any, empty: any, %objPhiUser(): functionCode
-// CHECK-NEXT:        StorePropertyLooseInst %10: object, globalObject: object, "objPhiUser": string
-// CHECK-NEXT:  %12 = CreateFunctionInst (:object) empty: any, empty: any, %""(): functionCode
-// CHECK-NEXT:  %13 = CallInst (:object) %12: object, %""(): functionCode, true: boolean, empty: any, undefined: undefined, undefined: undefined
+// CHECK-NEXT:  %4 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %foo(): functionCode(untyped)
+// CHECK-NEXT:       StorePropertyLooseInst %4: untypedFunction, globalObject: object, "foo": string
+// CHECK-NEXT:  %6 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %inlineComputedKeys(): functionCode(untyped)
+// CHECK-NEXT:       StorePropertyLooseInst %6: untypedFunction, globalObject: object, "inlineComputedKeys": string
+// CHECK-NEXT:  %8 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %repeatProperty(): functionCode(untyped)
+// CHECK-NEXT:       StorePropertyLooseInst %8: untypedFunction, globalObject: object, "repeatProperty": string
+// CHECK-NEXT:  %10 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %objPhiUser(): functionCode(untyped)
+// CHECK-NEXT:        StorePropertyLooseInst %10: untypedFunction, globalObject: object, "objPhiUser": string
+// CHECK-NEXT:  %12 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %""(): functionCode(untyped)
+// CHECK-NEXT:  %13 = CallInst (:object) %12: untypedFunction, %""(): functionCode(untyped), true: boolean, empty: any, undefined: undefined, undefined: undefined
 // CHECK-NEXT:  %14 = AllocStackInst (:object) $?anon_1_clsPrototype: any
-// CHECK-NEXT:  %15 = CreateClassInst (:object) empty: any, empty: any, %MyClass(): functionCode, empty: any, %14: object
+// CHECK-NEXT:  %15 = CreateClassInst (:untypedFunction) empty: any, empty: any, %MyClass(): functionCode(untyped), empty: any, %14: object
 // CHECK-NEXT:  %16 = LoadStackInst (:object) %14: object
-// CHECK-NEXT:  %17 = CreateFunctionInst (:object) empty: any, empty: any, %myMethod(): functionCode
-// CHECK-NEXT:        DefineOwnPropertyInst %17: object, %16: object, "myMethod": string, false: boolean
+// CHECK-NEXT:  %17 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %myMethod(): functionCode(untyped)
+// CHECK-NEXT:        DefineOwnPropertyInst %17: untypedFunction, %16: object, "myMethod": string, false: boolean
 // CHECK-NEXT:  %19 = TryLoadGlobalPropertyInst (:any) globalObject: object, "globalThis": string
-// CHECK-NEXT:        StorePropertyLooseInst %15: object, %19: any, "MyClass": string
-// CHECK-NEXT:        ReturnInst %15: object
+// CHECK-NEXT:        StorePropertyLooseInst %15: untypedFunction, %19: any, "MyClass": string
+// CHECK-NEXT:        ReturnInst %15: untypedFunction
 // CHECK-NEXT:function_end
 
 // CHECK:function foo(p: any): object

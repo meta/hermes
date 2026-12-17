@@ -71,18 +71,18 @@ function escapingFuncCall() {
 // CHECK-NEXT:       DeclareGlobalVarInst "numericProperties": string
 // CHECK-NEXT:       DeclareGlobalVarInst "escapingRet": string
 // CHECK-NEXT:       DeclareGlobalVarInst "escapingFuncCall": string
-// CHECK-NEXT:  %6 = CreateFunctionInst (:object) empty: any, empty: any, %sink(): functionCode
-// CHECK-NEXT:       StorePropertyLooseInst %6: object, globalObject: object, "sink": string
-// CHECK-NEXT:  %8 = CreateFunctionInst (:object) empty: any, empty: any, %simple(): functionCode
-// CHECK-NEXT:       StorePropertyLooseInst %8: object, globalObject: object, "simple": string
-// CHECK-NEXT:  %10 = CreateFunctionInst (:object) empty: any, empty: any, %loadsAndStores(): functionCode
-// CHECK-NEXT:        StorePropertyLooseInst %10: object, globalObject: object, "loadsAndStores": string
-// CHECK-NEXT:  %12 = CreateFunctionInst (:object) empty: any, empty: any, %numericProperties(): functionCode
-// CHECK-NEXT:        StorePropertyLooseInst %12: object, globalObject: object, "numericProperties": string
-// CHECK-NEXT:  %14 = CreateFunctionInst (:object) empty: any, empty: any, %escapingRet(): functionCode
-// CHECK-NEXT:        StorePropertyLooseInst %14: object, globalObject: object, "escapingRet": string
-// CHECK-NEXT:  %16 = CreateFunctionInst (:object) empty: any, empty: any, %escapingFuncCall(): functionCode
-// CHECK-NEXT:        StorePropertyLooseInst %16: object, globalObject: object, "escapingFuncCall": string
+// CHECK-NEXT:  %6 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %sink(): functionCode(untyped)
+// CHECK-NEXT:       StorePropertyLooseInst %6: untypedFunction, globalObject: object, "sink": string
+// CHECK-NEXT:  %8 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %simple(): functionCode(untyped)
+// CHECK-NEXT:       StorePropertyLooseInst %8: untypedFunction, globalObject: object, "simple": string
+// CHECK-NEXT:  %10 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %loadsAndStores(): functionCode(untyped)
+// CHECK-NEXT:        StorePropertyLooseInst %10: untypedFunction, globalObject: object, "loadsAndStores": string
+// CHECK-NEXT:  %12 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %numericProperties(): functionCode(untyped)
+// CHECK-NEXT:        StorePropertyLooseInst %12: untypedFunction, globalObject: object, "numericProperties": string
+// CHECK-NEXT:  %14 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %escapingRet(): functionCode(untyped)
+// CHECK-NEXT:        StorePropertyLooseInst %14: untypedFunction, globalObject: object, "escapingRet": string
+// CHECK-NEXT:  %16 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %escapingFuncCall(): functionCode(untyped)
+// CHECK-NEXT:        StorePropertyLooseInst %16: untypedFunction, globalObject: object, "escapingFuncCall": string
 // CHECK-NEXT:        ReturnInst undefined: undefined
 // CHECK-NEXT:function_end
 

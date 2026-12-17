@@ -35,12 +35,12 @@ print(foo({a: 10, b: 20, lastKey:30, 5:6}))
 // CHKRA-NEXT:                 DeclareGlobalVarInst "checkNonStaticBuiltin": string
 // CHKRA-NEXT:  {r0}      %3 = LIRGetGlobalObjectInst (:object)
 // CHKRA-NEXT:  {np0}     %4 = LIRLoadConstInst (:undefined) undefined: undefined
-// CHKRA-NEXT:  {r1}      %5 = CreateFunctionInst (:object) {np0} %4: undefined, empty: any, %foo(): functionCode
-// CHKRA-NEXT:                 StorePropertyLooseInst {r1} %5: object, {r0} %3: object, "foo": string
-// CHKRA-NEXT:  {r1}      %7 = CreateFunctionInst (:object) {np0} %4: undefined, empty: any, %shadows(): functionCode
-// CHKRA-NEXT:                 StorePropertyLooseInst {r1} %7: object, {r0} %3: object, "shadows": string
-// CHKRA-NEXT:  {r1}      %9 = CreateFunctionInst (:object) {np0} %4: undefined, empty: any, %checkNonStaticBuiltin(): functionCode
-// CHKRA-NEXT:                 StorePropertyLooseInst {r1} %9: object, {r0} %3: object, "checkNonStaticBuiltin": string
+// CHKRA-NEXT:  {r1}      %5 = CreateFunctionInst (:untypedFunction) {np0} %4: undefined, empty: any, %foo(): functionCode(untyped)
+// CHKRA-NEXT:                 StorePropertyLooseInst {r1} %5: untypedFunction, {r0} %3: object, "foo": string
+// CHKRA-NEXT:  {r1}      %7 = CreateFunctionInst (:untypedFunction) {np0} %4: undefined, empty: any, %shadows(): functionCode(untyped)
+// CHKRA-NEXT:                 StorePropertyLooseInst {r1} %7: untypedFunction, {r0} %3: object, "shadows": string
+// CHKRA-NEXT:  {r1}      %9 = CreateFunctionInst (:untypedFunction) {np0} %4: undefined, empty: any, %checkNonStaticBuiltin(): functionCode(untyped)
+// CHKRA-NEXT:                 StorePropertyLooseInst {r1} %9: untypedFunction, {r0} %3: object, "checkNonStaticBuiltin": string
 // CHKRA-NEXT:  {r1}     %11 = TryLoadGlobalPropertyInst (:any) {r0} %3: object, "print": string
 // CHKRA-NEXT:  {r2}     %12 = LoadPropertyInst (:any) {r0} %3: object, "foo": string
 // CHKRA-NEXT:  {r0}     %13 = LIRAllocObjectFromBufferInst (:object) empty: any, "a": string, 10: number, "b": string, 20: number, "lastKey": string, 30: number, 5: number, 6: number

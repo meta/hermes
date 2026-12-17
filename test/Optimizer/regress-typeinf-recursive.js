@@ -18,19 +18,19 @@
 
 // Auto-generated content below. Please do not modify manually.
 
-// CHECK:function global(): object
+// CHECK:function global(): untypedFunction
 // CHECK-NEXT:%BB0:
-// CHECK-NEXT:  %0 = CreateFunctionInst (:object) empty: any, empty: any, %main(): functionCode
-// CHECK-NEXT:       ReturnInst %0: object
+// CHECK-NEXT:  %0 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %main(): functionCode(untyped)
+// CHECK-NEXT:       ReturnInst %0: untypedFunction
 // CHECK-NEXT:function_end
 
-// CHECK:scope %VS0 [bar: object]
+// CHECK:scope %VS0 [bar: untypedFunction]
 
 // CHECK:function main(): undefined
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = CreateScopeInst (:environment) %VS0: any, empty: any
-// CHECK-NEXT:  %1 = CreateFunctionInst (:object) %0: environment, %VS0: any, %bar(): functionCode
-// CHECK-NEXT:       StoreFrameInst %0: environment, %1: object, [%VS0.bar]: object
+// CHECK-NEXT:  %1 = CreateFunctionInst (:untypedFunction) %0: environment, %VS0: any, %bar(): functionCode(untyped)
+// CHECK-NEXT:       StoreFrameInst %0: environment, %1: untypedFunction, [%VS0.bar]: untypedFunction
 // CHECK-NEXT:       ReturnInst undefined: undefined
 // CHECK-NEXT:function_end
 

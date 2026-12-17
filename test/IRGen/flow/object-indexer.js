@@ -53,9 +53,9 @@ return function main() {
 // CHECK-NEXT:        StoreFrameInst %1: environment, %19: exactObject(), [%VS1.f]: any
 // CHECK-NEXT:  %21 = LoadFrameInst (:any) %1: environment, [%VS1.f]: any
 // CHECK-NEXT:  %22 = CheckedTypeCastInst (:object) %21: any, type(object)
-// CHECK-NEXT:  %23 = LoadPropertyInst (:undefined|function(number)) %22: object, "g": string
-// CHECK-NEXT:  %24 = CheckedTypeCastInst (:function(number)) %23: undefined|function(number), type(function(number))
-// CHECK-NEXT:  %25 = CallInst [njsf] (:number) %24: function(number), empty: any, false: boolean, empty: any, undefined: undefined, %22: object
+// CHECK-NEXT:  %23 = LoadPropertyInst (:undefined|function(() => number)) %22: object, "g": string
+// CHECK-NEXT:  %24 = CheckedTypeCastInst (:function(() => number)) %23: undefined|function(() => number), type(function(() => number))
+// CHECK-NEXT:  %25 = CallInst [njsf] (:number) %24: function(() => number), empty: any, false: boolean, empty: any, undefined: undefined, %22: object
 // CHECK-NEXT:        StoreFrameInst %1: environment, %25: number, [%VS1.r]: any
 // CHECK-NEXT:  %27 = LoadFrameInst (:any) %1: environment, [%VS1.d]: any
 // CHECK-NEXT:  %28 = CheckedTypeCastInst (:object) %27: any, type(object)

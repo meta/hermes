@@ -115,70 +115,70 @@ function testPrivateAccessors() {
 // CHECK-NEXT:       DeclareGlobalVarInst "testPrivateInstanceMethods": string
 // CHECK-NEXT:       DeclareGlobalVarInst "testPrivateStaticMethods": string
 // CHECK-NEXT:       DeclareGlobalVarInst "testPrivateAccessors": string
-// CHECK-NEXT:  %3 = CreateFunctionInst (:object) empty: any, empty: any, %testPrivateInstanceMethods(): functionCode
-// CHECK-NEXT:       StorePropertyLooseInst %3: object, globalObject: object, "testPrivateInstanceMethods": string
-// CHECK-NEXT:  %5 = CreateFunctionInst (:object) empty: any, empty: any, %testPrivateStaticMethods(): functionCode
-// CHECK-NEXT:       StorePropertyLooseInst %5: object, globalObject: object, "testPrivateStaticMethods": string
-// CHECK-NEXT:  %7 = CreateFunctionInst (:object) empty: any, empty: any, %testPrivateAccessors(): functionCode
-// CHECK-NEXT:       StorePropertyLooseInst %7: object, globalObject: object, "testPrivateAccessors": string
+// CHECK-NEXT:  %3 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %testPrivateInstanceMethods(): functionCode(untyped)
+// CHECK-NEXT:       StorePropertyLooseInst %3: untypedFunction, globalObject: object, "testPrivateInstanceMethods": string
+// CHECK-NEXT:  %5 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %testPrivateStaticMethods(): functionCode(untyped)
+// CHECK-NEXT:       StorePropertyLooseInst %5: untypedFunction, globalObject: object, "testPrivateStaticMethods": string
+// CHECK-NEXT:  %7 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %testPrivateAccessors(): functionCode(untyped)
+// CHECK-NEXT:       StorePropertyLooseInst %7: untypedFunction, globalObject: object, "testPrivateAccessors": string
 // CHECK-NEXT:       ReturnInst undefined: undefined
 // CHECK-NEXT:function_end
 
 // CHECK:scope %VS0 [?instance_brand_A: privateName]
 
-// CHECK:function testPrivateInstanceMethods(): object
+// CHECK:function testPrivateInstanceMethods(): untypedFunction
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = CreateScopeInst (:environment) %VS0: any, empty: any
 // CHECK-NEXT:  %1 = CreatePrivateNameInst (:privateName) "A": string
 // CHECK-NEXT:       StoreFrameInst %0: environment, %1: privateName, [%VS0.?instance_brand_A]: privateName
 // CHECK-NEXT:  %3 = AllocStackInst (:object) $?anon_0_clsPrototype: any
-// CHECK-NEXT:  %4 = CreateClassInst (:object) %0: environment, %VS0: any, %A(): functionCode, empty: any, %3: object
+// CHECK-NEXT:  %4 = CreateClassInst (:untypedFunction) %0: environment, %VS0: any, %A(): functionCode(untyped), empty: any, %3: object
 // CHECK-NEXT:  %5 = LoadStackInst (:object) %3: object
-// CHECK-NEXT:  %6 = CreateFunctionInst (:object) %0: environment, %VS0: any, %callThreeInst(): functionCode
-// CHECK-NEXT:       DefineOwnPropertyInst %6: object, %5: object, "callThreeInst": string, false: boolean
-// CHECK-NEXT:  %8 = CreateFunctionInst (:object) %0: environment, %VS0: any, %callOnDifferentObjectsInst(): functionCode
-// CHECK-NEXT:       DefineOwnPropertyInst %8: object, %5: object, "callOnDifferentObjectsInst": string, false: boolean
-// CHECK-NEXT:  %10 = CreateFunctionInst (:object) %0: environment, %VS0: any, %callInBranchesInst(): functionCode
-// CHECK-NEXT:        DefineOwnPropertyInst %10: object, %5: object, "callInBranchesInst": string, false: boolean
-// CHECK-NEXT:        ReturnInst %4: object
+// CHECK-NEXT:  %6 = CreateFunctionInst (:untypedFunction) %0: environment, %VS0: any, %callThreeInst(): functionCode(untyped)
+// CHECK-NEXT:       DefineOwnPropertyInst %6: untypedFunction, %5: object, "callThreeInst": string, false: boolean
+// CHECK-NEXT:  %8 = CreateFunctionInst (:untypedFunction) %0: environment, %VS0: any, %callOnDifferentObjectsInst(): functionCode(untyped)
+// CHECK-NEXT:       DefineOwnPropertyInst %8: untypedFunction, %5: object, "callOnDifferentObjectsInst": string, false: boolean
+// CHECK-NEXT:  %10 = CreateFunctionInst (:untypedFunction) %0: environment, %VS0: any, %callInBranchesInst(): functionCode(untyped)
+// CHECK-NEXT:        DefineOwnPropertyInst %10: untypedFunction, %5: object, "callInBranchesInst": string, false: boolean
+// CHECK-NEXT:        ReturnInst %4: untypedFunction
 // CHECK-NEXT:function_end
 
 // CHECK:scope %VS1 [?static_brand_B: privateName]
 
-// CHECK:function testPrivateStaticMethods(): object
+// CHECK:function testPrivateStaticMethods(): untypedFunction
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = CreateScopeInst (:environment) %VS1: any, empty: any
 // CHECK-NEXT:  %1 = CreatePrivateNameInst (:privateName) "B": string
 // CHECK-NEXT:       StoreFrameInst %0: environment, %1: privateName, [%VS1.?static_brand_B]: privateName
 // CHECK-NEXT:  %3 = AllocStackInst (:object) $?anon_0_clsPrototype: any
-// CHECK-NEXT:  %4 = CreateClassInst (:object) empty: any, empty: any, %B(): functionCode, empty: any, %3: object
-// CHECK-NEXT:  %5 = CreateFunctionInst (:object) %0: environment, %VS1: any, %callThreeStatic(): functionCode
-// CHECK-NEXT:       DefineOwnPropertyInst %5: object, %4: object, "callThreeStatic": string, false: boolean
-// CHECK-NEXT:  %7 = CreateFunctionInst (:object) %0: environment, %VS1: any, %callOnDifferentObjectsStatic(): functionCode
-// CHECK-NEXT:       DefineOwnPropertyInst %7: object, %4: object, "callOnDifferentObjectsStatic": string, false: boolean
-// CHECK-NEXT:  %9 = CreateFunctionInst (:object) %0: environment, %VS1: any, %callInBranchesStatic(): functionCode
-// CHECK-NEXT:        DefineOwnPropertyInst %9: object, %4: object, "callInBranchesStatic": string, false: boolean
-// CHECK-NEXT:        AddOwnPrivateFieldInst undefined: undefined, %4: object, %1: privateName
-// CHECK-NEXT:        ReturnInst %4: object
+// CHECK-NEXT:  %4 = CreateClassInst (:untypedFunction) empty: any, empty: any, %B(): functionCode(untyped), empty: any, %3: object
+// CHECK-NEXT:  %5 = CreateFunctionInst (:untypedFunction) %0: environment, %VS1: any, %callThreeStatic(): functionCode(untyped)
+// CHECK-NEXT:       DefineOwnPropertyInst %5: untypedFunction, %4: untypedFunction, "callThreeStatic": string, false: boolean
+// CHECK-NEXT:  %7 = CreateFunctionInst (:untypedFunction) %0: environment, %VS1: any, %callOnDifferentObjectsStatic(): functionCode(untyped)
+// CHECK-NEXT:       DefineOwnPropertyInst %7: untypedFunction, %4: untypedFunction, "callOnDifferentObjectsStatic": string, false: boolean
+// CHECK-NEXT:  %9 = CreateFunctionInst (:untypedFunction) %0: environment, %VS1: any, %callInBranchesStatic(): functionCode(untyped)
+// CHECK-NEXT:        DefineOwnPropertyInst %9: untypedFunction, %4: untypedFunction, "callInBranchesStatic": string, false: boolean
+// CHECK-NEXT:        AddOwnPrivateFieldInst undefined: undefined, %4: untypedFunction, %1: privateName
+// CHECK-NEXT:        ReturnInst %4: untypedFunction
 // CHECK-NEXT:function_end
 
 // CHECK:scope %VS2 [?instance_brand_C: privateName]
 
-// CHECK:function testPrivateAccessors(): object
+// CHECK:function testPrivateAccessors(): untypedFunction
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = CreateScopeInst (:environment) %VS2: any, empty: any
 // CHECK-NEXT:  %1 = CreatePrivateNameInst (:privateName) "C": string
 // CHECK-NEXT:       StoreFrameInst %0: environment, %1: privateName, [%VS2.?instance_brand_C]: privateName
 // CHECK-NEXT:  %3 = AllocStackInst (:object) $?anon_0_clsPrototype: any
-// CHECK-NEXT:  %4 = CreateClassInst (:object) %0: environment, %VS2: any, %C(): functionCode, empty: any, %3: object
+// CHECK-NEXT:  %4 = CreateClassInst (:untypedFunction) %0: environment, %VS2: any, %C(): functionCode(untyped), empty: any, %3: object
 // CHECK-NEXT:  %5 = LoadStackInst (:object) %3: object
-// CHECK-NEXT:  %6 = CreateFunctionInst (:object) %0: environment, %VS2: any, %callThreeAccessor(): functionCode
-// CHECK-NEXT:       DefineOwnPropertyInst %6: object, %5: object, "callThreeAccessor": string, false: boolean
-// CHECK-NEXT:  %8 = CreateFunctionInst (:object) %0: environment, %VS2: any, %callOnDifferentObjectsAccessor(): functionCode
-// CHECK-NEXT:       DefineOwnPropertyInst %8: object, %5: object, "callOnDifferentObjectsAccessor": string, false: boolean
-// CHECK-NEXT:  %10 = CreateFunctionInst (:object) %0: environment, %VS2: any, %callInBranchesAccessor(): functionCode
-// CHECK-NEXT:        DefineOwnPropertyInst %10: object, %5: object, "callInBranchesAccessor": string, false: boolean
-// CHECK-NEXT:        ReturnInst %4: object
+// CHECK-NEXT:  %6 = CreateFunctionInst (:untypedFunction) %0: environment, %VS2: any, %callThreeAccessor(): functionCode(untyped)
+// CHECK-NEXT:       DefineOwnPropertyInst %6: untypedFunction, %5: object, "callThreeAccessor": string, false: boolean
+// CHECK-NEXT:  %8 = CreateFunctionInst (:untypedFunction) %0: environment, %VS2: any, %callOnDifferentObjectsAccessor(): functionCode(untyped)
+// CHECK-NEXT:       DefineOwnPropertyInst %8: untypedFunction, %5: object, "callOnDifferentObjectsAccessor": string, false: boolean
+// CHECK-NEXT:  %10 = CreateFunctionInst (:untypedFunction) %0: environment, %VS2: any, %callInBranchesAccessor(): functionCode(untyped)
+// CHECK-NEXT:        DefineOwnPropertyInst %10: untypedFunction, %5: object, "callInBranchesAccessor": string, false: boolean
+// CHECK-NEXT:        ReturnInst %4: untypedFunction
 // CHECK-NEXT:function_end
 
 // CHECK:base constructor A(): object

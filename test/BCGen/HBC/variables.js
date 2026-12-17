@@ -39,15 +39,15 @@ function daa(a) {
 // CHECK-NEXT:       DeclareGlobalVarInst "bar": string
 // CHECK-NEXT:       DeclareGlobalVarInst "foo": string
 // CHECK-NEXT:       DeclareGlobalVarInst "daa": string
-// CHECK-NEXT:  %5 = CreateFunctionInst (:object) %0: environment, %VS0: any, %bar(): functionCode
+// CHECK-NEXT:  %5 = CreateFunctionInst (:untypedFunction) %0: environment, %VS0: any, %bar(): functionCode(untyped)
 // CHECK-NEXT:  %6 = LIRGetGlobalObjectInst (:object)
-// CHECK-NEXT:       StorePropertyStrictInst %5: object, %6: object, "bar": string
-// CHECK-NEXT:  %8 = CreateFunctionInst (:object) %0: environment, %VS0: any, %foo(): functionCode
+// CHECK-NEXT:       StorePropertyStrictInst %5: untypedFunction, %6: object, "bar": string
+// CHECK-NEXT:  %8 = CreateFunctionInst (:untypedFunction) %0: environment, %VS0: any, %foo(): functionCode(untyped)
 // CHECK-NEXT:  %9 = LIRGetGlobalObjectInst (:object)
-// CHECK-NEXT:        StorePropertyStrictInst %8: object, %9: object, "foo": string
-// CHECK-NEXT:  %11 = CreateFunctionInst (:object) %0: environment, %VS0: any, %daa(): functionCode
+// CHECK-NEXT:        StorePropertyStrictInst %8: untypedFunction, %9: object, "foo": string
+// CHECK-NEXT:  %11 = CreateFunctionInst (:untypedFunction) %0: environment, %VS0: any, %daa(): functionCode(untyped)
 // CHECK-NEXT:  %12 = LIRGetGlobalObjectInst (:object)
-// CHECK-NEXT:        StorePropertyStrictInst %11: object, %12: object, "daa": string
+// CHECK-NEXT:        StorePropertyStrictInst %11: untypedFunction, %12: object, "daa": string
 // CHECK-NEXT:  %14 = AllocStackInst (:any) $?anon_0_ret: any
 // CHECK-NEXT:  %15 = LIRLoadConstInst (:undefined) undefined: undefined
 // CHECK-NEXT:        StoreStackInst %15: undefined, %14: any
@@ -103,8 +103,8 @@ function daa(a) {
 // CHECK-NEXT:       StoreFrameInst %1: environment, %2: any, [%VS3.a]: any
 // CHECK-NEXT:  %4 = LIRLoadConstInst (:undefined) undefined: undefined
 // CHECK-NEXT:       StoreFrameInst %1: environment, %4: undefined, [%VS3.b]: any
-// CHECK-NEXT:  %6 = CreateFunctionInst (:object) %1: environment, %VS3: any, %daa_capture(): functionCode
-// CHECK-NEXT:       StoreFrameInst %1: environment, %6: object, [%VS3.daa_capture]: any
+// CHECK-NEXT:  %6 = CreateFunctionInst (:untypedFunction) %1: environment, %VS3: any, %daa_capture(): functionCode(untyped)
+// CHECK-NEXT:       StoreFrameInst %1: environment, %6: untypedFunction, [%VS3.daa_capture]: any
 // CHECK-NEXT:  %8 = LoadFrameInst (:any) %1: environment, [%VS3.a]: any
 // CHECK-NEXT:  %9 = LIRLoadConstInst (:number) 1: number
 // CHECK-NEXT:  %10 = BinaryAddInst (:any) %8: any, %9: number
@@ -131,12 +131,12 @@ function daa(a) {
 // CHKOPT-NEXT:       DeclareGlobalVarInst "daa": string
 // CHKOPT-NEXT:  %4 = LIRGetGlobalObjectInst (:object)
 // CHKOPT-NEXT:  %5 = LIRLoadConstInst (:undefined) undefined: undefined
-// CHKOPT-NEXT:  %6 = CreateFunctionInst (:object) %5: undefined, empty: any, %bar(): functionCode
-// CHKOPT-NEXT:       StorePropertyStrictInst %6: object, %4: object, "bar": string
-// CHKOPT-NEXT:  %8 = CreateFunctionInst (:object) %5: undefined, empty: any, %foo(): functionCode
-// CHKOPT-NEXT:       StorePropertyStrictInst %8: object, %4: object, "foo": string
-// CHKOPT-NEXT:  %10 = CreateFunctionInst (:object) %5: undefined, empty: any, %daa(): functionCode
-// CHKOPT-NEXT:        StorePropertyStrictInst %10: object, %4: object, "daa": string
+// CHKOPT-NEXT:  %6 = CreateFunctionInst (:untypedFunction) %5: undefined, empty: any, %bar(): functionCode(untyped)
+// CHKOPT-NEXT:       StorePropertyStrictInst %6: untypedFunction, %4: object, "bar": string
+// CHKOPT-NEXT:  %8 = CreateFunctionInst (:untypedFunction) %5: undefined, empty: any, %foo(): functionCode(untyped)
+// CHKOPT-NEXT:       StorePropertyStrictInst %8: untypedFunction, %4: object, "foo": string
+// CHKOPT-NEXT:  %10 = CreateFunctionInst (:untypedFunction) %5: undefined, empty: any, %daa(): functionCode(untyped)
+// CHKOPT-NEXT:        StorePropertyStrictInst %10: untypedFunction, %4: object, "daa": string
 // CHKOPT-NEXT:  %12 = LIRLoadConstInst (:number) 5: number
 // CHKOPT-NEXT:        StorePropertyStrictInst %12: number, %4: object, "a": string
 // CHKOPT-NEXT:  %14 = LoadPropertyInst (:any) %4: object, "a": string
@@ -161,15 +161,15 @@ function daa(a) {
 
 // CHKOPT:scope %VS0 [b: undefined|string|number]
 
-// CHKOPT:function daa(a: any): object
+// CHKOPT:function daa(a: any): untypedFunction
 // CHKOPT-NEXT:%BB0:
 // CHKOPT-NEXT:  %0 = HBCCreateFunctionEnvironmentInst (:environment) %VS0: any, %parentScope: environment
 // CHKOPT-NEXT:  %1 = LIRLoadConstInst (:number) 1: number
 // CHKOPT-NEXT:  %2 = LoadParamInst (:any) %a: any
 // CHKOPT-NEXT:  %3 = BinaryAddInst (:string|number) %2: any, %1: number
 // CHKOPT-NEXT:       StoreFrameInst %0: environment, %3: string|number, [%VS0.b]: undefined|string|number
-// CHKOPT-NEXT:  %5 = CreateFunctionInst (:object) %0: environment, %VS0: any, %daa_capture(): functionCode
-// CHKOPT-NEXT:       ReturnInst %5: object
+// CHKOPT-NEXT:  %5 = CreateFunctionInst (:untypedFunction) %0: environment, %VS0: any, %daa_capture(): functionCode(untyped)
+// CHKOPT-NEXT:       ReturnInst %5: untypedFunction
 // CHKOPT-NEXT:function_end
 
 // CHKOPT:function daa_capture(): undefined|string|number

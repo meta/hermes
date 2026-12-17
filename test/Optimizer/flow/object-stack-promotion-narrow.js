@@ -131,7 +131,7 @@ print(storeSelf(3), storeOther(4).o.x, storePropSelf(5), defineOther(6, 'k').x.x
 // CHECK-NEXT:       ReturnInst %1: number
 // CHECK-NEXT:function_end
 
-// CHECK:scope %VS0 [sink: function(number), ?P.prototype: classInstance()]
+// CHECK:scope %VS0 [sink: function((exactObject(x: number)) => number), ?P.prototype: classInstance()]
 
 // CHECK:function cls(n: number): number [allCallsitesKnownInStrictMode,typed]
 // CHECK-NEXT:%BB0:
@@ -148,8 +148,8 @@ print(storeSelf(3), storeOther(4).o.x, storePropSelf(5), defineOther(6, 'k').x.x
 // CHECK-NEXT:  %1 = LoadParamInst (:number) %n: number
 // CHECK-NEXT:  %2 = AllocTypedObjectInst (:object) empty: any, "x": string, %1: number
 // CHECK-NEXT:  %3 = UnionNarrowTrustedInst (:exactObject(x: number)) %2: object
-// CHECK-NEXT:  %4 = LoadFrameInst (:function(number)) %0: environment, [%VS0.sink]: function(number)
-// CHECK-NEXT:  %5 = CallInst [njsf] (:number) %4: function(number), %sink(): functionCode, true: boolean, empty: any, undefined: undefined, 0: number, %3: exactObject(x: number)
+// CHECK-NEXT:  %4 = LoadFrameInst (:function((exactObject(x: number)) => number)) %0: environment, [%VS0.sink]: function((exactObject(x: number)) => number)
+// CHECK-NEXT:  %5 = CallInst [njsf] (:number) %4: function((exactObject(x: number)) => number), %sink(): functionCode((exactObject(x: number)) => number), true: boolean, empty: any, undefined: undefined, 0: number, %3: exactObject(x: number)
 // CHECK-NEXT:  %6 = PrLoadInst (:number) %3: exactObject(x: number), 0: number, "x": string
 // CHECK-NEXT:  %7 = FAddInst (:number) %5: number, %6: number
 // CHECK-NEXT:       ReturnInst %7: number

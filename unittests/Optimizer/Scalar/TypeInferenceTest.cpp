@@ -63,4 +63,39 @@ TEST(TypeInferenceTest, HBCCallWithArgCountTakesCalleeReturnType) {
       << "call type: " << typeStr(tc, call->getType());
 }
 
+/// TypeInference narrows each instruction by the type it had before the pass,
+/// so a CreateClassInst built by IRBuilder keeps its code's type in every
+/// compiler pipeline whether or not inference derives it. Widening that type
+/// to object first is the only way to observe that inference derives the
+/// class constructor's type from its code, untypedFunction for untyped code.
+TEST(TypeInferenceTest, CreateClassTakesTypeFromCode) {
+  auto context = std::make_shared<Context>();
+  Module M(context);
+  IRBuilder builder(&M);
+
+  auto *K = builder.createFunction(
+      "K", Function::DefinitionKind::ES6BaseConstructor, true);
+  builder.setInsertionBlock(builder.createBasicBlock(K));
+  builder.createReturnInst(builder.getLiteralUndefined());
+
+  auto *top = builder.createTopLevelFunction("global", true);
+  builder.setInsertionBlock(builder.createBasicBlock(top));
+  auto *scope = builder.createCreateScopeInst(
+      builder.createVariableScope(nullptr), builder.getEmptySentinel());
+  auto *homeObject =
+      builder.createAllocStackInst("homeObject", Type::createObject());
+  auto *cls = builder.createCreateClassInst(
+      scope, K, builder.getEmptySentinel(), homeObject);
+  cls->setType(Type::createObject());
+  builder.createReturnInst(cls);
+
+  PassManager PM("TypeInferenceTest");
+  PM.addTypeInference();
+  PM.run(&M);
+
+  TypeContext &tc = M.getTypeContext();
+  EXPECT_EQ(cls->getType(), tc.createUntypedFunction(false, false))
+      << "class type: " << typeStr(tc, cls->getType());
+}
+
 } // namespace

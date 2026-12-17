@@ -1,6 +1,6 @@
 # IR Type System v2 — Session Handoff
 
-Last updated: 2026-11-08. Purpose: let a fresh session continue the IR type
+Last updated: 2026-11-13. Purpose: let a fresh session continue the IR type
 work without context loss. Read this first, then the docs it points to.
 
 ## TL;DR
@@ -21,6 +21,11 @@ work without context loss. Read this first, then the docs it points to.
   listed at the end of this file.
 - An external review (Codex) of every commit was addressed; the fixes are
   folded into the squashed commits. See "Codex review" below.
+- **Typed FunctionCode is done** (`typed-functioncode-design.md`, FC1–FC10;
+  `typed-functioncode-plan.md`): every IR `Function` has `functionCode(S)`
+  or `functionCode(untyped)`, its closures are typed from it, and the
+  verifier keeps parameters, `this`, the return type and closures within
+  it. Local draft commits on D131447051; see "Typed FunctionCode" below.
 
 ## Commit stack (squashed 2026-11-08)
 
@@ -136,9 +141,12 @@ Trust this section and `progress.md` over the plans where they differ.
   `Array<T>` prototype back to `object` is gone. `narrowToFlowType` emits a
   `UnionNarrowTrustedInst` for structurally compatible refined types that
   are neither subset of the other.
-- `ESTreeIRGen-func.cpp` + `include/hermes/IR/IR.h`, `Instrs.h`:
-  `Function::functionType_` holds a typed function's IR type;
-  `CreateFunctionInst` and TypeInference take the closure type from it.
+- `ESTreeIRGen-func.cpp` + `include/hermes/IR/IR.h`, `Instrs.h`: a typed
+  function's signature `S` is carried in its FunctionCode type,
+  `functionCode(S)`, set by `setFunctionSignature`, which also starts
+  `returnType_` at `S`'s return type; `Function::getFunctionType()` derives
+  the closure type from it for `CreateFunctionInst` and TypeInference (FC1,
+  FC4 in `typed-functioncode-design.md`).
 
 ### Flow (`include/hermes/Sema/FlowContext.h`, `lib/Sema/`)
 - `flow::ArrayType` deleted; builtin methods keyed by
@@ -180,6 +188,44 @@ Trust this section and `progress.md` over the plans where they differ.
   **After the publication review (2026-11-10)**: `HermesIRTests` 126; full
   lit 4548 expected passes, 6 expected failures, 345 unsupported, 0
   unexpected; every commit builds and passes on its own.
+
+### Typed FunctionCode (2026-11-13)
+One commit per task of `typed-functioncode-plan.md`, bottom first:
+- `[SH]: Fix result type of HBCCallWithArgCount` (the latent bug, Task 0).
+- `[SH]: Add typed FunctionCode forms to TypeContext`: `createFunctionCode(
+  sig)`, `createUntypedFunctionCode()`, `getFunctionCodeSignature`,
+  `isUntypedFunctionCode` (FC3).
+- `[SH]: Print full IR function signatures` (FC7).
+- `[SH]: Carry the signature in the FunctionCode type`:
+  `Function::functionType_` deleted, `getFunctionType()` derives the closure
+  type, `returnType_` starts at `S`'s return type (FC1, FC2, FC4). A
+  constructor compiled by the legacy class lowering (a class expression
+  in a typed file) returns the object it constructs, so its signature
+  returns `object` (FC2).
+- `[SH]: Type generator inner functions`: `LowerGeneratorFunction` replaces
+  the inner signature (FC9).
+- `[SH]: Type synthesized class functions`: implicit constructors and
+  initializers get signatures; `this` comes from the signature (FC10).
+- `[SH]: Add untypedFunction for untyped code`: the `untypedFunction`
+  object kind, `functionCode(untyped)`, `CreateClassInst` typed from its
+  code (FC6).
+- `[SH]: Verify signatures of typed functions`: `verifyFunctionSignature`
+  in `IRVerifier.cpp` checks that no `Function` has plain `functionCode`
+  and, for `functionCode(S)`, the parameter count, the used parameters
+  (`undefined` allowed for optional ones, arm by arm, creating no type),
+  the used `this` and `returnType_`; `visitReturnInst` checks that no
+  returned value is disjoint from `returnType_`;
+  `visitBaseCreateCallableInst` checks that every closure
+  (`CreateFunctionInst`, `CreateClassInst`) is within its code's closure
+  type, looked up with `Function::findFunctionType` so that the verifier
+  creates no type (FC5, FC6). `TypeContext::getFunctionParamType`.
+  Tests: ten `IRVerifierTest` cases,
+  `Optimizer/flow/function-signature-verify.js` (`FuncSigOpts` retyping an
+  unused parameter, an optional parameter narrowed to `undefined` at `-O`).
+
+**Green bar (2026-11-13, end of the plan, with the final-review fixes)**:
+`HermesIRTests` 144; full lit 4587 expected passes, 6 expected failures,
+345 unsupported, 0 unexpected; `update-lit` changes nothing.
 
 ## Publication review (2026-11-10)
 
@@ -359,14 +405,25 @@ Open issues, filed in `dz/` (`dz show <id>`):
   `C: any`) of a typed class allocates a plain object, not the class's
   typed layout or, for classes deriving from `Array`, a fast array;
   predates this work.
+- `01a1d499-164a`: a class expression in a typed file is lowered by the
+  legacy class path, but its typed constructor stores fields by layout slot
+  into the plain object the legacy constructor allocates; predates this
+  work.
+- `01a1d4ff-efd8`: the verifier checks that no `ReturnInst` operand is
+  disjoint from `returnType_`, but not that it is within it. Two producers
+  return overlapping values outside it today: a typed async outer function
+  at `-O0` returns `spawnAsync`'s `any` under an `object` return type, and
+  `widen` in `Optimizer/flow/tuple-object-literal-type.js` returns an
+  `exactObject(x: number)` value under a declared
+  `exactObject(x: string|number)`.
 - `01a1cb5b-f083`: typed mode has no promise or generator types. For an
   async function or a generator, the return type of the Flow
-  `TypedFunctionType` and of the IR `Function` type is the annotation (the
-  promise's value type, or the generator's return value), not the type of a
-  call. A call is `mixed` in Flow (`FlowContext::getCallResultType`) and
-  `object` in the IR (`emitCall`) until real types exist; deep structural
-  subtyping must compare these return types as annotations (see the note
-  after D10 in `phase3-5-design.md`).
+  `TypedFunctionType` is the annotation (the promise's value type, or the
+  generator's return value), and that of the IR `Function` type is the type
+  of a call. A call is `mixed` in Flow (`FlowContext::getCallResultType`)
+  and `object` in the IR (`lowerTypedFunction`) until real types exist;
+  deep structural subtyping compares IR return types with no special rule
+  (see the note after D10 in `phase3-5-design.md`).
 
 Fixed after the review, following `typed-mode-bugs-plan.md`:
 - `01a1c623-71c5` (typed parameters of async and generator functions
@@ -399,7 +456,7 @@ Flow type.
 2. Check the stack: `sl log -r 'draft() & ::.' -T '{node|short}
    {desc|firstline}\n'` from the checkout that holds the stack.
 3. Check the green bar: `ninja -C $B -j64 shermes hermes HermesIRTests`,
-   `HermesIRTests` (126), `ninja -C $B check-hermes` (4548 expected passes,
-   0 unexpected).
+   `HermesIRTests`, `ninja -C $B check-hermes`: expect the counts of the
+   latest **Green bar** entry above, 0 unexpected.
 4. New work starts with a design decision or plan of its own; the next
    natural phase is deep structural subtyping (D4's deferred part).

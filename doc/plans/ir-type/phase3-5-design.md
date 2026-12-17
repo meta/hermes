@@ -135,7 +135,8 @@ areDisjoint(refined A, refined B):
   both ClassInstance        -> disjoint iff neither is a subclass of the other
   refined vs primitive      -> disjoint
   refined vs Object/refined-superset -> not disjoint
-  otherwise (any two distinct structural refined types) -> NOT disjoint
+  otherwise (two distinct structural refined types, class vs structural,
+             or an untyped function vs any other refined type) -> NOT disjoint
 ```
 
 Cross-category disjointness (e.g. `Array` vs `Function`) is a sound future
@@ -233,9 +234,12 @@ Approved by the owner on 2026-11-07.
 
 **Decision.** When two leaf types overlap (D5 does not declare them disjoint)
 but neither is a subtype of the other, `intersectTy(a, b)` returns `a`. Under
-D4 and D5 this happens for exactly two kinds of pair: two distinct structural
+D4 and D5 this happens for exactly three kinds of pair: two distinct structural
 refined types (two different function, array, tuple or exact-object types, in
-any combination), and a class and a structural refined type. Every other case
+any combination), a class and a structural refined type, and an untyped
+function (`untypedFunction`, FC6 of
+[typed-functioncode-design.md](typed-functioncode-design.md)) and any other
+refined type, including an untyped function with other flags. Every other case
 is unchanged and exact: a subtype relation in either direction returns the
 smaller type, the number family's one non-subset overlap returns
 `Int32 ∩ Uint32 = UInt31`, and disjoint pairs return `NoType`. When one
@@ -369,17 +373,17 @@ object-ness checks backed only by Flow's static guarantees.
 
 **Note: the return type of async and generator signatures.** For an async
 function or a generator, the return type in the Flow `TypedFunctionType`
-and in the IR `Function` type is the annotation (the promise's value type,
-or the generator's return value), not the type of a call, which is a
-promise or a generator object. Until typed mode has promise and generator
-types, a call to such a function is `mixed` in Flow
-(`FlowContext::getCallResultType`) and `object` in the IR (`emitCall`).
+is the annotation (the promise's value type, or the generator's return
+value), which Flow needs to check `return` statements. The return type in
+the IR `Function` type is the type of a call, a promise or a generator
+object. Until typed mode has promise and generator types, such a call is
+`mixed` in Flow (`FlowContext::getCallResultType`) and `object` in the IR
+(`lowerTypedFunction`, FC2 in `typed-functioncode-design.md`).
 `mixed` rather than `any`, because `any` flows implicitly into any type
 through a checked cast that, for refined object kinds, checks only that the
 value is an object (D2).
-Deep structural subtyping (step 2) compares these return types; it must
-treat them as annotations, and only between signatures with equal async and
-generator flags, as Flow's `canAFlowIntoB` does.
+Deep structural subtyping (step 2) therefore compares IR return types with
+no special rule for async functions and generators.
 
 ## Phase Plan (Approach A: phase-by-phase, each wired live)
 

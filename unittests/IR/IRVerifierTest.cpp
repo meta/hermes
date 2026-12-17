@@ -165,6 +165,240 @@ TEST(IRVerifierTest, TryStructureTest) {
   EXPECT_FALSE(verifyModule(M, &llvh::nulls()));
 }
 
+/// \return the signature (this: \p thisTy, \p params) => \p ret. \p thisTy is
+/// NoType when absent.
+static Type createSignature(
+    TypeContext &tc,
+    Type ret,
+    Type thisTy,
+    llvh::ArrayRef<FunctionParam> params) {
+  return tc.createFunction(
+      ret, thisTy, Type::createNoType(), params, false, false);
+}
+
+/// Create a function whose code has signature \p sig and whose return type
+/// starts at \p sig's, as IRGen creates a typed function.
+static NormalFunction *createTypedFunction(IRBuilder &builder, Type sig) {
+  TypeContext &tc = builder.getModule()->getTypeContext();
+  NormalFunction *F =
+      builder.createFunction("f", Function::DefinitionKind::ES5Function, true);
+  F->setType(tc.createFunctionCode(sig));
+  F->setReturnType(tc.getFunctionReturn(sig));
+  return F;
+}
+
+/// Give \p F a body that returns parameter \p P, if not null, or undefined.
+static void addBody(IRBuilder &builder, Function *F, JSDynamicParam *P) {
+  builder.setInsertionBlock(builder.createBasicBlock(F));
+  if (P)
+    builder.createReturnInst(builder.createLoadParamInst(P));
+  else
+    builder.createReturnInst(builder.getLiteralUndefined());
+}
+
+TEST(IRVerifierTest, FunctionTypeIsNotPlainFunctionCode) {
+  auto Ctx = std::make_shared<Context>();
+  Module M{Ctx};
+  IRBuilder builder(&M);
+  NormalFunction *F =
+      builder.createFunction("f", Function::DefinitionKind::ES5Function, true);
+  addBody(builder, F, nullptr);
+  EXPECT_TRUE(verifyModule(M, &llvh::nulls()));
+
+  F->setType(Type::createFunctionCode());
+  EXPECT_FALSE(verifyModule(M, &llvh::nulls()));
+}
+
+TEST(IRVerifierTest, MoreParamsThanSignature) {
+  auto Ctx = std::make_shared<Context>();
+  Module M{Ctx};
+  IRBuilder builder(&M);
+  TypeContext &tc = M.getTypeContext();
+  NormalFunction *F = createTypedFunction(
+      builder,
+      createSignature(
+          tc,
+          Type::createAnyType(),
+          Type::createNoType(),
+          {{Type::createNumber().getRawId(), false}}));
+  builder.createJSThisParam(F);
+  builder.createJSDynamicParam(F, "x")->setType(Type::createNumber());
+  addBody(builder, F, nullptr);
+  EXPECT_TRUE(verifyModule(M, &llvh::nulls()));
+
+  builder.createJSDynamicParam(F, "y");
+  EXPECT_FALSE(verifyModule(M, &llvh::nulls()));
+}
+
+TEST(IRVerifierTest, UsedParamOutsideSignature) {
+  auto Ctx = std::make_shared<Context>();
+  Module M{Ctx};
+  IRBuilder builder(&M);
+  TypeContext &tc = M.getTypeContext();
+  NormalFunction *F = createTypedFunction(
+      builder,
+      createSignature(
+          tc,
+          Type::createAnyType(),
+          Type::createNoType(),
+          {{Type::createNumber().getRawId(), false}}));
+  builder.createJSThisParam(F);
+  JSDynamicParam *x = builder.createJSDynamicParam(F, "x");
+  x->setType(Type::createNumber());
+  addBody(builder, F, x);
+  EXPECT_TRUE(verifyModule(M, &llvh::nulls()));
+
+  x->setType(Type::createString());
+  EXPECT_FALSE(verifyModule(M, &llvh::nulls()));
+}
+
+TEST(IRVerifierTest, OptionalParamAllowsUndefined) {
+  auto Ctx = std::make_shared<Context>();
+  Module M{Ctx};
+  IRBuilder builder(&M);
+  TypeContext &tc = M.getTypeContext();
+  NormalFunction *F = createTypedFunction(
+      builder,
+      createSignature(
+          tc,
+          Type::createAnyType(),
+          Type::createNoType(),
+          {{Type::createNumber().getRawId(), true}}));
+  builder.createJSThisParam(F);
+  JSDynamicParam *x = builder.createJSDynamicParam(F, "x");
+  x->setType(tc.unionTy(Type::createUndefined(), Type::createNumber()));
+  addBody(builder, F, x);
+  EXPECT_TRUE(verifyModule(M, &llvh::nulls()));
+
+  x->setType(tc.unionTy(Type::createUndefined(), Type::createString()));
+  EXPECT_FALSE(verifyModule(M, &llvh::nulls()));
+}
+
+TEST(IRVerifierTest, UnusedParamExemptFromSignature) {
+  auto Ctx = std::make_shared<Context>();
+  Module M{Ctx};
+  IRBuilder builder(&M);
+  TypeContext &tc = M.getTypeContext();
+  NormalFunction *F = createTypedFunction(
+      builder,
+      createSignature(
+          tc,
+          Type::createAnyType(),
+          Type::createNoType(),
+          {{Type::createNumber().getRawId(), false}}));
+  builder.createJSThisParam(F);
+  builder.createJSDynamicParam(F, "x")->setType(Type::createString());
+  addBody(builder, F, nullptr);
+  EXPECT_TRUE(verifyModule(M, &llvh::nulls()));
+}
+
+TEST(IRVerifierTest, UsedThisOutsideSignature) {
+  auto Ctx = std::make_shared<Context>();
+  Module M{Ctx};
+  IRBuilder builder(&M);
+  TypeContext &tc = M.getTypeContext();
+  NormalFunction *F = createTypedFunction(
+      builder,
+      createSignature(tc, Type::createAnyType(), Type::createNumber(), {}));
+  JSDynamicParam *thisParam = builder.createJSThisParam(F);
+  thisParam->setType(Type::createNumber());
+  addBody(builder, F, thisParam);
+  EXPECT_TRUE(verifyModule(M, &llvh::nulls()));
+
+  thisParam->setType(Type::createString());
+  EXPECT_FALSE(verifyModule(M, &llvh::nulls()));
+}
+
+TEST(IRVerifierTest, ReturnTypeOutsideSignature) {
+  auto Ctx = std::make_shared<Context>();
+  Module M{Ctx};
+  IRBuilder builder(&M);
+  TypeContext &tc = M.getTypeContext();
+  NormalFunction *F = createTypedFunction(
+      builder,
+      createSignature(tc, Type::createNumber(), Type::createNoType(), {}));
+  // A body that never returns, so no returned value constrains the return
+  // type.
+  builder.setInsertionBlock(builder.createBasicBlock(F));
+  builder.createUnreachableInst();
+  EXPECT_TRUE(verifyModule(M, &llvh::nulls()));
+
+  F->setReturnType(Type::createNoType());
+  EXPECT_TRUE(verifyModule(M, &llvh::nulls()));
+
+  F->setReturnType(Type::createString());
+  EXPECT_FALSE(verifyModule(M, &llvh::nulls()));
+}
+
+TEST(IRVerifierTest, ReturnedValueDisjointFromReturnType) {
+  auto Ctx = std::make_shared<Context>();
+  Module M{Ctx};
+  IRBuilder builder(&M);
+  TypeContext &tc = M.getTypeContext();
+  NormalFunction *F = createTypedFunction(
+      builder,
+      createSignature(
+          tc,
+          Type::createUndefined(),
+          Type::createNoType(),
+          {{Type::createAnyType().getRawId(), false}}));
+  builder.createJSThisParam(F);
+  JSDynamicParam *x = builder.createJSDynamicParam(F, "x");
+  builder.setInsertionBlock(builder.createBasicBlock(F));
+  LoadParamInst *value = builder.createLoadParamInst(x);
+  builder.createReturnInst(value);
+  // An `any` value overlaps the return type `undefined`.
+  EXPECT_TRUE(verifyModule(M, &llvh::nulls()));
+
+  value->setType(Type::createObject());
+  EXPECT_FALSE(verifyModule(M, &llvh::nulls()));
+}
+
+TEST(IRVerifierTest, CreateFunctionInstOutsideSignature) {
+  auto Ctx = std::make_shared<Context>();
+  Module M{Ctx};
+  IRBuilder builder(&M);
+  TypeContext &tc = M.getTypeContext();
+  NormalFunction *K = createTypedFunction(
+      builder,
+      createSignature(tc, Type::createAnyType(), Type::createNoType(), {}));
+  addBody(builder, K, nullptr);
+
+  Function *top = builder.createTopLevelFunction("global", true);
+  builder.setInsertionBlock(builder.createBasicBlock(top));
+  auto *scope = builder.createCreateScopeInst(
+      builder.createVariableScope(nullptr), builder.getEmptySentinel());
+  auto *closure = builder.createCreateFunctionInst(scope, K);
+  builder.createReturnInst(closure);
+  EXPECT_TRUE(verifyModule(M, &llvh::nulls()));
+
+  closure->setType(Type::createObject());
+  EXPECT_FALSE(verifyModule(M, &llvh::nulls()));
+}
+
+TEST(IRVerifierTest, CreateClassInstOutsideCodeType) {
+  auto Ctx = std::make_shared<Context>();
+  Module M{Ctx};
+  IRBuilder builder(&M);
+  NormalFunction *K = builder.createFunction(
+      "K", Function::DefinitionKind::ES6BaseConstructor, true);
+  addBody(builder, K, nullptr);
+
+  Function *top = builder.createTopLevelFunction("global", true);
+  builder.setInsertionBlock(builder.createBasicBlock(top));
+  auto *scope = builder.createCreateScopeInst(
+      builder.createVariableScope(nullptr), builder.getEmptySentinel());
+  auto *homeObject =
+      builder.createAllocStackInst("homeObject", Type::createObject());
+  auto *cls = builder.createCreateClassInst(
+      scope, K, builder.getEmptySentinel(), homeObject);
+  builder.createReturnInst(cls);
+  EXPECT_TRUE(verifyModule(M, &llvh::nulls()));
+
+  cls->setType(Type::createObject());
+  EXPECT_FALSE(verifyModule(M, &llvh::nulls()));
+}
+
 #endif // HERMES_SLOW_DEBUG
 
 } // end anonymous namespace

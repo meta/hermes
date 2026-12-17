@@ -45,8 +45,8 @@ print(glob);
 // CHKRA-NEXT:                 DeclareGlobalVarInst "bad": string
 // CHKRA-NEXT:  {r0}      %2 = LIRGetGlobalObjectInst (:object)
 // CHKRA-NEXT:  {np0}     %3 = LIRLoadConstInst (:undefined) undefined: undefined
-// CHKRA-NEXT:  {r1}      %4 = CreateFunctionInst (:object) {np0} %3: undefined, empty: any, %bad(): functionCode
-// CHKRA-NEXT:                 StorePropertyLooseInst {r1} %4: object, {r0} %2: object, "bad": string
+// CHKRA-NEXT:  {r1}      %4 = CreateFunctionInst (:untypedFunction) {np0} %3: undefined, empty: any, %bad(): functionCode(untyped)
+// CHKRA-NEXT:                 StorePropertyLooseInst {r1} %4: untypedFunction, {r0} %2: object, "bad": string
 // CHKRA-NEXT:  {np1}     %6 = LIRLoadConstInst (:null) null: null
 // CHKRA-NEXT:                 StorePropertyLooseInst {np1} %6: null, {r0} %2: object, "glob": string
 // CHKRA-NEXT:  {r2}      %8 = LoadPropertyInst (:any) {r0} %2: object, "bad": string

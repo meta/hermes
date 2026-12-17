@@ -18,8 +18,8 @@ function test_call_after_builtin() {
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:                 DeclareGlobalVarInst "test_call_after_builtin": string
 // CHECK-NEXT:  {loc1}    %1 = LIRGetGlobalObjectInst (:object)
-// CHECK-NEXT:  {loc0}    %2 = CreateFunctionInst (:object) empty: any, empty: any, %test_call_after_builtin(): functionCode
-// CHECK-NEXT:                 StorePropertyLooseInst {loc0} %2: object, {loc1} %1: object, "test_call_after_builtin": string
+// CHECK-NEXT:  {loc0}    %2 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %test_call_after_builtin(): functionCode(untyped)
+// CHECK-NEXT:                 StorePropertyLooseInst {loc0} %2: untypedFunction, {loc1} %1: object, "test_call_after_builtin": string
 // CHECK-NEXT:  {np0}     %4 = LIRLoadConstInst (:undefined) undefined: undefined
 // CHECK-NEXT:                 ReturnInst {np0} %4: undefined
 // CHECK-NEXT:function_end
@@ -29,8 +29,8 @@ function test_call_after_builtin() {
 // CHECK-NEXT:  {loc0}    %0 = LIRGetGlobalObjectInst (:object)
 // CHECK-NEXT:  {loc0}    %1 = TryLoadGlobalPropertyInst (:any) {loc0} %0: object, "print": string
 // CHECK-NEXT:  {loc1}    %2 = LIRAllocObjectFromBufferInst (:object) empty: any, "valueOf": string, null: null
-// CHECK-NEXT:  {loc2}    %3 = CreateFunctionInst (:object) empty: any, empty: any, %valueOf(): functionCode
-// CHECK-NEXT:                 PrStoreInst {loc2} %3: object, {loc1} %2: object, 0: number, "valueOf": string, false: boolean
+// CHECK-NEXT:  {loc2}    %3 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %valueOf(): functionCode(untyped)
+// CHECK-NEXT:                 PrStoreInst {loc2} %3: untypedFunction, {loc1} %2: object, 0: number, "valueOf": string, false: boolean
 // CHECK-NEXT:  {stack[0]}  %5 = LIRLoadConstInst (:number) 3: number
 // CHECK-NEXT:  {stack[4]}  %6 = ImplicitMovInst (:undefined) undefined: undefined
 // CHECK-NEXT:  {stack[3]}  %7 = ImplicitMovInst (:empty) empty: empty

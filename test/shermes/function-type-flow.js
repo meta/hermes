@@ -22,13 +22,13 @@ function bar(x: number): number|string { return x; }
 // runtime CheckedTypeCast.
 bar = foo;
 // IR-LABEL: function main(
-// IR: [[FOO:%[0-9]+]] = CheckedTypeCastInst (:function(number)) %{{[0-9]+}}: any, type(function(number))
-// IR-NEXT: [[NARROW:%[0-9]+]] = UnionNarrowTrustedInst (:function(string|number)) [[FOO]]: function(number)
-// IR-NEXT: StoreFrameInst %{{[0-9]+}}: environment, [[NARROW]]: function(string|number), [%VS{{[0-9]+}}.bar]: any
+// IR: [[FOO:%[0-9]+]] = CheckedTypeCastInst (:function((string|number) => number)) %{{[0-9]+}}: any, type(function((string|number) => number))
+// IR-NEXT: [[NARROW:%[0-9]+]] = UnionNarrowTrustedInst (:function((number) => string|number)) [[FOO]]: function((string|number) => number)
+// IR-NEXT: StoreFrameInst %{{[0-9]+}}: environment, [[NARROW]]: function((number) => string|number), [%VS{{[0-9]+}}.bar]: any
 // The narrow has the location of the assignment target, like a checked cast.
 // LOC-LABEL: function main(
 // LOC: function-type-flow.js:[[@LINE-7]]:1
-// LOC-NEXT: UnionNarrowTrustedInst (:function(string|number))
+// LOC-NEXT: UnionNarrowTrustedInst (:function((number) => string|number))
 
 print(bar(1));
 // CHECK: 2

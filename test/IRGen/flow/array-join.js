@@ -17,16 +17,16 @@ return function main(x: number[]): string {
 
 // Auto-generated content below. Please do not modify manually.
 
-// CHECK:scope %VS0 [join: empty|function(string), length: empty|function(number)]
+// CHECK:scope %VS0 [join: empty|function((this: array(number), string=) => string), length: empty|function((this: array(number)) => number)]
 
 // CHECK:function main(x: array(number)): string [typed]
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
 // CHECK-NEXT:  %1 = LoadParamInst (:array(number)) %x: array(number)
-// CHECK-NEXT:  %2 = LoadFrameInst (:empty|function(string)) %0: environment, [%VS0.join]: empty|function(string)
-// CHECK-NEXT:  %3 = ThrowIfInst (:function(string)) %2: empty|function(string), type(empty)
-// CHECK-NEXT:  %4 = LoadFrameInst (:empty|function(number)) %0: environment, [%VS0.length]: empty|function(number)
-// CHECK-NEXT:  %5 = ThrowIfInst (:function(number)) %4: empty|function(number), type(empty)
+// CHECK-NEXT:  %2 = LoadFrameInst (:empty|function((this: array(number), string=) => string)) %0: environment, [%VS0.join]: empty|function((this: array(number), string=) => string)
+// CHECK-NEXT:  %3 = ThrowIfInst (:function((this: array(number), string=) => string)) %2: empty|function((this: array(number), string=) => string), type(empty)
+// CHECK-NEXT:  %4 = LoadFrameInst (:empty|function((this: array(number)) => number)) %0: environment, [%VS0.length]: empty|function((this: array(number)) => number)
+// CHECK-NEXT:  %5 = ThrowIfInst (:function((this: array(number)) => number)) %4: empty|function((this: array(number)) => number), type(empty)
 // CHECK-NEXT:  %6 = FastArrayLengthInst (:number) %1: array(number)
 // CHECK-NEXT:  %7 = FEqualInst (:boolean) %6: number, 0: number
 // CHECK-NEXT:       CondBranchInst %7: boolean, %BB1, %BB2

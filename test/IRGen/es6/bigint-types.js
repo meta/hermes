@@ -68,30 +68,30 @@ function neg() {
 // CHKIR-NEXT:       DeclareGlobalVarInst "xor": string
 // CHKIR-NEXT:        DeclareGlobalVarInst "not": string
 // CHKIR-NEXT:        DeclareGlobalVarInst "neg": string
-// CHKIR-NEXT:  %12 = CreateFunctionInst (:object) empty: any, empty: any, %add(): functionCode
-// CHKIR-NEXT:        StorePropertyLooseInst %12: object, globalObject: object, "add": string
-// CHKIR-NEXT:  %14 = CreateFunctionInst (:object) empty: any, empty: any, %shl(): functionCode
-// CHKIR-NEXT:        StorePropertyLooseInst %14: object, globalObject: object, "shl": string
-// CHKIR-NEXT:  %16 = CreateFunctionInst (:object) empty: any, empty: any, %asr(): functionCode
-// CHKIR-NEXT:        StorePropertyLooseInst %16: object, globalObject: object, "asr": string
-// CHKIR-NEXT:  %18 = CreateFunctionInst (:object) empty: any, empty: any, %div(): functionCode
-// CHKIR-NEXT:        StorePropertyLooseInst %18: object, globalObject: object, "div": string
-// CHKIR-NEXT:  %20 = CreateFunctionInst (:object) empty: any, empty: any, %mul(): functionCode
-// CHKIR-NEXT:        StorePropertyLooseInst %20: object, globalObject: object, "mul": string
-// CHKIR-NEXT:  %22 = CreateFunctionInst (:object) empty: any, empty: any, %rem(): functionCode
-// CHKIR-NEXT:        StorePropertyLooseInst %22: object, globalObject: object, "rem": string
-// CHKIR-NEXT:  %24 = CreateFunctionInst (:object) empty: any, empty: any, %sub(): functionCode
-// CHKIR-NEXT:        StorePropertyLooseInst %24: object, globalObject: object, "sub": string
-// CHKIR-NEXT:  %26 = CreateFunctionInst (:object) empty: any, empty: any, %and(): functionCode
-// CHKIR-NEXT:        StorePropertyLooseInst %26: object, globalObject: object, "and": string
-// CHKIR-NEXT:  %28 = CreateFunctionInst (:object) empty: any, empty: any, %or(): functionCode
-// CHKIR-NEXT:        StorePropertyLooseInst %28: object, globalObject: object, "or": string
-// CHKIR-NEXT:  %30 = CreateFunctionInst (:object) empty: any, empty: any, %xor(): functionCode
-// CHKIR-NEXT:        StorePropertyLooseInst %30: object, globalObject: object, "xor": string
-// CHKIR-NEXT:  %32 = CreateFunctionInst (:object) empty: any, empty: any, %not(): functionCode
-// CHKIR-NEXT:        StorePropertyLooseInst %32: object, globalObject: object, "not": string
-// CHKIR-NEXT:  %34 = CreateFunctionInst (:object) empty: any, empty: any, %neg(): functionCode
-// CHKIR-NEXT:        StorePropertyLooseInst %34: object, globalObject: object, "neg": string
+// CHKIR-NEXT:  %12 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %add(): functionCode(untyped)
+// CHKIR-NEXT:        StorePropertyLooseInst %12: untypedFunction, globalObject: object, "add": string
+// CHKIR-NEXT:  %14 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %shl(): functionCode(untyped)
+// CHKIR-NEXT:        StorePropertyLooseInst %14: untypedFunction, globalObject: object, "shl": string
+// CHKIR-NEXT:  %16 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %asr(): functionCode(untyped)
+// CHKIR-NEXT:        StorePropertyLooseInst %16: untypedFunction, globalObject: object, "asr": string
+// CHKIR-NEXT:  %18 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %div(): functionCode(untyped)
+// CHKIR-NEXT:        StorePropertyLooseInst %18: untypedFunction, globalObject: object, "div": string
+// CHKIR-NEXT:  %20 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %mul(): functionCode(untyped)
+// CHKIR-NEXT:        StorePropertyLooseInst %20: untypedFunction, globalObject: object, "mul": string
+// CHKIR-NEXT:  %22 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %rem(): functionCode(untyped)
+// CHKIR-NEXT:        StorePropertyLooseInst %22: untypedFunction, globalObject: object, "rem": string
+// CHKIR-NEXT:  %24 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %sub(): functionCode(untyped)
+// CHKIR-NEXT:        StorePropertyLooseInst %24: untypedFunction, globalObject: object, "sub": string
+// CHKIR-NEXT:  %26 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %and(): functionCode(untyped)
+// CHKIR-NEXT:        StorePropertyLooseInst %26: untypedFunction, globalObject: object, "and": string
+// CHKIR-NEXT:  %28 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %or(): functionCode(untyped)
+// CHKIR-NEXT:        StorePropertyLooseInst %28: untypedFunction, globalObject: object, "or": string
+// CHKIR-NEXT:  %30 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %xor(): functionCode(untyped)
+// CHKIR-NEXT:        StorePropertyLooseInst %30: untypedFunction, globalObject: object, "xor": string
+// CHKIR-NEXT:  %32 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %not(): functionCode(untyped)
+// CHKIR-NEXT:        StorePropertyLooseInst %32: untypedFunction, globalObject: object, "not": string
+// CHKIR-NEXT:  %34 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %neg(): functionCode(untyped)
+// CHKIR-NEXT:        StorePropertyLooseInst %34: untypedFunction, globalObject: object, "neg": string
 // CHKIR-NEXT:        ReturnInst undefined: undefined
 // CHKIR-NEXT:function_end
 

@@ -34,10 +34,10 @@ var x1 = $SHBuiltin.import(100, "x", x0);
 // CHECK-NEXT:       DeclareGlobalVarInst "x0": string
 // CHECK-NEXT:       DeclareGlobalVarInst "foo": string
 // CHECK-NEXT:       DeclareGlobalVarInst "x1": string
-// CHECK-NEXT:  %3 = CreateFunctionInst (:object) empty: any, empty: any, %foo(): functionCode
-// CHECK-NEXT:       StorePropertyLooseInst %3: object, globalObject: object, "foo": string
-// CHECK-NEXT:  %5 = CreateFunctionInst (:object) empty: any, empty: any, %""(): functionCode
-// CHECK-NEXT:  %6 = CallInst (:number) %5: object, %""(): functionCode, true: boolean, empty: any, undefined: undefined, undefined: undefined, undefined: undefined, undefined: undefined
+// CHECK-NEXT:  %3 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %foo(): functionCode(untyped)
+// CHECK-NEXT:       StorePropertyLooseInst %3: untypedFunction, globalObject: object, "foo": string
+// CHECK-NEXT:  %5 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %""(): functionCode(untyped)
+// CHECK-NEXT:  %6 = CallInst (:number) %5: untypedFunction, %""(): functionCode(untyped), true: boolean, empty: any, undefined: undefined, undefined: undefined, undefined: undefined, undefined: undefined
 // CHECK-NEXT:       StorePropertyLooseInst 7: number, globalObject: object, "x0": string
 // CHECK-NEXT:  %8 = LoadPropertyInst (:any) globalObject: object, "x0": string
 // CHECK-NEXT:       StorePropertyLooseInst %8: any, globalObject: object, "x1": string

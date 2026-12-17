@@ -22,12 +22,12 @@ function foo(x) {
 // CHECK-NEXT:  {r1}      %0 = CreateScopeInst (:environment) %VS0: any, empty: any
 // CHECK-NEXT:  {r0}      %1 = DeclareGlobalVarInst "sink": string
 // CHECK-NEXT:  {r0}      %2 = DeclareGlobalVarInst "foo": string
-// CHECK-NEXT:  {r2}      %3 = CreateFunctionInst (:object) {r1} %0: environment, %VS0: any, %sink(): functionCode
+// CHECK-NEXT:  {r2}      %3 = CreateFunctionInst (:untypedFunction) {r1} %0: environment, %VS0: any, %sink(): functionCode(untyped)
 // CHECK-NEXT:  {r3}      %4 = LIRGetGlobalObjectInst (:object)
-// CHECK-NEXT:  {r0}      %5 = StorePropertyLooseInst {r2} %3: object, {r3} %4: object, "sink": string
-// CHECK-NEXT:  {r1}      %6 = CreateFunctionInst (:object) {r1} %0: environment, %VS0: any, %foo(): functionCode
+// CHECK-NEXT:  {r0}      %5 = StorePropertyLooseInst {r2} %3: untypedFunction, {r3} %4: object, "sink": string
+// CHECK-NEXT:  {r1}      %6 = CreateFunctionInst (:untypedFunction) {r1} %0: environment, %VS0: any, %foo(): functionCode(untyped)
 // CHECK-NEXT:  {r2}      %7 = LIRGetGlobalObjectInst (:object)
-// CHECK-NEXT:  {r0}      %8 = StorePropertyLooseInst {r1} %6: object, {r2} %7: object, "foo": string
+// CHECK-NEXT:  {r0}      %8 = StorePropertyLooseInst {r1} %6: untypedFunction, {r2} %7: object, "foo": string
 // CHECK-NEXT:  {r1}      %9 = AllocStackInst (:any) $?anon_0_ret: any
 // CHECK-NEXT:  {r2}     %10 = LIRLoadConstInst (:undefined) undefined: undefined
 // CHECK-NEXT:  {r0}     %11 = StoreStackInst {r2} %10: undefined, {r1} %9: any

@@ -220,12 +220,66 @@ static SMRange getFunctionRange(
   return functionNode->getSourceRange();
 }
 
+void ESTreeIRGen::setFunctionSignature(Function *F, Type sig) {
+  TypeContext &tc = getTypeContext();
+  F->setType(tc.createFunctionCode(sig));
+  F->setReturnType(tc.getFunctionReturn(sig));
+}
+
+/// \return the Function type \p sig with its return type replaced by \p ret
+/// and its async and generator flags by \p isAsync and \p isGenerator.
+static Type replaceFunctionReturn(
+    TypeContext &tc,
+    Type sig,
+    Type ret,
+    bool isAsync,
+    bool isGenerator) {
+  llvh::ArrayRef<FunctionParam> sigParams = tc.getFunctionParams(sig);
+  llvh::SmallVector<FunctionParam, 4> params(
+      sigParams.begin(), sigParams.end());
+  return tc.createFunction(
+      ret,
+      tc.getFunctionThis(sig),
+      tc.getFunctionRest(sig),
+      params,
+      isAsync,
+      isGenerator);
+}
+
 void ESTreeIRGen::setFunctionTypeFromFlow(
     Function *F,
     ESTree::FunctionLikeNode *functionNode) {
   flow::Type *flowType = flowContext_.getNodeTypeOrAny(functionNode);
-  if (llvh::isa<flow::TypedFunctionType>(flowType->info))
-    F->setFunctionType(flowTypeToIRType(flowType));
+  if (!llvh::isa<flow::TypedFunctionType>(flowType->info))
+    return;
+  Type sig = flowTypeToIRType(flowType);
+  TypeContext &tc = getTypeContext();
+  if (F->isInnerGenerator()) {
+    // The inner function of a generator or async function receives the outer
+    // function's `this` and arguments, and `.return(v)` can complete it with
+    // any value.
+    sig = replaceFunctionReturn(
+        tc,
+        sig,
+        Type::createAnyType(),
+        /* isAsync */ false,
+        /* isGenerator */ false);
+  } else if (
+      curFunction()->hasLegacyClassContext() &&
+      functionNode->getSemInfo()->constructorKind !=
+          sema::FunctionInfo::ConstructorKind::None) {
+    // The function inherits the legacy class context, so the legacy class
+    // lowering compiles it as a constructor that returns the object it
+    // constructs (emitFunctionEpilogue, genReturnStatement). A constructor is
+    // never async or a generator.
+    sig = replaceFunctionReturn(
+        tc,
+        sig,
+        Type::createObject(),
+        /* isAsync */ false,
+        /* isGenerator */ false);
+  }
+  setFunctionSignature(F, sig);
 }
 
 NormalFunction *ESTreeIRGen::genCapturingFunction(
@@ -245,10 +299,7 @@ NormalFunction *ESTreeIRGen::genCapturingFunction(
   if (llvh::isa<flow::TypedFunctionType>(
           flowContext_.getNodeTypeOrAny(functionNode)->info)) {
     newFunc->getAttributesRef(Mod).typed = true;
-    // The body of an async arrow is not a closure (CreateGeneratorInst
-    // creates it); the closure is the outer function's (genAsyncFunction).
-    if (functionKind != Function::DefinitionKind::GeneratorInnerArrow)
-      setFunctionTypeFromFlow(newFunc, functionNode);
+    setFunctionTypeFromFlow(newFunc, functionNode);
   }
 
   if (auto *body = ESTree::getBlockStatement(functionNode);
@@ -345,11 +396,7 @@ NormalFunction *ESTreeIRGen::genBasicFunction(
   if (llvh::isa<flow::TypedFunctionType>(
           flowContext_.getNodeTypeOrAny(functionNode)->info)) {
     newFunction->getAttributesRef(Mod).typed = true;
-    // The inner function of a generator or async function is not a closure
-    // (CreateGeneratorInst creates it); the closure is the outer function's
-    // (genGeneratorFunction, genAsyncFunction).
-    if (!isGeneratorInnerFunction)
-      setFunctionTypeFromFlow(newFunction, functionNode);
+    setFunctionTypeFromFlow(newFunction, functionNode);
   }
 
   if (body->isLazyFunctionBody) {
@@ -799,17 +846,13 @@ void ESTreeIRGen::emitFunctionPrologue(
   // Always create the "this" parameter. It needs to be created before we
   // initialized the ES5 capture state.
   JSDynamicParam *thisParam = Builder.createJSThisParam(newFunc);
-  if (flow::TypedFunctionType *ftype = llvh::dyn_cast<flow::TypedFunctionType>(
-          flowContext_.getNodeTypeOrAny(funcNode)->info);
-      ftype && ftype->getThisParam()) {
-    thisParam->setType(flowTypeToIRType(ftype->getThisParam()));
+  TypeContext &tc = getTypeContext();
+  llvh::Optional<Type> sig = tc.getFunctionCodeSignature(newFunc->getType());
+  if (sig && !tc.isNoType(tc.getFunctionThis(*sig))) {
+    thisParam->setType(tc.getFunctionThis(*sig));
   } else if (
-      flow::ClassType *classInfo = curFunction()->typedClassContext.type) {
-    // Field initializers have no FunctionLikeNode, but the 'this' type is
-    // derived from the class. The static initializer's 'this' is the class
-    // constructor object rather than an instance, but both lower to the same
-    // IR type, so the class is usable for either.
-    thisParam->setType(flowTypeToIRType(classInfo));
+      llvh::Optional<Type> classThis = typedClassMethodThisType(funcNode)) {
+    thisParam->setType(*classThis);
   }
 
   // Save the "this" parameter. We will delete it later if unused.
@@ -1263,7 +1306,29 @@ void ESTreeIRGen::emitFunctionEpilogue(Value *returnValue) {
   onCompiledFunction(curFunction()->function);
 }
 
-Function *ESTreeIRGen::genFieldInitFunction(bool staticElements) {
+llvh::Optional<Type> ESTreeIRGen::typedClassMethodThisType(
+    ESTree::FunctionLikeNode *funcNode) {
+  const TypedClassContext &typedClassContext = curFunction()->typedClassContext;
+  ESTree::ClassDeclarationNode *classNode = typedClassContext.node;
+  if (!funcNode || !classNode)
+    return llvh::None;
+  for (ESTree::Node &member :
+       llvh::cast<ESTree::ClassBodyNode>(classNode->_body)->_body) {
+    auto *method = llvh::dyn_cast<ESTree::MethodDefinitionNode>(&member);
+    if (!method || method->_value != funcNode)
+      continue;
+    if (!method->_static)
+      return flowTypeToIRType(typedClassContext.type);
+    sema::Decl *classDecl =
+        getIDDecl(llvh::cast<ESTree::IdentifierNode>(classNode->_id));
+    return flowTypeToIRType(flowContext_.findDeclType(classDecl));
+  }
+  return llvh::None;
+}
+
+Function *ESTreeIRGen::genFieldInitFunction(
+    bool staticElements,
+    Type thisType) {
   const auto &typedClassContext = curFunction()->typedClassContext;
   ESTree::ClassDeclarationNode *classNode = typedClassContext.node;
   auto *classDecoration =
@@ -1291,6 +1356,15 @@ Function *ESTreeIRGen::genFieldInitFunction(bool staticElements) {
           .str(),
       Function::DefinitionKind::ES5Function,
       true /*strictMode*/));
+  setFunctionSignature(
+      initFunc,
+      getTypeContext().createFunction(
+          Type::createUndefined(),
+          thisType,
+          Type::createNoType(),
+          {},
+          /* isAsync */ false,
+          /* isGenerator */ false));
 
   auto compileFunc = [this,
                       initFunc,
@@ -1360,19 +1434,19 @@ Function *ESTreeIRGen::genFieldInitFunction(bool staticElements) {
     }
 
     emitFunctionEpilogue(Builder.getLiteralUndefined());
-    initFunc->setReturnType(Type::createUndefined());
   };
   enqueueCompilation(classNode, extraKey, initFunc, compileFunc);
   return initFunc;
 }
 
 void ESTreeIRGen::emitCreateTypedFieldInitFunction() {
-  Function *initFunc = genFieldInitFunction(/* staticElements */ false);
+  auto *classType = curFunction()->typedClassContext.type;
+  Function *initFunc = genFieldInitFunction(
+      /* staticElements */ false, flowTypeToIRType(classType));
   if (initFunc == nullptr) {
     return;
   }
 
-  auto *classType = curFunction()->typedClassContext.type;
   ClassFieldInitInfo &classInfo = classFieldInitInfo_[classType];
 
   classInfo.fieldInitFunction = initFunc;

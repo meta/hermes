@@ -20,7 +20,7 @@ function baz(x: number): void {
 
 // CHECK:scope %VS1 [x: any]
 
-// CHECK:function baz(x: number): any [typed]
+// CHECK:function baz(x: number): undefined [typed]
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
 // CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS1: any, %0: environment

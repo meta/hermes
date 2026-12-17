@@ -54,54 +54,54 @@ function load_store_multiple_test() {
 // CHECK-NEXT:       DeclareGlobalVarInst "ctor_test": string
 // CHECK-NEXT:       DeclareGlobalVarInst "load_store_test": string
 // CHECK-NEXT:       DeclareGlobalVarInst "load_store_multiple_test": string
-// CHECK-NEXT:  %4 = CreateFunctionInst (:object) empty: any, empty: any, %fuzz(): functionCode
-// CHECK-NEXT:       StorePropertyStrictInst %4: object, globalObject: object, "fuzz": string
-// CHECK-NEXT:  %6 = CreateFunctionInst (:object) empty: any, empty: any, %ctor_test(): functionCode
-// CHECK-NEXT:       StorePropertyStrictInst %6: object, globalObject: object, "ctor_test": string
-// CHECK-NEXT:  %8 = CreateFunctionInst (:object) empty: any, empty: any, %load_store_test(): functionCode
-// CHECK-NEXT:       StorePropertyStrictInst %8: object, globalObject: object, "load_store_test": string
-// CHECK-NEXT:  %10 = CreateFunctionInst (:object) empty: any, empty: any, %load_store_multiple_test(): functionCode
-// CHECK-NEXT:        StorePropertyStrictInst %10: object, globalObject: object, "load_store_multiple_test": string
+// CHECK-NEXT:  %4 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %fuzz(): functionCode(untyped)
+// CHECK-NEXT:       StorePropertyStrictInst %4: untypedFunction, globalObject: object, "fuzz": string
+// CHECK-NEXT:  %6 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %ctor_test(): functionCode(untyped)
+// CHECK-NEXT:       StorePropertyStrictInst %6: untypedFunction, globalObject: object, "ctor_test": string
+// CHECK-NEXT:  %8 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %load_store_test(): functionCode(untyped)
+// CHECK-NEXT:       StorePropertyStrictInst %8: untypedFunction, globalObject: object, "load_store_test": string
+// CHECK-NEXT:  %10 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %load_store_multiple_test(): functionCode(untyped)
+// CHECK-NEXT:        StorePropertyStrictInst %10: untypedFunction, globalObject: object, "load_store_multiple_test": string
 // CHECK-NEXT:        ReturnInst "use strict": string
 // CHECK-NEXT:function_end
 
 // CHECK:function fuzz(): number
 // CHECK-NEXT:%BB0:
-// CHECK-NEXT:  %0 = CreateFunctionInst (:object) empty: any, empty: any, %foo(): functionCode
-// CHECK-NEXT:  %1 = CallInst (:number) %0: object, %foo(): functionCode, true: boolean, empty: any, undefined: undefined, 0: number, 12: number
+// CHECK-NEXT:  %0 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %foo(): functionCode(untyped)
+// CHECK-NEXT:  %1 = CallInst (:number) %0: untypedFunction, %foo(): functionCode(untyped), true: boolean, empty: any, undefined: undefined, 0: number, 12: number
 // CHECK-NEXT:       ReturnInst 12: number
 // CHECK-NEXT:function_end
 
 // CHECK:function ctor_test(): object
 // CHECK-NEXT:%BB0:
-// CHECK-NEXT:  %0 = CreateFunctionInst (:object) empty: any, empty: any, %"foo 1#"(): functionCode
-// CHECK-NEXT:  %1 = LoadPropertyInst (:any) %0: object, "prototype": string
+// CHECK-NEXT:  %0 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %"foo 1#"(): functionCode(untyped)
+// CHECK-NEXT:  %1 = LoadPropertyInst (:any) %0: untypedFunction, "prototype": string
 // CHECK-NEXT:  %2 = AllocObjectLiteralInst (:object) %1: any
-// CHECK-NEXT:  %3 = CallInst (:any) %0: object, %"foo 1#"(): functionCode, true: boolean, empty: any, undefined: undefined, %2: object, 12: number
+// CHECK-NEXT:  %3 = CallInst (:any) %0: untypedFunction, %"foo 1#"(): functionCode(untyped), true: boolean, empty: any, undefined: undefined, %2: object, 12: number
 // CHECK-NEXT:       ReturnInst %2: object
 // CHECK-NEXT:function_end
 
-// CHECK:scope %VS0 [k: object]
+// CHECK:scope %VS0 [k: untypedFunction]
 
 // CHECK:function load_store_test(): number
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = CreateScopeInst (:environment) %VS0: any, empty: any
-// CHECK-NEXT:  %1 = CreateFunctionInst (:object) %0: environment, %VS0: any, %ping(): functionCode
-// CHECK-NEXT:  %2 = CreateFunctionInst (:object) empty: any, empty: any, %k(): functionCode
-// CHECK-NEXT:       StoreFrameInst %0: environment, %2: object, [%VS0.k]: object
-// CHECK-NEXT:  %4 = CallInst (:number) %1: object, %ping(): functionCode, true: boolean, %0: environment, undefined: undefined, 0: number
+// CHECK-NEXT:  %1 = CreateFunctionInst (:untypedFunction) %0: environment, %VS0: any, %ping(): functionCode(untyped)
+// CHECK-NEXT:  %2 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %k(): functionCode(untyped)
+// CHECK-NEXT:       StoreFrameInst %0: environment, %2: untypedFunction, [%VS0.k]: untypedFunction
+// CHECK-NEXT:  %4 = CallInst (:number) %1: untypedFunction, %ping(): functionCode(untyped), true: boolean, %0: environment, undefined: undefined, 0: number
 // CHECK-NEXT:       ReturnInst 123: number
 // CHECK-NEXT:function_end
 
-// CHECK:scope %VS1 [foo: object]
+// CHECK:scope %VS1 [foo: untypedFunction]
 
 // CHECK:function load_store_multiple_test(): number
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = CreateScopeInst (:environment) %VS1: any, empty: any
-// CHECK-NEXT:  %1 = CreateFunctionInst (:object) empty: any, empty: any, %"foo 2#"(): functionCode
-// CHECK-NEXT:       StoreFrameInst %0: environment, %1: object, [%VS1.foo]: object
-// CHECK-NEXT:  %3 = CreateFunctionInst (:object) %0: environment, %VS1: any, %bar(): functionCode
-// CHECK-NEXT:  %4 = CallInst (:number) %3: object, %bar(): functionCode, true: boolean, %0: environment, undefined: undefined, 0: number
+// CHECK-NEXT:  %1 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %"foo 2#"(): functionCode(untyped)
+// CHECK-NEXT:       StoreFrameInst %0: environment, %1: untypedFunction, [%VS1.foo]: untypedFunction
+// CHECK-NEXT:  %3 = CreateFunctionInst (:untypedFunction) %0: environment, %VS1: any, %bar(): functionCode(untyped)
+// CHECK-NEXT:  %4 = CallInst (:number) %3: untypedFunction, %bar(): functionCode(untyped), true: boolean, %0: environment, undefined: undefined, 0: number
 // CHECK-NEXT:       ReturnInst %4: number
 // CHECK-NEXT:function_end
 
@@ -119,8 +119,8 @@ function load_store_multiple_test() {
 // CHECK:function ping(): number [allCallsitesKnownInStrictMode]
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
-// CHECK-NEXT:  %1 = LoadFrameInst (:object) %0: environment, [%VS0.k]: object
-// CHECK-NEXT:  %2 = CallInst (:number) %1: object, %k(): functionCode, true: boolean, empty: any, undefined: undefined, 0: number, 123: number
+// CHECK-NEXT:  %1 = LoadFrameInst (:untypedFunction) %0: environment, [%VS0.k]: untypedFunction
+// CHECK-NEXT:  %2 = CallInst (:number) %1: untypedFunction, %k(): functionCode(untyped), true: boolean, empty: any, undefined: undefined, 0: number, 123: number
 // CHECK-NEXT:       ReturnInst 123: number
 // CHECK-NEXT:function_end
 
@@ -138,9 +138,9 @@ function load_store_multiple_test() {
 // CHECK:function bar(): number [allCallsitesKnownInStrictMode]
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS1: any, %parentScope: environment
-// CHECK-NEXT:  %1 = LoadFrameInst (:object) %0: environment, [%VS1.foo]: object
-// CHECK-NEXT:  %2 = CallInst (:number) %1: object, %"foo 2#"(): functionCode, true: boolean, empty: any, undefined: undefined, 0: number, true: boolean, 7: number
-// CHECK-NEXT:  %3 = CallInst (:number) %1: object, %"foo 2#"(): functionCode, true: boolean, empty: any, undefined: undefined, 0: number, true: boolean, 8: number
+// CHECK-NEXT:  %1 = LoadFrameInst (:untypedFunction) %0: environment, [%VS1.foo]: untypedFunction
+// CHECK-NEXT:  %2 = CallInst (:number) %1: untypedFunction, %"foo 2#"(): functionCode(untyped), true: boolean, empty: any, undefined: undefined, 0: number, true: boolean, 7: number
+// CHECK-NEXT:  %3 = CallInst (:number) %1: untypedFunction, %"foo 2#"(): functionCode(untyped), true: boolean, empty: any, undefined: undefined, 0: number, true: boolean, 8: number
 // CHECK-NEXT:  %4 = BinaryAddInst (:number) %2: number, %3: number
 // CHECK-NEXT:       ReturnInst %4: number
 // CHECK-NEXT:function_end

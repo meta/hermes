@@ -44,16 +44,16 @@ function f5(o) {
 // CHECK-NEXT:       DeclareGlobalVarInst "f3": string
 // CHECK-NEXT:       DeclareGlobalVarInst "f4": string
 // CHECK-NEXT:       DeclareGlobalVarInst "f5": string
-// CHECK-NEXT:  %6 = CreateFunctionInst (:object) %0: environment, %VS0: any, %f1(): functionCode
-// CHECK-NEXT:       StorePropertyLooseInst %6: object, globalObject: object, "f1": string
-// CHECK-NEXT:  %8 = CreateFunctionInst (:object) %0: environment, %VS0: any, %f2(): functionCode
-// CHECK-NEXT:       StorePropertyLooseInst %8: object, globalObject: object, "f2": string
-// CHECK-NEXT:  %10 = CreateFunctionInst (:object) %0: environment, %VS0: any, %f3(): functionCode
-// CHECK-NEXT:        StorePropertyLooseInst %10: object, globalObject: object, "f3": string
-// CHECK-NEXT:  %12 = CreateFunctionInst (:object) %0: environment, %VS0: any, %f4(): functionCode
-// CHECK-NEXT:        StorePropertyLooseInst %12: object, globalObject: object, "f4": string
-// CHECK-NEXT:  %14 = CreateFunctionInst (:object) %0: environment, %VS0: any, %f5(): functionCode
-// CHECK-NEXT:        StorePropertyLooseInst %14: object, globalObject: object, "f5": string
+// CHECK-NEXT:  %6 = CreateFunctionInst (:untypedFunction) %0: environment, %VS0: any, %f1(): functionCode(untyped)
+// CHECK-NEXT:       StorePropertyLooseInst %6: untypedFunction, globalObject: object, "f1": string
+// CHECK-NEXT:  %8 = CreateFunctionInst (:untypedFunction) %0: environment, %VS0: any, %f2(): functionCode(untyped)
+// CHECK-NEXT:       StorePropertyLooseInst %8: untypedFunction, globalObject: object, "f2": string
+// CHECK-NEXT:  %10 = CreateFunctionInst (:untypedFunction) %0: environment, %VS0: any, %f3(): functionCode(untyped)
+// CHECK-NEXT:        StorePropertyLooseInst %10: untypedFunction, globalObject: object, "f3": string
+// CHECK-NEXT:  %12 = CreateFunctionInst (:untypedFunction) %0: environment, %VS0: any, %f4(): functionCode(untyped)
+// CHECK-NEXT:        StorePropertyLooseInst %12: untypedFunction, globalObject: object, "f4": string
+// CHECK-NEXT:  %14 = CreateFunctionInst (:untypedFunction) %0: environment, %VS0: any, %f5(): functionCode(untyped)
+// CHECK-NEXT:        StorePropertyLooseInst %14: untypedFunction, globalObject: object, "f5": string
 // CHECK-NEXT:  %16 = AllocStackInst (:any) $?anon_0_ret: any
 // CHECK-NEXT:        StoreStackInst undefined: undefined, %16: any
 // CHECK-NEXT:  %18 = LoadStackInst (:any) %16: any

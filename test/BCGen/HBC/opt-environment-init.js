@@ -31,14 +31,14 @@ function foo(o) {
 // CHECK:function global(): undefined
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:       DeclareGlobalVarInst "foo": string
-// CHECK-NEXT:  %1 = CreateFunctionInst (:object) empty: any, empty: any, %foo(): functionCode
-// CHECK-NEXT:       StorePropertyLooseInst %1: object, globalObject: object, "foo": string
+// CHECK-NEXT:  %1 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %foo(): functionCode(untyped)
+// CHECK-NEXT:       StorePropertyLooseInst %1: untypedFunction, globalObject: object, "foo": string
 // CHECK-NEXT:       ReturnInst undefined: undefined
 // CHECK-NEXT:function_end
 
 // CHECK:scope %VS0 [cnt: number, flag: undefined|boolean, flag1: undefined|number, flag2: undefined|number]
 
-// CHECK:function foo(o: any): object
+// CHECK:function foo(o: any): untypedFunction
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = CreateScopeInst (:environment) %VS0: any, empty: any
 // CHECK-NEXT:  %1 = LoadParamInst (:any) %o: any
@@ -48,8 +48,8 @@ function foo(o) {
 // CHECK-NEXT:       StoreFrameInst %0: environment, 0: number, [%VS0.cnt]: number
 // CHECK-NEXT:  %6 = CallInst (:any) %1: any, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined
 // CHECK-NEXT:       StoreFrameInst %0: environment, undefined: undefined, [%VS0.flag2]: undefined|number
-// CHECK-NEXT:  %8 = CreateFunctionInst (:object) %0: environment, %VS0: any, %""(): functionCode
-// CHECK-NEXT:       ReturnInst %8: object
+// CHECK-NEXT:  %8 = CreateFunctionInst (:untypedFunction) %0: environment, %VS0: any, %""(): functionCode(untyped)
+// CHECK-NEXT:       ReturnInst %8: untypedFunction
 // CHECK-NEXT:function_end
 
 // CHECK:function ""(): number
@@ -87,14 +87,14 @@ function foo(o) {
 // CHKLIR-NEXT:       DeclareGlobalVarInst "foo": string
 // CHKLIR-NEXT:  %1 = LIRGetGlobalObjectInst (:object)
 // CHKLIR-NEXT:  %2 = LIRLoadConstInst (:undefined) undefined: undefined
-// CHKLIR-NEXT:  %3 = CreateFunctionInst (:object) %2: undefined, empty: any, %foo(): functionCode
-// CHKLIR-NEXT:       StorePropertyLooseInst %3: object, %1: object, "foo": string
+// CHKLIR-NEXT:  %3 = CreateFunctionInst (:untypedFunction) %2: undefined, empty: any, %foo(): functionCode(untyped)
+// CHKLIR-NEXT:       StorePropertyLooseInst %3: untypedFunction, %1: object, "foo": string
 // CHKLIR-NEXT:       ReturnInst %2: undefined
 // CHKLIR-NEXT:function_end
 
 // CHKLIR:scope %VS0 [cnt: number, flag: undefined|boolean, flag1: undefined|number, flag2: undefined|number]
 
-// CHKLIR:function foo(o: any): object
+// CHKLIR:function foo(o: any): untypedFunction
 // CHKLIR-NEXT:%BB0:
 // CHKLIR-NEXT:  %0 = HBCCreateFunctionEnvironmentInst (:environment) %VS0: any, %parentScope: environment
 // CHKLIR-NEXT:  %1 = LIRLoadConstInst (:number) 0: number
@@ -103,8 +103,8 @@ function foo(o) {
 // CHKLIR-NEXT:  %4 = LoadParamInst (:any) %o: any
 // CHKLIR-NEXT:  %5 = HBCCallNInst (:any) %4: any, empty: any, false: boolean, empty: any, undefined: undefined, %3: undefined
 // CHKLIR-NEXT:       StoreFrameInst %0: environment, %3: undefined, [%VS0.flag2]: undefined|number
-// CHKLIR-NEXT:  %7 = CreateFunctionInst (:object) %0: environment, %VS0: any, %""(): functionCode
-// CHKLIR-NEXT:       ReturnInst %7: object
+// CHKLIR-NEXT:  %7 = CreateFunctionInst (:untypedFunction) %0: environment, %VS0: any, %""(): functionCode(untyped)
+// CHKLIR-NEXT:       ReturnInst %7: untypedFunction
 // CHKLIR-NEXT:function_end
 
 // CHKLIR:function ""(): number

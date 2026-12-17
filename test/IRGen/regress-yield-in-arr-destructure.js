@@ -22,8 +22,8 @@ function* g(arr) {
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = CreateScopeInst (:environment) %VS0: any, empty: any
 // CHECK-NEXT:       DeclareGlobalVarInst "g": string
-// CHECK-NEXT:  %2 = CreateFunctionInst (:object) %0: environment, %VS0: any, %g(): functionCode
-// CHECK-NEXT:       StorePropertyLooseInst %2: object, globalObject: object, "g": string
+// CHECK-NEXT:  %2 = CreateFunctionInst (:untypedFunction(generator)) %0: environment, %VS0: any, %g(): functionCode(untyped)
+// CHECK-NEXT:       StorePropertyLooseInst %2: untypedFunction(generator), globalObject: object, "g": string
 // CHECK-NEXT:  %4 = AllocStackInst (:any) $?anon_0_ret: any
 // CHECK-NEXT:       StoreStackInst undefined: undefined, %4: any
 // CHECK-NEXT:  %6 = LoadStackInst (:any) %4: any
@@ -34,7 +34,7 @@ function* g(arr) {
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
 // CHECK-NEXT:  %1 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
-// CHECK-NEXT:  %2 = CreateGeneratorInst (:object) %1: environment, %VS0: any, %"g 1#"(): functionCode
+// CHECK-NEXT:  %2 = CreateGeneratorInst (:object) %1: environment, %VS0: any, %"g 1#"(): functionCode(untyped)
 // CHECK-NEXT:       ReturnInst %2: object
 // CHECK-NEXT:function_end
 

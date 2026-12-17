@@ -24,8 +24,8 @@ function main(x, y, z) {
 // CHECK-NEXT:                 DeclareGlobalVarInst "main": string
 // CHECK-NEXT:  {r1}      %1 = LIRGetGlobalObjectInst (:object)
 // CHECK-NEXT:  {np0}     %2 = LIRLoadConstInst (:undefined) undefined: undefined
-// CHECK-NEXT:  {r0}      %3 = CreateFunctionInst (:object) {np0} %2: undefined, empty: any, %main(): functionCode
-// CHECK-NEXT:                 StorePropertyLooseInst {r0} %3: object, {r1} %1: object, "main": string
+// CHECK-NEXT:  {r0}      %3 = CreateFunctionInst (:untypedFunction) {np0} %2: undefined, empty: any, %main(): functionCode(untyped)
+// CHECK-NEXT:                 StorePropertyLooseInst {r0} %3: untypedFunction, {r1} %1: object, "main": string
 // CHECK-NEXT:                 ReturnInst {np0} %2: undefined
 // CHECK-NEXT:function_end
 

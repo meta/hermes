@@ -58,16 +58,16 @@ function accessorObjectLiteral(func) {
 // IRGEN-NEXT:       DeclareGlobalVarInst "accessorObjectLiteral": string
 // IRGEN-NEXT:  %5 = LIRGetGlobalObjectInst (:object)
 // IRGEN-NEXT:  %6 = LIRLoadConstInst (:undefined) undefined: undefined
-// IRGEN-NEXT:  %7 = CreateFunctionInst (:object) %6: undefined, empty: any, %emitAllocObjectLiteral(): functionCode
-// IRGEN-NEXT:       StorePropertyLooseInst %7: object, %5: object, "emitAllocObjectLiteral": string
-// IRGEN-NEXT:  %9 = CreateFunctionInst (:object) %6: undefined, empty: any, %nestedAllocObjectLiteral(): functionCode
-// IRGEN-NEXT:        StorePropertyLooseInst %9: object, %5: object, "nestedAllocObjectLiteral": string
-// IRGEN-NEXT:  %11 = CreateFunctionInst (:object) %6: undefined, empty: any, %numericPlaceholder(): functionCode
-// IRGEN-NEXT:        StorePropertyLooseInst %11: object, %5: object, "numericPlaceholder": string
-// IRGEN-NEXT:  %13 = CreateFunctionInst (:object) %6: undefined, empty: any, %estimateBestNumElement(): functionCode
-// IRGEN-NEXT:        StorePropertyLooseInst %13: object, %5: object, "estimateBestNumElement": string
-// IRGEN-NEXT:  %15 = CreateFunctionInst (:object) %6: undefined, empty: any, %accessorObjectLiteral(): functionCode
-// IRGEN-NEXT:        StorePropertyLooseInst %15: object, %5: object, "accessorObjectLiteral": string
+// IRGEN-NEXT:  %7 = CreateFunctionInst (:untypedFunction) %6: undefined, empty: any, %emitAllocObjectLiteral(): functionCode(untyped)
+// IRGEN-NEXT:       StorePropertyLooseInst %7: untypedFunction, %5: object, "emitAllocObjectLiteral": string
+// IRGEN-NEXT:  %9 = CreateFunctionInst (:untypedFunction) %6: undefined, empty: any, %nestedAllocObjectLiteral(): functionCode(untyped)
+// IRGEN-NEXT:        StorePropertyLooseInst %9: untypedFunction, %5: object, "nestedAllocObjectLiteral": string
+// IRGEN-NEXT:  %11 = CreateFunctionInst (:untypedFunction) %6: undefined, empty: any, %numericPlaceholder(): functionCode(untyped)
+// IRGEN-NEXT:        StorePropertyLooseInst %11: untypedFunction, %5: object, "numericPlaceholder": string
+// IRGEN-NEXT:  %13 = CreateFunctionInst (:untypedFunction) %6: undefined, empty: any, %estimateBestNumElement(): functionCode(untyped)
+// IRGEN-NEXT:        StorePropertyLooseInst %13: untypedFunction, %5: object, "estimateBestNumElement": string
+// IRGEN-NEXT:  %15 = CreateFunctionInst (:untypedFunction) %6: undefined, empty: any, %accessorObjectLiteral(): functionCode(untyped)
+// IRGEN-NEXT:        StorePropertyLooseInst %15: untypedFunction, %5: object, "accessorObjectLiteral": string
 // IRGEN-NEXT:        ReturnInst %6: undefined
 // IRGEN-NEXT:function_end
 
@@ -104,8 +104,8 @@ function accessorObjectLiteral(func) {
 // IRGEN-NEXT:  %0 = LIRAllocObjectFromBufferInst (:object) empty: any, "a": string, 10: number, "b": string, "test-str": string
 // IRGEN-NEXT:  %1 = LIRLoadConstInst (:string) "c": string
 // IRGEN-NEXT:  %2 = LIRLoadConstInst (:undefined) undefined: undefined
-// IRGEN-NEXT:  %3 = CreateFunctionInst (:object) %2: undefined, empty: any, %"get c"(): functionCode
-// IRGEN-NEXT:       DefineOwnGetterSetterInst %3: object, %2: undefined, %0: object, %1: string, true: boolean
+// IRGEN-NEXT:  %3 = CreateFunctionInst (:untypedFunction) %2: undefined, empty: any, %"get c"(): functionCode(untyped)
+// IRGEN-NEXT:       DefineOwnGetterSetterInst %3: untypedFunction, %2: undefined, %0: object, %1: string, true: boolean
 // IRGEN-NEXT:  %5 = LIRLoadConstInst (:null) null: null
 // IRGEN-NEXT:       DefineOwnPropertyInst %5: null, %0: object, "d": string, true: boolean
 // IRGEN-NEXT:       ReturnInst %0: object

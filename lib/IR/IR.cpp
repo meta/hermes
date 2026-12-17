@@ -24,6 +24,17 @@
 
 namespace hermes {
 
+#ifndef NDEBUG
+void assertValidFunctionCodeType(const Value *V, Type type) {
+  if (auto *F = llvh::dyn_cast<Function>(V)) {
+    assert(
+        F->getParent()->getTypeContext().getKind(type) ==
+            TypeKind::FunctionCode &&
+        "Functions cannot have non-functionCode types");
+  }
+}
+#endif
+
 // Make sure the ValueKinds.def tree is consistent with the class hierarchy.
 #define QUOTE(X) #X
 #define DEF_VALUE(CLASS, PARENT)                                        \
@@ -210,7 +221,7 @@ Function::Function(
       SourceRange(sourceRange),
       customDirectives_(customDirectives),
       internalName_(parent->deriveUniqueInternalName(originalName)) {
-  setType(Type::createFunctionCode());
+  setType(parent->getTypeContext().createUntypedFunctionCode());
   // Determine the type of new.target.
   newTargetParam_.setType(functionNewTargetType(definitionKind_));
   parentScopeParam_.setType(Type::createEnvironment());
@@ -238,6 +249,24 @@ Function::~Function() {
 
 bool Function::isGlobalScope() const {
   return parent_->getTopLevelFunction() == this;
+}
+
+Type Function::getFunctionType() const {
+  if (llvh::Optional<Type> t = findFunctionType())
+    return *t;
+  return parent_->getTypeContext().createUntypedFunction(
+      llvh::isa<AsyncFunction>(this), llvh::isa<GeneratorFunction>(this));
+}
+
+llvh::Optional<Type> Function::findFunctionType() const {
+  TypeContext &tc = parent_->getTypeContext();
+  if (llvh::Optional<Type> sig = tc.getFunctionCodeSignature(getType()))
+    return *sig;
+  assert(
+      tc.isUntypedFunctionCode(getType()) &&
+      "a Function has a signature or is untyped");
+  return tc.findUntypedFunction(
+      llvh::isa<AsyncFunction>(this), llvh::isa<GeneratorFunction>(this));
 }
 
 std::string Function::getDefinitionKindStr(bool isDescriptive) const {

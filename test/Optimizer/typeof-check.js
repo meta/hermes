@@ -20,8 +20,8 @@ function t(x) {
 // CHECK:function global(): undefined
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:       DeclareGlobalVarInst "t": string
-// CHECK-NEXT:  %1 = CreateFunctionInst (:object) empty: any, empty: any, %t(): functionCode
-// CHECK-NEXT:       StorePropertyLooseInst %1: object, globalObject: object, "t": string
+// CHECK-NEXT:  %1 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %t(): functionCode(untyped)
+// CHECK-NEXT:       StorePropertyLooseInst %1: untypedFunction, globalObject: object, "t": string
 // CHECK-NEXT:       ReturnInst undefined: undefined
 // CHECK-NEXT:function_end
 

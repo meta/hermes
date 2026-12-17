@@ -1091,12 +1091,8 @@ Value *ESTreeIRGen::emitCall(
       callInst->getAttributesRef(Mod).isNativeJSFunction = true;
       if (auto *typedFunc =
               llvh::dyn_cast<flow::TypedFunctionType>(baseFunctionType)) {
-        // A call to an async function returns a promise, and a call to a
-        // generator a generator object, not a value of the return type.
         callInst->setType(
-            typedFunc->callWrapsReturnType()
-                ? Type::createObject()
-                : flowTypeToIRType(typedFunc->getReturnType()));
+            getTypeContext().getFunctionReturn(flowTypeToIRType(typedFunc)));
       }
     }
     return callInst;

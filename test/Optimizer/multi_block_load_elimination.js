@@ -24,19 +24,19 @@ function outer(){
 // CHECK:function global(): undefined
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:       DeclareGlobalVarInst "outer": string
-// CHECK-NEXT:  %1 = CreateFunctionInst (:object) empty: any, empty: any, %outer(): functionCode
-// CHECK-NEXT:       StorePropertyLooseInst %1: object, globalObject: object, "outer": string
+// CHECK-NEXT:  %1 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %outer(): functionCode(untyped)
+// CHECK-NEXT:       StorePropertyLooseInst %1: untypedFunction, globalObject: object, "outer": string
 // CHECK-NEXT:       ReturnInst undefined: undefined
 // CHECK-NEXT:function_end
 
 // CHECK:scope %VS0 [x: number]
 
-// CHECK:function outer(): object
+// CHECK:function outer(): untypedFunction
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = CreateScopeInst (:environment) %VS0: any, empty: any
-// CHECK-NEXT:  %1 = CreateFunctionInst (:object) %0: environment, %VS0: any, %inner(): functionCode
+// CHECK-NEXT:  %1 = CreateFunctionInst (:untypedFunction) %0: environment, %VS0: any, %inner(): functionCode(untyped)
 // CHECK-NEXT:       StoreFrameInst %0: environment, 0: number, [%VS0.x]: number
-// CHECK-NEXT:       ReturnInst %1: object
+// CHECK-NEXT:       ReturnInst %1: untypedFunction
 // CHECK-NEXT:function_end
 
 // CHECK:function inner(a: any, b: any, c: any): number

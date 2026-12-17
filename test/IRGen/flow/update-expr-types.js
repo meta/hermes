@@ -35,7 +35,7 @@ function f6(n: number, a: any): number {
 
 // CHECK:scope %VS1 [n: any]
 
-// CHECK:function f1(n: number): any [typed]
+// CHECK:function f1(n: number): number [typed]
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
 // CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS1: any, %0: environment
@@ -50,7 +50,7 @@ function f6(n: number, a: any): number {
 
 // CHECK:scope %VS2 [n: any]
 
-// CHECK:function f2(n: number): any [typed]
+// CHECK:function f2(n: number): number [typed]
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
 // CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS2: any, %0: environment
@@ -94,7 +94,7 @@ function f6(n: number, a: any): number {
 
 // CHECK:scope %VS5 [n: any]
 
-// CHECK:function f5(n: number): any [typed]
+// CHECK:function f5(n: number): number [typed]
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
 // CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS5: any, %0: environment
@@ -110,7 +110,7 @@ function f6(n: number, a: any): number {
 
 // CHECK:scope %VS6 [n: any, a: any]
 
-// CHECK:function f6(n: number, a: any): any [typed]
+// CHECK:function f6(n: number, a: any): number [typed]
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
 // CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS6: any, %0: environment

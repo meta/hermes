@@ -36,10 +36,10 @@ function test2(p1, p2) {
 // OPT-CHECK-NEXT:%BB0:
 // OPT-CHECK-NEXT:       DeclareGlobalVarInst "foo": string
 // OPT-CHECK-NEXT:       DeclareGlobalVarInst "test2": string
-// OPT-CHECK-NEXT:  %2 = CreateFunctionInst (:object) empty: any, empty: any, %foo(): functionCode
-// OPT-CHECK-NEXT:       StorePropertyStrictInst %2: object, globalObject: object, "foo": string
-// OPT-CHECK-NEXT:  %4 = CreateFunctionInst (:object) empty: any, empty: any, %test2(): functionCode
-// OPT-CHECK-NEXT:       StorePropertyStrictInst %4: object, globalObject: object, "test2": string
+// OPT-CHECK-NEXT:  %2 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %foo(): functionCode(untyped)
+// OPT-CHECK-NEXT:       StorePropertyStrictInst %2: untypedFunction, globalObject: object, "foo": string
+// OPT-CHECK-NEXT:  %4 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %test2(): functionCode(untyped)
+// OPT-CHECK-NEXT:       StorePropertyStrictInst %4: untypedFunction, globalObject: object, "test2": string
 // OPT-CHECK-NEXT:  %6 = LoadPropertyInst (:any) globalObject: object, "foo": string
 // OPT-CHECK-NEXT:  %7 = CallInst (:any) %6: any, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined
 // OPT-CHECK-NEXT:       ReturnInst %7: any
@@ -74,10 +74,10 @@ function test2(p1, p2) {
 // CHECK-NEXT:  %0 = CreateScopeInst (:environment) %VS0: any, empty: any
 // CHECK-NEXT:       DeclareGlobalVarInst "foo": string
 // CHECK-NEXT:       DeclareGlobalVarInst "test2": string
-// CHECK-NEXT:  %3 = CreateFunctionInst (:object) %0: environment, %VS0: any, %foo(): functionCode
-// CHECK-NEXT:       StorePropertyStrictInst %3: object, globalObject: object, "foo": string
-// CHECK-NEXT:  %5 = CreateFunctionInst (:object) %0: environment, %VS0: any, %test2(): functionCode
-// CHECK-NEXT:       StorePropertyStrictInst %5: object, globalObject: object, "test2": string
+// CHECK-NEXT:  %3 = CreateFunctionInst (:untypedFunction) %0: environment, %VS0: any, %foo(): functionCode(untyped)
+// CHECK-NEXT:       StorePropertyStrictInst %3: untypedFunction, globalObject: object, "foo": string
+// CHECK-NEXT:  %5 = CreateFunctionInst (:untypedFunction) %0: environment, %VS0: any, %test2(): functionCode(untyped)
+// CHECK-NEXT:       StorePropertyStrictInst %5: untypedFunction, globalObject: object, "test2": string
 // CHECK-NEXT:  %7 = AllocStackInst (:any) $?anon_0_ret: any
 // CHECK-NEXT:       StoreStackInst undefined: undefined, %7: any
 // CHECK-NEXT:  %9 = LoadPropertyInst (:any) globalObject: object, "foo": string

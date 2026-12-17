@@ -114,6 +114,7 @@ bool isObjectKind(TypeKind k) {
     case TypeKind::Tuple:
     case TypeKind::Function:
     case TypeKind::ExactObject:
+    case TypeKind::UntypedFunction:
       return true;
     default:
       return false;
@@ -254,6 +255,8 @@ llvh::StringRef kindName(TypeKind k) {
       return "function";
     case TypeKind::ExactObject:
       return "exactObject";
+    case TypeKind::UntypedFunction:
+      return "untypedFunction";
     case TypeKind::Union:
       return "union";
   }
@@ -266,6 +269,13 @@ TypeEntry TypeEntry::createLeaf(TypeKind k) {
   TypeEntry e{};
   e.kind = k;
   e.primMask = leafKindToMask(k);
+  return e;
+}
+
+TypeEntry TypeEntry::createFunctionCode(uint32_t sigTypeId, bool isUntyped) {
+  TypeEntry e = createLeaf(TypeKind::FunctionCode);
+  e.functionCode.sigTypeId = sigTypeId;
+  e.functionCode.isUntyped = isUntyped;
   return e;
 }
 
@@ -552,6 +562,12 @@ llvh::ArrayRef<FunctionParam> TypeContext::getFunctionParams(Type t) const {
       paramArrays_.data() + fn.paramOffset, fn.paramCount);
 }
 
+Type TypeContext::getFunctionParamType(Type t, size_t i) const {
+  llvh::ArrayRef<FunctionParam> params = getFunctionParams(t);
+  assert(i < params.size() && "parameter index out of range");
+  return Type{params[i].typeId};
+}
+
 bool TypeContext::getFunctionIsAsync(Type t) const {
   assert(getKind(t) == TypeKind::Function && "not a Function");
   return entries_[t.id_].function.isAsync;
@@ -560,6 +576,72 @@ bool TypeContext::getFunctionIsAsync(Type t) const {
 bool TypeContext::getFunctionIsGenerator(Type t) const {
   assert(getKind(t) == TypeKind::Function && "not a Function");
   return entries_[t.id_].function.isGenerator;
+}
+
+Type TypeContext::createFunctionCode(Type sig) {
+  assert(getKind(sig) == TypeKind::Function && "not a Function");
+  auto it = functionCodeInternTable_.find(sig.id_);
+  if (it != functionCodeInternTable_.end())
+    return Type{it->second};
+
+  uint32_t id = entries_.size();
+  entries_.push_back(TypeEntry::createFunctionCode(sig.id_, false));
+  functionCodeInternTable_[sig.id_] = id;
+  return Type{id};
+}
+
+Type TypeContext::createUntypedFunctionCode() {
+  if (untypedFunctionCodeId_ != kNoTypeId)
+    return Type{untypedFunctionCodeId_};
+
+  untypedFunctionCodeId_ = entries_.size();
+  entries_.push_back(TypeEntry::createFunctionCode(kNoTypeId, true));
+  return Type{untypedFunctionCodeId_};
+}
+
+llvh::Optional<Type> TypeContext::getFunctionCodeSignature(Type t) const {
+  assert(getKind(t) == TypeKind::FunctionCode && "not a FunctionCode");
+  uint32_t sig = entries_[t.id_].functionCode.sigTypeId;
+  if (sig == kNoTypeId)
+    return llvh::None;
+  return Type{sig};
+}
+
+bool TypeContext::isUntypedFunctionCode(Type t) const {
+  assert(getKind(t) == TypeKind::FunctionCode && "not a FunctionCode");
+  return entries_[t.id_].functionCode.isUntyped;
+}
+
+Type TypeContext::createUntypedFunction(bool isAsync, bool isGenerator) {
+  uint32_t &id = untypedFunctionIds_[isAsync * 2 + isGenerator];
+  if (id != kNoTypeId)
+    return Type{id};
+
+  id = entries_.size();
+  TypeEntry e = TypeEntry::createLeaf(TypeKind::UntypedFunction);
+  e.untypedFunction.isAsync = isAsync;
+  e.untypedFunction.isGenerator = isGenerator;
+  entries_.push_back(e);
+  return Type{id};
+}
+
+llvh::Optional<Type> TypeContext::findUntypedFunction(
+    bool isAsync,
+    bool isGenerator) const {
+  uint32_t id = untypedFunctionIds_[isAsync * 2 + isGenerator];
+  if (id == kNoTypeId)
+    return llvh::None;
+  return Type{id};
+}
+
+bool TypeContext::getUntypedFunctionIsAsync(Type t) const {
+  assert(getKind(t) == TypeKind::UntypedFunction && "not an UntypedFunction");
+  return entries_[t.id_].untypedFunction.isAsync;
+}
+
+bool TypeContext::getUntypedFunctionIsGenerator(Type t) const {
+  assert(getKind(t) == TypeKind::UntypedFunction && "not an UntypedFunction");
+  return entries_[t.id_].untypedFunction.isGenerator;
 }
 
 bool TypeContext::isSubclass(Type a, Type b) const {
@@ -581,6 +663,10 @@ bool TypeContext::isLeafSubtypeById(uint32_t a, uint32_t b) const {
     return true;
   TypeKind ak = entries_[a].kind;
   TypeKind bk = entries_[b].kind;
+  // Every FunctionCode form is a subset of the plain one, the top of the kind,
+  // and of no other form.
+  if (ak == TypeKind::FunctionCode && bk == TypeKind::FunctionCode)
+    return b == kFunctionCodeId;
   if (isRefinedKind(ak) || isRefinedKind(bk)) {
     // Every refinement is a subtype of unrefined Object.
     if (isRefinedKind(ak) && bk == TypeKind::Object)
@@ -600,6 +686,10 @@ bool TypeContext::isLeafSubtypeById(uint32_t a, uint32_t b) const {
 bool TypeContext::areLeafTypesDisjointById(uint32_t a, uint32_t b) const {
   TypeKind ak = entries_[a].kind;
   TypeKind bk = entries_[b].kind;
+  // Code has exactly one signature (or is untyped), so distinct FunctionCode
+  // forms other than the plain one share no value.
+  if (ak == TypeKind::FunctionCode && bk == TypeKind::FunctionCode)
+    return a != b && a != kFunctionCodeId && b != kFunctionCodeId;
   if (isRefinedKind(ak) || isRefinedKind(bk)) {
     // Subtype either way => overlap.
     if (isLeafSubtypeById(a, b) || isLeafSubtypeById(b, a))
@@ -613,8 +703,9 @@ bool TypeContext::areLeafTypesDisjointById(uint32_t a, uint32_t b) const {
       TypeKind other = isRefinedKind(ak) ? bk : ak;
       return other != TypeKind::Object;
     }
-    // Two distinct structural refined types (or class vs structural):
-    // conservatively NOT disjoint (D5).
+    // Two distinct structural refined types, class vs structural, or an
+    // untyped function vs any other refined type: conservatively NOT
+    // disjoint (D5).
     return false;
   }
   return areLeafKindsDisjoint(ak, bk);
@@ -691,13 +782,8 @@ void TypeContext::printLeaf(
   }
   if (k == TypeKind::Array || k == TypeKind::Function || k == TypeKind::Tuple ||
       k == TypeKind::ExactObject) {
-    // A type already being printed closes a cycle: print a back-reference to
-    // it, counting enclosing structural types from the innermost one.
-    auto it = std::find(enclosing.rbegin(), enclosing.rend(), id);
-    if (it != enclosing.rend()) {
-      OS << '^' << (it - enclosing.rbegin()) + 1;
+    if (printBackReference(OS, id, enclosing))
       return;
-    }
     enclosing.push_back(id);
     OS << kindName(k) << '(';
     printStructuralPayload(OS, id, enclosing);
@@ -706,6 +792,78 @@ void TypeContext::printLeaf(
     return;
   }
   OS << kindName(k);
+  if (k == TypeKind::UntypedFunction) {
+    const auto &fn = entries_[id].untypedFunction;
+    if (fn.isAsync && fn.isGenerator)
+      OS << "(async generator)";
+    else if (fn.isAsync)
+      OS << "(async)";
+    else if (fn.isGenerator)
+      OS << "(generator)";
+    return;
+  }
+  if (k != TypeKind::FunctionCode)
+    return;
+  if (isUntypedFunctionCode(Type{id})) {
+    OS << "(untyped)";
+    return;
+  }
+  if (auto sig = getFunctionCodeSignature(Type{id})) {
+    OS << '(';
+    if (!printBackReference(OS, sig->id_, enclosing)) {
+      enclosing.push_back(sig->id_);
+      printSignature(OS, sig->id_, enclosing);
+      enclosing.pop_back();
+    }
+    OS << ')';
+  }
+}
+
+bool TypeContext::printBackReference(
+    llvh::raw_ostream &OS,
+    uint32_t id,
+    llvh::ArrayRef<uint32_t> enclosing) const {
+  auto it = std::find(enclosing.rbegin(), enclosing.rend(), id);
+  if (it == enclosing.rend())
+    return false;
+  OS << '^' << (it - enclosing.rbegin()) + 1;
+  return true;
+}
+
+void TypeContext::printSignature(
+    llvh::raw_ostream &OS,
+    uint32_t id,
+    llvh::SmallVectorImpl<uint32_t> &enclosing) const {
+  const auto &fn = entries_[id].function;
+  if (fn.isAsync)
+    OS << "async ";
+  if (fn.isGenerator)
+    OS << "generator ";
+  OS << '(';
+  bool first = true;
+  auto separate = [&]() {
+    if (!first)
+      OS << ", ";
+    first = false;
+  };
+  if (fn.thisTypeId != kNoTypeId) {
+    separate();
+    OS << "this: ";
+    printType(OS, fn.thisTypeId, enclosing);
+  }
+  for (const FunctionParam &param : getFunctionParams(Type{id})) {
+    separate();
+    printType(OS, param.typeId, enclosing);
+    if (param.isOptional)
+      OS << '=';
+  }
+  if (fn.restTypeId != kNoTypeId) {
+    separate();
+    OS << "...";
+    printType(OS, fn.restTypeId, enclosing);
+  }
+  OS << ") => ";
+  printType(OS, fn.returnTypeId, enclosing);
 }
 
 void TypeContext::printStructuralPayload(
@@ -718,7 +876,7 @@ void TypeContext::printStructuralPayload(
       printType(OS, entry.array.elemTypeId, enclosing);
       return;
     case TypeKind::Function:
-      printType(OS, entry.function.returnTypeId, enclosing);
+      printSignature(OS, id, enclosing);
       return;
     case TypeKind::Tuple: {
       bool first = true;
@@ -1157,7 +1315,8 @@ uint32_t TypeContext::intersectLeafTy(uint32_t a, uint32_t b) const {
     return kNoTypeId;
 
   // The leaves overlap, but neither contains the other: two distinct
-  // structural refined types, or a class and a structural refined type (D5).
+  // structural refined types, a class and a structural refined type, or an
+  // untyped function and any other refined type (D5).
   // Their exact meet is not expressible in the shallow model (D4), and NoType
   // would claim that no value has both types. Return a, which contains the
   // meet (D9). This makes the result a subtype of a but not necessarily of b.
@@ -1449,8 +1608,8 @@ TypeContext::TypeContext() {
   entries_.push_back(TypeEntry::createLeaf(TypeKind::PrivateName));
   assert(entries_.size() - 1 == kPrivateNameId);
 
-  // 12: FunctionCode
-  entries_.push_back(TypeEntry::createLeaf(TypeKind::FunctionCode));
+  // 12: FunctionCode, the plain form.
+  entries_.push_back(TypeEntry::createFunctionCode(kNoTypeId, false));
   assert(entries_.size() - 1 == kFunctionCodeId);
 
   // 13: Object

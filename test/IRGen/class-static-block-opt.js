@@ -27,11 +27,11 @@ class A {
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = CreatePrivateNameInst (:privateName) "#f1": string
 // CHECK-NEXT:  %1 = AllocStackInst (:object) $?anon_1_clsPrototype: any
-// CHECK-NEXT:  %2 = CreateClassInst (:object) empty: any, empty: any, %A(): functionCode, empty: any, %1: object
-// CHECK-NEXT:       AddOwnPrivateFieldInst 10: number, %2: object, %0: privateName
-// CHECK-NEXT:  %4 = LoadOwnPrivateFieldInst (:any) %2: object, %0: privateName
-// CHECK-NEXT:  %5 = LoadOwnPrivateFieldInst (:any) %2: object, %0: privateName
-// CHECK-NEXT:  %6 = LoadOwnPrivateFieldInst (:any) %2: object, %0: privateName
+// CHECK-NEXT:  %2 = CreateClassInst (:untypedFunction) empty: any, empty: any, %A(): functionCode(untyped), empty: any, %1: object
+// CHECK-NEXT:       AddOwnPrivateFieldInst 10: number, %2: untypedFunction, %0: privateName
+// CHECK-NEXT:  %4 = LoadOwnPrivateFieldInst (:any) %2: untypedFunction, %0: privateName
+// CHECK-NEXT:  %5 = LoadOwnPrivateFieldInst (:any) %2: untypedFunction, %0: privateName
+// CHECK-NEXT:  %6 = LoadOwnPrivateFieldInst (:any) %2: untypedFunction, %0: privateName
 // CHECK-NEXT:  %7 = TryLoadGlobalPropertyInst (:any) globalObject: object, "print": string
 // CHECK-NEXT:  %8 = CallInst (:any) %7: any, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, %6: any
 // CHECK-NEXT:       ReturnInst undefined: undefined

@@ -33,8 +33,8 @@ print(bench(4e6, 100))
 // CHINT-NEXT:%BB0:
 // CHINT-NEXT:            %0            = DeclareGlobalVarInst "bench": string
 // CHINT-NEXT:  {loc0}    %1 [2...6)    = LIRGetGlobalObjectInst (:object)
-// CHINT-NEXT:  {loc1}    %2 [3...4)    = CreateFunctionInst (:object) empty: any, empty: any, %bench(): functionCode
-// CHINT-NEXT:            %3            = StorePropertyStrictInst %2: object, %1: object, "bench": string
+// CHINT-NEXT:  {loc1}    %2 [3...4)    = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %bench(): functionCode(untyped)
+// CHINT-NEXT:            %3            = StorePropertyStrictInst %2: untypedFunction, %1: object, "bench": string
 // CHINT-NEXT:  {loc1}    %4 [5...11)   = TryLoadGlobalPropertyInst (:any) %1: object, "print": string
 // CHINT-NEXT:  {loc0}    %5 [6...10)   = LoadPropertyInst (:any) %1: object, "bench": string
 // CHINT-NEXT:  {np2}     %6 [7...10)   = LIRLoadConstInst (:number) 100: number
@@ -94,8 +94,8 @@ print(bench(4e6, 100))
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:                 DeclareGlobalVarInst "bench": string
 // CHECK-NEXT:  {loc0}    %1 = LIRGetGlobalObjectInst (:object)
-// CHECK-NEXT:  {loc1}    %2 = CreateFunctionInst (:object) empty: any, empty: any, %bench(): functionCode
-// CHECK-NEXT:                 StorePropertyStrictInst {loc1} %2: object, {loc0} %1: object, "bench": string
+// CHECK-NEXT:  {loc1}    %2 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %bench(): functionCode(untyped)
+// CHECK-NEXT:                 StorePropertyStrictInst {loc1} %2: untypedFunction, {loc0} %1: object, "bench": string
 // CHECK-NEXT:  {loc1}    %4 = TryLoadGlobalPropertyInst (:any) {loc0} %1: object, "print": string
 // CHECK-NEXT:  {loc0}    %5 = LoadPropertyInst (:any) {loc0} %1: object, "bench": string
 // CHECK-NEXT:  {np2}     %6 = LIRLoadConstInst (:number) 100: number

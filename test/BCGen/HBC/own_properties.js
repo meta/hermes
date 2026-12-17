@@ -19,9 +19,9 @@ function foo() {
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = CreateScopeInst (:environment) %VS0: any, empty: any
 // CHECK-NEXT:       DeclareGlobalVarInst "foo": string
-// CHECK-NEXT:  %2 = CreateFunctionInst (:object) %0: environment, %VS0: any, %foo(): functionCode
+// CHECK-NEXT:  %2 = CreateFunctionInst (:untypedFunction) %0: environment, %VS0: any, %foo(): functionCode(untyped)
 // CHECK-NEXT:  %3 = LIRGetGlobalObjectInst (:object)
-// CHECK-NEXT:       StorePropertyLooseInst %2: object, %3: object, "foo": string
+// CHECK-NEXT:       StorePropertyLooseInst %2: untypedFunction, %3: object, "foo": string
 // CHECK-NEXT:  %5 = AllocStackInst (:any) $?anon_0_ret: any
 // CHECK-NEXT:  %6 = LIRLoadConstInst (:undefined) undefined: undefined
 // CHECK-NEXT:       StoreStackInst %6: undefined, %5: any

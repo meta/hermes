@@ -26,29 +26,29 @@ function foo() {
 // CHECK:function global(): undefined
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:       DeclareGlobalVarInst "foo": string
-// CHECK-NEXT:  %1 = CreateFunctionInst (:object) empty: any, empty: any, %foo(): functionCode
-// CHECK-NEXT:       StorePropertyLooseInst %1: object, globalObject: object, "foo": string
+// CHECK-NEXT:  %1 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %foo(): functionCode(untyped)
+// CHECK-NEXT:       StorePropertyLooseInst %1: untypedFunction, globalObject: object, "foo": string
 // CHECK-NEXT:       ReturnInst undefined: undefined
 // CHECK-NEXT:function_end
 
-// CHECK:scope %VS0 [MyClass: object]
+// CHECK:scope %VS0 [MyClass: untypedFunction]
 
-// CHECK:function foo(): object
+// CHECK:function foo(): untypedFunction
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = CreateScopeInst (:environment) %VS0: any, empty: any
-// CHECK-NEXT:  %1 = CreateFunctionInst (:object) %0: environment, %VS0: any, %makeClass(): functionCode
+// CHECK-NEXT:  %1 = CreateFunctionInst (:untypedFunction) %0: environment, %VS0: any, %makeClass(): functionCode(untyped)
 // CHECK-NEXT:  %2 = AllocStackInst (:object) $?anon_0_clsPrototype: any
-// CHECK-NEXT:  %3 = CreateClassInst (:object) empty: any, empty: any, %MyClass(): functionCode, empty: any, %2: object
-// CHECK-NEXT:       StoreFrameInst %0: environment, %3: object, [%VS0.MyClass]: object
-// CHECK-NEXT:       ReturnInst %1: object
+// CHECK-NEXT:  %3 = CreateClassInst (:untypedFunction) empty: any, empty: any, %MyClass(): functionCode(untyped), empty: any, %2: object
+// CHECK-NEXT:       StoreFrameInst %0: environment, %3: untypedFunction, [%VS0.MyClass]: untypedFunction
+// CHECK-NEXT:       ReturnInst %1: untypedFunction
 // CHECK-NEXT:function_end
 
 // CHECK:function makeClass(p1: any): undefined
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
 // CHECK-NEXT:  %1 = LoadParamInst (:any) %p1: any
-// CHECK-NEXT:  %2 = LoadFrameInst (:object) %0: environment, [%VS0.MyClass]: object
-// CHECK-NEXT:  %3 = LoadPropertyInst (:any) %2: object, "prototype": string
+// CHECK-NEXT:  %2 = LoadFrameInst (:untypedFunction) %0: environment, [%VS0.MyClass]: untypedFunction
+// CHECK-NEXT:  %3 = LoadPropertyInst (:any) %2: untypedFunction, "prototype": string
 // CHECK-NEXT:  %4 = AllocObjectLiteralInst (:object) %3: any
 // CHECK-NEXT:       StorePropertyStrictInst %1: any, %4: object, "p1": string
 // CHECK-NEXT:       ReturnInst undefined: undefined

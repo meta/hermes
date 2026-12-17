@@ -34,12 +34,12 @@ print($SHBuiltin.moduleFactory(
 // CHECK:function global(): any
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:       DeclareGlobalVarInst "fakeRequire": string
-// CHECK-NEXT:  %1 = CreateFunctionInst (:object) empty: any, empty: any, %fakeRequire(): functionCode
-// CHECK-NEXT:       StorePropertyLooseInst %1: object, globalObject: object, "fakeRequire": string
+// CHECK-NEXT:  %1 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %fakeRequire(): functionCode(untyped)
+// CHECK-NEXT:       StorePropertyLooseInst %1: untypedFunction, globalObject: object, "fakeRequire": string
 // CHECK-NEXT:  %3 = TryLoadGlobalPropertyInst (:any) globalObject: object, "print": string
-// CHECK-NEXT:  %4 = CreateFunctionInst (:object) empty: any, empty: any, %""(): functionCode
+// CHECK-NEXT:  %4 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %""(): functionCode(untyped)
 // CHECK-NEXT:  %5 = LoadPropertyInst (:any) globalObject: object, "fakeRequire": string
-// CHECK-NEXT:  %6 = CallInst (:string|number|bigint) %4: object, %""(): functionCode, true: boolean, empty: any, undefined: undefined, undefined: undefined, undefined: undefined, %5: any
+// CHECK-NEXT:  %6 = CallInst (:string|number|bigint) %4: untypedFunction, %""(): functionCode(untyped), true: boolean, empty: any, undefined: undefined, undefined: undefined, undefined: undefined, %5: any
 // CHECK-NEXT:  %7 = CallInst (:any) %3: any, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, %6: string|number|bigint
 // CHECK-NEXT:       ReturnInst %7: any
 // CHECK-NEXT:function_end

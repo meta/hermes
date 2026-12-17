@@ -52,18 +52,18 @@ function protoDupAccessor3(func) {
 // CHECK-NEXT:       DeclareGlobalVarInst "protoDupAccessor1": string
 // CHECK-NEXT:       DeclareGlobalVarInst "protoDupAccessor2": string
 // CHECK-NEXT:       DeclareGlobalVarInst "protoDupAccessor3": string
-// CHECK-NEXT:  %7 = CreateFunctionInst (:object) %0: environment, %VS0: any, %protoDupComputed(): functionCode
-// CHECK-NEXT:       StorePropertyLooseInst %7: object, globalObject: object, "protoDupComputed": string
-// CHECK-NEXT:  %9 = CreateFunctionInst (:object) %0: environment, %VS0: any, %protoDupMethod1(): functionCode
-// CHECK-NEXT:        StorePropertyLooseInst %9: object, globalObject: object, "protoDupMethod1": string
-// CHECK-NEXT:  %11 = CreateFunctionInst (:object) %0: environment, %VS0: any, %protoDupMethod2(): functionCode
-// CHECK-NEXT:        StorePropertyLooseInst %11: object, globalObject: object, "protoDupMethod2": string
-// CHECK-NEXT:  %13 = CreateFunctionInst (:object) %0: environment, %VS0: any, %protoDupAccessor1(): functionCode
-// CHECK-NEXT:        StorePropertyLooseInst %13: object, globalObject: object, "protoDupAccessor1": string
-// CHECK-NEXT:  %15 = CreateFunctionInst (:object) %0: environment, %VS0: any, %protoDupAccessor2(): functionCode
-// CHECK-NEXT:        StorePropertyLooseInst %15: object, globalObject: object, "protoDupAccessor2": string
-// CHECK-NEXT:  %17 = CreateFunctionInst (:object) %0: environment, %VS0: any, %protoDupAccessor3(): functionCode
-// CHECK-NEXT:        StorePropertyLooseInst %17: object, globalObject: object, "protoDupAccessor3": string
+// CHECK-NEXT:  %7 = CreateFunctionInst (:untypedFunction) %0: environment, %VS0: any, %protoDupComputed(): functionCode(untyped)
+// CHECK-NEXT:       StorePropertyLooseInst %7: untypedFunction, globalObject: object, "protoDupComputed": string
+// CHECK-NEXT:  %9 = CreateFunctionInst (:untypedFunction) %0: environment, %VS0: any, %protoDupMethod1(): functionCode(untyped)
+// CHECK-NEXT:        StorePropertyLooseInst %9: untypedFunction, globalObject: object, "protoDupMethod1": string
+// CHECK-NEXT:  %11 = CreateFunctionInst (:untypedFunction) %0: environment, %VS0: any, %protoDupMethod2(): functionCode(untyped)
+// CHECK-NEXT:        StorePropertyLooseInst %11: untypedFunction, globalObject: object, "protoDupMethod2": string
+// CHECK-NEXT:  %13 = CreateFunctionInst (:untypedFunction) %0: environment, %VS0: any, %protoDupAccessor1(): functionCode(untyped)
+// CHECK-NEXT:        StorePropertyLooseInst %13: untypedFunction, globalObject: object, "protoDupAccessor1": string
+// CHECK-NEXT:  %15 = CreateFunctionInst (:untypedFunction) %0: environment, %VS0: any, %protoDupAccessor2(): functionCode(untyped)
+// CHECK-NEXT:        StorePropertyLooseInst %15: untypedFunction, globalObject: object, "protoDupAccessor2": string
+// CHECK-NEXT:  %17 = CreateFunctionInst (:untypedFunction) %0: environment, %VS0: any, %protoDupAccessor3(): functionCode(untyped)
+// CHECK-NEXT:        StorePropertyLooseInst %17: untypedFunction, globalObject: object, "protoDupAccessor3": string
 // CHECK-NEXT:  %19 = AllocStackInst (:any) $?anon_0_ret: any
 // CHECK-NEXT:        StoreStackInst undefined: undefined, %19: any
 // CHECK-NEXT:  %21 = LoadStackInst (:any) %19: any
@@ -98,8 +98,8 @@ function protoDupAccessor3(func) {
 // CHECK-NEXT:  %5 = CallInst (:any) %4: any, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined
 // CHECK-NEXT:  %6 = AllocObjectLiteralInst (:object) %5: any
 // CHECK-NEXT:       StoreFrameInst %1: environment, %6: object, [%VS2.?obj]: object
-// CHECK-NEXT:  %8 = CreateFunctionInst (:object) %1: environment, %VS2: any, %__proto__(): functionCode
-// CHECK-NEXT:       DefineOwnPropertyInst %8: object, %6: object, "__proto__": string, true: boolean
+// CHECK-NEXT:  %8 = CreateFunctionInst (:untypedFunction) %1: environment, %VS2: any, %__proto__(): functionCode(untyped)
+// CHECK-NEXT:       DefineOwnPropertyInst %8: untypedFunction, %6: object, "__proto__": string, true: boolean
 // CHECK-NEXT:        DefineOwnPropertyInst 42: number, %6: object, "a": string, true: boolean
 // CHECK-NEXT:        ReturnInst %6: object
 // CHECK-NEXT:function_end
@@ -114,8 +114,8 @@ function protoDupAccessor3(func) {
 // CHECK-NEXT:       StoreFrameInst %1: environment, %2: any, [%VS3.func]: any
 // CHECK-NEXT:  %4 = AllocObjectLiteralInst (:object) empty: any
 // CHECK-NEXT:       StoreFrameInst %1: environment, %4: object, [%VS3.?obj]: object
-// CHECK-NEXT:  %6 = CreateFunctionInst (:object) %1: environment, %VS3: any, %"__proto__ 1#"(): functionCode
-// CHECK-NEXT:       DefineOwnPropertyInst %6: object, %4: object, "__proto__": string, true: boolean
+// CHECK-NEXT:  %6 = CreateFunctionInst (:untypedFunction) %1: environment, %VS3: any, %"__proto__ 1#"(): functionCode(untyped)
+// CHECK-NEXT:       DefineOwnPropertyInst %6: untypedFunction, %4: object, "__proto__": string, true: boolean
 // CHECK-NEXT:  %8 = LoadFrameInst (:any) %1: environment, [%VS3.func]: any
 // CHECK-NEXT:  %9 = CallInst (:any) %8: any, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined
 // CHECK-NEXT:  %10 = CallBuiltinInst (:any) [HermesBuiltin.silentSetPrototypeOf]: number, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, %4: object, %9: any
@@ -135,8 +135,8 @@ function protoDupAccessor3(func) {
 // CHECK-NEXT:  %5 = CallInst (:any) %4: any, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined
 // CHECK-NEXT:  %6 = AllocObjectLiteralInst (:object) %5: any
 // CHECK-NEXT:       StoreFrameInst %1: environment, %6: object, [%VS4.?obj]: object
-// CHECK-NEXT:  %8 = CreateFunctionInst (:object) %1: environment, %VS4: any, %"get __proto__"(): functionCode
-// CHECK-NEXT:       DefineOwnGetterSetterInst %8: object, undefined: undefined, %6: object, "__proto__": string, true: boolean
+// CHECK-NEXT:  %8 = CreateFunctionInst (:untypedFunction) %1: environment, %VS4: any, %"get __proto__"(): functionCode(untyped)
+// CHECK-NEXT:       DefineOwnGetterSetterInst %8: untypedFunction, undefined: undefined, %6: object, "__proto__": string, true: boolean
 // CHECK-NEXT:        ReturnInst %6: object
 // CHECK-NEXT:function_end
 
@@ -152,8 +152,8 @@ function protoDupAccessor3(func) {
 // CHECK-NEXT:  %5 = CallInst (:any) %4: any, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined
 // CHECK-NEXT:  %6 = AllocObjectLiteralInst (:object) %5: any
 // CHECK-NEXT:       StoreFrameInst %1: environment, %6: object, [%VS5.?obj]: object
-// CHECK-NEXT:  %8 = CreateFunctionInst (:object) %1: environment, %VS5: any, %"set __proto__"(): functionCode
-// CHECK-NEXT:       DefineOwnGetterSetterInst undefined: undefined, %8: object, %6: object, "__proto__": string, true: boolean
+// CHECK-NEXT:  %8 = CreateFunctionInst (:untypedFunction) %1: environment, %VS5: any, %"set __proto__"(): functionCode(untyped)
+// CHECK-NEXT:       DefineOwnGetterSetterInst undefined: undefined, %8: untypedFunction, %6: object, "__proto__": string, true: boolean
 // CHECK-NEXT:        ReturnInst %6: object
 // CHECK-NEXT:function_end
 
@@ -167,9 +167,9 @@ function protoDupAccessor3(func) {
 // CHECK-NEXT:       StoreFrameInst %1: environment, %2: any, [%VS6.func]: any
 // CHECK-NEXT:  %4 = AllocObjectLiteralInst (:object) empty: any
 // CHECK-NEXT:       StoreFrameInst %1: environment, %4: object, [%VS6.?obj]: object
-// CHECK-NEXT:  %6 = CreateFunctionInst (:object) %1: environment, %VS6: any, %"get __proto__ 1#"(): functionCode
-// CHECK-NEXT:  %7 = CreateFunctionInst (:object) %1: environment, %VS6: any, %"set __proto__ 1#"(): functionCode
-// CHECK-NEXT:       DefineOwnGetterSetterInst %6: object, %7: object, %4: object, "__proto__": string, true: boolean
+// CHECK-NEXT:  %6 = CreateFunctionInst (:untypedFunction) %1: environment, %VS6: any, %"get __proto__ 1#"(): functionCode(untyped)
+// CHECK-NEXT:  %7 = CreateFunctionInst (:untypedFunction) %1: environment, %VS6: any, %"set __proto__ 1#"(): functionCode(untyped)
+// CHECK-NEXT:       DefineOwnGetterSetterInst %6: untypedFunction, %7: untypedFunction, %4: object, "__proto__": string, true: boolean
 // CHECK-NEXT:  %9 = LoadFrameInst (:any) %1: environment, [%VS6.func]: any
 // CHECK-NEXT:  %10 = CallInst (:any) %9: any, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined
 // CHECK-NEXT:  %11 = CallBuiltinInst (:any) [HermesBuiltin.silentSetPrototypeOf]: number, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, %4: object, %10: any

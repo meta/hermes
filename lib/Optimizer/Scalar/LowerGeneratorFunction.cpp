@@ -199,6 +199,16 @@ void LowerToStateMachine::convert() {
   actionParam->setType(Type::createUint32());
   auto *valueParam =
       builder_.createJSDynamicParam(inner_, builder_.createIdentifier("value"));
+  TypeContext &tc = builder_.getTypeContext();
+  if (llvh::Optional<Type> sig = tc.getFunctionCodeSignature(inner_->getType()))
+    inner_->setType(tc.createFunctionCode(tc.createFunction(
+        Type::createAnyType(),
+        tc.getFunctionThis(*sig),
+        Type::createNoType(),
+        {FunctionParam{Type::createUint32().getRawId(), false},
+         FunctionParam{Type::createAnyType().getRawId(), false}},
+        /* isAsync */ false,
+        /* isGenerator */ false)));
   movePastFirstInBlock(builder_, &*inner_->begin());
   // Reset the leaked user source location so the synthetic resume prologue is
   // not mistaken for real user code (e.g. a breakpoint on that line resolving

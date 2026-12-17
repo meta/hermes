@@ -29,7 +29,7 @@ function pick(b: boolean): ((x: number) => number | string) | null {
   return v;
 }
 // IR-LABEL: function pick(
-// IR: CheckedTypeCastInst (:null|function(string|number)) %{{[0-9]+}}: null|function(number), type(null|function(string|number))
+// IR: CheckedTypeCastInst (:null|function((number) => string|number)) %{{[0-9]+}}: null|function((string|number) => number), type(null|function((number) => string|number))
 
 function use(b: boolean): string {
   'noinline';

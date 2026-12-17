@@ -66,75 +66,75 @@ function test_async() {
 // CHECK-NEXT:       DeclareGlobalVarInst "test_rest_arguments": string
 // CHECK-NEXT:       DeclareGlobalVarInst "test_generator": string
 // CHECK-NEXT:       DeclareGlobalVarInst "test_async": string
-// CHECK-NEXT:  %6 = CreateFunctionInst (:object) empty: any, empty: any, %main(): functionCode
-// CHECK-NEXT:       StorePropertyStrictInst %6: object, globalObject: object, "main": string
-// CHECK-NEXT:  %8 = CreateFunctionInst (:object) empty: any, empty: any, %return_types(): functionCode
-// CHECK-NEXT:       StorePropertyStrictInst %8: object, globalObject: object, "return_types": string
-// CHECK-NEXT:  %10 = CreateFunctionInst (:object) empty: any, empty: any, %test_unused_and_duplicate_params(): functionCode
-// CHECK-NEXT:        StorePropertyStrictInst %10: object, globalObject: object, "test_unused_and_duplicate_params": string
-// CHECK-NEXT:  %12 = CreateFunctionInst (:object) empty: any, empty: any, %test_rest_arguments(): functionCode
-// CHECK-NEXT:        StorePropertyStrictInst %12: object, globalObject: object, "test_rest_arguments": string
-// CHECK-NEXT:  %14 = CreateFunctionInst (:object) empty: any, empty: any, %test_generator(): functionCode
-// CHECK-NEXT:        StorePropertyStrictInst %14: object, globalObject: object, "test_generator": string
-// CHECK-NEXT:  %16 = CreateFunctionInst (:object) empty: any, empty: any, %test_async(): functionCode
-// CHECK-NEXT:        StorePropertyStrictInst %16: object, globalObject: object, "test_async": string
+// CHECK-NEXT:  %6 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %main(): functionCode(untyped)
+// CHECK-NEXT:       StorePropertyStrictInst %6: untypedFunction, globalObject: object, "main": string
+// CHECK-NEXT:  %8 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %return_types(): functionCode(untyped)
+// CHECK-NEXT:       StorePropertyStrictInst %8: untypedFunction, globalObject: object, "return_types": string
+// CHECK-NEXT:  %10 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %test_unused_and_duplicate_params(): functionCode(untyped)
+// CHECK-NEXT:        StorePropertyStrictInst %10: untypedFunction, globalObject: object, "test_unused_and_duplicate_params": string
+// CHECK-NEXT:  %12 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %test_rest_arguments(): functionCode(untyped)
+// CHECK-NEXT:        StorePropertyStrictInst %12: untypedFunction, globalObject: object, "test_rest_arguments": string
+// CHECK-NEXT:  %14 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %test_generator(): functionCode(untyped)
+// CHECK-NEXT:        StorePropertyStrictInst %14: untypedFunction, globalObject: object, "test_generator": string
+// CHECK-NEXT:  %16 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %test_async(): functionCode(untyped)
+// CHECK-NEXT:        StorePropertyStrictInst %16: untypedFunction, globalObject: object, "test_async": string
 // CHECK-NEXT:        ReturnInst "use strict": string
 // CHECK-NEXT:function_end
 
 // CHECK:function main(p: any): string|number
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = LoadParamInst (:any) %p: any
-// CHECK-NEXT:  %1 = CreateFunctionInst (:object) empty: any, empty: any, %foo(): functionCode
-// CHECK-NEXT:  %2 = CreateFunctionInst (:object) empty: any, empty: any, %bar(): functionCode
-// CHECK-NEXT:       StorePropertyStrictInst %2: object, %0: any, "p": string
-// CHECK-NEXT:  %4 = CallInst (:number) %1: object, %foo(): functionCode, true: boolean, empty: any, undefined: undefined, 0: number, 1: number, 2: number
-// CHECK-NEXT:  %5 = CallInst (:string|number|bigint) %2: object, %bar(): functionCode, true: boolean, empty: any, undefined: undefined, undefined: undefined, 1: number, 2: number
+// CHECK-NEXT:  %1 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %foo(): functionCode(untyped)
+// CHECK-NEXT:  %2 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %bar(): functionCode(untyped)
+// CHECK-NEXT:       StorePropertyStrictInst %2: untypedFunction, %0: any, "p": string
+// CHECK-NEXT:  %4 = CallInst (:number) %1: untypedFunction, %foo(): functionCode(untyped), true: boolean, empty: any, undefined: undefined, 0: number, 1: number, 2: number
+// CHECK-NEXT:  %5 = CallInst (:string|number|bigint) %2: untypedFunction, %bar(): functionCode(untyped), true: boolean, empty: any, undefined: undefined, undefined: undefined, 1: number, 2: number
 // CHECK-NEXT:  %6 = BinaryAddInst (:string|number) %4: number, %5: string|number|bigint
 // CHECK-NEXT:       ReturnInst %6: string|number
 // CHECK-NEXT:function_end
 
 // CHECK:function return_types(p: any): number
 // CHECK-NEXT:%BB0:
-// CHECK-NEXT:  %0 = CreateFunctionInst (:object) empty: any, empty: any, %builder(): functionCode
-// CHECK-NEXT:  %1 = CallInst (:number) %0: object, %builder(): functionCode, true: boolean, empty: any, undefined: undefined, 0: number
-// CHECK-NEXT:  %2 = CallInst (:number) %0: object, %builder(): functionCode, true: boolean, empty: any, undefined: undefined, 0: number
+// CHECK-NEXT:  %0 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %builder(): functionCode(untyped)
+// CHECK-NEXT:  %1 = CallInst (:number) %0: untypedFunction, %builder(): functionCode(untyped), true: boolean, empty: any, undefined: undefined, 0: number
+// CHECK-NEXT:  %2 = CallInst (:number) %0: untypedFunction, %builder(): functionCode(untyped), true: boolean, empty: any, undefined: undefined, 0: number
 // CHECK-NEXT:  %3 = FAddInst (:number) %1: number, %2: number
 // CHECK-NEXT:       ReturnInst %3: number
 // CHECK-NEXT:function_end
 
-// CHECK:scope %VS0 [foo2: object]
+// CHECK:scope %VS0 [foo2: untypedFunction]
 
 // CHECK:function test_unused_and_duplicate_params(): object
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = CreateScopeInst (:environment) %VS0: any, empty: any
-// CHECK-NEXT:  %1 = CreateFunctionInst (:object) empty: any, empty: any, %foo2(): functionCode
-// CHECK-NEXT:       StoreFrameInst %0: environment, %1: object, [%VS0.foo2]: object
-// CHECK-NEXT:  %3 = CreateFunctionInst (:object) %0: environment, %VS0: any, %bar1(): functionCode
-// CHECK-NEXT:  %4 = CreateFunctionInst (:object) %0: environment, %VS0: any, %bar2(): functionCode
+// CHECK-NEXT:  %1 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %foo2(): functionCode(untyped)
+// CHECK-NEXT:       StoreFrameInst %0: environment, %1: untypedFunction, [%VS0.foo2]: untypedFunction
+// CHECK-NEXT:  %3 = CreateFunctionInst (:untypedFunction) %0: environment, %VS0: any, %bar1(): functionCode(untyped)
+// CHECK-NEXT:  %4 = CreateFunctionInst (:untypedFunction) %0: environment, %VS0: any, %bar2(): functionCode(untyped)
 // CHECK-NEXT:  %5 = AllocArrayInst (:object) 2: number
-// CHECK-NEXT:       DefineOwnInDenseArrayInst %3: object, %5: object, 0: number
-// CHECK-NEXT:       DefineOwnInDenseArrayInst %4: object, %5: object, 1: number
+// CHECK-NEXT:       DefineOwnInDenseArrayInst %3: untypedFunction, %5: object, 0: number
+// CHECK-NEXT:       DefineOwnInDenseArrayInst %4: untypedFunction, %5: object, 1: number
 // CHECK-NEXT:       ReturnInst %5: object
 // CHECK-NEXT:function_end
 
 // CHECK:function test_rest_arguments(): any
 // CHECK-NEXT:%BB0:
-// CHECK-NEXT:  %0 = CreateFunctionInst (:object) empty: any, empty: any, %baz(): functionCode
-// CHECK-NEXT:  %1 = CallInst (:any) %0: object, %baz(): functionCode, true: boolean, empty: any, undefined: undefined, undefined: undefined, 100: number
+// CHECK-NEXT:  %0 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %baz(): functionCode(untyped)
+// CHECK-NEXT:  %1 = CallInst (:any) %0: untypedFunction, %baz(): functionCode(untyped), true: boolean, empty: any, undefined: undefined, undefined: undefined, 100: number
 // CHECK-NEXT:       ReturnInst %1: any
 // CHECK-NEXT:function_end
 
 // CHECK:function test_generator(): object
 // CHECK-NEXT:%BB0:
-// CHECK-NEXT:  %0 = CreateFunctionInst (:object) empty: any, empty: any, %gen(): functionCode
-// CHECK-NEXT:  %1 = CallInst (:object) %0: object, %gen(): functionCode, true: boolean, empty: any, undefined: undefined, undefined: undefined, 1: number
+// CHECK-NEXT:  %0 = CreateFunctionInst (:untypedFunction(generator)) empty: any, empty: any, %gen(): functionCode(untyped)
+// CHECK-NEXT:  %1 = CallInst (:object) %0: untypedFunction(generator), %gen(): functionCode(untyped), true: boolean, empty: any, undefined: undefined, undefined: undefined, 1: number
 // CHECK-NEXT:       ReturnInst %1: object
 // CHECK-NEXT:function_end
 
 // CHECK:function test_async(): any
 // CHECK-NEXT:%BB0:
-// CHECK-NEXT:  %0 = CreateFunctionInst (:object) empty: any, empty: any, %asyncFn(): functionCode
-// CHECK-NEXT:  %1 = CallInst (:any) %0: object, %asyncFn(): functionCode, true: boolean, empty: any, undefined: undefined, undefined: undefined, 1: number
+// CHECK-NEXT:  %0 = CreateFunctionInst (:untypedFunction(async)) empty: any, empty: any, %asyncFn(): functionCode(untyped)
+// CHECK-NEXT:  %1 = CallInst (:any) %0: untypedFunction(async), %asyncFn(): functionCode(untyped), true: boolean, empty: any, undefined: undefined, undefined: undefined, 1: number
 // CHECK-NEXT:       ReturnInst %1: any
 // CHECK-NEXT:function_end
 
@@ -172,8 +172,8 @@ function test_async() {
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
 // CHECK-NEXT:  %1 = LoadParamInst (:any) %e: any
-// CHECK-NEXT:  %2 = LoadFrameInst (:object) %0: environment, [%VS0.foo2]: object
-// CHECK-NEXT:  %3 = CallInst (:string|number) %2: object, %foo2(): functionCode, true: boolean, empty: any, undefined: undefined, 0: number, %1: any, 2: number, 1: number, 0: number, 0: number, 0: number
+// CHECK-NEXT:  %2 = LoadFrameInst (:untypedFunction) %0: environment, [%VS0.foo2]: untypedFunction
+// CHECK-NEXT:  %3 = CallInst (:string|number) %2: untypedFunction, %foo2(): functionCode(untyped), true: boolean, empty: any, undefined: undefined, 0: number, %1: any, 2: number, 1: number, 0: number, 0: number, 0: number
 // CHECK-NEXT:       ReturnInst undefined: undefined
 // CHECK-NEXT:function_end
 
@@ -181,8 +181,8 @@ function test_async() {
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
 // CHECK-NEXT:  %1 = LoadParamInst (:any) %e: any
-// CHECK-NEXT:  %2 = LoadFrameInst (:object) %0: environment, [%VS0.foo2]: object
-// CHECK-NEXT:  %3 = CallInst (:string|number) %2: object, %foo2(): functionCode, true: boolean, empty: any, undefined: undefined, 0: number, %1: any, 2: number, 3: number, 0: number, 0: number
+// CHECK-NEXT:  %2 = LoadFrameInst (:untypedFunction) %0: environment, [%VS0.foo2]: untypedFunction
+// CHECK-NEXT:  %3 = CallInst (:string|number) %2: untypedFunction, %foo2(): functionCode(untyped), true: boolean, empty: any, undefined: undefined, 0: number, %1: any, 2: number, 3: number, 0: number, 0: number
 // CHECK-NEXT:       ReturnInst undefined: undefined
 // CHECK-NEXT:function_end
 
@@ -200,7 +200,7 @@ function test_async() {
 // CHECK-NEXT:  %1 = LoadParamInst (:number) %x: number
 // CHECK-NEXT:       StoreFrameInst %0: environment, %1: number, [%VS1.x]: number
 // CHECK-NEXT:       StoreFrameInst %0: environment, 0: number, [%VS1.generator_state]: number
-// CHECK-NEXT:  %4 = CreateGeneratorInst (:object) %0: environment, %VS1: any, %"gen 1#"(): functionCode
+// CHECK-NEXT:  %4 = CreateGeneratorInst (:object) %0: environment, %VS1: any, %"gen 1#"(): functionCode(untyped)
 // CHECK-NEXT:       ReturnInst %4: object
 // CHECK-NEXT:function_end
 
@@ -212,7 +212,7 @@ function test_async() {
 // CHECK-NEXT:  %1 = LoadParamInst (:number) %x: number
 // CHECK-NEXT:       StoreFrameInst %0: environment, %1: number, [%VS2.x]: number
 // CHECK-NEXT:       StoreFrameInst %0: environment, 0: number, [%VS2.generator_state]: number
-// CHECK-NEXT:  %4 = CreateGeneratorInst (:object) %0: environment, %VS2: any, %?anon_0_asyncFn(): functionCode
+// CHECK-NEXT:  %4 = CreateGeneratorInst (:object) %0: environment, %VS2: any, %?anon_0_asyncFn(): functionCode(untyped)
 // CHECK-NEXT:  %5 = GetBuiltinClosureInst (:object) [HermesBuiltin.spawnAsync]: number
 // CHECK-NEXT:  %6 = CallInst (:any) %5: object, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, %4: object
 // CHECK-NEXT:       ReturnInst %6: any

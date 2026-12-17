@@ -16,22 +16,22 @@
 function indexed(d: {[string]: number}): number {
   return 1;
 }
-// CHECK-LABEL: function indexed(d: object): any [typed]
+// CHECK-LABEL: function indexed(d: object): number [typed]
 
 // D8: field variance is dropped, so {+x: number}, {-x: number} and
 // {x: number} lower to the same IR type.
 function readOnly(o: {+x: number}): number {
   return 1;
 }
-// CHECK-LABEL: function readOnly(o: exactObject(x: number)): any [typed]
+// CHECK-LABEL: function readOnly(o: exactObject(x: number)): number [typed]
 function writeOnly(o: {-x: number}): number {
   return 1;
 }
-// CHECK-LABEL: function writeOnly(o: exactObject(x: number)): any [typed]
+// CHECK-LABEL: function writeOnly(o: exactObject(x: number)): number [typed]
 function readWrite(o: {x: number}): number {
   return 1;
 }
-// CHECK-LABEL: function readWrite(o: exactObject(x: number)): any [typed]
+// CHECK-LABEL: function readWrite(o: exactObject(x: number)): number [typed]
 
 // The printed types above could coincide for distinct ids. Static fields are
 // typed frame variables, and a {x: number} value is stored into the
@@ -45,7 +45,7 @@ function store(o: {x: number}): void {
   S.ro = o;
   S.wo = o;
 }
-// CHECK-LABEL: function store(o: exactObject(x: number)): any [typed]
+// CHECK-LABEL: function store(o: exactObject(x: number)): undefined [typed]
 // CHECK:  [[O1:%[0-9]+]] = CheckedTypeCastInst (:exactObject(x: number)) %{{[0-9]+}}: any, type(exactObject(x: number))
 // CHECK-NEXT:  StoreFrameInst %{{[0-9]+}}: environment, [[O1]]: exactObject(x: number), [%VS{{[0-9]+}}.ro]: empty|exactObject(x: number)
 // CHECK:  [[O2:%[0-9]+]] = CheckedTypeCastInst (:exactObject(x: number)) %{{[0-9]+}}: any, type(exactObject(x: number))

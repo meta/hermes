@@ -93,12 +93,12 @@ print(anyGd().next().value);
 ar(8, 9, 10);
 // CHECK-NEXT: ar 8 2
 
-// IR-LABEL: function af(x: number, s: string): any
+// IR-LABEL: function af(x: number, s: string): object
 // IR:         [[X:%[0-9]+]] = LoadParamInst (:number) %x: number
 // IR-NEXT:         StoreFrameInst {{%[0-9]+}}: environment, [[X]]: number, [%VS1.x]: number
 // IR-NEXT:    [[S:%[0-9]+]] = LoadParamInst (:string) %s: string
 // IR-NEXT:         StoreFrameInst {{%[0-9]+}}: environment, [[S]]: string, [%VS1.s]: string
-// IR-LABEL: function g(x: number, s: string): any
+// IR-LABEL: function g(x: number, s: string): object
 // IR:         [[X2:%[0-9]+]] = LoadParamInst (:number) %x: number
 // IR-NEXT:         StoreFrameInst {{%[0-9]+}}: environment, [[X2]]: number, [%VS2.x]: number
 // IR-NEXT:    [[S2:%[0-9]+]] = LoadParamInst (:string) %s: string

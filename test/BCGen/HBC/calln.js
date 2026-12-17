@@ -33,16 +33,16 @@ function foo5(f) { f(1, 2, 3, 4); }
 // LRA-NEXT:                 DeclareGlobalVarInst "foo5": string
 // LRA-NEXT:  {r1}      %5 = LIRGetGlobalObjectInst (:object)
 // LRA-NEXT:  {np0}     %6 = LIRLoadConstInst (:undefined) undefined: undefined
-// LRA-NEXT:  {r0}      %7 = CreateFunctionInst (:object) {np0} %6: undefined, empty: any, %foo1(): functionCode
-// LRA-NEXT:                 StorePropertyLooseInst {r0} %7: object, {r1} %5: object, "foo1": string
-// LRA-NEXT:  {r0}      %9 = CreateFunctionInst (:object) {np0} %6: undefined, empty: any, %foo2(): functionCode
-// LRA-NEXT:                 StorePropertyLooseInst {r0} %9: object, {r1} %5: object, "foo2": string
-// LRA-NEXT:  {r0}     %11 = CreateFunctionInst (:object) {np0} %6: undefined, empty: any, %foo3(): functionCode
-// LRA-NEXT:                 StorePropertyLooseInst {r0} %11: object, {r1} %5: object, "foo3": string
-// LRA-NEXT:  {r0}     %13 = CreateFunctionInst (:object) {np0} %6: undefined, empty: any, %foo4(): functionCode
-// LRA-NEXT:                 StorePropertyLooseInst {r0} %13: object, {r1} %5: object, "foo4": string
-// LRA-NEXT:  {r0}     %15 = CreateFunctionInst (:object) {np0} %6: undefined, empty: any, %foo5(): functionCode
-// LRA-NEXT:                 StorePropertyLooseInst {r0} %15: object, {r1} %5: object, "foo5": string
+// LRA-NEXT:  {r0}      %7 = CreateFunctionInst (:untypedFunction) {np0} %6: undefined, empty: any, %foo1(): functionCode(untyped)
+// LRA-NEXT:                 StorePropertyLooseInst {r0} %7: untypedFunction, {r1} %5: object, "foo1": string
+// LRA-NEXT:  {r0}      %9 = CreateFunctionInst (:untypedFunction) {np0} %6: undefined, empty: any, %foo2(): functionCode(untyped)
+// LRA-NEXT:                 StorePropertyLooseInst {r0} %9: untypedFunction, {r1} %5: object, "foo2": string
+// LRA-NEXT:  {r0}     %11 = CreateFunctionInst (:untypedFunction) {np0} %6: undefined, empty: any, %foo3(): functionCode(untyped)
+// LRA-NEXT:                 StorePropertyLooseInst {r0} %11: untypedFunction, {r1} %5: object, "foo3": string
+// LRA-NEXT:  {r0}     %13 = CreateFunctionInst (:untypedFunction) {np0} %6: undefined, empty: any, %foo4(): functionCode(untyped)
+// LRA-NEXT:                 StorePropertyLooseInst {r0} %13: untypedFunction, {r1} %5: object, "foo4": string
+// LRA-NEXT:  {r0}     %15 = CreateFunctionInst (:untypedFunction) {np0} %6: undefined, empty: any, %foo5(): functionCode(untyped)
+// LRA-NEXT:                 StorePropertyLooseInst {r0} %15: untypedFunction, {r1} %5: object, "foo5": string
 // LRA-NEXT:                 ReturnInst {np0} %6: undefined
 // LRA-NEXT:function_end
 

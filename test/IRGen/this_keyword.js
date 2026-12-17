@@ -23,10 +23,10 @@ function f2(){
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:       DeclareGlobalVarInst "f1": string
 // CHECK-NEXT:       DeclareGlobalVarInst "f2": string
-// CHECK-NEXT:  %2 = CreateFunctionInst (:object) empty: any, empty: any, %f1(): functionCode
-// CHECK-NEXT:       StorePropertyLooseInst %2: object, globalObject: object, "f1": string
-// CHECK-NEXT:  %4 = CreateFunctionInst (:object) empty: any, empty: any, %f2(): functionCode
-// CHECK-NEXT:       StorePropertyLooseInst %4: object, globalObject: object, "f2": string
+// CHECK-NEXT:  %2 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %f1(): functionCode(untyped)
+// CHECK-NEXT:       StorePropertyLooseInst %2: untypedFunction, globalObject: object, "f1": string
+// CHECK-NEXT:  %4 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %f2(): functionCode(untyped)
+// CHECK-NEXT:       StorePropertyLooseInst %4: untypedFunction, globalObject: object, "f2": string
 // CHECK-NEXT:       ReturnInst undefined: undefined
 // CHECK-NEXT:function_end
 

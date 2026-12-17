@@ -32,7 +32,7 @@ function slotOf(p: {tag: string, x: number} | {x: number, tag: string}): string 
 
 // CHECK:scope %VS1 [s: any]
 
-// CHECK:function tagOf(s: exactObject(tag: string, radius: number)|exactObject(tag: string, side: number)): any [typed]
+// CHECK:function tagOf(s: exactObject(tag: string, radius: number)|exactObject(tag: string, side: number)): string [typed]
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
 // CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS1: any, %0: environment
@@ -46,7 +46,7 @@ function slotOf(p: {tag: string, x: number} | {x: number, tag: string}): string 
 
 // CHECK:scope %VS2 [p: any]
 
-// CHECK:function valueOf(p: exactObject(k: string)|exactObject(k: number)): any [typed]
+// CHECK:function valueOf(p: exactObject(k: string)|exactObject(k: number)): string|number [typed]
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
 // CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS2: any, %0: environment
@@ -60,7 +60,7 @@ function slotOf(p: {tag: string, x: number} | {x: number, tag: string}): string 
 
 // CHECK:scope %VS3 [p: any]
 
-// CHECK:function slotOf(p: exactObject(tag: string, x: number)|exactObject(x: number, tag: string)): any [typed]
+// CHECK:function slotOf(p: exactObject(tag: string, x: number)|exactObject(x: number, tag: string)): string [typed]
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
 // CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS3: any, %0: environment

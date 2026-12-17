@@ -61,14 +61,14 @@ function test_could_be_int(func) {
 // CHKIR-NEXT:       DeclareGlobalVarInst "test_int_uint": string
 // CHKIR-NEXT:       DeclareGlobalVarInst "test_uint_uint": string
 // CHKIR-NEXT:       DeclareGlobalVarInst "test_could_be_int": string
-// CHKIR-NEXT:  %4 = CreateFunctionInst (:object) empty: any, empty: any, %test_int_int(): functionCode
-// CHKIR-NEXT:       StorePropertyLooseInst %4: object, globalObject: object, "test_int_int": string
-// CHKIR-NEXT:  %6 = CreateFunctionInst (:object) empty: any, empty: any, %test_int_uint(): functionCode
-// CHKIR-NEXT:       StorePropertyLooseInst %6: object, globalObject: object, "test_int_uint": string
-// CHKIR-NEXT:  %8 = CreateFunctionInst (:object) empty: any, empty: any, %test_uint_uint(): functionCode
-// CHKIR-NEXT:       StorePropertyLooseInst %8: object, globalObject: object, "test_uint_uint": string
-// CHKIR-NEXT:  %10 = CreateFunctionInst (:object) empty: any, empty: any, %test_could_be_int(): functionCode
-// CHKIR-NEXT:        StorePropertyLooseInst %10: object, globalObject: object, "test_could_be_int": string
+// CHKIR-NEXT:  %4 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %test_int_int(): functionCode(untyped)
+// CHKIR-NEXT:       StorePropertyLooseInst %4: untypedFunction, globalObject: object, "test_int_int": string
+// CHKIR-NEXT:  %6 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %test_int_uint(): functionCode(untyped)
+// CHKIR-NEXT:       StorePropertyLooseInst %6: untypedFunction, globalObject: object, "test_int_uint": string
+// CHKIR-NEXT:  %8 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %test_uint_uint(): functionCode(untyped)
+// CHKIR-NEXT:       StorePropertyLooseInst %8: untypedFunction, globalObject: object, "test_uint_uint": string
+// CHKIR-NEXT:  %10 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %test_could_be_int(): functionCode(untyped)
+// CHKIR-NEXT:        StorePropertyLooseInst %10: untypedFunction, globalObject: object, "test_could_be_int": string
 // CHKIR-NEXT:        ReturnInst undefined: undefined
 // CHKIR-NEXT:function_end
 

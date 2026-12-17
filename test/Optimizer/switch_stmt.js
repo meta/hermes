@@ -31,8 +31,8 @@ function backwards_branch() {
 // CHECK:function global(): undefined
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:       DeclareGlobalVarInst "backwards_branch": string
-// CHECK-NEXT:  %1 = CreateFunctionInst (:object) empty: any, empty: any, %backwards_branch(): functionCode
-// CHECK-NEXT:       StorePropertyLooseInst %1: object, globalObject: object, "backwards_branch": string
+// CHECK-NEXT:  %1 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %backwards_branch(): functionCode(untyped)
+// CHECK-NEXT:       StorePropertyLooseInst %1: untypedFunction, globalObject: object, "backwards_branch": string
 // CHECK-NEXT:       ReturnInst undefined: undefined
 // CHECK-NEXT:function_end
 

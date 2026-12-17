@@ -47,10 +47,10 @@ function simpleMethods() {
 // CHECK-NEXT:  %0 = CreateScopeInst (:environment) %VS0: any, empty: any
 // CHECK-NEXT:       DeclareGlobalVarInst "simpleFields": string
 // CHECK-NEXT:       DeclareGlobalVarInst "simpleMethods": string
-// CHECK-NEXT:  %3 = CreateFunctionInst (:object) %0: environment, %VS0: any, %simpleFields(): functionCode
-// CHECK-NEXT:       StorePropertyLooseInst %3: object, globalObject: object, "simpleFields": string
-// CHECK-NEXT:  %5 = CreateFunctionInst (:object) %0: environment, %VS0: any, %simpleMethods(): functionCode
-// CHECK-NEXT:       StorePropertyLooseInst %5: object, globalObject: object, "simpleMethods": string
+// CHECK-NEXT:  %3 = CreateFunctionInst (:untypedFunction) %0: environment, %VS0: any, %simpleFields(): functionCode(untyped)
+// CHECK-NEXT:       StorePropertyLooseInst %3: untypedFunction, globalObject: object, "simpleFields": string
+// CHECK-NEXT:  %5 = CreateFunctionInst (:untypedFunction) %0: environment, %VS0: any, %simpleMethods(): functionCode(untyped)
+// CHECK-NEXT:       StorePropertyLooseInst %5: untypedFunction, globalObject: object, "simpleMethods": string
 // CHECK-NEXT:  %7 = AllocStackInst (:any) $?anon_0_ret: any
 // CHECK-NEXT:       StoreStackInst undefined: undefined, %7: any
 // CHECK-NEXT:  %9 = LoadStackInst (:any) %7: any
@@ -69,21 +69,21 @@ function simpleMethods() {
 // CHECK-NEXT:       StoreFrameInst %1: environment, %4: privateName, [%VS1.#privateF1]: privateName
 // CHECK-NEXT:  %6 = CreatePrivateNameInst (:privateName) "#privateF4": string
 // CHECK-NEXT:       StoreFrameInst %1: environment, %6: privateName, [%VS1.#privateF4]: privateName
-// CHECK-NEXT:  %8 = CreateFunctionInst (:object) %1: environment, %VS1: any, %<instance_members_initializer:A>(): functionCode
-// CHECK-NEXT:       StoreFrameInst %1: environment, %8: object, [%VS1.<instElemInitFunc:A>]: object
+// CHECK-NEXT:  %8 = CreateFunctionInst (:untypedFunction) %1: environment, %VS1: any, %<instance_members_initializer:A>(): functionCode(untyped)
+// CHECK-NEXT:       StoreFrameInst %1: environment, %8: untypedFunction, [%VS1.<instElemInitFunc:A>]: object
 // CHECK-NEXT:  %10 = AllocStackInst (:object) $?anon_0_clsPrototype: any
-// CHECK-NEXT:  %11 = CreateClassInst (:object) %1: environment, %VS1: any, %A(): functionCode, empty: any, %10: object
+// CHECK-NEXT:  %11 = CreateClassInst (:untypedFunction) %1: environment, %VS1: any, %A(): functionCode(untyped), empty: any, %10: object
 // CHECK-NEXT:  %12 = LoadStackInst (:object) %10: object
-// CHECK-NEXT:  %13 = CreateFunctionInst (:object) %1: environment, %VS1: any, %checkF1(): functionCode
-// CHECK-NEXT:        DefineOwnPropertyInst %13: object, %11: object, "checkF1": string, false: boolean
-// CHECK-NEXT:  %15 = CreateFunctionInst (:object) %1: environment, %VS1: any, %checkF4(): functionCode
-// CHECK-NEXT:        DefineOwnPropertyInst %15: object, %12: object, "checkF4": string, false: boolean
-// CHECK-NEXT:        StoreFrameInst %1: environment, %11: object, [%VS1.A#1]: any
-// CHECK-NEXT:        StoreFrameInst %1: environment, %11: object, [%VS1.?A]: object
+// CHECK-NEXT:  %13 = CreateFunctionInst (:untypedFunction) %1: environment, %VS1: any, %checkF1(): functionCode(untyped)
+// CHECK-NEXT:        DefineOwnPropertyInst %13: untypedFunction, %11: untypedFunction, "checkF1": string, false: boolean
+// CHECK-NEXT:  %15 = CreateFunctionInst (:untypedFunction) %1: environment, %VS1: any, %checkF4(): functionCode(untyped)
+// CHECK-NEXT:        DefineOwnPropertyInst %15: untypedFunction, %12: object, "checkF4": string, false: boolean
+// CHECK-NEXT:        StoreFrameInst %1: environment, %11: untypedFunction, [%VS1.A#1]: any
+// CHECK-NEXT:        StoreFrameInst %1: environment, %11: untypedFunction, [%VS1.?A]: object
 // CHECK-NEXT:        StoreFrameInst %1: environment, %12: object, [%VS1.?A.prototype]: object
-// CHECK-NEXT:  %20 = CreateFunctionInst (:object) %1: environment, %VS1: any, %<static_elements_initializer:A>(): functionCode
-// CHECK-NEXT:  %21 = CallInst (:any) %20: object, %<static_elements_initializer:A>(): functionCode, true: boolean, %1: environment, undefined: undefined, %11: object
-// CHECK-NEXT:        StoreFrameInst %1: environment, %11: object, [%VS1.A]: any
+// CHECK-NEXT:  %20 = CreateFunctionInst (:untypedFunction) %1: environment, %VS1: any, %<static_elements_initializer:A>(): functionCode(untyped)
+// CHECK-NEXT:  %21 = CallInst (:any) %20: untypedFunction, %<static_elements_initializer:A>(): functionCode(untyped), true: boolean, %1: environment, undefined: undefined, %11: untypedFunction
+// CHECK-NEXT:        StoreFrameInst %1: environment, %11: untypedFunction, [%VS1.A]: any
 // CHECK-NEXT:  %23 = LoadFrameInst (:any) %1: environment, [%VS1.A]: any
 // CHECK-NEXT:        ReturnInst %23: any
 // CHECK-NEXT:function_end
@@ -100,25 +100,25 @@ function simpleMethods() {
 // CHECK-NEXT:       StoreFrameInst %1: environment, %4: privateName, [%VS2.?static_brand_B]: privateName
 // CHECK-NEXT:  %6 = CreatePrivateNameInst (:privateName) "B": string
 // CHECK-NEXT:       StoreFrameInst %1: environment, %6: privateName, [%VS2.?instance_brand_B]: privateName
-// CHECK-NEXT:  %8 = CreateFunctionInst (:object) %1: environment, %VS2: any, %<instance_members_initializer:B>(): functionCode
-// CHECK-NEXT:       StoreFrameInst %1: environment, %8: object, [%VS2.<instElemInitFunc:B>]: object
+// CHECK-NEXT:  %8 = CreateFunctionInst (:untypedFunction) %1: environment, %VS2: any, %<instance_members_initializer:B>(): functionCode(untyped)
+// CHECK-NEXT:       StoreFrameInst %1: environment, %8: untypedFunction, [%VS2.<instElemInitFunc:B>]: object
 // CHECK-NEXT:  %10 = AllocStackInst (:object) $?anon_0_clsPrototype: any
-// CHECK-NEXT:  %11 = CreateClassInst (:object) %1: environment, %VS2: any, %B(): functionCode, empty: any, %10: object
+// CHECK-NEXT:  %11 = CreateClassInst (:untypedFunction) %1: environment, %VS2: any, %B(): functionCode(untyped), empty: any, %10: object
 // CHECK-NEXT:  %12 = LoadStackInst (:object) %10: object
-// CHECK-NEXT:  %13 = CreateFunctionInst (:object) %1: environment, %VS2: any, %#m1(): functionCode
-// CHECK-NEXT:        StoreFrameInst %1: environment, %13: object, [%VS2.#m1]: object
-// CHECK-NEXT:  %15 = CreateFunctionInst (:object) %1: environment, %VS2: any, %#m2(): functionCode
-// CHECK-NEXT:        StoreFrameInst %1: environment, %15: object, [%VS2.#m2]: object
-// CHECK-NEXT:  %17 = CreateFunctionInst (:object) %1: environment, %VS2: any, %#m3(): functionCode
-// CHECK-NEXT:        StoreFrameInst %1: environment, %17: object, [%VS2.#m3]: object
-// CHECK-NEXT:  %19 = CreateFunctionInst (:object) %1: environment, %VS2: any, %#m4(): functionCode
-// CHECK-NEXT:        StoreFrameInst %1: environment, %19: object, [%VS2.#m4]: object
-// CHECK-NEXT:        StoreFrameInst %1: environment, %11: object, [%VS2.B#1]: any
-// CHECK-NEXT:        StoreFrameInst %1: environment, %11: object, [%VS2.?B]: object
+// CHECK-NEXT:  %13 = CreateFunctionInst (:untypedFunction) %1: environment, %VS2: any, %#m1(): functionCode(untyped)
+// CHECK-NEXT:        StoreFrameInst %1: environment, %13: untypedFunction, [%VS2.#m1]: object
+// CHECK-NEXT:  %15 = CreateFunctionInst (:untypedFunction) %1: environment, %VS2: any, %#m2(): functionCode(untyped)
+// CHECK-NEXT:        StoreFrameInst %1: environment, %15: untypedFunction, [%VS2.#m2]: object
+// CHECK-NEXT:  %17 = CreateFunctionInst (:untypedFunction) %1: environment, %VS2: any, %#m3(): functionCode(untyped)
+// CHECK-NEXT:        StoreFrameInst %1: environment, %17: untypedFunction, [%VS2.#m3]: object
+// CHECK-NEXT:  %19 = CreateFunctionInst (:untypedFunction) %1: environment, %VS2: any, %#m4(): functionCode(untyped)
+// CHECK-NEXT:        StoreFrameInst %1: environment, %19: untypedFunction, [%VS2.#m4]: object
+// CHECK-NEXT:        StoreFrameInst %1: environment, %11: untypedFunction, [%VS2.B#1]: any
+// CHECK-NEXT:        StoreFrameInst %1: environment, %11: untypedFunction, [%VS2.?B]: object
 // CHECK-NEXT:        StoreFrameInst %1: environment, %12: object, [%VS2.?B.prototype]: object
 // CHECK-NEXT:  %24 = LoadFrameInst (:privateName) %1: environment, [%VS2.?static_brand_B]: privateName
-// CHECK-NEXT:        AddOwnPrivateFieldInst undefined: undefined, %11: object, %24: privateName
-// CHECK-NEXT:        StoreFrameInst %1: environment, %11: object, [%VS2.B]: any
+// CHECK-NEXT:        AddOwnPrivateFieldInst undefined: undefined, %11: untypedFunction, %24: privateName
+// CHECK-NEXT:        StoreFrameInst %1: environment, %11: untypedFunction, [%VS2.B]: any
 // CHECK-NEXT:  %27 = LoadFrameInst (:any) %1: environment, [%VS2.B]: any
 // CHECK-NEXT:        ReturnInst %27: any
 // CHECK-NEXT:function_end

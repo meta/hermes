@@ -122,20 +122,20 @@ function obj7() {
 // IRGEN-NEXT:       DeclareGlobalVarInst "obj7": string
 // IRGEN-NEXT:  %7 = LIRGetGlobalObjectInst (:object)
 // IRGEN-NEXT:  %8 = LIRLoadConstInst (:undefined) undefined: undefined
-// IRGEN-NEXT:  %9 = CreateFunctionInst (:object) %8: undefined, empty: any, %obj1(): functionCode
-// IRGEN-NEXT:        StorePropertyLooseInst %9: object, %7: object, "obj1": string
-// IRGEN-NEXT:  %11 = CreateFunctionInst (:object) %8: undefined, empty: any, %obj2(): functionCode
-// IRGEN-NEXT:        StorePropertyLooseInst %11: object, %7: object, "obj2": string
-// IRGEN-NEXT:  %13 = CreateFunctionInst (:object) %8: undefined, empty: any, %obj3(): functionCode
-// IRGEN-NEXT:        StorePropertyLooseInst %13: object, %7: object, "obj3": string
-// IRGEN-NEXT:  %15 = CreateFunctionInst (:object) %8: undefined, empty: any, %obj4(): functionCode
-// IRGEN-NEXT:        StorePropertyLooseInst %15: object, %7: object, "obj4": string
-// IRGEN-NEXT:  %17 = CreateFunctionInst (:object) %8: undefined, empty: any, %obj5(): functionCode
-// IRGEN-NEXT:        StorePropertyLooseInst %17: object, %7: object, "obj5": string
-// IRGEN-NEXT:  %19 = CreateFunctionInst (:object) %8: undefined, empty: any, %obj6(): functionCode
-// IRGEN-NEXT:        StorePropertyLooseInst %19: object, %7: object, "obj6": string
-// IRGEN-NEXT:  %21 = CreateFunctionInst (:object) %8: undefined, empty: any, %obj7(): functionCode
-// IRGEN-NEXT:        StorePropertyLooseInst %21: object, %7: object, "obj7": string
+// IRGEN-NEXT:  %9 = CreateFunctionInst (:untypedFunction) %8: undefined, empty: any, %obj1(): functionCode(untyped)
+// IRGEN-NEXT:        StorePropertyLooseInst %9: untypedFunction, %7: object, "obj1": string
+// IRGEN-NEXT:  %11 = CreateFunctionInst (:untypedFunction) %8: undefined, empty: any, %obj2(): functionCode(untyped)
+// IRGEN-NEXT:        StorePropertyLooseInst %11: untypedFunction, %7: object, "obj2": string
+// IRGEN-NEXT:  %13 = CreateFunctionInst (:untypedFunction) %8: undefined, empty: any, %obj3(): functionCode(untyped)
+// IRGEN-NEXT:        StorePropertyLooseInst %13: untypedFunction, %7: object, "obj3": string
+// IRGEN-NEXT:  %15 = CreateFunctionInst (:untypedFunction) %8: undefined, empty: any, %obj4(): functionCode(untyped)
+// IRGEN-NEXT:        StorePropertyLooseInst %15: untypedFunction, %7: object, "obj4": string
+// IRGEN-NEXT:  %17 = CreateFunctionInst (:untypedFunction) %8: undefined, empty: any, %obj5(): functionCode(untyped)
+// IRGEN-NEXT:        StorePropertyLooseInst %17: untypedFunction, %7: object, "obj5": string
+// IRGEN-NEXT:  %19 = CreateFunctionInst (:untypedFunction) %8: undefined, empty: any, %obj6(): functionCode(untyped)
+// IRGEN-NEXT:        StorePropertyLooseInst %19: untypedFunction, %7: object, "obj6": string
+// IRGEN-NEXT:  %21 = CreateFunctionInst (:untypedFunction) %8: undefined, empty: any, %obj7(): functionCode(untyped)
+// IRGEN-NEXT:        StorePropertyLooseInst %21: untypedFunction, %7: object, "obj7": string
 // IRGEN-NEXT:        ReturnInst %8: undefined
 // IRGEN-NEXT:function_end
 
@@ -143,8 +143,8 @@ function obj7() {
 // IRGEN-NEXT:%BB0:
 // IRGEN-NEXT:  %0 = LIRAllocObjectFromBufferInst (:object) empty: any, "a": string, "hello": string, "b": string, 1: number, "c": string, null: null, "d": string, undefined: undefined, "e": string, true: boolean, "f": string, null: null, "g": string, 2: number
 // IRGEN-NEXT:  %1 = LIRLoadConstInst (:undefined) undefined: undefined
-// IRGEN-NEXT:  %2 = CreateFunctionInst (:object) %1: undefined, empty: any, %f(): functionCode
-// IRGEN-NEXT:       PrStoreInst %2: object, %0: object, 5: number, "f": string, false: boolean
+// IRGEN-NEXT:  %2 = CreateFunctionInst (:untypedFunction) %1: undefined, empty: any, %f(): functionCode(untyped)
+// IRGEN-NEXT:       PrStoreInst %2: untypedFunction, %0: object, 5: number, "f": string, false: boolean
 // IRGEN-NEXT:       ReturnInst %0: object
 // IRGEN-NEXT:function_end
 

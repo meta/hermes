@@ -846,6 +846,14 @@ class ESTreeIRGen {
       const Identifier &consName,
       Value *superClass);
 
+  /// \return the signature of the implicit constructor of \p classType: its
+  /// `this` is the class instance, its parameters and rest are those of
+  /// \p superCtor, the nearest ancestor's explicit constructor (none if it
+  /// is null), and it returns undefined.
+  Type implicitConstructorSignature(
+      flow::ClassType *classType,
+      flow::TypedFunctionType *superCtor);
+
   /// Generate IR for a legacy class declaration. This just forwards into
   /// genLegacyClassLike.
   void genLegacyClassDeclaration(ESTree::ClassDeclarationNode *node);
@@ -1491,13 +1499,31 @@ class ESTreeIRGen {
       Identifier nameHint,
       ESTree::Node *parentNode = nullptr);
 
+  /// Set the signature of \p F to the Function type \p sig: its type becomes
+  /// functionCode(sig), which its closures derive their type from, and its
+  /// return type starts at the return type of \p sig. Call it before any
+  /// CreateFunctionInst of \p F is created, because its constructor copies
+  /// the closure type.
+  void setFunctionSignature(Function *F, Type sig);
+
   /// If the Flow type of \p functionNode is a typed function, set its lowered
-  /// IR type as the type of the closures of \p F (Function::setFunctionType).
-  /// Call it for the function that user code receives as a closure, before
-  /// any CreateFunctionInst of \p F is created.
+  /// IR type as the signature of \p F (setFunctionSignature), before any
+  /// CreateFunctionInst of \p F is created. If \p F is the inner function of
+  /// a generator or async function, its signature instead has the same
+  /// `this`, parameters and rest, returns any, and is neither async nor a
+  /// generator; LowerGeneratorFunction replaces it. If \p F is a constructor
+  /// compiled in a legacy class context, its signature returns object, the
+  /// object its code returns.
   void setFunctionTypeFromFlow(
       Function *F,
       ESTree::FunctionLikeNode *functionNode);
+
+  /// \return the type Flow gives `this` in \p funcNode if it is a method of
+  /// the class of the current typed class context: the class instance, or
+  /// the class constructor for a static method. None otherwise, including
+  /// when \p funcNode is null.
+  llvh::Optional<Type> typedClassMethodThisType(
+      ESTree::FunctionLikeNode *funcNode);
 
   /// Generate IR for a function which inherits the current captured state
   /// (this, arguments etc.), which may be lazy.
@@ -1698,9 +1724,11 @@ class ESTreeIRGen {
   ///
   /// \param staticElements true to generate the static elements initializer,
   ///   false for the instance one.
+  /// \param thisType the type of the `this` it is called with: the class
+  ///   instance, or the class constructor closure for the static one.
   /// \return the generated function, or else nullptr if the class has no field
   /// initializers.
-  Function *genFieldInitFunction(bool staticElements);
+  Function *genFieldInitFunction(bool staticElements, Type thisType);
 
   /// If there is a field init function associated with the class of
   /// the current class context, emits the instruction for creating

@@ -141,6 +141,21 @@ class Verifier : public InstructionVisitor<Verifier, bool> {
   /// location of.
   void _assertPrintLocation(const Instruction *inst);
 
+  /// \return true if FunctionCode type \p t carries a signature or is the
+  /// untyped form, the two forms a Function may have.
+  bool isSignatureOrUntypedCode(Type t) const;
+
+  /// \return true if every arm of \p t is a subset of \p bound, or is
+  /// undefined when \p orUndefined is set. Unlike a check against the union
+  /// of \p bound and undefined, this creates no type.
+  bool isSubsetOfOrUndefined(Type t, Type bound, bool orUndefined) const;
+
+  /// Verify that \p F has a signature or is untyped and, with a signature S,
+  /// that S has a parameter for each of F's parameters, and that the
+  /// parameters in use, including "this", and the return type of F stay
+  /// within S.
+  LLVM_NODISCARD bool verifyFunctionSignature(const Function &F);
+
   /// Verify that TryStart/EndInsts are balanced. Also, verify all Try bodies
   /// are reachable only through the enclosing TryStartInst.
   LLVM_NODISCARD bool verifyTryStructure(const Function &F);
@@ -267,6 +282,8 @@ bool Verifier::visitFunction(const Function &F) {
 
   FunctionState newFunctionState(this, F);
 
+  ReturnIfNot(verifyFunctionSignature(F));
+
   // Verify all basic blocks are valid
   for (auto I = F.begin(); I != F.end(); I++) {
     AssertWithMsg(
@@ -346,6 +363,73 @@ bool Verifier::visitFunction(const Function &F) {
   }
 
   return verifyTryStructure(F);
+}
+
+bool Verifier::isSignatureOrUntypedCode(Type t) const {
+  return typeCtx_.getKind(t) == TypeKind::FunctionCode &&
+      (typeCtx_.getFunctionCodeSignature(t) ||
+       typeCtx_.isUntypedFunctionCode(t));
+}
+
+bool Verifier::isSubsetOfOrUndefined(Type t, Type bound, bool orUndefined)
+    const {
+  if (!orUndefined)
+    return typeCtx_.isSubsetOf(t, bound);
+  for (Type arm : typeCtx_.arms(t)) {
+    if (!typeCtx_.isSubsetOf(arm, bound) &&
+        !typeCtx_.isSubsetOf(arm, Type::createUndefined()))
+      return false;
+  }
+  return true;
+}
+
+bool Verifier::verifyFunctionSignature(const Function &F) {
+  Type codeTy = F.getType();
+  AssertWithMsg(
+      isSignatureOrUntypedCode(codeTy),
+      "Function type must be functionCode(S) or functionCode(untyped), not "
+          << typeCtx_.fmt(codeTy));
+  llvh::Optional<Type> sig = typeCtx_.getFunctionCodeSignature(codeTy);
+  if (!sig)
+    return true;
+
+  const auto &params = F.getJSDynamicParams();
+  size_t base = F.jsThisAdded() ? 1 : 0;
+  llvh::ArrayRef<FunctionParam> sigParams = typeCtx_.getFunctionParams(*sig);
+  AssertWithMsg(
+      params.size() - base <= sigParams.size(),
+      "Function has " << params.size() - base
+                      << " parameters, more than its signature "
+                      << typeCtx_.fmt(*sig));
+
+  Type sigThis = typeCtx_.getFunctionThis(*sig);
+  if (F.jsThisAdded() && !sigThis.isNoType() && params[0]->hasUsers()) {
+    AssertWithMsg(
+        typeCtx_.isSubsetOf(params[0]->getType(), sigThis),
+        "\"this\" of type " << typeCtx_.fmt(params[0]->getType())
+                            << " is not within the signature "
+                            << typeCtx_.fmt(*sig));
+  }
+
+  for (size_t i = base, e = params.size(); i < e; ++i) {
+    const JSDynamicParam *P = params[i];
+    if (!P->hasUsers())
+      continue;
+    AssertWithMsg(
+        isSubsetOfOrUndefined(
+            P->getType(),
+            typeCtx_.getFunctionParamType(*sig, i - base),
+            sigParams[i - base].isOptional),
+        "Parameter " << P->getName().str() << " of type "
+                     << typeCtx_.fmt(P->getType())
+                     << " is not within the signature " << typeCtx_.fmt(*sig));
+  }
+
+  AssertWithMsg(
+      typeCtx_.isSubsetOf(F.getReturnType(), typeCtx_.getFunctionReturn(*sig)),
+      "Return type " << typeCtx_.fmt(F.getReturnType())
+                     << " is not within the signature " << typeCtx_.fmt(*sig));
+  return true;
 }
 
 bool Verifier::verifyTryStructure(const Function &F) {
@@ -674,6 +758,16 @@ bool Verifier::visitReturnInst(const ReturnInst &Inst) {
       Inst,
       Inst.getNumSuccessors() == 0,
       "ReturnInst should not have successors");
+  const Function *F = Inst.getFunction();
+  Type valueTy = Inst.getValue()->getType();
+  if (typeCtx_.getFunctionCodeSignature(F->getType()) && !valueTy.isNoType()) {
+    AssertIWithMsg(
+        Inst,
+        !typeCtx_.areDisjoint(valueTy, F->getReturnType()),
+        "Returned value of type " << typeCtx_.fmt(valueTy)
+                                  << " is disjoint from the return type "
+                                  << typeCtx_.fmt(F->getReturnType()));
+  }
   return true;
 }
 
@@ -969,6 +1063,27 @@ bool Verifier::visitBaseCreateCallableInst(const BaseCreateCallableInst &Inst) {
           llvh::isa<GeneratorFunction>(Inst.getFunctionCode()) ||
           llvh::isa<AsyncFunction>(Inst.getFunctionCode()),
       "BaseCreateCallableInst only accepts NormalFunction/GeneratorFunction");
+  const Function *code = Inst.getFunctionCode();
+  // Code of another form has no closure type; verifyFunctionSignature
+  // reports it.
+  if (!isSignatureOrUntypedCode(code->getType()))
+    return true;
+  // Without an entry for the closure type, only NoType is within it.
+  llvh::Optional<Type> closureTy = code->findFunctionType();
+  if (!closureTy) {
+    AssertIWithMsg(
+        Inst,
+        Inst.getType().isNoType(),
+        "Closure of type " << typeCtx_.fmt(Inst.getType())
+                           << " but its code's closure type was never created");
+    return true;
+  }
+  AssertIWithMsg(
+      Inst,
+      typeCtx_.isSubsetOf(Inst.getType(), *closureTy),
+      "Closure of type " << typeCtx_.fmt(Inst.getType())
+                         << " is not within its code's closure type "
+                         << typeCtx_.fmt(*closureTy));
   return true;
 }
 bool Verifier::visitCreateFunctionInst(const CreateFunctionInst &Inst) {
@@ -1007,7 +1122,7 @@ bool Verifier::visitHBCCallNInst(const HBCCallNInst &Inst) {
 }
 
 bool Verifier::visitCreateClassInst(const CreateClassInst &Inst) {
-  // Nothing to verify.
+  ReturnIfNot(visitBaseCreateCallableInst(Inst));
   return true;
 }
 

@@ -23,8 +23,8 @@ function foo (a, b) {
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:                 DeclareGlobalVarInst "foo": string
 // CHECK-NEXT:  {loc1}    %1 = LIRGetGlobalObjectInst (:object)
-// CHECK-NEXT:  {loc0}    %2 = CreateFunctionInst (:object) empty: any, empty: any, %foo(): functionCode
-// CHECK-NEXT:                 StorePropertyLooseInst {loc0} %2: object, {loc1} %1: object, "foo": string
+// CHECK-NEXT:  {loc0}    %2 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %foo(): functionCode(untyped)
+// CHECK-NEXT:                 StorePropertyLooseInst {loc0} %2: untypedFunction, {loc1} %1: object, "foo": string
 // CHECK-NEXT:  {np0}     %4 = LIRLoadConstInst (:undefined) undefined: undefined
 // CHECK-NEXT:                 ReturnInst {np0} %4: undefined
 // CHECK-NEXT:function_end

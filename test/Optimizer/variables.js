@@ -20,8 +20,8 @@ function foo(p1, p2, p3) {
 // OPT-CHECK:function global(): undefined
 // OPT-CHECK-NEXT:%BB0:
 // OPT-CHECK-NEXT:       DeclareGlobalVarInst "foo": string
-// OPT-CHECK-NEXT:  %1 = CreateFunctionInst (:object) empty: any, empty: any, %foo(): functionCode
-// OPT-CHECK-NEXT:       StorePropertyLooseInst %1: object, globalObject: object, "foo": string
+// OPT-CHECK-NEXT:  %1 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %foo(): functionCode(untyped)
+// OPT-CHECK-NEXT:       StorePropertyLooseInst %1: untypedFunction, globalObject: object, "foo": string
 // OPT-CHECK-NEXT:       ReturnInst undefined: undefined
 // OPT-CHECK-NEXT:function_end
 
@@ -42,8 +42,8 @@ function foo(p1, p2, p3) {
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = CreateScopeInst (:environment) %VS0: any, empty: any
 // CHECK-NEXT:       DeclareGlobalVarInst "foo": string
-// CHECK-NEXT:  %2 = CreateFunctionInst (:object) %0: environment, %VS0: any, %foo(): functionCode
-// CHECK-NEXT:       StorePropertyLooseInst %2: object, globalObject: object, "foo": string
+// CHECK-NEXT:  %2 = CreateFunctionInst (:untypedFunction) %0: environment, %VS0: any, %foo(): functionCode(untyped)
+// CHECK-NEXT:       StorePropertyLooseInst %2: untypedFunction, globalObject: object, "foo": string
 // CHECK-NEXT:  %4 = AllocStackInst (:any) $?anon_0_ret: any
 // CHECK-NEXT:       StoreStackInst undefined: undefined, %4: any
 // CHECK-NEXT:  %6 = LoadStackInst (:any) %4: any

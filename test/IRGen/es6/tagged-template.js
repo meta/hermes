@@ -76,28 +76,28 @@ function helloWorld() {
 // CHECK-NEXT:       DeclareGlobalVarInst "dup2": string
 // CHECK-NEXT:        DeclareGlobalVarInst "dup3": string
 // CHECK-NEXT:        DeclareGlobalVarInst "helloWorld": string
-// CHECK-NEXT:  %12 = CreateFunctionInst (:object) %0: environment, %VS0: any, %dummy(): functionCode
-// CHECK-NEXT:        StorePropertyLooseInst %12: object, globalObject: object, "dummy": string
-// CHECK-NEXT:  %14 = CreateFunctionInst (:object) %0: environment, %VS0: any, %emptyString(): functionCode
-// CHECK-NEXT:        StorePropertyLooseInst %14: object, globalObject: object, "emptyString": string
-// CHECK-NEXT:  %16 = CreateFunctionInst (:object) %0: environment, %VS0: any, %oneString(): functionCode
-// CHECK-NEXT:        StorePropertyLooseInst %16: object, globalObject: object, "oneString": string
-// CHECK-NEXT:  %18 = CreateFunctionInst (:object) %0: environment, %VS0: any, %oneSub(): functionCode
-// CHECK-NEXT:        StorePropertyLooseInst %18: object, globalObject: object, "oneSub": string
-// CHECK-NEXT:  %20 = CreateFunctionInst (:object) %0: environment, %VS0: any, %dup(): functionCode
-// CHECK-NEXT:        StorePropertyLooseInst %20: object, globalObject: object, "dup": string
-// CHECK-NEXT:  %22 = CreateFunctionInst (:object) %0: environment, %VS0: any, %notDup(): functionCode
-// CHECK-NEXT:        StorePropertyLooseInst %22: object, globalObject: object, "notDup": string
-// CHECK-NEXT:  %24 = CreateFunctionInst (:object) %0: environment, %VS0: any, %memberExpr(): functionCode
-// CHECK-NEXT:        StorePropertyLooseInst %24: object, globalObject: object, "memberExpr": string
-// CHECK-NEXT:  %26 = CreateFunctionInst (:object) %0: environment, %VS0: any, %callExpr(): functionCode
-// CHECK-NEXT:        StorePropertyLooseInst %26: object, globalObject: object, "callExpr": string
-// CHECK-NEXT:  %28 = CreateFunctionInst (:object) %0: environment, %VS0: any, %dup2(): functionCode
-// CHECK-NEXT:        StorePropertyLooseInst %28: object, globalObject: object, "dup2": string
-// CHECK-NEXT:  %30 = CreateFunctionInst (:object) %0: environment, %VS0: any, %dup3(): functionCode
-// CHECK-NEXT:        StorePropertyLooseInst %30: object, globalObject: object, "dup3": string
-// CHECK-NEXT:  %32 = CreateFunctionInst (:object) %0: environment, %VS0: any, %helloWorld(): functionCode
-// CHECK-NEXT:        StorePropertyLooseInst %32: object, globalObject: object, "helloWorld": string
+// CHECK-NEXT:  %12 = CreateFunctionInst (:untypedFunction) %0: environment, %VS0: any, %dummy(): functionCode(untyped)
+// CHECK-NEXT:        StorePropertyLooseInst %12: untypedFunction, globalObject: object, "dummy": string
+// CHECK-NEXT:  %14 = CreateFunctionInst (:untypedFunction) %0: environment, %VS0: any, %emptyString(): functionCode(untyped)
+// CHECK-NEXT:        StorePropertyLooseInst %14: untypedFunction, globalObject: object, "emptyString": string
+// CHECK-NEXT:  %16 = CreateFunctionInst (:untypedFunction) %0: environment, %VS0: any, %oneString(): functionCode(untyped)
+// CHECK-NEXT:        StorePropertyLooseInst %16: untypedFunction, globalObject: object, "oneString": string
+// CHECK-NEXT:  %18 = CreateFunctionInst (:untypedFunction) %0: environment, %VS0: any, %oneSub(): functionCode(untyped)
+// CHECK-NEXT:        StorePropertyLooseInst %18: untypedFunction, globalObject: object, "oneSub": string
+// CHECK-NEXT:  %20 = CreateFunctionInst (:untypedFunction) %0: environment, %VS0: any, %dup(): functionCode(untyped)
+// CHECK-NEXT:        StorePropertyLooseInst %20: untypedFunction, globalObject: object, "dup": string
+// CHECK-NEXT:  %22 = CreateFunctionInst (:untypedFunction) %0: environment, %VS0: any, %notDup(): functionCode(untyped)
+// CHECK-NEXT:        StorePropertyLooseInst %22: untypedFunction, globalObject: object, "notDup": string
+// CHECK-NEXT:  %24 = CreateFunctionInst (:untypedFunction) %0: environment, %VS0: any, %memberExpr(): functionCode(untyped)
+// CHECK-NEXT:        StorePropertyLooseInst %24: untypedFunction, globalObject: object, "memberExpr": string
+// CHECK-NEXT:  %26 = CreateFunctionInst (:untypedFunction) %0: environment, %VS0: any, %callExpr(): functionCode(untyped)
+// CHECK-NEXT:        StorePropertyLooseInst %26: untypedFunction, globalObject: object, "callExpr": string
+// CHECK-NEXT:  %28 = CreateFunctionInst (:untypedFunction) %0: environment, %VS0: any, %dup2(): functionCode(untyped)
+// CHECK-NEXT:        StorePropertyLooseInst %28: untypedFunction, globalObject: object, "dup2": string
+// CHECK-NEXT:  %30 = CreateFunctionInst (:untypedFunction) %0: environment, %VS0: any, %dup3(): functionCode(untyped)
+// CHECK-NEXT:        StorePropertyLooseInst %30: untypedFunction, globalObject: object, "dup3": string
+// CHECK-NEXT:  %32 = CreateFunctionInst (:untypedFunction) %0: environment, %VS0: any, %helloWorld(): functionCode(untyped)
+// CHECK-NEXT:        StorePropertyLooseInst %32: untypedFunction, globalObject: object, "helloWorld": string
 // CHECK-NEXT:  %34 = AllocStackInst (:any) $?anon_0_ret: any
 // CHECK-NEXT:        StoreStackInst undefined: undefined, %34: any
 // CHECK-NEXT:  %36 = LoadStackInst (:any) %34: any
@@ -205,8 +205,8 @@ function helloWorld() {
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
 // CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS8: any, %0: environment
-// CHECK-NEXT:  %2 = CreateFunctionInst (:object) %1: environment, %VS8: any, %func(): functionCode
-// CHECK-NEXT:       StoreFrameInst %1: environment, %2: object, [%VS8.func]: any
+// CHECK-NEXT:  %2 = CreateFunctionInst (:untypedFunction) %1: environment, %VS8: any, %func(): functionCode(untyped)
+// CHECK-NEXT:       StoreFrameInst %1: environment, %2: untypedFunction, [%VS8.func]: any
 // CHECK-NEXT:  %4 = GetTemplateObjectInst (:any) 5: number, true: boolean, "hello world!": string
 // CHECK-NEXT:  %5 = LoadFrameInst (:any) %1: environment, [%VS8.func]: any
 // CHECK-NEXT:  %6 = CallInst (:any) %5: any, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined
@@ -260,8 +260,8 @@ function helloWorld() {
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS8: any, %parentScope: environment
 // CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS12: any, %0: environment
-// CHECK-NEXT:  %2 = CreateFunctionInst (:object) %1: environment, %VS12: any, %""(): functionCode
-// CHECK-NEXT:       ReturnInst %2: object
+// CHECK-NEXT:  %2 = CreateFunctionInst (:untypedFunction) %1: environment, %VS12: any, %""(): functionCode(untyped)
+// CHECK-NEXT:       ReturnInst %2: untypedFunction
 // CHECK-NEXT:function_end
 
 // CHECK:scope %VS13 []

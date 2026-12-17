@@ -44,16 +44,16 @@ function protoIsDynamic(func, getParent) {
 // CHECK-NEXT:       DeclareGlobalVarInst "protoIsConst2": string
 // CHECK-NEXT:       DeclareGlobalVarInst "protoIsConst3": string
 // CHECK-NEXT:       DeclareGlobalVarInst "protoIsDynamic": string
-// CHECK-NEXT:  %6 = CreateFunctionInst (:object) %0: environment, %VS0: any, %protoIsFirst(): functionCode
-// CHECK-NEXT:       StorePropertyLooseInst %6: object, globalObject: object, "protoIsFirst": string
-// CHECK-NEXT:  %8 = CreateFunctionInst (:object) %0: environment, %VS0: any, %protoIsConst1(): functionCode
-// CHECK-NEXT:       StorePropertyLooseInst %8: object, globalObject: object, "protoIsConst1": string
-// CHECK-NEXT:  %10 = CreateFunctionInst (:object) %0: environment, %VS0: any, %protoIsConst2(): functionCode
-// CHECK-NEXT:        StorePropertyLooseInst %10: object, globalObject: object, "protoIsConst2": string
-// CHECK-NEXT:  %12 = CreateFunctionInst (:object) %0: environment, %VS0: any, %protoIsConst3(): functionCode
-// CHECK-NEXT:        StorePropertyLooseInst %12: object, globalObject: object, "protoIsConst3": string
-// CHECK-NEXT:  %14 = CreateFunctionInst (:object) %0: environment, %VS0: any, %protoIsDynamic(): functionCode
-// CHECK-NEXT:        StorePropertyLooseInst %14: object, globalObject: object, "protoIsDynamic": string
+// CHECK-NEXT:  %6 = CreateFunctionInst (:untypedFunction) %0: environment, %VS0: any, %protoIsFirst(): functionCode(untyped)
+// CHECK-NEXT:       StorePropertyLooseInst %6: untypedFunction, globalObject: object, "protoIsFirst": string
+// CHECK-NEXT:  %8 = CreateFunctionInst (:untypedFunction) %0: environment, %VS0: any, %protoIsConst1(): functionCode(untyped)
+// CHECK-NEXT:       StorePropertyLooseInst %8: untypedFunction, globalObject: object, "protoIsConst1": string
+// CHECK-NEXT:  %10 = CreateFunctionInst (:untypedFunction) %0: environment, %VS0: any, %protoIsConst2(): functionCode(untyped)
+// CHECK-NEXT:        StorePropertyLooseInst %10: untypedFunction, globalObject: object, "protoIsConst2": string
+// CHECK-NEXT:  %12 = CreateFunctionInst (:untypedFunction) %0: environment, %VS0: any, %protoIsConst3(): functionCode(untyped)
+// CHECK-NEXT:        StorePropertyLooseInst %12: untypedFunction, globalObject: object, "protoIsConst3": string
+// CHECK-NEXT:  %14 = CreateFunctionInst (:untypedFunction) %0: environment, %VS0: any, %protoIsDynamic(): functionCode(untyped)
+// CHECK-NEXT:        StorePropertyLooseInst %14: untypedFunction, globalObject: object, "protoIsDynamic": string
 // CHECK-NEXT:  %16 = AllocStackInst (:any) $?anon_0_ret: any
 // CHECK-NEXT:        StoreStackInst undefined: undefined, %16: any
 // CHECK-NEXT:  %18 = LoadStackInst (:any) %16: any

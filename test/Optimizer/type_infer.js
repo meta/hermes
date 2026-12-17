@@ -53,12 +53,12 @@ function test_unary(x) {
 // CHECK-NEXT:       DeclareGlobalVarInst "sink": string
 // CHECK-NEXT:       DeclareGlobalVarInst "test_one": string
 // CHECK-NEXT:       DeclareGlobalVarInst "test_unary": string
-// CHECK-NEXT:  %3 = CreateFunctionInst (:object) empty: any, empty: any, %sink(): functionCode
-// CHECK-NEXT:       StorePropertyLooseInst %3: object, globalObject: object, "sink": string
-// CHECK-NEXT:  %5 = CreateFunctionInst (:object) empty: any, empty: any, %test_one(): functionCode
-// CHECK-NEXT:       StorePropertyLooseInst %5: object, globalObject: object, "test_one": string
-// CHECK-NEXT:  %7 = CreateFunctionInst (:object) empty: any, empty: any, %test_unary(): functionCode
-// CHECK-NEXT:       StorePropertyLooseInst %7: object, globalObject: object, "test_unary": string
+// CHECK-NEXT:  %3 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %sink(): functionCode(untyped)
+// CHECK-NEXT:       StorePropertyLooseInst %3: untypedFunction, globalObject: object, "sink": string
+// CHECK-NEXT:  %5 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %test_one(): functionCode(untyped)
+// CHECK-NEXT:       StorePropertyLooseInst %5: untypedFunction, globalObject: object, "test_one": string
+// CHECK-NEXT:  %7 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %test_unary(): functionCode(untyped)
+// CHECK-NEXT:       StorePropertyLooseInst %7: untypedFunction, globalObject: object, "test_unary": string
 // CHECK-NEXT:       ReturnInst undefined: undefined
 // CHECK-NEXT:function_end
 

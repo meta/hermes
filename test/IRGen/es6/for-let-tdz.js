@@ -81,20 +81,20 @@ function foo_var() {
 // CHECK-NEXT:       DeclareGlobalVarInst "foo_allnc": string
 // CHECK-NEXT:       DeclareGlobalVarInst "foo_init_capture": string
 // CHECK-NEXT:       DeclareGlobalVarInst "foo_var": string
-// CHECK-NEXT:  %9 = CreateFunctionInst (:object) %0: environment, %VS0: any, %foo_full(): functionCode
-// CHECK-NEXT:        StorePropertyLooseInst %9: object, globalObject: object, "foo_full": string
-// CHECK-NEXT:  %11 = CreateFunctionInst (:object) %0: environment, %VS0: any, %foo_testnc(): functionCode
-// CHECK-NEXT:        StorePropertyLooseInst %11: object, globalObject: object, "foo_testnc": string
-// CHECK-NEXT:  %13 = CreateFunctionInst (:object) %0: environment, %VS0: any, %foo_updatenc(): functionCode
-// CHECK-NEXT:        StorePropertyLooseInst %13: object, globalObject: object, "foo_updatenc": string
-// CHECK-NEXT:  %15 = CreateFunctionInst (:object) %0: environment, %VS0: any, %foo_testnc_updatenc(): functionCode
-// CHECK-NEXT:        StorePropertyLooseInst %15: object, globalObject: object, "foo_testnc_updatenc": string
-// CHECK-NEXT:  %17 = CreateFunctionInst (:object) %0: environment, %VS0: any, %foo_allnc(): functionCode
-// CHECK-NEXT:        StorePropertyLooseInst %17: object, globalObject: object, "foo_allnc": string
-// CHECK-NEXT:  %19 = CreateFunctionInst (:object) %0: environment, %VS0: any, %foo_init_capture(): functionCode
-// CHECK-NEXT:        StorePropertyLooseInst %19: object, globalObject: object, "foo_init_capture": string
-// CHECK-NEXT:  %21 = CreateFunctionInst (:object) %0: environment, %VS0: any, %foo_var(): functionCode
-// CHECK-NEXT:        StorePropertyLooseInst %21: object, globalObject: object, "foo_var": string
+// CHECK-NEXT:  %9 = CreateFunctionInst (:untypedFunction) %0: environment, %VS0: any, %foo_full(): functionCode(untyped)
+// CHECK-NEXT:        StorePropertyLooseInst %9: untypedFunction, globalObject: object, "foo_full": string
+// CHECK-NEXT:  %11 = CreateFunctionInst (:untypedFunction) %0: environment, %VS0: any, %foo_testnc(): functionCode(untyped)
+// CHECK-NEXT:        StorePropertyLooseInst %11: untypedFunction, globalObject: object, "foo_testnc": string
+// CHECK-NEXT:  %13 = CreateFunctionInst (:untypedFunction) %0: environment, %VS0: any, %foo_updatenc(): functionCode(untyped)
+// CHECK-NEXT:        StorePropertyLooseInst %13: untypedFunction, globalObject: object, "foo_updatenc": string
+// CHECK-NEXT:  %15 = CreateFunctionInst (:untypedFunction) %0: environment, %VS0: any, %foo_testnc_updatenc(): functionCode(untyped)
+// CHECK-NEXT:        StorePropertyLooseInst %15: untypedFunction, globalObject: object, "foo_testnc_updatenc": string
+// CHECK-NEXT:  %17 = CreateFunctionInst (:untypedFunction) %0: environment, %VS0: any, %foo_allnc(): functionCode(untyped)
+// CHECK-NEXT:        StorePropertyLooseInst %17: untypedFunction, globalObject: object, "foo_allnc": string
+// CHECK-NEXT:  %19 = CreateFunctionInst (:untypedFunction) %0: environment, %VS0: any, %foo_init_capture(): functionCode(untyped)
+// CHECK-NEXT:        StorePropertyLooseInst %19: untypedFunction, globalObject: object, "foo_init_capture": string
+// CHECK-NEXT:  %21 = CreateFunctionInst (:untypedFunction) %0: environment, %VS0: any, %foo_var(): functionCode(untyped)
+// CHECK-NEXT:        StorePropertyLooseInst %21: untypedFunction, globalObject: object, "foo_var": string
 // CHECK-NEXT:  %23 = AllocStackInst (:any) $?anon_0_ret: any
 // CHECK-NEXT:        StoreStackInst undefined: undefined, %23: any
 // CHECK-NEXT:  %25 = AllocArrayInst (:object) 0: number
@@ -134,8 +134,8 @@ function foo_var() {
 // CHECK-NEXT:%BB2:
 // CHECK-NEXT:  %21 = LoadPropertyInst (:any) globalObject: object, "arr": string
 // CHECK-NEXT:  %22 = LoadPropertyInst (:any) %21: any, "push": string
-// CHECK-NEXT:  %23 = CreateFunctionInst (:object) %16: environment, %VS2: any, %" 1#"(): functionCode
-// CHECK-NEXT:  %24 = CallInst (:any) %22: any, empty: any, false: boolean, empty: any, undefined: undefined, %21: any, %23: object
+// CHECK-NEXT:  %23 = CreateFunctionInst (:untypedFunction) %16: environment, %VS2: any, %" 1#"(): functionCode(untyped)
+// CHECK-NEXT:  %24 = CallInst (:any) %22: any, empty: any, false: boolean, empty: any, undefined: undefined, %21: any, %23: untypedFunction
 // CHECK-NEXT:  %25 = LoadFrameInst (:any|empty) %16: environment, [%VS2.i]: any|empty
 // CHECK-NEXT:  %26 = UnionNarrowTrustedInst (:any) %25: any|empty
 // CHECK-NEXT:  %27 = UnaryIncInst (:number|bigint) %26: any
@@ -145,8 +145,8 @@ function foo_var() {
 // CHECK-NEXT:%BB3:
 // CHECK-NEXT:  %31 = LoadPropertyInst (:any) globalObject: object, "arr": string
 // CHECK-NEXT:  %32 = LoadPropertyInst (:any) %31: any, "push": string
-// CHECK-NEXT:  %33 = CreateFunctionInst (:object) %16: environment, %VS2: any, %""(): functionCode
-// CHECK-NEXT:  %34 = CallInst (:any) %32: any, empty: any, false: boolean, empty: any, undefined: undefined, %31: any, %33: object
+// CHECK-NEXT:  %33 = CreateFunctionInst (:untypedFunction) %16: environment, %VS2: any, %""(): functionCode(untyped)
+// CHECK-NEXT:  %34 = CallInst (:any) %32: any, empty: any, false: boolean, empty: any, undefined: undefined, %31: any, %33: untypedFunction
 // CHECK-NEXT:  %35 = LoadFrameInst (:any|empty) %16: environment, [%VS2.i]: any|empty
 // CHECK-NEXT:  %36 = UnionNarrowTrustedInst (:any) %35: any|empty
 // CHECK-NEXT:  %37 = BinaryAddInst (:any) %36: any, 2: number
@@ -155,8 +155,8 @@ function foo_var() {
 // CHECK-NEXT:%BB4:
 // CHECK-NEXT:  %40 = LoadPropertyInst (:any) globalObject: object, "arr": string
 // CHECK-NEXT:  %41 = LoadPropertyInst (:any) %40: any, "push": string
-// CHECK-NEXT:  %42 = CreateFunctionInst (:object) %16: environment, %VS2: any, %" 2#"(): functionCode
-// CHECK-NEXT:  %43 = CallInst (:any) %41: any, empty: any, false: boolean, empty: any, undefined: undefined, %40: any, %42: object
+// CHECK-NEXT:  %42 = CreateFunctionInst (:untypedFunction) %16: environment, %VS2: any, %" 2#"(): functionCode(untyped)
+// CHECK-NEXT:  %43 = CallInst (:any) %41: any, empty: any, false: boolean, empty: any, undefined: undefined, %40: any, %42: untypedFunction
 // CHECK-NEXT:  %44 = TryLoadGlobalPropertyInst (:any) globalObject: object, "print": string
 // CHECK-NEXT:  %45 = LoadFrameInst (:any|empty) %16: environment, [%VS2.i]: any|empty
 // CHECK-NEXT:  %46 = UnionNarrowTrustedInst (:any) %45: any|empty
@@ -209,8 +209,8 @@ function foo_var() {
 // CHECK-NEXT:%BB3:
 // CHECK-NEXT:  %27 = LoadPropertyInst (:any) globalObject: object, "arr": string
 // CHECK-NEXT:  %28 = LoadPropertyInst (:any) %27: any, "push": string
-// CHECK-NEXT:  %29 = CreateFunctionInst (:object) %16: environment, %VS4: any, %" 3#"(): functionCode
-// CHECK-NEXT:  %30 = CallInst (:any) %28: any, empty: any, false: boolean, empty: any, undefined: undefined, %27: any, %29: object
+// CHECK-NEXT:  %29 = CreateFunctionInst (:untypedFunction) %16: environment, %VS4: any, %" 3#"(): functionCode(untyped)
+// CHECK-NEXT:  %30 = CallInst (:any) %28: any, empty: any, false: boolean, empty: any, undefined: undefined, %27: any, %29: untypedFunction
 // CHECK-NEXT:  %31 = LoadFrameInst (:any|empty) %16: environment, [%VS4.i]: any|empty
 // CHECK-NEXT:  %32 = UnionNarrowTrustedInst (:any) %31: any|empty
 // CHECK-NEXT:  %33 = BinaryAddInst (:any) %32: any, 2: number
@@ -219,8 +219,8 @@ function foo_var() {
 // CHECK-NEXT:%BB4:
 // CHECK-NEXT:  %36 = LoadPropertyInst (:any) globalObject: object, "arr": string
 // CHECK-NEXT:  %37 = LoadPropertyInst (:any) %36: any, "push": string
-// CHECK-NEXT:  %38 = CreateFunctionInst (:object) %16: environment, %VS4: any, %" 4#"(): functionCode
-// CHECK-NEXT:  %39 = CallInst (:any) %37: any, empty: any, false: boolean, empty: any, undefined: undefined, %36: any, %38: object
+// CHECK-NEXT:  %38 = CreateFunctionInst (:untypedFunction) %16: environment, %VS4: any, %" 4#"(): functionCode(untyped)
+// CHECK-NEXT:  %39 = CallInst (:any) %37: any, empty: any, false: boolean, empty: any, undefined: undefined, %36: any, %38: untypedFunction
 // CHECK-NEXT:  %40 = TryLoadGlobalPropertyInst (:any) globalObject: object, "print": string
 // CHECK-NEXT:  %41 = LoadFrameInst (:any|empty) %16: environment, [%VS4.i]: any|empty
 // CHECK-NEXT:  %42 = UnionNarrowTrustedInst (:any) %41: any|empty
@@ -266,8 +266,8 @@ function foo_var() {
 // CHECK-NEXT:%BB2:
 // CHECK-NEXT:  %21 = LoadPropertyInst (:any) globalObject: object, "arr": string
 // CHECK-NEXT:  %22 = LoadPropertyInst (:any) %21: any, "push": string
-// CHECK-NEXT:  %23 = CreateFunctionInst (:object) %16: environment, %VS6: any, %" 5#"(): functionCode
-// CHECK-NEXT:  %24 = CallInst (:any) %22: any, empty: any, false: boolean, empty: any, undefined: undefined, %21: any, %23: object
+// CHECK-NEXT:  %23 = CreateFunctionInst (:untypedFunction) %16: environment, %VS6: any, %" 5#"(): functionCode(untyped)
+// CHECK-NEXT:  %24 = CallInst (:any) %22: any, empty: any, false: boolean, empty: any, undefined: undefined, %21: any, %23: untypedFunction
 // CHECK-NEXT:  %25 = LoadFrameInst (:any|empty) %16: environment, [%VS6.i]: any|empty
 // CHECK-NEXT:  %26 = UnionNarrowTrustedInst (:any) %25: any|empty
 // CHECK-NEXT:  %27 = UnaryIncInst (:number|bigint) %26: any
@@ -283,8 +283,8 @@ function foo_var() {
 // CHECK-NEXT:%BB4:
 // CHECK-NEXT:  %36 = LoadPropertyInst (:any) globalObject: object, "arr": string
 // CHECK-NEXT:  %37 = LoadPropertyInst (:any) %36: any, "push": string
-// CHECK-NEXT:  %38 = CreateFunctionInst (:object) %16: environment, %VS6: any, %" 6#"(): functionCode
-// CHECK-NEXT:  %39 = CallInst (:any) %37: any, empty: any, false: boolean, empty: any, undefined: undefined, %36: any, %38: object
+// CHECK-NEXT:  %38 = CreateFunctionInst (:untypedFunction) %16: environment, %VS6: any, %" 6#"(): functionCode(untyped)
+// CHECK-NEXT:  %39 = CallInst (:any) %37: any, empty: any, false: boolean, empty: any, undefined: undefined, %36: any, %38: untypedFunction
 // CHECK-NEXT:  %40 = TryLoadGlobalPropertyInst (:any) globalObject: object, "print": string
 // CHECK-NEXT:  %41 = LoadFrameInst (:any|empty) %16: environment, [%VS6.i]: any|empty
 // CHECK-NEXT:  %42 = UnionNarrowTrustedInst (:any) %41: any|empty
@@ -327,8 +327,8 @@ function foo_var() {
 // CHECK-NEXT:        StoreFrameInst %15: environment, %17: any|empty, [%VS8.i]: any|empty
 // CHECK-NEXT:  %19 = LoadPropertyInst (:any) globalObject: object, "arr": string
 // CHECK-NEXT:  %20 = LoadPropertyInst (:any) %19: any, "push": string
-// CHECK-NEXT:  %21 = CreateFunctionInst (:object) %15: environment, %VS8: any, %" 7#"(): functionCode
-// CHECK-NEXT:  %22 = CallInst (:any) %20: any, empty: any, false: boolean, empty: any, undefined: undefined, %19: any, %21: object
+// CHECK-NEXT:  %21 = CreateFunctionInst (:untypedFunction) %15: environment, %VS8: any, %" 7#"(): functionCode(untyped)
+// CHECK-NEXT:  %22 = CallInst (:any) %20: any, empty: any, false: boolean, empty: any, undefined: undefined, %19: any, %21: untypedFunction
 // CHECK-NEXT:  %23 = TryLoadGlobalPropertyInst (:any) globalObject: object, "print": string
 // CHECK-NEXT:  %24 = LoadFrameInst (:any|empty) %15: environment, [%VS8.i]: any|empty
 // CHECK-NEXT:  %25 = UnionNarrowTrustedInst (:any) %24: any|empty
@@ -407,8 +407,8 @@ function foo_var() {
 // CHECK-NEXT:       StoreFrameInst %7: environment, empty: empty, [%VS11.i]: any|empty
 // CHECK-NEXT:       StoreFrameInst %7: environment, empty: empty, [%VS11.x]: any|empty
 // CHECK-NEXT:        StoreFrameInst %7: environment, 0: number, [%VS11.i]: any|empty
-// CHECK-NEXT:  %11 = CreateFunctionInst (:object) %7: environment, %VS11: any, %x(): functionCode
-// CHECK-NEXT:        StoreFrameInst %7: environment, %11: object, [%VS11.x]: any|empty
+// CHECK-NEXT:  %11 = CreateFunctionInst (:untypedFunction) %7: environment, %VS11: any, %x(): functionCode(untyped)
+// CHECK-NEXT:        StoreFrameInst %7: environment, %11: untypedFunction, [%VS11.x]: any|empty
 // CHECK-NEXT:  %13 = AllocStackInst (:any|empty) $i: any
 // CHECK-NEXT:  %14 = LoadFrameInst (:any|empty) %7: environment, [%VS11.i]: any|empty
 // CHECK-NEXT:        StoreStackInst %14: any|empty, %13: any|empty

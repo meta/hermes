@@ -242,8 +242,8 @@ void ESTreeIRGen::genClassDeclaration(ESTree::ClassDeclarationNode *node) {
       consFunction,
       Builder.getLiteralString(kw_.identPrototype->str()));
 
-  if (Function *staticElementsCode =
-          genFieldInitFunction(/* staticElements */ true)) {
+  if (Function *staticElementsCode = genFieldInitFunction(
+          /* staticElements */ true, consFunction->getType())) {
     CreateFunctionInst *staticElementsFunc = Builder.createCreateFunctionInst(
         curFunction()->curScope(), staticElementsCode);
     Builder
@@ -339,6 +339,28 @@ void ESTreeIRGen::declareTypedClassMemberVars(sema::Decl *classDecl) {
       classType->getStaticObjectTypeInfo(), declareMethodVar, declareFieldVar);
 }
 
+Type ESTreeIRGen::implicitConstructorSignature(
+    flow::ClassType *classType,
+    flow::TypedFunctionType *superCtor) {
+  TypeContext &tc = getTypeContext();
+  Type thisTy = flowTypeToIRType(classType);
+  Type restTy = Type::createNoType();
+  llvh::SmallVector<FunctionParam, 4> params;
+  if (superCtor) {
+    Type superSig = flowTypeToIRType(superCtor);
+    restTy = tc.getFunctionRest(superSig);
+    llvh::ArrayRef<FunctionParam> superParams = tc.getFunctionParams(superSig);
+    params.append(superParams.begin(), superParams.end());
+  }
+  return tc.createFunction(
+      Type::createUndefined(),
+      thisTy,
+      restTy,
+      params,
+      /* isAsync */ false,
+      /* isGenerator */ false);
+}
+
 CreateFunctionInst *ESTreeIRGen::genTypedImplicitConstructor(
     const Identifier &consName,
     Value *superClass) {
@@ -385,18 +407,36 @@ CreateFunctionInst *ESTreeIRGen::genTypedImplicitConstructor(
       }
     }
 
+    // The nearest ancestor's explicit constructor, whose parameters this one
+    // takes and forwards. Null if no ancestor has one, which includes every
+    // class that needs no super call.
+    flow::TypedFunctionType *superCtorTypeInfo = nullptr;
+    for (auto *cur = curFunction()->typedClassContext.type->getSuperClassInfo();
+         cur;
+         cur = cur->getSuperClassInfo()) {
+      if (cur->getConstructorType()) {
+        superCtorTypeInfo = cur->getConstructorTypeInfo();
+        break;
+      }
+    }
+
     func = Builder.createFunction(
         consName,
         needsSuperCall ? Function::DefinitionKind::ES6DerivedConstructor
                        : Function::DefinitionKind::ES5Function,
         true,
         funcInfo->customDirectives);
+    setFunctionSignature(
+        func,
+        implicitConstructorSignature(
+            curFunction()->typedClassContext.type, superCtorTypeInfo));
 
     auto compileFunc = [this,
                         func,
                         funcInfo,
                         superClassNode,
                         needsSuperCall,
+                        superCtorTypeInfo,
                         typedClassContext = curFunction()->typedClassContext,
                         parentScope =
                             curFunction()->curScope()->getVariableScope()] {
@@ -416,16 +456,6 @@ CreateFunctionInst *ESTreeIRGen::genTypedImplicitConstructor(
 
       if (needsSuperCall) {
         // Generate implicit super call forwarding the parameters.
-        // Walk up the class chain to find the nearest explicit constructor.
-        flow::TypedFunctionType *superCtorTypeInfo = nullptr;
-        for (auto *cur = typedClassContext.type->getSuperClassInfo(); cur;
-             cur = cur->getSuperClassInfo()) {
-          if (cur->getConstructorType()) {
-            superCtorTypeInfo = cur->getConstructorTypeInfo();
-            break;
-          }
-        }
-
         // Declare the super constructor's parameters, if any, typed as
         // emitParameters() types them. A rest parameter, always the last
         // one, gets no JSDynamicParam.
@@ -743,7 +773,12 @@ Type ESTreeIRGen::lowerTypedFunction(flow::TypedFunctionType *ft) {
     return *known;
 
   TypeContext &tc = getTypeContext();
-  Type ret = flowTypeToIRType(ft->getReturnType());
+  // FC2: the IR return type is the type of a call. A call to an async
+  // function returns a promise, and a call to a generator a generator object,
+  // which are 'object' until the type system has promise and generator types
+  // (dz 01a1cb5b-f083). Flow keeps the annotation.
+  Type ret = ft->callWrapsReturnType() ? Type::createObject()
+                                       : flowTypeToIRType(ft->getReturnType());
   Type thisTy = ft->getThisParam() ? flowTypeToIRType(ft->getThisParam())
                                    : Type::createNoType();
   Type restTy = Type::createNoType();
@@ -876,8 +911,11 @@ Type ESTreeIRGen::flowTypeToIRType(flow::TypeInfo *flowType) {
       return Type::createNumber();
     case flow::TypeKind::TypedFunction:
       return lowerTypedFunction(llvh::cast<flow::TypedFunctionType>(flowType));
-    case flow::TypeKind::UntypedFunction:
-      return Type::createObject();
+    case flow::TypeKind::UntypedFunction: {
+      auto *ft = llvh::cast<flow::UntypedFunctionType>(flowType);
+      return getTypeContext().createUntypedFunction(
+          ft->isAsync(), ft->isGenerator());
+    }
     case flow::TypeKind::Class: {
       auto *classType = llvh::cast<flow::ClassType>(flowType);
       // Surface arrays (T[], Array<T>) are specializations of the builtin

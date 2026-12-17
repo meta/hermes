@@ -48,8 +48,8 @@ function f2() {
 // CHKIR-NEXT:  %0 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
 // CHKIR-NEXT:  %1 = CreateScopeInst (:environment) %VS2: any, %0: environment
 // CHKIR-NEXT:       StoreFrameInst %1: environment, empty: empty, [%VS2.x]: any|empty
-// CHKIR-NEXT:  %3 = CreateFunctionInst (:object) %1: environment, %VS2: any, %inner(): functionCode
-// CHKIR-NEXT:       StoreFrameInst %1: environment, %3: object, [%VS2.inner]: any
+// CHKIR-NEXT:  %3 = CreateFunctionInst (:untypedFunction) %1: environment, %VS2: any, %inner(): functionCode(untyped)
+// CHKIR-NEXT:       StoreFrameInst %1: environment, %3: untypedFunction, [%VS2.inner]: any
 // CHKIR-NEXT:       StoreFrameInst %1: environment, undefined: undefined, [%VS2.x]: any|empty
 // CHKIR-NEXT:       ReturnInst undefined: undefined
 // CHKIR-NEXT:function_end
@@ -85,7 +85,7 @@ function f2() {
 // CHKLIR-NEXT:       ReturnInst %7: string|number
 // CHKLIR-NEXT:function_end
 
-// CHKLIR:scope %VS2 [x: empty|undefined|number, inner: object]
+// CHKLIR:scope %VS2 [x: empty|undefined|number, inner: untypedFunction]
 
 // CHKLIR:function f2(): undefined
 // CHKLIR-NEXT:%BB0:
@@ -93,8 +93,8 @@ function f2() {
 // CHKLIR-NEXT:  %1 = CreateScopeInst (:environment) %VS2: any, %0: environment
 // CHKLIR-NEXT:  %2 = LIRLoadConstInst (:empty) empty: empty
 // CHKLIR-NEXT:       StoreFrameInst %1: environment, %2: empty, [%VS2.x]: empty|undefined|number
-// CHKLIR-NEXT:  %4 = CreateFunctionInst (:object) %1: environment, %VS2: any, %inner(): functionCode
-// CHKLIR-NEXT:       StoreFrameInst %1: environment, %4: object, [%VS2.inner]: object
+// CHKLIR-NEXT:  %4 = CreateFunctionInst (:untypedFunction) %1: environment, %VS2: any, %inner(): functionCode(untyped)
+// CHKLIR-NEXT:       StoreFrameInst %1: environment, %4: untypedFunction, [%VS2.inner]: untypedFunction
 // CHKLIR-NEXT:  %6 = LIRLoadConstInst (:undefined) undefined: undefined
 // CHKLIR-NEXT:       StoreFrameInst %1: environment, %6: undefined, [%VS2.x]: empty|undefined|number
 // CHKLIR-NEXT:       ReturnInst %6: undefined

@@ -55,16 +55,16 @@ function cse_unary(a) {
 // CHECK-NEXT:       DeclareGlobalVarInst "check_operator_kind": string
 // CHECK-NEXT:       DeclareGlobalVarInst "cse_this_instr": string
 // CHECK-NEXT:       DeclareGlobalVarInst "cse_unary": string
-// CHECK-NEXT:  %5 = CreateFunctionInst (:object) empty: any, empty: any, %foo(): functionCode
-// CHECK-NEXT:       StorePropertyLooseInst %5: object, globalObject: object, "foo": string
-// CHECK-NEXT:  %7 = CreateFunctionInst (:object) empty: any, empty: any, %foo_with_cf(): functionCode
-// CHECK-NEXT:       StorePropertyLooseInst %7: object, globalObject: object, "foo_with_cf": string
-// CHECK-NEXT:  %9 = CreateFunctionInst (:object) empty: any, empty: any, %check_operator_kind(): functionCode
-// CHECK-NEXT:        StorePropertyLooseInst %9: object, globalObject: object, "check_operator_kind": string
-// CHECK-NEXT:  %11 = CreateFunctionInst (:object) empty: any, empty: any, %cse_this_instr(): functionCode
-// CHECK-NEXT:        StorePropertyLooseInst %11: object, globalObject: object, "cse_this_instr": string
-// CHECK-NEXT:  %13 = CreateFunctionInst (:object) empty: any, empty: any, %cse_unary(): functionCode
-// CHECK-NEXT:        StorePropertyLooseInst %13: object, globalObject: object, "cse_unary": string
+// CHECK-NEXT:  %5 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %foo(): functionCode(untyped)
+// CHECK-NEXT:       StorePropertyLooseInst %5: untypedFunction, globalObject: object, "foo": string
+// CHECK-NEXT:  %7 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %foo_with_cf(): functionCode(untyped)
+// CHECK-NEXT:       StorePropertyLooseInst %7: untypedFunction, globalObject: object, "foo_with_cf": string
+// CHECK-NEXT:  %9 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %check_operator_kind(): functionCode(untyped)
+// CHECK-NEXT:        StorePropertyLooseInst %9: untypedFunction, globalObject: object, "check_operator_kind": string
+// CHECK-NEXT:  %11 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %cse_this_instr(): functionCode(untyped)
+// CHECK-NEXT:        StorePropertyLooseInst %11: untypedFunction, globalObject: object, "cse_this_instr": string
+// CHECK-NEXT:  %13 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %cse_unary(): functionCode(untyped)
+// CHECK-NEXT:        StorePropertyLooseInst %13: untypedFunction, globalObject: object, "cse_unary": string
 // CHECK-NEXT:        ReturnInst undefined: undefined
 // CHECK-NEXT:function_end
 

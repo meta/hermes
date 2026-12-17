@@ -36,34 +36,34 @@ new Foo();
 // CHECK-NEXT:  %0 = LIRLoadConstInst (:null) null: null
 // CHECK-NEXT:  %1 = LIRAllocTypedNonEnumObjectFromBufferInst (:object) %0: null
 // CHECK-NEXT:  %2 = UnionNarrowTrustedInst (:classInstance()) %1: object
-// CHECK-NEXT:  %3 = CreateFunctionInst (:object) empty: any, empty: any, %Array(): functionCode
-// CHECK-NEXT:       StorePropertyStrictInst %2: classInstance(), %3: object, "prototype": string
+// CHECK-NEXT:  %3 = CreateFunctionInst (:function((this: array(string)) => undefined)) empty: any, empty: any, %Array(): functionCode((this: array(string)) => undefined)
+// CHECK-NEXT:       StorePropertyStrictInst %2: classInstance(), %3: function((this: array(string)) => undefined), "prototype": string
 // CHECK-NEXT:  %5 = LIRAllocTypedNonEnumObjectFromBufferInst (:object) %0: null
 // CHECK-NEXT:  %6 = UnionNarrowTrustedInst (:classInstance()) %5: object
-// CHECK-NEXT:  %7 = CreateFunctionInst (:object) empty: any, empty: any, %"Array 1#"(): functionCode
-// CHECK-NEXT:       StorePropertyStrictInst %6: classInstance(), %7: object, "prototype": string
+// CHECK-NEXT:  %7 = CreateFunctionInst (:function((this: array(any)) => undefined)) empty: any, empty: any, %"Array 1#"(): functionCode((this: array(any)) => undefined)
+// CHECK-NEXT:       StorePropertyStrictInst %6: classInstance(), %7: function((this: array(any)) => undefined), "prototype": string
 // CHECK-NEXT:  %9 = LIRAllocTypedNonEnumObjectFromBufferInst (:object) %0: null
 // CHECK-NEXT:  %10 = UnionNarrowTrustedInst (:classInstance()) %9: object
-// CHECK-NEXT:  %11 = CreateFunctionInst (:object) empty: any, empty: any, %"Array 2#"(): functionCode
-// CHECK-NEXT:        StorePropertyStrictInst %10: classInstance(), %11: object, "prototype": string
+// CHECK-NEXT:  %11 = CreateFunctionInst (:function((this: array(tuple(string, any))) => undefined)) empty: any, empty: any, %"Array 2#"(): functionCode((this: array(tuple(string, any))) => undefined)
+// CHECK-NEXT:        StorePropertyStrictInst %10: classInstance(), %11: function((this: array(tuple(string, any))) => undefined), "prototype": string
 // CHECK-NEXT:  %13 = LIRAllocTypedNonEnumObjectFromBufferInst (:object) %0: null
 // CHECK-NEXT:  %14 = UnionNarrowTrustedInst (:classInstance()) %13: object
-// CHECK-NEXT:  %15 = CreateFunctionInst (:function(undefined)) empty: any, empty: any, %Symbol(): functionCode
-// CHECK-NEXT:        StorePropertyStrictInst %14: classInstance(), %15: function(undefined), "prototype": string
+// CHECK-NEXT:  %15 = CreateFunctionInst (:function((this: classInstance(Symbol)) => undefined)) empty: any, empty: any, %Symbol(): functionCode((this: classInstance(Symbol)) => undefined)
+// CHECK-NEXT:        StorePropertyStrictInst %14: classInstance(), %15: function((this: classInstance(Symbol)) => undefined), "prototype": string
 // CHECK-NEXT:  %17 = LIRAllocTypedNonEnumObjectFromBufferInst (:object) %0: null
 // CHECK-NEXT:  %18 = UnionNarrowTrustedInst (:classInstance()) %17: object
-// CHECK-NEXT:  %19 = CreateFunctionInst (:object) empty: any, empty: any, %Object(): functionCode
-// CHECK-NEXT:        StorePropertyStrictInst %18: classInstance(), %19: object, "prototype": string
+// CHECK-NEXT:  %19 = CreateFunctionInst (:function((this: classInstance(Object)) => undefined)) empty: any, empty: any, %Object(): functionCode((this: classInstance(Object)) => undefined)
+// CHECK-NEXT:        StorePropertyStrictInst %18: classInstance(), %19: function((this: classInstance(Object)) => undefined), "prototype": string
 // CHECK-NEXT:  %21 = CreateScopeInst (:environment) %VS0: any, empty: any
 // CHECK-NEXT:  %22 = LIRAllocTypedNonEnumObjectFromBufferInst (:object) %0: null
 // CHECK-NEXT:  %23 = UnionNarrowTrustedInst (:classInstance()) %22: object
 // CHECK-NEXT:        StoreFrameInst %21: environment, %23: classInstance(), [%VS0.?O.prototype]: classInstance()
-// CHECK-NEXT:  %25 = CreateFunctionInst (:function(undefined)) empty: any, empty: any, %O(): functionCode
-// CHECK-NEXT:        StorePropertyStrictInst %23: classInstance(), %25: function(undefined), "prototype": string
+// CHECK-NEXT:  %25 = CreateFunctionInst (:function((this: classInstance(O)) => undefined)) empty: any, empty: any, %O(): functionCode((this: classInstance(O)) => undefined)
+// CHECK-NEXT:        StorePropertyStrictInst %23: classInstance(), %25: function((this: classInstance(O)) => undefined), "prototype": string
 // CHECK-NEXT:  %27 = LIRAllocTypedNonEnumObjectFromBufferInst (:object) %0: null
 // CHECK-NEXT:  %28 = UnionNarrowTrustedInst (:classInstance()) %27: object
-// CHECK-NEXT:  %29 = CreateFunctionInst (:function(undefined)) %21: environment, %VS0: any, %Foo(): functionCode
-// CHECK-NEXT:        StorePropertyStrictInst %28: classInstance(), %29: function(undefined), "prototype": string
+// CHECK-NEXT:  %29 = CreateFunctionInst (:function((this: classInstance(Foo)) => undefined)) %21: environment, %VS0: any, %Foo(): functionCode((this: classInstance(Foo)) => undefined)
+// CHECK-NEXT:        StorePropertyStrictInst %28: classInstance(), %29: function((this: classInstance(Foo)) => undefined), "prototype": string
 // CHECK-NEXT:  %31 = LIRLoadConstInst (:undefined) undefined: undefined
 // CHECK-NEXT:        ReturnInst %31: undefined
 // CHECK-NEXT:function_end
@@ -86,7 +86,7 @@ new Foo();
 // CHECK-NEXT:       ReturnInst %0: undefined
 // CHECK-NEXT:function_end
 
-// CHECK:base constructor Symbol(): any [typed,noReturn]
+// CHECK:base constructor Symbol(): undefined [typed,noReturn]
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = LIRGetGlobalObjectInst (:object)
 // CHECK-NEXT:  %1 = TryLoadGlobalPropertyInst (:any) %0: object, "TypeError": string

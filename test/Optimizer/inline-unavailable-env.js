@@ -29,12 +29,12 @@ function foo(sink){
 // CHECK:function global(): undefined
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:       DeclareGlobalVarInst "foo": string
-// CHECK-NEXT:  %1 = CreateFunctionInst (:object) empty: any, empty: any, %foo(): functionCode
-// CHECK-NEXT:       StorePropertyLooseInst %1: object, globalObject: object, "foo": string
+// CHECK-NEXT:  %1 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %foo(): functionCode(untyped)
+// CHECK-NEXT:       StorePropertyLooseInst %1: untypedFunction, globalObject: object, "foo": string
 // CHECK-NEXT:       ReturnInst undefined: undefined
 // CHECK-NEXT:function_end
 
-// CHECK:scope %VS0 [x: undefined|object, numBar: number]
+// CHECK:scope %VS0 [x: undefined|untypedFunction, numBar: number]
 
 // CHECK:scope %VS1 [y: number]
 
@@ -42,17 +42,17 @@ function foo(sink){
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = CreateScopeInst (:environment) %VS0: any, empty: any
 // CHECK-NEXT:  %1 = LoadParamInst (:any) %sink: any
-// CHECK-NEXT:  %2 = CreateFunctionInst (:object) %0: environment, %VS0: any, %bar(): functionCode
-// CHECK-NEXT:       StoreFrameInst %0: environment, undefined: undefined, [%VS0.x]: undefined|object
+// CHECK-NEXT:  %2 = CreateFunctionInst (:untypedFunction) %0: environment, %VS0: any, %bar(): functionCode(untyped)
+// CHECK-NEXT:       StoreFrameInst %0: environment, undefined: undefined, [%VS0.x]: undefined|untypedFunction
 // CHECK-NEXT:       StoreFrameInst %0: environment, 0: number, [%VS0.numBar]: number
-// CHECK-NEXT:  %5 = CallInst (:any) %1: any, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, %2: object
-// CHECK-NEXT:  %6 = LoadFrameInst (:undefined|object) %0: environment, [%VS0.x]: undefined|object
-// CHECK-NEXT:  %7 = TypeOfIsInst (:boolean) %6: undefined|object, typeOfIs(Function)
+// CHECK-NEXT:  %5 = CallInst (:any) %1: any, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, %2: untypedFunction
+// CHECK-NEXT:  %6 = LoadFrameInst (:undefined|untypedFunction) %0: environment, [%VS0.x]: undefined|untypedFunction
+// CHECK-NEXT:  %7 = TypeOfIsInst (:boolean) %6: undefined|untypedFunction, typeOfIs(Function)
 // CHECK-NEXT:       CondBranchInst %7: boolean, %BB2, %BB1
 // CHECK-NEXT:%BB1:
 // CHECK-NEXT:       ThrowTypeErrorInst "Trying to call a non-function": string
 // CHECK-NEXT:%BB2:
-// CHECK-NEXT:  %10 = GetClosureScopeInst (:environment) %VS1: any, %x(): functionCode, %6: undefined|object
+// CHECK-NEXT:  %10 = GetClosureScopeInst (:environment) %VS1: any, %x(): functionCode(untyped), %6: undefined|untypedFunction
 // CHECK-NEXT:  %11 = LoadFrameInst (:number) %10: environment, [%VS1.y]: number
 // CHECK-NEXT:  %12 = FAddInst (:number) %11: number, 1: number
 // CHECK-NEXT:        StoreFrameInst %10: environment, %12: number, [%VS1.y]: number
@@ -67,8 +67,8 @@ function foo(sink){
 // CHECK-NEXT:  %3 = FAddInst (:number) %2: number, 1: number
 // CHECK-NEXT:       StoreFrameInst %0: environment, %3: number, [%VS0.numBar]: number
 // CHECK-NEXT:       StoreFrameInst %1: environment, %3: number, [%VS1.y]: number
-// CHECK-NEXT:  %6 = CreateFunctionInst (:object) %1: environment, %VS1: any, %x(): functionCode
-// CHECK-NEXT:       StoreFrameInst %0: environment, %6: object, [%VS0.x]: undefined|object
+// CHECK-NEXT:  %6 = CreateFunctionInst (:untypedFunction) %1: environment, %VS1: any, %x(): functionCode(untyped)
+// CHECK-NEXT:       StoreFrameInst %0: environment, %6: untypedFunction, [%VS0.x]: undefined|untypedFunction
 // CHECK-NEXT:       ReturnInst undefined: undefined
 // CHECK-NEXT:function_end
 

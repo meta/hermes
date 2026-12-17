@@ -31,8 +31,8 @@ function* foo(f, a, b) {
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = CreateScopeInst (:environment) %VS0: any, empty: any
 // CHECK-NEXT:       DeclareGlobalVarInst "foo": string
-// CHECK-NEXT:  %2 = CreateFunctionInst (:object) %0: environment, %VS0: any, %foo(): functionCode
-// CHECK-NEXT:       StorePropertyLooseInst %2: object, globalObject: object, "foo": string
+// CHECK-NEXT:  %2 = CreateFunctionInst (:untypedFunction(generator)) %0: environment, %VS0: any, %foo(): functionCode(untyped)
+// CHECK-NEXT:       StorePropertyLooseInst %2: untypedFunction(generator), globalObject: object, "foo": string
 // CHECK-NEXT:       ReturnInst undefined: undefined
 // CHECK-NEXT:function_end
 
@@ -54,7 +54,7 @@ function* foo(f, a, b) {
 // CHECK-NEXT:        StoreFrameInst %2: environment, 0: number, [%VS1.idx]: number
 // CHECK-NEXT:        StoreFrameInst %2: environment, 0: number, [%VS1.generator_state]: number
 // CHECK-NEXT:        StoreFrameInst %2: environment, 0: number, [%VS1.exception_handler_idx]: number
-// CHECK-NEXT:  %14 = CreateGeneratorInst (:object) %2: environment, %VS1: any, %"foo 1#"(): functionCode
+// CHECK-NEXT:  %14 = CreateGeneratorInst (:object) %2: environment, %VS1: any, %"foo 1#"(): functionCode(untyped)
 // CHECK-NEXT:        ReturnInst %14: object
 // CHECK-NEXT:function_end
 

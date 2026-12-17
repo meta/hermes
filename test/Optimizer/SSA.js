@@ -79,16 +79,16 @@ function badThrow() {
 // CHECK-NEXT:       DeclareGlobalVarInst "control_catch": string
 // CHECK-NEXT:       DeclareGlobalVarInst "multi": string
 // CHECK-NEXT:       DeclareGlobalVarInst "badThrow": string
-// CHECK-NEXT:  %5 = CreateFunctionInst (:object) empty: any, empty: any, %simple(): functionCode
-// CHECK-NEXT:       StorePropertyLooseInst %5: object, globalObject: object, "simple": string
-// CHECK-NEXT:  %7 = CreateFunctionInst (:object) empty: any, empty: any, %control_flow(): functionCode
-// CHECK-NEXT:       StorePropertyLooseInst %7: object, globalObject: object, "control_flow": string
-// CHECK-NEXT:  %9 = CreateFunctionInst (:object) empty: any, empty: any, %control_catch(): functionCode
-// CHECK-NEXT:        StorePropertyLooseInst %9: object, globalObject: object, "control_catch": string
-// CHECK-NEXT:  %11 = CreateFunctionInst (:object) empty: any, empty: any, %multi(): functionCode
-// CHECK-NEXT:        StorePropertyLooseInst %11: object, globalObject: object, "multi": string
-// CHECK-NEXT:  %13 = CreateFunctionInst (:object) empty: any, empty: any, %badThrow(): functionCode
-// CHECK-NEXT:        StorePropertyLooseInst %13: object, globalObject: object, "badThrow": string
+// CHECK-NEXT:  %5 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %simple(): functionCode(untyped)
+// CHECK-NEXT:       StorePropertyLooseInst %5: untypedFunction, globalObject: object, "simple": string
+// CHECK-NEXT:  %7 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %control_flow(): functionCode(untyped)
+// CHECK-NEXT:       StorePropertyLooseInst %7: untypedFunction, globalObject: object, "control_flow": string
+// CHECK-NEXT:  %9 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %control_catch(): functionCode(untyped)
+// CHECK-NEXT:        StorePropertyLooseInst %9: untypedFunction, globalObject: object, "control_catch": string
+// CHECK-NEXT:  %11 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %multi(): functionCode(untyped)
+// CHECK-NEXT:        StorePropertyLooseInst %11: untypedFunction, globalObject: object, "multi": string
+// CHECK-NEXT:  %13 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %badThrow(): functionCode(untyped)
+// CHECK-NEXT:        StorePropertyLooseInst %13: untypedFunction, globalObject: object, "badThrow": string
 // CHECK-NEXT:        ReturnInst undefined: undefined
 // CHECK-NEXT:function_end
 

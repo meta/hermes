@@ -1115,8 +1115,9 @@ class CreateFunctionInst : public BaseCreateCallableInst {
          llvh::isa<GeneratorFunction>(code) ||
          llvh::isa<AsyncFunction>(code)) &&
         "Only NormalFunction/GeneratorFunction supported by CreateFunctionInst");
-    // A closure's type is the function's type (object for untyped functions).
-    // Overrides the generic object inherent type from BaseCreateCallableInst.
+    // A closure's type is derived from its code's type: the signature of a
+    // typed function, untypedFunction otherwise. Overrides the generic object
+    // inherent type from BaseCreateCallableInst.
     setType(code->getFunctionType());
   }
   explicit CreateFunctionInst(
@@ -1148,7 +1149,9 @@ class CreateClassInst : public BaseCreateCallableInst {
     assert(
         (llvh::isa<NormalFunction>(code)) &&
         "Only NormalFunction supported by CreateClassInst");
-    setType(*getInherentTypeImpl());
+    // The class constructor's type is derived from its code's type, like a
+    // closure's in CreateFunctionInst.
+    setType(code->getFunctionType());
     pushOperand(superClass);
     pushOperand(homeObjectOutput);
   }

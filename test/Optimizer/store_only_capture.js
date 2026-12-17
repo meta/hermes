@@ -22,8 +22,8 @@ function store_dedup(foo){
 // CHECK:function global(): undefined
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:       DeclareGlobalVarInst "store_dedup": string
-// CHECK-NEXT:  %1 = CreateFunctionInst (:object) empty: any, empty: any, %store_dedup(): functionCode
-// CHECK-NEXT:       StorePropertyLooseInst %1: object, globalObject: object, "store_dedup": string
+// CHECK-NEXT:  %1 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %store_dedup(): functionCode(untyped)
+// CHECK-NEXT:       StorePropertyLooseInst %1: untypedFunction, globalObject: object, "store_dedup": string
 // CHECK-NEXT:       ReturnInst undefined: undefined
 // CHECK-NEXT:function_end
 
@@ -35,8 +35,8 @@ function store_dedup(foo){
 // CHECK-NEXT:  %1 = LoadParamInst (:any) %foo: any
 // CHECK-NEXT:       StoreFrameInst %0: environment, %1: any, [%VS0.foo]: any
 // CHECK-NEXT:       StoreFrameInst %0: environment, undefined: undefined, [%VS0.x]: any
-// CHECK-NEXT:  %4 = CreateFunctionInst (:object) %0: environment, %VS0: any, %bar(): functionCode
-// CHECK-NEXT:  %5 = CallInst (:any) %1: any, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, %4: object
+// CHECK-NEXT:  %4 = CreateFunctionInst (:untypedFunction) %0: environment, %VS0: any, %bar(): functionCode(untyped)
+// CHECK-NEXT:  %5 = CallInst (:any) %1: any, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, %4: untypedFunction
 // CHECK-NEXT:  %6 = LoadFrameInst (:any) %0: environment, [%VS0.x]: any
 // CHECK-NEXT:       ReturnInst %6: any
 // CHECK-NEXT:function_end

@@ -22,25 +22,25 @@
 
 // Auto-generated content below. Please do not modify manually.
 
-// CHECK:scope %VS0 [x: empty|object]
+// CHECK:scope %VS0 [x: empty|untypedFunction]
 
 // CHECK:function global(): undefined
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = CreateScopeInst (:environment) %VS0: any, empty: any
-// CHECK-NEXT:       StoreFrameInst %0: environment, empty: empty, [%VS0.x]: empty|object
-// CHECK-NEXT:  %2 = CreateFunctionInst (:object) %0: environment, %VS0: any, %foo(): functionCode
+// CHECK-NEXT:       StoreFrameInst %0: environment, empty: empty, [%VS0.x]: empty|untypedFunction
+// CHECK-NEXT:  %2 = CreateFunctionInst (:untypedFunction) %0: environment, %VS0: any, %foo(): functionCode(untyped)
 // CHECK-NEXT:  %3 = TryLoadGlobalPropertyInst (:any) globalObject: object, "globalThis": string
-// CHECK-NEXT:       StorePropertyLooseInst %2: object, %3: any, "foo": string
-// CHECK-NEXT:  %5 = CreateFunctionInst (:object) empty: any, empty: any, %x(): functionCode
-// CHECK-NEXT:       StoreFrameInst %0: environment, %5: object, [%VS0.x]: empty|object
+// CHECK-NEXT:       StorePropertyLooseInst %2: untypedFunction, %3: any, "foo": string
+// CHECK-NEXT:  %5 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %x(): functionCode(untyped)
+// CHECK-NEXT:       StoreFrameInst %0: environment, %5: untypedFunction, [%VS0.x]: empty|untypedFunction
 // CHECK-NEXT:       ReturnInst undefined: undefined
 // CHECK-NEXT:function_end
 
 // CHECK:function foo(): number
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
-// CHECK-NEXT:  %1 = LoadFrameInst (:empty|object) %0: environment, [%VS0.x]: empty|object
-// CHECK-NEXT:  %2 = ThrowIfInst (:object) %1: empty|object, type(empty)
+// CHECK-NEXT:  %1 = LoadFrameInst (:empty|untypedFunction) %0: environment, [%VS0.x]: empty|untypedFunction
+// CHECK-NEXT:  %2 = ThrowIfInst (:untypedFunction) %1: empty|untypedFunction, type(empty)
 // CHECK-NEXT:       ReturnInst 42: number
 // CHECK-NEXT:function_end
 

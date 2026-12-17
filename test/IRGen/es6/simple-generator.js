@@ -16,8 +16,8 @@ function* simple() {
 // CHECK:function global(): undefined
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:       DeclareGlobalVarInst "simple": string
-// CHECK-NEXT:  %1 = CreateFunctionInst (:object) empty: any, empty: any, %simple(): functionCode
-// CHECK-NEXT:       StorePropertyLooseInst %1: object, globalObject: object, "simple": string
+// CHECK-NEXT:  %1 = CreateFunctionInst (:untypedFunction(generator)) empty: any, empty: any, %simple(): functionCode(untyped)
+// CHECK-NEXT:       StorePropertyLooseInst %1: untypedFunction(generator), globalObject: object, "simple": string
 // CHECK-NEXT:       ReturnInst undefined: undefined
 // CHECK-NEXT:function_end
 
@@ -28,7 +28,7 @@ function* simple() {
 // CHECK-NEXT:  %0 = CreateScopeInst (:environment) %VS0: any, empty: any
 // CHECK-NEXT:       StoreFrameInst %0: environment, 0: number, [%VS0.idx]: number
 // CHECK-NEXT:       StoreFrameInst %0: environment, 0: number, [%VS0.generator_state]: number
-// CHECK-NEXT:  %3 = CreateGeneratorInst (:object) %0: environment, %VS0: any, %"simple 1#"(): functionCode
+// CHECK-NEXT:  %3 = CreateGeneratorInst (:object) %0: environment, %VS0: any, %"simple 1#"(): functionCode(untyped)
 // CHECK-NEXT:       ReturnInst %3: object
 // CHECK-NEXT:function_end
 

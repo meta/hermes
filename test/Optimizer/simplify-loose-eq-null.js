@@ -41,16 +41,16 @@ function branch(x) {
 // CHECK-NEXT:       DeclareGlobalVarInst "eqUndefinedLeft": string
 // CHECK-NEXT:       DeclareGlobalVarInst "neqUndefinedLeft": string
 // CHECK-NEXT:       DeclareGlobalVarInst "branch": string
-// CHECK-NEXT:  %5 = CreateFunctionInst (:object) empty: any, empty: any, %eqNull(): functionCode
-// CHECK-NEXT:       StorePropertyLooseInst %5: object, globalObject: object, "eqNull": string
-// CHECK-NEXT:  %7 = CreateFunctionInst (:object) empty: any, empty: any, %neqNull(): functionCode
-// CHECK-NEXT:       StorePropertyLooseInst %7: object, globalObject: object, "neqNull": string
-// CHECK-NEXT:  %9 = CreateFunctionInst (:object) empty: any, empty: any, %eqUndefinedLeft(): functionCode
-// CHECK-NEXT:        StorePropertyLooseInst %9: object, globalObject: object, "eqUndefinedLeft": string
-// CHECK-NEXT:  %11 = CreateFunctionInst (:object) empty: any, empty: any, %neqUndefinedLeft(): functionCode
-// CHECK-NEXT:        StorePropertyLooseInst %11: object, globalObject: object, "neqUndefinedLeft": string
-// CHECK-NEXT:  %13 = CreateFunctionInst (:object) empty: any, empty: any, %branch(): functionCode
-// CHECK-NEXT:        StorePropertyLooseInst %13: object, globalObject: object, "branch": string
+// CHECK-NEXT:  %5 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %eqNull(): functionCode(untyped)
+// CHECK-NEXT:       StorePropertyLooseInst %5: untypedFunction, globalObject: object, "eqNull": string
+// CHECK-NEXT:  %7 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %neqNull(): functionCode(untyped)
+// CHECK-NEXT:       StorePropertyLooseInst %7: untypedFunction, globalObject: object, "neqNull": string
+// CHECK-NEXT:  %9 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %eqUndefinedLeft(): functionCode(untyped)
+// CHECK-NEXT:        StorePropertyLooseInst %9: untypedFunction, globalObject: object, "eqUndefinedLeft": string
+// CHECK-NEXT:  %11 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %neqUndefinedLeft(): functionCode(untyped)
+// CHECK-NEXT:        StorePropertyLooseInst %11: untypedFunction, globalObject: object, "neqUndefinedLeft": string
+// CHECK-NEXT:  %13 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %branch(): functionCode(untyped)
+// CHECK-NEXT:        StorePropertyLooseInst %13: untypedFunction, globalObject: object, "branch": string
 // CHECK-NEXT:        ReturnInst undefined: undefined
 // CHECK-NEXT:function_end
 

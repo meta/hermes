@@ -73,7 +73,7 @@ function dict(d: D): D {
 
 // CHECK:scope %VS1 [p: any]
 
-// CHECK:function pair(p: tuple(number, string)): any [typed]
+// CHECK:function pair(p: tuple(number, string)): tuple(number, string) [typed]
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
 // CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS1: any, %0: environment
@@ -86,7 +86,7 @@ function dict(d: D): D {
 
 // CHECK:scope %VS2 [o: any]
 
-// CHECK:function obj(o: exactObject(x: number, y: string)): any [typed]
+// CHECK:function obj(o: exactObject(x: number, y: string)): exactObject(x: number, y: string) [typed]
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
 // CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS2: any, %0: environment
@@ -99,7 +99,7 @@ function dict(d: D): D {
 
 // CHECK:scope %VS3 [o: any]
 
-// CHECK:function orderYX(o: exactObject(y: string, x: number)): any [typed]
+// CHECK:function orderYX(o: exactObject(y: string, x: number)): number [typed]
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
 // CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS3: any, %0: environment
@@ -113,7 +113,7 @@ function dict(d: D): D {
 
 // CHECK:scope %VS4 [t: any]
 
-// CHECK:function tree(t: null|exactObject(val: number, left: null|^1, right: null|^1)): any [typed]
+// CHECK:function tree(t: null|exactObject(val: number, left: null|^1, right: null|^1)): null|exactObject(val: number, left: null|^1, right: null|^1) [typed]
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
 // CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS4: any, %0: environment
@@ -126,7 +126,7 @@ function dict(d: D): D {
 
 // CHECK:scope %VS5 [l: any]
 
-// CHECK:function list(l: tuple(number, null|^1)): any [typed]
+// CHECK:function list(l: tuple(number, null|^1)): tuple(number, null|^1) [typed]
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
 // CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS5: any, %0: environment
@@ -139,20 +139,20 @@ function dict(d: D): D {
 
 // CHECK:scope %VS6 [t: any]
 
-// CHECK:function tf(t: tuple(number, function(^2))): any [typed]
+// CHECK:function tf(t: tuple(number, function(() => ^2))): tuple(number, function(() => ^2)) [typed]
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
 // CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS6: any, %0: environment
-// CHECK-NEXT:  %2 = LoadParamInst (:tuple(number, function(^2))) %t: tuple(number, function(^2))
-// CHECK-NEXT:       StoreFrameInst %1: environment, %2: tuple(number, function(^2)), [%VS6.t]: any
+// CHECK-NEXT:  %2 = LoadParamInst (:tuple(number, function(() => ^2))) %t: tuple(number, function(() => ^2))
+// CHECK-NEXT:       StoreFrameInst %1: environment, %2: tuple(number, function(() => ^2)), [%VS6.t]: any
 // CHECK-NEXT:  %4 = LoadFrameInst (:any) %1: environment, [%VS6.t]: any
-// CHECK-NEXT:  %5 = CheckedTypeCastInst (:tuple(number, function(^2))) %4: any, type(tuple(number, function(^2)))
-// CHECK-NEXT:       ReturnInst %5: tuple(number, function(^2))
+// CHECK-NEXT:  %5 = CheckedTypeCastInst (:tuple(number, function(() => ^2))) %4: any, type(tuple(number, function(() => ^2)))
+// CHECK-NEXT:       ReturnInst %5: tuple(number, function(() => ^2))
 // CHECK-NEXT:function_end
 
 // CHECK:scope %VS7 [o: any, t: any]
 
-// CHECK:function ot(o: exactObject(t: tuple(null|^2)), t: tuple(null|exactObject(t: ^2))): any [typed]
+// CHECK:function ot(o: exactObject(t: tuple(null|^2)), t: tuple(null|exactObject(t: ^2))): exactObject(t: tuple(null|^2)) [typed]
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
 // CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS7: any, %0: environment
@@ -167,7 +167,7 @@ function dict(d: D): D {
 
 // CHECK:scope %VS8 [n: any]
 
-// CHECK:function nested(n: tuple(number, array(^2))): any [typed]
+// CHECK:function nested(n: tuple(number, array(^2))): tuple(number, array(^2)) [typed]
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
 // CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS8: any, %0: environment
@@ -180,7 +180,7 @@ function dict(d: D): D {
 
 // CHECK:scope %VS9 [d: any]
 
-// CHECK:function dict(d: object): any [typed]
+// CHECK:function dict(d: object): object [typed]
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
 // CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS9: any, %0: environment

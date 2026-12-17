@@ -28,13 +28,13 @@ function bar(f) {
 // CHECK-NEXT:; {{.*}}call-fastpath-location.js:13:1
 // CHECK-NEXT:       DeclareGlobalVarInst "bar": string
 // CHECK-NEXT:; {{.*}}call-fastpath-location.js:13:1
-// CHECK-NEXT:  %2 = CreateFunctionInst (:object) empty: any, empty: any, %foo(): functionCode
+// CHECK-NEXT:  %2 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %foo(): functionCode(untyped)
 // CHECK-NEXT:; {{.*}}call-fastpath-location.js:13:1
-// CHECK-NEXT:       StorePropertyLooseInst %2: object, globalObject: object, "foo": string
+// CHECK-NEXT:       StorePropertyLooseInst %2: untypedFunction, globalObject: object, "foo": string
 // CHECK-NEXT:; {{.*}}call-fastpath-location.js:13:1
-// CHECK-NEXT:  %4 = CreateFunctionInst (:object) empty: any, empty: any, %bar(): functionCode
+// CHECK-NEXT:  %4 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %bar(): functionCode(untyped)
 // CHECK-NEXT:; {{.*}}call-fastpath-location.js:13:1
-// CHECK-NEXT:       StorePropertyLooseInst %4: object, globalObject: object, "bar": string
+// CHECK-NEXT:       StorePropertyLooseInst %4: untypedFunction, globalObject: object, "bar": string
 // CHECK-NEXT:; {{.*}}call-fastpath-location.js:19:1
 // CHECK-NEXT:       ReturnInst undefined: undefined
 // CHECK-NEXT:function_end

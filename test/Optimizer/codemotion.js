@@ -104,24 +104,24 @@ function code_sinking_in_loop(x, y) {
 // CHECK-NEXT:       DeclareGlobalVarInst "hoist_with_dependencies_in_loop": string
 // CHECK-NEXT:       DeclareGlobalVarInst "code_sinking": string
 // CHECK-NEXT:       DeclareGlobalVarInst "code_sinking_in_loop": string
-// CHECK-NEXT:  %9 = CreateFunctionInst (:object) empty: any, empty: any, %hoist_branch(): functionCode
-// CHECK-NEXT:        StorePropertyLooseInst %9: object, globalObject: object, "hoist_branch": string
-// CHECK-NEXT:  %11 = CreateFunctionInst (:object) empty: any, empty: any, %hoist_branch_window(): functionCode
-// CHECK-NEXT:        StorePropertyLooseInst %11: object, globalObject: object, "hoist_branch_window": string
-// CHECK-NEXT:  %13 = CreateFunctionInst (:object) empty: any, empty: any, %no_hoist_inc_dec(): functionCode
-// CHECK-NEXT:        StorePropertyLooseInst %13: object, globalObject: object, "no_hoist_inc_dec": string
-// CHECK-NEXT:  %15 = CreateFunctionInst (:object) empty: any, empty: any, %hoist_loop(): functionCode
-// CHECK-NEXT:        StorePropertyLooseInst %15: object, globalObject: object, "hoist_loop": string
-// CHECK-NEXT:  %17 = CreateFunctionInst (:object) empty: any, empty: any, %hoist_loop_expression(): functionCode
-// CHECK-NEXT:        StorePropertyLooseInst %17: object, globalObject: object, "hoist_loop_expression": string
-// CHECK-NEXT:  %19 = CreateFunctionInst (:object) empty: any, empty: any, %hoist_from_multiblock_loop(): functionCode
-// CHECK-NEXT:        StorePropertyLooseInst %19: object, globalObject: object, "hoist_from_multiblock_loop": string
-// CHECK-NEXT:  %21 = CreateFunctionInst (:object) empty: any, empty: any, %hoist_with_dependencies_in_loop(): functionCode
-// CHECK-NEXT:        StorePropertyLooseInst %21: object, globalObject: object, "hoist_with_dependencies_in_loop": string
-// CHECK-NEXT:  %23 = CreateFunctionInst (:object) empty: any, empty: any, %code_sinking(): functionCode
-// CHECK-NEXT:        StorePropertyLooseInst %23: object, globalObject: object, "code_sinking": string
-// CHECK-NEXT:  %25 = CreateFunctionInst (:object) empty: any, empty: any, %code_sinking_in_loop(): functionCode
-// CHECK-NEXT:        StorePropertyLooseInst %25: object, globalObject: object, "code_sinking_in_loop": string
+// CHECK-NEXT:  %9 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %hoist_branch(): functionCode(untyped)
+// CHECK-NEXT:        StorePropertyLooseInst %9: untypedFunction, globalObject: object, "hoist_branch": string
+// CHECK-NEXT:  %11 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %hoist_branch_window(): functionCode(untyped)
+// CHECK-NEXT:        StorePropertyLooseInst %11: untypedFunction, globalObject: object, "hoist_branch_window": string
+// CHECK-NEXT:  %13 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %no_hoist_inc_dec(): functionCode(untyped)
+// CHECK-NEXT:        StorePropertyLooseInst %13: untypedFunction, globalObject: object, "no_hoist_inc_dec": string
+// CHECK-NEXT:  %15 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %hoist_loop(): functionCode(untyped)
+// CHECK-NEXT:        StorePropertyLooseInst %15: untypedFunction, globalObject: object, "hoist_loop": string
+// CHECK-NEXT:  %17 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %hoist_loop_expression(): functionCode(untyped)
+// CHECK-NEXT:        StorePropertyLooseInst %17: untypedFunction, globalObject: object, "hoist_loop_expression": string
+// CHECK-NEXT:  %19 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %hoist_from_multiblock_loop(): functionCode(untyped)
+// CHECK-NEXT:        StorePropertyLooseInst %19: untypedFunction, globalObject: object, "hoist_from_multiblock_loop": string
+// CHECK-NEXT:  %21 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %hoist_with_dependencies_in_loop(): functionCode(untyped)
+// CHECK-NEXT:        StorePropertyLooseInst %21: untypedFunction, globalObject: object, "hoist_with_dependencies_in_loop": string
+// CHECK-NEXT:  %23 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %code_sinking(): functionCode(untyped)
+// CHECK-NEXT:        StorePropertyLooseInst %23: untypedFunction, globalObject: object, "code_sinking": string
+// CHECK-NEXT:  %25 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %code_sinking_in_loop(): functionCode(untyped)
+// CHECK-NEXT:        StorePropertyLooseInst %25: untypedFunction, globalObject: object, "code_sinking_in_loop": string
 // CHECK-NEXT:        ReturnInst undefined: undefined
 // CHECK-NEXT:function_end
 

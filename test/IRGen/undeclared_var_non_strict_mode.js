@@ -23,12 +23,12 @@ function three() { return z; return z;}
 // CHECK-NEXT:       DeclareGlobalVarInst "one": string
 // CHECK-NEXT:       DeclareGlobalVarInst "two": string
 // CHECK-NEXT:       DeclareGlobalVarInst "three": string
-// CHECK-NEXT:  %4 = CreateFunctionInst (:object) %0: environment, %VS0: any, %one(): functionCode
-// CHECK-NEXT:       StorePropertyLooseInst %4: object, globalObject: object, "one": string
-// CHECK-NEXT:  %6 = CreateFunctionInst (:object) %0: environment, %VS0: any, %two(): functionCode
-// CHECK-NEXT:       StorePropertyLooseInst %6: object, globalObject: object, "two": string
-// CHECK-NEXT:  %8 = CreateFunctionInst (:object) %0: environment, %VS0: any, %three(): functionCode
-// CHECK-NEXT:       StorePropertyLooseInst %8: object, globalObject: object, "three": string
+// CHECK-NEXT:  %4 = CreateFunctionInst (:untypedFunction) %0: environment, %VS0: any, %one(): functionCode(untyped)
+// CHECK-NEXT:       StorePropertyLooseInst %4: untypedFunction, globalObject: object, "one": string
+// CHECK-NEXT:  %6 = CreateFunctionInst (:untypedFunction) %0: environment, %VS0: any, %two(): functionCode(untyped)
+// CHECK-NEXT:       StorePropertyLooseInst %6: untypedFunction, globalObject: object, "two": string
+// CHECK-NEXT:  %8 = CreateFunctionInst (:untypedFunction) %0: environment, %VS0: any, %three(): functionCode(untyped)
+// CHECK-NEXT:       StorePropertyLooseInst %8: untypedFunction, globalObject: object, "three": string
 // CHECK-NEXT:  %10 = AllocStackInst (:any) $?anon_0_ret: any
 // CHECK-NEXT:        StoreStackInst undefined: undefined, %10: any
 // CHECK-NEXT:  %12 = LoadStackInst (:any) %10: any

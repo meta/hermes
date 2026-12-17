@@ -27,23 +27,23 @@ function main(p) {
 // CHECK:function global(): undefined
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:       DeclareGlobalVarInst "main": string
-// CHECK-NEXT:  %1 = CreateFunctionInst (:object) empty: any, empty: any, %main(): functionCode
-// CHECK-NEXT:       StorePropertyLooseInst %1: object, globalObject: object, "main": string
+// CHECK-NEXT:  %1 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %main(): functionCode(untyped)
+// CHECK-NEXT:       StorePropertyLooseInst %1: untypedFunction, globalObject: object, "main": string
 // CHECK-NEXT:       ReturnInst undefined: undefined
 // CHECK-NEXT:function_end
 
 // CHECK:scope %VS0 [p: any, k: any]
 
-// CHECK:function main(p: any): object
+// CHECK:function main(p: any): untypedFunction
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = CreateScopeInst (:environment) %VS0: any, empty: any
 // CHECK-NEXT:  %1 = LoadParamInst (:any) %p: any
 // CHECK-NEXT:       StoreFrameInst %0: environment, %1: any, [%VS0.p]: any
-// CHECK-NEXT:  %3 = CreateFunctionInst (:object) %0: environment, %VS0: any, %bar(): functionCode
+// CHECK-NEXT:  %3 = CreateFunctionInst (:untypedFunction) %0: environment, %VS0: any, %bar(): functionCode(untyped)
 // CHECK-NEXT:       StoreFrameInst %0: environment, %1: any, [%VS0.k]: any
 // CHECK-NEXT:  %5 = TryLoadGlobalPropertyInst (:any) globalObject: object, "print": string
 // CHECK-NEXT:       StoreFrameInst %0: environment, %5: any, [%VS0.p]: any
-// CHECK-NEXT:       ReturnInst %3: object
+// CHECK-NEXT:       ReturnInst %3: untypedFunction
 // CHECK-NEXT:function_end
 
 // CHECK:function bar(): undefined

@@ -14,6 +14,7 @@
 #include "llvh/ADT/DenseMap.h"
 #include "llvh/ADT/FoldingSet.h"
 #include "llvh/ADT/Hashing.h"
+#include "llvh/ADT/Optional.h"
 #include "llvh/ADT/SmallVector.h"
 #include "llvh/ADT/iterator_range.h"
 
@@ -29,7 +30,7 @@ namespace hermes {
 
 /// Kinds of types in the IR type system.
 enum class TypeKind : uint8_t {
-  // --- Leaf kinds (no sub-type data) ---
+  // --- Leaf kinds (no sub-type data, except FunctionCode's signature) ---
   NoType, ///< Empty set, bottom.
   Undefined,
   Null,
@@ -51,14 +52,15 @@ enum class TypeKind : uint8_t {
   Uint32, ///< Integer in [0, 2^32 - 1].
   UInt31, ///< Integer in [0, 2^31 - 1] (Int32 ∩ Uint32).
 
-  // --- Refined object types (payload-bearing, not yet supported in Phase 1)
+  // --- Refined object types (payload-bearing subtypes of Object) ---
   _RefinedFirst,
   ClassInstance = _RefinedFirst, ///< Nominal class instance.
   Array, ///< Array with known element type.
   Tuple, ///< Fixed-length positional types.
   Function, ///< Callable with known signature.
   ExactObject, ///< Known exact field set.
-  _RefinedLast = ExactObject,
+  UntypedFunction, ///< Closure of untyped code.
+  _RefinedLast = UntypedFunction,
 
   // --- Composite ---
   Union, ///< Union of two or more types.
@@ -70,7 +72,10 @@ enum class TypeKind : uint8_t {
 /// most types are built only from JavaScript primitives (number, string,
 /// boolean, bigint, symbol, null, undefined) plus the unrefined Object and the
 /// internal Empty/Uninit markers. (Typed programs lean on refined object types,
-/// which are not maskable and take the general path.) For such a type,
+/// which are not maskable and take the general path. So do closures of untyped
+/// code, which are the refined untypedFunction, and unions containing them,
+/// such as untypedFunction|undefined for a hoisted `var`; on large untyped
+/// inputs this costs no measurable `hermesc -O` compile time.) For such a type,
 /// TypeContext caches a compact bitmask -- its "primMask" -- in the type table
 /// entry, encoding the whole type as a set of bits. When both operands of a
 /// type operation (unionTy/intersectTy/subtractTy, isSubsetOf/areDisjoint, the
@@ -193,11 +198,26 @@ struct TypeEntry {
       bool isGenerator;
     } function;
 
+    /// FunctionCode payload. The plain form (kFunctionCodeId), the top of the
+    /// kind, has sigTypeId == kNoTypeId and isUntyped == false.
+    struct {
+      /// Type ID of the Function signature, or kNoTypeId if none.
+      uint32_t sigTypeId;
+      /// True for the untyped form, functionCode(untyped).
+      bool isUntyped;
+    } functionCode;
+
     /// ExactObject payload.
     struct {
       uint32_t fieldOffset; ///< into fieldArrays_
       uint16_t fieldCount;
     } exactObject;
+
+    /// UntypedFunction payload.
+    struct {
+      bool isAsync;
+      bool isGenerator;
+    } untypedFunction;
 
     /// Union payload.
     struct {
@@ -208,6 +228,10 @@ struct TypeEntry {
 
   /// Construct a leaf type entry with no payload.
   static TypeEntry createLeaf(TypeKind k);
+
+  /// Construct a FunctionCode entry with signature id \p sigTypeId
+  /// (kNoTypeId for none) and untyped flag \p isUntyped.
+  static TypeEntry createFunctionCode(uint32_t sigTypeId, bool isUntyped);
 
   /// Construct a union type entry.
   static TypeEntry createUnion(uint32_t armOffset, uint16_t armCount) {
@@ -511,6 +535,9 @@ class Type {
   static constexpr Type createPrivateName() {
     return Type(kPrivateNameId);
   }
+  /// \return the plain FunctionCode type, the top of the kind. The forms
+  /// with a payload are created by TypeContext::createFunctionCode() and
+  /// TypeContext::createUntypedFunctionCode().
   static constexpr Type createFunctionCode() {
     return Type(kFunctionCodeId);
   }
@@ -577,9 +604,6 @@ class Type {
   }
   constexpr bool isPrivateNameType() const {
     return id_ == kPrivateNameId;
-  }
-  constexpr bool isFunctionCodeType() const {
-    return id_ == kFunctionCodeId;
   }
   /// @}
 
@@ -838,12 +862,12 @@ class TypeContext {
   /// return the same Type. Allocates an entry only on a cache miss. \p thisTy
   /// and \p restTy may be NoType when absent.
   ///
-  /// When \p isAsync or \p isGenerator is set, \p ret is the annotated return
-  /// type (the promise's value type, or the generator's return value), not
-  /// the type of a call, which returns a promise or a generator object. Until
-  /// the type system has promise and generator types, such a call is
-  /// 'mixed' in Flow and 'object' in the IR. Deep structural subtyping (D10)
-  /// will compare these return types, so it must use the same definition.
+  /// \p ret is the type of a call. When \p isAsync or \p isGenerator is set,
+  /// a call returns a promise or a generator object, so \p ret is 'object'
+  /// until the type system has promise and generator types; the annotation
+  /// (the promise's value type, or the generator's return value) stays in
+  /// Flow. Deep structural subtyping (D10) then compares return types with no
+  /// special rule for async functions and generators.
   Type createFunction(
       Type ret,
       Type thisTy,
@@ -885,10 +909,44 @@ class TypeContext {
   /// reallocate the underlying paramArrays_. Copy the params into a local
   /// container before creating more function types during iteration.
   llvh::ArrayRef<FunctionParam> getFunctionParams(Type t) const;
+  /// \return the type of parameter \p i of Function \p t.
+  Type getFunctionParamType(Type t, size_t i) const;
   /// \return whether Function \p t is async.
   bool getFunctionIsAsync(Type t) const;
   /// \return whether Function \p t is a generator.
   bool getFunctionIsGenerator(Type t) const;
+
+  /// Create the FunctionCode type of code whose signature is the Function
+  /// \p sig, functionCode(sig). Interned by the id of \p sig, which may be a
+  /// reserved, not yet filled Function: only its id is stored. Allocates an
+  /// entry only on a cache miss. functionCode(sig) is a subset of the plain
+  /// Type::createFunctionCode(), and is disjoint from functionCode(sig2) for
+  /// sig2 != sig and from createUntypedFunctionCode().
+  Type createFunctionCode(Type sig);
+  /// \return the FunctionCode type of untyped code, functionCode(untyped).
+  /// There is one such entry per context, allocated on first use. It is a
+  /// subset of the plain Type::createFunctionCode() and is disjoint from
+  /// every functionCode(sig).
+  Type createUntypedFunctionCode();
+  /// \return the signature of FunctionCode \p t, or None for the plain and
+  /// the untyped forms.
+  llvh::Optional<Type> getFunctionCodeSignature(Type t) const;
+  /// \return true if FunctionCode \p t is the untyped form.
+  bool isUntypedFunctionCode(Type t) const;
+
+  /// Create the type of closures of untyped code, untypedFunction, with the
+  /// async and generator flags of Flow's untyped function type. Interned by
+  /// the flags. It is a subtype of object, not a subtype or supertype of any
+  /// Function, and not disjoint from any Function (FC6).
+  Type createUntypedFunction(bool isAsync, bool isGenerator);
+  /// \return the type createUntypedFunction(\p isAsync, \p isGenerator)
+  /// returns, or None if it has not been created yet. Creates no type.
+  llvh::Optional<Type> findUntypedFunction(bool isAsync, bool isGenerator)
+      const;
+  /// \return whether UntypedFunction \p t is async.
+  bool getUntypedFunctionIsAsync(Type t) const;
+  /// \return whether UntypedFunction \p t is a generator.
+  bool getUntypedFunctionIsGenerator(Type t) const;
 
   /// \return true if \p t is NoType (empty set).
   bool isNoType(Type t) const;
@@ -969,11 +1027,12 @@ class TypeContext {
   /// The result is exact, and symmetric, except when neither operand is a
   /// subset of the other and a leaf of \p a and a leaf of \p b overlap
   /// without either being a subtype of the other: two distinct structural
-  /// refined types (e.g. two different function types), or a class and a
-  /// structural refined type. Shallow subtyping (D4) cannot express their
-  /// meet, so the leaf of \p a stands in for it (decision D9 in
-  /// doc/plans/ir-type/phase3-5-design.md). The result is therefore always a
-  /// subset of \p a, but not necessarily of \p b.
+  /// refined types (e.g. two different function types), a class and a
+  /// structural refined type, or an untyped function and any other refined
+  /// type (including an untyped function with other flags). Shallow
+  /// subtyping (D4) cannot express their meet, so the leaf of \p a stands in
+  /// for it (decision D9 in doc/plans/ir-type/phase3-5-design.md). The result
+  /// is therefore always a subset of \p a, but not necessarily of \p b.
   ///
   /// Argument-order contract: pass the type whose shape the caller keeps (the
   /// target type of a cast or a narrow, a declared type that bounds an
@@ -997,10 +1056,22 @@ class TypeContext {
   /// NoType prints "notype". AnyType prints "any". A class instance prints
   /// "classInstance(<name>)". The structural kinds print their payload:
   /// - an array prints "array(<element>)";
-  /// - a function prints "function(<return>)" (parameters are not printed);
+  /// - a function prints "function(<signature>)";
   /// - a tuple prints "tuple(<e1>, <e2>, ...)", and the empty tuple "tuple()";
   /// - an exact object prints "exactObject(<name1>: <t1>, <name2>: <t2>, ...)"
   ///   in field order, and the empty object "exactObject()".
+  /// A signature prints as "<flags>(<params>) => <return>": the flags are
+  /// empty, "async ", "generator " or "async generator "; the params, joined
+  /// by ", ", are "this: <this>" if there is a `this` type, each fixed
+  /// parameter's type followed by "=" if it is optional, and "...<rest>" for
+  /// the rest type, e.g. "function((this: number, number, string=,
+  /// ...array(number)) => undefined)" or "function(async () => number)".
+  /// FunctionCode prints "functionCode(<signature>)" when it has one,
+  /// "functionCode(untyped)" for untyped code, and "functionCode" for the
+  /// plain form.
+  /// An untyped function prints "untypedFunction", followed by its flags in
+  /// parentheses if it has any: "untypedFunction(async)",
+  /// "untypedFunction(generator)" or "untypedFunction(async generator)".
   /// Each payload type is printed recursively by these same rules, so a union
   /// payload prints its arms (e.g. "array(string|number)",
   /// "tuple(string|number, null)").
@@ -1009,12 +1080,17 @@ class TypeContext {
   /// function, tuple or exact object) that is reached again while its own
   /// payload is being printed prints as the back-reference "^N", where N
   /// counts the enclosing structural types, of all four kinds, from the
-  /// innermost one (N = 1) outwards to the one being referenced.
-  /// For example, `type A = A[]` prints "array(^1)",
-  /// `type F = () => F | null` prints "function(null|^1)",
+  /// innermost one (N = 1) outwards to the one being referenced. While a
+  /// FunctionCode prints its signature, the signature counts as enclosing, and
+  /// a FunctionCode whose signature is already enclosing prints
+  /// "functionCode(^N)". For example, `type A = A[]` prints "array(^1)",
+  /// `type F = () => F | null` prints "function(() => null|^1)" and its code
+  /// "functionCode(() => null|^1)",
   /// `type M = M[][]` prints "array(array(^2))", which differs from the
-  /// "array(array(^1))" of `N[]` with `type N = N[]`, and
-  /// `type T = [number, T[]]` prints "tuple(number, array(^2))".
+  /// "array(array(^1))" of `N[]` with `type N = N[]`,
+  /// `type T = [number, T[]]` prints "tuple(number, array(^2))", and a
+  /// signature that returns its own code prints
+  /// "function(() => functionCode(^1))".
   void print(llvh::raw_ostream &OS, Type t) const;
 
   /// \return a range over the component types of \p t, suitable for
@@ -1045,7 +1121,8 @@ class TypeContext {
   /// Append the printed form of the type with id \p id, in the format
   /// documented at print(), to \p OS. \p enclosing holds the ids of the
   /// structural types (arrays, functions, tuples and exact objects) whose
-  /// payload is currently being printed, outermost first; it is used to print
+  /// payload is currently being printed, and of the signatures that
+  /// FunctionCode types are printing, outermost first; it is used to print
   /// back-references and is restored on return.
   void printType(
       llvh::raw_ostream &OS,
@@ -1055,9 +1132,28 @@ class TypeContext {
   /// Append the printed form of the single non-union, non-NoType type with id
   /// \p id to \p OS, in the format documented at print(). If \p id is a
   /// structural type already in \p enclosing (see printType()), print the
-  /// back-reference "^N" instead of its payload. Otherwise a structural type
-  /// is pushed onto \p enclosing while its payload is printed.
+  /// back-reference "^N" instead of its payload, and if \p id is a
+  /// FunctionCode whose signature is in \p enclosing, print
+  /// "functionCode(^N)". Otherwise a structural type is pushed onto
+  /// \p enclosing while its payload is printed, and so is the signature of a
+  /// FunctionCode while the signature is printed.
   void printLeaf(
+      llvh::raw_ostream &OS,
+      uint32_t id,
+      llvh::SmallVectorImpl<uint32_t> &enclosing) const;
+
+  /// If the type with id \p id is in \p enclosing (see printType()), append
+  /// the back-reference "^N" that refers to it to \p OS. \return whether it
+  /// was there.
+  bool printBackReference(
+      llvh::raw_ostream &OS,
+      uint32_t id,
+      llvh::ArrayRef<uint32_t> enclosing) const;
+
+  /// Append the signature of the Function with id \p id to \p OS, in the
+  /// format documented at print(). \p id must already be the innermost entry
+  /// of \p enclosing (see printType()).
+  void printSignature(
       llvh::raw_ostream &OS,
       uint32_t id,
       llvh::SmallVectorImpl<uint32_t> &enclosing) const;
@@ -1072,13 +1168,14 @@ class TypeContext {
       llvh::SmallVectorImpl<uint32_t> &enclosing) const;
 
   /// Id-aware leaf subtype test for two non-union types. Distinguishes nominal
-  /// classes (which share the ClassInstance kind). Falls back to the
-  /// kind-based isLeafSubtype for non-refined kinds.
+  /// classes (which share the ClassInstance kind) and the FunctionCode forms.
+  /// Falls back to the kind-based isLeafSubtype for other non-refined kinds.
   bool isLeafSubtypeById(uint32_t a, uint32_t b) const;
 
   /// Id-aware disjointness test for two non-union types. Conservative for
-  /// structural refined kinds (D5): only unrelated classes and refined-vs-
-  /// primitive are declared disjoint.
+  /// structural refined kinds and untyped functions (D5): only unrelated
+  /// classes and refined-vs-primitive are declared disjoint. Distinct
+  /// FunctionCode forms other than the plain one are disjoint.
   bool areLeafTypesDisjointById(uint32_t a, uint32_t b) const;
 
   /// Type table. Index 0 = NoType. Pre-allocated entries for primitives.
@@ -1123,6 +1220,16 @@ class TypeContext {
   llvh::DenseMap<FunctionInternKey, uint32_t, FunctionInternKeyInfo>
       functionInternTable_;
 
+  /// Intern table mapping a Function signature id to the canonical
+  /// FunctionCode id of that signature.
+  llvh::DenseMap<uint32_t, uint32_t> functionCodeInternTable_;
+
+  /// Id of the untyped FunctionCode entry, or kNoTypeId before its first use.
+  uint32_t untypedFunctionCodeId_{kNoTypeId};
+  /// Ids of the UntypedFunction entries, indexed by isAsync * 2 + isGenerator;
+  /// kNoTypeId before first use.
+  uint32_t untypedFunctionIds_[4]{kNoTypeId, kNoTypeId, kNoTypeId, kNoTypeId};
+
   /// Number of distinct primitive masks (the kPrimMaskBits index space).
   static constexpr uint32_t kNumPrimMasks = 1u << type_internal::kPrimMaskBits;
 
@@ -1147,10 +1254,11 @@ class TypeContext {
 
   /// Intersect two non-union, non-empty type IDs. The result is exact unless
   /// \p a and \p b overlap without either being a subtype of the other (two
-  /// distinct structural refined types, or a class and a structural refined
-  /// type). Their meet is not expressible, so \p a is returned (D9). The
-  /// result is therefore always a subtype of \p a but not necessarily of \p b,
-  /// and callers must pass the leaf whose type they keep as \p a.
+  /// distinct structural refined types, a class and a structural refined
+  /// type, or an untyped function and any other refined type). Their meet is
+  /// not expressible, so \p a is returned (D9). The result is therefore always
+  /// a subtype of \p a but not necessarily of \p b, and callers must pass the
+  /// leaf whose type they keep as \p a.
   uint32_t intersectLeafTy(uint32_t a, uint32_t b) const;
 
   /// Create a union from two operands with full canonicalization and interning.

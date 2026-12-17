@@ -21,8 +21,8 @@ function f1(num) {
 // CHECK:function global(): undefined
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:       DeclareGlobalVarInst "f1": string
-// CHECK-NEXT:  %1 = CreateFunctionInst (:object) empty: any, empty: any, %f1(): functionCode
-// CHECK-NEXT:       StorePropertyLooseInst %1: object, globalObject: object, "f1": string
+// CHECK-NEXT:  %1 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %f1(): functionCode(untyped)
+// CHECK-NEXT:       StorePropertyLooseInst %1: untypedFunction, globalObject: object, "f1": string
 // CHECK-NEXT:       ReturnInst undefined: undefined
 // CHECK-NEXT:function_end
 

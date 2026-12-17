@@ -27,8 +27,8 @@ function sink(x, y) {
 // CHECK-NEXT:  %0 = CreateScopeInst (:environment) %VS0: any, empty: any
 // CHECK-NEXT:       DeclareGlobalVarInst "y": string
 // CHECK-NEXT:       DeclareGlobalVarInst "sink": string
-// CHECK-NEXT:  %3 = CreateFunctionInst (:object) %0: environment, %VS0: any, %sink(): functionCode
-// CHECK-NEXT:       StorePropertyLooseInst %3: object, globalObject: object, "sink": string
+// CHECK-NEXT:  %3 = CreateFunctionInst (:untypedFunction) %0: environment, %VS0: any, %sink(): functionCode(untyped)
+// CHECK-NEXT:       StorePropertyLooseInst %3: untypedFunction, globalObject: object, "sink": string
 // CHECK-NEXT:  %5 = AllocStackInst (:any) $?anon_0_ret: any
 // CHECK-NEXT:       StoreStackInst undefined: undefined, %5: any
 // CHECK-NEXT:       StorePropertyLooseInst 2: number, globalObject: object, "y": string

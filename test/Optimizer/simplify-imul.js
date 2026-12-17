@@ -150,40 +150,40 @@ print(ordinary, wrap, minInt32, bothHighBits, beyondDoublePrecision, fraction,
 // CHECK-NEXT:        DeclareGlobalVarInst "bigintThrows": string
 // CHECK-NEXT:        DeclareGlobalVarInst "strings": string
 // CHECK-NEXT:        DeclareGlobalVarInst "unknown": string
-// CHECK-NEXT:  %17 = CreateFunctionInst (:object) empty: any, empty: any, %ordinary(): functionCode
-// CHECK-NEXT:        StorePropertyLooseInst %17: object, globalObject: object, "ordinary": string
-// CHECK-NEXT:  %19 = CreateFunctionInst (:object) empty: any, empty: any, %wrap(): functionCode
-// CHECK-NEXT:        StorePropertyLooseInst %19: object, globalObject: object, "wrap": string
-// CHECK-NEXT:  %21 = CreateFunctionInst (:object) empty: any, empty: any, %minInt32(): functionCode
-// CHECK-NEXT:        StorePropertyLooseInst %21: object, globalObject: object, "minInt32": string
-// CHECK-NEXT:  %23 = CreateFunctionInst (:object) empty: any, empty: any, %bothHighBits(): functionCode
-// CHECK-NEXT:        StorePropertyLooseInst %23: object, globalObject: object, "bothHighBits": string
-// CHECK-NEXT:  %25 = CreateFunctionInst (:object) empty: any, empty: any, %beyondDoublePrecision(): functionCode
-// CHECK-NEXT:        StorePropertyLooseInst %25: object, globalObject: object, "beyondDoublePrecision": string
-// CHECK-NEXT:  %27 = CreateFunctionInst (:object) empty: any, empty: any, %fraction(): functionCode
-// CHECK-NEXT:        StorePropertyLooseInst %27: object, globalObject: object, "fraction": string
-// CHECK-NEXT:  %29 = CreateFunctionInst (:object) empty: any, empty: any, %outOfRange(): functionCode
-// CHECK-NEXT:        StorePropertyLooseInst %29: object, globalObject: object, "outOfRange": string
-// CHECK-NEXT:  %31 = CreateFunctionInst (:object) empty: any, empty: any, %notANumber(): functionCode
-// CHECK-NEXT:        StorePropertyLooseInst %31: object, globalObject: object, "notANumber": string
-// CHECK-NEXT:  %33 = CreateFunctionInst (:object) empty: any, empty: any, %infinite(): functionCode
-// CHECK-NEXT:        StorePropertyLooseInst %33: object, globalObject: object, "infinite": string
-// CHECK-NEXT:  %35 = CreateFunctionInst (:object) empty: any, empty: any, %booleans(): functionCode
-// CHECK-NEXT:        StorePropertyLooseInst %35: object, globalObject: object, "booleans": string
-// CHECK-NEXT:  %37 = CreateFunctionInst (:object) empty: any, empty: any, %nullOperand(): functionCode
-// CHECK-NEXT:        StorePropertyLooseInst %37: object, globalObject: object, "nullOperand": string
-// CHECK-NEXT:  %39 = CreateFunctionInst (:object) empty: any, empty: any, %undefinedOperand(): functionCode
-// CHECK-NEXT:        StorePropertyLooseInst %39: object, globalObject: object, "undefinedOperand": string
-// CHECK-NEXT:  %41 = CreateFunctionInst (:object) empty: any, empty: any, %noArgs(): functionCode
-// CHECK-NEXT:        StorePropertyLooseInst %41: object, globalObject: object, "noArgs": string
-// CHECK-NEXT:  %43 = CreateFunctionInst (:object) empty: any, empty: any, %oneArg(): functionCode
-// CHECK-NEXT:        StorePropertyLooseInst %43: object, globalObject: object, "oneArg": string
-// CHECK-NEXT:  %45 = CreateFunctionInst (:object) empty: any, empty: any, %bigintThrows(): functionCode
-// CHECK-NEXT:        StorePropertyLooseInst %45: object, globalObject: object, "bigintThrows": string
-// CHECK-NEXT:  %47 = CreateFunctionInst (:object) empty: any, empty: any, %strings(): functionCode
-// CHECK-NEXT:        StorePropertyLooseInst %47: object, globalObject: object, "strings": string
-// CHECK-NEXT:  %49 = CreateFunctionInst (:object) empty: any, empty: any, %unknown(): functionCode
-// CHECK-NEXT:        StorePropertyLooseInst %49: object, globalObject: object, "unknown": string
+// CHECK-NEXT:  %17 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %ordinary(): functionCode(untyped)
+// CHECK-NEXT:        StorePropertyLooseInst %17: untypedFunction, globalObject: object, "ordinary": string
+// CHECK-NEXT:  %19 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %wrap(): functionCode(untyped)
+// CHECK-NEXT:        StorePropertyLooseInst %19: untypedFunction, globalObject: object, "wrap": string
+// CHECK-NEXT:  %21 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %minInt32(): functionCode(untyped)
+// CHECK-NEXT:        StorePropertyLooseInst %21: untypedFunction, globalObject: object, "minInt32": string
+// CHECK-NEXT:  %23 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %bothHighBits(): functionCode(untyped)
+// CHECK-NEXT:        StorePropertyLooseInst %23: untypedFunction, globalObject: object, "bothHighBits": string
+// CHECK-NEXT:  %25 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %beyondDoublePrecision(): functionCode(untyped)
+// CHECK-NEXT:        StorePropertyLooseInst %25: untypedFunction, globalObject: object, "beyondDoublePrecision": string
+// CHECK-NEXT:  %27 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %fraction(): functionCode(untyped)
+// CHECK-NEXT:        StorePropertyLooseInst %27: untypedFunction, globalObject: object, "fraction": string
+// CHECK-NEXT:  %29 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %outOfRange(): functionCode(untyped)
+// CHECK-NEXT:        StorePropertyLooseInst %29: untypedFunction, globalObject: object, "outOfRange": string
+// CHECK-NEXT:  %31 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %notANumber(): functionCode(untyped)
+// CHECK-NEXT:        StorePropertyLooseInst %31: untypedFunction, globalObject: object, "notANumber": string
+// CHECK-NEXT:  %33 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %infinite(): functionCode(untyped)
+// CHECK-NEXT:        StorePropertyLooseInst %33: untypedFunction, globalObject: object, "infinite": string
+// CHECK-NEXT:  %35 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %booleans(): functionCode(untyped)
+// CHECK-NEXT:        StorePropertyLooseInst %35: untypedFunction, globalObject: object, "booleans": string
+// CHECK-NEXT:  %37 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %nullOperand(): functionCode(untyped)
+// CHECK-NEXT:        StorePropertyLooseInst %37: untypedFunction, globalObject: object, "nullOperand": string
+// CHECK-NEXT:  %39 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %undefinedOperand(): functionCode(untyped)
+// CHECK-NEXT:        StorePropertyLooseInst %39: untypedFunction, globalObject: object, "undefinedOperand": string
+// CHECK-NEXT:  %41 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %noArgs(): functionCode(untyped)
+// CHECK-NEXT:        StorePropertyLooseInst %41: untypedFunction, globalObject: object, "noArgs": string
+// CHECK-NEXT:  %43 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %oneArg(): functionCode(untyped)
+// CHECK-NEXT:        StorePropertyLooseInst %43: untypedFunction, globalObject: object, "oneArg": string
+// CHECK-NEXT:  %45 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %bigintThrows(): functionCode(untyped)
+// CHECK-NEXT:        StorePropertyLooseInst %45: untypedFunction, globalObject: object, "bigintThrows": string
+// CHECK-NEXT:  %47 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %strings(): functionCode(untyped)
+// CHECK-NEXT:        StorePropertyLooseInst %47: untypedFunction, globalObject: object, "strings": string
+// CHECK-NEXT:  %49 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %unknown(): functionCode(untyped)
+// CHECK-NEXT:        StorePropertyLooseInst %49: untypedFunction, globalObject: object, "unknown": string
 // CHECK-NEXT:  %51 = TryLoadGlobalPropertyInst (:any) globalObject: object, "print": string
 // CHECK-NEXT:  %52 = LoadPropertyInst (:any) globalObject: object, "ordinary": string
 // CHECK-NEXT:  %53 = LoadPropertyInst (:any) globalObject: object, "wrap": string

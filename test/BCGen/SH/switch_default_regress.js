@@ -23,8 +23,8 @@ function foo(i) {
 // CHKIR:function global(): undefined
 // CHKIR-NEXT:%BB0:
 // CHKIR-NEXT:       DeclareGlobalVarInst "foo": string
-// CHKIR-NEXT:  %1 = CreateFunctionInst (:object) empty: any, empty: any, %foo(): functionCode
-// CHKIR-NEXT:       StorePropertyLooseInst %1: object, globalObject: object, "foo": string
+// CHKIR-NEXT:  %1 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %foo(): functionCode(untyped)
+// CHKIR-NEXT:       StorePropertyLooseInst %1: untypedFunction, globalObject: object, "foo": string
 // CHKIR-NEXT:       ReturnInst undefined: undefined
 // CHKIR-NEXT:function_end
 
@@ -43,8 +43,8 @@ function foo(i) {
 // CHKLIR-NEXT:%BB0:
 // CHKLIR-NEXT:       DeclareGlobalVarInst "foo": string
 // CHKLIR-NEXT:  %1 = LIRGetGlobalObjectInst (:object)
-// CHKLIR-NEXT:  %2 = CreateFunctionInst (:object) empty: any, empty: any, %foo(): functionCode
-// CHKLIR-NEXT:       StorePropertyLooseInst %2: object, %1: object, "foo": string
+// CHKLIR-NEXT:  %2 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %foo(): functionCode(untyped)
+// CHKLIR-NEXT:       StorePropertyLooseInst %2: untypedFunction, %1: object, "foo": string
 // CHKLIR-NEXT:  %4 = LIRLoadConstInst (:undefined) undefined: undefined
 // CHKLIR-NEXT:       ReturnInst %4: undefined
 // CHKLIR-NEXT:function_end

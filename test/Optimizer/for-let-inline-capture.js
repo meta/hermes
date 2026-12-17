@@ -30,10 +30,10 @@ function foo_body_escaping_capture(sink) {
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:       DeclareGlobalVarInst "foo_inline_captures": string
 // CHECK-NEXT:       DeclareGlobalVarInst "foo_body_escaping_capture": string
-// CHECK-NEXT:  %2 = CreateFunctionInst (:object) empty: any, empty: any, %foo_inline_captures(): functionCode
-// CHECK-NEXT:       StorePropertyLooseInst %2: object, globalObject: object, "foo_inline_captures": string
-// CHECK-NEXT:  %4 = CreateFunctionInst (:object) empty: any, empty: any, %foo_body_escaping_capture(): functionCode
-// CHECK-NEXT:       StorePropertyLooseInst %4: object, globalObject: object, "foo_body_escaping_capture": string
+// CHECK-NEXT:  %2 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %foo_inline_captures(): functionCode(untyped)
+// CHECK-NEXT:       StorePropertyLooseInst %2: untypedFunction, globalObject: object, "foo_inline_captures": string
+// CHECK-NEXT:  %4 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %foo_body_escaping_capture(): functionCode(untyped)
+// CHECK-NEXT:       StorePropertyLooseInst %4: untypedFunction, globalObject: object, "foo_body_escaping_capture": string
 // CHECK-NEXT:       ReturnInst undefined: undefined
 // CHECK-NEXT:function_end
 
@@ -76,8 +76,8 @@ function foo_body_escaping_capture(sink) {
 // CHECK-NEXT:  %8 = FLessThanInst (:boolean) %7: number, 10: number
 // CHECK-NEXT:       CondBranchInst %8: boolean, %BB3, %BB4
 // CHECK-NEXT:%BB3:
-// CHECK-NEXT:  %10 = CreateFunctionInst (:object) %4: environment, %VS0: any, %f(): functionCode
-// CHECK-NEXT:  %11 = CallInst (:any) %0: any, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, %10: object
+// CHECK-NEXT:  %10 = CreateFunctionInst (:untypedFunction) %4: environment, %VS0: any, %f(): functionCode(untyped)
+// CHECK-NEXT:  %11 = CallInst (:any) %0: any, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, %10: untypedFunction
 // CHECK-NEXT:  %12 = TryLoadGlobalPropertyInst (:any) globalObject: object, "print": string
 // CHECK-NEXT:  %13 = CallInst (:any) %12: any, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, %7: number
 // CHECK-NEXT:        BranchInst %BB1

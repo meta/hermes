@@ -35,14 +35,14 @@ class A {
 // CHECK-NEXT:  %5 = CreatePrivateNameInst (:privateName) "#f1": string
 // CHECK-NEXT:       StoreFrameInst %0: environment, %5: privateName, [%VS0.#f1]: privateName
 // CHECK-NEXT:  %7 = AllocStackInst (:object) $?anon_1_clsPrototype: any
-// CHECK-NEXT:  %8 = CreateClassInst (:object) %0: environment, %VS0: any, %A(): functionCode, empty: any, %7: object
+// CHECK-NEXT:  %8 = CreateClassInst (:untypedFunction) %0: environment, %VS0: any, %A(): functionCode(untyped), empty: any, %7: object
 // CHECK-NEXT:  %9 = LoadStackInst (:object) %7: object
-// CHECK-NEXT:        StoreFrameInst %0: environment, %8: object, [%VS0.A#1]: any
-// CHECK-NEXT:        StoreFrameInst %0: environment, %8: object, [%VS0.?A]: object
+// CHECK-NEXT:        StoreFrameInst %0: environment, %8: untypedFunction, [%VS0.A#1]: any
+// CHECK-NEXT:        StoreFrameInst %0: environment, %8: untypedFunction, [%VS0.?A]: object
 // CHECK-NEXT:        StoreFrameInst %0: environment, %9: object, [%VS0.?A.prototype]: object
-// CHECK-NEXT:  %13 = CreateFunctionInst (:object) %0: environment, %VS0: any, %<static_elements_initializer:A>(): functionCode
-// CHECK-NEXT:  %14 = CallInst (:any) %13: object, %<static_elements_initializer:A>(): functionCode, true: boolean, %0: environment, undefined: undefined, %8: object
-// CHECK-NEXT:        StoreFrameInst %0: environment, %8: object, [%VS0.A]: any
+// CHECK-NEXT:  %13 = CreateFunctionInst (:untypedFunction) %0: environment, %VS0: any, %<static_elements_initializer:A>(): functionCode(untyped)
+// CHECK-NEXT:  %14 = CallInst (:any) %13: untypedFunction, %<static_elements_initializer:A>(): functionCode(untyped), true: boolean, %0: environment, undefined: undefined, %8: untypedFunction
+// CHECK-NEXT:        StoreFrameInst %0: environment, %8: untypedFunction, [%VS0.A]: any
 // CHECK-NEXT:  %16 = LoadStackInst (:any) %2: any
 // CHECK-NEXT:        ReturnInst %16: any
 // CHECK-NEXT:function_end
@@ -71,12 +71,12 @@ class A {
 // CHECK-NEXT:  %3 = LoadFrameInst (:object) %1: environment, [%VS0.?A]: object
 // CHECK-NEXT:  %4 = LoadFrameInst (:privateName) %1: environment, [%VS0.#f1]: privateName
 // CHECK-NEXT:       AddOwnPrivateFieldInst 10: number, %3: object, %4: privateName
-// CHECK-NEXT:  %6 = CreateFunctionInst (:object) %2: environment, %VS2: any, %<A:static_block_0>(): functionCode
-// CHECK-NEXT:  %7 = CallInst (:any) %6: object, %<A:static_block_0>(): functionCode, true: boolean, %2: environment, undefined: undefined, %0: any
-// CHECK-NEXT:  %8 = CreateFunctionInst (:object) %2: environment, %VS2: any, %<A:static_block_1>(): functionCode
-// CHECK-NEXT:  %9 = CallInst (:any) %8: object, %<A:static_block_1>(): functionCode, true: boolean, %2: environment, undefined: undefined, %0: any
-// CHECK-NEXT:  %10 = CreateFunctionInst (:object) %2: environment, %VS2: any, %<A:static_block_2>(): functionCode
-// CHECK-NEXT:  %11 = CallInst (:any) %10: object, %<A:static_block_2>(): functionCode, true: boolean, %2: environment, undefined: undefined, %0: any
+// CHECK-NEXT:  %6 = CreateFunctionInst (:untypedFunction) %2: environment, %VS2: any, %<A:static_block_0>(): functionCode(untyped)
+// CHECK-NEXT:  %7 = CallInst (:any) %6: untypedFunction, %<A:static_block_0>(): functionCode(untyped), true: boolean, %2: environment, undefined: undefined, %0: any
+// CHECK-NEXT:  %8 = CreateFunctionInst (:untypedFunction) %2: environment, %VS2: any, %<A:static_block_1>(): functionCode(untyped)
+// CHECK-NEXT:  %9 = CallInst (:any) %8: untypedFunction, %<A:static_block_1>(): functionCode(untyped), true: boolean, %2: environment, undefined: undefined, %0: any
+// CHECK-NEXT:  %10 = CreateFunctionInst (:untypedFunction) %2: environment, %VS2: any, %<A:static_block_2>(): functionCode(untyped)
+// CHECK-NEXT:  %11 = CallInst (:any) %10: untypedFunction, %<A:static_block_2>(): functionCode(untyped), true: boolean, %2: environment, undefined: undefined, %0: any
 // CHECK-NEXT:        ReturnInst undefined: undefined
 // CHECK-NEXT:function_end
 

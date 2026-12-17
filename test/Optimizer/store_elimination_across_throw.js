@@ -27,8 +27,8 @@
 
 // CHECK:function global(): undefined
 // CHECK-NEXT:%BB0:
-// CHECK-NEXT:  %0 = CreateFunctionInst (:object) empty: any, empty: any, %""(): functionCode
-// CHECK-NEXT:  %1 = CallInst (:undefined) %0: object, %""(): functionCode, true: boolean, empty: any, undefined: undefined, undefined: undefined
+// CHECK-NEXT:  %0 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %""(): functionCode(untyped)
+// CHECK-NEXT:  %1 = CallInst (:undefined) %0: untypedFunction, %""(): functionCode(untyped), true: boolean, empty: any, undefined: undefined, undefined: undefined
 // CHECK-NEXT:       ReturnInst undefined: undefined
 // CHECK-NEXT:function_end
 
@@ -39,7 +39,7 @@
 // CHECK-NEXT:  %0 = CreateScopeInst (:environment) %VS0: any, empty: any
 // CHECK-NEXT:       StoreFrameInst %0: environment, undefined: undefined, [%VS0.x]: undefined|number
 // CHECK-NEXT:       StoreFrameInst %0: environment, empty: empty, [%VS0.tdz]: empty|undefined
-// CHECK-NEXT:  %3 = CreateFunctionInst (:object) %0: environment, %VS0: any, %throwTDZ(): functionCode
+// CHECK-NEXT:  %3 = CreateFunctionInst (:untypedFunction) %0: environment, %VS0: any, %throwTDZ(): functionCode(untyped)
 // CHECK-NEXT:       TryStartInst %BB1, %BB3
 // CHECK-NEXT:%BB1:
 // CHECK-NEXT:  %5 = CatchInst (:any)
@@ -51,7 +51,7 @@
 // CHECK-NEXT:        StoreFrameInst %0: environment, undefined: undefined, [%VS0.tdz]: empty|undefined
 // CHECK-NEXT:        ReturnInst undefined: undefined
 // CHECK-NEXT:%BB3:
-// CHECK-NEXT:  %12 = CallInst (:undefined) %3: object, %throwTDZ(): functionCode, true: boolean, %0: environment, undefined: undefined, undefined: undefined
+// CHECK-NEXT:  %12 = CallInst (:undefined) %3: untypedFunction, %throwTDZ(): functionCode(untyped), true: boolean, %0: environment, undefined: undefined, undefined: undefined
 // CHECK-NEXT:        TryEndInst %BB1, %BB2
 // CHECK-NEXT:function_end
 

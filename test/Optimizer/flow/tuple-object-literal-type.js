@@ -102,7 +102,7 @@ print(widen(5).x, Store.o.x);
 
 // CHECK:scope %VS0 [o: empty|exactObject(x: string|number)]
 
-// CHECK:function widen(n: number): exactObject(x: number) [allCallsitesKnownInStrictMode,typed]
+// CHECK:function widen(n: number): exactObject(x: string|number) [allCallsitesKnownInStrictMode,typed]
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
 // CHECK-NEXT:  %1 = AllocTypedObjectInst (:object) empty: any, "x": string, 5: number

@@ -42,16 +42,16 @@ var simpleAsyncFE = async function () {
 // CHECK-NEXT:       DeclareGlobalVarInst "simpleAwait": string
 // CHECK-NEXT:       DeclareGlobalVarInst "nonSimpleArrayDestructuring": string
 // CHECK-NEXT:       DeclareGlobalVarInst "simpleAsyncFE": string
-// CHECK-NEXT:  %5 = CreateFunctionInst (:object) %0: environment, %VS0: any, %simpleReturn(): functionCode
-// CHECK-NEXT:       StorePropertyLooseInst %5: object, globalObject: object, "simpleReturn": string
-// CHECK-NEXT:  %7 = CreateFunctionInst (:object) %0: environment, %VS0: any, %simpleAwait(): functionCode
-// CHECK-NEXT:       StorePropertyLooseInst %7: object, globalObject: object, "simpleAwait": string
-// CHECK-NEXT:  %9 = CreateFunctionInst (:object) %0: environment, %VS0: any, %nonSimpleArrayDestructuring(): functionCode
-// CHECK-NEXT:        StorePropertyLooseInst %9: object, globalObject: object, "nonSimpleArrayDestructuring": string
+// CHECK-NEXT:  %5 = CreateFunctionInst (:untypedFunction(async)) %0: environment, %VS0: any, %simpleReturn(): functionCode(untyped)
+// CHECK-NEXT:       StorePropertyLooseInst %5: untypedFunction(async), globalObject: object, "simpleReturn": string
+// CHECK-NEXT:  %7 = CreateFunctionInst (:untypedFunction(async)) %0: environment, %VS0: any, %simpleAwait(): functionCode(untyped)
+// CHECK-NEXT:       StorePropertyLooseInst %7: untypedFunction(async), globalObject: object, "simpleAwait": string
+// CHECK-NEXT:  %9 = CreateFunctionInst (:untypedFunction(async)) %0: environment, %VS0: any, %nonSimpleArrayDestructuring(): functionCode(untyped)
+// CHECK-NEXT:        StorePropertyLooseInst %9: untypedFunction(async), globalObject: object, "nonSimpleArrayDestructuring": string
 // CHECK-NEXT:  %11 = AllocStackInst (:any) $?anon_0_ret: any
 // CHECK-NEXT:        StoreStackInst undefined: undefined, %11: any
-// CHECK-NEXT:  %13 = CreateFunctionInst (:object) %0: environment, %VS0: any, %simpleAsyncFE(): functionCode
-// CHECK-NEXT:        StorePropertyLooseInst %13: object, globalObject: object, "simpleAsyncFE": string
+// CHECK-NEXT:  %13 = CreateFunctionInst (:untypedFunction(async)) %0: environment, %VS0: any, %simpleAsyncFE(): functionCode(untyped)
+// CHECK-NEXT:        StorePropertyLooseInst %13: untypedFunction(async), globalObject: object, "simpleAsyncFE": string
 // CHECK-NEXT:  %15 = LoadStackInst (:any) %11: any
 // CHECK-NEXT:        ReturnInst %15: any
 // CHECK-NEXT:function_end
@@ -60,7 +60,7 @@ var simpleAsyncFE = async function () {
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
 // CHECK-NEXT:  %1 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
-// CHECK-NEXT:  %2 = CreateGeneratorInst (:object) %1: environment, %VS0: any, %?anon_0_simpleReturn(): functionCode
+// CHECK-NEXT:  %2 = CreateGeneratorInst (:object) %1: environment, %VS0: any, %?anon_0_simpleReturn(): functionCode(untyped)
 // CHECK-NEXT:  %3 = GetBuiltinClosureInst (:object) [HermesBuiltin.spawnAsync]: number
 // CHECK-NEXT:  %4 = CallInst (:any) %3: object, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, %2: object
 // CHECK-NEXT:       ReturnInst %4: any
@@ -70,7 +70,7 @@ var simpleAsyncFE = async function () {
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
 // CHECK-NEXT:  %1 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
-// CHECK-NEXT:  %2 = CreateGeneratorInst (:object) %1: environment, %VS0: any, %?anon_0_simpleAwait(): functionCode
+// CHECK-NEXT:  %2 = CreateGeneratorInst (:object) %1: environment, %VS0: any, %?anon_0_simpleAwait(): functionCode(untyped)
 // CHECK-NEXT:  %3 = GetBuiltinClosureInst (:object) [HermesBuiltin.spawnAsync]: number
 // CHECK-NEXT:  %4 = CallInst (:any) %3: object, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, %2: object
 // CHECK-NEXT:       ReturnInst %4: any
@@ -80,7 +80,7 @@ var simpleAsyncFE = async function () {
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
 // CHECK-NEXT:  %1 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
-// CHECK-NEXT:  %2 = CreateGeneratorInst (:object) %1: environment, %VS0: any, %?anon_0_nonSimpleArrayDestructuring(): functionCode
+// CHECK-NEXT:  %2 = CreateGeneratorInst (:object) %1: environment, %VS0: any, %?anon_0_nonSimpleArrayDestructuring(): functionCode(untyped)
 // CHECK-NEXT:  %3 = GetBuiltinClosureInst (:object) [HermesBuiltin.spawnAsync]: number
 // CHECK-NEXT:  %4 = CallInst (:any) %3: object, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, %2: object
 // CHECK-NEXT:       ReturnInst %4: any
@@ -90,7 +90,7 @@ var simpleAsyncFE = async function () {
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
 // CHECK-NEXT:  %1 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
-// CHECK-NEXT:  %2 = CreateGeneratorInst (:object) %1: environment, %VS0: any, %?anon_0_simpleAsyncFE(): functionCode
+// CHECK-NEXT:  %2 = CreateGeneratorInst (:object) %1: environment, %VS0: any, %?anon_0_simpleAsyncFE(): functionCode(untyped)
 // CHECK-NEXT:  %3 = GetBuiltinClosureInst (:object) [HermesBuiltin.spawnAsync]: number
 // CHECK-NEXT:  %4 = CallInst (:any) %3: object, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, %2: object
 // CHECK-NEXT:       ReturnInst %4: any

@@ -44,7 +44,7 @@ function getA(b: B): A | null {
 
 // CHECK:scope %VS1 [a: any]
 
-// CHECK:function getB(a: classInstance(A)): any [typed]
+// CHECK:function getB(a: classInstance(A)): null|classInstance(B) [typed]
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
 // CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS1: any, %0: environment
@@ -58,7 +58,7 @@ function getA(b: B): A | null {
 
 // CHECK:scope %VS2 [b: any]
 
-// CHECK:function getA(b: classInstance(B)): any [typed]
+// CHECK:function getA(b: classInstance(B)): null|classInstance(A) [typed]
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
 // CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS2: any, %0: environment

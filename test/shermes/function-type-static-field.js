@@ -25,9 +25,9 @@ class K {
 
 K.f = foo;
 // IR-LABEL: function main(
-// IR: [[FOO:%[0-9]+]] = CheckedTypeCastInst (:function(number)) %{{[0-9]+}}: any, type(function(number))
-// IR-NEXT: [[NARROW:%[0-9]+]] = UnionNarrowTrustedInst (:function(string|number)) [[FOO]]: function(number)
-// IR-NEXT: StoreFrameInst %{{[0-9]+}}: environment, [[NARROW]]: function(string|number), [%VS{{[0-9]+}}.f]: empty|function(string|number)
+// IR: [[FOO:%[0-9]+]] = CheckedTypeCastInst (:function((string|number) => number)) %{{[0-9]+}}: any, type(function((string|number) => number))
+// IR-NEXT: [[NARROW:%[0-9]+]] = UnionNarrowTrustedInst (:function((number) => string|number)) [[FOO]]: function((string|number) => number)
+// IR-NEXT: StoreFrameInst %{{[0-9]+}}: environment, [[NARROW]]: function((number) => string|number), [%VS{{[0-9]+}}.f]: empty|function((number) => string|number)
 
 print(K.f(1));
 // CHECK: 2

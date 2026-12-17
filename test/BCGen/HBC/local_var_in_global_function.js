@@ -41,8 +41,8 @@ print(e);
 // RA-NEXT:  {r2}      %6 = CatchInst (:any)
 // RA-NEXT:  {r1}      %7 = HBCCreateFunctionEnvironmentInst (:environment) %VS0: any, %parentScope: environment
 // RA-NEXT:                 StoreFrameInst {r1} %7: environment, {r2} %6: any, [%VS0.e]: any
-// RA-NEXT:  {r1}      %9 = CreateFunctionInst (:object) {r1} %7: environment, %VS0: any, %local(): functionCode
-// RA-NEXT:                 StorePropertyLooseInst {r1} %9: object, {r0} %2: object, "local": string
+// RA-NEXT:  {r1}      %9 = CreateFunctionInst (:untypedFunction) {r1} %7: environment, %VS0: any, %local(): functionCode(untyped)
+// RA-NEXT:                 StorePropertyLooseInst {r1} %9: untypedFunction, {r0} %2: object, "local": string
 // RA-NEXT:  {r3}     %11 = TryLoadGlobalPropertyInst (:any) {r0} %2: object, "print": string
 // RA-NEXT:  {r1}     %12 = TryLoadGlobalPropertyInst (:any) {r0} %2: object, "local": string
 // RA-NEXT:  {r2}     %13 = LIRLoadConstInst (:undefined) undefined: undefined

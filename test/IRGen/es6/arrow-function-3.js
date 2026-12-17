@@ -19,8 +19,8 @@ function foo(x = () => this) {
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = CreateScopeInst (:environment) %VS0: any, empty: any
 // CHECK-NEXT:       DeclareGlobalVarInst "foo": string
-// CHECK-NEXT:  %2 = CreateFunctionInst (:object) %0: environment, %VS0: any, %foo(): functionCode
-// CHECK-NEXT:       StorePropertyLooseInst %2: object, globalObject: object, "foo": string
+// CHECK-NEXT:  %2 = CreateFunctionInst (:untypedFunction) %0: environment, %VS0: any, %foo(): functionCode(untyped)
+// CHECK-NEXT:       StorePropertyLooseInst %2: untypedFunction, globalObject: object, "foo": string
 // CHECK-NEXT:  %4 = AllocStackInst (:any) $?anon_0_ret: any
 // CHECK-NEXT:       StoreStackInst undefined: undefined, %4: any
 // CHECK-NEXT:  %6 = LoadStackInst (:any) %4: any
@@ -43,10 +43,10 @@ function foo(x = () => this) {
 // CHECK-NEXT:  %9 = BinaryStrictlyNotEqualInst (:any) %8: any, undefined: undefined
 // CHECK-NEXT:        CondBranchInst %9: any, %BB2, %BB1
 // CHECK-NEXT:%BB1:
-// CHECK-NEXT:  %11 = CreateFunctionInst (:object) %3: environment, %VS1: any, %x(): functionCode
+// CHECK-NEXT:  %11 = CreateFunctionInst (:untypedFunction) %3: environment, %VS1: any, %x(): functionCode(untyped)
 // CHECK-NEXT:        BranchInst %BB2
 // CHECK-NEXT:%BB2:
-// CHECK-NEXT:  %13 = PhiInst (:any) %8: any, %BB0, %11: object, %BB1
+// CHECK-NEXT:  %13 = PhiInst (:any) %8: any, %BB0, %11: untypedFunction, %BB1
 // CHECK-NEXT:        StoreFrameInst %3: environment, %13: any, [%VS1.x]: any
 // CHECK-NEXT:  %15 = LoadFrameInst (:any) %3: environment, [%VS1.x]: any
 // CHECK-NEXT:  %16 = CallInst (:any) %15: any, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined

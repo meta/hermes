@@ -46,8 +46,8 @@ function require(modIdx) {
 // CHECK:function global(): undefined
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:       DeclareGlobalVarInst "require": string
-// CHECK-NEXT:  %1 = CreateFunctionInst (:object) empty: any, empty: any, %require(): functionCode
-// CHECK-NEXT:       StorePropertyLooseInst %1: object, globalObject: object, "require": string
+// CHECK-NEXT:  %1 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %require(): functionCode(untyped)
+// CHECK-NEXT:       StorePropertyLooseInst %1: untypedFunction, globalObject: object, "require": string
 // CHECK-NEXT:       ReturnInst undefined: undefined
 // CHECK-NEXT:function_end
 
@@ -58,26 +58,26 @@ function require(modIdx) {
 // CHECK-NEXT:%BB1:
 // CHECK-NEXT:       ReturnInst undefined: undefined
 // CHECK-NEXT:%BB2:
-// CHECK-NEXT:  %3 = CreateFunctionInst (:object) empty: any, empty: any, %modFact0(): functionCode
+// CHECK-NEXT:  %3 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %modFact0(): functionCode(untyped)
 // CHECK-NEXT:  %4 = LoadPropertyInst (:any) globalObject: object, "require": string
 // CHECK-NEXT:  %5 = TryLoadGlobalPropertyInst (:any) globalObject: object, "mod": string
 // CHECK-NEXT:  %6 = TryLoadGlobalPropertyInst (:any) globalObject: object, "exports": string
-// CHECK-NEXT:  %7 = CallInst (:any) %3: object, %modFact0(): functionCode, true: boolean, empty: any, undefined: undefined, undefined: undefined, undefined: undefined, %4: any, %5: any, %6: any
+// CHECK-NEXT:  %7 = CallInst (:any) %3: untypedFunction, %modFact0(): functionCode(untyped), true: boolean, empty: any, undefined: undefined, undefined: undefined, undefined: undefined, %4: any, %5: any, %6: any
 // CHECK-NEXT:       ReturnInst %6: any
 // CHECK-NEXT:%BB3:
-// CHECK-NEXT:  %9 = CreateFunctionInst (:object) empty: any, empty: any, %modFact1(): functionCode
+// CHECK-NEXT:  %9 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %modFact1(): functionCode(untyped)
 // CHECK-NEXT:  %10 = LoadPropertyInst (:any) globalObject: object, "require": string
 // CHECK-NEXT:  %11 = TryLoadGlobalPropertyInst (:any) globalObject: object, "mod": string
 // CHECK-NEXT:  %12 = TryLoadGlobalPropertyInst (:any) globalObject: object, "exports": string
-// CHECK-NEXT:  %13 = CallInst (:any) %9: object, %modFact1(): functionCode, true: boolean, empty: any, undefined: undefined, undefined: undefined, undefined: undefined, %10: any, %11: any, %12: any
+// CHECK-NEXT:  %13 = CallInst (:any) %9: untypedFunction, %modFact1(): functionCode(untyped), true: boolean, empty: any, undefined: undefined, undefined: undefined, undefined: undefined, %10: any, %11: any, %12: any
 // CHECK-NEXT:        ReturnInst %12: any
 // CHECK-NEXT:function_end
 
 // CHECK:function modFact0(global: any, require: any, module: any, exports: any): any [allCallsitesKnownInStrictMode]
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = LoadParamInst (:any) %exports: any
-// CHECK-NEXT:  %1 = CreateFunctionInst (:object) empty: any, empty: any, %bar(): functionCode
-// CHECK-NEXT:       StorePropertyLooseInst %1: object, %0: any, "bar": string
+// CHECK-NEXT:  %1 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %bar(): functionCode(untyped)
+// CHECK-NEXT:       StorePropertyLooseInst %1: untypedFunction, %0: any, "bar": string
 // CHECK-NEXT:       ReturnInst %0: any
 // CHECK-NEXT:function_end
 

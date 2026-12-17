@@ -45,7 +45,7 @@ print(d.b, dn === null ? 'null' : dn.b, s.b, s.next === null);
 
 // CHECK:scope %VS1 [o: any, a: any, r: any]
 
-// CHECK:function decl(o: exactObject(a: number, b: string, next: null|exactObject(b: string, next: null|^1))): any [typed]
+// CHECK:function decl(o: exactObject(a: number, b: string, next: null|exactObject(b: string, next: null|^1))): exactObject(b: string, next: null|^1) [typed]
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
 // CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS1: any, %0: environment
@@ -69,7 +69,7 @@ print(d.b, dn === null ? 'null' : dn.b, s.b, s.next === null);
 
 // CHECK:scope %VS2 [o: any, a: any, r: any]
 
-// CHECK:function assign(o: exactObject(a: number, b: string, next: null|exactObject(b: string, next: null|^1))): any [typed]
+// CHECK:function assign(o: exactObject(a: number, b: string, next: null|exactObject(b: string, next: null|^1))): exactObject(b: string, next: null|^1) [typed]
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
 // CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS2: any, %0: environment

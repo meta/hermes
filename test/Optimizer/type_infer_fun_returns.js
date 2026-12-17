@@ -20,32 +20,32 @@ function g14(z) {
 // CHECK:function global(): undefined
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:       DeclareGlobalVarInst "g14": string
-// CHECK-NEXT:  %1 = CreateFunctionInst (:object) empty: any, empty: any, %g14(): functionCode
-// CHECK-NEXT:       StorePropertyLooseInst %1: object, globalObject: object, "g14": string
+// CHECK-NEXT:  %1 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %g14(): functionCode(untyped)
+// CHECK-NEXT:       StorePropertyLooseInst %1: untypedFunction, globalObject: object, "g14": string
 // CHECK-NEXT:       ReturnInst undefined: undefined
 // CHECK-NEXT:function_end
 
-// CHECK:scope %VS0 [w: object]
+// CHECK:scope %VS0 [w: untypedFunction]
 
 // CHECK:function g14(z: any): undefined|object
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = CreateScopeInst (:environment) %VS0: any, empty: any
 // CHECK-NEXT:  %1 = LoadParamInst (:any) %z: any
-// CHECK-NEXT:  %2 = CreateFunctionInst (:object) empty: any, empty: any, %w(): functionCode
-// CHECK-NEXT:       StoreFrameInst %0: environment, %2: object, [%VS0.w]: object
+// CHECK-NEXT:  %2 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %w(): functionCode(untyped)
+// CHECK-NEXT:       StoreFrameInst %0: environment, %2: untypedFunction, [%VS0.w]: untypedFunction
 // CHECK-NEXT:  %4 = TryLoadGlobalPropertyInst (:any) globalObject: object, "k": string
 // CHECK-NEXT:  %5 = BinaryMultiplyInst (:number) %4: any, 1: number
 // CHECK-NEXT:  %6 = BinaryGreaterThanInst (:boolean) %1: any, %5: number
 // CHECK-NEXT:       CondBranchInst %6: boolean, %BB1, %BB2
 // CHECK-NEXT:%BB1:
 // CHECK-NEXT:  %8 = TryLoadGlobalPropertyInst (:any) globalObject: object, "print": string
-// CHECK-NEXT:  %9 = LoadFrameInst (:object) %0: environment, [%VS0.w]: object
-// CHECK-NEXT:  %10 = CallInst (:any) %9: object, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined
+// CHECK-NEXT:  %9 = LoadFrameInst (:untypedFunction) %0: environment, [%VS0.w]: untypedFunction
+// CHECK-NEXT:  %10 = CallInst (:any) %9: untypedFunction, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined
 // CHECK-NEXT:  %11 = BinaryAddInst (:string|number) %10: any, 1: number
 // CHECK-NEXT:  %12 = CallInst (:any) %8: any, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, %11: string|number
 // CHECK-NEXT:  %13 = AllocObjectLiteralInst (:object) empty: any, "m": string, null: null
-// CHECK-NEXT:  %14 = CreateFunctionInst (:object) %0: environment, %VS0: any, %m(): functionCode
-// CHECK-NEXT:        PrStoreInst %14: object, %13: object, 0: number, "m": string, false: boolean
+// CHECK-NEXT:  %14 = CreateFunctionInst (:untypedFunction) %0: environment, %VS0: any, %m(): functionCode(untyped)
+// CHECK-NEXT:        PrStoreInst %14: untypedFunction, %13: object, 0: number, "m": string, false: boolean
 // CHECK-NEXT:        ReturnInst %13: object
 // CHECK-NEXT:%BB2:
 // CHECK-NEXT:        ReturnInst undefined: undefined
@@ -61,8 +61,8 @@ function g14(z) {
 // CHECK:function m(): undefined
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
-// CHECK-NEXT:  %1 = CreateFunctionInst (:object) empty: any, empty: any, %"w 1#"(): functionCode
-// CHECK-NEXT:       StoreFrameInst %0: environment, %1: object, [%VS0.w]: object
+// CHECK-NEXT:  %1 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %"w 1#"(): functionCode(untyped)
+// CHECK-NEXT:       StoreFrameInst %0: environment, %1: untypedFunction, [%VS0.w]: untypedFunction
 // CHECK-NEXT:       ReturnInst undefined: undefined
 // CHECK-NEXT:function_end
 

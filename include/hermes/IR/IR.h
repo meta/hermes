@@ -257,6 +257,15 @@ union Attributes {
   std::string getDescriptionStr() const;
 };
 
+class Value;
+
+#ifndef NDEBUG
+/// Assert that \p type is valid for \p V if \p V is a Function: a type of the
+/// FunctionCode kind (any of its forms). Out of line because Function is
+/// incomplete here.
+void assertValidFunctionCodeType(const Value *V, Type type);
+#endif
+
 class Value {
  public:
   using UseListTy = llvh::SmallVector<Instruction *, 2>;
@@ -365,11 +374,7 @@ class Value {
   /// All other Instruction types will be set during inference in TypeInference.
   void setType(Type type) {
 #ifndef NDEBUG
-    if (llvh::isa<Function>(this)) {
-      assert(
-          type.isFunctionCodeType() &&
-          "Functions cannot have non-functionCode types");
-    }
+    assertValidFunctionCodeType(this, type);
 #endif
     valueType = type;
   }
@@ -1567,20 +1572,12 @@ class Function : public llvh::ilist_node_with_parent<Function, Module>,
   /// Information on custom directives found in this function.
   CustomDirectives customDirectives_{};
 
+  /// The type of the values this function's code returns, which a call with
+  /// this function as its known target takes. For code with a signature S
+  /// (functionCode(S)), IRGen starts it at S's return type (FC4), inference
+  /// only narrows it, and it stays within S's return type (FC5); every
+  /// returned value overlaps it. For untyped code it is inferred.
   Type returnType_ = Type::createAnyType();
-
-  /// The IR type of this function as a callable value (a TypeKind::Function
-  /// type: interned, unless the signature is recursive), or the generic object
-  /// type if the function is untyped. Set during IRGen for typed functions:
-  /// for a typed generator or async function it is set on the outer function,
-  /// whose closure user code receives, and not on the inner function, which
-  /// CreateGeneratorInst creates and which is never a closure. Used as the
-  /// type of CreateFunctionInst closures so they carry their real signature.
-  /// For an async function or a generator the return type in it is the
-  /// annotation (the promise's value type, or the generator's return value),
-  /// not the type of a call, which IRGen types 'object' (see
-  /// TypeContext::createFunction).
-  Type functionType_{Type::createObject()};
 
   /// A name derived from \c originalOrInferredName_, but unique in the Module.
   /// Used only for printing and diagnostic.
@@ -1714,26 +1711,26 @@ class Function : public llvh::ilist_node_with_parent<Function, Module>,
     return jsThisAdded_;
   }
 
+  /// \return the type of the values this function returns (returnType_).
   Type getReturnType() const {
     return returnType_;
   }
+  /// Set the type of the values this function returns (returnType_).
   void setReturnType(Type returnType) {
     returnType_ = returnType;
   }
 
-  /// \return the IR type of this function as a callable value: a Function
-  /// type (interned, unless the signature is recursive), or object if the
-  /// function is untyped. This is distinct
-  /// from getType(), which is always functionCode.
-  Type getFunctionType() const {
-    return functionType_;
-  }
-  /// Set the IR type of this function as a callable value. Must be called
-  /// before any CreateFunctionInst of this function is created, because its
-  /// constructor copies the type into the closure.
-  void setFunctionType(Type functionType) {
-    functionType_ = functionType;
-  }
+  /// \return the IR type of this function's closures, derived from its
+  /// FunctionCode type: the signature S of functionCode(S), or for untyped
+  /// code untypedFunction with the async or generator flag of this function's
+  /// IR class.
+  Type getFunctionType() const;
+
+  /// \return the type getFunctionType() returns, without creating a type, or
+  /// None if it would create one: for untyped code whose untypedFunction
+  /// entry does not exist yet. The verifier uses it, so that it creates no
+  /// type.
+  llvh::Optional<Type> findFunctionType() const;
 
   /// \return the new.target parameter.
   JSSpecialParam *getNewTargetParam() {

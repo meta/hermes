@@ -30,10 +30,10 @@ function bar(a,b,c,d,e,f,g,h) {
 // CHECK-NEXT:                 DeclareGlobalVarInst "bar": string
 // CHECK-NEXT:  {r1}      %2 = LIRGetGlobalObjectInst (:object)
 // CHECK-NEXT:  {np0}     %3 = LIRLoadConstInst (:undefined) undefined: undefined
-// CHECK-NEXT:  {r0}      %4 = CreateFunctionInst (:object) {np0} %3: undefined, empty: any, %foo(): functionCode
-// CHECK-NEXT:                 StorePropertyLooseInst {r0} %4: object, {r1} %2: object, "foo": string
-// CHECK-NEXT:  {r0}      %6 = CreateFunctionInst (:object) {np0} %3: undefined, empty: any, %bar(): functionCode
-// CHECK-NEXT:                 StorePropertyLooseInst {r0} %6: object, {r1} %2: object, "bar": string
+// CHECK-NEXT:  {r0}      %4 = CreateFunctionInst (:untypedFunction) {np0} %3: undefined, empty: any, %foo(): functionCode(untyped)
+// CHECK-NEXT:                 StorePropertyLooseInst {r0} %4: untypedFunction, {r1} %2: object, "foo": string
+// CHECK-NEXT:  {r0}      %6 = CreateFunctionInst (:untypedFunction) {np0} %3: undefined, empty: any, %bar(): functionCode(untyped)
+// CHECK-NEXT:                 StorePropertyLooseInst {r0} %6: untypedFunction, {r1} %2: object, "bar": string
 // CHECK-NEXT:                 ReturnInst {np0} %3: undefined
 // CHECK-NEXT:function_end
 

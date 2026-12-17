@@ -28,12 +28,12 @@ function test_builtin(a) {
 // CHECK-NEXT:                 DeclareGlobalVarInst "test_new": string
 // CHECK-NEXT:                 DeclareGlobalVarInst "test_builtin": string
 // CHECK-NEXT:  {loc1}    %3 = LIRGetGlobalObjectInst (:object)
-// CHECK-NEXT:  {loc0}    %4 = CreateFunctionInst (:object) empty: any, empty: any, %test_call(): functionCode
-// CHECK-NEXT:                 StorePropertyLooseInst {loc0} %4: object, {loc1} %3: object, "test_call": string
-// CHECK-NEXT:  {loc0}    %6 = CreateFunctionInst (:object) empty: any, empty: any, %test_new(): functionCode
-// CHECK-NEXT:                 StorePropertyLooseInst {loc0} %6: object, {loc1} %3: object, "test_new": string
-// CHECK-NEXT:  {loc0}    %8 = CreateFunctionInst (:object) empty: any, empty: any, %test_builtin(): functionCode
-// CHECK-NEXT:                 StorePropertyLooseInst {loc0} %8: object, {loc1} %3: object, "test_builtin": string
+// CHECK-NEXT:  {loc0}    %4 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %test_call(): functionCode(untyped)
+// CHECK-NEXT:                 StorePropertyLooseInst {loc0} %4: untypedFunction, {loc1} %3: object, "test_call": string
+// CHECK-NEXT:  {loc0}    %6 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %test_new(): functionCode(untyped)
+// CHECK-NEXT:                 StorePropertyLooseInst {loc0} %6: untypedFunction, {loc1} %3: object, "test_new": string
+// CHECK-NEXT:  {loc0}    %8 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %test_builtin(): functionCode(untyped)
+// CHECK-NEXT:                 StorePropertyLooseInst {loc0} %8: untypedFunction, {loc1} %3: object, "test_builtin": string
 // CHECK-NEXT:  {np0}    %10 = LIRLoadConstInst (:undefined) undefined: undefined
 // CHECK-NEXT:                 ReturnInst {np0} %10: undefined
 // CHECK-NEXT:function_end

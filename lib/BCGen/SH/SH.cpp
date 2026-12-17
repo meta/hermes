@@ -2447,6 +2447,7 @@ class InstrGen {
       case TypeKind::Tuple:
       case TypeKind::Function:
       case TypeKind::ExactObject:
+      case TypeKind::UntypedFunction:
         return "_sh_ljs_is_object";
       default:
         break;

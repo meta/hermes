@@ -19,8 +19,8 @@ function numberPlusBigInt() {
 // CHKIR:function global(): undefined
 // CHKIR-NEXT:%BB0:
 // CHKIR-NEXT:       DeclareGlobalVarInst "numberPlusBigInt": string
-// CHKIR-NEXT:  %1 = CreateFunctionInst (:object) empty: any, empty: any, %numberPlusBigInt(): functionCode
-// CHKIR-NEXT:       StorePropertyLooseInst %1: object, globalObject: object, "numberPlusBigInt": string
+// CHKIR-NEXT:  %1 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %numberPlusBigInt(): functionCode(untyped)
+// CHKIR-NEXT:       StorePropertyLooseInst %1: untypedFunction, globalObject: object, "numberPlusBigInt": string
 // CHKIR-NEXT:       ReturnInst undefined: undefined
 // CHKIR-NEXT:function_end
 

@@ -25,10 +25,10 @@ function negzero(f) {
 // CHECK-NEXT:                 DeclareGlobalVarInst "negzero": string
 // CHECK-NEXT:  {r1}      %2 = LIRGetGlobalObjectInst (:object)
 // CHECK-NEXT:  {np0}     %3 = LIRLoadConstInst (:undefined) undefined: undefined
-// CHECK-NEXT:  {r0}      %4 = CreateFunctionInst (:object) {np0} %3: undefined, empty: any, %poszero(): functionCode
-// CHECK-NEXT:                 StorePropertyLooseInst {r0} %4: object, {r1} %2: object, "poszero": string
-// CHECK-NEXT:  {r0}      %6 = CreateFunctionInst (:object) {np0} %3: undefined, empty: any, %negzero(): functionCode
-// CHECK-NEXT:                 StorePropertyLooseInst {r0} %6: object, {r1} %2: object, "negzero": string
+// CHECK-NEXT:  {r0}      %4 = CreateFunctionInst (:untypedFunction) {np0} %3: undefined, empty: any, %poszero(): functionCode(untyped)
+// CHECK-NEXT:                 StorePropertyLooseInst {r0} %4: untypedFunction, {r1} %2: object, "poszero": string
+// CHECK-NEXT:  {r0}      %6 = CreateFunctionInst (:untypedFunction) {np0} %3: undefined, empty: any, %negzero(): functionCode(untyped)
+// CHECK-NEXT:                 StorePropertyLooseInst {r0} %6: untypedFunction, {r1} %2: object, "negzero": string
 // CHECK-NEXT:                 ReturnInst {np0} %3: undefined
 // CHECK-NEXT:function_end
 

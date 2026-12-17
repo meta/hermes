@@ -16,8 +16,8 @@ function b(d=([[[[{z:[{}]}]]]]=arguments)) {}
 // CHKRA-NEXT:                 DeclareGlobalVarInst "b": string
 // CHKRA-NEXT:  {r1}      %1 = LIRGetGlobalObjectInst (:object)
 // CHKRA-NEXT:  {np0}     %2 = LIRLoadConstInst (:undefined) undefined: undefined
-// CHKRA-NEXT:  {r0}      %3 = CreateFunctionInst (:object) {np0} %2: undefined, empty: any, %b(): functionCode
-// CHKRA-NEXT:                 StorePropertyLooseInst {r0} %3: object, {r1} %1: object, "b": string
+// CHKRA-NEXT:  {r0}      %3 = CreateFunctionInst (:untypedFunction) {np0} %2: undefined, empty: any, %b(): functionCode(untyped)
+// CHKRA-NEXT:                 StorePropertyLooseInst {r0} %3: untypedFunction, {r1} %1: object, "b": string
 // CHKRA-NEXT:                 ReturnInst {np0} %2: undefined
 // CHKRA-NEXT:function_end
 

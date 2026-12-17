@@ -247,7 +247,9 @@ llvh::hash_code hash_value(const FunctionWithSharedData &funcWithSharedData) {
   // Note that this hash value is concerned only with aspects of the class
   // that might be changed during optimization passes.
   llvh::hash_code hc = llvh::hash_combine(
-      std::string(F.getInternalNameStr()), F.getReturnType().hash());
+      std::string(F.getInternalNameStr()),
+      F.getType().hash(),
+      F.getReturnType().hash());
 
   FuncSharedData sharedData{funcWithSharedData.modSharedData};
   unsigned index = 0;

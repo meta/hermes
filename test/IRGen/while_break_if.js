@@ -50,18 +50,18 @@ fail2:
 // CHECK-NEXT:       DeclareGlobalVarInst "break_label": string
 // CHECK-NEXT:       DeclareGlobalVarInst "continue_label": string
 // CHECK-NEXT:       DeclareGlobalVarInst "nested_label": string
-// CHECK-NEXT:  %7 = CreateFunctionInst (:object) %0: environment, %VS0: any, %bar(): functionCode
-// CHECK-NEXT:       StorePropertyLooseInst %7: object, globalObject: object, "bar": string
-// CHECK-NEXT:  %9 = CreateFunctionInst (:object) %0: environment, %VS0: any, %continue_test(): functionCode
-// CHECK-NEXT:        StorePropertyLooseInst %9: object, globalObject: object, "continue_test": string
-// CHECK-NEXT:  %11 = CreateFunctionInst (:object) %0: environment, %VS0: any, %break_test(): functionCode
-// CHECK-NEXT:        StorePropertyLooseInst %11: object, globalObject: object, "break_test": string
-// CHECK-NEXT:  %13 = CreateFunctionInst (:object) %0: environment, %VS0: any, %break_label(): functionCode
-// CHECK-NEXT:        StorePropertyLooseInst %13: object, globalObject: object, "break_label": string
-// CHECK-NEXT:  %15 = CreateFunctionInst (:object) %0: environment, %VS0: any, %continue_label(): functionCode
-// CHECK-NEXT:        StorePropertyLooseInst %15: object, globalObject: object, "continue_label": string
-// CHECK-NEXT:  %17 = CreateFunctionInst (:object) %0: environment, %VS0: any, %nested_label(): functionCode
-// CHECK-NEXT:        StorePropertyLooseInst %17: object, globalObject: object, "nested_label": string
+// CHECK-NEXT:  %7 = CreateFunctionInst (:untypedFunction) %0: environment, %VS0: any, %bar(): functionCode(untyped)
+// CHECK-NEXT:       StorePropertyLooseInst %7: untypedFunction, globalObject: object, "bar": string
+// CHECK-NEXT:  %9 = CreateFunctionInst (:untypedFunction) %0: environment, %VS0: any, %continue_test(): functionCode(untyped)
+// CHECK-NEXT:        StorePropertyLooseInst %9: untypedFunction, globalObject: object, "continue_test": string
+// CHECK-NEXT:  %11 = CreateFunctionInst (:untypedFunction) %0: environment, %VS0: any, %break_test(): functionCode(untyped)
+// CHECK-NEXT:        StorePropertyLooseInst %11: untypedFunction, globalObject: object, "break_test": string
+// CHECK-NEXT:  %13 = CreateFunctionInst (:untypedFunction) %0: environment, %VS0: any, %break_label(): functionCode(untyped)
+// CHECK-NEXT:        StorePropertyLooseInst %13: untypedFunction, globalObject: object, "break_label": string
+// CHECK-NEXT:  %15 = CreateFunctionInst (:untypedFunction) %0: environment, %VS0: any, %continue_label(): functionCode(untyped)
+// CHECK-NEXT:        StorePropertyLooseInst %15: untypedFunction, globalObject: object, "continue_label": string
+// CHECK-NEXT:  %17 = CreateFunctionInst (:untypedFunction) %0: environment, %VS0: any, %nested_label(): functionCode(untyped)
+// CHECK-NEXT:        StorePropertyLooseInst %17: untypedFunction, globalObject: object, "nested_label": string
 // CHECK-NEXT:  %19 = AllocStackInst (:any) $?anon_0_ret: any
 // CHECK-NEXT:        StoreStackInst undefined: undefined, %19: any
 // CHECK-NEXT:  %21 = LoadStackInst (:any) %19: any

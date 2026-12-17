@@ -29,8 +29,8 @@ function foo() {
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = CreateScopeInst (:environment) %VS0: any, empty: any
 // CHECK-NEXT:       DeclareGlobalVarInst "foo": string
-// CHECK-NEXT:  %2 = CreateFunctionInst (:object) %0: environment, %VS0: any, %foo(): functionCode
-// CHECK-NEXT:       StorePropertyLooseInst %2: object, globalObject: object, "foo": string
+// CHECK-NEXT:  %2 = CreateFunctionInst (:untypedFunction) %0: environment, %VS0: any, %foo(): functionCode(untyped)
+// CHECK-NEXT:       StorePropertyLooseInst %2: untypedFunction, globalObject: object, "foo": string
 // CHECK-NEXT:  %4 = AllocStackInst (:any) $?anon_0_ret: any
 // CHECK-NEXT:       StoreStackInst undefined: undefined, %4: any
 // CHECK-NEXT:  %6 = LoadStackInst (:any) %4: any
@@ -47,14 +47,14 @@ function foo() {
 // CHECK-NEXT:       StoreFrameInst %1: environment, undefined: undefined, [%VS1.y]: any
 // CHECK-NEXT:       StoreFrameInst %1: environment, undefined: undefined, [%VS1.z]: any
 // CHECK-NEXT:       StoreFrameInst %1: environment, undefined: undefined, [%VS1.x]: any
-// CHECK-NEXT:  %6 = CreateFunctionInst (:object) %1: environment, %VS1: any, %x(): functionCode
-// CHECK-NEXT:       StoreFrameInst %1: environment, %6: object, [%VS1.x#1]: any
-// CHECK-NEXT:  %8 = CreateFunctionInst (:object) %1: environment, %VS1: any, %y(): functionCode
-// CHECK-NEXT:       StoreFrameInst %1: environment, %8: object, [%VS1.y]: any
-// CHECK-NEXT:        StoreFrameInst %1: environment, %8: object, [%VS1.y#1]: any
-// CHECK-NEXT:  %11 = CreateFunctionInst (:object) %1: environment, %VS1: any, %z(): functionCode
-// CHECK-NEXT:        StoreFrameInst %1: environment, %11: object, [%VS1.z]: any
-// CHECK-NEXT:        StoreFrameInst %1: environment, %11: object, [%VS1.z#1]: any
+// CHECK-NEXT:  %6 = CreateFunctionInst (:untypedFunction) %1: environment, %VS1: any, %x(): functionCode(untyped)
+// CHECK-NEXT:       StoreFrameInst %1: environment, %6: untypedFunction, [%VS1.x#1]: any
+// CHECK-NEXT:  %8 = CreateFunctionInst (:untypedFunction) %1: environment, %VS1: any, %y(): functionCode(untyped)
+// CHECK-NEXT:       StoreFrameInst %1: environment, %8: untypedFunction, [%VS1.y]: any
+// CHECK-NEXT:        StoreFrameInst %1: environment, %8: untypedFunction, [%VS1.y#1]: any
+// CHECK-NEXT:  %11 = CreateFunctionInst (:untypedFunction) %1: environment, %VS1: any, %z(): functionCode(untyped)
+// CHECK-NEXT:        StoreFrameInst %1: environment, %11: untypedFunction, [%VS1.z]: any
+// CHECK-NEXT:        StoreFrameInst %1: environment, %11: untypedFunction, [%VS1.z#1]: any
 // CHECK-NEXT:  %14 = TryLoadGlobalPropertyInst (:any) globalObject: object, "print": string
 // CHECK-NEXT:  %15 = LoadFrameInst (:any) %1: environment, [%VS1.x]: any
 // CHECK-NEXT:  %16 = LoadFrameInst (:any) %1: environment, [%VS1.y]: any

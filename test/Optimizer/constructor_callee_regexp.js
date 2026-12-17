@@ -23,17 +23,17 @@ function ctor_this_test() {
 // CHECK:function global(): string
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:       DeclareGlobalVarInst "ctor_this_test": string
-// CHECK-NEXT:  %1 = CreateFunctionInst (:object) empty: any, empty: any, %ctor_this_test(): functionCode
-// CHECK-NEXT:       StorePropertyStrictInst %1: object, globalObject: object, "ctor_this_test": string
+// CHECK-NEXT:  %1 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %ctor_this_test(): functionCode(untyped)
+// CHECK-NEXT:       StorePropertyStrictInst %1: untypedFunction, globalObject: object, "ctor_this_test": string
 // CHECK-NEXT:       ReturnInst "use strict": string
 // CHECK-NEXT:function_end
 
 // CHECK:function ctor_this_test(): object
 // CHECK-NEXT:%BB0:
-// CHECK-NEXT:  %0 = CreateFunctionInst (:object) empty: any, empty: any, %use_this(): functionCode
-// CHECK-NEXT:  %1 = LoadPropertyInst (:any) %0: object, "prototype": string
+// CHECK-NEXT:  %0 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %use_this(): functionCode(untyped)
+// CHECK-NEXT:  %1 = LoadPropertyInst (:any) %0: untypedFunction, "prototype": string
 // CHECK-NEXT:  %2 = AllocObjectLiteralInst (:object) %1: any
-// CHECK-NEXT:  %3 = CallInst (:object) %0: object, %use_this(): functionCode, true: boolean, empty: any, undefined: undefined, %2: object, 12: number
+// CHECK-NEXT:  %3 = CallInst (:object) %0: untypedFunction, %use_this(): functionCode(untyped), true: boolean, empty: any, undefined: undefined, %2: object, 12: number
 // CHECK-NEXT:       ReturnInst %3: object
 // CHECK-NEXT:function_end
 

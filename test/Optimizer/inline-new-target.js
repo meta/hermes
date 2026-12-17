@@ -37,10 +37,10 @@ function outer2(){
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:       DeclareGlobalVarInst "outer": string
 // CHECK-NEXT:       DeclareGlobalVarInst "outer2": string
-// CHECK-NEXT:  %2 = CreateFunctionInst (:object) empty: any, empty: any, %outer(): functionCode
-// CHECK-NEXT:       StorePropertyStrictInst %2: object, globalObject: object, "outer": string
-// CHECK-NEXT:  %4 = CreateFunctionInst (:object) empty: any, empty: any, %outer2(): functionCode
-// CHECK-NEXT:       StorePropertyStrictInst %4: object, globalObject: object, "outer2": string
+// CHECK-NEXT:  %2 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %outer(): functionCode(untyped)
+// CHECK-NEXT:       StorePropertyStrictInst %2: untypedFunction, globalObject: object, "outer": string
+// CHECK-NEXT:  %4 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %outer2(): functionCode(untyped)
+// CHECK-NEXT:       StorePropertyStrictInst %4: untypedFunction, globalObject: object, "outer2": string
 // CHECK-NEXT:       ReturnInst "use strict": string
 // CHECK-NEXT:function_end
 
@@ -49,17 +49,17 @@ function outer2(){
 // CHECK-NEXT:       ReturnInst undefined: undefined
 // CHECK-NEXT:function_end
 
-// CHECK:scope %VS0 [foo: object]
+// CHECK:scope %VS0 [foo: untypedFunction]
 
-// CHECK:function outer2(): object
+// CHECK:function outer2(): untypedFunction
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = CreateScopeInst (:environment) %VS0: any, empty: any
-// CHECK-NEXT:  %1 = CreateFunctionInst (:object) empty: any, empty: any, %foo(): functionCode
-// CHECK-NEXT:       StoreFrameInst %0: environment, %1: object, [%VS0.foo]: object
-// CHECK-NEXT:  %3 = CreateFunctionInst (:object) %0: environment, %VS0: any, %bar(): functionCode
-// CHECK-NEXT:  %4 = LoadPropertyInst (:any) %3: object, "prototype": string
-// CHECK-NEXT:  %5 = LoadPropertyInst (:any) %1: object, "prototype": string
-// CHECK-NEXT:       ReturnInst %1: object
+// CHECK-NEXT:  %1 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %foo(): functionCode(untyped)
+// CHECK-NEXT:       StoreFrameInst %0: environment, %1: untypedFunction, [%VS0.foo]: untypedFunction
+// CHECK-NEXT:  %3 = CreateFunctionInst (:untypedFunction) %0: environment, %VS0: any, %bar(): functionCode(untyped)
+// CHECK-NEXT:  %4 = LoadPropertyInst (:any) %3: untypedFunction, "prototype": string
+// CHECK-NEXT:  %5 = LoadPropertyInst (:any) %1: untypedFunction, "prototype": string
+// CHECK-NEXT:       ReturnInst %1: untypedFunction
 // CHECK-NEXT:function_end
 
 // CHECK:function foo(): undefined|object
@@ -68,10 +68,10 @@ function outer2(){
 // CHECK-NEXT:       ReturnInst %0: undefined|object
 // CHECK-NEXT:function_end
 
-// CHECK:function bar(): object
+// CHECK:function bar(): untypedFunction
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
-// CHECK-NEXT:  %1 = LoadFrameInst (:object) %0: environment, [%VS0.foo]: object
-// CHECK-NEXT:  %2 = LoadPropertyInst (:any) %1: object, "prototype": string
-// CHECK-NEXT:       ReturnInst %1: object
+// CHECK-NEXT:  %1 = LoadFrameInst (:untypedFunction) %0: environment, [%VS0.foo]: untypedFunction
+// CHECK-NEXT:  %2 = LoadPropertyInst (:any) %1: untypedFunction, "prototype": string
+// CHECK-NEXT:       ReturnInst %1: untypedFunction
 // CHECK-NEXT:function_end

@@ -20,15 +20,15 @@ function outer1() {
 // CHECK:function global(): undefined
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:       DeclareGlobalVarInst "outer1": string
-// CHECK-NEXT:  %1 = CreateFunctionInst (:object) empty: any, empty: any, %outer1(): functionCode
-// CHECK-NEXT:       StorePropertyLooseInst %1: object, globalObject: object, "outer1": string
+// CHECK-NEXT:  %1 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %outer1(): functionCode(untyped)
+// CHECK-NEXT:       StorePropertyLooseInst %1: untypedFunction, globalObject: object, "outer1": string
 // CHECK-NEXT:       ReturnInst undefined: undefined
 // CHECK-NEXT:function_end
 
 // CHECK:function outer1(): any
 // CHECK-NEXT:%BB0:
-// CHECK-NEXT:  %0 = CreateFunctionInst (:object) empty: any, empty: any, %dontInline(): functionCode
-// CHECK-NEXT:  %1 = CallInst (:any) %0: object, %dontInline(): functionCode, true: boolean, empty: any, undefined: undefined, undefined: undefined, 1: number
+// CHECK-NEXT:  %0 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %dontInline(): functionCode(untyped)
+// CHECK-NEXT:  %1 = CallInst (:any) %0: untypedFunction, %dontInline(): functionCode(untyped), true: boolean, empty: any, undefined: undefined, undefined: undefined, 1: number
 // CHECK-NEXT:       ReturnInst %1: any
 // CHECK-NEXT:function_end
 

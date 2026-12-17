@@ -25,20 +25,20 @@ function outer() {
 // CHECK:function global(): undefined
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:       DeclareGlobalVarInst "outer": string
-// CHECK-NEXT:  %1 = CreateFunctionInst (:object) empty: any, empty: any, %outer(): functionCode
-// CHECK-NEXT:       StorePropertyLooseInst %1: object, globalObject: object, "outer": string
+// CHECK-NEXT:  %1 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %outer(): functionCode(untyped)
+// CHECK-NEXT:       StorePropertyLooseInst %1: untypedFunction, globalObject: object, "outer": string
 // CHECK-NEXT:       ReturnInst undefined: undefined
 // CHECK-NEXT:function_end
 
-// CHECK:scope %VS0 [Point: object]
+// CHECK:scope %VS0 [Point: untypedFunction]
 
-// CHECK:function outer(): object
+// CHECK:function outer(): untypedFunction
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = CreateScopeInst (:environment) %VS0: any, empty: any
-// CHECK-NEXT:  %1 = CreateFunctionInst (:object) empty: any, empty: any, %Point(): functionCode
-// CHECK-NEXT:       StoreFrameInst %0: environment, %1: object, [%VS0.Point]: object
-// CHECK-NEXT:  %3 = CreateFunctionInst (:object) %0: environment, %VS0: any, %makePoint(): functionCode
-// CHECK-NEXT:       ReturnInst %3: object
+// CHECK-NEXT:  %1 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %Point(): functionCode(untyped)
+// CHECK-NEXT:       StoreFrameInst %0: environment, %1: untypedFunction, [%VS0.Point]: untypedFunction
+// CHECK-NEXT:  %3 = CreateFunctionInst (:untypedFunction) %0: environment, %VS0: any, %makePoint(): functionCode(untyped)
+// CHECK-NEXT:       ReturnInst %3: untypedFunction
 // CHECK-NEXT:function_end
 
 // CHECK:function Point(x: any, y: any, z: any): undefined
@@ -59,8 +59,8 @@ function outer() {
 // CHECK-NEXT:  %1 = LoadParamInst (:any) %x: any
 // CHECK-NEXT:  %2 = LoadParamInst (:any) %y: any
 // CHECK-NEXT:  %3 = LoadParamInst (:any) %z: any
-// CHECK-NEXT:  %4 = LoadFrameInst (:object) %0: environment, [%VS0.Point]: object
-// CHECK-NEXT:  %5 = LoadPropertyInst (:any) %4: object, "prototype": string
+// CHECK-NEXT:  %4 = LoadFrameInst (:untypedFunction) %0: environment, [%VS0.Point]: untypedFunction
+// CHECK-NEXT:  %5 = LoadPropertyInst (:any) %4: untypedFunction, "prototype": string
 // CHECK-NEXT:  %6 = AllocObjectLiteralInst (:object) %5: any
 // CHECK-NEXT:       StorePropertyStrictInst %1: any, %6: object, "x": string
 // CHECK-NEXT:       StorePropertyStrictInst %2: any, %6: object, "y": string

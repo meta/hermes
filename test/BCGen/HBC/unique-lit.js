@@ -30,9 +30,9 @@ function foo(x) {
 // CHECK-NEXT:  {r0}      %1 = DeclareGlobalVarInst "a": string
 // CHECK-NEXT:  {r0}      %2 = DeclareGlobalVarInst "b": string
 // CHECK-NEXT:  {r0}      %3 = DeclareGlobalVarInst "foo": string
-// CHECK-NEXT:  {r1}      %4 = CreateFunctionInst (:object) {r1} %0: environment, %VS0: any, %foo(): functionCode
+// CHECK-NEXT:  {r1}      %4 = CreateFunctionInst (:untypedFunction) {r1} %0: environment, %VS0: any, %foo(): functionCode(untyped)
 // CHECK-NEXT:  {r2}      %5 = LIRGetGlobalObjectInst (:object)
-// CHECK-NEXT:  {r0}      %6 = StorePropertyLooseInst {r1} %4: object, {r2} %5: object, "foo": string
+// CHECK-NEXT:  {r0}      %6 = StorePropertyLooseInst {r1} %4: untypedFunction, {r2} %5: object, "foo": string
 // CHECK-NEXT:  {r1}      %7 = AllocStackInst (:any) $?anon_0_ret: any
 // CHECK-NEXT:  {r2}      %8 = LIRLoadConstInst (:undefined) undefined: undefined
 // CHECK-NEXT:  {r1}      %9 = MovInst (:undefined) {r2} %8: undefined
@@ -74,8 +74,8 @@ function foo(x) {
 // CHKOPT-NEXT:                 DeclareGlobalVarInst "foo": string
 // CHKOPT-NEXT:  {r1}      %3 = LIRGetGlobalObjectInst (:object)
 // CHKOPT-NEXT:  {np0}     %4 = LIRLoadConstInst (:undefined) undefined: undefined
-// CHKOPT-NEXT:  {r0}      %5 = CreateFunctionInst (:object) {np0} %4: undefined, empty: any, %foo(): functionCode
-// CHKOPT-NEXT:                 StorePropertyLooseInst {r0} %5: object, {r1} %3: object, "foo": string
+// CHKOPT-NEXT:  {r0}      %5 = CreateFunctionInst (:untypedFunction) {np0} %4: undefined, empty: any, %foo(): functionCode(untyped)
+// CHKOPT-NEXT:                 StorePropertyLooseInst {r0} %5: untypedFunction, {r1} %3: object, "foo": string
 // CHKOPT-NEXT:                 ReturnInst {np0} %4: undefined
 // CHKOPT-NEXT:function_end
 

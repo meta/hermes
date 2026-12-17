@@ -84,43 +84,43 @@ function postponed_store_in_use_block(x) {
 // CHECK-NEXT:       DeclareGlobalVarInst "abort": string
 // CHECK-NEXT:       DeclareGlobalVarInst "foo": string
 // CHECK-NEXT:       DeclareGlobalVarInst "postponed_store_in_use_block": string
-// CHECK-NEXT:  %8 = CreateFunctionInst (:object) empty: any, empty: any, %store_x_not_captured(): functionCode
-// CHECK-NEXT:       StorePropertyLooseInst %8: object, globalObject: object, "store_x_not_captured": string
-// CHECK-NEXT:  %10 = CreateFunctionInst (:object) empty: any, empty: any, %store_x_is_captured(): functionCode
-// CHECK-NEXT:        StorePropertyLooseInst %10: object, globalObject: object, "store_x_is_captured": string
-// CHECK-NEXT:  %12 = CreateFunctionInst (:object) empty: any, empty: any, %load_x_not_captured(): functionCode
-// CHECK-NEXT:        StorePropertyLooseInst %12: object, globalObject: object, "load_x_not_captured": string
-// CHECK-NEXT:  %14 = CreateFunctionInst (:object) empty: any, empty: any, %load_x_is_captured(): functionCode
-// CHECK-NEXT:        StorePropertyLooseInst %14: object, globalObject: object, "load_x_is_captured": string
-// CHECK-NEXT:  %16 = CreateFunctionInst (:object) empty: any, empty: any, %load_x_captured_as_load(): functionCode
-// CHECK-NEXT:        StorePropertyLooseInst %16: object, globalObject: object, "load_x_captured_as_load": string
-// CHECK-NEXT:  %18 = CreateFunctionInst (:object) empty: any, empty: any, %abort(): functionCode
-// CHECK-NEXT:        StorePropertyLooseInst %18: object, globalObject: object, "abort": string
-// CHECK-NEXT:  %20 = CreateFunctionInst (:object) empty: any, empty: any, %foo(): functionCode
-// CHECK-NEXT:        StorePropertyLooseInst %20: object, globalObject: object, "foo": string
-// CHECK-NEXT:  %22 = CreateFunctionInst (:object) empty: any, empty: any, %postponed_store_in_use_block(): functionCode
-// CHECK-NEXT:        StorePropertyLooseInst %22: object, globalObject: object, "postponed_store_in_use_block": string
+// CHECK-NEXT:  %8 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %store_x_not_captured(): functionCode(untyped)
+// CHECK-NEXT:       StorePropertyLooseInst %8: untypedFunction, globalObject: object, "store_x_not_captured": string
+// CHECK-NEXT:  %10 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %store_x_is_captured(): functionCode(untyped)
+// CHECK-NEXT:        StorePropertyLooseInst %10: untypedFunction, globalObject: object, "store_x_is_captured": string
+// CHECK-NEXT:  %12 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %load_x_not_captured(): functionCode(untyped)
+// CHECK-NEXT:        StorePropertyLooseInst %12: untypedFunction, globalObject: object, "load_x_not_captured": string
+// CHECK-NEXT:  %14 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %load_x_is_captured(): functionCode(untyped)
+// CHECK-NEXT:        StorePropertyLooseInst %14: untypedFunction, globalObject: object, "load_x_is_captured": string
+// CHECK-NEXT:  %16 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %load_x_captured_as_load(): functionCode(untyped)
+// CHECK-NEXT:        StorePropertyLooseInst %16: untypedFunction, globalObject: object, "load_x_captured_as_load": string
+// CHECK-NEXT:  %18 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %abort(): functionCode(untyped)
+// CHECK-NEXT:        StorePropertyLooseInst %18: untypedFunction, globalObject: object, "abort": string
+// CHECK-NEXT:  %20 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %foo(): functionCode(untyped)
+// CHECK-NEXT:        StorePropertyLooseInst %20: untypedFunction, globalObject: object, "foo": string
+// CHECK-NEXT:  %22 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %postponed_store_in_use_block(): functionCode(untyped)
+// CHECK-NEXT:        StorePropertyLooseInst %22: untypedFunction, globalObject: object, "postponed_store_in_use_block": string
 // CHECK-NEXT:        ReturnInst undefined: undefined
 // CHECK-NEXT:function_end
 
 // CHECK:function store_x_not_captured(): number
 // CHECK-NEXT:%BB0:
-// CHECK-NEXT:  %0 = CreateFunctionInst (:object) empty: any, empty: any, %"foo 1#"(): functionCode
-// CHECK-NEXT:  %1 = CallInst (:undefined) %0: object, %"foo 1#"(): functionCode, true: boolean, empty: any, undefined: undefined, undefined: undefined
+// CHECK-NEXT:  %0 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %"foo 1#"(): functionCode(untyped)
+// CHECK-NEXT:  %1 = CallInst (:undefined) %0: untypedFunction, %"foo 1#"(): functionCode(untyped), true: boolean, empty: any, undefined: undefined, undefined: undefined
 // CHECK-NEXT:       ReturnInst 9: number
 // CHECK-NEXT:function_end
 
 // CHECK:function store_x_is_captured(): number
 // CHECK-NEXT:%BB0:
-// CHECK-NEXT:  %0 = CreateFunctionInst (:object) empty: any, empty: any, %"foo 2#"(): functionCode
-// CHECK-NEXT:  %1 = CallInst (:undefined) %0: object, %"foo 2#"(): functionCode, true: boolean, empty: any, undefined: undefined, undefined: undefined
+// CHECK-NEXT:  %0 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %"foo 2#"(): functionCode(untyped)
+// CHECK-NEXT:  %1 = CallInst (:undefined) %0: untypedFunction, %"foo 2#"(): functionCode(untyped), true: boolean, empty: any, undefined: undefined, undefined: undefined
 // CHECK-NEXT:       ReturnInst 9: number
 // CHECK-NEXT:function_end
 
 // CHECK:function load_x_not_captured(): number
 // CHECK-NEXT:%BB0:
-// CHECK-NEXT:  %0 = CreateFunctionInst (:object) empty: any, empty: any, %"foo 3#"(): functionCode
-// CHECK-NEXT:  %1 = CallInst (:undefined) %0: object, %"foo 3#"(): functionCode, true: boolean, empty: any, undefined: undefined, undefined: undefined
+// CHECK-NEXT:  %0 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %"foo 3#"(): functionCode(untyped)
+// CHECK-NEXT:  %1 = CallInst (:undefined) %0: untypedFunction, %"foo 3#"(): functionCode(untyped), true: boolean, empty: any, undefined: undefined, undefined: undefined
 // CHECK-NEXT:       ReturnInst 4: number
 // CHECK-NEXT:function_end
 
@@ -130,16 +130,16 @@ function postponed_store_in_use_block(x) {
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = CreateScopeInst (:environment) %VS0: any, empty: any
 // CHECK-NEXT:       StoreFrameInst %0: environment, 4: number, [%VS0.x]: number
-// CHECK-NEXT:  %2 = CreateFunctionInst (:object) %0: environment, %VS0: any, %"foo 4#"(): functionCode
-// CHECK-NEXT:  %3 = CallInst (:undefined) %2: object, %"foo 4#"(): functionCode, true: boolean, %0: environment, undefined: undefined, undefined: undefined
+// CHECK-NEXT:  %2 = CreateFunctionInst (:untypedFunction) %0: environment, %VS0: any, %"foo 4#"(): functionCode(untyped)
+// CHECK-NEXT:  %3 = CallInst (:undefined) %2: untypedFunction, %"foo 4#"(): functionCode(untyped), true: boolean, %0: environment, undefined: undefined, undefined: undefined
 // CHECK-NEXT:  %4 = LoadFrameInst (:number) %0: environment, [%VS0.x]: number
 // CHECK-NEXT:       ReturnInst %4: number
 // CHECK-NEXT:function_end
 
 // CHECK:function load_x_captured_as_load(): number
 // CHECK-NEXT:%BB0:
-// CHECK-NEXT:  %0 = CreateFunctionInst (:object) empty: any, empty: any, %"foo 5#"(): functionCode
-// CHECK-NEXT:  %1 = CallInst (:undefined) %0: object, %"foo 5#"(): functionCode, true: boolean, empty: any, undefined: undefined, undefined: undefined
+// CHECK-NEXT:  %0 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %"foo 5#"(): functionCode(untyped)
+// CHECK-NEXT:  %1 = CallInst (:undefined) %0: untypedFunction, %"foo 5#"(): functionCode(untyped), true: boolean, empty: any, undefined: undefined, undefined: undefined
 // CHECK-NEXT:       ReturnInst 4: number
 // CHECK-NEXT:function_end
 
@@ -181,8 +181,8 @@ function postponed_store_in_use_block(x) {
 // CHECK-NEXT:  %0 = CreateScopeInst (:environment) %VS1: any, empty: any
 // CHECK-NEXT:  %1 = LoadParamInst (:any) %x: any
 // CHECK-NEXT:       StoreFrameInst %0: environment, %1: any, [%VS1.x]: any
-// CHECK-NEXT:  %3 = CreateFunctionInst (:object) %0: environment, %VS1: any, %""(): functionCode
-// CHECK-NEXT:  %4 = BinaryAddInst (:string|number) 0: number, %3: object
+// CHECK-NEXT:  %3 = CreateFunctionInst (:untypedFunction) %0: environment, %VS1: any, %""(): functionCode(untyped)
+// CHECK-NEXT:  %4 = BinaryAddInst (:string|number) 0: number, %3: untypedFunction
 // CHECK-NEXT:       ReturnInst undefined: undefined
 // CHECK-NEXT:function_end
 

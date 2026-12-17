@@ -20,8 +20,8 @@ function g12(z) {
 // CHECK:function global(): undefined
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:       DeclareGlobalVarInst "g12": string
-// CHECK-NEXT:  %1 = CreateFunctionInst (:object) empty: any, empty: any, %g12(): functionCode
-// CHECK-NEXT:       StorePropertyLooseInst %1: object, globalObject: object, "g12": string
+// CHECK-NEXT:  %1 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %g12(): functionCode(untyped)
+// CHECK-NEXT:       StorePropertyLooseInst %1: untypedFunction, globalObject: object, "g12": string
 // CHECK-NEXT:       ReturnInst undefined: undefined
 // CHECK-NEXT:function_end
 

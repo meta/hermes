@@ -233,6 +233,53 @@ TEST(BuilderTest, Types) {
   EXPECT_FALSE(R.isObjectType());
 }
 
+// A function's closure type is the signature carried in its FunctionCode type,
+// or, for untyped code, untypedFunction with the async or generator flag of the
+// function's IR class.
+TEST(BuilderTest, ClosureTypeFromFunctionCode) {
+  auto Ctx = std::make_shared<Context>();
+  Module M{Ctx};
+  TypeContext &tc = M.getTypeContext();
+  IRBuilder Builder(&M);
+  Function *outer = Builder.createFunction(
+      "outer", Function::DefinitionKind::ES5Function, true);
+  Function *F =
+      Builder.createFunction("f", Function::DefinitionKind::ES5Function, true);
+  Type sig = tc.createFunction(
+      Type::createNumber(),
+      Type::createNoType(),
+      Type::createNoType(),
+      {FunctionParam{Type::createString().getRawId(), true}},
+      false,
+      false);
+
+  EXPECT_EQ(tc.createUntypedFunctionCode(), F->getType());
+  EXPECT_EQ(tc.createUntypedFunction(false, false), F->getFunctionType());
+
+  F->setType(tc.createFunctionCode(sig));
+  Builder.setInsertionBlock(Builder.createBasicBlock(outer));
+  BaseScopeInst *scope = Builder.createCreateScopeInst(
+      Builder.createVariableScope(nullptr), Builder.getEmptySentinel());
+  CreateFunctionInst *closure = Builder.createCreateFunctionInst(scope, F);
+
+  EXPECT_EQ(sig, F->getFunctionType());
+  EXPECT_EQ(sig, closure->getType());
+
+  // The flags of an untyped closure come from the code's IR function class.
+  Function *A = Builder.createAsyncFunction(
+      Ctx->getIdentifier("a"),
+      Function::DefinitionKind::ES5Function,
+      true,
+      CustomDirectives{});
+  Function *G = Builder.createGeneratorFunction(
+      Ctx->getIdentifier("g"),
+      Function::DefinitionKind::ES5Function,
+      true,
+      CustomDirectives{});
+  EXPECT_EQ(tc.createUntypedFunction(true, false), A->getFunctionType());
+  EXPECT_EQ(tc.createUntypedFunction(false, true), G->getFunctionType());
+}
+
 TEST(BuilderTest, CreateAndManipulateFrameTest) {
   auto Ctx = std::make_shared<Context>();
   Module M{Ctx};

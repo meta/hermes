@@ -36,16 +36,16 @@ function f5(x) {
 // CHKIR-NEXT:       DeclareGlobalVarInst "f3": string
 // CHKIR-NEXT:       DeclareGlobalVarInst "f4": string
 // CHKIR-NEXT:       DeclareGlobalVarInst "f5": string
-// CHKIR-NEXT:  %5 = CreateFunctionInst (:object) empty: any, empty: any, %f1(): functionCode
-// CHKIR-NEXT:       StorePropertyLooseInst %5: object, globalObject: object, "f1": string
-// CHKIR-NEXT:  %7 = CreateFunctionInst (:object) empty: any, empty: any, %f2(): functionCode
-// CHKIR-NEXT:       StorePropertyLooseInst %7: object, globalObject: object, "f2": string
-// CHKIR-NEXT:  %9 = CreateFunctionInst (:object) empty: any, empty: any, %f3(): functionCode
-// CHKIR-NEXT:        StorePropertyLooseInst %9: object, globalObject: object, "f3": string
-// CHKIR-NEXT:  %11 = CreateFunctionInst (:object) empty: any, empty: any, %f4(): functionCode
-// CHKIR-NEXT:        StorePropertyLooseInst %11: object, globalObject: object, "f4": string
-// CHKIR-NEXT:  %13 = CreateFunctionInst (:object) empty: any, empty: any, %f5(): functionCode
-// CHKIR-NEXT:        StorePropertyLooseInst %13: object, globalObject: object, "f5": string
+// CHKIR-NEXT:  %5 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %f1(): functionCode(untyped)
+// CHKIR-NEXT:       StorePropertyLooseInst %5: untypedFunction, globalObject: object, "f1": string
+// CHKIR-NEXT:  %7 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %f2(): functionCode(untyped)
+// CHKIR-NEXT:       StorePropertyLooseInst %7: untypedFunction, globalObject: object, "f2": string
+// CHKIR-NEXT:  %9 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %f3(): functionCode(untyped)
+// CHKIR-NEXT:        StorePropertyLooseInst %9: untypedFunction, globalObject: object, "f3": string
+// CHKIR-NEXT:  %11 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %f4(): functionCode(untyped)
+// CHKIR-NEXT:        StorePropertyLooseInst %11: untypedFunction, globalObject: object, "f4": string
+// CHKIR-NEXT:  %13 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %f5(): functionCode(untyped)
+// CHKIR-NEXT:        StorePropertyLooseInst %13: untypedFunction, globalObject: object, "f5": string
 // CHKIR-NEXT:        ReturnInst undefined: undefined
 // CHKIR-NEXT:function_end
 

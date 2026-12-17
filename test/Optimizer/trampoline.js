@@ -44,14 +44,14 @@ function test_merge_blocks(x, y) {
 // CHECK-NEXT:       DeclareGlobalVarInst "test_catch_region": string
 // CHECK-NEXT:       DeclareGlobalVarInst "test_cond_branch": string
 // CHECK-NEXT:       DeclareGlobalVarInst "test_merge_blocks": string
-// CHECK-NEXT:  %4 = CreateFunctionInst (:object) empty: any, empty: any, %test_one(): functionCode
-// CHECK-NEXT:       StorePropertyLooseInst %4: object, globalObject: object, "test_one": string
-// CHECK-NEXT:  %6 = CreateFunctionInst (:object) empty: any, empty: any, %test_catch_region(): functionCode
-// CHECK-NEXT:       StorePropertyLooseInst %6: object, globalObject: object, "test_catch_region": string
-// CHECK-NEXT:  %8 = CreateFunctionInst (:object) empty: any, empty: any, %test_cond_branch(): functionCode
-// CHECK-NEXT:       StorePropertyLooseInst %8: object, globalObject: object, "test_cond_branch": string
-// CHECK-NEXT:  %10 = CreateFunctionInst (:object) empty: any, empty: any, %test_merge_blocks(): functionCode
-// CHECK-NEXT:        StorePropertyLooseInst %10: object, globalObject: object, "test_merge_blocks": string
+// CHECK-NEXT:  %4 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %test_one(): functionCode(untyped)
+// CHECK-NEXT:       StorePropertyLooseInst %4: untypedFunction, globalObject: object, "test_one": string
+// CHECK-NEXT:  %6 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %test_catch_region(): functionCode(untyped)
+// CHECK-NEXT:       StorePropertyLooseInst %6: untypedFunction, globalObject: object, "test_catch_region": string
+// CHECK-NEXT:  %8 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %test_cond_branch(): functionCode(untyped)
+// CHECK-NEXT:       StorePropertyLooseInst %8: untypedFunction, globalObject: object, "test_cond_branch": string
+// CHECK-NEXT:  %10 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %test_merge_blocks(): functionCode(untyped)
+// CHECK-NEXT:        StorePropertyLooseInst %10: untypedFunction, globalObject: object, "test_merge_blocks": string
 // CHECK-NEXT:        ReturnInst undefined: undefined
 // CHECK-NEXT:function_end
 

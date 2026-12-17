@@ -62,7 +62,7 @@ function mix(x: A<number> | B2<string>): void {}
 
 // CHECK:scope %VS1 [x: any]
 
-// CHECK:function distinct(x: classInstance(A)|classInstance(A)): any [typed]
+// CHECK:function distinct(x: classInstance(A)|classInstance(A)): undefined [typed]
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
 // CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS1: any, %0: environment
@@ -73,7 +73,7 @@ function mix(x: A<number> | B2<string>): void {}
 
 // CHECK:scope %VS2 [x: any]
 
-// CHECK:function sub2(x: classInstance(A)): any [typed]
+// CHECK:function sub2(x: classInstance(A)): undefined [typed]
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
 // CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS2: any, %0: environment
@@ -84,7 +84,7 @@ function mix(x: A<number> | B2<string>): void {}
 
 // CHECK:scope %VS3 [x: any]
 
-// CHECK:function sub3(x: classInstance(A)): any [typed]
+// CHECK:function sub3(x: classInstance(A)): undefined [typed]
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
 // CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS3: any, %0: environment
@@ -95,7 +95,7 @@ function mix(x: A<number> | B2<string>): void {}
 
 // CHECK:scope %VS4 [x: any]
 
-// CHECK:function sub4(x: classInstance(A)): any [typed]
+// CHECK:function sub4(x: classInstance(A)): undefined [typed]
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
 // CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS4: any, %0: environment
@@ -106,7 +106,7 @@ function mix(x: A<number> | B2<string>): void {}
 
 // CHECK:scope %VS5 [x: any]
 
-// CHECK:function mix(x: classInstance(A)|classInstance(B2)): any [typed]
+// CHECK:function mix(x: classInstance(A)|classInstance(B2)): undefined [typed]
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
 // CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS5: any, %0: environment

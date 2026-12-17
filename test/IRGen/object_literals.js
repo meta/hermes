@@ -81,28 +81,28 @@ function accessorObjectLiteral2(func) {
 // CHECK-NEXT:       DeclareGlobalVarInst "spreadObjectLiteral": string
 // CHECK-NEXT:        DeclareGlobalVarInst "accessorObjectLiteral1": string
 // CHECK-NEXT:        DeclareGlobalVarInst "accessorObjectLiteral2": string
-// CHECK-NEXT:  %12 = CreateFunctionInst (:object) %0: environment, %VS0: any, %simpleObjectLiteral(): functionCode
-// CHECK-NEXT:        StorePropertyLooseInst %12: object, globalObject: object, "simpleObjectLiteral": string
-// CHECK-NEXT:  %14 = CreateFunctionInst (:object) %0: environment, %VS0: any, %emitAllocObjectLiteral(): functionCode
-// CHECK-NEXT:        StorePropertyLooseInst %14: object, globalObject: object, "emitAllocObjectLiteral": string
-// CHECK-NEXT:  %16 = CreateFunctionInst (:object) %0: environment, %VS0: any, %nestedAllocObjectLiteral(): functionCode
-// CHECK-NEXT:        StorePropertyLooseInst %16: object, globalObject: object, "nestedAllocObjectLiteral": string
-// CHECK-NEXT:  %18 = CreateFunctionInst (:object) %0: environment, %VS0: any, %duplicatedObjectLiteral(): functionCode
-// CHECK-NEXT:        StorePropertyLooseInst %18: object, globalObject: object, "duplicatedObjectLiteral": string
-// CHECK-NEXT:  %20 = CreateFunctionInst (:object) %0: environment, %VS0: any, %emptyObjectLiteral(): functionCode
-// CHECK-NEXT:        StorePropertyLooseInst %20: object, globalObject: object, "emptyObjectLiteral": string
-// CHECK-NEXT:  %22 = CreateFunctionInst (:object) %0: environment, %VS0: any, %protoObjectLiteral1(): functionCode
-// CHECK-NEXT:        StorePropertyLooseInst %22: object, globalObject: object, "protoObjectLiteral1": string
-// CHECK-NEXT:  %24 = CreateFunctionInst (:object) %0: environment, %VS0: any, %protoObjectLiteral2(): functionCode
-// CHECK-NEXT:        StorePropertyLooseInst %24: object, globalObject: object, "protoObjectLiteral2": string
-// CHECK-NEXT:  %26 = CreateFunctionInst (:object) %0: environment, %VS0: any, %computedObjectLiteral(): functionCode
-// CHECK-NEXT:        StorePropertyLooseInst %26: object, globalObject: object, "computedObjectLiteral": string
-// CHECK-NEXT:  %28 = CreateFunctionInst (:object) %0: environment, %VS0: any, %spreadObjectLiteral(): functionCode
-// CHECK-NEXT:        StorePropertyLooseInst %28: object, globalObject: object, "spreadObjectLiteral": string
-// CHECK-NEXT:  %30 = CreateFunctionInst (:object) %0: environment, %VS0: any, %accessorObjectLiteral1(): functionCode
-// CHECK-NEXT:        StorePropertyLooseInst %30: object, globalObject: object, "accessorObjectLiteral1": string
-// CHECK-NEXT:  %32 = CreateFunctionInst (:object) %0: environment, %VS0: any, %accessorObjectLiteral2(): functionCode
-// CHECK-NEXT:        StorePropertyLooseInst %32: object, globalObject: object, "accessorObjectLiteral2": string
+// CHECK-NEXT:  %12 = CreateFunctionInst (:untypedFunction) %0: environment, %VS0: any, %simpleObjectLiteral(): functionCode(untyped)
+// CHECK-NEXT:        StorePropertyLooseInst %12: untypedFunction, globalObject: object, "simpleObjectLiteral": string
+// CHECK-NEXT:  %14 = CreateFunctionInst (:untypedFunction) %0: environment, %VS0: any, %emitAllocObjectLiteral(): functionCode(untyped)
+// CHECK-NEXT:        StorePropertyLooseInst %14: untypedFunction, globalObject: object, "emitAllocObjectLiteral": string
+// CHECK-NEXT:  %16 = CreateFunctionInst (:untypedFunction) %0: environment, %VS0: any, %nestedAllocObjectLiteral(): functionCode(untyped)
+// CHECK-NEXT:        StorePropertyLooseInst %16: untypedFunction, globalObject: object, "nestedAllocObjectLiteral": string
+// CHECK-NEXT:  %18 = CreateFunctionInst (:untypedFunction) %0: environment, %VS0: any, %duplicatedObjectLiteral(): functionCode(untyped)
+// CHECK-NEXT:        StorePropertyLooseInst %18: untypedFunction, globalObject: object, "duplicatedObjectLiteral": string
+// CHECK-NEXT:  %20 = CreateFunctionInst (:untypedFunction) %0: environment, %VS0: any, %emptyObjectLiteral(): functionCode(untyped)
+// CHECK-NEXT:        StorePropertyLooseInst %20: untypedFunction, globalObject: object, "emptyObjectLiteral": string
+// CHECK-NEXT:  %22 = CreateFunctionInst (:untypedFunction) %0: environment, %VS0: any, %protoObjectLiteral1(): functionCode(untyped)
+// CHECK-NEXT:        StorePropertyLooseInst %22: untypedFunction, globalObject: object, "protoObjectLiteral1": string
+// CHECK-NEXT:  %24 = CreateFunctionInst (:untypedFunction) %0: environment, %VS0: any, %protoObjectLiteral2(): functionCode(untyped)
+// CHECK-NEXT:        StorePropertyLooseInst %24: untypedFunction, globalObject: object, "protoObjectLiteral2": string
+// CHECK-NEXT:  %26 = CreateFunctionInst (:untypedFunction) %0: environment, %VS0: any, %computedObjectLiteral(): functionCode(untyped)
+// CHECK-NEXT:        StorePropertyLooseInst %26: untypedFunction, globalObject: object, "computedObjectLiteral": string
+// CHECK-NEXT:  %28 = CreateFunctionInst (:untypedFunction) %0: environment, %VS0: any, %spreadObjectLiteral(): functionCode(untyped)
+// CHECK-NEXT:        StorePropertyLooseInst %28: untypedFunction, globalObject: object, "spreadObjectLiteral": string
+// CHECK-NEXT:  %30 = CreateFunctionInst (:untypedFunction) %0: environment, %VS0: any, %accessorObjectLiteral1(): functionCode(untyped)
+// CHECK-NEXT:        StorePropertyLooseInst %30: untypedFunction, globalObject: object, "accessorObjectLiteral1": string
+// CHECK-NEXT:  %32 = CreateFunctionInst (:untypedFunction) %0: environment, %VS0: any, %accessorObjectLiteral2(): functionCode(untyped)
+// CHECK-NEXT:        StorePropertyLooseInst %32: untypedFunction, globalObject: object, "accessorObjectLiteral2": string
 // CHECK-NEXT:  %34 = AllocStackInst (:any) $?anon_0_ret: any
 // CHECK-NEXT:        StoreStackInst undefined: undefined, %34: any
 // CHECK-NEXT:  %36 = LoadStackInst (:any) %34: any
@@ -289,8 +289,8 @@ function accessorObjectLiteral2(func) {
 // CHECK-NEXT:       StoreFrameInst %1: environment, %4: object, [%VS11.?obj]: object
 // CHECK-NEXT:       DefineOwnPropertyInst 10: number, %4: object, "a": string, true: boolean
 // CHECK-NEXT:       DefineOwnPropertyInst "test-str": string, %4: object, "b": string, true: boolean
-// CHECK-NEXT:  %8 = CreateFunctionInst (:object) %1: environment, %VS11: any, %"get c"(): functionCode
-// CHECK-NEXT:       DefineOwnGetterSetterInst %8: object, undefined: undefined, %4: object, "c": string, true: boolean
+// CHECK-NEXT:  %8 = CreateFunctionInst (:untypedFunction) %1: environment, %VS11: any, %"get c"(): functionCode(untyped)
+// CHECK-NEXT:       DefineOwnGetterSetterInst %8: untypedFunction, undefined: undefined, %4: object, "c": string, true: boolean
 // CHECK-NEXT:        DefineOwnPropertyInst null: null, %4: object, "d": string, true: boolean
 // CHECK-NEXT:        ReturnInst %4: object
 // CHECK-NEXT:function_end

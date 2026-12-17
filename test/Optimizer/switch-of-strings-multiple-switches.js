@@ -123,8 +123,8 @@ function stringSwitchSeveralSwitches(b, s, i) {
 // LIR-NEXT:       DeclareGlobalVarInst "stringSwitchSeveralSwitches": string
 // LIR-NEXT:  %1 = LIRGetGlobalObjectInst (:object)
 // LIR-NEXT:  %2 = LIRLoadConstInst (:undefined) undefined: undefined
-// LIR-NEXT:  %3 = CreateFunctionInst (:object) %2: undefined, empty: any, %stringSwitchSeveralSwitches(): functionCode
-// LIR-NEXT:       StorePropertyLooseInst %3: object, %1: object, "stringSwitchSeveralSwitches": string
+// LIR-NEXT:  %3 = CreateFunctionInst (:untypedFunction) %2: undefined, empty: any, %stringSwitchSeveralSwitches(): functionCode(untyped)
+// LIR-NEXT:       StorePropertyLooseInst %3: untypedFunction, %1: object, "stringSwitchSeveralSwitches": string
 // LIR-NEXT:       ReturnInst %2: undefined
 // LIR-NEXT:function_end
 

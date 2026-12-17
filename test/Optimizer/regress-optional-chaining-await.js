@@ -16,8 +16,8 @@ async function thisFn() {
 // CHECK:function global(): undefined
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:       DeclareGlobalVarInst "thisFn": string
-// CHECK-NEXT:  %1 = CreateFunctionInst (:object) empty: any, empty: any, %thisFn(): functionCode
-// CHECK-NEXT:       StorePropertyLooseInst %1: object, globalObject: object, "thisFn": string
+// CHECK-NEXT:  %1 = CreateFunctionInst (:untypedFunction(async)) empty: any, empty: any, %thisFn(): functionCode(untyped)
+// CHECK-NEXT:       StorePropertyLooseInst %1: untypedFunction(async), globalObject: object, "thisFn": string
 // CHECK-NEXT:       ReturnInst undefined: undefined
 // CHECK-NEXT:function_end
 
@@ -30,7 +30,7 @@ async function thisFn() {
 // CHECK-NEXT:       StoreFrameInst %0: environment, %1: any, [%VS0.<this>]: any
 // CHECK-NEXT:       StoreFrameInst %0: environment, 0: number, [%VS0.idx]: number
 // CHECK-NEXT:       StoreFrameInst %0: environment, 0: number, [%VS0.generator_state]: number
-// CHECK-NEXT:  %5 = CreateGeneratorInst (:object) %0: environment, %VS0: any, %?anon_0_thisFn(): functionCode
+// CHECK-NEXT:  %5 = CreateGeneratorInst (:object) %0: environment, %VS0: any, %?anon_0_thisFn(): functionCode(untyped)
 // CHECK-NEXT:  %6 = GetBuiltinClosureInst (:object) [HermesBuiltin.spawnAsync]: number
 // CHECK-NEXT:  %7 = CallInst (:any) %6: object, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, %5: object
 // CHECK-NEXT:       ReturnInst %7: any

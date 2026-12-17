@@ -165,20 +165,20 @@ function finally_with_break_continue_test() {
 // CHECK-NEXT:       DeclareGlobalVarInst "nested_try_test": string
 // CHECK-NEXT:       DeclareGlobalVarInst "nested_catch_test": string
 // CHECK-NEXT:       DeclareGlobalVarInst "finally_with_break_continue_test": string
-// CHECK-NEXT:  %8 = CreateFunctionInst (:object) %0: environment, %VS0: any, %simple_try_catch_test(): functionCode
-// CHECK-NEXT:       StorePropertyLooseInst %8: object, globalObject: object, "simple_try_catch_test": string
-// CHECK-NEXT:  %10 = CreateFunctionInst (:object) %0: environment, %VS0: any, %simple_try_catch_finally_test(): functionCode
-// CHECK-NEXT:        StorePropertyLooseInst %10: object, globalObject: object, "simple_try_catch_finally_test": string
-// CHECK-NEXT:  %12 = CreateFunctionInst (:object) %0: environment, %VS0: any, %simple_try_finally_test(): functionCode
-// CHECK-NEXT:        StorePropertyLooseInst %12: object, globalObject: object, "simple_try_finally_test": string
-// CHECK-NEXT:  %14 = CreateFunctionInst (:object) %0: environment, %VS0: any, %try_catch_finally_with_return_test(): functionCode
-// CHECK-NEXT:        StorePropertyLooseInst %14: object, globalObject: object, "try_catch_finally_with_return_test": string
-// CHECK-NEXT:  %16 = CreateFunctionInst (:object) %0: environment, %VS0: any, %nested_try_test(): functionCode
-// CHECK-NEXT:        StorePropertyLooseInst %16: object, globalObject: object, "nested_try_test": string
-// CHECK-NEXT:  %18 = CreateFunctionInst (:object) %0: environment, %VS0: any, %nested_catch_test(): functionCode
-// CHECK-NEXT:        StorePropertyLooseInst %18: object, globalObject: object, "nested_catch_test": string
-// CHECK-NEXT:  %20 = CreateFunctionInst (:object) %0: environment, %VS0: any, %finally_with_break_continue_test(): functionCode
-// CHECK-NEXT:        StorePropertyLooseInst %20: object, globalObject: object, "finally_with_break_continue_test": string
+// CHECK-NEXT:  %8 = CreateFunctionInst (:untypedFunction) %0: environment, %VS0: any, %simple_try_catch_test(): functionCode(untyped)
+// CHECK-NEXT:       StorePropertyLooseInst %8: untypedFunction, globalObject: object, "simple_try_catch_test": string
+// CHECK-NEXT:  %10 = CreateFunctionInst (:untypedFunction) %0: environment, %VS0: any, %simple_try_catch_finally_test(): functionCode(untyped)
+// CHECK-NEXT:        StorePropertyLooseInst %10: untypedFunction, globalObject: object, "simple_try_catch_finally_test": string
+// CHECK-NEXT:  %12 = CreateFunctionInst (:untypedFunction) %0: environment, %VS0: any, %simple_try_finally_test(): functionCode(untyped)
+// CHECK-NEXT:        StorePropertyLooseInst %12: untypedFunction, globalObject: object, "simple_try_finally_test": string
+// CHECK-NEXT:  %14 = CreateFunctionInst (:untypedFunction) %0: environment, %VS0: any, %try_catch_finally_with_return_test(): functionCode(untyped)
+// CHECK-NEXT:        StorePropertyLooseInst %14: untypedFunction, globalObject: object, "try_catch_finally_with_return_test": string
+// CHECK-NEXT:  %16 = CreateFunctionInst (:untypedFunction) %0: environment, %VS0: any, %nested_try_test(): functionCode(untyped)
+// CHECK-NEXT:        StorePropertyLooseInst %16: untypedFunction, globalObject: object, "nested_try_test": string
+// CHECK-NEXT:  %18 = CreateFunctionInst (:untypedFunction) %0: environment, %VS0: any, %nested_catch_test(): functionCode(untyped)
+// CHECK-NEXT:        StorePropertyLooseInst %18: untypedFunction, globalObject: object, "nested_catch_test": string
+// CHECK-NEXT:  %20 = CreateFunctionInst (:untypedFunction) %0: environment, %VS0: any, %finally_with_break_continue_test(): functionCode(untyped)
+// CHECK-NEXT:        StorePropertyLooseInst %20: untypedFunction, globalObject: object, "finally_with_break_continue_test": string
 // CHECK-NEXT:  %22 = AllocStackInst (:any) $?anon_0_ret: any
 // CHECK-NEXT:        StoreStackInst undefined: undefined, %22: any
 // CHECK-NEXT:  %24 = LoadStackInst (:any) %22: any

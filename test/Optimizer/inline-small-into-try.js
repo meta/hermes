@@ -33,8 +33,8 @@ function outer(a, b) {
 // CHECK:function global(): string
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:       DeclareGlobalVarInst "outer": string
-// CHECK-NEXT:  %1 = CreateFunctionInst (:object) empty: any, empty: any, %outer(): functionCode
-// CHECK-NEXT:       StorePropertyStrictInst %1: object, globalObject: object, "outer": string
+// CHECK-NEXT:  %1 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %outer(): functionCode(untyped)
+// CHECK-NEXT:       StorePropertyStrictInst %1: untypedFunction, globalObject: object, "outer": string
 // CHECK-NEXT:       ReturnInst "use strict": string
 // CHECK-NEXT:function_end
 
@@ -42,7 +42,7 @@ function outer(a, b) {
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = LoadParamInst (:any) %a: any
 // CHECK-NEXT:  %1 = LoadParamInst (:any) %b: any
-// CHECK-NEXT:  %2 = CreateFunctionInst (:object) empty: any, empty: any, %large(): functionCode
+// CHECK-NEXT:  %2 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %large(): functionCode(untyped)
 // CHECK-NEXT:       TryStartInst %BB1, %BB3
 // CHECK-NEXT:%BB1:
 // CHECK-NEXT:  %4 = CatchInst (:any)
@@ -51,7 +51,7 @@ function outer(a, b) {
 // CHECK-NEXT:       ReturnInst %9: string|number
 // CHECK-NEXT:%BB3:
 // CHECK-NEXT:  %7 = BinaryAddInst (:string|number) %0: any, 1: number
-// CHECK-NEXT:  %8 = CallInst (:number|bigint) %2: object, %large(): functionCode, true: boolean, empty: any, undefined: undefined, 0: number, %1: any
+// CHECK-NEXT:  %8 = CallInst (:number|bigint) %2: untypedFunction, %large(): functionCode(untyped), true: boolean, empty: any, undefined: undefined, 0: number, %1: any
 // CHECK-NEXT:  %9 = BinaryAddInst (:string|number) %7: string|number, %8: number|bigint
 // CHECK-NEXT:        TryEndInst %BB1, %BB2
 // CHECK-NEXT:function_end

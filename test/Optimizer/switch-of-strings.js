@@ -48,8 +48,8 @@
 // LIR-NEXT:%BB0:
 // LIR-NEXT:  %0 = LIRLoadConstInst (:string) "l1": string
 // LIR-NEXT:  %1 = LIRLoadConstInst (:undefined) undefined: undefined
-// LIR-NEXT:  %2 = CreateFunctionInst (:object) %1: undefined, empty: any, %stringSwitch(): functionCode
-// LIR-NEXT:  %3 = HBCCallNInst (:number) %2: object, %stringSwitch(): functionCode, true: boolean, empty: any, undefined: undefined, %1: undefined, %0: string
+// LIR-NEXT:  %2 = CreateFunctionInst (:untypedFunction) %1: undefined, empty: any, %stringSwitch(): functionCode(untyped)
+// LIR-NEXT:  %3 = HBCCallNInst (:number) %2: untypedFunction, %stringSwitch(): functionCode(untyped), true: boolean, empty: any, undefined: undefined, %1: undefined, %0: string
 // LIR-NEXT:       ReturnInst %3: number
 // LIR-NEXT:function_end
 

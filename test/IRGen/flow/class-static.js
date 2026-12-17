@@ -31,10 +31,10 @@ class A {
 // CHECK-NEXT:  %0 = CreateScopeInst (:environment) %VS0: any, empty: any
 // CHECK-NEXT:  %1 = AllocStackInst (:any) $?anon_0_ret: any
 // CHECK-NEXT:       StoreStackInst undefined: undefined, %1: any
-// CHECK-NEXT:  %3 = CreateFunctionInst (:object) %0: environment, %VS0: any, %""(): functionCode
+// CHECK-NEXT:  %3 = CreateFunctionInst (:untypedFunction) %0: environment, %VS0: any, %""(): functionCode(untyped)
 // CHECK-NEXT:  %4 = AllocTypedObjectInst (:object) empty: any
 // CHECK-NEXT:  %5 = UnionNarrowTrustedInst (:exactObject()) %4: object
-// CHECK-NEXT:  %6 = CallInst [njsf] (:any) %3: object, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, %5: exactObject()
+// CHECK-NEXT:  %6 = CallInst [njsf] (:any) %3: untypedFunction, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, %5: exactObject()
 // CHECK-NEXT:       StoreStackInst %6: any, %1: any
 // CHECK-NEXT:  %8 = LoadStackInst (:any) %1: any
 // CHECK-NEXT:       ReturnInst %8: any
@@ -54,25 +54,25 @@ class A {
 // CHECK-NEXT:       StoreFrameInst %1: environment, empty: empty, [%VS1.foo]: empty|object
 // CHECK-NEXT:       StoreFrameInst %1: environment, empty: empty, [%VS1.viaThis]: empty|object
 // CHECK-NEXT:       StoreFrameInst %1: environment, 1: number, [%VS1.before]: any
-// CHECK-NEXT:  %10 = CreateFunctionInst (:function(number)) %1: environment, %VS1: any, %foo(): functionCode
-// CHECK-NEXT:        StoreFrameInst %1: environment, %10: function(number), [%VS1.foo]: empty|object
-// CHECK-NEXT:  %12 = CreateFunctionInst (:function(number)) %1: environment, %VS1: any, %viaThis(): functionCode
-// CHECK-NEXT:        StoreFrameInst %1: environment, %12: function(number), [%VS1.viaThis]: empty|object
-// CHECK-NEXT:  %14 = CreateFunctionInst (:object) %1: environment, %VS1: any, %A(): functionCode
-// CHECK-NEXT:        StoreFrameInst %1: environment, %14: object, [%VS1.A]: any
-// CHECK-NEXT:  %16 = CreateFunctionInst (:function(number)) %1: environment, %VS1: any, %bar(): functionCode
-// CHECK-NEXT:  %17 = AllocTypedNonEnumObjectInst (:object) null: null, "bar": string, %16: function(number)
+// CHECK-NEXT:  %10 = CreateFunctionInst (:function((this: object) => number)) %1: environment, %VS1: any, %foo(): functionCode((this: object) => number)
+// CHECK-NEXT:        StoreFrameInst %1: environment, %10: function((this: object) => number), [%VS1.foo]: empty|object
+// CHECK-NEXT:  %12 = CreateFunctionInst (:function((this: object) => number)) %1: environment, %VS1: any, %viaThis(): functionCode((this: object) => number)
+// CHECK-NEXT:        StoreFrameInst %1: environment, %12: function((this: object) => number), [%VS1.viaThis]: empty|object
+// CHECK-NEXT:  %14 = CreateFunctionInst (:function((this: classInstance(A)) => undefined)) %1: environment, %VS1: any, %A(): functionCode((this: classInstance(A)) => undefined)
+// CHECK-NEXT:        StoreFrameInst %1: environment, %14: function((this: classInstance(A)) => undefined), [%VS1.A]: any
+// CHECK-NEXT:  %16 = CreateFunctionInst (:function((this: classInstance(A)) => number)) %1: environment, %VS1: any, %bar(): functionCode((this: classInstance(A)) => number)
+// CHECK-NEXT:  %17 = AllocTypedNonEnumObjectInst (:object) null: null, "bar": string, %16: function((this: classInstance(A)) => number)
 // CHECK-NEXT:  %18 = UnionNarrowTrustedInst (:classInstance()) %17: object
 // CHECK-NEXT:        StoreFrameInst %1: environment, %18: classInstance(), [%VS1.?A.prototype]: classInstance()
-// CHECK-NEXT:        StorePropertyStrictInst %18: classInstance(), %14: object, "prototype": string
-// CHECK-NEXT:  %21 = CreateFunctionInst (:object) %1: environment, %VS1: any, %<static_elements_initializer:A>(): functionCode
-// CHECK-NEXT:  %22 = CallInst (:undefined) %21: object, %<static_elements_initializer:A>(): functionCode, true: boolean, %1: environment, undefined: undefined, %14: object
+// CHECK-NEXT:        StorePropertyStrictInst %18: classInstance(), %14: function((this: classInstance(A)) => undefined), "prototype": string
+// CHECK-NEXT:  %21 = CreateFunctionInst (:function((this: function((this: classInstance(A)) => undefined)) => undefined)) %1: environment, %VS1: any, %<static_elements_initializer:A>(): functionCode((this: function((this: classInstance(A)) => undefined)) => undefined)
+// CHECK-NEXT:  %22 = CallInst (:undefined) %21: function((this: function((this: classInstance(A)) => undefined)) => undefined), %<static_elements_initializer:A>(): functionCode((this: function((this: classInstance(A)) => undefined)) => undefined), true: boolean, %1: environment, undefined: undefined, %14: function((this: classInstance(A)) => undefined)
 // CHECK-NEXT:        ReturnInst undefined: undefined
 // CHECK-NEXT:function_end
 
 // CHECK:scope %VS2 []
 
-// CHECK:function foo(): any [typed]
+// CHECK:function foo(): number [typed]
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS1: any, %parentScope: environment
 // CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS2: any, %0: environment
@@ -81,7 +81,7 @@ class A {
 
 // CHECK:scope %VS3 []
 
-// CHECK:function viaThis(): any [typed]
+// CHECK:function viaThis(): number [typed]
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS1: any, %parentScope: environment
 // CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS3: any, %0: environment
@@ -91,7 +91,7 @@ class A {
 
 // CHECK:scope %VS4 []
 
-// CHECK:function A(): any
+// CHECK:function A(): undefined
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS1: any, %parentScope: environment
 // CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS4: any, %0: environment
@@ -100,7 +100,7 @@ class A {
 
 // CHECK:scope %VS5 []
 
-// CHECK:function bar(): any [typed]
+// CHECK:function bar(): number [typed]
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS1: any, %parentScope: environment
 // CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS5: any, %0: environment

@@ -42,7 +42,7 @@ function outer(a) {
 
 // CHK2:function outer(a: any): undefined
 // CHK2-NEXT:%BB0:
-// CHK2-NEXT:  %0 = CreateFunctionInst (:object) empty: any, %thrower(): functionCode
+// CHK2-NEXT:  %0 = CreateFunctionInst (:untypedFunction) empty: any, %thrower(): functionCode(untyped)
 // CHK2-NEXT:       TryStartInst %BB1, %BB2
 // CHK2-NEXT:%BB1:
 // CHK2-NEXT:  %2 = CatchInst (:any)
@@ -50,7 +50,7 @@ function outer(a) {
 // CHK2-NEXT:  %4 = CallInst (:any) %3: any, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, %2: any
 // CHK2-NEXT:       ReturnInst undefined: undefined
 // CHK2-NEXT:%BB2:
-// CHK2-NEXT:  %6 = CallInst (:any) %0: object, %thrower(): functionCode, true: boolean, empty: any, undefined: undefined, 0: number
+// CHK2-NEXT:  %6 = CallInst (:any) %0: untypedFunction, %thrower(): functionCode(untyped), true: boolean, empty: any, undefined: undefined, 0: number
 // CHK2-NEXT:       UnreachableInst
 // CHK2-NEXT:function_end
 

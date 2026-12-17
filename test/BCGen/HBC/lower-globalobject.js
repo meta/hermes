@@ -22,8 +22,8 @@ function foo() {
 // CHKRA-NEXT:                 DeclareGlobalVarInst "foo": string
 // CHKRA-NEXT:  {r1}      %2 = LIRGetGlobalObjectInst (:object)
 // CHKRA-NEXT:  {np0}     %3 = LIRLoadConstInst (:undefined) undefined: undefined
-// CHKRA-NEXT:  {r0}      %4 = CreateFunctionInst (:object) {np0} %3: undefined, empty: any, %foo(): functionCode
-// CHKRA-NEXT:                 StorePropertyLooseInst {r0} %4: object, {r1} %2: object, "foo": string
+// CHKRA-NEXT:  {r0}      %4 = CreateFunctionInst (:untypedFunction) {np0} %3: undefined, empty: any, %foo(): functionCode(untyped)
+// CHKRA-NEXT:                 StorePropertyLooseInst {r0} %4: untypedFunction, {r1} %2: object, "foo": string
 // CHKRA-NEXT:                 ReturnInst {np0} %3: undefined
 // CHKRA-NEXT:function_end
 

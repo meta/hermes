@@ -41,16 +41,16 @@ function check_phi_handling(x) {
 // CHECK-NEXT:                 DeclareGlobalVarInst "check_phi_handling": string
 // CHECK-NEXT:  {r1}      %5 = LIRGetGlobalObjectInst (:object)
 // CHECK-NEXT:  {np0}     %6 = LIRLoadConstInst (:undefined) undefined: undefined
-// CHECK-NEXT:  {r0}      %7 = CreateFunctionInst (:object) {np0} %6: undefined, empty: any, %count(): functionCode
-// CHECK-NEXT:                 StorePropertyLooseInst {r0} %7: object, {r1} %5: object, "count": string
-// CHECK-NEXT:  {r0}      %9 = CreateFunctionInst (:object) {np0} %6: undefined, empty: any, %select(): functionCode
-// CHECK-NEXT:                 StorePropertyLooseInst {r0} %9: object, {r1} %5: object, "select": string
-// CHECK-NEXT:  {r0}     %11 = CreateFunctionInst (:object) {np0} %6: undefined, empty: any, %build(): functionCode
-// CHECK-NEXT:                 StorePropertyLooseInst {r0} %11: object, {r1} %5: object, "build": string
-// CHECK-NEXT:  {r0}     %13 = CreateFunctionInst (:object) {np0} %6: undefined, empty: any, %buffalobuffalo(): functionCode
-// CHECK-NEXT:                 StorePropertyLooseInst {r0} %13: object, {r1} %5: object, "buffalobuffalo": string
-// CHECK-NEXT:  {r0}     %15 = CreateFunctionInst (:object) {np0} %6: undefined, empty: any, %check_phi_handling(): functionCode
-// CHECK-NEXT:                 StorePropertyLooseInst {r0} %15: object, {r1} %5: object, "check_phi_handling": string
+// CHECK-NEXT:  {r0}      %7 = CreateFunctionInst (:untypedFunction) {np0} %6: undefined, empty: any, %count(): functionCode(untyped)
+// CHECK-NEXT:                 StorePropertyLooseInst {r0} %7: untypedFunction, {r1} %5: object, "count": string
+// CHECK-NEXT:  {r0}      %9 = CreateFunctionInst (:untypedFunction) {np0} %6: undefined, empty: any, %select(): functionCode(untyped)
+// CHECK-NEXT:                 StorePropertyLooseInst {r0} %9: untypedFunction, {r1} %5: object, "select": string
+// CHECK-NEXT:  {r0}     %11 = CreateFunctionInst (:untypedFunction) {np0} %6: undefined, empty: any, %build(): functionCode(untyped)
+// CHECK-NEXT:                 StorePropertyLooseInst {r0} %11: untypedFunction, {r1} %5: object, "build": string
+// CHECK-NEXT:  {r0}     %13 = CreateFunctionInst (:untypedFunction) {np0} %6: undefined, empty: any, %buffalobuffalo(): functionCode(untyped)
+// CHECK-NEXT:                 StorePropertyLooseInst {r0} %13: untypedFunction, {r1} %5: object, "buffalobuffalo": string
+// CHECK-NEXT:  {r0}     %15 = CreateFunctionInst (:untypedFunction) {np0} %6: undefined, empty: any, %check_phi_handling(): functionCode(untyped)
+// CHECK-NEXT:                 StorePropertyLooseInst {r0} %15: untypedFunction, {r1} %5: object, "check_phi_handling": string
 // CHECK-NEXT:                 ReturnInst {np0} %6: undefined
 // CHECK-NEXT:function_end
 
