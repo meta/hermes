@@ -1456,20 +1456,42 @@ Value *ESTreeIRGen::emitOptionalInitialization(
   if (!init)
     return value;
 
+  // A typed value that may be undefined is narrowed on the edge where it is
+  // not, so the result does not carry undefined unless the initializer does.
+  // An `any` value is left as is: a store of it is checked anyway.
+  TypeContext &tc = getTypeContext();
+  Type definedType = tc.subtractTy(value->getType(), Type::createUndefined());
+  bool narrowDefined = !value->getType().isAnyType() &&
+      tc.canBeUndefined(value->getType()) && !definedType.isNoType();
+
   auto *currentBlock = Builder.getInsertionBlock();
+  auto *definedBlock =
+      narrowDefined ? Builder.createBasicBlock(Builder.getFunction()) : nullptr;
   auto *getDefaultBlock = Builder.createBasicBlock(Builder.getFunction());
   auto *storeBlock = Builder.createBasicBlock(Builder.getFunction());
 
   //    if (value !== undefined) goto storeBlock    [if initializer present]
   //    value = initializer                         [if initializer present]
   //  storeBlock:
+  // The first edge goes through definedBlock when the value is narrowed.
   Builder.createCondBranchInst(
       Builder.createBinaryOperatorInst(
           value,
           Builder.getLiteralUndefined(),
           ValueKind::BinaryStrictlyNotEqualInstKind),
-      storeBlock,
+      definedBlock ? definedBlock : storeBlock,
       getDefaultBlock);
+
+  // definedBlock:
+  Value *definedValue = value;
+  BasicBlock *definedPred = currentBlock;
+  if (definedBlock) {
+    Builder.setInsertionBlock(definedBlock);
+    // The branch above tested that the value is not undefined.
+    definedValue = Builder.createUnionNarrowTrustedInst(value, definedType);
+    Builder.createBranchInst(storeBlock);
+    definedPred = definedBlock;
+  }
 
   // getDefaultBlock:
   Builder.setInsertionBlock(getDefaultBlock);
@@ -1480,7 +1502,7 @@ Value *ESTreeIRGen::emitOptionalInitialization(
   // storeBlock:
   Builder.setInsertionBlock(storeBlock);
   return Builder.createPhiInst(
-      {value, defaultValue}, {currentBlock, defaultResultBlock});
+      {definedValue, defaultValue}, {definedPred, defaultResultBlock});
 }
 
 Instruction *ESTreeIRGen::emitLoad(Value *from, bool inhibitThrow) {
