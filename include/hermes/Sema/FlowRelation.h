@@ -10,10 +10,8 @@
 
 #include "hermes/Sema/FlowContext.h"
 
-#include "llvh/ADT/SetVector.h"
-
 #include <cassert>
-#include <utility>
+#include <cstdint>
 
 namespace hermes {
 namespace flow {
@@ -39,7 +37,7 @@ class FlowRelation {
 
  private:
   /// How to handle 'this' parameters when checking if function types can flow.
-  enum class ThisFlowDirection {
+  enum class ThisFlowDirection : uint8_t {
     /// Supertype this parameters flow into subtype this parameters.
     Default,
     /// Subtype this parameters flow into supertype this parameters.
@@ -52,18 +50,32 @@ class FlowRelation {
   /// Only Forbidden relations participate in the cycle check, because the
   /// assumption made when a relation is revisited ("flows, without a cast")
   /// is only sound when the consumer rejects casts anyway.
-  enum class CheckedCastMode { Allowed, Forbidden };
-
-  /// State shared by all recursive checks in one flow query.
-  class CanFlowState {
-   public:
-    /// Forbidden-mode (a, b) flow relations currently being evaluated.
-    llvh::SmallSetVector<std::pair<TypeInfo *, TypeInfo *>, 4> active{};
+  enum class CheckedCastMode : uint8_t {
+    /// The consumer can emit a checked cast: the outermost relation, and the
+    /// relations below it through the union rules.
+    Allowed,
+    /// The consumer has nowhere to put a checked cast: a nested structural
+    /// position, and the relations below it through the union rules.
+    Forbidden,
   };
+
+  /// One top-level flow query, decided on a work stack of its own (defined in
+  /// FlowRelation.cpp).
+  class Query;
 
   /// The context of the Flow types. Only its Array<T> helpers and its `void`
   /// type are read.
   FlowContext &flowContext_;
+  /// The number of relations whose rule has run on a query's work stack, in
+  /// every query of this relation (testPairWalks). Only the unit tests read
+  /// it, but it is not conditional on UNIT_TEST: the tests link the library,
+  /// so a conditional member would give FlowRelation a different layout in
+  /// the library and in the tests.
+  uint64_t pairWalks_ = 0;
+  /// The number of pairs of exact objects that the pre-filter has checked,
+  /// in every query of this relation (testPrefilterChecks); unconditional for
+  /// the same reason as pairWalks_.
+  uint64_t prefilterChecks_ = 0;
 
  public:
   /// Relate the types of \p flowContext.
@@ -77,11 +89,7 @@ class FlowRelation {
   }
   /// Return true if type \p a can "flow" into type \p b.
   CanFlowResult canAFlowIntoB(TypeInfo *a, TypeInfo *b) {
-    CanFlowState state{};
-    // The outermost relation may use a checked cast; nested positions
-    // (below) may not.
-    return canAFlowIntoB(
-        a, b, state, ThisFlowDirection::Default, CheckedCastMode::Allowed);
+    return decideTopLevel(a, b, ThisFlowDirection::Default);
   }
 
   /// Different from regular function type flowing, because 'this' parameters
@@ -91,82 +99,35 @@ class FlowRelation {
   /// would fail to typecheck.
   /// \return whether \p a can be a method override for \p b.
   bool canAOverrideB(BaseFunctionType *a, BaseFunctionType *b) {
-    CanFlowState state;
-    // Call TypeInfo overload so the cycle check gets set up.
-    return canAFlowIntoB(
-               static_cast<TypeInfo *>(a),
-               static_cast<TypeInfo *>(b),
-               state,
-               ThisFlowDirection::MethodOverride,
-               CheckedCastMode::Allowed)
-        .canFlow;
+    return decideTopLevel(a, b, ThisFlowDirection::MethodOverride).canFlow;
   }
 
   /// \return whether a caller may leave out the argument of \p p: it is
   /// optional, or `void` flows into its type.
   bool isParamOmittable(const TypedFunctionType::Param &p);
 
- private:
-  /// Recursive helper used from nested structural positions, which cannot emit
-  /// a checked cast.
-  CanFlowResult canAFlowIntoB(Type *a, Type *b, CanFlowState &state) {
-    assert(a->info && b->info && "types haven't been populated yet");
-    return canAFlowIntoB(
-        a->info,
-        b->info,
-        state,
-        ThisFlowDirection::Default,
-        CheckedCastMode::Forbidden);
+#ifdef UNIT_TEST
+  /// \return the number of relations whose rule has run on a query's work
+  /// stack so far, in every query of this relation. A relation that a fast
+  /// path or a rule without nested relations decides is not counted.
+  uint64_t testPairWalks() const {
+    return pairWalks_;
   }
-  /// The primary recursive entry point, which performs the cycle check and
-  /// dispatches to the per-kind overloads below.
-  /// \param state cycle detection state, shared by every recursive check
-  ///   within a single top-level query.
-  /// \param thisFlow how to handle 'this' parameters.
-  /// \param castMode whether the caller is able to emit a checked cast. Only
-  ///   the outermost relation can.
-  CanFlowResult canAFlowIntoB(
-      TypeInfo *a,
-      TypeInfo *b,
-      CanFlowState &state,
-      ThisFlowDirection thisFlow = ThisFlowDirection::Default,
-      CheckedCastMode castMode = CheckedCastMode::Forbidden);
-  // The per-kind overloads do not perform their own cycle check; recursive
-  // checks must go through the TypeInfo overload above.
-  // All of them take CanFlowState for uniformity, even when a particular
-  // overload does not need it.
+  /// \return the number of pairs of exact objects that the pre-filter has
+  /// checked so far, at the top of a query and within one, in every query of
+  /// this relation.
+  uint64_t testPrefilterChecks() const {
+    return prefilterChecks_;
+  }
+#endif
 
-  /// \return whether class \p a flows into class \p b: nominally, iff \p b
-  ///   is \p a or on its superclass chain. Never needs a checked cast.
-  CanFlowResult canAFlowIntoB(ClassType *a, ClassType *b, CanFlowState &state);
-  /// \return whether tuple \p a flows into tuple \p b: the same length and
-  ///   equal element types at each position (tuples are invariant). Never
-  ///   needs a checked cast.
-  CanFlowResult canAFlowIntoB(TupleType *a, TupleType *b, CanFlowState &state);
-  /// \return whether object \p a flows into object \p b. Without indexers:
-  ///   the same field names in the same order, each field of \p a matching
-  ///   the field of \p b by its variance (equal types into an invariant
-  ///   field, covariant into a read-only one, contravariant into a write-only
-  ///   one; a read-only or write-only field of \p a only into the same
-  ///   variance). Into an indexer: \p a's indexer, with an equal key type
-  ///   and a value that matches by the field rule; else \p a's fields, each
-  ///   matching the indexer's value by the field rule, into a read-only
-  ///   string-keyed indexer, and an object with no fields into any indexer.
-  ///   Never needs a checked cast.
+ private:
+  /// \return whether \p a flows into \p b at the outermost relation, which
+  ///   may use a checked cast, handling 'this' parameters by \p thisFlow:
+  ///   on the spot if a fast path or a rule without nested relations decides
+  ///   it, else in a Query.
   CanFlowResult
-  canAFlowIntoB(ExactObjectType *a, ExactObjectType *b, CanFlowState &state);
-
-  /// \return whether function \p a flows into function \p b: the same kind
-  ///   and flags, compatible 'this', contravariant parameters, omittable
-  ///   where \p b's callers may omit, a covariant return type; and whether
-  ///   only with a checked cast, which a change in the number of parameters
-  ///   needs.
-  /// \param thisFlow how to handle 'this' parameter.
-  CanFlowResult canAFlowIntoB(
-      BaseFunctionType *a,
-      BaseFunctionType *b,
-      CanFlowState &state,
-      ThisFlowDirection thisFlow);
+  decideTopLevel(TypeInfo *a, TypeInfo *b, ThisFlowDirection thisFlow);
 };
 
 } // namespace flow
