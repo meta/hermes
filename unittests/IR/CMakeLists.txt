@@ -11,6 +11,7 @@ set(IRSources
   DeepSubtypeTest.cpp
   FlowLoweringTest.cpp
   FlowRelationTest.cpp
+  FlowTypeEqualityTest.cpp
   InstrTest.cpp
   IRHashTest.cpp
   TypeContextTest.cpp

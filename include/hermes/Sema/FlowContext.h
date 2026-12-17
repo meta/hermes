@@ -136,31 +136,6 @@ class TypeInfo {
   /// Return the TypeKind as a string.
   llvh::StringRef getKindName() const;
 
-  /// Comparison stores visited set for a pair of (this, other).
-  /// If the comparison diverges or terminates prior to seeing a visited pair,
-  /// it operates as if there was no visited set in the usual fashion.
-  /// However, if we see a visited pair, that must mean we haven't diverged
-  /// prior to it, and we can know that the Types must be equal.
-  /// The kinds must have been checked somewhere else, or are being checked up
-  /// the callstack.
-  /// If we see the same pair again, we can't perform any new work because we
-  /// have no new information at that point.
-  class CompareState {
-   public:
-    /// Pairs of (this, other) that we have visited.
-    llvh::SetVector<std::pair<const TypeInfo *, const TypeInfo *>> visited{};
-
-    /// Cache for memoizing computation that could otherwise be slow.
-    /// Pairs of (this, other) and the result of the comparison/equality.
-    /// Note that for equals(), the value is a bool stored as int, so it can be
-    /// cast directly to bool for returning.
-    /// equals() only caches false: a true result may depend on a pair still
-    /// in \c visited being assumed equal, and that assumption can later fail.
-    /// Never gets elements popped during comparison, unlike the visited set.
-    llvh::SmallDenseMap<std::pair<const TypeInfo *, const TypeInfo *>, int>
-        cache{};
-  };
-
   /// Compare this type and other type lexicographically and return -1, 0, 1
   /// correspondingly.
   /// The less than and greater than comparisons are, in some sense, arbitrary,
@@ -176,16 +151,15 @@ class TypeInfo {
   /// behavior.
   int compare(const TypeInfo *other) const;
 
-  /// \param state the state for tracking cycles through the comparison.
-  int compare(const TypeInfo *other, CompareState &state) const;
-
   /// Check whether types are equal.
   /// May be used on looping types (with known looping union arms).
   bool equals(const TypeInfo *other) const;
 
-  /// \param state the state for tracking cycles through the comparison.
-  ///   The state is restored to its pre-call state when the function returns.
-  bool equals(const TypeInfo *other, CompareState &state) const;
+  /// \return equals(\p other), and add its work to \p steps: one for each
+  ///   pair of types whose parts it compared one by one, and one for each
+  ///   field or parameter whose name and variance, or optional and rest
+  ///   flags, it compared. The unit tests bound the work of equals() with it.
+  bool equals(const TypeInfo *other, uint64_t &steps) const;
 
   /// Calculate a shallow hash of this type for hash tables, etc.
   /// Types that compare equal using \c compare() must have the same hash.
@@ -239,17 +213,6 @@ class SingletonType : public TypeInfo {
         t->getKind() <= TypeKind::_LastSingleton;
   }
 
-  /// Compare two instances of the same TypeKind.
-  int _compareImpl(const SingletonType *other, CompareState &state) const {
-    assert(
-        this->getKind() == other->getKind() &&
-        "only the same TypeKind can be compared");
-    return 0;
-  }
-  /// Compare two instances of the same TypeKind.
-  bool _equalsImpl(const SingletonType *other, CompareState &state) const {
-    return _compareImpl(other, state) == 0;
-  }
   /// Calculate the type-specific hash.
   unsigned _hashImpl() const {
     assert(getKind() != TypeKind::Generic && "generic type is not hashable");
@@ -400,10 +363,6 @@ class UnionType : public SingleType<TypeKind::Union, TypeInfo> {
     return types_.size() > 1 && llvh::isa<NullType>(types_[1]->info);
   }
 
-  /// Compare two instances of the same TypeKind.
-  int _compareImpl(const UnionType *other, CompareState &state) const;
-  /// Compare two instances of the same TypeKind.
-  bool _equalsImpl(const UnionType *other, CompareState &state) const;
   /// Calculate the type-specific hash.
   unsigned _hashImpl() const;
 
@@ -457,14 +416,6 @@ class InferencePlaceholderArrayType
     return element_;
   }
 
-  /// Compare two instances of the same TypeKind.
-  int _compareImpl(
-      const InferencePlaceholderArrayType *other,
-      CompareState &state) const;
-  /// Compare two instances of the same TypeKind.
-  bool _equalsImpl(
-      const InferencePlaceholderArrayType *other,
-      CompareState &state) const;
   /// Calculate the type-specific hash.
   unsigned _hashImpl() const;
 };
@@ -482,10 +433,6 @@ class TupleType : public TypeInfo {
     return types_;
   }
 
-  /// Compare two instances of the same TypeKind.
-  int _compareImpl(const TupleType *other, CompareState &state) const;
-  /// Compare two instances of the same TypeKind.
-  bool _equalsImpl(const TupleType *other, CompareState &state) const;
   /// Calculate the type-specific hash.
   unsigned _hashImpl() const;
 
@@ -512,8 +459,6 @@ class StringLiteralType : public TypeInfo {
     return value_;
   }
 
-  int _compareImpl(const StringLiteralType *other, CompareState &state) const;
-  bool _equalsImpl(const StringLiteralType *other, CompareState &state) const;
   unsigned _hashImpl() const;
 
   static bool classof(const TypeInfo *t) {
@@ -537,8 +482,6 @@ class NumberLiteralType : public TypeInfo {
     return value_;
   }
 
-  int _compareImpl(const NumberLiteralType *other, CompareState &state) const;
-  bool _equalsImpl(const NumberLiteralType *other, CompareState &state) const;
   unsigned _hashImpl() const;
 
   static bool classof(const TypeInfo *t) {
@@ -562,8 +505,6 @@ class BooleanLiteralType : public TypeInfo {
     return value_;
   }
 
-  int _compareImpl(const BooleanLiteralType *other, CompareState &state) const;
-  bool _equalsImpl(const BooleanLiteralType *other, CompareState &state) const;
   unsigned _hashImpl() const;
 
   static bool classof(const TypeInfo *t) {
@@ -660,10 +601,6 @@ class ExactObjectType : public TypeInfo {
   /// \return the field index for the given identifier, None if not found.
   hermes::OptValue<size_t> findField(Identifier id) const;
 
-  /// Compare two instances of the same TypeKind.
-  int _compareImpl(const ExactObjectType *other, CompareState &state) const;
-  /// Compare two instances of the same TypeKind.
-  bool _equalsImpl(const ExactObjectType *other, CompareState &state) const;
   /// Calculate the type-specific hash.
   unsigned _hashImpl() const;
 
@@ -760,10 +697,6 @@ class TypedFunctionType : public BaseFunctionType {
     return params_;
   }
 
-  /// Compare two instances of the same TypeKind.
-  int _compareImpl(const TypedFunctionType *other, CompareState &state) const;
-  /// Compare two instances of the same TypeKind.
-  bool _equalsImpl(const TypedFunctionType *other, CompareState &state) const;
   /// Calculate the type-specific hash.
   unsigned _hashImpl() const;
 
@@ -807,10 +740,6 @@ class NativeFunctionType : public BaseFunctionType {
     return signature_;
   }
 
-  /// Compare two instances of the same TypeKind.
-  int _compareImpl(const NativeFunctionType *other, CompareState &state) const;
-  /// Compare two instances of the same TypeKind.
-  bool _equalsImpl(const NativeFunctionType *other, CompareState &state) const;
   /// Calculate the type-specific hash.
   unsigned _hashImpl() const;
 
@@ -824,10 +753,6 @@ class UntypedFunctionType : public BaseFunctionType {
   explicit UntypedFunctionType(bool isAsync, bool isGenerator)
       : BaseFunctionType(TypeKind::UntypedFunction, isAsync, isGenerator) {}
 
-  /// Compare two instances of the same TypeKind.
-  int _compareImpl(const UntypedFunctionType *other, CompareState &state) const;
-  /// Compare two instances of the same TypeKind.
-  bool _equalsImpl(const UntypedFunctionType *other, CompareState &state) const;
   /// Calculate the type-specific hash.
   unsigned _hashImpl() const;
 
@@ -863,14 +788,6 @@ class TypeWithId : public TypeInfo {
     return initialized_;
   }
 
-  /// Compare two instances of the same TypeKind.
-  int _compareImpl(const TypeWithId *other, CompareState &state) const {
-    return id_ < other->id_ ? -1 : id_ == other->id_ ? 0 : 1;
-  }
-  /// Compare two instances of the same TypeKind.
-  int _equalsImpl(const TypeWithId *other, CompareState &state) const {
-    return _compareImpl(other, state) == 0;
-  }
   /// Calculate the type-specific hash.
   unsigned _hashImpl() const;
 
