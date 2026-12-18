@@ -12,10 +12,17 @@
 
 #include "gtest/gtest.h"
 
+#include <array>
 #include <limits>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
+
+#ifdef HERMES_ENABLE_UNICODE_REGEXP_PROPERTY_ESCAPES
+namespace hermes {
+#include "UnicodeData.inc"
+} // namespace hermes
+#endif
 
 using namespace hermes;
 
@@ -200,6 +207,23 @@ TEST(UnicodeTest, ScriptExtensionRangeResets) {
   EXPECT_FALSE(latin.contains(0x4F60));
   EXPECT_TRUE(inverted.contains(0x4F60));
   EXPECT_TRUE(inverted.contains(UNICODE_MAX_VALUE));
+}
+
+TEST(UnicodeTest, PropertyRangeReferenceEndsInsideRun) {
+  const auto uppercase = unicodePropertyRanges("Lu", "");
+  ASSERT_EQ(1u, uppercase.size());
+  auto prefix = uppercase.front();
+
+  // The block starts with a reset and four ranges (ten bytes in total).
+  // Its first run starts at U+0102. Consume just that first singleton.
+  ASSERT_LT(prefix.offset + 11u, sizeof(UNICODE_RANGE_POOL));
+  ASSERT_EQ(0x7F, UNICODE_RANGE_POOL[prefix.offset + 10]);
+  ASSERT_GT(UNICODE_RANGE_POOL[prefix.offset + 11], 1u);
+  prefix.size = 5;
+
+  CodePointSet result;
+  addRangeArrayPoolToBracket(&result, {&prefix, 1}, false);
+  EXPECT_EQ("65-90, 192-214, 216-222, 256-256, 258-258", flatten(result));
 }
 
 #endif
