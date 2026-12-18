@@ -96,7 +96,7 @@ function f4(t) {
 // CHECK-NEXT:        StoreStackInst %33: number, %14: number
 // CHECK-NEXT:        BranchInst %BB2
 // CHECK-NEXT:%BB7:
-// CHECK-NEXT:        StorePropertyLooseInst %22: any, %13: object, %26: number
+// CHECK-NEXT:        DefineOwnPropertyInst %22: any, %13: object, %26: number, true: boolean
 // CHECK-NEXT:        TryEndInst %BB5, %BB8
 // CHECK-NEXT:%BB8:
 // CHECK-NEXT:        BranchInst %BB6
@@ -159,7 +159,7 @@ function f4(t) {
 // CHECK-NEXT:        StoreStackInst %39: number, %31: number
 // CHECK-NEXT:        BranchInst %BB2
 // CHECK-NEXT:%BB11:
-// CHECK-NEXT:        StorePropertyLooseInst %20: any, %30: object, %24: number
+// CHECK-NEXT:        DefineOwnPropertyInst %20: any, %30: object, %24: number, true: boolean
 // CHECK-NEXT:        TryEndInst %BB9, %BB12
 // CHECK-NEXT:%BB12:
 // CHECK-NEXT:        BranchInst %BB10
@@ -253,7 +253,7 @@ function f4(t) {
 // CHECK-NEXT:        StoreStackInst %43: number, %24: number
 // CHECK-NEXT:        BranchInst %BB5
 // CHECK-NEXT:%BB10:
-// CHECK-NEXT:        StorePropertyLooseInst %32: any, %23: object, %36: number
+// CHECK-NEXT:        DefineOwnPropertyInst %32: any, %23: object, %36: number, true: boolean
 // CHECK-NEXT:        TryEndInst %BB8, %BB11
 // CHECK-NEXT:%BB11:
 // CHECK-NEXT:        BranchInst %BB9
@@ -321,7 +321,7 @@ function f4(t) {
 // CHECK-NEXT:        StoreStackInst %44: number, %36: number
 // CHECK-NEXT:        BranchInst %BB2
 // CHECK-NEXT:%BB11:
-// CHECK-NEXT:        StorePropertyLooseInst %25: any, %35: object, %29: number
+// CHECK-NEXT:        DefineOwnPropertyInst %25: any, %35: object, %29: number, true: boolean
 // CHECK-NEXT:        TryEndInst %BB9, %BB12
 // CHECK-NEXT:%BB12:
 // CHECK-NEXT:        BranchInst %BB10

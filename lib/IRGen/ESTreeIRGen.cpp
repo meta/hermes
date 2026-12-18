@@ -1172,7 +1172,8 @@ void ESTreeIRGen::emitRestElement(
   // See section BindingRestElement:...BindingIdentifier, step f and g:
   // https://www.ecma-international.org/ecma-262/9.0/index.html#sec-destructuring-binding-patterns-runtime-semantics-iteratorbindinginitialization
   emitTryWithSharedHandler(handler, [this, stepValue, A, nVal](BasicBlock *) {
-    Builder.createStorePropertyInst(stepValue, A, nVal);
+    Builder.createDefineOwnPropertyInst(
+        stepValue, A, nVal, IRBuilder::PropEnumerable::Yes);
   });
   // ++n;
   auto add = Builder.createBinaryOperatorInst(
