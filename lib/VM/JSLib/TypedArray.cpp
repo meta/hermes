@@ -1612,14 +1612,6 @@ CallResult<HermesValue> typedArrayPrototypeIndexOf(
     return indexOfResult(indexOfMode);
   }
   auto searchElement = args.getArgHandle(0);
-  if (indexOfMode != IndexOfMode::includes && !searchElement->isNumber() &&
-      !searchElement->isBigInt()) {
-    // For "indexOf"/"lastIndexOf", if it's not a number, nothing will match.
-    // However, for "includes", ES2026 23.2.3.16 step 11 uses `SameValueZero`
-    // for comparison. This means that "undefined" can match if the TypedArray
-    // becomes detached while in the loop below.
-    return indexOfResult(indexOfMode);
-  }
   double fromIndex = 0;
   if (args.getArgCount() < 2) {
     // Zero default for forward, end default for backward.
@@ -1636,6 +1628,15 @@ CallResult<HermesValue> typedArrayPrototypeIndexOf(
   // Negative zero case.
   if (fromIndex == 0) {
     fromIndex = 0;
+  }
+  if (indexOfMode != IndexOfMode::includes && !searchElement->isNumber() &&
+      !searchElement->isBigInt()) {
+    // For "indexOf"/"lastIndexOf", if it's not a number, nothing will match,
+    // but fromIndex must still be converted above, since that is observable.
+    // For "includes", ES2026 23.2.3.16 step 11 uses `SameValueZero`
+    // for comparison. This means that "undefined" can match if the TypedArray
+    // becomes detached while in the loop below.
+    return indexOfResult(indexOfMode);
   }
   double k = 0;
   if (indexOfMode == IndexOfMode::lastIndexOf) {
