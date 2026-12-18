@@ -428,6 +428,10 @@ class Debugger {
   /// \return list of loaded scripts that haven't been garbage collected
   std::vector<SourceLocation> getLoadedScripts() const;
 
+  /// \return the source the script \p scriptId was compiled from, or None if
+  /// it is not loaded or was not compiled from source.
+  llvh::Optional<String> getScriptSource(ScriptID scriptId) const;
+
   /// Find the handler for an exception thrown at \p state.
   /// \return llvh::None if no handler is found, else return the state of the
   /// handler and the offset of its frame.

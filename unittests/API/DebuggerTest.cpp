@@ -488,6 +488,41 @@ TEST_F(DebuggerAPITest, RunDoesNotBorrowTransientSourceTest) {
           .asNumber());
 }
 
+TEST_F(DebuggerAPITest, GetScriptSourceTest) {
+  const std::string source = "var sourceTestValue = 1;\n";
+  rt->debugJavaScript(source, "source.js", {});
+
+  std::optional<uint32_t> scriptId;
+  for (const auto &script : rt->getDebugger().getLoadedScripts()) {
+    if (script.fileName == "source.js") {
+      scriptId = script.fileId;
+    }
+  }
+  ASSERT_TRUE(scriptId.has_value());
+
+  EXPECT_EQ(rt->getDebugger().getScriptSource(*scriptId), source);
+  EXPECT_EQ(rt->getDebugger().getScriptSource(9999), std::nullopt);
+}
+
+TEST_F(DebuggerAPITest, GetScriptSourceWithEagerCompilationTest) {
+  std::unique_ptr<HermesRuntime> runtime = makeHermesRuntime(
+      hermes::vm::RuntimeConfig::Builder()
+          .withCompilationMode(
+              hermes::vm::CompilationMode::ForceEagerCompilation)
+          .build());
+  const std::string source = "function f() { return 1; }\nf();\n";
+  runtime->debugJavaScript(source, "eager.js", {});
+
+  std::optional<uint32_t> scriptId;
+  for (const auto &script : runtime->getDebugger().getLoadedScripts()) {
+    if (script.fileName == "eager.js") {
+      scriptId = script.fileId;
+    }
+  }
+  ASSERT_TRUE(scriptId.has_value());
+  EXPECT_EQ(runtime->getDebugger().getScriptSource(*scriptId), source);
+}
+
 TEST_F(DebuggerAPITest, ImplicitAsyncPauseTest) {
   rt->getDebugger().triggerAsyncPause(AsyncPauseKind::Implicit);
   eval("var x = 5;");

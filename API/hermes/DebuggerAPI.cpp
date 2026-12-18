@@ -113,6 +113,12 @@ std::vector<SourceLocation> Debugger::getLoadedScripts() const {
   return impl_->getLoadedScripts();
 }
 
+std::optional<String> Debugger::getScriptSource(ScriptID scriptId) const {
+  if (auto source = impl_->getScriptSource(scriptId))
+    return std::move(*source);
+  return std::nullopt;
+}
+
 StackTrace Debugger::captureStackTrace() const {
   const ::hermes::inst::Inst *ip = vmRuntime_.getCurrentIP();
   if (ip == nullptr) {

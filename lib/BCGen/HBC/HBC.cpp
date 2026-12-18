@@ -466,6 +466,30 @@ SMRange findSMRangeForLine(hbc::BCProvider *baseProvider, uint32_t line) {
       manager.findBufferIdForLoc(F->getSourceRange().Start), line);
 }
 
+llvh::Optional<llvh::StringRef> findSourceText(hbc::BCProvider *baseProvider) {
+  auto *provider = llvh::dyn_cast<BCProviderFromSrc>(baseProvider);
+  if (!provider || !provider->getModule())
+    return llvh::None;
+
+  hbc::BytecodeFunction &globalFunc =
+      provider->getBytecodeModule()->getFunction(
+          provider->getGlobalFunctionIndex());
+  Function *F = globalFunc.getFunctionIR();
+  if (!F)
+    return llvh::None;
+
+  // A local eval compiles into its caller's Context, which then holds more
+  // than one buffer; the global function's location picks this module's.
+  const llvh::MemoryBuffer *buffer =
+      provider->getModule()
+          ->getContext()
+          .getSourceErrorManager()
+          .findBufferForLoc(F->getSourceRange().Start);
+  if (!buffer)
+    return llvh::None;
+  return buffer->getBuffer();
+}
+
 bool coordsInLazyFunction(
     hbc::BCProvider *baseProvider,
     uint32_t funcID,

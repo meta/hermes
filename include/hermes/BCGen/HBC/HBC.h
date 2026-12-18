@@ -202,6 +202,12 @@ SMLoc findSMLocFromCoords(
 ///   none was able to be found.
 SMRange findSMRangeForLine(hbc::BCProvider *provider, uint32_t line);
 
+/// \param provider the BCProvider to lookup in.
+/// \return the source \p provider was compiled from, or None if it does not
+///   keep it: it was loaded from bytecode, or its compilation data was
+///   discarded.
+llvh::Optional<llvh::StringRef> findSourceText(hbc::BCProvider *provider);
+
 /// \pre the BytecodeFunction at funcID is lazy.
 /// \param provider the BCProviderFromSrc owning the BytecodeModule.
 ///   Passed in as BCProvider to avoid BCProviderFromSrc dependencies in

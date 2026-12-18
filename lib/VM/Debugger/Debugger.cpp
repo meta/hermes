@@ -1641,6 +1641,17 @@ auto Debugger::getLoadedScripts() const -> std::vector<SourceLocation> {
   return loadedScripts;
 }
 
+auto Debugger::getScriptSource(ScriptID scriptId) const
+    -> llvh::Optional<String> {
+  for (auto &runtimeModule : runtime_.getRuntimeModules()) {
+    if (runtimeModule.getScriptID() != scriptId)
+      continue;
+    if (auto source = hbc::findSourceText(runtimeModule.getBytecode()))
+      return source->str();
+  }
+  return llvh::None;
+}
+
 auto Debugger::resolveScriptId(
     RuntimeModule *runtimeModule,
     uint32_t filenameId) const -> ScriptID {

@@ -5,6 +5,10 @@
  * LICENSE file in the root directory of this source tree.
  */
 
+#include <charconv>
+#include <optional>
+#include <string>
+
 #include <hermes/Regex/Executor.h>
 #include <hermes/Regex/Regex.h>
 #include <hermes/Regex/RegexTraits.h>
@@ -28,8 +32,7 @@ DebuggerDomainAgent::DebuggerDomainAgent(
     DebuggerDomainCoordinator &debuggerDomainCoordinator,
     SynchronizedOutboundCallback messageCallback,
     std::shared_ptr<RemoteObjectsTable> objTable,
-    DomainState &state,
-    EvaluatedScriptSources &evaluatedScriptSources)
+    DomainState &state)
     : DomainAgent(
           executionContextID,
           std::move(messageCallback),
@@ -37,7 +40,6 @@ DebuggerDomainAgent::DebuggerDomainAgent(
       runtime_(runtime),
       asyncDebugger_(asyncDebugger),
       debuggerDomainCoordinator_(debuggerDomainCoordinator),
-      evaluatedScriptSources_(evaluatedScriptSources),
       state_(state),
       enabled_(false) {
   std::unique_ptr<StateValue> value = state_.getCopy({kBreakpointsKey});
@@ -419,9 +421,16 @@ void DebuggerDomainAgent::getScriptSource(
     return;
   }
 
-  std::shared_ptr<const jsi::StringBuffer> source =
-      evaluatedScriptSources_.find(req.scriptId);
-  if (source == nullptr) {
+  // Script IDs come from the client, so they may not be numbers at all.
+  std::optional<std::string> source;
+  debugger::ScriptID scriptID = 0;
+  const char *end = req.scriptId.data() + req.scriptId.size();
+  auto [parsedEnd, parseError] =
+      std::from_chars(req.scriptId.data(), end, scriptID);
+  if (parseError == std::errc() && parsedEnd == end) {
+    source = runtime_.getDebugger().getScriptSource(scriptID);
+  }
+  if (!source) {
     // Same error as V8 reports for a script it doesn't know about:
     // https://source.chromium.org/chromium/chromium/src/+/main:v8/src/inspector/v8-debugger-agent-impl.cc;l=1288
     sendResponseToClient(
@@ -434,8 +443,7 @@ void DebuggerDomainAgent::getScriptSource(
 
   m::debugger::GetScriptSourceResponse resp;
   resp.id = req.id;
-  resp.scriptSource = std::string(
-      reinterpret_cast<const char *>(source->data()), source->size());
+  resp.scriptSource = std::move(*source);
   sendResponseToClient(resp);
 }
 

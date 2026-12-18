@@ -12,6 +12,7 @@
 #include <hermes/hermes.h>
 #include <cassert>
 #include <memory>
+#include <optional>
 #include <vector>
 
 #include "hermes/Public/DebuggerTypes.h"
@@ -219,6 +220,11 @@ class HERMES_EXPORT Debugger {
   /// \return list of loaded scripts
   std::vector<SourceLocation> getLoadedScripts() const;
 
+  /// \return the source the script \p scriptId was compiled from, or
+  /// std::nullopt if it is not loaded or was not compiled from source (it was
+  /// loaded from bytecode, say).
+  std::optional<String> getScriptSource(ScriptID scriptId) const;
+
   /// Gets the current stack trace.
   /// \return stack trace with call frames if runtime is in the interpreter
   /// loop, otherwise return no call frames
@@ -326,6 +332,7 @@ class HERMES_EXPORT EventObserver {
 #else // !HERMES_ENABLE_DEBUGGER
 
 #include <hermes/hermes.h>
+#include <optional>
 
 #include "hermes/Public/DebuggerTypes.h"
 
@@ -446,6 +453,9 @@ class Debugger {
   };
   std::vector<SourceLocation> getLoadedScripts() const {
     return {};
+  }
+  std::optional<String> getScriptSource(ScriptID scriptId) const {
+    return std::nullopt;
   }
   StackTrace captureStackTrace() const {
     return StackTrace{};

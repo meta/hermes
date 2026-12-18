@@ -60,6 +60,10 @@ SMRange findSMRangeForLine(hbc::BCProvider *baseProvider, uint32_t line) {
   return {};
 }
 
+llvh::Optional<llvh::StringRef> findSourceText(hbc::BCProvider *provider) {
+  return llvh::None;
+}
+
 bool coordsInLazyFunction(
     hbc::BCProvider *baseProvider,
     uint32_t funcID,
