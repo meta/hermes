@@ -1677,9 +1677,8 @@ SHERMES_EXPORT void _sh_prstore_direct(
     uint32_t propIndex,
     SHLegacyValue *value);
 
-/// Store a property into direct storage when both the \p value being stored and
-/// the destination field referred to by \p target and \p propIndex are known to
-/// be of a given type.
+/// Store \p value, which is known to be of the named type, into direct storage
+/// at \p propIndex of \p target, with the write barrier.
 SHERMES_EXPORT void _sh_prstore_direct_bool(
     SHRuntime *shr,
     SHLegacyValue *target,
@@ -1726,7 +1725,10 @@ static inline void _sh_prstore(
 }
 
 /// Store a bool property into direct or indirect storage depending on its
-/// index.
+/// index. \p value is a bool, and the property's old value is known to be a
+/// number, bool, null or undefined (`PrStoreInst`'s `nonPointer`). Without
+/// boxed doubles that is neither a pointer nor a symbol, so the direct store
+/// skips the write barrier.
 static inline void _sh_prstore_bool(
     SHRuntime *shr,
     SHLegacyValue *target,
@@ -1735,8 +1737,13 @@ static inline void _sh_prstore_bool(
   assert(_sh_ljs_is_bool(*value));
   if (propIndex < HERMESVM_DIRECT_PROPERTY_SLOTS) {
 #ifndef HERMESVM_BOXED_DOUBLES
-    ((SHJSObjectAndDirectProps *)_sh_ljs_get_pointer(*target))
-        ->directProps[propIndex] = *value;
+    SHLegacyValue *slot =
+        &((SHJSObjectAndDirectProps *)_sh_ljs_get_pointer(*target))
+             ->directProps[propIndex];
+    assert(
+        !_sh_ljs_is_pointer(*slot) && !_sh_ljs_is_symbol(*slot) &&
+        "missing write barrier: old value is a pointer or a symbol");
+    *slot = *value;
 #else
     _sh_prstore_direct_bool(shr, target, propIndex, value);
 #endif
@@ -1747,7 +1754,10 @@ static inline void _sh_prstore_bool(
 }
 
 /// Store a number property into direct or indirect storage depending on its
-/// index.
+/// index. \p value is a number, and the property's old value is known to be a
+/// number, bool, null or undefined (`PrStoreInst`'s `nonPointer`). Without
+/// boxed doubles that is neither a pointer nor a symbol, so the direct store
+/// skips the write barrier.
 static inline void _sh_prstore_number(
     SHRuntime *shr,
     SHLegacyValue *target,
@@ -1756,8 +1766,13 @@ static inline void _sh_prstore_number(
   assert(_sh_ljs_is_double(*value));
   if (propIndex < HERMESVM_DIRECT_PROPERTY_SLOTS) {
 #ifndef HERMESVM_BOXED_DOUBLES
-    ((SHJSObjectAndDirectProps *)_sh_ljs_get_pointer(*target))
-        ->directProps[propIndex] = *value;
+    SHLegacyValue *slot =
+        &((SHJSObjectAndDirectProps *)_sh_ljs_get_pointer(*target))
+             ->directProps[propIndex];
+    assert(
+        !_sh_ljs_is_pointer(*slot) && !_sh_ljs_is_symbol(*slot) &&
+        "missing write barrier: old value is a pointer or a symbol");
+    *slot = *value;
 #else
     _sh_prstore_direct_number(shr, target, propIndex, value);
 #endif

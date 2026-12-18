@@ -2372,10 +2372,15 @@ class InstrGen {
     os_.indent(2);
     const char *suffix = "";
     Type propType = inst.getStoredValue()->getType();
+    // The barrier-free number and bool helpers need the old value to be a
+    // number, bool, null or undefined (`nonPointer`); under boxed doubles they
+    // keep the barrier themselves.
     if (propType.isNumberType()) {
-      suffix = "_number";
+      if (inst.getNonPointer())
+        suffix = "_number";
     } else if (propType.isBooleanType()) {
-      suffix = "_bool";
+      if (inst.getNonPointer())
+        suffix = "_bool";
     } else if (typeCtx_.isSubsetOf(propType, Type::createObject())) {
       suffix = "_object";
     } else if (propType.isStringType()) {
