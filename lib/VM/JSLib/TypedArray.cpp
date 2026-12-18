@@ -1094,8 +1094,7 @@ CallResult<HermesValue> typedArrayPrototypeByteOffset(
         "%TypedArray%.prototype.byteOffset called on a non-TypedArray");
   }
   return HermesValue::encodeTrustedNumberValue(
-      self->attached(runtime) && self->getLength() != 0 ? self->getByteOffset()
-                                                        : 0);
+      self->attached(runtime) ? self->getByteOffset() : 0);
 }
 
 /// ES6 23.2.3.1

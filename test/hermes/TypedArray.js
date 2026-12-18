@@ -137,6 +137,13 @@ cons.forEach(function(TypedArray) {
 // Check byteOffset
 cons.forEach(function(TypedArray) {
   assert.equal(new TypedArray(new ArrayBuffer(32), 8, 1).byteOffset, 8);
+  // A zero-length view still reports its offset.
+  assert.equal(new TypedArray(new ArrayBuffer(32), 8, 0).byteOffset, 8);
+  assert.equal(new TypedArray(new ArrayBuffer(32), 32).byteOffset, 32);
+  // A detached view reports 0.
+  var detached = new TypedArray(new ArrayBuffer(32), 8, 0);
+  HermesInternal.detachArrayBuffer(detached.buffer);
+  assert.equal(detached.byteOffset, 0);
 });
 
 // Check BYTES_PER_ELEMENT
