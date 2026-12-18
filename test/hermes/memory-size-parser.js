@@ -16,3 +16,11 @@
 // RUN: ! %hermes -O -gc-max-heap=2Miib %s
 // RUN: ! %hermes -O -gc-max-heap=2i %s
 // RUN: ! %hermes -O -gc-max-heap=2Ki %s
+
+// RUN: (! %hermes -O -gc-max-heap=17592186044416G %s 2>&1 ) | %FileCheck --check-prefix=LARGE %s
+// RUN: (! %hermes -O -gc-max-heap=18446744073709551616 %s 2>&1 ) | %FileCheck --check-prefix=LARGE %s
+// LARGE: Memory size is too large
+// RUN: (! %hermes -O -gc-max-heap=-1 %s 2>&1 ) | %FileCheck --check-prefix=INVALID %s
+// RUN: (! %hermes -O -gc-max-heap=-5M %s 2>&1 ) | %FileCheck --check-prefix=INVALID %s
+// RUN: (! %hermes -O "-gc-max-heap= 2M" %s 2>&1 ) | %FileCheck --check-prefix=INVALID %s
+// INVALID: value invalid for file size argument

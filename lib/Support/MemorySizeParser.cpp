@@ -7,6 +7,7 @@
 
 #include "hermes/Support/MemorySizeParser.h"
 
+#include <cerrno>
 #include <cstdint>
 
 namespace hermes::cli {
@@ -37,12 +38,17 @@ bool MemorySizeParser::parse(
   const char *ArgStart = Arg.c_str();
   char *End;
 
-  // Parse integer part, leaving 'End' pointing to the first non-integer char
-  Val.bytes = strtoull(ArgStart, &End, 0);
-
-  if (End == ArgStart) {
+  // strtoull skips leading whitespace and accepts a sign, negating the value
+  // for '-' instead of rejecting it. Require the number to start the argument.
+  if (Arg[0] < '0' || Arg[0] > '9') {
     return O.error("'" + Arg + "' value invalid for file size argument!");
   }
+
+  // Parse integer part, leaving 'End' pointing to the first non-integer char
+  errno = 0;
+  Val.bytes = strtoull(ArgStart, &End, 0);
+  if (errno == ERANGE)
+    return O.error("Memory size is too large: " + Arg);
 
   if (!validateSize(Val.bytes))
     return O.error("Memory size is too large: " + std::to_string(Val.bytes));
@@ -98,20 +104,24 @@ bool MemorySizeParser::parse(
         if (state != SawNum) {
           state = Error;
         } else {
+          uint64_t factor = 1;
           switch (c) {
             case 'g':
             case 'G':
-              Val.bytes *= 1024 * 1024 * 1024;
+              factor = 1024 * 1024 * 1024;
               break;
             case 'm':
             case 'M':
-              Val.bytes *= 1024 * 1024;
+              factor = 1024 * 1024;
               break;
             case 'k':
             case 'K':
-              Val.bytes *= 1024;
+              factor = 1024;
               break;
           }
+          if (Val.bytes > UINT64_MAX / factor)
+            return O.error("Memory size is too large: " + Arg);
+          Val.bytes *= factor;
           state = SawPrefix;
         }
         break;
