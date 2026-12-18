@@ -2193,7 +2193,8 @@ CallResult<bool> instanceOfOperator_RJS(
   lv.instOfHandler = std::move(*instOfHandlerRes);
 
   // 4. If instOfHandler is not undefined, then
-  if (!lv.instOfHandler->isUndefined()) {
+  // (GetMethod in step 2 maps null to undefined.)
+  if (!lv.instOfHandler->isUndefined() && !lv.instOfHandler->isNull()) {
     // 5. Return ToBoolean(Call(instOfHandler, C, «O»)).
     if (!vmisa<Callable>(*lv.instOfHandler)) {
       return runtime.raiseTypeError("instanceof handler must be callable");

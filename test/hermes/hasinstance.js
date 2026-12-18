@@ -25,3 +25,17 @@ print({isC:true} instanceof C);
 print({isC:false} instanceof C);
 // CHECK: 2 false
 // CHECK: false
+
+// A null @@hasInstance is treated like undefined (GetMethod).
+function NullHasInstance() {}
+Object.defineProperty(NullHasInstance, Symbol.hasInstance, {value: null});
+print(new NullHasInstance() instanceof NullHasInstance);
+// CHECK: true
+print({} instanceof NullHasInstance);
+// CHECK: false
+try {
+  ({}) instanceof {[Symbol.hasInstance]: null};
+} catch (e) {
+  print(e.constructor.name);
+}
+// CHECK: TypeError
