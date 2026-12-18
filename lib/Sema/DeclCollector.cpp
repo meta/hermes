@@ -141,7 +141,10 @@ void DeclCollector::visit(ESTree::TSTypeAliasDeclarationNode *node) {
 void DeclCollector::visit(ESTree::FunctionDeclarationNode *node) {
   // Record but don't descend.
   addToCur(node);
-  if (scopeStack_.size() > 1) {
+  // Only plain function declarations are candidates for promotion out of
+  // their scope. Async functions and generators always stay block scoped.
+  // See ES2024 B.3.2.
+  if (scopeStack_.size() > 1 && !node->_async && !node->_generator) {
     scopedFuncDecls_.push_back(node);
   }
 }
