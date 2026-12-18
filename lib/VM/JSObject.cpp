@@ -1792,11 +1792,27 @@ CallResult<bool> JSObject::putNamedWithReceiver_RJS(
       receiverHandle = dyn_vmcast<JSObject>(*receiver);
     }
     if (!receiverHandle) {
+      if (opFlags.getThrowOnError()) {
+        return raiseErrorForSymbolName(
+            runtime,
+            false,
+            "Cannot assign to property '",
+            name,
+            "' of a primitive receiver");
+      }
       return false;
     }
 
     if (getOwnNamedDescriptor(receiverHandle, runtime, name, desc)) {
       if (LLVM_UNLIKELY(desc.flags.accessor || !desc.flags.writable)) {
+        if (opFlags.getThrowOnError()) {
+          return raiseErrorForSymbolName(
+              runtime,
+              false,
+              "Cannot assign to read-only property '",
+              name,
+              "' of the receiver");
+        }
         return false;
       }
 
@@ -1837,6 +1853,17 @@ CallResult<bool> JSObject::putNamedWithReceiver_RJS(
       }
       DefinePropertyFlags dpf;
       if (*descDefinedRes) {
+        if (LLVM_UNLIKELY(desc.flags.accessor || !desc.flags.writable)) {
+          if (opFlags.getThrowOnError()) {
+            return raiseErrorForSymbolName(
+                runtime,
+                false,
+                "Cannot assign to read-only property '",
+                name,
+                "' of the receiver");
+          }
+          return false;
+        }
         dpf.setValue = 1;
       } else {
         dpf = DefinePropertyFlags::getDefaultNewPropertyFlags();
@@ -2123,6 +2150,10 @@ CallResult<bool> JSObject::putComputedWithReceiver_RJS(
       receiverHandle = dyn_vmcast<JSObject>(*receiver);
     }
     if (!receiverHandle) {
+      if (opFlags.getThrowOnError()) {
+        return runtime.raiseTypeErrorForValue(
+            "Cannot assign to property ", lv.key, " of a primitive receiver");
+      }
       return false;
     }
     ComputedPropertyDescriptor existingDesc;
@@ -2135,6 +2166,12 @@ CallResult<bool> JSObject::putComputedWithReceiver_RJS(
     if (*descDefinedRes) {
       if (LLVM_UNLIKELY(
               existingDesc.flags.accessor || !existingDesc.flags.writable)) {
+        if (opFlags.getThrowOnError()) {
+          return runtime.raiseTypeErrorForValue(
+              "Cannot assign to read-only property ",
+              lv.key,
+              " of the receiver");
+        }
         return false;
       }
 
