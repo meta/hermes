@@ -553,6 +553,11 @@ ExecutionStatus Interpreter::caseGetNextPName(
       NamedPropertyDescriptor desc;
       propObj = JSObject::getNamedDescriptorUnsafe(
           obj, runtime, tmpSHV.getSymbol(), desc);
+      // A non-enumerable property hides an enumerable one with the same name
+      // further up the prototype chain.
+      if (propObj && !desc.flags.enumerable && !desc.flags.proxyObject &&
+          !desc.flags.hostObject)
+        propObj = nullptr;
     } else {
       assert(
           (tmpSHV.isNumber() || tmpSHV.isString()) &&
@@ -564,6 +569,9 @@ ExecutionStatus Interpreter::caseGetNextPName(
       if (LLVM_UNLIKELY(status == ExecutionStatus::EXCEPTION)) {
         return ExecutionStatus::EXCEPTION;
       }
+      if (propObj && !desc.flags.enumerable && !desc.flags.proxyObject &&
+          !desc.flags.hostObject)
+        propObj = nullptr;
     }
     if (LLVM_LIKELY(propObj))
       break;

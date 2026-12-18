@@ -2381,6 +2381,11 @@ extern "C" SHLegacyValue _sh_ljs_get_next_pname_rjs(
         NamedPropertyDescriptor desc;
         lv.propObj = JSObject::getNamedDescriptorUnsafe(
             obj, runtime, tmpSHV.getSymbol(), desc);
+        // A non-enumerable property hides an enumerable one with the same
+        // name further up the prototype chain.
+        if (lv.propObj.get() && !desc.flags.enumerable &&
+            !desc.flags.proxyObject && !desc.flags.hostObject)
+          lv.propObj = nullptr;
       } else {
         assert(
             (tmpSHV.isNumber() || tmpSHV.isString()) &&
@@ -2392,6 +2397,9 @@ extern "C" SHLegacyValue _sh_ljs_get_next_pname_rjs(
         if (LLVM_UNLIKELY(status == ExecutionStatus::EXCEPTION)) {
           return ExecutionStatus::EXCEPTION;
         }
+        if (lv.propObj.get() && !desc.flags.enumerable &&
+            !desc.flags.proxyObject && !desc.flags.hostObject)
+          lv.propObj = nullptr;
       }
       if (LLVM_LIKELY(lv.propObj.get()))
         break;
