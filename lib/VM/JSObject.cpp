@@ -1774,7 +1774,8 @@ CallResult<bool> JSObject::putNamedWithReceiver_RJS(
       return false;
     }
 
-    if (*selfHandle == propObj && desc.flags.internalSetter) {
+    if (*selfHandle == propObj && desc.flags.internalSetter &&
+        selfHandle.getHermesValue().getRaw() == receiver->getRaw()) {
       return internalSetter(
           selfHandle, runtime, name, desc, valueHandle, opFlags);
     }
@@ -1820,6 +1821,10 @@ CallResult<bool> JSObject::putNamedWithReceiver_RJS(
           !receiverHandle->isHostObject(runtime) &&
           !receiverHandle->isProxyObject(runtime) &&
           "getOwnNamedDescriptor never sets hostObject or proxyObject flags");
+      if (LLVM_UNLIKELY(desc.flags.internalSetter)) {
+        return internalSetter(
+            receiverHandle, runtime, name, desc, valueHandle, opFlags);
+      }
       auto shv = SmallHermesValue::encodeHermesValue(*valueHandle, runtime);
       setNamedSlotValueUnsafe(*receiverHandle, runtime, desc, shv);
       return true;
@@ -2126,7 +2131,8 @@ CallResult<bool> JSObject::putComputedWithReceiver_RJS(
       return false;
     }
 
-    if (selfHandle == propObj && desc.flags.internalSetter) {
+    if (selfHandle == propObj && desc.flags.internalSetter &&
+        selfHandle.getHermesValue().getRaw() == receiver->getRaw()) {
       LAZY_TO_IDENTIFIER(runtime, lv.key, lv.id);
       return internalSetter(
           selfHandle,
