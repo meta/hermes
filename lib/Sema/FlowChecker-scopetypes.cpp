@@ -81,32 +81,117 @@ class FlowChecker::GenericTypeInstantiation {
       : typeDecl(typeDecl), annotation(annotation), depth(depth) {}
 };
 
+/// \return the number of types nested in \p info, in the order in which
+/// nestedType() returns them: the arms of a union, the elements of a tuple,
+/// the fields of an exact object followed by the key and value of its indexer
+/// if it has one, the return type of a typed function followed by its `this`
+/// type if it has one and its parameters, and the return type of a native
+/// function followed by its parameters. Every other kind has none. An
+/// inference placeholder array has none here: it is transient and takes no
+/// part in loops.
+static size_t numNestedTypes(const TypeInfo *info) {
+  switch (info->getKind()) {
+    case TypeKind::Union:
+      return llvh::cast<UnionType>(info)->getTypes().size();
+    case TypeKind::Tuple:
+      return llvh::cast<TupleType>(info)->getTypes().size();
+    case TypeKind::ExactObject: {
+      auto *obj = llvh::cast<ExactObjectType>(info);
+      return obj->getFields().size() + (obj->hasIndexer() ? 2 : 0);
+    }
+    case TypeKind::TypedFunction: {
+      auto *fn = llvh::cast<TypedFunctionType>(info);
+      return 1 + (fn->getThisParam() ? 1 : 0) + fn->getParams().size();
+    }
+    case TypeKind::NativeFunction:
+      return 1 + llvh::cast<NativeFunctionType>(info)->getParams().size();
+    default:
+      return 0;
+  }
+}
+
+/// \return nested type number \p i of \p info, for \p i less than
+/// numNestedTypes(\p info). The pointer is returned as stored, null included.
+static Type *nestedType(const TypeInfo *info, size_t i) {
+  assert(i < numNestedTypes(info) && "nested type index out of range");
+  switch (info->getKind()) {
+    case TypeKind::Union:
+      return llvh::cast<UnionType>(info)->getTypes()[i];
+    case TypeKind::Tuple:
+      return llvh::cast<TupleType>(info)->getTypes()[i];
+    case TypeKind::ExactObject: {
+      auto *obj = llvh::cast<ExactObjectType>(info);
+      if (i < obj->getFields().size())
+        return obj->getFields()[i].type;
+      return i == obj->getFields().size() ? obj->getIndexer()->keyType
+                                          : obj->getIndexer()->valueType;
+    }
+    case TypeKind::TypedFunction: {
+      auto *fn = llvh::cast<TypedFunctionType>(info);
+      if (i == 0)
+        return fn->getReturnType();
+      const size_t numLeading = 1 + (fn->getThisParam() ? 1 : 0);
+      if (i < numLeading)
+        return fn->getThisParam();
+      return fn->getParams()[i - numLeading].type;
+    }
+    case TypeKind::NativeFunction: {
+      auto *fn = llvh::cast<NativeFunctionType>(info);
+      if (i == 0)
+        return fn->getReturnType();
+      return fn->getParams()[i - 1].type;
+    }
+    default:
+      llvm_unreachable("kind has no nested types");
+  }
+}
+
+/// Finds the looping types reachable from a root type.
+///
+/// The walk is a depth-first traversal of the nested types (see
+/// numNestedTypes()) over an explicit stack, so the depth of the type graph is
+/// bounded only by memory. It visits a type once per path that reaches it, in
+/// the order of the nested types, with no memo across paths. \c visited is the
+/// path from the root to the type being visited.
 class FlowChecker::FindLoopingTypes {
-  /// Visited set for the types so far.
-  /// Use a SetVector so it can be quickly iterated to copy the types into
-  /// loopingTypes set when a looping type is found.
+  /// The types on the current path, from the root down.
+  /// Use a SetVector so it can be quickly iterated to mark the types as
+  /// looping when a looping type is found.
   llvh::SmallSetVector<Type *, 4> visited{};
+  /// For each type on the path, in the same order as \c visited, the index of
+  /// the next nested type to visit.
+  llvh::SmallVector<uint32_t, 4> next{};
 
  public:
   /// Finds looping types reachable from \p type.
   /// Sets the isLooping flag on looping types.
   /// Generics must already be instantiated.
   FindLoopingTypes(Type *type) {
-    isTypeLooping(type);
+    enter(type);
+    while (!next.empty()) {
+      const TypeInfo *info = visited.back()->info;
+      if (next.back() < numNestedTypes(info)) {
+        enter(nestedType(info, next.back()++));
+      } else {
+        visited.pop_back();
+        next.pop_back();
+      }
+    }
   }
 
  private:
-  bool isTypeLooping(Type *type) {
+  /// Visit \p type: the root, or the next nested type of the type at the end
+  /// of the path. If \p type is already on the path, or is already known to be
+  /// looping, mark the whole path looping. Otherwise a GenericType is a fatal
+  /// error, since generics must be instantiated first, and a type with nested
+  /// types is left on the path with none of them visited yet.
+  void enter(Type *type) {
     bool inserted = visited.insert(type);
     if (!inserted) {
       // Found a cycle. Mark all visited types as looping.
-      for (Type *t : visited)
-        t->isLooping = true;
-
-      return true;
+      markPathLooping();
+      return;
     }
-
-    auto popOnExit = llvh::make_scope_exit([this]() { visited.pop_back(); });
 
     if (type->isLooping) {
       // Found a type that's already known to be looping.
@@ -114,120 +199,29 @@ class FlowChecker::FindLoopingTypes {
       // This is necessary because we might have taken another path to end at
       // the known looping type, so we have to insert everything along that
       // second path.
-      for (Type *t : visited)
-        t->isLooping = true;
-
-      return true;
+      markPathLooping();
+      visited.pop_back();
+      return;
     }
 
-    switch (type->info->getKind()) {
-#define _HERMES_SEMA_FLOW_DEFKIND(name)                         \
-  case TypeKind::name:                                          \
-    return isLooping(type, llvh::cast<name##Type>(type->info)); \
-    break;
-      _HERMES_SEMA_FLOW_SINGLETONS _HERMES_SEMA_FLOW_COMPLEX_TYPES
-#undef _HERMES_SEMA_FLOW_DEFKIND
+    if (llvh::isa<GenericType>(type->info))
+      hermes_fatal(
+          "GenericType must be instantiated before checking for loops");
+
+    if (numNestedTypes(type->info) == 0) {
+      // Nothing to do for a type without nested types: singletons, literals,
+      // nominal types, untyped functions and inference placeholders.
+      visited.pop_back();
+      return;
     }
-    llvm_unreachable("all cases handled");
+
+    next.push_back(0);
   }
 
-  bool isLooping(Type *, SingletonType *) {
-    // Nothing to do for singleton types.
-    return false;
-  }
-
-  bool isLooping(Type *type, GenericType *) {
-    hermes_fatal("GenericType must be instantiated before checking for loops");
-  }
-
-  bool isLooping(Type *, InferencePlaceholderArrayType *) {
-    // Inference placeholders are transient and don't participate in loops.
-    return false;
-  }
-
-  bool isLooping(Type *, StringLiteralType *) {
-    // Literals carry no nested types.
-    return false;
-  }
-
-  bool isLooping(Type *, NumberLiteralType *) {
-    // Literals carry no nested types.
-    return false;
-  }
-
-  bool isLooping(Type *, BooleanLiteralType *) {
-    // Literals carry no nested types.
-    return false;
-  }
-
-  bool isLooping(Type *, TypeWithId *type) {
-    // Nominal type. Stop checking for recursion.
-    return false;
-  }
-
-  bool isLooping(Type *, UnionType *type) {
-    bool result = false;
-    for (Type *t : type->getTypes()) {
-      if (isTypeLooping(t)) {
-        // Don't return here, have to run on all the union arms
-        // so that if there's multiple looping arms they get registered.
-        result = true;
-      }
-    }
-    return result;
-  }
-
-  bool isLooping(Type *, TupleType *type) {
-    bool result = false;
-    for (Type *t : type->getTypes()) {
-      if (isTypeLooping(t)) {
-        // Don't return here, have to run on all types so that if there's
-        // multiple looping union arms they get registered.
-        result = true;
-      }
-    }
-    return result;
-  }
-
-  bool isLooping(Type *, ExactObjectType *type) {
-    bool result = false;
-    for (const auto &field : type->getFields()) {
-      if (isTypeLooping(field.type)) {
-        // Don't return here, have to run on all types so that if there's
-        // looping union arms in multiple fields, they get registered.
-        result = true;
-      }
-    }
-    if (const auto &indexer = type->getIndexer()) {
-      result |= isTypeLooping(indexer->keyType);
-      result |= isTypeLooping(indexer->valueType);
-    }
-    return result;
-  }
-
-  bool isLooping(Type *, TypedFunctionType *type) {
-    bool result = false;
-    result |= isTypeLooping(type->getReturnType());
-    if (type->getThisParam()) {
-      result |= isTypeLooping(type->getThisParam());
-    }
-    for (const auto &param : type->getParams()) {
-      result |= isTypeLooping(param.type);
-    }
-    return result;
-  }
-
-  bool isLooping(Type *, NativeFunctionType *type) {
-    bool result = false;
-    result |= isTypeLooping(type->getReturnType());
-    for (const auto &param : type->getParams()) {
-      result |= isTypeLooping(param.type);
-    }
-    return result;
-  }
-
-  bool isLooping(Type *, UntypedFunctionType *type) {
-    return false;
+  /// Mark all the types on the path looping.
+  void markPathLooping() {
+    for (Type *t : visited)
+      t->isLooping = true;
   }
 };
 
@@ -273,7 +267,7 @@ class FlowChecker::DeclareScopeTypes {
   /// Storage for the argument arrays referenced by unresolvedAliasExpansions.
   /// std::deque keeps them from moving.
   std::deque<llvh::SmallVector<Type *, 2>> unresolvedAliasExpansionArgs{};
-  /// A temporary class installed by completeForwardGeneric.
+  /// A temporary class installed by beginForwardGeneric.
   struct TempClass {
     /// Forward generic class instantiations specialized with it as a type
     /// argument. Only top-level arguments are tracked: union, tuple and object
@@ -283,13 +277,85 @@ class FlowChecker::DeclareScopeTypes {
     /// temporary class until syncForwardGenericClassAliasCopies.
     TypeInfo *finalClass = nullptr;
   };
-  /// Temporary classes installed by completeForwardGeneric.
+  /// Temporary classes installed by beginForwardGeneric.
   llvh::DenseMap<TypeInfo *, TempClass> tempClasses{};
   /// Keep track of all forward declarations of classes, so they can be
   /// completed.
   llvh::SmallVector<Type *, 4> forwardClassDecls{};
   /// Keep track of all union types, so they can be canonicalized.
   llvh::SmallSetVector<Type *, 4> forwardUnions{};
+
+  /// The steps of a frame of completeForwardType. A step that pushes a frame
+  /// for a nested type first sets the step at which the pushing frame resumes
+  /// once the pushed frame is gone.
+  enum class CompleteStep : uint8_t {
+    /// Follow an alias of a forward generic class to its source, or put the
+    /// type on the path, and choose how to complete it.
+    Begin,
+    /// The forward generic class source of the alias is complete.
+    AliasSourceDone,
+    /// The target of the alias of an unresolved generic is complete.
+    GenericAliasTargetDone,
+    /// Complete the type arguments of the forward generic, one per visit.
+    GenericArgs,
+    /// The expansion of the generic type alias is complete.
+    GenericExpansionDone,
+    /// The completion of the forward generic is over.
+    GenericDone,
+    /// Continue through the structure of the type's current TypeInfo.
+    Dispatch,
+    /// Complete the arms copied to completeArms, one per visit.
+    Arms,
+    /// The arms of the union are complete: canonicalize it if possible.
+    UnionArmsDone,
+    /// Complete the nested types of a tuple, exact object or typed function,
+    /// one per visit.
+    Nested,
+    /// Take the type off the path and pop the frame.
+    Finish,
+  };
+
+  /// A frame of completeForwardType: one visit of a type, with the state it
+  /// keeps across the visits of nested types.
+  struct CompleteFrame {
+    /// The type being completed.
+    Type *type;
+    /// The forward generic class source of the alias, for AliasSourceDone.
+    Type *source = nullptr;
+    /// The TypeInfo whose nested types Nested completes, read at Dispatch.
+    TypeInfo *info = nullptr;
+    /// The index in completeArms of the first arm that Arms completes.
+    uint32_t armsBegin = 0;
+    /// The index of the next arm, type argument or nested type to complete.
+    uint32_t next = 0;
+    /// The step to run when the frame is next at the top of the stack.
+    CompleteStep step = CompleteStep::Begin;
+    /// The step that follows Arms.
+    CompleteStep afterArms = CompleteStep::Finish;
+    /// Whether the type was inserted into completeVisited.
+    bool inVisited = false;
+    /// Whether the forward generic is a generic class, not a type alias.
+    bool isGenericClass = false;
+    /// Whether all the type arguments of the forward generic have a concrete
+    /// TypeInfo.
+    bool argsResolved = true;
+    /// Whether the frame incremented aliasExpansionDepth.
+    bool expanding = false;
+  };
+  /// The frames of completeForwardType, innermost last.
+  llvh::SmallVector<CompleteFrame, 8> completeFrames{};
+  /// The path of completeForwardType: the types of the frames that inserted
+  /// them, outermost first.
+  llvh::SetVector<Type *> completeVisited{};
+  /// Copies of the union arms that frames complete in Arms, since a nested
+  /// frame may canonicalize a union in place. The arms of a frame follow those
+  /// of the frames below it.
+  llvh::SmallVector<Type *, 8> completeArms{};
+  /// Copies of the instantiations of the frames completing a forward generic,
+  /// innermost last, since nested frames may add to
+  /// forwardGenericInstantiations and move its elements.
+  llvh::SmallVector<FlowChecker::GenericTypeInstantiation, 2>
+      completeGenerics{};
 
   /// Function types with rest params, to validate rest type is Array<T>
   /// after generic resolution.
@@ -817,20 +883,15 @@ class FlowChecker::DeclareScopeTypes {
     while (unionIdx < forwardUnions.size() ||
            genericIdx < forwardGenericInstantiations.size()) {
       // Now simplify and canonicalize as many union arms as possible.
-      for (size_t e = forwardUnions.size(); unionIdx < e; ++unionIdx) {
-        Type *type = forwardUnions[unionIdx];
-        llvh::SetVector<Type *> visited{};
-        completeForwardType(type, visited);
-      }
+      for (size_t e = forwardUnions.size(); unionIdx < e; ++unionIdx)
+        completeForwardType(forwardUnions[unionIdx]);
       // Now simplify and canonicalize the foward generics.
       for (size_t e = forwardGenericInstantiations.size(); genericIdx < e;
            ++genericIdx) {
         // forwardGenericInstantiations may expand so we can't store the
         // iterator.
-        auto &[type, generic] =
-            *(forwardGenericInstantiations.begin() + genericIdx);
-        llvh::SetVector<Type *> visited{};
-        completeForwardType(type, visited);
+        completeForwardType(
+            (forwardGenericInstantiations.begin() + genericIdx)->first);
       }
     }
     // Earlier aliases may still contain a generic placeholder copied from an
@@ -920,84 +981,165 @@ class FlowChecker::DeclareScopeTypes {
     }
   }
 
-  /// Complete the forward declaration of the given \p type,
-  /// replacing its \c info field with the resolved type.
-  /// Must be the both the entry point of the DFS and the recursive step,
-  /// because it handles push/pop of the visited set.
-  void completeForwardType(Type *type, llvh::SetVector<Type *> &visited) {
+  /// Complete the forward declaration of \p root and of the types reachable
+  /// from it: replace their \c info fields with the resolved types, expand
+  /// forward generics, mark looping types and canonicalize forward unions
+  /// where possible.
+  ///
+  /// The walk is a recursive depth-first traversal run on a work stack. Each
+  /// frame in completeFrames is one visit of a type, and its step is where the
+  /// visit resumes once the visit it pushed for a nested type is done.
+  /// completeVisited is the path from the root: the types that frames on the
+  /// stack inserted, outermost first. Visiting a type that is on the path, or
+  /// that is known to be looping, marks every type on the path looping.
+  void completeForwardType(Type *root) {
+    assert(
+        completeFrames.empty() && completeVisited.empty() &&
+        completeArms.empty() && completeGenerics.empty() &&
+        "completeForwardType is not reentrant");
+    completeFrames.push_back({root});
+    while (!completeFrames.empty()) {
+      // Pushing a frame invalidates f, so a step that pushes one sets the
+      // fields of f first and ends with the push.
+      CompleteFrame &f = completeFrames.back();
+      switch (f.step) {
+        case CompleteStep::Begin:
+          beginForwardType(f);
+          break;
+        case CompleteStep::AliasSourceDone:
+          syncForwardGenericClassAlias(f.type, f.source);
+          f.step = CompleteStep::Finish;
+          break;
+        case CompleteStep::GenericAliasTargetDone:
+          populateTypeAlias(f.type);
+          startResolvedAliasArms(f, CompleteStep::Finish);
+          break;
+        case CompleteStep::GenericArgs: {
+          const FlowChecker::GenericTypeInstantiation &generic =
+              completeGenerics.back();
+          // The argument just completed may still be resolving further up the
+          // DFS.
+          if (f.next > 0 && isUnresolved(generic.typeArgTypes[f.next - 1])) {
+            // A generic class needs concrete arguments, so a later DFS that
+            // reaches it completes it.
+            if (f.isGenericClass) {
+              f.step = CompleteStep::GenericDone;
+              break;
+            }
+            // A generic alias only needs them to memoize the expansion.
+            f.argsResolved = false;
+          }
+          if (f.next < generic.typeArgTypes.size()) {
+            Type *arg = generic.typeArgTypes[f.next++];
+            completeFrames.push_back({arg});
+          } else {
+            specializeForwardGeneric(f);
+          }
+          break;
+        }
+        case CompleteStep::GenericExpansionDone:
+          // Second pass: in a chain like type A<X> = X; type B<Y> = A<Y>; ...
+          // B<C>, "resolved" was still a forward GenericType during the first
+          // pass. Its frame set its final info, so re-run to propagate it up.
+          if (llvh::isa<GenericType>(f.type->info))
+            populateTypeAlias(f.type);
+          startResolvedAliasArms(f, CompleteStep::GenericDone);
+          break;
+        case CompleteStep::GenericDone:
+          if (f.expanding) {
+            --aliasExpansionDepth;
+            f.expanding = false;
+          }
+          completeGenerics.pop_back();
+          f.step = CompleteStep::Dispatch;
+          break;
+        case CompleteStep::Dispatch:
+          dispatchForwardType(f);
+          break;
+        case CompleteStep::Arms:
+          if (f.armsBegin + f.next < completeArms.size()) {
+            Type *arm = completeArms[f.armsBegin + f.next++];
+            completeFrames.push_back({arm});
+          } else {
+            completeArms.resize(f.armsBegin);
+            f.step = f.afterArms;
+          }
+          break;
+        case CompleteStep::UnionArmsDone: {
+          // It's possible that the info of the type was modified by a nested
+          // frame, so recheck it.
+          // Canonicalize if necessary.
+          // An arm may still be in progress further up the DFS. Then this
+          // union is canonicalized by a later DFS that reaches it, e.g. from
+          // its own forwardUnions entry.
+          auto *unionType = llvh::dyn_cast<UnionType>(f.type->info);
+          if (unionType && llvh::none_of(unionType->getTypes(), isUnresolved))
+            canonicalizeUnionType(f.type, unionType);
+          finishDispatch(f);
+          break;
+        }
+        case CompleteStep::Nested:
+          if (f.next < numNestedTypes(f.info)) {
+            Type *nested = nestedType(f.info, f.next++);
+            completeFrames.push_back({nested});
+          } else {
+            finishDispatch(f);
+          }
+          break;
+        case CompleteStep::Finish:
+          if (f.inVisited) {
+            completeVisited.pop_back();
+            LLVM_DEBUG(
+                llvh::dbgs()
+                << "Returning to depth " << completeVisited.size() << '\n');
+          }
+          completeFrames.pop_back();
+          break;
+      }
+    }
+  }
+
+  /// Run the Begin step of \p f: follow an alias of a forward generic class to
+  /// its source, or put the type on the path and check for a cycle, then
+  /// complete an alias of an unresolved generic through its target, or start
+  /// completing a forward generic, or go on to the structure of the type.
+  void beginForwardType(CompleteFrame &f) {
+    Type *type = f.type;
     LLVM_DEBUG(
         llvh::dbgs() << "Completing forward type: " << type << " "
                      << type->info->getKindName() << " at depth "
-                     << visited.size() << '\n');
+                     << completeVisited.size() << '\n');
 
     if (Type *source = getForwardGenericClassAliasSource(type)) {
-      completeForwardType(source, visited);
-      syncForwardGenericClassAlias(type, source);
+      f.source = source;
+      f.step = CompleteStep::AliasSourceDone;
+      completeFrames.push_back({source});
       return;
     }
 
     // Check for looping types and mark them.
-    bool inserted = visited.insert(type);
+    bool inserted = completeVisited.insert(type);
     if (!inserted || type->isLooping) {
-      for (Type *t : visited)
+      for (Type *t : completeVisited)
         t->isLooping = true;
     }
 
     if (!inserted) {
-      // Already attempting to complete this type,
-      // but hit a cycle on this branch of the DFS.
-      LLVM_DEBUG(
-          llvh::dbgs() << "Found a cycle while completing forward type: "
-                       << type << "\n");
-
-      // First check to see if we should report an error,
-      // which we must if it's just a cycle of unions/aliases/generics
-      // which don't have a real type to eventually complete to.
-      for (auto *t : llvh::reverse(visited)) {
-        // A generic alias is inconclusive until expansion. If it resolves to a
-        // union, checkResolvedGenericAliasCycle rechecks its arms.
-        if (!llvh::isa<UnionType>(t->info)) {
-          break;
-        }
-        if (t == type) {
-          // Managed to enumerate the whole cycle without finding a real type,
-          // so this is an error.
-          outer.sm_.error(
-              type->node->getSourceRange(),
-              "ft: type contains a circular reference to itself");
-          type->info = outer.flowContext_.getAnyInfo();
-          return;
-        }
-      }
-
-      // Don't canonicalize a union here: its frame may not have visited all of
-      // its arms yet. The frame canonicalizes it on the way back, and generics
-      // that need it are completed by a later DFS that reaches them.
-
-      LLVM_DEBUG(
-          llvh::dbgs() << "Completed cyclic forward type: " << type << " "
-                       << type->info->getKindName() << '\n');
-
-      // Early return because the rest of the function assumes we've inserted
-      // into visited and attempts to pop from visited as a result.
+      checkForwardTypeCycle(type);
+      f.step = CompleteStep::Finish;
       return;
     }
 
-    // Remove the most recent visited element when going back up.
-    auto popOnExit = llvh::make_scope_exit([&visited]() {
-      visited.pop_back();
-      LLVM_DEBUG(
-          llvh::dbgs() << "Returning to depth " << visited.size() << '\n');
-    });
+    // Finish removes the type from the path.
+    f.inVisited = true;
 
     // An alias of an unresolved generic completes through its target. It is
     // never a separate instantiation, so cycles through it reach the target.
     auto aliasIt = typeAliasResolutions.find(type);
     if (aliasIt != typeAliasResolutions.end() &&
         llvh::isa<GenericType>(type->info)) {
-      completeForwardType(aliasIt->second, visited);
-      populateTypeAlias(type);
-      checkResolvedGenericAliasCycle(type, visited);
+      f.step = CompleteStep::GenericAliasTargetDone;
+      completeFrames.push_back({aliasIt->second});
       return;
     }
 
@@ -1009,77 +1151,100 @@ class FlowChecker::DeclareScopeTypes {
       assert(
           forwardGenericInstantiations.count(type) &&
           "type must have a forward generic instantiation");
-      completeForwardGeneric(type, visited);
-    }
-
-    // The generic was resolved to a more useful type we may have to follow.
-    // Now we must continue through any structural types,
-    // because they can have loops and may contain information needed to
-    // complete the initial type.
-    // Unions are special because we may have to canonicalize.
-    // Otherwise, we just continue through any structural types.
-
-    if (auto *unionType = llvh::dyn_cast<UnionType>(type->info)) {
-      // Forward unions must be checked for loops and canonicalized if possible.
-      completeForwardUnion(type, unionType, visited);
-    } else if (auto *tuple = llvh::dyn_cast<TupleType>(type->info)) {
-      for (Type *t : tuple->getTypes())
-        completeForwardType(t, visited);
-    } else if (auto *obj = llvh::dyn_cast<ExactObjectType>(type->info)) {
-      for (auto &field : obj->getFields())
-        completeForwardType(field.type, visited);
-      if (const auto &indexer = obj->getIndexer()) {
-        completeForwardType(indexer->keyType, visited);
-        completeForwardType(indexer->valueType, visited);
-      }
-    } else if (auto *ftype = llvh::dyn_cast<TypedFunctionType>(type->info)) {
-      completeForwardType(ftype->getReturnType(), visited);
-      if (ftype->getThisParam())
-        completeForwardType(ftype->getThisParam(), visited);
-      for (auto &param : ftype->getParams())
-        completeForwardType(param.type, visited);
-    }
-
-    LLVM_DEBUG(
-        llvh::dbgs() << "Completed forward type: " << type << " "
-                     << type->info->getKindName() << '\n');
-  }
-
-  /// DFS through unions starting at \p type so they get canonicalized in the
-  /// right order when possible.
-  /// After this function completes, the \c info field of \p type will contain
-  /// either a UnionType with canonicalized arms or a single type (if everything
-  /// has been deduplicated).
-  /// Mutually recursive with completeForwardType and completeForwardGeneric.
-  void completeForwardUnion(
-      Type *type,
-      UnionType *unionType,
-      llvh::SetVector<Type *> &visited) {
-    assert(unionType && "Expected a union");
-    assert(type->info == unionType && "wrong unionType");
-    if (unionType->getNumNonLoopingTypes() >= 0) {
-      // Already been completed.
+      beginForwardGeneric(f);
       return;
     }
 
-    // Complete all arms of the union before attempting to canonicalize.
-    // Copy the arms, since a recursive call may canonicalize this union.
-    llvh::SmallVector<Type *, 4> arms(
-        unionType->getTypes().begin(), unionType->getTypes().end());
-    for (Type *unionArm : arms) {
-      completeForwardType(unionArm, visited);
+    f.step = CompleteStep::Dispatch;
+  }
+
+  /// Handle a visit of \p type that found it already on the path: a cycle on
+  /// this branch of the DFS. If the cycle has only unions, which have no real
+  /// type to complete to, report an error and complete \p type to 'any'.
+  void checkForwardTypeCycle(Type *type) {
+    LLVM_DEBUG(
+        llvh::dbgs() << "Found a cycle while completing forward type: " << type
+                     << "\n");
+
+    // First check to see if we should report an error,
+    // which we must if it's just a cycle of unions/aliases/generics
+    // which don't have a real type to eventually complete to.
+    for (auto *t : llvh::reverse(completeVisited)) {
+      // A generic alias is inconclusive until expansion. If it resolves to a
+      // union, startResolvedAliasArms rechecks its arms.
+      if (!llvh::isa<UnionType>(t->info)) {
+        break;
+      }
+      if (t == type) {
+        // Managed to enumerate the whole cycle without finding a real type,
+        // so this is an error.
+        outer.sm_.error(
+            type->node->getSourceRange(),
+            "ft: type contains a circular reference to itself");
+        type->info = outer.flowContext_.getAnyInfo();
+        return;
+      }
     }
 
-    // It's possible that the info of the type was modified in a recursive call,
-    // so recheck it.
-    // Canonicalize if necessary.
-    // An arm may still be in progress further up the DFS. Then this union is
-    // canonicalized by a later DFS that reaches it, e.g. from its own
-    // forwardUnions entry.
-    unionType = llvh::dyn_cast<UnionType>(type->info);
-    if (unionType && llvh::none_of(unionType->getTypes(), isUnresolved)) {
-      canonicalizeUnionType(type, unionType);
+    // Don't canonicalize a union here: its frame may not have visited all of
+    // its arms yet. The frame canonicalizes it on the way back, and generics
+    // that need it are completed by a later DFS that reaches them.
+
+    LLVM_DEBUG(
+        llvh::dbgs() << "Completed cyclic forward type: " << type << " "
+                     << type->info->getKindName() << '\n');
+  }
+
+  /// Run the Dispatch step of \p f, after any forward generic has been
+  /// completed: continue through the structure of the current TypeInfo of the
+  /// type, because it can have loops and may contain information needed to
+  /// complete the root.
+  /// Unions are special because they may have to be canonicalized. Tuples,
+  /// exact objects and typed functions continue through their nested types.
+  /// Other types have nothing to complete.
+  void dispatchForwardType(CompleteFrame &f) {
+    TypeInfo *info = f.type->info;
+    if (auto *unionType = llvh::dyn_cast<UnionType>(info)) {
+      // Forward unions must be checked for loops and canonicalized if
+      // possible.
+      if (unionType->getNumNonLoopingTypes() >= 0) {
+        // Already been completed.
+        finishDispatch(f);
+        return;
+      }
+      // Complete all arms of the union before attempting to canonicalize.
+      startArms(f, unionType, CompleteStep::UnionArmsDone);
+      return;
     }
+    if (llvh::isa<TupleType>(info) || llvh::isa<ExactObjectType>(info) ||
+        llvh::isa<TypedFunctionType>(info)) {
+      f.info = info;
+      f.next = 0;
+      f.step = CompleteStep::Nested;
+      return;
+    }
+    finishDispatch(f);
+  }
+
+  /// The walk of the structure of the type of \p f is done: log that the type
+  /// is complete and set \p f to Finish.
+  void finishDispatch(CompleteFrame &f) {
+    LLVM_DEBUG(
+        llvh::dbgs() << "Completed forward type: " << f.type << " "
+                     << f.type->info->getKindName() << '\n');
+    f.step = CompleteStep::Finish;
+  }
+
+  /// Set \p f to complete the arms of \p unionType in the Arms step, then to
+  /// run \p after. The arms are copied to completeArms, since a nested frame
+  /// may canonicalize the union in place.
+  void startArms(CompleteFrame &f, UnionType *unionType, CompleteStep after) {
+    f.armsBegin = completeArms.size();
+    completeArms.append(
+        unionType->getTypes().begin(), unionType->getTypes().end());
+    f.next = 0;
+    f.afterArms = after;
+    f.step = CompleteStep::Arms;
   }
 
   /// \return whether \p type is an unexpanded generic or a union that isn't
@@ -1137,39 +1302,42 @@ class FlowChecker::DeclareScopeTypes {
     }
   }
 
-  /// Check for a cycle hidden by an expanded generic alias in a union.
-  void checkResolvedGenericAliasCycle(
-      Type *type,
-      llvh::SetVector<Type *> &visited) {
-    auto *unionType = llvh::dyn_cast<UnionType>(type->info);
-    if (!unionType)
-      return;
-
-    // Copy the arms, since a recursive call may canonicalize this union.
-    llvh::SmallVector<Type *, 4> arms(
-        unionType->getTypes().begin(), unionType->getTypes().end());
-    for (Type *arm : arms)
-      completeForwardType(arm, visited);
+  /// Set \p f to complete the arms of its type, if it is a union, in the Arms
+  /// step, then to run \p after; otherwise set it to run \p after. Completing
+  /// the arms finds a cycle hidden by an expanded generic alias in a union.
+  void startResolvedAliasArms(CompleteFrame &f, CompleteStep after) {
+    if (auto *unionType = llvh::dyn_cast<UnionType>(f.type->info))
+      startArms(f, unionType, after);
+    else
+      f.step = after;
   }
 
-  /// DFS step for forward-declared generic.
-  /// Specializes forward-declared generics when necessary, and when this step
-  /// completes, \p type will have a TypeInfo that is a real ClassType (no
-  /// longer Generic).
-  /// Mutually recursive with completeForwardType and completeForwardUnion.
-  void completeForwardGeneric(Type *type, llvh::SetVector<Type *> &visited) {
-    // Copy because of potential reallocation in the loop during recursive
-    // discovery of new forwardGenericInstantiations.
-    const GenericTypeInstantiation generic =
+  /// Start completing the forward generic that is the type of \p f.
+  /// Completing it specializes it when necessary, and then its TypeInfo is a
+  /// real type, no longer Generic. Push a copy of its instantiation on
+  /// completeGenerics, since nested frames may add to
+  /// forwardGenericInstantiations and move it, install a temporary class for a
+  /// generic class, and set \p f to complete the type arguments in
+  /// GenericArgs. A forward generic with nothing left to complete goes on to
+  /// Dispatch.
+  void beginForwardGeneric(CompleteFrame &f) {
+    Type *type = f.type;
+    const FlowChecker::GenericTypeInstantiation &instantiation =
         forwardGenericInstantiations.at(type);
-    TypeDecl *typeDecl = generic.typeDecl;
+    TypeDecl *typeDecl = instantiation.typeDecl;
     assert(!typeDecl->type && "typeDecl must be generic");
 
     bool isGenericClass = typeDecl->genericClassDecl;
     if (!llvh::isa<GenericType>(type->info) &&
-        (!isGenericClass ||
-         forwardGenericInstantiations.at(type).classSpecialization))
+        (!isGenericClass || instantiation.classSpecialization)) {
+      f.step = CompleteStep::Dispatch;
       return;
+    }
+
+    completeGenerics.push_back(instantiation);
+    const FlowChecker::GenericTypeInstantiation &generic =
+        completeGenerics.back();
+    f.isGenericClass = isGenericClass;
 
     if (isGenericClass && llvh::isa<GenericType>(type->info)) {
       // Install a temporary nominal type before completing arguments so
@@ -1178,30 +1346,32 @@ class FlowChecker::DeclareScopeTypes {
       // deduplicated.
       //
       // This is NOT necessarily the deduplicated class specialization yet.
-      // The same forward Type gets fixed up below after
+      // specializeForwardGeneric fixes up the same forward Type after
       // specializeGenericWithParsedTypes uses the completed argument TypeInfos.
       type->info = outer.flowContext_.createClass(
           typeDecl->genericClassDecl->name, generic.typeArgTypes);
       tempClasses.try_emplace(type->info);
     }
 
-    // Whether all type arguments have a concrete TypeInfo.
-    bool argsResolved = true;
-    for (Type *arg : generic.typeArgTypes) {
-      completeForwardType(arg, visited);
+    f.argsResolved = true;
+    f.next = 0;
+    f.step = CompleteStep::GenericArgs;
+  }
 
-      // An argument may still be resolving further up the DFS.
-      if (isUnresolved(arg)) {
-        // A generic class needs concrete arguments, so a later DFS that
-        // reaches it completes it.
-        if (isGenericClass)
-          return;
-        // A generic alias only needs them to memoize the expansion.
-        argsResolved = false;
-      }
-    }
+  /// Finish completing the forward generic that is the type of \p f, whose
+  /// type arguments have been completed: expand a generic type alias, or
+  /// specialize a generic class. The instantiation is the copy at the end of
+  /// completeGenerics. Set \p f to complete the expansion and then go to
+  /// GenericExpansionDone, or to complete the arms of a cached expansion, or
+  /// to GenericDone.
+  void specializeForwardGeneric(CompleteFrame &f) {
+    Type *type = f.type;
+    // Nothing called here touches completeGenerics.
+    const FlowChecker::GenericTypeInstantiation &generic =
+        completeGenerics.back();
+    TypeDecl *typeDecl = generic.typeDecl;
 
-    if (!isGenericClass) {
+    if (!f.isGenericClass) {
       // No genericClassDecl, this is a generic type alias.
       auto *aliasNode = llvh::cast<ESTree::TypeAliasNode>(typeDecl->astNode);
       GenericInfo<Type> &genericInfo =
@@ -1221,7 +1391,7 @@ class FlowChecker::DeclareScopeTypes {
       LLVM_DEBUG(llvh::dbgs() << ">\n");
 
       Type *cached = nullptr;
-      if (argsResolved) {
+      if (f.argsResolved) {
         cached = genericInfo.getSpecialization(typeArgs);
       } else {
         auto it = unresolvedAliasExpansions.find(
@@ -1237,7 +1407,7 @@ class FlowChecker::DeclareScopeTypes {
                          << "\n");
         typeAliasResolutions[type] = resolved;
         populateTypeAlias(type);
-        checkResolvedGenericAliasCycle(type, visited);
+        startResolvedAliasArms(f, CompleteStep::GenericDone);
         return;
       }
 
@@ -1254,11 +1424,12 @@ class FlowChecker::DeclareScopeTypes {
           aliasExpansionLimitHit = true;
         }
         type->info = outer.flowContext_.getAnyInfo();
+        f.step = CompleteStep::GenericDone;
         return;
       }
       ++aliasExpansionDepth;
-      auto restoreDepth =
-          llvh::make_scope_exit([this]() { --aliasExpansionDepth; });
+      // GenericDone decrements it.
+      f.expanding = true;
 
       // This is not a generic class, it's a generic type alias.
       // Specialize it with the provided arguments by resolving the type.
@@ -1292,6 +1463,7 @@ class FlowChecker::DeclareScopeTypes {
         if (!populated) {
           LLVM_DEBUG(llvh::dbgs() << "Failed to bind type parameters\n");
           type->info = outer.flowContext_.getAnyInfo();
+          f.step = CompleteStep::GenericDone;
           return;
         }
 
@@ -1307,11 +1479,12 @@ class FlowChecker::DeclareScopeTypes {
         // This prevents trying to specialize "any" to multiple resolutions.
         if (errorsBefore != outer.sm_.getErrorCount()) {
           type->info = outer.flowContext_.getAnyInfo();
+          f.step = CompleteStep::GenericDone;
           return;
         }
       }
 
-      if (argsResolved) {
+      if (f.argsResolved) {
         (void)genericInfo.addSpecialization(
             outer, std::move(typeArgs), resolved);
       } else {
@@ -1328,17 +1501,12 @@ class FlowChecker::DeclareScopeTypes {
 
       // First pass: copy any concrete info from "resolved" into type->info
       // before completing it. For cyclic aliases where completing "resolved"
-      // recurses into "type", a concrete type->info stops the cycle scan from
-      // wrongly reporting a circular reference.
+      // reaches "type", a concrete type->info stops the cycle scan from
+      // wrongly reporting a circular reference. GenericExpansionDone runs the
+      // second pass.
       populateTypeAlias(type);
-      completeForwardType(resolved, visited);
-
-      // Second pass: in a chain like type A<X> = X; type B<Y> = A<Y>; ... B<C>,
-      // "resolved" was still a forward GenericType during the first pass.
-      // completeForwardType set its final info, so re-run to propagate it up.
-      if (llvh::isa<GenericType>(type->info))
-        populateTypeAlias(type);
-      checkResolvedGenericAliasCycle(type, visited);
+      f.step = CompleteStep::GenericExpansionDone;
+      completeFrames.push_back({resolved});
       return;
     }
 
@@ -1359,6 +1527,7 @@ class FlowChecker::DeclareScopeTypes {
         typeDecl->genericClassDecl->scope);
     if (!newDecl) {
       type->info = outer.flowContext_.getAnyInfo();
+      f.step = CompleteStep::GenericDone;
       return;
     }
 
@@ -1371,6 +1540,7 @@ class FlowChecker::DeclareScopeTypes {
           generic.annotation->getSourceRange(),
           "ft: type contains a circular reference to itself");
       type->info = outer.flowContext_.getAnyInfo();
+      f.step = CompleteStep::GenericDone;
       return;
     }
     Type *classType =
@@ -1378,6 +1548,7 @@ class FlowChecker::DeclareScopeTypes {
     TypeInfo *tempClass = type->info;
     type->info = classType->info;
     finalizeTempClass(tempClass, classType->info);
+    f.step = CompleteStep::GenericDone;
   }
 
   /// Record that \p tempClass was replaced by \p finalClass.
