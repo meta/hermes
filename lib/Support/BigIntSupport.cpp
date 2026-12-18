@@ -479,13 +479,15 @@ OperationStatus toDouble(double &dst, ImmutableBigIntRef src) {
 }
 
 namespace {
-/// ES5.1 7.2
-/// Copied from Operations.h to preserve layering.
-static inline bool isWhiteSpaceChar(char16_t c) {
+/// StrWhiteSpaceChar: WhiteSpace or LineTerminator. Combines
+/// isWhiteSpaceChar and isLineTerminatorChar from Operations.h, to preserve
+/// layering.
+static inline bool isStrWhiteSpaceChar(char16_t c) {
   return c == u'\u0009' || c == u'\u000B' || c == u'\u000C' || c == u'\u0020' ||
       c == u'\u00A0' || c == u'\uFEFF' || c == u'\u1680' ||
       (c >= u'\u2000' && c <= u'\u200A') || c == u'\u202F' || c == u'\u205F' ||
-      c == u'\u3000';
+      c == u'\u3000' || c == u'\u000A' || c == u'\u000D' || c == u'\u2028' ||
+      c == u'\u2029';
 }
 
 template <typename ConcreteParser>
@@ -768,11 +770,11 @@ class StringIntegerLiteralParser : public BigIntLiteralParsingToolBox<
 
     // StringIntegerLiterals may have leading/trailing whitespaces; skip them
     // now.
-    while (this->it_ < this->end_ && isWhiteSpaceChar(*this->it_)) {
+    while (this->it_ < this->end_ && isStrWhiteSpaceChar(*this->it_)) {
       ++this->it_;
     }
 
-    while (this->it_ < this->end_ && isWhiteSpaceChar(*(this->end_ - 1))) {
+    while (this->it_ < this->end_ && isStrWhiteSpaceChar(*(this->end_ - 1))) {
       --this->end_;
     }
   }

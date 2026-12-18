@@ -47,3 +47,17 @@ print(typeAndValue(BigInt('-1234567890123456789012345678901234567890123456789012
 
 print(exceptionName(() => BigInt("invalid bigint literal")));
 // CHECK-NEXT: SyntaxError
+
+// Line terminators are StrWhiteSpace and are trimmed like other whitespace.
+print(typeAndValue(BigInt('\n5\r  ')));
+// CHECK-NEXT: bigint 5
+print(typeAndValue(BigInt('\r\n-12 ')));
+// CHECK-NEXT: bigint -12
+print(exceptionName(() => BigInt('1\n2')));
+// CHECK-NEXT: SyntaxError
+print(typeAndValue(BigInt('\u20287\u2029')));
+// CHECK-NEXT: bigint 7
+print(typeAndValue(BigInt('\n ')));
+// CHECK-NEXT: bigint 0
+print('\n5' > 0n, 5n == '5\n', ' 5' == 5n);
+// CHECK-NEXT: true true true
