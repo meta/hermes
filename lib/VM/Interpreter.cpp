@@ -2253,7 +2253,8 @@ tailCall:
       }
     DefineOwnByIndex: {
       lv.tmp = HermesValue::encodeTrustedNumberValue(idVal);
-      CAPTURE_IP(
+      CAPTURE_IP_ASSIGN(
+          auto defineRes,
           JSObject::defineOwnComputedPrimitive(
               Handle<JSObject>::vmcast(&O1REG(DefineOwnByIndex)),
               runtime,
@@ -2262,6 +2263,8 @@ tailCall:
               Handle<>(&O2REG(DefineOwnByIndex)),
               PropOpFlags().plusThrowOnError()));
       lv.tmp.clear();
+      if (LLVM_UNLIKELY(defineRes == ExecutionStatus::EXCEPTION))
+        goto exception;
       ip = nextIP;
       DISPATCH;
     }
