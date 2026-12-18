@@ -3590,7 +3590,8 @@ void ESTreeIRGen::genLogicalExpressionBranch(
   if (opStr == "&&") {
     genExpressionBranch(logical->_left, block, onFalse, onNullish);
   } else if (opStr == "||") {
-    genExpressionBranch(logical->_left, onTrue, block, onNullish);
+    // A nullish left operand is falsy, so it continues to the right operand.
+    genExpressionBranch(logical->_left, onTrue, block, nullptr);
   } else {
     assert(opStr == "??" && "invalid logical operator");
     genExpressionBranch(logical->_left, onTrue, onFalse, block);

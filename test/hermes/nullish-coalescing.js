@@ -80,3 +80,11 @@ print((false || undefined) ?? true ? 1 : 2);
 // CHECK-NEXT: 1
 print((false || undefined) ?? false ? 1 : 2);
 // CHECK-NEXT: 2
+print((undefined || true) ?? false ? 1 : 2);
+// CHECK-NEXT: 1
+print((null || false) ?? true ? 1 : 2);
+// CHECK-NEXT: 2
+var sideEffect = '';
+if ((null || (sideEffect += 'b', undefined)) ?? (sideEffect += 'c', true))
+  print('taken', sideEffect);
+// CHECK-NEXT: taken bc
