@@ -2187,9 +2187,10 @@ static uint32_t shiftResultSizeImpl(
     ImmutableBigIntRef lhs,
     uint32_t shiftAmnt) {
   uint32_t extraDigits = 0;
-  if (shiftOp == ShiftOpIs::Left) {
+  if (shiftOp == ShiftOpIs::Left && lhs.numDigits != 0) {
     // left shifts will preppend zero digits to the bigint, thus the result
-    // should have extra bits (when compared to lhs)
+    // should have extra bits (when compared to lhs). Shifting 0n yields 0n
+    // for any shift amount, so it needs no extra digits.
     extraDigits = numDigitsForSizeInBits(shiftAmnt);
   }
 
@@ -2227,7 +2228,7 @@ static std::tuple<uint32_t, bool> getShiftAmountAndSign(
   // return value when shiftAmnt is outsize
   // [MinNegativeShiftAmountInBits, MaxPositiveShiftAmountInBits].
   const BigIntDigitType reallyLargeShiftAmount =
-      numDigitsForSizeInBytes(MaxPositiveShiftAmountInBits + 1);
+      MaxPositiveShiftAmountInBits + 1;
 
   const bool shiftAmntIsNeg = isNegative(shiftAmnt);
 

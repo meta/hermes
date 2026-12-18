@@ -71,3 +71,11 @@ print(typeAndValue(BigInt("0x8000000000000000") >> BigInt(1)));
 
 print(typeAndValue((-BigInt("0x8000000000000000")) >> BigInt(1)));
 // CHECK-NEXT: bigint -4000000000000000
+
+// Shift amounts beyond the BigInt size limit shift out every bit.
+print(typeAndValue((1n << 9000n) >> 70000n));
+// CHECK-NEXT: bigint 0
+print(typeAndValue(-(1n << 9000n) >> 70000n));
+// CHECK-NEXT: bigint -1
+print(typeAndValue(0n >> -70000n));
+// CHECK-NEXT: bigint 0

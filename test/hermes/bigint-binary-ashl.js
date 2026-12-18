@@ -64,3 +64,15 @@ print(typeAndValue(BigInt(1) << BigInt(4 * 64 + 32)))
 function numberPlusBigInt() {
   return (1+(BigInt(2)<<BigInt(1)));
 }
+
+// Shift amounts beyond the BigInt size limit.
+print(exceptionName(() => 1n << 70000n));
+// CHECK-NEXT: RangeError
+print(exceptionName(() => 1n >> -70000n));
+// CHECK-NEXT: RangeError
+print(typeAndValue(0n << 70000n));
+// CHECK-NEXT: bigint 0
+print(typeAndValue(5n << -70000n));
+// CHECK-NEXT: bigint 0
+print(typeAndValue(-5n << -70000n));
+// CHECK-NEXT: bigint -1
