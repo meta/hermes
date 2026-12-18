@@ -13,6 +13,10 @@ using namespace hermes;
 
 namespace {
 
+TEST(Base64Test, DecodeEmpty) {
+  EXPECT_EQ(base64Decode("").getValue(), "");
+}
+
 TEST(Base64Test, DecodePadded) {
   EXPECT_EQ(base64Decode("YQ==").getValue(), "a");
   EXPECT_EQ(base64Decode("YWI=").getValue(), "ab");
@@ -53,6 +57,8 @@ TEST(DataURLTst, ParseDataURL) {
   EXPECT_EQ(
       parseJSONBase64DataURL("data:application/json;base64,YQ==").getValue(),
       "a");
+  EXPECT_EQ(
+      parseJSONBase64DataURL("data:application/json;base64,").getValue(), "");
 
   // Invalid data
   EXPECT_EQ(

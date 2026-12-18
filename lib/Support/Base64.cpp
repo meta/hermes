@@ -21,6 +21,8 @@ static constexpr unsigned char decMap[128] = {
 
 llvh::Optional<std::string> base64Decode(llvh::StringRef input) {
   size_t inputLen = input.size();
+  if (inputLen == 0)
+    return std::string();
 
   // Approximate output length.
   // Every four Ascii are converted back to 3 bytes.
