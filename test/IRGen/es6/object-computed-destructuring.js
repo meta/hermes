@@ -39,24 +39,29 @@ var {} = x;
 // CHECK-NEXT:  %15 = CallBuiltinInst (:any) [HermesBuiltin.copyDataProperties]: number, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, %14: object, %9: any, %12: object
 // CHECK-NEXT:        StorePropertyLooseInst %15: any, globalObject: object, "rest": string
 // CHECK-NEXT:  %17 = TryLoadGlobalPropertyInst (:any) globalObject: object, "x": string
-// CHECK-NEXT:  %18 = TryLoadGlobalPropertyInst (:any) globalObject: object, "foo": string
-// CHECK-NEXT:  %19 = CallInst (:any) %18: any, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined
-// CHECK-NEXT:  %20 = LoadPropertyInst (:any) %17: any, %19: any
-// CHECK-NEXT:        StorePropertyLooseInst %20: any, globalObject: object, "b": string
-// CHECK-NEXT:  %22 = LoadPropertyInst (:any) %17: any, "c": string
-// CHECK-NEXT:        StorePropertyLooseInst %22: any, globalObject: object, "d": string
-// CHECK-NEXT:  %24 = AllocObjectLiteralInst (:object) null: null
-// CHECK-NEXT:        DefineOwnPropertyInst 0: number, %24: object, "c": string, true: boolean
-// CHECK-NEXT:        StorePropertyLooseInst 0: number, %24: object, %19: any
-// CHECK-NEXT:  %27 = AllocObjectLiteralInst (:object) empty: any
-// CHECK-NEXT:  %28 = CallBuiltinInst (:any) [HermesBuiltin.copyDataProperties]: number, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, %27: object, %17: any, %24: object
-// CHECK-NEXT:        StorePropertyLooseInst %28: any, globalObject: object, "rest": string
-// CHECK-NEXT:  %30 = TryLoadGlobalPropertyInst (:any) globalObject: object, "x": string
-// CHECK-NEXT:  %31 = BinaryEqualInst (:any) %30: any, null: null
-// CHECK-NEXT:        CondBranchInst %31: any, %BB1, %BB2
+// CHECK-NEXT:  %18 = BinaryEqualInst (:any) %17: any, null: null
+// CHECK-NEXT:        CondBranchInst %18: any, %BB1, %BB2
 // CHECK-NEXT:%BB1:
 // CHECK-NEXT:        ThrowTypeErrorInst "Cannot destructure 'undefined' or 'null'.": string
 // CHECK-NEXT:%BB2:
-// CHECK-NEXT:  %34 = LoadStackInst (:any) %4: any
-// CHECK-NEXT:        ReturnInst %34: any
+// CHECK-NEXT:  %21 = TryLoadGlobalPropertyInst (:any) globalObject: object, "foo": string
+// CHECK-NEXT:  %22 = CallInst (:any) %21: any, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined
+// CHECK-NEXT:  %23 = LoadPropertyInst (:any) %17: any, %22: any
+// CHECK-NEXT:        StorePropertyLooseInst %23: any, globalObject: object, "b": string
+// CHECK-NEXT:  %25 = LoadPropertyInst (:any) %17: any, "c": string
+// CHECK-NEXT:        StorePropertyLooseInst %25: any, globalObject: object, "d": string
+// CHECK-NEXT:  %27 = AllocObjectLiteralInst (:object) null: null
+// CHECK-NEXT:        DefineOwnPropertyInst 0: number, %27: object, "c": string, true: boolean
+// CHECK-NEXT:        StorePropertyLooseInst 0: number, %27: object, %22: any
+// CHECK-NEXT:  %30 = AllocObjectLiteralInst (:object) empty: any
+// CHECK-NEXT:  %31 = CallBuiltinInst (:any) [HermesBuiltin.copyDataProperties]: number, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, %30: object, %17: any, %27: object
+// CHECK-NEXT:        StorePropertyLooseInst %31: any, globalObject: object, "rest": string
+// CHECK-NEXT:  %33 = TryLoadGlobalPropertyInst (:any) globalObject: object, "x": string
+// CHECK-NEXT:  %34 = BinaryEqualInst (:any) %33: any, null: null
+// CHECK-NEXT:        CondBranchInst %34: any, %BB3, %BB4
+// CHECK-NEXT:%BB3:
+// CHECK-NEXT:        ThrowTypeErrorInst "Cannot destructure 'undefined' or 'null'.": string
+// CHECK-NEXT:%BB4:
+// CHECK-NEXT:  %37 = LoadStackInst (:any) %4: any
+// CHECK-NEXT:        ReturnInst %37: any
 // CHECK-NEXT:function_end

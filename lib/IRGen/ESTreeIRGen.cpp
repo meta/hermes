@@ -1208,14 +1208,29 @@ void ESTreeIRGen::emitDestructuringObject(
   // Keep track of which keys have been destructured.
   llvh::SmallVector<Value *, 4> excludedItems{};
 
-  if (target->_properties.empty() ||
-      llvh::isa<ESTree::RestElementNode>(target->_properties.front())) {
-    // ES10.0 13.3.3.5
-    // 1. Perform ? RequireObjectCoercible(value).
+  // ES10.0 13.3.3.5
+  // 1. Perform ? RequireObjectCoercible(value).
+  // Loading the first property throws for undefined or null, so the explicit
+  // check is only needed when nothing is loaded ({} or {...rest}), or when
+  // evaluating the first property's key or target runs code before the load.
+  bool needsCoercibleCheck = target->_properties.empty() ||
+      llvh::isa<ESTree::RestElementNode>(target->_properties.front());
+  if (!needsCoercibleCheck) {
+    auto *first = cast<ESTree::PropertyNode>(&target->_properties.front());
+    ESTree::Node *firstTarget = first->_value;
+    if (auto *assign =
+            llvh::dyn_cast<ESTree::AssignmentPatternNode>(firstTarget)) {
+      firstTarget = assign->_left;
+    }
+    bool keyHasEffects = first->_computed &&
+        !llvh::isa<ESTree::StringLiteralNode>(first->_key) &&
+        !llvh::isa<ESTree::NumericLiteralNode>(first->_key);
+    bool targetHasEffects = !llvh::isa<ESTree::IdentifierNode>(firstTarget) &&
+        !llvh::isa<ESTree::PatternNode>(firstTarget);
+    needsCoercibleCheck = keyHasEffects || targetHasEffects;
+  }
 
-    // The extremely unlikely case that the user is attempting to destructure
-    // into {} or {...rest}. Any other object destructuring will fail upon
-    // attempting to retrieve a real property from `source`.
+  if (needsCoercibleCheck) {
     // We must check that the source can be destructured,
     // and the only time this will throw is if source is undefined or null.
     auto *throwBB = Builder.createBasicBlock(Builder.getFunction());
