@@ -117,11 +117,33 @@ lengthOptions.concat(numericOptions).forEach(element => print(new Intl.DateTimeF
 
 numericOptions.forEach(element => print(new Intl.DateTimeFormat('ja-JP', {hour: element, minute: element}).format(date)));
 // CHECK-NEXT: 3:45
-// CHECK-NEXT: 3:45
+// CHECK-NEXT: 03:45
 
 numericOptions.forEach(element => print(new Intl.DateTimeFormat('ja-JP', {hour: element, minute: element, hourCycle: "h12"}).format(date)));
 // CHECK-NEXT: 午前3:45
-// CHECK-NEXT: 午前3:45
+// CHECK-NEXT: 午前03:45
+
+// The requested hour cycle wins over the locale's hour letter, and 2-digit
+// hours keep their leading zero.
+const midnight = new Date(Date.UTC(2020, 0, 2, 0, 5));
+print(new Intl.DateTimeFormat('ja-JP', {hour: 'numeric', minute: 'numeric', hourCycle: 'h12'}).format(midnight));
+// CHECK-NEXT: 午前12:05
+print(new Intl.DateTimeFormat('ja-JP-u-hc-h12', {hour: 'numeric', minute: 'numeric'}).format(midnight));
+// CHECK-NEXT: 午前12:05
+print(new Intl.DateTimeFormat('en-US', {hour: 'numeric', minute: '2-digit', hourCycle: 'h11'}).format(midnight));
+// CHECK-NEXT: 0:05{{.+}}AM
+print(new Intl.DateTimeFormat('en-US', {hour: 'numeric', minute: '2-digit', hourCycle: 'h24'}).format(midnight));
+// CHECK-NEXT: 24:05
+print(new Intl.DateTimeFormat('ja-JP', {hour: 'numeric', minute: 'numeric', hourCycle: 'h24'}).format(midnight));
+// CHECK-NEXT: 24:05
+print(new Intl.DateTimeFormat('en-US', {hour: 'numeric', minute: '2-digit', hour12: false}).format(midnight));
+// CHECK-NEXT: 00:05
+// Quoted literal text in the pattern is left alone.
+print(new Intl.DateTimeFormat('de-DE', {hour: '2-digit'}).format(date));
+// CHECK-NEXT: 03 Uhr
+numericOptions.forEach(element => print(new Intl.DateTimeFormat('en-US', {hour: element}).format(date)));
+// CHECK-NEXT: 3{{.+}}AM
+// CHECK-NEXT: 03{{.+}}AM
 
 var timeZoneNameOptions = [
   'short',

@@ -1331,6 +1331,9 @@ class DateTimeFormatApple : public DateTimeFormat {
   // "h24" start with hour 1 and go up to 12 and 24. [[HourCycle]] is only used
   // when [[Hour]] is not undefined.
   std::optional<std::u16string> hourCycle_;
+  /// Whether hourCycle_ was requested with the hourCycle option or the hc
+  /// locale extension, rather than derived from hour12 or the locale.
+  bool explicitHourCycle_ = false;
   // [[DateStyle]], [[TimeStyle]] are each either undefined, or a String value
   // with values "full", "long", "medium", or "short".
   std::optional<std::u16string> dateStyle_;
@@ -1656,6 +1659,7 @@ vm::ExecutionStatus DateTimeFormatApple::initialize(
     auto hcDefault = getDefaultHourCycle(nsLocale);
     // b. Let hc be dateTimeFormat.[[HourCycle]].
     auto hc = hourCycle_;
+    explicitHourCycle_ = hc.has_value() && !hour12.has_value();
     // c. If hc is null, then
     if (!hc.has_value())
       // i. Set hc to hcDefault.
@@ -1755,6 +1759,48 @@ Options DateTimeFormatApple::resolvedOptions() noexcept {
 
 Options DateTimeFormat::resolvedOptions() noexcept {
   return static_cast<DateTimeFormatApple *>(this)->resolvedOptions();
+}
+
+/// Rewrite the hour fields of the date format pattern \p pattern to use
+/// \p letter, the pattern letter for the requested hour cycle (0 to keep the
+/// locale's), and if \p twoDigit, a width of two.
+/// setLocalizedDateFormatFromTemplate applies the locale's preferred hour
+/// letter and width, which need not be the requested ones. A field is only
+/// changed within its 12- or 24-hour family, because switching families would
+/// also need the day period added or removed. Quoted literal text is left
+/// alone.
+static NSString *
+adjustHourFields(NSString *pattern, unichar letter, bool twoDigit) {
+  auto is12Hour = [](unichar c) { return c == u'h' || c == u'K'; };
+  auto is24Hour = [](unichar c) { return c == u'H' || c == u'k'; };
+  NSMutableString *result = [NSMutableString string];
+  bool inQuote = false;
+  NSUInteger len = pattern.length;
+  for (NSUInteger i = 0; i < len;) {
+    unichar c = [pattern characterAtIndex:i];
+    if (c == u'\'') {
+      inQuote = !inQuote;
+      [result appendFormat:@"%C", c];
+      ++i;
+      continue;
+    }
+    if (inQuote || !(is12Hour(c) || is24Hour(c))) {
+      [result appendFormat:@"%C", c];
+      ++i;
+      continue;
+    }
+    NSUInteger run = 1;
+    while (i + run < len && [pattern characterAtIndex:i + run] == c)
+      ++run;
+    unichar out =
+        (is12Hour(c) && is12Hour(letter)) || (is24Hour(c) && is24Hour(letter))
+        ? letter
+        : c;
+    for (NSUInteger j = 0, n = twoDigit ? 2 : run; j < n; ++j)
+      [result appendFormat:@"%C", out];
+    i += run;
+  }
+  return result;
 }
 
 void DateTimeFormatApple::initializeNSDateFormatter(
@@ -1956,6 +2002,23 @@ void DateTimeFormatApple::initializeNSDateFormatter(
   // empty
   if (customFormattedDate.length > 0) {
     [nsDateFormatter_ setLocalizedDateFormatFromTemplate:customFormattedDate];
+    // Only an explicitly requested hour cycle overrides the locale's hour
+    // letter: hour12 maps to h11/h24 by the older spec rules, which would
+    // print "24:05" for en-US with hour12: false.
+    if (hour_.has_value()) {
+      unichar letter = 0;
+      if (explicitHourCycle_ && hourCycle_.has_value()) {
+        letter = *hourCycle_ == u"h11" ? u'K'
+            : *hourCycle_ == u"h12"    ? u'h'
+            : *hourCycle_ == u"h24"    ? u'k'
+                                       : u'H';
+      }
+      bool twoDigit = *hour_ == kTwoDigit;
+      if (letter || twoDigit) {
+        nsDateFormatter_.dateFormat =
+            adjustHourFields(nsDateFormatter_.dateFormat, letter, twoDigit);
+      }
+    }
   } else {
     nsDateFormatter_.dateStyle = NSDateFormatterShortStyle;
   }
