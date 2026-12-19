@@ -41,18 +41,20 @@ struct CDPBreakpointDescription : public StateValue {
     value->column = column;
     value->condition = condition;
     value->url = url;
+    value->urlRegex = urlRegex;
     return value;
   }
 
   /// Determines whether this breakpoint can be persisted across sessions
   bool persistable() const {
     // Only persist breakpoints that can apply to future scripts (i.e.
-    // breakpoints set on a set of files specified by script URL, not
-    // breakpoints set on an exact, session-specific script ID).
-    return url.has_value();
+    // breakpoints set on a set of files specified by script URL or URL regex,
+    // not breakpoints set on an exact, session-specific script ID).
+    return url.has_value() || urlRegex.has_value();
   }
 
   std::optional<std::string> url;
+  std::optional<std::string> urlRegex;
   long long line;
   std::optional<long long> column;
   std::optional<std::string> condition;
@@ -69,6 +71,9 @@ struct CDPBreakpoint {
 
   // Registered breakpoints in Hermes
   std::vector<HermesBreakpoint> hermesBreakpoints;
+
+  // Regex bytecode compiled from description.urlRegex
+  std::optional<std::vector<uint8_t>> compiledUrlRegex;
 };
 
 struct HermesBreakpointLocation {
@@ -141,9 +146,13 @@ class DebuggerDomainAgent : public DomainAgent {
   /// sessions but disallows it within a single session.
   void setBreakpoint(const m::debugger::SetBreakpointRequest &req);
   /// @cdp Debugger.setBreakpointByUrl creates a CDP breakpoint that may apply
-  /// to multiple scripts (identified by URL), and survives reloads. A
-  /// `condition` equal to an empty string is treated the same as an omitted
-  /// condition (= unconditional breakpoint).
+  /// to multiple scripts (identified by `url`, or by a `urlRegex` searched for
+  /// in each script URL), and survives reloads. Exactly one of `url` and
+  /// `urlRegex` must be specified, and `scriptHash` is not supported. A
+  /// `urlRegex` that is not a valid regex is an error, where V8 creates a
+  /// breakpoint that applies to no script. A `condition` equal to an empty
+  /// string is treated the same as an omitted condition (= unconditional
+  /// breakpoint).
   /// Hermes allows multiple breakpoints to be set at the same location,
   /// even in the same CDP session. For comparison, V8 allows it from different
   /// sessions but disallows it within a single session.
