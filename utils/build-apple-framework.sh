@@ -101,8 +101,16 @@ function get_deployment_target {
 function build_host_hermesc {
   echo "Building hermesc"
   pushd "$HERMES_PATH" > /dev/null || exit 1
-    cmake -S . -B build_host_hermesc -DJSI_DIR="$JSI_PATH" -DCMAKE_BUILD_TYPE=Release
-    cmake --build ./build_host_hermesc --target hermesc -j "${NUM_CORES}"
+    # clang reads these from the environment and would target that platform
+    # instead of the host. XROS_DEPLOYMENT_TARGET is set for the visionOS
+    # slices.
+    (
+      unset XROS_DEPLOYMENT_TARGET IPHONEOS_DEPLOYMENT_TARGET \
+        TVOS_DEPLOYMENT_TARGET WATCHOS_DEPLOYMENT_TARGET \
+        DRIVERKIT_DEPLOYMENT_TARGET
+      cmake -S . -B build_host_hermesc -DJSI_DIR="$JSI_PATH" -DCMAKE_BUILD_TYPE=Release &&
+        cmake --build ./build_host_hermesc --target hermesc -j "${NUM_CORES}"
+    ) || exit 1
   popd > /dev/null || exit 1
 }
 
