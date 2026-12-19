@@ -829,16 +829,22 @@ class ESTreeIRGen {
   void genLegacyClassDeclaration(ESTree::ClassDeclarationNode *node);
 
   /// Generate IR for a legacy class expression. This just forwards into
-  /// genLegacyClassLike.
+  /// genLegacyClassLike. If \p computedName is non-null, it is a property key
+  /// value used to set the class constructor's name before class elements and
+  /// static initializers are evaluated.
   Value *genLegacyClassExpression(
       ESTree::ClassExpressionNode *node,
-      Identifier nameHint);
+      Identifier nameHint,
+      Value *computedName = nullptr);
 
   /// Generate IR for legacy classes or declarations. This iterates through the
-  /// entire class body and processes each class element.
+  /// entire class body and processes each class element. If \p computedName is
+  /// non-null, it is a property key value used to set the class constructor's
+  /// name before class elements and static initializers are evaluated.
   CreateClassInst *genLegacyClassLike(
       ESTree::ClassLikeNode *classNode,
-      Identifier nameHint);
+      Identifier nameHint,
+      Value *computedName = nullptr);
 
   /// Generate IR for a direct call to super.
   Value *genLegacyDirectSuper(ESTree::CallExpressionNode *call);
