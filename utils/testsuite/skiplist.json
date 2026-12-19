@@ -4231,7 +4231,6 @@
     "Intl.NumberFormat-v3",
     "Intl.DurationFormat",
     "arraybuffer-transfer",
-    "Array.fromAsync",
     "json-parse-with-source",
     "explicit-resource-management",
     "immutable-arraybuffer",
