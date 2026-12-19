@@ -2291,15 +2291,16 @@ class Module : public Value {
   /// The (JS) module factory function for the (hermes) module.
   llvh::DenseSet<Function *> jsModuleFactoryFunctions_;
 
-  struct HashRawStrings {
-    std::size_t operator()(const RawStringList &rawStrings) const {
-      return llvh::hash_combine_range(rawStrings.begin(), rawStrings.end());
-    }
-  };
+  /// The raw strings of each tagged template site, indexed by the site's
+  /// template object ID.
+  std::deque<RawStringList> templateObjects_;
 
-  /// A map from a list of raw strings from a template literal to its unique id.
-  std::unordered_map<RawStringList, uint32_t, HashRawStrings>
-      templateObjectIDMap_;
+  /// The template object ID of each tagged template site, keyed by the start
+  /// of its template literal in the source. IRGen emits some code more than
+  /// once (loop tests, finally blocks), and every copy of a site must share
+  /// its ID. This relies on source buffers living as long as the Module, so
+  /// that no two sites share an address.
+  llvh::DenseMap<const char *, uint32_t> templateObjectIDBySite_;
 
   /// Set to true when lowerIR has been called on this Module.
   bool isLowered_{false};
@@ -2559,10 +2560,16 @@ class Module : public Value {
   /// should not be used for iteration, only for checking membership.
   llvh::DenseSet<Function *> getFunctionsInSegment(uint32_t segment);
 
+  /// Get the template object ID of a tagged template site, allocating it the
+  /// first time. Each site has its own template object, even if its strings
+  /// match another site's.
+  /// \param site the start of the site's template literal; if invalid, a new
+  ///   ID is allocated.
   /// \param rawStrings a list of raw strings from a template literal
   /// \return (rawStrings, id) where rawStrings is the stored string list,
-  ///   and the id is the newly allocated template object ID.
+  ///   and the id is the site's template object ID.
   std::pair<llvh::ArrayRef<LiteralString *>, uint32_t> emplaceTemplateObject(
+      SMLoc site,
       RawStringList &&rawStrings);
 
   bool isLowered() const {

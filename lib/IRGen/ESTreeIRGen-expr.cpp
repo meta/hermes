@@ -3714,11 +3714,11 @@ Value *ESTreeIRGen::genTaggedTemplateExpr(
     rawStringsForMap.push_back(Builder.getLiteralString(element->_raw->str()));
   }
 
-  // Retrieve template object ID.
+  // Allocate the template object ID of this site.
   // rawStringsForMap is moved, rawStrings is a reference to the same array now
-  // that it lives in the map.
-  auto [rawStrings, templateObjID] =
-      Mod->emplaceTemplateObject(std::move(rawStringsForMap));
+  // that it lives in the module.
+  auto [rawStrings, templateObjID] = Mod->emplaceTemplateObject(
+      templateLit->getStartLoc(), std::move(rawStringsForMap));
 
   // If the cooked strings are not the same as raw strings, append them to
   // argument list.

@@ -207,7 +207,7 @@ function helloWorld() {
 // CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS8: any, %0: environment
 // CHECK-NEXT:  %2 = CreateFunctionInst (:untypedFunction) %1: environment, %VS8: any, %func(): functionCode(untyped)
 // CHECK-NEXT:       StoreFrameInst %1: environment, %2: untypedFunction, [%VS8.func]: any
-// CHECK-NEXT:  %4 = GetTemplateObjectInst (:any) 5: number, true: boolean, "hello world!": string
+// CHECK-NEXT:  %4 = GetTemplateObjectInst (:any) 6: number, true: boolean, "hello world!": string
 // CHECK-NEXT:  %5 = LoadFrameInst (:any) %1: environment, [%VS8.func]: any
 // CHECK-NEXT:  %6 = CallInst (:any) %5: any, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined
 // CHECK-NEXT:  %7 = CallInst (:any) %6: any, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, %4: any
@@ -222,7 +222,7 @@ function helloWorld() {
 // CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS9: any, %0: environment
 // CHECK-NEXT:  %2 = LoadParamInst (:any) %x: any
 // CHECK-NEXT:       StoreFrameInst %1: environment, %2: any, [%VS9.x]: any
-// CHECK-NEXT:  %4 = GetTemplateObjectInst (:any) 3: number, true: boolean, "hello world": string, "!!!": string
+// CHECK-NEXT:  %4 = GetTemplateObjectInst (:any) 7: number, true: boolean, "hello world": string, "!!!": string
 // CHECK-NEXT:  %5 = LoadFrameInst (:any) %1: environment, [%VS9.x]: any
 // CHECK-NEXT:  %6 = BinaryAddInst (:any) 1: number, %5: any
 // CHECK-NEXT:  %7 = LoadPropertyInst (:any) globalObject: object, "dummy": string
@@ -236,7 +236,7 @@ function helloWorld() {
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
 // CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS10: any, %0: environment
-// CHECK-NEXT:  %2 = GetTemplateObjectInst (:any) 3: number, true: boolean, "hello world": string, "!!!": string
+// CHECK-NEXT:  %2 = GetTemplateObjectInst (:any) 8: number, true: boolean, "hello world": string, "!!!": string
 // CHECK-NEXT:  %3 = LoadPropertyInst (:any) globalObject: object, "dummy": string
 // CHECK-NEXT:  %4 = CallInst (:any) %3: any, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, %2: any, 7: number
 // CHECK-NEXT:       ReturnInst %4: any
@@ -248,7 +248,7 @@ function helloWorld() {
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
 // CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS11: any, %0: environment
-// CHECK-NEXT:  %2 = GetTemplateObjectInst (:any) 6: number, true: boolean, "hello": string, " world!!!": string
+// CHECK-NEXT:  %2 = GetTemplateObjectInst (:any) 9: number, true: boolean, "hello": string, " world!!!": string
 // CHECK-NEXT:  %3 = LoadPropertyInst (:any) globalObject: object, "dummy": string
 // CHECK-NEXT:  %4 = CallInst (:any) %3: any, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, %2: any, 0: number
 // CHECK-NEXT:       ReturnInst %4: any

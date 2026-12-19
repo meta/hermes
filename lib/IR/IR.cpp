@@ -865,14 +865,17 @@ llvh::DenseSet<Function *> Module::getFunctionsInSegment(uint32_t segment) {
 }
 
 std::pair<llvh::ArrayRef<LiteralString *>, uint32_t>
-Module::emplaceTemplateObject(RawStringList &&rawStrings) {
-  // Try inserting into the map with a dummy value.
-  auto res = templateObjectIDMap_.emplace(std::move(rawStrings), 0);
-  if (res.second) {
-    // Insertion succeeded. Overwrite the value with the correct id.
-    res.first->second = templateObjectIDMap_.size() - 1;
+Module::emplaceTemplateObject(SMLoc site, RawStringList &&rawStrings) {
+  if (site.isValid()) {
+    auto it = templateObjectIDBySite_.find(site.getPointer());
+    if (it != templateObjectIDBySite_.end())
+      return {templateObjects_[it->second], it->second};
   }
-  return {res.first->first, res.first->second};
+  uint32_t id = templateObjects_.size();
+  templateObjects_.push_back(std::move(rawStrings));
+  if (site.isValid())
+    templateObjectIDBySite_[site.getPointer()] = id;
+  return {templateObjects_.back(), id};
 }
 
 Context &Instruction::getContext() const {
