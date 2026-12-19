@@ -98,6 +98,11 @@ class UniquedStringVector {
     return indexInSet_.size();
   }
 
+  /// \return how many distinct strings the vector contains.
+  size_t uniqueCount() const {
+    return set_.size();
+  }
+
   /// \return the begin iterator over the uniqued set of strings in insertion
   ///  order.
   StringSetVector::const_iterator beginSet() const {
@@ -366,11 +371,17 @@ void Builder::reseedFromBaseBytecode() {
     }
     auto sizeInBytes = SerializedLiteralParser::parseKeyBuffer(
         keyBuf.slice(keyBufferOffset), numProps, emptyVisitor);
-    keyStrTable.push_back({keyBufferOffset, (uint32_t)sizeInBytes, false});
+    // Shape table entries that differ only in their parent, such as
+    // `{__proto__: null, a: 1}` and `{a: 2}`, point at the same keys. objKeys_
+    // dedups them, so only the first one may enter keyStorage_:
+    // makeBufferStorages() expects one keyStorage_ entry per unique key list.
+    size_t uniqueKeys = objKeys_.uniqueCount();
     objKeys_.push_back(
         llvh::StringRef{
             reinterpret_cast<const char *>(keyBuf.data() + keyBufferOffset),
             sizeInBytes});
+    if (objKeys_.uniqueCount() != uniqueKeys)
+      keyStrTable.push_back({keyBufferOffset, (uint32_t)sizeInBytes, false});
     // Add to keyOffsetToShapeIdx_ here because the common way to
     // instantiate an object is without a custom parent.
     // If a non-standard parent is used, a new shape table entry will be
