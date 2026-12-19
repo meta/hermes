@@ -517,6 +517,7 @@ CallResult<bool> JSProxy::getOwnProperty(
     PinnedValue<> targetValueOrAccessor;
     PinnedValue<> resultValueOrAccessor;
     PinnedValue<JSObject> trapResult;
+    PinnedValue<> key;
   } lv;
   LocalsRAII lraii(runtime, &lv);
   auto &slots = detail::slots(*selfHandle);
@@ -537,6 +538,18 @@ CallResult<bool> JSProxy::getOwnProperty(
         : JSObject::getOwnComputedDescriptor(
               lv.target, runtime, nameValHandle, desc);
   }
+  // Callers pass index keys as numbers and other primitives unconverted, but
+  // the trap must see a property key.
+  assert(!nameValHandle->isObject() && "key must already be converted");
+  if (!nameValHandle->isString() && !nameValHandle->isSymbol()) {
+    CallResult<PseudoHandle<StringPrimitive>> strRes =
+        toString_RJS(runtime, nameValHandle);
+    if (LLVM_UNLIKELY(strRes == ExecutionStatus::EXCEPTION))
+      return ExecutionStatus::EXCEPTION;
+    lv.key = HermesValue::encodeStringValue(strRes->get());
+  } else {
+    lv.key = nameValHandle.get();
+  }
   // 8. Let trapResultObj be ? Call(trap, handler, « target, P »).
   // 9. If Type(trapResultObj) is neither Object nor Undefined, throw a
   // TypeError exception.
@@ -545,7 +558,7 @@ CallResult<bool> JSProxy::getOwnProperty(
       runtime,
       lv.handler,
       lv.target.getHermesValue(),
-      nameValHandle.getHermesValue());
+      lv.key.getHermesValue());
   if (trapResultRes == ExecutionStatus::EXCEPTION) {
     return ExecutionStatus::EXCEPTION;
   }

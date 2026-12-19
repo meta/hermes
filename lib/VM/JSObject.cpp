@@ -1163,7 +1163,7 @@ CallResult<bool> JSObject::getOwnComputedDescriptor(
   }
   if (LLVM_UNLIKELY(selfHandle->isProxyObject(runtime))) {
     return JSProxy::getOwnProperty(
-        selfHandle, runtime, nameValHandle, desc, &valueOrAccessor);
+        selfHandle, runtime, lv.key, desc, &valueOrAccessor);
   }
   return false;
 }
