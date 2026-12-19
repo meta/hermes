@@ -58,7 +58,7 @@ Hermes provides broad support for ECMAScript features, including:
     *   Array grouping (ES2024): `Object.groupBy` and `Map.groupBy`
     *   `Set` methods (ES2025): `union`, `intersection`, `difference`, `symmetricDifference`, `isSubsetOf`, `isSupersetOf`, `isDisjointFrom`
     *   `RegExp.escape` (ES2025), `Math.sumPrecise` (ES2026), `Error.isError` (ES2026)
-    *   `ArrayBuffer.prototype.detached` (ES2024), `Float16Array` (ES2025), `Uint8Array.fromBase64` (ES2026), `Map.prototype.getOrInsert` / `WeakMap.prototype.getOrInsert` (ES2026)
+    *   `ArrayBuffer.prototype.detached` / `transfer` / `transferToFixedLength` (ES2024), `Float16Array` (ES2025), `Uint8Array.fromBase64` (ES2026), `Map.prototype.getOrInsert` / `WeakMap.prototype.getOrInsert` (ES2026)
     *   `TextEncoder` and `TextDecoder` (WHATWG, not ECMAScript)
     *   _Note: Support for the latest standard library features may lag behind language feature support._
 
@@ -68,7 +68,7 @@ Features Hermes intends to support in the future. Active development or implemen
 
 *   **`with` Statements:** Support is planned. See "Intentionally Excluded" for the current state.
 *   **ES Modules (`import`/`export`):** A module system is planned. See "Intentionally Excluded" for the current state.
-*   **Other Standard Library Features:** Newer library additions are considered but may be lower priority. Currently absent: `ArrayBuffer.prototype.transfer` and resizable buffers, `SharedArrayBuffer` and `Atomics`, `Array.fromAsync`, explicit resource management (`using`, `Symbol.dispose`, `Symbol.asyncDispose`), `Temporal`.
+*   **Other Standard Library Features:** Newer library additions are considered but may be lower priority. Currently absent: resizable buffers, `SharedArrayBuffer` and `Atomics`, `Array.fromAsync`, explicit resource management (`using`, `Symbol.dispose`, `Symbol.asyncDispose`), `Temporal`.
 
 ### Intentionally Excluded / De-prioritized Features
 

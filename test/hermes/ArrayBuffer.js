@@ -157,3 +157,69 @@ print(desc.enumerable, desc.configurable);
 // CHECK-NEXT: false true
 
 /// @}
+
+/// @name Transfer
+/// @{
+var source = new ArrayBuffer(8);
+var sourceView = new Uint8Array(source);
+for (var i = 0; i < 8; i++) sourceView[i] = i + 1;
+// The same length: the contents move, and the source is detached.
+var moved = source.transfer();
+print(moved.byteLength, new Uint8Array(moved).join());
+// CHECK-NEXT: 8 1,2,3,4,5,6,7,8
+print(source.detached, source.byteLength, sourceView.length, moved.detached);
+// CHECK-NEXT: true 0 0 false
+print(moved !== source, Object.getPrototypeOf(moved) === ArrayBuffer.prototype);
+// CHECK-NEXT: true true
+// Shorter: truncated.
+var shorter = moved.transfer(3);
+print(shorter.byteLength, new Uint8Array(shorter).join(), moved.detached);
+// CHECK-NEXT: 3 1,2,3 true
+// Longer: the rest is zero.
+var longer = shorter.transferToFixedLength(5);
+print(longer.byteLength, new Uint8Array(longer).join(), shorter.detached);
+// CHECK-NEXT: 5 1,2,3,0,0 true
+// To nothing, and from nothing.
+var empty = longer.transfer(0);
+print(empty.byteLength, empty.detached, longer.detached);
+// CHECK-NEXT: 0 false true
+var fromEmpty = empty.transfer(2);
+print(fromEmpty.byteLength, new Uint8Array(fromEmpty).join(), empty.detached);
+// CHECK-NEXT: 2 0,0 true
+// The length is converted as an index.
+print(fromEmpty.transfer("1").byteLength);
+// CHECK-NEXT: 1
+try { new ArrayBuffer(4).transfer(-1); } catch (e) { print('caught', e.name); }
+// CHECK-NEXT: caught RangeError
+// An undefined length is the current one.
+print(new ArrayBuffer(4).transfer(undefined).byteLength);
+// CHECK-NEXT: 4
+// A detached buffer cannot be transferred again.
+try { source.transfer(); } catch (e) { print('caught', e.name, e.message); }
+// CHECK-NEXT: caught TypeError Cannot transfer a detached ArrayBuffer
+try { source.transferToFixedLength(); } catch (e) { print('caught', e.name, e.message); }
+// CHECK-NEXT: caught TypeError Cannot transferToFixedLength a detached ArrayBuffer
+// Not even one that the conversion of the length detaches.
+var selfDetaching = new ArrayBuffer(4);
+try {
+  selfDetaching.transfer({ valueOf() { selfDetaching.transfer(); return 2; } });
+} catch (e) {
+  print('caught', e.name, selfDetaching.detached);
+}
+// CHECK-NEXT: caught TypeError true
+// A bad length leaves the buffer as it was.
+var kept = new ArrayBuffer(4);
+try { kept.transfer(-1); } catch (e) { print('caught', e.name, kept.detached, kept.byteLength); }
+// CHECK-NEXT: caught RangeError false 4
+try { ArrayBuffer.prototype.transfer.call({}); } catch (e) { print('caught', e.name); }
+// CHECK-NEXT: caught TypeError
+try { ArrayBuffer.prototype.transferToFixedLength.call(new Uint8Array(1)); } catch (e) { print('caught', e.name); }
+// CHECK-NEXT: caught TypeError
+print(ArrayBuffer.prototype.transfer.length, ArrayBuffer.prototype.transferToFixedLength.length);
+// CHECK-NEXT: 0 0
+print(ArrayBuffer.prototype.transfer.name, ArrayBuffer.prototype.transferToFixedLength.name);
+// CHECK-NEXT: transfer transferToFixedLength
+desc = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, 'transfer');
+print(desc.writable, desc.enumerable, desc.configurable);
+// CHECK-NEXT: true false true
+/// @}
