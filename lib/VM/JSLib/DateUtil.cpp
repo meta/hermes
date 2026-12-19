@@ -724,6 +724,14 @@ static double parseISODate(
     return false;
   };
 
+  // Out-of-range fields make the string an invalid instance of the format
+  // (ES2026 21.4.1.32). 24:00 is allowed as the end of the day. Like V8, any
+  // day up to 31 is accepted in every month.
+  auto fieldsInRange = [&]() {
+    return m >= 1 && m <= 12 && d >= 1 && d <= 31 && min <= 59 && s <= 59 &&
+        (h < 24 || (h == 24 && min == 0 && s == 0 && ms == 0));
+  };
+
   // Must read the year.
   sign = 1;
   if (consume(u'+')) {
@@ -788,6 +796,8 @@ static double parseISODate(
     }
 
     if (it == end) {
+      if (!fieldsInRange())
+        return nan;
       // ES12 21.4.3.2: When the UTC offset representation is absent, date-only
       // forms are interpreted as a UTC time and date-time forms are interpreted
       // as a local time.
@@ -832,6 +842,8 @@ static double parseISODate(
     // Should be done parsing.
     return nan;
   }
+  if (!fieldsInRange() || tzh > 23 || tzh < -23 || tzm > 59 || tzm < -59)
+    return nan;
 
   // Account for the fact that m was 1-indexed and the timezone offset.
   return makeDate(makeDay(y, m - 1, d), makeTime(h - tzh, min - tzm, s, ms));
