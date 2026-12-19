@@ -154,6 +154,37 @@ LocaleMatch lookupMatcher(
   return result;
 }
 
+/// Whether \p value is supported for the Unicode extension key \p key. We don't
+/// have the locale data, so values are left to NSLocale, except for "nu":
+/// NSLocale formatters return nil for a numbering system they don't know, so
+/// only the numbering systems with simple digit mappings are accepted.
+/// https://tc39.es/ecma402/#table-numbering-system-digits
+bool isSupportedExtensionValue(
+    std::u16string_view key,
+    std::u16string_view value) {
+  if (key != u"nu")
+    return true;
+  static constexpr std::u16string_view numberingSystems[] = {
+      u"adlm",     u"ahom",     u"arab",     u"arabext",  u"bali",
+      u"beng",     u"bhks",     u"brah",     u"cakm",     u"cham",
+      u"deva",     u"diak",     u"fullwide", u"gong",     u"gonm",
+      u"gujr",     u"guru",     u"hanidec",  u"hmng",     u"hmnp",
+      u"java",     u"kali",     u"khmr",     u"knda",     u"lana",
+      u"lanatham", u"laoo",     u"latn",     u"lepc",     u"limb",
+      u"mathbold", u"mathdbl",  u"mathmono", u"mathsanb", u"mathsans",
+      u"mlym",     u"modi",     u"mong",     u"mroo",     u"mtei",
+      u"mymr",     u"mymrshan", u"mymrtlng", u"newa",     u"nkoo",
+      u"olck",     u"orya",     u"osma",     u"rohg",     u"saur",
+      u"segment",  u"shrd",     u"sind",     u"sinh",     u"sora",
+      u"sund",     u"takr",     u"talu",     u"tamldec",  u"telu",
+      u"thai",     u"tibt",     u"tirh",     u"vaii",     u"wara",
+      u"wcho"};
+  HERMES_SLOW_ASSERT(
+      std::is_sorted(std::begin(numberingSystems), std::end(numberingSystems)));
+  return std::binary_search(
+      std::begin(numberingSystems), std::end(numberingSystems), value);
+}
+
 struct ResolvedLocale {
   std::u16string locale;
   std::u16string dataLocale;
@@ -201,7 +232,8 @@ ResolvedLocale resolveLocale(
     std::optional<std::u16string> value;
     std::u16string supportedExtensionAddition;
     // i. If keywords contains an element whose [[Key]] is the same as key, then
-    if (extIt != r.extensions.end()) {
+    if (extIt != r.extensions.end() &&
+        isSupportedExtensionValue(key, extIt->second)) {
       // 1. Let entry be the element of keywords whose [[Key]] is the same as
       // key.
       // 2. Let requestedValue be entry.[[Value]].
@@ -246,7 +278,8 @@ ResolvedLocale resolveLocale(
       }
       // iv. If keyLocaleData contains optionsValue, then
       // 1. If SameValue(optionsValue, value) is false, then
-      if (optionsValue != value) {
+      if (isSupportedExtensionValue(key, optionsValue) &&
+          optionsValue != value) {
         // a. Let value be optionsValue.
         value = optionsValue;
         // b. Let supportedExtensionAddition be "".
@@ -909,6 +942,23 @@ std::u16string bcp47CalendarIdentifierFor(NSString *nsIdentifier) {
     return u"ethioaa";
   return nsStringToU16String(nsIdentifier);
 }
+
+/// Create an NSLocale for \p locale that formats with \p numberingSystem.
+/// NSLocale misreads some "nu" keywords in a language tag (with
+/// "en-US-u-nu-latn" its formatters return nil), so the numbering system is
+/// set as a locale component instead.
+NSLocale *createNSLocale(
+    const std::u16string &locale,
+    const std::optional<std::u16string> &numberingSystem) {
+  NSString *identifier = u16StringToNSString(locale);
+  if (numberingSystem) {
+    NSMutableDictionary<NSString *, NSString *> *components =
+        [[NSLocale componentsFromLocaleIdentifier:identifier] mutableCopy];
+    components[@"numbers"] = u16StringToNSString(*numberingSystem);
+    identifier = [NSLocale localeIdentifierFromComponents:components];
+  }
+  return [NSLocale localeWithLocaleIdentifier:identifier];
+}
 } // namespace
 
 /// https://402.ecma-international.org/8.0/#sec-intl.getcanonicallocales
@@ -1298,10 +1348,8 @@ class DateTimeFormatApple : public DateTimeFormat {
   std::optional<std::u16string> calendar_;
   // [[NumberingSystem]] is a String value with the "type" given in Unicode
   // Technical Standard 35 for the numbering system used for formatting.
-  // NOTE: Even though NSDateFormatter formats date and time using different
-  // numbering systems based on its "locale" value, it does not allow to set/get
-  // the numbering system value explicitly. So we consider this feature
-  // unsupported.
+  // NOTE: Only set when a supported numbering system was requested.
+  std::optional<std::u16string> numberingSystem_;
   // [[TimeZone]] is a String value with the IANA time zone name of the time
   // zone used for formatting.
   std::u16string timeZone_;
@@ -1412,11 +1460,21 @@ vm::ExecutionStatus DateTimeFormatApple::initialize(
   }
   // 9. Let numberingSystem be ? GetOption(options, "numberingSystem",
   // "string", undefined, undefined).
+  auto numberingSystemRes =
+      getOptionString(runtime, options, u"numberingSystem", {}, {});
+  if (LLVM_UNLIKELY(numberingSystemRes == vm::ExecutionStatus::EXCEPTION))
+    return vm::ExecutionStatus::EXCEPTION;
   // 10. If numberingSystem is not undefined, then
-  // a. If numberingSystem does not match the Unicode Locale Identifier
-  // type nonterminal, throw a RangeError exception.
-  // 11. Set opt.[[nu]] to numberingSystem.
-  opt.emplace(u"nu", u"");
+  if (auto numberingSystemOpt = *numberingSystemRes) {
+    // a. If numberingSystem does not match the Unicode Locale Identifier
+    // type nonterminal, throw a RangeError exception.
+    if (!isUnicodeExtensionType(*numberingSystemOpt))
+      return runtime.raiseRangeError(
+          vm::TwineChar16("Invalid numbering system: ") +
+          vm::TwineChar16(numberingSystemOpt->c_str()));
+    // 11. Set opt.[[nu]] to numberingSystem.
+    opt.emplace(u"nu", *numberingSystemOpt);
+  }
   // 12. Let hour12 be ? GetOption(options, "hour12", "boolean",
   // undefined, undefined).
   auto hour12 = getOptionBool(runtime, options, u"hour12", {});
@@ -1464,6 +1522,9 @@ vm::ExecutionStatus DateTimeFormatApple::initialize(
   if (hcIt != r.extensions.end())
     hourCycle_ = std::move(hcIt->second);
   // 22. Set dateTimeFormat.[[NumberingSystem]] to r.[[nu]].
+  auto nuIt = r.extensions.find(u"nu");
+  if (nuIt != r.extensions.end())
+    numberingSystem_ = std::move(nuIt->second);
   // 23. Let dataLocale be r.[[dataLocale]].
   auto dataLocale = r.dataLocale;
   // 24. Let timeZone be ? Get(options, "timeZone").
@@ -1643,8 +1704,7 @@ vm::ExecutionStatus DateTimeFormatApple::initialize(
   // ii. Set dateTimeFormat's internal slot whose name is the Internal
   // Slot column of the row to p.
   // 39. If dateTimeFormat.[[Hour]] is undefined, then
-  NSLocale *nsLocale =
-      [NSLocale localeWithLocaleIdentifier:u16StringToNSString(locale_)];
+  NSLocale *nsLocale = createNSLocale(locale_, numberingSystem_);
   if (!hour_.has_value()) {
     // a. Set dateTimeFormat.[[HourCycle]] to undefined.
     hourCycle_ = std::nullopt;
@@ -1724,6 +1784,8 @@ Options DateTimeFormatApple::resolvedOptions() noexcept {
   options.emplace(u"timeZone", Option(timeZone_));
   if (calendar_)
     options.emplace(u"calendar", Option(*calendar_));
+  if (numberingSystem_)
+    options.emplace(u"numberingSystem", Option(*numberingSystem_));
   if (hourCycle_.has_value()) {
     options.emplace(u"hourCycle", *hourCycle_);
     options.emplace(u"hour12", hourCycle_ == u"h11" || hourCycle_ == u"h12");
@@ -1801,8 +1863,7 @@ void DateTimeFormatApple::initializeNSDateFormatter(
     // appear in the locale returned by resolvedOptions().
     auto parsed = ParsedLocaleIdentifier::parse(locale_);
     parsed->unicodeExtensionKeywords[u"ca"] = *calendar_;
-    nsLocale = [NSLocale
-        localeWithLocaleIdentifier:u16StringToNSString(parsed->canonicalize())];
+    nsLocale = createNSLocale(parsed->canonicalize(), numberingSystem_);
   }
   nsDateFormatter_.locale = nsLocale;
   if (!calendar_) {
@@ -2070,10 +2131,8 @@ class NumberFormatApple : public NumberFormat {
   std::u16string dataLocale_;
   // [[NumberingSystem]] is a String value with the "type" given in Unicode
   // Technical Standard 35 for the numbering system used for formatting.
-  // NOTE: Even though NSNumberFormatter formats numbers and time using
-  // different numbering systems based on its "locale" value, it does not allow
-  // to set/get the numbering system value explicitly. So we consider this
-  // feature unsupported.
+  // NOTE: Only set when a supported numbering system was requested.
+  std::optional<std::u16string> numberingSystem_;
   // [[Style]] is one of the String values "decimal", "currency", "percent", or
   // "unit", identifying the type of quantity being measured.
   std::u16string style_;
@@ -2451,6 +2510,9 @@ vm::ExecutionStatus NumberFormatApple::initialize(
   // 12. Set numberFormat.[[DataLocale]] to r.[[dataLocale]].
   dataLocale_ = r.dataLocale;
   // 13. Set numberFormat.[[NumberingSystem]] to r.[[nu]].
+  auto nuIt = r.extensions.find(u"nu");
+  if (nuIt != r.extensions.end())
+    numberingSystem_ = std::move(nuIt->second);
   // 14. Perform ? SetNumberFormatUnitOptions(numberFormat, options).
   auto setUnitOptionsRes = setNumberFormatUnitOptions(runtime, options);
   if (LLVM_UNLIKELY(setUnitOptionsRes == vm::ExecutionStatus::EXCEPTION))
@@ -2549,6 +2611,8 @@ vm::CallResult<std::unique_ptr<NumberFormat>> NumberFormat::create(
 Options NumberFormatApple::resolvedOptions() noexcept {
   Options options;
   options.emplace(u"locale", locale_);
+  if (numberingSystem_)
+    options.emplace(u"numberingSystem", *numberingSystem_);
   options.emplace(u"style", style_);
   if (currency_)
     options.emplace(u"currency", *currency_);
@@ -2629,8 +2693,7 @@ void NumberFormatApple::initializeNSFormatters() noexcept {
     nsNumberFormatter_.maximumSignificantDigits = significantDigits_->maximum;
   }
   nsNumberFormatter_.usesGroupingSeparator = useGrouping_;
-  auto nsLocale =
-      [NSLocale localeWithLocaleIdentifier:u16StringToNSString(nsLocaleStr)];
+  auto nsLocale = createNSLocale(nsLocaleStr, numberingSystem_);
   nsNumberFormatter_.locale = nsLocale;
   if (style_ == u"unit") {
     nsMeasurementFormatter_ = [NSMeasurementFormatter new];
