@@ -1600,6 +1600,24 @@ CallResult<PseudoHandle<JSArray>> JSProxy::ownPropertyKeys(
     //   a. Return trapResult.
     return filterKeys(selfHandle, lv.trapResult, runtime, okFlags);
   }
+  // getOwnPropertyKeys returns index keys as numbers, but the trap result
+  // they are compared with below holds strings.
+  for (uint32_t i = 0, len = JSArray::getLength(*lv.targetKeys, runtime);
+       i < len;
+       ++i) {
+    lv.value = lv.targetKeys->at(runtime, i).unboxToHV(runtime);
+    if (!lv.value->isNumber())
+      continue;
+    CallResult<PseudoHandle<StringPrimitive>> strRes =
+        toString_RJS(runtime, lv.value);
+    if (LLVM_UNLIKELY(strRes == ExecutionStatus::EXCEPTION))
+      return ExecutionStatus::EXCEPTION;
+    lv.value = HermesValue::encodeStringValue(strRes->get());
+    if (LLVM_UNLIKELY(
+            JSArray::setElementAt(lv.targetKeys, runtime, i, lv.value) ==
+            ExecutionStatus::EXCEPTION))
+      return ExecutionStatus::EXCEPTION;
+  }
   // 18. Let uncheckedResultKeys be a new List which is a copy of trapResult.
   // 19. For each key that is an element of targetNonconfigurableKeys, do
   //   a. If key is not an element of uncheckedResultKeys, throw a TypeError
