@@ -2187,9 +2187,13 @@ Value *ESTreeIRGen::genObjectExpr(ESTree::ObjectExpressionNode *Expr) {
   // True if we need to capture the object literal being built into a Variable.
   // This is in order to support the `super` references.
   bool shouldCaptureObjForHomeObject = false;
+  // True if a computed key or a spread may define a property between two
+  // accessors with the same name, so they cannot be merged.
+  bool hasComputedOrSpread = false;
 
   for (auto &P : Expr->_properties) {
     if (llvh::isa<ESTree::SpreadElementNode>(&P)) {
+      hasComputedOrSpread = true;
       continue;
     }
 
@@ -2203,6 +2207,7 @@ Value *ESTreeIRGen::genObjectExpr(ESTree::ObjectExpressionNode *Expr) {
     if (prop->_computed) {
       // Can't store any useful information if the name is computed.
       // Just generate the code in the next loop.
+      hasComputedOrSpread = true;
       continue;
     }
 
@@ -2413,6 +2418,29 @@ Value *ESTreeIRGen::genObjectExpr(ESTree::ObjectExpressionNode *Expr) {
     };
 
     if (prop->_kind == kw_.identGet || prop->_kind == kw_.identSet) {
+      if (LLVM_UNLIKELY(hasComputedOrSpread)) {
+        // Define each accessor where it appears, so that a property defined
+        // in between by a computed key or a spread is replaced in order.
+        bool isGet = prop->_kind == kw_.identGet;
+        Value *fn = genFunctionExpression(
+            llvh::cast<ESTree::FunctionExpressionNode>(prop->_value),
+            Builder.createIdentifier((isGet ? "get " : "set ") + keyStr.str()),
+            /* superClassNode */ nullptr,
+            Function::DefinitionKind::ES6Method,
+            /* homeObject */ capturedObj,
+            /* parentNode */ prop);
+        Value *undef = Builder.getLiteralUndefined();
+        Builder.createDefineOwnGetterSetterInst(
+            isGet ? fn : undef,
+            isGet ? undef : fn,
+            Obj,
+            Key,
+            IRBuilder::PropEnumerable::Yes);
+        if (propValue->state == PropertyValue::None)
+          propValue->state = PropertyValue::Placeholder;
+        continue;
+      }
+
       // If  we already generated it, skip.
       if (propValue->state == PropertyValue::IRGenerated)
         continue;
@@ -2468,10 +2496,14 @@ Value *ESTreeIRGen::genObjectExpr(ESTree::ObjectExpressionNode *Expr) {
               prop)
         : genExpression(prop->_value, nameHint);
 
-    // Only store the value if it won't be overwritten.
-    if (propMap[keyStr].valueNode == prop->_value) {
+    // Only store the value if it won't be overwritten. With computed keys or
+    // spreads, accessors are defined in place, so every data property must be
+    // too, to replace an earlier accessor in order.
+    if (LLVM_UNLIKELY(hasComputedOrSpread) ||
+        propMap[keyStr].valueNode == prop->_value) {
       assert(
-          propValue->state != PropertyValue::IRGenerated &&
+          (hasComputedOrSpread ||
+           propValue->state != PropertyValue::IRGenerated) &&
           "IR can only be generated once");
       Builder.createDefineOwnPropertyInst(
           value, Obj, Key, IRBuilder::PropEnumerable::Yes);
