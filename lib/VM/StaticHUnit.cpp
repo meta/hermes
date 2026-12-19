@@ -57,6 +57,8 @@ extern "C" bool _sh_unit_init_guarded(
 
   SHLocals locals;
   SHLegacyValue *frame = runtime.getCurrentFrame().ptr();
+  // See sh_unit_run(). An exception longjmps past its restore of the IP.
+  const inst::Inst *savedIP = runtime.getCurrentIP();
   SHLegacyValue *savedSP = _sh_push_locals(shr, &locals, 0);
   locals.count = 0;
   SHJmpBuf jbuf;
@@ -67,6 +69,7 @@ extern "C" bool _sh_unit_init_guarded(
     _sh_end_try(shr, &jbuf);
   } else {
     *resOrExc = _sh_catch(shr, &locals, frame, savedSP - frame);
+    runtime.setCurrentIP(savedIP);
     success = false;
   }
 
@@ -141,10 +144,11 @@ static SHLegacyValue sh_unit_run(SHRuntime *shr, SHUnit *unit) {
   SHLegacyValue closure = _sh_ljs_create_closure(
       shr, nullptr, unit->unit_main, unit->unit_main_info, unit);
 
+  const inst::Inst *savedIP = runtime.getCurrentIP();
   auto frame = StackFramePtr::initFrame(
       runtime.getStackPointer(),
       runtime.getCurrentFrame(),
-      runtime.getCurrentIP(),
+      savedIP,
       nullptr,
       nullptr,
       0,
@@ -154,6 +158,13 @@ static SHLegacyValue sh_unit_run(SHRuntime *shr, SHUnit *unit) {
 
   SHLegacyValue res = NativeJSFunction::_legacyCall(
       shr, vmcast<NativeJSFunction>(HermesValue::fromRaw(closure.raw)));
+
+  // If the unit called into the interpreter, the interpreter set the current
+  // IP to the saved IP of that callee frame on return, which is null for
+  // frames created by SH code. Restore the caller's IP, as _callWrapper() does,
+  // so that an interpreter frame that evaluated this unit through a native
+  // function (e.g. IHermes::evaluateSHUnit()) resumes at the right place.
+  runtime.setCurrentIP(savedIP);
 
   _sh_pop_locals(shr, &locals.head, savedSP);
   return res;
