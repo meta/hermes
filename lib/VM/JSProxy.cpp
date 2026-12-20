@@ -119,17 +119,28 @@ void JSProxy::setTargetAndHandler(
 
 namespace {
 
+/// ES2024 6.2.6.6 CompletePropertyDescriptor. A defaulted field is marked
+/// present, as later validation must see it. A missing [[Value]] is left
+/// undefined in the caller's value slot.
 void completePropertyDescriptor(DefinePropertyFlags &desc) {
   if ((desc.setValue || desc.setWritable) ||
       (!desc.setGetter && !desc.setSetter)) {
+    desc.setValue = 1;
     if (!desc.setWritable) {
+      desc.setWritable = 1;
       desc.writable = false;
     }
+  } else {
+    // A missing accessor is already null in the PropertyAccessor.
+    desc.setGetter = 1;
+    desc.setSetter = 1;
   }
   if (!desc.setEnumerable) {
+    desc.setEnumerable = 1;
     desc.enumerable = false;
   }
   if (!desc.setConfigurable) {
+    desc.setConfigurable = 1;
     desc.configurable = false;
   }
 }
@@ -222,16 +233,14 @@ ExecutionStatus isCompatiblePropertyDescriptor(
         vmcast<PropertyAccessor>(currentValueOrAccessor.get());
     // i. If Desc.[[Set]] is present and SameValue(Desc.[[Set]],
     // current.[[Set]]) is false, return false.
-    if (descAccessor->setter &&
-        descAccessor->setter != currentAccessor->setter) {
+    if (desc.setSetter && descAccessor->setter != currentAccessor->setter) {
       return runtime.raiseTypeError(
           "trap result has different setter than target property but "
           "target property is non-configurable");
     }
     // ii. If Desc.[[Get]] is present and SameValue(Desc.[[Get]],
     // current.[[Get]]) is false, return false.
-    if (descAccessor->getter &&
-        descAccessor->getter != currentAccessor->getter) {
+    if (desc.setGetter && descAccessor->getter != currentAccessor->getter) {
       return runtime.raiseTypeError(
           "trap result has different getter than target property but "
           "target property is non-configurable");
