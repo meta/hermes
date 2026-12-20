@@ -46,7 +46,7 @@ class FlowTypeLowering {
   /// functions share one ClassInstance Type. Populated with the reserved IR
   /// Type, which already carries its superclass, after the superclass is
   /// lowered and before the fields are lowered, so self- and
-  /// mutually-recursive classes resolve without infinite recursion.
+  /// mutually-recursive classes resolve instead of being lowered forever.
   llvh::DenseMap<const flow::ClassType *, Type> loweredClassTypes_;
 
   /// Structural Flow types (Array<T> class specializations, typed function
@@ -72,7 +72,7 @@ class FlowTypeLowering {
   /// equality like loweredStructuralTypes_, so that a union is normalized
   /// once, not at every use. Holds only results that are final: a union
   /// whose normalization read the payload of an unfilled entry of a
-  /// recursive type is not cached (see lowerUnionType).
+  /// recursive type is not cached (see Walk::finishUnion).
   llvh::DenseMap<const flow::TypeInfo *, Type, FlowTypeStructuralInfo>
       loweredUnionTypes_;
 
@@ -97,29 +97,9 @@ class FlowTypeLowering {
     return tc_;
   }
 
-  /// Lower a Flow typed-function signature to an IR Function type: interned,
-  /// unless the signature is recursive.
-  Type lowerTypedFunction(flow::TypedFunctionType *ft);
-
-  /// Lower the Array<T> class specialization \p arrayClass to an IR Array
-  /// type: interned, unless the element type refers back to the array.
-  /// \pre flowContext_.isArrayClassType(arrayClass).
-  Type lowerArrayClassType(flow::ClassType *arrayClass);
-
-  /// Lower the Flow tuple type \p tt to an IR Tuple type: interned, unless an
-  /// element type refers back to the tuple.
-  Type lowerTupleType(flow::TupleType *tt);
-
-  /// Lower the Flow union type \p ut: lower all its arms, then build their
-  /// union in one normalization (TypeContext::unionOf). The result is cached
-  /// unless the normalization read the payload of an unfilled entry, which
-  /// may make a later lowering give an equivalent Type with fewer arms.
-  Type lowerUnionType(flow::UnionType *ut);
-
-  /// Lower the Flow object type \p ot to an IR ExactObject type: interned,
-  /// unless a field type refers back to the object. An object type with an
-  /// indexer lowers to Object (D7), and each field keeps its variance (DS6).
-  Type lowerExactObjectType(flow::ExactObjectType *ot);
+  /// Lowers one Flow type, and the types it is built from, on an explicit
+  /// work stack instead of the C++ stack. Defined in FlowTypeLowering.cpp.
+  class Walk;
 
   /// Start lowering the structural Flow type \p key (see loweringInProgress_).
   /// \return the IR Type to use for \p key if it is already known: the

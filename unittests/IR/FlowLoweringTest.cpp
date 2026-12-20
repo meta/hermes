@@ -10,6 +10,7 @@
 
 #include "FlowTypeBuilder.h"
 
+#include "llvh/ADT/STLExtras.h"
 #include "llvh/Support/raw_ostream.h"
 
 #include "gtest/gtest.h"
@@ -575,7 +576,312 @@ TEST(FlowLoweringTest, StaleUnionIsNotCached) {
   EXPECT_EQ(tc.countKinds(inner), 2u) << printType(tc, inner);
 }
 
-// The death test relies on an assertion firing.
+/// The depth of the chains of the Deep* tests.
+constexpr unsigned kDeepChain = 100000;
+
+/// Lower the chain made by applying \p wrap kDeepChain times to \p leaf
+/// (with i = 1..kDeepChain), and expect kDeepChain levels that \p unwrap
+/// peels, ending at the lowering of \p leaf. \p unwrap returns NoType for a
+/// level that is not what it expects.
+void expectDeepChain(
+    llvh::function_ref<flow::Type *(FlowTypeBuilder &, double i, flow::Type *)>
+        wrap,
+    llvh::function_ref<flow::Type *(FlowTypeBuilder &)> leaf,
+    llvh::function_ref<Type(const TypeContext &, Type)> unwrap) {
+  flow::FlowContext fc;
+  TypeContext tc;
+  FlowTypeBuilder b{fc};
+  FlowTypeLowering lowering{tc, fc};
+  flow::Type *leafTy = leaf(b);
+  flow::Type *top = leafTy;
+  for (unsigned i = 1; i <= kDeepChain; ++i)
+    top = wrap(b, i, top);
+
+  Type level = lowering.lower(top);
+  for (unsigned i = kDeepChain; i != 0; --i) {
+    level = unwrap(tc, level);
+    ASSERT_FALSE(level.isNoType()) << "level " << i;
+  }
+  EXPECT_EQ(level, lowering.lower(leafTy));
+}
+
+/// \return the 'number' singleton of \p b.
+flow::Type *numberLeaf(FlowTypeBuilder &b) {
+  return b.number();
+}
+
+/// \return the read-only exact-object field \p name of type \p t.
+flow::ExactObjectType::Field
+readOnlyField(FlowTypeBuilder &b, const char *name, flow::Type *t) {
+  return flow::ExactObjectType::Field(
+      b.ident(name), t, flow::FieldVariance::ReadOnly);
+}
+
+/// \return the type of the field \p name of the exact object \p obj, or
+///   NoType if \p obj is not an exact object or has no such field.
+Type fieldNamed(const TypeContext &tc, Type obj, llvh::StringRef name) {
+  if (tc.getKind(obj) != TypeKind::ExactObject)
+    return Type::createNoType();
+  for (const ExactObjectField &f : tc.getExactObjectFields(obj)) {
+    if (f.name.str() == name)
+      return f.type;
+  }
+  return Type::createNoType();
+}
+
+/// \return element \p i of the tuple \p t, or NoType if \p t is not a tuple
+///   with such an element.
+Type tupleElement(const TypeContext &tc, Type t, size_t i) {
+  if (tc.getKind(t) != TypeKind::Tuple || i >= tc.getTupleElements(t).size())
+    return Type::createNoType();
+  return tc.getTupleElements(t)[i];
+}
+
+/// \return the type of field \p i of the class instance \p t, or NoType if
+///   \p t is not a class instance with such a field.
+Type classField(const TypeContext &tc, Type t, size_t i) {
+  if (tc.getKind(t) != TypeKind::ClassInstance ||
+      i >= tc.getClassFields(t).size())
+    return Type::createNoType();
+  return tc.getClassFields(t)[i].type;
+}
+
+/// \return `{+tag: lit(i), +next: x}`.
+flow::Type *taggedNext(FlowTypeBuilder &b, double i, flow::Type *x) {
+  return b.object(
+      {readOnlyField(b, "tag", b.numLit(i)), readOnlyField(b, "next", x)});
+}
+
+// The Deep* tests lower chains of kDeepChain nested Flow types, one or more
+// per kind of type whose parts are lowered, each of which overflows the C++
+// stack of lowering by recursion on the parts (dz 01a2835a-3648). Each level
+// of a chain of objects, functions, tuples or unions carries the distinct
+// literal lit(i), before the deeper part in the order in which
+// TypeInfo::equals compares parts, so the levels neither hash alike in the
+// structural caches nor compare equal down the chain. The levels of a chain
+// of Array specializations or classes are distinct by id.
+
+TEST(FlowLoweringTest, DeepObjectChain) {
+  expectDeepChain(taggedNext, numberLeaf, [](const TypeContext &tc, Type t) {
+    return fieldNamed(tc, t, "next");
+  });
+}
+
+TEST(FlowLoweringTest, DeepFunctionReturnChain) {
+  expectDeepChain(
+      [](FlowTypeBuilder &b, double i, flow::Type *x) {
+        return b.fn(x, {FlowTypeBuilder::param(b.numLit(i))});
+      },
+      numberLeaf,
+      [](const TypeContext &tc, Type t) {
+        if (tc.getKind(t) != TypeKind::Function)
+          return Type::createNoType();
+        return tc.getFunctionReturn(t);
+      });
+}
+
+TEST(FlowLoweringTest, DeepFunctionThisChain) {
+  expectDeepChain(
+      [](FlowTypeBuilder &b, double i, flow::Type *x) {
+        return b.fn(
+            b.voidTy(),
+            {FlowTypeBuilder::param(b.numLit(i))},
+            b.tuple({b.numLit(i), x}));
+      },
+      numberLeaf,
+      [](const TypeContext &tc, Type t) {
+        if (tc.getKind(t) != TypeKind::Function)
+          return Type::createNoType();
+        return tupleElement(tc, tc.getFunctionThis(t), 1);
+      });
+}
+
+TEST(FlowLoweringTest, DeepFunctionParamChain) {
+  expectDeepChain(
+      [](FlowTypeBuilder &b, double i, flow::Type *x) {
+        return b.fn(
+            b.voidTy(),
+            {FlowTypeBuilder::param(b.numLit(i)), FlowTypeBuilder::param(x)});
+      },
+      numberLeaf,
+      [](const TypeContext &tc, Type t) {
+        if (tc.getKind(t) != TypeKind::Function ||
+            tc.getFunctionParams(t).size() < 2)
+          return Type::createNoType();
+        return tc.getFunctionParamType(t, 1);
+      });
+}
+
+TEST(FlowLoweringTest, DeepTupleChain) {
+  expectDeepChain(
+      [](FlowTypeBuilder &b, double i, flow::Type *x) {
+        return b.tuple({b.numLit(i), x});
+      },
+      numberLeaf,
+      [](const TypeContext &tc, Type t) { return tupleElement(tc, t, 1); });
+}
+
+TEST(FlowLoweringTest, DeepArrayChain) {
+  expectDeepChain(
+      [](FlowTypeBuilder &b, double, flow::Type *x) { return b.newArray(x); },
+      numberLeaf,
+      [](const TypeContext &tc, Type t) {
+        if (tc.getKind(t) != TypeKind::Array)
+          return Type::createNoType();
+        return tc.getArrayElementType(t);
+      });
+}
+
+TEST(FlowLoweringTest, DeepUnionChain) {
+  expectDeepChain(
+      [](FlowTypeBuilder &b, double i, flow::Type *x) {
+        return b.unionOf({b.numLit(i), taggedNext(b, i, x)});
+      },
+      numberLeaf,
+      [](const TypeContext &tc, Type t) {
+        if (tc.countKinds(t) != 2)
+          return Type::createNoType();
+        for (Type arm : tc.arms(t)) {
+          if (tc.getKind(arm) == TypeKind::ExactObject)
+            return fieldNamed(tc, arm, "next");
+        }
+        return Type::createNoType();
+      });
+}
+
+TEST(FlowLoweringTest, DeepClassFieldChain) {
+  expectDeepChain(
+      [](FlowTypeBuilder &b, double, flow::Type *x) {
+        return b.clsWithFields(b.ident("C"), {{b.ident("next"), x}});
+      },
+      numberLeaf,
+      [](const TypeContext &tc, Type t) { return classField(tc, t, 0); });
+}
+
+TEST(FlowLoweringTest, DeepSuperclassChain) {
+  expectDeepChain(
+      [](FlowTypeBuilder &b, double, flow::Type *x) {
+        return b.cls(b.ident("C"), x);
+      },
+      [](FlowTypeBuilder &b) { return b.cls(b.ident("R"), nullptr); },
+      [](const TypeContext &tc, Type t) {
+        if (tc.getKind(t) != TypeKind::ClassInstance)
+          return Type::createNoType();
+        return tc.getClassSuperType(t);
+      });
+}
+
+TEST(FlowLoweringTest, DeepClassConstructorChain) {
+  expectDeepChain(
+      [](FlowTypeBuilder &b, double, flow::Type *x) {
+        return FlowTypeBuilder::ctor(
+            b.clsWithFields(b.ident("C"), {{b.ident("f"), x}}));
+      },
+      numberLeaf,
+      [](const TypeContext &tc, Type t) {
+        if (tc.getKind(t) != TypeKind::ClassConstructor)
+          return Type::createNoType();
+        return classField(tc, tc.getClassConstructorInstance(t), 0);
+      });
+}
+
+/// Lowering takes the parts of a type in the order of the recursion it
+/// replaces: a function's return, 'this', then its params; a class's
+/// superclass, then its own reserved entry, then its fields; a union's arms
+/// in order. Each part here is a fresh structural or class type, which gets
+/// the next IR id when it is lowered, so the ids record that order.
+TEST(FlowLoweringTest, PartsLowerInOrder) {
+  {
+    SCOPED_TRACE("function");
+    flow::FlowContext fc;
+    TypeContext tc;
+    FlowTypeBuilder b{fc};
+    FlowTypeLowering lowering{tc, fc};
+    Type f = lowering.lower(b.fn(
+        b.tuple({b.boolean()}),
+        {FlowTypeBuilder::param(b.tuple({b.number()})),
+         FlowTypeBuilder::param(b.tuple({b.nullTy()}))},
+        b.tuple({b.string()})));
+    EXPECT_LT(
+        tc.getFunctionReturn(f).getRawId(), tc.getFunctionThis(f).getRawId());
+    EXPECT_LT(
+        tc.getFunctionThis(f).getRawId(),
+        tc.getFunctionParamType(f, 0).getRawId());
+    EXPECT_LT(
+        tc.getFunctionParamType(f, 0).getRawId(),
+        tc.getFunctionParamType(f, 1).getRawId());
+  }
+
+  {
+    SCOPED_TRACE("class");
+    flow::FlowContext fc;
+    TypeContext tc;
+    FlowTypeBuilder b{fc};
+    FlowTypeLowering lowering{tc, fc};
+    flow::Type *base = b.cls(b.ident("B"), nullptr);
+    Type c = lowering.lower(b.clsWithFields(
+        b.ident("C"), {{b.ident("f"), b.tuple({b.boolean()})}}, base));
+    ASSERT_EQ(tc.getClassSuperType(c), lowering.lower(base));
+    EXPECT_LT(tc.getClassSuperType(c).getRawId(), c.getRawId());
+    EXPECT_LT(c.getRawId(), tc.getClassFields(c)[0].type.getRawId());
+  }
+
+  {
+    SCOPED_TRACE("union");
+    flow::FlowContext fc;
+    TypeContext tc;
+    FlowTypeBuilder b{fc};
+    FlowTypeLowering lowering{tc, fc};
+    flow::Type *u = b.unionOf(
+        {b.tuple({b.boolean()}), b.tuple({b.string()}), b.tuple({b.number()})});
+    Type lowered = lowering.lower(u);
+    ASSERT_EQ(tc.countKinds(lowered), 3u) << printType(tc, lowered);
+    // Find the IR arm of each Flow arm, in getTypes() order, by its element,
+    // a leaf whose lowering creates no IR type.
+    llvh::SmallVector<uint32_t, 3> ids{};
+    for (flow::Type *arm : llvh::cast<flow::UnionType>(u->info)->getTypes()) {
+      Type elem =
+          lowering.lower(llvh::cast<flow::TupleType>(arm->info)->getTypes()[0]);
+      for (Type irArm : tc.arms(lowered)) {
+        if (tupleElement(tc, irArm, 0) == elem)
+          ids.push_back(irArm.getRawId());
+      }
+    }
+    ASSERT_EQ(ids.size(), 3u);
+    EXPECT_LT(ids[0], ids[1]);
+    EXPECT_LT(ids[1], ids[2]);
+  }
+}
+
+/// A cycle of kDeepChain exact objects, `T = {+tag: lit(n), +next: {+tag:
+/// lit(n - 1), ... {+tag: lit(1), +next: T}}}`: the walk reaches T again at
+/// depth kDeepChain, and the entry reserved for T there is the type T lowers
+/// to, filled like every other level.
+TEST(FlowLoweringTest, DeepCycle) {
+  flow::FlowContext fc;
+  TypeContext tc;
+  FlowTypeBuilder b{fc};
+  FlowTypeLowering lowering{tc, fc};
+  flow::Type *top = b.forward();
+  flow::Type *level = top;
+  for (unsigned i = 1; i <= kDeepChain; ++i)
+    level = taggedNext(b, i, level);
+  b.define(top, level->info);
+
+  Type topTy = lowering.lower(top);
+  Type t = topTy;
+  for (unsigned i = kDeepChain; i != 0; --i) {
+    ASSERT_EQ(tc.getKind(t), TypeKind::ExactObject) << "level " << i;
+    ASSERT_EQ(tc.getExactObjectFields(t).size(), 2u) << "level " << i;
+    t = fieldNamed(tc, t, "next");
+    // Only the last edge closes the cycle, so its length is kDeepChain.
+    if (i != 1)
+      ASSERT_NE(t, topTy) << "level " << i;
+  }
+  EXPECT_EQ(t, topTy);
+}
+
+// The death tests rely on an assertion firing.
 #ifndef NDEBUG
 TEST(FlowLoweringDeathTest, EmptyThisAsserts) {
   flow::FlowContext fc;
@@ -586,6 +892,22 @@ TEST(FlowLoweringDeathTest, EmptyThisAsserts) {
   // A signature's NoType 'this' means it has no 'this'.
   EXPECT_DEATH_IF_SUPPORTED(
       lowering.lower(b.fn(b.voidTy(), {}, b.empty())),
+      "Assertion.*'this' parameter lowered to NoType");
+}
+
+/// The 'this' check runs before any parameter is lowered: lowering this
+/// parameter is fatal, without the assertion's message.
+TEST(FlowLoweringDeathTest, EmptyThisAssertsBeforeParams) {
+  flow::FlowContext fc;
+  TypeContext tc;
+  FlowTypeBuilder b{fc};
+  FlowTypeLowering lowering{tc, fc};
+
+  flow::Type *placeholder =
+      fc.createType(fc.createInferencePlaceholderArray(b.number()));
+  EXPECT_DEATH_IF_SUPPORTED(
+      lowering.lower(
+          b.fn(b.voidTy(), {FlowTypeBuilder::param(placeholder)}, b.empty())),
       "Assertion.*'this' parameter lowered to NoType");
 }
 #endif // !NDEBUG

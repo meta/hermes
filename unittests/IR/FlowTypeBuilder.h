@@ -186,12 +186,27 @@ class FlowTypeBuilder {
   ///   element type (FlowContext::getArrayElementType) and its class
   ///   constructor type (ctor()) are meaningful.
   flow::Type *array(flow::Type *elem);
+  /// \return a new Array specialization whose element type is \p elem,
+  ///   initialized like those of array(), without the search of array(),
+  ///   which costs time linear in the specializations built so far and in
+  ///   their element types. array() does not return it.
+  /// \pre No specialization whose element type Flow considers equal to
+  ///   \p elem exists, or is built later with array().
+  flow::Type *newArray(flow::Type *elem);
 
   /// \return an initialized class named \p name that extends \p super (null
   ///   for none), with no fields and no explicit constructor.
   flow::Type *cls(Identifier name, flow::Type *super) {
-    return initClass(fc_.createType(fc_.createClass(name)), nullptr, super);
+    return initClass(fc_.createType(fc_.createClass(name)), {}, nullptr, super);
   }
+  /// \return an initialized class named \p name that extends \p super (null
+  ///   for none), with no explicit constructor and the data fields \p fields
+  ///   (name and type), in layout slots 0 to fields.size() - 1, so \p super
+  ///   must have no layout slots.
+  flow::Type *clsWithFields(
+      Identifier name,
+      llvh::ArrayRef<std::pair<Identifier, flow::Type *>> fields,
+      flow::Type *super = nullptr);
   /// \return like cls(), with the explicit constructor that the checker builds
   ///   for `constructor(ctorParams)`: `(this: <the class>, ctorParams) =>
   ///   void`.
@@ -234,12 +249,14 @@ class FlowTypeBuilder {
   /// arms reach only defined types.
   void uniquePendingUnions();
 
-  /// Initialize the new class \p classTy with no fields, the constructor
-  /// type \p constructorType (null for none), the superclass \p super (null
-  /// for none) and a class constructor type of its own.
+  /// Initialize the new class \p classTy with the fields \p fields, each
+  /// in a layout slot of its own, the constructor type \p constructorType
+  /// (null for none), the superclass \p super (null for none) and a class
+  /// constructor type of its own.
   /// \return \p classTy.
   flow::Type *initClass(
       flow::Type *classTy,
+      llvh::ArrayRef<flow::ClassType::Field> fields,
       flow::Type *constructorType,
       flow::Type *super);
 };
@@ -370,13 +387,18 @@ inline flow::Type *FlowTypeBuilder::array(flow::Type *elem) {
          known->info->equals(elem->info)))
       return arrayTy;
   }
-  flow::Type *arrayTy = initClass(
-      fc_.createType(
-          fc_.createClass(strTab_.getIdentifier("Array"), {elem}, &arrayDecl_)),
-      nullptr,
-      nullptr);
+  flow::Type *arrayTy = newArray(elem);
   arrays_.emplace_back(elem, arrayTy);
   return arrayTy;
+}
+
+inline flow::Type *FlowTypeBuilder::newArray(flow::Type *elem) {
+  return initClass(
+      fc_.createType(
+          fc_.createClass(strTab_.getIdentifier("Array"), {elem}, &arrayDecl_)),
+      {},
+      nullptr,
+      nullptr);
 }
 
 inline flow::Type *FlowTypeBuilder::nativeFn(
@@ -396,21 +418,35 @@ inline flow::Type *FlowTypeBuilder::clsWithCtor(
     llvh::ArrayRef<flow::TypedFunctionType::Param> ctorParams) {
   // The constructor's 'this' is the class, so the class Type comes first.
   flow::Type *classTy = fc_.createType(fc_.createClass(name));
-  return initClass(classTy, fn(voidTy(), ctorParams, classTy), super);
+  return initClass(classTy, {}, fn(voidTy(), ctorParams, classTy), super);
+}
+
+inline flow::Type *FlowTypeBuilder::clsWithFields(
+    Identifier name,
+    llvh::ArrayRef<std::pair<Identifier, flow::Type *>> fields,
+    flow::Type *super) {
+  llvh::SmallVector<flow::ClassType::Field, 4> classFields{};
+  for (size_t slot = 0; slot != fields.size(); ++slot) {
+    classFields.emplace_back(
+        fields[slot].first, fields[slot].second, slot, /* isPrivate */ false);
+  }
+  return initClass(
+      fc_.createType(fc_.createClass(name)), classFields, nullptr, super);
 }
 
 inline flow::Type *FlowTypeBuilder::initClass(
     flow::Type *classTy,
+    llvh::ArrayRef<flow::ClassType::Field> fields,
     flow::Type *constructorType,
     flow::Type *super) {
   llvh::cast<flow::ClassType>(classTy->info)
       ->init(
-          /* fields */ {},
+          fields,
           constructorType,
           /* homeObjectType */ nullptr,
           /* staticObjectType */ nullptr,
           super,
-          /* numLayoutSlots */ 0,
+          /* numLayoutSlots */ fields.size(),
           fc_.createType(fc_.createClassConstructor(classTy)));
   return classTy;
 }
