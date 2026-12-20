@@ -854,7 +854,10 @@ CallResult<HermesValue> objectIsSealed(void *, Runtime &runtime) {
     return HermesValue::encodeBoolValue(true);
   }
 
-  return HermesValue::encodeBoolValue(JSObject::isSealed(objHandle, runtime));
+  CallResult<bool> res = JSObject::isSealed(objHandle, runtime);
+  if (LLVM_UNLIKELY(res == ExecutionStatus::EXCEPTION))
+    return ExecutionStatus::EXCEPTION;
+  return HermesValue::encodeBoolValue(*res);
 }
 
 CallResult<HermesValue> objectIsFrozen(void *, Runtime &runtime) {
@@ -866,7 +869,10 @@ CallResult<HermesValue> objectIsFrozen(void *, Runtime &runtime) {
     return HermesValue::encodeBoolValue(true);
   }
 
-  return HermesValue::encodeBoolValue(JSObject::isFrozen(objHandle, runtime));
+  CallResult<bool> res = JSObject::isFrozen(objHandle, runtime);
+  if (LLVM_UNLIKELY(res == ExecutionStatus::EXCEPTION))
+    return ExecutionStatus::EXCEPTION;
+  return HermesValue::encodeBoolValue(*res);
 }
 
 CallResult<HermesValue> objectIsExtensible(void *, Runtime &runtime) {

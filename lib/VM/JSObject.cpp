@@ -3143,6 +3143,128 @@ CallResult<bool> JSObject::preventExtensions(
   return true;
 }
 
+/// SetIntegrityLevel (ES2026 7.3.15) for a Proxy, whose own properties are
+/// only reachable through its traps. \p frozen selects "frozen" over
+/// "sealed".
+static ExecutionStatus setProxyIntegrityLevel(
+    Handle<JSObject> selfHandle,
+    Runtime &runtime,
+    bool frozen) {
+  CallResult<bool> statusRes = JSProxy::preventExtensions(
+      selfHandle, runtime, PropOpFlags().plusThrowOnError());
+  if (LLVM_UNLIKELY(statusRes == ExecutionStatus::EXCEPTION))
+    return ExecutionStatus::EXCEPTION;
+  assert(*statusRes && "preventExtensions with ThrowOnError returned false");
+
+  struct : public Locals {
+    PinnedValue<JSArray> keys;
+    PinnedValue<> key;
+  } lv;
+  LocalsRAII lraii{runtime, &lv};
+  CallResult<PseudoHandle<JSArray>> keysRes = JSObject::getOwnPropertyKeys(
+      selfHandle,
+      runtime,
+      OwnKeysFlags()
+          .plusIncludeSymbols()
+          .plusIncludeNonSymbols()
+          .plusIncludeNonEnumerable());
+  if (LLVM_UNLIKELY(keysRes == ExecutionStatus::EXCEPTION))
+    return ExecutionStatus::EXCEPTION;
+  lv.keys = std::move(*keysRes);
+  for (uint32_t i = 0, len = JSArray::getLength(*lv.keys, runtime); i < len;
+       ++i) {
+    lv.key = lv.keys->at(runtime, i).unboxToHV(runtime);
+    // Index keys may come back as numbers, but the traps must see strings.
+    if (lv.key->isNumber()) {
+      CallResult<PseudoHandle<StringPrimitive>> strRes =
+          toString_RJS(runtime, lv.key);
+      if (LLVM_UNLIKELY(strRes == ExecutionStatus::EXCEPTION))
+        return ExecutionStatus::EXCEPTION;
+      lv.key = HermesValue::encodeStringValue(strRes->get());
+    }
+    DefinePropertyFlags dpFlags{};
+    dpFlags.setConfigurable = 1;
+    dpFlags.configurable = 0;
+    if (frozen) {
+      ComputedPropertyDescriptor desc;
+      CallResult<bool> descRes =
+          JSObject::getOwnComputedDescriptor(selfHandle, runtime, lv.key, desc);
+      if (LLVM_UNLIKELY(descRes == ExecutionStatus::EXCEPTION))
+        return ExecutionStatus::EXCEPTION;
+      if (!*descRes)
+        continue;
+      if (!desc.flags.accessor) {
+        dpFlags.setWritable = 1;
+        dpFlags.writable = 0;
+      }
+    }
+    CallResult<bool> defRes = JSObject::defineOwnComputed(
+        selfHandle,
+        runtime,
+        lv.key,
+        dpFlags,
+        Runtime::getUndefinedValue(),
+        PropOpFlags().plusThrowOnError());
+    if (LLVM_UNLIKELY(defRes == ExecutionStatus::EXCEPTION))
+      return ExecutionStatus::EXCEPTION;
+  }
+  return ExecutionStatus::RETURNED;
+}
+
+/// TestIntegrityLevel (ES2026 7.3.16) for a Proxy, whose own properties are
+/// only reachable through its traps. \p frozen selects "frozen" over
+/// "sealed".
+static CallResult<bool> testProxyIntegrityLevel(
+    Handle<JSObject> selfHandle,
+    Runtime &runtime,
+    bool frozen) {
+  CallResult<bool> extensibleRes = JSProxy::isExtensible(selfHandle, runtime);
+  if (LLVM_UNLIKELY(extensibleRes == ExecutionStatus::EXCEPTION))
+    return ExecutionStatus::EXCEPTION;
+  if (*extensibleRes)
+    return false;
+
+  struct : public Locals {
+    PinnedValue<JSArray> keys;
+    PinnedValue<> key;
+  } lv;
+  LocalsRAII lraii{runtime, &lv};
+  CallResult<PseudoHandle<JSArray>> keysRes = JSObject::getOwnPropertyKeys(
+      selfHandle,
+      runtime,
+      OwnKeysFlags()
+          .plusIncludeSymbols()
+          .plusIncludeNonSymbols()
+          .plusIncludeNonEnumerable());
+  if (LLVM_UNLIKELY(keysRes == ExecutionStatus::EXCEPTION))
+    return ExecutionStatus::EXCEPTION;
+  lv.keys = std::move(*keysRes);
+  for (uint32_t i = 0, len = JSArray::getLength(*lv.keys, runtime); i < len;
+       ++i) {
+    lv.key = lv.keys->at(runtime, i).unboxToHV(runtime);
+    // Index keys may come back as numbers, but the traps must see strings.
+    if (lv.key->isNumber()) {
+      CallResult<PseudoHandle<StringPrimitive>> strRes =
+          toString_RJS(runtime, lv.key);
+      if (LLVM_UNLIKELY(strRes == ExecutionStatus::EXCEPTION))
+        return ExecutionStatus::EXCEPTION;
+      lv.key = HermesValue::encodeStringValue(strRes->get());
+    }
+    ComputedPropertyDescriptor desc;
+    CallResult<bool> descRes =
+        JSObject::getOwnComputedDescriptor(selfHandle, runtime, lv.key, desc);
+    if (LLVM_UNLIKELY(descRes == ExecutionStatus::EXCEPTION))
+      return ExecutionStatus::EXCEPTION;
+    if (!*descRes)
+      continue;
+    if (desc.flags.configurable)
+      return false;
+    if (frozen && !desc.flags.accessor && desc.flags.writable)
+      return false;
+  }
+  return true;
+}
+
 /// \return true if \p self is a TypedArray with elements. A TypedArray's
 /// [[DefineOwnProperty]] rejects making an element non-configurable
 /// or non-writable, so SetIntegrityLevel cannot succeed on such an object.
@@ -3156,16 +3278,8 @@ ExecutionStatus JSObject::seal(Handle<JSObject> selfHandle, Runtime &runtime) {
     preventExtensionsNonProxy(selfHandle, runtime);
     return runtime.raiseTypeError("Cannot seal a TypedArray with elements");
   }
-  if (LLVM_UNLIKELY(selfHandle->isProxyObject(runtime))) {
-    CallResult<bool> statusRes = JSProxy::preventExtensions(
-        selfHandle, runtime, PropOpFlags().plusThrowOnError());
-    if (LLVM_UNLIKELY(statusRes == ExecutionStatus::EXCEPTION)) {
-      return ExecutionStatus::EXCEPTION;
-    }
-    assert(
-        *statusRes &&
-        "seal preventExtensions with ThrowOnError returned false");
-  }
+  if (LLVM_UNLIKELY(selfHandle->isProxyObject(runtime)))
+    return setProxyIntegrityLevel(selfHandle, runtime, false);
 
   if (LLVM_UNLIKELY(selfHandle->isLazy(runtime)))
     initializeLazyObject(runtime, selfHandle);
@@ -3194,14 +3308,8 @@ ExecutionStatus JSObject::freeze(
     preventExtensionsNonProxy(selfHandle, runtime);
     return runtime.raiseTypeError("Cannot freeze a TypedArray with elements");
   }
-  if (LLVM_UNLIKELY(selfHandle->isProxyObject(runtime))) {
-    CallResult<bool> statusRes = JSProxy::preventExtensions(
-        selfHandle, runtime, PropOpFlags().plusThrowOnError());
-    if (LLVM_UNLIKELY(statusRes == ExecutionStatus::EXCEPTION)) {
-      return ExecutionStatus::EXCEPTION;
-    }
-    assert(*statusRes && "preventExtensions with ThrowOnError returned false");
-  }
+  if (LLVM_UNLIKELY(selfHandle->isProxyObject(runtime)))
+    return setProxyIntegrityLevel(selfHandle, runtime, true);
 
   if (LLVM_UNLIKELY(selfHandle->isLazy(runtime)))
     initializeLazyObject(runtime, selfHandle);
@@ -3249,7 +3357,17 @@ CallResult<bool> JSObject::isExtensible(
   return self->isExtensible(runtime);
 }
 
-bool JSObject::isSealed(PseudoHandle<JSObject> self, Runtime &runtime) {
+CallResult<bool> JSObject::isSealed(
+    PseudoHandle<JSObject> self,
+    Runtime &runtime) {
+  if (LLVM_UNLIKELY(self->isProxyObject(runtime))) {
+    struct : public Locals {
+      PinnedValue<JSObject> self;
+    } lv;
+    LocalsRAII lraii{runtime, &lv};
+    lv.self = std::move(self);
+    return testProxyIntegrityLevel(lv.self, runtime, false);
+  }
   if (self->getClass(runtime)->isSealed())
     return true;
   if (self->getClass(runtime)->isExtensible())
@@ -3281,7 +3399,17 @@ bool JSObject::isSealed(PseudoHandle<JSObject> self, Runtime &runtime) {
   return true;
 }
 
-bool JSObject::isFrozen(PseudoHandle<JSObject> self, Runtime &runtime) {
+CallResult<bool> JSObject::isFrozen(
+    PseudoHandle<JSObject> self,
+    Runtime &runtime) {
+  if (LLVM_UNLIKELY(self->isProxyObject(runtime))) {
+    struct : public Locals {
+      PinnedValue<JSObject> self;
+    } lv;
+    LocalsRAII lraii{runtime, &lv};
+    lv.self = std::move(self);
+    return testProxyIntegrityLevel(lv.self, runtime, true);
+  }
   if (self->getClass(runtime)->isFrozen())
     return true;
   if (self->getClass(runtime)->isExtensible())

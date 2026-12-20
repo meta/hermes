@@ -1005,7 +1005,7 @@ TEST_F(ObjectModelTest, IsFrozenClassFlag) {
   // The object is already semantically frozen, but the class frozen flag is a
   // lazy cache.
   ASSERT_FALSE(lv.obj->getClass(runtime)->isFrozen());
-  EXPECT_TRUE(JSObject::isFrozen(createPseudoHandle(lv.obj.get()), runtime));
+  EXPECT_TRUE(*JSObject::isFrozen(createPseudoHandle(lv.obj.get()), runtime));
   EXPECT_TRUE(lv.obj->getClass(runtime)->isFrozen());
 }
 
@@ -1071,7 +1071,7 @@ TEST_F(ObjectModelTest, ClassFlagsTransitionShared) {
     EXPECT_FALSE(lv.baseClass->isFrozen());
     EXPECT_TRUE(lv.sibling->isExtensible(runtime));
     EXPECT_FALSE(
-        JSObject::isSealed(createPseudoHandle(lv.sibling.get()), runtime));
+        *JSObject::isSealed(createPseudoHandle(lv.sibling.get()), runtime));
     ASSERT_TRUE(*JSObject::putNamed_RJS(lv.sibling, runtime, *otherID, val));
   }
 }

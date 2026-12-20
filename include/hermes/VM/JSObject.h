@@ -1260,12 +1260,18 @@ class JSObject : public GCCell {
   /// ES5.1 15.2.3.11.
   /// No properties are configurable.
   /// [[Extensible]] is false.
-  static bool isSealed(PseudoHandle<JSObject> self, Runtime &runtime);
+  /// A Proxy is tested through its traps, which may throw.
+  static CallResult<bool> isSealed(
+      PseudoHandle<JSObject> self,
+      Runtime &runtime);
   /// ES5.1 15.2.3.12.
   /// No properties are configurable.
   /// No data properties (not accessors) are writable.
   /// [[Extensible]] is false.
-  static bool isFrozen(PseudoHandle<JSObject> self, Runtime &runtime);
+  /// A Proxy is tested through its traps, which may throw.
+  static CallResult<bool> isFrozen(
+      PseudoHandle<JSObject> self,
+      Runtime &runtime);
 
   /// \return true if the object has indexed storage (based on the HiddenClass
   /// flag).
