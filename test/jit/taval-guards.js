@@ -46,14 +46,18 @@ for (var i = 0; i < 70; ++i)
 print("warm", warm[0]);
 
 // flags-guard regression -- the spec's P1 counterexample. Defining an
-// out-of-range own property and then freezing gives the class index-like
-// properties (defineProperty) and sets frozen (freeze), so the
-// tier's masked flags compare no longer matches "extensible fast
-// array": the store must decline to the helper, which -- a strict store
-// on a frozen typed array -- throws.
+// out-of-range own property gives the class index-like properties, and
+// freezing a typed array with elements makes it non-extensible before it
+// throws, so the tier's masked flags compare no longer matches
+// "extensible fast array": the store must decline to the helper, and its
+// result must match the interpreter's.
 var b = new Int32Array(1);
 Object.defineProperty(b, "2", { value: 0 });
-Object.freeze(b);
+try {
+  Object.freeze(b);
+} catch (e) {
+  print("freeze", e.name);
+}
 try {
   f(b, 0, 7);
   print("b: no throw");

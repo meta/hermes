@@ -3140,7 +3140,19 @@ CallResult<bool> JSObject::preventExtensions(
   return true;
 }
 
+/// \return true if \p self is a TypedArray with elements. A TypedArray's
+/// [[DefineOwnProperty]] rejects making an element non-configurable
+/// or non-writable, so SetIntegrityLevel cannot succeed on such an object.
+static bool isTypedArrayWithElements(JSObject *self, Runtime &runtime) {
+  auto *ta = dyn_vmcast<JSTypedArrayBase>(self);
+  return ta && ta->attached(runtime) && ta->getLength() != 0;
+}
+
 ExecutionStatus JSObject::seal(Handle<JSObject> selfHandle, Runtime &runtime) {
+  if (LLVM_UNLIKELY(isTypedArrayWithElements(*selfHandle, runtime))) {
+    preventExtensionsNonProxy(selfHandle, runtime);
+    return runtime.raiseTypeError("Cannot seal a TypedArray with elements");
+  }
   if (LLVM_UNLIKELY(selfHandle->isProxyObject(runtime))) {
     CallResult<bool> statusRes = JSProxy::preventExtensions(
         selfHandle, runtime, PropOpFlags().plusThrowOnError());
@@ -3175,6 +3187,10 @@ ExecutionStatus JSObject::seal(Handle<JSObject> selfHandle, Runtime &runtime) {
 ExecutionStatus JSObject::freeze(
     Handle<JSObject> selfHandle,
     Runtime &runtime) {
+  if (LLVM_UNLIKELY(isTypedArrayWithElements(*selfHandle, runtime))) {
+    preventExtensionsNonProxy(selfHandle, runtime);
+    return runtime.raiseTypeError("Cannot freeze a TypedArray with elements");
+  }
   if (LLVM_UNLIKELY(selfHandle->isProxyObject(runtime))) {
     CallResult<bool> statusRes = JSProxy::preventExtensions(
         selfHandle, runtime, PropOpFlags().plusThrowOnError());
