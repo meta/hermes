@@ -346,6 +346,18 @@ bool ArrayImpl::_deleteOwnIndexedImpl(
   return true;
 }
 
+void ArrayImpl::clearElementIgnoringSeal(
+    ArrayImpl *self,
+    Runtime &runtime,
+    uint32_t index) {
+  NoAllocScope noAlloc{runtime};
+  index -= self->beginIndex_;
+  if (index < self->elemCount_) {
+    self->getIndexedStorageUnsafe(runtime)->setNonPtr(
+        index, SmallHermesValue::encodeEmptyValue(), runtime.getHeap());
+  }
+}
+
 bool ArrayImpl::_checkAllOwnIndexedImpl(
     JSObject *selfObj,
     Runtime &runtime,

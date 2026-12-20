@@ -2719,8 +2719,11 @@ CallResult<bool> JSObject::defineOwnComputedPrimitive(
       lv.value = *lv.curValueOrAccessor;
     }
 
-    // Delete the existing indexed property.
-    if (!deleteOwnIndexed(selfHandle, runtime, *arrayIndex)) {
+    // Delete the existing indexed property. checkPropertyUpdate() has allowed
+    // the redefinition, so a sealed array must not refuse it as a deletion.
+    if (auto *arr = dyn_vmcast<ArrayImpl>(selfHandle.get())) {
+      ArrayImpl::clearElementIgnoringSeal(arr, runtime, *arrayIndex);
+    } else if (!deleteOwnIndexed(selfHandle, runtime, *arrayIndex)) {
       if (opFlags.getThrowOnError()) {
         // TODO: better error message.
         return runtime.raiseTypeError("Cannot define property");

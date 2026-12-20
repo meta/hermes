@@ -124,6 +124,12 @@ class ArrayImpl : public JSObject {
     return _deleteOwnIndexedImpl(selfHandle, runtime, index);
   }
 
+  /// Set the element at index \p index to empty even if the array is sealed.
+  /// This is for redefining a sealed element as a named property, which is
+  /// valid although deleting it is not.
+  static void
+  clearElementIgnoringSeal(ArrayImpl *self, Runtime &runtime, uint32_t index);
+
   /// \return the first index of the array.
   size_type getBeginIndex() const {
     return beginIndex_;
