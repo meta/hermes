@@ -21,7 +21,10 @@
 #ifndef _WIN32
 #include <dlfcn.h>
 #endif
+#include <atomic>
 #include <cstring>
+#include <mutex>
+#include <unordered_map>
 
 //===========================================================================
 // Error messages for napi_status codes.
@@ -780,20 +783,32 @@ napi_status hermes_run_bytecode(
 //===========================================================================
 
 /// The last module registered via the deprecated napi_module_register().
-/// This is stored for use by the module loader (step 8.2), which will
-/// call the module's init function. In the symbol-based approach
-/// (NAPI_MODULE_INIT), this is not used.
-static const napi_module *lastRegisteredModule = nullptr;
+/// In the symbol-based approach (NAPI_MODULE_INIT), this is not used.
+static std::atomic<const napi_module *> lastRegisteredModule{nullptr};
+
+/// The module registered by the static constructors of the library that this
+/// thread is opening in hermes_napi_load_module(). The constructors run on the
+/// thread that calls dlopen().
+static thread_local const napi_module *pendingModule = nullptr;
+
+/// The module each opened library registered. Opening a library again returns
+/// the same handle without rerunning its static constructors, so this is the
+/// only record of its module. The mutex is held across dlopen(), so that a
+/// concurrent first load of the same library cannot look the handle up before
+/// it is recorded. It is recursive in case a static constructor loads another
+/// addon.
+static std::recursive_mutex moduleByHandleMutex;
+static std::unordered_map<void *, const napi_module *> moduleByHandle;
 
 void NAPI_CDECL napi_module_register(napi_module *mod) {
-  // Store the module info for later use by the module loader.
   // The NAPI_MODULE_INIT macro-based approach bypasses this function
   // entirely, looking up napi_register_module_v1 by symbol instead.
   lastRegisteredModule = mod;
+  pendingModule = mod;
 }
 
 const napi_module *hermes_napi_get_last_registered_module() {
-  return lastRegisteredModule;
+  return lastRegisteredModule.load();
 }
 
 //===========================================================================
@@ -817,7 +832,25 @@ hermes_napi_load_module(napi_env env, const char *path, napi_value *result) {
   // Open the shared library. RTLD_LOCAL prevents symbol collisions
   // between different addons. RTLD_NOW ensures all symbols are resolved
   // immediately so we get a clear error if something is missing.
-  void *handle = dlopen(path, RTLD_NOW | RTLD_LOCAL);
+  void *handle;
+  const napi_module *registeredModule;
+  {
+    std::lock_guard<std::recursive_mutex> lock(moduleByHandleMutex);
+    const napi_module *outerPending = pendingModule;
+    pendingModule = nullptr;
+    handle = dlopen(path, RTLD_NOW | RTLD_LOCAL);
+    registeredModule = pendingModule;
+    pendingModule = outerPending;
+    if (handle) {
+      if (registeredModule) {
+        moduleByHandle[handle] = registeredModule;
+      } else {
+        auto it = moduleByHandle.find(handle);
+        if (it != moduleByHandle.end())
+          registeredModule = it->second;
+      }
+    }
+  }
   if (!handle) {
     const char *err = dlerror();
     (void)runtime.raiseTypeError(
@@ -830,19 +863,17 @@ hermes_napi_load_module(napi_env env, const char *path, napi_value *result) {
   auto initFunc =
       reinterpret_cast<InitFunc>(dlsym(handle, "napi_register_module_v1"));
 
-  // If the modern symbol isn't found, check the deprecated
-  // napi_module_register() path. The shared library's static
-  // constructors may have called napi_module_register() during
-  // dlopen().
-  const napi_module *mod = nullptr;
-  if (!initFunc) {
-    mod = hermes_napi_get_last_registered_module();
-    if (mod && mod->nm_register_func) {
-      initFunc = mod->nm_register_func;
-    }
-  }
+  // If the modern symbol isn't found, use the module this library
+  // registered through the deprecated napi_module_register() from its
+  // static constructors.
+  if (!initFunc && registeredModule && registeredModule->nm_register_func)
+    initFunc = registeredModule->nm_register_func;
 
   if (!initFunc) {
+    {
+      std::lock_guard<std::recursive_mutex> lock(moduleByHandleMutex);
+      moduleByHandle.erase(handle);
+    }
     dlclose(handle);
     (void)runtime.raiseTypeError(TwineChar16(
         "Module has no 'napi_register_module_v1' "

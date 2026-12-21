@@ -165,8 +165,9 @@ hermes_napi_get_last_registered_module();
 /// This function:
 /// 1. Opens the shared library via dlopen().
 /// 2. Looks up the `napi_register_module_v1` symbol (modern approach).
-///    If not found, falls back to the deprecated `napi_module_register()`
-///    approach (checking `hermes_napi_get_last_registered_module()`).
+///    If not found, falls back to the module the library registered through
+///    the deprecated `napi_module_register()` from its static constructors
+///    when it was first opened.
 /// 3. Creates an empty `exports` object in the caller's env.
 /// 4. Calls the module's init function with (env, exports).
 /// 5. Stores the resulting exports object in \p result.

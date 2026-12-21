@@ -69,6 +69,23 @@ if(NOT WIN32)
     )
   endif()
 
+  # Addons that register through the deprecated napi_module_register(),
+  # and a library with no NAPI entry point, for NapiModuleLoadTest.
+  foreach(name a b)
+    add_library(napi_legacy_addon_${name} SHARED legacy_addon.c)
+    target_compile_definitions(napi_legacy_addon_${name} PRIVATE
+      LEGACY_ADDON_NAME="${name}"
+    )
+  endforeach()
+  add_library(napi_no_entry_addon SHARED no_entry_addon.c)
+  foreach(addon napi_legacy_addon_a napi_legacy_addon_b napi_no_entry_addon)
+    target_include_directories(${addon} PRIVATE ${PROJECT_SOURCE_DIR}/include)
+    set_target_properties(${addon} PROPERTIES PREFIX "" SUFFIX ".node")
+    if(APPLE)
+      target_link_options(${addon} PRIVATE -undefined dynamic_lookup)
+    endif()
+  endforeach()
+
   # Addon for end-to-end testing of napi_create_async_work and
   # napi_create_threadsafe_function through ConsoleHost's event loop.
   add_library(napi_async_work_addon SHARED napi_async_work_addon.c)
@@ -158,8 +175,12 @@ target_compile_definitions(NapiTests PRIVATE
 # Pass the test addon path so NapiModuleLoadTest can find it.
 # Both the addon and the test are skipped on Windows.
 if(NOT WIN32)
-  add_dependencies(NapiTests napi_test_addon)
+  add_dependencies(NapiTests napi_test_addon napi_legacy_addon_a
+    napi_legacy_addon_b napi_no_entry_addon)
   target_compile_definitions(NapiTests PRIVATE
     NAPI_TEST_ADDON_PATH="$<TARGET_FILE:napi_test_addon>"
+    NAPI_LEGACY_ADDON_A_PATH="$<TARGET_FILE:napi_legacy_addon_a>"
+    NAPI_LEGACY_ADDON_B_PATH="$<TARGET_FILE:napi_legacy_addon_b>"
+    NAPI_NO_ENTRY_ADDON_PATH="$<TARGET_FILE:napi_no_entry_addon>"
   )
 endif()

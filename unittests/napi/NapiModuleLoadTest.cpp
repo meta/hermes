@@ -135,5 +135,43 @@ TEST_F(NapiModuleLoadTest, LoadTestAddon) {
   napi_close_handle_scope(env_, scope);
 }
 
+/// Load \p path and \return its exports' "name" property, or the message of
+/// the error loading it threw.
+static std::string loadName(napi_env env, const char *path) {
+  napi_handle_scope scope;
+  napi_open_handle_scope(env, &scope);
+  std::string name;
+  napi_value exports;
+  napi_value value;
+  if (hermes_napi_load_module(env, path, &exports) != napi_ok) {
+    napi_value error;
+    EXPECT_EQ(napi_get_and_clear_last_exception(env, &error), napi_ok);
+    EXPECT_EQ(napi_get_named_property(env, error, "message", &value), napi_ok);
+  } else {
+    EXPECT_EQ(napi_get_named_property(env, exports, "name", &value), napi_ok);
+  }
+  char buf[128];
+  size_t len = 0;
+  EXPECT_EQ(
+      napi_get_value_string_utf8(env, value, buf, sizeof(buf), &len), napi_ok);
+  name.assign(buf, len);
+  napi_close_handle_scope(env, scope);
+  return name;
+}
+
+/// Each library registered through napi_module_register() keeps its own
+/// module, also when it is loaded again after another one, and a library that
+/// registers nothing does not pick up another library's module.
+TEST_F(NapiModuleLoadTest, LegacyRegistrationPerLibrary) {
+  EXPECT_EQ(loadName(env_, NAPI_LEGACY_ADDON_A_PATH), "a");
+  EXPECT_EQ(loadName(env_, NAPI_LEGACY_ADDON_B_PATH), "b");
+  EXPECT_EQ(loadName(env_, NAPI_LEGACY_ADDON_A_PATH), "a");
+  EXPECT_EQ(
+      loadName(env_, NAPI_NO_ENTRY_ADDON_PATH),
+      "Module has no 'napi_register_module_v1' export and no registered "
+      "napi_module");
+  EXPECT_EQ(loadName(env_, NAPI_LEGACY_ADDON_B_PATH), "b");
+}
+
 } // namespace napi
 } // namespace hermes
