@@ -22,4 +22,4 @@ for(f of arr) {
 // CHECK: 0
 // CHECK-NEXT: 1
 
-// CHKTDZ: {{.*}}for-let-use-before-init.js:{{[0-9]+}}:{{[0-9]+}}: error: TDZ violation: reading from uninitialized variable 'i'
+// CHKTDZ: {{.*}}for-let-use-before-init.js:{{[0-9]+}}:{{[0-9]+}}: warning: TDZ violation: reading from uninitialized variable 'i'

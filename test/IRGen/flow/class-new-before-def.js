@@ -22,5 +22,5 @@
 
 //CHECK: {{.*}}class-new-before-def.js:14:9: error: Cannot construct class before its definition.
 
-//CHKTDZ: {{.*}}class-new-before-def.js:14:9: error: TDZ violation: reading from uninitialized variable 'C'
+//CHKTDZ: {{.*}}class-new-before-def.js:14:9: warning: TDZ violation: reading from uninitialized variable 'C'
 //CHKTDZ: {{.*}}class-new-before-def.js:14:9: error: Cannot construct class before its definition.

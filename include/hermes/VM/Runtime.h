@@ -1097,6 +1097,10 @@ class Runtime : public RuntimeBase, public HandleRootOwner {
     return hasES6BlockScoping_;
   }
 
+  bool hasTDZ() const {
+    return hasTDZ_;
+  }
+
   bool hasIntl() const {
     return hasIntl_;
   }
@@ -1346,6 +1350,9 @@ class Runtime : public RuntimeBase, public HandleRootOwner {
 
   /// Set to true if we should enable ES6 block scoping.
   const bool hasES6BlockScoping_;
+
+  /// Set to true if source compiled at runtime checks the temporal dead zone.
+  const bool hasTDZ_;
 
   /// Set to true if we should enable ECMA-402 Intl APIs.
   const bool hasIntl_;

@@ -43,6 +43,7 @@ CallResult<HermesValue> evalInEnvironment(
   compileFlags.lazy =
       utf8code.size() >= compileFlags.preemptiveFileCompilationThreshold;
   compileFlags.enableES6BlockScoping = runtime.hasES6BlockScoping();
+  compileFlags.enableTDZ = runtime.hasTDZ();
   compileFlags.enableAsyncGenerators = runtime.hasAsyncGenerators();
   compileFlags.test262 = runtime.test262;
   compileFlags.requireSingleFunction = singleFunction;
