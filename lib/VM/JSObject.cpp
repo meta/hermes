@@ -3029,8 +3029,10 @@ void JSObject::_snapshotAddEdgesImpl(GCCell *cell, GC &gc, HeapSnapshot &snap) {
         // If the property name is a valid array index, display it as an
         // "element" instead of a "property". This will put square brackets
         // around the number and sort it numerically rather than
-        // alphabetically.
-        if (auto index = ::hermes::toArrayIndex(propName)) {
+        // alphabetically. A not-uniqued name is never an index: for a Symbol,
+        // the text is only its description.
+        if (auto index = id.isUniqued() ? ::hermes::toArrayIndex(propName)
+                                        : llvh::None) {
           snap.addIndexedEdge(
               HeapSnapshot::EdgeType::Element,
               index.getValue(),

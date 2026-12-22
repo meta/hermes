@@ -208,6 +208,57 @@ TEST_F(IdentifierTableTest, NotUniquedSymbol) {
   }
 }
 
+/// Only a uniqued SymbolID, eager or lazy, names an array index.
+TEST_F(IdentifierTableTest, OnlyUniquedSymbolsAreArrayIndices) {
+  struct : public Locals {
+    PinnedValue<StringPrimitive> desc;
+    PinnedValue<SymbolID> notUniqued;
+    PinnedValue<SymbolID> notUniquedLazy;
+    PinnedValue<SymbolID> uniqued;
+    PinnedValue<SymbolID> lazyASCII;
+    PinnedValue<SymbolID> lazyUTF16;
+  } lv;
+  LocalsRAII lraii(runtime, &lv);
+  auto &idTable = runtime.getIdentifierTable();
+
+  // Not-uniqued symbols don't name an index, whatever their description.
+  auto descRes = StringPrimitive::create(runtime, createASCIIRef("5"));
+  ASSERT_FALSE(isException(descRes));
+  lv.desc.castAndSetHermesValue<StringPrimitive>(*descRes);
+  auto symRes = idTable.createNotUniquedSymbol(runtime, lv.desc);
+  ASSERT_FALSE(isException(symRes));
+  lv.notUniqued = *symRes;
+  lv.notUniquedLazy = idTable.createNotUniquedLazySymbol(createASCIIRef("7"));
+  EXPECT_FALSE(idTable.symbolToArrayIndex(*lv.notUniqued).hasValue());
+  EXPECT_FALSE(idTable.symbolToArrayIndex(*lv.notUniquedLazy).hasValue());
+
+  // An interned string does.
+  ASSERT_FALSE(isException(
+      getSymbolHandleForTest(runtime, createASCIIRef("5"), lv.uniqued)));
+  OptValue<uint32_t> index = idTable.symbolToArrayIndex(*lv.uniqued);
+  ASSERT_TRUE(index.hasValue());
+  EXPECT_EQ(5u, *index);
+
+  // So does a lazy identifier, which is parsed without materializing it.
+  auto expectLazyIndex = [&idTable](SymbolID id, uint32_t expected) {
+#ifdef HERMES_SLOW_DEBUG
+    EXPECT_EQ(nullptr, idTable.getStringForSymbol(id));
+#endif
+    OptValue<uint32_t> index = idTable.symbolToArrayIndex(id);
+    ASSERT_TRUE(index.hasValue());
+    EXPECT_EQ(expected, *index);
+#ifdef HERMES_SLOW_DEBUG
+    EXPECT_EQ(nullptr, idTable.getStringForSymbol(id));
+#endif
+  };
+  lv.lazyASCII =
+      idTable.registerLazyIdentifier(runtime, createASCIIRef("123457"));
+  expectLazyIndex(*lv.lazyASCII, 123457);
+  lv.lazyUTF16 =
+      idTable.registerLazyIdentifier(runtime, createUTF16Ref(u"123458"));
+  expectLazyIndex(*lv.lazyUTF16, 123458);
+}
+
 TEST(IdentifierTableDeathTest, LazyExternalSymbolTooBig) {
   auto fn = [] {
     auto rt = Runtime::create(

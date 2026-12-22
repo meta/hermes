@@ -148,7 +148,9 @@ class IdentifierTable {
       const;
 
   /// \return the array index (as in \c toArrayIndex) that the string of \p id
-  /// represents, if any. Does not allocate or materialize lazy identifiers.
+  /// names, if any. Only a uniqued \p id (an interned string) can name one; a
+  /// not-uniqued \p id (a Symbol, a private name or an internal property)
+  /// never does. Does not allocate or materialize lazy identifiers.
   OptValue<uint32_t> symbolToArrayIndex(SymbolID id) const;
 
   /// \return true if \p strPrim has the same contents as the string of \p id.
@@ -333,6 +335,18 @@ class IdentifierTable {
     bool isStringPrim() const {
       return strPrim_ && num_ >= NON_LAZY_STRING_PRIM_TAG;
     }
+    /// The same as \c isStringPrim, without its test for a free slot.
+    /// \pre This is not a free slot.
+    bool isLiveStringPrim() const {
+      assert(!isFreeSlot() && "Must not be a free slot");
+      return num_ >= NON_LAZY_STRING_PRIM_TAG;
+    }
+    /// The same as \c isLazyUTF16, without its test for a free slot.
+    /// \pre This is a lazy identifier.
+    bool isLiveLazyUTF16() const {
+      assert(!isFreeSlot() && !isStringPrim() && "Must be a lazy identifier");
+      return isUTF16_;
+    }
     bool isLazyStringPrim() const {
       return strPrim_ && num_ == LAZY_STRING_PRIM_TAG;
     }
@@ -398,6 +412,14 @@ class IdentifierTable {
 
   /// Index of the first free index in lookupVector_.
   uint32_t firstFreeID_{LookupEntry::FREE_LIST_END};
+
+  /// \return the array index that the string of the lazy identifier \p entry
+  /// names, if any. This is \c symbolToArrayIndex for a uniqued identifier that
+  /// has no \c StringPrimitive yet, such as a predefined string or a name from
+  /// source code. It is a separate function because that makes both cases
+  /// faster.
+  LLVM_ATTRIBUTE_NOINLINE static OptValue<uint32_t> lazyEntryToArrayIndex(
+      const LookupEntry &entry);
 
   LookupEntry &getLookupTableEntry(SymbolID id) {
     return getLookupTableEntry(id.unsafeGetIndex());

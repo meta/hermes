@@ -1268,6 +1268,53 @@ TEST_F(HeapSnapshotRuntimeTest, PropertyUpdatesTest) {
 #endif
 }
 
+/// A Symbol key whose description is an index is a Property edge, not an
+/// Element edge.
+TEST_F(HeapSnapshotRuntimeTest, SymbolKeyWithIndexDescriptionIsProperty) {
+  struct : public Locals {
+    PinnedValue<JSObject> obj;
+    PinnedValue<> key;
+    PinnedValue<> value;
+  } lv;
+  LocalsRAII lraii_lv(runtime, &lv);
+  JSONFactory::Allocator alloc;
+  JSONFactory jsonFactory{alloc};
+  hbc::CompileFlags flags;
+  std::string source = "var o = {}; o[Symbol('5')] = {}; o";
+  CallResult<HermesValue> res = runtime.run(source, "file:///fake.js", flags);
+  ASSERT_FALSE(isException(res));
+  lv.obj.castAndSetHermesValue<JSObject>(*res);
+
+  // Read back the value stored under the only symbol key.
+  auto symbolsRes = JSObject::getOwnPropertySymbols(lv.obj, runtime);
+  ASSERT_FALSE(isException(symbolsRes));
+  ASSERT_EQ(1u, JSArray::getLength(symbolsRes->get(), runtime));
+  lv.key = (*symbolsRes)->at(runtime, 0).unboxToHV(runtime);
+  auto valueRes = JSObject::getComputed_RJS(lv.obj, runtime, lv.key);
+  ASSERT_FALSE(isException(valueRes));
+  lv.value = std::move(*valueRes);
+
+  JSONObject *root = TAKE_SNAPSHOT(runtime.getHeap(), jsonFactory, true);
+  ASSERT_TRUE(root != nullptr);
+
+  const JSONArray &nodes = *llvh::cast<JSONArray>(root->at("nodes"));
+  const JSONArray &edges = *llvh::cast<JSONArray>(root->at("edges"));
+  const JSONArray &strings = *llvh::cast<JSONArray>(root->at("strings"));
+
+  const auto objID = runtime.getHeap().getObjectID(lv.obj.get());
+  const Edge expected{
+      HeapSnapshot::EdgeType::Property,
+      "5",
+      runtime.getHeap().getObjectID(vmcast<JSObject>(*lv.value))};
+  auto nodeAndEdges = FIND_NODE_AND_EDGES_FOR_ID(objID, nodes, edges, strings);
+  bool found = false;
+  for (const Edge &edge : nodeAndEdges.second) {
+    EXPECT_NE(HeapSnapshot::EdgeType::Element, edge.type) << edge;
+    found |= edge == expected;
+  }
+  EXPECT_TRUE(found) << "No edge " << expected;
+}
+
 TEST_F(HeapSnapshotRuntimeTest, ArrayElementsCaptureNumeric) {
   struct : public Locals {
     PinnedValue<JSArray> array;

@@ -189,6 +189,51 @@ TEST_F(ArrayTest, TestLength) {
       5.0, JSObject::getNamed_RJS(lv.array, runtime, lengthID));
 }
 
+/// A Symbol whose description is an index is an ordinary named property of an
+/// array.
+TEST_F(ArrayTest, SymbolKeyIsNotIndexLike) {
+  struct : Locals {
+    PinnedValue<JSArray> array;
+    PinnedValue<StringPrimitive> desc;
+    PinnedValue<SymbolID> sym;
+    PinnedValue<> key;
+    PinnedValue<> val;
+  } lv;
+  LocalsRAII lraii{runtime, &lv};
+
+  auto arrayRes = JSArray::create(runtime, 2, 2);
+  ASSERT_FALSE(isException(arrayRes));
+  lv.array = std::move(*arrayRes);
+  lv.val = 10.0_hd;
+  ASSERT_NE(
+      JSArray::setElementAt(lv.array, runtime, 0, lv.val),
+      ExecutionStatus::EXCEPTION);
+  lv.val = 20.0_hd;
+  ASSERT_NE(
+      JSArray::setElementAt(lv.array, runtime, 1, lv.val),
+      ExecutionStatus::EXCEPTION);
+
+  auto descRes = StringPrimitive::create(runtime, createASCIIRef("0"));
+  ASSERT_FALSE(isException(descRes));
+  lv.desc.castAndSetHermesValue<StringPrimitive>(*descRes);
+  auto symRes =
+      runtime.getIdentifierTable().createNotUniquedSymbol(runtime, lv.desc);
+  ASSERT_FALSE(isException(symRes));
+  lv.sym = *symRes;
+
+  lv.key = HermesValue::encodeSymbolValue(*lv.sym);
+  lv.val = 99.0_hd;
+  auto putRes = JSObject::putComputed_RJS(lv.array, runtime, lv.key, lv.val);
+  ASSERT_FALSE(isException(putRes));
+  ASSERT_TRUE(*putRes);
+
+  EXPECT_FALSE(lv.array->getClass(runtime)->getHasIndexLikeProperties());
+  EXPECT_TRUE(lv.array->hasFastIndexProperties(runtime));
+  EXPECT_CALLRESULT_DOUBLE(
+      99.0, lv.array->getComputed_RJS(lv.array, runtime, lv.key));
+  EXPECT_EQ(10.0_hd, lv.array->at(runtime, 0).unboxToHV(runtime));
+}
+
 #if HERMESVM_GCKIND == _HERMESVM_GCVALUE_HADES
 using ArrayLargeHeapTest = LargeHeapRuntimeTestFixture;
 

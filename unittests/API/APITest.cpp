@@ -2323,6 +2323,38 @@ TEST_P(HermesRuntimeTest, SymbolKeys) {
   EXPECT_TRUE(obj.hasProperty(*rt, "key"));
 }
 
+/// A Symbol whose description is an index must not name an element of an
+/// object with indexed storage.
+TEST_P(HermesRuntimeTest, SymbolKeyWithIndexDescription) {
+  // HermesSandboxRuntime's VM comes from the revision the sandbox was last
+  // generated at.
+  if (dynamic_cast<HermesSandboxRuntime *>(rt.get()))
+    return;
+
+  auto arr = eval("[10, 20]").getObject(*rt);
+  auto sym = eval("Symbol('0')").getSymbol(*rt);
+  auto symProp = PropNameID::forSymbol(*rt, sym);
+
+  // A failure names the read, and the later reads are still checked.
+  auto expectNumber = [](const char *read, const Value &v, double expected) {
+    ASSERT_TRUE(v.isNumber()) << read;
+    EXPECT_EQ(v.getNumber(), expected) << read;
+  };
+
+  EXPECT_FALSE(arr.hasProperty(*rt, symProp));
+  EXPECT_TRUE(arr.getProperty(*rt, symProp).isUndefined());
+
+  arr.setProperty(*rt, symProp, 99);
+  expectNumber("by PropNameID", arr.getProperty(*rt, symProp), 99);
+  expectNumber("by Value", arr.getProperty(*rt, Value(*rt, sym)), 99);
+  expectNumber(
+      "element 0", arr.getProperty(*rt, PropNameID::forAscii(*rt, "0")), 10);
+
+  auto typed = eval("new Uint8Array([7])").getObject(*rt);
+  EXPECT_FALSE(typed.hasProperty(*rt, symProp));
+  EXPECT_TRUE(typed.getProperty(*rt, symProp).isUndefined());
+}
+
 TEST_P(HermesRuntimeTest, JSIIgnoresReplacedBuiltins) {
   // JSI methods must not depend on globals or prototype properties that JS can
   // replace. Replace every built-in that the sandbox saves at startup, or that

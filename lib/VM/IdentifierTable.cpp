@@ -135,16 +135,24 @@ StringView IdentifierTable::getStringView(
 }
 
 OptValue<uint32_t> IdentifierTable::symbolToArrayIndex(SymbolID id) const {
+  if (LLVM_UNLIKELY(id.isNotUniqued()))
+    return llvh::None;
+  // The slot of a live symbol is never free.
   auto &entry = getLookupTableEntry(id);
-  if (entry.isStringPrim()) {
+  if (entry.isLiveStringPrim()) {
     // Identifier strings are always flat.
     return toArrayIndex(const_cast<StringPrimitive *>(entry.getStringPrim()));
   }
-  if (entry.isLazyASCII()) {
-    auto ref = entry.getLazyASCIIRef();
+  return lazyEntryToArrayIndex(entry);
+}
+
+OptValue<uint32_t> IdentifierTable::lazyEntryToArrayIndex(
+    const LookupEntry &entry) {
+  if (entry.isLiveLazyUTF16()) {
+    auto ref = entry.getLazyUTF16Ref();
     return hermes::toArrayIndex(ref.data(), ref.data() + ref.size());
   }
-  auto ref = entry.getLazyUTF16Ref();
+  auto ref = entry.getLazyASCIIRef();
   return hermes::toArrayIndex(ref.data(), ref.data() + ref.size());
 }
 
