@@ -1674,15 +1674,16 @@ void ESTreeIRGen::onCompiledFunction(hermes::Function *F) {
     Builder.setInsertionPoint(&*entry.begin());
 
     EvalCompilationData data{curFunction()->getSemInfo()};
-    // Only persist `this` and `new.target` if we are saving eval data for an
-    // arrow function. Note that the home object should always be persisted,
-    // since elsewhere in IRGen we always look into the captured state to find
-    // the home object (e.g. for arrow and non-arrow)
+    // Persist `this` and `new.target` for arrow functions and for base/derived
+    // class constructors (Debugger.cpp evaluates inside all JSClass
+    // constructors as an arrow). Note that the home object should always be
+    // persisted, since elsewhere in IRGen we always look into the captured
+    // state to find the home object (e.g. for arrow and non-arrow).
     bool isArrow = F->getDefinitionKind() == Function::DefinitionKind::ES6Arrow;
-    bool isNestedInDerivedCons =
-        semCtx_.nearestNonArrow(curFunction()->getSemInfo())->constructorKind ==
-        sema::FunctionInfo::ConstructorKind::Derived;
-    bool shouldCaptureState = isArrow || isNestedInDerivedCons;
+    bool isNestedInClassCons =
+        semCtx_.nearestNonArrow(curFunction()->getSemInfo())->constructorKind !=
+        sema::FunctionInfo::ConstructorKind::None;
+    bool shouldCaptureState = isArrow || isNestedInClassCons;
     Variable *clsConstructor = nullptr;
     Variable *clsInitFunc = nullptr;
     if (curFunction()->hasLegacyClassContext()) {

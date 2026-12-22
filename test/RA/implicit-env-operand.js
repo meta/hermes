@@ -147,7 +147,7 @@
 
 // CHECK:base constructor B(): object
 // CHECK-NEXT:%BB0:
-// CHECK-NEXT:  {r0}      %0 = EvalCompilationDataInst empty: any, undefined: undefined, empty: any, empty: any, [%VS1.?B]: object, empty: any, %VS0: any, %VS1: any, %VS2: any, %VS3: any, %VS4: any
+// CHECK-NEXT:  {r0}      %0 = EvalCompilationDataInst [%VS0.this]: object, undefined: undefined, empty: any, empty: any, [%VS1.?B]: object, empty: any, %VS0: any, %VS1: any, %VS2: any, %VS3: any, %VS4: any
 // CHECK-NEXT:  {r2}      %1 = GetParentScopeInst (:environment) %VS1: any, %parentScope: environment
 // CHECK-NEXT:  {r2}      %2 = CreateScopeInst (:environment) %VS0: any, {r2} %1: environment
 // CHECK-NEXT:  {r1}      %3 = GetNewTargetInst (:object) %new.target: object

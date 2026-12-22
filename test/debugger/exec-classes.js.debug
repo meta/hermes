@@ -15,3 +15,6 @@ continue
 exec super(p1)
 exec super(p1)
 continue
+exec this.v
+exec new.target === G
+continue

@@ -6777,6 +6777,11 @@ class EvalCompilationDataInst : public Instruction {
     return llvh::dyn_cast<Variable>(getOperand(ClsInstElemInitFuncIdx));
   }
 
+  // Optional eval-compilation variables can be empty.
+  bool acceptsEmptyTypeImpl() const {
+    return true;
+  }
+
   static bool hasOutput() {
     return false;
   }

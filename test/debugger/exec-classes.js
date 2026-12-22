@@ -107,3 +107,29 @@ try {
 // CHECK: Continuing execution
 // CHECK-NEXT: C::C
 // CHECK-NEXT: ReferenceError: Cannot call super constructor twice
+
+// `this` and `new.target` in a base class constructor.
+class G {
+  constructor(v) {
+    this.v = v;
+    debugger;
+  }
+}
+new G(7);
+
+// CHECK-NEXT: Break on 'debugger' statement in G: {{.*}}:115:5
+// CHECK-NEXT: 7
+// CHECK-NEXT: true
+// CHECK-NEXT: Continuing execution
+
+// RUN: %hermesc -O0 -Xg3 -verify-ir -dump-ir %s >/dev/null
+// Async arrow inside a derived constructor under -Xg3 -verify-ir
+// (EvalCompilationDataInst accepts empty|object ?CHECKED_this).
+class H extends C {
+  constructor(p1) {
+    super(p1);
+    const fn = async () => this.p1;
+    fn();
+  }
+}
+new H(80);
