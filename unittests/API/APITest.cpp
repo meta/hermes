@@ -1620,6 +1620,159 @@ assert(arrayEqual(symArr, [abcSym, hoDefSym, defSym, numberSym]),
 )");
 }
 
+/// Converting an object to a primitive looks up Symbol.toPrimitive. At every
+/// level of the prototype chain, a property that JS defined on a HostObject
+/// comes before the get() of the HostObject.
+TEST_P(HermesRuntimeTest, HostObjectToPrimitive) {
+  /// Counts the reads of symbols. Returns `method` for them, and undefined for
+  /// everything else.
+  class HostObjectWithMethod : public HostObject {
+   public:
+    explicit HostObjectWithMethod(Value method) : method_(std::move(method)) {}
+
+    Value get(Runtime &runtime, const PropNameID &name) override {
+      if (name.utf8(runtime) != "Symbol.toPrimitive")
+        return Value();
+      ++reads;
+      return Value(runtime, method_);
+    }
+
+    int reads{0};
+
+   private:
+    Value method_;
+  };
+  auto makeHost = [this](Value method) {
+    return std::make_shared<HostObjectWithMethod>(std::move(method));
+  };
+  auto toNumber = [this](const Object &obj) {
+    Value res = eval("(function (o) { return +o; })")
+                    .getObject(*rt)
+                    .getFunction(*rt)
+                    .call(*rt, obj);
+    return res.isNumber() ? res.getNumber() : -1;
+  };
+  Function makeChild = eval(R"((function (parent) {
+    return {__proto__: parent, valueOf() { return 3; }};
+  }))")
+                           .getObject(*rt)
+                           .getFunction(*rt);
+  Function define = eval(R"((function (host, desc) {
+    Object.defineProperty(host, Symbol.toPrimitive, desc);
+  }))")
+                        .getObject(*rt)
+                        .getFunction(*rt);
+  auto childOf = [&](const Object &parent) {
+    return makeChild.call(*rt, parent).getObject(*rt);
+  };
+
+  // Neither JS nor the HostObject defines a method.
+  auto none = makeHost(Value());
+  Object noneObj = Object::createFromHostObject(*rt, none);
+  EXPECT_EQ(toNumber(childOf(noneObj)), 3);
+  EXPECT_EQ(toNumber(childOf(childOf(noneObj))), 3);
+  EXPECT_EQ(none->reads, 2);
+
+  // The HostObject returns a method.
+  auto host = makeHost(eval("(function () { return 5; })"));
+  Object hostObj = Object::createFromHostObject(*rt, host);
+  EXPECT_EQ(toNumber(hostObj), 5);
+  EXPECT_EQ(toNumber(childOf(hostObj)), 5);
+  EXPECT_EQ(host->reads, 2);
+
+  // JS defines a method on the HostObject.
+  for (bool hostHasMethod : {false, true}) {
+    auto data =
+        makeHost(hostHasMethod ? eval("(function () { return 5; })") : Value());
+    Object dataObj = Object::createFromHostObject(*rt, data);
+    define.call(*rt, dataObj, eval("({value() { return 7; }})"));
+    EXPECT_EQ(toNumber(dataObj), 7);
+    EXPECT_EQ(toNumber(childOf(dataObj)), 7);
+    EXPECT_EQ(toNumber(childOf(childOf(dataObj))), 7);
+    EXPECT_EQ(data->reads, 0);
+  }
+
+  // JS defines a getter on the HostObject. Its receiver is the object that is
+  // converted.
+  auto accessor = makeHost(Value());
+  Object accessorObj = Object::createFromHostObject(*rt, accessor);
+  define.call(*rt, accessorObj, eval(R"(({get() {
+    var self = this;
+    return function () { return this === self && self.isChild ? 8 : 9; };
+  }}))"));
+  EXPECT_EQ(toNumber(accessorObj), 9);
+  Object child = childOf(accessorObj);
+  child.setProperty(*rt, "isChild", true);
+  EXPECT_EQ(toNumber(child), 8);
+  EXPECT_EQ(accessor->reads, 0);
+}
+
+/// A HostObject in the prototype chain of an object that is converted to a
+/// primitive stays alive during its get(), even if get() takes it out of the
+/// chain.
+TEST_P(HermesRuntimeTest, HostObjectToPrimitiveKeepsHostAlive) {
+  // HermesSandboxRuntime uses the default JSI instrumentation, which does not
+  // collect garbage.
+  if (dynamic_cast<HermesSandboxRuntime *>(rt.get()))
+    return;
+
+  /// The state of the test, which outlives the HostObject.
+  struct State {
+    std::optional<WeakObject> host;
+    int reads{0};
+    bool aliveAfterGC{false};
+
+    /// Collect garbage. \return true if the HostObject is still alive.
+    bool collect(Runtime &runtime) {
+      runtime.instrumentation().collectGarbage("test");
+      return !host->lock(runtime).isUndefined();
+    }
+  };
+  class DetachingHostObject : public HostObject {
+   public:
+    explicit DetachingHostObject(State &state) : state_(state) {}
+
+    Value get(Runtime &runtime, const PropNameID &name) override {
+      if (name.utf8(runtime) != "Symbol.toPrimitive")
+        return Value();
+      // `this` may be gone after the collection.
+      State &state = state_;
+      ++state.reads;
+      runtime.global().getPropertyAsFunction(runtime, "detach").call(runtime);
+      state.aliveAfterGC = state.collect(runtime);
+      return Value();
+    }
+
+   private:
+    State &state_;
+  };
+
+  State state;
+  eval(R"(
+    // Deleting properties puts the object in dictionary mode. Otherwise its class
+    // keeps the previous classes alive, and with them the previous prototype.
+    var child = {a: 1, b: 2, valueOf() { return 3; }};
+    delete child.a;
+    delete child.b;
+    function attach(host) { Object.setPrototypeOf(child, host); }
+    function detach() { Object.setPrototypeOf(child, null); }
+  )");
+  {
+    Object host = Object::createFromHostObject(
+        *rt, std::make_shared<DetachingHostObject>(state));
+    state.host.emplace(*rt, host);
+    rt->global().getPropertyAsFunction(*rt, "attach").call(*rt, host);
+  }
+  // Only the prototype chain refers to the HostObject now.
+  EXPECT_TRUE(state.collect(*rt));
+
+  EXPECT_EQ(eval("+child").getNumber(), 3);
+  EXPECT_EQ(state.reads, 1);
+  EXPECT_TRUE(state.aliveAfterGC);
+  // Nothing else kept it alive.
+  EXPECT_FALSE(state.collect(*rt));
+}
+
 TEST_P(HermesRuntimeTest, ArrayTest) {
   auto array = eval("[1, 2, 3]").getObject(*rt);
   EXPECT_TRUE(array.isArray(*rt));

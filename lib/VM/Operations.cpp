@@ -207,33 +207,72 @@ CallResult<HermesValue> ordinaryToPrimitive(
   return runtime.raiseTypeError("Cannot determine default value of object");
 }
 
-/// ES5.1 9.1
-CallResult<HermesValue>
-toPrimitive_RJS(Runtime &runtime, Handle<> valueHandle, PreferredType hint) {
-  assert(!valueHandle->isEmpty() && "empty value is not allowed");
-
-  if (!valueHandle->isObject())
-    return *valueHandle;
-
+/// ES2025 7.1.1 ToPrimitive steps 1.a-d for an object \p value which has a
+/// @@toPrimitive, or whose prototype chain has a HostObject or a Proxy.
+/// \param propObj the first object, from \p value up the prototype chain, which
+///   has a @@toPrimitive, or is a HostObject or a Proxy.
+/// \param desc the descriptor of the @@toPrimitive of \p propObj. It is not
+///   used if \p propObj is a HostObject or a Proxy.
+LLVM_ATTRIBUTE_NOINLINE
+static CallResult<HermesValue> exoticToPrimitive_RJS(
+    Runtime &runtime,
+    Handle<JSObject> value,
+    PseudoHandle<JSObject> propObj,
+    NamedPropertyDescriptor desc,
+    PreferredType hint) {
   struct : public Locals {
+    PinnedValue<JSObject> propObj;
     PinnedValue<SymbolID> key;
     PinnedValue<Callable> callable;
   } lv;
   LocalsRAII lraii(runtime, &lv);
 
   // 4. Let exoticToPrim be GetMethod(input, @@toPrimitive).
-  lv.key = Predefined::getSymbolID(Predefined::SymbolToPrimitive);
-  auto exoticToPrim = getMethod(runtime, valueHandle, lv.key);
-  if (LLVM_UNLIKELY(exoticToPrim == ExecutionStatus::EXCEPTION)) {
-    return ExecutionStatus::EXCEPTION;
+  CallResult<PseudoHandle<>> method{ExecutionStatus::EXCEPTION};
+  if (LLVM_UNLIKELY(
+          propObj->isHostObject(runtime) || propObj->isProxyObject(runtime))) {
+    // The objects before propObj do not have the property, so a computed lookup
+    // can start there. It finds a property that JS defined on a HostObject
+    // before it calls the HostObject, and keeps the HostObject alive during the
+    // call. A lookup by name does neither.
+    lv.propObj = std::move(propObj);
+    lv.key = Predefined::getSymbolID(Predefined::SymbolToPrimitive);
+    method = JSObject::getComputedWithReceiver_RJS(
+        lv.propObj, runtime, lv.key, value);
+    // Root it no longer than the lookup does.
+    lv.propObj = nullptr;
+  } else {
+    HermesValue prop =
+        JSObject::getNamedSlotValueUnsafe(propObj.get(), runtime, desc)
+            .unboxToHV(runtime);
+    propObj.invalidate();
+    if (!desc.flags.accessor) {
+      method = PseudoHandle<>::create(prop);
+    } else if (
+        auto *getter = vmcast<PropertyAccessor>(prop)->getter.get(runtime)) {
+      lv.callable = getter;
+      method = Callable::executeCall0(lv.callable, runtime, value);
+      // Root it no longer than the call does.
+      lv.callable = nullptr;
+    } else {
+      method = PseudoHandle<>::create(HermesValue::encodeUndefinedValue());
+    }
   }
+  if (LLVM_UNLIKELY(method == ExecutionStatus::EXCEPTION))
+    return ExecutionStatus::EXCEPTION;
+
   // 6. If exoticToPrim is not undefined, then
-  if (vmisa<Callable>(exoticToPrim->getHermesValue())) {
-    lv.callable = vmcast<Callable>(exoticToPrim->getHermesValue());
+  if (!(*method)->isUndefined() && !(*method)->isNull()) {
+    if (LLVM_UNLIKELY(!vmisa<Callable>(method->get()))) {
+      return runtime.raiseTypeError(
+          "Could not get callable method from object");
+    }
+    lv.callable = vmcast<Callable>(method->get());
+    method->invalidate();
     CallResult<PseudoHandle<>> resultRes = Callable::executeCall1(
         lv.callable,
         runtime,
-        valueHandle,
+        value,
         HermesValue::encodeStringValue(runtime.getPredefinedString(
             hint == PreferredType::NONE         ? Predefined::defaultStr
                 : hint == PreferredType::STRING ? Predefined::string
@@ -252,7 +291,39 @@ toPrimitive_RJS(Runtime &runtime, Handle<> valueHandle, PreferredType hint) {
   // 7. If hint is "default", let hint be "number".
   // 8. Return OrdinaryToPrimitive(input,hint).
   return ordinaryToPrimitive(
-      Handle<JSObject>::vmcast(valueHandle),
+      value,
+      runtime,
+      hint == PreferredType::NONE ? PreferredType::NUMBER : hint);
+}
+
+/// ES5.1 9.1
+/// Not inlined, because its callers handle primitives faster without it.
+LLVM_ATTRIBUTE_NOINLINE CallResult<HermesValue>
+toPrimitive_RJS(Runtime &runtime, Handle<> valueHandle, PreferredType hint) {
+  assert(!valueHandle->isEmpty() && "empty value is not allowed");
+
+  if (!valueHandle->isObject())
+    return *valueHandle;
+
+  // Most objects have no @@toPrimitive. Finding that out by name is faster than
+  // the computed lookup that a HostObject or a Proxy needs.
+  auto object = Handle<JSObject>::vmcast(valueHandle);
+  JSObject *propObj = *object;
+  NamedPropertyDescriptor desc;
+  if (LLVM_LIKELY(
+          !object->isHostObject(runtime) && !object->isProxyObject(runtime))) {
+    propObj = JSObject::getNamedDescriptorPredefined(
+        object, runtime, Predefined::SymbolToPrimitive, desc);
+  }
+  if (LLVM_UNLIKELY(propObj)) {
+    return exoticToPrimitive_RJS(
+        runtime, object, createPseudoHandle(propObj), desc, hint);
+  }
+
+  // 7. If hint is "default", let hint be "number".
+  // 8. Return OrdinaryToPrimitive(input,hint).
+  return ordinaryToPrimitive(
+      object,
       runtime,
       hint == PreferredType::NONE ? PreferredType::NUMBER : hint);
 }
@@ -542,9 +613,12 @@ static inline double stringToNumber(
   return std::numeric_limits<double>::quiet_NaN();
 }
 
-CallResult<HermesValue> toNumber_RJS(Runtime &runtime, Handle<> valueHandle) {
-  auto value = valueHandle.get();
-  double result;
+/// ToNumber of \p value, a primitive that is not a string. \p value need not be
+/// rooted: it is not used after anything that can allocate.
+static inline CallResult<HermesValue> nonStringPrimitiveToNumber(
+    Runtime &runtime,
+    HermesValue value) {
+  assert(!value.isObject() && !value.isString() && "must be such a primitive");
   switch (value.getETag()) {
 #ifdef HERMES_SLOW_DEBUG
     case HermesValue::ETag::Invalid:
@@ -552,41 +626,53 @@ CallResult<HermesValue> toNumber_RJS(Runtime &runtime, Handle<> valueHandle) {
 #endif // HERMES_SLOW_DEBUG
     case HermesValue::ETag::Empty:
       llvm_unreachable("empty value");
+    case HermesValue::ETag::BigInt1:
+    case HermesValue::ETag::BigInt2:
+      return runtime.raiseTypeError("Cannot convert BigInt to number");
+    case HermesValue::ETag::Undefined:
+      return HermesValue::encodeNaNValue();
+    case HermesValue::ETag::Null:
+      return HermesValue::encodeTrustedNumberValue(0);
+    case HermesValue::ETag::Bool:
+      return HermesValue::encodeTrustedNumberValue(value.getBool());
+    case HermesValue::ETag::Symbol:
+      return runtime.raiseTypeError("Cannot convert Symbol to number");
+    default:
+      // Already have a number, just return it.
+      return value;
+  }
+}
+
+CallResult<HermesValue> toNumber_RJS(Runtime &runtime, Handle<> valueHandle) {
+  HermesValue value = *valueHandle;
+  double result;
+  switch (value.getETag()) {
     case HermesValue::ETag::Object1:
     case HermesValue::ETag::Object2: {
       auto res = toPrimitive_RJS(runtime, valueHandle, PreferredType::NUMBER);
-      if (res == ExecutionStatus::EXCEPTION) {
+      if (LLVM_UNLIKELY(res == ExecutionStatus::EXCEPTION)) {
         return ExecutionStatus::EXCEPTION;
       }
+      // The primitive is usually a number already.
+      if (LLVM_LIKELY(res->isNumber()))
+        return res;
+      if (!res->isString())
+        return nonStringPrimitiveToNumber(runtime, *res);
       struct : public Locals {
-        PinnedValue<> prim;
+        PinnedValue<StringPrimitive> str;
       } lv;
       LocalsRAII lraii(runtime, &lv);
-      lv.prim = res.getValue();
-      return toNumber_RJS(runtime, lv.prim);
+      lv.str = res->getString();
+      result = stringToNumber(runtime, lv.str);
+      break;
     }
     case HermesValue::ETag::Str1:
     case HermesValue::ETag::Str2:
       result =
           stringToNumber(runtime, Handle<StringPrimitive>::vmcast(valueHandle));
       break;
-    case HermesValue::ETag::BigInt1:
-    case HermesValue::ETag::BigInt2:
-      return runtime.raiseTypeError("Cannot convert BigInt to number");
-    case HermesValue::ETag::Undefined:
-      result = std::numeric_limits<double>::quiet_NaN();
-      break;
-    case HermesValue::ETag::Null:
-      result = +0.0;
-      break;
-    case HermesValue::ETag::Bool:
-      result = value.getBool();
-      break;
-    case HermesValue::ETag::Symbol:
-      return runtime.raiseTypeError("Cannot convert Symbol to number");
     default:
-      // Already have a number, just return it.
-      return value;
+      return nonStringPrimitiveToNumber(runtime, value);
   }
   return HermesValue::encodeTrustedNumberValue(result);
 }
