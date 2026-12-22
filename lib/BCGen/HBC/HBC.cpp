@@ -69,6 +69,9 @@ std::unique_ptr<BytecodeModule> generateBytecodeModule(
       BytecodeModuleGenerator{
           *bm, M, debugIdCache, options, std::move(baseBCProvider)}
           .generate(entryPoint, segment);
+  if (success) {
+    bm->nextTemplateObjectIDMut() = M->getNextTemplateObjectID();
+  }
 
   return success ? std::move(bm) : nullptr;
 }
@@ -94,6 +97,9 @@ std::unique_ptr<BytecodeModule> generateBytecodeModuleForEval(
 
   bool success = BytecodeModuleGenerator{*bm, M, debugIdCache, options, nullptr}
                      .generateForEval(entryPoint);
+  if (success) {
+    bm->nextTemplateObjectIDMut() = M->getNextTemplateObjectID();
+  }
 
   return success ? std::move(bm) : nullptr;
 }
@@ -339,8 +345,12 @@ static void compileLazyFunctionWorker(void *argPtr) {
     return;
   }
 
-  Function *func = hermes::generateLazyFunctionIR(
-      F, llvh::cast<ESTree::FunctionLikeNode>(*optParsed), *semCtx);
+  Function *func = nullptr;
+  {
+    ScopedTemplateObjectIDCounter templateIDCounter(*lazyModule, *bcModule);
+    func = hermes::generateLazyFunctionIR(
+        F, llvh::cast<ESTree::FunctionLikeNode>(*optParsed), *semCtx);
+  }
   if (outputManager.haveErrors()) {
     data->success = false;
     data->error = outputManager.getErrorString();
