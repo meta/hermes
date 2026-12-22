@@ -140,12 +140,13 @@ TEST(FlowTypeEqualityTest, ChainReusesEqualPairs) {
 }
 
 /// m exact objects T_i = {tag: i, f_1: number, ..., f_w: number} with
-/// distinct literal tags, a shape of the Codex review of this work: the type
-/// dumper hashes them alike, by their field count, so it compares them pair
-/// by pair. A pair takes 2 steps: its frame, and the name and variance of
-/// tag, whose literal types differ. The m (m - 1) / 2 pairs take m (m - 1)
-/// steps, whatever w is. (Mutation: compare the names and variances of all
-/// w + 1 fields before walking the pair: w + 3 steps a pair, 33540.)
+/// distinct literal tags, a shape of the Codex review of this work. The type
+/// dumper hashes them apart, since their tags differ, but equals still bounds
+/// the work when such objects meet in one bucket and are compared pair by
+/// pair. A pair takes 2 steps: its frame, and the name and variance of tag,
+/// whose literal types differ. The m (m - 1) / 2 pairs take m (m - 1) steps,
+/// whatever w is. (Mutation: compare the names and variances of all w + 1
+/// fields before walking the pair: w + 3 steps a pair, 33540.)
 TEST(FlowTypeEqualityTest, WideObjectsWorkBound) {
   constexpr unsigned m = 40;
   constexpr unsigned w = 40;

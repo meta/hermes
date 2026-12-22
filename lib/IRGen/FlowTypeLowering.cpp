@@ -10,7 +10,6 @@
 #include "hermes/Support/ErrorHandling.h"
 
 #include "llvh/ADT/ArrayRef.h"
-#include "llvh/ADT/Hashing.h"
 #include "llvh/ADT/SmallVector.h"
 #include "llvh/Support/Casting.h"
 #include "llvh/Support/Compiler.h"
@@ -36,49 +35,10 @@ ObjectFieldVariance lowerVariance(flow::FieldVariance v) {
 
 } // namespace
 
-unsigned FlowTypeStructuralInfo::getHashValue(const flow::TypeInfo *t) {
-  // TypeInfo::hash reads only t's own node, so every function signature of
-  // one arity hashes alike, as does every tuple of one length and every
-  // object with one number of fields. Mix in the children's hashes (and the
-  // field names, which TypeInfo::equals compares) to spread them.
-  unsigned h = t->hash();
-  if (auto *ft = llvh::dyn_cast<flow::TypedFunctionType>(t)) {
-    h = (unsigned)llvh::hash_combine(h, ft->getReturnType()->info->hash());
-    if (ft->getThisParam())
-      h = (unsigned)llvh::hash_combine(h, ft->getThisParam()->info->hash());
-    for (const flow::TypedFunctionType::Param &p : ft->getParams())
-      h = (unsigned)llvh::hash_combine(h, p.type->info->hash());
-  } else if (auto *tt = llvh::dyn_cast<flow::TupleType>(t)) {
-    for (const flow::Type *elem : tt->getTypes())
-      h = (unsigned)llvh::hash_combine(h, elem->info->hash());
-  } else if (auto *ot = llvh::dyn_cast<flow::ExactObjectType>(t)) {
-    for (const flow::ExactObjectType::Field &f : ot->getFields()) {
-      h = (unsigned)llvh::hash_combine(
-          h, f.name.getUnderlyingPointer(), f.type->info->hash());
-    }
-  } else if (auto *ut = llvh::dyn_cast<flow::UnionType>(t)) {
-    // TypeInfo::equals compares the non-looping arms in order and the
-    // looping arms in any order, so only the former are mixed in.
-    for (const flow::Type *arm : ut->getNonLoopingTypes())
-      h = (unsigned)llvh::hash_combine(h, arm->info->hash());
-  }
-  return h;
-}
-
-bool FlowTypeStructuralInfo::isEqual(
-    const flow::TypeInfo *a,
-    const flow::TypeInfo *b) {
-  if (a == b)
-    return true;
-  if (a == getEmptyKey() || a == getTombstoneKey() || b == getEmptyKey() ||
-      b == getTombstoneKey())
-    return false;
-  return a->equals(b);
-}
-
 llvh::Optional<Type> FlowTypeLowering::beginStructuralLowering(
-    const flow::TypeInfo *key,
+    const flow::TypeInfo *t,
     Type (TypeContext::*reserve)()) {
+  flow::StructuralTypeKey key = keyOf(t);
   auto done = loweredStructuralTypes_.find(key);
   if (done != loweredStructuralTypes_.end())
     return done->second;
@@ -86,7 +46,7 @@ llvh::Optional<Type> FlowTypeLowering::beginStructuralLowering(
       loweringInProgress_.try_emplace(key, Type::createNoType());
   if (inserted)
     return llvh::None;
-  // Reached again while lowering the children of key (or of a type equal to
+  // Reached again while lowering the children of t (or of a type equal to
   // it): the type is recursive. Reserve an entry for it, to be filled when its
   // lowering finishes. Only the kind and the id of the reserved entry are
   // valid until then: a subtype question that needs its payload answers by
@@ -96,8 +56,8 @@ llvh::Optional<Type> FlowTypeLowering::beginStructuralLowering(
   return it->second;
 }
 
-Type FlowTypeLowering::finishStructuralLowering(const flow::TypeInfo *key) {
-  auto it = loweringInProgress_.find(key);
+Type FlowTypeLowering::finishStructuralLowering(const flow::TypeInfo *t) {
+  auto it = loweringInProgress_.find(keyOf(t));
   assert(it != loweringInProgress_.end() && "structural lowering not begun");
   Type reserved = it->second;
   loweringInProgress_.erase(it);
@@ -105,9 +65,9 @@ Type FlowTypeLowering::finishStructuralLowering(const flow::TypeInfo *key) {
 }
 
 Type FlowTypeLowering::recordStructuralLowering(
-    const flow::TypeInfo *key,
+    const flow::TypeInfo *t,
     Type result) {
-  bool inserted = loweredStructuralTypes_.insert({key, result}).second;
+  bool inserted = loweredStructuralTypes_.insert({keyOf(t), result}).second;
   (void)inserted;
   assert(inserted && "structural type lowered twice");
   return result;
@@ -384,7 +344,7 @@ llvh::Optional<Type> FlowTypeLowering::Walk::reachUnion(
   auto same = lowering.loweredUnionTypesByPointer_.find(ut);
   if (same != lowering.loweredUnionTypesByPointer_.end())
     return same->second;
-  auto equal = lowering.loweredUnionTypes_.find(ut);
+  auto equal = lowering.loweredUnionTypes_.find(lowering.keyOf(ut));
   if (equal != lowering.loweredUnionTypes_.end()) {
     lowering.loweredUnionTypesByPointer_.try_emplace(ut, equal->second);
     return equal->second;
@@ -640,7 +600,8 @@ Type FlowTypeLowering::Walk::finishUnion(
   // equivalent, Type, so it is not cached.
   if (resolved) {
     lowering_.loweredUnionTypesByPointer_.try_emplace(ut, result);
-    auto [it, inserted] = lowering_.loweredUnionTypes_.try_emplace(ut, result);
+    auto [it, inserted] =
+        lowering_.loweredUnionTypes_.try_emplace(lowering_.keyOf(ut), result);
     (void)it;
     assert(
         (inserted || it->second == result) &&

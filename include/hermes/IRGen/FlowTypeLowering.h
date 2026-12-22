@@ -10,25 +10,13 @@
 
 #include "hermes/IR/TypeContext.h"
 #include "hermes/Sema/FlowContext.h"
+#include "hermes/Sema/FlowTypeHash.h"
 
 #include "llvh/ADT/DenseMap.h"
 #include "llvh/ADT/Optional.h"
 
 namespace hermes {
 namespace irgen {
-
-/// DenseMap traits that identify Flow types by Flow's structural equality
-/// (TypeInfo::equals, which is co-inductive and so terminates on recursive
-/// types) instead of by pointer. Flow accepts assignments between such types
-/// without any conversion, so they must lower to one IR type.
-struct FlowTypeStructuralInfo : llvh::DenseMapInfo<const flow::TypeInfo *> {
-  /// \return a hash of \p t consistent with TypeInfo::equals. It reads only
-  ///   \p t and its immediate children, so it terminates on recursive types.
-  static unsigned getHashValue(const flow::TypeInfo *t);
-  /// \return whether \p a and \p b are the same key: identical pointers, or
-  ///   two real types that Flow considers equal.
-  static bool isEqual(const flow::TypeInfo *a, const flow::TypeInfo *b);
-};
 
 /// Lowers Flow types to IR types in a TypeContext. It needs neither a Module
 /// nor an AST. Its caches persist for its lifetime, so every lowering of one
@@ -49,14 +37,27 @@ class FlowTypeLowering {
   /// mutually-recursive classes resolve instead of being lowered forever.
   llvh::DenseMap<const flow::ClassType *, Type> loweredClassTypes_;
 
+  /// Hashes the keys of the structural caches below. Unequal types that reach
+  /// no cycle hash apart, barring collisions of the hash; unequal types that
+  /// reach one hash alike when they agree through a fixed number of levels
+  /// of the nodes that reach a cycle (see flow::StructuralTypeHasher). The
+  /// lowering runs on types that type checking has finished, which do not
+  /// change while this object lives.
+  flow::StructuralTypeHasher hasher_{};
+
   /// Structural Flow types (Array<T> class specializations, typed function
   /// signatures, tuples and exact objects without an indexer) whose lowering
-  /// to an IR type has started but not finished.
+  /// to an IR type has started but not finished. Like loweredStructuralTypes_
+  /// and loweredUnionTypes_ below, it identifies Flow types by Flow's
+  /// structural equality (TypeInfo::equals, which is co-inductive and so
+  /// terminates on recursive types) instead of by pointer: Flow accepts
+  /// assignments between such types without any conversion, so they must
+  /// lower to one IR type.
   /// The value is NoType until lowering reaches the same type again (or a
   /// type Flow considers equal to it), which means the type is recursive;
   /// then it is the IR entry reserved to break the cycle, which is filled
   /// when the outermost lowering finishes.
-  llvh::DenseMap<const flow::TypeInfo *, Type, FlowTypeStructuralInfo>
+  llvh::DenseMap<flow::StructuralTypeKey, Type, flow::StructuralTypeKeyInfo>
       loweringInProgress_;
 
   /// Finished lowerings of structural Flow types (see loweringInProgress_).
@@ -65,7 +66,7 @@ class FlowTypeLowering {
   /// by TypeContext, so without this, two Flow-equal recursive types (e.g. an
   /// alias `type F = (x: number) => F` and a function declared as
   /// `(x: number): F`) would get unrelated IR ids.
-  llvh::DenseMap<const flow::TypeInfo *, Type, FlowTypeStructuralInfo>
+  llvh::DenseMap<flow::StructuralTypeKey, Type, flow::StructuralTypeKeyInfo>
       loweredStructuralTypes_;
 
   /// Finished lowerings of Flow union types, keyed by Flow's structural
@@ -73,7 +74,7 @@ class FlowTypeLowering {
   /// once, not at every use. Holds only results that are final: a union
   /// whose normalization read the payload of an unfilled entry of a
   /// recursive type is not cached (see Walk::finishUnion).
-  llvh::DenseMap<const flow::TypeInfo *, Type, FlowTypeStructuralInfo>
+  llvh::DenseMap<flow::StructuralTypeKey, Type, flow::StructuralTypeKeyInfo>
       loweredUnionTypes_;
 
   /// The entries of loweredUnionTypes_ found so far, by pointer: one Flow
@@ -101,26 +102,31 @@ class FlowTypeLowering {
   /// work stack instead of the C++ stack. Defined in FlowTypeLowering.cpp.
   class Walk;
 
-  /// Start lowering the structural Flow type \p key (see loweringInProgress_).
-  /// \return the IR Type to use for \p key if it is already known: the
-  ///   finished lowering of a type equal to \p key, or, if a type equal to
-  ///   \p key is being lowered (a cycle), the entry reserved for that type,
+  /// \return the key of \p t in the structural caches.
+  flow::StructuralTypeKey keyOf(const flow::TypeInfo *t) {
+    return {t, hasher_.hash(t)};
+  }
+
+  /// Start lowering the structural Flow type \p t (see loweringInProgress_).
+  /// \return the IR Type to use for \p t if it is already known: the
+  ///   finished lowering of a type equal to \p t, or, if a type equal to
+  ///   \p t is being lowered (a cycle), the entry reserved for that type,
   ///   reserving one with \p reserve the first time.
-  ///   Otherwise, mark \p key in progress and return llvh::None; the caller
+  ///   Otherwise, mark \p t in progress and return llvh::None; the caller
   ///   must lower the children and call finishStructuralLowering.
   llvh::Optional<Type> beginStructuralLowering(
-      const flow::TypeInfo *key,
+      const flow::TypeInfo *t,
       Type (TypeContext::*reserve)());
 
-  /// End the lowering of \p key started by beginStructuralLowering.
-  /// \return the entry reserved for \p key because lowering its children
+  /// End the lowering of \p t started by beginStructuralLowering.
+  /// \return the entry reserved for \p t because lowering its children
   ///   reached it (or a type equal to it) again, or NoType if they did not. The
   ///   caller must fill the reserved entry, or create an interned one if
   ///   NoType, and record the result with recordStructuralLowering.
-  Type finishStructuralLowering(const flow::TypeInfo *key);
+  Type finishStructuralLowering(const flow::TypeInfo *t);
 
-  /// Record \p result as the finished lowering of \p key and return it.
-  Type recordStructuralLowering(const flow::TypeInfo *key, Type result);
+  /// Record \p result as the finished lowering of \p t and return it.
+  Type recordStructuralLowering(const flow::TypeInfo *t, Type result);
 };
 
 } // namespace irgen

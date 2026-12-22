@@ -9,6 +9,7 @@
 #define HERMES_SEMA_FLOWTYPESDUMPER_H
 
 #include "hermes/Sema/FlowContext.h"
+#include "hermes/Sema/FlowTypeHash.h"
 
 namespace hermes {
 
@@ -20,28 +21,16 @@ class IdentifierNode;
 namespace flow {
 
 class FlowTypesDumper {
-  struct TypesDenseMapInfo : public llvh::DenseMapInfo<const TypeInfo *> {
-    // static inline T getEmptyKey();
-    // static inline T getTombstoneKey();
-    static unsigned getHashValue(const TypeInfo *val) {
-      return val->hash();
-    }
-    static bool isEqual(const TypeInfo *LHS, const TypeInfo *RHS) {
-      if (LHS == RHS)
-        return true;
-      auto const EMPTY = getEmptyKey();
-      auto const TOMB = getTombstoneKey();
-      if (LHS == EMPTY || LHS == TOMB || RHS == EMPTY || RHS == TOMB)
-        return false;
-
-      return LHS->equals(RHS);
-    }
-  };
-
   std::vector<const TypeInfo *> types_{};
 
-  /// Map a type instance to a number.
-  llvh::DenseMap<const TypeInfo *, size_t, TypesDenseMapInfo> typeNumber_{};
+  /// Hashes the keys of typeNumber_. The dumper runs on types that type
+  /// checking has finished, which do not change while it lives.
+  StructuralTypeHasher hasher_{};
+
+  /// Map a type instance to a number. Types that TypeInfo::equals finds equal
+  /// share one number.
+  llvh::DenseMap<StructuralTypeKey, size_t, StructuralTypeKeyInfo>
+      typeNumber_{};
 
   /// Set of TypeInfo pointers that are array class types or their homeObjects.
   /// When printing these, we suppress field details.

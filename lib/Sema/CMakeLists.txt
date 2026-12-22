@@ -15,6 +15,7 @@ add_hermes_library(hermesSema
     CheckImplicitReturn.cpp
     FlowContext.cpp
     FlowRelation.cpp
+    FlowTypeHash.cpp
     FlowTypesDumper.cpp FlowTypesDumper.h
     FlowChecker.cpp FlowChecker.h
     FlowChecker-expr.cpp

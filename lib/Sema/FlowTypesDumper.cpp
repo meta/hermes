@@ -44,7 +44,8 @@ size_t FlowTypesDumper::getNumber(const TypeInfo *type) {
   if (type->isSingleton() || type->isLiteral())
     return 0;
 
-  auto [it, inserted] = typeNumber_.try_emplace(type, types_.size());
+  auto [it, inserted] = typeNumber_.try_emplace(
+      StructuralTypeKey{type, hasher_.hash(type)}, types_.size());
   if (inserted)
     types_.push_back(type);
   return it->second + 1;
