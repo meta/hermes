@@ -20,7 +20,14 @@
 SRCDIR=$1
 TMPDIR=$2
 HERMES=$3
-MODE=${4:-}
+# %hermes expands to the binary followed by LIT_HERMES_EXTRA_FLAGS, so the mode
+# is the last argument, not necessarily $4. Missing it makes the direct test run
+# the default tests instead, writing the same files as symbolicator-test.sh, and
+# the two race when lit runs them in parallel.
+MODE=
+if [ "$#" -gt 3 ] && [ "${!#}" = "--direct-only" ]; then
+  MODE=--direct-only
+fi
 
 # Perform a symbolication test.
 # Argument 1: a name for the test
