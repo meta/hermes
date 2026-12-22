@@ -993,6 +993,10 @@ class Runtime : public RuntimeBase, public HandleRootOwner {
   const bool asyncBreakCheckInEval : 1;
   /// Whether to increase compliance with test262.
   const bool test262 : 1;
+  /// Whether to use the Direct AST-to-HBC baseline compiler.
+  const bool directBCGen : 1;
+  /// Whether to enable Temporal Dead Zone (TDZ) checks for let/const.
+  const bool enableTDZ : 1;
 
   const SynthTraceMode traceMode;
 

@@ -164,6 +164,12 @@ using ThreadRunner = std::function<void(std::function<void()>)>;
     std::optional<ThreadRunner>,                                       \
     FinalizerThreadRunner,                                             \
     std::nullopt)                                                      \
+                                                                       \
+  /* Whether to use Direct AST-to-HBC baseline compiler. */            \
+  F(constexpr, bool, DirectBCGen, false)                               \
+                                                                       \
+  /* Whether to enable TDZ checks for let/const. */                    \
+  F(constexpr, bool, EnableTDZ, false)                                 \
   /* RUNTIME_FIELDS END */
 
 /// Version of RuntimeConfig.

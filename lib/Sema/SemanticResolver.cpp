@@ -18,6 +18,7 @@
 #include "llvh/ADT/ScopeExit.h"
 #include "llvh/Support/SaveAndRestore.h"
 
+#include <algorithm>
 #include <string>
 
 using namespace hermes::ESTree;
@@ -34,6 +35,26 @@ std::string stringForSHBuiltinError(
   return std::string(kw.identSHBuiltin->str()) + "." +
       std::string(builtinName->str());
 }
+
+/// RAII helper that tracks active loop nesting depth within a FunctionContext
+/// and updates FunctionInfo::maxLoopDepth, saturating at kMaxFunctionLoopDepth
+/// before narrowing to uint8_t.
+class LoopDepthRAII {
+  FunctionContext &funcCtx_;
+
+ public:
+  explicit LoopDepthRAII(FunctionContext &funcCtx) : funcCtx_(funcCtx) {
+    ++funcCtx_.loopDepth;
+    uint32_t saturated =
+        std::min<uint32_t>(funcCtx_.loopDepth, kMaxFunctionLoopDepth);
+    if (saturated > funcCtx_.semInfo->maxLoopDepth) {
+      funcCtx_.semInfo->maxLoopDepth = static_cast<uint8_t>(saturated);
+    }
+  }
+  ~LoopDepthRAII() {
+    --funcCtx_.loopDepth;
+  }
+};
 
 } // namespace
 
@@ -553,6 +574,7 @@ void SemanticResolver::visitForInOf(
     ESTree::Node *&right,
     ESTree::Node *&body) {
   node->setLabelIndex(curFunctionInfo()->allocateLabel());
+  LoopDepthRAII loopDepth{*functionContext()};
 
   llvh::SaveAndRestore<LoopStatementNode *> saveLoop(
       functionContext()->currentLoop, node);
@@ -599,6 +621,7 @@ void SemanticResolver::visitForInOf(
 
 void SemanticResolver::visit(ESTree::ForStatementNode *node) {
   node->setLabelIndex(curFunctionInfo()->allocateLabel());
+  LoopDepthRAII loopDepth{*functionContext()};
 
   llvh::SaveAndRestore<LoopStatementNode *> saveLoop(
       functionContext()->currentLoop, node);
@@ -615,6 +638,7 @@ void SemanticResolver::visit(ESTree::ForStatementNode *node) {
 
 void SemanticResolver::visit(ESTree::DoWhileStatementNode *node) {
   node->setLabelIndex(curFunctionInfo()->allocateLabel());
+  LoopDepthRAII loopDepth{*functionContext()};
 
   llvh::SaveAndRestore<LoopStatementNode *> saveLoop(
       functionContext()->currentLoop, node);
@@ -625,6 +649,7 @@ void SemanticResolver::visit(ESTree::DoWhileStatementNode *node) {
 }
 void SemanticResolver::visit(ESTree::WhileStatementNode *node) {
   node->setLabelIndex(curFunctionInfo()->allocateLabel());
+  LoopDepthRAII loopDepth{*functionContext()};
 
   llvh::SaveAndRestore<LoopStatementNode *> saveLoop(
       functionContext()->currentLoop, node);
@@ -889,6 +914,7 @@ void SemanticResolver::visit(ESTree::ImportDeclarationNode *importDecl) {
 }
 
 void SemanticResolver::visit(ESTree::ClassDeclarationNode *node) {
+  curFunctionInfo()->hasDirectBCUnsupported = true;
   if (typed_) {
     // Classes must be in strict mode.
     llvh::SaveAndRestore<bool> oldStrict{curFunctionInfo()->strict, true};
@@ -907,6 +933,7 @@ void SemanticResolver::visit(ESTree::ClassDeclarationNode *node) {
 }
 
 void SemanticResolver::visit(ESTree::ClassExpressionNode *node) {
+  curFunctionInfo()->hasDirectBCUnsupported = true;
   visitClassAsExpr(node);
 }
 
@@ -950,6 +977,7 @@ void SemanticResolver::visitClassAsExpr(ESTree::ClassLikeNode *node) {
 }
 
 void SemanticResolver::visit(PrivateNameNode *node) {
+  curFunctionInfo()->hasDirectBCUnsupported = true;
   auto *identifier = llvh::cast<IdentifierNode>(node->_id);
   auto *decl = resolvePrivateName(identifier);
   if (!decl) {
@@ -1094,11 +1122,17 @@ void SemanticResolver::visit(StaticBlockNode *node) {
 }
 
 void SemanticResolver::visit(ESTree::SuperNode *node, ESTree::Node *parent) {
+  curFunctionInfo()->hasDirectBCUnsupported = true;
+  curFunctionInfo()->usesThis = true;
   // Error if we try to reference super but there is currently no valid binding
   // to it.
   if (llvh::isa<MemberExpressionLikeNode>(parent) && !canReferenceSuper_) {
     sm_.error(parent->getSourceRange(), "super not allowed here");
   }
+}
+
+void SemanticResolver::visit(ESTree::ThisExpressionNode *node) {
+  curFunctionInfo()->usesThis = true;
 }
 
 void SemanticResolver::visit(
@@ -1723,6 +1757,10 @@ void SemanticResolver::visitFunctionLikeInFunctionContext(
     sm_.error(node->getSourceRange(), "async generators are unsupported");
   }
 
+  if (ESTree::isGenerator(node) || ESTree::isAsync(node)) {
+    curFunctionInfo()->hasDirectBCUnsupported = true;
+  }
+
   FoundDirectives directives{};
 
   // Arrow functions have their bodies turned into BlockStatement before visit,
@@ -1758,6 +1796,10 @@ void SemanticResolver::visitFunctionLikeInFunctionContext(
         blockBody->containsArrowFunctions;
     node->getSemInfo()->containsArrowFunctionsUsingArguments =
         blockBody->mayContainArrowFunctionsUsingArguments;
+    for (FunctionContext *ctx = curFunctionContext_->prevContext(); ctx;
+         ctx = ctx->prevContext()) {
+      ctx->semInfo->hasLazyChildren = true;
+    }
     return;
   }
 
@@ -2021,6 +2063,10 @@ Decl *SemanticResolver::resolveIdentifier(
 
   // Resolved the identifier to a declaration, done.
   if (decl) {
+    if (!Decl::isKindGlobal(decl->kind) && !declInCurFunction(decl)) {
+      decl->captured = true;
+      decl->scope->hasCapturedDecl = true;
+    }
     return decl;
   }
 
@@ -2079,19 +2125,22 @@ Decl *SemanticResolver::declarePrivateName(
 }
 
 Decl *SemanticResolver::resolvePrivateName(IdentifierNode *identifier) {
-  if (sema::Decl *decl = semCtx_.getExpressionDecl(identifier))
-    return decl;
-
-  // If we find the binding, assign the associated declaration and return it.
-  Identifier privateNameStr =
-      astContext_.getPrivateNameIdentifier(identifier->_name);
-  if (Binding *binding =
-          bindingTable_.find(privateNameStr.getUnderlyingPointer())) {
-    semCtx_.setExpressionDecl(identifier, binding->decl);
-    return binding->decl;
+  sema::Decl *decl = semCtx_.getExpressionDecl(identifier);
+  if (!decl) {
+    // If we find the binding, assign the associated declaration and return it.
+    Identifier privateNameStr =
+        astContext_.getPrivateNameIdentifier(identifier->_name);
+    if (Binding *binding =
+            bindingTable_.find(privateNameStr.getUnderlyingPointer())) {
+      decl = binding->decl;
+      semCtx_.setExpressionDecl(identifier, decl);
+    }
   }
-
-  return nullptr;
+  if (decl && !Decl::isKindGlobal(decl->kind) && !declInCurFunction(decl)) {
+    decl->captured = true;
+    decl->scope->hasCapturedDecl = true;
+  }
+  return decl;
 }
 
 Decl *SemanticResolver::checkIdentifierResolved(
@@ -2876,6 +2925,7 @@ bool SemanticResolver::hasBuiltinDecoration(
   for (LexicalScope *curScope = scope; curScope;
        curScope = curScope->parentScope) {
     curScope->localEval = true;
+    curScope->hasCapturedDecl = true;
 
     // This can also set a `canRename` flag on the identifier,
     // which we haven't implemented yet.

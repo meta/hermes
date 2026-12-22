@@ -140,6 +140,8 @@ static int executeHBCBytecodeFromCL(
               flags.EnableHermesInternalTestMethods)
           .withTest262(cl::compilerRuntimeFlags.Test262)
           .withES6BlockScoping(cl::compilerRuntimeFlags.ES6BlockScoping)
+          .withDirectBCGen(cl::DirectBCGen)
+          .withEnableTDZ(!cl::EnableFastNoncompliant && cl::EnableTDZ)
           .build();
 
   options.basicBlockProfiling = cl::BasicBlockProfiling;
@@ -236,6 +238,8 @@ static vm::RuntimeConfig getReplRuntimeConfig() {
       .withEnableHermesInternalTestMethods(
           flags.EnableHermesInternalTestMethods)
       .withES6BlockScoping(cl::compilerRuntimeFlags.ES6BlockScoping)
+      .withDirectBCGen(cl::DirectBCGen)
+      .withEnableTDZ(!cl::EnableFastNoncompliant && cl::EnableTDZ)
       .build();
 }
 

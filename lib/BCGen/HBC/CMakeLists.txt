@@ -16,6 +16,10 @@ add_hermes_library(hermesHBCBackend
   ConsecutiveStringStorage.cpp
   DebugInfo.cpp
   DebugInfoNonLean.cpp
+  DirectBCGen/DirectBCGen.cpp
+  DirectBCGen/DirectFuncEmitter.cpp
+  DirectBCGen/DirectFuncEmitter-expr.cpp
+  DirectBCGen/DirectFuncEmitter-stmt.cpp
   Passes.cpp
   SimpleBytecodeBuilder.cpp
   StringKind.cpp

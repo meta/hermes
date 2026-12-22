@@ -1,0 +1,1535 @@
+/*
+ * Copyright (c) Meta Platforms, Inc. and affiliates.
+ *
+ * This source code is licensed under the MIT license found in the
+ * LICENSE file in the root directory of this source tree.
+ */
+
+#include "hermes/AST/TransformAST.h"
+#include "hermes/BCGen/HBC/BCProviderFromSrc.h"
+#include "hermes/BCGen/HBC/Bytecode.h"
+#include "hermes/BCGen/HBC/DebugInfo.h"
+#include "hermes/BCGen/HBC/DirectBCGen.h"
+#include "hermes/BCGen/HBC/DirectMeta.h"
+#include "hermes/BCGen/HBC/HBC.h"
+#include "hermes/BCGen/HBC/UniquingStringLiteralTable.h"
+#include "hermes/BCGen/SerializedLiteralParser.h"
+#include "hermes/IR/IR.h"
+#include "hermes/IR/IRBuilder.h"
+#include "hermes/Parser/JSParser.h"
+#include "hermes/Sema/SemContext.h"
+#include "hermes/Sema/SemResolve.h"
+#include "hermes/Support/MemoryBuffer.h"
+#include "hermes/Utils/Options.h"
+
+#include "llvh/ADT/ScopeExit.h"
+
+#include "gtest/gtest.h"
+
+#include <cmath>
+#include <memory>
+#include <vector>
+
+namespace {
+
+using namespace hermes;
+using namespace hermes::hbc;
+
+struct DecodedLiteral {
+  enum class Kind { Null, Undefined, Bool, Number, StringID, PrivateName };
+  Kind kind;
+  bool boolVal = false;
+  double numVal = 0.0;
+  uint32_t strID = 0;
+};
+
+struct LiteralCollectorVisitor {
+  std::vector<DecodedLiteral> items;
+
+  void visitStringID(uint32_t id) {
+    items.push_back({DecodedLiteral::Kind::StringID, false, 0.0, id});
+  }
+  void visitPrivateName() {
+    items.push_back({DecodedLiteral::Kind::PrivateName, false, 0.0, 0});
+  }
+  void visitNumber(double d) {
+    items.push_back({DecodedLiteral::Kind::Number, false, d, 0});
+  }
+  void visitNull() {
+    items.push_back({DecodedLiteral::Kind::Null, false, 0.0, 0});
+  }
+  void visitUndefined() {
+    items.push_back({DecodedLiteral::Kind::Undefined, false, 0.0, 0});
+  }
+  void visitBool(bool b) {
+    items.push_back({DecodedLiteral::Kind::Bool, b, 0.0, 0});
+  }
+};
+
+std::unique_ptr<BytecodeFunction> makeDummyBytecodeFunction(uint32_t nameID) {
+  FunctionHeader header(
+      /* size */ 0,
+      /* paramCount */ 1,
+      /* loopDepth */ 0,
+      /* frameSize */ 0,
+      /* numberRegCount */ 0,
+      /* nonPtrRegCount */ 0,
+      /* functionNameID */ nameID,
+      /* readCacheSize */ 0,
+      /* writeCacheSize */ 0,
+      /* privateCacheSize */ 0);
+  return std::make_unique<BytecodeFunction>(
+      std::vector<opcode_atom_t>{},
+      std::move(header),
+      std::vector<HBCExceptionHandlerInfo>{});
+}
+
+TEST(DirectInfraTest, AddStringAndGetID) {
+  StringLiteralTable table;
+
+  // Fresh insertions.
+  uint32_t fooId = table.addStringAndGetID("foo", /* isIdentifier */ false);
+  uint32_t barId = table.addStringAndGetID("bar", /* isIdentifier */ true);
+  uint32_t bazId = table.addStringAndGetID("baz", /* isIdentifier */ false);
+  EXPECT_EQ(fooId, 0u);
+  EXPECT_EQ(barId, 1u);
+  EXPECT_EQ(bazId, 2u);
+
+  // Same-unit non-identifier -> identifier upgrade keeps the existing ID.
+  uint32_t fooIdentId = table.addStringAndGetID("foo", /* isIdentifier */ true);
+  EXPECT_EQ(fooIdentId, fooId);
+  EXPECT_EQ(table.getIdentifierID("foo"), 0u);
+
+  // Re-adding an identifier as non-identifier preserves its ID.
+  EXPECT_EQ(table.addStringAndGetID("foo", /* isIdentifier */ false), 0u);
+
+  // Commit batch 1 with OptimizeMode::None.
+  table.populateStorage(StringLiteralTable::OptimizeMode::None);
+  EXPECT_EQ(table.count(), 3u);
+
+  // Cross-batch non-identifier -> identifier upgrade appends a new ID while
+  // keeping the previously committed non-identifier ID valid.
+  uint32_t bazIdentId = table.addStringAndGetID("baz", /* isIdentifier */ true);
+  EXPECT_EQ(bazIdentId, 3u);
+  EXPECT_EQ(table.getIdentifierID("baz"), 3u);
+  EXPECT_EQ(table.getStringID("baz"), 3u);
+  EXPECT_EQ(table.addStringAndGetID("baz", /* isIdentifier */ true), 3u);
+
+  table.populateStorage(StringLiteralTable::OptimizeMode::None);
+  EXPECT_EQ(table.count(), 4u);
+
+  auto kinds = table.getStringKinds();
+  ASSERT_EQ(kinds.size(), 3u);
+  EXPECT_EQ(kinds[0].kind(), StringKind::Identifier);
+  EXPECT_EQ(kinds[0].count(), 2u); // foo, bar
+  EXPECT_EQ(kinds[1].kind(), StringKind::String);
+  EXPECT_EQ(kinds[1].count(), 1u); // baz (old non-ident at ID 2)
+  EXPECT_EQ(kinds[2].kind(), StringKind::Identifier);
+  EXPECT_EQ(kinds[2].count(), 1u); // baz (upgraded ident at ID 3)
+}
+
+TEST(DirectInfraTest, VariableScopeAssignFixedSlotIndices) {
+  auto ctx = std::make_shared<Context>();
+  Module M(ctx);
+  IRBuilder builder(&M);
+
+  VariableScope *vs = builder.createVariableScope(nullptr);
+  Variable *a = builder.createVariable(vs, "a", Type::createAnyType(), false);
+  Variable *b = builder.createVariable(vs, "b", Type::createAnyType(), false);
+  Variable *h = builder.createVariable(vs, "h", Type::createAnyType(), true);
+
+  M.assignFixedSlotIndices(vs, /* numVisible */ 2);
+
+  EXPECT_TRUE(vs->hasAssignedIndices());
+  EXPECT_EQ(vs->getNumVisibleVariables(), 2u);
+  EXPECT_TRUE(a->hasIndexInVariableList());
+  EXPECT_TRUE(b->hasIndexInVariableList());
+  EXPECT_TRUE(h->hasIndexInVariableList());
+  EXPECT_EQ(a->getIndexInVariableList(), 0u);
+  EXPECT_EQ(b->getIndexInVariableList(), 1u);
+  EXPECT_EQ(h->getIndexInVariableList(), 2u);
+
+  // Idempotent across subsequent assignIndexToVariables() calls.
+  vs->assignIndexToVariables();
+  M.assignIndexToVariables();
+  EXPECT_EQ(vs->getNumVisibleVariables(), 2u);
+  EXPECT_EQ(a->getIndexInVariableList(), 0u);
+  EXPECT_EQ(b->getIndexInVariableList(), 1u);
+  EXPECT_EQ(h->getIndexInVariableList(), 2u);
+}
+
+TEST(DirectInfraTest, AssignFixedSlotIndicesPreservesVariableScopesInvariant) {
+  auto ctx = std::make_shared<Context>();
+  Module M(ctx);
+  IRBuilder builder(&M);
+
+  // Create an unassigned IR VariableScope BEFORE the bridged VariableScope.
+  VariableScope *vsIR = builder.createVariableScope(nullptr);
+  Variable *irHidden =
+      builder.createVariable(vsIR, "irH", Type::createAnyType(), true);
+  Variable *irVisible =
+      builder.createVariable(vsIR, "irV", Type::createAnyType(), false);
+
+  VariableScope *vsBridge = builder.createVariableScope(nullptr);
+  Variable *brVisible =
+      builder.createVariable(vsBridge, "brV", Type::createAnyType(), false);
+  Variable *brHidden =
+      builder.createVariable(vsBridge, "brH", Type::createAnyType(), true);
+
+  // Assigning fixed slots on the newer bridged scope must splice it to the
+  // front of Module::variableScopes_ so Module::assignIndexToVariables() does
+  // not break early before visiting vsIR.
+  M.assignFixedSlotIndices(vsBridge, /* numVisible */ 1);
+  EXPECT_TRUE(vsBridge->hasAssignedIndices());
+  EXPECT_FALSE(vsIR->hasAssignedIndices());
+
+  M.assignIndexToVariables();
+
+  EXPECT_TRUE(vsBridge->hasAssignedIndices());
+  EXPECT_EQ(vsBridge->getNumVisibleVariables(), 1u);
+  ASSERT_TRUE(brVisible->hasIndexInVariableList());
+  ASSERT_TRUE(brHidden->hasIndexInVariableList());
+  EXPECT_EQ(brVisible->getIndexInVariableList(), 0u);
+  EXPECT_EQ(brHidden->getIndexInVariableList(), 1u);
+
+  ASSERT_TRUE(vsIR->hasAssignedIndices());
+  EXPECT_EQ(vsIR->getNumVisibleVariables(), 1u);
+  ASSERT_TRUE(irVisible->hasIndexInVariableList());
+  ASSERT_TRUE(irHidden->hasIndexInVariableList());
+  EXPECT_EQ(irVisible->getIndexInVariableList(), 0u);
+  EXPECT_EQ(irHidden->getIndexInVariableList(), 1u);
+}
+
+TEST(DirectInfraTest, ModuleUnpinAndDestroyScopeIfUnused) {
+  auto ctx = std::make_shared<Context>();
+  Module M(ctx);
+  IRBuilder builder(&M);
+
+  VariableScope *pinnedScope = builder.createVariableScope(nullptr);
+  pinnedScope->setPinned(true);
+  EXPECT_TRUE(pinnedScope->isPinned());
+
+  VariableScope *unpinnedScope = builder.createVariableScope(pinnedScope);
+  EXPECT_FALSE(unpinnedScope->isPinned());
+  ASSERT_EQ(M.getVariableScopes().size(), 2u);
+
+  // Pinned scope survives resetForMoreCompilation(); unpinned is destroyed.
+  M.resetForMoreCompilation();
+  ASSERT_EQ(M.getVariableScopes().size(), 1u);
+  EXPECT_EQ(&M.getVariableScopes().front(), pinnedScope);
+  EXPECT_TRUE(pinnedScope->isPinned());
+
+  // Unpinning destroys immediately when unused.
+  M.unpinAndDestroyScopeIfUnused(pinnedScope);
+  EXPECT_TRUE(M.getVariableScopes().empty());
+}
+
+TEST(DirectInfraTest, ModuleEraseFunctionFromAnyListAndBridgeCache) {
+  auto ctx = std::make_shared<Context>();
+  Module M(ctx);
+  IRBuilder builder(&M);
+
+  Function *fMain = builder.createFunction(
+      "fMain", Function::DefinitionKind::ES5Function, true);
+  Function *fCompiled = builder.createFunction(
+      "fCompiled", Function::DefinitionKind::ES5Function, true);
+  fCompiled->moveToCompiledFunctionList();
+  EXPECT_FALSE(fMain->isInCompiledFunctions());
+  EXPECT_TRUE(fCompiled->isInCompiledFunctions());
+  ASSERT_EQ(M.getFunctionList().size(), 1u);
+  ASSERT_EQ(M.getCompiledFunctionList().size(), 1u);
+
+  M.eraseFunctionFromAnyList(fMain);
+  EXPECT_TRUE(M.getFunctionList().empty());
+  M.eraseFunctionFromAnyList(fCompiled);
+  EXPECT_TRUE(M.getCompiledFunctionList().empty());
+
+  // DirectBridgeCache lookup across ancestor chain + globalProps.
+  sema::SemContext semCtx(*ctx);
+  sema::FunctionInfo *fnInfo = semCtx.newFunction(
+      sema::FuncIsArrow::No,
+      sema::FunctionInfo::ConstructorKind::None,
+      /* parentFunction */ nullptr,
+      /* parentScope */ nullptr,
+      /* strict */ false,
+      /* customDirectives */ {});
+  sema::LexicalScope *outerLex = semCtx.newScope(fnInfo, nullptr);
+  sema::LexicalScope *innerLex = semCtx.newScope(fnInfo, outerLex);
+  sema::LexicalScope *foldedLex = semCtx.newScope(fnInfo, innerLex);
+  Identifier xId = ctx->getIdentifier("x");
+  Identifier yId = ctx->getIdentifier("y");
+  Identifier gId = ctx->getIdentifier("g");
+  sema::Decl *xDecl = semCtx.newDeclInScope(
+      xId.getUnderlyingPointer(), sema::Decl::Kind::Let, outerLex);
+  sema::Decl *innerXDecl = semCtx.newDeclInScope(
+      xId.getUnderlyingPointer(), sema::Decl::Kind::Let, innerLex);
+  sema::Decl *foldedDecl = semCtx.newDeclInScope(
+      yId.getUnderlyingPointer(), sema::Decl::Kind::Let, foldedLex);
+  sema::Decl *gDecl = semCtx.newGlobal(
+      gId.getUnderlyingPointer(), sema::Decl::Kind::GlobalProperty);
+
+  VariableScope *outerVS = builder.createVariableScope(nullptr);
+  VariableScope *innerVS = builder.createVariableScope(outerVS);
+  Variable *outerX =
+      builder.createVariable(outerVS, xId, Type::createAnyType(), false);
+  Variable *innerX =
+      builder.createVariable(innerVS, xId, Type::createAnyType(), false);
+  Variable *innerY =
+      builder.createVariable(innerVS, yId, Type::createAnyType(), false);
+  GlobalObjectProperty *gProp = builder.createGlobalObjectProperty(gId, true);
+
+  int dummyTable = 0;
+  outerVS->setBridgedFromDirect(&dummyTable, 1);
+  innerVS->setBridgedFromDirect(&dummyTable, 2);
+  EXPECT_TRUE(outerVS->isBridgedFromDirect());
+  EXPECT_EQ(outerVS->getBridgeScopeTable(), &dummyTable);
+  EXPECT_EQ(outerVS->getBridgeScopeID(), 1u);
+
+  auto &cache = M.getOrCreateDirectBridgeCache();
+  cache.bridgeScopes[{&dummyTable, 1}] = outerVS;
+  cache.bridgeScopes[{&dummyTable, 2}] = innerVS;
+  cache.declMaps[outerVS][xDecl] = outerX;
+  cache.declMaps[innerVS][innerXDecl] = innerX;
+  cache.declMaps[innerVS][foldedDecl] = innerY;
+  cache.scopeMaps[outerVS].insert(outerLex);
+  cache.scopeMaps[innerVS].insert(innerLex);
+  cache.globalProps[gDecl] = gProp;
+
+  EXPECT_EQ(M.lookupBridgedDecl(innerVS, innerXDecl), innerX);
+  EXPECT_EQ(M.lookupBridgedDecl(innerVS, xDecl), outerX);
+  EXPECT_EQ(M.lookupBridgedDecl(outerVS, xDecl), outerX);
+  EXPECT_EQ(M.lookupBridgedDecl(nullptr, gDecl), gProp);
+  EXPECT_EQ(M.lookupBridgedScope(innerVS, innerLex), innerVS);
+  EXPECT_EQ(M.lookupBridgedScope(innerVS, outerLex), outerVS);
+  // foldedLex is not in scopeMaps[innerVS], so lookupBridgedScope must fall
+  // back to scanning declMaps[innerVS] and find innerVS via foldedDecl->scope.
+  EXPECT_EQ(M.lookupBridgedScope(innerVS, foldedLex), innerVS);
+
+  // Atomically erase innerVS from bridgeScopes, declMaps, and scopeMaps.
+  cache.eraseBridgedScope(&dummyTable, 2, innerVS);
+  EXPECT_EQ(cache.bridgeScopes.count({&dummyTable, 2}), 0u);
+  EXPECT_EQ(cache.declMaps.count(innerVS), 0u);
+  EXPECT_EQ(cache.scopeMaps.count(innerVS), 0u);
+  EXPECT_EQ(M.lookupBridgedDecl(innerVS, innerXDecl), nullptr);
+  EXPECT_EQ(M.lookupBridgedScope(innerVS, innerLex), nullptr);
+  EXPECT_EQ(M.lookupBridgedScope(innerVS, foldedLex), nullptr);
+  // outerVS entries remain intact and reachable via ancestor walk.
+  EXPECT_EQ(cache.bridgeScopes.count({&dummyTable, 1}), 1u);
+  EXPECT_EQ(M.lookupBridgedScope(innerVS, outerLex), outerVS);
+  EXPECT_EQ(M.lookupBridgedDecl(innerVS, xDecl), outerX);
+}
+
+TEST(DirectInfraTest, ModuleEmplaceTemplateObjectSharedCounter) {
+  auto ctx = std::make_shared<Context>();
+  Module M(ctx);
+  IRBuilder builder(&M);
+  BytecodeModule bm;
+
+  // DirectBCGen allocates template object ID 0 for site0 and reuses it on
+  // repeated emission of the same syntactic site (e.g., finally blocks).
+  const char *site0 = "site0";
+  const char *site1 = "site1";
+  const char *irSiteA = "irSiteA";
+  const char *irSiteB = "irSiteB";
+  const char *irSiteLocal = "irSiteLocal";
+  EXPECT_EQ(bm.getOrCreateDirectTemplateObjectID(site0), 0u);
+  EXPECT_EQ(bm.getOrCreateDirectTemplateObjectID(site0), 0u);
+  EXPECT_EQ(bm.nextTemplateObjectIDMut(), 1u);
+
+  LiteralString *litA = builder.getLiteralString("a");
+  LiteralString *litB = builder.getLiteralString("b");
+
+  {
+    ScopedTemplateObjectIDCounter guard(M, bm);
+
+    // First IR template site must receive ID 1 (no collision with Direct 0),
+    // even though templateObjects_ deque index is 0.
+    auto resA1 =
+        M.emplaceTemplateObject(SMLoc::getFromPointer(irSiteA), {litA});
+    EXPECT_EQ(resA1.second, 1u);
+    ASSERT_EQ(resA1.first.size(), 1u);
+    EXPECT_EQ(resA1.first[0], litA);
+    EXPECT_EQ(bm.nextTemplateObjectIDMut(), 2u);
+
+    // Same IR syntactic site reuses ID 1 and returns the stored raw strings
+    // via dequeIdx 0 (not out-of-bounds id 1) without advancing the counter.
+    auto resA2 =
+        M.emplaceTemplateObject(SMLoc::getFromPointer(irSiteA), {litA});
+    EXPECT_EQ(resA2.second, 1u);
+    ASSERT_EQ(resA2.first.size(), 1u);
+    EXPECT_EQ(resA2.first[0], litA);
+    EXPECT_EQ(bm.nextTemplateObjectIDMut(), 2u);
+
+    // Distinct syntactic site gets ID 2 even with identical raw strings.
+    auto resB = M.emplaceTemplateObject(SMLoc::getFromPointer(irSiteB), {litA});
+    EXPECT_EQ(resB.second, 2u);
+    EXPECT_EQ(bm.nextTemplateObjectIDMut(), 3u);
+
+    // Next Direct site continues monotonically at ID 3.
+    EXPECT_EQ(bm.getOrCreateDirectTemplateObjectID(site1), 3u);
+    EXPECT_EQ(bm.nextTemplateObjectIDMut(), 4u);
+  }
+
+  // After guard exits, M allocates from its own local counter again.
+  auto resLocal =
+      M.emplaceTemplateObject(SMLoc::getFromPointer(irSiteLocal), {litB});
+  EXPECT_EQ(resLocal.second, 0u);
+  ASSERT_EQ(resLocal.first.size(), 1u);
+  EXPECT_EQ(resLocal.first[0], litB);
+  EXPECT_EQ(bm.nextTemplateObjectIDMut(), 4u);
+}
+
+TEST(DirectInfraTest, BytecodeModuleMergeFunctionSources) {
+  BytecodeModule bm;
+
+  // Unsorted initial merge produces ascending funcID order.
+  std::vector<std::pair<uint32_t, uint32_t>> batch1{{5, 50}, {1, 10}, {3, 30}};
+  bm.mergeFunctionSources(batch1);
+  const std::vector<std::pair<uint32_t, uint32_t>> expected1{
+      {1, 10}, {3, 30}, {5, 50}};
+  EXPECT_EQ(bm.getFunctionSourceTable().vec(), expected1);
+
+  // Subsequent merge replaces prior entries, deduplicates duplicates within
+  // the incoming batch, and preserves strict ascending order.
+  std::vector<std::pair<uint32_t, uint32_t>> batch2{
+      {3, 300}, {2, 20}, {6, 60}, {2, 200}};
+  bm.mergeFunctionSources(batch2);
+  const std::vector<std::pair<uint32_t, uint32_t>> expected2{
+      {1, 10}, {2, 200}, {3, 300}, {5, 50}, {6, 60}};
+  EXPECT_EQ(bm.getFunctionSourceTable().vec(), expected2);
+}
+
+TEST(DirectInfraTest, BytecodeModuleTruncateFunctions) {
+  BytecodeModule bm;
+  for (uint32_t i = 0; i < 4; ++i) {
+    bm.addFunction();
+    bm.setFunction(i, makeDummyBytecodeFunction(i + 10));
+  }
+  ASSERT_EQ(bm.getNumFunctions(), 4u);
+
+  // Truncates cleanly past completed non-null child functions.
+  bm.truncateFunctions(2);
+  ASSERT_EQ(bm.getNumFunctions(), 2u);
+  EXPECT_EQ(bm.getFunction(0).getHeader().getFunctionName(), 10u);
+  EXPECT_EQ(bm.getFunction(1).getHeader().getFunctionName(), 11u);
+}
+
+TEST(DirectInfraTest, BytecodeModuleLiteralBufferAppendHelpers) {
+  BytecodeModule bm;
+  EXPECT_FALSE(bm.isDirectMode());
+  bm.setDirectMode(true);
+  EXPECT_TRUE(bm.isDirectMode());
+
+  // 1. Array literal buffer with all element kinds + a >15-element run.
+  std::vector<DirectLiteralElem> arrElems{
+      DirectLiteralElem::makeNull(),
+      DirectLiteralElem::makeTrue(),
+      DirectLiteralElem::makeFalse(),
+      DirectLiteralElem::makeUndefined(),
+      DirectLiteralElem::makeInteger(42),
+      DirectLiteralElem::makeNumber(-0.0),
+      DirectLiteralElem::makeNumber(3.5),
+      DirectLiteralElem::makeString(5),
+      DirectLiteralElem::makeString(70000),
+  };
+  for (int32_t i = 0; i < 20; ++i) {
+    arrElems.push_back(DirectLiteralElem::makeInteger(100 + i));
+  }
+
+  uint32_t arrOffset = bm.appendArrayLiteralBuffer(arrElems);
+  EXPECT_EQ(arrOffset, 0u);
+
+  // objShapeTable_[0] must be initialized to {0, 0}.
+  ASSERT_EQ(bm.getObjectShapeTableSize(), 1u);
+  EXPECT_EQ(bm.getObjectShapeTable()[0].keyBufferOffset, 0u);
+  EXPECT_EQ(bm.getObjectShapeTable()[0].numProps, 0u);
+
+  LiteralCollectorVisitor arrVisitor;
+  size_t arrBytes = SerializedLiteralParser::parseValueBuffer(
+      bm.getLiteralValueBuffer().slice(arrOffset), arrElems.size(), arrVisitor);
+  EXPECT_EQ(arrBytes, bm.getLiteralValueBufferSize());
+  ASSERT_EQ(arrVisitor.items.size(), arrElems.size());
+  EXPECT_EQ(arrVisitor.items[0].kind, DecodedLiteral::Kind::Null);
+  EXPECT_EQ(arrVisitor.items[1].kind, DecodedLiteral::Kind::Bool);
+  EXPECT_TRUE(arrVisitor.items[1].boolVal);
+  EXPECT_EQ(arrVisitor.items[2].kind, DecodedLiteral::Kind::Bool);
+  EXPECT_FALSE(arrVisitor.items[2].boolVal);
+  EXPECT_EQ(arrVisitor.items[3].kind, DecodedLiteral::Kind::Undefined);
+  EXPECT_EQ(arrVisitor.items[4].kind, DecodedLiteral::Kind::Number);
+  EXPECT_EQ(arrVisitor.items[4].numVal, 42.0);
+  EXPECT_EQ(arrVisitor.items[5].kind, DecodedLiteral::Kind::Number);
+  EXPECT_EQ(arrVisitor.items[5].numVal, 0.0);
+  EXPECT_TRUE(std::signbit(arrVisitor.items[5].numVal));
+  EXPECT_EQ(arrVisitor.items[6].kind, DecodedLiteral::Kind::Number);
+  EXPECT_EQ(arrVisitor.items[6].numVal, 3.5);
+  EXPECT_EQ(arrVisitor.items[7].kind, DecodedLiteral::Kind::StringID);
+  EXPECT_EQ(arrVisitor.items[7].strID, 5u);
+  EXPECT_EQ(arrVisitor.items[8].kind, DecodedLiteral::Kind::StringID);
+  EXPECT_EQ(arrVisitor.items[8].strID, 70000u);
+  for (int32_t i = 0; i < 20; ++i) {
+    EXPECT_EQ(arrVisitor.items[9 + i].kind, DecodedLiteral::Kind::Number);
+    EXPECT_EQ(arrVisitor.items[9 + i].numVal, static_cast<double>(100 + i));
+  }
+
+  // 2. Object literal buffer (keys + values + shape table entry).
+  std::vector<DirectLiteralElem> objKeys{
+      DirectLiteralElem::makeString(7),
+      DirectLiteralElem::makeString(80000),
+      DirectLiteralElem::makeInteger(0),
+  };
+  std::vector<DirectLiteralElem> objVals{
+      DirectLiteralElem::makeInteger(123),
+      DirectLiteralElem::makeTrue(),
+      DirectLiteralElem::makeString(9),
+  };
+  auto [shapeIdx, valOff] = bm.appendObjectLiteralBuffer(objKeys, objVals);
+  EXPECT_EQ(shapeIdx, 1u);
+  EXPECT_EQ(valOff, arrBytes);
+  ASSERT_EQ(bm.getObjectShapeTableSize(), 2u);
+  EXPECT_EQ(bm.getObjectShapeTable()[0].keyBufferOffset, 0u);
+  EXPECT_EQ(bm.getObjectShapeTable()[0].numProps, 0u);
+  EXPECT_EQ(bm.getObjectShapeTable()[1].keyBufferOffset, 0u);
+  EXPECT_EQ(bm.getObjectShapeTable()[1].numProps, 3u);
+
+  LiteralCollectorVisitor keyVisitor;
+  size_t keyBytes = SerializedLiteralParser::parseKeyBuffer(
+      bm.getObjectKeyBuffer().slice(
+          bm.getObjectShapeTable()[shapeIdx].keyBufferOffset),
+      objKeys.size(),
+      keyVisitor);
+  EXPECT_EQ(keyBytes, bm.getObjectKeyBufferSize());
+  ASSERT_EQ(keyVisitor.items.size(), 3u);
+  EXPECT_EQ(keyVisitor.items[0].kind, DecodedLiteral::Kind::StringID);
+  EXPECT_EQ(keyVisitor.items[0].strID, 7u);
+  EXPECT_EQ(keyVisitor.items[1].kind, DecodedLiteral::Kind::StringID);
+  EXPECT_EQ(keyVisitor.items[1].strID, 80000u);
+  EXPECT_EQ(keyVisitor.items[2].kind, DecodedLiteral::Kind::Number);
+  EXPECT_EQ(keyVisitor.items[2].numVal, 0.0);
+
+  LiteralCollectorVisitor valVisitor;
+  SerializedLiteralParser::parseValueBuffer(
+      bm.getLiteralValueBuffer().slice(valOff), objVals.size(), valVisitor);
+  ASSERT_EQ(valVisitor.items.size(), 3u);
+  EXPECT_EQ(valVisitor.items[0].kind, DecodedLiteral::Kind::Number);
+  EXPECT_EQ(valVisitor.items[0].numVal, 123.0);
+  EXPECT_EQ(valVisitor.items[1].kind, DecodedLiteral::Kind::Bool);
+  EXPECT_TRUE(valVisitor.items[1].boolVal);
+  EXPECT_EQ(valVisitor.items[2].kind, DecodedLiteral::Kind::StringID);
+  EXPECT_EQ(valVisitor.items[2].strID, 9u);
+
+  // 3. addEmptyObjectShape appends {0, 0} while size <= UINT16_MAX, else 0.
+  uint32_t emptyShapeIdx = bm.addEmptyObjectShape();
+  EXPECT_EQ(emptyShapeIdx, 2u);
+  ASSERT_EQ(bm.getObjectShapeTableSize(), 3u);
+  EXPECT_EQ(bm.getObjectShapeTable()[2].keyBufferOffset, 0u);
+  EXPECT_EQ(bm.getObjectShapeTable()[2].numProps, 0u);
+
+  // Verify cap at UINT16_MAX returns SHAPE_TABLE_CACHING_DISABLED (0).
+  BytecodeModule fullShapesBm;
+  std::vector<ShapeTableEntry> maxShapes(UINT16_MAX, ShapeTableEntry{0, 0});
+  fullShapesBm.initializeSerializedLiterals({}, {}, std::move(maxShapes));
+  EXPECT_EQ(fullShapesBm.addEmptyObjectShape(), UINT16_MAX);
+  EXPECT_EQ(fullShapesBm.getObjectShapeTableSize(), UINT16_MAX + 1u);
+  EXPECT_EQ(fullShapesBm.addEmptyObjectShape(), 0u);
+  EXPECT_EQ(fullShapesBm.getObjectShapeTableSize(), UINT16_MAX + 1u);
+
+  // Verify BytecodeGenerationOptions::preserveStringIDs defaults to false.
+  EXPECT_FALSE(BytecodeGenerationOptions::defaults().preserveStringIDs);
+}
+
+TEST(DirectInfraTest, DebugScopingInfoDirectScopeIDKeyDistinction) {
+  // Identical (envLocation, lexicalScopeIdx) with distinct directScopeIDs
+  // must produce distinct MapKeyTy keys and distinct DebugInfo table indices.
+  DebugScopingInfo regDefault = DebugScopingInfo::forRegister(3, 1);
+  DebugScopingInfo regScope1 = DebugScopingInfo::forRegister(3, 1, 1);
+  DebugScopingInfo regScope2 = DebugScopingInfo::forRegister(3, 1, 2);
+  DebugScopingInfo regScope1Dup = DebugScopingInfo::forRegister(3, 1, 1);
+
+  EXPECT_EQ(regDefault.getDirectScopeID(), 0u);
+  EXPECT_EQ(regScope1.getDirectScopeID(), 1u);
+  EXPECT_EQ(regScope2.getDirectScopeID(), 2u);
+  EXPECT_NE(regDefault.asKey(), regScope1.asKey());
+  EXPECT_NE(regScope1.asKey(), regScope2.asKey());
+  EXPECT_EQ(regScope1.asKey(), regScope1Dup.asKey());
+
+  DebugScopingInfo spillScope1 = DebugScopingInfo::forSpilledSlot(2, 4, 1);
+  DebugScopingInfo spillScope2 = DebugScopingInfo::forSpilledSlot(2, 4, 2);
+  EXPECT_EQ(spillScope1.getDirectScopeID(), 1u);
+  EXPECT_EQ(spillScope2.getDirectScopeID(), 2u);
+  EXPECT_NE(spillScope1.asKey(), spillScope2.asKey());
+
+  DebugInfo debugInfo;
+  DebugInfoGenerator gen(debugInfo);
+  uint32_t idx0 = gen.addScopingInfo(regDefault);
+  uint32_t idx1 = gen.addScopingInfo(regScope1);
+  uint32_t idx2 = gen.addScopingInfo(regScope2);
+  uint32_t idx1Dup = gen.addScopingInfo(regScope1Dup);
+  uint32_t idxSpill1 = gen.addScopingInfo(spillScope1);
+  uint32_t idxSpill2 = gen.addScopingInfo(spillScope2);
+
+  EXPECT_EQ(idx0, 1u);
+  EXPECT_EQ(idx1, 2u);
+  EXPECT_EQ(idx2, 3u);
+  EXPECT_EQ(idx1Dup, idx1);
+  EXPECT_EQ(idxSpill1, 4u);
+  EXPECT_EQ(idxSpill2, 5u);
+
+  EXPECT_EQ(debugInfo.getScopingInfoAt(idx0).getDirectScopeID(), 0u);
+  EXPECT_EQ(debugInfo.getScopingInfoAt(idx1).getDirectScopeID(), 1u);
+  EXPECT_EQ(debugInfo.getScopingInfoAt(idx2).getDirectScopeID(), 2u);
+  EXPECT_EQ(debugInfo.getScopingInfoAt(idxSpill1).getDirectScopeID(), 1u);
+  EXPECT_EQ(debugInfo.getScopingInfoAt(idxSpill2).getDirectScopeID(), 2u);
+}
+
+TEST(DirectInfraTest, SemContextDirectScopeTableTeardownErasesBridgeCache) {
+  auto ctx = std::make_shared<Context>();
+  auto fallbackMod = std::make_shared<Module>(ctx);
+  IRBuilder builder(fallbackMod.get());
+
+  // Keep fallbackMod alive across SemContext destruction so we can verify
+  // ~DirectScopeTable() cleaned up every cache entry and VariableScope without
+  // ASan UAF or leaks.
+  const void *rawTablePtr = nullptr;
+  VariableScope *parentVS = nullptr;
+  VariableScope *childVS = nullptr;
+
+  {
+    auto semCtx = std::make_shared<sema::SemContext>(*ctx);
+    sema::FunctionInfo *fnInfo = semCtx->newFunction(
+        sema::FuncIsArrow::No,
+        sema::FunctionInfo::ConstructorKind::None,
+        /* parentFunction */ nullptr,
+        /* parentScope */ nullptr,
+        /* strict */ false,
+        /* customDirectives */ {});
+    sema::LexicalScope *outerLex = semCtx->newScope(fnInfo, nullptr);
+    sema::LexicalScope *innerLex = semCtx->newScope(fnInfo, outerLex);
+    Identifier xId = ctx->getIdentifier("x");
+    Identifier yId = ctx->getIdentifier("y");
+    sema::Decl *xDecl = semCtx->newDeclInScope(
+        xId.getUnderlyingPointer(), sema::Decl::Kind::Let, outerLex);
+    sema::Decl *yDecl = semCtx->newDeclInScope(
+        yId.getUnderlyingPointer(), sema::Decl::Kind::Let, innerLex);
+
+    auto table = std::make_shared<DirectScopeTable>();
+    rawTablePtr = table.get();
+    table->fallbackModule = fallbackMod;
+
+    // Create bridged parent and child VariableScopes in creation order.
+    parentVS = builder.createVariableScope(nullptr);
+    parentVS->setPinned(true);
+    parentVS->setBridgedFromDirect(table.get(), 1);
+    Variable *vX =
+        builder.createVariable(parentVS, xId, Type::createAnyType(), false);
+
+    childVS = builder.createVariableScope(parentVS);
+    childVS->setPinned(true);
+    childVS->setBridgedFromDirect(table.get(), 2);
+    Variable *vY =
+        builder.createVariable(childVS, yId, Type::createAnyType(), false);
+
+    auto &cache = fallbackMod->getOrCreateDirectBridgeCache();
+    cache.bridgeScopes[{table.get(), 1}] = parentVS;
+    cache.bridgeScopes[{table.get(), 2}] = childVS;
+    cache.declMaps[parentVS][xDecl] = vX;
+    cache.declMaps[childVS][yDecl] = vY;
+    cache.scopeMaps[parentVS].insert(outerLex);
+    cache.scopeMaps[childVS].insert(innerLex);
+
+    table->ownedBridgeScopes.push_back(
+        {fallbackMod.get(), table.get(), 1, parentVS});
+    table->ownedBridgeScopes.push_back(
+        {fallbackMod.get(), table.get(), 2, childVS});
+
+    // Hand sole ownership of DirectScopeTable to SemContext.
+    semCtx->setDirectScopeTable(std::move(table));
+    ASSERT_EQ(fallbackMod->getVariableScopes().size(), 2u);
+    ASSERT_EQ(cache.bridgeScopes.size(), 2u);
+    ASSERT_EQ(cache.declMaps.size(), 2u);
+    ASSERT_EQ(cache.scopeMaps.size(), 2u);
+
+    // Pinned scopes survive resetForMoreCompilation() while SemContext lives.
+    fallbackMod->resetForMoreCompilation();
+    ASSERT_EQ(fallbackMod->getVariableScopes().size(), 2u);
+  }
+
+  // After SemContext destruction, ~DirectScopeTable() must have run BEFORE
+  // SemContext's decl/scope arenas tore down, erasing bridgeScopes, declMaps,
+  // and scopeMaps and unpinning/destroying childVS then parentVS in strict
+  // reverse order.
+  const DirectBridgeCache *cache = fallbackMod->getDirectBridgeCache();
+  ASSERT_NE(cache, nullptr);
+  EXPECT_EQ(cache->bridgeScopes.count({rawTablePtr, 1}), 0u);
+  EXPECT_EQ(cache->bridgeScopes.count({rawTablePtr, 2}), 0u);
+  EXPECT_TRUE(cache->bridgeScopes.empty());
+  EXPECT_EQ(cache->declMaps.count(parentVS), 0u);
+  EXPECT_EQ(cache->declMaps.count(childVS), 0u);
+  EXPECT_TRUE(cache->declMaps.empty());
+  EXPECT_EQ(cache->scopeMaps.count(parentVS), 0u);
+  EXPECT_EQ(cache->scopeMaps.count(childVS), 0u);
+  EXPECT_TRUE(cache->scopeMaps.empty());
+  EXPECT_TRUE(fallbackMod->getVariableScopes().empty());
+}
+
+TEST(DirectInfraTest, BytecodeFunctionDirectMetaAndVariableInspection) {
+  auto ctx = std::make_shared<Context>();
+  ctx->setLazyCompilation(true);
+  auto semCtx = std::make_shared<sema::SemContext>(*ctx);
+  sema::FunctionInfo *fnInfo = semCtx->newFunction(
+      sema::FuncIsArrow::No,
+      sema::FunctionInfo::ConstructorKind::None,
+      /* parentFunction */ nullptr,
+      /* parentScope */ nullptr,
+      /* strict */ false,
+      /* customDirectives */ {});
+  sema::LexicalScope *rootLex = semCtx->newScope(fnInfo, nullptr);
+  sema::LexicalScope *loopLex = semCtx->newScope(fnInfo, rootLex);
+
+  Identifier aId = ctx->getIdentifier("a");
+  Identifier iId = ctx->getIdentifier("i");
+  sema::Decl *aDecl = semCtx->newDeclInScope(
+      aId.getUnderlyingPointer(), sema::Decl::Kind::Let, rootLex);
+  sema::Decl *iDecl = semCtx->newDeclInScope(
+      iId.getUnderlyingPointer(), sema::Decl::Kind::Let, loopLex);
+
+  auto table = std::make_shared<DirectScopeTable>();
+  // Scope 1: root env (envDepth = 1), holds `a` at slot 0.
+  DirectScopeTable::ScopeEntry rootEntry;
+  rootEntry.id = 1;
+  rootEntry.parentID = kInvalidDirectScopeID;
+  rootEntry.parentTable = nullptr;
+  rootEntry.envDepth = 1;
+  rootEntry.numVisibleSlots = 1;
+  rootEntry.envSize = 1;
+  rootEntry.slotDecls.push_back(aDecl);
+  table->scopes.push_back(rootEntry);
+  table->declSlots[{1, aDecl}] = 0;
+
+  // Scope 2: `for (let)` outer env (envDepth = 2), holds `i` at slot 0.
+  DirectScopeTable::ScopeEntry loopOuterEntry;
+  loopOuterEntry.id = 2;
+  loopOuterEntry.parentID = 1;
+  loopOuterEntry.parentTable = table.get();
+  loopOuterEntry.envDepth = 2;
+  loopOuterEntry.numVisibleSlots = 1;
+  loopOuterEntry.envSize = 1;
+  loopOuterEntry.slotDecls.push_back(iDecl);
+  table->scopes.push_back(loopOuterEntry);
+  table->declSlots[{2, iDecl}] = 0;
+
+  // Scope 3: `for (let)` body env (envDepth = 3), holds `i` at slot 1.
+  DirectScopeTable::ScopeEntry loopBodyEntry;
+  loopBodyEntry.id = 3;
+  loopBodyEntry.parentID = 2;
+  loopBodyEntry.parentTable = table.get();
+  loopBodyEntry.envDepth = 3;
+  loopBodyEntry.numVisibleSlots = 2;
+  loopBodyEntry.envSize = 2;
+  loopBodyEntry.slotDecls.push_back(nullptr);
+  loopBodyEntry.slotDecls.push_back(iDecl);
+  table->scopes.push_back(loopBodyEntry);
+  table->declSlots[{3, iDecl}] = 1;
+
+  semCtx->setDirectScopeTable(table);
+
+  auto bm = std::make_unique<BytecodeModule>();
+  bm->setDirectMode(true);
+  bm->addFunction();
+  bm->addFunction();
+
+  auto compiledFn = makeDummyBytecodeFunction(0);
+  auto compiledMeta = std::make_unique<DirectFunctionMeta>();
+  compiledMeta->kind = DirectFunctionMeta::Kind::CompiledEval;
+  compiledMeta->semInfo = fnInfo;
+  compiledFn->setDirectMeta(std::move(compiledMeta));
+  EXPECT_FALSE(compiledFn->isLazy());
+  bm->setFunction(0, std::move(compiledFn));
+
+  auto lazyFn = makeDummyBytecodeFunction(0);
+  auto lazyMeta = std::make_unique<DirectFunctionMeta>();
+  lazyMeta->kind = DirectFunctionMeta::Kind::Lazy;
+  lazyMeta->semInfo = fnInfo;
+  lazyFn->setDirectMeta(std::move(lazyMeta));
+  EXPECT_TRUE(lazyFn->isLazy());
+  bm->setFunction(1, std::move(lazyFn));
+
+  // Verify allowPersistent() returns false when M == nullptr but astContext is
+  // lazy.
+  auto provider = BCProviderFromSrc::createFromBytecodeModule(
+      std::move(bm),
+      BCProviderFromSrc::CompilationData{
+          BytecodeGenerationOptions::defaults(),
+          /* M */ nullptr,
+          semCtx,
+          ctx});
+  EXPECT_FALSE(provider->allowPersistent());
+
+  // Lexical scope 1 (loopLex) has 1 var (`i`), parent scope 0 (rootLex) has 1
+  // var (`a`).
+  auto counts = hbc::getVariableCounts(provider.get(), 0, 1, 2);
+  ASSERT_EQ(counts.size(), 2u);
+  EXPECT_EQ(counts[0], 1u);
+  EXPECT_EQ(counts[1], 1u);
+
+  // Same lexicalScopeIdx (1) with directScopeID=2 vs directScopeID=3 must
+  // resolve `i` to distinct physical slots (0 vs 1) and `a` to distinct
+  // envDepth hops (1 vs 2).
+  auto iOuter = hbc::getVariableInfoAtDepth(provider.get(), 0, 0, 0, 1, 2);
+  EXPECT_EQ(iOuter.name, "i");
+  EXPECT_EQ(iOuter.envDepth, 0u);
+  EXPECT_EQ(iOuter.slotInEnv, 0u);
+
+  auto aFromOuter = hbc::getVariableInfoAtDepth(provider.get(), 0, 1, 0, 1, 2);
+  EXPECT_EQ(aFromOuter.name, "a");
+  EXPECT_EQ(aFromOuter.envDepth, 1u);
+  EXPECT_EQ(aFromOuter.slotInEnv, 0u);
+
+  auto iBody = hbc::getVariableInfoAtDepth(provider.get(), 0, 0, 0, 1, 3);
+  EXPECT_EQ(iBody.name, "i");
+  EXPECT_EQ(iBody.envDepth, 0u);
+  EXPECT_EQ(iBody.slotInEnv, 1u);
+
+  auto aFromBody = hbc::getVariableInfoAtDepth(provider.get(), 0, 1, 0, 1, 3);
+  EXPECT_EQ(aFromBody.name, "a");
+  EXPECT_EQ(aFromBody.envDepth, 2u);
+  EXPECT_EQ(aFromBody.slotInEnv, 0u);
+}
+
+TEST(DirectInfraTest, GetVariableInfoAtDepthIRBridgedToDirectScopeTable) {
+  auto ctx = std::make_shared<Context>();
+  auto M = std::make_shared<Module>(ctx);
+  IRBuilder builder(M.get());
+
+  // Outer Direct SemContext owns root DirectScopeTable (grandparent scope 1).
+  auto parentSemCtx = std::make_shared<sema::SemContext>(*ctx);
+  sema::FunctionInfo *directFnInfo = parentSemCtx->newFunction(
+      sema::FuncIsArrow::No,
+      sema::FunctionInfo::ConstructorKind::None,
+      /* parentFunction */ nullptr,
+      /* parentScope */ nullptr,
+      /* strict */ false,
+      /* customDirectives */ {});
+  sema::LexicalScope *rootLex = parentSemCtx->newScope(directFnInfo, nullptr);
+  sema::LexicalScope *midLex = parentSemCtx->newScope(directFnInfo, rootLex);
+  sema::LexicalScope *bridgedLex = parentSemCtx->newScope(directFnInfo, midLex);
+
+  Identifier gpId = ctx->getIdentifier("gp");
+  Identifier midId = ctx->getIdentifier("mid");
+  Identifier brId = ctx->getIdentifier("br");
+  Identifier irAId = ctx->getIdentifier("irA");
+  Identifier irBId = ctx->getIdentifier("irB");
+
+  sema::Decl *gpDecl = parentSemCtx->newDeclInScope(
+      gpId.getUnderlyingPointer(), sema::Decl::Kind::Let, rootLex);
+  sema::Decl *midDecl = parentSemCtx->newDeclInScope(
+      midId.getUnderlyingPointer(), sema::Decl::Kind::Let, midLex);
+  sema::Decl *brDecl = parentSemCtx->newDeclInScope(
+      brId.getUnderlyingPointer(), sema::Decl::Kind::Let, bridgedLex);
+
+  // Root DirectScopeTable holds scope 1 (`gp` at slot 2).
+  auto rootTable = std::make_shared<DirectScopeTable>();
+  DirectScopeTable::ScopeEntry rootEntry;
+  rootEntry.id = 1;
+  rootEntry.parentID = kInvalidDirectScopeID;
+  rootEntry.parentTable = nullptr;
+  rootEntry.envDepth = 1;
+  rootEntry.numVisibleSlots = 3;
+  rootEntry.envSize = 3;
+  rootEntry.slotDecls.assign({nullptr, nullptr, gpDecl});
+  rootTable->scopes.push_back(rootEntry);
+  rootTable->declSlots[{1, gpDecl}] = 2;
+  parentSemCtx->setDirectScopeTable(rootTable);
+
+  // Child SemContext for an IR function whose VariableScope chain crosses into
+  // a bridged Direct VariableScope with parentScope == nullptr, requiring the
+  // lookup to continue through DirectScopeTable ancestor entries (both
+  // intra-table to scope 1 `mid` and cross-table to rootTable scope 1 `gp`).
+  auto semCtx =
+      std::make_shared<sema::SemContext>(*ctx, parentSemCtx, bridgedLex);
+  sema::FunctionInfo *irFnInfo = semCtx->newFunction(
+      sema::FuncIsArrow::No,
+      sema::FunctionInfo::ConstructorKind::None,
+      /* parentFunction */ directFnInfo,
+      /* parentScope */ bridgedLex,
+      /* strict */ false,
+      /* customDirectives */ {});
+  sema::LexicalScope *irLex = semCtx->newScope(irFnInfo, bridgedLex);
+  sema::Decl *irADecl = semCtx->newDeclInScope(
+      irAId.getUnderlyingPointer(), sema::Decl::Kind::Let, irLex);
+  sema::Decl *irBDecl = semCtx->newDeclInScope(
+      irBId.getUnderlyingPointer(), sema::Decl::Kind::Let, irLex);
+
+  auto childTable = std::make_shared<DirectScopeTable>();
+  // Scope 1 in childTable: `mid` at slot 1, parent links cross-table to
+  // rootTable scope 1 (`gp`).
+  DirectScopeTable::ScopeEntry midEntry;
+  midEntry.id = 1;
+  midEntry.parentID = 1;
+  midEntry.parentTable = rootTable.get();
+  midEntry.envDepth = 2;
+  midEntry.numVisibleSlots = 2;
+  midEntry.envSize = 2;
+  midEntry.slotDecls.assign({nullptr, midDecl});
+  childTable->scopes.push_back(midEntry);
+  childTable->declSlots[{1, midDecl}] = 1;
+
+  // Scope 2 in childTable: `br` at slot 3, parent links intra-table to
+  // childTable scope 1 (`mid`).
+  DirectScopeTable::ScopeEntry bridgedEntry;
+  bridgedEntry.id = 2;
+  bridgedEntry.parentID = 1;
+  bridgedEntry.parentTable = childTable.get();
+  bridgedEntry.envDepth = 3;
+  bridgedEntry.numVisibleSlots = 4;
+  bridgedEntry.envSize = 4;
+  bridgedEntry.slotDecls.assign({nullptr, nullptr, nullptr, brDecl});
+  childTable->scopes.push_back(bridgedEntry);
+  childTable->declSlots[{2, brDecl}] = 3;
+  semCtx->setDirectScopeTable(childTable);
+
+  // Bridged Direct VariableScope terminates the IR VariableScope parent chain
+  // (parentScope == nullptr).
+  VariableScope *bridgedVS = builder.createVariableScope(nullptr);
+  bridgedVS->setBridgedFromDirect(childTable.get(), 2);
+
+  // IR VariableScope whose parent is the bridged Direct VariableScope.
+  VariableScope *irVS = builder.createVariableScope(bridgedVS);
+  Variable *irVarA =
+      builder.createVariable(irVS, irAId, Type::createAnyType(), false);
+  Variable *irVarB =
+      builder.createVariable(irVS, irBId, Type::createAnyType(), false);
+  M->assignIndexToVariables();
+
+  irLex->customData = irVS;
+  irADecl->customData = irVarA;
+  irBDecl->customData = irVarB;
+
+  Function *irFunc = builder.createFunction(
+      "irChild", Function::DefinitionKind::ES5Function, true);
+  BasicBlock *bb = builder.createBasicBlock(irFunc);
+  builder.setInsertionBlock(bb);
+  builder.createEvalCompilationDataInst(
+      EvalCompilationData{irFnInfo},
+      /* capturedThis */ nullptr,
+      /* capturedNewTarget */ nullptr,
+      /* capturedArguments */ nullptr,
+      /* homeObject */ nullptr,
+      /* classCtxConstructor */ nullptr,
+      /* classCtxInitFuncVar */ nullptr,
+      {irVS});
+  irFunc->moveToCompiledFunctionList();
+
+  auto bm = std::make_unique<BytecodeModule>();
+  bm->addFunction();
+  auto irBcFunc = makeDummyBytecodeFunction(0);
+  irBcFunc->setFunctionIR(irFunc);
+  bm->setFunction(0, std::move(irBcFunc));
+
+  auto provider = BCProviderFromSrc::createFromBytecodeModule(
+      std::move(bm),
+      BCProviderFromSrc::CompilationData{
+          BytecodeGenerationOptions::defaults(), M, semCtx, ctx});
+
+  // Lexical chain: irLex (2 vars) -> bridgedLex (1) -> midLex (1) -> rootLex
+  // (1).
+  auto counts = hbc::getVariableCounts(provider.get(), 0, 0, 0);
+  const std::vector<uint32_t> expectedCounts{2u, 1u, 1u, 1u};
+  EXPECT_EQ(counts, expectedCounts);
+
+  // Depth 0: IR-native VariableScope (`irA` slot 0, `irB` slot 1).
+  auto infoIrB = hbc::getVariableInfoAtDepth(provider.get(), 0, 0, 1, 0, 0);
+  EXPECT_EQ(infoIrB.name, "irB");
+  EXPECT_EQ(infoIrB.envDepth, 0u);
+  EXPECT_EQ(infoIrB.slotInEnv, 1u);
+
+  // Depth 1: crosses into bridged Direct VariableScope (childTable scope 2).
+  auto infoBr = hbc::getVariableInfoAtDepth(provider.get(), 0, 1, 0, 0, 0);
+  EXPECT_EQ(infoBr.name, "br");
+  EXPECT_EQ(infoBr.envDepth, 1u);
+  EXPECT_EQ(infoBr.slotInEnv, 3u);
+
+  // Depth 2: continues across !curVS->getParentScope() into childTable scope 1.
+  auto infoMid = hbc::getVariableInfoAtDepth(provider.get(), 0, 2, 0, 0, 0);
+  EXPECT_EQ(infoMid.name, "mid");
+  EXPECT_EQ(infoMid.envDepth, 2u);
+  EXPECT_EQ(infoMid.slotInEnv, 1u);
+
+  // Depth 3: continues cross-table into rootTable scope 1.
+  auto infoGp = hbc::getVariableInfoAtDepth(provider.get(), 0, 3, 0, 0, 0);
+  EXPECT_EQ(infoGp.name, "gp");
+  EXPECT_EQ(infoGp.envDepth, 3u);
+  EXPECT_EQ(infoGp.slotInEnv, 2u);
+}
+
+TEST(DirectInfraTest, DirectLazyCompilationAndBreakpointResolution) {
+  const std::string src =
+      "function outerFn(x) {\n"
+      "  var captured = x + 1;\n"
+      "  function lazyChild(a) {\n"
+      "    var padding = "
+      "'make this function body definitely exceed threshold';\n"
+      "    let b = a + captured;\n"
+      "    return b + padding.length;\n"
+      "  }\n"
+      "  return lazyChild;\n"
+      "}\n";
+
+  auto ctx = std::make_shared<Context>();
+  ctx->setLazyCompilation(true);
+  ctx->setPreemptiveFileCompilationThreshold(0);
+  ctx->setPreemptiveFunctionCompilationThreshold(1);
+  ctx->setDebugInfoSetting(DebugInfoSetting::ALL);
+
+  int fileBufId = ctx->getSourceErrorManager().addNewSourceBuffer(
+      llvh::MemoryBuffer::getMemBufferCopy(src, "lazy_direct.js"));
+
+  auto preParser = parser::JSParser::preParseBuffer(*ctx, fileBufId);
+  ASSERT_NE(preParser, nullptr);
+  preParser->registerMagicURLs();
+
+  parser::JSParser jsParser(*ctx, fileBufId, parser::LazyParse);
+  auto parsed = jsParser.parse();
+  ASSERT_TRUE(parsed.hasValue());
+
+  auto semCtx = std::make_shared<sema::SemContext>(*ctx);
+  parsed = llvh::cast_or_null<ESTree::ProgramNode>(
+      hermes::transformASTForCompilation(*ctx, /* typed */ false, *parsed));
+  ASSERT_TRUE(parsed.hasValue());
+  ASSERT_TRUE(hermes::sema::resolveAST(*ctx, *semCtx, *parsed));
+
+  auto *program = parsed.getValue();
+  BytecodeGenerationOptions opts = BytecodeGenerationOptions::defaults();
+  FileAndSourceMapIdCache debugIdCache{};
+  auto bm = generateBytecodeModuleDirect(
+      ctx, *semCtx, program, "global", opts, debugIdCache);
+  ASSERT_NE(bm, nullptr);
+
+  auto provider = BCProviderFromSrc::createFromBytecodeModule(
+      std::move(bm),
+      BCProviderFromSrc::CompilationData{
+          opts, nullptr, semCtx, ctx, program->getSourceRange()});
+  provider->getFileAndSourceMapIdCache() = std::move(debugIdCache);
+
+  BytecodeModule *mod = provider->getBytecodeModule();
+  // Find the lazy outerFn stub (funcID 1) and verify it is a Direct lazy stub.
+  uint32_t outerID = UINT32_MAX;
+  for (uint32_t i = 1; i < mod->getNumFunctions(); ++i) {
+    if (mod->getFunction(i).isLazy()) {
+      outerID = i;
+      break;
+    }
+  }
+  ASSERT_NE(outerID, UINT32_MAX);
+  {
+    BytecodeFunction &stub = mod->getFunction(outerID);
+    ASSERT_NE(stub.getDirectMeta(), nullptr);
+    EXPECT_EQ(stub.getDirectMeta()->kind, DirectFunctionMeta::Kind::Lazy);
+    EXPECT_EQ(stub.getFunctionIR(), nullptr);
+    EXPECT_EQ(stub.getHeader().getBytecodeSizeInBytes(), 0u);
+    EXPECT_EQ(stub.getHeader().getFrameSize(), 0u);
+  }
+
+  // Lazy breakpoint lookup for line 5 (`let b = a + captured;`) must match
+  // outerFn's lazy range first.
+  SMRange line5Range = hbc::findSMRangeForLine(provider.get(), 5);
+  ASSERT_TRUE(line5Range.isValid());
+  EXPECT_TRUE(
+      hbc::coordsInLazyFunction(
+          provider.get(), outerID, line5Range.Start, line5Range.End));
+
+  // Compile outerFn lazily -> should succeed and install a Direct lazy stub for
+  // lazyChild.
+  auto [okOuter, errOuter] = hbc::compileLazyFunction(provider.get(), outerID);
+  ASSERT_TRUE(okOuter) << errOuter.str();
+  {
+    BytecodeFunction &compiledOuter = mod->getFunction(outerID);
+    EXPECT_FALSE(compiledOuter.isLazy());
+    ASSERT_NE(compiledOuter.getDirectMeta(), nullptr);
+    EXPECT_EQ(
+        compiledOuter.getDirectMeta()->kind,
+        DirectFunctionMeta::Kind::CompiledEval);
+    EXPECT_EQ(compiledOuter.getFunctionIR(), nullptr);
+    EXPECT_GT(compiledOuter.getHeader().getBytecodeSizeInBytes(), 0u);
+  }
+
+  // Locate lazyChild stub and verify coordsInLazyFunction matches line 5.
+  uint32_t childID = UINT32_MAX;
+  for (uint32_t i = 1; i < mod->getNumFunctions(); ++i) {
+    if (mod->getFunction(i).isLazy()) {
+      childID = i;
+      break;
+    }
+  }
+  ASSERT_NE(childID, UINT32_MAX);
+  EXPECT_NE(mod->getFunction(childID).getDirectMeta(), nullptr);
+  EXPECT_EQ(mod->getFunction(childID).getFunctionIR(), nullptr);
+  EXPECT_TRUE(
+      hbc::coordsInLazyFunction(
+          provider.get(), childID, line5Range.Start, line5Range.End));
+
+  // Compile lazyChild lazily and verify line 5 resolves in DebugInfo!
+  auto [okChild, errChild] = hbc::compileLazyFunction(provider.get(), childID);
+  ASSERT_TRUE(okChild) << errChild.str();
+  EXPECT_FALSE(mod->getFunction(childID).isLazy());
+  EXPECT_EQ(mod->getFunction(childID).getFunctionIR(), nullptr);
+  ASSERT_NE(mod->getFunction(childID).getDirectMeta(), nullptr);
+  EXPECT_EQ(
+      mod->getFunction(childID).getDirectMeta()->kind,
+      DirectFunctionMeta::Kind::CompiledEval);
+
+  auto resolved = mod->getDebugInfo().getAddressForLocation(0, 5, llvh::None);
+  ASSERT_TRUE(resolved.hasValue());
+  EXPECT_EQ(resolved->functionIndex, childID);
+  EXPECT_EQ(resolved->line, 5u);
+}
+
+TEST(DirectInfraTest, DirectLazyCompilationRollbackLeavesStubUntouched) {
+  // Duplicate `let x` inside the lazy body triggers a Sema error during lazy
+  // re-parse, verifying clean rollback and cached error on the untouched stub.
+  const std::string src =
+      "function badLazy() {\n"
+      "  let x = 'padding to make this function body lazy';\n"
+      "  let x = 2;\n"
+      "  return x;\n"
+      "}\n";
+
+  auto ctx = std::make_shared<Context>();
+  ctx->setLazyCompilation(true);
+  ctx->setPreemptiveFileCompilationThreshold(0);
+  ctx->setPreemptiveFunctionCompilationThreshold(1);
+  ctx->setDebugInfoSetting(DebugInfoSetting::ALL);
+
+  int fileBufId = ctx->getSourceErrorManager().addNewSourceBuffer(
+      llvh::MemoryBuffer::getMemBufferCopy(src, "bad_lazy.js"));
+
+  auto preParser = parser::JSParser::preParseBuffer(*ctx, fileBufId);
+  ASSERT_NE(preParser, nullptr);
+  preParser->registerMagicURLs();
+
+  parser::JSParser jsParser(*ctx, fileBufId, parser::LazyParse);
+  auto parsed = jsParser.parse();
+  ASSERT_TRUE(parsed.hasValue());
+
+  auto semCtx = std::make_shared<sema::SemContext>(*ctx);
+  parsed = llvh::cast_or_null<ESTree::ProgramNode>(
+      hermes::transformASTForCompilation(*ctx, /* typed */ false, *parsed));
+  ASSERT_TRUE(parsed.hasValue());
+  ASSERT_TRUE(hermes::sema::resolveAST(*ctx, *semCtx, *parsed));
+
+  BytecodeGenerationOptions opts = BytecodeGenerationOptions::defaults();
+  FileAndSourceMapIdCache debugIdCache{};
+  auto bm = generateBytecodeModuleDirect(
+      ctx, *semCtx, parsed.getValue(), "global", opts, debugIdCache);
+  ASSERT_NE(bm, nullptr);
+
+  auto provider = BCProviderFromSrc::createFromBytecodeModule(
+      std::move(bm),
+      BCProviderFromSrc::CompilationData{
+          opts, nullptr, semCtx, ctx, parsed.getValue()->getSourceRange()});
+  provider->getFileAndSourceMapIdCache() = std::move(debugIdCache);
+
+  BytecodeModule *mod = provider->getBytecodeModule();
+  const uint32_t numFuncsBefore = mod->getNumFunctions();
+  const size_t debugSizeBefore = mod->getDebugInfo().viewData().size();
+  const size_t cacheSizeBefore = provider->getFileAndSourceMapIdCache().size();
+
+  uint32_t lazyID = UINT32_MAX;
+  for (uint32_t i = 1; i < mod->getNumFunctions(); ++i) {
+    if (mod->getFunction(i).isLazy()) {
+      lazyID = i;
+      break;
+    }
+  }
+  ASSERT_NE(lazyID, UINT32_MAX);
+
+  auto [ok, err] = hbc::compileLazyFunction(provider.get(), lazyID);
+  EXPECT_FALSE(ok);
+  EXPECT_FALSE(err.empty());
+  EXPECT_EQ(mod->getNumFunctions(), numFuncsBefore);
+  EXPECT_TRUE(mod->getFunction(lazyID).isLazy());
+  ASSERT_NE(mod->getFunction(lazyID).getDirectMeta(), nullptr);
+  EXPECT_EQ(
+      mod->getFunction(lazyID).getDirectMeta()->kind,
+      DirectFunctionMeta::Kind::Lazy);
+  EXPECT_TRUE(mod->getFunction(lazyID).getLazyCompileError().hasValue());
+  EXPECT_EQ(mod->getDebugInfo().viewData().size(), debugSizeBefore);
+  EXPECT_EQ(provider->getFileAndSourceMapIdCache().size(), cacheSizeBefore);
+
+  // Calling compileLazyFunction a second time must return the cached error
+  // immediately without re-parsing or emitting another diagnostic.
+  const unsigned errCountAfterFirst =
+      ctx->getSourceErrorManager().getErrorCount();
+  auto [okRetry, errRetry] = hbc::compileLazyFunction(provider.get(), lazyID);
+  EXPECT_FALSE(okRetry);
+  EXPECT_EQ(errRetry, err);
+  EXPECT_EQ(errRetry.data(), err.data());
+  EXPECT_EQ(ctx->getSourceErrorManager().getErrorCount(), errCountAfterFirst);
+
+  // Also test rollback AFTER DirectBCGen prepassEnvScopes() has populated
+  // DirectScopeTable (`scopes`, `declSlots`, `primaryScopeID`): duplicate
+  // `__proto__` passes Parser+Sema and errors inside DirectFuncEmitter.
+  const std::string protoSrc =
+      "function badLazyProto() {\n"
+      "  let x = 'padding to make this function body lazy';\n"
+      "  return { __proto__: null, __proto__: null, x };\n"
+      "}\n";
+  auto ctx2 = std::make_shared<Context>();
+  ctx2->setLazyCompilation(true);
+  ctx2->setPreemptiveFileCompilationThreshold(0);
+  ctx2->setPreemptiveFunctionCompilationThreshold(1);
+  ctx2->setDebugInfoSetting(DebugInfoSetting::ALL);
+
+  int bufId2 = ctx2->getSourceErrorManager().addNewSourceBuffer(
+      llvh::MemoryBuffer::getMemBufferCopy(protoSrc, "bad_lazy_proto.js"));
+  auto preParser2 = parser::JSParser::preParseBuffer(*ctx2, bufId2);
+  ASSERT_NE(preParser2, nullptr);
+  preParser2->registerMagicURLs();
+
+  parser::JSParser jsParser2(*ctx2, bufId2, parser::LazyParse);
+  auto parsed2 = jsParser2.parse();
+  ASSERT_TRUE(parsed2.hasValue());
+
+  auto semCtx2 = std::make_shared<sema::SemContext>(*ctx2);
+  parsed2 = llvh::cast_or_null<ESTree::ProgramNode>(
+      hermes::transformASTForCompilation(*ctx2, /* typed */ false, *parsed2));
+  ASSERT_TRUE(parsed2.hasValue());
+  ASSERT_TRUE(hermes::sema::resolveAST(*ctx2, *semCtx2, *parsed2));
+
+  FileAndSourceMapIdCache debugIdCache2{};
+  auto bm2 = generateBytecodeModuleDirect(
+      ctx2, *semCtx2, parsed2.getValue(), "global", opts, debugIdCache2);
+  ASSERT_NE(bm2, nullptr);
+
+  auto provider2 = BCProviderFromSrc::createFromBytecodeModule(
+      std::move(bm2),
+      BCProviderFromSrc::CompilationData{
+          opts, nullptr, semCtx2, ctx2, parsed2.getValue()->getSourceRange()});
+  provider2->getFileAndSourceMapIdCache() = std::move(debugIdCache2);
+
+  BytecodeModule *mod2 = provider2->getBytecodeModule();
+  auto *scopeTable2 =
+      static_cast<DirectScopeTable *>(semCtx2->getDirectScopeTable().get());
+  ASSERT_NE(scopeTable2, nullptr);
+  const size_t scopesBefore2 = scopeTable2->scopes.size();
+  const uint32_t numFuncsBefore2 = mod2->getNumFunctions();
+
+  uint32_t lazyID2 = UINT32_MAX;
+  for (uint32_t i = 1; i < mod2->getNumFunctions(); ++i) {
+    if (mod2->getFunction(i).isLazy()) {
+      lazyID2 = i;
+      break;
+    }
+  }
+  ASSERT_NE(lazyID2, UINT32_MAX);
+
+  auto [ok2, err2] = hbc::compileLazyFunction(provider2.get(), lazyID2);
+  EXPECT_FALSE(ok2);
+  EXPECT_FALSE(err2.empty());
+  EXPECT_EQ(mod2->getNumFunctions(), numFuncsBefore2);
+  EXPECT_TRUE(mod2->getFunction(lazyID2).isLazy());
+  EXPECT_TRUE(mod2->getFunction(lazyID2).getLazyCompileError().hasValue());
+  EXPECT_EQ(scopeTable2->scopes.size(), scopesBefore2);
+  for (const auto &[key, slot] : scopeTable2->declSlots) {
+    (void)slot;
+    EXPECT_LE(key.first, scopesBefore2)
+        << "Leaked declSlots entry for rolled-back DirectScopeID " << key.first;
+  }
+  for (const auto &[lexScope, scopeID] : scopeTable2->primaryScopeID) {
+    (void)lexScope;
+    EXPECT_LE(scopeID, scopesBefore2)
+        << "Leaked primaryScopeID entry for rolled-back DirectScopeID "
+        << scopeID;
+  }
+
+  // Second invocation must return the cached error from setLazyCompileError
+  // without re-entering generateBytecodeFunctionLazyDirect.
+  const unsigned errCountAfterFirst2 =
+      ctx2->getSourceErrorManager().getErrorCount();
+  auto [ok2Retry, err2Retry] =
+      hbc::compileLazyFunction(provider2.get(), lazyID2);
+  EXPECT_FALSE(ok2Retry);
+  EXPECT_EQ(err2Retry, err2);
+  EXPECT_EQ(err2Retry.data(), err2.data());
+  EXPECT_EQ(ctx2->getSourceErrorManager().getErrorCount(), errCountAfterFirst2);
+  EXPECT_TRUE(mod2->getFunction(lazyID2).isLazy());
+  EXPECT_EQ(mod2->getNumFunctions(), numFuncsBefore2);
+  EXPECT_EQ(scopeTable2->scopes.size(), scopesBefore2);
+}
+
+TEST(DirectInfraTest, DirectAllFourDebugInfoSettings) {
+  const std::string src =
+      "function f(a) {\n"
+      "  let b = a + 1;\n"
+      "  return b;\n"
+      "}\n"
+      "f(2);\n"
+      "//# sourceURL=custom.js\n"
+      "//# sourceMappingURL=custom.js.map\n";
+
+  auto compileWith = [&](DebugInfoSetting setting, bool stripSMUrl) {
+    auto ctx = std::make_shared<Context>();
+    ctx->setDebugInfoSetting(setting);
+    int bufId = ctx->getSourceErrorManager().addNewSourceBuffer(
+        llvh::MemoryBuffer::getMemBufferCopy(src, "orig.js"));
+    parser::JSParser jsParser(*ctx, bufId, parser::FullParse);
+    auto parsed = jsParser.parse();
+    EXPECT_TRUE(parsed.hasValue());
+    jsParser.registerMagicURLs();
+
+    auto semCtx = std::make_shared<sema::SemContext>(*ctx);
+    EXPECT_TRUE(hermes::sema::resolveAST(*ctx, *semCtx, *parsed));
+
+    BytecodeGenerationOptions opts = BytecodeGenerationOptions::defaults();
+    opts.stripSourceMappingURL = stripSMUrl;
+    FileAndSourceMapIdCache cache{};
+    auto bm = generateBytecodeModuleDirect(
+        ctx, *semCtx, parsed.getValue(), "global", opts, cache);
+    EXPECT_NE(bm, nullptr);
+    return bm;
+  };
+
+  // 1. NONE: no debug locations emitted.
+  {
+    auto bm = compileWith(DebugInfoSetting::NONE, false);
+    const BytecodeFunction &fn = bm->getFunction(1);
+    EXPECT_EQ(fn.getDebugOffsets()->sourceLocations, DebugOffsets::NO_OFFSET);
+    EXPECT_FALSE(fn.getHeader().flags.getHasDebugInfo());
+    EXPECT_EQ(fn.getDirectMeta(), nullptr);
+  }
+
+  // 2. THROWING: locations for throwing ops only; statement == 0, envIdx == 0.
+  {
+    auto bm = compileWith(DebugInfoSetting::THROWING, false);
+    const BytecodeFunction &fn = bm->getFunction(1);
+    ASSERT_TRUE(fn.getHeader().flags.getHasDebugInfo());
+    EXPECT_EQ(fn.getDirectMeta(), nullptr);
+    hbc::detail::FunctionDebugInfoDeserializer fdid(
+        bm->getDebugInfo().viewData().getData(),
+        fn.getDebugOffsets()->sourceLocations);
+    bool sawLoc = false;
+    while (!fdid.isDone()) {
+      if (auto loc = fdid.next()) {
+        sawLoc = true;
+        EXPECT_EQ(loc->statement, 0u);
+        EXPECT_EQ(loc->envIdx, 0u);
+      }
+    }
+    EXPECT_TRUE(sawLoc);
+    ASSERT_FALSE(bm->getDebugInfo().viewFiles().empty());
+    EXPECT_EQ(
+        bm->getDebugInfo().getUTF8FilenameByID(
+            bm->getDebugInfo().viewFiles()[0].filenameId),
+        "custom.js");
+    EXPECT_EQ(
+        bm->getDebugInfo().viewFiles()[0].sourceMappingUrlId,
+        kInvalidSourceMappingUrlId);
+  }
+
+  // 3. SOURCE_MAP: 1-based statement, envIdx == 0.
+  {
+    auto bm = compileWith(DebugInfoSetting::SOURCE_MAP, false);
+    const BytecodeFunction &fn = bm->getFunction(1);
+    ASSERT_TRUE(fn.getHeader().flags.getHasDebugInfo());
+    EXPECT_EQ(fn.getDirectMeta(), nullptr);
+    hbc::detail::FunctionDebugInfoDeserializer fdid(
+        bm->getDebugInfo().viewData().getData(),
+        fn.getDebugOffsets()->sourceLocations);
+    bool sawNonZeroStmt = false;
+    while (!fdid.isDone()) {
+      if (auto loc = fdid.next()) {
+        if (loc->statement > 0)
+          sawNonZeroStmt = true;
+        EXPECT_EQ(loc->envIdx, 0u);
+      }
+    }
+    EXPECT_TRUE(sawNonZeroStmt);
+  }
+
+  // 4. ALL: 1-based statement, envIdx > 0, CompiledEval meta, sourceMappingURL
+  //    honored & strippable via stripSourceMappingURL.
+  {
+    auto bm = compileWith(DebugInfoSetting::ALL, false);
+    const BytecodeFunction &fn = bm->getFunction(1);
+    ASSERT_TRUE(fn.getHeader().flags.getHasDebugInfo());
+    ASSERT_NE(fn.getDirectMeta(), nullptr);
+    EXPECT_EQ(fn.getDirectMeta()->kind, DirectFunctionMeta::Kind::CompiledEval);
+    hbc::detail::FunctionDebugInfoDeserializer fdid(
+        bm->getDebugInfo().viewData().getData(),
+        fn.getDebugOffsets()->sourceLocations);
+    bool sawEnv = false;
+    bool sawStmt = false;
+    while (!fdid.isDone()) {
+      if (auto loc = fdid.next()) {
+        if (loc->statement > 0)
+          sawStmt = true;
+        if (loc->envIdx > 0)
+          sawEnv = true;
+      }
+    }
+    EXPECT_TRUE(sawStmt);
+    EXPECT_TRUE(sawEnv);
+    ASSERT_FALSE(bm->getDebugInfo().viewFiles().empty());
+    uint32_t smUrlId = bm->getDebugInfo().viewFiles()[0].sourceMappingUrlId;
+    EXPECT_NE(smUrlId, kInvalidSourceMappingUrlId);
+    EXPECT_EQ(bm->getDebugInfo().getUTF8FilenameByID(smUrlId), "custom.js.map");
+  }
+  {
+    auto bm = compileWith(DebugInfoSetting::ALL, /* stripSMUrl */ true);
+    ASSERT_FALSE(bm->getDebugInfo().viewFiles().empty());
+    EXPECT_EQ(
+        bm->getDebugInfo().viewFiles()[0].sourceMappingUrlId,
+        kInvalidSourceMappingUrlId);
+  }
+}
+
+#ifndef NDEBUG
+TEST(DirectInfraTest, FallbackBatchRollbackAndFuncIDReuse) {
+  // Smart compilation: file > 100 B, lazy parents P & P2 > 200 B, eager
+  // fallback siblings C1 & C2 (< 200 B) inside P, eager child C3 (< 200 B)
+  // inside P2.
+  const std::string src =
+      "function P(a) {\n" // line 1
+      "  let x = a + 1;\n" // line 2
+      "  const pad1 = 'padding to ensure lazy parent P exceeds 200 bytes';\n"
+      "  const pad2 = 'more padding so P is lazily parsed while C1/C2 stay "
+      "eager';\n"
+      "  async function C1() { 'show source'; return x + 10; }\n" // line 5
+      "  async function C2() { return x + 20; }\n" // line 6
+      "  return [C1, C2, pad1, pad2];\n" // line 7
+      "}\n" // line 8
+      "function P2(b) {\n" // line 9
+      "  let y = b + 2;\n" // line 10
+      "  const pad3 = 'padding to ensure lazy parent P2 exceeds 200 bytes';\n"
+      "  const pad4 = 'more padding so P2 is lazily parsed while C3 stays "
+      "eager';\n"
+      "  function C3() { 'show source'; return y + 30; }\n" // line 13
+      "  return [C3, pad3, pad4];\n" // line 14
+      "}\n"; // line 15
+
+  CompileFlags flags{};
+  flags.lazy = true;
+  flags.debug = true;
+  flags.enableTDZ = true;
+  flags.directBCGen = true;
+  flags.preemptiveFileCompilationThreshold = 100;
+  flags.preemptiveFunctionCompilationThreshold = 200;
+
+  auto [baseProvider, err] = createBCProviderFromSrc(
+      std::make_unique<OwnedMemoryBuffer>(
+          llvh::MemoryBuffer::getMemBufferCopy(src, "rollback_reuse.js")),
+      "rollback_reuse.js",
+      {},
+      flags);
+  ASSERT_NE(baseProvider, nullptr) << err;
+  auto *provider = llvh::cast<BCProviderFromSrc>(baseProvider.get());
+  BytecodeModule &bm = *provider->getBytecodeModule();
+  ASSERT_TRUE(bm.isDirectMode());
+
+  uint32_t pID = UINT32_MAX;
+  uint32_t p2ID = UINT32_MAX;
+  for (uint32_t i = 1; i < bm.getNumFunctions(); ++i) {
+    const BytecodeFunction &fn = bm.getFunction(i);
+    ASSERT_TRUE(fn.isLazy());
+    ASSERT_NE(fn.getDirectMeta(), nullptr);
+    llvh::StringRef name = fn.getDirectMeta()->originalName.isValid()
+        ? fn.getDirectMeta()->originalName.str()
+        : llvh::StringRef("");
+    if (name == "P") {
+      pID = i;
+    } else if (name == "P2") {
+      p2ID = i;
+    }
+  }
+  ASSERT_NE(pID, UINT32_MAX);
+  ASSERT_NE(p2ID, UINT32_MAX);
+
+  const uint32_t numFuncsBefore = bm.getNumFunctions();
+  const uint32_t oldC1FuncID = numFuncsBefore;
+  const size_t numSourcesBefore = bm.getFunctionSourceTable().size();
+  const size_t debugDataSizeBefore = bm.getDebugInfo().viewData().size();
+  const size_t debugFilesSizeBefore = bm.getDebugInfo().viewFiles().size();
+
+  auto resetHook = llvh::make_scope_exit(
+      []() { setFailOnFallbackRootIndexForTest(llvh::None); });
+  setFailOnFallbackRootIndexForTest(1);
+
+  auto [okP, errP] = compileLazyFunction(provider, pID);
+  EXPECT_FALSE(okP);
+  EXPECT_FALSE(errP.empty());
+
+  // Immediately after P fails (BEFORE compiling P2/C3): zero leaked functions,
+  // zero leaked FunctionSourceTable entries, zero leaked DebugInfo bytes/files!
+  EXPECT_EQ(bm.getNumFunctions(), numFuncsBefore);
+  EXPECT_EQ(bm.getFunctionSourceTable().size(), numSourcesBefore);
+  EXPECT_EQ(bm.getDebugInfo().viewData().size(), debugDataSizeBefore);
+  EXPECT_EQ(bm.getDebugInfo().viewFiles().size(), debugFilesSizeBefore);
+  EXPECT_TRUE(bm.getFunction(pID).isLazy());
+  EXPECT_TRUE(bm.getFunction(pID).getLazyCompileError().hasValue());
+
+  // Clear hook and compile P2, introducing eager child C3 reusing oldC1FuncID.
+  setFailOnFallbackRootIndexForTest(llvh::None);
+  auto [okP2, errP2] = compileLazyFunction(provider, p2ID);
+  ASSERT_TRUE(okP2) << errP2.str();
+  ASSERT_GT(bm.getNumFunctions(), oldC1FuncID);
+
+  const BytecodeFunction &c3Func = bm.getFunction(oldC1FuncID);
+  ASSERT_NE(c3Func.getDirectMeta(), nullptr);
+  EXPECT_EQ(c3Func.getDirectMeta()->originalName.str(), "C3");
+
+  // Verify FunctionSourceTable at oldC1FuncID reflects C3 (not C1).
+  auto srcTable = bm.getFunctionSourceTable();
+  uint32_t c3SourceStrID = UINT32_MAX;
+  for (const auto &[fid, sid] : srcTable) {
+    if (fid == oldC1FuncID) {
+      c3SourceStrID = sid;
+      break;
+    }
+  }
+  ASSERT_NE(c3SourceStrID, UINT32_MAX);
+  std::string c3Source = provider->getStringRefFromID(c3SourceStrID).str();
+  EXPECT_NE(c3Source.find("function C3"), std::string::npos) << c3Source;
+  EXPECT_EQ(c3Source.find("C1"), std::string::npos) << c3Source;
+
+  // Verify DebugInfo for oldC1FuncID reflects C3's line (line 13, not C1's 5).
+  ASSERT_TRUE(c3Func.getHeader().flags.getHasDebugInfo());
+  hbc::detail::FunctionDebugInfoDeserializer fdid(
+      bm.getDebugInfo().viewData().getData(),
+      c3Func.getDebugOffsets()->sourceLocations);
+  bool sawC3Line = false;
+  while (!fdid.isDone()) {
+    if (auto loc = fdid.next()) {
+      EXPECT_NE(loc->line, 5u) << "Leaked C1 debug location into C3";
+      if (loc->line == 13u) {
+        sawC3Line = true;
+      }
+    }
+  }
+  EXPECT_TRUE(sawC3Line);
+}
+#endif
+
+TEST(DirectInfraTest, DirectEnvSlotOverflow) {
+  std::string src = "(function() {\n";
+  src.reserve(1 << 20);
+  for (uint32_t i = 0; i < 65537; ++i) {
+    src += "var v";
+    src += std::to_string(i);
+    src += "=0;\n";
+  }
+  src += "})();\n";
+
+  CompileFlags flags{};
+  flags.debug = true;
+  flags.directBCGen = true;
+
+  auto [provider, err] = BCProviderFromSrc::create(
+      std::make_unique<OwnedMemoryBuffer>(
+          llvh::MemoryBuffer::getMemBufferCopy(src, "env_slot_overflow.js")),
+      "env_slot_overflow.js",
+      {},
+      flags);
+  EXPECT_EQ(provider, nullptr);
+  EXPECT_NE(err.find("Error encoding bytecode"), std::string::npos) << err;
+}
+
+} // namespace

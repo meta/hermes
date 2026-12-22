@@ -33,6 +33,11 @@ class BCProviderFromSrc final : public BCProviderBase {
     /// The options used to generate the BytecodeModule.
     BytecodeGenerationOptions genOptions;
 
+    /// AST Context kept alive for lazy compilation and debugging even when M is
+    /// null (DirectBCGen mode). Declared before M and semCtx so ~SemContext()
+    /// and ~DirectScopeTable() always run before ~Context().
+    std::shared_ptr<Context> astContext{};
+
     /// IR Module used for compiling more code into this BytecodeModule.
     /// May be shared with other BCProviders during local eval,
     /// which reuses SemContext and the IR but makes a new BCProvider.
@@ -51,11 +56,22 @@ class BCProviderFromSrc final : public BCProviderBase {
     /// for huge data URLs in sourceMappingURL.
     FileAndSourceMapIdCache fileAndSourceMapIdCache;
 
+    /// Source range of the top-level ProgramNode, used for debugger coordinate
+    /// lookups without requiring IR Function*.
+    SMRange globalSourceRange{};
+
     explicit CompilationData(
         const BytecodeGenerationOptions &genOptions,
         const std::shared_ptr<Module> &M,
-        const std::shared_ptr<sema::SemContext> &semCtx)
-        : genOptions(genOptions), M(M), semCtx(semCtx) {}
+        const std::shared_ptr<sema::SemContext> &semCtx,
+        const std::shared_ptr<Context> &astContext = nullptr,
+        SMRange globalSourceRange = SMRange{})
+        : genOptions(genOptions),
+          astContext(
+              astContext ? astContext : (M ? M->shareContext() : nullptr)),
+          M(M),
+          semCtx(semCtx),
+          globalSourceRange(globalSourceRange) {}
   };
 
  private:
@@ -164,8 +180,13 @@ class BCProviderFromSrc final : public BCProviderBase {
   bool allowPersistent() const override {
     // Persistent RuntimeModules are only supported when there is no lazy
     // compilation that could create new functions.
-    return !compilationData_.M ||
-        !compilationData_.M->getContext().isLazyCompilation();
+    if (compilationData_.M &&
+        compilationData_.M->getContext().isLazyCompilation())
+      return false;
+    if (compilationData_.astContext &&
+        compilationData_.astContext->isLazyCompilation())
+      return false;
+    return true;
   }
 
   hbc::BytecodeModule *getBytecodeModule() override {
@@ -180,9 +201,31 @@ class BCProviderFromSrc final : public BCProviderBase {
     return compilationData_.M.get();
   }
 
+  /// Attach a lazily created fallback IR Module to this provider's
+  /// CompilationData (used when a Direct lazy batch first introduces IR
+  /// fallback functions).
+  void setModule(std::shared_ptr<Module> M) {
+    compilationData_.M = std::move(M);
+  }
+
   /// \return the shared_ptr for the Module so it can be copied.
   const std::shared_ptr<Module> &shareModule() const {
     return compilationData_.M;
+  }
+
+  /// \return the retained AST Context, or nullptr if none was kept.
+  Context *getASTContext() {
+    return compilationData_.astContext.get();
+  }
+
+  /// \return the shared_ptr for the AST Context so it can be copied.
+  const std::shared_ptr<Context> &shareASTContext() const {
+    return compilationData_.astContext;
+  }
+
+  /// \return the source range of the top-level ProgramNode, if retained.
+  SMRange getGlobalSourceRange() const {
+    return compilationData_.globalSourceRange;
   }
 
   sema::SemContext *getSemCtx() {

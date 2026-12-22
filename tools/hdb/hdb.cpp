@@ -145,6 +145,7 @@ struct Options {
       hermes::vm::ForceEagerCompilation};
   double breakAfterDelay{-1.}; // -1 disables breakAfterDelay
   bool enableBlockScoping{false};
+  bool directBCGen{false};
 };
 
 Options getCommandLineOptions(int argc, char **argv) {
@@ -186,6 +187,9 @@ Options getCommandLineOptions(int argc, char **argv) {
       result.breakAfterDelay = breakAfterDelay;
     } else if (strcmp(arg, "--Xes6-block-scoping") == 0) {
       result.enableBlockScoping = true;
+    } else if (
+        strcmp(arg, "-Xdirect-hbc") == 0 || strcmp(arg, "--Xdirect-hbc") == 0) {
+      result.directBCGen = true;
     } else {
       printUsageAndExit();
     }
@@ -780,6 +784,7 @@ int main(int argc, char **argv) {
       hermes::vm::RuntimeConfig::Builder()
           .withCompilationMode(options.compilationMode)
           .withES6BlockScoping(options.enableBlockScoping)
+          .withDirectBCGen(options.directBCGen)
           .build();
 
   std::unique_ptr<HermesRuntime> runtime = makeHermesRuntime(config);

@@ -6,6 +6,7 @@
 set(BCSources
   BytecodeFileFormatTest.cpp
   BytecodeFormConverterTest.cpp
+  DirectInfraTest.cpp
   RATest.cpp
   SupportTest.cpp
   StringKindTest.cpp

@@ -11,6 +11,8 @@
 #include "hermes/ADT/ScopedHashTable.h"
 #include "hermes/BCGen/HBC/BCProvider.h"
 #include "hermes/BCGen/HBC/BCProviderFromSrc.h"
+#include "hermes/BCGen/HBC/DirectBCGen.h"
+#include "hermes/BCGen/HBC/DirectMeta.h"
 #include "hermes/BCGen/HBC/HVMRegisterAllocator.h"
 #include "hermes/BCGen/HBC/Passes.h"
 #include "hermes/BCGen/HBC/Passes/InsertProfilePoint.h"
@@ -18,6 +20,7 @@
 #include "hermes/BCGen/Lowering.h"
 #include "hermes/FrontEndDefs/Builtins.h"
 #include "hermes/IR/Analysis.h"
+#include "hermes/Sema/SemContext.h"
 
 #include <variant>
 
@@ -93,7 +96,8 @@ BytecodeFunctionGenerator::generateBytecodeFunction(
     HVMRegisterAllocator &RA,
     BytecodeGenerationOptions options,
     FileAndSourceMapIdCache &debugCache,
-    DebugInfoGenerator &debugInfoGenerator) {
+    DebugInfoGenerator &debugInfoGenerator,
+    DirectBatchTransaction *tx) {
   BytecodeFunctionGenerator funcGen{BMGen, RA.getMaxHVMRegisterUsage()};
 
   if (F->isLazy()) {
@@ -101,7 +105,7 @@ BytecodeFunctionGenerator::generateBytecodeFunction(
     F->moveToCompiledFunctionList();
     funcGen.bytecodeGenerationComplete();
   } else {
-    runHBCISel(F, &funcGen, RA, options, debugCache);
+    runHBCISel(F, &funcGen, RA, options, debugCache, functionID, tx);
     if (funcGen.hasEncodingError()) {
       F->getParent()->getContext().getSourceErrorManager().error(
           F->getSourceRange().Start, "Error encoding bytecode");
@@ -117,6 +121,10 @@ BytecodeFunctionGenerator::generateBytecodeFunction(
   [[maybe_unused]] constexpr uint32_t f##name##Width = bits;
   FUNC_HEADER_FIELDS(DECLARE_BITFIELD, DECLARE_BITFIELD)
 #undef DECLARE_BITFIELD
+  static_assert(
+      fLoopDepthWidth < 32 &&
+          sema::kMaxFunctionLoopDepth == ((uint32_t{1} << fLoopDepthWidth) - 1),
+      "sema::kMaxFunctionLoopDepth must match FunctionHeader loopDepth width");
 
   FunctionHeader header{
       funcGen.bytecodeSize_,
@@ -142,7 +150,7 @@ BytecodeFunctionGenerator::generateBytecodeFunction(
       std::move(header),
       std::move(funcGen.exceptionHandlers_));
 
-  if (funcGen.hasDebugInfo()) {
+  if (!tx && funcGen.hasDebugInfo()) {
     uint32_t sourceLocOffset = debugInfoGenerator.appendSourceLocations(
         funcGen.getSourceLocation(), functionID, funcGen.getDebugLocations());
     // TODO: Delete lexical offset, there's nothing there.
@@ -439,7 +447,7 @@ void BytecodeModuleGenerator::collectStrings() {
     strings.tryEnsure8BitStringIDForIdentifier(kStrippedFunctionName);
   }
 
-  if (M_->getContext().isLazyCompilation()) {
+  if (M_->getContext().isLazyCompilation() || options_.preserveStringIDs) {
     uint32_t startIdx = strings.getStringTableView().size();
     strings.populateStorage(StringLiteralTable::OptimizeMode::None);
     bm_.appendStringMetadataFromStringTable(startIdx);
@@ -945,6 +953,210 @@ bool BytecodeModuleGenerator::generateForEval(Function *entryPoint) && {
     return false;
 
   M_->resetForMoreCompilation();
+
+  return true;
+}
+
+bool BytecodeModuleGenerator::generateFallbackFunctions(
+    const llvh::DenseMap<Function *, uint32_t> &reservedFallbackFuncIDs,
+    llvh::SmallVectorImpl<Function *> &batchFallbackIRFuncs,
+    DirectBatchTransaction &tx,
+    OptValue<uint32_t> lazyRootFuncID) && {
+  assert(valid_ && "cannot generate more than once with a generator");
+  valid_ = false;
+
+  options_.preserveStringIDs = true;
+  options_.optimizationEnabled = false;
+
+  // Snapshot M_'s function set before lowering so any additional IR functions
+  // synthesized during lowerModuleIR are discovered and enrolled into
+  // batchFallbackIRFuncs with fresh function IDs.
+  llvh::SmallPtrSet<Function *, 16> funcsBeforeLowering;
+  for (Function &F : *M_) {
+    funcsBeforeLowering.insert(&F);
+  }
+
+  const unsigned errorsBefore =
+      M_->getContext().getSourceErrorManager().getErrorCount();
+  lowerModuleIR(M_, options_);
+
+  Function *topLevel = M_->getTopLevelFunction();
+  for (Function &F : *M_) {
+    if (!funcsBeforeLowering.count(&F) && &F != topLevel) {
+      batchFallbackIRFuncs.push_back(&F);
+    }
+  }
+
+  if (M_->getContext().getSourceErrorManager().getErrorCount() > errorsBefore) {
+    return false;
+  }
+
+  if (options_.format == DumpLIR)
+    M_->dump();
+
+  // Register ONLY batchFallbackIRFuncs in functionIDMap_, preserving pre-
+  // reserved IDs for fallback roots and allocating fresh IDs for children and
+  // lowering-added helpers.
+  llvh::SmallPtrSet<Function *, 16> batchSet;
+  for (Function *F : batchFallbackIRFuncs) {
+    if (!batchSet.insert(F).second)
+      continue;
+    auto it = reservedFallbackFuncIDs.find(F);
+    if (it != reservedFallbackFuncIDs.end()) {
+      functionIDMap_.insert({F, it->second});
+    } else {
+      addFunction(F);
+    }
+  }
+
+  collectStrings();
+
+  std::function<bool(Function *)> shouldGenerate =
+      [&batchSet](Function *f) -> bool { return batchSet.count(f) > 0; };
+
+  initializeSerializedLiteralsLazy(
+      LiteralBufferBuilder::generate(
+          M_,
+          shouldGenerate,
+          [this](llvh::StringRef str) { return getIdentifierID(str); },
+          [this](llvh::StringRef str) { return getStringID(str); },
+          /* optimize */ false));
+
+  bm_.getBytecodeOptionsMut().setCjsModulesStaticallyResolved(
+      M_->getCJSModulesResolved());
+  M_->assignIndexToVariables();
+
+  const uint32_t strippedFunctionNameId =
+      options_.stripFunctionNames ? bm_.getStringID(kStrippedFunctionName) : 0;
+
+#ifndef NDEBUG
+  uint32_t fallbackRootsEmitted = 0;
+  llvh::Optional<uint32_t> prevRootFuncID{};
+  bool prevRootHadSource = false;
+#endif
+
+  for (auto [F, functionID] : functionIDMap_) {
+#ifndef NDEBUG
+    const bool isFallbackRoot = reservedFallbackFuncIDs.count(F) > 0;
+    if (isFallbackRoot) {
+      if (auto failIdx = getFailOnFallbackRootIndexForTest();
+          failIdx && fallbackRootsEmitted == *failIdx) {
+        if (prevRootFuncID) {
+          bool foundDetachedBC = false;
+          for (const auto &sf : tx.stagedFunctions) {
+            if (sf.funcID == *prevRootFuncID) {
+              assert(
+                  sf.bcFunc && sf.bcFunc->getFunctionIR() == nullptr &&
+                  "preceding fallback root must be staged with detached IR");
+              foundDetachedBC = true;
+              break;
+            }
+          }
+          assert(
+              foundDetachedBC &&
+              "preceding fallback root BytecodeFunction must be staged in tx");
+          if (prevRootHadSource) {
+            bool foundSource = false;
+            for (const auto &srcEntry : tx.stagedFunctionSources) {
+              if (srcEntry.first == *prevRootFuncID) {
+                foundSource = true;
+                break;
+              }
+            }
+            assert(
+                foundSource &&
+                "preceding fallback root FunctionSourceTable entry must be "
+                "staged");
+          }
+          if (M_->getContext().getDebugInfoSetting() !=
+              DebugInfoSetting::NONE) {
+            assert(
+                !tx.stagedDebugData.empty() &&
+                "preceding fallback root raw debug records must be staged in "
+                "tx");
+          }
+        }
+        M_->getContext().getSourceErrorManager().error(
+            F->getSourceRange().Start,
+            "Injected fallback root encoding failure for test");
+        return false;
+      }
+      ++fallbackRootsEmitted;
+    }
+#endif
+
+    if (M_->getContext().getDebugInfoSetting() == DebugInfoSetting::ALL) {
+      fixupEnvironmentIDs(F);
+    }
+
+    HVMRegisterAllocator RA(F);
+    RA.setFastPassThreshold(kFastRegisterAllocationThreshold);
+    RA.setMemoryLimit(kRegisterAllocationMemoryLimit);
+    auto PO = postOrderAnalysis(F);
+    llvh::SmallVector<BasicBlock *, 16> order(PO.rbegin(), PO.rend());
+    RA.allocate(order);
+
+    if (options_.format == DumpRA)
+      RA.dump();
+
+    lowerAllocatedFunctionIR(F, RA, options_);
+
+    if (options_.format == DumpLRA)
+      RA.dump();
+
+    uint32_t functionNameId = options_.stripFunctionNames
+        ? strippedFunctionNameId
+        : bm_.getStringID(F->getOriginalOrInferredName().str());
+
+    std::unique_ptr<BytecodeFunction> func =
+        BytecodeFunctionGenerator::generateBytecodeFunction(
+            F,
+            functionID,
+            functionNameId,
+            *this,
+            RA,
+            options_,
+            debugIdCache_,
+            debugInfoGenerator_,
+            &tx);
+    if (!func) {
+      return false;
+    }
+
+    // Stage FunctionSourceTable entry into tx WITHOUT publishing to bm_ before
+    // commit.
+    if (!F->isGlobalScope()) {
+      if (auto source = F->getSourceRepresentationStr()) {
+        auto it = unicodeFunctionSources_.find(*source);
+        uint32_t strID = (it != unicodeFunctionSources_.end())
+            ? getStringID(
+                  llvh::StringRef{it->second.begin(), it->second.size()})
+            : getStringID(*source);
+        tx.stagedFunctionSources.emplace_back(functionID, strID);
+      }
+    }
+
+    // Detach retained IR ownership while staged so rollback never double-
+    // destroys IR (batchFallbackIRFuncs remains sole owner until commit).
+    Function *retainedIR = func->releaseFunctionIR();
+    DirectBatchTransaction::StagedFunction staged{};
+    staged.funcID = functionID;
+    staged.bcFunc = std::move(func);
+    staged.retainedIR = retainedIR;
+    if (lazyRootFuncID && functionID == *lazyRootFuncID) {
+      tx.lazyRootReplacement = std::move(staged);
+    } else {
+      tx.stagedFunctions.push_back(std::move(staged));
+    }
+
+#ifndef NDEBUG
+    if (isFallbackRoot) {
+      prevRootFuncID = functionID;
+      prevRootHadSource =
+          !F->isGlobalScope() && F->getSourceRepresentationStr().hasValue();
+    }
+#endif
+  }
 
   return true;
 }

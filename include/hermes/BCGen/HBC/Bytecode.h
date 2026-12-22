@@ -21,10 +21,13 @@
 #include "hermes/Utils/Options.h"
 
 #include "llvh/ADT/ArrayRef.h"
+#include "llvh/ADT/DenseMap.h"
 
 #include <memory>
 
 namespace hermes {
+class Function;
+class Module;
 class SourceMapGenerator;
 
 namespace sema {
@@ -33,6 +36,7 @@ class SemContext;
 
 namespace hbc {
 class BCProviderFromSrc;
+struct DirectFunctionMeta;
 
 // This class represents the in-memory representation of the bytecode function.
 class BytecodeFunction {
@@ -67,6 +71,10 @@ class BytecodeFunction {
   /// this must be reset to nullptr.
   Function *functionIR_ = nullptr;
 
+  /// Optional non-IR metadata attached to DirectBCGen functions for lazy
+  /// compilation and/or DebugInfoSetting::ALL inspection & local eval.
+  std::unique_ptr<DirectFunctionMeta> directMeta_{};
+
   /// Error message if this was a lazy function which failed to compile.
   /// Stored here to avoid rerunning compilation.
   /// Compilation can fail even in bytecode generation, and running IRGen again
@@ -83,10 +91,7 @@ class BytecodeFunction {
   explicit BytecodeFunction(
       std::vector<opcode_atom_t> &&opcodesAndJumpTables,
       FunctionHeader &&header,
-      std::vector<HBCExceptionHandlerInfo> &&exceptionHandlers)
-      : opcodesAndJumpTables_(std::move(opcodesAndJumpTables)),
-        header_(std::move(header)),
-        exceptions_(std::move(exceptionHandlers)) {}
+      std::vector<HBCExceptionHandlerInfo> &&exceptionHandlers);
 
   /// Destroys the IR Function if it's not null.
   ~BytecodeFunction();
@@ -157,11 +162,25 @@ class BytecodeFunction {
   Function *getFunctionIR() {
     return functionIR_;
   }
+  /// Detach and return the owned IR Function* without destroying it.
+  Function *releaseFunctionIR() {
+    Function *ir = functionIR_;
+    functionIR_ = nullptr;
+    return ir;
+  }
+
+  /// \return the DirectFunctionMeta attached to this function, or nullptr.
+  DirectFunctionMeta *getDirectMeta() {
+    return directMeta_.get();
+  }
+  const DirectFunctionMeta *getDirectMeta() const {
+    return directMeta_.get();
+  }
+  /// Attach non-IR DirectFunctionMeta to this function.
+  void setDirectMeta(std::unique_ptr<DirectFunctionMeta> meta);
 
   /// \return true if the function should be compiled lazily.
-  bool isLazy() const {
-    return functionIR_ && functionIR_->isLazy();
-  }
+  bool isLazy() const;
 
   /// Set the lazy compile error.
   /// May only be called once.
@@ -177,6 +196,66 @@ class BytecodeFunction {
       return llvh::StringRef{*lazyCompileError_};
     }
     return llvh::None;
+  }
+};
+
+/// POD element descriptor for incremental literal buffer serialization by
+/// DirectBCGen (matching SerializedLiteralGenerator's wire format).
+struct DirectLiteralElem {
+  enum class Kind : uint8_t {
+    Null,
+    Undefined,
+    True,
+    False,
+    Number,
+    String,
+    Integer,
+  };
+
+  Kind kind;
+  union {
+    double numVal;
+    uint32_t strID;
+    int32_t intVal;
+  };
+
+  static DirectLiteralElem makeNull() {
+    DirectLiteralElem e{};
+    e.kind = Kind::Null;
+    return e;
+  }
+  static DirectLiteralElem makeUndefined() {
+    DirectLiteralElem e{};
+    e.kind = Kind::Undefined;
+    return e;
+  }
+  static DirectLiteralElem makeTrue() {
+    DirectLiteralElem e{};
+    e.kind = Kind::True;
+    return e;
+  }
+  static DirectLiteralElem makeFalse() {
+    DirectLiteralElem e{};
+    e.kind = Kind::False;
+    return e;
+  }
+  static DirectLiteralElem makeNumber(double v) {
+    DirectLiteralElem e{};
+    e.kind = Kind::Number;
+    e.numVal = v;
+    return e;
+  }
+  static DirectLiteralElem makeString(uint32_t id) {
+    DirectLiteralElem e{};
+    e.kind = Kind::String;
+    e.strID = id;
+    return e;
+  }
+  static DirectLiteralElem makeInteger(int32_t v) {
+    DirectLiteralElem e{};
+    e.kind = Kind::Integer;
+    e.intVal = v;
+    return e;
   }
 };
 
@@ -234,7 +313,7 @@ class BytecodeModule {
   /// This uniquely identifies this BytecodeModule within a set of modules
   /// which were compiled at the same time (and will correspond to a set of
   /// RuntimeModules in a Domain).
-  uint32_t segmentID_;
+  uint32_t segmentID_{0};
 
   /// The number of StringSwitchImm instructions in the BytecodeModule.
   uint32_t numStringSwitchImm_{0};
@@ -258,18 +337,41 @@ class BytecodeModule {
   /// runtime.
   BytecodeOptions options_{};
 
+  /// Whether this BytecodeModule was compiled in DirectBCGen mode (possibly
+  /// with mixed per-function IR fallback).
+  bool isDirectMode_{false};
+
+  /// Per-call-site template object IDs allocated by DirectBCGen, keyed by the
+  /// TemplateLiteralNode's opening-backtick source location pointer (so
+  /// chained tagged templates such as `t`a``b`` get distinct IDs).
+  llvh::DenseMap<const char *, uint32_t> directTemplateSiteIDs_{};
+
+  /// Monotonic template object ID counter shared between DirectBCGen and IR
+  /// compilation (eager, lazy, and fallback) targeting this BytecodeModule.
+  uint32_t nextTemplateObjectID_{0};
+
+  /// Ensure objShapeTable_[0] holds {0, 0} (SHAPE_TABLE_CACHING_DISABLED).
+  void ensureShapeTableInitialized();
+
  public:
   /// Create a simple BytecodeModule with only functionCount set.
-  explicit BytecodeModule(uint32_t functionCount) {
-    functions_.resize(functionCount);
-  }
+  explicit BytecodeModule(uint32_t functionCount);
 
   /// Create an empty BytecodeModule with no functions.
-  explicit BytecodeModule() = default;
+  explicit BytecodeModule();
 
   /// Destructor cleans up any Function IR that's been kept around for Eval
   /// data.
   ~BytecodeModule();
+
+  /// \return true if this BytecodeModule was produced in DirectBCGen mode.
+  bool isDirectMode() const {
+    return isDirectMode_;
+  }
+  /// Mark whether this BytecodeModule was produced in DirectBCGen mode.
+  void setDirectMode(bool directMode) {
+    isDirectMode_ = directMode;
+  }
 
   /// Set the bcProviderFromSrc_ field to an owning BCProviderFromSrc.
   void setBCProviderFromSrc(BCProviderFromSrc *bcProviderFromSrc) {
@@ -288,6 +390,9 @@ class BytecodeModule {
   /// Remove the uncompiled BytecodeFunctions at the end of the table, which
   /// were added but not generated because bytecode generation failed.
   void popUncompiledFunctions();
+  /// Truncate the function table to \p newSize, destroying any entries
+  /// (compiled or null) at indices >= \p newSize.
+  void truncateFunctions(uint32_t newSize);
   const FunctionList &getFunctionTable() const {
     return functions_;
   }
@@ -445,8 +550,24 @@ class BytecodeModule {
     functionSourceTable_.push_back({functionID, stringID});
   }
 
+  /// Merge \p entries into functionSourceTable_, keeping it strictly sorted
+  /// ascending by functionID with at most one entry per functionID (replacing
+  /// any prior entry for the same functionID).
+  void mergeFunctionSources(
+      llvh::ArrayRef<std::pair<uint32_t, uint32_t>> entries);
+
   llvh::ArrayRef<std::pair<uint32_t, uint32_t>> getFunctionSourceTable() const {
     return functionSourceTable_;
+  }
+
+  /// \return the unique template object ID for the tagged template site at
+  /// \p siteLoc, allocating a fresh ID from nextTemplateObjectID_ if unseen.
+  uint32_t getOrCreateDirectTemplateObjectID(const char *siteLoc);
+
+  /// \return mutable reference to this module's monotonic template object ID
+  /// counter.
+  uint32_t &nextTemplateObjectIDMut() {
+    return nextTemplateObjectID_;
   }
 
   DebugInfo &getDebugInfo() {
@@ -477,6 +598,43 @@ class BytecodeModule {
     objShapeTable_.insert(
         objShapeTable_.end(), objShapeTable.begin(), objShapeTable.end());
   }
+
+  /// Append an array literal's elements directly to literalValueBuffer_ using
+  /// SerializedLiteralGenerator's wire format and return its starting byte
+  /// offset. Ensures objShapeTable_[0] == {0, 0}.
+  uint32_t appendArrayLiteralBuffer(llvh::ArrayRef<DirectLiteralElem> elems);
+
+  /// Append an object literal's keys and values directly to objKeyBuffer_,
+  /// literalValueBuffer_, and objShapeTable_ using SerializedLiteralGenerator's
+  /// wire format. Ensures objShapeTable_[0] == {0, 0}.
+  /// \return {shapeTableIdx, valBufferOffset}.
+  std::pair<uint32_t, uint32_t> appendObjectLiteralBuffer(
+      llvh::ArrayRef<DirectLiteralElem> keys,
+      llvh::ArrayRef<DirectLiteralElem> vals);
+
+  /// Append an empty {0, 0} shape entry for CreateThisForNew hidden-class
+  /// caching when objShapeTable_.size() <= UINT16_MAX, else return 0
+  /// (SHAPE_TABLE_CACHING_DISABLED). Ensures objShapeTable_[0] == {0, 0}.
+  uint32_t addEmptyObjectShape();
+
+  /// Snapshot of the append-only literal value/key buffers and object shape
+  /// table sizes, used to roll back aborted emission attempts on retry.
+  struct LiteralBufferSnapshot {
+    size_t valSize;
+    size_t keySize;
+    size_t shapeSize;
+  };
+
+  /// Capture current literal buffer and shape table sizes.
+  LiteralBufferSnapshot snapshotLiteralBuffers() const {
+    return LiteralBufferSnapshot{
+        literalValueBuffer_.size(),
+        objKeyBuffer_.size(),
+        objShapeTable_.size()};
+  }
+
+  /// Truncate literal buffers and shape table back to a prior snapshot.
+  void restoreLiteralBuffers(LiteralBufferSnapshot snap);
 
   /// Returns the amount of bytes in the object key buffer
   uint32_t getObjectKeyBufferSize() const {
@@ -526,6 +684,23 @@ class BytecodeModule {
   BytecodeOptions getBytecodeOptions() const {
     return options_;
   }
+};
+
+/// RAII guard routing a destination IR Module's template object ID allocation
+/// through a BytecodeModule's monotonic nextTemplateObjectID_ counter,
+/// unconditionally restoring the previous counter pointer on scope exit.
+class ScopedTemplateObjectIDCounter {
+  Module &mod_;
+  uint32_t *prevCounter_{nullptr};
+
+ public:
+  ScopedTemplateObjectIDCounter(Module &mod, BytecodeModule &bm);
+
+  ScopedTemplateObjectIDCounter(const ScopedTemplateObjectIDCounter &) = delete;
+  ScopedTemplateObjectIDCounter &operator=(
+      const ScopedTemplateObjectIDCounter &) = delete;
+
+  ~ScopedTemplateObjectIDCounter();
 };
 
 } // namespace hbc

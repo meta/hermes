@@ -92,6 +92,10 @@ struct BytecodeGenerationOptions {
   // Emit asserts in the bytecode.
   bool emitAsserts = false;
 
+  /// Preserve string table IDs by populating with OptimizeMode::None instead
+  /// of reordering/packing, even on eager compilation.
+  bool preserveStringIDs{false};
+
   /* implicit */ BytecodeGenerationOptions(OutputFormatKind format)
       : format(format) {}
 

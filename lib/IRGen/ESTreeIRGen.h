@@ -674,6 +674,12 @@ class ESTreeIRGen {
   /// Identifier representing the string "?default".
   const Identifier identDefaultExport_;
 
+  /// Optional parent VariableScope chain used to consult
+  /// Mod->directBridgeCache_ when resolving Direct-compiled ancestor scopes
+  /// and declarations during per-function IR fallback, mixed lazy compilation,
+  /// and debugger eval.
+  VariableScope *curBridgeParentVarScope_{nullptr};
+
   /// Generate a unique string that represents a temporary value. The string \p
   /// hint appears in the name.
   Identifier genAnonymousLabelName(const llvh::Twine &hint) {
@@ -709,7 +715,11 @@ class ESTreeIRGen {
 
   /// Perform IRGeneration for the whole module.
   /// \param evalDataInst must not contain a null varScope.
-  Function *doItInScope(EvalCompilationDataInst *evalDataInst);
+  /// \param bridgedStoppedVarScope optional bridged VariableScope for
+  ///   standalone eval-root IR fallback (skips getLexicalScopeData).
+  Function *doItInScope(
+      EvalCompilationDataInst *evalDataInst,
+      VariableScope *bridgedStoppedVarScope = nullptr);
 
   /// \return the PrivateNameFunctionTable which is stored in SemContext. Lazily
   /// initialize the table.
@@ -730,8 +740,24 @@ class ESTreeIRGen {
   /// Perform IR generation for a single lazy function, potentially adding more
   /// Functions to the Module.
   /// \param lazyFunc the lazy function for which to generate new IR.
+  /// \param outCreatedFuncs optional sink enrolled with every newly created IR
+  ///   Function* (root + eager/lazy nested children) before returning.
   /// \return a newly created IR Function to replace the lazy function.
-  Function *doLazyFunction(Function *lazyFunc);
+  Function *doLazyFunction(
+      Function *lazyFunc,
+      llvh::SmallVectorImpl<Function *> *outCreatedFuncs = nullptr);
+
+  /// Perform IR generation for a single nested fallback function from
+  /// DirectBCGen, seeding its bridged parent VariableScope and captured state.
+  /// Enrolls every newly created IR Function* (root + eager/lazy nested
+  /// children) into \p outCreatedFuncs before returning.
+  Function *doDirectFallbackFunction(
+      Identifier originalName,
+      VariableScope *bridgedParentVarScope,
+      const DirectFallbackCapturedState &capturedState,
+      llvh::SmallVectorImpl<Function *> *outCreatedFuncs = nullptr,
+      ESTree::Node *parentNode = nullptr,
+      SMRange overrideSourceRange = SMRange{});
 
   /// Generate a function which immediately throws the specified SyntaxError
   /// message.
@@ -2075,9 +2101,16 @@ class ESTreeIRGen {
   /// Run all tasks in the compilation queue until it is empty.
   void drainCompilationQueue();
 
-  /// \return the customData field of \p lexScope, casted to VariableScope. May
-  /// be null.
+  /// \return the bridged VariableScope for \p lexScope if present in
+  /// Mod->directBridgeCache_, otherwise the customData field of \p lexScope.
+  /// May be null.
   VariableScope *getLexicalScopeData(sema::LexicalScope *lexScope) {
+    if (Mod->getDirectBridgeCache()) {
+      if (VariableScope *bridged =
+              Mod->lookupBridgedScope(curBridgeParentVarScope_, lexScope)) {
+        return bridged;
+      }
+    }
     return getLexicalScopeCustomData(lexScope);
   }
 
@@ -2127,9 +2160,17 @@ class ESTreeIRGen {
     decl->customData = entry;
   }
 
-  /// Extract the decl's custom data field, which must be a value.
-  static Value *getDeclData(sema::Decl *decl) {
+  /// Extract the bridged IR Value for \p decl from Mod->directBridgeCache_
+  /// (consulting both curBridgeParentVarScope_'s ancestor chain and
+  /// globalProps), falling back to decl->customData.
+  Value *getDeclData(sema::Decl *decl) {
     assert(decl);
+    if (Mod->getDirectBridgeCache()) {
+      if (Value *bridged =
+              Mod->lookupBridgedDecl(curBridgeParentVarScope_, decl)) {
+        return bridged;
+      }
+    }
     assert(decl->customData);
     return getDeclCustomData(decl);
   }

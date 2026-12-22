@@ -19,6 +19,11 @@ class Keywords;
 
 namespace sema {
 
+/// Maximum loop depth representable in HBC's 2-bit FunctionHeader::loopDepth
+/// bitfield. Verified against FUNC_HEADER_FIELDS via static_assert in
+/// lib/BCGen/HBC/BytecodeGenerator.cpp so SemContext has no HBC dependency.
+static constexpr uint8_t kMaxFunctionLoopDepth = 3;
+
 class Decl;
 class LexicalScope;
 class FunctionInfo;
@@ -198,6 +203,8 @@ class Decl {
   /// SemanticResolver itself doesn't set this flag because it has no
   /// understanding of types.
   bool generic = false;
+  /// True if this non-global declaration is referenced from a nested function.
+  bool captured = false;
   /// If this is a special declaration, identify which one.
   Special const special;
 
@@ -220,6 +227,7 @@ class Decl {
   /// Only invoked during ESTreeClone from cloneDeclIntoScope.
   Decl(Decl *decl, LexicalScope *scope)
       : Decl(decl->name, decl->kind, decl->special, scope) {
+    captured = decl->captured;
     assert(
         decl->customData == nullptr &&
         "custom data shouldn't be populated during ESTreeClone");
@@ -253,6 +261,10 @@ class LexicalScope {
   /// If any descendent uses local eval,
   /// it's impossible to know whether local variables are modified.
   bool localEval = false;
+
+  /// True if any declaration in this scope is captured by a nested function,
+  /// or if this scope or any descendent scope has a local eval call.
+  bool hasCapturedDecl = false;
 
   /// The scope in the binding table that this lexical scope is associated with.
   /// This is used to restore the binding table to this point when performing
@@ -358,6 +370,22 @@ class FunctionInfo {
 
   /// True if this function came from a static block node.
   bool isStaticBlock = false;
+
+  /// True if this function contains any lazily parsed child function (directly
+  /// or transitively within the same parse unit).
+  bool hasLazyChildren = false;
+
+  /// True if this function uses constructs unsupported by Direct AST-to-HBC
+  /// compilation (generators, async functions, ES6 classes, super, or private
+  /// names) and therefore requires IR fallback.
+  bool hasDirectBCUnsupported = false;
+
+  /// True if this function references `this` or `super`.
+  bool usesThis = false;
+
+  /// Maximum loop nesting depth within this function, saturated at
+  /// kMaxFunctionLoopDepth before narrowing to uint8_t.
+  uint8_t maxLoopDepth = 0;
 
   /// The parent binding table scope of this function. Storing the parent of the
   /// code we want to eventually compile for lazy compilation - we're trying to
@@ -617,6 +645,11 @@ class SemContext {
     return root_->bindingTable_;
   }
 
+  /// \return the parent SemContext, or nullptr if this is the root SemContext.
+  SemContext *getParent() const {
+    return parent_.get();
+  }
+
   LexicalScope *getParentLexicalScope() {
     return parentLexScope_;
   }
@@ -634,6 +667,16 @@ class SemContext {
   /// is used to implement caching for fetching information from
   /// `LexicalScope`s.
   std::shared_ptr<void> customData2;
+
+  /// \return the opaque DirectScopeTable owned by this SemContext, or nullptr.
+  const std::shared_ptr<void> &getDirectScopeTable() const {
+    return directScopeTable_;
+  }
+
+  /// Set the opaque DirectScopeTable owned by this SemContext.
+  void setDirectScopeTable(std::shared_ptr<void> table) {
+    directScopeTable_ = std::move(table);
+  }
 
  private:
   /// The parent SemContext of this SemContext.
@@ -689,6 +732,11 @@ class SemContext {
   /// In promotedFunctionDecls_ we store the scoped declaration, while in
   /// sideIdentifierDeclarationDecl_ the global-like declaration
   llvh::DenseMap<ESTree::IdentifierNode *, Decl *> promotedFunctionDecls_{};
+
+  /// Opaque DirectScopeTable owned by this SemContext. MUST remain the VERY
+  /// LAST member of SemContext so ~DirectScopeTable() runs before decls_,
+  /// scopes_, functions_, and parent_ are destroyed.
+  std::shared_ptr<void> directScopeTable_{};
 };
 
 class SemContextDumper {

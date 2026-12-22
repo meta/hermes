@@ -3310,7 +3310,6 @@ Value *ESTreeIRGen::genIdentifierExpression(
     bool afterTypeOf) {
   auto StrName = getNameFieldFromID(Iden);
   auto *decl = getIDDecl(Iden);
-  auto *Var = getDeclData(decl);
 
   if (decl->special == sema::Decl::Special::Arguments) {
     // If it is captured, we must use the captured value.
@@ -3322,6 +3321,8 @@ Value *ESTreeIRGen::genIdentifierExpression(
 
     return curFunction()->createArgumentsInst;
   }
+
+  auto *Var = getDeclData(decl);
 
   // For uses of undefined/Infinity/NaN as the global property, we make an
   // optimization to always return the constant directly.

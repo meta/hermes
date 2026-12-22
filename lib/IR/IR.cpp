@@ -15,6 +15,7 @@
 
 #include "hermes/AST/Context.h"
 #include "hermes/IR/IR.h"
+#include "hermes/IR/IRBuilder.h"
 #include "hermes/IR/Instrs.h"
 #include "hermes/Utils/Dumper.h"
 
@@ -500,11 +501,16 @@ void Instruction::eraseFromParent() {
 }
 
 void Function::moveToCompiledFunctionList() {
+  assert(!inCompiledFunctions_ && "Function is already in compiledFunctions_");
   getParent()->getFunctionList().remove(getIterator());
   getParent()->getCompiledFunctionList().push_back(this);
+  inCompiledFunctions_ = true;
 }
 
 void Function::eraseFromParentNoDestroy() {
+  assert(
+      !inCompiledFunctions_ &&
+      "Function is in compiledFunctions_, not FunctionList");
   // Erase all of the basic blocks before deleting the function.
   while (begin() != end()) {
     begin()->replaceAllUsesWith(nullptr);
@@ -540,12 +546,14 @@ void Function::eraseFromParentNoDestroy() {
 }
 
 void Function::eraseFromCompiledFunctionsNoDestroy() {
+  assert(inCompiledFunctions_ && "Function is not in compiledFunctions_");
   // Erase all of the basic blocks before deleting the function.
   while (begin() != end()) {
     begin()->replaceAllUsesWith(nullptr);
     begin()->eraseFromParent();
   }
   getParent()->getCompiledFunctionList().remove(getIterator());
+  inCompiledFunctions_ = false;
 }
 
 llvh::StringRef Instruction::getName() {
@@ -732,6 +740,29 @@ void VariableScope::assignIndexToVariables() {
     variables_[i]->setIndexInVariableList(i);
 }
 
+void VariableScope::assignFixedSlotIndices(uint32_t numVisible) {
+  assert(
+      numVisibleVariables_ == UINT32_MAX &&
+      "numVisibleVariables_ must only be set once");
+  assert(
+      numVisible <= variables_.size() &&
+      "numVisible exceeds number of variables in scope");
+  for (uint32_t i = 0; i < numVisible; ++i) {
+    assert(
+        !variables_[i]->getHidden() &&
+        "visible variables must precede hidden variables");
+  }
+  for (uint32_t i = numVisible, e = variables_.size(); i < e; ++i) {
+    assert(
+        variables_[i]->getHidden() &&
+        "hidden variables must follow visible variables");
+  }
+  numVisibleVariables_ = numVisible;
+  for (uint32_t i = 0, e = variables_.size(); i < e; ++i) {
+    variables_[i]->setIndexInVariableList(i);
+  }
+}
+
 void BasicBlock::push_back(Instruction *I) {
   InstList.push_back(I);
 }
@@ -812,10 +843,114 @@ void Module::insert(iterator position, Function *F) {
   FunctionList.insert(position, F);
 }
 
+Function *Module::getOrCreateDirectDummyTopLevel() {
+  if (topLevelFunction_) {
+    return topLevelFunction_;
+  }
+  IRBuilder builder(this);
+  Function *F = builder.createTopLevelFunction(
+      "global", /* strictMode */ false, CustomDirectives{}, SMRange{});
+  builder.createJSThisParam(F);
+  BasicBlock *bb = builder.createBasicBlock(F);
+  builder.setInsertionBlock(bb);
+  builder.createUnreachableInst();
+  // Keep in compiledFunctions_ so lowerModuleIR and FunctionList iteration
+  // skip it while getTopLevelFunction() always returns it.
+  F->moveToCompiledFunctionList();
+  return F;
+}
+
+void DirectBridgeCache::eraseBridgedScope(
+    const void *scopeTable,
+    uint32_t scopeID,
+    VariableScope *vs) {
+  assert(vs && "VariableScope cannot be null");
+  bridgeScopes.erase({scopeTable, scopeID});
+  declMaps.erase(vs);
+  scopeMaps.erase(vs);
+}
+
 void Module::destroyVariableScope(VariableScope *varScope) {
   assert(!varScope->hasUsers() && "cannot destroy a varScope with users");
   maybeDeadVariableScopes_.erase(varScope);
   variableScopes_.erase(*varScope);
+}
+
+void Module::assignFixedSlotIndices(VariableScope *vs, uint32_t numVisible) {
+  assert(vs && "VariableScope cannot be null");
+  vs->assignFixedSlotIndices(numVisible);
+  // Preserve the [assigned..., unassigned...] prefix invariant on
+  // variableScopes_ so assignIndexToVariables()'s reverse scan does not stop
+  // before visiting older unassigned scopes.
+  variableScopes_.splice(variableScopes_.begin(), variableScopes_, *vs);
+}
+
+void Module::unpinAndDestroyScopeIfUnused(VariableScope *vs) {
+  assert(vs && "VariableScope cannot be null");
+  vs->setPinned(false);
+  if (!vs->hasUsers()) {
+    vs->removeFromScopeChain();
+    destroyVariableScope(vs);
+  } else {
+    maybeDeadVariableScopes_.insert(vs);
+  }
+}
+
+void Module::eraseFunctionFromAnyList(Function *F) {
+  assert(F && F->getParent() == this && "Function not owned by this Module");
+  assert(F != topLevelFunction_ && "Cannot erase top-level function");
+  F->replaceAllUsesWith(nullptr);
+  if (F->isInCompiledFunctions()) {
+    F->eraseFromCompiledFunctionsNoDestroy();
+  } else {
+    F->eraseFromParentNoDestroy();
+  }
+  Function::destroy(F);
+}
+
+Value *Module::lookupBridgedDecl(
+    VariableScope *parentScope,
+    const sema::Decl *decl) const {
+  if (!directBridgeCache_ || !decl)
+    return nullptr;
+  for (VariableScope *vs = parentScope; vs; vs = vs->getParentScope()) {
+    if (!vs->isBridgedFromDirect())
+      continue;
+    auto mapIt = directBridgeCache_->declMaps.find(vs);
+    if (mapIt == directBridgeCache_->declMaps.end())
+      continue;
+    auto declIt = mapIt->second.find(decl);
+    if (declIt != mapIt->second.end())
+      return declIt->second;
+  }
+  auto globIt = directBridgeCache_->globalProps.find(decl);
+  if (globIt != directBridgeCache_->globalProps.end())
+    return globIt->second;
+  return nullptr;
+}
+
+VariableScope *Module::lookupBridgedScope(
+    VariableScope *parentScope,
+    const sema::LexicalScope *scope) const {
+  if (!directBridgeCache_ || !scope)
+    return nullptr;
+  for (VariableScope *vs = parentScope; vs; vs = vs->getParentScope()) {
+    if (!vs->isBridgedFromDirect())
+      continue;
+    auto scopeIt = directBridgeCache_->scopeMaps.find(vs);
+    if (scopeIt != directBridgeCache_->scopeMaps.end() &&
+        scopeIt->second.count(scope)) {
+      return vs;
+    }
+    auto declMapIt = directBridgeCache_->declMaps.find(vs);
+    if (declMapIt != directBridgeCache_->declMaps.end()) {
+      for (const auto &entry : declMapIt->second) {
+        if (entry.first && entry.first->scope == scope)
+          return vs;
+      }
+    }
+  }
+  return nullptr;
 }
 
 void Module::populateCJSModuleUseGraph() {
@@ -869,12 +1004,14 @@ Module::emplaceTemplateObject(SMLoc site, RawStringList &&rawStrings) {
   if (site.isValid()) {
     auto it = templateObjectIDBySite_.find(site.getPointer());
     if (it != templateObjectIDBySite_.end())
-      return {templateObjects_[it->second], it->second};
+      return {templateObjects_[it->second.first], it->second.second};
   }
-  uint32_t id = templateObjects_.size();
+  uint32_t dequeIdx = templateObjects_.size();
+  uint32_t id = externalTemplateIDCounter_ ? (*externalTemplateIDCounter_)++
+                                           : nextTemplateObjectID_++;
   templateObjects_.push_back(std::move(rawStrings));
   if (site.isValid())
-    templateObjectIDBySite_[site.getPointer()] = id;
+    templateObjectIDBySite_[site.getPointer()] = {dequeIdx, id};
   return {templateObjects_.back(), id};
 }
 
@@ -1009,7 +1146,7 @@ void Module::resetForMoreCompilation() {
   // We do iterate the SmallPtrSet here but the order doesn't matter.
   llvh::SmallVector<VariableScope *, 16> deadVariableScopes{};
   for (VariableScope *varScope : maybeDeadVariableScopes_) {
-    if (!varScope->hasUsers())
+    if (!varScope->hasUsers() && !varScope->isPinned())
       deadVariableScopes.push_back(varScope);
   }
   maybeDeadVariableScopes_.clear();

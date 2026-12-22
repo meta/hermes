@@ -1014,7 +1014,10 @@ SaveAndYieldInst *IRBuilder::createSaveAndYieldInst(
 CreateGeneratorInst *IRBuilder::createCreateGeneratorInst(
     BaseScopeInst *scope,
     NormalFunction *innerFn) {
-  auto *I = new CreateGeneratorInst(scope, scope->getVariableScope(), innerFn);
+  Value *scopeVal = scope ? static_cast<Value *>(scope) : getEmptySentinel();
+  Value *varScopeVal = scope ? static_cast<Value *>(scope->getVariableScope())
+                             : getEmptySentinel();
+  auto *I = new CreateGeneratorInst(scopeVal, varScopeVal, innerFn);
   insert(I);
   return I;
 }

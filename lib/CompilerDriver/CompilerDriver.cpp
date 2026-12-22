@@ -15,6 +15,7 @@
 #include "hermes/AST/TransformAST.h"
 #include "hermes/AST2JS/AST2JS.h"
 #include "hermes/BCGen/HBC/BytecodeDisassembler.h"
+#include "hermes/BCGen/HBC/DirectBCGen.h"
 #include "hermes/BCGen/HBC/HBC.h"
 #include "hermes/BCGen/RegAlloc.h"
 #include "hermes/BCGen/SH/SH.h"
@@ -637,7 +638,7 @@ static CLFlag StripFunctionNames(
     "Strip function names to reduce string table size",
     CompilerCategory);
 
-static opt<bool> EnableFastNoncompliant(
+opt<bool> EnableFastNoncompliant(
     "Xenable-fast-noncompliant",
     init(false),
     Hidden,
@@ -645,7 +646,7 @@ static opt<bool> EnableFastNoncompliant(
         "UNSUPPORTED: Enable all options that result in faster, but noncompliant, behavior."),
     cat(CompilerCategory));
 
-static opt<bool> EnableTDZ(
+opt<bool> EnableTDZ(
     "Xenable-tdz",
     init(false),
     Hidden,
@@ -683,6 +684,13 @@ opt<bool> HelpTyped(
     "help-typed",
     desc("Print the Typed language documentation and exit"),
     init(false),
+    cat(CompilerCategory));
+
+opt<bool> DirectBCGen(
+    "Xdirect-hbc",
+    init(false),
+    desc("Use the Direct AST-to-HBC baseline compiler"),
+    Hidden,
     cat(CompilerCategory));
 
 } // namespace cl
@@ -1991,19 +1999,22 @@ CompileResult processSourceFiles(
   assert(context && "Need a context to compile using");
   assert(!cl::BytecodeMode && "Input files must not be bytecode");
 
-  llvh::SHA1 hasher;
-  for (const auto &entry : fileBufs) {
-    for (const auto &fileAndMap : entry.second) {
-      const auto &file = fileAndMap.file;
-      hasher.update(
-          llvh::StringRef(file->getBufferStart(), file->getBufferSize()));
-    }
-  }
-  auto rawFinalHash = hasher.final();
   SHA1 sourceHash{};
-  assert(
-      rawFinalHash.size() == SHA1_NUM_BYTES && "Incorrect length of SHA1 hash");
-  std::copy(rawFinalHash.begin(), rawFinalHash.end(), sourceHash.begin());
+  if (cl::DumpTarget != Execute) {
+    llvh::SHA1 hasher;
+    for (const auto &entry : fileBufs) {
+      for (const auto &fileAndMap : entry.second) {
+        const auto &file = fileAndMap.file;
+        hasher.update(
+            llvh::StringRef(file->getBufferStart(), file->getBufferSize()));
+      }
+    }
+    auto rawFinalHash = hasher.final();
+    assert(
+        rawFinalHash.size() == SHA1_NUM_BYTES &&
+        "Incorrect length of SHA1 hash");
+    std::copy(rawFinalHash.begin(), rawFinalHash.end(), sourceHash.begin());
+  }
 #ifndef NDEBUG
   if (cl::LexerOnly) {
     unsigned count = 0;
@@ -2053,10 +2064,12 @@ CompileResult processSourceFiles(
     sourceMapGen = SourceMapGenerator{};
   }
 
-  auto M = std::make_shared<Module>(context);
+  std::shared_ptr<Module> M;
   auto semCtx = std::make_shared<sema::SemContext>(*context);
+  SMRange globalSourceRange{};
 
   if (context->getUseCJSModules()) {
+    M = std::make_shared<Module>(context);
     // Allow the IR generation function to populate inputSourceMaps to ensure
     // proper source map ordering.
     if (!generateIRForSourcesAsCJSModules(
@@ -2109,6 +2122,95 @@ CompileResult processSourceFiles(
     if (cl::DumpTarget < DumpIR) {
       return Success;
     }
+    globalSourceRange = ast->getSourceRange();
+    auto *program = llvh::cast<ESTree::ProgramNode>(ast);
+    const bool tryDirect = cl::DirectBCGen && !cl::Typed &&
+        cl::BytecodeFormat == cl::BytecodeFormatKind::HBC &&
+        !context->getUseCJSModules() && cl::BaseBytecodeFile.empty() &&
+        cl::DumpTarget >= DumpBytecode &&
+        !program->getSemInfo()->hasDirectBCUnsupported &&
+        hbc::isDirectBCFunctionSupported(program);
+
+    if (tryDirect) {
+      BytecodeGenerationOptions genOptions{cl::DumpTarget};
+      genOptions.optimizationEnabled = false;
+      genOptions.basicBlockProfiling = cl::BasicBlockProfiling;
+      genOptions.staticBuiltinsEnabled =
+          context->getStaticBuiltinOptimization();
+      genOptions.padFunctionBodiesPercent = cl::PadFunctionBodiesPercent;
+      genOptions.verifyIR = cl::compilerRuntimeFlags.VerifyIR;
+      genOptions.emitAsserts = cl::EnableAsserts;
+      genOptions.stripDebugInfoSection =
+          cl::OutputSourceMap || cl::DebugInfoLevel == cl::DebugLevel::g0;
+      genOptions.stripFunctionNames = cl::StripFunctionNames;
+      genOptions.reorderRegisters = cl::ReorderRegisters;
+
+      hbc::FileAndSourceMapIdCache debugIdCache{};
+      std::shared_ptr<Module> fallbackMod{};
+      std::unique_ptr<hbc::BytecodeModule> bm =
+          hbc::generateBytecodeModuleDirect(
+              context,
+              *semCtx,
+              program,
+              "global",
+              genOptions,
+              debugIdCache,
+              &fallbackMod);
+      if (auto N = context->getSourceErrorManager().getErrorCount()) {
+        llvh::errs() << "Emitted " << N << " errors. exiting.\n";
+        return ParsingFailed;
+      }
+      if (bm) {
+        if (cl::DumpTarget == Execute) {
+          CompileResult result{Success};
+          auto provider = hbc::BCProviderFromSrc::createFromBytecodeModule(
+              std::move(bm),
+              hbc::BCProviderFromSrc::CompilationData{
+                  genOptions, fallbackMod, semCtx, context, globalSourceRange});
+          provider->getFileAndSourceMapIdCache() = std::move(debugIdCache);
+          result.bytecodeProvider = std::move(provider);
+          return result;
+        }
+        if (cl::DumpTarget == DumpBytecode) {
+          std::unique_ptr<hbc::BCProviderFromSrc> provider =
+              hbc::BCProviderFromSrc::createFromBytecodeModule(
+                  std::move(bm),
+                  hbc::BCProviderFromSrc::CompilationData{
+                      genOptions,
+                      fallbackMod,
+                      semCtx,
+                      context,
+                      globalSourceRange});
+          provider->setSourceHash(sourceHash);
+          return disassembleBytecode(std::move(provider));
+        }
+        llvh::StringRef base = cl::BytecodeOutputFilename;
+        OutputStream fileOS{llvh::outs()};
+        if (!base.empty() && !fileOS.open(base, F_None)) {
+          return OutputFileError;
+        }
+        if (genOptions.format == OutputFormatKind::EmitBundle) {
+          hbc::serializeBytecodeModule(
+              *bm, sourceHash, fileOS.os(), genOptions);
+        }
+        if (sourceMapGen) {
+          bm->populateSourceMap(&*sourceMapGen);
+        }
+        if (!fileOS.close())
+          return OutputFileError;
+        if (cl::OutputSourceMap) {
+          OutputStream OS;
+          if (!OS.open(base.str() + ".map", F_Text))
+            return OutputFileError;
+          sourceMapGen->outputAsJSON(OS.os());
+          if (!OS.close())
+            return OutputFileError;
+        }
+        return Success;
+      }
+    }
+
+    M = std::make_shared<Module>(context);
     generateIRFromESTree(&*M, *semCtx, flowContext, ast);
   }
 
@@ -2195,7 +2297,8 @@ CompileResult processSourceFiles(
         !sourceMapGen &&
         "validateFlags() should enforce no source map output for execution");
     return generateBytecodeForExecution(
-        hbc::BCProviderFromSrc::CompilationData{genOptions, M, semCtx});
+        hbc::BCProviderFromSrc::CompilationData{
+            genOptions, M, semCtx, context, globalSourceRange});
   }
 
   BaseBytecodeMap baseBytecodeMap;

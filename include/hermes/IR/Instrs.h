@@ -1010,8 +1010,8 @@ class BaseCreateLexicalChildInst : public Instruction {
  protected:
   explicit BaseCreateLexicalChildInst(
       ValueKind kind,
-      Instruction *scope,
-      VariableScope *varScope,
+      Value *scope,
+      Value *varScope,
       Function *code)
       : Instruction(kind) {
     pushOperand(scope);
@@ -5363,8 +5363,8 @@ class CreateGeneratorInst : public BaseCreateLexicalChildInst {
 
  public:
   explicit CreateGeneratorInst(
-      Instruction *scope,
-      VariableScope *varScope,
+      Value *scope,
+      Value *varScope,
       NormalFunction *genFunction)
       : BaseCreateLexicalChildInst(
             ValueKind::CreateGeneratorInstKind,

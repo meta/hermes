@@ -1414,6 +1414,8 @@ class VariableScope
     : public Value,
       public llvh::ilist_node<VariableScope, llvh::ilist_tag<Module>>,
       public llvh::ilist_node<VariableScope, llvh::ilist_tag<VariableScope>> {
+  friend class Module;
+
   using VariableListType = llvh::SmallVector<Variable *, 8>;
   using ChildListType =
       llvh::simple_ilist<VariableScope, llvh::ilist_tag<VariableScope>>;
@@ -1432,6 +1434,28 @@ class VariableScope
   /// The number of variables in this scope that are visible to the debugger.
   /// Defaulted to UINT32_MAX to indicate that it hasn't been assigned yet.
   uint32_t numVisibleVariables_ = UINT32_MAX;
+
+  /// If true, resetForMoreCompilation() skips reclaiming this scope even when
+  /// it has no IR users (used for Direct-to-IR bridged scopes).
+  bool pinned_{false};
+
+  /// If true, this scope was synthesized by the Direct-to-IR captured-scope
+  /// bridge to mirror a materialized Direct environment.
+  bool isBridgedFromDirect_{false};
+
+  /// Opaque pointer to the owning DirectScopeTable for a bridged scope.
+  const void *bridgeScopeTable_{nullptr};
+
+  /// DirectScopeID within bridgeScopeTable_ for a bridged scope.
+  uint32_t bridgeScopeID_{0};
+
+  /// Assign fixed slot indices [0..variables_.size()) directly without
+  /// reordering, asserting that [0..numVisible) are visible and
+  /// [numVisible..size) are hidden. Subsequent calls to
+  /// assignIndexToVariables() become no-ops. Private to Module so callers go
+  /// through Module::assignFixedSlotIndices(), preserving the
+  /// [assigned..., unassigned...] invariant on Module::variableScopes_.
+  void assignFixedSlotIndices(uint32_t numVisible);
 
  public:
   VariableScope(VariableScope *parentScope);
@@ -1485,6 +1509,35 @@ class VariableScope
   /// allocated, so the layout of environments corresponding to this
   /// VariableScope must no longer change (no Variables added or removed).
   void assignIndexToVariables();
+
+  /// Pin or unpin this scope against reclamation in
+  /// Module::resetForMoreCompilation().
+  void setPinned(bool pinned = true) {
+    pinned_ = pinned;
+  }
+  /// \return true if this scope is pinned against reclamation.
+  bool isPinned() const {
+    return pinned_;
+  }
+
+  /// Mark this scope as bridged from a Direct-compiled ancestor scope.
+  void setBridgedFromDirect(const void *scopeTable, uint32_t scopeID) {
+    isBridgedFromDirect_ = true;
+    bridgeScopeTable_ = scopeTable;
+    bridgeScopeID_ = scopeID;
+  }
+  /// \return true if this scope was bridged from DirectBCGen.
+  bool isBridgedFromDirect() const {
+    return isBridgedFromDirect_;
+  }
+  /// \return the opaque DirectScopeTable pointer for a bridged scope.
+  const void *getBridgeScopeTable() const {
+    return bridgeScopeTable_;
+  }
+  /// \return the DirectScopeID for a bridged scope.
+  uint32_t getBridgeScopeID() const {
+    return bridgeScopeID_;
+  }
 
   ~VariableScope() {
     // Free all variables.
@@ -1633,6 +1686,10 @@ class Function : public llvh::ilist_node_with_parent<Function, Module>,
   /// which needs OverloadYield wrapping for internal awaits.
   bool isFromAsyncFunction_ = false;
 
+  /// Whether this function currently resides in Module::compiledFunctions_
+  /// rather than Module::FunctionList.
+  bool inCompiledFunctions_{false};
+
   /// List of environments made by this function. Out of IRGen, this list is
   /// filled only with `CreateScopeInst`s. However, after generators have been
   /// lowered, this may contain `Variable`s for environments that have been
@@ -1780,6 +1837,12 @@ class Function : public llvh::ilist_node_with_parent<Function, Module>,
   /// Move the function to the compiled function list.
   void moveToCompiledFunctionList();
 
+  /// \return true if this function is currently in the module's compiled
+  /// function list rather than the main function list.
+  bool isInCompiledFunctions() const {
+    return inCompiledFunctions_;
+  }
+
   /// Erase all the basic blocks and instructions in this function.
   /// Then remove the function from the module, remove all references.
   /// However this does not deallocate (destroy) the memory of this function.
@@ -1808,6 +1871,11 @@ class Function : public llvh::ilist_node_with_parent<Function, Module>,
   /// Return the source range covered by the function.
   SMRange getSourceRange() const {
     return SourceRange;
+  }
+
+  /// Override the source range covered by the function.
+  void setSourceRange(SMRange range) {
+    SourceRange = range;
   }
 
   /// Return the source visibility of the function.
@@ -2158,6 +2226,36 @@ class OptimizationContext {
   std::shared_ptr<LowerBuiltinCallsContext> lowerBuiltinCallsContext = nullptr;
 };
 
+/// Destination-module cache holding bridged VariableScopes, Variables, and
+/// GlobalObjectProperties synthesized from a Direct-compiled ancestor scope
+/// chain when a nested function falls back to IR.
+struct DirectBridgeCache {
+  /// Map from (const DirectScopeTable *, DirectScopeID) to bridged
+  /// VariableScope*.
+  llvh::DenseMap<std::pair<const void *, uint32_t>, VariableScope *>
+      bridgeScopes{};
+  /// Per-bridged-VariableScope mapping from sema::Decl* to Variable*.
+  llvh::
+      DenseMap<VariableScope *, llvh::DenseMap<const sema::Decl *, Variable *>>
+          declMaps{};
+  /// Per-bridged-VariableScope set of sema::LexicalScope*s mapped to that
+  /// bridged VariableScope.
+  llvh::DenseMap<
+      VariableScope *,
+      llvh::SmallPtrSet<const sema::LexicalScope *, 4>>
+      scopeMaps{};
+  /// Declared global properties bridged into this Module without mutating
+  /// shared sema::Decl::customData.
+  llvh::DenseMap<const sema::Decl *, GlobalObjectProperty *> globalProps{};
+
+  /// Atomically erase all cache entries for bridged scope \p vs (keyed by
+  /// {\p scopeTable, \p scopeID}) from bridgeScopes, declMaps, and scopeMaps.
+  void eraseBridgedScope(
+      const void *scopeTable,
+      uint32_t scopeID,
+      VariableScope *vs);
+};
+
 class Module : public Value {
   Module(const Module &) = delete;
   void operator=(const Module &) = delete;
@@ -2200,9 +2298,10 @@ class Module : public Value {
   ///
   /// Invariant: VariableScopes at the start of the list have Variables with
   /// assigned indices, while VariableScopes at the end of the list have
-  /// Variables with unassigned indices. New VariableScopes are never added to
-  /// the middle of the list, but they may be deleted from the middle of the
-  /// list without violating the invariant.
+  /// Variables with unassigned indices. New VariableScopes are added at the end
+  /// (and may be spliced to the front when assigned fixed slot indices), and
+  /// they may be deleted from the middle of the list without violating the
+  /// invariant.
   VariableScopeListType variableScopes_{};
 
   /// List of VariableScopes that may have no users, letting lazy
@@ -2291,16 +2390,31 @@ class Module : public Value {
   /// The (JS) module factory function for the (hermes) module.
   llvh::DenseSet<Function *> jsModuleFactoryFunctions_;
 
-  /// The raw strings of each tagged template site, indexed by the site's
-  /// template object ID.
+  /// The raw strings of each tagged template site.
   std::deque<RawStringList> templateObjects_;
 
-  /// The template object ID of each tagged template site, keyed by the start
-  /// of its template literal in the source. IRGen emits some code more than
-  /// once (loop tests, finally blocks), and every copy of a site must share
-  /// its ID. This relies on source buffers living as long as the Module, so
-  /// that no two sites share an address.
-  llvh::DenseMap<const char *, uint32_t> templateObjectIDBySite_;
+  /// Maps each tagged template site (keyed by the start of its template literal
+  /// in the source) to {dequeIdx, templateObjID}. IRGen emits some code more
+  /// than once (loop tests, finally blocks), and every copy of a site must
+  /// share its ID. Storing dequeIdx separately from templateObjID ensures
+  /// templateObjects_ indexing stays in bounds when externalTemplateIDCounter_
+  /// allocates IDs beyond templateObjects_.size(). This relies on source
+  /// buffers living as long as the Module, so that no two sites share an
+  /// address.
+  llvh::DenseMap<const char *, std::pair<uint32_t, uint32_t>>
+      templateObjectIDBySite_;
+
+  /// Monotonic per-site template object ID counter for this Module when no
+  /// external counter is active.
+  uint32_t nextTemplateObjectID_{0};
+
+  /// Optional external counter shared with a destination BytecodeModule so
+  /// DirectBCGen and IR (including lazy and fallback) allocate disjoint
+  /// per-site template object IDs.
+  uint32_t *externalTemplateIDCounter_{nullptr};
+
+  /// Optional destination-owned cache for Direct-to-IR captured-scope bridging.
+  std::unique_ptr<DirectBridgeCache> directBridgeCache_{};
 
   /// Set to true when lowerIR has been called on this Module.
   bool isLowered_{false};
@@ -2377,6 +2491,11 @@ class Module : public Value {
     return topLevelFunction_;
   }
 
+  /// Lazily create and cache a persistent dummy top-level IR Function for
+  /// DirectBCGen per-function IR fallback and eval-root IR fallback. Owned for
+  /// the Module's lifetime (never enrolled in batchFallbackIRFuncs).
+  Function *getOrCreateDirectDummyTopLevel();
+
   /// \return the list of variable scopes owned by this module.
   /// NOTE: DO NOT append or remove from the returned list.
   /// ONLY use addVariableScope and destroyVariableScope for that.
@@ -2399,6 +2518,43 @@ class Module : public Value {
   /// Remove and destroy a VariableScope owned by this Module.
   /// \pre \p variableScope has no users.
   void destroyVariableScope(VariableScope *varScope);
+
+  /// Unpin \p vs; if it currently has no users, immediately unlink it from its
+  /// scope chain and destroy it, otherwise insert it into
+  /// maybeDeadVariableScopes_ for later reclamation.
+  void unpinAndDestroyScopeIfUnused(VariableScope *vs);
+
+  /// Clear uses of \p F, unlink it from whichever intrusive list (FunctionList
+  /// or compiledFunctions_) it resides in, and destroy it.
+  void eraseFunctionFromAnyList(Function *F);
+
+  /// \return this Module's DirectBridgeCache, creating it lazily if needed.
+  DirectBridgeCache &getOrCreateDirectBridgeCache() {
+    if (!directBridgeCache_) {
+      directBridgeCache_ = std::make_unique<DirectBridgeCache>();
+    }
+    return *directBridgeCache_;
+  }
+
+  /// \return this Module's DirectBridgeCache, or nullptr if none exists.
+  DirectBridgeCache *getDirectBridgeCache() {
+    return directBridgeCache_.get();
+  }
+  const DirectBridgeCache *getDirectBridgeCache() const {
+    return directBridgeCache_.get();
+  }
+
+  /// Look up a bridged IR Value (Variable* or GlobalObjectProperty*) for
+  /// \p decl by walking \p parentScope's ancestor chain against
+  /// directBridgeCache_, then checking bridged globalProps.
+  Value *lookupBridgedDecl(VariableScope *parentScope, const sema::Decl *decl)
+      const;
+
+  /// Look up the bridged VariableScope* for \p scope by walking
+  /// \p parentScope's ancestor chain against directBridgeCache_.
+  VariableScope *lookupBridgedScope(
+      VariableScope *parentScope,
+      const sema::LexicalScope *scope) const;
 
   /// Remember that a VariableScope lost its last user.
   void markVariableScopeAsMaybeDead(VariableScope *varScope) {
@@ -2426,6 +2582,12 @@ class Module : public Value {
       varScope->assignIndexToVariables();
     }
   }
+
+  /// Assign fixed slot indices [0..vs->getVariables().size()) directly on
+  /// \p vs without reordering, asserting that [0..numVisible) are visible and
+  /// [numVisible..size) are hidden, and splice \p vs to the front of
+  /// variableScopes_ to preserve its [assigned..., unassigned...] invariant.
+  void assignFixedSlotIndices(VariableScope *vs, uint32_t numVisible);
 
   /// Create the specified global property if it doesn't exist. If it does
   /// exist, its declared property is updated by a logical OR.
@@ -2571,6 +2733,20 @@ class Module : public Value {
   std::pair<llvh::ArrayRef<LiteralString *>, uint32_t> emplaceTemplateObject(
       SMLoc site,
       RawStringList &&rawStrings);
+
+  /// \return the next template object ID to allocate from this Module's local
+  /// counter.
+  uint32_t getNextTemplateObjectID() const {
+    return nextTemplateObjectID_;
+  }
+
+  /// Route template object ID allocation through \p sharedCounter (or back to
+  /// this Module's local counter when nullptr), returning the previous pointer.
+  uint32_t *setExternalTemplateIDCounter(uint32_t *sharedCounter) {
+    uint32_t *prev = externalTemplateIDCounter_;
+    externalTemplateIDCounter_ = sharedCounter;
+    return prev;
+  }
 
   bool isLowered() const {
     return isLowered_;

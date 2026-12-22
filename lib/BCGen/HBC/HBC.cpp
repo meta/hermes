@@ -10,6 +10,9 @@
 #include "BytecodeGenerator.h"
 #include "hermes/AST/TransformAST.h"
 #include "hermes/BCGen/HBC/BCProviderFromSrc.h"
+#include "hermes/BCGen/HBC/DirectBCGen.h"
+#include "hermes/BCGen/HBC/DirectMeta.h"
+#include "hermes/IR/IRBuilder.h"
 #include "hermes/IRGen/IRGen.h"
 #include "hermes/Optimizer/PassManager/Pipeline.h"
 #include "hermes/Parser/JSParser.h"
@@ -127,6 +130,90 @@ static void compileLazyFunctionWorker(void *argPtr) {
 
   hbc::BytecodeModule *bcModule = provider->getBytecodeModule();
   hbc::BytecodeFunction &lazyFunc = bcModule->getFunction(funcID);
+  if (const DirectFunctionMeta *directMeta = lazyFunc.getDirectMeta()) {
+    Context *contextPtr = provider->getASTContext();
+    assert(contextPtr && "missing AST context for direct lazy function");
+    Context &context = *contextPtr;
+    SourceErrorManager &manager = context.getSourceErrorManager();
+    SimpleDiagHandlerRAII outputManager{manager};
+
+    // Free the AST once we're done compiling this function.
+    AllocationScope alloc(context.getAllocator());
+
+    parser::JSParser parser(context, directMeta->bufferId, parser::LazyParse);
+    parser.setStrictMode(directMeta->strictMode);
+
+    auto optParsed = parser.parseLazyFunction(
+        directMeta->nodeKind,
+        directMeta->paramYield,
+        directMeta->paramAwait,
+        directMeta->sourceRange.Start);
+
+    sema::SemContext *semCtx = provider->getSemCtx();
+    assert(semCtx && "missing semantic data to compile");
+
+    if (!optParsed) {
+      data->success = false;
+      data->error = outputManager.getErrorString();
+      return;
+    }
+
+    optParsed = hermes::transformASTForCompilation(
+        context, /* typed */ false, *optParsed);
+
+    if (!optParsed) {
+      semCtx->clearPromotedDecls();
+      data->success = false;
+      data->error = outputManager.getErrorString();
+      return;
+    }
+
+    auto *funcNode = llvh::cast<ESTree::FunctionLikeNode>(*optParsed);
+    if (!sema::resolveASTLazy(
+            context,
+            *semCtx,
+            funcNode,
+            directMeta->semInfo,
+            directMeta->hasSuperBinding)) {
+      semCtx->clearPromotedDecls();
+      data->success = false;
+      data->error = outputManager.getErrorString();
+      return;
+    }
+
+    auto *scopeTable =
+        static_cast<DirectScopeTable *>(semCtx->getDirectScopeTable().get());
+    std::shared_ptr<Module> fallbackMod = provider->shareModule();
+    if (!fallbackMod && scopeTable && scopeTable->fallbackModule) {
+      fallbackMod = scopeTable->fallbackModule;
+    }
+
+    bool ok = hbc::generateBytecodeFunctionLazyDirect(
+        *bcModule,
+        provider->shareASTContext(),
+        *semCtx,
+        funcNode,
+        funcID,
+        provider->getFileAndSourceMapIdCache(),
+        provider->getBytecodeGenerationOptions(),
+        &fallbackMod);
+    semCtx->clearPromotedDecls();
+    if (!ok) {
+      data->success = false;
+      data->error = outputManager.getErrorString();
+      if (data->error.empty()) {
+        data->error = "Direct lazy bytecode generation failed";
+      }
+      return;
+    }
+    if (fallbackMod && !provider->getModule()) {
+      provider->setModule(fallbackMod);
+    }
+
+    data->success = true;
+    return;
+  }
+
   Function *F = lazyFunc.getFunctionIR();
   assert(F && "no lazy IR for lazy function");
 
@@ -186,12 +273,71 @@ static void compileLazyFunctionWorker(void *argPtr) {
           llvh::cast<ESTree::FunctionLikeNode>(*optParsed),
           lazyData.semInfo,
           parentHadSuperBinding)) {
+    semCtx->clearPromotedDecls();
     data->success = false;
     data->error = outputManager.getErrorString();
     return;
   }
 
   assert(F && "no IR to compileLazyFunction");
+
+  if (bcModule->isDirectMode()) {
+    // Mixed Direct+IR BytecodeModule: enter ScopedTemplateObjectIDCounter and
+    // DirectBatchTransaction BEFORE generateLazyFunctionIR so template IDs,
+    // created IR functions, string IDs, staged debug/source tables, and
+    // rollback remain uniform across the entire module.
+    DirectBatchTransaction tx{};
+    tx.numFuncsBefore = bcModule->getNumFunctions();
+
+    ScopedTemplateObjectIDCounter templateIDCounter(*lazyModule, *bcModule);
+    Function *func = hermes::generateLazyFunctionIR(
+        F,
+        llvh::cast<ESTree::FunctionLikeNode>(*optParsed),
+        *semCtx,
+        &tx.batchFallbackIRFuncs);
+    semCtx->clearPromotedDecls();
+    if (outputManager.haveErrors() || !func) {
+      hbc::rollbackDirectBatchTransaction(*bcModule, lazyModule, tx);
+      data->success = false;
+      data->error = outputManager.getErrorString();
+      return;
+    }
+
+    tx.reservedFallbackFuncIDs[func] = funcID;
+    BytecodeGenerationOptions fallbackOpts =
+        provider->getBytecodeGenerationOptions();
+    fallbackOpts.preserveStringIDs = true;
+    fallbackOpts.optimizationEnabled = false;
+
+    bool ok =
+        BytecodeModuleGenerator{
+            *bcModule,
+            lazyModule,
+            provider->getFileAndSourceMapIdCache(),
+            fallbackOpts,
+            nullptr}
+            .generateFallbackFunctions(
+                tx.reservedFallbackFuncIDs,
+                tx.batchFallbackIRFuncs,
+                tx,
+                funcID);
+    if (!ok || outputManager.haveErrors()) {
+      hbc::rollbackDirectBatchTransaction(*bcModule, lazyModule, tx);
+      data->success = false;
+      data->error = outputManager.getErrorString();
+      return;
+    }
+
+    hbc::commitDirectBatchTransaction(
+        *bcModule,
+        context,
+        fallbackOpts,
+        provider->getFileAndSourceMapIdCache(),
+        lazyModule,
+        tx);
+    data->success = true;
+    return;
+  }
 
   Function *func = hermes::generateLazyFunctionIR(
       F, llvh::cast<ESTree::FunctionLikeNode>(*optParsed), *semCtx);
@@ -231,6 +377,8 @@ class EvalThreadData {
   const CompileFlags &compileFlags;
   /// Input: the lexical scope to perform the eval in.
   uint32_t lexicalScopeIdxInParentFunction;
+  /// Input: the physical DirectScopeID for DirectBCGen functions (0 for IR).
+  uint32_t directScopeID;
   /// Output: whether the compilation succeeded.
   bool success = false;
   /// Output: Result if success=true.
@@ -243,12 +391,14 @@ class EvalThreadData {
       hbc::BCProviderFromSrc *provider,
       uint32_t enclosingFuncID,
       const CompileFlags &compileFlags,
-      uint32_t lexicalScopeIdxInParentFunction)
+      uint32_t lexicalScopeIdxInParentFunction,
+      uint32_t directScopeID)
       : src(std::move(src)),
         provider(provider),
         enclosingFuncID(enclosingFuncID),
         compileFlags(compileFlags),
-        lexicalScopeIdxInParentFunction(lexicalScopeIdxInParentFunction) {}
+        lexicalScopeIdxInParentFunction(lexicalScopeIdxInParentFunction),
+        directScopeID(directScopeID) {}
 };
 
 static void compileEvalWorker(void *argPtr) {
@@ -258,6 +408,215 @@ static void compileEvalWorker(void *argPtr) {
 
   hbc::BytecodeModule *bcModule = provider->getBytecodeModule();
   hbc::BytecodeFunction &enclosingFunc = bcModule->getFunction(enclosingFuncID);
+  if (const DirectFunctionMeta *directMeta = enclosingFunc.getDirectMeta()) {
+    Context *contextPtr = provider->getASTContext();
+    assert(contextPtr && "missing AST context for direct eval");
+    Context &context = *contextPtr;
+    SourceErrorManager &manager = context.getSourceErrorManager();
+    SimpleDiagHandlerRAII outputManager{manager};
+
+    context.setEmitAsyncBreakCheck(data->compileFlags.emitAsyncBreakCheck);
+    context.setEnableES6BlockScoping(data->compileFlags.enableES6BlockScoping);
+    context.setEnableAsyncGenerators(data->compileFlags.enableAsyncGenerators);
+    context.setDebugInfoSetting(
+        data->compileFlags.debug ? DebugInfoSetting::ALL
+                                 : DebugInfoSetting::THROWING);
+
+    sema::FunctionInfo *funcInfo = directMeta->semInfo;
+    if (!funcInfo) {
+      data->success = false;
+      data->error = "Unable to find scope data for function in eval";
+      return;
+    }
+    sema::LexicalScope *lexScope =
+        funcInfo->getScopes()[data->lexicalScopeIdxInParentFunction];
+
+    // Free the AST once we're done compiling this function.
+    AllocationScope alloc(context.getAllocator());
+
+    int fileBufId = context.getSourceErrorManager().addNewSourceBuffer(
+        std::make_unique<HermesLLVMMemoryBuffer>(std::move(data->src), "eval"));
+
+    auto parserMode = parser::FullParse;
+    if (context.isLazyCompilation() && data->compileFlags.lazy) {
+      auto preParser = parser::JSParser::preParseBuffer(
+          context, fileBufId, data->compileFlags.strict);
+      if (!preParser) {
+        data->success = false;
+        data->error = outputManager.getErrorString();
+        return;
+      }
+      preParser->registerMagicURLs();
+      parserMode = parser::LazyParse;
+    }
+
+    parser::JSParser parser(context, fileBufId, parserMode);
+    parser.setStrictMode(data->compileFlags.strict);
+
+    auto optParsed = parser.parse();
+    if (!optParsed) {
+      data->success = false;
+      data->error = outputManager.getErrorString();
+      return;
+    }
+
+    if (parserMode != parser::LazyParse) {
+      parser.registerMagicURLs();
+    }
+
+    std::shared_ptr<sema::SemContext> semCtx =
+        std::make_shared<sema::SemContext>(
+            context, provider->shareSemCtx(), lexScope);
+
+    optParsed = llvh::cast_or_null<ESTree::ProgramNode>(
+        hermes::transformASTForCompilation(
+            context, /* typed */ false, *optParsed));
+
+    if (!optParsed ||
+        !sema::resolveASTInScope(
+            context,
+            *semCtx,
+            llvh::cast<ESTree::ProgramNode>(*optParsed),
+            directMeta->semInfo,
+            directMeta->hasSuperBinding)) {
+      semCtx->clearPromotedDecls();
+      data->success = false;
+      data->error = outputManager.getErrorString();
+      return;
+    }
+
+    auto *program = llvh::cast<ESTree::ProgramNode>(*optParsed);
+    BytecodeGenerationOptions bcGenOpts =
+        provider->getBytecodeGenerationOptions();
+    bcGenOpts.verifyIR = data->compileFlags.verifyIR;
+
+    if (program->getSemInfo()->hasDirectBCUnsupported ||
+        !hbc::isDirectBCFunctionSupported(program)) {
+      // Standalone eval-root IR fallback: build a fresh evalMod owned by the
+      // eval BCProviderFromSrc::compilationData_.M, bridge the enclosing Direct
+      // scope chain directly inside evalMod (isSharedFallbackMod = false), and
+      // compile via generateEvalIR + generateBytecodeModuleForEval.
+      const DirectScopeTable *enclosingTable = nullptr;
+      if (sema::SemContext *parentSemCtx = semCtx->getParent()) {
+        enclosingTable = static_cast<const DirectScopeTable *>(
+            parentSemCtx->getDirectScopeTable().get());
+      }
+      const DirectScopeTable::ScopeEntry *stoppedEntry = enclosingTable
+          ? enclosingTable->getScopeEntry(data->directScopeID)
+          : nullptr;
+      if (!stoppedEntry && directMeta->parentScopeTable) {
+        enclosingTable = directMeta->parentScopeTable;
+        stoppedEntry = enclosingTable->getScopeEntry(data->directScopeID);
+      }
+      if (!stoppedEntry) {
+        semCtx->clearPromotedDecls();
+        data->success = false;
+        data->error = "Unable to find scope data for function in eval";
+        return;
+      }
+
+      auto evalMod = std::make_shared<Module>(provider->shareASTContext());
+      Function *dummyTopLevel = evalMod->getOrCreateDirectDummyTopLevel();
+
+      DirectFallbackCapturedState bridgedCaptured{};
+      VariableScope *bridgedStoppedVarScope = hbc::buildDirectIRBridge(
+          *evalMod,
+          *semCtx,
+          enclosingTable,
+          stoppedEntry->id,
+          directMeta->capturedState,
+          /* ownerScopeTable */ nullptr,
+          bridgedCaptured);
+
+      IRBuilder evalBuilder(evalMod.get());
+      evalBuilder.setInsertionPoint(&*dummyTopLevel->front().begin());
+      llvh::SmallVector<VariableScope *, 1> varScopes;
+      if (bridgedStoppedVarScope) {
+        varScopes.push_back(bridgedStoppedVarScope);
+      }
+      EvalCompilationDataInst *stubEvalInst =
+          evalBuilder.createEvalCompilationDataInst(
+              EvalCompilationData{directMeta->semInfo},
+              bridgedCaptured.thisVal,
+              bridgedCaptured.newTarget,
+              bridgedCaptured.arguments,
+              bridgedCaptured.homeObject,
+              bridgedCaptured.clsConstructor,
+              bridgedCaptured.clsInstElemInitFunc,
+              varScopes);
+      stubEvalInst->setLocation({});
+
+      Function *newFunc = hermes::generateEvalIR(
+          evalMod.get(),
+          stubEvalInst,
+          program,
+          *semCtx,
+          bridgedStoppedVarScope);
+      semCtx->clearPromotedDecls();
+      if (outputManager.haveErrors()) {
+        data->success = false;
+        data->error = outputManager.getErrorString();
+        return;
+      }
+
+      auto bm =
+          hbc::generateBytecodeModuleForEval(evalMod.get(), newFunc, bcGenOpts);
+      if (!bm) {
+        data->success = false;
+        data->error = outputManager.getErrorString();
+        return;
+      }
+
+      data->success = true;
+      data->result = BCProviderFromSrc::createFromBytecodeModule(
+          std::move(bm),
+          BCProviderFromSrc::CompilationData{
+              provider->getBytecodeGenerationOptions(),
+              evalMod,
+              semCtx,
+              provider->shareASTContext(),
+              program->getSourceRange()});
+      return;
+    }
+
+    // Direct-root eval gets its own standalone fallback Module (if needed) and
+    // its own FileAndSourceMapIdCache, never reusing the parent provider's.
+    FileAndSourceMapIdCache evalDebugIdCache{};
+    std::shared_ptr<Module> evalFallbackMod{};
+    auto bm = hbc::generateBytecodeModuleForEvalDirect(
+        provider->shareASTContext(),
+        *semCtx,
+        program,
+        *directMeta,
+        data->lexicalScopeIdxInParentFunction,
+        data->directScopeID,
+        bcGenOpts,
+        evalDebugIdCache,
+        &evalFallbackMod);
+    semCtx->clearPromotedDecls();
+    if (!bm) {
+      data->success = false;
+      data->error = outputManager.getErrorString();
+      if (data->error.empty()) {
+        data->error = "Direct eval bytecode generation failed";
+      }
+      return;
+    }
+
+    auto evalProvider = BCProviderFromSrc::createFromBytecodeModule(
+        std::move(bm),
+        BCProviderFromSrc::CompilationData{
+            provider->getBytecodeGenerationOptions(),
+            evalFallbackMod,
+            semCtx,
+            provider->shareASTContext(),
+            program->getSourceRange()});
+    evalProvider->getFileAndSourceMapIdCache() = std::move(evalDebugIdCache);
+    data->success = true;
+    data->result = std::move(evalProvider);
+    return;
+  }
+
   Function *F = enclosingFunc.getFunctionIR();
 
   if (!F) {
@@ -388,7 +747,10 @@ static void compileEvalWorker(void *argPtr) {
       BCProviderFromSrc::CompilationData{
           provider->getBytecodeGenerationOptions(),
           provider->shareModule(),
-          semCtx});
+          semCtx,
+          provider->shareASTContext() ? provider->shareASTContext()
+                                      : M->shareContext(),
+          llvh::cast<ESTree::ProgramNode>(*optParsed)->getSourceRange()});
 }
 
 } // namespace
@@ -426,21 +788,35 @@ SMLoc findSMLocFromCoords(
     return SMLoc{};
 
   auto *provider = llvh::cast<BCProviderFromSrc>(baseProvider);
-  hbc::BytecodeModule *bcModule = provider->getBytecodeModule();
-  assert(bcModule && "no bytecode module while debugging");
-  hbc::BytecodeFunction &globalFunc =
-      bcModule->getFunction(provider->getGlobalFunctionIndex());
-  Function *F = globalFunc.getFunctionIR();
-  assert(F && "no IR for global function while debugging");
+  Context *ctx = provider->getASTContext();
+  if (!ctx && provider->getModule()) {
+    ctx = &provider->getModule()->getContext();
+  }
+  if (!ctx)
+    return SMLoc{};
 
-  SourceErrorManager &manager =
-      provider->getModule()->getContext().getSourceErrorManager();
+  SMRange globalRange = provider->getGlobalSourceRange();
+  if (!globalRange.isValid()) {
+    hbc::BytecodeModule *bcModule = provider->getBytecodeModule();
+    assert(bcModule && "no bytecode module while debugging");
+    hbc::BytecodeFunction &globalFunc =
+        bcModule->getFunction(provider->getGlobalFunctionIndex());
+    if (const DirectFunctionMeta *meta = globalFunc.getDirectMeta()) {
+      globalRange = meta->sourceRange;
+    } else if (Function *F = globalFunc.getFunctionIR()) {
+      globalRange = F->getSourceRange();
+    }
+  }
+  if (!globalRange.isValid())
+    return SMLoc{};
+
+  SourceErrorManager &manager = ctx->getSourceErrorManager();
 
   // Convert the coords to SMLoc to check for membership, because that's simpler
   // than converting the exclusive end SMLoc of the function to coords,
   // plus it only requires one conversion.
   SourceErrorManager::SourceCoords coords{
-      manager.findBufferIdForLoc(F->getSourceRange().Start), line, col};
+      manager.findBufferIdForLoc(globalRange.Start), line, col};
   return manager.findSMLocFromCoords(coords);
 }
 
@@ -449,42 +825,67 @@ SMRange findSMRangeForLine(hbc::BCProvider *baseProvider, uint32_t line) {
     return SMRange{};
 
   auto *provider = llvh::cast<BCProviderFromSrc>(baseProvider);
-  hbc::BytecodeModule *bcModule = provider->getBytecodeModule();
-  assert(bcModule && "no bytecode module while debugging");
-  hbc::BytecodeFunction &globalFunc =
-      bcModule->getFunction(provider->getGlobalFunctionIndex());
-  Function *F = globalFunc.getFunctionIR();
-  assert(F && "no IR for global function while debugging");
+  Context *ctx = provider->getASTContext();
+  if (!ctx && provider->getModule()) {
+    ctx = &provider->getModule()->getContext();
+  }
+  if (!ctx)
+    return SMRange{};
 
-  SourceErrorManager &manager =
-      provider->getModule()->getContext().getSourceErrorManager();
+  SMRange globalRange = provider->getGlobalSourceRange();
+  if (!globalRange.isValid()) {
+    hbc::BytecodeModule *bcModule = provider->getBytecodeModule();
+    assert(bcModule && "no bytecode module while debugging");
+    hbc::BytecodeFunction &globalFunc =
+        bcModule->getFunction(provider->getGlobalFunctionIndex());
+    if (const DirectFunctionMeta *meta = globalFunc.getDirectMeta()) {
+      globalRange = meta->sourceRange;
+    } else if (Function *F = globalFunc.getFunctionIR()) {
+      globalRange = F->getSourceRange();
+    }
+  }
+  if (!globalRange.isValid())
+    return SMRange{};
+
+  SourceErrorManager &manager = ctx->getSourceErrorManager();
 
   // Convert the coords to SMLoc to check for membership, because that's simpler
   // than converting the exclusive end SMLoc of the function to coords,
   // plus it only requires one conversion.
   return manager.findSMRangeForLine(
-      manager.findBufferIdForLoc(F->getSourceRange().Start), line);
+      manager.findBufferIdForLoc(globalRange.Start), line);
 }
 
 llvh::Optional<llvh::StringRef> findSourceText(hbc::BCProvider *baseProvider) {
   auto *provider = llvh::dyn_cast<BCProviderFromSrc>(baseProvider);
-  if (!provider || !provider->getModule())
+  if (!provider)
     return llvh::None;
 
-  hbc::BytecodeFunction &globalFunc =
-      provider->getBytecodeModule()->getFunction(
-          provider->getGlobalFunctionIndex());
-  Function *F = globalFunc.getFunctionIR();
-  if (!F)
+  Context *ctx = provider->getASTContext();
+  if (!ctx && provider->getModule()) {
+    ctx = &provider->getModule()->getContext();
+  }
+  if (!ctx)
+    return llvh::None;
+
+  SMRange globalRange = provider->getGlobalSourceRange();
+  if (!globalRange.isValid()) {
+    hbc::BytecodeFunction &globalFunc =
+        provider->getBytecodeModule()->getFunction(
+            provider->getGlobalFunctionIndex());
+    if (const DirectFunctionMeta *meta = globalFunc.getDirectMeta()) {
+      globalRange = meta->sourceRange;
+    } else if (Function *F = globalFunc.getFunctionIR()) {
+      globalRange = F->getSourceRange();
+    }
+  }
+  if (!globalRange.isValid())
     return llvh::None;
 
   // A local eval compiles into its caller's Context, which then holds more
   // than one buffer; the global function's location picks this module's.
   const llvh::MemoryBuffer *buffer =
-      provider->getModule()
-          ->getContext()
-          .getSourceErrorManager()
-          .findBufferForLoc(F->getSourceRange().Start);
+      ctx->getSourceErrorManager().findBufferForLoc(globalRange.Start);
   if (!buffer)
     return llvh::None;
   return buffer->getBuffer();
@@ -499,22 +900,28 @@ bool coordsInLazyFunction(
   hbc::BytecodeModule *bcModule = provider->getBytecodeModule();
   hbc::BytecodeFunction &lazyFunc = bcModule->getFunction(funcID);
   assert(lazyFunc.isLazy() && "function is not lazy");
-  Function *F = lazyFunc.getFunctionIR();
-  assert(F && "no lazy IR for lazy function");
+  SMRange sourceRange;
+  if (const DirectFunctionMeta *meta = lazyFunc.getDirectMeta()) {
+    sourceRange = meta->sourceRange;
+  } else {
+    Function *F = lazyFunc.getFunctionIR();
+    assert(F && "no lazy IR for lazy function");
+    sourceRange = F->getSourceRange();
+  }
 
   if (!loc.isValid())
     return false;
 
-  bool startsIn = F->getSourceRange().Start.getPointer() <= loc.getPointer() &&
-      loc.getPointer() < F->getSourceRange().End.getPointer();
+  bool startsIn = sourceRange.Start.getPointer() <= loc.getPointer() &&
+      loc.getPointer() < sourceRange.End.getPointer();
   // If the loc is in the function, we're done.
   if (startsIn)
     return true;
 
   // If the end is specified, check if the range is larger than the function.
   if (end.hasValue()) {
-    return loc.getPointer() <= F->getSourceRange().Start.getPointer() &&
-        F->getSourceRange().End.getPointer() <= end.getValue().getPointer();
+    return loc.getPointer() <= sourceRange.Start.getPointer() &&
+        sourceRange.End.getPointer() <= end.getValue().getPointer();
   }
 
   // Otherwise, failed.
@@ -526,7 +933,8 @@ std::pair<std::unique_ptr<BCProvider>, std::string> compileEvalModule(
     hbc::BCProvider *provider,
     uint32_t enclosingFuncID,
     const CompileFlags &compileFlags,
-    uint32_t lexicalScopeIdxInParentFunction) {
+    uint32_t lexicalScopeIdxInParentFunction,
+    uint32_t directScopeID) {
   hbc::BCProviderFromSrc *providerFromSrc =
       llvh::dyn_cast<hbc::BCProviderFromSrc>(provider);
   if (!providerFromSrc) {
@@ -540,7 +948,8 @@ std::pair<std::unique_ptr<BCProvider>, std::string> compileEvalModule(
       providerFromSrc,
       enclosingFuncID,
       compileFlags,
-      lexicalScopeIdxInParentFunction};
+      lexicalScopeIdxInParentFunction,
+      directScopeID};
   compileEvalWorker(&data);
 
   return data.success
@@ -577,18 +986,26 @@ static const sema::FunctionInfo *getFunctionInfo(
   }
   hbc::BytecodeModule *bcModule = providerFromSrc->getBytecodeModule();
   hbc::BytecodeFunction &bcFunc = bcModule->getFunction(funcID);
+  if (const DirectFunctionMeta *meta = bcFunc.getDirectMeta()) {
+    return meta->semInfo;
+  }
   Function *F = bcFunc.getFunctionIR();
   if (!F) {
     return nullptr;
   }
-  auto &evalData = F->getEvalCompilationDataInst()->getData();
-  return evalData.semInfo;
+  auto *evalInst = F->getEvalCompilationDataInst();
+  if (!evalInst) {
+    return nullptr;
+  }
+  return evalInst->getData().semInfo;
 }
 
 std::vector<uint32_t> getVariableCounts(
     hbc::BCProvider *provider,
     uint32_t funcID,
-    uint32_t lexicalScopeIdxInParentFunction) {
+    uint32_t lexicalScopeIdxInParentFunction,
+    uint32_t directScopeID) {
+  (void)directScopeID;
   auto *funcInfo = getFunctionInfo(provider, funcID);
   if (!funcInfo)
     return std::vector<uint32_t>({0});
@@ -607,7 +1024,8 @@ VariableInfoAtDepth getVariableInfoAtDepth(
     uint32_t funcID,
     uint32_t depth,
     uint32_t variableIndex,
-    uint32_t lexicalScopeIdxInParentFunction) {
+    uint32_t lexicalScopeIdxInParentFunction,
+    uint32_t directScopeID) {
   auto *funcInfo = getFunctionInfo(provider, funcID);
   if (!funcInfo)
     return {};
@@ -676,26 +1094,101 @@ VariableInfoAtDepth getVariableInfoAtDepth(
       listableDeclsSeen == targetListableDeclsSeen &&
       "variable at variableIdx not found");
   sema::Decl *decl = decls[declIdx];
-  auto *varForDecl = static_cast<Variable *>(getDeclCustomData(decl));
 
-  // Calculate how many steps is required to get to the target VariableScope.
+  hbc::BytecodeModule *bcModule = providerFromSrc->getBytecodeModule();
+  hbc::BytecodeFunction &bcFunc = bcModule->getFunction(funcID);
+
+  // Physical slot lookup second: Direct functions walk DirectScopeTable via
+  // directScopeID; IR functions walk VariableScope chains (including bridged
+  // Direct ancestor VariableScopes).
+  if (const DirectFunctionMeta *meta = bcFunc.getDirectMeta()) {
+    const auto *beginTable = static_cast<const DirectScopeTable *>(
+        semCtx->getDirectScopeTable().get());
+    const DirectScopeTable::ScopeEntry *beginEntry =
+        beginTable ? beginTable->getScopeEntry(directScopeID) : nullptr;
+    if (!beginEntry && meta->parentScopeTable) {
+      beginTable = meta->parentScopeTable;
+      beginEntry = beginTable->getScopeEntry(directScopeID);
+    }
+    if (!beginEntry) {
+      return {};
+    }
+    const DirectScopeTable *walkTable = beginTable;
+    const DirectScopeTable::ScopeEntry *walkEntry = beginEntry;
+    while (walkEntry) {
+      auto it = walkTable->declSlots.find({walkEntry->id, decl});
+      if (it != walkTable->declSlots.end()) {
+        uint32_t varScopeDepth = beginEntry->envDepth - walkEntry->envDepth;
+        cache->lexScope = lexScope;
+        cache->variableIndex = variableIndex;
+        cache->declIdx = declIdx;
+        return {decl->name.str(), varScopeDepth, it->second};
+      }
+      if (walkEntry->parentID == kInvalidDirectScopeID ||
+          !walkEntry->parentTable) {
+        break;
+      }
+      walkTable = walkEntry->parentTable;
+      walkEntry = walkTable->getScopeEntry(walkEntry->parentID);
+    }
+    return {};
+  }
+
+  // Calculate how many steps are required to get to the target physical scope.
   VariableScope *curVS = getLexicalScopeCustomData(beginLexScope);
   VariableScope *targetVS = getLexicalScopeCustomData(lexScope);
-  assert(curVS && targetVS && "VariableScope must be set for lexical scopes");
+  assert(curVS && "VariableScope must be set for beginning lexical scope");
   uint32_t varScopeDepth = 0;
-  for (; curVS; curVS = curVS->getParentScope()) {
-    if (curVS == targetVS) {
-      break;
+  for (; curVS; curVS = curVS->getParentScope(), ++varScopeDepth) {
+    if (curVS->isBridgedFromDirect()) {
+      const auto *bridgeTable =
+          static_cast<const DirectScopeTable *>(curVS->getBridgeScopeTable());
+      DirectScopeID bridgeScopeID = curVS->getBridgeScopeID();
+      if (bridgeTable) {
+        auto it = bridgeTable->declSlots.find({bridgeScopeID, decl});
+        if (it != bridgeTable->declSlots.end()) {
+          cache->lexScope = lexScope;
+          cache->variableIndex = variableIndex;
+          cache->declIdx = declIdx;
+          return {decl->name.str(), varScopeDepth, it->second};
+        }
+        // If this bridged scope terminates the IR VariableScope chain, continue
+        // walking any remaining DirectScopeTable ancestor entries.
+        if (!curVS->getParentScope()) {
+          const DirectScopeTable::ScopeEntry *entry =
+              bridgeTable->getScopeEntry(bridgeScopeID);
+          uint32_t walkDepth = varScopeDepth;
+          const DirectScopeTable *walkTable = bridgeTable;
+          while (entry && entry->parentID != kInvalidDirectScopeID &&
+                 entry->parentTable) {
+            walkTable = entry->parentTable;
+            entry = walkTable->getScopeEntry(entry->parentID);
+            if (!entry)
+              break;
+            ++walkDepth;
+            auto parentIt = walkTable->declSlots.find({entry->id, decl});
+            if (parentIt != walkTable->declSlots.end()) {
+              cache->lexScope = lexScope;
+              cache->variableIndex = variableIndex;
+              cache->declIdx = declIdx;
+              return {decl->name.str(), walkDepth, parentIt->second};
+            }
+          }
+        }
+      }
+    } else if (curVS == targetVS) {
+      auto *varForDecl = static_cast<Variable *>(getDeclCustomData(decl));
+      assert(varForDecl && "Variable must be set for IR decl");
+      cache->lexScope = lexScope;
+      cache->variableIndex = variableIndex;
+      cache->declIdx = declIdx;
+      return {
+          decl->name.str(),
+          varScopeDepth,
+          varForDecl->getIndexInVariableList()};
     }
-    ++varScopeDepth;
   }
-  assert(curVS && "target VariableScope could not be reached");
-
-  cache->lexScope = lexScope;
-  cache->variableIndex = variableIndex;
-  cache->declIdx = declIdx;
-  return {
-      decl->name.str(), varScopeDepth, varForDecl->getIndexInVariableList()};
+  llvm_unreachable("target VariableScope could not be reached");
 }
 
 } // namespace hbc

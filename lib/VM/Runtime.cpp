@@ -292,6 +292,8 @@ Runtime::Runtime(
       optimizedEval(runtimeConfig.getOptimizedEval()),
       asyncBreakCheckInEval(runtimeConfig.getAsyncBreakCheckInEval()),
       test262(runtimeConfig.getTest262()),
+      directBCGen(runtimeConfig.getDirectBCGen()),
+      enableTDZ(runtimeConfig.getEnableTDZ()),
       traceMode(runtimeConfig.getSynthTraceMode()),
       serializationValues_(
           runtimeConfig.getGCConfig().getOccupancyTarget(),

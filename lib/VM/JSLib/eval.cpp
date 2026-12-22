@@ -30,7 +30,8 @@ CallResult<HermesValue> evalInEnvironment(
     Handle<> thisArg,
     Handle<> newTarget,
     bool singleFunction,
-    OptValue<uint32_t> lexicalScopeIdxInParentFunction) {
+    OptValue<uint32_t> lexicalScopeIdxInParentFunction,
+    uint32_t directScopeID) {
   if (!runtime.enableEval) {
     return runtime.raiseEvalUnsupported(utf8code);
   }
@@ -43,8 +44,10 @@ CallResult<HermesValue> evalInEnvironment(
   compileFlags.lazy =
       utf8code.size() >= compileFlags.preemptiveFileCompilationThreshold;
   compileFlags.enableES6BlockScoping = runtime.hasES6BlockScoping();
+  compileFlags.enableTDZ = runtime.enableTDZ;
   compileFlags.enableAsyncGenerators = runtime.hasAsyncGenerators();
   compileFlags.test262 = runtime.test262;
+  compileFlags.directBCGen = runtime.directBCGen;
   compileFlags.requireSingleFunction = singleFunction;
 #ifdef HERMES_ENABLE_DEBUGGER
   // Required to allow stepping and examining local variables in eval'd code
@@ -78,13 +81,15 @@ CallResult<HermesValue> evalInEnvironment(
            &buffer,
            codeBlock,
            compileFlags,
-           lexicalScopeIdxInParentFunction]() {
+           lexicalScopeIdxInParentFunction,
+           directScopeID]() {
             std::tie(newBCProvider, error) = hbc::compileEvalModule(
                 std::move(buffer),
                 codeBlock->getRuntimeModule()->getBytecode(),
                 codeBlock->getFunctionID(),
                 compileFlags,
-                *lexicalScopeIdxInParentFunction);
+                *lexicalScopeIdxInParentFunction,
+                directScopeID);
           });
       if (!newBCProvider) {
         return runtime.raiseSyntaxError(llvh::StringRef(error));
@@ -151,7 +156,8 @@ CallResult<HermesValue> directEval(
       runtime.getGlobal(),
       Runtime::getUndefinedValue(),
       singleFunction,
-      /* lexScope */ llvh::None);
+      /* lexScope */ llvh::None,
+      /* directScopeID */ 0);
 }
 
 CallResult<HermesValue> eval(void *, Runtime &runtime) {

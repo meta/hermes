@@ -111,6 +111,9 @@ extern llvh::cl::opt<std::string> ProfilingOutFile;
 extern llvh::cl::list<std::string> InputFilenames;
 extern llvh::cl::opt<bool> PrintCompilerTiming;
 extern llvh::cl::opt<bool> HelpTyped;
+extern llvh::cl::opt<bool> DirectBCGen;
+extern llvh::cl::opt<bool> EnableFastNoncompliant;
+extern llvh::cl::opt<bool> EnableTDZ;
 extern ::hermes::CompilerRuntimeFlags compilerRuntimeFlags;
 } // namespace cl
 #endif

@@ -1,0 +1,11 @@
+info variables
+exec total + factor
+exec factor = 5; total + factor
+next
+next
+next
+next
+next
+next
+exec total
+continue

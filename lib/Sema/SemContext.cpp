@@ -33,6 +33,10 @@ FunctionInfo::FunctionInfo(
       containsArrowFunctionsUsingArguments(
           function->containsArrowFunctionsUsingArguments),
       mayReachImplicitReturn(function->mayReachImplicitReturn),
+      hasLazyChildren(function->hasLazyChildren),
+      hasDirectBCUnsupported(function->hasDirectBCUnsupported),
+      usesThis(function->usesThis),
+      maxLoopDepth(function->maxLoopDepth),
       numLabels(function->numLabels) {
   assert(
       function->imports.empty() &&
@@ -48,7 +52,8 @@ LexicalScope::LexicalScope(
       parentFunction(parentFunction),
       parentScope(parentScope),
       hoistedFunctions(),
-      localEval(scope->localEval) {
+      localEval(scope->localEval),
+      hasCapturedDecl(scope->hasCapturedDecl) {
   for (Decl *decl : scope->decls) {
     semCtx.cloneDeclIntoScope(decl, this);
   }

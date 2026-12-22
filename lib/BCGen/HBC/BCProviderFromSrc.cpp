@@ -8,6 +8,7 @@
 #include "hermes/BCGen/HBC/BCProviderFromSrc.h"
 
 #include "hermes/AST/TransformAST.h"
+#include "hermes/BCGen/HBC/DirectBCGen.h"
 #include "hermes/BCGen/HBC/HBC.h"
 #include "hermes/IR/IR.h"
 #include "hermes/IRGen/IRGen.h"
@@ -231,22 +232,60 @@ BCProviderFromSrc::create(
     context->setStaticBuiltinOptimization(useStaticBuiltinDetected);
   }
 
-  auto M = std::make_shared<Module>(context);
-  hermes::generateIRFromESTree(
-      M.get(), *semCtx, parsed.getValue(), topLevelFunctionName);
-  if (context->getSourceErrorManager().getErrorCount() > 0) {
-    return {nullptr, getErrorString()};
-  }
-
-  if (runOptimizationPasses)
-    runOptimizationPasses(*M);
-
   auto opts = defaultBytecodeGenerationOptions;
   opts.format = compileFlags.format;
   opts.optimizationEnabled = !!runOptimizationPasses;
   opts.staticBuiltinsEnabled =
       context->getOptimizationSettings().staticBuiltins;
   opts.verifyIR = compileFlags.verifyIR;
+
+  ESTree::ProgramNode *program = parsed.getValue();
+  const bool tryDirect = compileFlags.directBCGen && !runOptimizationPasses &&
+      !compileFlags.requireSingleFunction &&
+      !program->getSemInfo()->hasDirectBCUnsupported &&
+      isDirectBCFunctionSupported(program);
+
+  if (tryDirect) {
+    FileAndSourceMapIdCache debugIdCache{};
+    std::shared_ptr<Module> fallbackMod{};
+    auto BM = generateBytecodeModuleDirect(
+        context,
+        *semCtx,
+        program,
+        topLevelFunctionName,
+        opts,
+        debugIdCache,
+        &fallbackMod);
+    if (context->getSourceErrorManager().getErrorCount() > 0) {
+      return {nullptr, getErrorString()};
+    }
+    if (BM) {
+      bool keepCompilationData =
+          context->getDebugInfoSetting() == DebugInfoSetting::ALL ||
+          context->isLazyCompilation();
+      auto result = createFromBytecodeModule(
+          std::move(BM),
+          CompilationData{
+              opts,
+              keepCompilationData ? fallbackMod : nullptr,
+              keepCompilationData ? semCtx : nullptr,
+              keepCompilationData ? context : nullptr,
+              keepCompilationData ? program->getSourceRange() : SMRange{}});
+      if (keepCompilationData) {
+        result->getFileAndSourceMapIdCache() = std::move(debugIdCache);
+      }
+      return {std::move(result), std::string{}};
+    }
+  }
+
+  auto M = std::make_shared<Module>(context);
+  hermes::generateIRFromESTree(M.get(), *semCtx, program, topLevelFunctionName);
+  if (context->getSourceErrorManager().getErrorCount() > 0) {
+    return {nullptr, getErrorString()};
+  }
+
+  if (runOptimizationPasses)
+    runOptimizationPasses(*M);
 
   auto BM =
       hbc::generateBytecodeModule(M.get(), M->getTopLevelFunction(), opts);
@@ -261,7 +300,10 @@ BCProviderFromSrc::create(
       CompilationData{
           opts,
           keepCompilationData ? M : nullptr,
-          keepCompilationData ? semCtx : nullptr});
+          keepCompilationData ? semCtx : nullptr,
+          keepCompilationData ? (M ? M->shareContext() : context) : nullptr,
+          keepCompilationData ? parsed.getValue()->getSourceRange()
+                              : SMRange{}});
   if (compileFlags.requireSingleFunction &&
       !isSingleFunctionExpression(parsed.getValue())) {
     return {nullptr, "Invalid function expression"};

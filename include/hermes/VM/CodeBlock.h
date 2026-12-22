@@ -266,19 +266,25 @@ class CodeBlock final : private llvh::TrailingObjects<
   /// \return a vector representing the number of Variables for each depth
   ///   of the VariableScope chain, starting from \p
   ///   lexicalScopeIdxInParentFunction.
+  /// \param directScopeID the physical DirectScopeID for DirectBCGen functions
+  ///   (0 for IR-compiled functions).
   std::vector<uint32_t> getVariableCounts(
-      uint32_t lexicalScopeIdxInParentFunction) const;
+      uint32_t lexicalScopeIdxInParentFunction,
+      uint32_t directScopeID) const;
 
   /// \param depth the depth of the VariableScope to lookup, 0 is the
   ///   the current CodeBlock.
   /// \param variableIndex the index of the Variable in the VariableScope.
   /// \param lexicalScopeIdxInParentFunction the lexical scope idx to start the
   ///   search at.
-  ///   \return a tuple of <var name, env depth, slot in env>.
+  /// \param directScopeID the physical DirectScopeID for DirectBCGen functions
+  ///   (0 for IR-compiled functions).
+  /// \return a tuple of <var name, env depth, slot in env>.
   hbc::VariableInfoAtDepth getVariableInfoAtDepth(
       uint32_t depth,
       uint32_t variableIndex,
-      uint32_t lexicalScopeIdxInParentFunction) const;
+      uint32_t lexicalScopeIdxInParentFunction,
+      uint32_t directScopeID) const;
 
 #if HERMESVM_JIT
   /// \return true if JIT is disabled for this function.

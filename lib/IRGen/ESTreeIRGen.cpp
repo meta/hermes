@@ -226,12 +226,18 @@ void ESTreeIRGen::doIt(llvh::StringRef topLevelFunctionName) {
   drainCompilationQueue();
 }
 
-Function *ESTreeIRGen::doItInScope(EvalCompilationDataInst *evalDataInst) {
+Function *ESTreeIRGen::doItInScope(
+    EvalCompilationDataInst *evalDataInst,
+    VariableScope *bridgedStoppedVarScope) {
   LLVM_DEBUG(llvh::dbgs() << "Processing program in scope.\n");
-  sema::LexicalScope *lexScope = semCtx_.getParentLexicalScope();
-  assert(lexScope && "SemCtx parent lexical scope cannot be null");
-  VariableScope *varScope = getLexicalScopeData(lexScope);
-  assert(varScope && "eval IRGen cannot have null variable scope");
+  VariableScope *varScope = bridgedStoppedVarScope;
+  if (!varScope) {
+    sema::LexicalScope *lexScope = semCtx_.getParentLexicalScope();
+    assert(lexScope && "SemCtx parent lexical scope cannot be null");
+    varScope = getLexicalScopeData(lexScope);
+    assert(varScope && "eval IRGen cannot have null variable scope");
+  }
+  curBridgeParentVarScope_ = varScope;
 
   ESTree::ProgramNode *Program;
 
@@ -272,6 +278,7 @@ Function *ESTreeIRGen::doItInScope(EvalCompilationDataInst *evalDataInst) {
   FunctionContext mainFunctionContext{this, newFunc, Program->getSemInfo()};
   curFunction()->capturedState.newTarget = evalDataInst->getCapturedNewTarget();
   curFunction()->capturedState.thisVal = evalDataInst->getCapturedThis();
+  curFunction()->capturedState.arguments = evalDataInst->getCapturedArguments();
   curFunction()->capturedState.homeObject = evalDataInst->getHomeObject();
 
   // If there was class context, restore it.
@@ -284,7 +291,8 @@ Function *ESTreeIRGen::doItInScope(EvalCompilationDataInst *evalDataInst) {
   emitFunctionPrologue(
       Program,
       Builder.createBasicBlock(newFunc),
-      InitES5CaptureState::Yes,
+      defKind == Function::DefinitionKind::ES6Arrow ? InitES5CaptureState::No
+                                                    : InitES5CaptureState::Yes,
       DoEmitDeclarations::Yes,
       varScope);
 
@@ -333,9 +341,31 @@ void ESTreeIRGen::doCJSModule(
       segmentID, id, Builder.createIdentifier(filename), newFunc);
 }
 
-Function *ESTreeIRGen::doLazyFunction(Function *lazyFunc) {
+Function *ESTreeIRGen::doLazyFunction(
+    Function *lazyFunc,
+    llvh::SmallVectorImpl<Function *> *outCreatedFuncs) {
+  llvh::SmallPtrSet<Function *, 16> existingFuncs{};
+  if (outCreatedFuncs) {
+    for (Function &F : *Mod) {
+      existingFuncs.insert(&F);
+    }
+  }
+  auto enrollCreatedFuncs = llvh::make_scope_exit([&]() {
+    if (!outCreatedFuncs)
+      return;
+    for (Function &F : *Mod) {
+      if (!existingFuncs.count(&F)) {
+        outCreatedFuncs->push_back(&F);
+      }
+    }
+  });
+
   LazyCompilationDataInst *lazyDataInst =
       lazyFunc->getLazyCompilationDataInst();
+  VariableScope *parentVarScope = lazyDataInst->getParentVarScope();
+  // Seed curBridgeParentVarScope_ BEFORE emitLazyGlobalDeclarations() or any
+  // outer declaration lookup so bridged Direct ancestors resolve cleanly.
+  curBridgeParentVarScope_ = parentVarScope;
 
   // Create a top level FunctionContext that will never be executed, because:
   // 1. IRGen assumes the first function always has global scope
@@ -346,8 +376,6 @@ Function *ESTreeIRGen::doLazyFunction(Function *lazyFunc) {
   emitLazyGlobalDeclarations(semCtx_.getGlobalScope());
 
   auto *node = cast<ESTree::FunctionLikeNode>(Root);
-
-  VariableScope *parentVarScope = lazyDataInst->getParentVarScope();
 
   auto *homeObj = lazyDataInst->getHomeObject();
   CapturedState capturedState{
@@ -408,6 +436,10 @@ Function *ESTreeIRGen::doLazyFunction(Function *lazyFunc) {
                                           homeObj);
   }
 
+  if (lazyFunc->getSourceRange().isValid()) {
+    compiledFunc->setSourceRange(lazyFunc->getSourceRange());
+  }
+
   drainCompilationQueue();
 
   // The lazyFunc will be destroyed when the BytecodeFunction
@@ -425,6 +457,104 @@ Function *ESTreeIRGen::doLazyFunction(Function *lazyFunc) {
   // Therefore, it is necessary to clear promotedDecls when freeing the
   // AST in order to avoid dangling pointers.
   semCtx_.clearPromotedDecls();
+  return compiledFunc;
+}
+
+Function *ESTreeIRGen::doDirectFallbackFunction(
+    Identifier originalName,
+    VariableScope *bridgedParentVarScope,
+    const DirectFallbackCapturedState &capturedState,
+    llvh::SmallVectorImpl<Function *> *outCreatedFuncs,
+    ESTree::Node *parentNode,
+    SMRange overrideSourceRange) {
+  // Ensure the dummy top-level function and DirectBridgeCache exist on Mod
+  // BEFORE snapshotting FunctionList or calling emitLazyGlobalDeclarations().
+  Function *topLevelFunction = Mod->getOrCreateDirectDummyTopLevel();
+  Mod->getOrCreateDirectBridgeCache();
+
+  llvh::SmallPtrSet<Function *, 16> existingFuncs{};
+  if (outCreatedFuncs) {
+    for (Function &F : *Mod) {
+      existingFuncs.insert(&F);
+    }
+  }
+  auto enrollCreatedFuncs = llvh::make_scope_exit([&]() {
+    if (!outCreatedFuncs)
+      return;
+    for (Function &F : *Mod) {
+      if (!existingFuncs.count(&F)) {
+        outCreatedFuncs->push_back(&F);
+      }
+    }
+  });
+
+  // Seed curBridgeParentVarScope_ BEFORE emitLazyGlobalDeclarations().
+  curBridgeParentVarScope_ = bridgedParentVarScope;
+
+  FunctionContext topLevelFunctionContext{this, topLevelFunction, nullptr};
+  emitLazyGlobalDeclarations(semCtx_.getGlobalScope());
+
+  auto *node = cast<ESTree::FunctionLikeNode>(Root);
+
+  CapturedState irCaptured{
+      capturedState.thisVal,
+      capturedState.newTarget ? capturedState.newTarget
+                              : Builder.getLiteralUndefined(),
+      capturedState.arguments,
+      capturedState.homeObject};
+
+  if (capturedState.clsConstructor) {
+    curFunction()->legacyClassContext = std::make_shared<LegacyClassContext>(
+        capturedState.clsConstructor, capturedState.clsInstElemInitFunc);
+  }
+  auto freeClsCtx = llvh::make_scope_exit([this]() {
+    if (curFunction()->legacyClassContext)
+      curFunction()->legacyClassContext.reset();
+  });
+
+  Function *compiledFunc = nullptr;
+  if (auto *arrow = llvh::dyn_cast<ESTree::ArrowFunctionExpressionNode>(Root)) {
+    if (arrow->_async) {
+      compiledFunc = genAsyncFunction(
+          originalName, arrow, bridgedParentVarScope, irCaptured, parentNode);
+    } else {
+      compiledFunc = genCapturingFunction(
+          originalName,
+          arrow,
+          bridgedParentVarScope,
+          irCaptured,
+          Function::DefinitionKind::ES6Arrow,
+          parentNode);
+    }
+  } else if (ESTree::isAsync(node)) {
+    compiledFunc = genAsyncFunction(
+        originalName, node, bridgedParentVarScope, irCaptured, parentNode);
+  } else if (ESTree::isGenerator(node)) {
+    compiledFunc = genGeneratorFunction(
+        originalName,
+        node,
+        bridgedParentVarScope,
+        capturedState.homeObject,
+        parentNode);
+  } else {
+    Function::DefinitionKind defKind = node->isMethodDefinition
+        ? Function::DefinitionKind::ES6Method
+        : Function::DefinitionKind::ES5Function;
+    compiledFunc = genBasicFunction(
+        originalName,
+        node,
+        bridgedParentVarScope,
+        /* superClassNode */ nullptr,
+        defKind,
+        capturedState.homeObject,
+        parentNode);
+  }
+
+  if (overrideSourceRange.isValid() && compiledFunc) {
+    compiledFunc->setSourceRange(overrideSourceRange);
+  }
+
+  drainCompilationQueue();
   return compiledFunc;
 }
 

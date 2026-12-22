@@ -245,11 +245,14 @@ void LowerToStateMachine::setupScopes() {
   // Create a new scope in the outer function to store our variables into. This
   // means we must change the operand to the CreateGeneratorInst with this new
   // scope.
-  auto *existingScopeOperand = llvh::cast<BaseScopeInst>(CGI_->getScope());
-  auto *newVarScope =
-      builder_.createVariableScope(existingScopeOperand->getVariableScope());
-  auto *newScope =
-      builder_.createCreateScopeInst(newVarScope, existingScopeOperand);
+  auto *existingScopeOperand = llvh::dyn_cast<BaseScopeInst>(CGI_->getScope());
+  VariableScope *parentVarScope =
+      existingScopeOperand ? existingScopeOperand->getVariableScope() : nullptr;
+  Value *parentScopeVal = existingScopeOperand
+      ? static_cast<Value *>(existingScopeOperand)
+      : static_cast<Value *>(builder_.getEmptySentinel());
+  auto *newVarScope = builder_.createVariableScope(parentVarScope);
+  auto *newScope = builder_.createCreateScopeInst(newVarScope, parentScopeVal);
   CGI_->setOperand(newScope, CreateGeneratorInst::ScopeIdx);
   CGI_->setVarScope(newVarScope);
   newOuterScope_ = newScope;

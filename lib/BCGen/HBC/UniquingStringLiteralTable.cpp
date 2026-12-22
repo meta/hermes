@@ -51,6 +51,12 @@ std::vector<StringKind::Entry> StringLiteralTable::getStringKinds(
 }
 
 void StringLiteralTable::addString(llvh::StringRef str, bool isIdentifier) {
+  (void)addStringAndGetID(str, isIdentifier);
+}
+
+uint32_t StringLiteralTable::addStringAndGetID(
+    llvh::StringRef str,
+    bool isIdentifier) {
   assert(stringsKeys_.size() == isIdentifier_.size());
 
   // Need to do a lookup and then an insertion, because the StringRef will point
@@ -64,18 +70,17 @@ void StringLiteralTable::addString(llvh::StringRef str, bool isIdentifier) {
     isIdentifier_.push_back(isIdentifier);
     numIdentifierRefs_.push_back(1);
     assert(isIdentifier_[newIdx] == isIdentifier && "isIdentifier_ wrong");
-    return;
+    return static_cast<uint32_t>(newIdx);
   }
 
   // String already exists.
+  uint32_t id = static_cast<uint32_t>(it->second);
 
   if (!isIdentifier) {
     // If we're not inserting an identifier, no extra information to record.
     // Done.
-    return;
+    return id;
   }
-
-  uint32_t id = it->second;
 
   // DO NOT update isIdentifier for existing strings.
   // In lazy compilation, we must add a new string to the mapping and update the
@@ -96,7 +101,7 @@ void StringLiteralTable::addString(llvh::StringRef str, bool isIdentifier) {
         ++numIdentifierRefs_[id - existingStrings];
       }
     }
-    return;
+    return id;
   }
 
   // Now, we're inserting an identifier, and the string is not marked as an
@@ -115,17 +120,17 @@ void StringLiteralTable::addString(llvh::StringRef str, bool isIdentifier) {
     numIdentifierRefs_.push_back(1);
     // Update strings_ to have the new ID.
     it->second = newIdx;
-  } else {
-    // The string is not in the storage, so we can just update isIdentifier_.
-    isIdentifier_[id] = true;
-    if (id >= existingStrings) {
-      // We only track the frequency of new strings, so the ID needs to be
-      // translated.
-      if (numIdentifierRefs_[id - existingStrings] != UINT32_MAX) {
-        ++numIdentifierRefs_[id - existingStrings];
-      }
-    }
+    return static_cast<uint32_t>(newIdx);
   }
+
+  // The string is not in the storage, so we can just update isIdentifier_.
+  isIdentifier_[id] = true;
+  // We only track the frequency of new strings, so the ID needs to be
+  // translated.
+  if (numIdentifierRefs_[id - existingStrings] != UINT32_MAX) {
+    ++numIdentifierRefs_[id - existingStrings];
+  }
+  return id;
 }
 
 void StringLiteralTable::tryEnsure8BitStringIDForIdentifier(
@@ -338,6 +343,7 @@ void StringLiteralTable::appendStorageLazy() {
   }
 
   assert(storage_.count() == stringsKeys_.size() && "must map all strings");
+  numIdentifierRefs_.clear();
 }
 
 } // namespace hbc

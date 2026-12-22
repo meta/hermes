@@ -266,6 +266,7 @@ class SemanticResolver
   void visit(ESTree::MethodDefinitionNode *node, ESTree::Node *parent);
 
   void visit(ESTree::SuperNode *node, ESTree::Node *parent);
+  void visit(ESTree::ThisExpressionNode *node);
 
   void visit(ESTree::CallExpressionNode *node);
 
@@ -555,6 +556,9 @@ class FunctionContext {
   /// The most nested active loop or switch statement.
   ESTree::StatementNode *currentLoopOrSwitch{nullptr};
 
+  /// Current active loop nesting depth within this function.
+  uint32_t loopDepth{0};
+
   /// True if we are validating a formal parameter list.
   bool isFormalParams{false};
 
@@ -617,6 +621,11 @@ class FunctionContext {
   /// words not a real function.
   bool isGlobalScope() const {
     return this == resolver_.globalFunctionContext_;
+  }
+
+  /// \return the enclosing FunctionContext in the current parse unit, or null.
+  FunctionContext *prevContext() const {
+    return prevContext_;
   }
 
   /// \return the optional function name, or nullptr.

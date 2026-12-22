@@ -10,6 +10,7 @@
 #include "BytecodeGenerator.h"
 #include "hermes/BCGen/HBC/BytecodeFileFormat.h"
 #include "hermes/BCGen/HBC/DebugInfo.h"
+#include "hermes/BCGen/HBC/DirectMeta.h"
 #include "hermes/BCGen/HBC/HBC.h"
 #include "hermes/BCGen/HBC/HVMRegisterAllocator.h"
 #include "hermes/BCGen/MovElimination.h"
@@ -285,6 +286,12 @@ class HBCISel {
   /// buffer ID and file and source map IDs.
   FileAndSourceMapIdCache::value_type *lastFoundFileSourceMapId_ = nullptr;
 
+  /// Function ID in BytecodeModule (used when staging debug records into tx_).
+  uint32_t functionID_{0};
+
+  /// Optional DirectBatchTransaction for pre-publication debug staging.
+  DirectBatchTransaction *tx_{nullptr};
+
   /// Generate bytecode for the basic block \p BB with the knowledge that the
   /// next basic block that we'll generate after this block is \p next. If \p BB
   /// is the last basic block then \p next is null.
@@ -311,12 +318,16 @@ class HBCISel {
       BytecodeFunctionGenerator *BCFGen,
       HVMRegisterAllocator &RA,
       const BytecodeGenerationOptions &options,
-      FileAndSourceMapIdCache &debugIdCache)
+      FileAndSourceMapIdCache &debugIdCache,
+      uint32_t functionID = 0,
+      DirectBatchTransaction *tx = nullptr)
       : F_(F),
         BCFGen_(BCFGen),
         RA_(RA),
         bytecodeGenerationOptions_(options),
-        fileAndSourceMapIdCache_(debugIdCache) {
+        fileAndSourceMapIdCache_(debugIdCache),
+        functionID_(functionID),
+        tx_(tx) {
     protoIdent_ = F->getContext().getIdentifier("__proto__");
     prototypeIdent_ = F->getContext().getIdentifier("prototype");
   }
@@ -601,6 +612,54 @@ void HBCISel::addDebugSourceLocationInfo() {
       F_->getContext().getDebugInfoSetting() == DebugInfoSetting::SOURCE_MAP;
   bool needsScopingInfo =
       F_->getContext().getDebugInfoSetting() == DebugInfoSetting::ALL;
+
+  if (tx_) {
+    // Stage raw debug records into tx_ WITHOUT touching DebugInfoGenerator or
+    // FileAndSourceMapIdCache before batch commit.
+    DirectBatchTransaction::StagedFunctionDebugData staged{};
+    staged.funcID = functionID_;
+    bool hasDebugInfo = false;
+    for (auto &reloc : relocations_) {
+      if (reloc.type != Relocation::DebugInfo)
+        continue;
+
+      auto *inst = cast<Instruction>(reloc.pointer);
+      if (!inst->hasLocation() && !hasDebugInfo)
+        continue;
+
+      hasDebugInfo = true;
+      DirectBatchTransaction::StagedDebugLocation raw{};
+      raw.address = reloc.loc;
+      if (inst->hasLocation()) {
+        raw.loc = inst->getLocation();
+        raw.statement = needDebugStatementNo ? inst->getStatementIndex() : 0;
+      }
+
+      auto envID = inst->getEnvironmentID();
+      auto *lexScope = inst->getLexicalScope();
+      if (needsScopingInfo && envID != 0 && lexScope != nullptr) {
+        assert(
+            envID >= Instruction::kFirstScopeCreationIdIndex &&
+            "expected valid environment ID");
+        auto *implicitEnvOp = inst->getImplicitEnvOperand();
+        raw.scopingInfo = llvh::isa<Variable>(implicitEnvOp)
+            ? DebugScopingInfo::forSpilledSlot(
+                  llvh::cast<Variable>(implicitEnvOp)->getIndexInVariableList(),
+                  lexScope->idxInParentFunction)
+            : DebugScopingInfo::forRegister(
+                  encodeValue(llvh::cast<Instruction>(implicitEnvOp)),
+                  lexScope->idxInParentFunction);
+      }
+
+      staged.locations.push_back(std::move(raw));
+    }
+    if (hasDebugInfo) {
+      staged.startLoc = F_->getSourceRange().Start;
+      tx_->stagedDebugData.push_back(std::move(staged));
+    }
+    return;
+  }
+
   auto &manager = F_->getContext().getSourceErrorManager();
   IRBuilder builder(F_);
 
@@ -683,8 +742,9 @@ void HBCISel::addDebugSourceLocationInfo() {
 }
 
 void HBCISel::addDebugLexicalInfo() {
-  // Only emit if debug info is enabled.
-  if (F_->getContext().getDebugInfoSetting() != DebugInfoSetting::ALL)
+  // Only emit if debug info is enabled and not staging into a Direct batch
+  // transaction (which publishes debug info solely at commit).
+  if (tx_ || F_->getContext().getDebugInfoSetting() != DebugInfoSetting::ALL)
     return;
 
   // Set the lexical parent by finding the function in which a closure is
@@ -2781,8 +2841,10 @@ void runHBCISel(
     BytecodeFunctionGenerator *BCFGen,
     HVMRegisterAllocator &RA,
     const BytecodeGenerationOptions &options,
-    FileAndSourceMapIdCache &debugIdCache) {
-  HBCISel{F, BCFGen, RA, options, debugIdCache}.run();
+    FileAndSourceMapIdCache &debugIdCache,
+    uint32_t functionID,
+    DirectBatchTransaction *tx) {
+  HBCISel{F, BCFGen, RA, options, debugIdCache, functionID, tx}.run();
 }
 
 } // namespace hbc

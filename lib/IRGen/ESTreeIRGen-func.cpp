@@ -673,9 +673,12 @@ CreateGeneratorInst *ESTreeIRGen::emitCreateGenerator(
   innerFn->setIsFromAsyncFunction(ESTree::isAsync(functionNode));
 
   // The outer function does not create its own scope, so the inner function
-  // is a child of the parent's scope.
-  GetParentScopeInst *parentScopeInst = Builder.createGetParentScopeInst(
-      parentScope, curFunction()->function->getParentScopeParam());
+  // is a child of the parent's scope (or null when enclosed by a Direct
+  // function with no materialized environment).
+  GetParentScopeInst *parentScopeInst = parentScope
+      ? Builder.createGetParentScopeInst(
+            parentScope, curFunction()->function->getParentScopeParam())
+      : nullptr;
   // Create a generator object, which will store the arguments.
   return Builder.createCreateGeneratorInst(parentScopeInst, innerFn);
 }
@@ -1069,6 +1072,19 @@ void ESTreeIRGen::emitScopeDeclarations(sema::LexicalScope *scope) {
 }
 
 void ESTreeIRGen::emitLazyGlobalDeclarations(sema::LexicalScope *globalScope) {
+  if (DirectBridgeCache *cache = Mod->getDirectBridgeCache()) {
+    // Populate Mod's destination-owned globalProps without mutating shared
+    // decl->customData and preserving declaredness for Direct-declared globals.
+    for (auto *decl : llvh::reverse(globalScope->decls)) {
+      if (cache->globalProps.count(decl))
+        return;
+      bool declared = decl->kind == sema::Decl::Kind::GlobalProperty;
+      auto *prop = Builder.createGlobalObjectProperty(decl->name, declared);
+      cache->globalProps[decl] = prop;
+    }
+    return;
+  }
+
   // Iterate in reverse order because we want to emit the most recently declared
   // global vars.
   for (auto *decl : llvh::reverse(globalScope->decls)) {

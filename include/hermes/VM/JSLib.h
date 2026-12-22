@@ -57,6 +57,8 @@ std::unique_ptr<JSLibStorage> createJSLibStorage();
 /// single function.
 /// \p lexicalScopeIdxInParentFunction the lexical scope to perform the eval in.
 /// None if performing a non-direct eval.
+/// \p directScopeID the physical DirectScopeID for DirectBCGen functions
+/// (0 / kInvalidDirectScopeID for IR-compiled functions or global eval).
 /// \return the result of evaluation.
 CallResult<HermesValue> evalInEnvironment(
     Runtime &runtime,
@@ -67,7 +69,8 @@ CallResult<HermesValue> evalInEnvironment(
     Handle<> thisArg,
     Handle<> newTarget,
     bool singleFunction,
-    OptValue<uint32_t> lexicalScopeIdxInParentFunction);
+    OptValue<uint32_t> lexicalScopeIdxInParentFunction,
+    uint32_t directScopeID);
 
 /// If the target CJS module is not initialized, execute it.
 /// \param context the RequireContext to pass through the require.

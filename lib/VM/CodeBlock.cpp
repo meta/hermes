@@ -297,23 +297,27 @@ bool CodeBlock::coordsInLazyFunction(SMLoc loc, OptValue<SMLoc> end) const {
 }
 
 std::vector<uint32_t> CodeBlock::getVariableCounts(
-    uint32_t lexicalScopeIdxInParentFunction) const {
+    uint32_t lexicalScopeIdxInParentFunction,
+    uint32_t directScopeID) const {
   return hbc::getVariableCounts(
       runtimeModule_->getBytecode(),
       functionID_,
-      lexicalScopeIdxInParentFunction);
+      lexicalScopeIdxInParentFunction,
+      directScopeID);
 }
 
 hbc::VariableInfoAtDepth CodeBlock::getVariableInfoAtDepth(
     uint32_t depth,
     uint32_t variableIndex,
-    uint32_t lexicalScopeIdxInParentFunction) const {
+    uint32_t lexicalScopeIdxInParentFunction,
+    uint32_t directScopeID) const {
   return hbc::getVariableInfoAtDepth(
       runtimeModule_->getBytecode(),
       functionID_,
       depth,
       variableIndex,
-      lexicalScopeIdxInParentFunction);
+      lexicalScopeIdxInParentFunction,
+      directScopeID);
 }
 
 OptValue<uint32_t> CodeBlock::getFunctionSourceID() const {
