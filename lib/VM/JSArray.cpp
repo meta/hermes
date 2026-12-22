@@ -7,6 +7,7 @@
 
 #include "hermes/VM/JSArray.h"
 
+#include "hermes/Support/Conversions.h"
 #include "hermes/VM/BuildMetadata.h"
 #include "hermes/VM/Callable.h"
 #include "hermes/VM/Handle.h"
@@ -690,55 +691,134 @@ JSArray::create(Runtime &runtime, size_type capacity, size_type length) {
       runtime, runtime.arrayPrototype, runtime.classJSArray, capacity, length);
 }
 
+/// Raise the RangeError for a value which is not an array length.
+LLVM_ATTRIBUTE_NOINLINE
+static ExecutionStatus raiseInvalidArrayLength(Runtime &runtime) {
+  return runtime.raiseRangeError("Invalid array length");
+}
+
+/// \c JSArray::toArrayLength for a primitive \p value other than a number. This
+/// runs no JS.
+LLVM_ATTRIBUTE_ALWAYS_INLINE
+static inline CallResult<uint32_t> primitiveToArrayLength(
+    Runtime &runtime,
+    Handle<> value) {
+  assert(!value->isObject() && !value->isNumber() && "unexpected value");
+  auto res = toNumber_RJS(runtime, value);
+  if (LLVM_UNLIKELY(res == ExecutionStatus::EXCEPTION))
+    return ExecutionStatus::EXCEPTION;
+  uint32_t length;
+  if (LLVM_UNLIKELY(!JSArray::numberToArrayLength(res->getNumber(), length)))
+    return raiseInvalidArrayLength(runtime);
+  return length;
+}
+
+/// \c JSArray::toArrayLength for an object \p value.
+LLVM_ATTRIBUTE_ALWAYS_INLINE
+static inline CallResult<uint32_t> objectToArrayLength(
+    Runtime &runtime,
+    Handle<> value) {
+  assert(value->isObject() && "value must be an object");
+  // According to the spec, toNumber() has to be called twice.
+  // https://tc39.es/ecma262/multipage/ordinary-and-exotic-objects-behaviours.html#sec-arraysetlength
+  // There is a note that says:
+  // "In steps 3 and 4, if Desc.[[Value]] is an object then its valueOf method
+  // is called twice. This is legacy behaviour that was specified with this
+  // effect starting with the 2nd Edition of this specification."
+  auto res = toNumber_RJS(runtime, value);
+  if (LLVM_UNLIKELY(res == ExecutionStatus::EXCEPTION))
+    return ExecutionStatus::EXCEPTION;
+  // The second number can be different, so this must be ToUint32 even if the
+  // first one is out of range.
+  const uint32_t length = truncateToUInt32(res->getNumber());
+  res = toNumber_RJS(runtime, value);
+  if (LLVM_UNLIKELY(res == ExecutionStatus::EXCEPTION))
+    return ExecutionStatus::EXCEPTION;
+  if (LLVM_UNLIKELY(length != res->getNumber()))
+    return raiseInvalidArrayLength(runtime);
+  return length;
+}
+
+CallResult<uint32_t> JSArray::toArrayLength(Runtime &runtime, Handle<> value) {
+  if (value->isObject())
+    return objectToArrayLength(runtime, value);
+  if (value->isNumber()) {
+#ifndef NDEBUG
+    uint32_t length;
+    assert(
+        !numberToArrayLength(value->getNumber(), length) &&
+        "the value must not be an array length already");
+#endif
+    return raiseInvalidArrayLength(runtime);
+  }
+  return primitiveToArrayLength(runtime, value);
+}
+
 CallResult<bool> JSArray::setLength(
     Handle<JSArray> selfHandle,
     Runtime &runtime,
     Handle<> newLength,
     PropOpFlags opFlags) {
-  // About the truncation of double to uint32: in theory this produces UB,
-  // however in practice it is well-defined.
-  // Regardless of what happens in the conversion, 'ulen' can never compare
-  // equal to 'd' unless 'd' is really an uint32 number, in which case the
-  // conversion would have succeeded.
-  // The only way this could fail is if the conversion throws an exception or
-  // aborts the application, which is not the case on any platform we are
-  // targeting.
-
-  uint32_t ulen;
-  double d;
   if (LLVM_LIKELY(newLength->isNumber())) {
-    d = newLength->getNumber();
-    ulen = _sh_tryfast_f64_to_u32_cvt(d);
-  } else {
-    // According to the spec, toNumber() has to be called twice.
-    // https://tc39.es/ecma262/multipage/ordinary-and-exotic-objects-behaviours.html#sec-arraysetlength
-    // There is a note that says:
-    // "In steps 3 and 4, if Desc.[[Value]] is an object then its valueOf method
-    // is called twice. This is legacy behaviour that was specified with this
-    // effect starting with the 2nd Edition of this specification."
-    auto res = toNumber_RJS(runtime, newLength);
-    if (LLVM_UNLIKELY(res == ExecutionStatus::EXCEPTION))
-      return ExecutionStatus::EXCEPTION;
-    d = res->getNumber();
-    ulen = _sh_tryfast_f64_to_u32_cvt(d);
-    // If it is a string, no need to convert again, since it is pretty
-    // expensive. Other types are not so important, since their conversions are
-    // either fast (bool) or slow (object).
-    // We could do the inverse check here - for object - but that is more risky,
-    // since calling toNumber() twice is always correct, but calling it once
-    // might be incorrect.
-    if (!newLength->isString()) {
-      res = toNumber_RJS(runtime, newLength);
-      if (LLVM_UNLIKELY(res == ExecutionStatus::EXCEPTION))
-        return ExecutionStatus::EXCEPTION;
-      d = res->getNumber();
+    uint32_t length;
+    if (LLVM_UNLIKELY(!numberToArrayLength(newLength->getNumber(), length)))
+      return raiseInvalidArrayLength(runtime);
+    return setLength(selfHandle, runtime, length, opFlags);
+  }
+  return newLength->isObject()
+      ? setLengthToObject(selfHandle, runtime, newLength, opFlags)
+      : setLengthToPrimitive(selfHandle, runtime, newLength, opFlags);
+}
+
+CallResult<bool> JSArray::setLengthToPrimitive(
+    Handle<JSArray> selfHandle,
+    Runtime &runtime,
+    Handle<> newLength,
+    PropOpFlags opFlags) {
+  auto lengthRes = primitiveToArrayLength(runtime, newLength);
+  if (LLVM_UNLIKELY(lengthRes == ExecutionStatus::EXCEPTION))
+    return ExecutionStatus::EXCEPTION;
+  return setLength(selfHandle, runtime, *lengthRes, opFlags);
+}
+
+CallResult<bool> JSArray::setLengthToObject(
+    Handle<JSArray> selfHandle,
+    Runtime &runtime,
+    Handle<> newLength,
+    PropOpFlags opFlags) {
+  struct : public Locals {
+    PinnedValue<HiddenClass> clazz;
+    PinnedValue<> length;
+  } lv;
+  LocalsRAII lraii{runtime, &lv};
+  lv.clazz = selfHandle->getClass(runtime);
+
+  auto lengthRes = objectToArrayLength(runtime, newLength);
+  if (LLVM_UNLIKELY(lengthRes == ExecutionStatus::EXCEPTION))
+    return ExecutionStatus::EXCEPTION;
+
+  // The conversion may have run JS which made `length` read-only. That changes
+  // the class of the array, unless the class is a dictionary that is not
+  // cacheable, which is updated in place.
+  // (updatePropertyFlagsWithoutTransitions() updates any dictionary in place,
+  // but it only freezes builtins, never the length of an array.)
+  if (LLVM_UNLIKELY(
+          selfHandle->getClass(runtime) != *lv.clazz ||
+          lv.clazz->isDictionaryNoCache())) {
+    const auto name = Predefined::getSymbolID(Predefined::length);
+    NamedPropertyDescriptor desc;
+    bool found = getOwnNamedDescriptor(selfHandle, runtime, name, desc);
+    (void)found;
+    assert(found && "an array always has a length");
+    if (LLVM_UNLIKELY(!desc.flags.writable)) {
+      DefinePropertyFlags dpFlags{};
+      dpFlags.setValue = 1;
+      lv.length = HermesValue::encodeTrustedNumberValue(*lengthRes);
+      return defineOwnProperty(
+          selfHandle, runtime, name, dpFlags, lv.length, opFlags);
     }
   }
-
-  if (ulen != d)
-    return runtime.raiseRangeError("Invalid array length");
-
-  return setLength(selfHandle, runtime, ulen, opFlags);
+  return setLength(selfHandle, runtime, *lengthRes, opFlags);
 }
 
 CallResult<bool> JSArray::setLength(
@@ -750,8 +830,7 @@ CallResult<bool> JSArray::setLength(
   const auto currentLength = getLength(*selfHandle, runtime);
   if (LLVM_LIKELY(newLength >= currentLength)) {
     auto shv = SmallHermesValue::encodeNumberValue(newLength, runtime);
-    // The caller must have already checked that the length property is
-    // writable, so we can just write directly to it.
+    // The caller has validated the update, so write directly to the property.
     putLengthUnsafe(*selfHandle, runtime, shv);
     return true;
   }

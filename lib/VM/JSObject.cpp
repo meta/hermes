@@ -3814,6 +3814,22 @@ CallResult<bool> JSObject::updateOwnProperty(
     const DefinePropertyFlags dpFlags,
     Handle<> valueOrAccessor,
     PropOpFlags opFlags) {
+  // A new value for an array's `length` is converted before it is validated.
+  if (LLVM_UNLIKELY(desc.flags.internalSetter) && dpFlags.setValue) {
+    assert(
+        vmisa<JSArray>(selfHandle.get()) &&
+        name == Predefined::getSymbolID(Predefined::length) &&
+        "only an array's length has an internal setter");
+    return arraySetLength(
+        Handle<JSArray>::vmcast(selfHandle),
+        runtime,
+        propertyPos,
+        desc,
+        dpFlags,
+        valueOrAccessor,
+        opFlags);
+  }
+
   auto updateStatus = checkPropertyUpdate(
       runtime,
       desc.flags,
@@ -3842,26 +3858,14 @@ CallResult<bool> JSObject::updateOwnProperty(
       updateStatus->first == PropertyUpdateStatus::needSet &&
       "unexpected PropertyUpdateStatus");
 
-  if (dpFlags.setValue) {
-    if (LLVM_LIKELY(!desc.flags.internalSetter)) {
-      auto shv = SmallHermesValue::encodeHermesValue(*valueOrAccessor, runtime);
-      setNamedSlotValueUnsafe(selfHandle.get(), runtime, desc, shv);
-    } else {
-      return internalSetter(
-          selfHandle, runtime, name, desc, valueOrAccessor, opFlags);
-    }
-  } else if (dpFlags.isAccessor()) {
-    auto shv = SmallHermesValue::encodeHermesValue(*valueOrAccessor, runtime);
-    setNamedSlotValueUnsafe(selfHandle.get(), runtime, desc, shv);
-  } else {
-    // If checkPropertyUpdate() returned needSet, but there is no value or
-    // accessor, clear the value.
-    setNamedSlotValueUnsafe(
-        selfHandle.get(),
-        runtime,
-        desc,
-        SmallHermesValue::encodeUndefinedValue());
-  }
+  // checkPropertyUpdate() can return needSet without a value or accessor, to
+  // clear the value. valueOrAccessor is undefined then.
+  assert(
+      (dpFlags.setValue || dpFlags.isAccessor() ||
+       valueOrAccessor->isUndefined()) &&
+      "the value must be undefined if there is none");
+  auto shv = SmallHermesValue::encodeHermesValue(*valueOrAccessor, runtime);
+  setNamedSlotValueUnsafe(selfHandle.get(), runtime, desc, shv);
 
   return true;
 }
@@ -3885,6 +3889,67 @@ static inline PropertyFlags givenAttributeValues(DefinePropertyFlags dpFlags) {
   values.configurable = dpFlags.configurable;
   values._flags &= givenAttributes(dpFlags)._flags;
   return values;
+}
+
+CallResult<bool> JSObject::arraySetLength(
+    Handle<JSArray> selfHandle,
+    Runtime &runtime,
+    HiddenClass::PropertyPos pos,
+    NamedPropertyDescriptor desc,
+    DefinePropertyFlags dpFlags,
+    Handle<> value,
+    PropOpFlags opFlags) {
+  assert(dpFlags.setValue && "the descriptor must have a [[Value]]");
+  assert(!opFlags.getInternalForce() && "length is not an internal property");
+
+  uint32_t newLength;
+  if (LLVM_UNLIKELY(
+          !value->isNumber() ||
+          !JSArray::numberToArrayLength(value->getNumber(), newLength))) {
+    auto lengthRes = JSArray::toArrayLength(runtime, value);
+    if (LLVM_UNLIKELY(lengthRes == ExecutionStatus::EXCEPTION))
+      return ExecutionStatus::EXCEPTION;
+    newLength = *lengthRes;
+    // The conversion may have run JS, which can change `length`, or allocated,
+    // which can drop the property map that pos refers to. So look `length` up
+    // again.
+    auto newPos = findProperty(
+        selfHandle, runtime, Predefined::getSymbolID(Predefined::length), desc);
+    assert(newPos && "an array always has a length");
+    pos = *newPos;
+  }
+
+  assert(
+      !desc.flags.enumerable && !desc.flags.configurable &&
+      !desc.flags.accessor && "unexpected flags of an array's length");
+  const PropertyFlags values = givenAttributeValues(dpFlags);
+
+  // `length` is neither enumerable nor configurable, and that cannot change.
+  // While it is writable, any other update is valid.
+  if (LLVM_LIKELY(
+          desc.flags.writable && !values.enumerable && !values.configurable)) {
+    if (dpFlags.setWritable && !dpFlags.writable) {
+      desc.flags.writable = 0;
+      JSObject::replaceClass(
+          selfHandle, runtime, [&](Handle<HiddenClass> clazz) {
+            return HiddenClass::updateProperty(clazz, runtime, pos, desc.flags);
+          });
+    }
+    return JSArray::setLength(selfHandle, runtime, newLength, opFlags);
+  }
+
+  // Otherwise the update is valid only if it does not change anything.
+  if (values.enumerable || values.configurable || values.writable) {
+    if (opFlags.getThrowOnError())
+      return runtime.raiseTypeError("property is not configurable");
+    return false;
+  }
+  if (newLength != JSArray::getLength(*selfHandle, runtime)) {
+    if (opFlags.getThrowOnError())
+      return runtime.raiseTypeError("property is not writable");
+    return false;
+  }
+  return true;
 }
 
 CallResult<std::pair<JSObject::PropertyUpdateStatus, PropertyFlags>>

@@ -1608,6 +1608,8 @@ class JSObject : public GCCell {
       Handle<HiddenClass> resultClazz);
 
   /// ES5.1 8.12.9.
+  /// \pre If \p dpFlags gives neither a value nor an accessor,
+  ///   \p valueOrAccessor is undefined.
   static CallResult<bool> updateOwnProperty(
       Handle<JSObject> selfHandle,
       Runtime &runtime,
@@ -1616,6 +1618,31 @@ class JSObject : public GCCell {
       NamedPropertyDescriptor desc,
       DefinePropertyFlags dpFlags,
       Handle<> valueOrAccessor,
+      PropOpFlags opFlags);
+
+  /// ES2025 10.4.2.4 ArraySetLength, for a descriptor with a [[Value]]: define
+  /// the `length` of \p selfHandle with the fields in \p dpFlags and the value
+  /// \p value.
+  /// Converting \p value may run JS, so it is done first, and the update is
+  /// validated against `length` as it is after the conversion.
+  /// A requested `writable: false` is applied before a shrink, where the spec
+  /// applies it after. No JS runs in between, and a blocked shrink leaves
+  /// `length` non-writable in the spec too (step 17.b), so the difference
+  /// cannot be observed.
+  /// \param pos the position of `length`, before the conversion.
+  /// \param desc the descriptor of `length`, before the conversion.
+  /// \pre dpFlags.setValue is set.
+  /// \return true on success. False if the update is invalid, or if a
+  ///   non-deletable element stopped a shrink, leaving `length` just above it;
+  ///   both are a TypeError instead if \p opFlags has ThrowOnError. An
+  ///   exception if \p value does not convert to an array length.
+  static CallResult<bool> arraySetLength(
+      Handle<JSArray> selfHandle,
+      Runtime &runtime,
+      HiddenClass::PropertyPos pos,
+      NamedPropertyDescriptor desc,
+      DefinePropertyFlags dpFlags,
+      Handle<> value,
       PropOpFlags opFlags);
 
   /// The result of \c checkPropertyUpdate.
@@ -1664,6 +1691,8 @@ class JSObject : public GCCell {
   /// set. It is invoked instead of updating the actual property value. The
   /// handler can update the property value by calling \c setNamedSlotValue() if
   /// it didn't manipulate the property storage.
+  /// \pre The caller has checked that the property of \p selfHandle is
+  ///   writable, and no JS has run since.
   /// \returns a result logically equivalent to the result of \c putNamed().
   static CallResult<bool> internalSetter(
       Handle<JSObject> selfHandle,

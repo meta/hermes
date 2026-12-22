@@ -8,6 +8,7 @@
 #ifndef HERMES_VM_JSARRAY_H
 #define HERMES_VM_JSARRAY_H
 
+#include "hermes/Support/sh_tryfast_fp_cvt.h"
 #include "hermes/VM/IterationKind.h"
 #include "hermes/VM/JSObject.h"
 
@@ -354,6 +355,17 @@ class JSArray final : public ArrayImpl {
         GC::maxYoungGenAllocationSize() - heapAlignSize(cellSize<JSArray>()));
   }
 
+  /// ES2025 10.4.2.4 ArraySetLength steps 3-5 for a number: convert \p number
+  /// to an array length. The spec converts the value to a number twice, and
+  /// throws a RangeError if ToUint32 of the first number is not equal to the
+  /// second. For a primitive the two are the same number, so it is enough to
+  /// check that this number is a uint32.
+  /// \param[out] length the array length, on success.
+  /// \return true on success, false if \p number is not an array length.
+  static bool numberToArrayLength(double number, uint32_t &length) {
+    return sh_tryfast_f64_to_u32(number, length);
+  }
+
   static uint32_t getLength(const JSArray *self, PointerBase &pb) {
     return getDirectSlotValue<lengthPropIndex()>(self).getNumber(pb);
   }
@@ -427,27 +439,63 @@ class JSArray final : public ArrayImpl {
       NeedsBarrier needsBarrier)
       : ArrayImpl(runtime, *parent, *clazz, needsBarrier) {}
 
-  /// Write \p newLength directly to the length property of the array. The
-  /// caller must have already checked that the length is writable, and that the
-  /// end index does not need to be updated.
+  /// Write \p newLength directly to the length property of the array.
+  /// \pre The caller has validated the update against the descriptor of
+  ///   `length` as it is now, and may already have applied a requested
+  ///   `writable: false`; this does not check that `length` is writable. The
+  ///   end index does not need to be updated.
   static void
   putLengthUnsafe(JSArray *self, Runtime &runtime, SmallHermesValue newLength) {
     setDirectSlotValue<lengthPropIndex()>(self, newLength, runtime.getHeap());
   }
 
  private:
-  /// Update the JavaScript '.length' property, which also resizes the array.
-  /// The writability of the property \b MUST already have been checked.
-  /// If not sure, use \c putNamed().
+  /// ES2025 10.4.2.4 ArraySetLength steps 3-5: convert \p value to an array
+  /// length. Converting an object may run JS, and it is converted twice.
+  /// \pre \p value is not a number that \c numberToArrayLength accepts.
+  /// \return the length, or an exception: one thrown by a conversion, or a
+  ///   RangeError if \p value does not convert to an array length.
+  static CallResult<uint32_t> toArrayLength(Runtime &runtime, Handle<> value);
+
+  /// Assign \p newLength to the JavaScript '.length' property, which also
+  /// resizes the array: the [[DefineOwnProperty]] step of OrdinarySet.
+  /// \pre The caller has checked that `length` is writable, and no JS has run
+  ///   since. If not sure, use \c putNamed().
+  /// \return true on success. False if a sealed or non-configurable element
+  ///   stopped a shrink, or if converting an object made the update invalid;
+  ///   both are a TypeError instead if \p opFlags has ThrowOnError. An
+  ///   exception if \p newLength does not convert to an array length.
   static CallResult<bool> setLength(
       Handle<JSArray> selfHandle,
       Runtime &runtime,
       Handle<> newLength,
       PropOpFlags opFlags);
 
+  /// The slow path of \c setLength for a primitive other than a number.
+  /// Converting it runs no JS.
+  LLVM_ATTRIBUTE_NOINLINE static CallResult<bool> setLengthToPrimitive(
+      Handle<JSArray> selfHandle,
+      Runtime &runtime,
+      Handle<> newLength,
+      PropOpFlags opFlags);
+
+  /// The slow path of \c setLength for an object. Converting it may run JS, so
+  /// it is done first, and the update is validated against `length` as it is
+  /// after the conversion.
+  LLVM_ATTRIBUTE_NOINLINE static CallResult<bool> setLengthToObject(
+      Handle<JSArray> selfHandle,
+      Runtime &runtime,
+      Handle<> newLength,
+      PropOpFlags opFlags);
+
   /// Update the JavaScript '.length' property, which also resizes the array.
-  /// The writability of the property \b MUST already have been checked.
-  /// If not sure, use \c putNamed().
+  /// \pre The caller has validated the update against the descriptor of
+  ///   `length` as it is now, after any conversion of the new value, and may
+  ///   already have applied a requested `writable: false`. This function does
+  ///   not check that `length` is writable. If not sure, use \c putNamed().
+  /// \return true on success. False if a sealed or non-configurable element
+  ///   stopped a shrink, leaving `length` just above it; that is a TypeError
+  ///   instead if \p opFlags has ThrowOnError.
   static CallResult<bool> setLength(
       Handle<JSArray> selfHandle,
       Runtime &runtime,

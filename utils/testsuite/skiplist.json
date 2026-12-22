@@ -606,15 +606,11 @@
     },
     {
       "paths": [
-        "test262/test/built-ins/Array/length/define-own-prop-length-coercion-order-set.js",
-        "test262/test/built-ins/Array/length/define-own-prop-length-coercion-order.js",
-        "test262/test/built-ins/Array/length/define-own-prop-length-error.js",
-        "test262/test/built-ins/Array/length/define-own-prop-length-overflow-order.js",
         "test262/test/built-ins/Array/prototype/unshift/length-near-integer-limit.js",
         "test262/test/built-ins/Array/prototype/with/length-decreased-while-iterating.js",
         "test262/test/built-ins/Array/prototype/with/no-get-replaced-index.js"
       ],
-      "comment": "Array edge cases: length coercion ordering (defineProperty on length doesn't match spec error/coercion order), unshift near integer limit, and Array.prototype.with iteration edge cases."
+      "comment": "Array edge cases: unshift near integer limit, and Array.prototype.with iteration edge cases."
     },
     "test262/test/language/statements/for-in/12.6.4-2.js",
     "test262/test/language/statements/for-in/order-enumerable-shadowed.js",
