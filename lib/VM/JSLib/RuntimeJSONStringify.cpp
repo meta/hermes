@@ -692,12 +692,33 @@ void JSONStringifyer::operationQuote(StringView value) {
   }
 }
 
+/// Repeat the part of arrayFastPathCheck about the prototype chain of \p arr,
+/// after user code may have run.
+/// May allocate, when the parent epoch moved. Always inlined, because the usual
+/// case is cheaper than a call, and holes are marked as unlikely.
+/// \pre \p arr has class classJSArray, and its storage contains the \p len
+///   elements from index 0: the rest of arrayFastPathCheck.
+/// \return true if a hole of \p arr is a hole in its whole prototype chain.
+LLVM_ATTRIBUTE_ALWAYS_INLINE
+static inline bool
+holesAreNotInherited(Runtime &runtime, Handle<JSArray> arr, uint32_t len) {
+  if (LLVM_LIKELY(
+          runtime.arrayPrototype->getElemCount() == 0 &&
+          runtime.checkArrayFastPathParentEpoch())) {
+    // arrayFastPathCheck does not allocate here, because the epoch matches.
+    assert(
+        arrayFastPathCheck(runtime, arr, runtime.classJSArray, len) &&
+        "the inline checks must be equivalent to arrayFastPathCheck");
+    return true;
+  }
+  return arrayFastPathCheck(runtime, arr, runtime.classJSArray, len);
+}
+
 ExecutionStatus JSONStringifyer::operationJA() {
   struct : public Locals {
     PinnedValue<JSObject> arrayObject;
     // If arrayObject is a JSArray, this is populated.
     PinnedValue<JSArray> jsArray;
-    PinnedValue<HiddenClass> initClazz;
   } lv;
   LocalsRAII lraii(runtime_, &lv);
 
@@ -727,6 +748,22 @@ ExecutionStatus JSONStringifyer::operationJA() {
     indent();
   }
 
+  // Serialize the element at \p i as the spec says, with a [[Get]].
+  auto serializeWithGet = [this](uint64_t i) {
+    // JA.8.a.
+    lv_.operationStrHolder = vmcast<JSObject>(
+        lv_.stackValue->at(lv_.stackValue->size() - 1).getObject(runtime_));
+    auto status = operationStr(HermesValue::encodeTrustedNumberValue(i));
+    if (LLVM_UNLIKELY(status == ExecutionStatus::EXCEPTION)) {
+      return ExecutionStatus::EXCEPTION;
+    }
+    if (LLVM_UNLIKELY(!status.getValue())) {
+      // operationStr returns undefined, we need to replace with null.
+      appendToOutput(Predefined::getSymbolID(Predefined::null));
+    }
+    return ExecutionStatus::RETURNED;
+  };
+
   // Try a fast path for simple JSArrays with contiguous indexed storage.
   uint64_t index = 0;
   if (vmisa<JSArray>(*lv.arrayObject) && *lenRes > 0 && *lenRes <= UINT32_MAX &&
@@ -736,34 +773,13 @@ ExecutionStatus JSONStringifyer::operationJA() {
           Handle<JSArray>::vmcast(&lv.arrayObject),
           runtime_.classJSArray,
           static_cast<uint32_t>(*lenRes))) {
-    lv.initClazz = lv.arrayObject->getClass(runtime_);
+    const uint32_t len = static_cast<uint32_t>(*lenRes);
     lv.jsArray = vmcast<JSArray>(*lv.arrayObject);
 
-    for (; index < *lenRes; ++index) {
-      // If the array was modified during recursion (e.g., a toJSON callback
-      // shrinking it), fall back to the slow path for remaining elements.
-      if (LLVM_UNLIKELY(
-              lv.arrayObject->getClass(runtime_) != *lv.initClazz ||
-              index >= lv.jsArray->getEndIndex())) {
-        break;
-      }
-
-      if (index > 0) {
-        // JA.10.
-        output_.push_back(u',');
-        indent();
-      }
-      // JA.8.a - directly access indexed storage instead of property lookup.
-      auto elem = lv.jsArray->getIndexedStorageUnsafe(runtime_)->at(index);
-
-      // Element was deleted during iteration, output null per spec.
-      if (LLVM_UNLIKELY(elem.isEmpty())) {
-        appendToOutput(Predefined::getSymbolID(Predefined::null));
-        continue;
-      }
+    // Serialize \p elem, the element at \p i, which is not a hole.
+    auto serializeElement = [this](SmallHermesValue elem, uint32_t i) {
       lv_.operationStrValue = elem.unboxToHV(runtime_);
-      auto status =
-          operationStrValue(HermesValue::encodeTrustedNumberValue(index));
+      auto status = operationStrValue(HermesValue::encodeTrustedNumberValue(i));
       if (LLVM_UNLIKELY(status == ExecutionStatus::EXCEPTION)) {
         return ExecutionStatus::EXCEPTION;
       }
@@ -771,6 +787,65 @@ ExecutionStatus JSONStringifyer::operationJA() {
         // operationStr returns undefined, we need to replace with null.
         appendToOutput(Predefined::getSymbolID(Predefined::null));
       }
+      return ExecutionStatus::RETURNED;
+    };
+
+    // With no replacer function, only serializing an object or a BigInt can run
+    // user code, which can invalidate what arrayFastPathCheck established.
+    // Check each part of it again only where it is needed:
+    // - The array itself, after every such element. While its class is still
+    //   classJSArray and its storage has not moved or changed size, every
+    //   element that is not a hole is an own data property, whatever the
+    //   prototype chain is now. classJSArray is a fixed class which is not a
+    //   dictionary, so the class flags and the parent, Array.prototype, are
+    //   unchanged too.
+    // - The prototype chain, at every hole.
+    // If a check fails, the slow path serializes the remaining elements.
+    // Safepoints: anything that serializes an element or checks the prototype
+    // chain can allocate, so the array is pinned in lv.jsArray and its storage
+    // is read through it every time.
+    for (;;) {
+      // JA.8.a - directly access indexed storage instead of property lookup.
+      const uint32_t i = static_cast<uint32_t>(index);
+      auto elem = lv.jsArray->getIndexedStorageUnsafe(runtime_)->at(i);
+
+      if (elem.isBigIntOrObject()) {
+        if (LLVM_UNLIKELY(
+                serializeElement(elem, i) == ExecutionStatus::EXCEPTION)) {
+          return ExecutionStatus::EXCEPTION;
+        }
+        if (++index == len)
+          break;
+        JSArray *arr = *lv.jsArray;
+        if (LLVM_UNLIKELY(
+                arr->getClass(runtime_) != *runtime_.classJSArray ||
+                arr->getBeginIndex() != 0 || arr->getElemCount() != len)) {
+          break;
+        }
+      } else {
+        if (LLVM_UNLIKELY(elem.isEmpty())) {
+          if (LLVM_UNLIKELY(!holesAreNotInherited(
+                  runtime_, Handle<JSArray>::vmcast(&lv.jsArray), len))) {
+            if (LLVM_UNLIKELY(
+                    serializeWithGet(index) == ExecutionStatus::EXCEPTION)) {
+              return ExecutionStatus::EXCEPTION;
+            }
+            ++index;
+            break;
+          }
+          appendToOutput(Predefined::getSymbolID(Predefined::null));
+        } else if (LLVM_UNLIKELY(
+                       serializeElement(elem, i) ==
+                       ExecutionStatus::EXCEPTION)) {
+          return ExecutionStatus::EXCEPTION;
+        }
+        if (++index == len)
+          break;
+      }
+
+      // JA.10. The separator and indent() run no JS.
+      output_.push_back(u',');
+      indent();
     }
   }
 
@@ -782,16 +857,8 @@ ExecutionStatus JSONStringifyer::operationJA() {
       output_.push_back(u',');
       indent();
     }
-    // JA.8.a.
-    lv_.operationStrHolder = vmcast<JSObject>(
-        lv_.stackValue->at(lv_.stackValue->size() - 1).getObject(runtime_));
-    auto status = operationStr(HermesValue::encodeTrustedNumberValue(index));
-    if (LLVM_UNLIKELY(status == ExecutionStatus::EXCEPTION)) {
+    if (LLVM_UNLIKELY(serializeWithGet(index) == ExecutionStatus::EXCEPTION)) {
       return ExecutionStatus::EXCEPTION;
-    }
-    if (LLVM_UNLIKELY(!status.getValue())) {
-      // operationStr returns undefined, we need to replace with null.
-      appendToOutput(Predefined::getSymbolID(Predefined::null));
     }
   }
   depthCount_ = stepBack;

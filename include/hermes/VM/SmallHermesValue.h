@@ -66,6 +66,7 @@ class SmallHermesValueAdaptor : protected HermesValue {
   using HermesValue::getRaw;
   using HermesValue::getSymbol;
   using HermesValue::isBigInt;
+  using HermesValue::isBigIntOrObject;
   using HermesValue::isBool;
   using HermesValue::isEmpty;
   using HermesValue::isNull;
@@ -396,6 +397,13 @@ class HermesValue32 {
   }
   bool isBigInt() const {
     return getTag() == Tag::BigInt;
+  }
+  /// \return isBigInt() || isObject(), in a single comparison.
+  bool isBigIntOrObject() const {
+    static_assert(
+        ((uint8_t)Tag::BigInt ^ (uint8_t)Tag::Object) == 1,
+        "The BigInt and Object tags must differ only in the lowest bit");
+    return ((uint8_t)getTag() | 1) == ((uint8_t)Tag::Object | 1);
   }
   bool isString() const {
     return getTag() == Tag::String;

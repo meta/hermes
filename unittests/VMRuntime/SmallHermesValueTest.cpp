@@ -305,6 +305,45 @@ TEST_F(SmallHermesValueRuntimeTest, ObjectTest) {
   EXPECT_EQ(HV.getObject(), obj.get());
 }
 
+TEST_F(SmallHermesValueRuntimeTest, IsBigIntOrObject) {
+  struct : public Locals {
+    PinnedValue<BigIntPrimitive> bigint;
+    PinnedValue<StringPrimitive> str;
+  } lv;
+  LocalsRAII lraii(runtime, &lv);
+  fromSignedNoThrowForTest(runtime, 0x123, lv.bigint);
+  createNoThrowForTest(runtime, "hello", lv.str);
+
+  // Check both representations of \p hv.
+  auto check = [&](HermesValue hv, bool expected, const char *what) {
+    EXPECT_EQ(hv.isBigIntOrObject(), expected) << what;
+    // This only allocates for a number, which stays valid.
+    auto shv = SmallHermesValue::encodeHermesValue(hv, runtime);
+    EXPECT_EQ(shv.isBigIntOrObject(), expected) << what;
+  };
+
+  check(HermesValue::encodeBigIntValue(*lv.bigint), true, "bigint");
+  check(
+      HermesValue::encodeObjectValue(*runtime.objectPrototype), true, "object");
+  check(HermesValue::encodeStringValue(*lv.str), false, "string");
+  check(
+      HermesValue::encodeSymbolValue(SymbolID::unsafeCreate(42)),
+      false,
+      "symbol");
+  check(HermesValue::encodeBoolValue(true), false, "true");
+  check(HermesValue::encodeNullValue(), false, "null");
+  check(HermesValue::encodeUndefinedValue(), false, "undefined");
+  check(HermesValue::encodeEmptyValue(), false, "empty");
+  check(HermesValue::encodeTrustedNumberValue(42), false, "inline number");
+  check(HermesValue::encodeTrustedNumberValue(0.1), false, "boxed number");
+  check(
+      HermesValue::encodeTrustedNumberValue(
+          -std::numeric_limits<double>::infinity()),
+      false,
+      "-Infinity");
+  check(HermesValue::encodeNaNValue(), false, "NaN");
+}
+
 TEST_F(SmallHermesValueRuntimeTest, TryEncodeNoAllocMatchesEncode) {
   struct : Locals {
     PinnedValue<StringPrimitive> str;

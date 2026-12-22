@@ -345,6 +345,14 @@ class HermesValue : public HermesValueBase {
   inline bool isBigInt() const {
     return getTag() == Tag::BigInt;
   }
+  /// \return isBigInt() || isObject(), in a single comparison.
+  inline bool isBigIntOrObject() const {
+    static_assert(
+        (TagType)Tag::BigInt + 1 == (TagType)Tag::Object &&
+            Tag::Object == Tag::Last && (TagType)Tag::Last == -1,
+        "BigInt and Object must be the two highest tags");
+    return this->raw >= ((uint64_t)Tag::BigInt << kNumDataBits);
+  }
   inline bool isDouble() const {
     return this->raw < ((uint64_t)Tag::First << kNumDataBits);
   }
