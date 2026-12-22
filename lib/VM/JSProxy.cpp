@@ -914,8 +914,9 @@ CallResult<bool> JSProxy::hasNamed(
     //   a. Return ? target.[[HasProperty]](P, Receiver).
     return JSObject::hasNamed(lv.target, runtime, name);
   }
-  lv.name =
-      HermesValue::encodeStringValue(runtime.getStringPrimFromSymbolID(name));
+  lv.name = name.isUniqued()
+      ? HermesValue::encodeStringValue(runtime.getStringPrimFromSymbolID(name))
+      : HermesValue::encodeSymbolValue(name);
   return hasWithTrap(runtime, lv.name, lv.trap, lv.handler, lv.target);
 }
 
@@ -1340,8 +1341,9 @@ CallResult<bool> JSProxy::deleteNamed(
     //   a. Return ? target.[[Delete]](P, Receiver).
     return JSObject::deleteNamed(lv.target, runtime, name);
   }
-  lv.name =
-      HermesValue::encodeStringValue(runtime.getStringPrimFromSymbolID(name));
+  lv.name = name.isUniqued()
+      ? HermesValue::encodeStringValue(runtime.getStringPrimFromSymbolID(name))
+      : HermesValue::encodeSymbolValue(name);
   return deleteWithTrap(runtime, lv.name, lv.trap, lv.handler, lv.target);
 }
 

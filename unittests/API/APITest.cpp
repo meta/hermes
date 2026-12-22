@@ -2355,6 +2355,68 @@ TEST_P(HermesRuntimeTest, SymbolKeyWithIndexDescription) {
   EXPECT_TRUE(typed.getProperty(*rt, symProp).isUndefined());
 }
 
+/// The has and deleteProperty traps of a Proxy get a symbol key as the symbol,
+/// not as a string made from its description, and a string key as a string.
+TEST_P(HermesRuntimeTest, ProxyTrapsGetSymbolKeys) {
+  // HermesSandboxRuntime's VM comes from the revision the sandbox was last
+  // generated at.
+  if (dynamic_cast<HermesSandboxRuntime *>(rt.get()))
+    return;
+
+  eval(R"(
+    var s = Symbol('5');
+    function makeProxied() {
+      var target = [0, 1, 2, 3, 4, 5];
+      target[s] = 'sym';
+      var seen = {};
+      var proxy = new Proxy(target, {
+        has(t, key) {
+          seen.has = typeof key;
+          return Reflect.has(t, key);
+        },
+        deleteProperty(t, key) {
+          seen.deleteProperty = typeof key;
+          return Reflect.deleteProperty(t, key);
+        },
+      });
+      return {target, seen, proxy};
+    }
+    var bySymbol = makeProxied();
+    var byString = makeProxied();
+  )");
+  auto proxy = eval("bySymbol.proxy").getObject(*rt);
+  auto symProp = PropNameID::forSymbol(*rt, eval("s").getSymbol(*rt));
+
+  EXPECT_TRUE(proxy.hasProperty(*rt, symProp));
+  EXPECT_EQ(
+      eval("String(bySymbol.seen.has)").getString(*rt).utf8(*rt), "symbol");
+
+  proxy.deleteProperty(*rt, symProp);
+  EXPECT_EQ(
+      eval("String(bySymbol.seen.deleteProperty)").getString(*rt).utf8(*rt),
+      "symbol");
+  // The element that the description names is still there, and the symbol
+  // property is gone.
+  EXPECT_TRUE(eval("bySymbol.target[5] === 5").getBool());
+  EXPECT_FALSE(eval("s in bySymbol.target").getBool());
+
+  // A string key with the same text as the description names the element.
+  auto strKeyProxy = eval("byString.proxy").getObject(*rt);
+  auto strProp = PropNameID::forAscii(*rt, "5");
+
+  EXPECT_TRUE(strKeyProxy.hasProperty(*rt, strProp));
+  EXPECT_EQ(
+      eval("String(byString.seen.has)").getString(*rt).utf8(*rt), "string");
+
+  EXPECT_NO_THROW(strKeyProxy.deleteProperty(*rt, strProp));
+  EXPECT_EQ(
+      eval("String(byString.seen.deleteProperty)").getString(*rt).utf8(*rt),
+      "string");
+  // The element is gone, and the symbol property is still there.
+  EXPECT_FALSE(eval("5 in byString.target").getBool());
+  EXPECT_TRUE(eval("byString.target[s] === 'sym'").getBool());
+}
+
 TEST_P(HermesRuntimeTest, JSIIgnoresReplacedBuiltins) {
   // JSI methods must not depend on globals or prototype properties that JS can
   // replace. Replace every built-in that the sandbox saves at startup, or that
