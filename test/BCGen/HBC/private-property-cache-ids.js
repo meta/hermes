@@ -966,7 +966,7 @@
 // CHECK-NEXT:    GetById           r2, r2, 0, "prototype"
 // CHECK-NEXT:    NewObjectWithParent r2, r2, 1
 // CHECK-NEXT:    LoadFromEnvironment r4, r3, 0
-// CHECK-NEXT:    PrivateIsIn       r1, r4, r2, r0
+// CHECK-NEXT:    PrivateIsIn       r1, r4, r2, 0
 // CHECK-NEXT:    JmpTrueLong       L1, r1
 // CHECK-NEXT:    LoadConstUInt8    r0, 10
 // CHECK-NEXT:    AddOwnPrivateBySym r2, r0, r4
