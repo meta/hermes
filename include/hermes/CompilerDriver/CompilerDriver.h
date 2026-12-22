@@ -88,6 +88,10 @@ struct VMFeatures {
 /// Return the type of operation we're about to perform.
 OutputFormatKind outputFormatFromCommandLineOptions();
 
+/// Return whether the current command-line flags select the Direct AST-to-HBC
+/// baseline compiler.
+bool shouldUseDirectBCGen();
+
 /// Drive the Hermes compiler according to the command line options.
 /// \return an exit status.
 CompileResult compileFromCommandLineOptions();
@@ -111,7 +115,6 @@ extern llvh::cl::opt<std::string> ProfilingOutFile;
 extern llvh::cl::list<std::string> InputFilenames;
 extern llvh::cl::opt<bool> PrintCompilerTiming;
 extern llvh::cl::opt<bool> HelpTyped;
-extern llvh::cl::opt<bool> DirectBCGen;
 extern llvh::cl::opt<bool> EnableFastNoncompliant;
 extern llvh::cl::opt<bool> EnableTDZ;
 extern ::hermes::CompilerRuntimeFlags compilerRuntimeFlags;

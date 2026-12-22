@@ -5,8 +5,8 @@
  * LICENSE file in the root directory of this source tree.
  */
 
-// RUN: %hermes -Xdirect-hbc -O0 -eager %s | %FileCheck --match-full-lines %s
-// RUN: %hermes -Xdirect-hbc=0 -O0 %s | %FileCheck --match-full-lines %s
+// RUN: %hermes -Od -eager %s | %FileCheck --match-full-lines %s
+// RUN: %hermes -O0 %s | %FileCheck --match-full-lines %s
 
 // 1. Simple assignment evaluates RHS before ToPropertyKey(key) (ES2024 / IR).
 (function testAssignOrder() {

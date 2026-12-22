@@ -5,8 +5,8 @@
  * LICENSE file in the root directory of this source tree.
  */
 
-// RUN: %hermes -Xdirect-hbc=false -O0 %s | %FileCheck %s
-// RUN: %hermes -Xdirect-hbc -O0 %s | %FileCheck %s
+// RUN: %hermes -O0 %s | %FileCheck %s
+// RUN: %hermes -Od %s | %FileCheck %s
 
 // Verify stack-trace column parity between IR and DirectBCGen when a member
 // read throws inside ++/--/+=/??=.

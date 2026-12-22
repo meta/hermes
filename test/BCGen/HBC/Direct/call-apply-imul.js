@@ -5,13 +5,13 @@
  * LICENSE file in the root directory of this source tree.
  */
 
-// RUN: %hermes -Xdirect-hbc -O0 -eager -fstatic-builtins -dump-bytecode %s | %FileCheck --check-prefix=CHKBC %s
-// RUN: %hermes -Xdirect-hbc -O0 -eager -dump-bytecode %s | %FileCheck --check-prefix=CHKBC %s
-// RUN: %hermes -Xdirect-hbc -O0 -eager -fno-static-builtins -dump-bytecode %s | %FileCheck --check-prefix=NOSB %s
-// RUN: %hermes -Xdirect-hbc -O0 -eager -Xg3 -dump-bytecode %s | %FileCheck --check-prefix=CHKG3 %s
-// RUN: %hermes -Xdirect-hbc -O0 -eager -fstatic-builtins %s | %FileCheck --check-prefix=CHKOUT %s
-// RUN: %hermes -Xdirect-hbc -O0 -eager -fno-static-builtins %s | %FileCheck --check-prefix=CHKOUT %s
-// RUN: %hermes -Xdirect-hbc -O0 -eager -Xg3 -fstatic-builtins %s | %FileCheck --check-prefix=CHKOUT %s
+// RUN: %hermes -Od -eager -fstatic-builtins -dump-bytecode %s | %FileCheck --check-prefix=CHKBC %s
+// RUN: %hermes -Od -eager -dump-bytecode %s | %FileCheck --check-prefix=CHKBC %s
+// RUN: %hermes -Od -eager -fno-static-builtins -dump-bytecode %s | %FileCheck --check-prefix=NOSB %s
+// RUN: %hermes -Od -eager -Xg3 -dump-bytecode %s | %FileCheck --check-prefix=CHKG3 %s
+// RUN: %hermes -Od -eager -fstatic-builtins %s | %FileCheck --check-prefix=CHKOUT %s
+// RUN: %hermes -Od -eager -fno-static-builtins %s | %FileCheck --check-prefix=CHKOUT %s
+// RUN: %hermes -Od -eager -Xg3 -fstatic-builtins %s | %FileCheck --check-prefix=CHKOUT %s
 
 // NOSB-NOT: {{[[:space:]]}}Imul{{[[:space:]]}}
 // CHKG3-NOT: JmpBuiltinIsNotLong

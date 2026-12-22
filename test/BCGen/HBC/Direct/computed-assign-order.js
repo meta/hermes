@@ -5,9 +5,9 @@
  * LICENSE file in the root directory of this source tree.
  */
 
-// RUN: %hermes -Xdirect-hbc=false -O0 %s | %FileCheck --check-prefix=CHKOUT %s
-// RUN: %hermes -Xdirect-hbc -O0 %s | %FileCheck --check-prefix=CHKOUT %s
-// RUN: %hermes -Xdirect-hbc -O0 -dump-bytecode %s | %FileCheck --check-prefix=CHKBC %s
+// RUN: %hermes -O0 %s | %FileCheck --check-prefix=CHKOUT %s
+// RUN: %hermes -Od %s | %FileCheck --check-prefix=CHKOUT %s
+// RUN: %hermes -Od -dump-bytecode %s | %FileCheck --check-prefix=CHKBC %s
 
 // Plain computed store must not emit upfront JmpTypeOfIs / ToPropertyKey.
 function setElem(a, i, v) {

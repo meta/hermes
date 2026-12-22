@@ -1772,4 +1772,73 @@ TEST(DirectInfraTest, DirectEnvSlotOverflow) {
   EXPECT_NE(err.find("Error encoding bytecode"), std::string::npos) << err;
 }
 
+TEST(DirectInfraTest, DirectOptInDefault) {
+  EXPECT_FALSE(CompileFlags{}.directBCGen);
+
+  const std::string src = "function f(a) {\n  var pad = '" +
+      std::string(200, 'x') + "';\n  return a + pad.length;\n}\nf(1);\n";
+
+  // Default CompileFlags{} stays on IR.
+  {
+    CompileFlags flags{};
+    auto [provider, err] = BCProviderFromSrc::create(
+        std::make_unique<OwnedMemoryBuffer>(
+            llvh::MemoryBuffer::getMemBufferCopy(src, "default_ir.js")),
+        "default_ir.js",
+        {},
+        flags);
+    ASSERT_NE(provider, nullptr) << err;
+    EXPECT_FALSE(provider->getBytecodeModule()->isDirectMode());
+  }
+
+  // Explicit flags.directBCGen = true (eager) routes to DirectBCGen.
+  {
+    CompileFlags flags{};
+    flags.directBCGen = true;
+    auto [provider, err] = BCProviderFromSrc::create(
+        std::make_unique<OwnedMemoryBuffer>(
+            llvh::MemoryBuffer::getMemBufferCopy(src, "direct_eager.js")),
+        "direct_eager.js",
+        {},
+        flags);
+    ASSERT_NE(provider, nullptr) << err;
+    EXPECT_TRUE(provider->getBytecodeModule()->isDirectMode());
+  }
+
+  // Explicit flags.directBCGen = true (lazy with threshold 0) routes to
+  // DirectBCGen.
+  {
+    CompileFlags flags{};
+    flags.directBCGen = true;
+    flags.lazy = true;
+    flags.preemptiveFileCompilationThreshold = 0;
+    auto [provider, err] = BCProviderFromSrc::create(
+        std::make_unique<OwnedMemoryBuffer>(
+            llvh::MemoryBuffer::getMemBufferCopy(src, "direct_lazy.js")),
+        "direct_lazy.js",
+        {},
+        flags);
+    ASSERT_NE(provider, nullptr) << err;
+    EXPECT_TRUE(provider->getBytecodeModule()->isDirectMode());
+  }
+
+  // Non-empty runOptimizationPasses stays on IR even when directBCGen = true.
+  {
+    CompileFlags flags{};
+    flags.directBCGen = true;
+    auto [provider, err] = BCProviderFromSrc::create(
+        std::make_unique<OwnedMemoryBuffer>(
+            llvh::MemoryBuffer::getMemBufferCopy(src, "direct_opt.js")),
+        "direct_opt.js",
+        {},
+        flags,
+        "global",
+        {},
+        nullptr,
+        [](Module &) {});
+    ASSERT_NE(provider, nullptr) << err;
+    EXPECT_FALSE(provider->getBytecodeModule()->isDirectMode());
+  }
+}
+
 } // namespace

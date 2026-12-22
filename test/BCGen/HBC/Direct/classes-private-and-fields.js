@@ -5,9 +5,9 @@
  * LICENSE file in the root directory of this source tree.
  */
 
-// RUN: %hermes -Xdirect-hbc -O0 -eager -Xes6-block-scoping -Xenable-tdz -test262 -dump-bytecode %s | %FileCheck --check-prefix=CHKBC %s
-// RUN: %hermes -Xdirect-hbc -O0 -eager -Xes6-block-scoping -Xenable-tdz -test262 %s | %FileCheck --check-prefix=CHKOUT %s
-// RUN: %hermes -Xdirect-hbc -O0 -eager -Xg3 -Xes6-block-scoping -Xenable-tdz -test262 %s | %FileCheck --check-prefix=CHKOUT %s
+// RUN: %hermes -Od -eager -Xes6-block-scoping -Xenable-tdz -test262 -dump-bytecode %s | %FileCheck --check-prefix=CHKBC %s
+// RUN: %hermes -Od -eager -Xes6-block-scoping -Xenable-tdz -test262 %s | %FileCheck --check-prefix=CHKOUT %s
+// RUN: %hermes -Od -eager -Xg3 -Xes6-block-scoping -Xenable-tdz -test262 %s | %FileCheck --check-prefix=CHKOUT %s
 
 // 1. Instance & static public/private fields: evaluation order, undefined
 //    default, and computed field keys with setFunctionName.

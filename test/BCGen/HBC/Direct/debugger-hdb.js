@@ -6,7 +6,7 @@
  */
 
 // REQUIRES: debugger
-// RUN: %hdb -Xdirect-hbc %s < %s.debug | %FileCheck %s
+// RUN: %hdb -Od %s < %s.debug | %FileCheck %s
 
 function outer(base) {
   let factor = 3;

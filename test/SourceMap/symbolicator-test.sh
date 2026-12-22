@@ -75,5 +75,6 @@ run_1_test() {
 
 # -gc-sanitize-handles=0 because ASAN build is far too slow without it.
 run_1_test "default"   "-gc-sanitize-handles=0 -target=HBC" "$TMPDIR/thrower.hbc" "$SRCDIR/thrower.js"
+run_1_test "direct"    "-Od -gc-sanitize-handles=0 -target=HBC" "$TMPDIR/thrower.hbc" "$SRCDIR/thrower.js"
 run_1_test "optimized" "-O -gc-sanitize-handles=0 -target=HBC" "$TMPDIR/thrower.hbc" "$SRCDIR/thrower.js"
 run_1_test "formatter_optimized" "-w -O -gc-sanitize-handles=0 -target=HBC" "$TMPDIR/thrower-with-formatter.hbc" "$TMPDIR/thrower-with-formatter.js"

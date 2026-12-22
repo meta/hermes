@@ -5,9 +5,9 @@
  * LICENSE file in the root directory of this source tree.
  */
 
-// RUN: %hermes -Xdirect-hbc -O0 -Xes6-block-scoping -Xenable-tdz -test262 -dump-bytecode %s | %FileCheck --check-prefix=CHKBC %s
-// RUN: %hermes -Xdirect-hbc -O0 -eager -g1 -Xes6-block-scoping -Xenable-tdz -test262 %s | %FileCheck --check-prefix=CHKOUT %s
-// RUN: %hermes -Xdirect-hbc -O0 -eager -g1 -test262 %s | %FileCheck --check-prefix=CHKES5 %s
+// RUN: %hermes -Od -Xes6-block-scoping -Xenable-tdz -test262 -dump-bytecode %s | %FileCheck --check-prefix=CHKBC %s
+// RUN: %hermes -Od -eager -g1 -Xes6-block-scoping -Xenable-tdz -test262 %s | %FileCheck --check-prefix=CHKOUT %s
+// RUN: %hermes -Od -eager -g1 -test262 %s | %FileCheck --check-prefix=CHKES5 %s
 
 // 1. Global var declaration.
 var g;

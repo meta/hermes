@@ -5,8 +5,8 @@
  * LICENSE file in the root directory of this source tree.
  */
 
-// RUN: %hermes -Xdirect-hbc -O0 -eager -Xes6-block-scoping -Xenable-tdz %s | %FileCheck %s
-// RUN: %hermes -Xdirect-hbc -O0 -lazy -Xes6-block-scoping -Xenable-tdz %s | %FileCheck %s
+// RUN: %hermes -Od -eager -Xes6-block-scoping -Xenable-tdz %s | %FileCheck %s
+// RUN: %hermes -Od -lazy -Xes6-block-scoping -Xenable-tdz %s | %FileCheck %s
 
 // 1. Direct outer A (synthetic `this`, captured `let x`, `const y` TDZ,
 //    `for (let i)` captured binding, uncaptured `z`) enclosing generator,

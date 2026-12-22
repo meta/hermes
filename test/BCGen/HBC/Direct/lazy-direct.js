@@ -5,7 +5,7 @@
  * LICENSE file in the root directory of this source tree.
  */
 
-// RUN: %hermes -Xdirect-hbc -O0 -lazy %s | %FileCheck %s
+// RUN: %hermes -Od -lazy %s | %FileCheck %s
 
 // 1. Direct lazy function + captured closures across lazy boundaries.
 function makeCounter(seed) {

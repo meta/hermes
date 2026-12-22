@@ -5,8 +5,8 @@
  * LICENSE file in the root directory of this source tree.
  */
 
-// RUN: %hermes -Xdirect-hbc -O0 -eager -dump-bytecode -pretty=0 %s | %FileCheck --check-prefix=CHKBC %s
-// RUN: %hermes -Xdirect-hbc -O0 -eager %s | %FileCheck --check-prefix=CHKOUT %s
+// RUN: %hermes -Od -eager -dump-bytecode -pretty=0 %s | %FileCheck --check-prefix=CHKBC %s
+// RUN: %hermes -Od -eager %s | %FileCheck --check-prefix=CHKOUT %s
 
 // 1. Three functions with P % 4 == 1 (P = 5), P % 4 == 2 (P = 2), and
 //    P % 4 == 3 (P = 3), each containing:

@@ -154,6 +154,7 @@ static opt<bool> PrintStats("print-stats", desc("Print statistics"));
 
 enum class OptLevel {
   O0,
+  Od,
   Og,
   OMax,
   OFixedPoint,
@@ -164,6 +165,10 @@ cl::opt<OptLevel> OptimizationLevel(
     cl::init(OptLevel::OMax),
     cl::values(
         clEnumValN(OptLevel::O0, "O0", "No optimizations"),
+        clEnumValN(
+            OptLevel::Od,
+            "Od",
+            "Direct AST-to-HBC baseline compiler (fast compile, unoptimized)"),
         clEnumValN(OptLevel::Og, "Og", "Optimizations suitable for debugging"),
         clEnumValN(OptLevel::OMax, "O", "Expensive optimizations"),
         clEnumValN(OptLevel::OFixedPoint, "O4", "Optimize to fixed point")),
@@ -686,13 +691,6 @@ opt<bool> HelpTyped(
     init(false),
     cat(CompilerCategory));
 
-opt<bool> DirectBCGen(
-    "Xdirect-hbc",
-    init(false),
-    desc("Use the Direct AST-to-HBC baseline compiler"),
-    Hidden,
-    cat(CompilerCategory));
-
 } // namespace cl
 
 namespace {
@@ -1052,8 +1050,13 @@ bool validateFlags() {
     }
   }
 
-  if (cl::Xg3 && cl::OptimizationLevel == cl::OptLevel::OMax) {
+  if (cl::Xg3 && cl::OptimizationLevel > cl::OptLevel::Og) {
     err("Error! Full debug info is not compatible with full optimization");
+  }
+
+  if (cl::OptimizationLevel == cl::OptLevel::Od &&
+      !cl::CustomOptimize.empty()) {
+    err("Error! -Od is not compatible with -Xcustom-opt");
   }
 
   // Validate bytecode output file.
@@ -1212,7 +1215,7 @@ std::shared_ptr<Context> createContext(
   OptimizationSettings optimizationOpts;
 
   optimizationOpts.inlining =
-      cl::OptimizationLevel != cl::OptLevel::O0 && cl::Inline;
+      cl::OptimizationLevel > cl::OptLevel::Od && cl::Inline;
   optimizationOpts.inlineMaxSize = cl::InlineMaxSize;
 
   optimizationOpts.reusePropCache = cl::ReusePropCache;
@@ -2124,10 +2127,8 @@ CompileResult processSourceFiles(
     }
     globalSourceRange = ast->getSourceRange();
     auto *program = llvh::cast<ESTree::ProgramNode>(ast);
-    const bool tryDirect = cl::DirectBCGen && !cl::Typed &&
-        cl::BytecodeFormat == cl::BytecodeFormatKind::HBC &&
-        !context->getUseCJSModules() && cl::BaseBytecodeFile.empty() &&
-        cl::DumpTarget >= DumpBytecode &&
+    const bool tryDirect = shouldUseDirectBCGen() &&
+        !context->getUseCJSModules() &&
         !program->getSemInfo()->hasDirectBCUnsupported &&
         hbc::isDirectBCFunctionSupported(program);
 
@@ -2241,6 +2242,7 @@ CompileResult processSourceFiles(
   } else {
     switch (cl::OptimizationLevel) {
       case cl::OptLevel::O0:
+      case cl::OptLevel::Od:
         runNoOptimizationPasses(*M);
         break;
       case cl::OptLevel::Og:
@@ -2441,6 +2443,15 @@ void printHermesCompilerVersion(llvh::raw_ostream &s) {
 
 OutputFormatKind outputFormatFromCommandLineOptions() {
   return cl::DumpTarget;
+}
+
+bool shouldUseDirectBCGen() {
+  if (cl::Typed || cl::BytecodeFormat != cl::BytecodeFormatKind::HBC ||
+      cl::CommonJS || !cl::BaseBytecodeFile.empty() ||
+      cl::BasicBlockProfiling || cl::DumpTarget < DumpBytecode) {
+    return false;
+  }
+  return cl::OptimizationLevel == cl::OptLevel::Od;
 }
 
 CompileResult compileFromCommandLineOptions() {

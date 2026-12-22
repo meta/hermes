@@ -5,9 +5,9 @@
  * LICENSE file in the root directory of this source tree.
  */
 
-// RUN: %hermes -Xdirect-hbc=false -O0 -eager -Xg3 -Xhermes-internal-test-methods %s | %FileCheck --check-prefix=CHKEAGER %s
-// RUN: %hermes -Xdirect-hbc -O0 -eager -Xg3 -Xhermes-internal-test-methods %s | %FileCheck --check-prefix=CHKEAGER %s
-// RUN: %hermes -Xdirect-hbc -O0 -lazy -Xg3 -Xhermes-internal-test-methods %s | %FileCheck --check-prefix=CHKLAZY %s
+// RUN: %hermes -O0 -eager -Xg3 -Xhermes-internal-test-methods %s | %FileCheck --check-prefix=CHKEAGER %s
+// RUN: %hermes -Od -eager -Xg3 -Xhermes-internal-test-methods %s | %FileCheck --check-prefix=CHKEAGER %s
+// RUN: %hermes -Od -lazy -Xg3 -Xhermes-internal-test-methods %s | %FileCheck --check-prefix=CHKLAZY %s
 
 "show source";
 

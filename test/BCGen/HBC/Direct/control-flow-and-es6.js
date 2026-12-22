@@ -5,8 +5,8 @@
  * LICENSE file in the root directory of this source tree.
  */
 
-// RUN: %hermes -Xdirect-hbc -O0 -eager -Xes6-block-scoping -Xenable-tdz -dump-bytecode %s | %FileCheck --check-prefix=CHKBC %s
-// RUN: %hermes -Xdirect-hbc -O0 -eager -Xes6-block-scoping -Xenable-tdz %s | %FileCheck --check-prefix=CHKOUT %s
+// RUN: %hermes -Od -eager -Xes6-block-scoping -Xenable-tdz -dump-bytecode %s | %FileCheck --check-prefix=CHKBC %s
+// RUN: %hermes -Od -eager -Xes6-block-scoping -Xenable-tdz %s | %FileCheck --check-prefix=CHKOUT %s
 
 // 1. Leaf function with loops, fused compare-branch, JmpTypeOfIs, ToInt32,
 //    ToUint32, GetByIndex, and ZERO Create*Environment.

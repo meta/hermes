@@ -5,7 +5,7 @@
  * LICENSE file in the root directory of this source tree.
  */
 
-// RUN: %hermes -Xdirect-hbc -O0 -eager -Xes6-block-scoping -Xenable-tdz -test262 %s 2>&1 | %FileCheck %s
+// RUN: %hermes -Od -eager -Xes6-block-scoping -Xenable-tdz -test262 %s 2>&1 | %FileCheck %s
 
 // 1. const RHS-before-TDZ-before-TypeError ordering.
 function testConstRhsBeforeTdzBeforeTypeError() {

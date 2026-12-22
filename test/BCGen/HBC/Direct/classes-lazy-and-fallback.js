@@ -5,10 +5,10 @@
  * LICENSE file in the root directory of this source tree.
  */
 
-// RUN: %hermes -Xdirect-hbc -O0 -eager -Xes6-block-scoping -Xenable-tdz -test262 %s | %FileCheck %s
-// RUN: %hermes -Xdirect-hbc -O0 -lazy -Xes6-block-scoping -Xenable-tdz -test262 %s | %FileCheck %s
-// RUN: %hermes -Xdirect-hbc -O0 -eager -Xg3 -Xes6-block-scoping -Xenable-tdz -test262 %s | %FileCheck %s
-// RUN: %hermes -Xdirect-hbc -O0 -lazy -Xg3 -Xes6-block-scoping -Xenable-tdz -test262 %s | %FileCheck %s
+// RUN: %hermes -Od -eager -Xes6-block-scoping -Xenable-tdz -test262 %s | %FileCheck %s
+// RUN: %hermes -Od -lazy -Xes6-block-scoping -Xenable-tdz -test262 %s | %FileCheck %s
+// RUN: %hermes -Od -eager -Xg3 -Xes6-block-scoping -Xenable-tdz -test262 %s | %FileCheck %s
+// RUN: %hermes -Od -lazy -Xg3 -Xes6-block-scoping -Xenable-tdz -test262 %s | %FileCheck %s
 
 // 1. Lazy class constructors & methods (bodies > 200 B so isLazyFunctionBody
 //    is true under -lazy), including lazy MethodDefinition re-parsing.
