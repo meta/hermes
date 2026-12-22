@@ -1693,7 +1693,8 @@ class Function : public llvh::ilist_node_with_parent<Function, Module>,
   /// List of environments made by this function. Out of IRGen, this list is
   /// filled only with `CreateScopeInst`s. However, after generators have been
   /// lowered, this may contain `Variable`s for environments that have been
-  /// spilled.
+  /// spilled. Entries may also be `nullptr` if the corresponding
+  /// `CreateScopeInst` was erased (e.g., in an unreachable basic block).
   llvh::SmallVector<Value *, 2> environments_;
 
  protected:

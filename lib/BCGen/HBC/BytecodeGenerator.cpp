@@ -538,7 +538,7 @@ class FixupEnvIDVisitor
   void run() {
     // Collect all basic block environments.
     for (Value *env : F_->environments())
-      if (auto *I = dyn_cast<Instruction>(env))
+      if (auto *I = llvh::dyn_cast_or_null<Instruction>(env))
         bbToEnvs_[I->getParent()].insert(I);
 
     DFS();
@@ -563,8 +563,15 @@ class FixupEnvIDVisitor
       EnvSet *const envSet = &it->second;
 
       for (auto &I : *BB) {
-        auto *implicitEnvOperand =
-            llvh::dyn_cast_or_null<Instruction>(I.getImplicitEnvOperand());
+        if (I.getEnvironmentID() < Instruction::kFirstScopeCreationIdIndex)
+          continue;
+        Value *implicitEnv = I.getImplicitEnvOperand();
+        if (!implicitEnv) {
+          incCleared();
+          I.clearEnvironmentID();
+          continue;
+        }
+        auto *implicitEnvOperand = llvh::dyn_cast<Instruction>(implicitEnv);
         if (!implicitEnvOperand)
           continue;
         incCount();
@@ -588,8 +595,15 @@ class FixupEnvIDVisitor
     } else {
       // No environments created in this BB.
       for (auto &I : *BB) {
-        auto *implicitEnvOperand =
-            llvh::dyn_cast_or_null<Instruction>(I.getImplicitEnvOperand());
+        if (I.getEnvironmentID() < Instruction::kFirstScopeCreationIdIndex)
+          continue;
+        Value *implicitEnv = I.getImplicitEnvOperand();
+        if (!implicitEnv) {
+          incCleared();
+          I.clearEnvironmentID();
+          continue;
+        }
+        auto *implicitEnvOperand = llvh::dyn_cast<Instruction>(implicitEnv);
         if (!implicitEnvOperand)
           continue;
         incCount();

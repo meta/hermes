@@ -493,6 +493,26 @@ void Instruction::removeFromParent() {
   getParent()->remove(this);
 }
 void Instruction::eraseFromParent() {
+  // If this CreateScopeInst is recorded in its Function's environments list,
+  // clear its slot so later passes (e.g. FixupEnvIDVisitor) never see a
+  // dangling pointer. Indices are preserved by writing nullptr instead of
+  // shifting elements.
+  if (llvh::isa<CreateScopeInst>(this)) {
+    auto &envs = getFunction()->environments();
+    if (environmentId_ >= kFirstScopeCreationIdIndex) {
+      auto idx = getEnvironmentIDAsIndex();
+      if (idx < envs.size() && envs[idx] == this)
+        envs[idx] = nullptr;
+    } else if (!envs.empty()) {
+      for (Value *&env : envs) {
+        if (env == this) {
+          env = nullptr;
+          break;
+        }
+      }
+    }
+  }
+
   // Release this instruction from the use-list of other instructions.
   for (unsigned i = 0; i < getNumOperands(); i++)
     setOperand(nullptr, i);
