@@ -1813,8 +1813,8 @@ TEST(DirectDebuggerTest, ObjectMethodHomeObjectAndHasSuperBinding) {
       getterMeta->capturedState.homeObjectSlot.slot);
 
   // 2. Verify live debugger evalInFrame Sema `hasSuperBinding` propagation:
-  //    in `arr` (`hasSuperBinding == true`), `super.x` succeeds via eval-root
-  //    IR fallback (returning undefined on Object.prototype), while in
+  //    in `arr` (`hasSuperBinding == true`), `super.x` succeeds via native
+  //    Direct eval (returning undefined on Object.prototype), while in
   //    non-arrow `inner` (`hasSuperBinding == false`), Sema rejects `super.x`.
   auto rt = makeDirectDebugRuntime();
   std::vector<std::pair<bool, std::string>> evalResults;
@@ -1833,8 +1833,8 @@ TEST(DirectDebuggerTest, ObjectMethodHomeObjectAndHasSuperBinding) {
 
   ASSERT_EQ(evalResults.size(), 2u);
   EXPECT_FALSE(evalResults[0].first)
-      << "arr inside method m() should evaluate super.x via eval-root IR "
-         "fallback, got error: "
+      << "arr inside method m() should evaluate super.x via Direct eval, "
+         "got error: "
       << evalResults[0].second;
   EXPECT_TRUE(evalResults[1].first);
   EXPECT_NE(evalResults[1].second.find("super"), std::string::npos)
@@ -2102,8 +2102,7 @@ TEST(
          EXPECT_TRUE(r.value.isBool() && r.value.getBool());
        }},
   });
-  // Pause 2: arrow inside object method m1() evaluating super.prop via
-  // eval-root IR fallback.
+  // Pause 2: arrow inside object method m1() evaluating super.prop natively.
   plans.push_back({
       {"super.prop",
        [](const EvalResult &r) {
@@ -2111,8 +2110,7 @@ TEST(
          EXPECT_EQ(r.value.asNumber(), 42.0);
        }},
   });
-  // Pause 3: directly inside object method m1() evaluating super.prop via
-  // eval-root IR fallback.
+  // Pause 3: directly inside object method m1() evaluating super.prop natively.
   plans.push_back({
       {"super.prop",
        [](const EvalResult &r) {
@@ -2173,16 +2171,26 @@ TEST(DirectDebuggerTest, StandaloneEvalRootIRFallbackWithLazyMethod) {
       "// " +
       std::string(66 * 1024, 'p') + "\n";
 
-  // Eval source padded > 64 KiB with a top-level ES6 class (eval-root IR
-  // fallback) containing an eager method m() and a >200B lazyMethod().
+  // With Phase 2a native classes, the eval root itself compiles via DirectBCGen
+  // while `evalMod` is materialized via nested IR fallback for the generator
+  // functions/methods (`eagerFallback`, `*lazyGen`) inside the eval. Padded
+  // > 64 KiB so SmartCompilation keeps >200B methods lazy.
   std::string evalSrc =
+      "function* eagerFallback() { yield x; }\n"
       "class C {\n"
       "  m() { return x; }\n"
       "  lazyMethod() {\n"
       "    const p0 = 'padding to make lazyMethod exceed 200 bytes for lazy';\n"
-      "    const p1 = 'more padding so lazyMethod stays a lazy IR CodeBlock';\n"
+      "    const p1 = 'more padding so lazyMethod stays a lazy CodeBlock';\n"
       "    const p2 = 'even more padding inside lazyMethod body';\n"
       "    return p0.length > 0 && p1.length > 0 && p2.length > 0\n"
+      "        ? x + 1 : 0;\n"
+      "  }\n"
+      "  *lazyGen() {\n"
+      "    const p0 = 'padding to make lazyGen exceed 200 bytes for lazy IR';\n"
+      "    const p1 = 'more padding so lazyGen stays a lazy IR CodeBlock';\n"
+      "    const p2 = 'even more padding inside lazyGen generator body';\n"
+      "    yield p0.length > 0 && p1.length > 0 && p2.length > 0\n"
       "        ? x + 1 : 0;\n"
       "  }\n"
       "}\n"
@@ -2215,6 +2223,8 @@ TEST(DirectDebuggerTest, StandaloneEvalRootIRFallbackWithLazyMethod) {
           hermes::vm::PinnedValue<hermes::vm::JSObject> inst;
           hermes::vm::PinnedValue<hermes::vm::StringPrimitive> lazySym;
           hermes::vm::PinnedValue<hermes::vm::Callable> lazyCallable;
+          hermes::vm::PinnedValue<hermes::vm::JSObject> genObj;
+          hermes::vm::PinnedValue<hermes::vm::JSObject> nextResObj;
         } lv;
         hermes::vm::LocalsRAII lraii(*runtime, &lv);
 
@@ -2247,7 +2257,7 @@ TEST(DirectDebuggerTest, StandaloneEvalRootIRFallbackWithLazyMethod) {
         // `lazyMethod` must initially be lazy before first call!
         EXPECT_TRUE(lazyCB->isLazy());
 
-        // Invoke `inst.lazyMethod()` -> triggers lazy compilation in evalMod
+        // Invoke `inst.lazyMethod()` -> triggers Direct lazy compilation
         // using bridged `x` and returns 42!
         auto callRes = hermes::vm::Callable::executeCall0(
             lv.lazyCallable, *runtime, lv.inst);
@@ -2255,6 +2265,74 @@ TEST(DirectDebuggerTest, StandaloneEvalRootIRFallbackWithLazyMethod) {
         if (callRes != hermes::vm::ExecutionStatus::EXCEPTION) {
           EXPECT_FALSE(lazyCB->isLazy());
           EXPECT_EQ(callRes->get().getNumber(), 42.0);
+        }
+
+        // Also verify `inst.lazyGen()` is initially lazy, compiles via nested
+        // IR fallback inside standalone `evalMod`, and executing `.next()`
+        // yields `{value: 42, done: false}` using bridged `x`.
+        lv.lazySym =
+            hermes::vm::StringPrimitive::createNoThrow(*runtime, "lazyGen");
+        auto genPropRes = hermes::vm::JSObject::getComputed_RJS(
+            lv.inst, *runtime, lv.lazySym);
+        EXPECT_NE(genPropRes, hermes::vm::ExecutionStatus::EXCEPTION);
+        if (genPropRes != hermes::vm::ExecutionStatus::EXCEPTION) {
+          auto *genFn =
+              hermes::vm::vmcast<hermes::vm::JSFunction>(genPropRes->get());
+          lv.lazyCallable = genFn;
+          hermes::vm::CodeBlock *genCB = genFn->getCodeBlock();
+          EXPECT_TRUE(genCB->isLazy());
+          auto genCallRes = hermes::vm::Callable::executeCall0(
+              lv.lazyCallable, *runtime, lv.inst);
+          EXPECT_NE(genCallRes, hermes::vm::ExecutionStatus::EXCEPTION);
+          if (genCallRes != hermes::vm::ExecutionStatus::EXCEPTION) {
+            EXPECT_FALSE(genCB->isLazy());
+            EXPECT_TRUE(genCallRes->get().isObject());
+            if (genCallRes->get().isObject()) {
+              lv.genObj.castAndSetHermesValue<hermes::vm::JSObject>(
+                  genCallRes->get());
+              lv.lazySym =
+                  hermes::vm::StringPrimitive::createNoThrow(*runtime, "next");
+              auto nextPropRes = hermes::vm::JSObject::getComputed_RJS(
+                  lv.genObj, *runtime, lv.lazySym);
+              EXPECT_NE(nextPropRes, hermes::vm::ExecutionStatus::EXCEPTION);
+              if (nextPropRes != hermes::vm::ExecutionStatus::EXCEPTION) {
+                lv.lazyCallable.castAndSetHermesValue<hermes::vm::Callable>(
+                    nextPropRes->get());
+                auto nextCallRes = hermes::vm::Callable::executeCall0(
+                    lv.lazyCallable, *runtime, lv.genObj);
+                EXPECT_NE(nextCallRes, hermes::vm::ExecutionStatus::EXCEPTION);
+                if (nextCallRes != hermes::vm::ExecutionStatus::EXCEPTION) {
+                  EXPECT_TRUE(nextCallRes->get().isObject());
+                  if (nextCallRes->get().isObject()) {
+                    lv.nextResObj.castAndSetHermesValue<hermes::vm::JSObject>(
+                        nextCallRes->get());
+                    lv.lazySym = hermes::vm::StringPrimitive::createNoThrow(
+                        *runtime, "value");
+                    auto valRes = hermes::vm::JSObject::getComputed_RJS(
+                        lv.nextResObj, *runtime, lv.lazySym);
+                    EXPECT_NE(valRes, hermes::vm::ExecutionStatus::EXCEPTION);
+                    if (valRes != hermes::vm::ExecutionStatus::EXCEPTION) {
+                      EXPECT_TRUE(valRes->get().isNumber());
+                      if (valRes->get().isNumber()) {
+                        EXPECT_EQ(valRes->get().getNumber(), 42.0);
+                      }
+                    }
+                    lv.lazySym = hermes::vm::StringPrimitive::createNoThrow(
+                        *runtime, "done");
+                    auto doneRes = hermes::vm::JSObject::getComputed_RJS(
+                        lv.nextResObj, *runtime, lv.lazySym);
+                    EXPECT_NE(doneRes, hermes::vm::ExecutionStatus::EXCEPTION);
+                    if (doneRes != hermes::vm::ExecutionStatus::EXCEPTION) {
+                      EXPECT_TRUE(doneRes->get().isBool());
+                      if (doneRes->get().isBool()) {
+                        EXPECT_FALSE(doneRes->get().getBool());
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
         }
 
         verifiedEval = true;
@@ -2371,6 +2449,614 @@ TEST(DirectDebuggerTest, EvalRootIRFallbackArrowArguments) {
   EXPECT_FALSE(evalIsUndef[2]);
   EXPECT_EQ(evalNums[2], 10.0);
   EXPECT_EQ(rt->global().getProperty(*rt, "outerRes").asNumber(), 30.0);
+}
+
+TEST(DirectDebuggerTest, DirectClassNativeNoIRModuleAndLazyEval) {
+  // 1. Top-level script with classes, super, fields, private elements, and
+  //    static blocks must compile natively on DirectBCGen with ZERO IR Module.
+  const std::string classSrc =
+      "class Base {\n"
+      "  static baseS = 10;\n"
+      "  constructor(v) { this.v = v; }\n"
+      "  getVal() { return this.v; }\n"
+      "}\n"
+      "class Sub extends Base {\n"
+      "  #x = 5;\n"
+      "  #sink = 0;\n"
+      "  static #sf = 20;\n"
+      "  static { this.init = super.baseS + this.#sf; }\n"
+      "  constructor(v) { super(v); }\n"
+      "  #m(k) { return this.#x * k; }\n"
+      "  set #s(v) { this.#sink = v; }\n"
+      "  run() {\n"
+      "    this.#s = 7;\n"
+      "    return super.getVal() + this.#m(2) + this.#sink;\n"
+      "  }\n"
+      "}\n"
+      "new Sub(3).run() + Sub.init;\n";
+
+  hermes::hbc::CompileFlags flags{};
+  flags.debug = true;
+  flags.directBCGen = true;
+  flags.enableTDZ = true;
+  flags.enableES6BlockScoping = true;
+  auto [provider, err] = hermes::hbc::createBCProviderFromSrc(
+      std::make_unique<hermes::OwnedMemoryBuffer>(
+          llvh::MemoryBuffer::getMemBufferCopy(classSrc)),
+      "direct_class_no_ir.js",
+      {},
+      flags);
+  ASSERT_NE(provider, nullptr) << err;
+  auto *pfs = llvh::cast<hermes::hbc::BCProviderFromSrc>(provider.get());
+  EXPECT_EQ(pfs->getModule(), nullptr)
+      << "Pure ES6 classes must compile natively without creating an IR Module";
+  hermes::hbc::BytecodeModule *bm = pfs->getBytecodeModule();
+  ASSERT_GT(bm->getNumFunctions(), 0u);
+  for (uint32_t i = 0; i < bm->getNumFunctions(); ++i) {
+    EXPECT_NE(bm->getFunction(i).getDirectMeta(), nullptr)
+        << "Function " << i << " must have DirectFunctionMeta";
+  }
+
+  // 2. Debugger evalInFrame with a class containing a >200B lazyMethod() must
+  //    also compile natively with ZERO IR Module and lazily compile on call.
+  auto config =
+      hermes::vm::RuntimeConfig::Builder()
+          .withDirectBCGen(true)
+          .withEnableTDZ(true)
+          .withES6BlockScoping(true)
+          .withCompilationMode(hermes::vm::CompilationMode::SmartCompilation)
+          .build();
+  std::shared_ptr<hermes::vm::Runtime> runtime =
+      hermes::vm::Runtime::create(config);
+
+  std::string parentSrc =
+      "function directPause() {\n"
+      "  let x = 41;\n"
+      "  debugger;\n"
+      "  return x;\n"
+      "}\n"
+      "directPause();\n"
+      "// " +
+      std::string(66 * 1024, 'p') + "\n";
+
+  std::string evalSrc =
+      "class EvalC {\n"
+      "  #delta = 1;\n"
+      "  lazyMethod() {\n"
+      "    const p0 = 'padding to make lazyMethod exceed 200 bytes for lazy';\n"
+      "    const p1 = 'more padding so lazyMethod stays a Direct lazy stub';\n"
+      "    const p2 = 'even more padding inside Direct lazyMethod body';\n"
+      "    return p0.length > 0 && p1.length > 0 && p2.length > 0\n"
+      "        ? x + this.#delta : 0;\n"
+      "  }\n"
+      "}\n"
+      "new EvalC();\n"
+      "// " +
+      std::string(66 * 1024, 'e') + "\n";
+
+  bool verifiedEval = false;
+  runtime->getDebugger().setDidPauseCallback(
+      [&](hermes::vm::InterpreterState,
+          PauseReason pauseReason,
+          hermes::vm::HermesValue evalVal,
+          const hermes::vm::Debugger::EvalResultMetadata &evalMeta,
+          BreakpointID) {
+        if (pauseReason != PauseReason::EvalComplete) {
+          return hermes::vm::DebugCommand::makeEval(0, evalSrc);
+        }
+        EXPECT_FALSE(evalMeta.isException) << evalMeta.exceptionDetails.text;
+        EXPECT_TRUE(evalVal.isObject());
+        if (evalMeta.isException || !evalVal.isObject()) {
+          return hermes::vm::DebugCommand::makeContinue();
+        }
+        struct : hermes::vm::Locals {
+          hermes::vm::PinnedValue<hermes::vm::JSObject> inst;
+          hermes::vm::PinnedValue<hermes::vm::StringPrimitive> lazySym;
+          hermes::vm::PinnedValue<hermes::vm::Callable> lazyCallable;
+        } lv;
+        hermes::vm::LocalsRAII lraii(*runtime, &lv);
+
+        lv.inst.castAndSetHermesValue<hermes::vm::JSObject>(evalVal);
+        lv.lazySym =
+            hermes::vm::StringPrimitive::createNoThrow(*runtime, "lazyMethod");
+        auto propRes = hermes::vm::JSObject::getComputed_RJS(
+            lv.inst, *runtime, lv.lazySym);
+        EXPECT_NE(propRes, hermes::vm::ExecutionStatus::EXCEPTION);
+        if (propRes == hermes::vm::ExecutionStatus::EXCEPTION) {
+          return hermes::vm::DebugCommand::makeContinue();
+        }
+        auto *lazyFn =
+            hermes::vm::vmcast<hermes::vm::JSFunction>(propRes->get());
+        lv.lazyCallable = lazyFn;
+        hermes::vm::CodeBlock *lazyCB = lazyFn->getCodeBlock();
+        auto *evalProvider = llvh::cast<hermes::hbc::BCProviderFromSrc>(
+            lazyCB->getRuntimeModule()->getBytecode());
+        EXPECT_EQ(evalProvider->getModule(), nullptr)
+            << "Class evalInFrame must compile with ZERO IR Module";
+        EXPECT_TRUE(lazyCB->isLazy());
+
+        auto callRes = hermes::vm::Callable::executeCall0(
+            lv.lazyCallable, *runtime, lv.inst);
+        EXPECT_NE(callRes, hermes::vm::ExecutionStatus::EXCEPTION);
+        if (callRes != hermes::vm::ExecutionStatus::EXCEPTION) {
+          EXPECT_FALSE(lazyCB->isLazy());
+          EXPECT_EQ(callRes->get().getNumber(), 42.0);
+        }
+        verifiedEval = true;
+        return hermes::vm::DebugCommand::makeContinue();
+      });
+
+  hermes::hbc::CompileFlags parentFlags{};
+  parentFlags.debug = true;
+  parentFlags.lazy = true;
+  parentFlags.directBCGen = true;
+  parentFlags.enableTDZ = true;
+  parentFlags.enableES6BlockScoping = true;
+  auto [parentProvider, compileErr] = hermes::hbc::createBCProviderFromSrc(
+      std::make_unique<hermes::OwnedMemoryBuffer>(
+          llvh::MemoryBuffer::getMemBufferCopy(
+              parentSrc, "direct_class_eval_parent.js")),
+      "direct_class_eval_parent.js",
+      {},
+      parentFlags);
+  ASSERT_NE(parentProvider, nullptr) << compileErr;
+  auto runRes = runtime->runBytecode(
+      std::move(parentProvider),
+      hermes::vm::RuntimeModuleFlags{},
+      "direct_class_eval_parent.js",
+      hermes::vm::Runtime::makeNullHandle<hermes::vm::Environment>());
+  EXPECT_NE(runRes, hermes::vm::ExecutionStatus::EXCEPTION);
+  EXPECT_TRUE(verifiedEval);
+}
+
+TEST(DirectDebuggerTest, DirectClassBreakpointsSteppingAndStaticBlockDebug) {
+  auto runTest = [](hermes::vm::CompilationMode compMode) {
+    auto rt = makeHermesRuntime(
+        hermes::vm::RuntimeConfig::Builder()
+            .withDirectBCGen(true)
+            .withEnableTDZ(true)
+            .withES6BlockScoping(true)
+            .withCompilationMode(compMode)
+            .build());
+
+    // Pad constructor and method > 200B so ForceLazyCompilation compiles them
+    // lazily, while keeping clear statement lines for breakpoints and stepping.
+    const std::string src =
+        "class SBase {\n" // 1
+        "  static baseS = 10;\n" // 2
+        "  constructor(a) {\n" // 3
+        "    this.a = a;\n" // 4
+        "  }\n" // 5
+        "}\n" // 6
+        "class SSub extends SBase {\n" // 7
+        "  static #sPriv = 20;\n" // 8
+        "  static #sMethod(k) { return this.#sPriv + k; }\n" // 9
+        "  static {\n" // 10
+        "    var sbVal = super.baseS + this.#sMethod(5);\n" // 11
+        "    this.sbOut = sbVal;\n" // 12
+        "  }\n" // 13
+        "  pubField = this.a + 1;\n" // 14
+        "  constructor(a) {\n" // 15
+        "    const p0 = 'padding to make constructor exceed "
+        "200 bytes for lazy';\n" // 16
+        "    const p1 = 'more padding inside SSub constructor "
+        "for lazy debug';\n" // 17
+        "    super(p0.length > 0 && p1.length > 0 ? a : 0);\n" // 18
+        "    this.after = this.pubField * 2;\n" // 19
+        "  }\n" // 20
+        "  compute(x) {\n" // 21
+        "    const p0 = 'padding to make compute exceed "
+        "200 bytes for lazy';\n" // 22
+        "    const p1 = 'more padding inside compute method "
+        "for lazy debug';\n" // 23
+        "    let r = this.after + x;\n" // 24
+        "    return p0.length > 0 && p1.length > 0 "
+        "? r + SSub.sbOut : 0;\n" // 25
+        "  }\n" // 26
+        "}\n" // 27
+        "function runAll() {\n" // 28
+        "  let o = new SSub(4);\n" // 29
+        "  return o.compute(3);\n" // 30
+        "}\n"; // 31
+
+    const std::string wrappedSrc =
+        "function defineAndRun() {\n" + src + "  return runAll();\n}\n";
+    rt->debugJavaScript(wrappedSrc, "class_bp_step.js", {});
+
+    // Line numbers shift by +1 due to `function defineAndRun() {`.
+    // 12: static block line `var sbVal = super.baseS + this.#sMethod(5);`
+    // 15: instance field initializer `pubField = this.a + 1;`
+    // 20: derived constructor `this.after = this.pubField * 2;`
+    // 25: method `let r = this.after + x;`
+    for (uint32_t ln : {12u, 15u, 20u, 25u}) {
+      SourceLocation loc{};
+      loc.fileName = "class_bp_step.js";
+      loc.line = ln;
+      loc.column = kInvalidLocation;
+      auto bpId = rt->getDebugger().setBreakpoint(loc);
+      ASSERT_NE(bpId, kInvalidBreakpoint);
+    }
+
+    std::vector<uint32_t> hitLines;
+    bool steppedFromSb = false;
+    CallbackEventObserver obs([&](Debugger &dbg) {
+      const auto &state = dbg.getProgramState();
+      uint32_t line = state.getStackTrace().callFrameForIndex(0).location.line;
+      hitLines.push_back(line);
+      if (line == 12 && !steppedFromSb) {
+        steppedFromSb = true;
+        return Command::step(StepMode::Over);
+      }
+      return Command::continueExecution();
+    });
+    rt->getDebugger().setEventObserver(&obs);
+
+    auto res =
+        rt->global().getPropertyAsFunction(*rt, "defineAndRun").call(*rt);
+    // SSub.sbOut = 10 + 25 = 35; pubField = 5; after = 10; r = 13; total = 48.
+    EXPECT_EQ(res.asNumber(), 48.0);
+    // Must hit static block (12), step to (13), hit field init (15),
+    // constructor (20), and method (25).
+    const std::vector<uint32_t> expectedLines = {12u, 13u, 15u, 20u, 25u};
+    EXPECT_EQ(hitLines, expectedLines);
+  };
+
+  runTest(hermes::vm::CompilationMode::ForceEagerCompilation);
+  runTest(hermes::vm::CompilationMode::ForceLazyCompilation);
+}
+
+TEST(DirectDebuggerTest, DirectClassBaseAndDerivedConstructorEvalInFrame) {
+  auto rt = makeDirectDebugRuntime(
+      /* enableTDZ */ true, /* enableES6BlockScoping */ true);
+
+  const std::string cleanSrc =
+      "class Base {\n"
+      "  constructor(v) {\n"
+      "    this.v = v;\n"
+      "    this.tag = 'B';\n"
+      "    debugger;\n"
+      "  }\n"
+      "}\n"
+      "class BaseClean {\n"
+      "  constructor(v) { this.v = v; }\n"
+      "  get baseProp() { return this.v * 10; }\n"
+      "}\n"
+      "class SubEvalSuper extends BaseClean {\n"
+      "  constructor() {\n"
+      "    debugger;\n"
+      "  }\n"
+      "}\n"
+      "class SubNormal extends BaseClean {\n"
+      "  constructor(v) {\n"
+      "    super(v);\n"
+      "    debugger;\n"
+      "  }\n"
+      "}\n"
+      "globalThis.baseInst = new Base(7);\n"
+      "globalThis.subEvalInst = new SubEvalSuper();\n"
+      "globalThis.subNormInst = new SubNormal(3);\n";
+
+  struct EvalStep {
+    std::string expr;
+    std::function<void(const EvalResult &)> check;
+  };
+  std::vector<std::vector<EvalStep>> plans;
+
+  // Pause 0: inside Base constructor (new Base(7)) — Direct eval AND
+  // IR-fallback async arrow eval reading `this` & `new.target` (P1!).
+  plans.push_back({
+      {"this.tag + ':' + this.v",
+       [&rt](const EvalResult &r) {
+         EXPECT_FALSE(r.isException) << r.exceptionDetails.text;
+         EXPECT_EQ(r.value.asString(*rt).utf8(*rt), "B:7");
+       }},
+      {"new.target === Base",
+       [](const EvalResult &r) {
+         EXPECT_FALSE(r.isException) << r.exceptionDetails.text;
+         EXPECT_TRUE(r.value.isBool() && r.value.getBool());
+       }},
+      {"(async () => this.tag + ':' + this.v + ':' + (new.target === Base))()"
+       ".then(v => { globalThis.baseAsyncEval = v; }), 1",
+       [](const EvalResult &r) {
+         EXPECT_FALSE(r.isException) << r.exceptionDetails.text;
+         EXPECT_EQ(r.value.asNumber(), 1.0);
+       }},
+  });
+
+  // Pause 1: inside SubEvalSuper constructor BEFORE super().
+  plans.push_back({
+      {"this",
+       [](const EvalResult &r) {
+         EXPECT_TRUE(r.isException);
+         EXPECT_NE(
+             r.exceptionDetails.text.find("ReferenceError"), std::string::npos)
+             << r.exceptionDetails.text;
+       }},
+      {"new.target === SubEvalSuper",
+       [](const EvalResult &r) {
+         EXPECT_FALSE(r.isException) << r.exceptionDetails.text;
+         EXPECT_TRUE(r.value.isBool() && r.value.getBool());
+       }},
+      {"super(10), this.v",
+       [](const EvalResult &r) {
+         EXPECT_FALSE(r.isException) << r.exceptionDetails.text;
+         EXPECT_EQ(r.value.asNumber(), 10.0);
+       }},
+      {"super.baseProp",
+       [](const EvalResult &r) {
+         EXPECT_FALSE(r.isException) << r.exceptionDetails.text;
+         EXPECT_EQ(r.value.asNumber(), 100.0);
+       }},
+  });
+
+  // Pause 2: inside SubNormal constructor AFTER super(3).
+  plans.push_back({
+      {"this.v + super.baseProp",
+       [](const EvalResult &r) {
+         EXPECT_FALSE(r.isException) << r.exceptionDetails.text;
+         EXPECT_EQ(r.value.asNumber(), 33.0);
+       }},
+      {"(async () => this.v + super.baseProp + "
+       "(new.target === SubNormal ? 1 : 0))()"
+       ".then(v => { globalThis.subAsyncEval = v; }), 1",
+       [](const EvalResult &r) {
+         EXPECT_FALSE(r.isException) << r.exceptionDetails.text;
+         EXPECT_EQ(r.value.asNumber(), 1.0);
+       }},
+  });
+
+  size_t pauseIdx = 0;
+  size_t evalIdx = 0;
+  size_t checksRan = 0;
+
+  CallbackEventObserver obs([&](Debugger &dbg) {
+    const auto &state = dbg.getProgramState();
+    if (state.getPauseReason() == PauseReason::EvalComplete) {
+      plans[pauseIdx][evalIdx].check(state.getEvalResult());
+      ++checksRan;
+      ++evalIdx;
+      if (evalIdx < plans[pauseIdx].size()) {
+        return Command::eval(plans[pauseIdx][evalIdx].expr, 0);
+      }
+      ++pauseIdx;
+      evalIdx = 0;
+      return Command::continueExecution();
+    }
+    EXPECT_LT(pauseIdx, plans.size());
+    evalIdx = 0;
+    return Command::eval(plans[pauseIdx][0].expr, 0);
+  });
+
+  rt->getDebugger().setEventObserver(&obs);
+  rt->debugJavaScript(cleanSrc, "ctor_eval_in_frame.js", {});
+  rt->drainMicrotasks();
+
+  EXPECT_EQ(pauseIdx, plans.size());
+  EXPECT_EQ(checksRan, 9u);
+  EXPECT_EQ(
+      rt->global().getProperty(*rt, "baseAsyncEval").asString(*rt).utf8(*rt),
+      "B:7:true");
+  EXPECT_EQ(
+      rt->global()
+          .getProperty(*rt, "subEvalInst")
+          .asObject(*rt)
+          .getProperty(*rt, "v")
+          .asNumber(),
+      10.0);
+  EXPECT_EQ(rt->global().getProperty(*rt, "subAsyncEval").asNumber(), 34.0);
+}
+
+TEST(DirectDebuggerTest, DirectClassHeritageComputedKeyAndPostClassScopeEval) {
+  auto rt = makeDirectDebugRuntime(
+      /* enableTDZ */ true, /* enableES6BlockScoping */ true);
+
+  // Verify evalInFrame inside heritage, inside computed key, and immediately
+  // after class evaluation (confirming curLexScope_ & curDirectScopeID_
+  // restoration per P7!).
+  const std::string src =
+      "function makeAndCheck(outerVal) {\n" // 1
+      "  class HBase {\n" // 2
+      "    static tag = 'HB';\n" // 3
+      "  }\n" // 4
+      "  function pickBase() { debugger; return HBase; }\n" // 5
+      "  function pickKey() { debugger; return 'dyn'; }\n" // 6
+      "  let before = outerVal + 1;\n" // 7
+      "  class Sub extends pickBase() {\n" // 8
+      "    #priv = 99;\n" // 9
+      "    [pickKey()]() { return this.#priv + outerVal; }\n" // 10
+      "  }\n" // 11
+      "  let after = before + 2;\n" // 12
+      "  debugger;\n" // 13
+      "  return new Sub().dyn() + after;\n" // 14
+      "}\n" // 15
+      "globalThis.outVal = makeAndCheck(10);\n"; // 16
+
+  // Pause 0: inside pickBase() -> inspect caller frame 1 (heritage eval inside
+  //          classScope: `outerVal` & `before` visible, `Sub` in TDZ!).
+  // Pause 1: inside pickKey() -> inspect caller frame 1 (computed key eval
+  //          inside classScope: `outerVal` & `#priv in {}` works!).
+  // Pause 2: at line 13 immediately after class Sub -> frame 0 must have
+  //          restored outer `curLexScope_` & `curDirectScopeID_` (`outerVal`,
+  //          `before`, `after`, `Sub.name` visible; `#priv in new Sub()` must
+  //          FAIL Sema because we are no longer inside classScope!).
+  struct FrameEval {
+    uint32_t frame;
+    std::string expr;
+    std::function<void(const EvalResult &)> check;
+  };
+  std::vector<std::vector<FrameEval>> plans;
+  plans.push_back({
+      {1,
+       "outerVal + before",
+       [](const EvalResult &r) {
+         EXPECT_FALSE(r.isException) << r.exceptionDetails.text;
+         EXPECT_EQ(r.value.asNumber(), 21.0);
+       }},
+      {1,
+       "Sub",
+       [](const EvalResult &r) {
+         EXPECT_TRUE(r.isException);
+         EXPECT_NE(
+             r.exceptionDetails.text.find("ReferenceError"), std::string::npos)
+             << r.exceptionDetails.text;
+       }},
+  });
+  plans.push_back({
+      {1,
+       "outerVal + before",
+       [](const EvalResult &r) {
+         EXPECT_FALSE(r.isException) << r.exceptionDetails.text;
+         EXPECT_EQ(r.value.asNumber(), 21.0);
+       }},
+      {1,
+       "#priv in {}",
+       [](const EvalResult &r) {
+         EXPECT_FALSE(r.isException) << r.exceptionDetails.text;
+         EXPECT_TRUE(r.value.isBool() && !r.value.getBool());
+       }},
+  });
+  plans.push_back({
+      {0,
+       "outerVal + before + after",
+       [](const EvalResult &r) {
+         EXPECT_FALSE(r.isException) << r.exceptionDetails.text;
+         EXPECT_EQ(r.value.asNumber(), 34.0);
+       }},
+      {0,
+       "Sub.name",
+       [&rt](const EvalResult &r) {
+         EXPECT_FALSE(r.isException) << r.exceptionDetails.text;
+         EXPECT_EQ(r.value.asString(*rt).utf8(*rt), "Sub");
+       }},
+      {0,
+       "#priv in new Sub()",
+       [](const EvalResult &r) {
+         EXPECT_TRUE(r.isException)
+             << "Post-class scope must not leak classScope private names";
+       }},
+  });
+
+  size_t pauseIdx = 0;
+  size_t evalIdx = 0;
+  size_t checksRan = 0;
+
+  CallbackEventObserver obs([&](Debugger &dbg) {
+    const auto &state = dbg.getProgramState();
+    if (state.getPauseReason() == PauseReason::EvalComplete) {
+      plans[pauseIdx][evalIdx].check(state.getEvalResult());
+      ++checksRan;
+      ++evalIdx;
+      if (evalIdx < plans[pauseIdx].size()) {
+        const auto &next = plans[pauseIdx][evalIdx];
+        return Command::eval(next.expr, next.frame);
+      }
+      ++pauseIdx;
+      evalIdx = 0;
+      return Command::continueExecution();
+    }
+    EXPECT_LT(pauseIdx, plans.size());
+    evalIdx = 0;
+    const auto &first = plans[pauseIdx][0];
+    return Command::eval(first.expr, first.frame);
+  });
+
+  rt->getDebugger().setEventObserver(&obs);
+  rt->debugJavaScript(src, "class_scope_restore.js", {});
+
+  EXPECT_EQ(pauseIdx, plans.size());
+  EXPECT_EQ(checksRan, 7u);
+  // new Sub().dyn() = 99 + 10 = 109; after = 13; total = 122.
+  EXPECT_EQ(rt->global().getProperty(*rt, "outVal").asNumber(), 122.0);
+}
+
+TEST(DirectDebuggerTest, DirectClassPrivateEvalDirectAndIRFallback) {
+  auto rt = makeDirectDebugRuntime(
+      /* enableTDZ */ true, /* enableES6BlockScoping */ true);
+
+  const std::string src =
+      "class Secret {\n"
+      "  #x = 10;\n"
+      "  #sink = 0;\n"
+      "  #gsVal = 20;\n"
+      "  #m(k) { return this.#x * k; }\n"
+      "  get #getOnly() { return this.#x + 1; }\n"
+      "  set #setOnly(v) { this.#sink = v; }\n"
+      "  get #gs() { return this.#gsVal; }\n"
+      "  set #gs(v) { this.#gsVal = v; }\n"
+      "  inspect() {\n"
+      "    debugger;\n"
+      "    return this.#sink + this.#gsVal;\n"
+      "  }\n"
+      "}\n"
+      "globalThis.finalVal = new Secret().inspect();\n";
+
+  struct EvalStep {
+    std::string expr;
+    std::function<void(const EvalResult &)> check;
+  };
+  std::vector<EvalStep> steps = {
+      // Direct evals:
+      {"this.#x + this.#m(3) + this.#getOnly",
+       [](const EvalResult &r) {
+         EXPECT_FALSE(r.isException) << r.exceptionDetails.text;
+         // 10 + 30 + 11 = 51
+         EXPECT_EQ(r.value.asNumber(), 51.0);
+       }},
+      {"this.#setOnly = 42; this.#sink",
+       [](const EvalResult &r) {
+         EXPECT_FALSE(r.isException) << r.exceptionDetails.text;
+         EXPECT_EQ(r.value.asNumber(), 42.0);
+       }},
+      {"this.#gs = this.#gs + 5; this.#gs",
+       [](const EvalResult &r) {
+         EXPECT_FALSE(r.isException) << r.exceptionDetails.text;
+         EXPECT_EQ(r.value.asNumber(), 25.0);
+       }},
+      {"(#x in this) && (#m in this) && (#setOnly in this) && (#gs in this)",
+       [](const EvalResult &r) {
+         EXPECT_FALSE(r.isException) << r.exceptionDetails.text;
+         EXPECT_TRUE(r.value.isBool() && r.value.getBool());
+       }},
+      // IR-fallback eval via nested async arrow exercising bridged private
+      // field, private method, standalone private getter, standalone private
+      // setter (P2), getter/setter pair, and `#x in this`:
+      {"(async () => {\n"
+       "  this.#setOnly = 5;\n"
+       "  this.#gs = this.#gs + 10;\n"
+       "  return this.#x + this.#m(2) + this.#getOnly + this.#sink + this.#gs "
+       "+ ((#x in this) ? 1 : 0);\n"
+       "})().then(v => { globalThis.asyncPrivRes = v; }), 1",
+       [](const EvalResult &r) {
+         EXPECT_FALSE(r.isException) << r.exceptionDetails.text;
+         EXPECT_EQ(r.value.asNumber(), 1.0);
+       }},
+  };
+
+  size_t stepIdx = 0;
+  CallbackEventObserver obs([&](Debugger &dbg) {
+    const auto &state = dbg.getProgramState();
+    if (state.getPauseReason() == PauseReason::EvalComplete) {
+      steps[stepIdx].check(state.getEvalResult());
+      ++stepIdx;
+      if (stepIdx < steps.size()) {
+        return Command::eval(steps[stepIdx].expr, 0);
+      }
+      return Command::continueExecution();
+    }
+    return Command::eval(steps[0].expr, 0);
+  });
+
+  rt->getDebugger().setEventObserver(&obs);
+  rt->debugJavaScript(src, "private_eval.js", {});
+  rt->drainMicrotasks();
+
+  EXPECT_EQ(stepIdx, steps.size());
+  // Async body ran synchronously up to return:
+  // #setOnly = 5 -> #sink = 5; #gs = 25 + 10 = 35;
+  // return 10 + 20 + 11 + 5 + 35 + 1 = 82.
+  EXPECT_EQ(rt->global().getProperty(*rt, "asyncPrivRes").asNumber(), 82.0);
+  // inspect() returns this.#sink + this.#gsVal = 5 + 35 = 40.
+  EXPECT_EQ(rt->global().getProperty(*rt, "finalVal").asNumber(), 40.0);
 }
 
 TEST(DebuggerTest, EvalNestedArrowThisInArrowFrame) {

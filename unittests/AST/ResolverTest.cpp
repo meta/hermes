@@ -531,6 +531,13 @@ TEST(ResolverTest, HasDirectBCUnsupportedTest) {
     var asyncArrow = async () => 1;
     function withClassDecl() { class C {} return C; }
     function withClassExpr() { return class {}; }
+    function withPrivate() {
+      class P {
+        #x = 1;
+        m() { return this.#x; }
+      }
+      return P;
+    }
     function parentOfAsync() {
       async function inner() { return 1; }
       return inner;
@@ -562,6 +569,7 @@ TEST(ResolverTest, HasDirectBCUnsupportedTest) {
           ->_init);
   auto *withClassDecl = llvh::cast<ESTree::FunctionDeclarationNode>(&*it++);
   auto *withClassExpr = llvh::cast<ESTree::FunctionDeclarationNode>(&*it++);
+  auto *withPrivate = llvh::cast<ESTree::FunctionDeclarationNode>(&*it++);
   auto *parentOfAsync = llvh::cast<ESTree::FunctionDeclarationNode>(&*it++);
   auto *objVar = llvh::cast<ESTree::VariableDeclarationNode>(&*it++);
   auto *objExpr = llvh::cast<ESTree::ObjectExpressionNode>(
@@ -580,10 +588,11 @@ TEST(ResolverTest, HasDirectBCUnsupportedTest) {
   EXPECT_TRUE(gen->getSemInfo()->hasDirectBCUnsupported);
   EXPECT_TRUE(asyncFn->getSemInfo()->hasDirectBCUnsupported);
   EXPECT_TRUE(asyncArrow->getSemInfo()->hasDirectBCUnsupported);
-  EXPECT_TRUE(withClassDecl->getSemInfo()->hasDirectBCUnsupported);
-  EXPECT_TRUE(withClassExpr->getSemInfo()->hasDirectBCUnsupported);
+  EXPECT_FALSE(withClassDecl->getSemInfo()->hasDirectBCUnsupported);
+  EXPECT_FALSE(withClassExpr->getSemInfo()->hasDirectBCUnsupported);
+  EXPECT_FALSE(withPrivate->getSemInfo()->hasDirectBCUnsupported);
   EXPECT_FALSE(parentOfAsync->getSemInfo()->hasDirectBCUnsupported);
-  EXPECT_TRUE(superMethod->getSemInfo()->hasDirectBCUnsupported);
+  EXPECT_FALSE(superMethod->getSemInfo()->hasDirectBCUnsupported);
   EXPECT_TRUE(genMethod->getSemInfo()->hasDirectBCUnsupported);
   EXPECT_TRUE(asyncMethod->getSemInfo()->hasDirectBCUnsupported);
 }
@@ -743,6 +752,94 @@ TEST(ResolverTest, MaxLoopDepthTest) {
   // modulo 256 to 44.
   EXPECT_EQ(sema::kMaxFunctionLoopDepth, d300->getSemInfo()->maxLoopDepth);
   EXPECT_EQ(3u, d300->getSemInfo()->maxLoopDepth);
+}
+
+TEST(ResolverTest, UsesSuperTest) {
+  Context ctx;
+  sema::SemContext semCtx(ctx);
+  DiagContext diag(ctx);
+
+  const char *src = R"(
+    function plainThis() { return this; }
+    var obj = {
+      usesSuperMethod() { return super.x; },
+      usesThisOnly() { return this.x; },
+      arrowUsesSuper() { return () => super.y; },
+    };
+    class Base {
+      baseMethod() { return this; }
+    }
+    class Derived extends Base {
+      constructor() { super(); }
+      derivedSuper() { return super.baseMethod(); }
+      derivedThis() { return this; }
+    }
+  )";
+
+  JSParser parser(ctx, src);
+  auto parsed = parser.parse();
+  ASSERT_TRUE(parsed.hasValue());
+  ASSERT_TRUE(sema::resolveAST(ctx, semCtx, *parsed));
+  ASSERT_EQ(0, diag.getErrCount());
+
+  auto *program = *parsed;
+  EXPECT_FALSE(program->getSemInfo()->usesSuper);
+
+  auto it = program->_body.begin();
+  auto *plainThis = llvh::cast<ESTree::FunctionDeclarationNode>(&*it++);
+  auto *objVar = llvh::cast<ESTree::VariableDeclarationNode>(&*it++);
+  auto *baseClass = llvh::cast<ESTree::ClassDeclarationNode>(&*it++);
+  auto *derivedClass = llvh::cast<ESTree::ClassDeclarationNode>(&*it++);
+
+  EXPECT_FALSE(plainThis->getSemInfo()->usesSuper);
+  EXPECT_TRUE(plainThis->getSemInfo()->usesThis);
+
+  auto *objExpr = llvh::cast<ESTree::ObjectExpressionNode>(
+      llvh::cast<ESTree::VariableDeclaratorNode>(&objVar->_declarations.front())
+          ->_init);
+  auto propIt = objExpr->_properties.begin();
+  auto *usesSuperMethod = llvh::cast<ESTree::FunctionExpressionNode>(
+      llvh::cast<ESTree::PropertyNode>(&*propIt++)->_value);
+  auto *usesThisOnly = llvh::cast<ESTree::FunctionExpressionNode>(
+      llvh::cast<ESTree::PropertyNode>(&*propIt++)->_value);
+  auto *arrowUsesSuper = llvh::cast<ESTree::FunctionExpressionNode>(
+      llvh::cast<ESTree::PropertyNode>(&*propIt++)->_value);
+
+  EXPECT_TRUE(usesSuperMethod->getSemInfo()->usesSuper);
+  EXPECT_TRUE(usesSuperMethod->getSemInfo()->usesThis);
+  EXPECT_FALSE(usesThisOnly->getSemInfo()->usesSuper);
+  EXPECT_TRUE(usesThisOnly->getSemInfo()->usesThis);
+  EXPECT_FALSE(arrowUsesSuper->getSemInfo()->usesSuper);
+  EXPECT_TRUE(arrowUsesSuper->getSemInfo()->containsArrowFunctions);
+
+  auto *arrowBlock =
+      llvh::cast<ESTree::BlockStatementNode>(arrowUsesSuper->_body);
+  auto *arrowRet =
+      llvh::cast<ESTree::ReturnStatementNode>(&arrowBlock->_body.front());
+  auto *innerArrow =
+      llvh::cast<ESTree::ArrowFunctionExpressionNode>(arrowRet->_argument);
+  EXPECT_TRUE(innerArrow->getSemInfo()->usesSuper);
+
+  auto *baseBody = llvh::cast<ESTree::ClassBodyNode>(baseClass->_body);
+  auto *baseMethod = llvh::cast<ESTree::FunctionExpressionNode>(
+      llvh::cast<ESTree::MethodDefinitionNode>(&baseBody->_body.front())
+          ->_value);
+  EXPECT_FALSE(baseMethod->getSemInfo()->usesSuper);
+  EXPECT_TRUE(baseMethod->getSemInfo()->usesThis);
+
+  auto *derivedBody = llvh::cast<ESTree::ClassBodyNode>(derivedClass->_body);
+  auto mIt = derivedBody->_body.begin();
+  auto *derivedCtor = llvh::cast<ESTree::FunctionExpressionNode>(
+      llvh::cast<ESTree::MethodDefinitionNode>(&*mIt++)->_value);
+  auto *derivedSuper = llvh::cast<ESTree::FunctionExpressionNode>(
+      llvh::cast<ESTree::MethodDefinitionNode>(&*mIt++)->_value);
+  auto *derivedThis = llvh::cast<ESTree::FunctionExpressionNode>(
+      llvh::cast<ESTree::MethodDefinitionNode>(&*mIt++)->_value);
+
+  EXPECT_TRUE(derivedCtor->getSemInfo()->usesSuper);
+  EXPECT_TRUE(derivedSuper->getSemInfo()->usesSuper);
+  EXPECT_FALSE(derivedThis->getSemInfo()->usesSuper);
+  EXPECT_TRUE(derivedThis->getSemInfo()->usesThis);
 }
 
 } // anonymous namespace

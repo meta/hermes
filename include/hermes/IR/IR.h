@@ -2230,6 +2230,17 @@ class OptimizationContext {
 /// GlobalObjectProperties synthesized from a Direct-compiled ancestor scope
 /// chain when a nested function falls back to IR.
 struct DirectBridgeCache {
+  /// Bridged IR Variables for a private method/accessor owned by a
+  /// Direct-compiled class scope.
+  /// Standalone PrivateMethod, PrivateGetter, and PrivateSetter store their
+  /// closure in `funcOrGetter`; PrivateGetterSetter populates both
+  /// `funcOrGetter` (getter) and `setter`.
+  struct BridgedPrivateEntry {
+    Variable *classBrand{nullptr};
+    Variable *funcOrGetter{nullptr};
+    Variable *setter{nullptr};
+  };
+
   /// Map from (const DirectScopeTable *, DirectScopeID) to bridged
   /// VariableScope*.
   llvh::DenseMap<std::pair<const void *, uint32_t>, VariableScope *>
@@ -2244,12 +2255,19 @@ struct DirectBridgeCache {
       VariableScope *,
       llvh::SmallPtrSet<const sema::LexicalScope *, 4>>
       scopeMaps{};
+  /// Per-bridged-VariableScope mapping from private method/accessor Decl* to
+  /// its bridged brand & closure Variables.
+  llvh::DenseMap<
+      VariableScope *,
+      llvh::DenseMap<const sema::Decl *, BridgedPrivateEntry>>
+      privateEntries{};
   /// Declared global properties bridged into this Module without mutating
   /// shared sema::Decl::customData.
   llvh::DenseMap<const sema::Decl *, GlobalObjectProperty *> globalProps{};
 
   /// Atomically erase all cache entries for bridged scope \p vs (keyed by
-  /// {\p scopeTable, \p scopeID}) from bridgeScopes, declMaps, and scopeMaps.
+  /// {\p scopeTable, \p scopeID}) from bridgeScopes, declMaps, scopeMaps, and
+  /// privateEntries.
   void eraseBridgedScope(
       const void *scopeTable,
       uint32_t scopeID,
@@ -2555,6 +2573,12 @@ class Module : public Value {
   VariableScope *lookupBridgedScope(
       VariableScope *parentScope,
       const sema::LexicalScope *scope) const;
+
+  /// Look up a bridged private method/accessor entry for \p decl by walking
+  /// \p fromScope's ancestor chain against directBridgeCache_->privateEntries.
+  const DirectBridgeCache::BridgedPrivateEntry *lookupBridgedPrivate(
+      VariableScope *fromScope,
+      const sema::Decl *decl) const;
 
   /// Remember that a VariableScope lost its last user.
   void markVariableScopeAsMaybeDead(VariableScope *varScope) {

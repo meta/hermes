@@ -113,26 +113,24 @@ bool treeDoesNotCapture(ESTree::Node *tree) {
 }
 
 /// Collect all LexicalScopes belonging to the current function within \p tree
-/// (stopping at nested FunctionLikeNode bodies, while still recording a named
-/// FunctionExpression's outer name scope).
+/// (stopping at nested FunctionLikeNode, StaticBlockNode, and nested class
+/// field value boundaries, while still recording a named FunctionExpression's
+/// outer name scope).
 void collectSubtreeScopes(
     ESTree::Node *tree,
     llvh::SmallVectorImpl<sema::LexicalScope *> &out) {
-  class ScopeCollector : public ESTree::RecursionDepthTracker<ScopeCollector> {
+  class ScopeCollector : public DirectExecutableASTVisitor<ScopeCollector> {
    public:
+    using DirectExecutableASTVisitor<ScopeCollector>::visit;
     llvh::SmallVectorImpl<sema::LexicalScope *> &out;
     explicit ScopeCollector(llvh::SmallVectorImpl<sema::LexicalScope *> &out)
         : out(out) {}
-
-    void recursionDepthExceeded(ESTree::Node *) {}
 
     void record(sema::LexicalScope *s) {
       if (s)
         out.push_back(s);
     }
 
-    void visit(ESTree::FunctionDeclarationNode *) {}
-    void visit(ESTree::ArrowFunctionExpressionNode *) {}
     void visit(ESTree::FunctionExpressionNode *fe) {
       record(fe->getScope());
     }
@@ -158,9 +156,6 @@ void collectSubtreeScopes(
     }
     void visit(ESTree::ForOfStatementNode *n) {
       record(n->getScope());
-      ESTree::visitESTreeChildren(*this, n);
-    }
-    void visit(ESTree::Node *n) {
       ESTree::visitESTreeChildren(*this, n);
     }
   };
@@ -191,7 +186,8 @@ bool objectNeedsHomeObject(
           if ((blk && blk->isLazyFunctionBody) ||
               !isDirectBCFunctionSupported(fn) ||
               (fnInfo &&
-               (fnInfo->containsArrowFunctions || fnInfo->hasLazyChildren))) {
+               (fnInfo->containsArrowFunctions || fnInfo->hasLazyChildren ||
+                fnInfo->usesSuper))) {
             return true;
           }
         }
@@ -202,15 +198,15 @@ bool objectNeedsHomeObject(
 }
 
 /// Collect all ObjectExpressionNodes requiring a hidden `homeObject` slot
-/// within \p tree (stopping at nested FunctionLikeNode boundaries).
+/// within \p tree (stopping at nested execution boundaries).
 void collectSubtreeHomeObjs(
     ESTree::Node *tree,
     const Keywords &kw,
     bool debugMode,
     llvh::SmallVectorImpl<const ESTree::ObjectExpressionNode *> &out) {
-  class HomeObjCollector
-      : public ESTree::RecursionDepthTracker<HomeObjCollector> {
+  class HomeObjCollector : public DirectExecutableASTVisitor<HomeObjCollector> {
    public:
+    using DirectExecutableASTVisitor<HomeObjCollector>::visit;
     const Keywords &kw;
     bool debugMode;
     llvh::SmallVectorImpl<const ESTree::ObjectExpressionNode *> &out;
@@ -220,15 +216,10 @@ void collectSubtreeHomeObjs(
         llvh::SmallVectorImpl<const ESTree::ObjectExpressionNode *> &out)
         : kw(kw), debugMode(debugMode), out(out) {}
 
-    void recursionDepthExceeded(ESTree::Node *) {}
-    void visit(ESTree::FunctionLikeNode *) {}
     void visit(ESTree::ObjectExpressionNode *n) {
       if (objectNeedsHomeObject(n, kw, debugMode)) {
         out.push_back(n);
       }
-      ESTree::visitESTreeChildren(*this, n);
-    }
-    void visit(ESTree::Node *n) {
       ESTree::visitESTreeChildren(*this, n);
     }
   };
@@ -241,6 +232,7 @@ void collectSubtreeHomeObjs(
 
 /// \return the ProhibitInvoke flag matching IR Function::getProhibitInvoke().
 ProhibitInvoke computeDirectProhibitInvoke(
+    DirectFuncKind kind,
     ESTree::FunctionLikeNode *funcNode,
     const sema::FunctionInfo *semInfo,
     bool isArrowLike) {
@@ -248,6 +240,9 @@ ProhibitInvoke computeDirectProhibitInvoke(
       semInfo->constructorKind ==
           sema::FunctionInfo::ConstructorKind::Derived) {
     return ProhibitInvoke::Call;
+  }
+  if (kind != DirectFuncKind::Regular) {
+    return ProhibitInvoke::None;
   }
   if (ESTree::isGenerator(funcNode) || ESTree::isAsync(funcNode) ||
       isArrowLike || funcNode->isMethodDefinition) {
@@ -270,8 +265,13 @@ SMRange getDirectFunctionRange(
 }
 
 /// \return the NodeKind used by JSParser::parseLazyFunction to re-parse \p fn
-/// (matching ESTreeIRGen-func.cpp:1438-1451).
-ESTree::NodeKind getDirectLazyFunctionKind(ESTree::FunctionLikeNode *fn) {
+/// (matching ESTreeIRGen-func.cpp:1454-1467).
+ESTree::NodeKind getDirectLazyFunctionKind(
+    ESTree::FunctionLikeNode *fn,
+    const ESTree::Node *parentNode) {
+  if (llvh::dyn_cast_or_null<ESTree::MethodDefinitionNode>(parentNode)) {
+    return ESTree::NodeKind::MethodDefinition;
+  }
   if (fn->isMethodDefinition) {
     return ESTree::NodeKind::Property;
   }
@@ -285,7 +285,7 @@ uint32_t countExpectedParamsIncludingThis(
     const Keywords &kw,
     bool isGlobalProgram) {
   uint32_t count = 1;
-  if (!isGlobalProgram) {
+  if (!isGlobalProgram && funcNode) {
     for (ESTree::Node &param : ESTree::getParams(funcNode)) {
       if (auto *idNode = llvh::dyn_cast<ESTree::IdentifierNode>(&param)) {
         if (idNode->_name == kw.identThis)
@@ -303,6 +303,8 @@ uint32_t countExpectedParamsIncludingThis(
 
 /// \return the FuncKind header flag matching IR Function::getKind().
 FuncKind computeDirectFuncKind(ESTree::FunctionLikeNode *funcNode) {
+  if (!funcNode)
+    return FuncKind::Normal;
   if (ESTree::isGenerator(funcNode))
     return FuncKind::Generator;
   if (ESTree::isAsync(funcNode))
@@ -348,11 +350,21 @@ DirectFuncEmitter::DirectFuncEmitter(
       semCtx_(modCtx.semCtx),
       kw_(modCtx.semCtx.kw),
       funcID_(pending.funcID),
+      funcKind_(pending.kind),
       funcNode_(pending.funcNode),
       parentNode_(pending.parentNode),
       overrideSourceRange_(pending.overrideSourceRange),
-      semInfo_(pending.funcNode->getSemInfo()),
-      originalName_(pending.originalName),
+      classNode_(pending.classNode),
+      staticBlockNode_(pending.staticBlockNode),
+      classMeta_(pending.classMeta),
+      semInfo_(
+          pending.kind == DirectFuncKind::Regular
+              ? pending.funcNode->getSemInfo()
+              : pending.syntheticSemInfo),
+      originalName_(
+          pending.kind == DirectFuncKind::Regular ? pending.originalName
+                                                  : pending.syntheticName),
+      className_(pending.className),
       incomingEnvDepth_(pending.incomingEnvDepth),
       parentDirectScopeID_(pending.parentDirectScopeID),
       parentScopeTable_(pending.parentScopeTable),
@@ -360,16 +372,38 @@ DirectFuncEmitter::DirectFuncEmitter(
       isGlobalProgram_(pending.isGlobalProgram),
       isEval_(pending.isEval),
       isArrowLike_(
-          pending.funcNode->getSemInfo()->arrow || pending.isEvalArrow),
+          pending.kind == DirectFuncKind::Regular
+              ? (semInfo_->arrow || pending.isEvalArrow)
+              : false),
       strictMode_(
-          pending.funcNode->strictness != ESTree::Strictness::NotSet
-              ? ESTree::isStrict(pending.funcNode->strictness)
-              : pending.funcNode->getSemInfo()->strict),
+          pending.kind == DirectFuncKind::Regular
+              ? (pending.funcNode->strictness != ESTree::Strictness::NotSet
+                     ? ESTree::isStrict(pending.funcNode->strictness)
+                     : semInfo_->strict)
+              : true),
       debugSetting_(modCtx.context.getDebugInfoSetting()),
       debugMode_(debugSetting_ == DebugInfoSetting::ALL),
       emitAsyncBreakCheck_(
           debugMode_ || modCtx.context.getEmitAsyncBreakCheck()),
-      enableTDZ_(modCtx.context.getCodeGenerationSettings().enableTDZ) {}
+      enableTDZ_(modCtx.context.getCodeGenerationSettings().enableTDZ) {
+  assert(semInfo_ && "DirectFuncEmitter requires valid FunctionInfo");
+}
+
+SMRange DirectFuncEmitter::getFuncSourceRange() const {
+  if (overrideSourceRange_.isValid())
+    return overrideSourceRange_;
+  switch (funcKind_) {
+    case DirectFuncKind::Regular:
+      return getDirectFunctionRange(funcNode_, parentNode_);
+    case DirectFuncKind::ImplicitConstructor:
+    case DirectFuncKind::InstanceElementsInit:
+    case DirectFuncKind::StaticElementsInit:
+      return classNode_->getSourceRange();
+    case DirectFuncKind::StaticBlock:
+      return staticBlockNode_->getSourceRange();
+  }
+  llvm_unreachable("invalid DirectFuncKind");
+}
 
 std::unique_ptr<BytecodeFunction> DirectFuncEmitter::buildLazyStubFunction(
     DirectModuleContext &modCtx,
@@ -409,7 +443,8 @@ std::unique_ptr<BytecodeFunction> DirectFuncEmitter::buildLazyStubFunction(
                         /* writeCacheSize */ 0,
                         /* privateNameCacheSize */ 0};
   header.flags.setProhibitInvoke(
-      static_cast<uint8_t>(computeDirectProhibitInvoke(fn, info, info->arrow)));
+      static_cast<uint8_t>(computeDirectProhibitInvoke(
+          DirectFuncKind::Regular, fn, info, info->arrow)));
   header.flags.setKind(static_cast<uint8_t>(computeDirectFuncKind(fn)));
   header.flags.setStrictMode(strict);
   header.flags.setHasExceptionHandler(false);
@@ -428,7 +463,7 @@ std::unique_ptr<BytecodeFunction> DirectFuncEmitter::buildLazyStubFunction(
   meta->sourceRange = funcRange;
   meta->semInfo = info;
   meta->bufferId = bodyBlock->bufferId;
-  meta->nodeKind = getDirectLazyFunctionKind(fn);
+  meta->nodeKind = getDirectLazyFunctionKind(fn, pending.parentNode);
   meta->strictMode = strict;
   meta->paramYield = bodyBlock->paramYield;
   meta->paramAwait = bodyBlock->paramAwait;
@@ -484,10 +519,11 @@ std::unique_ptr<BytecodeFunction> DirectFuncEmitter::emit() {
     return nullptr;
 
   FunctionHeader header = buildFunctionHeader(frameSize, bytecodeSize);
-  const SMRange funcRange = overrideSourceRange_.isValid()
-      ? overrideSourceRange_
-      : getDirectFunctionRange(funcNode_, parentNode_);
-  modCtx_.recordFunctionSource(funcID_, funcNode_, funcRange, isGlobalProgram_);
+  const SMRange funcRange = getFuncSourceRange();
+  if (funcKind_ == DirectFuncKind::Regular) {
+    modCtx_.recordFunctionSource(
+        funcID_, funcNode_, funcRange, isGlobalProgram_);
+  }
 
   if (!debugLocations_.empty()) {
     DirectBatchTransaction::StagedFunctionDebugData dbgData{};
@@ -505,7 +541,7 @@ std::unique_ptr<BytecodeFunction> DirectFuncEmitter::emit() {
   if (debugMode_) {
     auto meta = std::make_unique<DirectFunctionMeta>();
     meta->kind = DirectFunctionMeta::Kind::CompiledEval;
-    meta->sourceRange = funcNode_->getSourceRange();
+    meta->sourceRange = funcRange;
     meta->semInfo = semInfo_;
     meta->strictMode = strictMode_;
     meta->incomingEnvDepth = incomingEnvDepth_;
@@ -515,17 +551,18 @@ std::unique_ptr<BytecodeFunction> DirectFuncEmitter::emit() {
     meta->isArrow = isArrowLike_;
     meta->hasSuperBinding = curCapturedState_.homeObjectSlot.isValid();
 
-    // Persist thisSlot & newTargetSlot ONLY when `isArrow ||
-    // isNestedInDerivedCons` (matching ESTreeIRGen-func.cpp:1563-1567
-    // verbatim!). Ordinary non-arrow functions leave them invalid so
-    // evalInFrame reads the incoming frame's `this` and `new.target`.
+    // Persist thisSlot & newTargetSlot when `isArrow || isNestedInClassCons`
+    // (matching ESTreeIRGen-func.cpp:1579-1583 verbatim — Debugger.cpp
+    // evaluates inside all JSClass constructors as an arrow). Ordinary
+    // non-arrow functions leave them invalid so evalInFrame reads the incoming
+    // frame's `this` and `new.target`.
     const sema::FunctionInfo *nearestNonArrow =
         semCtx_.nearestNonArrow(semInfo_);
-    const bool isNestedInDerivedCons = nearestNonArrow &&
-        nearestNonArrow->constructorKind ==
-            sema::FunctionInfo::ConstructorKind::Derived;
+    const bool isNestedInClassCons = nearestNonArrow &&
+        nearestNonArrow->constructorKind !=
+            sema::FunctionInfo::ConstructorKind::None;
     const bool shouldCaptureThisAndNewTarget =
-        isArrowLike_ || isNestedInDerivedCons;
+        isArrowLike_ || isNestedInClassCons;
 
     DirectCapturedState evalCaptured{};
     if (shouldCaptureThisAndNewTarget) {
@@ -546,38 +583,222 @@ std::unique_ptr<BytecodeFunction> DirectFuncEmitter::emit() {
 }
 
 void DirectFuncEmitter::emitFunctionBody() {
+  switch (funcKind_) {
+    case DirectFuncKind::Regular: {
+      emitPrologue();
+      if (hitWideModeLimit_)
+        return;
+
+      if (auto *prog = llvh::dyn_cast<ESTree::ProgramNode>(funcNode_)) {
+        for (ESTree::Node &stmt : prog->_body) {
+          genStatement(&stmt);
+          if (hitWideModeLimit_)
+            return;
+        }
+      } else if (auto *block = ESTree::getBlockStatement(funcNode_)) {
+        for (ESTree::Node &stmt : block->_body) {
+          genStatement(&stmt);
+          if (hitWideModeLimit_)
+            return;
+        }
+      } else if (
+          auto *af =
+              llvh::dyn_cast<ESTree::ArrowFunctionExpressionNode>(funcNode_)) {
+        // Fallback if an expression-body arrow was not rewritten to a block.
+        ExprVal res = genExpr(af->_body);
+        if (hitWideModeLimit_)
+          return;
+        bool resIsTemp = false;
+        uint32_t resReg = materializeToReg(res, resIsTemp);
+        emitRet(resReg);
+        if (resIsTemp)
+          freeTemp(resReg);
+        blockTerminated_ = true;
+      }
+
+      emitEpilogue();
+      return;
+    }
+    case DirectFuncKind::ImplicitConstructor:
+      emitImplicitConstructorBody();
+      return;
+    case DirectFuncKind::InstanceElementsInit:
+      emitInstanceElementsInitBody();
+      return;
+    case DirectFuncKind::StaticElementsInit:
+      emitStaticElementsInitBody();
+      return;
+    case DirectFuncKind::StaticBlock:
+      emitStaticBlockBody();
+      return;
+  }
+  llvm_unreachable("invalid DirectFuncKind");
+}
+
+void DirectFuncEmitter::emitImplicitConstructorBody() {
   emitPrologue();
   if (hitWideModeLimit_)
     return;
 
-  if (auto *prog = llvh::dyn_cast<ESTree::ProgramNode>(funcNode_)) {
-    for (ESTree::Node &stmt : prog->_body) {
-      genStatement(&stmt);
-      if (hitWideModeLimit_)
-        return;
+  if (semInfo_->constructorKind ==
+      sema::FunctionInfo::ConstructorKind::Derived) {
+    // Derived implicit constructor:
+    //   callee = LoadParentNoTraps(load(clsConstructorSlot))
+    //   nt = GetNewTarget()
+    //   createdThis = CreateThisForSuper(callee, nt)
+    //   res = HermesBuiltin_applyArguments(callee, createdThis, nt)
+    //   store res -> thisSlot
+    //   if (clsInstElemInitSlot.isValid()) Call1(instElemInitFunc, res)
+    //   return res
+    assert(
+        curCapturedState_.clsConstructorSlot.isValid() &&
+        "derived implicit constructor requires clsConstructorSlot");
+    bool ctorEnvIsTemp = false;
+    uint32_t ctorEnvReg = loadEnvRegForDepth(
+        curCapturedState_.clsConstructorSlot.envDepth, ctorEnvIsTemp);
+    uint32_t ctorReg = allocTemp();
+    emitLoadFromEnv(
+        ctorReg, ctorEnvReg, curCapturedState_.clsConstructorSlot.slot);
+    if (ctorEnvIsTemp)
+      freeTemp(ctorEnvReg);
+
+    uint32_t calleeReg = allocTemp();
+    emitLoadParentNoTraps(calleeReg, ctorReg);
+    freeTemp(ctorReg);
+
+    uint32_t ntReg = allocTemp();
+    emitGetNewTarget(ntReg);
+
+    uint32_t createdThis = allocTemp();
+    emitCreateThisForSuper(createdThis, calleeReg, ntReg);
+
+    uint32_t resReg = allocTemp();
+    uint32_t applyArgs[3] = {calleeReg, createdThis, ntReg};
+    emitBuiltinCall(
+        resReg, BuiltinMethod::HermesBuiltin_applyArguments, applyArgs);
+
+    freeTemp(createdThis);
+    freeTemp(ntReg);
+    freeTemp(calleeReg);
+
+    assert(
+        curCapturedState_.thisSlot.isValid() && materializeRoot_ &&
+        curCapturedState_.thisSlot.envDepth == incomingEnvDepth_ + 1 &&
+        "derived implicit constructor must own thisSlot in root env");
+    emitStoreToEnv(rootEnvReg_, curCapturedState_.thisSlot.slot, resReg);
+
+    if (curCapturedState_.clsInstElemInitSlot.isValid()) {
+      emitCallInstanceElementsInit(resReg);
     }
-  } else if (auto *block = ESTree::getBlockStatement(funcNode_)) {
-    for (ESTree::Node &stmt : block->_body) {
-      genStatement(&stmt);
-      if (hitWideModeLimit_)
-        return;
+
+    {
+      SMLoc endLoc =
+          SourceErrorManager::convertEndToLocation(getFuncSourceRange());
+      ScopedLocChange slc(curLoc_, endLoc.isValid() ? endLoc : curLoc_);
+      emitRet(resReg);
     }
-  } else if (
-      auto *af =
-          llvh::dyn_cast<ESTree::ArrowFunctionExpressionNode>(funcNode_)) {
-    // Fallback if an expression-body arrow was not rewritten to a block.
-    ExprVal res = genExpr(af->_body);
-    if (hitWideModeLimit_)
-      return;
-    bool resIsTemp = false;
-    uint32_t resReg = materializeToReg(res, resIsTemp);
-    emitRet(resReg);
-    if (resIsTemp)
-      freeTemp(resReg);
-    blockTerminated_ = true;
+    freeTemp(resReg);
+    return;
   }
 
+  // Base implicit constructor: emitPrologue() already created `this`, stored
+  // it into `thisSlot`, and invoked `instElemInitFunc` if present; emitEpilogue
+  // loads and returns `thisSlot`.
   emitEpilogue();
+}
+
+void DirectFuncEmitter::emitCallInstanceElementsInit(uint32_t thisReg) {
+  if (!curCapturedState_.clsInstElemInitSlot.isValid())
+    return;
+  bool envIsTemp = false;
+  uint32_t envReg = loadEnvRegForDepth(
+      curCapturedState_.clsInstElemInitSlot.envDepth, envIsTemp);
+  uint32_t fnReg = allocTemp();
+  emitLoadFromEnv(fnReg, envReg, curCapturedState_.clsInstElemInitSlot.slot);
+  if (envIsTemp)
+    freeTemp(envReg);
+  uint32_t retTmp = allocTemp();
+  emitCallSequenceVals(retTmp, fnReg, thisReg, {});
+  freeTemp(retTmp);
+  freeTemp(fnReg);
+}
+
+void DirectFuncEmitter::emitConstructorReturn(
+    uint32_t retReg,
+    bool isUndefinedConst,
+    bool isReturningThis) {
+  assert(
+      semInfo_->constructorKind != sema::FunctionInfo::ConstructorKind::None &&
+      "emitConstructorReturn requires a class constructor");
+  assert(
+      curCapturedState_.thisSlot.isValid() &&
+      "class constructor must have thisSlot");
+
+  if (isReturningThis) {
+    emitRet(retReg);
+    return;
+  }
+
+  auto loadThisSlotToTemp = [this]() -> uint32_t {
+    bool envIsTemp = false;
+    uint32_t envReg =
+        loadEnvRegForDepth(curCapturedState_.thisSlot.envDepth, envIsTemp);
+    uint32_t thisTmp = allocTemp();
+    emitLoadFromEnv(thisTmp, envReg, curCapturedState_.thisSlot.slot);
+    if (envIsTemp)
+      freeTemp(envReg);
+    return thisTmp;
+  };
+
+  if (semInfo_->constructorKind == sema::FunctionInfo::ConstructorKind::Base) {
+    uint32_t thisTmp = loadThisSlotToTemp();
+    if (isUndefinedConst) {
+      emitRet(thisTmp);
+      freeTemp(thisTmp);
+      return;
+    }
+    uint32_t resTmp = allocTemp();
+    emitSelectObject(resTmp, thisTmp, retReg);
+    emitRet(resTmp);
+    freeTemp(resTmp);
+    freeTemp(thisTmp);
+    return;
+  }
+
+  // Derived constructor return semantics (ESTreeIRGen-legacy-class.cpp:776).
+  auto emitReturnCheckedThis = [this, &loadThisSlotToTemp]() {
+    uint32_t thisTmp = loadThisSlotToTemp();
+    emitThrowIfEmpty(thisTmp, thisTmp);
+    emitRet(thisTmp);
+    freeTemp(thisTmp);
+  };
+
+  if (isUndefinedConst) {
+    emitReturnCheckedThis();
+    return;
+  }
+
+  DirectLabel retObjLabel;
+  DirectLabel retUndefLabel;
+  const uint16_t objOrFuncMask =
+      TypeOfIsTypes{}.withObject(true).withFunction(true).getRaw();
+  emitJmpTypeOfIsTo(retObjLabel, retReg, objOrFuncMask);
+
+  bool undefIsTemp = false;
+  uint32_t undefReg = getConstReg(ExprVal::makeUndefined(), undefIsTemp);
+  emitCondJmp2(
+      JStrictEqualOp, JStrictEqualLongOp, retUndefLabel, retReg, undefReg);
+  if (undefIsTemp)
+    freeTemp(undefReg);
+
+  emitThrowTypeError(
+      "Derived constructors may only return an object or undefined.");
+
+  bindLabel(retUndefLabel);
+  emitReturnCheckedThis();
+
+  bindLabel(retObjLabel);
+  emitRet(retReg);
 }
 
 void DirectFuncEmitter::resetForAttempt(bool wide) {
@@ -671,6 +892,46 @@ void DirectFuncEmitter::flushStagedDiagnostics() {
 void DirectFuncEmitter::prepassEnvScopes() {
   const auto &scopes = semInfo_->getScopes();
 
+  // Discover all ClassLikeNodes in this function's executable AST BEFORE
+  // loop/root allocation and assignFixedRegisters() so every class scope is
+  // claimed in `scopeOwner_` (never duplicated into
+  // S_root, a loop env, or fixed local registers).
+  bool hasClasses = false;
+  {
+    class ClassDiscoveryVisitor
+        : public DirectExecutableASTVisitor<ClassDiscoveryVisitor> {
+     public:
+      using DirectExecutableASTVisitor<ClassDiscoveryVisitor>::visit;
+      llvh::DenseMap<const sema::LexicalScope *, const ESTree::Node *>
+          &scopeOwner;
+      bool &hasClasses;
+
+      ClassDiscoveryVisitor(
+          llvh::DenseMap<const sema::LexicalScope *, const ESTree::Node *>
+              &scopeOwner,
+          bool &hasClasses)
+          : scopeOwner(scopeOwner), hasClasses(hasClasses) {}
+
+      void claimClass(ESTree::ClassLikeNode *n) {
+        hasClasses = true;
+        if (sema::LexicalScope *cs = n->getScope()) {
+          scopeOwner[cs] = n;
+        }
+        ESTree::visitESTreeChildren(*this, n);
+      }
+
+      void visit(ESTree::ClassDeclarationNode *n) {
+        claimClass(n);
+      }
+      void visit(ESTree::ClassExpressionNode *n) {
+        claimClass(n);
+      }
+    };
+
+    ClassDiscoveryVisitor clsDiscovery{scopeOwner_, hasClasses};
+    visitCurrentFuncExecutableAST(clsDiscovery);
+  }
+
   // Discover loops needing per-iteration Environments: capturing ES6
   // block-scoped loops and loops containing ObjectExpressionNodes that require
   // a per-iteration hidden `homeObject` slot (post-order claim, then pre-order
@@ -693,8 +954,9 @@ void DirectFuncEmitter::prepassEnvScopes() {
     };
 
     class LoopDiscoveryVisitor
-        : public ESTree::RecursionDepthTracker<LoopDiscoveryVisitor> {
+        : public DirectExecutableASTVisitor<LoopDiscoveryVisitor> {
      public:
+      using DirectExecutableASTVisitor<LoopDiscoveryVisitor>::visit;
       const Keywords &kw;
       bool es6BlockScoping;
       bool hasLazyChildren;
@@ -729,12 +991,6 @@ void DirectFuncEmitter::prepassEnvScopes() {
             scopeOwner(scopeOwner),
             loopKinds(loopKinds),
             loopOwnedScopes(loopOwnedScopes) {}
-
-      void recursionDepthExceeded(ESTree::Node *) {}
-      void visit(ESTree::FunctionLikeNode *) {}
-      void visit(ESTree::Node *n) {
-        ESTree::visitESTreeChildren(*this, n);
-      }
 
       bool collectUnclaimedHomeObjs(
           ESTree::Node *tree,
@@ -1003,8 +1259,9 @@ void DirectFuncEmitter::prepassEnvScopes() {
     };
 
     class LoopParentVisitor
-        : public ESTree::RecursionDepthTracker<LoopParentVisitor> {
+        : public DirectExecutableASTVisitor<LoopParentVisitor> {
      public:
+      using DirectExecutableASTVisitor<LoopParentVisitor>::visit;
       const llvh::DenseMap<const ESTree::Node *, LoopEnvKind> &loopKinds;
       llvh::SmallVectorImpl<const ESTree::Node *> &loopPreOrder;
       llvh::DenseMap<const ESTree::Node *, const ESTree::Node *> &loopParent;
@@ -1019,8 +1276,6 @@ void DirectFuncEmitter::prepassEnvScopes() {
             loopPreOrder(loopPreOrder),
             loopParent(loopParent) {}
 
-      void recursionDepthExceeded(ESTree::Node *) {}
-      void visit(ESTree::FunctionLikeNode *) {}
       void visit(ESTree::Node *n) {
         if (loopKinds.count(n)) {
           loopPreOrder.push_back(n);
@@ -1034,16 +1289,6 @@ void DirectFuncEmitter::prepassEnvScopes() {
       }
     };
 
-    auto visitFuncBody = [&](auto &visitor) {
-      if (auto *prog = llvh::dyn_cast<ESTree::ProgramNode>(funcNode_)) {
-        for (ESTree::Node &stmt : prog->_body)
-          ESTree::visitESTreeNodeNoReplace(visitor, &stmt);
-      } else if (auto *block = ESTree::getBlockStatement(funcNode_)) {
-        for (ESTree::Node &stmt : block->_body)
-          ESTree::visitESTreeNodeNoReplace(visitor, &stmt);
-      }
-    };
-
     LoopDiscoveryVisitor discovery{
         kw_,
         es6BlockScoping,
@@ -1053,17 +1298,17 @@ void DirectFuncEmitter::prepassEnvScopes() {
         scopeOwner_,
         loopKinds,
         loopOwnedScopes_};
-    visitFuncBody(discovery);
+    visitCurrentFuncExecutableAST(discovery);
 
     if (!loopKinds.empty()) {
       LoopParentVisitor parentVisitor{loopKinds, loopPreOrder_, loopParent};
-      visitFuncBody(parentVisitor);
+      visitCurrentFuncExecutableAST(parentVisitor);
     }
   }
 
-  // Discover ObjectExpressionNodes with ES6 methods or accessors under
-  // DebugInfoSetting::ALL so each receives a hidden homeObject slot in its
-  // enclosing materialized Environment.
+  // Discover ObjectExpressionNodes with ES6 methods or accessors needing a
+  // hidden `homeObject` slot (`usesSuper`, arrows, lazy/fallback methods, or
+  // DebugInfoSetting::ALL) in their enclosing materialized Environment.
   llvh::SmallVector<const ESTree::ObjectExpressionNode *, 4> rootHomeObjNodes;
   llvh::DenseMap<
       const ESTree::Node *,
@@ -1076,8 +1321,9 @@ void DirectFuncEmitter::prepassEnvScopes() {
 
   {
     class HomeObjectDiscoveryVisitor
-        : public ESTree::RecursionDepthTracker<HomeObjectDiscoveryVisitor> {
+        : public DirectExecutableASTVisitor<HomeObjectDiscoveryVisitor> {
      public:
+      using DirectExecutableASTVisitor<HomeObjectDiscoveryVisitor>::visit;
       const Keywords &kw;
       bool debugMode;
       const llvh::DenseMap<const ESTree::Node *, LoopEnvKind> &loopKinds;
@@ -1115,12 +1361,6 @@ void DirectFuncEmitter::prepassEnvScopes() {
             rootObjs(rootObjs),
             outerObjs(outerObjs),
             iterObjs(iterObjs) {}
-
-      void recursionDepthExceeded(ESTree::Node *) {}
-      void visit(ESTree::FunctionLikeNode *) {}
-      void visit(ESTree::Node *n) {
-        ESTree::visitESTreeChildren(*this, n);
-      }
 
       void visit(ESTree::ObjectExpressionNode *n) {
         if (objectNeedsHomeObject(n, kw, debugMode)) {
@@ -1237,22 +1477,7 @@ void DirectFuncEmitter::prepassEnvScopes() {
         rootHomeObjNodes,
         loopOuterHomeObjNodes,
         loopIterHomeObjNodes};
-    if (!llvh::isa<ESTree::ProgramNode>(funcNode_)) {
-      for (ESTree::Node &param : ESTree::getParams(funcNode_))
-        ESTree::visitESTreeNodeNoReplace(hoVisitor, &param);
-    }
-    if (auto *prog = llvh::dyn_cast<ESTree::ProgramNode>(funcNode_)) {
-      for (ESTree::Node &stmt : prog->_body)
-        ESTree::visitESTreeNodeNoReplace(hoVisitor, &stmt);
-    } else if (auto *block = ESTree::getBlockStatement(funcNode_)) {
-      for (ESTree::Node &stmt : block->_body)
-        ESTree::visitESTreeNodeNoReplace(hoVisitor, &stmt);
-    } else if (
-        auto *af =
-            llvh::dyn_cast<ESTree::ArrowFunctionExpressionNode>(funcNode_)) {
-      if (af->_body)
-        ESTree::visitESTreeNodeNoReplace(hoVisitor, af->_body);
-    }
+    visitCurrentFuncExecutableAST(hoVisitor);
   }
 
   // Decide root environment materialization considering only root-owned scopes.
@@ -1267,17 +1492,16 @@ void DirectFuncEmitter::prepassEnvScopes() {
   }
 
   const bool inheritedArgsSlot = curCapturedState_.argumentsSlot.isValid();
-  const bool isLegacyClassConstructor =
+  const bool isClassConstructor =
       semInfo_->constructorKind == sema::FunctionInfo::ConstructorKind::Base ||
       semInfo_->constructorKind == sema::FunctionInfo::ConstructorKind::Derived;
-  const bool needsCapturedState = !isArrowLike_ &&
-      (semInfo_->containsArrowFunctions ||
-       (debugMode_ && isLegacyClassConstructor));
+  const bool needsArrowCaptureState =
+      !isArrowLike_ && !isClassConstructor && semInfo_->containsArrowFunctions;
   const bool needsEvalArgsCapture = isEval_ && !inheritedArgsSlot &&
       semInfo_->containsArrowFunctionsUsingArguments;
   materializeRoot_ = debugMode_ || semInfo_->hasLazyChildren ||
-      anyRootCapturedOrEval || needsCapturedState || needsEvalArgsCapture ||
-      !rootHomeObjNodes.empty();
+      anyRootCapturedOrEval || isClassConstructor || needsArrowCaptureState ||
+      needsEvalArgsCapture || !rootHomeObjNodes.empty();
 
   // Populate root ScopeEntry once if S_root is materialized.
   if (materializeRoot_) {
@@ -1331,18 +1555,45 @@ void DirectFuncEmitter::prepassEnvScopes() {
               DeclStorage::Kind::EnvSlot, entry.envDepth, slot, entry.id});
     }
 
-    // Hidden synthetic slots for arrow capture or debug-mode class constructor
-    // eval (`this`, `new.target`, `arguments`). Preserve any incoming
-    // `homeObjectSlot` / class context slots!
-    if (needsCapturedState) {
+    // Hidden synthetic slots for class constructors, arrow capture, or
+    // eval-arguments capture (`this`, `new.target`, `arguments`). Preserve any
+    // incoming `homeObjectSlot` / class context slots!
+    if (isClassConstructor) {
       curCapturedState_.thisSlot = EnvSlotRef{};
       curCapturedState_.newTargetSlot = EnvSlotRef{};
       curCapturedState_.argumentsSlot = EnvSlotRef{};
-      if (!isLegacyClassConstructor) {
-        uint32_t thisSlot = static_cast<uint32_t>(entry.slotDecls.size());
+
+      // Base and Derived class constructors ALWAYS allocate hidden `thisSlot`
+      // in S_root (for Derived, `entry.lexScopes` marks it as Derived so
+      // `buildDirectIRBridge` preserves `unionTy(Object, Empty)`!).
+      uint32_t thisSlot = static_cast<uint32_t>(entry.slotDecls.size());
+      entry.slotDecls.push_back(nullptr);
+      curCapturedState_.thisSlot = EnvSlotRef{entry.envDepth, thisSlot};
+
+      if (semInfo_->containsArrowFunctions || debugMode_) {
+        uint32_t newTargetSlot = static_cast<uint32_t>(entry.slotDecls.size());
         entry.slotDecls.push_back(nullptr);
-        curCapturedState_.thisSlot = EnvSlotRef{entry.envDepth, thisSlot};
+        curCapturedState_.newTargetSlot =
+            EnvSlotRef{entry.envDepth, newTargetSlot};
       }
+
+      if (semInfo_->containsArrowFunctionsUsingArguments) {
+        uint32_t argsSlot = static_cast<uint32_t>(entry.slotDecls.size());
+        const sema::Decl *argsDecl = semInfo_->argumentsDecl.hasValue()
+            ? *semInfo_->argumentsDecl
+            : nullptr;
+        entry.slotDecls.push_back(argsDecl);
+        curCapturedState_.argumentsSlot = EnvSlotRef{entry.envDepth, argsSlot};
+        ownsArgumentsSlot_ = true;
+      }
+    } else if (needsArrowCaptureState) {
+      curCapturedState_.thisSlot = EnvSlotRef{};
+      curCapturedState_.newTargetSlot = EnvSlotRef{};
+      curCapturedState_.argumentsSlot = EnvSlotRef{};
+
+      uint32_t thisSlot = static_cast<uint32_t>(entry.slotDecls.size());
+      entry.slotDecls.push_back(nullptr);
+      curCapturedState_.thisSlot = EnvSlotRef{entry.envDepth, thisSlot};
 
       uint32_t newTargetSlot = static_cast<uint32_t>(entry.slotDecls.size());
       entry.slotDecls.push_back(nullptr);
@@ -1372,7 +1623,7 @@ void DirectFuncEmitter::prepassEnvScopes() {
     }
 
     // Hidden homeObject slots for object literals with methods/accessors in
-    // S_root under DebugInfoSetting::ALL.
+    // S_root (`usesSuper`, arrows, lazy/fallback methods, or Debug ALL).
     for (const ESTree::ObjectExpressionNode *obj : rootHomeObjNodes) {
       uint32_t slot = static_cast<uint32_t>(entry.slotDecls.size());
       entry.slotDecls.push_back(nullptr);
@@ -1584,6 +1835,299 @@ void DirectFuncEmitter::prepassEnvScopes() {
     modCtx_.scopeTable.scopes.push_back(std::move(entry));
     loopEnvInfo_[loopNode] = std::move(info);
   }
+
+  // Allocate ONE ScopeEntry and DirectClassMeta per ClassLikeNode in
+  // parent-before-child order, nested under S_root, capturing loops, or
+  // enclosing ClassLikeNode scopes (reused across normal->wide retries).
+  if (hasClasses) {
+    struct EnclosingScope {
+      DirectScopeID scopeID{kInvalidDirectScopeID};
+      const DirectScopeTable *table{nullptr};
+      uint32_t envDepth{0};
+    };
+
+    EnclosingScope initialParent{};
+    if (materializeRoot_) {
+      initialParent = EnclosingScope{
+          rootDirectScopeID_, &modCtx_.scopeTable, incomingEnvDepth_ + 1};
+    } else {
+      initialParent = EnclosingScope{
+          parentDirectScopeID_, parentScopeTable_, incomingEnvDepth_};
+    }
+
+    class ClassScopeAllocVisitor
+        : public DirectExecutableASTVisitor<ClassScopeAllocVisitor> {
+     public:
+      using DirectExecutableASTVisitor<ClassScopeAllocVisitor>::visit;
+      DirectModuleContext &modCtx;
+      const llvh::DenseMap<const ESTree::Node *, LoopEnvInfo> &loopEnvInfo;
+      llvh::SmallVectorImpl<std::pair<const sema::Decl *, DeclStorage>>
+          &envDeclStorage;
+      llvh::DenseMap<const ESTree::ClassLikeNode *, const DirectClassMeta *>
+          &classMetaMap;
+      llvh::SmallVector<EnclosingScope, 8> parentStack{};
+
+      ClassScopeAllocVisitor(
+          DirectModuleContext &modCtx,
+          const llvh::DenseMap<const ESTree::Node *, LoopEnvInfo> &loopEnvInfo,
+          llvh::SmallVectorImpl<std::pair<const sema::Decl *, DeclStorage>>
+              &envDeclStorage,
+          llvh::DenseMap<const ESTree::ClassLikeNode *, const DirectClassMeta *>
+              &classMetaMap,
+          EnclosingScope initialParent)
+          : modCtx(modCtx),
+            loopEnvInfo(loopEnvInfo),
+            envDeclStorage(envDeclStorage),
+            classMetaMap(classMetaMap) {
+        parentStack.push_back(initialParent);
+      }
+
+      void allocateClass(ESTree::ClassLikeNode *classNode) {
+        sema::LexicalScope *classScope = classNode->getScope();
+        assert(classScope && "ClassLikeNode must have a LexicalScope");
+        const EnclosingScope parent = parentStack.back();
+
+        DirectScopeTable::ScopeEntry entry{};
+        entry.id =
+            static_cast<DirectScopeID>(modCtx.scopeTable.scopes.size() + 1);
+        entry.parentID = parent.scopeID;
+        entry.parentTable = parent.table;
+        entry.envDepth = parent.envDepth + 1;
+        entry.numVisibleSlots = 0;
+
+        DirectClassMeta &meta = modCtx.classMetas.emplace_back();
+        meta.classScopeID = entry.id;
+        meta.envDepth = entry.envDepth;
+
+        auto allocNullSlot = [&]() -> EnvSlotRef {
+          uint32_t slot = static_cast<uint32_t>(entry.slotDecls.size());
+          entry.slotDecls.push_back(nullptr);
+          return EnvSlotRef{entry.envDepth, slot};
+        };
+
+        llvh::SmallVector<const sema::Decl *, 4> privateMethodDecls;
+        for (sema::Decl *decl : classScope->decls) {
+          if (decl->generic)
+            continue;
+          if (decl->kind == sema::Decl::Kind::ClassExprName) {
+            meta.classExprNameDecl = decl;
+            uint32_t slot = static_cast<uint32_t>(entry.slotDecls.size());
+            entry.slotDecls.push_back(decl);
+            modCtx.scopeTable.declSlots[{entry.id, decl}] = slot;
+            envDeclStorage.emplace_back(
+                decl,
+                DeclStorage{
+                    DeclStorage::Kind::EnvSlot,
+                    entry.envDepth,
+                    slot,
+                    entry.id});
+          } else if (decl->kind == sema::Decl::Kind::PrivateField) {
+            uint32_t slot = static_cast<uint32_t>(entry.slotDecls.size());
+            entry.slotDecls.push_back(decl);
+            modCtx.scopeTable.declSlots[{entry.id, decl}] = slot;
+            meta.privateFieldSlots[decl] = EnvSlotRef{entry.envDepth, slot};
+            meta.orderedPrivateFields.push_back(decl);
+            envDeclStorage.emplace_back(
+                decl,
+                DeclStorage{
+                    DeclStorage::Kind::EnvSlot,
+                    entry.envDepth,
+                    slot,
+                    entry.id});
+          } else if (sema::Decl::isKindPrivateName(decl->kind)) {
+            if (decl->special == sema::Decl::Special::PrivateStatic) {
+              meta.hasStaticPrivateMethod = true;
+            } else {
+              meta.hasInstancePrivateMethod = true;
+            }
+            privateMethodDecls.push_back(decl);
+          }
+        }
+
+        meta.classVarSlot = allocNullSlot();
+        meta.prototypeVarSlot = allocNullSlot();
+
+        auto *classDec =
+            ESTree::getDecoration<ESTree::ClassLikeDecoration>(classNode);
+        if (classDec && classDec->instanceElementsInitFunctionInfo != nullptr) {
+          meta.instElemInitFuncSlot = allocNullSlot();
+        }
+
+        if (meta.hasStaticPrivateMethod) {
+          meta.staticBrandSlot = allocNullSlot();
+        }
+        if (meta.hasInstancePrivateMethod) {
+          meta.instanceBrandSlot = allocNullSlot();
+        }
+
+        for (const sema::Decl *decl : privateMethodDecls) {
+          const bool isStatic =
+              (decl->special == sema::Decl::Special::PrivateStatic);
+          DirectPrivateSlotInfo pInfo{};
+          pInfo.brandSlot =
+              isStatic ? meta.staticBrandSlot : meta.instanceBrandSlot;
+          // Standalone PrivateMethod, PrivateGetter, AND standalone
+          // PrivateSetter all store their closure in funcOrGetterSlot;
+          // PrivateGetterSetter additionally allocates setterSlot.
+          pInfo.funcOrGetterSlot = allocNullSlot();
+          if (decl->kind == sema::Decl::Kind::PrivateGetterSetter) {
+            pInfo.setterSlot = allocNullSlot();
+          }
+          meta.privateMethodSlots[decl] = pInfo;
+          modCtx.scopeTable.privateDecls[{entry.id, decl}] = pInfo;
+        }
+
+        if (ESTree::ClassBodyNode *body = ESTree::getClassBody(classNode)) {
+          for (ESTree::Node &elem : body->_body) {
+            if (auto *prop = llvh::dyn_cast<ESTree::ClassPropertyNode>(&elem)) {
+              if (prop->_computed) {
+                meta.computedKeySlots[prop] = allocNullSlot();
+              }
+            }
+          }
+        }
+
+        entry.envSize = static_cast<uint32_t>(entry.slotDecls.size());
+        meta.envSize = entry.envSize;
+        modCtx.scopeTable.primaryScopeID[classScope] = entry.id;
+        entry.lexScopes.push_back(classScope);
+        modCtx.scopeTable.scopes.push_back(std::move(entry));
+        classMetaMap[classNode] = &meta;
+
+        parentStack.push_back(
+            EnclosingScope{
+                meta.classScopeID, &modCtx.scopeTable, meta.envDepth});
+        ESTree::visitESTreeChildren(*this, classNode);
+        parentStack.pop_back();
+      }
+
+      void visit(ESTree::ClassDeclarationNode *n) {
+        allocateClass(n);
+      }
+      void visit(ESTree::ClassExpressionNode *n) {
+        allocateClass(n);
+      }
+
+      void visit(ESTree::WhileStatementNode *n) {
+        auto it = loopEnvInfo.find(n);
+        if (it == loopEnvInfo.end()) {
+          ESTree::visitESTreeChildren(*this, n);
+          return;
+        }
+        const LoopEnvInfo &info = it->second;
+        if (info.kind == LoopEnvKind::WhileTestEnv) {
+          parentStack.push_back(
+              EnclosingScope{
+                  info.iterScopeID, &modCtx.scopeTable, info.iterEnvDepth});
+          ESTree::visitESTreeChildren(*this, n);
+          parentStack.pop_back();
+          return;
+        }
+        if (n->_test)
+          ESTree::visitESTreeNodeNoReplace(*this, n->_test);
+        parentStack.push_back(
+            EnclosingScope{
+                info.iterScopeID, &modCtx.scopeTable, info.iterEnvDepth});
+        if (n->_body)
+          ESTree::visitESTreeNodeNoReplace(*this, n->_body);
+        parentStack.pop_back();
+      }
+
+      void visit(ESTree::DoWhileStatementNode *n) {
+        auto it = loopEnvInfo.find(n);
+        if (it == loopEnvInfo.end()) {
+          ESTree::visitESTreeChildren(*this, n);
+          return;
+        }
+        const LoopEnvInfo &info = it->second;
+        if (info.kind == LoopEnvKind::WhileTestEnv) {
+          parentStack.push_back(
+              EnclosingScope{
+                  info.iterScopeID, &modCtx.scopeTable, info.iterEnvDepth});
+          ESTree::visitESTreeChildren(*this, n);
+          parentStack.pop_back();
+          return;
+        }
+        parentStack.push_back(
+            EnclosingScope{
+                info.iterScopeID, &modCtx.scopeTable, info.iterEnvDepth});
+        if (n->_body)
+          ESTree::visitESTreeNodeNoReplace(*this, n->_body);
+        parentStack.pop_back();
+        if (n->_test)
+          ESTree::visitESTreeNodeNoReplace(*this, n->_test);
+      }
+
+      void visit(ESTree::ForStatementNode *n) {
+        auto it = loopEnvInfo.find(n);
+        if (it == loopEnvInfo.end()) {
+          ESTree::visitESTreeChildren(*this, n);
+          return;
+        }
+        const LoopEnvInfo &info = it->second;
+        if (info.kind == LoopEnvKind::ForBodyEnv) {
+          const bool hasOuter = info.outerScopeID != kInvalidDirectScopeID;
+          if (hasOuter) {
+            parentStack.push_back(
+                EnclosingScope{
+                    info.outerScopeID, &modCtx.scopeTable, info.outerEnvDepth});
+          }
+          if (n->_init)
+            ESTree::visitESTreeNodeNoReplace(*this, n->_init);
+          if (n->_test)
+            ESTree::visitESTreeNodeNoReplace(*this, n->_test);
+          if (n->_update)
+            ESTree::visitESTreeNodeNoReplace(*this, n->_update);
+          if (hasOuter)
+            parentStack.pop_back();
+          parentStack.push_back(
+              EnclosingScope{
+                  info.iterScopeID, &modCtx.scopeTable, info.iterEnvDepth});
+          if (n->_body)
+            ESTree::visitESTreeNodeNoReplace(*this, n->_body);
+          parentStack.pop_back();
+        } else {
+          parentStack.push_back(
+              EnclosingScope{
+                  info.iterScopeID, &modCtx.scopeTable, info.iterEnvDepth});
+          ESTree::visitESTreeChildren(*this, n);
+          parentStack.pop_back();
+        }
+      }
+
+      void visit(ESTree::ForInStatementNode *n) {
+        auto it = loopEnvInfo.find(n);
+        if (it == loopEnvInfo.end()) {
+          ESTree::visitESTreeChildren(*this, n);
+          return;
+        }
+        const LoopEnvInfo &info = it->second;
+        parentStack.push_back(
+            EnclosingScope{
+                info.iterScopeID, &modCtx.scopeTable, info.iterEnvDepth});
+        ESTree::visitESTreeChildren(*this, n);
+        parentStack.pop_back();
+      }
+
+      void visit(ESTree::ForOfStatementNode *n) {
+        auto it = loopEnvInfo.find(n);
+        if (it == loopEnvInfo.end()) {
+          ESTree::visitESTreeChildren(*this, n);
+          return;
+        }
+        const LoopEnvInfo &info = it->second;
+        parentStack.push_back(
+            EnclosingScope{
+                info.iterScopeID, &modCtx.scopeTable, info.iterEnvDepth});
+        ESTree::visitESTreeChildren(*this, n);
+        parentStack.pop_back();
+      }
+    };
+
+    ClassScopeAllocVisitor clsAlloc{
+        modCtx_, loopEnvInfo_, envDeclStorage_, classMetaMap_, initialParent};
+    visitCurrentFuncExecutableAST(clsAlloc);
+  }
 }
 
 void DirectFuncEmitter::assignFixedRegisters() {
@@ -1643,9 +2187,11 @@ void DirectFuncEmitter::assignFixedRegisters() {
     rootEnvReg_ = nextFixed++;
   }
 
-  // 3. Dedicated `this` register for non-arrow functions that use `this` or
-  //    capture it for inner arrows.
+  // 3. Dedicated `this` register for non-arrow, non-constructor functions that
+  //    use `this` or capture it for inner arrows. Base and Derived class
+  //    constructors manage `this` exclusively via `thisSlot` in S_root.
   if (!isArrowLike_ &&
+      semInfo_->constructorKind == sema::FunctionInfo::ConstructorKind::None &&
       (semInfo_->usesThis || semInfo_->containsArrowFunctions)) {
     thisReg_ = nextFixed++;
   }
@@ -1776,7 +2322,7 @@ void DirectFuncEmitter::assignFixedRegisters() {
 }
 
 void DirectFuncEmitter::emitPrologue() {
-  curLoc_ = funcNode_->getSourceRange().Start;
+  curLoc_ = getFuncSourceRange().Start;
 
   // 1. Materialize root environment if required.
   //    hasRootEnvPublished_ stays false during Create*Environment and its
@@ -1794,8 +2340,9 @@ void DirectFuncEmitter::emitPrologue() {
         freeTemp(parentTmp);
     }
     hasRootEnvPublished_ = true;
-    curLexScope_ = isGlobalProgram_ ? semInfo_->getFunctionBodyScope()
-                                    : semInfo_->getParameterScope();
+    curLexScope_ = (funcKind_ == DirectFuncKind::Regular && !isGlobalProgram_)
+        ? semInfo_->getParameterScope()
+        : semInfo_->getFunctionBodyScope();
     recordScopeTransitionDebugLoc();
   }
 
@@ -1823,27 +2370,93 @@ void DirectFuncEmitter::emitPrologue() {
     }
   }
 
-  // 4. Initialize `this` (sloppy LoadThisNS is strictly AFTER root Environment
-  //    publication + debug record under ALL) and capture `this`/`new.target`
-  //    for inner arrows or debug-mode legacy class constructors.
-  if (thisReg_ != kInvalidReg) {
-    if (strictMode_) {
-      emitLoadParam(thisReg_, 0);
-    } else {
-      emitLoadThisNS(thisReg_);
+  // 4. Initialize `this` and captured `new.target` BEFORE formal parameter
+  //    default initializers and body declarations:
+  //    - Base constructor: GetNewTarget -> GetById("prototype") ->
+  //      NewObjectWithParent -> store into thisSlot -> instElemInitFunc.
+  //    - Derived constructor: store Empty into thisSlot (so parameter defaults
+  //      observe `this` TDZ and can invoke `super()`).
+  //    - Regular function: LoadParam 0 / LoadThisNS (sloppy LoadThisNS is
+  //      strictly AFTER root Environment publication + debug record under ALL).
+  if (semInfo_->constructorKind == sema::FunctionInfo::ConstructorKind::Base) {
+    uint32_t ntReg = allocTemp();
+    emitGetNewTarget(ntReg);
+    if (curCapturedState_.newTargetSlot.isValid() && materializeRoot_ &&
+        curCapturedState_.newTargetSlot.envDepth == incomingEnvDepth_ + 1) {
+      emitStoreToEnv(rootEnvReg_, curCapturedState_.newTargetSlot.slot, ntReg);
     }
-    if (curCapturedState_.thisSlot.isValid() && materializeRoot_ &&
-        curCapturedState_.thisSlot.envDepth == incomingEnvDepth_ + 1) {
-      emitStoreToEnv(rootEnvReg_, curCapturedState_.thisSlot.slot, thisReg_);
+    uint32_t protoReg = allocTemp();
+    emitPropGetById(
+        protoReg,
+        ntReg,
+        modCtx_.getOrAddIdentifierID("prototype"),
+        /* tryGet */ false);
+    freeTemp(ntReg);
+
+    // OrdinaryCreateFromConstructor: if `new.target.prototype` is not an Object
+    // (including `null`), fall back to `%Object.prototype%` (via `undefined`).
+    DirectLabel protoOk;
+    emitJmpTypeOfIsTo(
+        protoOk,
+        protoReg,
+        TypeOfIsTypes{}.withObject(true).withFunction(true).getRaw());
+    emitLoadConstUndefined(protoReg);
+    bindLabel(protoOk);
+
+    uint32_t thisObj = allocTemp();
+    emitNewObjectWithParent(
+        thisObj, protoReg, modCtx_.bm.addEmptyObjectShape());
+    freeTemp(protoReg);
+
+    assert(
+        curCapturedState_.thisSlot.isValid() && materializeRoot_ &&
+        curCapturedState_.thisSlot.envDepth == incomingEnvDepth_ + 1 &&
+        "Base constructor must allocate thisSlot in root env");
+    emitStoreToEnv(rootEnvReg_, curCapturedState_.thisSlot.slot, thisObj);
+
+    if (curCapturedState_.clsInstElemInitSlot.isValid()) {
+      emitCallInstanceElementsInit(thisObj);
     }
-  }
-  if (!isArrowLike_ && curCapturedState_.newTargetSlot.isValid() &&
-      materializeRoot_ &&
-      curCapturedState_.newTargetSlot.envDepth == incomingEnvDepth_ + 1) {
-    uint32_t ntTmp = allocTemp();
-    emitGetNewTarget(ntTmp);
-    emitStoreToEnv(rootEnvReg_, curCapturedState_.newTargetSlot.slot, ntTmp);
-    freeTemp(ntTmp);
+    freeTemp(thisObj);
+  } else if (
+      semInfo_->constructorKind ==
+      sema::FunctionInfo::ConstructorKind::Derived) {
+    assert(
+        curCapturedState_.thisSlot.isValid() && materializeRoot_ &&
+        curCapturedState_.thisSlot.envDepth == incomingEnvDepth_ + 1 &&
+        "Derived constructor must allocate thisSlot in root env");
+    uint32_t emptyTmp = allocTemp();
+    emitLoadConstEmpty(emptyTmp);
+    emitStoreToEnv(rootEnvReg_, curCapturedState_.thisSlot.slot, emptyTmp);
+    freeTemp(emptyTmp);
+
+    if (curCapturedState_.newTargetSlot.isValid() && materializeRoot_ &&
+        curCapturedState_.newTargetSlot.envDepth == incomingEnvDepth_ + 1) {
+      uint32_t ntTmp = allocTemp();
+      emitGetNewTarget(ntTmp);
+      emitStoreToEnv(rootEnvReg_, curCapturedState_.newTargetSlot.slot, ntTmp);
+      freeTemp(ntTmp);
+    }
+  } else {
+    if (thisReg_ != kInvalidReg) {
+      if (strictMode_) {
+        emitLoadParam(thisReg_, 0);
+      } else {
+        emitLoadThisNS(thisReg_);
+      }
+      if (curCapturedState_.thisSlot.isValid() && materializeRoot_ &&
+          curCapturedState_.thisSlot.envDepth == incomingEnvDepth_ + 1) {
+        emitStoreToEnv(rootEnvReg_, curCapturedState_.thisSlot.slot, thisReg_);
+      }
+    }
+    if (!isArrowLike_ && curCapturedState_.newTargetSlot.isValid() &&
+        materializeRoot_ &&
+        curCapturedState_.newTargetSlot.envDepth == incomingEnvDepth_ + 1) {
+      uint32_t ntTmp = allocTemp();
+      emitGetNewTarget(ntTmp);
+      emitStoreToEnv(rootEnvReg_, curCapturedState_.newTargetSlot.slot, ntTmp);
+      freeTemp(ntTmp);
+    }
   }
 
   // 5. Initialize globalReturnReg_ to undefined for Program / eval.
@@ -1852,7 +2465,7 @@ void DirectFuncEmitter::emitPrologue() {
   }
 
   // 6. Formal parameters (including default, rest, and destructuring params).
-  if (!isGlobalProgram_) {
+  if (funcKind_ == DirectFuncKind::Regular && !isGlobalProgram_) {
     curLexScope_ = semInfo_->getParameterScope();
     recordScopeTransitionDebugLoc();
     emitParameters();
@@ -2062,7 +2675,8 @@ void DirectFuncEmitter::emitScopeDeclarations(sema::LexicalScope *scope) {
           emitLoadConstUndefined(it->second.index);
         } else {
           bool envIsTemp = false;
-          uint32_t envReg = loadEnvRegForDepth(it->second.envDepth, envIsTemp);
+          uint32_t envReg = loadEnvRegForScope(
+              it->second.scopeID, it->second.envDepth, envIsTemp);
           emitStoreToEnv(envReg, it->second.index, getUndefReg());
           if (envIsTemp)
             freeTemp(envReg);
@@ -2088,7 +2702,8 @@ void DirectFuncEmitter::emitScopeDeclarations(sema::LexicalScope *scope) {
           }
         } else {
           bool envIsTemp = false;
-          uint32_t envReg = loadEnvRegForDepth(it->second.envDepth, envIsTemp);
+          uint32_t envReg = loadEnvRegForScope(
+              it->second.scopeID, it->second.envDepth, envIsTemp);
           emitStoreToEnv(
               envReg, it->second.index, tdz ? getEmptyReg() : getUndefReg());
           if (envIsTemp)
@@ -2140,13 +2755,16 @@ void DirectFuncEmitter::emitEpilogue() {
   // implicit Ret gets its own explicit debug record at address == retPC with
   // the outer function's envIdx (distinct from any inner block's last stmt).
   curLexScope_ = semInfo_->getFunctionBodyScope();
-  SMLoc endLoc =
-      SourceErrorManager::convertEndToLocation(funcNode_->getSourceRange());
+  const SMRange funcRange = getFuncSourceRange();
+  SMLoc endLoc = SourceErrorManager::convertEndToLocation(funcRange);
   if (!endLoc.isValid()) {
-    endLoc = funcNode_->getSourceRange().Start;
+    endLoc = funcRange.Start;
   }
   ScopedLocChange slc(curLoc_, endLoc);
-  if (globalReturnReg_ != kInvalidReg) {
+  if (semInfo_->constructorKind != sema::FunctionInfo::ConstructorKind::None) {
+    emitConstructorReturn(
+        kInvalidReg, /* isUndefinedConst */ true, /* isReturningThis */ false);
+  } else if (globalReturnReg_ != kInvalidReg) {
     emitRet(globalReturnReg_);
   } else {
     bool undefIsTemp = false;
@@ -2238,7 +2856,7 @@ bool DirectFuncEmitter::finalizeBytecode(
 
   if (argCountOverflow || frameOverflow) {
     context_.getSourceErrorManager().error(
-        funcNode_->getSourceRange().Start,
+        getFuncSourceRange().Start,
         "Error encoding bytecode: frame size overflow");
     return false;
   }
@@ -2373,7 +2991,7 @@ bool DirectFuncEmitter::finalizeBytecode(
 
   if (bcGen_.hasEncodingError() || encodingOverflow_) {
     context_.getSourceErrorManager().error(
-        funcNode_->getSourceRange().Start, "Error encoding bytecode");
+        getFuncSourceRange().Start, "Error encoding bytecode");
     return false;
   }
 
@@ -2381,6 +2999,8 @@ bool DirectFuncEmitter::finalizeBytecode(
 }
 
 uint32_t DirectFuncEmitter::countExpectedArgumentsIncludingThis() const {
+  if (funcKind_ != DirectFuncKind::Regular)
+    return 1;
   return countExpectedParamsIncludingThis(funcNode_, kw_, isGlobalProgram_);
 }
 
@@ -2412,8 +3032,8 @@ FunctionHeader DirectFuncEmitter::buildFunctionHeader(
       nextPrivateNameCacheIdx_};
 
   header.flags.setProhibitInvoke(
-      static_cast<uint8_t>(
-          computeDirectProhibitInvoke(funcNode_, semInfo_, isArrowLike_)));
+      static_cast<uint8_t>(computeDirectProhibitInvoke(
+          funcKind_, funcNode_, semInfo_, isArrowLike_)));
   header.flags.setKind(static_cast<uint8_t>(computeDirectFuncKind(funcNode_)));
   header.flags.setStrictMode(strictMode_);
   header.flags.setHasExceptionHandler(!exceptionHandlers_.empty());
@@ -2480,7 +3100,7 @@ void DirectFuncEmitter::emitTdzUninitThrow(
     bool isWrite,
     SMLoc loc,
     uint32_t dstReg) {
-  SMLoc diagLoc = loc.isValid() ? loc : funcNode_->getSourceRange().Start;
+  SMLoc diagLoc = loc.isValid() ? loc : getFuncSourceRange().Start;
   if (diagLoc.isValid()) {
     stageDiag(
         context_.getCodeGenerationSettings().test262
@@ -2901,6 +3521,43 @@ EnvSlotRef DirectFuncEmitter::lookupOuterDecl(const sema::Decl *decl) {
   llvm_unreachable("Captured outer Decl not found in DirectScopeTable");
 }
 
+DirectPrivateSlotInfo DirectFuncEmitter::lookupPrivateSlotInfo(
+    const sema::Decl *decl) {
+  // 1. Check active same-function environments (e.g. computed keys inside this
+  //    class or a nested class).
+  for (auto it = envStack_.rbegin(), e = envStack_.rend(); it != e; ++it) {
+    auto pit = modCtx_.scopeTable.privateDecls.find({it->directScopeID, decl});
+    if (pit != modCtx_.scopeTable.privateDecls.end()) {
+      return pit->second;
+    }
+  }
+
+  // 2. Check cached outer lookup.
+  auto cached = outerPrivateCache_.find(decl);
+  if (cached != outerPrivateCache_.end()) {
+    return cached->second;
+  }
+
+  // 3. Walk enclosing materialized scopes via DirectScopeTable parent links.
+  const DirectScopeTable *tbl = parentScopeTable_;
+  DirectScopeID sid = parentDirectScopeID_;
+  while (tbl && sid != kInvalidDirectScopeID) {
+    auto pit = tbl->privateDecls.find({sid, decl});
+    if (pit != tbl->privateDecls.end()) {
+      outerPrivateCache_[decl] = pit->second;
+      return pit->second;
+    }
+    const auto *entry = tbl->getScopeEntry(sid);
+    if (!entry)
+      break;
+    sid = entry->parentID;
+    tbl = entry->parentTable;
+  }
+
+  llvm_unreachable(
+      "Private method/accessor Decl not found in DirectScopeTable");
+}
+
 uint32_t DirectFuncEmitter::loadEnvRegForDepth(
     uint32_t targetDepth,
     bool &outIsTemp) {
@@ -2917,12 +3574,55 @@ uint32_t DirectFuncEmitter::loadEnvRegForDepth(
   uint32_t parentDelta = incomingEnvDepth_ - targetDepth;
   if (parentDelta > UINT8_MAX) {
     stageError(
-        funcNode_->getSourceRange().Start,
-        "Too many nested lexical environments");
+        getFuncSourceRange().Start, "Too many nested lexical environments");
     outIsTemp = false;
     return 0;
   }
   return getParentEnvReg(static_cast<uint8_t>(parentDelta), outIsTemp);
+}
+
+uint32_t DirectFuncEmitter::loadEnvRegForScope(
+    DirectScopeID scopeID,
+    uint32_t targetDepth,
+    bool &outIsTemp) {
+  if (scopeID != kInvalidDirectScopeID) {
+    for (auto it = envStack_.rbegin(), e = envStack_.rend(); it != e; ++it) {
+      if (it->directScopeID == scopeID) {
+        assert(
+            it->envDepth == targetDepth &&
+            "active env frame depth mismatch for DirectScopeID");
+        outIsTemp = false;
+        return it->envReg;
+      }
+    }
+  }
+  return loadEnvRegForDepth(targetDepth, outIsTemp);
+}
+
+DirectFuncEmitter::ClosureParentEnv DirectFuncEmitter::getClosureParentEnv() {
+  ClosureParentEnv res{};
+  if (curEnvReg_ != kInvalidReg) {
+    // Current function materialized an environment.
+    res.envReg = curEnvReg_;
+    res.envIsTemp = false;
+    res.incomingEnvDepth = curEnvDepth_;
+    res.parentDirectScopeID = curDirectScopeID_;
+    res.parentScopeTable = &modCtx_.scopeTable;
+  } else if (incomingEnvDepth_ > 0) {
+    // Intermediate non-materializing function: forward parent environment via
+    // GetParentEnvironment 0.
+    res.envReg = getParentEnvReg(0, res.envIsTemp);
+    res.incomingEnvDepth = incomingEnvDepth_;
+    res.parentDirectScopeID = parentDirectScopeID_;
+    res.parentScopeTable = parentScopeTable_;
+  } else {
+    // No enclosing environment at all: pass undefined to CreateClosure.
+    res.envReg = getConstReg(ExprVal::makeUndefined(), res.envIsTemp);
+    res.incomingEnvDepth = 0;
+    res.parentDirectScopeID = kInvalidDirectScopeID;
+    res.parentScopeTable = nullptr;
+  }
+  return res;
 }
 
 void DirectFuncEmitter::emitLoadFromEnv(
@@ -3038,7 +3738,7 @@ ExprVal DirectFuncEmitter::emitDeclLoad(
     }
 
     bool envIsTemp = false;
-    uint32_t envReg = loadEnvRegForDepth(st.envDepth, envIsTemp);
+    uint32_t envReg = loadEnvRegForScope(st.scopeID, st.envDepth, envIsTemp);
     const bool needTdzCheck = tdz && tdzState == TdzState::MaybeInit;
     bool dstIsTemp = false;
     uint32_t dst = chooseDst(dstReg, dstIsTemp);
@@ -3126,7 +3826,8 @@ void DirectFuncEmitter::emitDeclStore(
             emitThrowIfEmpty(chk, st.index);
           } else {
             bool envIsTemp = false;
-            uint32_t envReg = loadEnvRegForDepth(st.envDepth, envIsTemp);
+            uint32_t envReg =
+                loadEnvRegForScope(st.scopeID, st.envDepth, envIsTemp);
             emitLoadFromEnv(chk, envReg, st.index);
             if (envIsTemp)
               freeTemp(envReg);
@@ -3152,14 +3853,7 @@ void DirectFuncEmitter::emitDeclStore(
         (strictMode_ && constness == sema::Decl::Constness::StrictModeOnly)) {
       std::string msg =
           "assignment to constant variable '" + decl->name.str().str() + "'";
-      uint32_t msgReg = allocTemp();
-      uint32_t msgID = modCtx_.getOrAddStringID(msg);
-      emitLoadConstStringByID(msgReg, msgID);
-      uint32_t tmpDst = allocTemp();
-      emitBuiltinCall(
-          tmpDst, BuiltinMethod::HermesBuiltin_throwTypeError, {msgReg});
-      freeTemp(tmpDst);
-      freeTemp(msgReg);
+      emitThrowTypeError(msg);
       return;
     }
     if (constness == sema::Decl::Constness::StrictModeOnly) {
@@ -3177,7 +3871,7 @@ void DirectFuncEmitter::emitDeclStore(
       }
     } else {
       bool envIsTemp = false;
-      uint32_t envReg = loadEnvRegForDepth(st.envDepth, envIsTemp);
+      uint32_t envReg = loadEnvRegForScope(st.scopeID, st.envDepth, envIsTemp);
       emitStoreToEnv(envReg, st.index, valReg);
       if (envIsTemp)
         freeTemp(envReg);
@@ -3276,36 +3970,17 @@ void DirectFuncEmitter::emitClosureForNode(
     Identifier nameHint,
     EnvSlotRef homeObjectSlot,
     ESTree::Node *parentNode) {
-  uint32_t envReg = kInvalidReg;
-  bool envIsTemp = false;
-  uint32_t childIncomingDepth = 0;
-  DirectScopeID childParentScopeID = kInvalidDirectScopeID;
-  const DirectScopeTable *childParentTable = nullptr;
-
-  if (curEnvReg_ != kInvalidReg) {
-    // Current function materialized an environment.
-    envReg = curEnvReg_;
-    envIsTemp = false;
-    childIncomingDepth = curEnvDepth_;
-    childParentScopeID = curDirectScopeID_;
-    childParentTable = &modCtx_.scopeTable;
-  } else if (incomingEnvDepth_ > 0) {
-    // Intermediate non-materializing function: forward parent environment via
-    // GetParentEnvironment 0.
-    envReg = getParentEnvReg(0, envIsTemp);
-    childIncomingDepth = incomingEnvDepth_;
-    childParentScopeID = parentDirectScopeID_;
-    childParentTable = parentScopeTable_;
-  } else {
-    // No enclosing environment at all: pass undefined to CreateClosure.
-    envReg = getConstReg(ExprVal::makeUndefined(), envIsTemp);
-    childIncomingDepth = 0;
-    childParentScopeID = kInvalidDirectScopeID;
-    childParentTable = nullptr;
-  }
+  ClosureParentEnv parentEnv = getClosureParentEnv();
+  uint32_t envReg = parentEnv.envReg;
+  bool envIsTemp = parentEnv.envIsTemp;
+  uint32_t childIncomingDepth = parentEnv.incomingEnvDepth;
+  DirectScopeID childParentScopeID = parentEnv.parentDirectScopeID;
+  const DirectScopeTable *childParentTable = parentEnv.parentScopeTable;
 
   uint32_t childFuncID = 0;
-  auto it = compiledChildIDs_.find(fn);
+  const std::pair<const void *, uint8_t> childKey{
+      fn, static_cast<uint8_t>(DirectFuncKind::Regular)};
+  auto it = compiledChildIDs_.find(childKey);
   if (it != compiledChildIDs_.end()) {
     childFuncID = it->second;
   } else {
@@ -3337,9 +4012,10 @@ void DirectFuncEmitter::emitClosureForNode(
       fb.incomingCapturedState = childCaptured;
       fb.isLazyRoot = false;
       modCtx_.tx.pendingFallbacks.push_back(std::move(fb));
-      compiledChildIDs_[fn] = childFuncID;
+      compiledChildIDs_[childKey] = childFuncID;
     } else {
       DirectPendingFunc pending{};
+      pending.kind = DirectFuncKind::Regular;
       pending.funcNode = fn;
       pending.parentNode = parentNode;
       pending.originalName = nameHint;
@@ -3350,7 +4026,7 @@ void DirectFuncEmitter::emitClosureForNode(
       pending.isGlobalProgram = false;
       pending.isLazyStub = isLazyStub;
       childFuncID = modCtx_.reserveChildFunction(std::move(pending));
-      compiledChildIDs_[fn] = childFuncID;
+      compiledChildIDs_[childKey] = childFuncID;
     }
   }
 
@@ -3377,6 +4053,13 @@ uint8_t DirectFuncEmitter::acquireWriteCacheIdx() {
     return PROPERTY_CACHING_DISABLED;
   }
   return nextWriteCacheIdx_++;
+}
+
+uint8_t DirectFuncEmitter::acquirePrivateNameCacheIdx() {
+  if (LLVM_UNLIKELY(nextPrivateNameCacheIdx_ == PROPERTY_CACHING_DISABLED)) {
+    return PROPERTY_CACHING_DISABLED;
+  }
+  return nextPrivateNameCacheIdx_++;
 }
 
 // === Labels, branch fixups, and SurroundingTry ===
@@ -3557,7 +4240,7 @@ void DirectFuncEmitter::recordDebugLoc(
   SMLoc loc = explicitLoc.isValid() ? explicitLoc : curLoc_;
   if (debugSetting_ == DebugInfoSetting::THROWING) {
     if (!loc.isValid()) {
-      loc = funcNode_->getSourceRange().Start;
+      loc = getFuncSourceRange().Start;
     }
     if (!loc.isValid())
       return;
@@ -3575,7 +4258,7 @@ void DirectFuncEmitter::recordDebugLoc(
 
   // SOURCE_MAP and ALL:
   if (debugMode_ && !loc.isValid() && (forceValid || canThrow)) {
-    loc = funcNode_->getSourceRange().Start;
+    loc = getFuncSourceRange().Start;
   }
 
   uint32_t addr = getCurrentLocation();
@@ -3850,6 +4533,7 @@ DIRECT_EMIT_OUT1_3(
     true,
     true)
 DIRECT_EMIT_OUT1_3(CreateRegExp, uint32_t, uint32_t, uint32_t, true, true)
+DIRECT_EMIT_OUT1_1(CreatePrivateName, uint32_t, true, true)
 DIRECT_EMIT_OUT1_1(GetBuiltinClosure, uint8_t, false, false)
 DIRECT_EMIT_OUT1_2(CallBuiltin, uint8_t, uint8_t, true, true)
 DIRECT_EMIT_OUT1_2(CallBuiltinLong, uint8_t, uint32_t, true, true)
@@ -3875,6 +4559,7 @@ DIRECT_EMIT_OUT1_IN1_0(Negate, true, true)
 DIRECT_EMIT_OUT1_IN1_0(Not, false, false)
 DIRECT_EMIT_OUT1_IN1_0(BitNot, true, true)
 DIRECT_EMIT_OUT1_IN1_0(TypeOf, false, false)
+DIRECT_EMIT_OUT1_IN1_0(LoadParentNoTraps, false, false)
 DIRECT_EMIT_OUT1_IN1_0(ToNumber, true, true)
 DIRECT_EMIT_OUT1_IN1_0(ToNumeric, true, true)
 DIRECT_EMIT_OUT1_IN1_0(ToInt32, true, true)
@@ -4002,6 +4687,221 @@ void DirectFuncEmitter::emitThrow(uint32_t src) {
   recordDebugLoc(/* canThrow */ true, /* forceValid */ true);
   bcGen_.emitThrow(rSrc);
   lastTerminatedPC_ = getCurrentLocation();
+}
+
+void DirectFuncEmitter::emitThrowIfThisInitialized(uint32_t checkedThis) {
+  uint8_t s = 0;
+  uint8_t rThis = shortIn(checkedThis, s);
+  recordDebugLoc(/* canThrow */ true, /* forceValid */ true);
+  bcGen_.emitThrowIfThisInitialized(rThis);
+}
+
+void DirectFuncEmitter::emitThrowTypeError(llvh::StringRef msg) {
+  uint32_t msgReg = allocTemp();
+  uint32_t msgID = modCtx_.getOrAddStringID(msg);
+  emitLoadConstStringByID(msgReg, msgID);
+  uint32_t tmpDst = allocTemp();
+  emitBuiltinCall(
+      tmpDst, BuiltinMethod::HermesBuiltin_throwTypeError, {msgReg});
+  freeTemp(tmpDst);
+  freeTemp(msgReg);
+}
+
+void DirectFuncEmitter::emitThrowReferenceError(llvh::StringRef msg) {
+  uint32_t msgReg = allocTemp();
+  uint32_t msgID = modCtx_.getOrAddStringID(msg);
+  emitLoadConstStringByID(msgReg, msgID);
+  uint32_t tmpDst = allocTemp();
+  emitBuiltinCall(
+      tmpDst, BuiltinMethod::HermesBuiltin_throwReferenceError, {msgReg});
+  freeTemp(tmpDst);
+  freeTemp(msgReg);
+}
+
+void DirectFuncEmitter::emitCreateBaseClass(
+    uint32_t clsOut,
+    uint32_t homeObjOut,
+    uint32_t envReg,
+    uint32_t funcID) {
+  uint8_t s = 0;
+  PendingSpill spCls, spHome;
+  uint8_t rCls = shortOut(clsOut, s, spCls);
+  uint8_t rHome = shortOut(homeObjOut, s, spHome);
+  uint8_t rEnv = shortIn(envReg, s);
+  recordDebugLoc(/* canThrow */ true, /* forceValid */ true);
+  if (funcID <= UINT16_MAX) {
+    bcGen_.emitCreateBaseClass(rCls, rHome, rEnv, funcID);
+  } else {
+    bcGen_.emitCreateBaseClassLongIndex(rCls, rHome, rEnv, funcID);
+  }
+  flushSpill(spHome);
+  flushSpill(spCls);
+}
+
+void DirectFuncEmitter::emitCreateDerivedClass(
+    uint32_t clsOut,
+    uint32_t homeObjOut,
+    uint32_t envReg,
+    uint32_t superClsReg,
+    uint32_t funcID) {
+  uint8_t s = 0;
+  PendingSpill spCls, spHome;
+  uint8_t rCls = shortOut(clsOut, s, spCls);
+  uint8_t rHome = shortOut(homeObjOut, s, spHome);
+  uint8_t rEnv = shortIn(envReg, s);
+  uint8_t rSuper = shortIn(superClsReg, s);
+  recordDebugLoc(/* canThrow */ true, /* forceValid */ true);
+  if (funcID <= UINT16_MAX) {
+    bcGen_.emitCreateDerivedClass(rCls, rHome, rEnv, rSuper, funcID);
+  } else {
+    bcGen_.emitCreateDerivedClassLongIndex(rCls, rHome, rEnv, rSuper, funcID);
+  }
+  flushSpill(spHome);
+  flushSpill(spCls);
+}
+
+void DirectFuncEmitter::emitAddOwnPrivateBySym(
+    uint32_t obj,
+    uint32_t val,
+    uint32_t sym) {
+  uint8_t s = 0;
+  uint8_t rObj = shortIn(obj, s);
+  uint8_t rVal = shortIn(val, s);
+  uint8_t rSym = shortIn(sym, s);
+  recordDebugLoc(/* canThrow */ true, /* forceValid */ true);
+  bcGen_.emitAddOwnPrivateBySym(rObj, rVal, rSym);
+}
+
+void DirectFuncEmitter::emitGetOwnPrivateBySym(
+    uint32_t dst,
+    uint32_t obj,
+    uint32_t sym) {
+  uint8_t s = 0;
+  PendingSpill spDst;
+  uint8_t rDst = shortOut(dst, s, spDst);
+  uint8_t rObj = shortIn(obj, s);
+  uint8_t rSym = shortIn(sym, s);
+  uint8_t cacheIdx = acquirePrivateNameCacheIdx();
+  recordDebugLoc(/* canThrow */ true, /* forceValid */ true);
+  bcGen_.emitGetOwnPrivateBySym(rDst, rObj, cacheIdx, rSym);
+  flushSpill(spDst);
+}
+
+void DirectFuncEmitter::emitPutOwnPrivateBySym(
+    uint32_t obj,
+    uint32_t val,
+    uint32_t sym) {
+  uint8_t s = 0;
+  uint8_t rObj = shortIn(obj, s);
+  uint8_t rVal = shortIn(val, s);
+  uint8_t rSym = shortIn(sym, s);
+  uint8_t cacheIdx = acquirePrivateNameCacheIdx();
+  recordDebugLoc(/* canThrow */ true, /* forceValid */ true);
+  bcGen_.emitPutOwnPrivateBySym(rObj, rVal, cacheIdx, rSym);
+}
+
+void DirectFuncEmitter::emitPrivateIsIn(
+    uint32_t dst,
+    uint32_t sym,
+    uint32_t obj) {
+  uint8_t s = 0;
+  PendingSpill spDst;
+  uint8_t rDst = shortOut(dst, s, spDst);
+  uint8_t rSym = shortIn(sym, s);
+  uint8_t rObj = shortIn(obj, s);
+  uint8_t cacheIdx = acquirePrivateNameCacheIdx();
+  recordDebugLoc(/* canThrow */ true, /* forceValid */ true);
+  bcGen_.emitPrivateIsIn(rDst, rSym, rObj, cacheIdx);
+  flushSpill(spDst);
+}
+
+void DirectFuncEmitter::emitGetByIdWithReceiverLong(
+    uint32_t dst,
+    uint32_t obj,
+    uint32_t receiver,
+    uint32_t strID) {
+  uint8_t s = 0;
+  PendingSpill spDst;
+  uint8_t rDst = shortOut(dst, s, spDst);
+  uint8_t rObj = shortIn(obj, s);
+  uint8_t rRecv = shortIn(receiver, s);
+  uint8_t cacheIdx = acquireReadCacheIdx();
+  recordDebugLoc(/* canThrow */ true, /* forceValid */ true);
+  bcGen_.emitGetByIdWithReceiverLong(rDst, rObj, cacheIdx, rRecv, strID);
+  flushSpill(spDst);
+}
+
+void DirectFuncEmitter::emitGetByValWithReceiver(
+    uint32_t dst,
+    uint32_t obj,
+    uint32_t prop,
+    uint32_t receiver) {
+  uint8_t s = 0;
+  PendingSpill spDst;
+  uint8_t rDst = shortOut(dst, s, spDst);
+  uint8_t rObj = shortIn(obj, s);
+  uint8_t rProp = shortIn(prop, s);
+  uint8_t rRecv = shortIn(receiver, s);
+  recordDebugLoc(/* canThrow */ true, /* forceValid */ true);
+  bcGen_.emitGetByValWithReceiver(rDst, rObj, rProp, rRecv);
+  flushSpill(spDst);
+}
+
+void DirectFuncEmitter::emitPutByValWithReceiver(
+    uint32_t obj,
+    uint32_t prop,
+    uint32_t val,
+    uint32_t receiver,
+    bool isStrict) {
+  uint8_t s = 0;
+  uint8_t rObj = shortIn(obj, s);
+  uint8_t rProp = shortIn(prop, s);
+  uint8_t rVal = shortIn(val, s);
+  uint8_t rRecv = shortIn(receiver, s);
+  recordDebugLoc(/* canThrow */ true, /* forceValid */ true);
+  bcGen_.emitPutByValWithReceiver(rObj, rProp, rVal, rRecv, isStrict ? 1 : 0);
+}
+
+void DirectFuncEmitter::emitCreateThisForSuper(
+    uint32_t dst,
+    uint32_t closure,
+    uint32_t newTarget) {
+  uint8_t s = 0;
+  PendingSpill spDst;
+  uint8_t rDst = shortOut(dst, s, spDst);
+  uint8_t rClosure = shortIn(closure, s);
+  uint8_t rNT = shortIn(newTarget, s);
+  uint8_t cacheIdx = acquireReadCacheIdx();
+  uint16_t shapeIdx = static_cast<uint16_t>(modCtx_.bm.addEmptyObjectShape());
+  recordDebugLoc(/* canThrow */ true, /* forceValid */ true);
+  bcGen_.emitCreateThisForSuper(rDst, rClosure, rNT, cacheIdx, shapeIdx);
+  flushSpill(spDst);
+}
+
+void DirectFuncEmitter::emitCallWithNewTarget(
+    uint32_t dst,
+    uint32_t callee,
+    uint32_t newTarget,
+    uint32_t argCount) {
+  if (argCount > maxCallArgs_) {
+    maxCallArgs_ = argCount;
+  }
+  if (argCount <= UINT8_MAX) {
+    uint8_t s = 0;
+    PendingSpill spDst;
+    uint8_t rDst = shortOut(dst, s, spDst);
+    uint8_t rCallee = shortIn(callee, s);
+    uint8_t rNT = shortIn(newTarget, s);
+    recordDebugLoc(/* canThrow */ true, /* forceValid */ true);
+    bcGen_.emitCallWithNewTarget(
+        rDst, rCallee, rNT, static_cast<uint8_t>(argCount));
+    flushSpill(spDst);
+    return;
+  }
+  uint32_t argCountReg = allocTemp();
+  emitLoadConstNumber(argCountReg, static_cast<double>(argCount));
+  emitCallWithNewTargetLong(dst, callee, newTarget, argCountReg);
+  freeTemp(argCountReg);
 }
 
 void DirectFuncEmitter::emitRet(uint32_t src) {
@@ -4686,6 +5586,7 @@ bool DirectFuncEmitter::subtreeHasFunctionDeclOrPromoted(
     }
     void visit(ESTree::FunctionExpressionNode *) {}
     void visit(ESTree::ArrowFunctionExpressionNode *) {}
+    void visit(ESTree::StaticBlockNode *) {}
     void visit(ESTree::IdentifierNode *id) {
       if (semCtx.getPromotedDecl(id))
         found = true;

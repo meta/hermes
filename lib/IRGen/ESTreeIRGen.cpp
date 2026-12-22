@@ -537,9 +537,20 @@ Function *ESTreeIRGen::doDirectFallbackFunction(
         capturedState.homeObject,
         parentNode);
   } else {
-    Function::DefinitionKind defKind = node->isMethodDefinition
-        ? Function::DefinitionKind::ES6Method
-        : Function::DefinitionKind::ES5Function;
+    Function::DefinitionKind defKind = Function::DefinitionKind::ES5Function;
+    switch (node->getSemInfo()->constructorKind) {
+      case sema::FunctionInfo::ConstructorKind::Base:
+        defKind = Function::DefinitionKind::ES6BaseConstructor;
+        break;
+      case sema::FunctionInfo::ConstructorKind::Derived:
+        defKind = Function::DefinitionKind::ES6DerivedConstructor;
+        break;
+      case sema::FunctionInfo::ConstructorKind::None:
+        defKind = node->isMethodDefinition
+            ? Function::DefinitionKind::ES6Method
+            : Function::DefinitionKind::ES5Function;
+        break;
+    }
     compiledFunc = genBasicFunction(
         originalName,
         node,

@@ -18,6 +18,7 @@ add_hermes_library(hermesHBCBackend
   DebugInfoNonLean.cpp
   DirectBCGen/DirectBCGen.cpp
   DirectBCGen/DirectFuncEmitter.cpp
+  DirectBCGen/DirectFuncEmitter-class.cpp
   DirectBCGen/DirectFuncEmitter-expr.cpp
   DirectBCGen/DirectFuncEmitter-stmt.cpp
   Passes.cpp

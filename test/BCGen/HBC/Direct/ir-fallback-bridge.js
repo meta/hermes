@@ -10,7 +10,7 @@
 
 // 1. Direct outer A (synthetic `this`, captured `let x`, `const y` TDZ,
 //    `for (let i)` captured binding, uncaptured `z`) enclosing generator,
-//    async, and Phase-1 ES6 class fallback functions reading/mutating captures.
+//    async, and ES6 class functions reading/mutating captures.
 function outerA(init) {
   let x = init;
   let z = 999; // uncaptured local in Direct A
@@ -61,7 +61,7 @@ function outerA(init) {
     });
   }
 
-  // Direct enclosing Phase-1 ES6 class fallback function reading/mutating `x`.
+  // Direct enclosing ES6 class reading/mutating `x`.
   function makeClassInst(delta) {
     class Box {
       constructor(v) {
@@ -137,7 +137,7 @@ print(
 );
 // CHECK: templates: true true false a b
 
-// 3. Object method with `super.prop` falling back to IR in non-debug mode.
+// 3. Object method with `super.prop` in non-debug mode.
 function makeSuperObj(extra) {
   const obj = {
     __proto__: { base: 40 },
@@ -151,7 +151,7 @@ print("obj-super:", makeSuperObj(2));
 // CHECK: obj-super: 42
 
 // 4. Direct object method containing a nested arrow using `super` in
-//    non-debug mode (method itself is Direct; nested arrow falls back to IR).
+//    non-debug mode.
 function makeNestedArrowSuperObj() {
   const obj = {
     __proto__: { x: 42 },
@@ -182,7 +182,7 @@ function makeLoopSuperObjs() {
 print("loop-super:", makeLoopSuperObjs());
 // CHECK: loop-super: 0,10,20
 
-// 6. IR-fallback arrows (async arrow and arrow containing class) referencing
+// 6. Arrows (async arrow fallback and arrow containing class) referencing
 //    enclosing Direct function's `arguments`.
 function outerSyncArrowArgs(a, b) {
   const f = () => {

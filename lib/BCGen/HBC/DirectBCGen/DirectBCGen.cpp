@@ -129,6 +129,15 @@ class DirectFunctionSupportChecker
       case ESTree::NodeKind::AssignmentPattern:
       case ESTree::NodeKind::Directive:
       case ESTree::NodeKind::DirectiveLiteral:
+      case ESTree::NodeKind::ClassDeclaration:
+      case ESTree::NodeKind::ClassExpression:
+      case ESTree::NodeKind::ClassBody:
+      case ESTree::NodeKind::ClassProperty:
+      case ESTree::NodeKind::ClassPrivateProperty:
+      case ESTree::NodeKind::MethodDefinition:
+      case ESTree::NodeKind::StaticBlock:
+      case ESTree::NodeKind::PrivateName:
+      case ESTree::NodeKind::Super:
         break;
       default:
         supported = false;
@@ -465,8 +474,23 @@ void unwindOwnedBridgeScopes(
   }
 }
 
-/// Remove ScopeEntry rows, declSlots, and primaryScopeID mappings with
-/// DirectScopeID > \p scopesBefore after a rolled-back lazy batch.
+/// \return true if \p entry owns any LexicalScope whose parentFunction is a
+/// derived class constructor.
+bool isDerivedConstructorScopeEntry(const DirectScopeTable::ScopeEntry *entry) {
+  if (!entry)
+    return false;
+  for (const sema::LexicalScope *lexScope : entry->lexScopes) {
+    if (lexScope && lexScope->parentFunction &&
+        lexScope->parentFunction->constructorKind ==
+            sema::FunctionInfo::ConstructorKind::Derived) {
+      return true;
+    }
+  }
+  return false;
+}
+
+} // namespace
+
 void rollbackScopeTableEntries(
     DirectScopeTable &scopeTable,
     size_t scopesBefore) {
@@ -477,6 +501,16 @@ void rollbackScopeTableEntries(
         scopeTable.declSlots.erase({entry.id, decl});
       }
     }
+  }
+  llvh::SmallVector<std::pair<DirectScopeID, const sema::Decl *>, 8>
+      stalePrivateDecls;
+  for (const auto &[key, _] : scopeTable.privateDecls) {
+    if (key.first > scopesBefore) {
+      stalePrivateDecls.push_back(key);
+    }
+  }
+  for (const auto &key : stalePrivateDecls) {
+    scopeTable.privateDecls.erase(key);
   }
   llvh::SmallVector<const sema::LexicalScope *, 8> stalePrimaryScopes;
   for (const auto &[lexScope, scopeID] : scopeTable.primaryScopeID) {
@@ -489,8 +523,6 @@ void rollbackScopeTableEntries(
   }
   scopeTable.scopes.resize(scopesBefore);
 }
-
-} // namespace
 
 #ifndef NDEBUG
 void setFailOnFallbackRootIndexForTest(llvh::Optional<uint32_t> rootIdx) {
@@ -752,12 +784,16 @@ VariableScope *buildDirectIRBridge(
       if (decl) {
         const bool isArguments =
             (decl->special == sema::Decl::Special::Arguments);
-        const bool tdz = !isArguments && bridgedDeclObeysTDZ(decl, enableTDZ);
-        Type varType = isArguments
-            ? Type::createObject()
-            : (tdz ? destMod.getTypeContext().unionTy(
-                         Type::createAnyType(), Type::createEmpty())
-                   : Type::createAnyType());
+        const bool isPrivateName = sema::Decl::isKindPrivateName(decl->kind);
+        const bool tdz = !isArguments && !isPrivateName &&
+            bridgedDeclObeysTDZ(decl, enableTDZ);
+        Type varType = isPrivateName
+            ? Type::createPrivateName()
+            : (isArguments
+                   ? Type::createObject()
+                   : (tdz ? destMod.getTypeContext().unionTy(
+                                Type::createAnyType(), Type::createEmpty())
+                          : Type::createAnyType()));
         Variable *var =
             builder.createVariable(vs, decl->name, varType, isHidden);
         var->setObeysTDZ(tdz);
@@ -792,12 +828,45 @@ VariableScope *buildDirectIRBridge(
               &destMod, entryTable, entry->id, vs});
     }
 
+    for (const auto &[key, info] : entryTable->privateDecls) {
+      if (key.first != entry->id)
+        continue;
+      DirectBridgeCache::BridgedPrivateEntry bridged{};
+      bridged.classBrand =
+          resolveBridgedSlotRef(vs, entry->envDepth, info.brandSlot);
+      bridged.funcOrGetter =
+          resolveBridgedSlotRef(vs, entry->envDepth, info.funcOrGetterSlot);
+      bridged.setter =
+          resolveBridgedSlotRef(vs, entry->envDepth, info.setterSlot);
+      if (bridged.classBrand) {
+        bridged.classBrand->setType(Type::createPrivateName());
+      }
+      if (bridged.funcOrGetter) {
+        bridged.funcOrGetter->setType(Type::createObject());
+      }
+      if (bridged.setter) {
+        bridged.setter->setType(Type::createObject());
+      }
+      cache.privateEntries[vs][key.second] = bridged;
+    }
+
     parentVS = vs;
   }
 
   const uint32_t leafDepth = chain.front().second->envDepth;
   outCaptured.thisVal =
       resolveBridgedSlotRef(parentVS, leafDepth, capturedState.thisSlot);
+  if (outCaptured.thisVal) {
+    for (const auto &[_, entry] : chain) {
+      if (entry->envDepth == capturedState.thisSlot.envDepth) {
+        if (isDerivedConstructorScopeEntry(entry)) {
+          outCaptured.thisVal->setType(destMod.getTypeContext().unionTy(
+              Type::createObject(), Type::createEmpty()));
+        }
+        break;
+      }
+    }
+  }
   outCaptured.newTarget =
       resolveBridgedSlotRef(parentVS, leafDepth, capturedState.newTargetSlot);
   outCaptured.arguments =
@@ -1034,7 +1103,7 @@ bool generateBytecodeFunctionLazyDirect(
       *context, semCtx, bm, *scopeTable, options, debugIdCache, tx};
 
   if (!isDirectBCFunctionSupported(funcNode)) {
-    // Reparsed lazy body requires IR fallback (e.g. async/generator/class):
+    // Reparsed lazy body requires IR fallback (e.g. async/generator):
     // route directly into per-function IR fallback replacing lazyFuncID.
     DirectBatchTransaction::DirectPendingFallback fb{};
     fb.funcID = lazyFuncID;

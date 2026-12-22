@@ -680,6 +680,13 @@ class ESTreeIRGen {
   /// and debugger eval.
   VariableScope *curBridgeParentVarScope_{nullptr};
 
+  /// Ephemeral per-ESTreeIRGen table and lookup cache materializing bridged
+  /// PrivateNameFunctionTable entries from Mod->directBridgeCache_ without
+  /// mutating shared SemContext::customData1 or sema::Decl::customData.
+  PrivateNameFunctionTable bridgedPrivateTable_{};
+  llvh::DenseMap<const sema::Decl *, PrivateNameFunctionTable::BaseEntry *>
+      bridgedPrivateLookup_{};
+
   /// Generate a unique string that represents a temporary value. The string \p
   /// hint appears in the name.
   Identifier genAnonymousLabelName(const llvh::Twine &hint) {
@@ -2178,14 +2185,13 @@ class ESTreeIRGen {
   // Add a template overload for the different PrivateNameFunctionTable pointer
   // types that can be stored in private name decls.
   template <typename T>
-  static T *getDeclDataPrivate(sema::Decl *decl) {
+  T *getDeclDataPrivate(sema::Decl *decl) {
     static_assert(
         std::is_same_v<T, PrivateNameFunctionTable::BaseEntry> ||
             std::is_same_v<T, PrivateNameFunctionTable::SingleFunctionEntry> ||
             std::is_same_v<T, PrivateNameFunctionTable::GetterSetterEntry>,
         "T must be a PrivateNameFunctionTable type");
     assert(decl);
-    assert(decl->customData);
     if constexpr (std::is_same_v<T, PrivateNameFunctionTable::BaseEntry>) {
       assert(
           decl->kind == sema::Decl::Kind::PrivateMethod ||
@@ -2206,6 +2212,28 @@ class ESTreeIRGen {
                       PrivateNameFunctionTable::GetterSetterEntry>) {
       assert(decl->kind == sema::Decl::Kind::PrivateGetterSetter);
     }
+    if (Mod->getDirectBridgeCache()) {
+      auto it = bridgedPrivateLookup_.find(decl);
+      if (it != bridgedPrivateLookup_.end()) {
+        return static_cast<T *>(it->second);
+      }
+      if (const DirectBridgeCache::BridgedPrivateEntry *entry =
+              Mod->lookupBridgedPrivate(curBridgeParentVarScope_, decl)) {
+        PrivateNameFunctionTable::BaseEntry *ptr = nullptr;
+        if (decl->kind == sema::Decl::Kind::PrivateGetterSetter) {
+          bridgedPrivateTable_.accessors.emplace_back(
+              entry->classBrand, entry->funcOrGetter, entry->setter);
+          ptr = &bridgedPrivateTable_.accessors.back();
+        } else {
+          bridgedPrivateTable_.singleFunctions.emplace_back(
+              entry->classBrand, entry->funcOrGetter);
+          ptr = &bridgedPrivateTable_.singleFunctions.back();
+        }
+        bridgedPrivateLookup_[decl] = ptr;
+        return static_cast<T *>(ptr);
+      }
+    }
+    assert(decl->customData);
     return static_cast<T *>(decl->customData);
   }
 };

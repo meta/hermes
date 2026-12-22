@@ -914,7 +914,6 @@ void SemanticResolver::visit(ESTree::ImportDeclarationNode *importDecl) {
 }
 
 void SemanticResolver::visit(ESTree::ClassDeclarationNode *node) {
-  curFunctionInfo()->hasDirectBCUnsupported = true;
   if (typed_) {
     // Classes must be in strict mode.
     llvh::SaveAndRestore<bool> oldStrict{curFunctionInfo()->strict, true};
@@ -933,7 +932,6 @@ void SemanticResolver::visit(ESTree::ClassDeclarationNode *node) {
 }
 
 void SemanticResolver::visit(ESTree::ClassExpressionNode *node) {
-  curFunctionInfo()->hasDirectBCUnsupported = true;
   visitClassAsExpr(node);
 }
 
@@ -977,7 +975,6 @@ void SemanticResolver::visitClassAsExpr(ESTree::ClassLikeNode *node) {
 }
 
 void SemanticResolver::visit(PrivateNameNode *node) {
-  curFunctionInfo()->hasDirectBCUnsupported = true;
   auto *identifier = llvh::cast<IdentifierNode>(node->_id);
   auto *decl = resolvePrivateName(identifier);
   if (!decl) {
@@ -1122,8 +1119,8 @@ void SemanticResolver::visit(StaticBlockNode *node) {
 }
 
 void SemanticResolver::visit(ESTree::SuperNode *node, ESTree::Node *parent) {
-  curFunctionInfo()->hasDirectBCUnsupported = true;
   curFunctionInfo()->usesThis = true;
+  curFunctionInfo()->usesSuper = true;
   // Error if we try to reference super but there is currently no valid binding
   // to it.
   if (llvh::isa<MemberExpressionLikeNode>(parent) && !canReferenceSuper_) {

@@ -58,6 +58,18 @@ struct EnvSlotRef {
   }
 };
 
+/// Environment slot descriptors for a private method, getter, setter, or
+/// getter/setter pair owned by a Direct-compiled class scope.
+/// For PrivateMethod, PrivateGetter, and standalone PrivateSetter, the
+/// closure lives in `funcOrGetterSlot` (matching IRGen's
+/// SingleFunctionEntry::functionObject). For PrivateGetterSetter, the
+/// getter lives in `funcOrGetterSlot` and the setter in `setterSlot`.
+struct DirectPrivateSlotInfo {
+  EnvSlotRef brandSlot{};
+  EnvSlotRef funcOrGetterSlot{};
+  EnvSlotRef setterSlot{};
+};
+
 /// Scope/Decl storage layout for all Direct-compiled functions in one
 /// SemContext. Each SemContext owns its own DirectScopeTable via
 /// SemContext::directScopeTable_ (declared last so ~DirectScopeTable() runs
@@ -105,6 +117,13 @@ struct DirectScopeTable {
   /// copies never collide on a single Decl*.
   llvh::DenseMap<std::pair<DirectScopeID, const sema::Decl *>, uint32_t>
       declSlots{};
+
+  /// Map from (DirectScopeID, Decl*) -> environment slot descriptors for a
+  /// private method/accessor owned by that physical class environment.
+  llvh::DenseMap<
+      std::pair<DirectScopeID, const sema::Decl *>,
+      DirectPrivateSlotInfo>
+      privateDecls{};
 
   /// Default mapping from LexicalScope* -> primary DirectScopeID for non-split
   /// scopes (and for `for (let)` outer scope; body scope uses its own ID).

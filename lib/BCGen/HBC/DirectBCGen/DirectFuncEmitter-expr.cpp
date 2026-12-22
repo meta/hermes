@@ -24,11 +24,13 @@ namespace hbc {
 namespace {
 
 /// Visitor checking whether evaluating an expression subtree may assign to or
-/// update any local variable in the current function (stops at nested function
-/// boundaries, because a nested function cannot mutate an uncaptured local).
+/// update any local variable in the current function (stops at nested
+/// execution boundaries, because nested functions/static blocks/field values
+/// cannot mutate an uncaptured local).
 class MutationCheckVisitor
-    : public ESTree::RecursionDepthTracker<MutationCheckVisitor> {
+    : public DirectExecutableASTVisitor<MutationCheckVisitor> {
  public:
+  using DirectExecutableASTVisitor<MutationCheckVisitor>::visit;
   bool mayMutate{false};
 
   void recursionDepthExceeded(ESTree::Node *) {
@@ -39,10 +41,6 @@ class MutationCheckVisitor
     if (mayMutate)
       return;
     ESTree::visitESTreeChildren(*this, node);
-  }
-
-  void visit(ESTree::FunctionLikeNode *) {
-    // Creating a closure does not mutate uncaptured locals in the outer frame.
   }
 
   void visit(ESTree::AssignmentExpressionNode *) {
@@ -470,8 +468,11 @@ ExprVal DirectFuncEmitter::genExpr(
           llvh::cast<ESTree::ArrowFunctionExpressionNode>(node),
           dstReg,
           nameHint);
+    case ESTree::NodeKind::ClassExpression:
+      return genClassExpression(
+          llvh::cast<ESTree::ClassExpressionNode>(node), dstReg, nameHint);
     default:
-      llvm_unreachable("Unsupported expression node in Phase 1b DirectBCGen");
+      llvm_unreachable("Unsupported expression node in DirectBCGen");
   }
 }
 
@@ -485,27 +486,302 @@ ExprVal DirectFuncEmitter::genIdentifierExpr(
 }
 
 ExprVal DirectFuncEmitter::genThisExpr(uint32_t dstReg) {
-  if (!isArrowLike_) {
-    assert(thisReg_ != kInvalidReg && "thisReg_ must be allocated");
-    if (dstReg != kNoReg && dstReg != thisReg_) {
-      emitMov(dstReg, thisReg_);
-      return ExprVal::makeReg(dstReg, /* isTemp */ false);
-    }
-    return ExprVal::makeThis(thisReg_, /* isTemp */ false);
+  // Derived class constructors, arrows inside them, and arrow-shaped debugger
+  // evals inside them MUST guard `this` with ThrowIfEmpty (preserving C1
+  // user-local `dstReg` safety by loading into a fresh temp first).
+  if (const sema::FunctionInfo *nearest = semCtx_.nearestNonArrow(semInfo_);
+      nearest &&
+      nearest->constructorKind ==
+          sema::FunctionInfo::ConstructorKind::Derived) {
+    assert(
+        curCapturedState_.thisSlot.isValid() &&
+        "derived constructor / inner arrow must have thisSlot");
+    bool envIsTemp = false;
+    uint32_t envReg =
+        loadEnvRegForDepth(curCapturedState_.thisSlot.envDepth, envIsTemp);
+    uint32_t tmp = allocTemp();
+    emitLoadFromEnv(tmp, envReg, curCapturedState_.thisSlot.slot);
+    if (envIsTemp)
+      freeTemp(envReg);
+    bool dstIsTemp = false;
+    uint32_t dst = chooseDst(dstReg, dstIsTemp);
+    emitThrowIfEmpty(dst, tmp);
+    freeTemp(tmp);
+    return dstIsTemp ? ExprVal::makeThis(dst, /* isTemp */ true)
+                     : ExprVal::makeReg(dst, /* isTemp */ false);
   }
 
+  // Base class constructors, arrow functions, and arrow-shaped debugger evals
+  // load `this` directly from `thisSlot` (no ThrowIfEmpty required).
+  if (isArrowLike_ ||
+      semInfo_->constructorKind == sema::FunctionInfo::ConstructorKind::Base) {
+    assert(
+        curCapturedState_.thisSlot.isValid() &&
+        "arrow function or base constructor must have thisSlot");
+    bool envIsTemp = false;
+    uint32_t envReg =
+        loadEnvRegForDepth(curCapturedState_.thisSlot.envDepth, envIsTemp);
+    bool dstIsTemp = false;
+    uint32_t dst = chooseDst(dstReg, dstIsTemp);
+    emitLoadFromEnv(dst, envReg, curCapturedState_.thisSlot.slot);
+    if (envIsTemp)
+      freeTemp(envReg);
+    return dstIsTemp ? ExprVal::makeThis(dst, /* isTemp */ true)
+                     : ExprVal::makeReg(dst, /* isTemp */ false);
+  }
+
+  assert(thisReg_ != kInvalidReg && "thisReg_ must be allocated");
+  if (dstReg != kNoReg && dstReg != thisReg_) {
+    emitMov(dstReg, thisReg_);
+    return ExprVal::makeReg(dstReg, /* isTemp */ false);
+  }
+  return ExprVal::makeThis(thisReg_, /* isTemp */ false);
+}
+
+void DirectFuncEmitter::emitLoadNewTarget(uint32_t dst) {
+  if (!isArrowLike_) {
+    emitGetNewTarget(dst);
+  } else if (curCapturedState_.newTargetSlot.isValid()) {
+    bool envIsTemp = false;
+    uint32_t envReg =
+        loadEnvRegForDepth(curCapturedState_.newTargetSlot.envDepth, envIsTemp);
+    emitLoadFromEnv(dst, envReg, curCapturedState_.newTargetSlot.slot);
+    if (envIsTemp)
+      freeTemp(envReg);
+  } else {
+    emitLoadConstUndefined(dst);
+  }
+}
+
+uint32_t DirectFuncEmitter::emitLoadSuperObject() {
   assert(
-      curCapturedState_.thisSlot.isValid() &&
-      "arrow function must inherit captured thisSlot");
+      curCapturedState_.homeObjectSlot.isValid() &&
+      "super property access requires valid homeObjectSlot");
   bool envIsTemp = false;
   uint32_t envReg =
-      loadEnvRegForDepth(curCapturedState_.thisSlot.envDepth, envIsTemp);
-  bool dstIsTemp = false;
-  uint32_t dst = chooseDst(dstReg, dstIsTemp);
-  emitLoadFromEnv(dst, envReg, curCapturedState_.thisSlot.slot);
+      loadEnvRegForDepth(curCapturedState_.homeObjectSlot.envDepth, envIsTemp);
+  uint32_t homeObj = allocTemp();
+  emitLoadFromEnv(homeObj, envReg, curCapturedState_.homeObjectSlot.slot);
   if (envIsTemp)
     freeTemp(envReg);
-  return ExprVal::makeThis(dst, dstIsTemp);
+  emitLoadParentNoTraps(homeObj, homeObj);
+  return homeObj;
+}
+
+void DirectFuncEmitter::emitSuperMemberCalleeAndThis(
+    ESTree::MemberExpressionNode *mem,
+    uint32_t &outCalleeReg,
+    bool &outCalleeIsTemp,
+    uint32_t &outThisReg,
+    bool &outThisIsTemp) {
+  // ECMA-262 §13.3.7.1 (ES2024): GetThisBinding() precedes key evaluation,
+  // key is evaluated before LoadParentNoTraps (matching ES2024 & Node on
+  // prototype swaps in the key expression itself, where Hermes IR has a
+  // pre-existing difference), and ToPropertyKey is deferred to
+  // GetByValWithReceiver (matching ES2024, Node, and Hermes IR).
+  ExprVal thisVal = genThisExpr(kNoReg);
+  outThisReg = materializeToReg(thisVal, outThisIsTemp);
+
+  if (!mem->_computed) {
+    uint32_t superObj = emitLoadSuperObject();
+    outCalleeReg = allocTemp();
+    outCalleeIsTemp = true;
+    auto *propId = llvh::cast<ESTree::IdentifierNode>(mem->_property);
+    emitGetByIdWithReceiverLong(
+        outCalleeReg,
+        superObj,
+        outThisReg,
+        modCtx_.getOrAddIdentifierID(propId->_name));
+    freeTemp(superObj);
+  } else {
+    ExprVal propVal = genExpr(mem->_property);
+    bool keyIsTemp = false;
+    uint32_t keyReg = materializeToReg(propVal, keyIsTemp);
+    uint32_t superObj = emitLoadSuperObject();
+    outCalleeReg = allocTemp();
+    outCalleeIsTemp = true;
+    emitGetByValWithReceiver(outCalleeReg, superObj, keyReg, outThisReg);
+    freeTemp(superObj);
+    if (keyIsTemp)
+      freeTemp(keyReg);
+  }
+}
+
+uint32_t DirectFuncEmitter::emitLoadPrivateFieldSym(const sema::Decl *decl) {
+  assert(
+      decl && decl->kind == sema::Decl::Kind::PrivateField &&
+      "emitLoadPrivateFieldSym requires PrivateField Decl");
+  uint32_t symReg = allocTemp();
+  auto it = declStorage_.find(decl);
+  if (it != declStorage_.end()) {
+    const DeclStorage &st = it->second;
+    assert(
+        st.kind == DeclStorage::Kind::EnvSlot &&
+        "PrivateField must live in a class Environment slot");
+    bool envIsTemp = false;
+    uint32_t envReg = loadEnvRegForScope(st.scopeID, st.envDepth, envIsTemp);
+    emitLoadFromEnv(symReg, envReg, st.index);
+    if (envIsTemp)
+      freeTemp(envReg);
+    return symReg;
+  }
+  EnvSlotRef ref = lookupOuterDecl(decl);
+  bool envIsTemp = false;
+  uint32_t envReg = loadEnvRegForDepth(ref.envDepth, envIsTemp);
+  emitLoadFromEnv(symReg, envReg, ref.slot);
+  if (envIsTemp)
+    freeTemp(envReg);
+  return symReg;
+}
+
+uint32_t DirectFuncEmitter::emitLoadPrivateNameOrBrand(const sema::Decl *decl) {
+  assert(
+      decl && sema::Decl::isKindPrivateName(decl->kind) &&
+      "emitLoadPrivateNameOrBrand requires private Decl");
+  if (decl->kind == sema::Decl::Kind::PrivateField) {
+    return emitLoadPrivateFieldSym(decl);
+  }
+  DirectPrivateSlotInfo info = lookupPrivateSlotInfo(decl);
+  bool envIsTemp = false;
+  uint32_t envReg = loadEnvRegForDepth(info.brandSlot.envDepth, envIsTemp);
+  uint32_t brandReg = allocTemp();
+  emitLoadFromEnv(brandReg, envReg, info.brandSlot.slot);
+  if (envIsTemp)
+    freeTemp(envReg);
+  return brandReg;
+}
+
+void DirectFuncEmitter::emitPrivateBrandCheck(
+    uint32_t objReg,
+    EnvSlotRef brandSlot) {
+  bool envIsTemp = false;
+  uint32_t envReg = loadEnvRegForDepth(brandSlot.envDepth, envIsTemp);
+  uint32_t brandReg = allocTemp();
+  emitLoadFromEnv(brandReg, envReg, brandSlot.slot);
+  if (envIsTemp)
+    freeTemp(envReg);
+  uint32_t hasBrandReg = allocTemp();
+  emitPrivateIsIn(hasBrandReg, brandReg, objReg);
+  freeTemp(brandReg);
+  DirectLabel okLabel;
+  emitCondJmp1(JmpTrueOp, JmpTrueLongOp, okLabel, hasBrandReg);
+  freeTemp(hasBrandReg);
+  emitThrowTypeError("Private element not found");
+  bindLabel(okLabel);
+}
+
+ExprVal DirectFuncEmitter::emitPrivateLoad(
+    uint32_t objReg,
+    const sema::Decl *decl,
+    uint32_t dstReg) {
+  assert(
+      decl && sema::Decl::isKindPrivateName(decl->kind) &&
+      "emitPrivateLoad requires private Decl");
+  switch (decl->kind) {
+    case sema::Decl::Kind::PrivateField: {
+      uint32_t symReg = emitLoadPrivateFieldSym(decl);
+      bool dstIsTemp = false;
+      uint32_t dst = chooseDst(dstReg, dstIsTemp);
+      emitGetOwnPrivateBySym(dst, objReg, symReg);
+      freeTemp(symReg);
+      return ExprVal::makeReg(dst, dstIsTemp);
+    }
+    case sema::Decl::Kind::PrivateMethod: {
+      DirectPrivateSlotInfo info = lookupPrivateSlotInfo(decl);
+      emitPrivateBrandCheck(objReg, info.brandSlot);
+      bool envIsTemp = false;
+      uint32_t envReg =
+          loadEnvRegForDepth(info.funcOrGetterSlot.envDepth, envIsTemp);
+      bool dstIsTemp = false;
+      uint32_t dst = chooseDst(dstReg, dstIsTemp);
+      emitLoadFromEnv(dst, envReg, info.funcOrGetterSlot.slot);
+      if (envIsTemp)
+        freeTemp(envReg);
+      return ExprVal::makeReg(dst, dstIsTemp);
+    }
+    case sema::Decl::Kind::PrivateSetter: {
+      DirectPrivateSlotInfo info = lookupPrivateSlotInfo(decl);
+      emitPrivateBrandCheck(objReg, info.brandSlot);
+      emitThrowTypeError("No field, method or getter with this name");
+      if (dstReg != kNoReg) {
+        return ExprVal::makeReg(dstReg, /* isTemp */ false);
+      }
+      return ExprVal::makeUndefined();
+    }
+    case sema::Decl::Kind::PrivateGetter:
+    case sema::Decl::Kind::PrivateGetterSetter: {
+      DirectPrivateSlotInfo info = lookupPrivateSlotInfo(decl);
+      emitPrivateBrandCheck(objReg, info.brandSlot);
+      bool envIsTemp = false;
+      uint32_t envReg =
+          loadEnvRegForDepth(info.funcOrGetterSlot.envDepth, envIsTemp);
+      uint32_t getterReg = allocTemp();
+      emitLoadFromEnv(getterReg, envReg, info.funcOrGetterSlot.slot);
+      if (envIsTemp)
+        freeTemp(envReg);
+      bool dstIsTemp = false;
+      uint32_t dst = chooseDst(dstReg, dstIsTemp);
+      emitCallSequenceVals(dst, getterReg, objReg, {});
+      freeTemp(getterReg);
+      return ExprVal::makeReg(dst, dstIsTemp);
+    }
+    default:
+      llvm_unreachable("unhandled private Decl kind in emitPrivateLoad");
+  }
+}
+
+void DirectFuncEmitter::emitPrivateStore(
+    uint32_t objReg,
+    const sema::Decl *decl,
+    uint32_t valReg) {
+  assert(
+      decl && sema::Decl::isKindPrivateName(decl->kind) &&
+      "emitPrivateStore requires private Decl");
+  switch (decl->kind) {
+    case sema::Decl::Kind::PrivateField: {
+      uint32_t symReg = emitLoadPrivateFieldSym(decl);
+      emitPutOwnPrivateBySym(objReg, valReg, symReg);
+      freeTemp(symReg);
+      return;
+    }
+    case sema::Decl::Kind::PrivateMethod: {
+      DirectPrivateSlotInfo info = lookupPrivateSlotInfo(decl);
+      emitPrivateBrandCheck(objReg, info.brandSlot);
+      emitThrowTypeError("Cannot overwrite a private method.");
+      return;
+    }
+    case sema::Decl::Kind::PrivateGetter: {
+      DirectPrivateSlotInfo info = lookupPrivateSlotInfo(decl);
+      emitPrivateBrandCheck(objReg, info.brandSlot);
+      emitThrowTypeError("No field or setter with this name");
+      return;
+    }
+    case sema::Decl::Kind::PrivateSetter:
+    case sema::Decl::Kind::PrivateGetterSetter: {
+      DirectPrivateSlotInfo info = lookupPrivateSlotInfo(decl);
+      emitPrivateBrandCheck(objReg, info.brandSlot);
+      // Standalone PrivateSetter stores its closure in funcOrGetterSlot (P2);
+      // PrivateGetterSetter stores its setter in setterSlot.
+      const EnvSlotRef setterSlot =
+          (decl->kind == sema::Decl::Kind::PrivateSetter)
+          ? info.funcOrGetterSlot
+          : info.setterSlot;
+      bool envIsTemp = false;
+      uint32_t envReg = loadEnvRegForDepth(setterSlot.envDepth, envIsTemp);
+      uint32_t setterReg = allocTemp();
+      emitLoadFromEnv(setterReg, envReg, setterSlot.slot);
+      if (envIsTemp)
+        freeTemp(envReg);
+      uint32_t callRet = allocTemp();
+      ExprVal argVal = ExprVal::makeReg(valReg, /* isTemp */ false);
+      emitCallSequenceVals(callRet, setterReg, objReg, argVal);
+      freeTemp(callRet);
+      freeTemp(setterReg);
+      return;
+    }
+    default:
+      llvm_unreachable("unhandled private Decl kind in emitPrivateStore");
+  }
 }
 
 ExprVal DirectFuncEmitter::genMetaProperty(
@@ -521,18 +797,7 @@ ExprVal DirectFuncEmitter::genMetaProperty(
 
   bool dstIsTemp = false;
   uint32_t dst = chooseDst(dstReg, dstIsTemp);
-  if (!isArrowLike_) {
-    emitGetNewTarget(dst);
-  } else if (curCapturedState_.newTargetSlot.isValid()) {
-    bool envIsTemp = false;
-    uint32_t envReg =
-        loadEnvRegForDepth(curCapturedState_.newTargetSlot.envDepth, envIsTemp);
-    emitLoadFromEnv(dst, envReg, curCapturedState_.newTargetSlot.slot);
-    if (envIsTemp)
-      freeTemp(envReg);
-  } else {
-    emitLoadConstUndefined(dst);
-  }
+  emitLoadNewTarget(dst);
   return ExprVal::makeReg(dst, dstIsTemp);
 }
 
@@ -554,6 +819,22 @@ ExprVal DirectFuncEmitter::genUnaryExpr(
   if (oper == kw_.identDelete) {
     if (auto *mem =
             llvh::dyn_cast<ESTree::MemberExpressionNode>(u->_argument)) {
+      if (llvh::isa<ESTree::SuperNode>(mem->_object)) {
+        // ECMA-262 §13.3.7.1 & §13.5.1.2: evaluate `this` and the key
+        // expression, then throw ReferenceError without calling ToPropertyKey.
+        releaseVal(genThisExpr(kNoReg));
+        if (mem->_computed) {
+          releaseVal(genExpr(mem->_property));
+        }
+        emitThrowReferenceError("Cannot delete a super property.");
+        ExprVal v = ExprVal::makeUndefined();
+        if (dstReg != kNoReg) {
+          emitMaterializeInto(v, dstReg);
+          return ExprVal::makeReg(dstReg, /* isTemp */ false);
+        }
+        return v;
+      }
+
       ExprVal objVal = genExpr(mem->_object);
       if (mem->_computed && objVal.isMutableLocal() &&
           exprMayMutateLocals(mem->_property)) {
@@ -740,6 +1021,27 @@ void DirectFuncEmitter::emitBinaryOp(
 ExprVal DirectFuncEmitter::genBinaryExpr(
     ESTree::BinaryExpressionNode *bin,
     uint32_t dstReg) {
+  // 0. Brand/private-field existence check: `#x in obj`.
+  if (auto *pn = llvh::dyn_cast<ESTree::PrivateNameNode>(bin->_left)) {
+    assert(
+        bin->_operator == kw_.identIn &&
+        "PrivateNameNode on binary LHS must use 'in'");
+    auto *pnId = llvh::cast<ESTree::IdentifierNode>(pn->_id);
+    const sema::Decl *decl = semCtx_.getExpressionDecl(pnId);
+    assert(decl && sema::Decl::isKindPrivateName(decl->kind));
+    ExprVal rhsVal = genExpr(bin->_right);
+    bool rhsIsTemp = false;
+    uint32_t rhsReg = materializeToReg(rhsVal, rhsIsTemp);
+    uint32_t symOrBrandReg = emitLoadPrivateNameOrBrand(decl);
+    bool dstIsTemp = false;
+    uint32_t dst = chooseDst(dstReg, dstIsTemp);
+    emitPrivateIsIn(dst, symOrBrandReg, rhsReg);
+    freeTemp(symOrBrandReg);
+    if (rhsIsTemp)
+      freeTemp(rhsReg);
+    return ExprVal::makeReg(dst, dstIsTemp);
+  }
+
   // 1. Constant folding peephole for pure literal binary expressions.
   ExprVal folded;
   if (tryEvalConstExpr(bin, folded)) {
@@ -955,6 +1257,42 @@ ExprVal DirectFuncEmitter::genSequenceExpr(
 ExprVal DirectFuncEmitter::genMemberExpr(
     ESTree::MemberExpressionNode *mem,
     uint32_t dstReg) {
+  if (llvh::isa<ESTree::SuperNode>(mem->_object)) {
+    // ECMA-262 §13.3.7.1 (ES2024): GetThisBinding() precedes key evaluation,
+    // key is evaluated before LoadParentNoTraps (matching ES2024 & Node on
+    // prototype swaps in the key expression itself, where Hermes IR has a
+    // pre-existing difference), and ToPropertyKey is deferred to
+    // GetByValWithReceiver (matching ES2024, Node, and Hermes IR).
+    ExprVal thisVal = genThisExpr(kNoReg);
+    bool thisIsTemp = false;
+    uint32_t thisReg = materializeToReg(thisVal, thisIsTemp);
+
+    bool dstIsTemp = false;
+    uint32_t dst = kInvalidReg;
+    if (!mem->_computed) {
+      uint32_t superObj = emitLoadSuperObject();
+      auto *propId = llvh::cast<ESTree::IdentifierNode>(mem->_property);
+      uint32_t propStrID = modCtx_.getOrAddIdentifierID(propId->_name);
+      dst = chooseDst(dstReg, dstIsTemp);
+      emitGetByIdWithReceiverLong(dst, superObj, thisReg, propStrID);
+      freeTemp(superObj);
+    } else {
+      ExprVal propVal = genExpr(mem->_property);
+      bool keyIsTemp = false;
+      uint32_t keyReg = materializeToReg(propVal, keyIsTemp);
+      uint32_t superObj = emitLoadSuperObject();
+      dst = chooseDst(dstReg, dstIsTemp);
+      emitGetByValWithReceiver(dst, superObj, keyReg, thisReg);
+      freeTemp(superObj);
+      if (keyIsTemp)
+        freeTemp(keyReg);
+    }
+
+    if (thisIsTemp)
+      freeTemp(thisReg);
+    return ExprVal::makeReg(dst, dstIsTemp);
+  }
+
   // Fast path for `arguments.length` and `arguments[i]` when backed by local
   // `argsReg_` rather than a captured `argumentsSlot`.
   if (auto *objId = llvh::dyn_cast<ESTree::IdentifierNode>(mem->_object)) {
@@ -1001,6 +1339,18 @@ ExprVal DirectFuncEmitter::genMemberExpr(
   }
   bool objIsTemp = false;
   uint32_t objReg = materializeToReg(objVal, objIsTemp);
+
+  if (!mem->_computed) {
+    if (auto *pn = llvh::dyn_cast<ESTree::PrivateNameNode>(mem->_property)) {
+      auto *pnId = llvh::cast<ESTree::IdentifierNode>(pn->_id);
+      const sema::Decl *decl = semCtx_.getExpressionDecl(pnId);
+      assert(decl && sema::Decl::isKindPrivateName(decl->kind));
+      ExprVal res = emitPrivateLoad(objReg, decl, dstReg);
+      if (objIsTemp)
+        freeTemp(objReg);
+      return res;
+    }
+  }
 
   bool dstIsTemp = false;
   uint32_t dst = chooseDst(dstReg, dstIsTemp);
@@ -1069,8 +1419,9 @@ ExprVal DirectFuncEmitter::genOptionalMemberExpr(
     baseVal = genExpr(mem->_object);
   }
 
-  if (mem->_computed && baseVal.isMutableLocal() &&
-      exprMayMutateLocals(mem->_property)) {
+  if (baseVal.isMutableLocal() &&
+      ((mem->_computed && exprMayMutateLocals(mem->_property)) ||
+       (outBaseReg && llvh::isa<ESTree::PrivateNameNode>(mem->_property)))) {
     baseVal = copyToTemp(baseVal);
   }
 
@@ -1105,9 +1456,20 @@ ExprVal DirectFuncEmitter::genOptionalMemberExpr(
     if (propIsTemp)
       freeTemp(propReg);
   } else if (!mem->_computed) {
-    auto *propId = llvh::cast<ESTree::IdentifierNode>(mem->_property);
-    uint32_t propStrID = modCtx_.getOrAddIdentifierID(propId->_name);
-    emitPropGetById(resReg, baseReg, propStrID, /* tryGet */ false);
+    if (auto *pn = llvh::dyn_cast<ESTree::PrivateNameNode>(mem->_property)) {
+      auto *pnId = llvh::cast<ESTree::IdentifierNode>(pn->_id);
+      const sema::Decl *decl = semCtx_.getExpressionDecl(pnId);
+      assert(decl && sema::Decl::isKindPrivateName(decl->kind));
+      ExprVal pv = emitPrivateLoad(baseReg, decl, resReg);
+      if (pv.kind != ExprVal::Kind::Reg || pv.reg != resReg) {
+        emitMaterializeInto(pv, resReg);
+        releaseVal(pv);
+      }
+    } else {
+      auto *propId = llvh::cast<ESTree::IdentifierNode>(mem->_property);
+      uint32_t propStrID = modCtx_.getOrAddIdentifierID(propId->_name);
+      emitPropGetById(resReg, baseReg, propStrID, /* tryGet */ false);
+    }
   } else {
     ExprVal constProp;
     uint8_t idx = 0;
@@ -1191,30 +1553,52 @@ ExprVal DirectFuncEmitter::genOptionalCallExpr(
   bool thisIsTemp = false;
 
   if (auto *me = llvh::dyn_cast<ESTree::MemberExpressionNode>(call->_callee)) {
-    ExprVal objVal = genExpr(me->_object);
-    if (objVal.isMutableLocal() &&
-        ((me->_computed && exprMayMutateLocals(me->_property)) ||
-         anyArgMutates)) {
-      objVal = copyToTemp(objVal);
-    }
-    thisReg = materializeToReg(objVal, thisIsTemp);
-    uint32_t tmpCallee = allocTemp();
-    if (!me->_computed) {
-      auto *propId = llvh::cast<ESTree::IdentifierNode>(me->_property);
-      emitPropGetById(
-          tmpCallee,
-          thisReg,
-          modCtx_.getOrAddIdentifierID(propId->_name),
-          /* tryGet */ false);
+    if (llvh::isa<ESTree::SuperNode>(me->_object)) {
+      uint32_t tmpCallee = kInvalidReg;
+      bool tmpCalleeIsTemp = false;
+      emitSuperMemberCalleeAndThis(
+          me, tmpCallee, tmpCalleeIsTemp, thisReg, thisIsTemp);
+      calleeVal = ExprVal::makeReg(tmpCallee, tmpCalleeIsTemp);
     } else {
-      ExprVal propVal = genExpr(me->_property);
-      bool propIsTemp = false;
-      uint32_t propReg = materializeToReg(propVal, propIsTemp);
-      emitGetByVal(tmpCallee, thisReg, propReg);
-      if (propIsTemp)
-        freeTemp(propReg);
+      const bool isPrivProp =
+          !me->_computed && llvh::isa<ESTree::PrivateNameNode>(me->_property);
+      ExprVal objVal = genExpr(me->_object);
+      if (objVal.isMutableLocal() &&
+          (isPrivProp ||
+           (me->_computed && exprMayMutateLocals(me->_property)) ||
+           anyArgMutates)) {
+        objVal = copyToTemp(objVal);
+      }
+      thisReg = materializeToReg(objVal, thisIsTemp);
+      uint32_t tmpCallee = allocTemp();
+      if (!me->_computed) {
+        if (auto *pn = llvh::dyn_cast<ESTree::PrivateNameNode>(me->_property)) {
+          auto *pnId = llvh::cast<ESTree::IdentifierNode>(pn->_id);
+          const sema::Decl *decl = semCtx_.getExpressionDecl(pnId);
+          assert(decl && sema::Decl::isKindPrivateName(decl->kind));
+          ExprVal pv = emitPrivateLoad(thisReg, decl, tmpCallee);
+          if (pv.kind != ExprVal::Kind::Reg || pv.reg != tmpCallee) {
+            emitMaterializeInto(pv, tmpCallee);
+            releaseVal(pv);
+          }
+        } else {
+          auto *propId = llvh::cast<ESTree::IdentifierNode>(me->_property);
+          emitPropGetById(
+              tmpCallee,
+              thisReg,
+              modCtx_.getOrAddIdentifierID(propId->_name),
+              /* tryGet */ false);
+        }
+      } else {
+        ExprVal propVal = genExpr(me->_property);
+        bool propIsTemp = false;
+        uint32_t propReg = materializeToReg(propVal, propIsTemp);
+        emitGetByVal(tmpCallee, thisReg, propReg);
+        if (propIsTemp)
+          freeTemp(propReg);
+      }
+      calleeVal = ExprVal::makeReg(tmpCallee, /* isTemp */ true);
     }
-    calleeVal = ExprVal::makeReg(tmpCallee, /* isTemp */ true);
   } else if (
       auto *ome =
           llvh::dyn_cast<ESTree::OptionalMemberExpressionNode>(call->_callee)) {
@@ -1322,6 +1706,51 @@ DirectFuncEmitter::DirectLRef DirectFuncEmitter::createLRef(
 
   auto *mem = llvh::cast<ESTree::MemberExpressionNode>(target);
   lref.loc = mem->getDebugLoc();
+  if (llvh::isa<ESTree::SuperNode>(mem->_object)) {
+    // ECMA-262 §13.3.7.1 (ES2024): GetThisBinding() precedes key evaluation,
+    // key is evaluated before LoadParentNoTraps (matching ES2024 & Node on
+    // prototype swaps in the key expression itself, where Hermes IR has a
+    // pre-existing difference), and ToPropertyKey is deferred to
+    // GetByValWithReceiver / PutByValWithReceiver (matching ES2024, Node, and
+    // Hermes IR on assignment / compound-assignment ordering).
+    ExprVal thisVal = genThisExpr(kNoReg);
+    lref.thisReg = materializeToReg(thisVal, lref.thisIsTemp);
+
+    if (!mem->_computed) {
+      lref.objReg = emitLoadSuperObject();
+      lref.objIsTemp = true;
+      auto *propId = llvh::cast<ESTree::IdentifierNode>(mem->_property);
+      lref.kind = DirectLRef::Kind::SuperPropById;
+      lref.propName = propId->_name;
+      lref.propId = modCtx_.getOrAddIdentifierID(propId->_name);
+    } else {
+      lref.kind = DirectLRef::Kind::SuperPropByVal;
+      ExprVal propVal = genExpr(mem->_property);
+      if (propVal.isMutableLocal() && protectAgainstLaterMutation) {
+        propVal = copyToTemp(propVal);
+      }
+      lref.propReg = materializeToReg(propVal, lref.propIsTemp);
+      lref.objReg = emitLoadSuperObject();
+      lref.objIsTemp = true;
+    }
+    return lref;
+  }
+
+  if (!mem->_computed) {
+    if (auto *pn = llvh::dyn_cast<ESTree::PrivateNameNode>(mem->_property)) {
+      ExprVal objVal = genExpr(mem->_object);
+      if (objVal.isMutableLocal()) {
+        objVal = copyToTemp(objVal);
+      }
+      lref.kind = DirectLRef::Kind::PrivateProp;
+      lref.objReg = materializeToReg(objVal, lref.objIsTemp);
+      auto *pnId = llvh::cast<ESTree::IdentifierNode>(pn->_id);
+      lref.decl = semCtx_.getExpressionDecl(pnId);
+      assert(lref.decl && sema::Decl::isKindPrivateName(lref.decl->kind));
+      return lref;
+    }
+  }
+
   ExprVal objVal = genExpr(mem->_object);
   if (objVal.isMutableLocal() &&
       (protectAgainstLaterMutation ||
@@ -1363,6 +1792,20 @@ ExprVal DirectFuncEmitter::loadLRef(const DirectLRef &lref, uint32_t dstReg) {
       emitGetByVal(dst, lref.objReg, lref.propReg);
       return ExprVal::makeReg(dst, dstIsTemp);
     }
+    case DirectLRef::Kind::SuperPropById: {
+      bool dstIsTemp = false;
+      uint32_t dst = chooseDst(dstReg, dstIsTemp);
+      emitGetByIdWithReceiverLong(dst, lref.objReg, lref.thisReg, lref.propId);
+      return ExprVal::makeReg(dst, dstIsTemp);
+    }
+    case DirectLRef::Kind::SuperPropByVal: {
+      bool dstIsTemp = false;
+      uint32_t dst = chooseDst(dstReg, dstIsTemp);
+      emitGetByValWithReceiver(dst, lref.objReg, lref.propReg, lref.thisReg);
+      return ExprVal::makeReg(dst, dstIsTemp);
+    }
+    case DirectLRef::Kind::PrivateProp:
+      return emitPrivateLoad(lref.objReg, lref.decl, dstReg);
   }
   llvm_unreachable("invalid DirectLRef::Kind");
 }
@@ -1385,6 +1828,21 @@ void DirectFuncEmitter::storeLRef(
         emitPutByValLoose(lref.objReg, lref.propReg, valReg);
       }
       return;
+    case DirectLRef::Kind::SuperPropById: {
+      uint32_t keyReg = allocTemp();
+      emitLoadConstStringByID(keyReg, modCtx_.getOrAddStringID(lref.propName));
+      emitPutByValWithReceiver(
+          lref.objReg, keyReg, valReg, lref.thisReg, strictMode_);
+      freeTemp(keyReg);
+      return;
+    }
+    case DirectLRef::Kind::SuperPropByVal:
+      emitPutByValWithReceiver(
+          lref.objReg, lref.propReg, valReg, lref.thisReg, strictMode_);
+      return;
+    case DirectLRef::Kind::PrivateProp:
+      emitPrivateStore(lref.objReg, lref.decl, valReg);
+      return;
   }
 }
 
@@ -1394,6 +1852,9 @@ void DirectFuncEmitter::releaseLRef(const DirectLRef &lref) {
   }
   if (lref.objIsTemp && lref.objReg != kInvalidReg) {
     freeTemp(lref.objReg);
+  }
+  if (lref.thisIsTemp && lref.thisReg != kInvalidReg) {
+    freeTemp(lref.thisReg);
   }
 }
 
@@ -1687,9 +2148,156 @@ ExprVal DirectFuncEmitter::genUpdateExpr(
   return ExprVal::makeReg(retOldReg, useTempOld);
 }
 
+ExprVal DirectFuncEmitter::genSuperCallExpr(
+    ESTree::CallExpressionNode *call,
+    uint32_t dstReg) {
+  assert(
+      llvh::isa<ESTree::SuperNode>(call->_callee) &&
+      "genSuperCallExpr requires SuperNode callee");
+  assert(
+      curCapturedState_.clsConstructorSlot.isValid() &&
+      "super() requires valid clsConstructorSlot");
+  assert(
+      curCapturedState_.thisSlot.isValid() &&
+      "super() requires valid thisSlot");
+
+  // 1. Capture new.target and resolve parent constructor via LoadParentNoTraps.
+  uint32_t ntReg = allocTemp();
+  emitLoadNewTarget(ntReg);
+
+  bool ctorEnvIsTemp = false;
+  uint32_t ctorEnvReg = loadEnvRegForDepth(
+      curCapturedState_.clsConstructorSlot.envDepth, ctorEnvIsTemp);
+  uint32_t ctorReg = allocTemp();
+  emitLoadFromEnv(
+      ctorReg, ctorEnvReg, curCapturedState_.clsConstructorSlot.slot);
+  if (ctorEnvIsTemp)
+    freeTemp(ctorEnvReg);
+
+  uint32_t calleeReg = allocTemp();
+  emitLoadParentNoTraps(calleeReg, ctorReg);
+  freeTemp(ctorReg);
+
+  // Hold superRes in a temp when dstReg is a user-local register so a throwing
+  // ThrowIfThisInitialized or field initializer cannot corrupt that local.
+  const bool useTempRes = (dstReg == kNoReg || isUserLocalReg(dstReg));
+  uint32_t superResReg = useTempRes ? allocTemp() : dstReg;
+
+  // 2. Evaluate arguments BEFORE CreateThisForSuper (ES spec 13.3.7.1).
+  if (hasSpreadElement(call->_arguments)) {
+    bool arrIsTemp = false;
+    uint32_t argsArr =
+        genArrayFromNodeList(call->_arguments, kNoReg, arrIsTemp);
+    uint32_t createdThis = allocTemp();
+    emitCreateThisForSuper(createdThis, calleeReg, ntReg);
+    uint32_t applyArgs[4] = {calleeReg, argsArr, createdThis, ntReg};
+    emitBuiltinCall(
+        superResReg,
+        BuiltinMethod::HermesBuiltin_applyWithNewTarget,
+        applyArgs);
+    freeTemp(createdThis);
+    if (arrIsTemp)
+      freeTemp(argsArr);
+  } else {
+    llvh::SmallVector<ESTree::Node *, 4> argNodes;
+    for (ESTree::Node &arg : call->_arguments) {
+      argNodes.push_back(&arg);
+    }
+    llvh::SmallVector<bool, 4> suffixMutates(argNodes.size() + 1, false);
+    for (size_t i = argNodes.size(); i > 0; --i) {
+      suffixMutates[i - 1] =
+          suffixMutates[i] || exprMayMutateLocals(argNodes[i - 1]);
+    }
+    llvh::SmallVector<ExprVal, 4> argVals;
+    argVals.reserve(argNodes.size());
+    for (size_t i = 0; i < argNodes.size(); ++i) {
+      ExprVal av = genExpr(argNodes[i]);
+      if (av.isMutableLocal() && suffixMutates[i + 1]) {
+        av = copyToTemp(av);
+      }
+      argVals.push_back(av);
+    }
+
+    uint32_t createdThis = allocTemp();
+    emitCreateThisForSuper(createdThis, calleeReg, ntReg);
+
+    const uint32_t argCount = 1 + static_cast<uint32_t>(argVals.size());
+    if (argCount > maxCallArgs_) {
+      maxCallArgs_ = argCount;
+    }
+    {
+      offset_t loc = emitMovLong(0, createdThis);
+      callArgFixups_.push_back({loc + 1, 0});
+    }
+    uint32_t constScratch = kInvalidReg;
+    for (uint32_t i = 0; i < argVals.size(); ++i) {
+      uint32_t srcReg = kInvalidReg;
+      if (argVals[i].kind == ExprVal::Kind::Reg ||
+          argVals[i].kind == ExprVal::Kind::This) {
+        srcReg = argVals[i].reg;
+      } else if (uint32_t cached = tryGetCachedConstReg(argVals[i]);
+                 cached != kInvalidReg) {
+        srcReg = cached;
+      } else {
+        if (constScratch == kInvalidReg)
+          constScratch = allocTemp();
+        emitMaterializeInto(argVals[i], constScratch);
+        srcReg = constScratch;
+      }
+      offset_t loc = emitMovLong(0, srcReg);
+      callArgFixups_.push_back({loc + 1, i + 1});
+    }
+    if (constScratch != kInvalidReg) {
+      freeTemp(constScratch);
+    }
+
+    uint32_t callRes = allocTemp();
+    emitCallWithNewTarget(callRes, calleeReg, ntReg, argCount);
+    emitSelectObject(superResReg, createdThis, callRes);
+
+    freeTemp(callRes);
+    freeTemp(createdThis);
+    for (size_t i = argVals.size(); i > 0; --i) {
+      releaseVal(argVals[i - 1]);
+    }
+  }
+
+  freeTemp(calleeReg);
+  freeTemp(ntReg);
+
+  // 3. Guard double super() initialization and bind `this`.
+  bool thisEnvIsTemp = false;
+  uint32_t thisEnvReg =
+      loadEnvRegForDepth(curCapturedState_.thisSlot.envDepth, thisEnvIsTemp);
+  uint32_t curThis = allocTemp();
+  emitLoadFromEnv(curThis, thisEnvReg, curCapturedState_.thisSlot.slot);
+  emitThrowIfThisInitialized(curThis);
+  freeTemp(curThis);
+  emitStoreToEnv(thisEnvReg, curCapturedState_.thisSlot.slot, superResReg);
+  if (thisEnvIsTemp)
+    freeTemp(thisEnvReg);
+
+  // 4. Run instance elements initializer if the class declares instance fields
+  //    or private methods/accessors.
+  if (curCapturedState_.clsInstElemInitSlot.isValid()) {
+    emitCallInstanceElementsInit(superResReg);
+  }
+
+  if (dstReg != kNoReg && superResReg != dstReg) {
+    emitMov(dstReg, superResReg);
+    freeTemp(superResReg);
+    return ExprVal::makeReg(dstReg, /* isTemp */ false);
+  }
+  return ExprVal::makeReg(superResReg, useTempRes);
+}
+
 ExprVal DirectFuncEmitter::genCallExpr(
     ESTree::CallExpressionNode *call,
     uint32_t dstReg) {
+  if (llvh::isa<ESTree::SuperNode>(call->_callee)) {
+    return genSuperCallExpr(call, dstReg);
+  }
+
   // Check for direct eval(...) call.
   if (auto *identNode = llvh::dyn_cast<ESTree::IdentifierNode>(call->_callee)) {
     if (identNode->_name == kw_.identEval) {
@@ -1715,37 +2323,57 @@ ExprVal DirectFuncEmitter::genCallExpr(
   bool calleeIsTemp = false;
 
   if (auto *mem = llvh::dyn_cast<ESTree::MemberExpressionNode>(call->_callee)) {
-    ExprVal objVal = genExpr(mem->_object);
-    if (objVal.isMutableLocal() &&
-        ((mem->_computed && exprMayMutateLocals(mem->_property)) ||
-         anyArgMutates)) {
-      objVal = copyToTemp(objVal);
-    }
-    thisReg = materializeToReg(objVal, thisIsTemp);
-
-    calleeReg = allocTemp();
-    calleeIsTemp = true;
-    if (!mem->_computed) {
-      auto *propId = llvh::cast<ESTree::IdentifierNode>(mem->_property);
-      emitPropGetById(
-          calleeReg,
-          thisReg,
-          modCtx_.getOrAddIdentifierID(propId->_name),
-          /* tryGet */ false);
+    if (llvh::isa<ESTree::SuperNode>(mem->_object)) {
+      emitSuperMemberCalleeAndThis(
+          mem, calleeReg, calleeIsTemp, thisReg, thisIsTemp);
     } else {
-      ExprVal constProp;
-      uint8_t idx = 0;
-      if (tryEvalConstExpr(mem->_property, constProp) &&
-          constProp.constKind == ExprVal::ConstKind::Number &&
-          isUInt8Index(constProp.numVal, idx)) {
-        emitGetByIndex(calleeReg, thisReg, idx);
+      const bool isPrivProp =
+          !mem->_computed && llvh::isa<ESTree::PrivateNameNode>(mem->_property);
+      ExprVal objVal = genExpr(mem->_object);
+      if (objVal.isMutableLocal() &&
+          (isPrivProp ||
+           (mem->_computed && exprMayMutateLocals(mem->_property)) ||
+           anyArgMutates)) {
+        objVal = copyToTemp(objVal);
+      }
+      thisReg = materializeToReg(objVal, thisIsTemp);
+
+      calleeReg = allocTemp();
+      calleeIsTemp = true;
+      if (!mem->_computed) {
+        if (auto *pn =
+                llvh::dyn_cast<ESTree::PrivateNameNode>(mem->_property)) {
+          auto *pnId = llvh::cast<ESTree::IdentifierNode>(pn->_id);
+          const sema::Decl *decl = semCtx_.getExpressionDecl(pnId);
+          assert(decl && sema::Decl::isKindPrivateName(decl->kind));
+          ExprVal pv = emitPrivateLoad(thisReg, decl, calleeReg);
+          if (pv.kind != ExprVal::Kind::Reg || pv.reg != calleeReg) {
+            emitMaterializeInto(pv, calleeReg);
+            releaseVal(pv);
+          }
+        } else {
+          auto *propId = llvh::cast<ESTree::IdentifierNode>(mem->_property);
+          emitPropGetById(
+              calleeReg,
+              thisReg,
+              modCtx_.getOrAddIdentifierID(propId->_name),
+              /* tryGet */ false);
+        }
       } else {
-        ExprVal propVal = genExpr(mem->_property);
-        bool propIsTemp = false;
-        uint32_t propReg = materializeToReg(propVal, propIsTemp);
-        emitGetByVal(calleeReg, thisReg, propReg);
-        if (propIsTemp)
-          freeTemp(propReg);
+        ExprVal constProp;
+        uint8_t idx = 0;
+        if (tryEvalConstExpr(mem->_property, constProp) &&
+            constProp.constKind == ExprVal::ConstKind::Number &&
+            isUInt8Index(constProp.numVal, idx)) {
+          emitGetByIndex(calleeReg, thisReg, idx);
+        } else {
+          ExprVal propVal = genExpr(mem->_property);
+          bool propIsTemp = false;
+          uint32_t propReg = materializeToReg(propVal, propIsTemp);
+          emitGetByVal(calleeReg, thisReg, propReg);
+          if (propIsTemp)
+            freeTemp(propReg);
+        }
       }
     }
   } else if (
@@ -2508,6 +3136,7 @@ ExprVal DirectFuncEmitter::genObjectExpr(
     if (prop->_computed) {
       bool needsSetName = false;
       int prefix = 0;
+      ESTree::ClassExpressionNode *anonClass = nullptr;
       if (prop->_method) {
         needsSetName = true;
       } else if (prop->_kind == kw_.identGet || prop->_kind == kw_.identSet) {
@@ -2519,6 +3148,12 @@ ExprVal DirectFuncEmitter::genObjectExpr(
         needsSetName = !fe->_id;
       } else if (llvh::isa<ESTree::ArrowFunctionExpressionNode>(prop->_value)) {
         needsSetName = true;
+      } else if (
+          auto *ce =
+              llvh::dyn_cast<ESTree::ClassExpressionNode>(prop->_value)) {
+        if (!ce->_id) {
+          anonClass = ce;
+        }
       }
 
       // ES spec ComputedPropertyName: coerce key via ToPropertyKey BEFORE
@@ -2538,7 +3173,9 @@ ExprVal DirectFuncEmitter::genObjectExpr(
                 Identifier{},
                 homeObjectSlot,
                 prop)
-          : genExpr(prop->_value, kNoReg, Identifier{});
+          : (anonClass
+                 ? genClassExpression(anonClass, kNoReg, Identifier{}, keyReg)
+                 : genExpr(prop->_value, kNoReg, Identifier{}));
       bool valIsTemp = false;
       uint32_t valReg = materializeToReg(val, valIsTemp);
 
@@ -2908,30 +3545,50 @@ ExprVal DirectFuncEmitter::genTaggedTemplateExpr(
   bool calleeIsTemp = false;
 
   if (auto *mem = llvh::dyn_cast<ESTree::MemberExpressionNode>(tt->_tag)) {
-    ExprVal objVal = genExpr(mem->_object);
-    if (objVal.isMutableLocal() &&
-        ((mem->_computed && exprMayMutateLocals(mem->_property)) ||
-         anySubMutates)) {
-      objVal = copyToTemp(objVal);
-    }
-    thisReg = materializeToReg(objVal, thisIsTemp);
-
-    calleeReg = allocTemp();
-    calleeIsTemp = true;
-    if (!mem->_computed) {
-      auto *propId = llvh::cast<ESTree::IdentifierNode>(mem->_property);
-      emitPropGetById(
-          calleeReg,
-          thisReg,
-          modCtx_.getOrAddIdentifierID(propId->_name),
-          /* tryGet */ false);
+    if (llvh::isa<ESTree::SuperNode>(mem->_object)) {
+      emitSuperMemberCalleeAndThis(
+          mem, calleeReg, calleeIsTemp, thisReg, thisIsTemp);
     } else {
-      ExprVal propVal = genExpr(mem->_property);
-      bool propIsTemp = false;
-      uint32_t propReg = materializeToReg(propVal, propIsTemp);
-      emitGetByVal(calleeReg, thisReg, propReg);
-      if (propIsTemp)
-        freeTemp(propReg);
+      const bool isPrivProp =
+          !mem->_computed && llvh::isa<ESTree::PrivateNameNode>(mem->_property);
+      ExprVal objVal = genExpr(mem->_object);
+      if (objVal.isMutableLocal() &&
+          (isPrivProp ||
+           (mem->_computed && exprMayMutateLocals(mem->_property)) ||
+           anySubMutates)) {
+        objVal = copyToTemp(objVal);
+      }
+      thisReg = materializeToReg(objVal, thisIsTemp);
+
+      calleeReg = allocTemp();
+      calleeIsTemp = true;
+      if (!mem->_computed) {
+        if (auto *pn =
+                llvh::dyn_cast<ESTree::PrivateNameNode>(mem->_property)) {
+          auto *pnId = llvh::cast<ESTree::IdentifierNode>(pn->_id);
+          const sema::Decl *decl = semCtx_.getExpressionDecl(pnId);
+          assert(decl && sema::Decl::isKindPrivateName(decl->kind));
+          ExprVal pv = emitPrivateLoad(thisReg, decl, calleeReg);
+          if (pv.kind != ExprVal::Kind::Reg || pv.reg != calleeReg) {
+            emitMaterializeInto(pv, calleeReg);
+            releaseVal(pv);
+          }
+        } else {
+          auto *propId = llvh::cast<ESTree::IdentifierNode>(mem->_property);
+          emitPropGetById(
+              calleeReg,
+              thisReg,
+              modCtx_.getOrAddIdentifierID(propId->_name),
+              /* tryGet */ false);
+        }
+      } else {
+        ExprVal propVal = genExpr(mem->_property);
+        bool propIsTemp = false;
+        uint32_t propReg = materializeToReg(propVal, propIsTemp);
+        emitGetByVal(calleeReg, thisReg, propReg);
+        if (propIsTemp)
+          freeTemp(propReg);
+      }
     }
   } else if (
       auto *ome =

@@ -10,6 +10,7 @@
 
 #include "hermes/AST/Context.h"
 #include "hermes/AST/ESTree.h"
+#include "hermes/AST/RecursiveVisitor.h"
 #include "hermes/BCGen/HBC/Bytecode.h"
 #include "hermes/BCGen/HBC/BytecodeFileFormat.h"
 #include "hermes/BCGen/HBC/BytecodeInstructionGenerator.h"
@@ -40,15 +41,106 @@
 namespace hermes {
 namespace hbc {
 
+/// Pre-passed metadata and environment slot assignments for one Direct-compiled
+/// ES6 class (`ClassDeclarationNode` or `ClassExpressionNode`).
+/// Owned by `DirectModuleContext::classMetas` (`std::deque`) so pointers remain
+/// stable across queued synthetic children and normal->wide retries.
+struct DirectClassMeta {
+  /// Materialized physical DirectScopeID for `classNode->getScope()`.
+  DirectScopeID classScopeID{kInvalidDirectScopeID};
+
+  /// 1-based materialized environment depth of `classScopeID`.
+  uint32_t envDepth{0};
+
+  /// Total number of environment slots allocated for `classScopeID`.
+  uint32_t envSize{0};
+
+  /// Environment slot storing the class constructor object.
+  EnvSlotRef classVarSlot{};
+
+  /// Environment slot storing the class `.prototype` (home object).
+  EnvSlotRef prototypeVarSlot{};
+
+  /// Environment slot storing the instance elements initializer closure.
+  EnvSlotRef instElemInitFuncSlot{};
+
+  /// Environment slot storing the instance private brand symbol, if any.
+  EnvSlotRef instanceBrandSlot{};
+
+  /// Environment slot storing the static private brand symbol, if any.
+  EnvSlotRef staticBrandSlot{};
+
+  /// True if the class declares any non-static private method or accessor.
+  bool hasInstancePrivateMethod{false};
+
+  /// True if the class declares any static private method or accessor.
+  bool hasStaticPrivateMethod{false};
+
+  /// Environment slots holding pre-evaluated computed property keys for
+  /// `ClassPropertyNode`s.
+  llvh::DenseMap<const ESTree::ClassPropertyNode *, EnvSlotRef>
+      computedKeySlots{};
+
+  /// Environment slot descriptors for private methods and accessors.
+  llvh::DenseMap<const sema::Decl *, DirectPrivateSlotInfo>
+      privateMethodSlots{};
+
+  /// Environment slots holding private field symbols (`CreatePrivateName`).
+  llvh::DenseMap<const sema::Decl *, EnvSlotRef> privateFieldSlots{};
+
+  /// Private field declarations in source declaration order.
+  llvh::SmallVector<const sema::Decl *, 4> orderedPrivateFields{};
+
+  /// Inner immutable class expression/declaration name binding, if present.
+  const sema::Decl *classExprNameDecl{nullptr};
+};
+
+/// Discriminator for regular AST functions vs. synthetic class helper functions
+/// queued on `DirectModuleContext::worklist`.
+enum class DirectFuncKind : uint8_t {
+  Regular,
+  ImplicitConstructor,
+  InstanceElementsInit,
+  StaticElementsInit,
+  StaticBlock,
+};
+
 /// Worklist item describing a function queued for DirectBCGen emission within
 /// the current compilation batch.
 struct DirectPendingFunc {
   /// Pre-reserved function ID in BytecodeModule.
   uint32_t funcID{0};
 
-  /// AST node for this function (ProgramNode, FunctionDeclarationNode,
-  /// FunctionExpressionNode, or ArrowFunctionExpressionNode).
+  /// Function emission kind (regular AST function or synthetic class helper).
+  DirectFuncKind kind{DirectFuncKind::Regular};
+
+  /// AST node for a regular function (ProgramNode, FunctionDeclarationNode,
+  /// FunctionExpressionNode, or ArrowFunctionExpressionNode; nullptr for
+  /// synthetic class functions).
   ESTree::FunctionLikeNode *funcNode{nullptr};
+
+  /// Enclosing ClassLikeNode for `ImplicitConstructor`, `InstanceElementsInit`,
+  /// and `StaticElementsInit` (nullptr otherwise).
+  ESTree::ClassLikeNode *classNode{nullptr};
+
+  /// StaticBlockNode for `StaticBlock` (nullptr otherwise).
+  ESTree::StaticBlockNode *staticBlockNode{nullptr};
+
+  /// Semantic FunctionInfo for synthetic class functions (nullptr for Regular).
+  sema::FunctionInfo *syntheticSemInfo{nullptr};
+
+  /// Stable pointer into `DirectModuleContext::classMetas` for synthetic class
+  /// functions (nullptr for Regular).
+  const DirectClassMeta *classMeta{nullptr};
+
+  /// Function name for synthetic functions (e.g.
+  /// `<instance_members_initializer:C>`, `<static_elements_initializer:C>`,
+  /// `<C:static_block_0>`, implicit constructor name).
+  Identifier syntheticName{};
+
+  /// Resolved class name for `StaticElementsInit` (used to name nested
+  /// `<C:static_block_i>` closures, including inferred anonymous class names).
+  Identifier className{};
 
   /// Optional enclosing PropertyNode / MethodDefinitionNode whose sourceRange
   /// covers this method, accessor, or constructor.
@@ -120,6 +212,10 @@ struct DirectModuleContext {
 
   /// Queue of functions waiting to be compiled in this batch.
   std::deque<DirectPendingFunc> worklist{};
+
+  /// Stable storage for per-class metadata referenced by queued synthetic
+  /// functions and across normal->wide retries.
+  std::deque<DirectClassMeta> classMetas{};
 
   /// Pointer-keyed cache mapping UniqueString* -> identifier string table ID.
   llvh::DenseMap<const UniqueString *, uint32_t> identIDCache{};
@@ -360,6 +456,53 @@ struct DenseMapInfo<hermes::hbc::DirectConstKey> {
 namespace hermes {
 namespace hbc {
 
+/// CRTP base for AST visitors traversing ONLY the current function's
+/// executable AST, stopping at all nested execution boundaries:
+/// - nested FunctionLikeNode (FunctionDeclaration, FunctionExpression,
+///   ArrowFunctionExpression)
+/// - nested StaticBlockNode
+/// - ClassPropertyNode::_value and ClassPrivatePropertyNode::_value
+/// - MethodDefinitionNode::_value
+/// while STILL descending into ClassLikeNode::_superClass and computed keys on
+/// ClassPropertyNode and MethodDefinitionNode.
+template <typename Derived>
+class DirectExecutableASTVisitor
+    : public ESTree::RecursionDepthTracker<Derived> {
+ public:
+  void recursionDepthExceeded(ESTree::Node *) {}
+
+  /// Stop at nested function boundaries.
+  void visit(ESTree::FunctionLikeNode *) {}
+
+  /// Stop at nested static block boundaries.
+  void visit(ESTree::StaticBlockNode *) {}
+
+  /// Visit ONLY computed key of a ClassPropertyNode (never `_value`, which
+  /// executes inside InstanceElementsInit / StaticElementsInit).
+  void visit(ESTree::ClassPropertyNode *n) {
+    if (n->_computed && n->_key) {
+      ESTree::visitESTreeNodeNoReplace(*static_cast<Derived *>(this), n->_key);
+    }
+  }
+
+  /// Stop at ClassPrivatePropertyNode (`_value` executes inside
+  /// InstanceElementsInit / StaticElementsInit).
+  void visit(ESTree::ClassPrivatePropertyNode *) {}
+
+  /// Visit ONLY computed key of a MethodDefinitionNode (never `_value`, which
+  /// is a nested FunctionExpressionNode).
+  void visit(ESTree::MethodDefinitionNode *n) {
+    if (n->_computed && n->_key) {
+      ESTree::visitESTreeNodeNoReplace(*static_cast<Derived *>(this), n->_key);
+    }
+  }
+
+  /// Default fallback: descend into all children.
+  void visit(ESTree::Node *n) {
+    ESTree::visitESTreeChildren(*static_cast<Derived *>(this), n);
+  }
+};
+
 /// Single-pass direct AST-to-HBC emitter for one JavaScript function.
 /// Composes RawBCGen privately instead of inheriting from
 /// BytecodeInstructionGenerator so every emitted instruction is compile-time
@@ -594,12 +737,16 @@ class DirectFuncEmitter {
     uint32_t argIndex{0};
   };
 
-  /// Evaluated assignment / update target (identifier or member expression).
+  /// Evaluated assignment / update target (identifier, member, `super` member,
+  /// or private property expression).
   struct DirectLRef {
     enum class Kind : uint8_t {
       Ident,
       MemberById,
       MemberByVal,
+      SuperPropById,
+      SuperPropByVal,
+      PrivateProp,
     };
     Kind kind{Kind::Ident};
     const sema::Decl *decl{nullptr};
@@ -607,9 +754,22 @@ class DirectFuncEmitter {
     SMLoc loc{};
     uint32_t objReg{kInvalidReg};
     bool objIsTemp{false};
+    uint32_t thisReg{kInvalidReg};
+    bool thisIsTemp{false};
     uint32_t propReg{kInvalidReg};
     bool propIsTemp{false};
     uint32_t propId{0};
+    UniqueString *propName{nullptr};
+  };
+
+  /// Coherent parent-environment tuple for creating a nested closure (all four
+  /// fields always refer to the exact same physical Environment).
+  struct ClosureParentEnv {
+    uint32_t envReg{kInvalidReg};
+    bool envIsTemp{false};
+    uint32_t incomingEnvDepth{0};
+    DirectScopeID parentDirectScopeID{kInvalidDirectScopeID};
+    const DirectScopeTable *parentScopeTable{nullptr};
   };
 
   /// Diagnostic staged during one emission attempt and flushed to
@@ -629,11 +789,16 @@ class DirectFuncEmitter {
   const Keywords &kw_;
 
   uint32_t funcID_;
+  DirectFuncKind funcKind_;
   ESTree::FunctionLikeNode *funcNode_;
   ESTree::Node *parentNode_;
   SMRange overrideSourceRange_;
+  ESTree::ClassLikeNode *classNode_;
+  ESTree::StaticBlockNode *staticBlockNode_;
+  const DirectClassMeta *classMeta_;
   sema::FunctionInfo *semInfo_;
   Identifier originalName_;
+  Identifier className_;
   uint32_t incomingEnvDepth_;
   DirectScopeID parentDirectScopeID_;
   const DirectScopeTable *parentScopeTable_;
@@ -662,10 +827,13 @@ class DirectFuncEmitter {
   /// addressable range (`slot > UINT16_MAX` / `size > UINT16_MAX + 1`).
   bool encodingOverflow_{false};
 
-  /// Pre-passed scope-to-capturing-loop ownership (computed once per function
-  /// before normal/wide attempts so DirectScopeTable never duplicates rows).
+  /// Pre-passed scope-to-capturing-loop/class ownership (computed once per
+  /// function before normal/wide attempts so DirectScopeTable never duplicates
+  /// rows).
   llvh::DenseMap<const sema::LexicalScope *, const ESTree::Node *>
       scopeOwner_{};
+  llvh::DenseMap<const ESTree::ClassLikeNode *, const DirectClassMeta *>
+      classMetaMap_{};
   llvh::SmallVector<const ESTree::Node *, 4> loopPreOrder_{};
   llvh::
       DenseMap<const ESTree::Node *, llvh::SmallVector<sema::LexicalScope *, 4>>
@@ -682,12 +850,18 @@ class DirectFuncEmitter {
   /// functions.
   llvh::DenseMap<const sema::Decl *, EnvSlotRef> outerDeclCache_{};
 
+  /// Cached outer-environment private method/accessor slot lookups from
+  /// enclosing class scopes.
+  llvh::DenseMap<const sema::Decl *, DirectPrivateSlotInfo>
+      outerPrivateCache_{};
+
   /// Per-iteration environment layouts for capturing ES6 loops in this
   /// function.
   llvh::DenseMap<const ESTree::Node *, LoopEnvInfo> loopEnvInfo_{};
 
   /// Pre-passed hidden homeObject EnvSlotRef for ObjectExpressionNodes with
-  /// ES6 methods or accessors under DebugInfoSetting::ALL.
+  /// ES6 methods or accessors needing a homeObject (`usesSuper`, arrows, lazy
+  /// or fallback methods, or DebugInfoSetting::ALL).
   llvh::DenseMap<const ESTree::ObjectExpressionNode *, EnvSlotRef>
       objHomeObjectSlots_{};
 
@@ -695,9 +869,31 @@ class DirectFuncEmitter {
   /// this function's own root environment (rather than inheriting it).
   bool ownsArgumentsSlot_{false};
 
-  /// Mapping from nested FunctionLikeNode* -> reserved funcID (prevents
-  /// duplicate child reservations on wide-mode retries or finally re-emission).
-  llvh::DenseMap<const ESTree::FunctionLikeNode *, uint32_t>
+  /// DenseMapInfo for `{astNode, static_cast<uint8_t>(DirectFuncKind)}` keys
+  /// (llvh::DenseMapInfo has no specialization for uint8_t).
+  struct DirectChildKeyInfo {
+    using Key = std::pair<const void *, uint8_t>;
+    using PtrInfo = llvh::DenseMapInfo<const void *>;
+
+    static Key getEmptyKey() {
+      return {PtrInfo::getEmptyKey(), 0xFF};
+    }
+    static Key getTombstoneKey() {
+      return {PtrInfo::getTombstoneKey(), 0xFE};
+    }
+    static unsigned getHashValue(const Key &k) {
+      return static_cast<unsigned>(
+          llvh::hash_combine(PtrInfo::getHashValue(k.first), k.second));
+    }
+    static bool isEqual(const Key &a, const Key &b) {
+      return a.first == b.first && a.second == b.second;
+    }
+  };
+
+  /// Mapping from {astNode, DirectFuncKind} -> reserved funcID (prevents
+  /// duplicate child reservations on wide-mode retries or finally re-emission
+  /// while keeping synthetic helpers on the same ClassLikeNode distinct).
+  llvh::DenseMap<std::pair<const void *, uint8_t>, uint32_t, DirectChildKeyInfo>
       compiledChildIDs_{};
 
   /// Frame layout boundaries.
@@ -869,9 +1065,102 @@ class DirectFuncEmitter {
   /// watermark local regs starting at `localStart_`.
   void assignFixedRegisters();
 
+  /// \return the source range of the current function or synthetic helper.
+  SMRange getFuncSourceRange() const;
+
+  /// Unified pre-pass AST traversal dispatcher visiting ONLY the current
+  /// function's executable AST for all five DirectFuncKinds. Visitors should
+  /// inherit from `DirectExecutableASTVisitor` to enforce nested boundary stops
+  /// (FunctionLikeNode, StaticBlockNode, ClassPropertyNode::_value,
+  /// ClassPrivatePropertyNode::_value, MethodDefinitionNode::_value) while
+  /// still descending into ClassLikeNode::_superClass and computed keys.
+  template <typename Visitor>
+  void visitCurrentFuncExecutableAST(Visitor &v) const {
+    switch (funcKind_) {
+      case DirectFuncKind::Regular:
+        if (!llvh::isa<ESTree::ProgramNode>(funcNode_)) {
+          for (ESTree::Node &param : ESTree::getParams(funcNode_)) {
+            ESTree::visitESTreeNodeNoReplace(v, &param);
+          }
+        }
+        if (auto *prog = llvh::dyn_cast<ESTree::ProgramNode>(funcNode_)) {
+          for (ESTree::Node &stmt : prog->_body) {
+            ESTree::visitESTreeNodeNoReplace(v, &stmt);
+          }
+        } else if (auto *block = ESTree::getBlockStatement(funcNode_)) {
+          for (ESTree::Node &stmt : block->_body) {
+            ESTree::visitESTreeNodeNoReplace(v, &stmt);
+          }
+        } else if (
+            auto *af = llvh::dyn_cast<ESTree::ArrowFunctionExpressionNode>(
+                funcNode_)) {
+          if (af->_body) {
+            ESTree::visitESTreeNodeNoReplace(v, af->_body);
+          }
+        }
+        return;
+      case DirectFuncKind::ImplicitConstructor:
+        // No user AST to traverse.
+        return;
+      case DirectFuncKind::InstanceElementsInit:
+      case DirectFuncKind::StaticElementsInit: {
+        const bool wantStatic =
+            (funcKind_ == DirectFuncKind::StaticElementsInit);
+        ESTree::ClassBodyNode *body = ESTree::getClassBody(classNode_);
+        assert(body && "ClassLikeNode must have a ClassBodyNode");
+        for (ESTree::Node &elem : body->_body) {
+          if (auto *prop = llvh::dyn_cast<ESTree::ClassPropertyNode>(&elem)) {
+            if (prop->_static == wantStatic && prop->_value) {
+              ESTree::visitESTreeNodeNoReplace(v, prop->_value);
+            }
+          } else if (
+              auto *privProp =
+                  llvh::dyn_cast<ESTree::ClassPrivatePropertyNode>(&elem)) {
+            if (privProp->_static == wantStatic && privProp->_value) {
+              ESTree::visitESTreeNodeNoReplace(v, privProp->_value);
+            }
+          }
+        }
+        return;
+      }
+      case DirectFuncKind::StaticBlock:
+        assert(staticBlockNode_ && "StaticBlock must have staticBlockNode_");
+        for (ESTree::Node &stmt : staticBlockNode_->_body) {
+          ESTree::visitESTreeNodeNoReplace(v, &stmt);
+        }
+        return;
+    }
+    llvm_unreachable("invalid DirectFuncKind");
+  }
+
   /// Emit prologue, function body statements, and implicit epilogue for the
-  /// current attempt.
+  /// current attempt (dispatching across all five DirectFuncKinds).
   void emitFunctionBody();
+
+  /// Emit the synthetic body of an implicit base or derived class constructor.
+  void emitImplicitConstructorBody();
+
+  /// Emit the synthetic body of `<instance_members_initializer:C>`.
+  void emitInstanceElementsInitBody();
+
+  /// Emit the synthetic body of `<static_elements_initializer:C>`.
+  void emitStaticElementsInitBody();
+
+  /// Emit the synthetic body of `<C:static_block_i>`.
+  void emitStaticBlockBody();
+
+  /// If `curCapturedState_.clsInstElemInitSlot` is valid, invoke the class's
+  /// instance elements initializer with `this = thisReg`.
+  void emitCallInstanceElementsInit(uint32_t thisReg);
+
+  /// Emit Base or Derived constructor return coercion/validation and `Ret`.
+  /// \p isUndefinedConst is true for an implicit epilogue or `return;` /
+  /// `return undefined;`.
+  /// \p isReturningThis is true for `return this;` (already checked/object).
+  void emitConstructorReturn(
+      uint32_t retReg,
+      bool isUndefinedConst,
+      bool isReturningThis);
 
   /// Emit environment creation, special binding init, parameters, global vars,
   /// and hoisted function declarations.
@@ -1072,6 +1361,23 @@ class DirectFuncEmitter {
   void emitStoreToEnvironmentL(uint32_t env, uint16_t slot, uint32_t val);
   void emitCreateClosure(uint32_t dst, uint32_t env, uint16_t funcID);
   void emitCreateClosureLongIndex(uint32_t dst, uint32_t env, uint32_t funcID);
+  void emitCreateBaseClass(
+      uint32_t clsOut,
+      uint32_t homeObjOut,
+      uint32_t envReg,
+      uint32_t funcID);
+  void emitCreateDerivedClass(
+      uint32_t clsOut,
+      uint32_t homeObjOut,
+      uint32_t envReg,
+      uint32_t superClsReg,
+      uint32_t funcID);
+  void emitCreatePrivateName(uint32_t dst, uint32_t descStrID);
+  void emitAddOwnPrivateBySym(uint32_t obj, uint32_t val, uint32_t sym);
+  void emitGetOwnPrivateBySym(uint32_t dst, uint32_t obj, uint32_t sym);
+  void emitPutOwnPrivateBySym(uint32_t obj, uint32_t val, uint32_t sym);
+  void emitPrivateIsIn(uint32_t dst, uint32_t sym, uint32_t obj);
+  void emitLoadParentNoTraps(uint32_t dst, uint32_t obj);
   void emitNewObject(uint32_t dst);
   void emitNewObjectWithParent(uint32_t dst, uint32_t parent, uint32_t shape);
   void emitNewObjectWithBuffer(uint32_t dst, uint16_t shape, uint16_t valOff);
@@ -1118,6 +1424,11 @@ class DirectFuncEmitter {
       uint32_t a1,
       uint32_t a2,
       uint32_t a3);
+  void emitCallWithNewTarget(
+      uint32_t dst,
+      uint32_t callee,
+      uint32_t newTarget,
+      uint32_t argCount);
   void emitCallWithNewTargetLong(
       uint32_t dst,
       uint32_t callee,
@@ -1128,11 +1439,16 @@ class DirectFuncEmitter {
       uint32_t callee,
       uint8_t cacheIdx,
       uint16_t shapeIdx);
+  void
+  emitCreateThisForSuper(uint32_t dst, uint32_t closure, uint32_t newTarget);
   void emitSelectObject(uint32_t dst, uint32_t thisObj, uint32_t retVal);
   void emitDirectEval(uint32_t dst, uint32_t arg, uint8_t strictMode);
   void emitCatch(uint32_t dst);
   void emitThrow(uint32_t src);
   void emitThrowIfEmpty(uint32_t dst, uint32_t src);
+  void emitThrowIfThisInitialized(uint32_t checkedThis);
+  void emitThrowTypeError(llvh::StringRef msg);
+  void emitThrowReferenceError(llvh::StringRef msg);
   void emitRet(uint32_t src);
   void emitNegate(uint32_t dst, uint32_t src);
   void emitNot(uint32_t dst, uint32_t src);
@@ -1174,6 +1490,22 @@ class DirectFuncEmitter {
   emitTryGetByIdLong(uint32_t dst, uint32_t obj, uint8_t cache, uint32_t id);
   void emitGetByIndex(uint32_t dst, uint32_t obj, uint8_t idx);
   void emitGetByVal(uint32_t dst, uint32_t obj, uint32_t prop);
+  void emitGetByIdWithReceiverLong(
+      uint32_t dst,
+      uint32_t obj,
+      uint32_t receiver,
+      uint32_t strID);
+  void emitGetByValWithReceiver(
+      uint32_t dst,
+      uint32_t obj,
+      uint32_t prop,
+      uint32_t receiver);
+  void emitPutByValWithReceiver(
+      uint32_t obj,
+      uint32_t prop,
+      uint32_t val,
+      uint32_t receiver,
+      bool isStrict);
   void emitPutByIdLoose(uint32_t obj, uint32_t val, uint8_t cache, uint16_t id);
   void
   emitPutByIdStrict(uint32_t obj, uint32_t val, uint8_t cache, uint16_t id);
@@ -1306,8 +1638,24 @@ class DirectFuncEmitter {
   /// Look up \p decl in enclosing materialized scopes via DirectScopeTable.
   EnvSlotRef lookupOuterDecl(const sema::Decl *decl);
 
+  /// Look up private method/accessor slot descriptors for \p decl across
+  /// active same-function class environments and enclosing DirectScopeTables.
+  DirectPrivateSlotInfo lookupPrivateSlotInfo(const sema::Decl *decl);
+
   /// Obtain a register holding the Environment at materialized \p targetDepth.
   uint32_t loadEnvRegForDepth(uint32_t targetDepth, bool &outIsTemp);
+
+  /// Obtain a register holding the Environment for physical \p scopeID at
+  /// materialized \p targetDepth (matching active `envStack_` entries by exact
+  /// `DirectScopeID` first, then falling back to `loadEnvRegForDepth`).
+  uint32_t loadEnvRegForScope(
+      DirectScopeID scopeID,
+      uint32_t targetDepth,
+      bool &outIsTemp);
+
+  /// Return the coherent `(envReg, incomingEnvDepth, parentDirectScopeID,
+  /// parentScopeTable)` tuple for creating a nested closure at the current PC.
+  ClosureParentEnv getClosureParentEnv();
 
   /// Emit LoadFromEnvironment or LoadFromEnvironmentL.
   void emitLoadFromEnv(uint32_t dst, uint32_t envReg, uint32_t slot);
@@ -1353,6 +1701,9 @@ class DirectFuncEmitter {
 
   /// Acquire the next property write inline cache index (0..254 or 255).
   uint8_t acquireWriteCacheIdx();
+
+  /// Acquire the next private name inline cache index (0..254 or 255).
+  uint8_t acquirePrivateNameCacheIdx();
 
   // === Labels, branch fixups, and SurroundingTry ===
 
@@ -1480,6 +1831,73 @@ class DirectFuncEmitter {
 
   /// Emit `new.target`.
   ExprVal genMetaProperty(ESTree::MetaPropertyNode *mp, uint32_t dstReg);
+
+  /// Load `new.target` into \p dst (GetNewTarget for non-arrows, captured
+  /// `newTargetSlot` or `undefined` for arrow-like functions).
+  void emitLoadNewTarget(uint32_t dst);
+
+  /// Load `homeObjectSlot`'s prototype (`LoadParentNoTraps`) into a fresh owned
+  /// temp register and return it.
+  uint32_t emitLoadSuperObject();
+
+  /// Evaluate a `super.prop` or `super[k]` callee for a call/tagged-template
+  /// expression, returning the receiver `this` and resolved callee register.
+  void emitSuperMemberCalleeAndThis(
+      ESTree::MemberExpressionNode *mem,
+      uint32_t &outCalleeReg,
+      bool &outCalleeIsTemp,
+      uint32_t &outThisReg,
+      bool &outThisIsTemp);
+
+  /// Emit a `super(...)` call inside a derived constructor or inner arrow.
+  ExprVal genSuperCallExpr(ESTree::CallExpressionNode *call, uint32_t dstReg);
+
+  /// Load the PrivateName symbol for PrivateField \p decl into a fresh owned
+  /// temp register.
+  uint32_t emitLoadPrivateFieldSym(const sema::Decl *decl);
+
+  /// Load the PrivateName symbol (for PrivateField) or class brand symbol (for
+  /// private method/accessor) for \p decl into a fresh owned temp register.
+  uint32_t emitLoadPrivateNameOrBrand(const sema::Decl *decl);
+
+  /// Emit a private brand check (`PrivateIsIn(brand, objReg)` -> throw
+  /// TypeError "Private element not found" if false).
+  void emitPrivateBrandCheck(uint32_t objReg, EnvSlotRef brandSlot);
+
+  /// Emit a private element read (`obj.#x` for field, method, or accessor).
+  ExprVal
+  emitPrivateLoad(uint32_t objReg, const sema::Decl *decl, uint32_t dstReg);
+
+  /// Emit a private element write (`obj.#x = val` for field, method, or
+  /// accessor).
+  void
+  emitPrivateStore(uint32_t objReg, const sema::Decl *decl, uint32_t valReg);
+
+  // === ES6 Classes (DirectFuncEmitter-class.cpp) ===
+
+  /// Emit a `ClassDeclarationNode` or `ClassExpressionNode` in exact ES-spec
+  /// evaluation order, returning the created class constructor.
+  /// When \p computedNameReg is not `kNoReg`, sets the class constructor's
+  /// `name` property via `HermesBuiltin_setFunctionName` immediately after
+  /// class creation (before methods, static fields, and static blocks run).
+  ExprVal genClassLike(
+      ESTree::ClassLikeNode *classNode,
+      Identifier nameHint,
+      uint32_t dstReg,
+      uint32_t computedNameReg = kNoReg);
+
+  /// Emit a `ClassExpressionNode`.
+  ExprVal genClassExpression(
+      ESTree::ClassExpressionNode *node,
+      uint32_t dstReg,
+      Identifier nameHint,
+      uint32_t computedNameReg = kNoReg);
+
+  /// Emit a `ClassDeclarationNode` and initialize its outer `Class` binding.
+  void genClassDeclaration(ESTree::ClassDeclarationNode *node);
+
+  /// Emit a single public `ClassPropertyNode` initializer on \p targetReg.
+  void emitClassFieldInit(uint32_t targetReg, ESTree::ClassPropertyNode *prop);
 
   /// Emit a unary expression (`-`, `+`, `!`, `~`, `typeof`, `void`, `delete`).
   ExprVal genUnaryExpr(ESTree::UnaryExpressionNode *u, uint32_t dstReg);

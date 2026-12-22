@@ -25,6 +25,9 @@ void DirectFuncEmitter::genStatement(ESTree::Node *stmt) {
     case ESTree::NodeKind::FunctionDeclaration:
       // Already hoisted and initialized at scope entry.
       return;
+    case ESTree::NodeKind::ClassDeclaration:
+      genClassDeclaration(llvh::cast<ESTree::ClassDeclarationNode>(stmt));
+      return;
     case ESTree::NodeKind::EmptyStatement:
       return;
     case ESTree::NodeKind::DebuggerStatement:
@@ -193,26 +196,49 @@ void DirectFuncEmitter::genExpressionStatement(
 }
 
 void DirectFuncEmitter::genReturnStatement(ESTree::ReturnStatementNode *ret) {
+  const bool isClassCtor =
+      semInfo_->constructorKind != sema::FunctionInfo::ConstructorKind::None;
+  const bool isReturningThis = isClassCtor && ret->_argument &&
+      llvh::isa<ESTree::ThisExpressionNode>(ret->_argument);
+  bool isUndefinedConst = !ret->_argument;
+
   uint32_t resReg = kInvalidReg;
   bool resIsTemp = false;
 
   if (!ret->_argument) {
-    resReg = getConstReg(ExprVal::makeUndefined(), resIsTemp);
+    if (!isClassCtor) {
+      resReg = getConstReg(ExprVal::makeUndefined(), resIsTemp);
+    }
   } else {
     ExprVal res = genExpr(ret->_argument);
-    // Snapshot mutable local into a temp before running any `finally` block so
-    // `try { return x; } finally { x = 2; }` returns the original value of `x`.
-    if (surroundingTry_ && res.isMutableLocal()) {
-      res = copyToTemp(res);
+    if (res.kind == ExprVal::Kind::Const &&
+        res.constKind == ExprVal::ConstKind::Undefined) {
+      isUndefinedConst = true;
     }
-    resReg = materializeToReg(res, resIsTemp);
+    if (!isClassCtor || !isUndefinedConst) {
+      // Snapshot mutable local into a temp before running any `finally` block
+      // so `try { return x; } finally { x = 2; }` returns the original value of
+      // `x` (and constructor return checks run after `finally`).
+      if (surroundingTry_ && res.isMutableLocal()) {
+        res = copyToTemp(res);
+      }
+      resReg = materializeToReg(res, resIsTemp);
+    } else {
+      releaseVal(res);
+    }
   }
 
   emitUnwindAndTransfer(
       /* targetTry */ nullptr,
       ControlFlowChange::Break,
       /* continueTarget */ nullptr,
-      [this, resReg]() { emitRet(resReg); });
+      [this, isClassCtor, resReg, isUndefinedConst, isReturningThis]() {
+        if (isClassCtor) {
+          emitConstructorReturn(resReg, isUndefinedConst, isReturningThis);
+        } else {
+          emitRet(resReg);
+        }
+      });
 
   if (resIsTemp)
     freeTemp(resReg);

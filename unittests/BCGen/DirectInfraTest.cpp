@@ -1508,6 +1508,246 @@ TEST(DirectInfraTest, FallbackBatchRollbackAndFuncIDReuse) {
 }
 #endif
 
+TEST(DirectInfraTest, DirectScopeTablePrivateDeclsRollback) {
+  auto ctx = std::make_shared<Context>();
+  sema::SemContext semCtx(*ctx);
+  sema::FunctionInfo *fnInfo = semCtx.newFunction(
+      sema::FuncIsArrow::No,
+      sema::FunctionInfo::ConstructorKind::None,
+      /* parentFunction */ nullptr,
+      /* parentScope */ nullptr,
+      /* strict */ true,
+      /* customDirectives */ {});
+  sema::LexicalScope *clsScope1 = semCtx.newScope(fnInfo, nullptr);
+  sema::LexicalScope *clsScope2 = semCtx.newScope(fnInfo, clsScope1);
+
+  sema::Decl *m1 = semCtx.newDeclInScope(
+      ctx->getIdentifier("#m1").getUnderlyingPointer(),
+      sema::Decl::Kind::PrivateMethod,
+      clsScope1);
+  sema::Decl *g2 = semCtx.newDeclInScope(
+      ctx->getIdentifier("#g2").getUnderlyingPointer(),
+      sema::Decl::Kind::PrivateGetter,
+      clsScope2);
+  sema::Decl *s2 = semCtx.newDeclInScope(
+      ctx->getIdentifier("#s2").getUnderlyingPointer(),
+      sema::Decl::Kind::PrivateSetter,
+      clsScope2);
+  sema::Decl *gs2 = semCtx.newDeclInScope(
+      ctx->getIdentifier("#gs2").getUnderlyingPointer(),
+      sema::Decl::Kind::PrivateGetterSetter,
+      clsScope2);
+
+  DirectScopeTable table{};
+  DirectScopeTable::ScopeEntry e1{};
+  e1.id = 1;
+  e1.envDepth = 1;
+  e1.numVisibleSlots = 0;
+  e1.envSize = 2;
+  e1.slotDecls.assign(2, nullptr);
+  e1.lexScopes.push_back(clsScope1);
+  table.scopes.push_back(e1);
+  table.primaryScopeID[clsScope1] = 1;
+  table.privateDecls[{1, m1}] =
+      DirectPrivateSlotInfo{EnvSlotRef{1, 0}, EnvSlotRef{1, 1}, EnvSlotRef{}};
+
+  DirectScopeTable::ScopeEntry e2{};
+  e2.id = 2;
+  e2.parentID = 1;
+  e2.parentTable = &table;
+  e2.envDepth = 2;
+  e2.numVisibleSlots = 0;
+  e2.envSize = 5;
+  e2.slotDecls.assign(5, nullptr);
+  e2.lexScopes.push_back(clsScope2);
+  table.scopes.push_back(e2);
+  table.primaryScopeID[clsScope2] = 2;
+  table.privateDecls[{2, g2}] =
+      DirectPrivateSlotInfo{EnvSlotRef{2, 0}, EnvSlotRef{2, 1}, EnvSlotRef{}};
+  table.privateDecls[{2, s2}] =
+      DirectPrivateSlotInfo{EnvSlotRef{2, 0}, EnvSlotRef{2, 2}, EnvSlotRef{}};
+  table.privateDecls[{2, gs2}] = DirectPrivateSlotInfo{
+      EnvSlotRef{2, 0}, EnvSlotRef{2, 3}, EnvSlotRef{2, 4}};
+
+  ASSERT_EQ(table.scopes.size(), 2u);
+  ASSERT_EQ(table.privateDecls.size(), 4u);
+
+  rollbackScopeTableEntries(table, /* scopesBefore */ 1);
+
+  EXPECT_EQ(table.scopes.size(), 1u);
+  EXPECT_EQ(table.privateDecls.size(), 1u);
+  EXPECT_EQ(table.privateDecls.count({1, m1}), 1u);
+  EXPECT_EQ(table.privateDecls.count({2, g2}), 0u);
+  EXPECT_EQ(table.privateDecls.count({2, s2}), 0u);
+  EXPECT_EQ(table.privateDecls.count({2, gs2}), 0u);
+  EXPECT_EQ(table.primaryScopeID.count(clsScope1), 1u);
+  EXPECT_EQ(table.primaryScopeID.count(clsScope2), 0u);
+}
+
+TEST(DirectInfraTest, DirectBridgeCachePrivateEntriesAndDerivedThis) {
+  auto ctx = std::make_shared<Context>();
+  Module M(ctx);
+  sema::SemContext semCtx(*ctx);
+
+  sema::FunctionInfo *outerFn = semCtx.newFunction(
+      sema::FuncIsArrow::No,
+      sema::FunctionInfo::ConstructorKind::None,
+      /* parentFunction */ nullptr,
+      /* parentScope */ nullptr,
+      /* strict */ true,
+      /* customDirectives */ {});
+  sema::LexicalScope *clsScope = semCtx.newScope(outerFn, nullptr);
+
+  sema::FunctionInfo *derivedCtor = semCtx.newFunction(
+      sema::FuncIsArrow::No,
+      sema::FunctionInfo::ConstructorKind::Derived,
+      /* parentFunction */ outerFn,
+      /* parentScope */ clsScope,
+      /* strict */ true,
+      /* customDirectives */ {});
+  sema::LexicalScope *ctorScope = semCtx.newScope(derivedCtor, clsScope);
+
+  sema::Decl *fieldDecl = semCtx.newDeclInScope(
+      ctx->getIdentifier("#f").getUnderlyingPointer(),
+      sema::Decl::Kind::PrivateField,
+      clsScope);
+  sema::Decl *methodDecl = semCtx.newDeclInScope(
+      ctx->getIdentifier("#m").getUnderlyingPointer(),
+      sema::Decl::Kind::PrivateMethod,
+      clsScope);
+  sema::Decl *getterDecl = semCtx.newDeclInScope(
+      ctx->getIdentifier("#g").getUnderlyingPointer(),
+      sema::Decl::Kind::PrivateGetter,
+      clsScope);
+  sema::Decl *setterDecl = semCtx.newDeclInScope(
+      ctx->getIdentifier("#s").getUnderlyingPointer(),
+      sema::Decl::Kind::PrivateSetter,
+      clsScope);
+  sema::Decl *gsDecl = semCtx.newDeclInScope(
+      ctx->getIdentifier("#gs").getUnderlyingPointer(),
+      sema::Decl::Kind::PrivateGetterSetter,
+      clsScope);
+
+  DirectScopeTable table{};
+  // Scope 1: class scope with:
+  //   slot 0: #f (PrivateField)
+  //   slot 1: instance brand
+  //   slot 2: #m closure
+  //   slot 3: #g closure
+  //   slot 4: standalone #s closure (in funcOrGetterSlot)
+  //   slot 5: #gs getter closure
+  //   slot 6: #gs setter closure
+  DirectScopeTable::ScopeEntry clsEntry{};
+  clsEntry.id = 1;
+  clsEntry.envDepth = 1;
+  clsEntry.numVisibleSlots = 0;
+  clsEntry.envSize = 7;
+  clsEntry.slotDecls.assign(7, nullptr);
+  clsEntry.slotDecls[0] = fieldDecl;
+  clsEntry.lexScopes.push_back(clsScope);
+  table.scopes.push_back(clsEntry);
+  table.declSlots[{1, fieldDecl}] = 0;
+  table.privateDecls[{1, methodDecl}] =
+      DirectPrivateSlotInfo{EnvSlotRef{1, 1}, EnvSlotRef{1, 2}, EnvSlotRef{}};
+  table.privateDecls[{1, getterDecl}] =
+      DirectPrivateSlotInfo{EnvSlotRef{1, 1}, EnvSlotRef{1, 3}, EnvSlotRef{}};
+  table.privateDecls[{1, setterDecl}] =
+      DirectPrivateSlotInfo{EnvSlotRef{1, 1}, EnvSlotRef{1, 4}, EnvSlotRef{}};
+  table.privateDecls[{1, gsDecl}] = DirectPrivateSlotInfo{
+      EnvSlotRef{1, 1}, EnvSlotRef{1, 5}, EnvSlotRef{1, 6}};
+
+  // Scope 2: derived constructor root scope with ?CHECKED_this at slot 0.
+  DirectScopeTable::ScopeEntry ctorEntry{};
+  ctorEntry.id = 2;
+  ctorEntry.parentID = 1;
+  ctorEntry.parentTable = &table;
+  ctorEntry.envDepth = 2;
+  ctorEntry.numVisibleSlots = 0;
+  ctorEntry.envSize = 1;
+  ctorEntry.slotDecls.assign(1, nullptr);
+  ctorEntry.lexScopes.push_back(ctorScope);
+  table.scopes.push_back(ctorEntry);
+
+  DirectCapturedState captured{};
+  captured.thisSlot = EnvSlotRef{2, 0};
+
+  DirectFallbackCapturedState bridgedCaptured{};
+  VariableScope *ctorVS = buildDirectIRBridge(
+      M,
+      semCtx,
+      &table,
+      /* scopeID */ 2,
+      captured,
+      /* ownerScopeTable */ nullptr,
+      bridgedCaptured);
+  ASSERT_NE(ctorVS, nullptr);
+  VariableScope *clsVS = ctorVS->getParentScope();
+  ASSERT_NE(clsVS, nullptr);
+
+  // Derived constructor's ?CHECKED_this must have Object|Empty type so IR
+  // passes never fold away ThrowIfInst checks.
+  ASSERT_NE(bridgedCaptured.thisVal, nullptr);
+  EXPECT_EQ(
+      bridgedCaptured.thisVal->getType(),
+      M.getTypeContext().unionTy(Type::createObject(), Type::createEmpty()));
+
+  // PrivateField must be bridged into declMaps with Type::createPrivateName().
+  Value *bridgedField = M.lookupBridgedDecl(ctorVS, fieldDecl);
+  ASSERT_NE(bridgedField, nullptr);
+  EXPECT_EQ(bridgedField->getType(), Type::createPrivateName());
+
+  // Walk from child ctorVS up to parent clsVS for all 4 private method/accessor
+  // kinds.
+  const auto *mEntry = M.lookupBridgedPrivate(ctorVS, methodDecl);
+  ASSERT_NE(mEntry, nullptr);
+  ASSERT_NE(mEntry->classBrand, nullptr);
+  ASSERT_NE(mEntry->funcOrGetter, nullptr);
+  EXPECT_EQ(mEntry->setter, nullptr);
+  EXPECT_EQ(mEntry->classBrand->getIndexInVariableList(), 1u);
+  EXPECT_EQ(mEntry->funcOrGetter->getIndexInVariableList(), 2u);
+  EXPECT_EQ(mEntry->classBrand->getType(), Type::createPrivateName());
+  EXPECT_EQ(mEntry->funcOrGetter->getType(), Type::createObject());
+
+  const auto *gEntry = M.lookupBridgedPrivate(ctorVS, getterDecl);
+  ASSERT_NE(gEntry, nullptr);
+  ASSERT_NE(gEntry->funcOrGetter, nullptr);
+  EXPECT_EQ(gEntry->setter, nullptr);
+  EXPECT_EQ(gEntry->classBrand, mEntry->classBrand);
+  EXPECT_EQ(gEntry->funcOrGetter->getIndexInVariableList(), 3u);
+  EXPECT_EQ(gEntry->funcOrGetter->getType(), Type::createObject());
+
+  // Standalone PrivateSetter lives in funcOrGetter with setter == nullptr.
+  const auto *sEntry = M.lookupBridgedPrivate(ctorVS, setterDecl);
+  ASSERT_NE(sEntry, nullptr);
+  ASSERT_NE(sEntry->funcOrGetter, nullptr);
+  EXPECT_EQ(sEntry->setter, nullptr);
+  EXPECT_EQ(sEntry->classBrand, mEntry->classBrand);
+  EXPECT_EQ(sEntry->funcOrGetter->getIndexInVariableList(), 4u);
+  EXPECT_EQ(sEntry->funcOrGetter->getType(), Type::createObject());
+
+  // PrivateGetterSetter populates both funcOrGetter (getter) and setter.
+  const auto *gsEntry = M.lookupBridgedPrivate(ctorVS, gsDecl);
+  ASSERT_NE(gsEntry, nullptr);
+  ASSERT_NE(gsEntry->funcOrGetter, nullptr);
+  ASSERT_NE(gsEntry->setter, nullptr);
+  EXPECT_EQ(gsEntry->classBrand, mEntry->classBrand);
+  EXPECT_EQ(gsEntry->funcOrGetter->getIndexInVariableList(), 5u);
+  EXPECT_EQ(gsEntry->setter->getIndexInVariableList(), 6u);
+  EXPECT_EQ(gsEntry->funcOrGetter->getType(), Type::createObject());
+  EXPECT_EQ(gsEntry->setter->getType(), Type::createObject());
+
+  // Erasing clsVS must erase privateEntries[clsVS] as well.
+  auto *cache = M.getDirectBridgeCache();
+  ASSERT_NE(cache, nullptr);
+  EXPECT_EQ(cache->privateEntries.count(clsVS), 1u);
+  cache->eraseBridgedScope(&table, 1, clsVS);
+  EXPECT_EQ(cache->privateEntries.count(clsVS), 0u);
+  EXPECT_EQ(M.lookupBridgedPrivate(ctorVS, methodDecl), nullptr);
+  EXPECT_EQ(M.lookupBridgedPrivate(ctorVS, getterDecl), nullptr);
+  EXPECT_EQ(M.lookupBridgedPrivate(ctorVS, setterDecl), nullptr);
+  EXPECT_EQ(M.lookupBridgedPrivate(ctorVS, gsDecl), nullptr);
+}
+
 TEST(DirectInfraTest, DirectEnvSlotOverflow) {
   std::string src = "(function() {\n";
   src.reserve(1 << 20);

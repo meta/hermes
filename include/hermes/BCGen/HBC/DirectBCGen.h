@@ -83,6 +83,12 @@ void rollbackDirectBatchTransaction(
     Module *fallbackMod,
     DirectBatchTransaction &tx);
 
+/// Remove ScopeEntry rows, declSlots, privateDecls, and primaryScopeID
+/// mappings with DirectScopeID > \p scopesBefore after a rolled-back batch.
+void rollbackScopeTableEntries(
+    DirectScopeTable &scopeTable,
+    size_t scopesBefore);
+
 /// Compile an already-parsed, semantically resolved Program directly to a
 /// BytecodeModule without constructing Hermes IR (falling back per-function to
 /// IR only for constructs that require IR lowering, such as generators).

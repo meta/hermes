@@ -376,12 +376,15 @@ class FunctionInfo {
   bool hasLazyChildren = false;
 
   /// True if this function uses constructs unsupported by Direct AST-to-HBC
-  /// compilation (generators, async functions, ES6 classes, super, or private
-  /// names) and therefore requires IR fallback.
+  /// compilation (generators or async functions) and therefore requires IR
+  /// fallback.
   bool hasDirectBCUnsupported = false;
 
   /// True if this function references `this` or `super`.
   bool usesThis = false;
+
+  /// True if this function references `super`.
+  bool usesSuper : 1;
 
   /// Maximum loop nesting depth within this function, saturated at
   /// kMaxFunctionLoopDepth before narrowing to uint8_t.
@@ -414,7 +417,8 @@ class FunctionInfo {
         strict(strict),
         customDirectives(customDirectives),
         arrow(isArrowFunctionExpression == FuncIsArrow::Yes),
-        constructorKind(consKind) {}
+        constructorKind(consKind),
+        usesSuper(false) {}
 
   /// Partial cloning constructor.
   /// Called only from ESTreeClone via prepareClonedFunction.

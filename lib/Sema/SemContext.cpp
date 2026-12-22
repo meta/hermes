@@ -36,6 +36,7 @@ FunctionInfo::FunctionInfo(
       hasLazyChildren(function->hasLazyChildren),
       hasDirectBCUnsupported(function->hasDirectBCUnsupported),
       usesThis(function->usesThis),
+      usesSuper(function->usesSuper),
       maxLoopDepth(function->maxLoopDepth),
       numLabels(function->numLabels) {
   assert(

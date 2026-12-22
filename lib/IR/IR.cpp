@@ -868,6 +868,7 @@ void DirectBridgeCache::eraseBridgedScope(
   bridgeScopes.erase({scopeTable, scopeID});
   declMaps.erase(vs);
   scopeMaps.erase(vs);
+  privateEntries.erase(vs);
 }
 
 void Module::destroyVariableScope(VariableScope *varScope) {
@@ -949,6 +950,24 @@ VariableScope *Module::lookupBridgedScope(
           return vs;
       }
     }
+  }
+  return nullptr;
+}
+
+const DirectBridgeCache::BridgedPrivateEntry *Module::lookupBridgedPrivate(
+    VariableScope *fromScope,
+    const sema::Decl *decl) const {
+  if (!directBridgeCache_ || !decl)
+    return nullptr;
+  for (VariableScope *vs = fromScope; vs; vs = vs->getParentScope()) {
+    if (!vs->isBridgedFromDirect())
+      continue;
+    auto mapIt = directBridgeCache_->privateEntries.find(vs);
+    if (mapIt == directBridgeCache_->privateEntries.end())
+      continue;
+    auto declIt = mapIt->second.find(decl);
+    if (declIt != mapIt->second.end())
+      return &declIt->second;
   }
   return nullptr;
 }

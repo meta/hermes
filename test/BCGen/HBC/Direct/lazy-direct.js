@@ -76,7 +76,7 @@ ao.run(20, 3).then(function(v) {
   print("lazy-async:", v, ao.getTotal());
 });
 
-// 4. Lazy function whose reparsed body contains a Phase-1 ES6 class.
+// 4. Lazy function whose reparsed body contains an ES6 class.
 function makeClassOuter(offset) {
   var factor = offset;
   var pad = "padding for outer function enclosing lazy class-containing fn";
