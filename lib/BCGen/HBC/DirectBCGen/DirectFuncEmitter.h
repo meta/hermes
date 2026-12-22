@@ -10,7 +10,6 @@
 
 #include "hermes/AST/Context.h"
 #include "hermes/AST/ESTree.h"
-#include "hermes/AST/RecursiveVisitor.h"
 #include "hermes/BCGen/HBC/Bytecode.h"
 #include "hermes/BCGen/HBC/BytecodeFileFormat.h"
 #include "hermes/BCGen/HBC/BytecodeInstructionGenerator.h"
@@ -26,14 +25,15 @@
 #include "llvh/ADT/DenseMap.h"
 #include "llvh/ADT/DenseSet.h"
 #include "llvh/ADT/Hashing.h"
+#include "llvh/ADT/STLExtras.h"
 #include "llvh/ADT/SmallVector.h"
 #include "llvh/ADT/StringRef.h"
 #include "llvh/Support/MathExtras.h"
 
 #include <cmath>
 #include <cstdint>
-#include <deque>
 #include <functional>
+#include <initializer_list>
 #include <memory>
 #include <utility>
 #include <vector>
@@ -43,8 +43,9 @@ namespace hbc {
 
 /// Pre-passed metadata and environment slot assignments for one Direct-compiled
 /// ES6 class (`ClassDeclarationNode` or `ClassExpressionNode`).
-/// Owned by `DirectModuleContext::classMetas` (`std::deque`) so pointers remain
-/// stable across queued synthetic children and normal->wide retries.
+/// Owned by `DirectModuleContext::classMetas` (heap-allocated `unique_ptr`s) so
+/// pointers remain stable across queued synthetic children and normal->wide
+/// retries.
 struct DirectClassMeta {
   /// Materialized physical DirectScopeID for `classNode->getScope()`.
   DirectScopeID classScopeID{kInvalidDirectScopeID};
@@ -211,11 +212,12 @@ struct DirectModuleContext {
   DirectBatchTransaction &tx;
 
   /// Queue of functions waiting to be compiled in this batch.
-  std::deque<DirectPendingFunc> worklist{};
+  llvh::SmallVector<DirectPendingFunc, 8> worklist{};
+  size_t worklistHead{0};
 
   /// Stable storage for per-class metadata referenced by queued synthetic
   /// functions and across normal->wide retries.
-  std::deque<DirectClassMeta> classMetas{};
+  llvh::SmallVector<std::unique_ptr<DirectClassMeta>, 4> classMetas{};
 
   /// Pointer-keyed cache mapping UniqueString* -> identifier string table ID.
   llvh::DenseMap<const UniqueString *, uint32_t> identIDCache{};
@@ -466,52 +468,96 @@ struct DenseMapInfo<hermes::hbc::DirectConstKey> {
 namespace hermes {
 namespace hbc {
 
-/// CRTP base for AST visitors traversing ONLY the current function's
-/// executable AST, stopping at all nested execution boundaries:
-/// - nested FunctionLikeNode (FunctionDeclaration, FunctionExpression,
-///   ArrowFunctionExpression)
-/// - nested StaticBlockNode
-/// - ClassPropertyNode::_value and ClassPrivatePropertyNode::_value
-/// - MethodDefinitionNode::_value
-/// while STILL descending into ClassLikeNode::_superClass and computed keys on
-/// ClassPropertyNode and MethodDefinitionNode.
-template <typename Derived>
-class DirectExecutableASTVisitor
-    : public ESTree::RecursionDepthTracker<Derived> {
- public:
-  void recursionDepthExceeded(ESTree::Node *) {}
+/// Compile-time bitset indexed by `ESTree::NodeKind` for O(1) node filtering in
+/// `DirectTreeWalker` without per-node indirect callback invocations.
+struct DirectNodeKindMask {
+  static constexpr size_t kNumKinds = 0
+#define ESTREE_FIRST(NAME, ...) +1
+#define ESTREE_LAST(NAME) +1
+#define ESTREE_NODE_0_ARGS(NAME, ...) +1
+#define ESTREE_NODE_1_ARGS(NAME, ...) +1
+#define ESTREE_NODE_2_ARGS(NAME, ...) +1
+#define ESTREE_NODE_3_ARGS(NAME, ...) +1
+#define ESTREE_NODE_4_ARGS(NAME, ...) +1
+#define ESTREE_NODE_5_ARGS(NAME, ...) +1
+#define ESTREE_NODE_6_ARGS(NAME, ...) +1
+#define ESTREE_NODE_7_ARGS(NAME, ...) +1
+#define ESTREE_NODE_8_ARGS(NAME, ...) +1
+#define ESTREE_NODE_9_ARGS(NAME, ...) +1
+#define ESTREE_NODE_10_ARGS(NAME, ...) +1
+#include "hermes/AST/ESTree.def"
+      ;
+  static constexpr size_t kNumWords = (kNumKinds + 63) / 64;
+  static_assert(kNumWords <= 6, "Unexpectedly large ESTree::NodeKind count");
 
-  /// Stop at nested function boundaries.
-  void visit(ESTree::FunctionLikeNode *) {}
+  uint64_t words[kNumWords]{};
 
-  /// Stop at nested static block boundaries.
-  void visit(ESTree::StaticBlockNode *) {}
+  constexpr DirectNodeKindMask() = default;
 
-  /// Visit ONLY computed key of a ClassPropertyNode (never `_value`, which
-  /// executes inside InstanceElementsInit / StaticElementsInit).
-  void visit(ESTree::ClassPropertyNode *n) {
-    if (n->_computed && n->_key) {
-      ESTree::visitESTreeNodeNoReplace(*static_cast<Derived *>(this), n->_key);
+  constexpr DirectNodeKindMask(std::initializer_list<ESTree::NodeKind> kinds) {
+    for (ESTree::NodeKind k : kinds) {
+      set(k);
     }
   }
 
-  /// Stop at ClassPrivatePropertyNode (`_value` executes inside
-  /// InstanceElementsInit / StaticElementsInit).
-  void visit(ESTree::ClassPrivatePropertyNode *) {}
-
-  /// Visit ONLY computed key of a MethodDefinitionNode (never `_value`, which
-  /// is a nested FunctionExpressionNode).
-  void visit(ESTree::MethodDefinitionNode *n) {
-    if (n->_computed && n->_key) {
-      ESTree::visitESTreeNodeNoReplace(*static_cast<Derived *>(this), n->_key);
-    }
+  constexpr void set(ESTree::NodeKind kind) {
+    const size_t idx = static_cast<size_t>(kind);
+    words[idx >> 6] |= (uint64_t{1} << (idx & 63));
   }
 
-  /// Default fallback: descend into all children.
-  void visit(ESTree::Node *n) {
-    ESTree::visitESTreeChildren(*static_cast<Derived *>(this), n);
+  constexpr bool test(uint32_t kind) const {
+    return (words[kind >> 6] & (uint64_t{1} << (kind & 63))) != 0;
+  }
+
+  constexpr bool test(ESTree::NodeKind kind) const {
+    return test(static_cast<uint32_t>(kind));
+  }
+
+  constexpr DirectNodeKindMask operator|(const DirectNodeKindMask &rhs) const {
+    DirectNodeKindMask out{};
+    for (size_t i = 0; i < kNumWords; ++i) {
+      out.words[i] = words[i] | rhs.words[i];
+    }
+    return out;
+  }
+
+  constexpr DirectNodeKindMask operator~() const {
+    DirectNodeKindMask out{};
+    for (size_t i = 0; i < kNumWords; ++i) {
+      out.words[i] = ~words[i];
+    }
+    return out;
   }
 };
+
+/// Walk \p root using a single compiled ESTree RecursiveVisitorDispatch.
+/// Only nodes whose kind is set in \p interestMask invoke \p onEnter (and
+/// \p onLeave if non-null when \p onEnter returned true); all other nodes
+/// descend directly into children (skipping verified leaf nodes).
+/// \p stopFlag (if non-null) halts traversal immediately once `*stopFlag`
+/// becomes true. \p onDepthExceeded (if non-null) is invoked if recursion
+/// depth exceeds kASTMaxRecursionDepth.
+void walkDirectESTree(
+    ESTree::Node *root,
+    const DirectNodeKindMask &interestMask,
+    llvh::function_ref<bool(ESTree::Node *)> onEnter,
+    llvh::function_ref<void(ESTree::Node *)> onLeave = {},
+    llvh::function_ref<void(ESTree::Node *)> onDepthExceeded = {},
+    const bool *stopFlag = nullptr);
+
+/// Walk \p root within the current function's executable AST using the single
+/// compiled ESTree RecursiveVisitorDispatch, stopping at nested execution
+/// boundaries (FunctionLikeNode, StaticBlockNode, ClassPrivatePropertyNode,
+/// ClassPropertyNode::_value, and MethodDefinitionNode::_value) while still
+/// invoking \p onEnter on boundary nodes included in \p interestMask and
+/// descending into computed keys on ClassPropertyNode and MethodDefinitionNode.
+void walkDirectExecutableAST(
+    ESTree::Node *root,
+    const DirectNodeKindMask &interestMask,
+    llvh::function_ref<bool(ESTree::Node *)> onEnter,
+    llvh::function_ref<void(ESTree::Node *)> onLeave = {},
+    llvh::function_ref<void(ESTree::Node *)> onDepthExceeded = {},
+    const bool *stopFlag = nullptr);
 
 /// Single-pass direct AST-to-HBC emitter for one JavaScript function.
 /// Composes RawBCGen privately instead of inheriting from
@@ -529,6 +575,8 @@ class DirectFuncEmitter {
   DirectFuncEmitter(
       DirectModuleContext &modCtx,
       const DirectPendingFunc &pending);
+
+  ~DirectFuncEmitter();
 
   /// Emit bytecode for this function (retrying in wide mode if body registers
   /// exceed 256) and return the resulting BytecodeFunction, or nullptr on
@@ -556,6 +604,37 @@ class DirectFuncEmitter {
     void reset() {
       opcodes_.clear();
       encodingError_ = false;
+    }
+    void appendBytes(const uint8_t *buf, size_t n) {
+      sizeCheck<offset_t>(
+          opcodes_.size() + n, "too many bytecode instructions created.");
+      opcodes_.insert(opcodes_.end(), buf, buf + n);
+    }
+    static void putU16(uint8_t *p, uint16_t v) {
+      p[0] = static_cast<uint8_t>(v);
+      p[1] = static_cast<uint8_t>(v >> 8);
+    }
+    static void putU32(uint8_t *p, uint32_t v) {
+      p[0] = static_cast<uint8_t>(v);
+      p[1] = static_cast<uint8_t>(v >> 8);
+      p[2] = static_cast<uint8_t>(v >> 16);
+      p[3] = static_cast<uint8_t>(v >> 24);
+    }
+    static size_t putSizedUInt(uint8_t *p, uint32_t val, uint8_t size) {
+      assert((size == 1 || size == 2 || size == 4) && "invalid operand width");
+      assert(
+          (size == 4 || val <= (size == 1 ? UINT8_MAX : UINT16_MAX)) &&
+          "operand value exceeds width");
+      if (size == 1) {
+        p[0] = static_cast<uint8_t>(val);
+        return 1;
+      }
+      if (size == 2) {
+        putU16(p, static_cast<uint16_t>(val));
+        return 2;
+      }
+      putU32(p, val);
+      return 4;
     }
   };
 
@@ -688,12 +767,14 @@ class DirectFuncEmitter {
     bool hasCatchTdzEntry{false};
   };
 
-  /// Unsorted exception handler record tagged with nesting depth.
+  /// Unsorted exception handler record tagged with nesting depth and insertion
+  /// order (for deterministic sort tie-breaking without std::stable_sort).
   struct DirectExceptionHandler {
     uint32_t start{0};
     uint32_t end{0};
     uint32_t target{0};
     uint32_t depth{0};
+    uint32_t order{0};
   };
 
   /// Break/continue label entry indexed by LabelDecorationBase::getLabelIndex.
@@ -1078,70 +1159,14 @@ class DirectFuncEmitter {
   /// \return the source range of the current function or synthetic helper.
   SMRange getFuncSourceRange() const;
 
-  /// Unified pre-pass AST traversal dispatcher visiting ONLY the current
-  /// function's executable AST for all five DirectFuncKinds. Visitors should
-  /// inherit from `DirectExecutableASTVisitor` to enforce nested boundary stops
-  /// (FunctionLikeNode, StaticBlockNode, ClassPropertyNode::_value,
-  /// ClassPrivatePropertyNode::_value, MethodDefinitionNode::_value) while
-  /// still descending into ClassLikeNode::_superClass and computed keys.
-  template <typename Visitor>
-  void visitCurrentFuncExecutableAST(Visitor &v) const {
-    switch (funcKind_) {
-      case DirectFuncKind::Regular:
-        if (!llvh::isa<ESTree::ProgramNode>(funcNode_)) {
-          for (ESTree::Node &param : ESTree::getParams(funcNode_)) {
-            ESTree::visitESTreeNodeNoReplace(v, &param);
-          }
-        }
-        if (auto *prog = llvh::dyn_cast<ESTree::ProgramNode>(funcNode_)) {
-          for (ESTree::Node &stmt : prog->_body) {
-            ESTree::visitESTreeNodeNoReplace(v, &stmt);
-          }
-        } else if (auto *block = ESTree::getBlockStatement(funcNode_)) {
-          for (ESTree::Node &stmt : block->_body) {
-            ESTree::visitESTreeNodeNoReplace(v, &stmt);
-          }
-        } else if (
-            auto *af = llvh::dyn_cast<ESTree::ArrowFunctionExpressionNode>(
-                funcNode_)) {
-          if (af->_body) {
-            ESTree::visitESTreeNodeNoReplace(v, af->_body);
-          }
-        }
-        return;
-      case DirectFuncKind::ImplicitConstructor:
-        // No user AST to traverse.
-        return;
-      case DirectFuncKind::InstanceElementsInit:
-      case DirectFuncKind::StaticElementsInit: {
-        const bool wantStatic =
-            (funcKind_ == DirectFuncKind::StaticElementsInit);
-        ESTree::ClassBodyNode *body = ESTree::getClassBody(classNode_);
-        assert(body && "ClassLikeNode must have a ClassBodyNode");
-        for (ESTree::Node &elem : body->_body) {
-          if (auto *prop = llvh::dyn_cast<ESTree::ClassPropertyNode>(&elem)) {
-            if (prop->_static == wantStatic && prop->_value) {
-              ESTree::visitESTreeNodeNoReplace(v, prop->_value);
-            }
-          } else if (
-              auto *privProp =
-                  llvh::dyn_cast<ESTree::ClassPrivatePropertyNode>(&elem)) {
-            if (privProp->_static == wantStatic && privProp->_value) {
-              ESTree::visitESTreeNodeNoReplace(v, privProp->_value);
-            }
-          }
-        }
-        return;
-      }
-      case DirectFuncKind::StaticBlock:
-        assert(staticBlockNode_ && "StaticBlock must have staticBlockNode_");
-        for (ESTree::Node &stmt : staticBlockNode_->_body) {
-          ESTree::visitESTreeNodeNoReplace(v, &stmt);
-        }
-        return;
-    }
-    llvm_unreachable("invalid DirectFuncKind");
-  }
+  /// Walk ONLY the current function's executable AST across all five
+  /// DirectFuncKinds using `walkDirectExecutableAST`.
+  void walkCurrentFuncExecutableAST(
+      const DirectNodeKindMask &interestMask,
+      llvh::function_ref<bool(ESTree::Node *)> onEnter,
+      llvh::function_ref<void(ESTree::Node *)> onLeave = {},
+      llvh::function_ref<void(ESTree::Node *)> onDepthExceeded = {},
+      const bool *stopFlag = nullptr) const;
 
   /// Emit prologue, function body statements, and implicit epilogue for the
   /// current attempt (dispatching across all five DirectFuncKinds).
@@ -1340,37 +1365,169 @@ class DirectFuncEmitter {
   /// previous envIdx never leaks across subsequent PCs.
   void recordScopeTransitionDebugLoc();
 
-  void emitDebugger();
-  void emitAsyncBreakCheck();
+  /// Debug-location flags packed into shape-generic opcode specs.
+  enum EmitDbgFlags : uint8_t {
+    kDbgNone = 0,
+    kDbgThrow = 1,
+    kDbgForce = 2,
+    kDbgThrowForce = 3,
+  };
+
+  /// Pack opcode, debug flags, and up to three immediate operand byte widths
+  /// (1/2/4) into one uint32_t so every shape-generic emitter stays <= 6 args.
+  static constexpr uint32_t packOpSpec(
+      Operator op,
+      uint8_t dbgFlags,
+      uint8_t s1 = 0,
+      uint8_t s2 = 0,
+      uint8_t s3 = 0) {
+    return static_cast<uint32_t>(op) | (static_cast<uint32_t>(dbgFlags) << 16) |
+        (static_cast<uint32_t>(s1) << 20) | (static_cast<uint32_t>(s2) << 24) |
+        (static_cast<uint32_t>(s3) << 28);
+  }
+
+  /// Shape-generic wide-mode-safe instruction emitters.
+  void recordSpecDebugLoc(uint32_t spec) {
+    assert((spec & 0xFFFF) <= UINT8_MAX && "opcode must fit in uint8_t");
+    recordDebugLoc(
+        (spec & (static_cast<uint32_t>(kDbgThrow) << 16)) != 0,
+        (spec & (static_cast<uint32_t>(kDbgForce) << 16)) != 0);
+  }
+  void emitOp0(uint32_t spec);
+  void emitIn1(uint32_t spec, uint32_t r1);
+  void emitOut1(uint32_t spec, uint32_t dst);
+  void emitOut1Imm(uint32_t spec, uint32_t dst, uint32_t a1);
+  void emitOut1Imm2(uint32_t spec, uint32_t dst, uint32_t a1, uint32_t a2);
+  void emitOut1Imm3(
+      uint32_t spec,
+      uint32_t dst,
+      uint32_t a1,
+      uint32_t a2,
+      uint32_t a3);
+  void emitOut1In1(uint32_t spec, uint32_t dst, uint32_t src);
+  void emitOut1In1Imm(uint32_t spec, uint32_t dst, uint32_t src, uint32_t a1);
+  void emitOut1In1Imm2(
+      uint32_t spec,
+      uint32_t dst,
+      uint32_t src,
+      uint32_t a1,
+      uint32_t a2);
+  void emitOut1In2(uint32_t spec, uint32_t dst, uint32_t a, uint32_t b);
+  void emitOut1In2Imm(
+      uint32_t spec,
+      uint32_t dst,
+      uint32_t a,
+      uint32_t b,
+      uint32_t a1);
+  void
+  emitOut1In3(uint32_t spec, uint32_t dst, uint32_t a, uint32_t b, uint32_t c);
+  void emitIn2Imm(uint32_t spec, uint32_t r1, uint32_t r2, uint32_t a1);
+  void emitIn2Imm2(
+      uint32_t spec,
+      uint32_t r1,
+      uint32_t r2,
+      uint32_t a1,
+      uint32_t a2);
+  void emitIn3(uint32_t spec, uint32_t r1, uint32_t r2, uint32_t r3);
+  void emitIn4Imm(
+      uint32_t spec,
+      uint32_t r1,
+      uint32_t r2,
+      uint32_t r3,
+      uint32_t r4,
+      uint32_t a1);
+  void
+  emitStoreToEnvSized(uint32_t spec, uint32_t env, uint32_t slot, uint32_t val);
+  void emitThrowErrorBuiltin(BuiltinMethod::Enum builtin, llvh::StringRef msg);
+
+  void emitDebugger() {
+    emitOp0(packOpSpec(DebuggerOp, kDbgForce));
+  }
+  void emitAsyncBreakCheck() {
+    emitOp0(packOpSpec(AsyncBreakCheckOp, kDbgForce));
+  }
   void emitDeclareGlobalVar(uint32_t id);
   void emitMov(uint32_t dst, uint32_t src);
   offset_t emitMovLong(uint32_t dst, uint32_t src);
 
-  void emitLoadConstEmpty(uint32_t dst);
-  void emitLoadConstUndefined(uint32_t dst);
-  void emitLoadConstNull(uint32_t dst);
-  void emitLoadConstTrue(uint32_t dst);
-  void emitLoadConstFalse(uint32_t dst);
-  void emitLoadConstZero(uint32_t dst);
-  void emitLoadConstString(uint32_t dst, uint16_t id);
-  void emitLoadConstStringLongIndex(uint32_t dst, uint32_t id);
-  void emitLoadConstBigInt(uint32_t dst, uint16_t id);
-  void emitLoadConstBigIntLongIndex(uint32_t dst, uint32_t id);
-  void emitLoadParam(uint32_t dst, uint8_t idx);
-  void emitLoadParamLong(uint32_t dst, uint32_t idx);
-  void emitLoadThisNS(uint32_t dst);
-  void emitGetGlobalObject(uint32_t dst);
-  void emitGetNewTarget(uint32_t dst);
-  void emitGetParentEnvironment(uint32_t dst, uint8_t delta);
+  void emitLoadConstEmpty(uint32_t dst) {
+    emitOut1(packOpSpec(LoadConstEmptyOp, kDbgNone), dst);
+  }
+  void emitLoadConstUndefined(uint32_t dst) {
+    emitOut1(packOpSpec(LoadConstUndefinedOp, kDbgNone), dst);
+  }
+  void emitLoadConstNull(uint32_t dst) {
+    emitOut1(packOpSpec(LoadConstNullOp, kDbgNone), dst);
+  }
+  void emitLoadConstTrue(uint32_t dst) {
+    emitOut1(packOpSpec(LoadConstTrueOp, kDbgNone), dst);
+  }
+  void emitLoadConstFalse(uint32_t dst) {
+    emitOut1(packOpSpec(LoadConstFalseOp, kDbgNone), dst);
+  }
+  void emitLoadConstZero(uint32_t dst) {
+    emitOut1(packOpSpec(LoadConstZeroOp, kDbgNone), dst);
+  }
+  void emitLoadConstString(uint32_t dst, uint16_t id) {
+    emitOut1Imm(packOpSpec(LoadConstStringOp, kDbgNone, 2), dst, id);
+  }
+  void emitLoadConstStringLongIndex(uint32_t dst, uint32_t id) {
+    emitOut1Imm(packOpSpec(LoadConstStringLongIndexOp, kDbgNone, 4), dst, id);
+  }
+  void emitLoadConstBigInt(uint32_t dst, uint16_t id) {
+    emitOut1Imm(packOpSpec(LoadConstBigIntOp, kDbgThrowForce, 2), dst, id);
+  }
+  void emitLoadConstBigIntLongIndex(uint32_t dst, uint32_t id) {
+    emitOut1Imm(
+        packOpSpec(LoadConstBigIntLongIndexOp, kDbgThrowForce, 4), dst, id);
+  }
+  void emitLoadParam(uint32_t dst, uint8_t idx) {
+    emitOut1Imm(packOpSpec(LoadParamOp, kDbgNone, 1), dst, idx);
+  }
+  void emitLoadParamLong(uint32_t dst, uint32_t idx) {
+    emitOut1Imm(packOpSpec(LoadParamLongOp, kDbgNone, 4), dst, idx);
+  }
+  void emitLoadThisNS(uint32_t dst) {
+    emitOut1(packOpSpec(LoadThisNSOp, kDbgThrowForce), dst);
+  }
+  void emitGetGlobalObject(uint32_t dst) {
+    emitOut1(packOpSpec(GetGlobalObjectOp, kDbgNone), dst);
+  }
+  void emitGetNewTarget(uint32_t dst) {
+    emitOut1(packOpSpec(GetNewTargetOp, kDbgNone), dst);
+  }
+  void emitGetParentEnvironment(uint32_t dst, uint8_t delta) {
+    emitOut1Imm(packOpSpec(GetParentEnvironmentOp, kDbgNone, 1), dst, delta);
+  }
   void emitCreateTopLevelEnvironment(uint32_t dst, uint32_t size);
-  void emitCreateFunctionEnvironment(uint32_t dst, uint8_t size);
+  void emitCreateFunctionEnvironment(uint32_t dst, uint8_t size) {
+    emitOut1Imm(
+        packOpSpec(CreateFunctionEnvironmentOp, kDbgNone, 1), dst, size);
+  }
   void emitCreateEnvironment(uint32_t dst, uint32_t parentEnv, uint32_t size);
-  void emitLoadFromEnvironment(uint32_t dst, uint32_t env, uint8_t slot);
-  void emitLoadFromEnvironmentL(uint32_t dst, uint32_t env, uint16_t slot);
-  void emitStoreToEnvironment(uint32_t env, uint8_t slot, uint32_t val);
-  void emitStoreToEnvironmentL(uint32_t env, uint16_t slot, uint32_t val);
-  void emitCreateClosure(uint32_t dst, uint32_t env, uint16_t funcID);
-  void emitCreateClosureLongIndex(uint32_t dst, uint32_t env, uint32_t funcID);
+  void emitLoadFromEnvironment(uint32_t dst, uint32_t env, uint8_t slot) {
+    emitOut1In1Imm(
+        packOpSpec(LoadFromEnvironmentOp, kDbgNone, 1), dst, env, slot);
+  }
+  void emitLoadFromEnvironmentL(uint32_t dst, uint32_t env, uint16_t slot) {
+    emitOut1In1Imm(
+        packOpSpec(LoadFromEnvironmentLOp, kDbgNone, 2), dst, env, slot);
+  }
+  void emitStoreToEnvironment(uint32_t env, uint8_t slot, uint32_t val) {
+    emitStoreToEnvSized(
+        packOpSpec(StoreToEnvironmentOp, kDbgNone, 1), env, slot, val);
+  }
+  void emitStoreToEnvironmentL(uint32_t env, uint16_t slot, uint32_t val) {
+    emitStoreToEnvSized(
+        packOpSpec(StoreToEnvironmentLOp, kDbgNone, 2), env, slot, val);
+  }
+  void emitCreateClosure(uint32_t dst, uint32_t env, uint16_t funcID) {
+    emitOut1In1Imm(packOpSpec(CreateClosureOp, kDbgNone, 2), dst, env, funcID);
+  }
+  void emitCreateClosureLongIndex(uint32_t dst, uint32_t env, uint32_t funcID) {
+    emitOut1In1Imm(
+        packOpSpec(CreateClosureLongIndexOp, kDbgNone, 4), dst, env, funcID);
+  }
   void emitCreateBaseClass(
       uint32_t clsOut,
       uint32_t homeObjOut,
@@ -1382,45 +1539,133 @@ class DirectFuncEmitter {
       uint32_t envReg,
       uint32_t superClsReg,
       uint32_t funcID);
-  void emitCreatePrivateName(uint32_t dst, uint32_t descStrID);
-  void emitAddOwnPrivateBySym(uint32_t obj, uint32_t val, uint32_t sym);
+  void emitCreatePrivateName(uint32_t dst, uint32_t descStrID) {
+    emitOut1Imm(
+        packOpSpec(CreatePrivateNameOp, kDbgThrowForce, 4), dst, descStrID);
+  }
+  void emitAddOwnPrivateBySym(uint32_t obj, uint32_t val, uint32_t sym) {
+    emitIn3(packOpSpec(AddOwnPrivateBySymOp, kDbgThrowForce), obj, val, sym);
+  }
   void emitGetOwnPrivateBySym(uint32_t dst, uint32_t obj, uint32_t sym);
   void emitPutOwnPrivateBySym(uint32_t obj, uint32_t val, uint32_t sym);
-  void emitPrivateIsIn(uint32_t dst, uint32_t sym, uint32_t obj);
-  void emitLoadParentNoTraps(uint32_t dst, uint32_t obj);
-  void emitNewObject(uint32_t dst);
-  void emitNewObjectWithParent(uint32_t dst, uint32_t parent, uint32_t shape);
-  void emitNewObjectWithBuffer(uint32_t dst, uint16_t shape, uint16_t valOff);
+  void emitPrivateIsIn(uint32_t dst, uint32_t sym, uint32_t obj) {
+    emitOut1In2Imm(
+        packOpSpec(PrivateIsInOp, kDbgThrowForce, 1),
+        dst,
+        sym,
+        obj,
+        acquirePrivateNameCacheIdx());
+  }
+  void emitLoadParentNoTraps(uint32_t dst, uint32_t obj) {
+    emitOut1In1(packOpSpec(LoadParentNoTrapsOp, kDbgNone), dst, obj);
+  }
+  void emitNewObject(uint32_t dst) {
+    emitOut1(packOpSpec(NewObjectOp, kDbgThrowForce), dst);
+  }
+  void emitNewObjectWithParent(uint32_t dst, uint32_t parent, uint32_t shape) {
+    emitOut1In1Imm(
+        packOpSpec(NewObjectWithParentOp, kDbgThrowForce, 4),
+        dst,
+        parent,
+        shape);
+  }
+  void emitNewObjectWithBuffer(uint32_t dst, uint16_t shape, uint16_t valOff) {
+    emitOut1Imm2(
+        packOpSpec(NewObjectWithBufferOp, kDbgThrowForce, 2, 2),
+        dst,
+        shape,
+        valOff);
+  }
   void
-  emitNewObjectWithBufferLong(uint32_t dst, uint32_t shape, uint32_t valOff);
+  emitNewObjectWithBufferLong(uint32_t dst, uint32_t shape, uint32_t valOff) {
+    emitOut1Imm2(
+        packOpSpec(NewObjectWithBufferLongOp, kDbgThrowForce, 4, 4),
+        dst,
+        shape,
+        valOff);
+  }
   void emitNewObjectWithBufferAndParent(
       uint32_t dst,
       uint32_t parent,
       uint32_t shape,
-      uint32_t valOff);
-  void emitNewArray(uint32_t dst, uint16_t sizeHint);
+      uint32_t valOff) {
+    emitOut1In1Imm2(
+        packOpSpec(NewObjectWithBufferAndParentOp, kDbgThrowForce, 4, 4),
+        dst,
+        parent,
+        shape,
+        valOff);
+  }
+  void emitNewArray(uint32_t dst, uint16_t sizeHint) {
+    emitOut1Imm(packOpSpec(NewArrayOp, kDbgThrowForce, 2), dst, sizeHint);
+  }
   void emitNewArrayWithBuffer(
       uint32_t dst,
       uint16_t sizeHint,
       uint16_t numElems,
-      uint16_t valOff);
+      uint16_t valOff) {
+    emitOut1Imm3(
+        packOpSpec(NewArrayWithBufferOp, kDbgThrowForce, 2, 2, 2),
+        dst,
+        sizeHint,
+        numElems,
+        valOff);
+  }
   void emitNewArrayWithBufferLong(
       uint32_t dst,
       uint16_t sizeHint,
       uint16_t numElems,
-      uint32_t valOff);
+      uint32_t valOff) {
+    emitOut1Imm3(
+        packOpSpec(NewArrayWithBufferLongOp, kDbgThrowForce, 2, 2, 4),
+        dst,
+        sizeHint,
+        numElems,
+        valOff);
+  }
   void emitCreateRegExp(
       uint32_t dst,
       uint32_t patID,
       uint32_t flagsID,
-      uint32_t reID);
-  void emitGetBuiltinClosure(uint32_t dst, uint8_t builtin);
-  void emitCallBuiltin(uint32_t dst, uint8_t builtin, uint8_t argCount);
-  void emitCallBuiltinLong(uint32_t dst, uint8_t builtin, uint32_t argCount);
-  void emitCall(uint32_t dst, uint32_t callee, uint8_t argCount);
-  void emitConstruct(uint32_t dst, uint32_t callee, uint8_t argCount);
-  void emitCall1(uint32_t dst, uint32_t callee, uint32_t a0);
-  void emitCall2(uint32_t dst, uint32_t callee, uint32_t a0, uint32_t a1);
+      uint32_t reID) {
+    emitOut1Imm3(
+        packOpSpec(CreateRegExpOp, kDbgThrowForce, 4, 4, 4),
+        dst,
+        patID,
+        flagsID,
+        reID);
+  }
+  void emitGetBuiltinClosure(uint32_t dst, uint8_t builtin) {
+    emitOut1Imm(packOpSpec(GetBuiltinClosureOp, kDbgNone, 1), dst, builtin);
+  }
+  void emitCallBuiltin(uint32_t dst, uint8_t builtin, uint8_t argCount) {
+    emitOut1Imm2(
+        packOpSpec(CallBuiltinOp, kDbgThrowForce, 1, 1),
+        dst,
+        builtin,
+        argCount);
+  }
+  void emitCallBuiltinLong(uint32_t dst, uint8_t builtin, uint32_t argCount) {
+    emitOut1Imm2(
+        packOpSpec(CallBuiltinLongOp, kDbgThrowForce, 1, 4),
+        dst,
+        builtin,
+        argCount);
+  }
+  void emitCall(uint32_t dst, uint32_t callee, uint8_t argCount) {
+    emitOut1In1Imm(
+        packOpSpec(CallOp, kDbgThrowForce, 1), dst, callee, argCount);
+  }
+  void emitConstruct(uint32_t dst, uint32_t callee, uint8_t argCount) {
+    emitOut1In1Imm(
+        packOpSpec(ConstructOp, kDbgThrowForce, 1), dst, callee, argCount);
+  }
+  void emitCall1(uint32_t dst, uint32_t callee, uint32_t a0) {
+    emitOut1In2(packOpSpec(Call1Op, kDbgThrowForce), dst, callee, a0);
+  }
+  void emitCall2(uint32_t dst, uint32_t callee, uint32_t a0, uint32_t a1) {
+    emitOut1In3(packOpSpec(Call2Op, kDbgThrowForce), dst, callee, a0, a1);
+  }
   void emitCall3(
       uint32_t dst,
       uint32_t callee,
@@ -1443,64 +1688,183 @@ class DirectFuncEmitter {
       uint32_t dst,
       uint32_t callee,
       uint32_t newTarget,
-      uint32_t argCountReg);
+      uint32_t argCountReg) {
+    emitOut1In3(
+        packOpSpec(CallWithNewTargetLongOp, kDbgThrowForce),
+        dst,
+        callee,
+        newTarget,
+        argCountReg);
+  }
   void emitCreateThisForNew(
       uint32_t dst,
       uint32_t callee,
       uint8_t cacheIdx,
-      uint16_t shapeIdx);
+      uint16_t shapeIdx) {
+    emitOut1In1Imm2(
+        packOpSpec(CreateThisForNewOp, kDbgThrowForce, 1, 2),
+        dst,
+        callee,
+        cacheIdx,
+        shapeIdx);
+  }
   void
   emitCreateThisForSuper(uint32_t dst, uint32_t closure, uint32_t newTarget);
-  void emitSelectObject(uint32_t dst, uint32_t thisObj, uint32_t retVal);
-  void emitDirectEval(uint32_t dst, uint32_t arg, uint8_t strictMode);
-  void emitCatch(uint32_t dst);
+  void emitSelectObject(uint32_t dst, uint32_t thisObj, uint32_t retVal) {
+    emitOut1In2(packOpSpec(SelectObjectOp, kDbgNone), dst, thisObj, retVal);
+  }
+  void emitDirectEval(uint32_t dst, uint32_t arg, uint8_t strictMode) {
+    emitOut1In1Imm(
+        packOpSpec(DirectEvalOp, kDbgThrowForce, 1), dst, arg, strictMode);
+  }
+  void emitCatch(uint32_t dst) {
+    emitOut1(packOpSpec(CatchOp, kDbgForce), dst);
+  }
   void emitThrow(uint32_t src);
-  void emitThrowIfEmpty(uint32_t dst, uint32_t src);
-  void emitThrowIfThisInitialized(uint32_t checkedThis);
-  void emitThrowTypeError(llvh::StringRef msg);
-  void emitThrowReferenceError(llvh::StringRef msg);
+  void emitThrowIfEmpty(uint32_t dst, uint32_t src) {
+    emitOut1In1(packOpSpec(ThrowIfEmptyOp, kDbgThrowForce), dst, src);
+  }
+  void emitThrowIfThisInitialized(uint32_t checkedThis) {
+    emitIn1(packOpSpec(ThrowIfThisInitializedOp, kDbgThrowForce), checkedThis);
+  }
+  void emitThrowTypeError(llvh::StringRef msg) {
+    emitThrowErrorBuiltin(BuiltinMethod::HermesBuiltin_throwTypeError, msg);
+  }
+  void emitThrowReferenceError(llvh::StringRef msg) {
+    emitThrowErrorBuiltin(
+        BuiltinMethod::HermesBuiltin_throwReferenceError, msg);
+  }
   void emitRet(uint32_t src);
-  void emitNegate(uint32_t dst, uint32_t src);
-  void emitNot(uint32_t dst, uint32_t src);
-  void emitBitNot(uint32_t dst, uint32_t src);
-  void emitTypeOf(uint32_t dst, uint32_t src);
-  void emitToNumber(uint32_t dst, uint32_t src);
-  void emitToNumeric(uint32_t dst, uint32_t src);
-  void emitToInt32(uint32_t dst, uint32_t src);
-  void emitToUint32(uint32_t dst, uint32_t src);
-  void emitToPropertyKey(uint32_t dst, uint32_t src);
-  void emitInc(uint32_t dst, uint32_t src);
-  void emitDec(uint32_t dst, uint32_t src);
-  void emitAdd(uint32_t dst, uint32_t lhs, uint32_t rhs);
-  void emitSub(uint32_t dst, uint32_t lhs, uint32_t rhs);
-  void emitMul(uint32_t dst, uint32_t lhs, uint32_t rhs);
-  void emitImul(uint32_t dst, uint32_t lhs, uint32_t rhs);
-  void emitDiv(uint32_t dst, uint32_t lhs, uint32_t rhs);
-  void emitMod(uint32_t dst, uint32_t lhs, uint32_t rhs);
-  void emitLShift(uint32_t dst, uint32_t lhs, uint32_t rhs);
-  void emitRShift(uint32_t dst, uint32_t lhs, uint32_t rhs);
-  void emitURshift(uint32_t dst, uint32_t lhs, uint32_t rhs);
-  void emitBitAnd(uint32_t dst, uint32_t lhs, uint32_t rhs);
-  void emitBitOr(uint32_t dst, uint32_t lhs, uint32_t rhs);
-  void emitBitXor(uint32_t dst, uint32_t lhs, uint32_t rhs);
-  void emitEq(uint32_t dst, uint32_t lhs, uint32_t rhs);
-  void emitNeq(uint32_t dst, uint32_t lhs, uint32_t rhs);
-  void emitStrictEq(uint32_t dst, uint32_t lhs, uint32_t rhs);
-  void emitStrictNeq(uint32_t dst, uint32_t lhs, uint32_t rhs);
-  void emitLess(uint32_t dst, uint32_t lhs, uint32_t rhs);
-  void emitLessEq(uint32_t dst, uint32_t lhs, uint32_t rhs);
-  void emitGreater(uint32_t dst, uint32_t lhs, uint32_t rhs);
-  void emitGreaterEq(uint32_t dst, uint32_t lhs, uint32_t rhs);
-  void emitIsIn(uint32_t dst, uint32_t lhs, uint32_t rhs);
-  void emitInstanceOf(uint32_t dst, uint32_t lhs, uint32_t rhs);
-  void emitGetByIdShort(uint32_t dst, uint32_t obj, uint8_t cache, uint8_t id);
-  void emitGetById(uint32_t dst, uint32_t obj, uint8_t cache, uint16_t id);
-  void emitGetByIdLong(uint32_t dst, uint32_t obj, uint8_t cache, uint32_t id);
-  void emitTryGetById(uint32_t dst, uint32_t obj, uint8_t cache, uint16_t id);
+  void emitNegate(uint32_t dst, uint32_t src) {
+    emitOut1In1(packOpSpec(NegateOp, kDbgThrowForce), dst, src);
+  }
+  void emitNot(uint32_t dst, uint32_t src) {
+    emitOut1In1(packOpSpec(NotOp, kDbgNone), dst, src);
+  }
+  void emitBitNot(uint32_t dst, uint32_t src) {
+    emitOut1In1(packOpSpec(BitNotOp, kDbgThrowForce), dst, src);
+  }
+  void emitTypeOf(uint32_t dst, uint32_t src) {
+    emitOut1In1(packOpSpec(TypeOfOp, kDbgNone), dst, src);
+  }
+  void emitToNumber(uint32_t dst, uint32_t src) {
+    emitOut1In1(packOpSpec(ToNumberOp, kDbgThrowForce), dst, src);
+  }
+  void emitToNumeric(uint32_t dst, uint32_t src) {
+    emitOut1In1(packOpSpec(ToNumericOp, kDbgThrowForce), dst, src);
+  }
+  void emitToInt32(uint32_t dst, uint32_t src) {
+    emitOut1In1(packOpSpec(ToInt32Op, kDbgThrowForce), dst, src);
+  }
+  void emitToUint32(uint32_t dst, uint32_t src) {
+    emitOut1In1(packOpSpec(ToUint32Op, kDbgThrowForce), dst, src);
+  }
+  void emitToPropertyKey(uint32_t dst, uint32_t src) {
+    emitOut1In1(packOpSpec(ToPropertyKeyOp, kDbgThrowForce), dst, src);
+  }
+  void emitInc(uint32_t dst, uint32_t src) {
+    emitOut1In1(packOpSpec(IncOp, kDbgThrowForce), dst, src);
+  }
+  void emitDec(uint32_t dst, uint32_t src) {
+    emitOut1In1(packOpSpec(DecOp, kDbgThrowForce), dst, src);
+  }
+  void emitAdd(uint32_t dst, uint32_t lhs, uint32_t rhs) {
+    emitOut1In2(packOpSpec(AddOp, kDbgThrowForce), dst, lhs, rhs);
+  }
+  void emitSub(uint32_t dst, uint32_t lhs, uint32_t rhs) {
+    emitOut1In2(packOpSpec(SubOp, kDbgThrowForce), dst, lhs, rhs);
+  }
+  void emitMul(uint32_t dst, uint32_t lhs, uint32_t rhs) {
+    emitOut1In2(packOpSpec(MulOp, kDbgThrowForce), dst, lhs, rhs);
+  }
+  void emitImul(uint32_t dst, uint32_t lhs, uint32_t rhs) {
+    emitOut1In2(packOpSpec(ImulOp, kDbgThrowForce), dst, lhs, rhs);
+  }
+  void emitDiv(uint32_t dst, uint32_t lhs, uint32_t rhs) {
+    emitOut1In2(packOpSpec(DivOp, kDbgThrowForce), dst, lhs, rhs);
+  }
+  void emitMod(uint32_t dst, uint32_t lhs, uint32_t rhs) {
+    emitOut1In2(packOpSpec(ModOp, kDbgThrowForce), dst, lhs, rhs);
+  }
+  void emitLShift(uint32_t dst, uint32_t lhs, uint32_t rhs) {
+    emitOut1In2(packOpSpec(LShiftOp, kDbgThrowForce), dst, lhs, rhs);
+  }
+  void emitRShift(uint32_t dst, uint32_t lhs, uint32_t rhs) {
+    emitOut1In2(packOpSpec(RShiftOp, kDbgThrowForce), dst, lhs, rhs);
+  }
+  void emitURshift(uint32_t dst, uint32_t lhs, uint32_t rhs) {
+    emitOut1In2(packOpSpec(URshiftOp, kDbgThrowForce), dst, lhs, rhs);
+  }
+  void emitBitAnd(uint32_t dst, uint32_t lhs, uint32_t rhs) {
+    emitOut1In2(packOpSpec(BitAndOp, kDbgThrowForce), dst, lhs, rhs);
+  }
+  void emitBitOr(uint32_t dst, uint32_t lhs, uint32_t rhs) {
+    emitOut1In2(packOpSpec(BitOrOp, kDbgThrowForce), dst, lhs, rhs);
+  }
+  void emitBitXor(uint32_t dst, uint32_t lhs, uint32_t rhs) {
+    emitOut1In2(packOpSpec(BitXorOp, kDbgThrowForce), dst, lhs, rhs);
+  }
+  void emitEq(uint32_t dst, uint32_t lhs, uint32_t rhs) {
+    emitOut1In2(packOpSpec(EqOp, kDbgThrowForce), dst, lhs, rhs);
+  }
+  void emitNeq(uint32_t dst, uint32_t lhs, uint32_t rhs) {
+    emitOut1In2(packOpSpec(NeqOp, kDbgThrowForce), dst, lhs, rhs);
+  }
+  void emitStrictEq(uint32_t dst, uint32_t lhs, uint32_t rhs) {
+    emitOut1In2(packOpSpec(StrictEqOp, kDbgNone), dst, lhs, rhs);
+  }
+  void emitStrictNeq(uint32_t dst, uint32_t lhs, uint32_t rhs) {
+    emitOut1In2(packOpSpec(StrictNeqOp, kDbgNone), dst, lhs, rhs);
+  }
+  void emitLess(uint32_t dst, uint32_t lhs, uint32_t rhs) {
+    emitOut1In2(packOpSpec(LessOp, kDbgThrowForce), dst, lhs, rhs);
+  }
+  void emitLessEq(uint32_t dst, uint32_t lhs, uint32_t rhs) {
+    emitOut1In2(packOpSpec(LessEqOp, kDbgThrowForce), dst, lhs, rhs);
+  }
+  void emitGreater(uint32_t dst, uint32_t lhs, uint32_t rhs) {
+    emitOut1In2(packOpSpec(GreaterOp, kDbgThrowForce), dst, lhs, rhs);
+  }
+  void emitGreaterEq(uint32_t dst, uint32_t lhs, uint32_t rhs) {
+    emitOut1In2(packOpSpec(GreaterEqOp, kDbgThrowForce), dst, lhs, rhs);
+  }
+  void emitIsIn(uint32_t dst, uint32_t lhs, uint32_t rhs) {
+    emitOut1In2(packOpSpec(IsInOp, kDbgThrowForce), dst, lhs, rhs);
+  }
+  void emitInstanceOf(uint32_t dst, uint32_t lhs, uint32_t rhs) {
+    emitOut1In2(packOpSpec(InstanceOfOp, kDbgThrowForce), dst, lhs, rhs);
+  }
+  void emitGetByIdShort(uint32_t dst, uint32_t obj, uint8_t cache, uint8_t id) {
+    emitOut1In1Imm2(
+        packOpSpec(GetByIdShortOp, kDbgThrowForce, 1, 1), dst, obj, cache, id);
+  }
+  void emitGetById(uint32_t dst, uint32_t obj, uint8_t cache, uint16_t id) {
+    emitOut1In1Imm2(
+        packOpSpec(GetByIdOp, kDbgThrowForce, 1, 2), dst, obj, cache, id);
+  }
+  void emitGetByIdLong(uint32_t dst, uint32_t obj, uint8_t cache, uint32_t id) {
+    emitOut1In1Imm2(
+        packOpSpec(GetByIdLongOp, kDbgThrowForce, 1, 4), dst, obj, cache, id);
+  }
+  void emitTryGetById(uint32_t dst, uint32_t obj, uint8_t cache, uint16_t id) {
+    emitOut1In1Imm2(
+        packOpSpec(TryGetByIdOp, kDbgThrowForce, 1, 2), dst, obj, cache, id);
+  }
   void
-  emitTryGetByIdLong(uint32_t dst, uint32_t obj, uint8_t cache, uint32_t id);
-  void emitGetByIndex(uint32_t dst, uint32_t obj, uint8_t idx);
-  void emitGetByVal(uint32_t dst, uint32_t obj, uint32_t prop);
+  emitTryGetByIdLong(uint32_t dst, uint32_t obj, uint8_t cache, uint32_t id) {
+    emitOut1In1Imm2(
+        packOpSpec(TryGetByIdLongOp, kDbgThrowForce, 1, 4),
+        dst,
+        obj,
+        cache,
+        id);
+  }
+  void emitGetByIndex(uint32_t dst, uint32_t obj, uint8_t idx) {
+    emitOut1In1Imm(packOpSpec(GetByIndexOp, kDbgThrowForce, 1), dst, obj, idx);
+  }
+  void emitGetByVal(uint32_t dst, uint32_t obj, uint32_t prop) {
+    emitOut1In2(packOpSpec(GetByValOp, kDbgThrowForce), dst, obj, prop);
+  }
   void emitGetByIdWithReceiverLong(
       uint32_t dst,
       uint32_t obj,
@@ -1510,46 +1874,148 @@ class DirectFuncEmitter {
       uint32_t dst,
       uint32_t obj,
       uint32_t prop,
-      uint32_t receiver);
+      uint32_t receiver) {
+    emitOut1In3(
+        packOpSpec(GetByValWithReceiverOp, kDbgThrowForce),
+        dst,
+        obj,
+        prop,
+        receiver);
+  }
   void emitPutByValWithReceiver(
       uint32_t obj,
       uint32_t prop,
       uint32_t val,
       uint32_t receiver,
-      bool isStrict);
-  void emitPutByIdLoose(uint32_t obj, uint32_t val, uint8_t cache, uint16_t id);
+      bool isStrict) {
+    emitIn4Imm(
+        packOpSpec(PutByValWithReceiverOp, kDbgThrowForce, 1),
+        obj,
+        prop,
+        val,
+        receiver,
+        isStrict ? 1 : 0);
+  }
   void
-  emitPutByIdStrict(uint32_t obj, uint32_t val, uint8_t cache, uint16_t id);
+  emitPutByIdLoose(uint32_t obj, uint32_t val, uint8_t cache, uint16_t id) {
+    emitIn2Imm2(
+        packOpSpec(PutByIdLooseOp, kDbgThrowForce, 1, 2), obj, val, cache, id);
+  }
   void
-  emitPutByIdLooseLong(uint32_t obj, uint32_t val, uint8_t cache, uint32_t id);
+  emitPutByIdStrict(uint32_t obj, uint32_t val, uint8_t cache, uint16_t id) {
+    emitIn2Imm2(
+        packOpSpec(PutByIdStrictOp, kDbgThrowForce, 1, 2), obj, val, cache, id);
+  }
   void
-  emitPutByIdStrictLong(uint32_t obj, uint32_t val, uint8_t cache, uint32_t id);
+  emitPutByIdLooseLong(uint32_t obj, uint32_t val, uint8_t cache, uint32_t id) {
+    emitIn2Imm2(
+        packOpSpec(PutByIdLooseLongOp, kDbgThrowForce, 1, 4),
+        obj,
+        val,
+        cache,
+        id);
+  }
+  void emitPutByIdStrictLong(
+      uint32_t obj,
+      uint32_t val,
+      uint8_t cache,
+      uint32_t id) {
+    emitIn2Imm2(
+        packOpSpec(PutByIdStrictLongOp, kDbgThrowForce, 1, 4),
+        obj,
+        val,
+        cache,
+        id);
+  }
   void
-  emitTryPutByIdLoose(uint32_t obj, uint32_t val, uint8_t cache, uint16_t id);
+  emitTryPutByIdLoose(uint32_t obj, uint32_t val, uint8_t cache, uint16_t id) {
+    emitIn2Imm2(
+        packOpSpec(TryPutByIdLooseOp, kDbgThrowForce, 1, 2),
+        obj,
+        val,
+        cache,
+        id);
+  }
   void
-  emitTryPutByIdStrict(uint32_t obj, uint32_t val, uint8_t cache, uint16_t id);
+  emitTryPutByIdStrict(uint32_t obj, uint32_t val, uint8_t cache, uint16_t id) {
+    emitIn2Imm2(
+        packOpSpec(TryPutByIdStrictOp, kDbgThrowForce, 1, 2),
+        obj,
+        val,
+        cache,
+        id);
+  }
   void emitTryPutByIdLooseLong(
       uint32_t obj,
       uint32_t val,
       uint8_t cache,
-      uint32_t id);
+      uint32_t id) {
+    emitIn2Imm2(
+        packOpSpec(TryPutByIdLooseLongOp, kDbgThrowForce, 1, 4),
+        obj,
+        val,
+        cache,
+        id);
+  }
   void emitTryPutByIdStrictLong(
       uint32_t obj,
       uint32_t val,
       uint8_t cache,
-      uint32_t id);
+      uint32_t id) {
+    emitIn2Imm2(
+        packOpSpec(TryPutByIdStrictLongOp, kDbgThrowForce, 1, 4),
+        obj,
+        val,
+        cache,
+        id);
+  }
   void
-  emitDefineOwnById(uint32_t obj, uint32_t val, uint8_t cache, uint16_t id);
-  void
-  emitDefineOwnByIdLong(uint32_t obj, uint32_t val, uint8_t cache, uint32_t id);
-  void emitPutOwnBySlotIdx(uint32_t obj, uint32_t val, uint8_t slot);
-  void emitPutOwnBySlotIdxLong(uint32_t obj, uint32_t val, uint32_t slot);
-  void emitDefineOwnByIndex(uint32_t obj, uint32_t val, uint8_t idx);
-  void emitDefineOwnByIndexL(uint32_t obj, uint32_t val, uint32_t idx);
-  void emitDefineOwnInDenseArray(uint32_t arr, uint32_t val, uint8_t idx);
-  void emitDefineOwnInDenseArrayL(uint32_t arr, uint32_t val, uint16_t idx);
-  void emitPutByValLoose(uint32_t obj, uint32_t prop, uint32_t val);
-  void emitPutByValStrict(uint32_t obj, uint32_t prop, uint32_t val);
+  emitDefineOwnById(uint32_t obj, uint32_t val, uint8_t cache, uint16_t id) {
+    emitIn2Imm2(
+        packOpSpec(DefineOwnByIdOp, kDbgThrowForce, 1, 2), obj, val, cache, id);
+  }
+  void emitDefineOwnByIdLong(
+      uint32_t obj,
+      uint32_t val,
+      uint8_t cache,
+      uint32_t id) {
+    emitIn2Imm2(
+        packOpSpec(DefineOwnByIdLongOp, kDbgThrowForce, 1, 4),
+        obj,
+        val,
+        cache,
+        id);
+  }
+  void emitPutOwnBySlotIdx(uint32_t obj, uint32_t val, uint8_t slot) {
+    emitIn2Imm(
+        packOpSpec(PutOwnBySlotIdxOp, kDbgThrowForce, 1), obj, val, slot);
+  }
+  void emitPutOwnBySlotIdxLong(uint32_t obj, uint32_t val, uint32_t slot) {
+    emitIn2Imm(
+        packOpSpec(PutOwnBySlotIdxLongOp, kDbgThrowForce, 4), obj, val, slot);
+  }
+  void emitDefineOwnByIndex(uint32_t obj, uint32_t val, uint8_t idx) {
+    emitIn2Imm(
+        packOpSpec(DefineOwnByIndexOp, kDbgThrowForce, 1), obj, val, idx);
+  }
+  void emitDefineOwnByIndexL(uint32_t obj, uint32_t val, uint32_t idx) {
+    emitIn2Imm(
+        packOpSpec(DefineOwnByIndexLOp, kDbgThrowForce, 4), obj, val, idx);
+  }
+  void emitDefineOwnInDenseArray(uint32_t arr, uint32_t val, uint8_t idx) {
+    emitIn2Imm(
+        packOpSpec(DefineOwnInDenseArrayOp, kDbgThrowForce, 1), arr, val, idx);
+  }
+  void emitDefineOwnInDenseArrayL(uint32_t arr, uint32_t val, uint16_t idx) {
+    emitIn2Imm(
+        packOpSpec(DefineOwnInDenseArrayLOp, kDbgThrowForce, 2), arr, val, idx);
+  }
+  void emitPutByValLoose(uint32_t obj, uint32_t prop, uint32_t val) {
+    emitIn3(packOpSpec(PutByValLooseOp, kDbgThrowForce), obj, prop, val);
+  }
+  void emitPutByValStrict(uint32_t obj, uint32_t prop, uint32_t val) {
+    emitIn3(packOpSpec(PutByValStrictOp, kDbgThrowForce), obj, prop, val);
+  }
   void
   emitDefineOwnByVal(uint32_t obj, uint32_t val, uint32_t prop, uint8_t en);
   void emitDefineOwnGetterSetterByVal(
@@ -1557,8 +2023,19 @@ class DirectFuncEmitter {
       uint32_t prop,
       uint32_t getter,
       uint32_t setter,
-      uint8_t en);
-  void emitDelByVal(uint32_t dst, uint32_t obj, uint32_t prop, uint8_t strict);
+      uint8_t en) {
+    emitIn4Imm(
+        packOpSpec(DefineOwnGetterSetterByValOp, kDbgThrowForce, 1),
+        obj,
+        prop,
+        getter,
+        setter,
+        en);
+  }
+  void emitDelByVal(uint32_t dst, uint32_t obj, uint32_t prop, uint8_t strict) {
+    emitOut1In2Imm(
+        packOpSpec(DelByValOp, kDbgThrowForce, 1), dst, obj, prop, strict);
+  }
   void
   emitGetPNameList(uint32_t iter, uint32_t base, uint32_t idx, uint32_t size);
   void emitGetNextPName(
@@ -1570,13 +2047,42 @@ class DirectFuncEmitter {
   void emitIteratorBegin(uint32_t iter, uint32_t srcOrNext);
   void emitIteratorNext(uint32_t dst, uint32_t iter, uint32_t srcOrNext);
   void emitIteratorClose(uint32_t iter, uint8_t ignoreInner);
-  void emitGetArgumentsLength(uint32_t dst, uint32_t args);
+  void emitGetArgumentsLength(uint32_t dst, uint32_t args) {
+    assert(args <= UINT8_MAX && "canonical r_args must always be < 256");
+    emitOut1In1(packOpSpec(GetArgumentsLengthOp, kDbgThrowForce), dst, args);
+  }
   void
-  emitGetArgumentsPropByValStrict(uint32_t dst, uint32_t key, uint32_t args);
+  emitGetArgumentsPropByValStrict(uint32_t dst, uint32_t key, uint32_t args) {
+    assert(args <= UINT8_MAX && "canonical r_args must always be < 256");
+    assert(
+        (hitWideModeLimit_ || dst != args) &&
+        "GetArgumentsPropByVal dst must never alias r_args");
+    emitOut1In2(
+        packOpSpec(GetArgumentsPropByValStrictOp, kDbgThrowForce),
+        dst,
+        key,
+        args);
+  }
   void
-  emitGetArgumentsPropByValLoose(uint32_t dst, uint32_t key, uint32_t args);
-  void emitReifyArgumentsStrict(uint32_t args);
-  void emitReifyArgumentsLoose(uint32_t args);
+  emitGetArgumentsPropByValLoose(uint32_t dst, uint32_t key, uint32_t args) {
+    assert(args <= UINT8_MAX && "canonical r_args must always be < 256");
+    assert(
+        (hitWideModeLimit_ || dst != args) &&
+        "GetArgumentsPropByVal dst must never alias r_args");
+    emitOut1In2(
+        packOpSpec(GetArgumentsPropByValLooseOp, kDbgThrowForce),
+        dst,
+        key,
+        args);
+  }
+  void emitReifyArgumentsStrict(uint32_t args) {
+    assert(args <= UINT8_MAX && "canonical r_args must always be < 256");
+    emitIn1(packOpSpec(ReifyArgumentsStrictOp, kDbgNone), args);
+  }
+  void emitReifyArgumentsLoose(uint32_t args) {
+    assert(args <= UINT8_MAX && "canonical r_args must always be < 256");
+    emitIn1(packOpSpec(ReifyArgumentsLooseOp, kDbgNone), args);
+  }
   offset_t emitUIntSwitchImm(
       uint32_t discr,
       uint32_t tableOff,
@@ -1779,7 +2285,7 @@ class DirectFuncEmitter {
       SurroundingTry *targetTry,
       ControlFlowChange cfc,
       DirectLabel *continueTarget,
-      const std::function<void()> &emitTransfer);
+      llvh::function_ref<void()> emitTransfer);
 
   /// Emit optional default initialization (`if (val === undefined) val = init`)
   /// using JmpUndefined.

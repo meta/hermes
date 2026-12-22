@@ -48,180 +48,149 @@ inline void appendUnicodeToStorage(
   storage.append(buf, d);
 }
 
-/// Fast AST visitor verifying whether a SINGLE function's own body (stopping at
-/// nested FunctionLikeNode boundaries) uses only constructs supported by
-/// DirectBCGen. Nested unsupported functions route through per-function IR
-/// fallback without rejecting their enclosing Direct function.
-class DirectFunctionSupportChecker
-    : public ESTree::RecursionDepthTracker<DirectFunctionSupportChecker> {
+/// Verified ESTree node kinds with ZERO child `NodePtr`/`NodeList` fields in
+/// `include/hermes/AST/ESTree.def`. (`Identifier` has optional
+/// `_typeAnnotation` and is checked separately in `hasNoChildrenToVisit`.)
+constexpr DirectNodeKindMask kLeafNodeMask{
+    ESTree::NodeKind::Empty,
+    ESTree::NodeKind::Metadata,
+    ESTree::NodeKind::DebuggerStatement,
+    ESTree::NodeKind::EmptyStatement,
+    ESTree::NodeKind::NullLiteral,
+    ESTree::NodeKind::BooleanLiteral,
+    ESTree::NodeKind::StringLiteral,
+    ESTree::NodeKind::NumericLiteral,
+    ESTree::NodeKind::RegExpLiteral,
+    ESTree::NodeKind::BigIntLiteral,
+    ESTree::NodeKind::ThisExpression,
+    ESTree::NodeKind::Super,
+    ESTree::NodeKind::DirectiveLiteral,
+    ESTree::NodeKind::TemplateElement,
+#if HERMES_PARSE_JSX
+    ESTree::NodeKind::JSXIdentifier,
+    ESTree::NodeKind::JSXEmptyExpression,
+    ESTree::NodeKind::JSXStringLiteral,
+    ESTree::NodeKind::JSXText,
+    ESTree::NodeKind::JSXOpeningFragment,
+    ESTree::NodeKind::JSXClosingFragment,
+#endif
+};
+
+/// ESTree node kinds representing nested execution boundaries stopped at by
+/// `walkDirectExecutableAST` (all `FunctionLikeNode` subclasses plus class
+/// executable boundaries).
+constexpr DirectNodeKindMask kExecBoundaryMask{
+    ESTree::NodeKind::Program,
+    ESTree::NodeKind::FunctionExpression,
+    ESTree::NodeKind::ArrowFunctionExpression,
+    ESTree::NodeKind::FunctionDeclaration,
+#if HERMES_PARSE_FLOW
+    ESTree::NodeKind::ComponentDeclaration,
+    ESTree::NodeKind::HookDeclaration,
+#endif
+    ESTree::NodeKind::StaticBlock,
+    ESTree::NodeKind::ClassPrivateProperty,
+    ESTree::NodeKind::ClassProperty,
+    ESTree::NodeKind::MethodDefinition,
+};
+
+/// Default always-false stop flag when callers do not pass a `stopFlag`.
+constexpr bool kNeverStop = false;
+
+/// Single compiled ESTree visitor backing both `walkDirectESTree` and
+/// `walkDirectExecutableAST` so all of DirectBCGen instantiates only ONE
+/// `ESTree::RecursiveVisitorDispatch<DirectTreeWalker>`.
+class DirectTreeWalker
+    : public ESTree::RecursionDepthTracker<DirectTreeWalker> {
  public:
-  ESTree::FunctionLikeNode *rootFn{nullptr};
-  bool supported{true};
+  DirectNodeKindMask interestMask_;
+  DirectNodeKindMask hotMask_;
+  llvh::function_ref<bool(ESTree::Node *)> onEnter;
+  llvh::function_ref<void(ESTree::Node *)> onLeave;
+  llvh::function_ref<void(ESTree::Node *)> onDepthExceeded;
+  const bool *stopFlag_;
+  bool executableOnly;
 
-  explicit DirectFunctionSupportChecker(ESTree::FunctionLikeNode *rootFn)
-      : rootFn(rootFn) {}
+  DirectTreeWalker(
+      const DirectNodeKindMask &interestMask,
+      llvh::function_ref<bool(ESTree::Node *)> onEnter,
+      llvh::function_ref<void(ESTree::Node *)> onLeave,
+      llvh::function_ref<void(ESTree::Node *)> onDepthExceeded,
+      const bool *stopFlag,
+      bool executableOnly)
+      : interestMask_(interestMask),
+        hotMask_(
+            executableOnly ? (interestMask | kExecBoundaryMask) : interestMask),
+        onEnter(onEnter),
+        onLeave(onLeave),
+        onDepthExceeded(onDepthExceeded),
+        stopFlag_(stopFlag ? stopFlag : &kNeverStop),
+        executableOnly(executableOnly) {}
 
-  void recursionDepthExceeded(ESTree::Node *) {
-    supported = false;
+  void recursionDepthExceeded(ESTree::Node *n) {
+    if (onDepthExceeded)
+      onDepthExceeded(n);
+  }
+
+  static bool hasNoChildrenToVisit(ESTree::Node *node, uint32_t k) {
+    if (kLeafNodeMask.test(k))
+      return true;
+    if (k == static_cast<uint32_t>(ESTree::NodeKind::Identifier)) {
+      return llvh::cast<ESTree::IdentifierNode>(node)->_typeAnnotation ==
+          nullptr;
+    }
+    return false;
   }
 
   void visit(ESTree::Node *node) {
-    if (!supported)
+    if (LLVM_UNLIKELY(*stopFlag_))
       return;
-    switch (node->getKind()) {
-      case ESTree::NodeKind::Empty:
-      case ESTree::NodeKind::Program:
-      case ESTree::NodeKind::FunctionDeclaration:
-      case ESTree::NodeKind::FunctionExpression:
-      case ESTree::NodeKind::ArrowFunctionExpression:
-      case ESTree::NodeKind::EmptyStatement:
-      case ESTree::NodeKind::DebuggerStatement:
-      case ESTree::NodeKind::BlockStatement:
-      case ESTree::NodeKind::ExpressionStatement:
-      case ESTree::NodeKind::VariableDeclaration:
-      case ESTree::NodeKind::VariableDeclarator:
-      case ESTree::NodeKind::ReturnStatement:
-      case ESTree::NodeKind::IfStatement:
-      case ESTree::NodeKind::WhileStatement:
-      case ESTree::NodeKind::DoWhileStatement:
-      case ESTree::NodeKind::ForStatement:
-      case ESTree::NodeKind::ForInStatement:
-      case ESTree::NodeKind::ForOfStatement:
-      case ESTree::NodeKind::SwitchStatement:
-      case ESTree::NodeKind::SwitchCase:
-      case ESTree::NodeKind::LabeledStatement:
-      case ESTree::NodeKind::BreakStatement:
-      case ESTree::NodeKind::ContinueStatement:
-      case ESTree::NodeKind::TryStatement:
-      case ESTree::NodeKind::CatchClause:
-      case ESTree::NodeKind::ThrowStatement:
-      case ESTree::NodeKind::NullLiteral:
-      case ESTree::NodeKind::BooleanLiteral:
-      case ESTree::NodeKind::NumericLiteral:
-      case ESTree::NodeKind::StringLiteral:
-      case ESTree::NodeKind::RegExpLiteral:
-      case ESTree::NodeKind::BigIntLiteral:
-      case ESTree::NodeKind::Identifier:
-      case ESTree::NodeKind::ThisExpression:
-      case ESTree::NodeKind::MetaProperty:
-      case ESTree::NodeKind::UnaryExpression:
-      case ESTree::NodeKind::BinaryExpression:
-      case ESTree::NodeKind::LogicalExpression:
-      case ESTree::NodeKind::ConditionalExpression:
-      case ESTree::NodeKind::SequenceExpression:
-      case ESTree::NodeKind::MemberExpression:
-      case ESTree::NodeKind::OptionalMemberExpression:
-      case ESTree::NodeKind::OptionalCallExpression:
-      case ESTree::NodeKind::AssignmentExpression:
-      case ESTree::NodeKind::UpdateExpression:
-      case ESTree::NodeKind::CallExpression:
-      case ESTree::NodeKind::NewExpression:
-      case ESTree::NodeKind::ArrayExpression:
-      case ESTree::NodeKind::ObjectExpression:
-      case ESTree::NodeKind::Property:
-      case ESTree::NodeKind::SpreadElement:
-      case ESTree::NodeKind::TemplateLiteral:
-      case ESTree::NodeKind::TaggedTemplateExpression:
-      case ESTree::NodeKind::TemplateElement:
-      case ESTree::NodeKind::ArrayPattern:
-      case ESTree::NodeKind::ObjectPattern:
-      case ESTree::NodeKind::RestElement:
-      case ESTree::NodeKind::AssignmentPattern:
-      case ESTree::NodeKind::Directive:
-      case ESTree::NodeKind::DirectiveLiteral:
-      case ESTree::NodeKind::ClassDeclaration:
-      case ESTree::NodeKind::ClassExpression:
-      case ESTree::NodeKind::ClassBody:
-      case ESTree::NodeKind::ClassProperty:
-      case ESTree::NodeKind::ClassPrivateProperty:
-      case ESTree::NodeKind::MethodDefinition:
-      case ESTree::NodeKind::StaticBlock:
-      case ESTree::NodeKind::PrivateName:
-      case ESTree::NodeKind::Super:
-        break;
-      default:
-        supported = false;
+    const uint32_t k = static_cast<uint32_t>(node->getKind());
+    assert(k < DirectNodeKindMask::kNumKinds && "invalid ESTree::NodeKind");
+    if (!hotMask_.test(k)) {
+      if (!hasNoChildrenToVisit(node, k)) {
+        ESTree::visitESTreeChildren(*this, node);
+      }
+      return;
+    }
+    if (executableOnly) {
+      if (llvh::isa<ESTree::FunctionLikeNode>(node) ||
+          llvh::isa<ESTree::StaticBlockNode>(node) ||
+          llvh::isa<ESTree::ClassPrivatePropertyNode>(node)) {
+        if (interestMask_.test(k))
+          onEnter(node);
         return;
+      }
+      if (auto *prop = llvh::dyn_cast<ESTree::ClassPropertyNode>(node)) {
+        const bool interested = interestMask_.test(k);
+        if (!interested || onEnter(node)) {
+          if (prop->_computed && prop->_key) {
+            ESTree::visitESTreeNodeNoReplace(*this, prop->_key);
+          }
+          if (interested && onLeave)
+            onLeave(node);
+        }
+        return;
+      }
+      if (auto *md = llvh::dyn_cast<ESTree::MethodDefinitionNode>(node)) {
+        const bool interested = interestMask_.test(k);
+        if (!interested || onEnter(node)) {
+          if (md->_computed && md->_key) {
+            ESTree::visitESTreeNodeNoReplace(*this, md->_key);
+          }
+          if (interested && onLeave)
+            onLeave(node);
+        }
+        return;
+      }
     }
-    ESTree::visitESTreeChildren(*this, node);
-  }
-
-  void checkFunctionLike(ESTree::FunctionLikeNode *fn) {
-    if (!supported)
+    if (!onEnter(node))
       return;
-    // Stop at nested FunctionLikeNode boundaries: each nested function decides
-    // independently whether to emit Direct, build a lazy stub, or fall back to
-    // IR.
-    if (fn != rootFn)
-      return;
-    sema::FunctionInfo *info = fn->getSemInfo();
-    if (!info || info->hasDirectBCUnsupported || ESTree::isGenerator(fn) ||
-        ESTree::isAsync(fn)) {
-      supported = false;
-      return;
+    if (!hasNoChildrenToVisit(node, k)) {
+      ESTree::visitESTreeChildren(*this, node);
     }
-    if (auto *block = ESTree::getBlockStatement(fn);
-        block && block->isLazyFunctionBody) {
-      return;
-    }
-    ESTree::visitESTreeChildren(*this, fn);
-  }
-
-  void visit(ESTree::ProgramNode *n) {
-    checkFunctionLike(n);
-  }
-  void visit(ESTree::FunctionDeclarationNode *n) {
-    checkFunctionLike(n);
-  }
-  void visit(ESTree::FunctionExpressionNode *n) {
-    checkFunctionLike(n);
-  }
-  void visit(ESTree::ArrowFunctionExpressionNode *n) {
-    checkFunctionLike(n);
-  }
-
-  void visit(ESTree::ForOfStatementNode *n) {
-    if (!supported)
-      return;
-    if (n->_await) {
-      supported = false;
-      return;
-    }
-    ESTree::visitESTreeChildren(*this, n);
-  }
-
-  void visit(ESTree::VariableDeclarationNode *n) {
-    if (!supported)
-      return;
-    llvh::StringRef kind = n->_kind->str();
-    if (kind != "var" && kind != "let" && kind != "const") {
-      supported = false;
-      return;
-    }
-    ESTree::visitESTreeChildren(*this, n);
-  }
-
-  void visit(ESTree::UpdateExpressionNode *n) {
-    if (!supported)
-      return;
-    if (!llvh::isa<ESTree::IdentifierNode>(n->_argument) &&
-        !llvh::isa<ESTree::MemberExpressionNode>(n->_argument)) {
-      supported = false;
-      return;
-    }
-    ESTree::visitESTreeChildren(*this, n);
-  }
-
-  void visit(ESTree::MetaPropertyNode *n) {
-    if (!supported)
-      return;
-    auto *meta = llvh::dyn_cast<ESTree::IdentifierNode>(n->_meta);
-    auto *prop = llvh::dyn_cast<ESTree::IdentifierNode>(n->_property);
-    if (!meta || !prop || meta->_name->str() != "new" ||
-        prop->_name->str() != "target") {
-      supported = false;
-      return;
-    }
+    if (onLeave)
+      onLeave(node);
   }
 };
 
@@ -288,9 +257,9 @@ bool getDebugSourceLocation(
 /// Drain \p modCtx.worklist, emitting each eager Direct function or building
 /// each lazy stub and staging it into \p modCtx.tx.
 bool drainDirectWorklist(DirectModuleContext &modCtx) {
-  while (!modCtx.worklist.empty()) {
-    DirectPendingFunc pending = std::move(modCtx.worklist.front());
-    modCtx.worklist.pop_front();
+  while (modCtx.worklistHead < modCtx.worklist.size()) {
+    DirectPendingFunc pending =
+        std::move(modCtx.worklist[modCtx.worklistHead++]);
 
     std::unique_ptr<BytecodeFunction> bcFunc;
     if (pending.isLazyStub) {
@@ -474,6 +443,66 @@ void unwindOwnedBridgeScopes(
   }
 }
 
+/// Populate pending string storage metadata on \p bm and refresh its
+/// BCProviderFromSrc view if attached.
+void finalizeModuleStringsAndProvider(BytecodeModule &bm) {
+  StringLiteralTable &strings = bm.getStringLiteralTableMut();
+  uint32_t startIdx = strings.getStringTableView().size();
+  strings.populateStorage(StringLiteralTable::OptimizeMode::None);
+  bm.appendStringMetadataFromStringTable(startIdx);
+
+  if (BCProviderFromSrc *provider = bm.getBCProviderFromSrc()) {
+    provider->setBytecodeModuleRefs();
+  }
+}
+
+/// Allocate and initialize a fresh Direct-mode BytecodeModule for \p options.
+std::unique_ptr<BytecodeModule> createDirectBytecodeModule(
+    const BytecodeGenerationOptions &options) {
+  auto bm = std::make_unique<BytecodeModule>();
+  bm->setDirectMode(true);
+  bm->setSegmentID(0);
+  bm->getBytecodeOptionsMut().setStaticBuiltins(options.staticBuiltinsEnabled);
+  return bm;
+}
+
+/// Drain \p modCtx.worklist, compile any queued per-function IR fallbacks, and
+/// either commit or roll back \p modCtx.tx atomically.
+bool executeDirectBatch(
+    DirectModuleContext &modCtx,
+    const std::shared_ptr<Context> &context,
+    unsigned errorsBefore,
+    std::shared_ptr<Module> *inOutFallbackModule,
+    OptValue<uint32_t> lazyRootFuncID = llvh::None) {
+  std::shared_ptr<Module> usedFallbackMod{};
+  if (!drainDirectWorklist(modCtx) ||
+      context->getSourceErrorManager().getErrorCount() > errorsBefore ||
+      !compilePendingFallbacks(
+          modCtx.bm,
+          context,
+          modCtx.semCtx,
+          modCtx.scopeTable,
+          modCtx.options,
+          modCtx.debugIdCache,
+          modCtx.tx,
+          errorsBefore,
+          inOutFallbackModule,
+          usedFallbackMod,
+          lazyRootFuncID)) {
+    rollbackDirectBatchTransaction(modCtx.bm, usedFallbackMod.get(), modCtx.tx);
+    return false;
+  }
+
+  commitDirectBatchTransaction(
+      modCtx.bm,
+      *context,
+      modCtx.options,
+      modCtx.debugIdCache,
+      usedFallbackMod.get(),
+      modCtx.tx);
+  return true;
+}
+
 /// \return true if \p entry owns any LexicalScope whose parentFunction is a
 /// derived class constructor.
 bool isDerivedConstructorScopeEntry(const DirectScopeTable::ScopeEntry *entry) {
@@ -655,14 +684,7 @@ void commitDirectBatchTransaction(
     tx.stagedFunctionSources.clear();
   }
 
-  StringLiteralTable &strings = bm.getStringLiteralTableMut();
-  uint32_t startIdx = strings.getStringTableView().size();
-  strings.populateStorage(StringLiteralTable::OptimizeMode::None);
-  bm.appendStringMetadataFromStringTable(startIdx);
-
-  if (BCProviderFromSrc *provider = bm.getBCProviderFromSrc()) {
-    provider->setBytecodeModuleRefs();
-  }
+  finalizeModuleStringsAndProvider(bm);
 
   tx.pendingFallbacks.clear();
   tx.reservedFallbackFuncIDs.clear();
@@ -700,14 +722,7 @@ void rollbackDirectBatchTransaction(
     fallbackMod->resetForMoreCompilation();
   }
 
-  StringLiteralTable &strings = bm.getStringLiteralTableMut();
-  uint32_t startIdx = strings.getStringTableView().size();
-  strings.populateStorage(StringLiteralTable::OptimizeMode::None);
-  bm.appendStringMetadataFromStringTable(startIdx);
-
-  if (BCProviderFromSrc *provider = bm.getBCProviderFromSrc()) {
-    provider->setBytecodeModuleRefs();
-  }
+  finalizeModuleStringsAndProvider(bm);
 }
 
 VariableScope *buildDirectIRBridge(
@@ -898,18 +913,7 @@ DirectScopeTable::~DirectScopeTable() {
   // Erase bridged scopes from each owning Module's DirectBridgeCache using
   // {keyTable, scopeID} and unpin / destroy them in strict reverse creation
   // order (children before parents) while fallbackModule is still alive.
-  for (auto it = ownedBridgeScopes.rbegin(), e = ownedBridgeScopes.rend();
-       it != e;
-       ++it) {
-    const OwnedBridgeScope &entry = *it;
-    if (!entry.ownerMod || !entry.vs)
-      continue;
-    if (DirectBridgeCache *cache = entry.ownerMod->getDirectBridgeCache()) {
-      cache->eraseBridgedScope(entry.keyTable, entry.scopeID, entry.vs);
-    }
-    entry.ownerMod->unpinAndDestroyScopeIfUnused(entry.vs);
-  }
-  ownedBridgeScopes.clear();
+  unwindOwnedBridgeScopes(*this, 0);
 }
 
 void DirectModuleContext::initCachedIdents() {
@@ -1005,12 +1009,187 @@ void DirectModuleContext::recordFunctionSource(
   }
 }
 
+void walkDirectESTree(
+    ESTree::Node *root,
+    const DirectNodeKindMask &interestMask,
+    llvh::function_ref<bool(ESTree::Node *)> onEnter,
+    llvh::function_ref<void(ESTree::Node *)> onLeave,
+    llvh::function_ref<void(ESTree::Node *)> onDepthExceeded,
+    const bool *stopFlag) {
+  if (!root)
+    return;
+  DirectTreeWalker walker{
+      interestMask,
+      onEnter,
+      onLeave,
+      onDepthExceeded,
+      stopFlag,
+      /* executableOnly */ false};
+  ESTree::visitESTreeNodeNoReplace(walker, root);
+}
+
+void walkDirectExecutableAST(
+    ESTree::Node *root,
+    const DirectNodeKindMask &interestMask,
+    llvh::function_ref<bool(ESTree::Node *)> onEnter,
+    llvh::function_ref<void(ESTree::Node *)> onLeave,
+    llvh::function_ref<void(ESTree::Node *)> onDepthExceeded,
+    const bool *stopFlag) {
+  if (!root)
+    return;
+  DirectTreeWalker walker{
+      interestMask,
+      onEnter,
+      onLeave,
+      onDepthExceeded,
+      stopFlag,
+      /* executableOnly */ true};
+  ESTree::visitESTreeNodeNoReplace(walker, root);
+}
+
 bool isDirectBCFunctionSupported(ESTree::FunctionLikeNode *funcNode) {
   if (!funcNode)
     return false;
-  DirectFunctionSupportChecker checker{funcNode};
-  ESTree::visitESTreeNodeNoReplace(checker, funcNode);
-  return checker.supported;
+  static constexpr DirectNodeKindMask kUnconditionallySupportedMask{
+      ESTree::NodeKind::Empty,
+      ESTree::NodeKind::EmptyStatement,
+      ESTree::NodeKind::DebuggerStatement,
+      ESTree::NodeKind::BlockStatement,
+      ESTree::NodeKind::ExpressionStatement,
+      ESTree::NodeKind::VariableDeclarator,
+      ESTree::NodeKind::ReturnStatement,
+      ESTree::NodeKind::IfStatement,
+      ESTree::NodeKind::WhileStatement,
+      ESTree::NodeKind::DoWhileStatement,
+      ESTree::NodeKind::ForStatement,
+      ESTree::NodeKind::ForInStatement,
+      ESTree::NodeKind::SwitchStatement,
+      ESTree::NodeKind::SwitchCase,
+      ESTree::NodeKind::LabeledStatement,
+      ESTree::NodeKind::BreakStatement,
+      ESTree::NodeKind::ContinueStatement,
+      ESTree::NodeKind::TryStatement,
+      ESTree::NodeKind::CatchClause,
+      ESTree::NodeKind::ThrowStatement,
+      ESTree::NodeKind::NullLiteral,
+      ESTree::NodeKind::BooleanLiteral,
+      ESTree::NodeKind::NumericLiteral,
+      ESTree::NodeKind::StringLiteral,
+      ESTree::NodeKind::RegExpLiteral,
+      ESTree::NodeKind::BigIntLiteral,
+      ESTree::NodeKind::Identifier,
+      ESTree::NodeKind::ThisExpression,
+      ESTree::NodeKind::UnaryExpression,
+      ESTree::NodeKind::BinaryExpression,
+      ESTree::NodeKind::LogicalExpression,
+      ESTree::NodeKind::ConditionalExpression,
+      ESTree::NodeKind::SequenceExpression,
+      ESTree::NodeKind::MemberExpression,
+      ESTree::NodeKind::OptionalMemberExpression,
+      ESTree::NodeKind::OptionalCallExpression,
+      ESTree::NodeKind::AssignmentExpression,
+      ESTree::NodeKind::CallExpression,
+      ESTree::NodeKind::NewExpression,
+      ESTree::NodeKind::ArrayExpression,
+      ESTree::NodeKind::ObjectExpression,
+      ESTree::NodeKind::Property,
+      ESTree::NodeKind::SpreadElement,
+      ESTree::NodeKind::TemplateLiteral,
+      ESTree::NodeKind::TaggedTemplateExpression,
+      ESTree::NodeKind::TemplateElement,
+      ESTree::NodeKind::ArrayPattern,
+      ESTree::NodeKind::ObjectPattern,
+      ESTree::NodeKind::RestElement,
+      ESTree::NodeKind::AssignmentPattern,
+      ESTree::NodeKind::Directive,
+      ESTree::NodeKind::DirectiveLiteral,
+      ESTree::NodeKind::ClassDeclaration,
+      ESTree::NodeKind::ClassExpression,
+      ESTree::NodeKind::ClassBody,
+      ESTree::NodeKind::ClassProperty,
+      ESTree::NodeKind::ClassPrivateProperty,
+      ESTree::NodeKind::MethodDefinition,
+      ESTree::NodeKind::StaticBlock,
+      ESTree::NodeKind::PrivateName,
+      ESTree::NodeKind::Super,
+  };
+  static constexpr DirectNodeKindMask kInterestMask =
+      ~kUnconditionallySupportedMask;
+
+  bool unsupported = false;
+  walkDirectESTree(
+      funcNode,
+      kInterestMask,
+      [&](ESTree::Node *node) -> bool {
+        if (unsupported)
+          return false;
+        switch (node->getKind()) {
+          case ESTree::NodeKind::Program:
+          case ESTree::NodeKind::FunctionDeclaration:
+          case ESTree::NodeKind::FunctionExpression:
+          case ESTree::NodeKind::ArrowFunctionExpression: {
+            auto *fn = llvh::cast<ESTree::FunctionLikeNode>(node);
+            // Stop at nested FunctionLikeNode boundaries: each nested function
+            // decides independently whether to emit Direct, build a lazy stub,
+            // or fall back to IR.
+            if (fn != funcNode)
+              return false;
+            sema::FunctionInfo *info = fn->getSemInfo();
+            if (!info || info->hasDirectBCUnsupported ||
+                ESTree::isGenerator(fn) || ESTree::isAsync(fn)) {
+              unsupported = true;
+              return false;
+            }
+            if (auto *block = ESTree::getBlockStatement(fn);
+                block && block->isLazyFunctionBody) {
+              return false;
+            }
+            return true;
+          }
+          case ESTree::NodeKind::ForOfStatement:
+            if (llvh::cast<ESTree::ForOfStatementNode>(node)->_await) {
+              unsupported = true;
+              return false;
+            }
+            return true;
+          case ESTree::NodeKind::VariableDeclaration: {
+            llvh::StringRef kind =
+                llvh::cast<ESTree::VariableDeclarationNode>(node)->_kind->str();
+            if (kind != "var" && kind != "let" && kind != "const") {
+              unsupported = true;
+              return false;
+            }
+            return true;
+          }
+          case ESTree::NodeKind::UpdateExpression: {
+            ESTree::Node *arg =
+                llvh::cast<ESTree::UpdateExpressionNode>(node)->_argument;
+            if (!llvh::isa<ESTree::IdentifierNode>(arg) &&
+                !llvh::isa<ESTree::MemberExpressionNode>(arg)) {
+              unsupported = true;
+              return false;
+            }
+            return true;
+          }
+          case ESTree::NodeKind::MetaProperty: {
+            auto *n = llvh::cast<ESTree::MetaPropertyNode>(node);
+            auto *meta = llvh::dyn_cast<ESTree::IdentifierNode>(n->_meta);
+            auto *prop = llvh::dyn_cast<ESTree::IdentifierNode>(n->_property);
+            if (!meta || !prop || meta->_name->str() != "new" ||
+                prop->_name->str() != "target") {
+              unsupported = true;
+            }
+            return false;
+          }
+          default:
+            unsupported = true;
+            return false;
+        }
+      },
+      /* onLeave */ {},
+      /* onDepthExceeded */ [&](ESTree::Node *) { unsupported = true; },
+      &unsupported);
+  return !unsupported;
 }
 
 std::unique_ptr<BytecodeModule> generateBytecodeModuleDirect(
@@ -1024,11 +1203,7 @@ std::unique_ptr<BytecodeModule> generateBytecodeModuleDirect(
   assert(context && "Context must not be null");
   assert(program && "ProgramNode must not be null");
 
-  auto bm = std::make_unique<BytecodeModule>();
-  bm->setDirectMode(true);
-  bm->setSegmentID(0);
-  bm->getBytecodeOptionsMut().setStaticBuiltins(options.staticBuiltinsEnabled);
-
+  auto bm = createDirectBytecodeModule(options);
   auto scopeTable = std::make_shared<DirectScopeTable>();
 
   DirectBatchTransaction tx{};
@@ -1054,26 +1229,10 @@ std::unique_ptr<BytecodeModule> generateBytecodeModuleDirect(
   uint32_t globalFuncID = modCtx.reserveChildFunction(std::move(root));
   bm->setGlobalFunctionIndex(globalFuncID);
 
-  std::shared_ptr<Module> usedFallbackMod{};
-  if (!drainDirectWorklist(modCtx) ||
-      context->getSourceErrorManager().getErrorCount() > errorsBefore ||
-      !compilePendingFallbacks(
-          *bm,
-          context,
-          semCtx,
-          *scopeTable,
-          options,
-          debugIdCache,
-          tx,
-          errorsBefore,
-          outFallbackModule,
-          usedFallbackMod)) {
-    rollbackDirectBatchTransaction(*bm, usedFallbackMod.get(), tx);
+  if (!executeDirectBatch(modCtx, context, errorsBefore, outFallbackModule)) {
     return nullptr;
   }
 
-  commitDirectBatchTransaction(
-      *bm, *context, options, debugIdCache, usedFallbackMod.get(), tx);
   semCtx.setDirectScopeTable(std::move(scopeTable));
   return bm;
 }
@@ -1139,29 +1298,13 @@ bool generateBytecodeFunctionLazyDirect(
     modCtx.worklist.push_back(std::move(root));
   }
 
-  std::shared_ptr<Module> usedFallbackMod{};
-  if (!drainDirectWorklist(modCtx) ||
-      context->getSourceErrorManager().getErrorCount() > errorsBefore ||
-      !compilePendingFallbacks(
-          bm,
-          context,
-          semCtx,
-          *scopeTable,
-          options,
-          debugIdCache,
-          tx,
-          errorsBefore,
-          inOutFallbackModule,
-          usedFallbackMod,
-          lazyFuncID)) {
-    rollbackDirectBatchTransaction(bm, usedFallbackMod.get(), tx);
+  if (!executeDirectBatch(
+          modCtx, context, errorsBefore, inOutFallbackModule, lazyFuncID)) {
     unwindOwnedBridgeScopes(*scopeTable, ownedBridgesBefore);
     rollbackScopeTableEntries(*scopeTable, scopesBefore);
     return false;
   }
 
-  commitDirectBatchTransaction(
-      bm, *context, options, debugIdCache, usedFallbackMod.get(), tx);
   return true;
 }
 
@@ -1195,11 +1338,7 @@ std::unique_ptr<BytecodeModule> generateBytecodeModuleForEvalDirect(
     return nullptr;
   }
 
-  auto bm = std::make_unique<BytecodeModule>();
-  bm->setDirectMode(true);
-  bm->setSegmentID(0);
-  bm->getBytecodeOptionsMut().setStaticBuiltins(options.staticBuiltinsEnabled);
-
+  auto bm = createDirectBytecodeModule(options);
   auto evalScopeTable = std::make_shared<DirectScopeTable>();
 
   DirectBatchTransaction tx{};
@@ -1228,26 +1367,10 @@ std::unique_ptr<BytecodeModule> generateBytecodeModuleForEvalDirect(
   // Always allocate a standalone evalMod owned solely by evalScopeTable and
   // the eval BCProviderFromSrc (never reusing an ancestor Module).
   std::shared_ptr<Module> evalStandaloneMod{};
-  std::shared_ptr<Module> usedFallbackMod{};
-  if (!drainDirectWorklist(modCtx) ||
-      context->getSourceErrorManager().getErrorCount() > errorsBefore ||
-      !compilePendingFallbacks(
-          *bm,
-          context,
-          evalSemCtx,
-          *evalScopeTable,
-          options,
-          debugIdCache,
-          tx,
-          errorsBefore,
-          &evalStandaloneMod,
-          usedFallbackMod)) {
-    rollbackDirectBatchTransaction(*bm, usedFallbackMod.get(), tx);
+  if (!executeDirectBatch(modCtx, context, errorsBefore, &evalStandaloneMod)) {
     return nullptr;
   }
 
-  commitDirectBatchTransaction(
-      *bm, *context, options, debugIdCache, usedFallbackMod.get(), tx);
   if (outFallbackModule) {
     *outFallbackModule = std::move(evalStandaloneMod);
   }

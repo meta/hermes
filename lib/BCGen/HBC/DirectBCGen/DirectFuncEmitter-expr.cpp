@@ -7,7 +7,6 @@
 
 #include "DirectFuncEmitter.h"
 
-#include "hermes/AST/RecursiveVisitor.h"
 #include "hermes/Support/BigIntSupport.h"
 #include "hermes/Support/Conversions.h"
 #include "hermes/Support/UTF8.h"
@@ -22,47 +21,6 @@ namespace hermes {
 namespace hbc {
 
 namespace {
-
-/// Visitor checking whether evaluating an expression subtree may assign to or
-/// update any local variable in the current function (stops at nested
-/// execution boundaries, because nested functions/static blocks/field values
-/// cannot mutate an uncaptured local).
-class MutationCheckVisitor
-    : public DirectExecutableASTVisitor<MutationCheckVisitor> {
- public:
-  using DirectExecutableASTVisitor<MutationCheckVisitor>::visit;
-  bool mayMutate{false};
-
-  void recursionDepthExceeded(ESTree::Node *) {
-    mayMutate = true;
-  }
-
-  void visit(ESTree::Node *node) {
-    if (mayMutate)
-      return;
-    ESTree::visitESTreeChildren(*this, node);
-  }
-
-  void visit(ESTree::AssignmentExpressionNode *) {
-    mayMutate = true;
-  }
-
-  void visit(ESTree::UpdateExpressionNode *) {
-    mayMutate = true;
-  }
-
-  void visit(ESTree::CallExpressionNode *call) {
-    if (mayMutate)
-      return;
-    if (auto *id = llvh::dyn_cast<ESTree::IdentifierNode>(call->_callee)) {
-      if (id->_name->str() == "eval") {
-        mayMutate = true;
-        return;
-      }
-    }
-    ESTree::visitESTreeChildren(*this, call);
-  }
-};
 
 /// \return true if \p val is an integer representable as uint8_t (for
 /// GetByIndex).
@@ -181,9 +139,56 @@ DirectLiteralElem makeObjectKeyElem(
 bool DirectFuncEmitter::exprMayMutateLocals(const ESTree::Node *node) {
   if (!node)
     return false;
-  MutationCheckVisitor visitor;
-  ESTree::visitESTreeNodeNoReplace(visitor, const_cast<ESTree::Node *>(node));
-  return visitor.mayMutate;
+  static constexpr DirectNodeKindMask kTrivialPureMask{
+      ESTree::NodeKind::Empty,
+      ESTree::NodeKind::Identifier,
+      ESTree::NodeKind::NullLiteral,
+      ESTree::NodeKind::BooleanLiteral,
+      ESTree::NodeKind::NumericLiteral,
+      ESTree::NodeKind::StringLiteral,
+      ESTree::NodeKind::RegExpLiteral,
+      ESTree::NodeKind::BigIntLiteral,
+      ESTree::NodeKind::ThisExpression,
+      ESTree::NodeKind::Super,
+      ESTree::NodeKind::MetaProperty,
+      ESTree::NodeKind::FunctionExpression,
+      ESTree::NodeKind::ArrowFunctionExpression,
+  };
+  if (kTrivialPureMask.test(node->getKind()))
+    return false;
+
+  static constexpr DirectNodeKindMask kMutationInterestMask{
+      ESTree::NodeKind::AssignmentExpression,
+      ESTree::NodeKind::UpdateExpression,
+      ESTree::NodeKind::CallExpression,
+  };
+  bool mayMutate = false;
+  walkDirectExecutableAST(
+      const_cast<ESTree::Node *>(node),
+      kMutationInterestMask,
+      [&](ESTree::Node *n) -> bool {
+        if (mayMutate)
+          return false;
+        if (llvh::isa<ESTree::AssignmentExpressionNode>(n) ||
+            llvh::isa<ESTree::UpdateExpressionNode>(n)) {
+          mayMutate = true;
+          return false;
+        }
+        if (auto *call = llvh::dyn_cast<ESTree::CallExpressionNode>(n)) {
+          if (auto *id =
+                  llvh::dyn_cast<ESTree::IdentifierNode>(call->_callee)) {
+            if (id->_name->str() == "eval") {
+              mayMutate = true;
+              return false;
+            }
+          }
+        }
+        return true;
+      },
+      /* onLeave */ {},
+      /* onDepthExceeded */ [&](ESTree::Node *) { mayMutate = true; },
+      &mayMutate);
+  return mayMutate;
 }
 
 void DirectFuncEmitter::genExprVoid(ESTree::Node *node) {
@@ -967,55 +972,92 @@ void DirectFuncEmitter::emitBinaryOp(
     uint32_t dst,
     uint32_t lhs,
     uint32_t rhs) {
-  if (op == "+") {
-    emitAdd(dst, lhs, rhs);
-  } else if (op == "-") {
-    emitSub(dst, lhs, rhs);
-  } else if (op == "*") {
-    emitMul(dst, lhs, rhs);
-  } else if (op == "/") {
-    emitDiv(dst, lhs, rhs);
-  } else if (op == "%") {
-    emitMod(dst, lhs, rhs);
-  } else if (op == "**") {
-    uint32_t args[2] = {lhs, rhs};
-    emitBuiltinCall(
-        dst, BuiltinMethod::HermesBuiltin_exponentiationOperator, args);
-  } else if (op == "<<") {
-    emitLShift(dst, lhs, rhs);
-  } else if (op == ">>") {
-    emitRShift(dst, lhs, rhs);
-  } else if (op == ">>>") {
-    emitURshift(dst, lhs, rhs);
-  } else if (op == "&") {
-    emitBitAnd(dst, lhs, rhs);
-  } else if (op == "|") {
-    emitBitOr(dst, lhs, rhs);
-  } else if (op == "^") {
-    emitBitXor(dst, lhs, rhs);
-  } else if (op == "==") {
-    emitEq(dst, lhs, rhs);
-  } else if (op == "!=") {
-    emitNeq(dst, lhs, rhs);
-  } else if (op == "===") {
-    emitStrictEq(dst, lhs, rhs);
-  } else if (op == "!==") {
-    emitStrictNeq(dst, lhs, rhs);
-  } else if (op == "<") {
-    emitLess(dst, lhs, rhs);
-  } else if (op == "<=") {
-    emitLessEq(dst, lhs, rhs);
-  } else if (op == ">") {
-    emitGreater(dst, lhs, rhs);
-  } else if (op == ">=") {
-    emitGreaterEq(dst, lhs, rhs);
-  } else if (op == "in") {
-    emitIsIn(dst, lhs, rhs);
-  } else if (op == "instanceof") {
-    emitInstanceOf(dst, lhs, rhs);
-  } else {
-    llvm_unreachable("Unknown binary operator");
+  assert(!op.empty() && "Empty binary operator");
+  uint32_t spec = UINT32_MAX;
+  switch (op[0]) {
+    case '+':
+      assert(op == "+");
+      spec = packOpSpec(AddOp, kDbgThrowForce);
+      break;
+    case '-':
+      assert(op == "-");
+      spec = packOpSpec(SubOp, kDbgThrowForce);
+      break;
+    case '*':
+      if (op.size() == 2) {
+        assert(op == "**");
+        uint32_t args[2] = {lhs, rhs};
+        emitBuiltinCall(
+            dst, BuiltinMethod::HermesBuiltin_exponentiationOperator, args);
+        return;
+      }
+      assert(op == "*");
+      spec = packOpSpec(MulOp, kDbgThrowForce);
+      break;
+    case '/':
+      assert(op == "/");
+      spec = packOpSpec(DivOp, kDbgThrowForce);
+      break;
+    case '%':
+      assert(op == "%");
+      spec = packOpSpec(ModOp, kDbgThrowForce);
+      break;
+    case '&':
+      assert(op == "&");
+      spec = packOpSpec(BitAndOp, kDbgThrowForce);
+      break;
+    case '|':
+      assert(op == "|");
+      spec = packOpSpec(BitOrOp, kDbgThrowForce);
+      break;
+    case '^':
+      assert(op == "^");
+      spec = packOpSpec(BitXorOp, kDbgThrowForce);
+      break;
+    case '<':
+      if (op.size() == 1) {
+        spec = packOpSpec(LessOp, kDbgThrowForce);
+      } else if (op[1] == '=') {
+        assert(op == "<=");
+        spec = packOpSpec(LessEqOp, kDbgThrowForce);
+      } else {
+        assert(op == "<<");
+        spec = packOpSpec(LShiftOp, kDbgThrowForce);
+      }
+      break;
+    case '>':
+      if (op.size() == 1) {
+        spec = packOpSpec(GreaterOp, kDbgThrowForce);
+      } else if (op[1] == '=') {
+        assert(op == ">=");
+        spec = packOpSpec(GreaterEqOp, kDbgThrowForce);
+      } else if (op.size() == 2) {
+        assert(op == ">>");
+        spec = packOpSpec(RShiftOp, kDbgThrowForce);
+      } else {
+        assert(op == ">>>");
+        spec = packOpSpec(URshiftOp, kDbgThrowForce);
+      }
+      break;
+    case '=':
+      assert(op == "==" || op == "===");
+      spec = (op.size() == 3) ? packOpSpec(StrictEqOp, kDbgNone)
+                              : packOpSpec(EqOp, kDbgThrowForce);
+      break;
+    case '!':
+      assert(op == "!=" || op == "!==");
+      spec = (op.size() == 3) ? packOpSpec(StrictNeqOp, kDbgNone)
+                              : packOpSpec(NeqOp, kDbgThrowForce);
+      break;
+    case 'i':
+      assert(op == "in" || op == "instanceof");
+      spec = (op.size() == 2) ? packOpSpec(IsInOp, kDbgThrowForce)
+                              : packOpSpec(InstanceOfOp, kDbgThrowForce);
+      break;
+    default:
+      llvm_unreachable("Unknown binary operator");
   }
+  emitOut1In2(spec, dst, lhs, rhs);
 }
 
 ExprVal DirectFuncEmitter::genBinaryExpr(
@@ -1115,7 +1157,12 @@ ExprVal DirectFuncEmitter::genBinaryExpr(
         outIsTemp = true;
       }
 
-      emitBinaryOp(cur->_operator->str(), outReg, lhsReg, rhsReg);
+      emitOut1In2(
+          cur->_operator == kw_.identPlus ? packOpSpec(AddOp, kDbgThrowForce)
+                                          : packOpSpec(SubOp, kDbgThrowForce),
+          outReg,
+          lhsReg,
+          rhsReg);
 
       if (rhsIsTemp)
         freeTemp(rhsReg);
