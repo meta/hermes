@@ -13,12 +13,16 @@
 #include <memory>
 
 #include "hermes/BCGen/HBC/BCProviderFromSrc.h"
+#include "hermes/BCGen/HBC/BytecodeStream.h"
 #include "hermes/BCGen/HBC/DebugInfo.h"
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
 #include "hermes/BCGen/HBC/DirectBCGen.h"
 #include "hermes/BCGen/HBC/DirectMeta.h"
+#endif
 #include "hermes/BCGen/HBC/HBC.h"
 #include "hermes/BCGen/HBC/SimpleBytecodeBuilder.h"
 #include "hermes/Inst/Inst.h"
+#include "hermes/Inst/InstDecode.h"
 #include "hermes/Support/MemoryBuffer.h"
 #include "hermes/VM/Callable.h"
 #include "hermes/VM/CodeBlock.h"
@@ -28,6 +32,7 @@
 #include "hermes/VM/RuntimeModule.h"
 
 #include <llvh/ADT/ScopeExit.h>
+#include <llvh/Support/raw_ostream.h>
 
 using namespace facebook::hermes;
 using namespace facebook::hermes::debugger;
@@ -741,6 +746,7 @@ struct CallbackEventObserver : public debugger::EventObserver {
   }
 };
 
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
 /// Create a HermesRuntime configured with DirectBCGen enabled.
 std::unique_ptr<HermesRuntime> makeDirectDebugRuntime(
     bool enableTDZ = false,
@@ -754,8 +760,11 @@ std::unique_ptr<HermesRuntime> makeDirectDebugRuntime(
               hermes::vm::CompilationMode::ForceEagerCompilation)
           .build());
 }
+#endif
 
 } // namespace
+
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
 
 TEST(DirectDebuggerTest, EagerBreakpointsTransientSourceAndEvalSourceURL) {
   auto rt = makeDirectDebugRuntime();
@@ -3102,6 +3111,112 @@ TEST(DirectDebuggerTest, StepOverJmpTypeOfIs) {
   const std::vector<PauseReason> expectedReasons{
       PauseReason::Breakpoint, PauseReason::StepFinish};
   const std::vector<uint32_t> expectedLines{2u, 5u};
+  EXPECT_EQ(reasons, expectedReasons);
+  EXPECT_EQ(lines, expectedLines);
+}
+
+#endif // HERMES_ENABLE_DIRECT_BCGEN
+
+TEST_F(DebuggerAPITest, StepOverJmpTypeOfIsOptimized) {
+  eval("function sink(v) { return v; }");
+
+  const std::string src =
+      "function testJmpTypeOfIsOpt(x) {\n" // line 1
+      "  var y = 0;\n" // line 2
+      "  if (typeof x === \"number\") {\n" // line 3
+      "    y = 1;\n" // line 4
+      "  } else {\n" // line 5
+      "    y = 2;\n" // line 6
+      "  }\n" // line 7
+      "  sink(y);\n" // line 8
+      "  return y;\n" // line 9
+      "}\n"; // line 10
+
+  hermes::hbc::CompileFlags flags{};
+  flags.debug = true;
+  flags.format = hermes::EmitBundle;
+
+  hermes::BytecodeGenerationOptions opts{hermes::EmitBundle};
+  opts.optimizationEnabled = true;
+
+  auto [bcProvider, err] = hermes::hbc::createBCProviderFromSrc(
+      std::make_unique<hermes::Buffer>(
+          reinterpret_cast<const uint8_t *>(src.data()), src.size()),
+      "jmp_typeof_is_opt.js",
+      "",
+      flags,
+      "global",
+      nullptr,
+      nullptr,
+      hermes::hbc::fullOptimizationPipeline,
+      opts);
+  ASSERT_NE(bcProvider, nullptr) << err;
+  auto *bm = bcProvider->getBytecodeModule();
+  ASSERT_NE(bm, nullptr);
+
+  // Verify the IR optimizer + HBC ISel actually emitted OpCode::JmpTypeOfIs
+  // in testJmpTypeOfIsOpt so stepping over line 3 exercises
+  // Debugger::findJumpTarget's OpCode::JmpTypeOfIs branch even when
+  // HERMES_ENABLE_DIRECT_BCGEN is OFF.
+  bool foundJmpTypeOfIs = false;
+  for (uint32_t i = 0, e = bm->getNumFunctions(); i < e; ++i) {
+    auto opcodes = bm->getFunction(i).getOpcodeArray();
+    for (size_t off = 0; off < opcodes.size();) {
+      const auto *ip =
+          reinterpret_cast<const hermes::inst::Inst *>(&opcodes[off]);
+      if (ip->opCode == hermes::inst::OpCode::JmpTypeOfIs) {
+        foundJmpTypeOfIs = true;
+        break;
+      }
+      off += hermes::inst::getInstSize(ip->opCode);
+    }
+    if (foundJmpTypeOfIs)
+      break;
+  }
+  ASSERT_TRUE(foundJmpTypeOfIs);
+
+  std::string bytecode;
+  llvh::raw_string_ostream bcStream{bytecode};
+  hermes::hbc::serializeBytecodeModule(*bm, {}, bcStream, opts);
+  bcStream.flush();
+
+  rt->evaluateJavaScript(
+      std::make_shared<facebook::jsi::StringBuffer>(std::move(bytecode)),
+      "jmp_typeof_is_opt.js");
+
+  SourceLocation bpLoc;
+  bpLoc.fileName = "jmp_typeof_is_opt.js";
+  bpLoc.line = 3; // `if (typeof x === "number")` -> JmpTypeOfIs
+  BreakpointID bpId = rt->getDebugger().setBreakpoint(bpLoc);
+  ASSERT_NE(bpId, kInvalidBreakpoint);
+  ASSERT_TRUE(rt->getDebugger().getBreakpointInfo(bpId).resolved);
+
+  std::vector<PauseReason> reasons;
+  std::vector<uint32_t> lines;
+  CallbackEventObserver obs([&](Debugger &dbg) {
+    const auto &state = dbg.getProgramState();
+    reasons.push_back(state.getPauseReason());
+    uint32_t line = state.getStackTrace().callFrameForIndex(0).location.line;
+    lines.push_back(line);
+    if (line < 8) {
+      return Command::step(StepMode::Over);
+    }
+    return Command::continueExecution();
+  });
+  rt->getDebugger().setEventObserver(&obs);
+  auto restoreObserver = llvh::make_scope_exit(
+      [&]() { rt->getDebugger().setEventObserver(nullptr); });
+
+  // Pass a number so JmpTypeOfIs takes the jump directly to line 8 (`sink(y)`).
+  double res = rt->global()
+                   .getPropertyAsFunction(*rt, "testJmpTypeOfIsOpt")
+                   .call(*rt, 42)
+                   .asNumber();
+  EXPECT_EQ(res, 1.0);
+
+  const std::vector<PauseReason> expectedReasons{
+      PauseReason::Breakpoint, PauseReason::StepFinish};
+  const std::vector<uint32_t> expectedLines{3u, 8u};
   EXPECT_EQ(reasons, expectedReasons);
   EXPECT_EQ(lines, expectedLines);
 }

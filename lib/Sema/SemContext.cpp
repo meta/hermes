@@ -33,11 +33,13 @@ FunctionInfo::FunctionInfo(
       containsArrowFunctionsUsingArguments(
           function->containsArrowFunctionsUsingArguments),
       mayReachImplicitReturn(function->mayReachImplicitReturn),
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
       hasLazyChildren(function->hasLazyChildren),
       hasDirectBCUnsupported(function->hasDirectBCUnsupported),
       usesThis(function->usesThis),
       usesSuper(function->usesSuper),
       maxLoopDepth(function->maxLoopDepth),
+#endif
       numLabels(function->numLabels) {
   assert(
       function->imports.empty() &&
@@ -53,8 +55,12 @@ LexicalScope::LexicalScope(
       parentFunction(parentFunction),
       parentScope(parentScope),
       hoistedFunctions(),
-      localEval(scope->localEval),
-      hasCapturedDecl(scope->hasCapturedDecl) {
+      localEval(scope->localEval)
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
+      ,
+      hasCapturedDecl(scope->hasCapturedDecl)
+#endif
+{
   for (Decl *decl : scope->decls) {
     semCtx.cloneDeclIntoScope(decl, this);
   }

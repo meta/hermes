@@ -6,7 +6,6 @@
 set(BCSources
   BytecodeFileFormatTest.cpp
   BytecodeFormConverterTest.cpp
-  DirectInfraTest.cpp
   RATest.cpp
   SupportTest.cpp
   StringKindTest.cpp
@@ -14,6 +13,10 @@ set(BCSources
   HBC.cpp
   DebugInfo.cpp
   )
+
+if(HERMES_ENABLE_DIRECT_BCGEN)
+  list(APPEND BCSources DirectInfraTest.cpp)
+endif()
 
 add_hermes_unittest(HermesBCGenTests
   ${BCSources}

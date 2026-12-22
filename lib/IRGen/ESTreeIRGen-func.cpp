@@ -1072,6 +1072,7 @@ void ESTreeIRGen::emitScopeDeclarations(sema::LexicalScope *scope) {
 }
 
 void ESTreeIRGen::emitLazyGlobalDeclarations(sema::LexicalScope *globalScope) {
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
   if (DirectBridgeCache *cache = Mod->getDirectBridgeCache()) {
     // Populate Mod's destination-owned globalProps without mutating shared
     // decl->customData and preserving declaredness for Direct-declared globals.
@@ -1084,6 +1085,7 @@ void ESTreeIRGen::emitLazyGlobalDeclarations(sema::LexicalScope *globalScope) {
     }
     return;
   }
+#endif
 
   // Iterate in reverse order because we want to emit the most recently declared
   // global vars.

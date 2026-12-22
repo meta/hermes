@@ -114,12 +114,14 @@ class StringLiteralTable {
   /// identifier.
   void addString(llvh::StringRef str, bool isIdentifier);
 
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
   /// Add a new string -- \p str -- to the accumulation and return its assigned
   /// index in stringsKeys_. If \p isIdentifier is true, an uncommitted
   /// non-identifier entry is upgraded in place, whereas a committed
   /// non-identifier entry causes a new identifier entry to be appended and its
   /// new index returned.
   uint32_t addStringAndGetID(llvh::StringRef str, bool isIdentifier);
+#endif
 
   /// Override the number of identifier references for the string at \p idx to
   /// UINT32_MAX, allowing the user to give 8-bit string IDs to strings

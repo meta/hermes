@@ -5,6 +5,8 @@
  * LICENSE file in the root directory of this source tree.
  */
 
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
+
 #include "hermes/AST/TransformAST.h"
 #include "hermes/BCGen/HBC/BCProviderFromSrc.h"
 #include "hermes/BCGen/HBC/Bytecode.h"
@@ -1842,3 +1844,5 @@ TEST(DirectInfraTest, DirectOptInDefault) {
 }
 
 } // namespace
+
+#endif // HERMES_ENABLE_DIRECT_BCGEN

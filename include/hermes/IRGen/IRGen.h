@@ -60,6 +60,7 @@ void generateIRForCJSModule(
     llvh::StringRef filename,
     Module *M);
 
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
 /// Bridged captured state supplied by DirectBCGen when compiling a nested
 /// fallback function into a destination IR Module.
 struct DirectFallbackCapturedState {
@@ -86,6 +87,7 @@ Function *generateDirectFallbackFunctionIR(
     llvh::SmallVectorImpl<Function *> *outCreatedFuncs = nullptr,
     ESTree::Node *parentNode = nullptr,
     SMRange overrideSourceRange = SMRange{});
+#endif
 
 /// Generate IR for a lazy function.
 /// Populates the module with any new Functions created as a result.
@@ -99,8 +101,12 @@ Function *generateDirectFallbackFunctionIR(
 Function *generateLazyFunctionIR(
     Function *F,
     ESTree::FunctionLikeNode *node,
-    sema::SemContext &semCtx,
-    llvh::SmallVectorImpl<Function *> *outCreatedFuncs = nullptr);
+    sema::SemContext &semCtx
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
+    ,
+    llvh::SmallVectorImpl<Function *> *outCreatedFuncs = nullptr
+#endif
+);
 
 /// Generate IR for strict-mode local eval, in a new function.
 /// Populates the module with any new Functions created as a result.
@@ -114,8 +120,12 @@ Function *generateEvalIR(
     Module *M,
     EvalCompilationDataInst *evalDataInst,
     ESTree::FunctionLikeNode *node,
-    sema::SemContext &semCtx,
-    VariableScope *bridgedStoppedVarScope = nullptr);
+    sema::SemContext &semCtx
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
+    ,
+    VariableScope *bridgedStoppedVarScope = nullptr
+#endif
+);
 
 } // namespace hermes
 

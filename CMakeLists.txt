@@ -119,6 +119,9 @@ endif()
 set(HERMES_IS_MOBILE_BUILD ${_HERMES_IS_MOBILE_BUILD_DEFAULT} CACHE BOOL
   "Building for a mobile device")
 
+set(HERMES_ENABLE_DIRECT_BCGEN ON CACHE BOOL
+  "Enable the Direct AST-to-HBC baseline compiler")
+
 set(HERMESVM_GCKIND HADES
   CACHE STRING
   "HermesVM GC type: MALLOC, HADES")
@@ -661,6 +664,10 @@ else()
   set(FOUNDATION "")
 endif()
 
+if (HERMES_ENABLE_DIRECT_BCGEN)
+  add_definitions(-DHERMES_ENABLE_DIRECT_BCGEN)
+endif()
+
 if (HERMES_ENABLE_DEBUGGER)
   add_definitions(-DHERMES_ENABLE_DEBUGGER)
 endif()
@@ -802,6 +809,7 @@ if(HERMES_ENABLE_TEST_SUITE)
     test_exec_root=${CMAKE_CURRENT_BINARY_DIR}/test
     unittests_dir=${CMAKE_CURRENT_BINARY_DIR}/unittests
     debugger_enabled=${HERMES_ENABLE_DEBUGGER}
+    direct_bcgen_enabled=${HERMES_ENABLE_DIRECT_BCGEN}
     jit_enabled=${HERMESVM_ALLOW_JIT}
     jit_arch=${CMAKE_SYSTEM_PROCESSOR}
     intl_enabled=${HERMES_ENABLE_INTL}

@@ -10,7 +10,9 @@
 #include "BytecodeGenerator.h"
 #include "hermes/BCGen/HBC/BytecodeFileFormat.h"
 #include "hermes/BCGen/HBC/DebugInfo.h"
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
 #include "hermes/BCGen/HBC/DirectMeta.h"
+#endif
 #include "hermes/BCGen/HBC/HBC.h"
 #include "hermes/BCGen/HBC/HVMRegisterAllocator.h"
 #include "hermes/BCGen/MovElimination.h"
@@ -286,11 +288,13 @@ class HBCISel {
   /// buffer ID and file and source map IDs.
   FileAndSourceMapIdCache::value_type *lastFoundFileSourceMapId_ = nullptr;
 
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
   /// Function ID in BytecodeModule (used when staging debug records into tx_).
   uint32_t functionID_{0};
 
   /// Optional DirectBatchTransaction for pre-publication debug staging.
   DirectBatchTransaction *tx_{nullptr};
+#endif
 
   /// Generate bytecode for the basic block \p BB with the knowledge that the
   /// next basic block that we'll generate after this block is \p next. If \p BB
@@ -318,16 +322,24 @@ class HBCISel {
       BytecodeFunctionGenerator *BCFGen,
       HVMRegisterAllocator &RA,
       const BytecodeGenerationOptions &options,
-      FileAndSourceMapIdCache &debugIdCache,
+      FileAndSourceMapIdCache &debugIdCache
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
+      ,
       uint32_t functionID = 0,
-      DirectBatchTransaction *tx = nullptr)
+      DirectBatchTransaction *tx = nullptr
+#endif
+      )
       : F_(F),
         BCFGen_(BCFGen),
         RA_(RA),
         bytecodeGenerationOptions_(options),
-        fileAndSourceMapIdCache_(debugIdCache),
+        fileAndSourceMapIdCache_(debugIdCache)
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
+        ,
         functionID_(functionID),
-        tx_(tx) {
+        tx_(tx)
+#endif
+  {
     protoIdent_ = F->getContext().getIdentifier("__proto__");
     prototypeIdent_ = F->getContext().getIdentifier("prototype");
   }
@@ -613,6 +625,7 @@ void HBCISel::addDebugSourceLocationInfo() {
   bool needsScopingInfo =
       F_->getContext().getDebugInfoSetting() == DebugInfoSetting::ALL;
 
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
   if (tx_) {
     // Stage raw debug records into tx_ WITHOUT touching DebugInfoGenerator or
     // FileAndSourceMapIdCache before batch commit.
@@ -659,6 +672,7 @@ void HBCISel::addDebugSourceLocationInfo() {
     }
     return;
   }
+#endif
 
   auto &manager = F_->getContext().getSourceErrorManager();
   IRBuilder builder(F_);
@@ -742,10 +756,16 @@ void HBCISel::addDebugSourceLocationInfo() {
 }
 
 void HBCISel::addDebugLexicalInfo() {
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
   // Only emit if debug info is enabled and not staging into a Direct batch
   // transaction (which publishes debug info solely at commit).
   if (tx_ || F_->getContext().getDebugInfoSetting() != DebugInfoSetting::ALL)
     return;
+#else
+  // Only emit if debug info is enabled.
+  if (F_->getContext().getDebugInfoSetting() != DebugInfoSetting::ALL)
+    return;
+#endif
 
   // Set the lexical parent by finding the function in which a closure is
   // created with F_, if any.
@@ -2841,10 +2861,26 @@ void runHBCISel(
     BytecodeFunctionGenerator *BCFGen,
     HVMRegisterAllocator &RA,
     const BytecodeGenerationOptions &options,
-    FileAndSourceMapIdCache &debugIdCache,
+    FileAndSourceMapIdCache &debugIdCache
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
+    ,
     uint32_t functionID,
-    DirectBatchTransaction *tx) {
-  HBCISel{F, BCFGen, RA, options, debugIdCache, functionID, tx}.run();
+    DirectBatchTransaction *tx
+#endif
+) {
+  HBCISel{
+      F,
+      BCFGen,
+      RA,
+      options,
+      debugIdCache
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
+      ,
+      functionID,
+      tx
+#endif
+  }
+      .run();
 }
 
 } // namespace hbc

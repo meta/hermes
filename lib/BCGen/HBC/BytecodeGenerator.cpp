@@ -11,8 +11,10 @@
 #include "hermes/ADT/ScopedHashTable.h"
 #include "hermes/BCGen/HBC/BCProvider.h"
 #include "hermes/BCGen/HBC/BCProviderFromSrc.h"
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
 #include "hermes/BCGen/HBC/DirectBCGen.h"
 #include "hermes/BCGen/HBC/DirectMeta.h"
+#endif
 #include "hermes/BCGen/HBC/HVMRegisterAllocator.h"
 #include "hermes/BCGen/HBC/Passes.h"
 #include "hermes/BCGen/HBC/Passes/InsertProfilePoint.h"
@@ -20,7 +22,9 @@
 #include "hermes/BCGen/Lowering.h"
 #include "hermes/FrontEndDefs/Builtins.h"
 #include "hermes/IR/Analysis.h"
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
 #include "hermes/Sema/SemContext.h"
+#endif
 
 #include <variant>
 
@@ -96,8 +100,12 @@ BytecodeFunctionGenerator::generateBytecodeFunction(
     HVMRegisterAllocator &RA,
     BytecodeGenerationOptions options,
     FileAndSourceMapIdCache &debugCache,
-    DebugInfoGenerator &debugInfoGenerator,
-    DirectBatchTransaction *tx) {
+    DebugInfoGenerator &debugInfoGenerator
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
+    ,
+    DirectBatchTransaction *tx
+#endif
+) {
   BytecodeFunctionGenerator funcGen{BMGen, RA.getMaxHVMRegisterUsage()};
 
   if (F->isLazy()) {
@@ -105,7 +113,18 @@ BytecodeFunctionGenerator::generateBytecodeFunction(
     F->moveToCompiledFunctionList();
     funcGen.bytecodeGenerationComplete();
   } else {
-    runHBCISel(F, &funcGen, RA, options, debugCache, functionID, tx);
+    runHBCISel(
+        F,
+        &funcGen,
+        RA,
+        options,
+        debugCache
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
+        ,
+        functionID,
+        tx
+#endif
+    );
     if (funcGen.hasEncodingError()) {
       F->getParent()->getContext().getSourceErrorManager().error(
           F->getSourceRange().Start, "Error encoding bytecode");
@@ -121,10 +140,12 @@ BytecodeFunctionGenerator::generateBytecodeFunction(
   [[maybe_unused]] constexpr uint32_t f##name##Width = bits;
   FUNC_HEADER_FIELDS(DECLARE_BITFIELD, DECLARE_BITFIELD)
 #undef DECLARE_BITFIELD
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
   static_assert(
       fLoopDepthWidth < 32 &&
           sema::kMaxFunctionLoopDepth == ((uint32_t{1} << fLoopDepthWidth) - 1),
       "sema::kMaxFunctionLoopDepth must match FunctionHeader loopDepth width");
+#endif
 
   FunctionHeader header{
       funcGen.bytecodeSize_,
@@ -150,7 +171,11 @@ BytecodeFunctionGenerator::generateBytecodeFunction(
       std::move(header),
       std::move(funcGen.exceptionHandlers_));
 
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
   if (!tx && funcGen.hasDebugInfo()) {
+#else
+  if (funcGen.hasDebugInfo()) {
+#endif
     uint32_t sourceLocOffset = debugInfoGenerator.appendSourceLocations(
         funcGen.getSourceLocation(), functionID, funcGen.getDebugLocations());
     // TODO: Delete lexical offset, there's nothing there.
@@ -447,7 +472,11 @@ void BytecodeModuleGenerator::collectStrings() {
     strings.tryEnsure8BitStringIDForIdentifier(kStrippedFunctionName);
   }
 
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
   if (M_->getContext().isLazyCompilation() || options_.preserveStringIDs) {
+#else
+  if (M_->getContext().isLazyCompilation()) {
+#endif
     uint32_t startIdx = strings.getStringTableView().size();
     strings.populateStorage(StringLiteralTable::OptimizeMode::None);
     bm_.appendStringMetadataFromStringTable(startIdx);
@@ -971,6 +1000,7 @@ bool BytecodeModuleGenerator::generateForEval(Function *entryPoint) && {
   return true;
 }
 
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
 bool BytecodeModuleGenerator::generateFallbackFunctions(
     const llvh::DenseMap<Function *, uint32_t> &reservedFallbackFuncIDs,
     llvh::SmallVectorImpl<Function *> &batchFallbackIRFuncs,
@@ -1174,6 +1204,7 @@ bool BytecodeModuleGenerator::generateFallbackFunctions(
 
   return true;
 }
+#endif
 
 } // namespace hbc
 } // namespace hermes

@@ -50,6 +50,7 @@ std::vector<StringKind::Entry> StringLiteralTable::getStringKinds(
   return std::move(acc).entries();
 }
 
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
 void StringLiteralTable::addString(llvh::StringRef str, bool isIdentifier) {
   (void)addStringAndGetID(str, isIdentifier);
 }
@@ -57,6 +58,9 @@ void StringLiteralTable::addString(llvh::StringRef str, bool isIdentifier) {
 uint32_t StringLiteralTable::addStringAndGetID(
     llvh::StringRef str,
     bool isIdentifier) {
+#else
+void StringLiteralTable::addString(llvh::StringRef str, bool isIdentifier) {
+#endif
   assert(stringsKeys_.size() == isIdentifier_.size());
 
   // Need to do a lookup and then an insertion, because the StringRef will point
@@ -70,7 +74,11 @@ uint32_t StringLiteralTable::addStringAndGetID(
     isIdentifier_.push_back(isIdentifier);
     numIdentifierRefs_.push_back(1);
     assert(isIdentifier_[newIdx] == isIdentifier && "isIdentifier_ wrong");
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
     return static_cast<uint32_t>(newIdx);
+#else
+    return;
+#endif
   }
 
   // String already exists.
@@ -79,7 +87,11 @@ uint32_t StringLiteralTable::addStringAndGetID(
   if (!isIdentifier) {
     // If we're not inserting an identifier, no extra information to record.
     // Done.
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
     return id;
+#else
+    return;
+#endif
   }
 
   // DO NOT update isIdentifier for existing strings.
@@ -101,7 +113,11 @@ uint32_t StringLiteralTable::addStringAndGetID(
         ++numIdentifierRefs_[id - existingStrings];
       }
     }
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
     return id;
+#else
+    return;
+#endif
   }
 
   // Now, we're inserting an identifier, and the string is not marked as an
@@ -120,7 +136,11 @@ uint32_t StringLiteralTable::addStringAndGetID(
     numIdentifierRefs_.push_back(1);
     // Update strings_ to have the new ID.
     it->second = newIdx;
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
     return static_cast<uint32_t>(newIdx);
+#else
+    return;
+#endif
   }
 
   // The string is not in the storage, so we can just update isIdentifier_.
@@ -130,7 +150,9 @@ uint32_t StringLiteralTable::addStringAndGetID(
   if (numIdentifierRefs_[id - existingStrings] != UINT32_MAX) {
     ++numIdentifierRefs_[id - existingStrings];
   }
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
   return id;
+#endif
 }
 
 void StringLiteralTable::tryEnsure8BitStringIDForIdentifier(

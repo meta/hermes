@@ -134,7 +134,11 @@ std::string chompToken(std::string *str, const char *separators = " \t") {
 
 void printUsageAndExit() {
   std::cerr
-      << "USAGE: hdb [--break-at-start] [--break-after <secs>] [--lazy|--eager|--smart] [-Od] <input JS file>\n";
+      << "USAGE: hdb [--break-at-start] [--break-after <secs>] [--lazy|--eager|--smart] "
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
+         "[-Od] "
+#endif
+         "<input JS file>\n";
   exit(EXIT_FAILURE);
 }
 
@@ -188,7 +192,12 @@ Options getCommandLineOptions(int argc, char **argv) {
     } else if (strcmp(arg, "--Xes6-block-scoping") == 0) {
       result.enableBlockScoping = true;
     } else if (strcmp(arg, "-Od") == 0 || strcmp(arg, "--Od") == 0) {
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
       result.directBCGen = true;
+#else
+      std::cerr << "Error: -Od is not enabled in this build\n";
+      exit(EXIT_FAILURE);
+#endif
     } else {
       printUsageAndExit();
     }

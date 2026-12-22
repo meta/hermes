@@ -72,14 +72,24 @@ TEST(RuntimeTest, DirectEvalOptInRouting) {
       ++evalModuleCount;
       auto *provider = llvh::dyn_cast<BCProviderFromSrc>(rm.getBytecode());
       ASSERT_NE(provider, nullptr);
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
       EXPECT_EQ(provider->getBytecodeModule()->isDirectMode(), expectedDirect);
+#else
+      (void)expectedDirect;
+#endif
     }
     EXPECT_EQ(evalModuleCount, 2u);
   };
 
   verifyEvalRouting(RuntimeConfig::Builder().build(), false);
   verifyEvalRouting(
-      RuntimeConfig::Builder().withDirectBCGen(true).build(), true);
+      RuntimeConfig::Builder().withDirectBCGen(true).build(),
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
+      true
+#else
+      false
+#endif
+  );
 }
 
 } // anonymous namespace

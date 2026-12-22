@@ -21,7 +21,9 @@ namespace hbc {
 
 class BytecodeFunctionGenerator;
 class HVMRegisterAllocator;
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
 struct DirectBatchTransaction;
+#endif
 
 /// Generate the bytecode stream for the function.
 /// When \p tx is non-null, raw debug records are staged into \p tx without
@@ -31,9 +33,13 @@ void runHBCISel(
     BytecodeFunctionGenerator *BCFGen,
     HVMRegisterAllocator &RA,
     const BytecodeGenerationOptions &options,
-    FileAndSourceMapIdCache &debugIdCache,
+    FileAndSourceMapIdCache &debugIdCache
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
+    ,
     uint32_t functionID = 0,
-    DirectBatchTransaction *tx = nullptr);
+    DirectBatchTransaction *tx = nullptr
+#endif
+);
 
 } // namespace hbc
 } // namespace hermes

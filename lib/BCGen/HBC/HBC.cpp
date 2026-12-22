@@ -10,9 +10,11 @@
 #include "BytecodeGenerator.h"
 #include "hermes/AST/TransformAST.h"
 #include "hermes/BCGen/HBC/BCProviderFromSrc.h"
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
 #include "hermes/BCGen/HBC/DirectBCGen.h"
 #include "hermes/BCGen/HBC/DirectMeta.h"
 #include "hermes/IR/IRBuilder.h"
+#endif
 #include "hermes/IRGen/IRGen.h"
 #include "hermes/Optimizer/PassManager/Pipeline.h"
 #include "hermes/Parser/JSParser.h"
@@ -136,6 +138,7 @@ static void compileLazyFunctionWorker(void *argPtr) {
 
   hbc::BytecodeModule *bcModule = provider->getBytecodeModule();
   hbc::BytecodeFunction &lazyFunc = bcModule->getFunction(funcID);
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
   if (const DirectFunctionMeta *directMeta = lazyFunc.getDirectMeta()) {
     Context *contextPtr = provider->getASTContext();
     assert(contextPtr && "missing AST context for direct lazy function");
@@ -219,6 +222,7 @@ static void compileLazyFunctionWorker(void *argPtr) {
     data->success = true;
     return;
   }
+#endif
 
   Function *F = lazyFunc.getFunctionIR();
   assert(F && "no lazy IR for lazy function");
@@ -287,6 +291,7 @@ static void compileLazyFunctionWorker(void *argPtr) {
 
   assert(F && "no IR to compileLazyFunction");
 
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
   if (bcModule->isDirectMode()) {
     // Mixed Direct+IR BytecodeModule: enter ScopedTemplateObjectIDCounter and
     // DirectBatchTransaction BEFORE generateLazyFunctionIR so template IDs,
@@ -344,6 +349,7 @@ static void compileLazyFunctionWorker(void *argPtr) {
     data->success = true;
     return;
   }
+#endif
 
   Function *func = nullptr;
   {
@@ -418,6 +424,7 @@ static void compileEvalWorker(void *argPtr) {
 
   hbc::BytecodeModule *bcModule = provider->getBytecodeModule();
   hbc::BytecodeFunction &enclosingFunc = bcModule->getFunction(enclosingFuncID);
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
   if (const DirectFunctionMeta *directMeta = enclosingFunc.getDirectMeta()) {
     Context *contextPtr = provider->getASTContext();
     assert(contextPtr && "missing AST context for direct eval");
@@ -626,6 +633,7 @@ static void compileEvalWorker(void *argPtr) {
     data->result = std::move(evalProvider);
     return;
   }
+#endif
 
   Function *F = enclosingFunc.getFunctionIR();
 
@@ -757,10 +765,14 @@ static void compileEvalWorker(void *argPtr) {
       BCProviderFromSrc::CompilationData{
           provider->getBytecodeGenerationOptions(),
           provider->shareModule(),
-          semCtx,
+          semCtx
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
+          ,
           provider->shareASTContext() ? provider->shareASTContext()
                                       : M->shareContext(),
-          llvh::cast<ESTree::ProgramNode>(*optParsed)->getSourceRange()});
+          llvh::cast<ESTree::ProgramNode>(*optParsed)->getSourceRange()
+#endif
+      });
 }
 
 } // namespace
@@ -798,6 +810,7 @@ SMLoc findSMLocFromCoords(
     return SMLoc{};
 
   auto *provider = llvh::cast<BCProviderFromSrc>(baseProvider);
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
   Context *ctx = provider->getASTContext();
   if (!ctx && provider->getModule()) {
     ctx = &provider->getModule()->getContext();
@@ -827,6 +840,23 @@ SMLoc findSMLocFromCoords(
   // plus it only requires one conversion.
   SourceErrorManager::SourceCoords coords{
       manager.findBufferIdForLoc(globalRange.Start), line, col};
+#else
+  hbc::BytecodeModule *bcModule = provider->getBytecodeModule();
+  assert(bcModule && "no bytecode module while debugging");
+  hbc::BytecodeFunction &globalFunc =
+      bcModule->getFunction(provider->getGlobalFunctionIndex());
+  Function *F = globalFunc.getFunctionIR();
+  assert(F && "no IR for global function while debugging");
+
+  SourceErrorManager &manager =
+      provider->getModule()->getContext().getSourceErrorManager();
+
+  // Convert the coords to SMLoc to check for membership, because that's simpler
+  // than converting the exclusive end SMLoc of the function to coords,
+  // plus it only requires one conversion.
+  SourceErrorManager::SourceCoords coords{
+      manager.findBufferIdForLoc(F->getSourceRange().Start), line, col};
+#endif
   return manager.findSMLocFromCoords(coords);
 }
 
@@ -835,6 +865,7 @@ SMRange findSMRangeForLine(hbc::BCProvider *baseProvider, uint32_t line) {
     return SMRange{};
 
   auto *provider = llvh::cast<BCProviderFromSrc>(baseProvider);
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
   Context *ctx = provider->getASTContext();
   if (!ctx && provider->getModule()) {
     ctx = &provider->getModule()->getContext();
@@ -864,10 +895,28 @@ SMRange findSMRangeForLine(hbc::BCProvider *baseProvider, uint32_t line) {
   // plus it only requires one conversion.
   return manager.findSMRangeForLine(
       manager.findBufferIdForLoc(globalRange.Start), line);
+#else
+  hbc::BytecodeModule *bcModule = provider->getBytecodeModule();
+  assert(bcModule && "no bytecode module while debugging");
+  hbc::BytecodeFunction &globalFunc =
+      bcModule->getFunction(provider->getGlobalFunctionIndex());
+  Function *F = globalFunc.getFunctionIR();
+  assert(F && "no IR for global function while debugging");
+
+  SourceErrorManager &manager =
+      provider->getModule()->getContext().getSourceErrorManager();
+
+  // Convert the coords to SMLoc to check for membership, because that's simpler
+  // than converting the exclusive end SMLoc of the function to coords,
+  // plus it only requires one conversion.
+  return manager.findSMRangeForLine(
+      manager.findBufferIdForLoc(F->getSourceRange().Start), line);
+#endif
 }
 
 llvh::Optional<llvh::StringRef> findSourceText(hbc::BCProvider *baseProvider) {
   auto *provider = llvh::dyn_cast<BCProviderFromSrc>(baseProvider);
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
   if (!provider)
     return llvh::None;
 
@@ -896,6 +945,25 @@ llvh::Optional<llvh::StringRef> findSourceText(hbc::BCProvider *baseProvider) {
   // than one buffer; the global function's location picks this module's.
   const llvh::MemoryBuffer *buffer =
       ctx->getSourceErrorManager().findBufferForLoc(globalRange.Start);
+#else
+  if (!provider || !provider->getModule())
+    return llvh::None;
+
+  hbc::BytecodeFunction &globalFunc =
+      provider->getBytecodeModule()->getFunction(
+          provider->getGlobalFunctionIndex());
+  Function *F = globalFunc.getFunctionIR();
+  if (!F)
+    return llvh::None;
+
+  // A local eval compiles into its caller's Context, which then holds more
+  // than one buffer; the global function's location picks this module's.
+  const llvh::MemoryBuffer *buffer =
+      provider->getModule()
+          ->getContext()
+          .getSourceErrorManager()
+          .findBufferForLoc(F->getSourceRange().Start);
+#endif
   if (!buffer)
     return llvh::None;
   return buffer->getBuffer();
@@ -911,9 +979,12 @@ bool coordsInLazyFunction(
   hbc::BytecodeFunction &lazyFunc = bcModule->getFunction(funcID);
   assert(lazyFunc.isLazy() && "function is not lazy");
   SMRange sourceRange;
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
   if (const DirectFunctionMeta *meta = lazyFunc.getDirectMeta()) {
     sourceRange = meta->sourceRange;
-  } else {
+  } else
+#endif
+  {
     Function *F = lazyFunc.getFunctionIR();
     assert(F && "no lazy IR for lazy function");
     sourceRange = F->getSourceRange();
@@ -996,9 +1067,11 @@ static const sema::FunctionInfo *getFunctionInfo(
   }
   hbc::BytecodeModule *bcModule = providerFromSrc->getBytecodeModule();
   hbc::BytecodeFunction &bcFunc = bcModule->getFunction(funcID);
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
   if (const DirectFunctionMeta *meta = bcFunc.getDirectMeta()) {
     return meta->semInfo;
   }
+#endif
   Function *F = bcFunc.getFunctionIR();
   if (!F) {
     return nullptr;
@@ -1105,6 +1178,7 @@ VariableInfoAtDepth getVariableInfoAtDepth(
       "variable at variableIdx not found");
   sema::Decl *decl = decls[declIdx];
 
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
   hbc::BytecodeModule *bcModule = providerFromSrc->getBytecodeModule();
   hbc::BytecodeFunction &bcFunc = bcModule->getFunction(funcID);
 
@@ -1199,6 +1273,29 @@ VariableInfoAtDepth getVariableInfoAtDepth(
     }
   }
   llvm_unreachable("target VariableScope could not be reached");
+#else
+  (void)directScopeID;
+  auto *varForDecl = static_cast<Variable *>(getDeclCustomData(decl));
+
+  // Calculate how many steps is required to get to the target VariableScope.
+  VariableScope *curVS = getLexicalScopeCustomData(beginLexScope);
+  VariableScope *targetVS = getLexicalScopeCustomData(lexScope);
+  assert(curVS && targetVS && "VariableScope must be set for lexical scopes");
+  uint32_t varScopeDepth = 0;
+  for (; curVS; curVS = curVS->getParentScope()) {
+    if (curVS == targetVS) {
+      break;
+    }
+    ++varScopeDepth;
+  }
+  assert(curVS && "target VariableScope could not be reached");
+
+  cache->lexScope = lexScope;
+  cache->variableIndex = variableIndex;
+  cache->declIdx = declIdx;
+  return {
+      decl->name.str(), varScopeDepth, varForDecl->getIndexInVariableList()};
+#endif
 }
 
 } // namespace hbc

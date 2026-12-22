@@ -8,20 +8,25 @@
 #include "hermes/BCGen/HBC/Bytecode.h"
 
 #include "hermes/BCGen/HBC/BCProviderFromSrc.h"
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
 #include "hermes/BCGen/HBC/DirectMeta.h"
 #include "hermes/BCGen/SerializedLiteralGenerator.h"
+#endif
 #include "hermes/IR/IR.h"
 #include "hermes/SourceMap/SourceMapGenerator.h"
 
 #include "llvh/ADT/SmallVector.h"
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
 #include "llvh/Support/Endian.h"
 
 #include <algorithm>
 #include <cmath>
+#endif
 
 namespace hermes {
 namespace hbc {
 
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
 namespace {
 
 void appendLiteralTagToBuffer(
@@ -151,6 +156,7 @@ void serializeDirectLiteralElems(
 }
 
 } // namespace
+#endif
 
 BytecodeModule::BytecodeModule(uint32_t functionCount) {
   functions_.resize(functionCount);
@@ -185,6 +191,7 @@ void BytecodeModule::popUncompiledFunctions() {
     functions_.pop_back();
 }
 
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
 void BytecodeModule::truncateFunctions(uint32_t newSize) {
   assert(
       newSize <= functions_.size() &&
@@ -316,6 +323,7 @@ void BytecodeModule::restoreLiteralBuffers(LiteralBufferSnapshot snap) {
   objKeyBuffer_.resize(snap.keySize);
   objShapeTable_.resize(snap.shapeSize);
 }
+#endif
 
 BytecodeFunction &BytecodeModule::getFunction(unsigned index) {
   assert(index < getNumFunctions() && "Function ID out of bound");
@@ -358,13 +366,18 @@ BytecodeFunction::~BytecodeFunction() {
   }
 }
 
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
 void BytecodeFunction::setDirectMeta(std::unique_ptr<DirectFunctionMeta> meta) {
   directMeta_ = std::move(meta);
 }
+#endif
 
 bool BytecodeFunction::isLazy() const {
-  return (functionIR_ && functionIR_->isLazy()) ||
-      (directMeta_ && directMeta_->kind == DirectFunctionMeta::Kind::Lazy);
+  return (functionIR_ && functionIR_->isLazy())
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
+      || (directMeta_ && directMeta_->kind == DirectFunctionMeta::Kind::Lazy)
+#endif
+      ;
 }
 
 llvh::ArrayRef<uint32_t> BytecodeFunction::getJumpTablesOnly() const {

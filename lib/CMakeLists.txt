@@ -63,6 +63,10 @@ add_hermes_library(hermesFrontend
   LINK_OBJLIBS hermesSupport hermesFrontEndDefs hermesAST hermesSema hermesParser
 )
 
+if(HERMES_ENABLE_DIRECT_BCGEN)
+  target_compile_definitions(hermesFrontend_obj PUBLIC HERMES_ENABLE_DIRECT_BCGEN)
+endif()
+
 add_subdirectory(VM)
 add_subdirectory(Inst)
 add_subdirectory(FrontEndDefs)
@@ -286,6 +290,14 @@ endif()
 # the headers which produce visible symbols.
 target_include_directories(hermesvm PUBLIC ${HERMESVM_PUBLIC_INCLUDE_DIRS})
 target_include_directories(hermesvmlean PUBLIC ${HERMESVM_PUBLIC_INCLUDE_DIRS})
+
+if(HERMES_ENABLE_DIRECT_BCGEN)
+  target_compile_definitions(hermescompiler PUBLIC HERMES_ENABLE_DIRECT_BCGEN)
+  target_compile_definitions(hermesvm_a PUBLIC HERMES_ENABLE_DIRECT_BCGEN)
+  target_compile_definitions(hermesvmlean_a PUBLIC HERMES_ENABLE_DIRECT_BCGEN)
+  target_compile_definitions(hermesvm PUBLIC HERMES_ENABLE_DIRECT_BCGEN)
+  target_compile_definitions(hermesvmlean PUBLIC HERMES_ENABLE_DIRECT_BCGEN)
+endif()
 
 # Private dependencies also mean that JSI will not get propagated to libraries
 # that depend on hermesvm. If JSI is built as a shared library, ensure it is

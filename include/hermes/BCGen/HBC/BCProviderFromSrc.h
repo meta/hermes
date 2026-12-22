@@ -33,10 +33,12 @@ class BCProviderFromSrc final : public BCProviderBase {
     /// The options used to generate the BytecodeModule.
     BytecodeGenerationOptions genOptions;
 
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
     /// AST Context kept alive for lazy compilation and debugging even when M is
     /// null (DirectBCGen mode). Declared before M and semCtx so ~SemContext()
     /// and ~DirectScopeTable() always run before ~Context().
     std::shared_ptr<Context> astContext{};
+#endif
 
     /// IR Module used for compiling more code into this BytecodeModule.
     /// May be shared with other BCProviders during local eval,
@@ -56,22 +58,35 @@ class BCProviderFromSrc final : public BCProviderBase {
     /// for huge data URLs in sourceMappingURL.
     FileAndSourceMapIdCache fileAndSourceMapIdCache;
 
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
     /// Source range of the top-level ProgramNode, used for debugger coordinate
     /// lookups without requiring IR Function*.
     SMRange globalSourceRange{};
+#endif
 
     explicit CompilationData(
         const BytecodeGenerationOptions &genOptions,
         const std::shared_ptr<Module> &M,
-        const std::shared_ptr<sema::SemContext> &semCtx,
+        const std::shared_ptr<sema::SemContext> &semCtx
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
+        ,
         const std::shared_ptr<Context> &astContext = nullptr,
-        SMRange globalSourceRange = SMRange{})
+        SMRange globalSourceRange = SMRange{}
+#endif
+        )
         : genOptions(genOptions),
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
           astContext(
               astContext ? astContext : (M ? M->shareContext() : nullptr)),
+#endif
           M(M),
-          semCtx(semCtx),
-          globalSourceRange(globalSourceRange) {}
+          semCtx(semCtx)
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
+          ,
+          globalSourceRange(globalSourceRange)
+#endif
+    {
+    }
   };
 
  private:
@@ -183,9 +198,11 @@ class BCProviderFromSrc final : public BCProviderBase {
     if (compilationData_.M &&
         compilationData_.M->getContext().isLazyCompilation())
       return false;
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
     if (compilationData_.astContext &&
         compilationData_.astContext->isLazyCompilation())
       return false;
+#endif
     return true;
   }
 
@@ -201,18 +218,21 @@ class BCProviderFromSrc final : public BCProviderBase {
     return compilationData_.M.get();
   }
 
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
   /// Attach a lazily created fallback IR Module to this provider's
   /// CompilationData (used when a Direct lazy batch first introduces IR
   /// fallback functions).
   void setModule(std::shared_ptr<Module> M) {
     compilationData_.M = std::move(M);
   }
+#endif
 
   /// \return the shared_ptr for the Module so it can be copied.
   const std::shared_ptr<Module> &shareModule() const {
     return compilationData_.M;
   }
 
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
   /// \return the retained AST Context, or nullptr if none was kept.
   Context *getASTContext() {
     return compilationData_.astContext.get();
@@ -227,6 +247,7 @@ class BCProviderFromSrc final : public BCProviderBase {
   SMRange getGlobalSourceRange() const {
     return compilationData_.globalSourceRange;
   }
+#endif
 
   sema::SemContext *getSemCtx() {
     return compilationData_.semCtx.get();

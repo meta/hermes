@@ -227,9 +227,14 @@ void ESTreeIRGen::doIt(llvh::StringRef topLevelFunctionName) {
 }
 
 Function *ESTreeIRGen::doItInScope(
-    EvalCompilationDataInst *evalDataInst,
-    VariableScope *bridgedStoppedVarScope) {
+    EvalCompilationDataInst *evalDataInst
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
+    ,
+    VariableScope *bridgedStoppedVarScope
+#endif
+) {
   LLVM_DEBUG(llvh::dbgs() << "Processing program in scope.\n");
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
   VariableScope *varScope = bridgedStoppedVarScope;
   if (!varScope) {
     sema::LexicalScope *lexScope = semCtx_.getParentLexicalScope();
@@ -238,6 +243,12 @@ Function *ESTreeIRGen::doItInScope(
     assert(varScope && "eval IRGen cannot have null variable scope");
   }
   curBridgeParentVarScope_ = varScope;
+#else
+  sema::LexicalScope *lexScope = semCtx_.getParentLexicalScope();
+  assert(lexScope && "SemCtx parent lexical scope cannot be null");
+  VariableScope *varScope = getLexicalScopeData(lexScope);
+  assert(varScope && "eval IRGen cannot have null variable scope");
+#endif
 
   ESTree::ProgramNode *Program;
 
@@ -342,8 +353,13 @@ void ESTreeIRGen::doCJSModule(
 }
 
 Function *ESTreeIRGen::doLazyFunction(
-    Function *lazyFunc,
-    llvh::SmallVectorImpl<Function *> *outCreatedFuncs) {
+    Function *lazyFunc
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
+    ,
+    llvh::SmallVectorImpl<Function *> *outCreatedFuncs
+#endif
+) {
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
   llvh::SmallPtrSet<Function *, 16> existingFuncs{};
   if (outCreatedFuncs) {
     for (Function &F : *Mod) {
@@ -359,13 +375,16 @@ Function *ESTreeIRGen::doLazyFunction(
       }
     }
   });
+#endif
 
   LazyCompilationDataInst *lazyDataInst =
       lazyFunc->getLazyCompilationDataInst();
   VariableScope *parentVarScope = lazyDataInst->getParentVarScope();
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
   // Seed curBridgeParentVarScope_ BEFORE emitLazyGlobalDeclarations() or any
   // outer declaration lookup so bridged Direct ancestors resolve cleanly.
   curBridgeParentVarScope_ = parentVarScope;
+#endif
 
   // Create a top level FunctionContext that will never be executed, because:
   // 1. IRGen assumes the first function always has global scope
@@ -460,6 +479,7 @@ Function *ESTreeIRGen::doLazyFunction(
   return compiledFunc;
 }
 
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
 Function *ESTreeIRGen::doDirectFallbackFunction(
     Identifier originalName,
     VariableScope *bridgedParentVarScope,
@@ -568,6 +588,7 @@ Function *ESTreeIRGen::doDirectFallbackFunction(
   drainCompilationQueue();
   return compiledFunc;
 }
+#endif
 
 Value *ESTreeIRGen::genMemberExpressionProperty(
     ESTree::MemberExpressionLikeNode *Mem) {

@@ -15,7 +15,9 @@
 
 #include "hermes/AST/Context.h"
 #include "hermes/IR/IR.h"
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
 #include "hermes/IR/IRBuilder.h"
+#endif
 #include "hermes/IR/Instrs.h"
 #include "hermes/Utils/Dumper.h"
 
@@ -760,6 +762,7 @@ void VariableScope::assignIndexToVariables() {
     variables_[i]->setIndexInVariableList(i);
 }
 
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
 void VariableScope::assignFixedSlotIndices(uint32_t numVisible) {
   assert(
       numVisibleVariables_ == UINT32_MAX &&
@@ -782,6 +785,7 @@ void VariableScope::assignFixedSlotIndices(uint32_t numVisible) {
     variables_[i]->setIndexInVariableList(i);
   }
 }
+#endif
 
 void BasicBlock::push_back(Instruction *I) {
   InstList.push_back(I);
@@ -863,6 +867,7 @@ void Module::insert(iterator position, Function *F) {
   FunctionList.insert(position, F);
 }
 
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
 Function *Module::getOrCreateDirectDummyTopLevel() {
   if (topLevelFunction_) {
     return topLevelFunction_;
@@ -890,6 +895,7 @@ void DirectBridgeCache::eraseBridgedScope(
   scopeMaps.erase(vs);
   privateEntries.erase(vs);
 }
+#endif
 
 void Module::destroyVariableScope(VariableScope *varScope) {
   assert(!varScope->hasUsers() && "cannot destroy a varScope with users");
@@ -897,6 +903,7 @@ void Module::destroyVariableScope(VariableScope *varScope) {
   variableScopes_.erase(*varScope);
 }
 
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
 void Module::assignFixedSlotIndices(VariableScope *vs, uint32_t numVisible) {
   assert(vs && "VariableScope cannot be null");
   vs->assignFixedSlotIndices(numVisible);
@@ -991,6 +998,7 @@ const DirectBridgeCache::BridgedPrivateEntry *Module::lookupBridgedPrivate(
   }
   return nullptr;
 }
+#endif
 
 void Module::populateCJSModuleUseGraph() {
   if (!cjsModuleUseGraph_.empty()) {
@@ -1185,7 +1193,11 @@ void Module::resetForMoreCompilation() {
   // We do iterate the SmallPtrSet here but the order doesn't matter.
   llvh::SmallVector<VariableScope *, 16> deadVariableScopes{};
   for (VariableScope *varScope : maybeDeadVariableScopes_) {
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
     if (!varScope->hasUsers() && !varScope->isPinned())
+#else
+    if (!varScope->hasUsers())
+#endif
       deadVariableScopes.push_back(varScope);
   }
   maybeDeadVariableScopes_.clear();

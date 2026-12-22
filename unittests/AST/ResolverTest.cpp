@@ -301,6 +301,8 @@ TEST(ResolverTest, SourceVisibilityTest) {
   }
 }
 
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
+
 /// Find a Decl by name in \p scope, or nullptr if absent.
 sema::Decl *findDeclInScope(
     const sema::LexicalScope *scope,
@@ -841,5 +843,7 @@ TEST(ResolverTest, UsesSuperTest) {
   EXPECT_FALSE(derivedThis->getSemInfo()->usesSuper);
   EXPECT_TRUE(derivedThis->getSemInfo()->usesThis);
 }
+
+#endif // HERMES_ENABLE_DIRECT_BCGEN
 
 } // anonymous namespace

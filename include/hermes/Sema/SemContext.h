@@ -19,10 +19,12 @@ class Keywords;
 
 namespace sema {
 
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
 /// Maximum loop depth representable in HBC's 2-bit FunctionHeader::loopDepth
 /// bitfield. Verified against FUNC_HEADER_FIELDS via static_assert in
 /// lib/BCGen/HBC/BytecodeGenerator.cpp so SemContext has no HBC dependency.
 static constexpr uint8_t kMaxFunctionLoopDepth = 3;
+#endif
 
 class Decl;
 class LexicalScope;
@@ -203,8 +205,10 @@ class Decl {
   /// SemanticResolver itself doesn't set this flag because it has no
   /// understanding of types.
   bool generic = false;
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
   /// True if this non-global declaration is referenced from a nested function.
   bool captured = false;
+#endif
   /// If this is a special declaration, identify which one.
   Special const special;
 
@@ -227,7 +231,9 @@ class Decl {
   /// Only invoked during ESTreeClone from cloneDeclIntoScope.
   Decl(Decl *decl, LexicalScope *scope)
       : Decl(decl->name, decl->kind, decl->special, scope) {
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
     captured = decl->captured;
+#endif
     assert(
         decl->customData == nullptr &&
         "custom data shouldn't be populated during ESTreeClone");
@@ -262,9 +268,11 @@ class LexicalScope {
   /// it's impossible to know whether local variables are modified.
   bool localEval = false;
 
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
   /// True if any declaration in this scope is captured by a nested function,
   /// or if this scope or any descendent scope has a local eval call.
   bool hasCapturedDecl = false;
+#endif
 
   /// The scope in the binding table that this lexical scope is associated with.
   /// This is used to restore the binding table to this point when performing
@@ -371,6 +379,7 @@ class FunctionInfo {
   /// True if this function came from a static block node.
   bool isStaticBlock = false;
 
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
   /// True if this function contains any lazily parsed child function (directly
   /// or transitively within the same parse unit).
   bool hasLazyChildren = false;
@@ -389,6 +398,7 @@ class FunctionInfo {
   /// Maximum loop nesting depth within this function, saturated at
   /// kMaxFunctionLoopDepth before narrowing to uint8_t.
   uint8_t maxLoopDepth = 0;
+#endif
 
   /// The parent binding table scope of this function. Storing the parent of the
   /// code we want to eventually compile for lazy compilation - we're trying to
@@ -417,8 +427,13 @@ class FunctionInfo {
         strict(strict),
         customDirectives(customDirectives),
         arrow(isArrowFunctionExpression == FuncIsArrow::Yes),
-        constructorKind(consKind),
-        usesSuper(false) {}
+        constructorKind(consKind)
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
+        ,
+        usesSuper(false)
+#endif
+  {
+  }
 
   /// Partial cloning constructor.
   /// Called only from ESTreeClone via prepareClonedFunction.
@@ -649,10 +664,12 @@ class SemContext {
     return root_->bindingTable_;
   }
 
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
   /// \return the parent SemContext, or nullptr if this is the root SemContext.
   SemContext *getParent() const {
     return parent_.get();
   }
+#endif
 
   LexicalScope *getParentLexicalScope() {
     return parentLexScope_;
@@ -672,6 +689,7 @@ class SemContext {
   /// `LexicalScope`s.
   std::shared_ptr<void> customData2;
 
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
   /// \return the opaque DirectScopeTable owned by this SemContext, or nullptr.
   const std::shared_ptr<void> &getDirectScopeTable() const {
     return directScopeTable_;
@@ -681,6 +699,7 @@ class SemContext {
   void setDirectScopeTable(std::shared_ptr<void> table) {
     directScopeTable_ = std::move(table);
   }
+#endif
 
  private:
   /// The parent SemContext of this SemContext.
@@ -737,10 +756,12 @@ class SemContext {
   /// sideIdentifierDeclarationDecl_ the global-like declaration
   llvh::DenseMap<ESTree::IdentifierNode *, Decl *> promotedFunctionDecls_{};
 
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
   /// Opaque DirectScopeTable owned by this SemContext. MUST remain the VERY
   /// LAST member of SemContext so ~DirectScopeTable() runs before decls_,
   /// scopes_, functions_, and parent_ are destroyed.
   std::shared_ptr<void> directScopeTable_{};
+#endif
 };
 
 class SemContextDumper {

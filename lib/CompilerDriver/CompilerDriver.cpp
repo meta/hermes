@@ -15,7 +15,9 @@
 #include "hermes/AST/TransformAST.h"
 #include "hermes/AST2JS/AST2JS.h"
 #include "hermes/BCGen/HBC/BytecodeDisassembler.h"
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
 #include "hermes/BCGen/HBC/DirectBCGen.h"
+#endif
 #include "hermes/BCGen/HBC/HBC.h"
 #include "hermes/BCGen/RegAlloc.h"
 #include "hermes/BCGen/SH/SH.h"
@@ -165,10 +167,12 @@ cl::opt<OptLevel> OptimizationLevel(
     cl::init(OptLevel::OMax),
     cl::values(
         clEnumValN(OptLevel::O0, "O0", "No optimizations"),
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
         clEnumValN(
             OptLevel::Od,
             "Od",
             "Direct AST-to-HBC baseline compiler (fast compile, unoptimized)"),
+#endif
         clEnumValN(OptLevel::Og, "Og", "Optimizations suitable for debugging"),
         clEnumValN(OptLevel::OMax, "O", "Expensive optimizations"),
         clEnumValN(OptLevel::OFixedPoint, "O4", "Optimize to fixed point")),
@@ -1053,6 +1057,12 @@ bool validateFlags() {
   if (cl::Xg3 && cl::OptimizationLevel > cl::OptLevel::Og) {
     err("Error! Full debug info is not compatible with full optimization");
   }
+
+#ifndef HERMES_ENABLE_DIRECT_BCGEN
+  if (cl::OptimizationLevel == cl::OptLevel::Od) {
+    err("Error! -Od is not enabled in this build");
+  }
+#endif
 
   if (cl::OptimizationLevel == cl::OptLevel::Od &&
       !cl::CustomOptimize.empty()) {
@@ -2069,7 +2079,9 @@ CompileResult processSourceFiles(
 
   std::shared_ptr<Module> M;
   auto semCtx = std::make_shared<sema::SemContext>(*context);
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
   SMRange globalSourceRange{};
+#endif
 
   if (context->getUseCJSModules()) {
     M = std::make_shared<Module>(context);
@@ -2125,6 +2137,7 @@ CompileResult processSourceFiles(
     if (cl::DumpTarget < DumpIR) {
       return Success;
     }
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
     globalSourceRange = ast->getSourceRange();
     auto *program = llvh::cast<ESTree::ProgramNode>(ast);
     const bool tryDirect = shouldUseDirectBCGen() &&
@@ -2210,6 +2223,7 @@ CompileResult processSourceFiles(
         return Success;
       }
     }
+#endif
 
     M = std::make_shared<Module>(context);
     generateIRFromESTree(&*M, *semCtx, flowContext, ast);
@@ -2300,7 +2314,15 @@ CompileResult processSourceFiles(
         "validateFlags() should enforce no source map output for execution");
     return generateBytecodeForExecution(
         hbc::BCProviderFromSrc::CompilationData{
-            genOptions, M, semCtx, context, globalSourceRange});
+            genOptions,
+            M,
+            semCtx
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
+            ,
+            context,
+            globalSourceRange
+#endif
+        });
   }
 
   BaseBytecodeMap baseBytecodeMap;
@@ -2446,12 +2468,16 @@ OutputFormatKind outputFormatFromCommandLineOptions() {
 }
 
 bool shouldUseDirectBCGen() {
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
   if (cl::Typed || cl::BytecodeFormat != cl::BytecodeFormatKind::HBC ||
       cl::CommonJS || !cl::BaseBytecodeFile.empty() ||
       cl::BasicBlockProfiling || cl::DumpTarget < DumpBytecode) {
     return false;
   }
   return cl::OptimizationLevel == cl::OptLevel::Od;
+#else
+  return false;
+#endif
 }
 
 CompileResult compileFromCommandLineOptions() {

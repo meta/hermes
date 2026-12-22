@@ -23,3 +23,7 @@ add_hermes_library(hermesSema
     hermesSupport
     hermesAST
 )
+
+if(HERMES_ENABLE_DIRECT_BCGEN)
+  target_compile_definitions(hermesSema_obj PUBLIC HERMES_ENABLE_DIRECT_BCGEN)
+endif()

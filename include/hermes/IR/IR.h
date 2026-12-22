@@ -1435,6 +1435,7 @@ class VariableScope
   /// Defaulted to UINT32_MAX to indicate that it hasn't been assigned yet.
   uint32_t numVisibleVariables_ = UINT32_MAX;
 
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
   /// If true, resetForMoreCompilation() skips reclaiming this scope even when
   /// it has no IR users (used for Direct-to-IR bridged scopes).
   bool pinned_{false};
@@ -1456,6 +1457,7 @@ class VariableScope
   /// through Module::assignFixedSlotIndices(), preserving the
   /// [assigned..., unassigned...] invariant on Module::variableScopes_.
   void assignFixedSlotIndices(uint32_t numVisible);
+#endif
 
  public:
   VariableScope(VariableScope *parentScope);
@@ -1510,6 +1512,7 @@ class VariableScope
   /// VariableScope must no longer change (no Variables added or removed).
   void assignIndexToVariables();
 
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
   /// Pin or unpin this scope against reclamation in
   /// Module::resetForMoreCompilation().
   void setPinned(bool pinned = true) {
@@ -1538,6 +1541,7 @@ class VariableScope
   uint32_t getBridgeScopeID() const {
     return bridgeScopeID_;
   }
+#endif
 
   ~VariableScope() {
     // Free all variables.
@@ -2227,6 +2231,7 @@ class OptimizationContext {
   std::shared_ptr<LowerBuiltinCallsContext> lowerBuiltinCallsContext = nullptr;
 };
 
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
 /// Destination-module cache holding bridged VariableScopes, Variables, and
 /// GlobalObjectProperties synthesized from a Direct-compiled ancestor scope
 /// chain when a nested function falls back to IR.
@@ -2274,6 +2279,7 @@ struct DirectBridgeCache {
       uint32_t scopeID,
       VariableScope *vs);
 };
+#endif
 
 class Module : public Value {
   Module(const Module &) = delete;
@@ -2432,8 +2438,10 @@ class Module : public Value {
   /// per-site template object IDs.
   uint32_t *externalTemplateIDCounter_{nullptr};
 
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
   /// Optional destination-owned cache for Direct-to-IR captured-scope bridging.
   std::unique_ptr<DirectBridgeCache> directBridgeCache_{};
+#endif
 
   /// Set to true when lowerIR has been called on this Module.
   bool isLowered_{false};
@@ -2510,10 +2518,12 @@ class Module : public Value {
     return topLevelFunction_;
   }
 
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
   /// Lazily create and cache a persistent dummy top-level IR Function for
   /// DirectBCGen per-function IR fallback and eval-root IR fallback. Owned for
   /// the Module's lifetime (never enrolled in batchFallbackIRFuncs).
   Function *getOrCreateDirectDummyTopLevel();
+#endif
 
   /// \return the list of variable scopes owned by this module.
   /// NOTE: DO NOT append or remove from the returned list.
@@ -2538,6 +2548,7 @@ class Module : public Value {
   /// \pre \p variableScope has no users.
   void destroyVariableScope(VariableScope *varScope);
 
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
   /// Unpin \p vs; if it currently has no users, immediately unlink it from its
   /// scope chain and destroy it, otherwise insert it into
   /// maybeDeadVariableScopes_ for later reclamation.
@@ -2580,6 +2591,7 @@ class Module : public Value {
   const DirectBridgeCache::BridgedPrivateEntry *lookupBridgedPrivate(
       VariableScope *fromScope,
       const sema::Decl *decl) const;
+#endif
 
   /// Remember that a VariableScope lost its last user.
   void markVariableScopeAsMaybeDead(VariableScope *varScope) {
@@ -2608,11 +2620,13 @@ class Module : public Value {
     }
   }
 
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
   /// Assign fixed slot indices [0..vs->getVariables().size()) directly on
   /// \p vs without reordering, asserting that [0..numVisible) are visible and
   /// [numVisible..size) are hidden, and splice \p vs to the front of
   /// variableScopes_ to preserve its [assigned..., unassigned...] invariant.
   void assignFixedSlotIndices(VariableScope *vs, uint32_t numVisible);
+#endif
 
   /// Create the specified global property if it doesn't exist. If it does
   /// exist, its declared property is updated by a logical OR.

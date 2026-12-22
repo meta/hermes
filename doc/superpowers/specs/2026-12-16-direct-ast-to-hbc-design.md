@@ -297,6 +297,20 @@ std::unique_ptr<BytecodeModule> generateBytecodeModuleForEvalDirect(
 ```
 
 Wiring:
+- **Compile-time build gate (`HERMES_ENABLE_DIRECT_BCGEN`):**
+  - **CMake:** `HERMES_ENABLE_DIRECT_BCGEN` defaults to `ON` (including mobile
+    builds, unless explicitly disabled via `-DHERMES_ENABLE_DIRECT_BCGEN=OFF`).
+    When OFF, `DirectBCGen/*.cpp` and
+    Direct-only hooks in `BCGen`/`IR`/`IRGen`/`Sema`/`CompilerDriver` are
+    compiled out, `hermes`/`hermesc`/`hdb` omit `-Od` from usage/help and
+    reject `-Od` with an error, and `RuntimeConfig::DirectBCGen` /
+    `CompileFlags::directBCGen` fall back to IR compilation. Lit exposes the
+    `direct_bcgen` feature (gating `test/BCGen/HBC/Direct/` via `lit.local.cfg`
+    and `test/SourceMap/symbolicator-direct-test.sh`).
+  - **Buck:** always `ON` on non-mobile (desktop) platforms; defaults `OFF` on
+    mobile (`ovr_config//os:android` and `ovr_config//os:iphoneos`, overridable
+    via `//xplat/hermes_common:sh_direct_bcgen[enabled]`, matching
+    `sh_core_extensions` / `sh_contrib_extensions`).
 - **`CompileFlags`** (`include/hermes/BCGen/HBC/HBC.h:31-82`) and
   **`RuntimeConfig`** (`public/hermes/Public/RuntimeConfig.h`): add
   `bool directBCGen{false};` / `EnableDirectBCGen` (both default `false`,

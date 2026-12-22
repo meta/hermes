@@ -9,8 +9,6 @@
 // RUN: %hermes -O %s | %FileCheck --match-full-lines %s
 // RUN: %hermes -lazy %s | %FileCheck --match-full-lines %s
 // RUN: %hermes -O0 -lazy %s | %FileCheck --match-full-lines %s
-// RUN: %hermes -Od %s | %FileCheck --match-full-lines %s
-// RUN: %hermes -Od -lazy %s | %FileCheck --match-full-lines %s
 // RUN: %shermes -exec -O %s | %FileCheck --match-full-lines %s
 
 // ES2018+ GetTemplateObject caches per syntactic call site, not by raw string

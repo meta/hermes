@@ -8,7 +8,9 @@
 #include "hermes/BCGen/HBC/BCProviderFromSrc.h"
 
 #include "hermes/AST/TransformAST.h"
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
 #include "hermes/BCGen/HBC/DirectBCGen.h"
+#endif
 #include "hermes/BCGen/HBC/HBC.h"
 #include "hermes/IR/IR.h"
 #include "hermes/IRGen/IRGen.h"
@@ -240,6 +242,7 @@ BCProviderFromSrc::create(
   opts.verifyIR = compileFlags.verifyIR;
 
   ESTree::ProgramNode *program = parsed.getValue();
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
   const bool tryDirect = compileFlags.directBCGen && !runOptimizationPasses &&
       !compileFlags.requireSingleFunction &&
       !program->getSemInfo()->hasDirectBCUnsupported &&
@@ -277,6 +280,7 @@ BCProviderFromSrc::create(
       return {std::move(result), std::string{}};
     }
   }
+#endif
 
   auto M = std::make_shared<Module>(context);
   hermes::generateIRFromESTree(M.get(), *semCtx, program, topLevelFunctionName);
@@ -300,10 +304,13 @@ BCProviderFromSrc::create(
       CompilationData{
           opts,
           keepCompilationData ? M : nullptr,
-          keepCompilationData ? semCtx : nullptr,
+          keepCompilationData ? semCtx : nullptr
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
+          ,
           keepCompilationData ? (M ? M->shareContext() : context) : nullptr,
-          keepCompilationData ? parsed.getValue()->getSourceRange()
-                              : SMRange{}});
+          keepCompilationData ? parsed.getValue()->getSourceRange() : SMRange{}
+#endif
+      });
   if (compileFlags.requireSingleFunction &&
       !isSingleFunctionExpression(parsed.getValue())) {
     return {nullptr, "Invalid function expression"};

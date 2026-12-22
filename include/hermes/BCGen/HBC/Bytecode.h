@@ -21,7 +21,9 @@
 #include "hermes/Utils/Options.h"
 
 #include "llvh/ADT/ArrayRef.h"
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
 #include "llvh/ADT/DenseMap.h"
+#endif
 
 #include <memory>
 
@@ -36,7 +38,9 @@ class SemContext;
 
 namespace hbc {
 class BCProviderFromSrc;
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
 struct DirectFunctionMeta;
+#endif
 
 // This class represents the in-memory representation of the bytecode function.
 class BytecodeFunction {
@@ -71,9 +75,11 @@ class BytecodeFunction {
   /// this must be reset to nullptr.
   Function *functionIR_ = nullptr;
 
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
   /// Optional non-IR metadata attached to DirectBCGen functions for lazy
   /// compilation and/or DebugInfoSetting::ALL inspection & local eval.
   std::unique_ptr<DirectFunctionMeta> directMeta_{};
+#endif
 
   /// Error message if this was a lazy function which failed to compile.
   /// Stored here to avoid rerunning compilation.
@@ -162,6 +168,7 @@ class BytecodeFunction {
   Function *getFunctionIR() {
     return functionIR_;
   }
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
   /// Detach and return the owned IR Function* without destroying it.
   Function *releaseFunctionIR() {
     Function *ir = functionIR_;
@@ -178,6 +185,7 @@ class BytecodeFunction {
   }
   /// Attach non-IR DirectFunctionMeta to this function.
   void setDirectMeta(std::unique_ptr<DirectFunctionMeta> meta);
+#endif
 
   /// \return true if the function should be compiled lazily.
   bool isLazy() const;
@@ -199,6 +207,7 @@ class BytecodeFunction {
   }
 };
 
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
 /// POD element descriptor for incremental literal buffer serialization by
 /// DirectBCGen (matching SerializedLiteralGenerator's wire format).
 struct DirectLiteralElem {
@@ -258,6 +267,7 @@ struct DirectLiteralElem {
     return e;
   }
 };
+#endif
 
 /// This class represents the in-memory representation of the bytecode module.
 /// It contains pointers into Context, so it must not outlive the associated
@@ -337,6 +347,7 @@ class BytecodeModule {
   /// runtime.
   BytecodeOptions options_{};
 
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
   /// Whether this BytecodeModule was compiled in DirectBCGen mode (possibly
   /// with mixed per-function IR fallback).
   bool isDirectMode_{false};
@@ -345,13 +356,16 @@ class BytecodeModule {
   /// TemplateLiteralNode's opening-backtick source location pointer (so
   /// chained tagged templates such as `t`a``b`` get distinct IDs).
   llvh::DenseMap<const char *, uint32_t> directTemplateSiteIDs_{};
+#endif
 
   /// Monotonic template object ID counter shared between DirectBCGen and IR
   /// compilation (eager, lazy, and fallback) targeting this BytecodeModule.
   uint32_t nextTemplateObjectID_{0};
 
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
   /// Ensure objShapeTable_[0] holds {0, 0} (SHAPE_TABLE_CACHING_DISABLED).
   void ensureShapeTableInitialized();
+#endif
 
  public:
   /// Create a simple BytecodeModule with only functionCount set.
@@ -364,6 +378,7 @@ class BytecodeModule {
   /// data.
   ~BytecodeModule();
 
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
   /// \return true if this BytecodeModule was produced in DirectBCGen mode.
   bool isDirectMode() const {
     return isDirectMode_;
@@ -372,6 +387,7 @@ class BytecodeModule {
   void setDirectMode(bool directMode) {
     isDirectMode_ = directMode;
   }
+#endif
 
   /// Set the bcProviderFromSrc_ field to an owning BCProviderFromSrc.
   void setBCProviderFromSrc(BCProviderFromSrc *bcProviderFromSrc) {
@@ -390,9 +406,11 @@ class BytecodeModule {
   /// Remove the uncompiled BytecodeFunctions at the end of the table, which
   /// were added but not generated because bytecode generation failed.
   void popUncompiledFunctions();
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
   /// Truncate the function table to \p newSize, destroying any entries
   /// (compiled or null) at indices >= \p newSize.
   void truncateFunctions(uint32_t newSize);
+#endif
   const FunctionList &getFunctionTable() const {
     return functions_;
   }
@@ -550,19 +568,23 @@ class BytecodeModule {
     functionSourceTable_.push_back({functionID, stringID});
   }
 
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
   /// Merge \p entries into functionSourceTable_, keeping it strictly sorted
   /// ascending by functionID with at most one entry per functionID (replacing
   /// any prior entry for the same functionID).
   void mergeFunctionSources(
       llvh::ArrayRef<std::pair<uint32_t, uint32_t>> entries);
+#endif
 
   llvh::ArrayRef<std::pair<uint32_t, uint32_t>> getFunctionSourceTable() const {
     return functionSourceTable_;
   }
 
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
   /// \return the unique template object ID for the tagged template site at
   /// \p siteLoc, allocating a fresh ID from nextTemplateObjectID_ if unseen.
   uint32_t getOrCreateDirectTemplateObjectID(const char *siteLoc);
+#endif
 
   /// \return mutable reference to this module's monotonic template object ID
   /// counter.
@@ -599,6 +621,7 @@ class BytecodeModule {
         objShapeTable_.end(), objShapeTable.begin(), objShapeTable.end());
   }
 
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
   /// Append an array literal's elements directly to literalValueBuffer_ using
   /// SerializedLiteralGenerator's wire format and return its starting byte
   /// offset. Ensures objShapeTable_[0] == {0, 0}.
@@ -635,6 +658,7 @@ class BytecodeModule {
 
   /// Truncate literal buffers and shape table back to a prior snapshot.
   void restoreLiteralBuffers(LiteralBufferSnapshot snap);
+#endif
 
   /// Returns the amount of bytes in the object key buffer
   uint32_t getObjectKeyBufferSize() const {

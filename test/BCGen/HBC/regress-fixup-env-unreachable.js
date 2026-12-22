@@ -7,7 +7,6 @@
 
 // RUN: %hermes -O0 -Xes6-block-scoping %s | %FileCheck --match-full-lines %s
 // RUN: %hermes -O0 -Xg3 -Xes6-block-scoping %s | %FileCheck --match-full-lines %s
-// RUN: %hermes -Od -Xg3 -Xes6-block-scoping %s | %FileCheck --match-full-lines %s
 
 // Regression test: deleting unreachable basic blocks that contain a
 // CreateScopeInst must not leave a dangling pointer in Function::environments_

@@ -47,32 +47,51 @@ class DebugScopingInfo {
   int64_t envLocation_;
   /// The idx of a sema::LexicalScope.
   uint32_t lexicalScopeIdxInParentFunction_;
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
   /// Physical DirectScopeID for DirectBCGen functions (0 for IR-compiled).
   uint32_t directScopeID_{0};
+#endif
 
   static constexpr int64_t kFirstRegLocation = 0;
 
   DebugScopingInfo() = default;
   DebugScopingInfo(
       int64_t envLocation,
-      uint32_t lexicalScope,
-      uint32_t directScopeID = 0)
+      uint32_t lexicalScope
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
+      ,
+      uint32_t directScopeID = 0
+#endif
+      )
       : envLocation_(envLocation),
-        lexicalScopeIdxInParentFunction_(lexicalScope),
-        directScopeID_(directScopeID) {}
+        lexicalScopeIdxInParentFunction_(lexicalScope)
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
+        ,
+        directScopeID_(directScopeID)
+#endif
+  {
+  }
 
  public:
   /// Construct and \return a DebugScopingInfo encoding the given register \p
   /// regNum as the environment location.
   static DebugScopingInfo forRegister(
       uint32_t regNum,
-      uint32_t lexicalScope,
-      uint32_t directScopeID = 0) {
+      uint32_t lexicalScope
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
+      ,
+      uint32_t directScopeID = 0
+#endif
+  ) {
     assert(regNum < UINT32_MAX);
     return {
         kFirstRegLocation + static_cast<uint32_t>(regNum),
-        lexicalScope,
-        directScopeID};
+        lexicalScope
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
+        ,
+        directScopeID
+#endif
+    };
   }
   /// \return EnvLocationDescriptor for the given spilled parent slot location.
   /// Construct and \return a DebugScopingInfo encoding the given slot \p
@@ -80,13 +99,21 @@ class DebugScopingInfo {
   /// UINT32_MAX.
   static DebugScopingInfo forSpilledSlot(
       uint32_t slotInParentEnv,
-      uint32_t lexicalScope,
-      uint32_t directScopeID = 0) {
+      uint32_t lexicalScope
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
+      ,
+      uint32_t directScopeID = 0
+#endif
+  ) {
     assert(slotInParentEnv < UINT32_MAX);
     return {
         -static_cast<int64_t>(slotInParentEnv + 1),
-        lexicalScope,
-        directScopeID};
+        lexicalScope
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
+        ,
+        directScopeID
+#endif
+    };
   }
 
   /// \return true if the environment location is in a register.
@@ -116,16 +143,29 @@ class DebugScopingInfo {
 
   /// \return the physical DirectScopeID (0 for IR-compiled functions).
   uint32_t getDirectScopeID() const {
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
     return directScopeID_;
+#else
+    return 0;
+#endif
   }
 
   /// Friendly representation of this DebugScopingInfo for use in maps as a key.
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
   using MapKeyTy = std::pair<int64_t, std::pair<uint32_t, uint32_t>>;
 
   /// \return the contents of this DebugScopingInfo as a nested std::pair.
   MapKeyTy asKey() const {
     return {envLocation_, {lexicalScopeIdxInParentFunction_, directScopeID_}};
   }
+#else
+  using MapKeyTy = std::pair<int64_t, uint32_t>;
+
+  /// \return the contents of this DebugScopingInfo as a std::pair.
+  MapKeyTy asKey() const {
+    return {envLocation_, lexicalScopeIdxInParentFunction_};
+  }
+#endif
 };
 
 /// The file name, line and column associated with a bytecode address.

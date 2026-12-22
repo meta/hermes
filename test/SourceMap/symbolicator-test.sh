@@ -20,6 +20,7 @@
 SRCDIR=$1
 TMPDIR=$2
 HERMES=$3
+MODE=${4:-}
 
 # Perform a symbolication test.
 # Argument 1: a name for the test
@@ -71,10 +72,14 @@ run_1_test() {
   fi
 }
 
+# -gc-sanitize-handles=0 because ASAN build is far too slow without it.
+if [ "$MODE" = "--direct-only" ]; then
+  run_1_test "direct" "-Od -gc-sanitize-handles=0 -target=HBC" "$TMPDIR/thrower-direct.hbc" "$SRCDIR/thrower.js"
+  exit 0
+fi
+
 (cat "$SRCDIR/stack-formatter.js.in" "$SRCDIR/thrower.js") > "$TMPDIR/thrower-with-formatter.js"
 
-# -gc-sanitize-handles=0 because ASAN build is far too slow without it.
 run_1_test "default"   "-gc-sanitize-handles=0 -target=HBC" "$TMPDIR/thrower.hbc" "$SRCDIR/thrower.js"
-run_1_test "direct"    "-Od -gc-sanitize-handles=0 -target=HBC" "$TMPDIR/thrower.hbc" "$SRCDIR/thrower.js"
 run_1_test "optimized" "-O -gc-sanitize-handles=0 -target=HBC" "$TMPDIR/thrower.hbc" "$SRCDIR/thrower.js"
 run_1_test "formatter_optimized" "-w -O -gc-sanitize-handles=0 -target=HBC" "$TMPDIR/thrower-with-formatter.hbc" "$TMPDIR/thrower-with-formatter.js"

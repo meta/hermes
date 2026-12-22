@@ -36,6 +36,7 @@ std::string stringForSHBuiltinError(
       std::string(builtinName->str());
 }
 
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
 /// RAII helper that tracks active loop nesting depth within a FunctionContext
 /// and updates FunctionInfo::maxLoopDepth, saturating at kMaxFunctionLoopDepth
 /// before narrowing to uint8_t.
@@ -55,6 +56,7 @@ class LoopDepthRAII {
     --funcCtx_.loopDepth;
   }
 };
+#endif
 
 } // namespace
 
@@ -574,7 +576,9 @@ void SemanticResolver::visitForInOf(
     ESTree::Node *&right,
     ESTree::Node *&body) {
   node->setLabelIndex(curFunctionInfo()->allocateLabel());
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
   LoopDepthRAII loopDepth{*functionContext()};
+#endif
 
   llvh::SaveAndRestore<LoopStatementNode *> saveLoop(
       functionContext()->currentLoop, node);
@@ -621,7 +625,9 @@ void SemanticResolver::visitForInOf(
 
 void SemanticResolver::visit(ESTree::ForStatementNode *node) {
   node->setLabelIndex(curFunctionInfo()->allocateLabel());
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
   LoopDepthRAII loopDepth{*functionContext()};
+#endif
 
   llvh::SaveAndRestore<LoopStatementNode *> saveLoop(
       functionContext()->currentLoop, node);
@@ -638,7 +644,9 @@ void SemanticResolver::visit(ESTree::ForStatementNode *node) {
 
 void SemanticResolver::visit(ESTree::DoWhileStatementNode *node) {
   node->setLabelIndex(curFunctionInfo()->allocateLabel());
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
   LoopDepthRAII loopDepth{*functionContext()};
+#endif
 
   llvh::SaveAndRestore<LoopStatementNode *> saveLoop(
       functionContext()->currentLoop, node);
@@ -649,7 +657,9 @@ void SemanticResolver::visit(ESTree::DoWhileStatementNode *node) {
 }
 void SemanticResolver::visit(ESTree::WhileStatementNode *node) {
   node->setLabelIndex(curFunctionInfo()->allocateLabel());
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
   LoopDepthRAII loopDepth{*functionContext()};
+#endif
 
   llvh::SaveAndRestore<LoopStatementNode *> saveLoop(
       functionContext()->currentLoop, node);
@@ -1119,8 +1129,10 @@ void SemanticResolver::visit(StaticBlockNode *node) {
 }
 
 void SemanticResolver::visit(ESTree::SuperNode *node, ESTree::Node *parent) {
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
   curFunctionInfo()->usesThis = true;
   curFunctionInfo()->usesSuper = true;
+#endif
   // Error if we try to reference super but there is currently no valid binding
   // to it.
   if (llvh::isa<MemberExpressionLikeNode>(parent) && !canReferenceSuper_) {
@@ -1128,9 +1140,11 @@ void SemanticResolver::visit(ESTree::SuperNode *node, ESTree::Node *parent) {
   }
 }
 
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
 void SemanticResolver::visit(ESTree::ThisExpressionNode *node) {
   curFunctionInfo()->usesThis = true;
 }
+#endif
 
 void SemanticResolver::visit(
     ESTree::MethodDefinitionNode *node,
@@ -1754,9 +1768,11 @@ void SemanticResolver::visitFunctionLikeInFunctionContext(
     sm_.error(node->getSourceRange(), "async generators are unsupported");
   }
 
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
   if (ESTree::isGenerator(node) || ESTree::isAsync(node)) {
     curFunctionInfo()->hasDirectBCUnsupported = true;
   }
+#endif
 
   FoundDirectives directives{};
 
@@ -1793,10 +1809,12 @@ void SemanticResolver::visitFunctionLikeInFunctionContext(
         blockBody->containsArrowFunctions;
     node->getSemInfo()->containsArrowFunctionsUsingArguments =
         blockBody->mayContainArrowFunctionsUsingArguments;
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
     for (FunctionContext *ctx = curFunctionContext_->prevContext(); ctx;
          ctx = ctx->prevContext()) {
       ctx->semInfo->hasLazyChildren = true;
     }
+#endif
     return;
   }
 
@@ -2060,10 +2078,12 @@ Decl *SemanticResolver::resolveIdentifier(
 
   // Resolved the identifier to a declaration, done.
   if (decl) {
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
     if (!Decl::isKindGlobal(decl->kind) && !declInCurFunction(decl)) {
       decl->captured = true;
       decl->scope->hasCapturedDecl = true;
     }
+#endif
     return decl;
   }
 
@@ -2133,10 +2153,12 @@ Decl *SemanticResolver::resolvePrivateName(IdentifierNode *identifier) {
       semCtx_.setExpressionDecl(identifier, decl);
     }
   }
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
   if (decl && !Decl::isKindGlobal(decl->kind) && !declInCurFunction(decl)) {
     decl->captured = true;
     decl->scope->hasCapturedDecl = true;
   }
+#endif
   return decl;
 }
 
@@ -2922,7 +2944,9 @@ bool SemanticResolver::hasBuiltinDecoration(
   for (LexicalScope *curScope = scope; curScope;
        curScope = curScope->parentScope) {
     curScope->localEval = true;
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
     curScope->hasCapturedDecl = true;
+#endif
 
     // This can also set a `canRename` flag on the identifier,
     // which we haven't implemented yet.

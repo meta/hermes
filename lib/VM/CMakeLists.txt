@@ -222,4 +222,8 @@ add_hermes_library(hermesVMRuntime ${source_files}
         LINK_OBJLIBS hermesPublic hermesapi
         LINK_LIBS ${JITLIBS} ${VM_PLATFORM_LIBS})
 
+if(HERMES_ENABLE_DIRECT_BCGEN)
+  target_compile_definitions(hermesVMRuntime_obj PUBLIC HERMES_ENABLE_DIRECT_BCGEN)
+endif()
+
 add_subdirectory(Instrumentation)

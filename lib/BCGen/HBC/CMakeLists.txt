@@ -3,6 +3,17 @@
 # This source code is licensed under the MIT license found in the
 # LICENSE file in the root directory of this source tree.
 
+set(direct_bcgen_sources)
+if(HERMES_ENABLE_DIRECT_BCGEN)
+  set(direct_bcgen_sources
+    DirectBCGen/DirectBCGen.cpp
+    DirectBCGen/DirectFuncEmitter.cpp
+    DirectBCGen/DirectFuncEmitter-class.cpp
+    DirectBCGen/DirectFuncEmitter-expr.cpp
+    DirectBCGen/DirectFuncEmitter-stmt.cpp
+  )
+endif()
+
 add_hermes_library(hermesHBCBackend
   HBC.cpp
   ISel.cpp ISel.h
@@ -16,11 +27,7 @@ add_hermes_library(hermesHBCBackend
   ConsecutiveStringStorage.cpp
   DebugInfo.cpp
   DebugInfoNonLean.cpp
-  DirectBCGen/DirectBCGen.cpp
-  DirectBCGen/DirectFuncEmitter.cpp
-  DirectBCGen/DirectFuncEmitter-class.cpp
-  DirectBCGen/DirectFuncEmitter-expr.cpp
-  DirectBCGen/DirectFuncEmitter-stmt.cpp
+  ${direct_bcgen_sources}
   Passes.cpp
   SimpleBytecodeBuilder.cpp
   StringKind.cpp
@@ -49,3 +56,8 @@ add_hermes_library(hermesHBCBackendLean
   LINK_OBJLIBS
   hermesSupport
 )
+
+if(HERMES_ENABLE_DIRECT_BCGEN)
+  target_compile_definitions(hermesHBCBackend_obj PUBLIC HERMES_ENABLE_DIRECT_BCGEN)
+  target_compile_definitions(hermesHBCBackendLean_obj PUBLIC HERMES_ENABLE_DIRECT_BCGEN)
+endif()

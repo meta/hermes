@@ -36,7 +36,9 @@ const char *const kStrippedFunctionName = "function-name-stripped";
 
 class BytecodeFunctionGenerator;
 class HVMRegisterAllocator;
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
 struct DirectBatchTransaction;
+#endif
 
 /// This class is used by the hermes backend.
 /// It wraps all data required to generate the module.
@@ -138,6 +140,7 @@ class BytecodeModuleGenerator {
   /// \return true on success, false on failure (will report errors).
   bool generateForEval(Function *entryPoint) &&;
 
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
   /// Compile ONLY the IR fallback functions in \p batchFallbackIRFuncs (plus
   /// any additional IR functions added to M_ during lowering, enrolled into
   /// \p batchFallbackIRFuncs with fresh IDs) into staged buffers in \p tx
@@ -157,6 +160,7 @@ class BytecodeModuleGenerator {
       llvh::SmallVectorImpl<Function *> &batchFallbackIRFuncs,
       DirectBatchTransaction &tx,
       OptValue<uint32_t> lazyRootFuncID = llvh::None) &&;
+#endif
 
   /// Add a function to request generating bytecode for it if it doesn't
   /// already exist.
@@ -367,8 +371,12 @@ class BytecodeFunctionGenerator : public BytecodeInstructionGenerator {
       HVMRegisterAllocator &RA,
       BytecodeGenerationOptions options,
       FileAndSourceMapIdCache &debugCache,
-      DebugInfoGenerator &debugInfoGenerator,
-      DirectBatchTransaction *tx = nullptr);
+      DebugInfoGenerator &debugInfoGenerator
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
+      ,
+      DirectBatchTransaction *tx = nullptr
+#endif
+  );
 
   /// \return the generator for the current BytecodeModule.
   BytecodeModuleGenerator &getBytecodeModuleGenerator() {
