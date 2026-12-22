@@ -2070,15 +2070,73 @@ ESTreeIRGen::MemberExpressionResult ESTreeIRGen::genOptionalMemberExpression(
 Value *ESTreeIRGen::genCallEvalExpr(ESTree::CallExpressionNode *call) {
   Value *callee = genExpression(call->_callee);
 
-  llvh::SmallVector<Value *, 1> args;
+  bool hasSpread = false;
   for (auto &arg : call->_arguments) {
-    args.push_back(genExpression(&arg));
+    if (llvh::isa<ESTree::SpreadElementNode>(&arg)) {
+      hasSpread = true;
+      break;
+    }
   }
 
   Function *function = Builder.getFunction();
   BasicBlock *evalBlock = Builder.createBasicBlock(function);
   BasicBlock *callBlock = Builder.createBasicBlock(function);
   BasicBlock *nextBlock = Builder.createBasicBlock(function);
+
+  if (hasSpread) {
+    Value *argsArr = genArrayFromElements(call->_arguments);
+
+    // Check if it is actually calling eval().
+    auto *isEval = Builder.createBinaryOperatorInst(
+        callee,
+        Builder.createGetBuiltinClosureInst(BuiltinMethod::globalThis_eval),
+        ValueKind::BinaryStrictlyEqualInstKind);
+    Builder.createCondBranchInst(isEval, evalBlock, callBlock);
+
+    // Perform a direct eval: extract args[0] if length > 0, else undefined
+    // (avoiding Array.prototype[0] lookup on an empty spread).
+    Builder.setInsertionBlock(evalBlock);
+    BasicBlock *loadArg0Block = Builder.createBasicBlock(function);
+    BasicBlock *doEvalBlock = Builder.createBasicBlock(function);
+    Value *len = Builder.createLoadPropertyInst(
+        argsArr, Builder.getLiteralString("length"));
+    Value *isEmpty = Builder.createBinaryOperatorInst(
+        len,
+        Builder.getLiteralPositiveZero(),
+        ValueKind::BinaryStrictlyEqualInstKind);
+    Builder.createCondBranchInst(isEmpty, doEvalBlock, loadArg0Block);
+
+    Builder.setInsertionBlock(loadArg0Block);
+    Value *loadedArg0 = Builder.createLoadPropertyInst(
+        argsArr, Builder.getLiteralPositiveZero());
+    Builder.createBranchInst(doEvalBlock);
+
+    Builder.setInsertionBlock(doEvalBlock);
+    PhiInst *arg0 = Builder.createPhiInst();
+    arg0->addEntry(Builder.getLiteralUndefined(), evalBlock);
+    arg0->addEntry(loadedArg0, loadArg0Block);
+    Value *evalRes = Builder.createDirectEvalInst(
+        arg0, curFunction()->function->isStrictMode());
+    Builder.createBranchInst(nextBlock);
+
+    // Perform a normal spread call via HermesBuiltin_apply.
+    Builder.setInsertionBlock(callBlock);
+    Value *callRes = genBuiltinCall(
+        BuiltinMethod::HermesBuiltin_apply,
+        {callee, argsArr, Builder.getLiteralUndefined()});
+    Builder.createBranchInst(nextBlock);
+
+    Builder.setInsertionBlock(nextBlock);
+    PhiInst *result = Builder.createPhiInst();
+    result->addEntry(evalRes, doEvalBlock);
+    result->addEntry(callRes, callBlock);
+    return result;
+  }
+
+  llvh::SmallVector<Value *, 1> args;
+  for (auto &arg : call->_arguments) {
+    args.push_back(genExpression(&arg));
+  }
 
   // Check if it is actually calling eval().
   auto *isEval = Builder.createBinaryOperatorInst(
