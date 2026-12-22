@@ -113,9 +113,57 @@ function testTdzPreservesDstLocal() {
 }
 print("tdzPreserveDst:", testTdzPreservesDstLocal());
 
+// 5. Uninitialized `var` declarations are runtime no-ops and must not overwrite
+// a TDZ-bearing parameter (or a hoisted function sharing its binding) with
+// `undefined` (mjsunit/regress-v8-13459).
+function testVarDoesNotClobberTDZParam() {
+  function localRestFn(...x) {
+    {
+      var x;
+    }
+    function x() {}
+    var t1 = typeof x;
+    var x = 10;
+    return t1 + ":" + x;
+  }
+  function localRestKeep(...x) {
+    var x;
+    return x.length;
+  }
+  function capturedRestFn(...x) {
+    {
+      var x;
+    }
+    let get = () => x;
+    function x() {}
+    return typeof get();
+  }
+  function letUninitTransitions() {
+    let before;
+    try {
+      before = y;
+    } catch (e) {
+      before = e.name;
+    }
+    let y;
+    return before + ":" + String(y);
+  }
+  return (
+    localRestFn(0) +
+    "," +
+    localRestKeep(1, 2, 3) +
+    "," +
+    capturedRestFn(0) +
+    "," +
+    letUninitTransitions()
+  );
+}
+print("varTdzParam:", testVarDoesNotClobberTDZParam());
+
 // CHECK: warning: TDZ violation: reading from uninitialized variable 'uninitLet'
 // CHECK: warning: TDZ violation: reading from uninitialized variable 'b'
 // CHECK: constOrder: rhs,ReferenceError,rhs,TypeError
 // CHECK: straightLine: ReferenceError:42
 // CHECK: catchTDZ: ReferenceError
 // CHECK: tdzPreserveDst: 7:9:11
+// CHECK: varTdzParam: function:10,3,function,ReferenceError:undefined

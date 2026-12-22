@@ -118,8 +118,10 @@ void DirectFuncEmitter::genVariableDeclaration(
 
       if (!declNode->_init) {
         // Under TDZ, `let x;` transitions the binding from Empty/Uninit to
-        // undefined/DefInit at the declaration site.
-        if (declObeysTDZ(decl)) {
+        // undefined/DefInit at the declaration site. An uninitialized `var x;`
+        // is a runtime no-op and must not overwrite a TDZ-bearing parameter or
+        // hoisted function sharing the same Decl.
+        if (vd->_kind != kw_.identVar && declObeysTDZ(decl)) {
           auto it = declStorage_.find(decl);
           if (it != declStorage_.end() &&
               it->second.kind == DeclStorage::Kind::LocalReg) {
