@@ -3866,6 +3866,27 @@ CallResult<bool> JSObject::updateOwnProperty(
   return true;
 }
 
+/// \return the attributes that \p dpFlags gives a value for: enumerable,
+/// writable and configurable are set if they are given.
+static inline PropertyFlags givenAttributes(DefinePropertyFlags dpFlags) {
+  PropertyFlags given{};
+  given.enumerable = dpFlags.setEnumerable;
+  given.writable = dpFlags.setWritable;
+  given.configurable = dpFlags.setConfigurable;
+  return given;
+}
+
+/// \return the values of the attributes that \p dpFlags gives. The attributes
+/// it does not give are clear.
+static inline PropertyFlags givenAttributeValues(DefinePropertyFlags dpFlags) {
+  PropertyFlags values{};
+  values.enumerable = dpFlags.enumerable;
+  values.writable = dpFlags.writable;
+  values.configurable = dpFlags.configurable;
+  values._flags &= givenAttributes(dpFlags)._flags;
+  return values;
+}
+
 CallResult<std::pair<JSObject::PropertyUpdateStatus, PropertyFlags>>
 JSObject::checkPropertyUpdate(
     Runtime &runtime,
@@ -3878,13 +3899,6 @@ JSObject::checkPropertyUpdate(
   if (dpFlags.isEmpty())
     return std::make_pair(PropertyUpdateStatus::done, currentFlags);
 
-  // The InternalForce() flag indicate the property update should go through, no
-  // matter what. This is used by internal properties, which are often
-  // implementation details and not real JS properties.
-  if (opFlags.getInternalForce()) {
-    return std::make_pair(PropertyUpdateStatus::needSet, currentFlags);
-  }
-
   assert(
       (!dpFlags.isAccessor() || (!dpFlags.setWritable && !dpFlags.writable)) &&
       "can't set both accessor and writable");
@@ -3892,34 +3906,40 @@ JSObject::checkPropertyUpdate(
       !dpFlags.enableInternalSetter &&
       "cannot change the value of internalSetter");
 
+  const PropertyFlags given = givenAttributes(dpFlags);
+  const PropertyFlags values = givenAttributeValues(dpFlags);
+  // The given attributes that differ from the current ones.
+  PropertyFlags changed{};
+  changed._flags = (currentFlags._flags ^ values._flags) & given._flags;
+
   // 8.12.9 [6] Return true, if every field in Desc also occurs in current and
   // the value of every field in Desc is the same value as the corresponding
   // field in current when compared using the SameValue algorithm (9.12).
-  // TODO: this would probably be much more efficient with bitmasks.
-  if ((!dpFlags.setEnumerable ||
-       dpFlags.enumerable == currentFlags.enumerable) &&
-      (!dpFlags.setConfigurable ||
-       dpFlags.configurable == currentFlags.configurable)) {
-    if (dpFlags.isAccessor()) {
-      if (currentFlags.accessor) {
-        auto *curAccessor = vmcast<PropertyAccessor>(curValueOrAccessor);
-        auto *newAccessor = vmcast<PropertyAccessor>(valueOrAccessor.get());
-
-        if ((!dpFlags.setGetter ||
-             curAccessor->getter == newAccessor->getter) &&
-            (!dpFlags.setSetter ||
-             curAccessor->setter == newAccessor->setter)) {
-          return std::make_pair(PropertyUpdateStatus::done, currentFlags);
-        }
-      }
-    } else {
-      if (!currentFlags.accessor &&
+  if (LLVM_LIKELY(!changed._flags)) {
+    if (!dpFlags.isAccessor()) {
+      // Equal bits are always the same value, so the call is not needed then.
+      if (LLVM_LIKELY(!currentFlags.accessor) &&
           (!dpFlags.setValue ||
-           isSameValue(curValueOrAccessor, valueOrAccessor.get())) &&
-          (!dpFlags.setWritable || dpFlags.writable == currentFlags.writable)) {
+           curValueOrAccessor.getRaw() == valueOrAccessor->getRaw() ||
+           isSameValue(curValueOrAccessor, *valueOrAccessor))) {
+        return std::make_pair(PropertyUpdateStatus::done, currentFlags);
+      }
+    } else if (currentFlags.accessor) {
+      auto *curAccessor = vmcast<PropertyAccessor>(curValueOrAccessor);
+      auto *newAccessor = vmcast<PropertyAccessor>(valueOrAccessor.get());
+
+      if ((!dpFlags.setGetter || curAccessor->getter == newAccessor->getter) &&
+          (!dpFlags.setSetter || curAccessor->setter == newAccessor->setter)) {
         return std::make_pair(PropertyUpdateStatus::done, currentFlags);
       }
     }
+  }
+
+  // The InternalForce() flag indicate the property update should go through, no
+  // matter what. This is used by internal properties, which are often
+  // implementation details and not real JS properties.
+  if (opFlags.getInternalForce()) {
+    return std::make_pair(PropertyUpdateStatus::needSet, currentFlags);
   }
 
   // 8.12.9 [7]
@@ -3935,8 +3955,7 @@ JSObject::checkPropertyUpdate(
     }
 
     // Trying to change the enumerability of non-configurable property?
-    if (dpFlags.setEnumerable &&
-        dpFlags.enumerable != currentFlags.enumerable) {
+    if (changed.enumerable) {
       if (opFlags.getThrowOnError()) {
         return runtime.raiseTypeError(
             "property is not configurable"); // TODO: better message.
@@ -3990,9 +4009,9 @@ JSObject::checkPropertyUpdate(
           return std::make_pair(PropertyUpdateStatus::failed, PropertyFlags{});
         }
 
-        // If we are setting a different value.
-        if (dpFlags.setValue &&
-            !isSameValue(curValueOrAccessor, valueOrAccessor.get())) {
+        // If we are setting a different value. No attribute changes here, so
+        // [6] has returned if the value is the same.
+        if (dpFlags.setValue) {
           if (opFlags.getThrowOnError()) {
             return runtime.raiseTypeError(
                 "property is not writable"); // TODO: better message.
@@ -4029,12 +4048,7 @@ JSObject::checkPropertyUpdate(
   // 8.12.9 [12] For each attribute field of Desc that is present, set the
   // correspondingly named attribute of the property named P of object O to the
   // value of the field.
-  if (dpFlags.setEnumerable)
-    newFlags.enumerable = dpFlags.enumerable;
-  if (dpFlags.setWritable)
-    newFlags.writable = dpFlags.writable;
-  if (dpFlags.setConfigurable)
-    newFlags.configurable = dpFlags.configurable;
+  newFlags.changeFlags(given, values);
 
   if (dpFlags.setValue)
     newFlags.accessor = false;
