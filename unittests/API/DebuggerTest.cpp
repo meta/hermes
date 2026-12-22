@@ -3059,6 +3059,53 @@ TEST(DirectDebuggerTest, DirectClassPrivateEvalDirectAndIRFallback) {
   EXPECT_EQ(rt->global().getProperty(*rt, "finalVal").asNumber(), 40.0);
 }
 
+TEST(DirectDebuggerTest, StepOverJmpTypeOfIs) {
+  auto rt = makeDirectDebugRuntime();
+
+  const std::string src =
+      "function testJmpTypeOfIs(x) {\n" // line 1
+      "  if (typeof x === \"symbol\") {\n" // line 2
+      "    return 1;\n" // line 3
+      "  }\n" // line 4
+      "  return 2;\n" // line 5
+      "}\n"; // line 6
+
+  rt->debugJavaScript(src, "jmp_typeof_is.js", {});
+
+  SourceLocation bpLoc;
+  bpLoc.fileName = "jmp_typeof_is.js";
+  bpLoc.line = 2; // `if (typeof x === "symbol")` emits a taken JmpTypeOfIs
+  BreakpointID bpId = rt->getDebugger().setBreakpoint(bpLoc);
+  ASSERT_NE(bpId, kInvalidBreakpoint);
+  ASSERT_TRUE(rt->getDebugger().getBreakpointInfo(bpId).resolved);
+
+  std::vector<PauseReason> reasons;
+  std::vector<uint32_t> lines;
+  CallbackEventObserver obs([&](Debugger &dbg) {
+    const auto &state = dbg.getProgramState();
+    reasons.push_back(state.getPauseReason());
+    uint32_t line = state.getStackTrace().callFrameForIndex(0).location.line;
+    lines.push_back(line);
+    if (line < 5) {
+      return Command::step(StepMode::Over);
+    }
+    return Command::continueExecution();
+  });
+  rt->getDebugger().setEventObserver(&obs);
+
+  double res = rt->global()
+                   .getPropertyAsFunction(*rt, "testJmpTypeOfIs")
+                   .call(*rt, 1)
+                   .asNumber();
+  EXPECT_EQ(res, 2.0);
+
+  const std::vector<PauseReason> expectedReasons{
+      PauseReason::Breakpoint, PauseReason::StepFinish};
+  const std::vector<uint32_t> expectedLines{2u, 5u};
+  EXPECT_EQ(reasons, expectedReasons);
+  EXPECT_EQ(lines, expectedLines);
+}
+
 TEST(DebuggerTest, EvalNestedArrowThisInArrowFrame) {
   auto rt = makeHermesRuntime(
       hermes::vm::RuntimeConfig::Builder().withDirectBCGen(false).build());
