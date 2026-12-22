@@ -2291,6 +2291,86 @@ ExprVal DirectFuncEmitter::genSuperCallExpr(
   return ExprVal::makeReg(superResReg, useTempRes);
 }
 
+bool DirectFuncEmitter::tryGenStaticMathImul(
+    ESTree::CallExpressionNode *call,
+    uint32_t dstReg,
+    ExprVal &outVal) {
+  if (!context_.getOptimizationSettings().staticBuiltins)
+    return false;
+  if (hasSpreadElement(call->_arguments))
+    return false;
+
+  auto *mem = llvh::dyn_cast<ESTree::MemberExpressionNode>(call->_callee);
+  if (!mem || mem->_computed)
+    return false;
+  auto *mathId = llvh::dyn_cast<ESTree::IdentifierNode>(mem->_object);
+  auto *propId = llvh::dyn_cast<ESTree::IdentifierNode>(mem->_property);
+  if (!mathId || !propId || mathId->_name != modCtx_.identMath ||
+      propId->_name != modCtx_.identImul) {
+    return false;
+  }
+
+  const sema::Decl *mathDecl = semCtx_.getExpressionDecl(mathId);
+  if (!mathDecl ||
+      (mathDecl->kind != sema::Decl::Kind::UndeclaredGlobalProperty &&
+       mathDecl->kind != sema::Decl::Kind::GlobalProperty)) {
+    return false;
+  }
+
+  llvh::SmallVector<ESTree::Node *, 4> argNodes;
+  for (ESTree::Node &arg : call->_arguments) {
+    argNodes.push_back(&arg);
+  }
+
+  if (argNodes.empty()) {
+    if (dstReg != kNoReg) {
+      emitLoadConstZero(dstReg);
+      outVal = ExprVal::makeReg(dstReg, /* isTemp */ false);
+    } else {
+      outVal = ExprVal::makeNumber(0.0);
+    }
+    return true;
+  }
+
+  llvh::SmallVector<bool, 4> suffixMutates(argNodes.size() + 1, false);
+  for (size_t i = argNodes.size(); i > 0; --i) {
+    suffixMutates[i - 1] =
+        suffixMutates[i] || exprMayMutateLocals(argNodes[i - 1]);
+  }
+
+  ExprVal lhsVal = genExpr(argNodes[0]);
+  if (lhsVal.isMutableLocal() && suffixMutates[1]) {
+    lhsVal = copyToTemp(lhsVal);
+  }
+
+  ExprVal rhsVal = ExprVal::makeNumber(0.0);
+  if (argNodes.size() >= 2) {
+    rhsVal = genExpr(argNodes[1]);
+    if (rhsVal.isMutableLocal() && suffixMutates[2]) {
+      rhsVal = copyToTemp(rhsVal);
+    }
+    for (size_t i = 2; i < argNodes.size(); ++i) {
+      genExprVoid(argNodes[i]);
+    }
+  }
+
+  bool lhsIsTemp = false;
+  uint32_t lhsReg = materializeToReg(lhsVal, lhsIsTemp);
+  bool rhsIsTemp = false;
+  uint32_t rhsReg = materializeToReg(rhsVal, rhsIsTemp);
+
+  bool dstIsTemp = false;
+  uint32_t dst = chooseDst(dstReg, dstIsTemp);
+  emitImul(dst, lhsReg, rhsReg);
+
+  if (rhsIsTemp)
+    freeTemp(rhsReg);
+  if (lhsIsTemp)
+    freeTemp(lhsReg);
+  outVal = ExprVal::makeReg(dst, dstIsTemp);
+  return true;
+}
+
 ExprVal DirectFuncEmitter::genCallExpr(
     ESTree::CallExpressionNode *call,
     uint32_t dstReg) {
@@ -2303,6 +2383,12 @@ ExprVal DirectFuncEmitter::genCallExpr(
     if (identNode->_name == kw_.identEval) {
       return genCallEvalExpr(call, dstReg);
     }
+  }
+
+  // Static-builtin Math.imul(...) fast path (elides Math & .imul lookups).
+  ExprVal imulVal;
+  if (tryGenStaticMathImul(call, dstReg, imulVal)) {
+    return imulVal;
   }
 
   const bool hasSpread = hasSpreadElement(call->_arguments);
@@ -2321,6 +2407,7 @@ ExprVal DirectFuncEmitter::genCallExpr(
   bool thisIsTemp = false;
   uint32_t calleeReg = kInvalidReg;
   bool calleeIsTemp = false;
+  ESTree::IdentifierNode *plainMemberPropId = nullptr;
 
   if (auto *mem = llvh::dyn_cast<ESTree::MemberExpressionNode>(call->_callee)) {
     if (llvh::isa<ESTree::SuperNode>(mem->_object)) {
@@ -2353,6 +2440,7 @@ ExprVal DirectFuncEmitter::genCallExpr(
           }
         } else {
           auto *propId = llvh::cast<ESTree::IdentifierNode>(mem->_property);
+          plainMemberPropId = propId;
           emitPropGetById(
               calleeReg,
               thisReg,
@@ -2416,6 +2504,110 @@ ExprVal DirectFuncEmitter::genCallExpr(
     emitBuiltinCall(dst, BuiltinMethod::HermesBuiltin_apply, applyArgs);
     if (arrIsTemp)
       freeTemp(argsArr);
+  } else if (
+      plainMemberPropId && plainMemberPropId->_name == modCtx_.identApply &&
+      argNodes.size() == 2 && !isArrowLike_ && !isGlobalProgram_ && !isEval_ &&
+      funcKind_ == DirectFuncKind::Regular && !debugMode_ &&
+      !semInfo_->containsArrowFunctionsUsingArguments &&
+      !(semInfo_->getParameterScope() &&
+        semInfo_->getParameterScope()->localEval) &&
+      !(semInfo_->getFunctionBodyScope() &&
+        semInfo_->getFunctionBodyScope()->localEval) &&
+      llvh::isa<ESTree::IdentifierNode>(argNodes[1]) && [&]() {
+        auto *arg1Id = llvh::cast<ESTree::IdentifierNode>(argNodes[1]);
+        const sema::Decl *arg1Decl = semCtx_.getExpressionDecl(arg1Id);
+        return arg1Decl &&
+            arg1Decl->special == sema::Decl::Special::Arguments &&
+            arg1Decl->scope && arg1Decl->scope->parentFunction == semInfo_;
+      }()) {
+    assert(argsReg_ != kInvalidReg && "argsReg_ must be allocated");
+    // Syntactic fn.apply(thisVal, arguments) fast path: evaluate arg0 once
+    // before branching, avoiding arguments reification when argsReg_ is still
+    // undefined and callee is Function.prototype.apply.
+    ExprVal arg0Val = genExpr(argNodes[0]);
+    bool arg0IsTemp = false;
+    uint32_t arg0Reg = materializeToReg(arg0Val, arg0IsTemp);
+
+    bool undefIsTemp = false;
+    uint32_t undefReg = getConstReg(ExprVal::makeUndefined(), undefIsTemp);
+
+    DirectLabel slowLabel;
+    DirectLabel doneLabel;
+    emitJStrictNotEqualTo(slowLabel, argsReg_, undefReg);
+    if (undefIsTemp)
+      freeTemp(undefReg);
+    emitJmpBuiltinIsNotTo(
+        slowLabel,
+        BuiltinMethod::HermesBuiltin_functionPrototypeApply,
+        calleeReg);
+
+    uint32_t applyArgs[2] = {thisReg, arg0Reg};
+    emitBuiltinCall(
+        dst, BuiltinMethod::HermesBuiltin_applyArguments, applyArgs);
+    emitJmpTo(doneLabel);
+
+    bindLabel(slowLabel);
+    if (strictMode_) {
+      emitReifyArgumentsStrict(argsReg_);
+    } else {
+      emitReifyArgumentsLoose(argsReg_);
+    }
+    ExprVal slowArgs[2] = {
+        ExprVal::makeReg(arg0Reg, /* isTemp */ false),
+        ExprVal::makeReg(argsReg_, /* isTemp */ false)};
+    emitCallSequenceVals(dst, calleeReg, thisReg, slowArgs);
+
+    bindLabel(doneLabel);
+    if (arg0IsTemp)
+      freeTemp(arg0Reg);
+  } else if (
+      !debugMode_ && plainMemberPropId &&
+      plainMemberPropId->_name == modCtx_.identCall) {
+    // Syntactic fn.call(arg0, ...) fast path: evaluate all arguments once,
+    // then invoke thisReg directly when callee is Function.prototype.call.
+    llvh::SmallVector<ExprVal, 4> argVals;
+    argVals.reserve(argNodes.size());
+    for (size_t i = 0; i < argNodes.size(); ++i) {
+      ExprVal av = genExpr(argNodes[i]);
+      if (av.isMutableLocal() && suffixMutates[i + 1]) {
+        av = copyToTemp(av);
+      }
+      argVals.push_back(av);
+    }
+
+    DirectLabel slowLabel;
+    DirectLabel doneLabel;
+    emitJmpBuiltinIsNotTo(
+        slowLabel,
+        BuiltinMethod::HermesBuiltin_functionPrototypeCall,
+        calleeReg);
+
+    if (argVals.empty()) {
+      bool fastThisIsTemp = false;
+      uint32_t fastThis = getConstReg(ExprVal::makeUndefined(), fastThisIsTemp);
+      emitCallSequenceVals(dst, thisReg, fastThis, {});
+      if (fastThisIsTemp)
+        freeTemp(fastThis);
+    } else {
+      bool fastThisIsTemp = false;
+      uint32_t fastThis = materializeToReg(argVals[0], fastThisIsTemp);
+      emitCallSequenceVals(
+          dst,
+          thisReg,
+          fastThis,
+          llvh::ArrayRef<ExprVal>(argVals).drop_front(1));
+      if (fastThisIsTemp && !argVals[0].isTemp)
+        freeTemp(fastThis);
+    }
+    emitJmpTo(doneLabel);
+
+    bindLabel(slowLabel);
+    emitCallSequenceVals(dst, calleeReg, thisReg, argVals);
+
+    bindLabel(doneLabel);
+    for (size_t i = argVals.size(); i > 0; --i) {
+      releaseVal(argVals[i - 1]);
+    }
   } else {
     llvh::SmallVector<ExprVal, 4> argVals;
     argVals.reserve(argNodes.size());

@@ -912,6 +912,13 @@ DirectScopeTable::~DirectScopeTable() {
   ownedBridgeScopes.clear();
 }
 
+void DirectModuleContext::initCachedIdents() {
+  identCall = context.getIdentifier("call").getUnderlyingPointer();
+  identApply = context.getIdentifier("apply").getUnderlyingPointer();
+  identMath = context.getIdentifier("Math").getUnderlyingPointer();
+  identImul = context.getIdentifier("imul").getUnderlyingPointer();
+}
+
 uint32_t DirectModuleContext::getOrAddIdentifierID(UniqueString *str) {
   auto it = identIDCache.find(str);
   if (it != identIDCache.end())
@@ -1029,6 +1036,7 @@ std::unique_ptr<BytecodeModule> generateBytecodeModuleDirect(
 
   DirectModuleContext modCtx{
       *context, semCtx, *bm, *scopeTable, options, debugIdCache, tx};
+  modCtx.initCachedIdents();
 
   const unsigned errorsBefore =
       context->getSourceErrorManager().getErrorCount();
@@ -1101,6 +1109,7 @@ bool generateBytecodeFunctionLazyDirect(
 
   DirectModuleContext modCtx{
       *context, semCtx, bm, *scopeTable, options, debugIdCache, tx};
+  modCtx.initCachedIdents();
 
   if (!isDirectBCFunctionSupported(funcNode)) {
     // Reparsed lazy body requires IR fallback (e.g. async/generator):
@@ -1198,6 +1207,7 @@ std::unique_ptr<BytecodeModule> generateBytecodeModuleForEvalDirect(
 
   DirectModuleContext modCtx{
       *context, evalSemCtx, *bm, *evalScopeTable, options, debugIdCache, tx};
+  modCtx.initCachedIdents();
 
   const unsigned errorsBefore =
       context->getSourceErrorManager().getErrorCount();

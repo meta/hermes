@@ -4211,6 +4211,31 @@ void DirectFuncEmitter::emitJmpTypeOfIsTo(
   target.patchList.push_back(instLoc);
 }
 
+void DirectFuncEmitter::emitJmpBuiltinIsNotTo(
+    DirectLabel &target,
+    BuiltinMethod::Enum builtinIdx,
+    uint32_t valReg) {
+  if (target.offset != DirectLabel::kUnbound && emitAsyncBreakCheck_) {
+    emitAsyncBreakCheck();
+  }
+  uint8_t s = 0;
+  uint8_t sVal = shortIn(valReg, s);
+  recordDebugLoc(/* canThrow */ false);
+  const uint8_t bIdx = static_cast<uint8_t>(builtinIdx);
+  if (target.offset != DirectLabel::kUnbound) {
+    int32_t rel = static_cast<int32_t>(target.offset) -
+        static_cast<int32_t>(getCurrentLocation());
+    if (rel >= INT8_MIN && rel <= INT8_MAX) {
+      bcGen_.emitJmpBuiltinIsNot(rel, bIdx, sVal);
+    } else {
+      bcGen_.emitJmpBuiltinIsNotLong(rel, bIdx, sVal);
+    }
+    return;
+  }
+  uint32_t instLoc = bcGen_.emitJmpBuiltinIsNotLong(0, bIdx, sVal);
+  target.patchList.push_back(instLoc);
+}
+
 void DirectFuncEmitter::patchUInt32(uint32_t byteOff, uint32_t val) {
   auto &opcodes = bcGen_.opcodesMut();
   assert(byteOff + 4 <= opcodes.size() && "patchUInt32 out of bounds");
@@ -4577,6 +4602,7 @@ DIRECT_EMIT_OUT1_IN1_1(GetByIndex, uint8_t, true, true)
 DIRECT_EMIT_OUT1_IN2_0(Add, true, true)
 DIRECT_EMIT_OUT1_IN2_0(Sub, true, true)
 DIRECT_EMIT_OUT1_IN2_0(Mul, true, true)
+DIRECT_EMIT_OUT1_IN2_0(Imul, true, true)
 DIRECT_EMIT_OUT1_IN2_0(Div, true, true)
 DIRECT_EMIT_OUT1_IN2_0(Mod, true, true)
 DIRECT_EMIT_OUT1_IN2_0(LShift, true, true)

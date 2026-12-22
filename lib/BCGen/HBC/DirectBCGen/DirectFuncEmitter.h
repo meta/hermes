@@ -223,6 +223,16 @@ struct DirectModuleContext {
   /// Pointer-keyed cache mapping UniqueString* -> string literal table ID.
   llvh::DenseMap<const UniqueString *, uint32_t> stringIDCache{};
 
+  /// Cached identifier pointers for syntactic `.call`, `.apply`, and
+  /// `Math.imul` fast paths (initialized once per module).
+  UniqueString *identCall{nullptr};
+  UniqueString *identApply{nullptr};
+  UniqueString *identMath{nullptr};
+  UniqueString *identImul{nullptr};
+
+  /// Populate cached fast-path UniqueString* identifiers once per module.
+  void initCachedIdents();
+
   /// Intern \p str as an identifier and return its final string table ID.
   uint32_t getOrAddIdentifierID(UniqueString *str);
 
@@ -1464,6 +1474,7 @@ class DirectFuncEmitter {
   void emitAdd(uint32_t dst, uint32_t lhs, uint32_t rhs);
   void emitSub(uint32_t dst, uint32_t lhs, uint32_t rhs);
   void emitMul(uint32_t dst, uint32_t lhs, uint32_t rhs);
+  void emitImul(uint32_t dst, uint32_t lhs, uint32_t rhs);
   void emitDiv(uint32_t dst, uint32_t lhs, uint32_t rhs);
   void emitMod(uint32_t dst, uint32_t lhs, uint32_t rhs);
   void emitLShift(uint32_t dst, uint32_t lhs, uint32_t rhs);
@@ -1732,6 +1743,18 @@ class DirectFuncEmitter {
   /// Emit JmpTypeOfIs to \p target.
   void emitJmpTypeOfIsTo(DirectLabel &target, uint32_t reg, uint16_t typesRaw);
 
+  /// Emit JStrictNotEqual / JStrictNotEqualLong to \p target.
+  void emitJStrictNotEqualTo(DirectLabel &target, uint32_t r1, uint32_t r2) {
+    emitCondJmp2(JStrictNotEqualOp, JStrictNotEqualLongOp, target, r1, r2);
+  }
+
+  /// Emit JmpBuiltinIsNot / JmpBuiltinIsNotLong to \p target when \p valReg is
+  /// not the builtin callable \p builtinIdx.
+  void emitJmpBuiltinIsNotTo(
+      DirectLabel &target,
+      BuiltinMethod::Enum builtinIdx,
+      uint32_t valReg);
+
   /// Patch a 4-byte little-endian uint32_t at byte offset \p byteOff.
   void patchUInt32(uint32_t byteOff, uint32_t val);
 
@@ -1953,8 +1976,18 @@ class DirectFuncEmitter {
       uint32_t dstReg,
       bool resultUnused = false);
 
-  /// Emit a call expression (including direct `eval(...)` and spread calls).
+  /// Emit a call expression (including direct `eval(...)`, spread calls, and
+  /// syntactic `.call`, `.apply(thisVal, arguments)`, and `Math.imul` fast
+  /// paths).
   ExprVal genCallExpr(ESTree::CallExpressionNode *call, uint32_t dstReg);
+
+  /// Attempt to lower a non-spread `Math.imul(...)` call under `staticBuiltins`
+  /// directly to `Imul` (or `0` for 0 arguments). Returns true and sets
+  /// \p outVal if handled.
+  bool tryGenStaticMathImul(
+      ESTree::CallExpressionNode *call,
+      uint32_t dstReg,
+      ExprVal &outVal);
 
   /// Emit a direct `eval(...)` call (non-spread or spread) with runtime
   /// identity check.
