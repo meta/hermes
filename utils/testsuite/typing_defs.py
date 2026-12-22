@@ -39,6 +39,7 @@ SkippedPathItem = Union[PathsWithComment, str]
 class SkippedPathsOrFeaturesDict(TypedDict):
     skip_list: List[SkippedPathItem]
     lazy_skip_list: List[SkippedPathItem]
+    direct_skip_list: List[SkippedPathItem]
     permant_skip_list: List[SkippedPathItem]
     handlesan_skip_list: List[SkippedPathItem]
     unsupported_features: List[str]

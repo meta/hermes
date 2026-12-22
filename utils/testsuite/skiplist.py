@@ -19,6 +19,7 @@ class SkipCategory(Enum):
     MANUAL_SKIP_LIST = "manual_skip_list"
     SKIP_LIST = "skip_list"
     LAZY_SKIP_LIST = "lazy_skip_list"
+    DIRECT_SKIP_LIST = "direct_skip_list"
     PERMANENT_SKIP_LIST = "permanent_skip_list"
     HANDLESAN_SKIP_LIST = "handlesan_skip_list"
     UNSUPPORTED_FEATURES = "unsupported_features"
@@ -31,6 +32,7 @@ SKIPCAT_TO_RETCODE = {
     SkipCategory.MANUAL_SKIP_LIST: TestResultCode.TEST_SKIPPED,
     SkipCategory.SKIP_LIST: TestResultCode.TEST_SKIPPED,
     SkipCategory.LAZY_SKIP_LIST: TestResultCode.TEST_SKIPPED,
+    SkipCategory.DIRECT_SKIP_LIST: TestResultCode.TEST_SKIPPED,
     SkipCategory.PERMANENT_SKIP_LIST: TestResultCode.TEST_PERMANENTLY_SKIPPED,
     SkipCategory.UNSUPPORTED_FEATURES: TestResultCode.TEST_SKIPPED,
     SkipCategory.PERMANENT_UNSUPPORTED_FEATURES: TestResultCode.TEST_PERMANENTLY_SKIPPED,

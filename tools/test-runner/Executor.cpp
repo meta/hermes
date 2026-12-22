@@ -215,6 +215,8 @@ TestRuntimeEnv createTestRuntime(
           .withEnableHermesInternalTestMethods(true)
           .withEnableAsyncGenerators(true)
           .withTest262(true)
+          .withEnableTDZ(true)
+          .withDirectBCGen(config.direct)
           .withEnableEval(true)
           .withAsyncBreakCheckInEval(true)
           // JIT settings (not set by buildRuntimeConfig).
@@ -631,6 +633,7 @@ std::unique_ptr<hbc::BCProvider> compileSource(
     llvh::StringRef sourceURL,
     bool strict,
     bool optimize,
+    bool direct,
     bool lazy,
     std::string &errorMsg) {
   // Non-owning view over the caller's source string. Safe because the source
@@ -650,7 +653,12 @@ std::unique_ptr<hbc::BCProvider> compileSource(
   flags.enableAsyncGenerators = true;
   flags.enableES6BlockScoping = true;
   flags.enableTDZ = true;
+  flags.directBCGen = direct;
   flags.lazy = lazy;
+  if (lazy) {
+    flags.preemptiveFileCompilationThreshold = 0;
+    flags.preemptiveFunctionCompilationThreshold = 0;
+  }
 
   auto [provider, error] = hbc::BCProviderFromSrc::create(
       std::move(buf),
@@ -720,7 +728,13 @@ TestResult executeTestVariant(
   // compilation — they are passed through to createTestRuntime instead.
   std::string compileError;
   auto bytecode = compileSource(
-      source, sourceURL, isStrict, config.optimize, config.lazy, compileError);
+      source,
+      sourceURL,
+      isStrict,
+      config.optimize,
+      config.direct,
+      config.lazy,
+      compileError);
 
   if (!bytecode) {
     if (expectCompileError || expectResolutionError) {

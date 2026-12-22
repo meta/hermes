@@ -128,6 +128,12 @@ def create_parser():
         "--opt", dest="opt", action="store_true", help="Enable compiler optimizations"
     )
     parser.add_argument(
+        "--direct",
+        dest="direct",
+        action="store_true",
+        help="Use Direct AST-to-HBC baseline compiler (-Od)",
+    )
+    parser.add_argument(
         "--compile-args",
         dest="extra_compile_args",
         nargs="+",
@@ -184,6 +190,12 @@ def validate_args(args: argparse.Namespace):
         if len(args.paths) != 1:
             print("Argument error: Only one path is expected with --dump-source.")
             sys.exit(1)
+
+    if args.direct and (args.opt or args.shermes):
+        print(
+            "Argument error: --direct is mutually exclusive with --opt and --shermes."
+        )
+        sys.exit(1)
 
     utils.check_hermes_exe(
         args.binary_directory, args.shermes, args.bytecode_compat_check
@@ -315,6 +327,7 @@ async def run(
     timeout: int,
     verbose: bool,
     show_slowest_tests: int = 0,
+    direct: bool = False,
 ) -> int:
     """
     Run all tests with async subprocess and wait for results in completion order
@@ -369,6 +382,8 @@ async def run(
         ]
         if lazy:
             skip_categories.append(SkipCategory.LAZY_SKIP_LIST)
+        if direct:
+            skip_categories.append(SkipCategory.DIRECT_SKIP_LIST)
         if test_result := skipped_paths_features.try_skip(
             test_file,
             skip_categories,
@@ -404,6 +419,7 @@ async def run(
             opt,
             extra_compile_vm_args,
             timeout,
+            direct,
         )
         tasks.append(suite.run_test(test_run_args))
 
@@ -534,6 +550,7 @@ async def main() -> int:
         args.timeout,
         args.verbose,
         args.show_slowest_tests,
+        args.direct,
     )
 
     # Explicitly clean up the temporary directory if we created one.

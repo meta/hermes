@@ -50,6 +50,8 @@ class TestRunArgs(object):
     """Extra compiler and VM arguments"""
     timeout: int
     """Timeout (in seconds) for compiling/running each test."""
+    direct: bool = False
+    """Whether to use Direct AST-to-HBC baseline compiler (-Od)."""
 
 
 class Suite(ABC):
@@ -235,6 +237,7 @@ class Test262Suite(Suite):
             args.timeout,
             is_async,
             args.extra_compile_vm_args,
+            args.direct,
         )
         return await compile_and_run(js_sources, compile_run_args)
 
@@ -297,6 +300,7 @@ class MjsunitSuite(Suite):
             args.timeout,
             False,
             extra_compile_vm_args,
+            args.direct,
         )
         return await compile_and_run([js_source], compile_run_args)
 

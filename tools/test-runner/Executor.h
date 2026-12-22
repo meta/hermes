@@ -89,6 +89,7 @@ struct ExecConfig {
   unsigned numThreads = 1;
   unsigned timeoutSeconds = 200;
   bool optimize = false;
+  bool direct = false;
   bool lazy = false;
   bool shermes = false;
   std::string shermesBinary;
@@ -104,6 +105,7 @@ struct ExecConfig {
 /// \p sourceURL filename for error messages.
 /// \p strict whether to compile in strict mode.
 /// \p optimize whether to run optimization passes.
+/// \p direct whether to use Direct AST-to-HBC baseline compiler (-Od).
 /// \p lazy whether to enable lazy compilation.
 /// \p[out] errorMsg set to the compile error message on failure.
 ///
@@ -113,6 +115,7 @@ std::unique_ptr<hbc::BCProvider> compileSource(
     llvh::StringRef sourceURL,
     bool strict,
     bool optimize,
+    bool direct,
     bool lazy,
     std::string &errorMsg);
 

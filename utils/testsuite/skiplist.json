@@ -2555,6 +2555,14 @@
   "lazy_skip_list": [
     "test262/test/language/statements/try/scope-catch-param-lex-close.js"
   ],
+  "direct_skip_list": [
+    {
+      "paths": [
+        "mjsunit/regress/regress-1122.js"
+      ],
+      "comment": "V8 limit test asserting that a 66,000-argument call throws. DirectBCGen lowers >255-argument calls via HermesBuiltin.apply (heap array) instead of CallLong, so a 66,000-argument call uses fewer stack registers than IR and succeeds within Hermes's register stack limit."
+    }
+  ],
   "permanent_skip_list": [
     {
       "paths": [

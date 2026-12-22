@@ -55,6 +55,10 @@ jobs:
             cmake_flags: "-DHERMESVM_ALLOW_JIT=2"
             lit_flags: "-Xjit=force"
             test_runner_flags: "--vm-args='-Xjit=force'"
+          - os: macos-26
+            cmake_flags: ""
+            lit_flags: ""
+            test_runner_flags: "--direct"
     runs-on: ${{ matrix.os }}
     steps:
     - uses: maxim-lobanov/setup-xcode@v1
@@ -92,6 +96,14 @@ jobs:
             cmake_flags: "-DHERMESVM_ALLOW_JIT=2"
             lit_flags: "-Xjit=force"
             test_runner_flags: "--vm-args='-Xjit=force'"
+          - os: 4-core-ubuntu
+            cmake_flags: ""
+            lit_flags: ""
+            test_runner_flags: "--direct"
+          - os: 4-core-ubuntu
+            cmake_flags: ""
+            lit_flags: ""
+            test_runner_flags: "--direct --lazy"
     runs-on: ${{ matrix.os }}
     steps:
     - uses: actions/checkout@v4.1.0

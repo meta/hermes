@@ -90,6 +90,13 @@ cl::opt<bool> Optimize(
     cl::desc("Enable optimization passes (default: off)"),
     cl::init(false));
 
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
+cl::opt<bool> DirectBCGen(
+    "Od",
+    cl::desc("Use Direct AST-to-HBC baseline compiler (default: off)"),
+    cl::init(false));
+#endif
+
 cl::opt<bool> Shermes(
     "shermes",
     cl::desc("Use shermes subprocess for compilation and execution"),
@@ -163,7 +170,8 @@ FilterResult filterBySkiplist(
     std::vector<TestEntry> &allTests,
     const Skiplist &skiplist,
     bool testIntl,
-    bool lazy) {
+    bool lazy,
+    bool direct) {
   FilterResult result;
   for (auto &entry : allTests) {
     SkipReason reason = skiplist.shouldSkipPath(entry.path);
@@ -179,6 +187,10 @@ FilterResult filterBySkiplist(
       // matching the Python runner's conditional:
       //   if lazy: skip_categories.append(LAZY_SKIP_LIST)
       if (!lazy && reason == SkipReason::LazySkipList) {
+        reason = SkipReason::NotSkipped;
+      }
+      // Only skip direct_skip_list tests when -Od is enabled.
+      if (!direct && reason == SkipReason::DirectSkipList) {
         reason = SkipReason::NotSkipped;
       }
       if (reason != SkipReason::NotSkipped) {
@@ -400,6 +412,12 @@ int main(int argc, char **argv) {
       return 1;
     }
   }
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
+  if (DirectBCGen && (Optimize || Shermes)) {
+    llvh::errs() << "Error: -Od is mutually exclusive with -O and --shermes.\n";
+    return 1;
+  }
+#endif
 
   // Discover test files.
   std::vector<TestEntry> allTests = discoverTests(TestPaths);
@@ -444,7 +462,13 @@ int main(int argc, char **argv) {
   }
 
   // Filter tests by skiplist.
-  FilterResult filtered = filterBySkiplist(allTests, skiplist, TestIntl, Lazy);
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
+  bool direct = DirectBCGen;
+#else
+  bool direct = false;
+#endif
+  FilterResult filtered =
+      filterBySkiplist(allTests, skiplist, TestIntl, Lazy, direct);
 
   llvh::outs() << "-- Testing: " << filtered.tests.size() << " tests"
                << ", max " << NumThreads << " concurrent tasks --\n";
@@ -459,6 +483,9 @@ int main(int argc, char **argv) {
   execConfig.numThreads = NumThreads;
   execConfig.timeoutSeconds = Timeout;
   execConfig.optimize = Optimize;
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
+  execConfig.direct = DirectBCGen;
+#endif
   execConfig.lazy = Lazy;
   execConfig.shermes = Shermes;
   execConfig.shermesBinary = ShermesBinary;

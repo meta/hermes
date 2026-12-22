@@ -64,6 +64,8 @@ class CompileRunArgs(object):
     """Whether the test is an async test262 test and needs AsyncTestFailure checked."""
     extra_compile_vm_args: Optional[ExtraCompileVMArgs] = None
     """Extra compile/run arguments given by specific testsuites."""
+    direct: bool = False
+    """Use Direct AST-to-HBC baseline compiler (-Od)."""
 
 
 async def run(
@@ -87,6 +89,8 @@ async def run(
         cmd_args.append(hermes_exe)
     cmd_args += [file_to_run] + ES6_ARGS + EXTRA_RUN_ARGS + USE_MICROTASK_FLAG
     if lazy:
+        if compile_run_args.direct:
+            cmd_args.append("-Od")
         cmd_args.append("-lazy")
         # In lazy mode, we should apply the same compile flags as compile_and_run_single().
         cmd_args += COMPILE_ARGS
@@ -96,6 +100,8 @@ async def run(
         if not compile_run_args.shermes:
             # Be able to recognize the output file as bytecode.
             cmd_args.append("-b")
+            if compile_run_args.direct:
+                cmd_args.append("-Od")
     if compile_run_args.extra_compile_vm_args:
         cmd_args += compile_run_args.extra_compile_vm_args.vm_args
         if lazy:
@@ -339,7 +345,9 @@ async def compile_and_run_single(
 
     # Whether compilation is expected to fail.
     expect_compile_failure = expected_failure_phase == "parse"
-    if compile_run_args.opt:
+    if compile_run_args.direct:
+        cmd_args.extend(["-Od", "-eager"])
+    elif compile_run_args.opt:
         cmd_args.append("-O")
     else:
         cmd_args.append("-O0")

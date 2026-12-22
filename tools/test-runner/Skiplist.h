@@ -29,6 +29,7 @@ enum class SkipReason {
   ManualSkipList,
   SkipList,
   LazySkipList,
+  DirectSkipList,
   PermanentSkipList,
   HandlesanSkipList,
   UnsupportedFeature,
@@ -48,6 +49,8 @@ inline const char *skipReasonName(SkipReason r) {
       return "skip_list";
     case SkipReason::LazySkipList:
       return "lazy_skip_list";
+    case SkipReason::DirectSkipList:
+      return "direct_skip_list";
     case SkipReason::PermanentSkipList:
       return "permanent_skip_list";
     case SkipReason::HandlesanSkipList:
@@ -157,6 +160,7 @@ class Skiplist {
         {"manual_skip_list", SkipReason::ManualSkipList},
         {"skip_list", SkipReason::SkipList},
         {"lazy_skip_list", SkipReason::LazySkipList},
+        {"direct_skip_list", SkipReason::DirectSkipList},
         {"permanent_skip_list", SkipReason::PermanentSkipList},
         {"intl_tests", SkipReason::IntlTests},
         // handlesan_skip_list is loaded separately below — those tests
