@@ -3792,6 +3792,21 @@ Optional<ESTree::Node *> JSParserImpl::parseMemberSelect(
   llvm_unreachable("Invalid token in parseMemberSelect");
 }
 
+/// Report named calls at the callee rather than at the argument list.
+/// Keep the original location for parenthesized or unnamed callees.
+static SMLoc getCallDebugLoc(ESTree::Node *callee, SMLoc fallback) {
+  if (callee->getParens() != 0)
+    return fallback;
+  if (isa<ESTree::IdentifierNode>(callee))
+    return callee->getStartLoc();
+  if (auto *member = dyn_cast<ESTree::MemberExpressionLikeNode>(callee)) {
+    auto *property = ESTree::getProperty(member);
+    if (!ESTree::getComputed(member) && isa<ESTree::IdentifierNode>(property))
+      return property->getStartLoc();
+  }
+  return fallback;
+}
+
 Optional<ESTree::Node *> JSParserImpl::parseCallExpression(
     SMLoc startLoc,
     ESTree::NodePtr expr,
@@ -3827,7 +3842,7 @@ Optional<ESTree::Node *> JSParserImpl::parseCallExpression(
     }
 #endif
     if (check(TokenKind::l_paren)) {
-      auto debugLoc = tok_->getStartLoc();
+      auto debugLoc = getCallDebugLoc(expr, tok_->getStartLoc());
       ESTree::NodeList argList;
       SMLoc endLoc;
 
@@ -3984,7 +3999,6 @@ Optional<ESTree::Node *> JSParserImpl::parseNewExpressionOrOptionalExpression(
             ESTree::NewExpressionNode(expr, typeArgs, ESTree::NodeList{}));
   }
 
-  auto debugLoc = tok_->getStartLoc();
   ESTree::NodeList argList;
   SMLoc endLoc;
   if (!parseArguments(argList, endLoc))
@@ -3993,7 +4007,6 @@ Optional<ESTree::Node *> JSParserImpl::parseNewExpressionOrOptionalExpression(
   expr = setLocation(
       newRange,
       endLoc,
-      debugLoc,
       new (context_)
           ESTree::NewExpressionNode(expr, typeArgs, std::move(argList)));
 
