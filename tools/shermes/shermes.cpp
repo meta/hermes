@@ -835,6 +835,7 @@ ESTree::NodePtr parseJS(
 
   // Parse TypedLib prelude if std-globals is enabled.
   if (shouldWrapInIIFE && cli::StdGlobals) {
+    Context::ScopedParseFlow parseFlow(*context);
     auto typedLibBuf = llvh::MemoryBuffer::getMemBuffer(
         getTypedLibSource(), "TypedLib", false);
     parser::JSParser jsParser(*context, std::move(typedLibBuf));
