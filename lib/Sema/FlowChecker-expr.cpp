@@ -548,11 +548,11 @@ class FlowChecker::ExprVisitor {
     auto &generic = outer_.getGenericInfoMustExist(genericDecl);
     for (ClassContext *ctx = outer_.curClassContext_; ctx;
          ctx = ctx->getPrevContext()) {
-      for (const auto &entry : generic.specializations) {
-        auto *classDecl =
-            llvh::dyn_cast<ESTree::ClassDeclarationNode>(entry.second);
-        if (!classDecl)
-          continue;
+      sema::Decl *found = nullptr;
+      generic.forEachSpecialization([this, ctx, &found](ESTree::Node *spec) {
+        auto *classDecl = llvh::dyn_cast<ESTree::ClassDeclarationNode>(spec);
+        if (found || !classDecl)
+          return;
         sema::Decl *specDecl =
             outer_.getDecl(llvh::cast<ESTree::IdentifierNode>(classDecl->_id));
         auto *consType = llvh::dyn_cast_or_null<ClassConstructorType>(
@@ -560,8 +560,10 @@ class FlowChecker::ExprVisitor {
                 ? outer_.flowContext_.findDeclType(specDecl)->info
                 : nullptr);
         if (consType && consType->getClassTypeInfo() == ctx->getClassTypeInfo())
-          return specDecl;
-      }
+          found = specDecl;
+      });
+      if (found)
+        return found;
     }
     return nullptr;
   }

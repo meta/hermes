@@ -166,7 +166,8 @@ uint64_t label(const TypeInfo *v) {
     }
     return h;
   }
-  // The hash() cached in a union can be stale, so it is computed here.
+  // The label of a union is its kind and current non-looping count, the same
+  // fields TypeInfo::hash of a union reads, folded into 64 bits.
   if (auto *u = llvh::dyn_cast<UnionType>(v)) {
     return fold(
         (uint64_t)TypeKind::Union, (uint64_t)u->getNumNonLoopingTypes());

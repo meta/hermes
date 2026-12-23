@@ -8,14 +8,14 @@
 // RUN: %hermes %s > %t.js
 // RUN: %hermesc -typed -dump-sema %t.js | %FileCheck %s
 
-// A cycle of 100,002 aliases reaches FindLoopingTypes through the inline
-// union of f's parameter (dz 01a2832c-c807). Alias A_i is, by i % 6:
+// A cycle of 100,002 aliases is classified as an arm of the inline union of
+// f's parameter (dz 01a2832c-c807). Alias A_i is, by i % 6:
 // an object field, a tuple element, a function `this`, a function
 // parameter after `this`, a function return type, or an object indexer
-// value. Each alias has one edge to the next, so a nested kind the walk
-// skipped would leave the cycle open and A0 non-looping, sorted before B. B
-// listed first shows that A0 is a looping arm. The number of aliases is a
-// multiple of 6, so the dumper collapses the cycle to 6 types.
+// value. Each alias has one edge to the next, so a kind of part that
+// reachesCycle() skipped would leave the cycle open and A0 non-looping,
+// sorted before B. B listed first shows that A0 is a looping arm. The number
+// of aliases is a multiple of 6, so the dumper collapses the cycle to 6 types.
 
 // CHECK: %union.[[U:[0-9]+]] = union(%[[B:object.[0-9]+]] |
 // CHECK-SAME: %[[A:object.[0-9]+]])

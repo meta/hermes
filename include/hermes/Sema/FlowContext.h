@@ -106,9 +106,23 @@ TypeKind widenLiteralKind(TypeKind kind);
 /// The backing storage for Types.
 /// Indicates the TypeKind and can be compared for equality, etc.
 class TypeInfo {
+  /// One query of reachesCycle(), defined in FlowContext.cpp.
+  class ReachesCycleQuery;
+
   TypeKind const kind_;
   /// Set to true once the type has been calculated.
   mutable bool hashed_ = false;
+  /// What reachesCycle() knows of this type.
+  enum class CycleState : uint8_t {
+    /// Not cached: the next query walks the type.
+    Unknown,
+    /// Cached: the type reaches no cycle.
+    No,
+    /// Cached: the type reaches a cycle.
+    Yes,
+  };
+  /// The cached answer of reachesCycle(), if any.
+  mutable CycleState cycleState_ = CycleState::Unknown;
   /// Valid only if \c hashed_ is set to true, this is the calculated hash value
   /// of this type.
   mutable unsigned hashValue_;
@@ -144,11 +158,11 @@ class TypeInfo {
   /// Equality however is well-defined: it compares structural types "deeply"
   /// and nominal types (subclasses of \c TypeWithId) "shallowly".
   ///
-  /// The types must be known to be non-looping; looping unions
-  /// are not comparable because we have no good way to order cycles.
-  /// This restriction isn't enforced - the caller must know the types are
-  /// non-looping and breaking this precondition will result in unpredictable
-  /// behavior.
+  /// \pre Neither type reaches a cycle (reachesCycle(), asserted in Debug
+  /// builds). Their unfoldings are then finite, so the order, the
+  /// depth-first lexicographic order of the unfoldings, is a strict total
+  /// order consistent with equals(), and every union they reach is
+  /// canonical and has no looping arms. Cyclic types have no such order.
   int compare(const TypeInfo *other) const;
 
   /// Check whether types are equal.
@@ -169,13 +183,39 @@ class TypeInfo {
   /// calls to llvh::hash_value, along with the ability to make hashing slightly
   /// more expensive and deeper even if we aren't able to hash the entire
   /// structure always.
+  /// A union drops its cached hash when its arms are set again
+  /// (UnionType::setCanonicalTypes()).
   unsigned hash() const;
-};
 
-/// Used when TypeInfo is the key in, e.g. std::map.
-struct TypeInfoLessThan {
-  bool operator()(const TypeInfo *lhs, const TypeInfo *rhs) const {
-    return lhs->compare(rhs) < 0;
+  /// \return whether this type reaches a cycle: whether a path of parts from
+  /// it revisits a type, or it reaches a canonical union that has looping
+  /// arms. The parts of a type are the nested types that equals() relates:
+  /// every arm of a canonical union, looping ones included, the elements of
+  /// a tuple, the fields of an exact object and the key and value of its
+  /// indexer, the 'this', parameters and return type of a typed function,
+  /// and the element of an inference placeholder array. Other kinds,
+  /// classes and class constructors included, have no parts.
+  ///
+  /// A part that is not settled yet, whose final structure is unknown (a
+  /// null Type or info, a GenericType, or a union that is not canonical
+  /// yet), makes every type that reaches it answer true, and so does such a
+  /// type itself. An inference placeholder is a leaf, and answers false.
+  ///
+  /// The answer is cached when it cannot change: true when the type reaches
+  /// a cycle along edges other than those from a placeholder array to its
+  /// element, through settled types; false when the walk met no unsettled
+  /// part, placeholder or placeholder array. A true that rests only on a
+  /// union's looping arms is not cached. Sema changes no settled type in a
+  /// way that changes a cached answer.
+  ///
+  /// The walk is iterative and uses heap memory, so a type of any depth can
+  /// be queried.
+  bool reachesCycle() const;
+
+ protected:
+  /// Forget the cached hash, so that the next hash() computes it again.
+  void dropCachedHash() {
+    hashed_ = false;
   }
 };
 
@@ -191,10 +231,6 @@ class Type {
   /// If null, this type was created for some reason that was unassociated with
   /// JS source.
   ESTree::Node *node = nullptr;
-
-  /// Whether this type is a "looping" type,
-  /// and should be treated specially when used in a union.
-  bool isLooping = false;
 
   explicit Type(TypeInfo *info = nullptr, ESTree::Node *node = nullptr)
       : info(info), node(node) {}
@@ -309,7 +345,8 @@ class UnionType : public SingleType<TypeKind::Union, TypeInfo> {
   }
 
   /// Set the type arms for the union after the canonical representation is
-  /// known.
+  /// known. This may rewrite a canonical union in place, so it drops the
+  /// cached hash, which reads the number of non-looping arms.
   void setCanonicalTypes(
       llvh::SmallVector<Type *, 4> &&nonLoopingTypes,
       llvh::SmallVector<Type *, 4> &&loopingTypes);
@@ -368,7 +405,10 @@ class UnionType : public SingleType<TypeKind::Union, TypeInfo> {
 
   /// Collapse nested unions, remove duplicates,
   /// and deterministically sort the types.
-  /// Categorize the resulting types into non-looping and looping.
+  /// Categorize the resulting types into non-looping and looping: an arm
+  /// that reaches a cycle (TypeInfo::reachesCycle()) is looping and keeps its
+  /// order; every other arm is sorted. A nested union contributes its
+  /// looping arms as looping and its non-looping arms classified again.
   /// NOTE: This function isn't to be used on type aliases, which can have
   /// union-only cycles, multiple layers of nested unions, etc. Those are to be
   /// resolved in the FlowChecker's DeclareScopeTypes call.

@@ -10,6 +10,7 @@ set(IRSources
   DeepSubtypeDifferentialTest.cpp
   DeepSubtypeTest.cpp
   FlowLoweringTest.cpp
+  FlowReachesCycleTest.cpp
   FlowRelationTest.cpp
   FlowTypeEqualityTest.cpp
   FlowTypeHashTest.cpp

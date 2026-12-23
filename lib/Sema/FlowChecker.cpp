@@ -100,6 +100,7 @@
 #include "llvh/ADT/MapVector.h"
 #include "llvh/ADT/ScopeExit.h"
 #include "llvh/ADT/SetVector.h"
+#include "llvh/ADT/SmallPtrSet.h"
 #include "llvh/ADT/Twine.h"
 #include "llvh/Support/SaveAndRestore.h"
 
@@ -108,6 +109,69 @@
 
 namespace hermes {
 namespace flow {
+
+unsigned SpecializationTable::hashKey(TypeArgsRef args) {
+  llvh::hash_code hash{0};
+  for (const TypeInfo *type : args)
+    hash = llvh::hash_combine(hash, type->hash());
+  return hash;
+}
+
+unsigned SpecializationTable::find(TypeArgsRef args) const {
+  auto it = buckets_.find(hashKey(args));
+  if (it == buckets_.end())
+    return kNotFound;
+  // The bucket is unordered, so scan all of it for the earliest match.
+  unsigned found = kNotFound;
+  for (unsigned index : it->second) {
+    if (index >= found)
+      continue;
+    TypeArgsRef key = records_[index].key;
+    if (key.size() != args.size())
+      continue;
+    bool equal = true;
+    for (size_t i = 0, e = key.size(); i < e && equal; ++i)
+      equal = key[i]->equals(args[i]);
+    if (equal)
+      found = index;
+  }
+  return found;
+}
+
+unsigned SpecializationTable::add(TypeArgsRef args) {
+  unsigned index = records_.size();
+  records_.push_back(Record{args, hashKey(args), 0});
+  fileRecord(index);
+  return index;
+}
+
+void SpecializationTable::refile(unsigned index) {
+  Record &rec = records_[index];
+  unsigned hash = hashKey(rec.key);
+  if (hash == rec.hash)
+    return;
+  // Swap-remove the record from its old bucket.
+  auto it = buckets_.find(rec.hash);
+  assert(it != buckets_.end() && "record is not filed");
+  llvh::SmallVector<unsigned, 1> &bucket = it->second;
+  assert(bucket[rec.pos] == index && "record position is stale");
+  unsigned last = bucket.back();
+  bucket[rec.pos] = last;
+  records_[last].pos = rec.pos;
+  bucket.pop_back();
+  if (bucket.empty())
+    buckets_.erase(it);
+
+  rec.hash = hash;
+  fileRecord(index);
+}
+
+void SpecializationTable::fileRecord(unsigned index) {
+  Record &rec = records_[index];
+  llvh::SmallVector<unsigned, 1> &bucket = buckets_[rec.hash];
+  rec.pos = bucket.size();
+  bucket.push_back(index);
+}
 
 FlowChecker::FlowChecker(
     Context &astContext,
@@ -2961,9 +3025,6 @@ Type *FlowChecker::parseUnionTypeAnnotation(
   llvh::SmallVector<Type *, 4> types{};
   for (auto &n : node->_types) {
     types.push_back(parseTypeAnnotation(&n));
-    // Need to check for looping types here because n may not have been used in
-    // a union before and we need looping information for canonicalizing unions.
-    findLoopingTypes(types.back());
   }
   return flowContext_.createType(flowContext_.maybeCreateUnion(types), node);
 }
@@ -2971,9 +3032,6 @@ Type *FlowChecker::parseUnionTypeAnnotation(
 Type *FlowChecker::parseNullableTypeAnnotation(
     ESTree::NullableTypeAnnotationNode *node) {
   Type *t = parseTypeAnnotation(node->_typeAnnotation);
-  // Need to check for looping types here because n may not have been used in
-  // a union before and we need looping information for canonicalizing unions.
-  findLoopingTypes(t);
   return flowContext_.createType(flowContext_.createPopulatedNullable(t), node);
 }
 
@@ -4072,6 +4130,32 @@ FlowChecker::GenericInfo<Type> &FlowChecker::getGenericAliasInfoMustExist(
   auto it = genericAliasesMap_.find(decl);
   assert(it != genericAliasesMap_.end() && "generic was never registered");
   return *it->second;
+}
+
+void FlowChecker::indexUnionKeys(
+    SpecializationTable &table,
+    unsigned index,
+    SpecializationTable::TypeArgsRef key) {
+  // Index each union once per record.
+  llvh::SmallPtrSet<const UnionType *, 4> indexed;
+  for (TypeInfo *arg : key) {
+    auto *unionType = llvh::dyn_cast<UnionType>(arg);
+    if (!unionType)
+      continue;
+    assert(
+        unionType->getNumNonLoopingTypes() >= 0 &&
+        "a specialization key holds only canonical unions");
+    if (indexed.insert(unionType).second)
+      unionKeyRecords_[unionType].push_back({&table, index});
+  }
+}
+
+void FlowChecker::refileUnionKeys(const UnionType *unionType) {
+  auto it = unionKeyRecords_.find(unionType);
+  if (it == unionKeyRecords_.end())
+    return;
+  for (const SpecializationRecordRef &ref : it->second)
+    ref.first->refile(ref.second);
 }
 
 void FlowChecker::registerGenericMethod(

@@ -11,7 +11,7 @@
 /// allow calling into DeclareScopeTypes:
 /// declareScopeTypes and resolveGenericTypeAlias.
 /// Includes DeclareScopeTypes dependencies:
-/// FindLoopingTypes and GenericTypeInstantiation.
+/// GenericTypeInstantiation.
 ///
 /// Type aliases combined with unions create a **dramatic complication**, since
 /// they can be mutually self recursive. We need to declare types in stages,
@@ -81,18 +81,15 @@ class FlowChecker::GenericTypeInstantiation {
       : typeDecl(typeDecl), annotation(annotation), depth(depth) {}
 };
 
-/// \return the number of types nested in \p info, in the order in which
-/// nestedType() returns them: the arms of a union, the elements of a tuple,
-/// the fields of an exact object followed by the key and value of its indexer
-/// if it has one, the return type of a typed function followed by its `this`
-/// type if it has one and its parameters, and the return type of a native
-/// function followed by its parameters. Every other kind has none. An
-/// inference placeholder array has none here: it is transient and takes no
-/// part in loops.
+/// \return the number of types nested in \p info that completion visits
+/// through CompleteStep::Nested, in the order in which nestedType() returns
+/// them: the elements of a tuple, the fields of an exact object followed by the
+/// key and value of its indexer if it has one, and the return type of a typed
+/// function followed by its `this` type if it has one and its parameters.
+/// \pre \p info is of one of these three kinds. Completion visits the arms of
+/// a union in CompleteStep::Arms.
 static size_t numNestedTypes(const TypeInfo *info) {
   switch (info->getKind()) {
-    case TypeKind::Union:
-      return llvh::cast<UnionType>(info)->getTypes().size();
     case TypeKind::Tuple:
       return llvh::cast<TupleType>(info)->getTypes().size();
     case TypeKind::ExactObject: {
@@ -103,20 +100,18 @@ static size_t numNestedTypes(const TypeInfo *info) {
       auto *fn = llvh::cast<TypedFunctionType>(info);
       return 1 + (fn->getThisParam() ? 1 : 0) + fn->getParams().size();
     }
-    case TypeKind::NativeFunction:
-      return 1 + llvh::cast<NativeFunctionType>(info)->getParams().size();
     default:
+      assert(false && "kind is not completed through CompleteStep::Nested");
       return 0;
   }
 }
 
 /// \return nested type number \p i of \p info, for \p i less than
-/// numNestedTypes(\p info). The pointer is returned as stored, null included.
+/// numNestedTypes(\p info), for completion to visit next. The pointer is
+/// returned as stored, null included.
 static Type *nestedType(const TypeInfo *info, size_t i) {
   assert(i < numNestedTypes(info) && "nested type index out of range");
   switch (info->getKind()) {
-    case TypeKind::Union:
-      return llvh::cast<UnionType>(info)->getTypes()[i];
     case TypeKind::Tuple:
       return llvh::cast<TupleType>(info)->getTypes()[i];
     case TypeKind::ExactObject: {
@@ -135,95 +130,10 @@ static Type *nestedType(const TypeInfo *info, size_t i) {
         return fn->getThisParam();
       return fn->getParams()[i - numLeading].type;
     }
-    case TypeKind::NativeFunction: {
-      auto *fn = llvh::cast<NativeFunctionType>(info);
-      if (i == 0)
-        return fn->getReturnType();
-      return fn->getParams()[i - 1].type;
-    }
     default:
       llvm_unreachable("kind has no nested types");
   }
 }
-
-/// Finds the looping types reachable from a root type.
-///
-/// The walk is a depth-first traversal of the nested types (see
-/// numNestedTypes()) over an explicit stack, so the depth of the type graph is
-/// bounded only by memory. It visits a type once per path that reaches it, in
-/// the order of the nested types, with no memo across paths. \c visited is the
-/// path from the root to the type being visited.
-class FlowChecker::FindLoopingTypes {
-  /// The types on the current path, from the root down.
-  /// Use a SetVector so it can be quickly iterated to mark the types as
-  /// looping when a looping type is found.
-  llvh::SmallSetVector<Type *, 4> visited{};
-  /// For each type on the path, in the same order as \c visited, the index of
-  /// the next nested type to visit.
-  llvh::SmallVector<uint32_t, 4> next{};
-
- public:
-  /// Finds looping types reachable from \p type.
-  /// Sets the isLooping flag on looping types.
-  /// Generics must already be instantiated.
-  FindLoopingTypes(Type *type) {
-    enter(type);
-    while (!next.empty()) {
-      const TypeInfo *info = visited.back()->info;
-      if (next.back() < numNestedTypes(info)) {
-        enter(nestedType(info, next.back()++));
-      } else {
-        visited.pop_back();
-        next.pop_back();
-      }
-    }
-  }
-
- private:
-  /// Visit \p type: the root, or the next nested type of the type at the end
-  /// of the path. If \p type is already on the path, or is already known to be
-  /// looping, mark the whole path looping. Otherwise a GenericType is a fatal
-  /// error, since generics must be instantiated first, and a type with nested
-  /// types is left on the path with none of them visited yet.
-  void enter(Type *type) {
-    bool inserted = visited.insert(type);
-    if (!inserted) {
-      // Found a cycle. Mark all visited types as looping.
-      markPathLooping();
-      return;
-    }
-
-    if (type->isLooping) {
-      // Found a type that's already known to be looping.
-      // Mark all visited types as looping.
-      // This is necessary because we might have taken another path to end at
-      // the known looping type, so we have to insert everything along that
-      // second path.
-      markPathLooping();
-      visited.pop_back();
-      return;
-    }
-
-    if (llvh::isa<GenericType>(type->info))
-      hermes_fatal(
-          "GenericType must be instantiated before checking for loops");
-
-    if (numNestedTypes(type->info) == 0) {
-      // Nothing to do for a type without nested types: singletons, literals,
-      // nominal types, untyped functions and inference placeholders.
-      visited.pop_back();
-      return;
-    }
-
-    next.push_back(0);
-  }
-
-  /// Mark all the types on the path looping.
-  void markPathLooping() {
-    for (Type *t : visited)
-      t->isLooping = true;
-  }
-};
 
 class FlowChecker::DeclareScopeTypes {
   /// Surrounding class.
@@ -983,15 +893,14 @@ class FlowChecker::DeclareScopeTypes {
 
   /// Complete the forward declaration of \p root and of the types reachable
   /// from it: replace their \c info fields with the resolved types, expand
-  /// forward generics, mark looping types and canonicalize forward unions
-  /// where possible.
+  /// forward generics and canonicalize forward unions where possible.
   ///
   /// The walk is a recursive depth-first traversal run on a work stack. Each
   /// frame in completeFrames is one visit of a type, and its step is where the
   /// visit resumes once the visit it pushed for a nested type is done.
   /// completeVisited is the path from the root: the types that frames on the
-  /// stack inserted, outermost first. Visiting a type that is on the path, or
-  /// that is known to be looping, marks every type on the path looping.
+  /// stack inserted, outermost first. Visiting a type that is on the path
+  /// closes a cycle, which ends that branch.
   void completeForwardType(Type *root) {
     assert(
         completeFrames.empty() && completeVisited.empty() &&
@@ -1117,13 +1026,7 @@ class FlowChecker::DeclareScopeTypes {
       return;
     }
 
-    // Check for looping types and mark them.
     bool inserted = completeVisited.insert(type);
-    if (!inserted || type->isLooping) {
-      for (Type *t : completeVisited)
-        t->isLooping = true;
-    }
-
     if (!inserted) {
       checkForwardTypeCycle(type);
       f.step = CompleteStep::Finish;
@@ -1205,8 +1108,7 @@ class FlowChecker::DeclareScopeTypes {
   void dispatchForwardType(CompleteFrame &f) {
     TypeInfo *info = f.type->info;
     if (auto *unionType = llvh::dyn_cast<UnionType>(info)) {
-      // Forward unions must be checked for loops and canonicalized if
-      // possible.
+      // Forward unions are canonicalized once their arms are complete.
       if (unionType->getNumNonLoopingTypes() >= 0) {
         // Already been completed.
         finishDispatch(f);
@@ -1266,6 +1168,13 @@ class FlowChecker::DeclareScopeTypes {
   /// required).
   /// Does not error.
   ///
+  /// If \p unionType was already canonical, this rewrites it in place. When
+  /// the rewrite changes its number of non-looping arms, and so its hash,
+  /// it refiles the specialization records whose type arguments hold it
+  /// (FlowChecker::refileUnionKeys()). A rewrite that changes only equality
+  /// leaves the records where they are; a collapse gives \p type the arm's
+  /// info and leaves \p unionType, and the keys that hold it, unchanged.
+  ///
   /// \pre \p unionType is the info field of \p type.
   void canonicalizeUnionType(Type *type, UnionType *unionType) {
     assert(type->info == unionType && "incorrect union type provided");
@@ -1297,8 +1206,13 @@ class FlowChecker::DeclareScopeTypes {
       typeAliasResolutions[type] = singleType;
       type->info = singleType->info;
     } else {
+      int32_t oldCount = unionType->getNumNonLoopingTypes();
+      bool countChanged =
+          oldCount >= 0 && oldCount != (int32_t)nonLoopingTypes.size();
       unionType->setCanonicalTypes(
           std::move(nonLoopingTypes), std::move(loopingTypes));
+      if (countChanged)
+        outer.refileUnionKeys(unionType);
     }
   }
 
@@ -1679,8 +1593,8 @@ class FlowChecker::DeclareScopeTypes {
 
       if (newSpecialization != oldSpecialization) {
         // Assign the correct specialization to the type.
-        // Note that this can't change any looping structure because classes are
-        // nominally typed.
+        // Note that this can't change which types reach a cycle because classes
+        // are nominally typed.
         sema::Decl *newDecl = outer.getDecl(
             llvh::cast<ESTree::IdentifierNode>(
                 llvh::cast<ESTree::ClassDeclarationNode>(newSpecialization)
@@ -1783,10 +1697,6 @@ Type *FlowChecker::resolveGenericTypeAlias(
     ESTree::GenericTypeAnnotationNode *gta,
     TypeDecl *typeDecl) {
   return DeclareScopeTypes::resolveGenericTypeAlias(*this, gta, typeDecl);
-}
-
-void FlowChecker::findLoopingTypes(Type *type) {
-  FindLoopingTypes{type};
 }
 
 } // namespace flow

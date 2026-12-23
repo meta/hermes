@@ -11,15 +11,14 @@ union types with recursive structures, and subtyping with variance rules.
 - `include/hermes/Sema/FlowContext.h` — all type class definitions
 - `lib/Sema/FlowContext.cpp` — comparison, hashing, canonicalization
 - `lib/Sema/FlowChecker.cpp` — type checking, `canAFlowIntoB()`, annotation parsing
-- `lib/Sema/FlowChecker-scopetypes.cpp` — scope resolution, alias resolution, looping type detection
+- `lib/Sema/FlowChecker-scopetypes.cpp` — scope resolution, alias resolution, union completion
 
 ## Memory Representation
 
 Types use a three-layer architecture:
 
-1. **`Type`** — a lightweight wrapper holding a `TypeInfo *info` pointer, an
-   `ESTree::Node *node` (source location), and an `isLooping` flag for recursive
-   structures.
+1. **`Type`** — a lightweight wrapper holding a `TypeInfo *info` pointer and an
+   `ESTree::Node *node` (source location).
 
 2. **`TypeInfo`** — abstract base class for type backing storage. Carries:
    - `TypeKind kind_` — discriminator enum
@@ -100,11 +99,13 @@ No separate Optional type. These are represented as unions:
 
 ### Looping (Recursive) Types
 
-Structural recursive types like `type Tree = null | {val: number, children: Tree[]}`
-cause cycles. The `FindLoopingTypes` pass marks all arms on a cycle with
-`isLooping = true`. Looping arms use slow O(n²) matching during comparison since
-they cannot be deterministically sorted. Nominal types (classes) stop recursion
-traversal — they are compared by identity, not structure.
+Structural recursive types like `type List = null | {val: number, next: List}`
+cause cycles. Union canonicalization asks `TypeInfo::reachesCycle()` of each
+arm: an arm that reaches a cycle, an unsettled part (a type not resolved yet),
+or a union with looping arms is looping. Looping arms keep their order and use
+slow O(n²) matching during comparison, since they cannot be deterministically
+sorted. Nominal types (classes) are leaves of the walk — they are compared by
+identity, not structure.
 
 ## Array Types
 

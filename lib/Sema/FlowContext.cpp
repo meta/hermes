@@ -1233,6 +1233,9 @@ bool OrderQuery::functionStep(Frame &f, int &order, TypePair &part) {
 } // anonymous namespace
 
 int TypeInfo::compare(const TypeInfo *other) const {
+  assert(
+      !reachesCycle() && !other->reachesCycle() &&
+      "compare on a type that reaches a cycle");
   if (OptValue<int> known = OrderQuery::orderByKind(this, other))
     return *known;
   return OrderQuery().run(this, other);
@@ -1275,6 +1278,309 @@ unsigned TypeInfo::hash() const {
   return hashValue_ = hv;
 }
 
+namespace {
+
+/// \return the number of parts of \p t that TypeInfo::reachesCycle() walks:
+///   every arm of a union, and otherwise the nested types that
+///   TypeInfo::equals() relates.
+/// \pre t is not a union that is not canonical yet: such a union is
+///   unsettled, and gets no frame.
+size_t numCycleParts(const TypeInfo *t) {
+  switch (t->getKind()) {
+    case TypeKind::Union: {
+      auto *u = llvh::cast<UnionType>(t);
+      assert(
+          u->getNumNonLoopingTypes() >= 0 &&
+          "a union that is not canonical yet gets no frame");
+      return u->getTypes().size();
+    }
+    case TypeKind::Tuple:
+      return llvh::cast<TupleType>(t)->getTypes().size();
+    case TypeKind::ExactObject: {
+      auto *o = llvh::cast<ExactObjectType>(t);
+      return o->getFields().size() + (o->hasIndexer() ? 2 : 0);
+    }
+    case TypeKind::TypedFunction: {
+      auto *f = llvh::cast<TypedFunctionType>(t);
+      return (f->getThisParam() ? 1 : 0) + f->getParams().size() + 1;
+    }
+    case TypeKind::InferencePlaceholderArray:
+      return 1;
+    default:
+      return 0;
+  }
+}
+
+/// \return part \p i of \p t, in the order of nestedPartAt() except that a
+///   union yields all its arms, looping ones included: the arms of a
+///   union, the elements of a tuple, the fields of an exact object and then
+///   the key and the value of its indexer, the 'this' parameter of a typed
+///   function, its parameters and its return type, and the element of an
+///   inference placeholder array. The part may be null.
+/// \pre i < numCycleParts(t).
+const Type *cyclePart(const TypeInfo *t, size_t i) {
+  switch (t->getKind()) {
+    case TypeKind::Union:
+      return llvh::cast<UnionType>(t)->getTypes()[i];
+    case TypeKind::Tuple:
+      return llvh::cast<TupleType>(t)->getTypes()[i];
+    case TypeKind::ExactObject: {
+      auto *o = llvh::cast<ExactObjectType>(t);
+      llvh::ArrayRef<ExactObjectType::Field> fields = o->getFields();
+      if (i < fields.size())
+        return fields[i].type;
+      const ExactObjectType::Indexer &ix = *o->getIndexer();
+      return i == fields.size() ? ix.keyType : ix.valueType;
+    }
+    case TypeKind::TypedFunction: {
+      auto *f = llvh::cast<TypedFunctionType>(t);
+      if (f->getThisParam()) {
+        if (i == 0)
+          return f->getThisParam();
+        --i;
+      }
+      llvh::ArrayRef<TypedFunctionType::Param> params = f->getParams();
+      return i < params.size() ? params[i].type : f->getReturnType();
+    }
+    case TypeKind::InferencePlaceholderArray:
+      return llvh::cast<InferencePlaceholderArrayType>(t)->getElement();
+    default:
+      llvm_unreachable("the kind has no parts");
+  }
+}
+
+} // anonymous namespace
+
+/// One query of TypeInfo::reachesCycle(): a memoized depth-first walk over
+/// the uncached types reachable from the queried type, on an explicit stack
+/// of frames addressed by index. Each type of the walk is on the stack or
+/// finished, with what it reaches; when its frame is popped, its answer is
+/// cached if it cannot change.
+///
+/// An edge from a placeholder array to its element is mutable, as
+/// inference may replace the array; every other edge is stable.
+class TypeInfo::ReachesCycleQuery {
+  /// What a type of the walk is known to reach.
+  struct Facts {
+    /// A cycle, by some path.
+    bool cycle = false;
+    /// A cycle, along stable edges: a back edge whose cycle on the stack has
+    /// no mutable edge, a part cached "yes" over a stable edge, or a part
+    /// with stableCycle over a stable edge.
+    bool stableCycle = false;
+    /// A canonical union that has looping arms.
+    bool marker = false;
+    /// A part that is not settled yet (a null Type or info, a GenericType or
+    /// a union that is not canonical yet).
+    bool unsettled = false;
+    /// An inference placeholder or an inference placeholder array.
+    bool mutableDep = false;
+  };
+
+  /// A type whose parts the walk is visiting.
+  struct Frame {
+    /// The type.
+    const TypeInfo *info;
+    /// The index of the next part to visit.
+    size_t nextPart;
+    /// What the type is known to reach so far.
+    Facts facts;
+    /// The number of mutable edges on the stack from the root to this frame.
+    unsigned mutableEdges;
+  };
+
+  /// A type the walk has reached.
+  struct Entry {
+    /// Whether the type is on the stack, rather than finished.
+    bool onStack;
+    /// The index of the type's frame, while it is on the stack.
+    size_t frameIndex;
+    /// What the type reaches, once it is finished.
+    Facts facts;
+  };
+
+  /// How a type reached as the root or as a part enters the walk.
+  enum class Admission {
+    /// Not settled yet: no frame.
+    Unsettled,
+    /// An inference placeholder: no frame.
+    Mutable,
+    /// Cached "no".
+    No,
+    /// Cached "yes".
+    Yes,
+    /// Walked in a frame of its own, unless it was reached already.
+    Walk,
+  };
+
+  /// The frames of the types being visited, the root first.
+  llvh::SmallVector<Frame, 16> stack_{};
+  /// The types this query has reached.
+  llvh::SmallDenseMap<const TypeInfo *, Entry, 16> seen_{};
+
+  /// \return whether \p t is an inference placeholder array, whose edge to
+  ///   its element is mutable.
+  static bool isPlaceholderArray(const TypeInfo *t) {
+    return llvh::isa<InferencePlaceholderArrayType>(t);
+  }
+
+  /// \return how \p t enters the walk.
+  static Admission admit(const TypeInfo *t) {
+    if (llvh::isa<GenericType>(t))
+      return Admission::Unsettled;
+    if (auto *u = llvh::dyn_cast<UnionType>(t)) {
+      if (u->getNumNonLoopingTypes() < 0)
+        return Admission::Unsettled;
+    }
+    if (llvh::isa<InferencePlaceholderType>(t))
+      return Admission::Mutable;
+    switch (t->cycleState_) {
+      case TypeInfo::CycleState::No:
+        return Admission::No;
+      case TypeInfo::CycleState::Yes:
+        return Admission::Yes;
+      case TypeInfo::CycleState::Unknown:
+        return Admission::Walk;
+    }
+    llvm_unreachable("invalid CycleState");
+  }
+
+  /// Push a frame for \p t, with \p mutableEdges mutable edges above it.
+  void push(const TypeInfo *t, unsigned mutableEdges) {
+    Facts facts{};
+    if (auto *u = llvh::dyn_cast<UnionType>(t))
+      facts.marker = !u->getLoopingTypes().empty();
+    facts.mutableDep = isPlaceholderArray(t);
+    seen_[t] = Entry{true, stack_.size(), Facts{}};
+    stack_.push_back(Frame{t, 0, facts, mutableEdges});
+  }
+
+  /// Add \p from, the facts of a part of frame \p fi, to that frame:
+  /// stableCycle only over a stable edge.
+  void merge(size_t fi, const Facts &from) {
+    Frame &f = stack_[fi];
+    f.facts.cycle |= from.cycle;
+    if (!isPlaceholderArray(f.info))
+      f.facts.stableCycle |= from.stableCycle;
+    f.facts.marker |= from.marker;
+    f.facts.unsettled |= from.unsettled;
+    f.facts.mutableDep |= from.mutableDep;
+  }
+
+  /// Visit the edge from frame \p fi to its part \p part: record what it
+  /// tells, or push a frame for a type the query has not reached.
+  void visitEdge(size_t fi, const Type *part) {
+    if (!part || !part->info) {
+      stack_[fi].facts.unsettled = true;
+      return;
+    }
+    const TypeInfo *t = part->info;
+    Facts reached{};
+    switch (admit(t)) {
+      case Admission::Unsettled:
+        stack_[fi].facts.unsettled = true;
+        return;
+      case Admission::Mutable:
+        stack_[fi].facts.mutableDep = true;
+        return;
+      case Admission::No:
+        return;
+      case Admission::Yes:
+        reached.cycle = true;
+        reached.stableCycle = true;
+        merge(fi, reached);
+        return;
+      case Admission::Walk:
+        break;
+    }
+    auto it = seen_.find(t);
+    if (it == seen_.end()) {
+      unsigned edges = stack_[fi].mutableEdges +
+          (isPlaceholderArray(stack_[fi].info) ? 1 : 0);
+      push(t, edges);
+      return;
+    }
+    if (it->second.onStack) {
+      // A back edge: its cycle is stable iff no edge on the stack from the
+      // target's frame to this one is mutable, nor is this edge (merge).
+      reached.cycle = true;
+      reached.stableCycle =
+          stack_[it->second.frameIndex].mutableEdges == stack_[fi].mutableEdges;
+      merge(fi, reached);
+      return;
+    }
+    merge(fi, it->second.facts);
+  }
+
+  /// Record that the type of \p done is finished, and cache its answer if it
+  /// cannot change.
+  void finish(const Frame &done) {
+    const Facts &facts = done.facts;
+    seen_[done.info] = Entry{false, 0, facts};
+    if (facts.stableCycle) {
+      done.info->cycleState_ = TypeInfo::CycleState::Yes;
+    } else if (
+        !facts.cycle && !facts.marker && !facts.unsettled &&
+        !facts.mutableDep) {
+      done.info->cycleState_ = TypeInfo::CycleState::No;
+    }
+  }
+
+ public:
+  /// \return the answer for \p root, if it needs no walk: \p root is not
+  ///   settled, an inference placeholder, cached, or has no parts. The
+  ///   answer of a type without parts is cached as finish() would cache it.
+  ///   A union always has parts.
+  static OptValue<bool> answerWithoutWalk(const TypeInfo *root) {
+    switch (admit(root)) {
+      case Admission::Unsettled:
+      case Admission::Yes:
+        return true;
+      case Admission::Mutable:
+      case Admission::No:
+        return false;
+      case Admission::Walk:
+        break;
+    }
+    if (numCycleParts(root) == 0 && !isPlaceholderArray(root)) {
+      root->cycleState_ = TypeInfo::CycleState::No;
+      return false;
+    }
+    return llvh::None;
+  }
+
+  /// \return whether \p root reaches a cycle (TypeInfo::reachesCycle()).
+  /// \pre answerWithoutWalk(root) has no answer.
+  bool run(const TypeInfo *root) {
+    assert(admit(root) == Admission::Walk && "root needs no walk");
+    push(root, 0);
+    Facts rootFacts{};
+    while (!stack_.empty()) {
+      size_t fi = stack_.size() - 1;
+      Frame &f = stack_[fi];
+      if (f.nextPart < numCycleParts(f.info)) {
+        visitEdge(fi, cyclePart(f.info, f.nextPart++));
+        continue;
+      }
+      Frame done = stack_.pop_back_val();
+      finish(done);
+      if (stack_.empty())
+        rootFacts = done.facts;
+      else
+        merge(stack_.size() - 1, done.facts);
+    }
+    return rootFacts.cycle || rootFacts.marker || rootFacts.unsettled;
+  }
+};
+
+bool TypeInfo::reachesCycle() const {
+  if (cycleState_ != CycleState::Unknown)
+    return cycleState_ == CycleState::Yes;
+  if (OptValue<bool> answer = ReachesCycleQuery::answerWithoutWalk(this))
+    return *answer;
+  return ReachesCycleQuery().run(this);
+}
+
 UnionType::UnionType(llvh::SmallVector<Type *, 4> &&uncanonicalizedTypes)
     : types_(std::move(uncanonicalizedTypes)) {
   setHasAnyMixed();
@@ -1289,6 +1595,7 @@ void UnionType::setCanonicalTypes(
   recursiveTypes.clear();
   assert(types_.size() > 1 && " Single element unions are unsupported");
   setHasAnyMixed();
+  dropCachedHash();
 }
 
 void UnionType::canonicalizeTypes(
@@ -1296,11 +1603,20 @@ void UnionType::canonicalizeTypes(
     llvh::SmallVectorImpl<Type *> &canonicalTypes,
     llvh::SmallVectorImpl<Type *> &loopingTypes,
     Type *booleanType) {
-  // Copy the union types to canonicalized, but flatten nested unions. Note that
-  // there can't be more than one level.
-  // The types won't cycle back to the parent because that's checked in
-  // DeclareScopeTypes and this function is intended to be used after union-only
-  // cycles have been detected (and errored on) in FlowChecker.
+  // An arm that reaches a cycle is looping; every other arm is sorted.
+  auto classify = [&canonicalTypes, &loopingTypes](Type *arm) {
+    if (arm->info->reachesCycle())
+      loopingTypes.push_back(arm);
+    else
+      canonicalTypes.push_back(arm);
+  };
+
+  // Flatten nested unions. There can't be more than one level, and they
+  // don't cycle back to the parent: DeclareScopeTypes reports union-only
+  // cycles before this function is used. A nested union's looping arms stay
+  // looping, but its sorted arms are classified again: inference can make
+  // one reach a cycle after that union was built, when a placeholder below
+  // it gets its type.
   for (Type *elemType : types) {
     assert(elemType->info && "cannot canonicalize unknown type");
     if (UnionType *unionType = llvh::dyn_cast<UnionType>(elemType->info)) {
@@ -1308,16 +1624,12 @@ void UnionType::canonicalizeTypes(
           unionType->getNumNonLoopingTypes() >= 0 &&
           "canonicalizeTypes children must have nested unions collapsed "
           "prior to call");
-      for (Type *nestedElem : unionType->getNonLoopingTypes()) {
-        canonicalTypes.push_back(nestedElem);
-      }
-      for (Type *nestedElem : unionType->getLoopingTypes()) {
+      for (Type *nestedElem : unionType->getNonLoopingTypes())
+        classify(nestedElem);
+      for (Type *nestedElem : unionType->getLoopingTypes())
         loopingTypes.push_back(nestedElem);
-      }
-    } else if (elemType->isLooping) {
-      loopingTypes.push_back(elemType);
     } else {
-      canonicalTypes.push_back(elemType);
+      classify(elemType);
     }
   }
 
@@ -1400,6 +1712,9 @@ void UnionType::setHasAnyMixed() {
 }
 
 unsigned UnionType::_hashImpl() const {
+  // The fixup can rewrite a canonical union in place after it was hashed:
+  // setCanonicalTypes() then drops the cached hash, and Sema refiles the
+  // specialization records whose keys hold it (FlowChecker::GenericInfo).
   assert(numNonLoopingTypes_ >= 0 && "types haven't been canonicalized yet");
   return (unsigned)llvh::hash_combine(
       (unsigned)TypeKind::Union, numNonLoopingTypes_);

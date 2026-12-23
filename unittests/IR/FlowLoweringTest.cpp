@@ -473,7 +473,8 @@ TEST(FlowLoweringTest, BuilderUnionOfDropsEqualLoopingArms) {
 
   // The looping arms reach forward types that are not defined yet, so they
   // are compared only once U and V are defined: {+n: U} and {+n: V} are then
-  // different, and the two copies of {+n: U} equal.
+  // different, and the two copies of {+n: U} equal. V = {+m: V} is
+  // recursive, so {+n: V} reaches a cycle.
   flow::Type *u = b.forward();
   flow::Type *v = b.forward();
   flow::Type *mixedArm = readOnly(b.mixed());
@@ -481,7 +482,10 @@ TEST(FlowLoweringTest, BuilderUnionOfDropsEqualLoopingArms) {
   flow::Type *distinct = b.unionOf({mixedArm}, {uArm, readOnly(v)});
   flow::Type *equal = b.unionOf({mixedArm}, {uArm, readOnly(u)});
   b.define(u, distinct->info);
-  b.define(v, b.number()->info);
+  b.define(
+      v,
+      fc.createExactObject({flow::ExactObjectType::Field(
+          b.ident("m"), v, flow::FieldVariance::ReadOnly)}));
 
   EXPECT_EQ(
       llvh::cast<flow::UnionType>(distinct->info)->getLoopingTypes().size(),

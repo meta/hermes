@@ -55,8 +55,8 @@ class FlowTypeBuilder {
   sema::Decl arrayDecl_;
   /// The Array specializations built so far, with their element types.
   llvh::SmallVector<std::pair<flow::Type *, flow::Type *>, 4> arrays_{};
-  /// The unions whose looping arms could not be compared yet, because they
-  /// reach a forward type that is not defined (unionOf()).
+  /// The unions whose looping arms could not be compared or checked yet,
+  /// because they reach a forward type that is not defined (unionOf()).
   llvh::SmallVector<flow::UnionType *, 2> pendingUnions_{};
   /// Provides the signatures of native function types.
   NativeContext nativeContext_{NativeSettings{}};
@@ -166,13 +166,18 @@ class FlowTypeBuilder {
 
   /// \return the canonical union of the arms \p nonLooping and \p looping.
   ///   An arm that is a union contributes its own non-looping and looping
-  ///   arms; a forward type that is not defined yet is kept as an arm. The
+  ///   arms; a looping arm may be a forward type that is not defined yet,
+  ///   and is kept as an arm (a non-looping arm must be defined). The
   ///   non-looping arms are sorted and uniqued here. The looping arms, which
   ///   refer back to the union, are kept in order without repeats: a repeated
   ///   Type is dropped at once, and a looping arm Flow-equal to a later one
   ///   (UnionType::uniqueLoopingTypesSlow) as soon as no looping arm reaches
   ///   a forward type that is not defined: here, or in the define() that
   ///   completes the last of them. At least two arms must remain.
+  ///   The partition must be the one UnionType::canonicalizeTypes chooses:
+  ///   this asserts that no non-looping arm, flattened, reaches a cycle or a
+  ///   forward type that is not defined, and that every looping arm reaches
+  ///   a cycle, checked when the repeats are dropped.
   flow::Type *unionOf(
       llvh::ArrayRef<flow::Type *> nonLooping,
       llvh::ArrayRef<flow::Type *> looping = {});
@@ -246,7 +251,8 @@ class FlowTypeBuilder {
         fc_, t, [](const flow::Type *part) { return !part->info; });
   }
   /// Remove the repeated looping arms of the pending unions whose looping
-  /// arms reach only defined types.
+  /// arms reach only defined types, and assert that each of those arms
+  /// reaches a cycle.
   void uniquePendingUnions();
 
   /// Initialize the new class \p classTy with the fields \p fields, each
@@ -332,6 +338,12 @@ inline void FlowTypeBuilder::uniquePendingUnions() {
     if (llvh::any_of(
             looping, [this](flow::Type *t) { return reachesUndefined(t); }))
       return false;
+    for (flow::Type *t : looping) {
+      (void)t;
+      assert(
+          t->info->reachesCycle() &&
+          "unionOf: a looping arm must reach a cycle");
+    }
     flow::UnionType::uniqueLoopingTypesSlow(looping);
     llvh::SmallVector<flow::Type *, 4> nonLooping(
         u->getNonLoopingTypes().begin(), u->getNonLoopingTypes().end());
@@ -366,13 +378,21 @@ inline flow::Type *FlowTypeBuilder::unionOf(
   for (flow::Type *arm : looping)
     addArm(arm, true);
 
+  // An undefined forward type below an arm makes reachesCycle() answer true,
+  // and its cache keeps a deep chain of unions linear.
+  for (flow::Type *arm : canonical) {
+    (void)arm;
+    assert(
+        arm->info && !arm->info->reachesCycle() &&
+        "unionOf: a non-looping arm must reach no cycle");
+  }
   flow::UnionType::sortAndUniqueNonLoopingTypes(canonical, fc_.getBoolean());
   flow::UnionType *u = fc_.createNonCanonicalizedUnion({});
   u->setCanonicalTypes(
       std::move(canonical),
       llvh::SmallVector<flow::Type *, 4>(
           loopingArms.begin(), loopingArms.end()));
-  if (u->getLoopingTypes().size() > 1) {
+  if (!u->getLoopingTypes().empty()) {
     pendingUnions_.push_back(u);
     uniquePendingUnions();
   }

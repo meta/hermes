@@ -193,6 +193,33 @@ TEST(FlowTypeHashTest, LoopingArmsHashAsASet) {
   EXPECT_EQ(hasher.hash(aba->info), h);
 }
 
+/// Two equal unions [number; {a: number}], built directly with distinct
+/// Types and infos, whose looping arm reaches no cycle: a conservative
+/// partition, as DeclareScopeTypes keeps for an arm that met an unsettled
+/// part. They hash alike, whichever is hashed first in a fresh hasher.
+TEST(FlowTypeHashTest, AcyclicLoopingArmHashesAlike) {
+  flow::FlowContext fc;
+  FlowTypeBuilder b{fc};
+  auto makeUnion = [&fc, &b]() {
+    return canonicalUnion(
+        fc, {b.number()}, {b.object({Field{b.ident("a"), b.number()}})});
+  };
+  flow::Type *x = makeUnion();
+  flow::Type *y = makeUnion();
+  ASSERT_NE(x->info, y->info);
+  EXPECT_TRUE(x->info->equals(y->info));
+
+  StructuralTypeHasher xFirst;
+  uint64_t hx1 = xFirst.hash(x->info);
+  uint64_t hy1 = xFirst.hash(y->info);
+  StructuralTypeHasher yFirst;
+  uint64_t hy2 = yFirst.hash(y->info);
+  uint64_t hx2 = yFirst.hash(x->info);
+  EXPECT_EQ(hy1, hx1);
+  EXPECT_EQ(hy2, hx1);
+  EXPECT_EQ(hx2, hx1);
+}
+
 /// A = {+n: A}, B = {+n: B2} with B2 = {+n: B}, and C = {+n: A}, which is
 /// not on a cycle but reaches one: all four are equal. Hashed in the orders
 /// A, B, C and C, B, A in two fresh hashers, so that C is hashed in a later

@@ -26,32 +26,57 @@
 namespace hermes {
 namespace flow {
 
-/// Specialization to allow hashing of types in accordance with the
-/// TypeInfo::hash and TypeInfo::equals methods.
-struct TypeArrayDenseMapInfo
-    : public llvh::DenseMapInfo<llvh::ArrayRef<TypeInfo *>> {
-  // static inline T getEmptyKey();
-  // static inline T getTombstoneKey();
-  static unsigned getHashValue(llvh::ArrayRef<TypeInfo *> val) {
-    llvh::hash_code hash{0};
-    for (const TypeInfo *type : val)
-      hash = llvh::hash_combine(hash, type->hash());
-    return hash;
-  }
-  static bool isEqual(
-      llvh::ArrayRef<TypeInfo *> LHS,
-      llvh::ArrayRef<TypeInfo *> RHS) {
-    if (RHS.data() == getEmptyKey().data())
-      return LHS.data() == getEmptyKey().data();
-    if (RHS.data() == getTombstoneKey().data())
-      return LHS.data() == getTombstoneKey().data();
-    if (LHS.size() != RHS.size())
-      return false;
-    for (size_t i = 0, e = LHS.size(); i < e; ++i)
-      if (!LHS[i]->equals(RHS[i]))
-        return false;
-    return true;
-  }
+/// The specializations of one generic, keyed by their type arguments, as a
+/// table of records in insertion order indexed by the hash of their keys.
+/// Equal keys may coexist: a lookup returns the earliest record whose key
+/// equals the one it is given. A key can hold a canonical union that Sema
+/// rewrites in place after the record was filed, which can change the key's
+/// hash (refile()) or make it equal to another key.
+class SpecializationTable {
+ public:
+  /// The type arguments of a specialization.
+  using TypeArgsRef = llvh::ArrayRef<TypeInfo *>;
+
+  /// The index returned by find() when no record matches.
+  static constexpr unsigned kNotFound = ~0u;
+
+  /// \return the hash of the key \p args, read from the shallow hashes of
+  ///   its type arguments (TypeInfo::hash()).
+  static unsigned hashKey(TypeArgsRef args);
+
+  /// \return the index of the earliest record whose key equals \p args, or
+  ///   kNotFound.
+  unsigned find(TypeArgsRef args) const;
+
+  /// Append a record for \p args, whose storage must outlive the table.
+  /// \return the index of the new record.
+  unsigned add(TypeArgsRef args);
+
+  /// Recompute the hash of record \p index and, if it changed, move the
+  /// record to the bucket of its new hash.
+  void refile(unsigned index);
+
+ private:
+  /// One specialization.
+  struct Record {
+    /// The type arguments.
+    TypeArgsRef key;
+    /// The hash the record is filed under.
+    unsigned hash;
+    /// The position of the record in the bucket of \c hash.
+    unsigned pos;
+  };
+
+  /// Append the index of record \p index to the bucket of its hash.
+  void fileRecord(unsigned index);
+
+  /// The records, in insertion order.
+  std::vector<Record> records_{};
+
+  /// Map from a hash to the indices of the records filed under it, in no
+  /// particular order. The hash is widened so that no hash value collides
+  /// with the empty and tombstone keys of the map.
+  llvh::DenseMap<uint64_t, llvh::SmallVector<unsigned, 1>> buckets_{};
 };
 
 /// Class the performs all resolution.
@@ -144,6 +169,11 @@ class FlowChecker : public ESTree::RecursionDepthTracker<FlowChecker> {
   /// \param Spec the type of the specialization, either ESTree::Node (for
   ///   generics that clone the AST) or Type (for generic type aliases, which
   ///   create a new Type).
+  ///
+  /// The specializations are cached by their type arguments in a
+  /// SpecializationTable. FlowChecker indexes the canonical unions among
+  /// those arguments, so that a rewrite of a union that changes its hash
+  /// refiles the records holding it (FlowChecker::refileUnionKeys()).
   template <class Spec>
   class GenericInfo {
    public:
@@ -154,7 +184,7 @@ class FlowChecker : public ESTree::RecursionDepthTracker<FlowChecker> {
     /// the typeArgStorage_ deque, they are never modified and won't move.
     using TypeArgsVector = llvh::SmallVector<TypeInfo *, 2>;
 
-    /// Reference to a TypeArgs, used for storing in the DenseMap.
+    /// Reference to a TypeArgs, used as the key of a specialization.
     using TypeArgsRef = llvh::ArrayRef<TypeInfo *>;
 
     /// Full AST for the generic.
@@ -185,9 +215,12 @@ class FlowChecker : public ESTree::RecursionDepthTracker<FlowChecker> {
     /// Cached to avoid re-computing it from the AST.
     size_t numTypeParams;
 
-    /// Map from the list of type arguments to the specialization.
-    llvh::DenseMap<TypeArgsRef, Spec *, TypeArrayDenseMapInfo>
-        specializations{};
+   private:
+    /// The type arguments of the specializations.
+    SpecializationTable table_{};
+
+    /// The specializations, indexed like the records of \c table_.
+    std::vector<Spec *> specs_{};
 
    public:
     /// \param bindingTableScope takes shared ownership of the binding table
@@ -212,25 +245,33 @@ class FlowChecker : public ESTree::RecursionDepthTracker<FlowChecker> {
     GenericInfo(const GenericInfo &other) = delete;
     GenericInfo operator=(const GenericInfo &other) = delete;
 
-    /// \return the specialization if it exists, otherwise nullptr.
-    Spec *getSpecialization(TypeArgsRef args) {
-      auto it = specializations.find(args);
-      if (it != specializations.end())
-        return it->second;
-      return nullptr;
+    /// \return the specialization of the earliest record whose type
+    ///   arguments equal \p args, or nullptr.
+    Spec *getSpecialization(TypeArgsRef args) const {
+      unsigned index = table_.find(args);
+      return index == SpecializationTable::kNotFound ? nullptr : specs_[index];
     }
 
-    /// Add the specialization for \p args to the \c specializations map.
+    /// Add \p specialization for \p args to the table, and index the
+    /// canonical unions among \p args (FlowChecker::indexUnionKeys()).
     /// \return a reference to the internal storage containing the type args.
     TypeArgsRef addSpecialization(
         FlowChecker &outer,
         TypeArgsVector &&args,
         Spec *specialization) {
       outer.typeArgStorage_.emplace_back(std::move(args));
-      auto [it, inserted] = specializations.try_emplace(
-          TypeArgsRef{outer.typeArgStorage_.back()}, specialization);
-      assert(inserted && "double specialization not allowed");
-      return it->first;
+      TypeArgsRef key{outer.typeArgStorage_.back()};
+      unsigned index = table_.add(key);
+      specs_.push_back(specialization);
+      outer.indexUnionKeys(table_, index, key);
+      return key;
+    }
+
+    /// Call \p f with every specialization, in insertion order.
+    template <typename F>
+    void forEachSpecialization(F f) const {
+      for (Spec *spec : specs_)
+        f(spec);
     }
 
    private:
@@ -279,11 +320,20 @@ class FlowChecker : public ESTree::RecursionDepthTracker<FlowChecker> {
   llvh::DenseMap<UniqueString *, NativeCType> nativeTypes_;
 
   /// Storage for the TypeArgs vectors.
-  /// Elements of typeArgStorage_ contain the storage for the keys in
-  /// \c GenericInfo::specializations.
+  /// Elements of typeArgStorage_ contain the storage for the keys of the
+  /// \c GenericInfo tables.
   /// Once stored here, the TypeArgsVectors are not modified, so TypeArgsRef
   /// pointers into the vectors can be stored.
   std::deque<GenericInfo<ESTree::Node>::TypeArgsVector> typeArgStorage_{};
+
+  /// A record of a SpecializationTable: the table and the record's index.
+  using SpecializationRecordRef = std::pair<SpecializationTable *, unsigned>;
+
+  /// Map from a canonical union to the records whose type arguments hold it
+  /// directly, each once. Only a direct argument's hash reads the union.
+  llvh::
+      DenseMap<const UnionType *, llvh::SmallVector<SpecializationRecordRef, 1>>
+          unionKeyRecords_{};
 
   /// Stable storage for the GenericInfo.
   std::deque<GenericInfo<ESTree::Node>> generics_;
@@ -549,7 +599,7 @@ class FlowChecker : public ESTree::RecursionDepthTracker<FlowChecker> {
 
   /// Forward declaration information for generic type instantiations in
   /// aliases.
-  /// Needed by both DeclareScopeTypes and FindLoopingTypes.
+  /// Needed by DeclareScopeTypes.
   class GenericTypeInstantiation;
 
   class DeclareScopeTypes;
@@ -567,16 +617,6 @@ class FlowChecker : public ESTree::RecursionDepthTracker<FlowChecker> {
   Type *resolveGenericTypeAlias(
       ESTree::GenericTypeAnnotationNode *gta,
       TypeDecl *typeDecl);
-
-  /// Check whether a type contains loops (even indirectly).
-  /// Determines whether it is considered "unsortable" in union arms.
-  /// Recurses through all structural types, stops on nominal types because they
-  /// can be compared easily, and don't count as looping union arms.
-  class FindLoopingTypes;
-
-  /// Finds looping types reachable from \p type,
-  /// provided all forward generics have been instantiated.
-  void findLoopingTypes(Type *type);
 
   /// Parse all sema declarations type annotations and associate them
   /// with the declarations.
@@ -1110,6 +1150,18 @@ class FlowChecker : public ESTree::RecursionDepthTracker<FlowChecker> {
   /// \return the generic info associated with \p decl.
   GenericInfo<Type> &getGenericAliasInfoMustExist(
       const ESTree::TypeAliasNode *decl);
+
+  /// Record in unionKeyRecords_ that record \p index of \p table, whose
+  /// type arguments are \p key, holds each distinct union among them.
+  /// \pre every union among \p key is canonical.
+  void indexUnionKeys(
+      SpecializationTable &table,
+      unsigned index,
+      SpecializationTable::TypeArgsRef key);
+
+  /// Refile the records whose type arguments hold \p unionType, after an
+  /// in-place rewrite changed its hash.
+  void refileUnionKeys(const UnionType *unionType);
 
   /// Register a generic method with its original AST node.
   /// \param method the MethodDefinitionNode for the generic method.

@@ -11,8 +11,9 @@
 // A cycle of 100,000 aliases A_i = {+next: A_(i+1)} reaches
 // completeForwardType through the union alias U (dz 01a2832c-c807). A walk
 // that recurses once per alias overflows the C++ stack here. `x: U` parses
-// no union annotation, so only completeForwardType classifies A0. B sorts
-// after A0 by field name, so B listed first shows that A0 is a looping
+// no union annotation, so U is canonicalized only when completeForwardType
+// completes it, and reachesCycle() walks the whole cycle to classify A0. B
+// sorts after A0 by field name, so B listed first shows that A0 is a looping
 // arm. The dumper collapses the cycle to one type.
 
 // CHECK: %union.[[U:[0-9]+]] = union(%[[B:object.[0-9]+]] |

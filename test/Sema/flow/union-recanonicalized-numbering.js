@@ -10,8 +10,9 @@
 // `Trigger` makes Sema hash `U` while `A` and `B` are still two temporary
 // classes, so `U` has four non-looping arms; the generic pass then resolves
 // both to one specialization of `G`, and `U` is re-canonicalized to three
-// arms. `U` and the equal union of `y` must get one number, although the
-// cached `TypeInfo::hash` of `U` still counts four arms (dz 01a2922c-27e9).
+// arms. `U` and the equal union of `y` must get one number: the dump
+// numbers a union by its current arms, not by the ones it had when it was
+// first hashed (dz 01a2922c-27e9).
 
 class G<T> {}
 

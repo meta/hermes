@@ -242,7 +242,7 @@ inline flow::Type *RandomFlowTypes::gen(unsigned depth) {
       return leaf();
     case 2:
     case 3:
-      // A recursive type is no union arm: Flow would mark it looping.
+      // A recursive type is no union arm: Flow would classify it as looping.
       return self_ || unionDepth_ ? genStructural(depth) : genRecursive(depth);
     case 4:
     case 5:

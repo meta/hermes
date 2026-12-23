@@ -9,10 +9,11 @@
 
 // Two read-only cycles of coprime lengths 220 and 221, with equal tags, in
 // the arms {v: A0} and {v: B0} of the union that types the conditional. The
-// arms are object literals, not looping types, so the union sorts them with
-// compare, which keeps all 220 * 221 pairs (A_k mod 220, B_k mod 221) being
-// compared at once. It used to compare them by recursion and overflowed the
-// C++ stack. They compare 0 and are equal, so the union is one arm.
+// arms reach a cycle, so the union keeps them looping and dedupes them with
+// equals, which keeps all 220 * 221 pairs (A_k mod 220, B_k mod 221) being
+// compared at once. The union used to sort them with compare, which
+// compared them by recursion and overflowed the C++ stack. They are equal,
+// so the union is one arm.
 
 // CHECK: ConditionalExpression : %object.[[V:[0-9]+]]
 // CHECK-NEXT: Id 'c'

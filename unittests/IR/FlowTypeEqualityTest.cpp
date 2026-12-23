@@ -5,12 +5,17 @@
  * LICENSE file in the root directory of this source tree.
  */
 
-// TypeInfo::equals and TypeInfo::compare on recursive and deep Flow types.
+// TypeInfo::equals and TypeInfo::compare on recursive and deep Flow types,
+// and the partition of union arms by TypeInfo::reachesCycle.
 
 #include "FlowTypeBuilder.h"
 
+#include "hermes/Sema/FlowTypeHash.h"
+
 #include "gtest/gtest.h"
 
+#include <algorithm>
+#include <random>
 #include <string>
 #include <vector>
 
@@ -206,11 +211,12 @@ TEST(FlowTypeEqualityTest, ErasesResultsOfRefutedAssumption) {
 
 /// Two read-only cycles of coprime lengths n and n + 1, A_i = {+tag: string,
 /// +next: A_{(i+1) mod n}} and B_j likewise (dz 01a2817a-8109). A_0 and B_0
-/// are equal, and both equals and compare keep all n * (n + 1) pairs (A_{k
-/// mod n}, B_{k mod (n+1)}) being compared at once, since they return to the
-/// first only after n * (n + 1) steps. They are frames on a work stack, so
-/// the depth costs memory, not the C++ stack (fails before: both recursed,
-/// and the test binary overflows its stack in an ASan Debug build).
+/// are equal, and equals keeps all n * (n + 1) pairs (A_{k mod n}, B_{k mod
+/// (n+1)}) being compared at once, since it returns to the first only after
+/// n * (n + 1) steps. They are frames on a work stack, so the depth costs
+/// memory, not the C++ stack (fails before: equals recursed, and the test
+/// binary overflows its stack in an ASan Debug build). compare is not
+/// defined on types that reach a cycle; DeepChains bounds its depth.
 TEST(FlowTypeEqualityTest, DeepCoprimeCycles) {
   constexpr unsigned n = 300;
   flow::FlowContext fc;
@@ -231,7 +237,6 @@ TEST(FlowTypeEqualityTest, DeepCoprimeCycles) {
   flow::Type *a0 = cycle(n);
   flow::Type *b0 = cycle(n + 1);
   EXPECT_TRUE(a0->info->equals(b0->info));
-  EXPECT_EQ(a0->info->compare(b0->info), 0);
 }
 
 /// Two chains of depth n, A_i = {+next: A_{i+1}} ending in A_n = number, and
@@ -255,6 +260,276 @@ TEST(FlowTypeEqualityTest, DeepChains) {
   EXPECT_FALSE(a0->info->equals(b0->info));
   EXPECT_EQ(a0->info->compare(b0->info), 1);
   EXPECT_EQ(b0->info->compare(a0->info), -1);
+}
+
+/// \return a new L = {next: L}, built by \p b.
+flow::Type *makeL(FlowTypeBuilder &b) {
+  flow::Type *l = b.forward();
+  b.define(l, b.object({field(b, "next", l)})->info);
+  return l;
+}
+
+/// \return the union \p fc builds from \p arms (FlowContext::maybeCreateUnion),
+///   or null if they collapse to one type.
+flow::UnionType *makeUnion(
+    flow::FlowContext &fc,
+    llvh::ArrayRef<flow::Type *> arms) {
+  return llvh::dyn_cast<flow::UnionType>(fc.maybeCreateUnion(arms));
+}
+
+/// A sorted arm of a union can reach a cycle after the union was built, when
+/// inference gives a placeholder below it a recursive type: [T] | number with
+/// T inferred as L = {next: L}. A union built over that union classifies its
+/// arm again, and puts [T] in its looping list (mutation: copy the nested
+/// union's non-looping arms unclassified).
+TEST(FlowTypeEqualityTest, InheritedArmIsReclassified) {
+  flow::FlowContext fc;
+  FlowTypeBuilder b{fc};
+  flow::Type *t = fc.createType(fc.getInferencePlaceholderInfo());
+  flow::Type *tupleT = b.tuple({t});
+  flow::Type *inner = fc.createType(fc.maybeCreateUnion({tupleT, b.number()}));
+  ASSERT_EQ(
+      llvh::cast<flow::UnionType>(inner->info)->getNonLoopingTypes().size(),
+      2u);
+  t->info = makeL(b)->info;
+
+  flow::UnionType *outer =
+      makeUnion(fc, {inner, b.object({field(b, "b", b.number())})});
+  ASSERT_TRUE(outer);
+  EXPECT_TRUE(llvh::is_contained(outer->getLoopingTypes(), tupleT));
+  EXPECT_FALSE(llvh::is_contained(outer->getNonLoopingTypes(), tupleT));
+}
+
+/// A nested canonical union's looping arms stay looping, without being
+/// classified again: U = [number; {a: number}], built directly, holds a
+/// looping arm that reaches no cycle (a conservative partition), and a
+/// union over U and string keeps {a: number} looping (mutation: classify
+/// the nested looping arms like the others).
+TEST(FlowTypeEqualityTest, NestedLoopingArmStaysLooping) {
+  flow::FlowContext fc;
+  FlowTypeBuilder b{fc};
+  flow::Type *arm = b.object({field(b, "a", b.number())});
+  flow::Type *u = canonicalUnion(fc, {b.number()}, {arm});
+
+  flow::UnionType *outer = makeUnion(fc, {u, b.string()});
+  ASSERT_TRUE(outer);
+  EXPECT_TRUE(llvh::is_contained(outer->getLoopingTypes(), arm));
+  EXPECT_FALSE(llvh::is_contained(outer->getNonLoopingTypes(), arm));
+}
+
+#ifndef NDEBUG
+/// compare() asserts that neither operand reaches a cycle, even when their
+/// kinds alone order them.
+TEST(FlowTypeEqualityDeathTest, CompareAssertsOnCyclicOperand) {
+  flow::FlowContext fc;
+  FlowTypeBuilder b{fc};
+  flow::Type *l = makeL(b);
+  flow::TypeInfo *num = b.number()->info;
+  EXPECT_DEATH_IF_SUPPORTED(l->info->compare(num), "reaches a cycle");
+  EXPECT_DEATH_IF_SUPPORTED(num->compare(l->info), "reaches a cycle");
+}
+#endif
+
+/// The types of dz 01a2832c-cafc, on which compare() is not transitive:
+/// T0 = {a: T2}, T1 = {a: T2, b: T0, c: T1}, T2 = {a: T0, b: T0, c: T0}. The
+/// arms {v: T0}, {v: T1} and {v: T2} reach a cycle, so maybeCreateUnion
+/// keeps them looping, in the order given, and the unions of the orders
+/// 0-1-2, 1-0-2 and 2-1-0 are equal (fails before: the arms were sorted by
+/// the intransitive order, and matched by position).
+TEST(FlowTypeEqualityTest, IssueTripleUnionsAreEqual) {
+  flow::FlowContext fc;
+  FlowTypeBuilder b{fc};
+  flow::Type *t0 = b.forward();
+  flow::Type *t1 = b.forward();
+  flow::Type *t2 = b.forward();
+  b.define(t0, b.object({field(b, "a", t2)})->info);
+  b.define(
+      t1,
+      b.object({field(b, "a", t2), field(b, "b", t0), field(b, "c", t1)})
+          ->info);
+  b.define(
+      t2,
+      b.object({field(b, "a", t0), field(b, "b", t0), field(b, "c", t0)})
+          ->info);
+  flow::Type *v[3] = {
+      b.object({field(b, "v", t0)}),
+      b.object({field(b, "v", t1)}),
+      b.object({field(b, "v", t2)})};
+
+  const unsigned orders[3][3] = {{0, 1, 2}, {1, 0, 2}, {2, 1, 0}};
+  std::vector<flow::UnionType *> unions{};
+  for (const auto &order : orders) {
+    flow::UnionType *u = makeUnion(fc, {v[order[0]], v[order[1]], v[order[2]]});
+    ASSERT_TRUE(u);
+    EXPECT_TRUE(u->getNonLoopingTypes().empty());
+    llvh::ArrayRef<flow::Type *> looping = u->getLoopingTypes();
+    ASSERT_EQ(looping.size(), 3u);
+    for (unsigned i = 0; i < 3; ++i)
+      EXPECT_EQ(looping[i], v[order[i]]) << "arm " << i;
+    unions.push_back(u);
+  }
+  for (flow::UnionType *x : unions) {
+    for (flow::UnionType *y : unions)
+      EXPECT_TRUE(x->equals(y));
+  }
+}
+
+/// \return -1, 0 or 1, the sign of \p v.
+int sign(int v) {
+  return (v > 0) - (v < 0);
+}
+
+/// The types of one round of RandomGroupsUnionsAreCanonical.
+struct RandomRound {
+  /// Every type of the round: the group, then the acyclic objects.
+  std::vector<flow::Type *> all{};
+  /// The types of the round that reach no cycle.
+  std::vector<flow::Type *> acyclic{};
+};
+
+/// \return a random round built by \p b in \p fc from \p rng: a group of 2 to
+///   7 mutually recursive exact objects, as in the search of dz
+///   01a2832c-cafc, each with zero to four fields named from a to e, in
+///   order, of random variance, or (one in six) only an indexer, whose types
+///   are members of the group or (one in five) number or string; then 0 to 3
+///   acyclic exact objects over number, string and each other, and, when
+///   there is one, a structural copy of one of them.
+RandomRound
+makeRandomRound(flow::FlowContext &fc, FlowTypeBuilder &b, std::mt19937 &rng) {
+  RandomRound round{};
+  auto pick = [&rng](size_t n) { return (size_t)(rng() % n); };
+  auto variance = [&pick]() { return (flow::FieldVariance)pick(3); };
+  static const char *const names[] = {"a", "b", "c", "d", "e"};
+
+  unsigned k = 2 + pick(6);
+  std::vector<flow::Type *> group{};
+  for (unsigned i = 0; i < k; ++i)
+    group.push_back(b.forward());
+  auto member = [&]() -> flow::Type * {
+    switch (pick(10)) {
+      case 0:
+        return b.number();
+      case 1:
+        return b.string();
+      default:
+        return group[pick(k)];
+    }
+  };
+  for (flow::Type *t : group) {
+    if (pick(6) == 0) {
+      b.define(
+          t,
+          fc.createExactObject(
+              {},
+              flow::ExactObjectType::Indexer{member(), member(), variance()}));
+      continue;
+    }
+    std::vector<Field> fields{};
+    unsigned nf = pick(5);
+    for (const char *name : names) {
+      // Keep each remaining name with the probability that fills nf fields.
+      if (fields.size() < nf && pick(5) < nf)
+        fields.emplace_back(b.ident(name), member(), variance());
+    }
+    b.define(t, fc.createExactObject(fields));
+  }
+  round.all = group;
+
+  std::vector<std::vector<Field>> acyclicFields{};
+  unsigned na = pick(4);
+  for (unsigned i = 0; i < na; ++i) {
+    std::vector<Field> fields{};
+    unsigned nf = 1 + pick(3);
+    for (unsigned f = 0; f < nf; ++f) {
+      size_t c = pick(2 + acyclicFields.size());
+      flow::Type *ft = c == 0 ? b.number()
+          : c == 1            ? b.string()
+                              : round.all[k + c - 2];
+      fields.emplace_back(b.ident(names[f]), ft, variance());
+    }
+    acyclicFields.push_back(fields);
+    round.all.push_back(b.object(fields));
+  }
+  if (!acyclicFields.empty())
+    round.all.push_back(b.object(acyclicFields[pick(acyclicFields.size())]));
+
+  for (flow::Type *t : round.all) {
+    if (!t->info->reachesCycle())
+      round.acyclic.push_back(t);
+  }
+  return round;
+}
+
+/// Unions of random groups of mutually recursive exact objects (the search
+/// of dz 01a2832c-cafc) and acyclic objects. (a) compare() is a strict total
+/// order on the acyclic types, consistent with equals(). (b) Every order of
+/// the arms gives equal unions, with the same non-looping arms by position
+/// and the same structural hash (fails before: cyclic arms were sorted by
+/// an order that is not transitive on them).
+TEST(FlowTypeEqualityTest, RandomGroupsUnionsAreCanonical) {
+  std::mt19937 rng(12345);
+  unsigned manyLooping = 0;
+  unsigned manyNonLooping = 0;
+  for (unsigned roundNo = 0; roundNo < 3000; ++roundNo) {
+    flow::FlowContext fc;
+    FlowTypeBuilder b{fc};
+    RandomRound round = makeRandomRound(fc, b, rng);
+
+    // (a)
+    for (flow::Type *x : round.acyclic) {
+      for (flow::Type *y : round.acyclic) {
+        int xy = sign(x->info->compare(y->info));
+        ASSERT_EQ(xy, -sign(y->info->compare(x->info))) << "round " << roundNo;
+        ASSERT_EQ(xy == 0, x->info->equals(y->info)) << "round " << roundNo;
+        for (flow::Type *z : round.acyclic) {
+          int yz = sign(y->info->compare(z->info));
+          int xz = sign(x->info->compare(z->info));
+          // x < y < z, x == y < z, x < y == z, x == y == z, and likewise
+          // for >, fix the order of x and z.
+          if (xy == yz || xy == 0 || yz == 0)
+            ASSERT_EQ(xz, sign(xy + yz)) << "round " << roundNo;
+        }
+      }
+    }
+
+    // (b)
+    std::vector<flow::TypeInfo *> results{};
+    std::vector<flow::Type *> arms = round.all;
+    for (unsigned i = 0; i < 5; ++i) {
+      std::shuffle(arms.begin(), arms.end(), rng);
+      results.push_back(fc.maybeCreateUnion(arms));
+    }
+    // Either every order yields a union or every order collapses to one type.
+    const bool isUnion = llvh::isa<flow::UnionType>(results[0]);
+    for (flow::TypeInfo *r : results) {
+      ASSERT_EQ(llvh::isa<flow::UnionType>(r), isUnion) << "round " << roundNo;
+    }
+    if (!isUnion) {
+      for (flow::TypeInfo *x : results) {
+        for (flow::TypeInfo *y : results)
+          ASSERT_TRUE(x->equals(y)) << "round " << roundNo;
+      }
+      continue;
+    }
+    std::vector<flow::UnionType *> unions{};
+    for (flow::TypeInfo *r : results)
+      unions.push_back(llvh::cast<flow::UnionType>(r));
+    manyLooping += unions[0]->getLoopingTypes().size() >= 2;
+    manyNonLooping += unions[0]->getNonLoopingTypes().size() >= 2;
+    uint64_t hash = flow::StructuralTypeHasher().hash(unions[0]);
+    for (flow::UnionType *u : unions) {
+      ASSERT_TRUE(u->equals(unions[0])) << "round " << roundNo;
+      llvh::ArrayRef<flow::Type *> nl = u->getNonLoopingTypes();
+      llvh::ArrayRef<flow::Type *> nl0 = unions[0]->getNonLoopingTypes();
+      ASSERT_EQ(nl.size(), nl0.size()) << "round " << roundNo;
+      for (size_t i = 0; i < nl.size(); ++i)
+        ASSERT_TRUE(nl[i]->info->equals(nl0[i]->info)) << "round " << roundNo;
+      EXPECT_EQ(flow::StructuralTypeHasher().hash(u), hash)
+          << "round " << roundNo;
+    }
+  }
+  EXPECT_GE(manyLooping, 1000u);
+  EXPECT_GE(manyNonLooping, 1000u);
 }
 
 } // namespace

@@ -201,8 +201,9 @@ TEST(FlowRelationTest, ErasesResultsOfRefutedAssumption) {
           {readOnly(b, "a", q1Back), readOnly(b, "b", b.string())}));
   flow::Type *q2 =
       b.object({readOnly(b, "a", q1Back), readOnly(b, "b", b.number())});
-  flow::Type *q = b.unionOf({q1, q2});
-  // The union rule tries Q1 first, which leaves the provisional (P', Q1').
+  // Q1 and Q2 reach a cycle, so they are looping arms, kept in this order:
+  // the union rule tries Q1 first, which leaves the provisional (P', Q1').
+  flow::Type *q = b.unionOf({}, {q1, q2});
   ASSERT_EQ(llvh::cast<flow::UnionType>(q->info)->getTypes()[0], q1);
 
   EXPECT_FALSE(relation.canAFlowIntoB(p, q1).canFlow);

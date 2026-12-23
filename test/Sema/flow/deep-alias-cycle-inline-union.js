@@ -8,11 +8,11 @@
 // RUN: %hermes %s > %t.js
 // RUN: %hermesc -typed -dump-sema %t.js | %FileCheck %s
 
-// A cycle of 100,000 aliases A_i = {+next: A_(i+1)} reaches
-// FindLoopingTypes through the inline union of f's parameter
-// (dz 01a2832c-c807). A walk that recurses once per alias overflows the C++
-// stack here. B sorts after A0 by field name, so B listed first shows that
-// A0 is a looping arm. The dumper collapses the cycle to one type.
+// A cycle of 100,000 aliases A_i = {+next: A_(i+1)} is classified as an arm
+// of the inline union of f's parameter (dz 01a2832c-c807). A walk that
+// recurses once per alias overflows the C++ stack here. B sorts after A0 by
+// field name, so B listed first shows that A0 is a looping arm. The dumper
+// collapses the cycle to one type.
 
 // CHECK: %union.[[U:[0-9]+]] = union(%[[B:object.[0-9]+]] |
 // CHECK-SAME: %[[A:object.[0-9]+]])

@@ -52,10 +52,10 @@ namespace flow {
 /// - hash(leaf) = leaf->hash(), which agrees with equals() on leaves.
 /// - label(v) is, for an exact object, H(v->hash(), the name pointer and the
 ///   variance of each field, in order); for a union, H(Union,
-///   getNumNonLoopingTypes()), computed here because the hash() cached in a
-///   union can be stale; otherwise v->hash(). It covers what equals() checks
-///   of v itself: the shape, field names and variances, and parameter flags,
-///   but not parameter names, which equals() ignores.
+///   getNumNonLoopingTypes()), the same fields a union's hash() reads, folded
+///   into 64 bits like the other labels; otherwise v->hash(). It covers what
+///   equals() checks of v itself: the shape, field names and variances, and
+///   parameter flags, but not parameter names, which equals() ignores.
 /// - value_j(p) of a part p is hash(p) if p is a leaf or a node that reaches
 ///   no cycle, L_j(p) if p reaches a cycle, with value_(-1) of such a part a
 ///   fixed constant.

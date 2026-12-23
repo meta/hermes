@@ -7,11 +7,9 @@
 
 // RUN: %hermesc -typed -dump-sema %s | %FileCheck %s
 
-// The union inside W is the only forward union, so completeForwardType
-// runs from one root. It reaches E twice, through D's two fields, with no
-// cycle, so E must leave the path before the second visit. Otherwise D is
-// marked looping and the union lists it after the non-looping
-// {+y: string}. D is non-looping and sorts first.
+// E is reached twice, through D's two fields, with no cycle. So D reaches no
+// cycle and sorts as a non-looping arm, by its first field name, before
+// {+y: string}. A looping D would be listed after it.
 
 // CHECK: %union.{{[0-9]+}} = union(%[[D:object.[0-9]+]] |
 // CHECK-SAME: %[[Y:object.[0-9]+]])
