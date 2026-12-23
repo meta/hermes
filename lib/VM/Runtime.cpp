@@ -290,9 +290,9 @@ Runtime::Runtime(
       enableEval(runtimeConfig.getEnableEval()),
       verifyEvalIR(runtimeConfig.getVerifyEvalIR()),
       optimizedEval(runtimeConfig.getOptimizedEval()),
+      directEval(runtimeConfig.getDirectEval()),
       asyncBreakCheckInEval(runtimeConfig.getAsyncBreakCheckInEval()),
       test262(runtimeConfig.getTest262()),
-      directBCGen(runtimeConfig.getDirectBCGen()),
       enableTDZ(runtimeConfig.getEnableTDZ()),
       traceMode(runtimeConfig.getSynthTraceMode()),
       serializationValues_(

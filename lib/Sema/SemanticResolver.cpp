@@ -1525,6 +1525,36 @@ void SemanticResolver::visit(ESTree::SpreadElementNode *node, Node *parent) {
   visitESTreeChildren(*this, node);
 }
 
+void SemanticResolver::visit(ESTree::ObjectExpressionNode *node) {
+  ESTree::PropertyNode *protoProperty = nullptr;
+  for (ESTree::Node &p : node->_properties) {
+    auto *prop = llvh::dyn_cast<ESTree::PropertyNode>(&p);
+    if (!prop || prop->_computed || prop->_method || prop->_shorthand ||
+        prop->_kind != kw_.identInit) {
+      continue;
+    }
+    bool isProto = false;
+    if (auto *id = llvh::dyn_cast<ESTree::IdentifierNode>(prop->_key)) {
+      isProto = id->_name == kw_.identUnderscoreProto;
+    } else if (
+        auto *str = llvh::dyn_cast<ESTree::StringLiteralNode>(prop->_key)) {
+      isProto = str->_value == kw_.identUnderscoreProto;
+    }
+    if (!isProto)
+      continue;
+    if (!protoProperty) {
+      protoProperty = prop;
+    } else {
+      sm_.error(
+          prop->getSourceRange(),
+          "__proto__ was set multiple times in the object definition.");
+      sm_.note(
+          protoProperty->getSourceRange(), "The first definition was here.");
+    }
+  }
+  visitESTreeChildren(*this, node);
+}
+
 void SemanticResolver::visit(ESTree::ReturnStatementNode *returnStmt) {
   if (functionContext()->isGlobalScope() &&
       !astContext_.allowReturnOutsideFunction())
@@ -1766,6 +1796,14 @@ void SemanticResolver::visitFunctionLikeInFunctionContext(
   if (compile_ && ESTree::isAsync(node) && ESTree::isGenerator(node) &&
       !astContext_.getEnableAsyncGenerators()) {
     sm_.error(node->getSourceRange(), "async generators are unsupported");
+  } else if (compile_ && !astContext_.isGeneratorEnabled()) {
+    if (ESTree::isAsync(node)) {
+      sm_.error(
+          node->getSourceRange(),
+          "async function compilation requires enabling generator");
+    } else if (ESTree::isGenerator(node)) {
+      sm_.error(node->getSourceRange(), "generator compilation is disabled");
+    }
   }
 
 #ifdef HERMES_ENABLE_DIRECT_BCGEN

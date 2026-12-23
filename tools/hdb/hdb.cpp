@@ -138,6 +138,7 @@ void printUsageAndExit() {
 #ifdef HERMES_ENABLE_DIRECT_BCGEN
          "[-Od] "
 #endif
+         "[-direct-eval=0|1] "
          "<input JS file>\n";
   exit(EXIT_FAILURE);
 }
@@ -150,6 +151,7 @@ struct Options {
   double breakAfterDelay{-1.}; // -1 disables breakAfterDelay
   bool enableBlockScoping{false};
   bool directBCGen{false};
+  bool directEval{true};
 };
 
 Options getCommandLineOptions(int argc, char **argv) {
@@ -198,6 +200,14 @@ Options getCommandLineOptions(int argc, char **argv) {
       std::cerr << "Error: -Od is not enabled in this build\n";
       exit(EXIT_FAILURE);
 #endif
+    } else if (
+        strcmp(arg, "-direct-eval=0") == 0 ||
+        strcmp(arg, "--direct-eval=0") == 0) {
+      result.directEval = false;
+    } else if (
+        strcmp(arg, "-direct-eval=1") == 0 ||
+        strcmp(arg, "--direct-eval=1") == 0) {
+      result.directEval = true;
     } else {
       printUsageAndExit();
     }
@@ -793,6 +803,7 @@ int main(int argc, char **argv) {
           .withCompilationMode(options.compilationMode)
           .withES6BlockScoping(options.enableBlockScoping)
           .withDirectBCGen(options.directBCGen)
+          .withDirectEval(options.directEval)
           .build();
 
   std::unique_ptr<HermesRuntime> runtime = makeHermesRuntime(config);

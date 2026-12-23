@@ -3379,7 +3379,8 @@ uint32_t DirectFuncEmitter::loadEnvRegForDepth(
   uint32_t parentDelta = incomingEnvDepth_ - targetDepth;
   if (parentDelta > UINT8_MAX) {
     stageError(
-        getFuncSourceRange().Start, "Too many nested lexical environments");
+        curLoc_.isValid() ? curLoc_ : getFuncSourceRange().Start,
+        "Variable environment is out-of-reach");
     outIsTemp = false;
     return 0;
   }

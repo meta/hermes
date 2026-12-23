@@ -276,6 +276,7 @@ class SemanticResolver
   void visit(ESTree::OptionalMemberExpressionNode *node, ESTree::Node *parent);
 
   void visit(ESTree::SpreadElementNode *node, ESTree::Node *parent);
+  void visit(ESTree::ObjectExpressionNode *node);
 
   void visit(ESTree::ReturnStatementNode *node);
   void visit(ESTree::YieldExpressionNode *node);

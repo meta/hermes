@@ -144,6 +144,7 @@ int main(int argc, char **argv) {
           .withEnableHermesInternal(flags.EnableHermesInternal)
           .withEnableHermesInternalTestMethods(
               flags.EnableHermesInternalTestMethods)
+          .withDirectEval(flags.DirectEval)
           .build();
 
   options.stopAfterInit = flags.StopAfterInit;

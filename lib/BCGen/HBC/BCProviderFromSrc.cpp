@@ -242,9 +242,13 @@ BCProviderFromSrc::create(
   opts.verifyIR = compileFlags.verifyIR;
 
   ESTree::ProgramNode *program = parsed.getValue();
+  if (compileFlags.requireSingleFunction &&
+      !isSingleFunctionExpression(program)) {
+    return {nullptr, "Invalid function expression"};
+  }
+
 #ifdef HERMES_ENABLE_DIRECT_BCGEN
   const bool tryDirect = compileFlags.directBCGen && !runOptimizationPasses &&
-      !compileFlags.requireSingleFunction &&
       !program->getSemInfo()->hasDirectBCUnsupported &&
       isDirectBCFunctionSupported(program);
 
@@ -311,10 +315,6 @@ BCProviderFromSrc::create(
           keepCompilationData ? parsed.getValue()->getSourceRange() : SMRange{}
 #endif
       });
-  if (compileFlags.requireSingleFunction &&
-      !isSingleFunctionExpression(parsed.getValue())) {
-    return {nullptr, "Invalid function expression"};
-  }
 
   return {std::move(result), std::string{}};
 }

@@ -43,6 +43,12 @@ struct CompilerRuntimeFlags {
       llvh::cl::desc("Turn on compiler optimizations in eval."),
       llvh::cl::init(false)};
 
+  llvh::cl::opt<bool> DirectEval{
+      "direct-eval",
+      llvh::cl::desc(
+          "Use Direct AST-to-HBC baseline compiler in eval() and Function()"),
+      llvh::cl::init(true)};
+
   llvh::cl::opt<bool> ES6BlockScoping{
       "Xes6-block-scoping",
       llvh::cl::init(false),

@@ -160,6 +160,7 @@ TestResult executeTestVariant(
 /// \p disableHandleSan whether to disable GC handle sanitization.
 /// \p shermesBinary path to the shermes executable.
 /// \p shermesExtraFlags extra flags to pass to shermes.
+/// \p directEval whether eval()/Function() use DirectBCGen at runtime.
 TestResult executeTestVariantShermes(
     llvh::StringRef testName,
     llvh::StringRef source,
@@ -170,7 +171,8 @@ TestResult executeTestVariantShermes(
     bool optimize,
     bool disableHandleSan,
     const std::string &shermesBinary,
-    const std::vector<std::string> &shermesExtraFlags);
+    const std::vector<std::string> &shermesExtraFlags,
+    bool directEval = true);
 
 /// Thread-safe work queue for distributing tests to worker threads.
 class WorkQueue {

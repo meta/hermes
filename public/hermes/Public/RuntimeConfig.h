@@ -165,11 +165,15 @@ using ThreadRunner = std::function<void(std::function<void()>)>;
     FinalizerThreadRunner,                                             \
     std::nullopt)                                                      \
                                                                        \
-  /* Whether to use Direct AST-to-HBC baseline compiler. */            \
+  /* Direct AST-to-HBC for top-level source execution. */              \
   F(constexpr, bool, DirectBCGen, false)                               \
                                                                        \
   /* Whether to enable TDZ checks for let/const. */                    \
   F(constexpr, bool, EnableTDZ, false)                                 \
+                                                                       \
+  /* Whether global eval() and new Function() use Direct AST-to-HBC */ \
+  /* when HERMES_ENABLE_DIRECT_BCGEN is enabled. */                    \
+  F(constexpr, bool, DirectEval, true)                                 \
   /* RUNTIME_FIELDS END */
 
 /// Version of RuntimeConfig.

@@ -47,7 +47,7 @@ CallResult<HermesValue> evalInEnvironment(
   compileFlags.enableTDZ = runtime.enableTDZ;
   compileFlags.enableAsyncGenerators = runtime.hasAsyncGenerators();
   compileFlags.test262 = runtime.test262;
-  compileFlags.directBCGen = runtime.directBCGen;
+  compileFlags.directBCGen = runtime.directEval;
   compileFlags.requireSingleFunction = singleFunction;
 #ifdef HERMES_ENABLE_DEBUGGER
   // Required to allow stepping and examining local variables in eval'd code

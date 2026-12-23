@@ -33,6 +33,7 @@ vm::RuntimeConfig buildRuntimeConfig(const RuntimeFlags &flags) {
       .withEnableEval(flags.EnableEval)
       .withVerifyEvalIR(flags.VerifyIR)
       .withOptimizedEval(flags.OptimizedEval)
+      .withDirectEval(flags.DirectEval)
       .withAsyncBreakCheckInEval(flags.EmitAsyncBreakCheck)
       .withVMExperimentFlags(flags.VMExperimentFlags)
       .withES6Proxy(flags.ES6Proxy)

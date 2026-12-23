@@ -1168,13 +1168,21 @@ TEST(DirectInfraTest, DirectLazyCompilationRollbackLeavesStubUntouched) {
   EXPECT_EQ(ctx->getSourceErrorManager().getErrorCount(), errCountAfterFirst);
 
   // Also test rollback AFTER DirectBCGen prepassEnvScopes() has populated
-  // DirectScopeTable (`scopes`, `declSlots`, `primaryScopeID`): duplicate
-  // `__proto__` passes Parser+Sema and errors inside DirectFuncEmitter.
-  const std::string protoSrc =
-      "function badLazyProto() {\n"
-      "  let x = 'padding to make this function body lazy';\n"
-      "  return { __proto__: null, __proto__: null, x };\n"
-      "}\n";
+  // DirectScopeTable (`scopes`, `declSlots`, `primaryScopeID`): >65536
+  // environment slots at nesting depth 1 pass Parser+Sema (even under
+  // HERMES_LIMIT_STACK_DEPTH / ASan) and fail inside DirectFuncEmitter with
+  // an encoding overflow.
+  std::string envOverflowSrc =
+      "function badLazyEnvOverflow() {\n"
+      "  let pad = 'padding to make this function body lazy';\n"
+      "  let ";
+  envOverflowSrc.reserve(700000);
+  for (int i = 0; i < 65537; ++i) {
+    if (i > 0)
+      envOverflowSrc += ',';
+    envOverflowSrc += "v" + std::to_string(i);
+  }
+  envOverflowSrc += ";\n  return pad;\n}\n";
   auto ctx2 = std::make_shared<Context>();
   ctx2->setLazyCompilation(true);
   ctx2->setPreemptiveFileCompilationThreshold(0);
@@ -1182,7 +1190,8 @@ TEST(DirectInfraTest, DirectLazyCompilationRollbackLeavesStubUntouched) {
   ctx2->setDebugInfoSetting(DebugInfoSetting::ALL);
 
   int bufId2 = ctx2->getSourceErrorManager().addNewSourceBuffer(
-      llvh::MemoryBuffer::getMemBufferCopy(protoSrc, "bad_lazy_proto.js"));
+      llvh::MemoryBuffer::getMemBufferCopy(
+          envOverflowSrc, "bad_lazy_env_overflow.js"));
   auto preParser2 = parser::JSParser::preParseBuffer(*ctx2, bufId2);
   ASSERT_NE(preParser2, nullptr);
   preParser2->registerMagicURLs();
@@ -1226,7 +1235,8 @@ TEST(DirectInfraTest, DirectLazyCompilationRollbackLeavesStubUntouched) {
 
   auto [ok2, err2] = hbc::compileLazyFunction(provider2.get(), lazyID2);
   EXPECT_FALSE(ok2);
-  EXPECT_FALSE(err2.empty());
+  EXPECT_NE(err2.find("Error encoding bytecode"), llvh::StringRef::npos)
+      << err2.str();
   EXPECT_EQ(mod2->getNumFunctions(), numFuncsBefore2);
   EXPECT_TRUE(mod2->getFunction(lazyID2).isLazy());
   EXPECT_TRUE(mod2->getFunction(lazyID2).getLazyCompileError().hasValue());
@@ -1840,6 +1850,78 @@ TEST(DirectInfraTest, DirectOptInDefault) {
         [](Module &) {});
     ASSERT_NE(provider, nullptr) << err;
     EXPECT_FALSE(provider->getBytecodeModule()->isDirectMode());
+  }
+
+  // requireSingleFunction routes valid function expressions to DirectBCGen and
+  // rejects non-single-function inputs with "Invalid function expression".
+  {
+    CompileFlags flags{};
+    flags.directBCGen = true;
+    flags.requireSingleFunction = true;
+    const std::string fnSrc = "(function anonymous(a, b) { return a + b; })";
+    auto [provider, err] = BCProviderFromSrc::create(
+        std::make_unique<OwnedMemoryBuffer>(
+            llvh::MemoryBuffer::getMemBufferCopy(fnSrc, "single_fn.js")),
+        "single_fn.js",
+        {},
+        flags);
+    ASSERT_NE(provider, nullptr) << err;
+    EXPECT_TRUE(provider->getBytecodeModule()->isDirectMode());
+  }
+  {
+    CompileFlags flags{};
+    flags.directBCGen = true;
+    flags.requireSingleFunction = true;
+    const std::string badSrc = "(function a() {}); (function b() {});";
+    auto [provider, err] = BCProviderFromSrc::create(
+        std::make_unique<OwnedMemoryBuffer>(
+            llvh::MemoryBuffer::getMemBufferCopy(badSrc, "bad_single_fn.js")),
+        "bad_single_fn.js",
+        {},
+        flags);
+    EXPECT_EQ(provider, nullptr);
+    EXPECT_EQ(err, "Invalid function expression");
+  }
+  // Disabled generators/async functions must error immediately in Sema with
+  // their distinct diagnostics, even under lazy compilation with thresholds at
+  // 0 or inside dead constant-false branches.
+  struct DisabledGenCase {
+    const char *src;
+    const char *expectedErr;
+    bool lazy;
+  };
+  const DisabledGenCase disabledGenCases[] = {
+      {"(function* () { yield 1; })",
+       "generator compilation is disabled",
+       /* lazy */ true},
+      {"(async function () { return 1; })",
+       "async function compilation requires enabling generator",
+       /* lazy */ true},
+      {"(function () { if (false) (function* () {}); })",
+       "generator compilation is disabled",
+       /* lazy */ false},
+      {"(function () { if (false) (async function () {}); })",
+       "async function compilation requires enabling generator",
+       /* lazy */ false},
+  };
+  for (const auto &tc : disabledGenCases) {
+    CompileFlags flags{};
+    flags.directBCGen = true;
+    flags.requireSingleFunction = true;
+    flags.enableGenerator = false;
+    flags.lazy = tc.lazy;
+    if (tc.lazy) {
+      flags.preemptiveFileCompilationThreshold = 0;
+      flags.preemptiveFunctionCompilationThreshold = 0;
+    }
+    auto [provider, err] = BCProviderFromSrc::create(
+        std::make_unique<OwnedMemoryBuffer>(
+            llvh::MemoryBuffer::getMemBufferCopy(tc.src, "disabled_gen.js")),
+        "disabled_gen.js",
+        {},
+        flags);
+    EXPECT_EQ(provider, nullptr);
+    EXPECT_NE(err.find(tc.expectedErr), std::string::npos) << err;
   }
 }
 

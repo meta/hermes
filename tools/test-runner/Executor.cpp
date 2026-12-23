@@ -524,7 +524,8 @@ void processTestEntry(
           config.optimize,
           disableHandleSan,
           config.shermesBinary,
-          config.shermesExtraFlags);
+          config.shermesExtraFlags,
+          config.runtimeFlags ? config.runtimeFlags->DirectEval : true);
     }
 
     return executeTestVariant(
@@ -897,7 +898,8 @@ TestResult executeTestVariantShermes(
     bool optimize,
     bool disableHandleSan,
     const std::string &shermesBinary,
-    const std::vector<std::string> &shermesExtraFlags) {
+    const std::vector<std::string> &shermesExtraFlags,
+    bool directEval) {
   using Clock = std::chrono::steady_clock;
   auto startTime = Clock::now();
 
@@ -997,6 +999,8 @@ TestResult executeTestVariantShermes(
   runArgStorage.push_back("-Xmicrotask-queue");
   if (disableHandleSan)
     runArgStorage.push_back("-gc-sanitize-handles=0");
+  if (!directEval)
+    runArgStorage.push_back("-direct-eval=0");
 
   std::vector<llvh::StringRef> runArgs;
   for (const auto &arg : runArgStorage)

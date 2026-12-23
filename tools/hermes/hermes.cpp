@@ -124,6 +124,7 @@ static int executeHBCBytecodeFromCL(
               cl::compilerRuntimeFlags.EnableAsyncGenerators)
           .withVerifyEvalIR(cl::compilerRuntimeFlags.VerifyIR)
           .withOptimizedEval(cl::compilerRuntimeFlags.OptimizedEval)
+          .withDirectEval(cl::compilerRuntimeFlags.DirectEval)
           .withAsyncBreakCheckInEval(
               cl::compilerRuntimeFlags.EmitAsyncBreakCheck)
           .withVMExperimentFlags(flags.VMExperimentFlags)
@@ -238,6 +239,9 @@ static vm::RuntimeConfig getReplRuntimeConfig() {
       .withEnableHermesInternalTestMethods(
           flags.EnableHermesInternalTestMethods)
       .withES6BlockScoping(cl::compilerRuntimeFlags.ES6BlockScoping)
+      .withVerifyEvalIR(cl::compilerRuntimeFlags.VerifyIR)
+      .withOptimizedEval(cl::compilerRuntimeFlags.OptimizedEval)
+      .withDirectEval(cl::compilerRuntimeFlags.DirectEval)
       .withDirectBCGen(driver::shouldUseDirectBCGen())
       .withEnableTDZ(!cl::EnableFastNoncompliant && cl::EnableTDZ)
       .build();

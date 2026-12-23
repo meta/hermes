@@ -989,12 +989,12 @@ class Runtime : public RuntimeBase, public HandleRootOwner {
   /// Whether to optimize the code in the string passed to eval and the Function
   /// ctor.
   const bool optimizedEval : 1;
+  /// Whether global eval() and the Function ctor use DirectBCGen when built in.
+  const bool directEval : 1;
   /// Whether to emit async break check instructions in eval().
   const bool asyncBreakCheckInEval : 1;
   /// Whether to increase compliance with test262.
   const bool test262 : 1;
-  /// Whether to use the Direct AST-to-HBC baseline compiler.
-  const bool directBCGen : 1;
   /// Whether to enable Temporal Dead Zone (TDZ) checks for let/const.
   const bool enableTDZ : 1;
 

@@ -2546,19 +2546,18 @@
         "test262/test/built-ins/RegExp/regexp-modifiers/remove-ignoreCase-affects-slash-upper-p.js"
       ],
       "comment": "Tests use \\p{}/\\P{} but are only tagged regexp-modifiers, not regexp-unicode-property-escapes. They compile-fail on builds without HERMES_ENABLE_UNICODE_REGEXP_PROPERTY_ESCAPES."
+    },
+    {
+      "paths": [
+        "mjsunit/regress/regress-1122.js"
+      ],
+      "comment": "V8 limit test asserting that a 66,000-argument call via eval() throws. DirectBCGen (used by default for eval() when HERMES_ENABLE_DIRECT_BCGEN is enabled) lowers the call with CallWithNewTargetLong and a reused constant scratch register instead of IR -O0's ~66,000 live literal registers in the caller frame, so total register-stack usage fits within Hermes's 131,072-register stack limit and the call succeeds."
     }
   ],
   "lazy_skip_list": [
     "test262/test/language/statements/try/scope-catch-param-lex-close.js"
   ],
-  "direct_skip_list": [
-    {
-      "paths": [
-        "mjsunit/regress/regress-1122.js"
-      ],
-      "comment": "V8 limit test asserting that a 66,000-argument call throws. DirectBCGen lowers >255-argument calls via HermesBuiltin.apply (heap array) instead of CallLong, so a 66,000-argument call uses fewer stack registers than IR and succeeds within Hermes's register stack limit."
-    }
-  ],
+  "direct_skip_list": [],
   "permanent_skip_list": [
     {
       "paths": [
