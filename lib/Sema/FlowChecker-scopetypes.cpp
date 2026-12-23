@@ -225,12 +225,17 @@ class FlowChecker::DeclareScopeTypes {
     Finish,
   };
 
+  /// The value of CompleteFrame::low when no edge reached a type on the path.
+  /// No visit is numbered with it.
+  static constexpr uint64_t kNoVisit = UINT64_MAX;
+
   /// A frame of completeForwardType: one visit of a type, with the state it
   /// keeps across the visits of nested types.
   struct CompleteFrame {
     /// The type being completed.
     Type *type;
-    /// The forward generic class source of the alias, for AliasSourceDone.
+    /// The forward generic class source of the alias, for AliasSourceDone
+    /// and settleVisit; null if Begin found none.
     Type *source = nullptr;
     /// The TypeInfo whose nested types Nested completes, read at Dispatch.
     TypeInfo *info = nullptr;
@@ -251,12 +256,28 @@ class FlowChecker::DeclareScopeTypes {
     bool argsResolved = true;
     /// Whether the frame incremented aliasExpansionDepth.
     bool expanding = false;
+    /// Whether the visit found its type on the path.
+    bool foundOnPath = false;
+    /// Whether the visit found its type settled and returned at once.
+    bool foundSettled = false;
+    /// Whether every visit below the frame was clean, see settleVisit.
+    bool clean = true;
+    /// The value of epoch when the frame began.
+    uint64_t epochAtBegin = 0;
+    /// The visit number of the frame, from nextVisit.
+    uint64_t num = 0;
+    /// The smallest visit number that this visit or a visit below it reached
+    /// through an edge to a type on the path, or kNoVisit if none did.
+    uint64_t low = kNoVisit;
+    /// The size of pendingSettle when the frame began: the entries from here
+    /// on were left by visits below the frame.
+    size_t pendingBegin = 0;
   };
   /// The frames of completeForwardType, innermost last.
   llvh::SmallVector<CompleteFrame, 8> completeFrames{};
   /// The path of completeForwardType: the types of the frames that inserted
-  /// them, outermost first.
-  llvh::SetVector<Type *> completeVisited{};
+  /// them, outermost first. isOnPath tells whether a type is on it.
+  llvh::SmallVector<Type *, 8> completeVisited{};
   /// Copies of the union arms that frames complete in Arms, since a nested
   /// frame may canonicalize a union in place. The arms of a frame follow those
   /// of the frames below it.
@@ -266,6 +287,30 @@ class FlowChecker::DeclareScopeTypes {
   /// forwardGenericInstantiations and move its elements.
   llvh::SmallVector<FlowChecker::GenericTypeInstantiation, 2>
       completeGenerics{};
+  /// The number of events of completeForwardType so far: the steps of the
+  /// walk that write state a visit reads, see completeForwardType.
+  uint64_t epoch = 0;
+  /// The visit number of the next frame of completeForwardType to begin.
+  /// Visits are numbered in the order they begin, and a number is never
+  /// reused.
+  uint64_t nextVisit = 0;
+  /// For each type that a frame of the current completeForwardType inserted
+  /// into the path, the visit number of that frame while the type is on the
+  /// path, and kNoVisit after it left. Leaving the entries until the end of
+  /// completeForwardType avoids a tombstone per visit.
+  llvh::DenseMap<Type *, uint64_t> pathVisit{};
+  /// Types whose completion is over, valid while epoch equals settledEpoch:
+  /// a visit of one returns at once. Accessed through isSettled and settle;
+  /// settle empties it first when epoch has moved.
+  llvh::DenseSet<Type *> settledTypes{};
+  /// The value of epoch when settledTypes was last emptied.
+  uint64_t settledEpoch = 0;
+  /// Types whose visits were clean but reached a type on the path above them,
+  /// waiting to settle with the region of a frame further up, like the stack
+  /// of Tarjan's algorithm, each with the lowest visit number that its visits
+  /// reached through edges to types on the path. The entries left by the
+  /// visits below a frame follow its CompleteFrame::pendingBegin.
+  llvh::MapVector<Type *, uint64_t> pendingSettle{};
 
   /// Function types with rest params, to validate rest type is Array<T>
   /// after generic resolution.
@@ -851,11 +896,31 @@ class FlowChecker::DeclareScopeTypes {
         it->second.typeDecl->genericClassDecl;
   }
 
+  /// The number of links of an alias chain that
+  /// getForwardGenericClassAliasSource follows before it records them.
+  static constexpr unsigned kUncheckedAliasLinks = 4;
+
   /// \return the forward generic class source for \p type when its alias chain
   /// resolves to one, otherwise nullptr.
   Type *getForwardGenericClassAliasSource(Type *type) const {
-    llvh::SmallDenseSet<Type *, 4> visited;
+    // The first kUncheckedAliasLinks links are followed without a visited
+    // set: a link back to type ends the chain as the set would, and a cycle
+    // that avoids type only repeats links already checked. A longer chain is
+    // followed again with the set.
     Type *source = type;
+    for (unsigned i = 0; i < kUncheckedAliasLinks; ++i) {
+      auto aliasIt = typeAliasResolutions.find(source);
+      if (aliasIt == typeAliasResolutions.end())
+        return nullptr;
+      source = aliasIt->second;
+      if (isForwardGenericClass(source))
+        return source;
+      if (source == type)
+        return nullptr;
+    }
+
+    llvh::SmallDenseSet<Type *, 4> visited;
+    source = type;
     while (visited.insert(source).second) {
       auto aliasIt = typeAliasResolutions.find(source);
       if (aliasIt == typeAliasResolutions.end())
@@ -868,14 +933,25 @@ class FlowChecker::DeclareScopeTypes {
     return nullptr;
   }
 
+  /// Copy the TypeInfo of the forward generic class \p source to its alias
+  /// \p type, and its classSpecialization if both have an instantiation.
+  /// A change is an event of completeForwardType; the increment of epoch is
+  /// harmless when syncForwardGenericClassAliasCopies calls this after the
+  /// walks.
   void syncForwardGenericClassAlias(Type *type, Type *source) {
     assert(isForwardGenericClass(source) && "expected a generic class source");
-    type->info = source->info;
-
     auto aliasIt = forwardGenericInstantiations.find(type);
     auto sourceIt = forwardGenericInstantiations.find(source);
-    if (aliasIt != forwardGenericInstantiations.end() &&
-        sourceIt != forwardGenericInstantiations.end()) {
+    bool hasBoth = aliasIt != forwardGenericInstantiations.end() &&
+        sourceIt != forwardGenericInstantiations.end();
+    if (type->info != source->info ||
+        (hasBoth &&
+         aliasIt->second.classSpecialization !=
+             sourceIt->second.classSpecialization))
+      ++epoch;
+
+    type->info = source->info;
+    if (hasBoth) {
       aliasIt->second.classSpecialization =
           sourceIt->second.classSpecialization;
     }
@@ -901,11 +977,30 @@ class FlowChecker::DeclareScopeTypes {
   /// completeVisited is the path from the root: the types that frames on the
   /// stack inserted, outermost first. Visiting a type that is on the path
   /// closes a cycle, which ends that branch.
+  ///
+  /// A type is walked once per path that reaches it, unless it is settled:
+  /// then its completion is over, a fresh walk of it would write nothing, and
+  /// its visit returns at once. Events are the steps that write state a visit
+  /// reads, other than the bookkeeping of the walk: installing a temporary
+  /// class, specializing a forward generic, populating an alias in
+  /// GenericAliasTargetDone or GenericExpansionDone, a sync of an alias of a
+  /// forward generic class that changes it, canonicalizing a union unless it
+  /// was not canonical and does not collapse, and reporting a cycle error.
+  /// Each one increments epoch, which forgets the settled types. A visit is
+  /// clean when no event happened during it, every visit below it was clean
+  /// and its type is idle (isIdle). A clean visit that reached no type on the
+  /// path above it closes its region: it settles its type with the types left
+  /// in pendingSettle by the visits below it, which reached its frame, as
+  /// Tarjan's algorithm closes a strongly connected component. A clean visit
+  /// that reached the path above it leaves its type in pendingSettle for the
+  /// region of the frame it reached. Settled types live across the calls of
+  /// this function that completeForwardDeclarations makes, until the next
+  /// event.
   void completeForwardType(Type *root) {
     assert(
         completeFrames.empty() && completeVisited.empty() &&
-        completeArms.empty() && completeGenerics.empty() &&
-        "completeForwardType is not reentrant");
+        completeArms.empty() && completeGenerics.empty() && pathVisit.empty() &&
+        pendingSettle.empty() && "completeForwardType is not reentrant");
     completeFrames.push_back({root});
     while (!completeFrames.empty()) {
       // Pushing a frame invalidates f, so a step that pushes one sets the
@@ -920,6 +1015,7 @@ class FlowChecker::DeclareScopeTypes {
           f.step = CompleteStep::Finish;
           break;
         case CompleteStep::GenericAliasTargetDone:
+          ++epoch;
           populateTypeAlias(f.type);
           startResolvedAliasArms(f, CompleteStep::Finish);
           break;
@@ -950,8 +1046,10 @@ class FlowChecker::DeclareScopeTypes {
           // Second pass: in a chain like type A<X> = X; type B<Y> = A<Y>; ...
           // B<C>, "resolved" was still a forward GenericType during the first
           // pass. Its frame set its final info, so re-run to propagate it up.
-          if (llvh::isa<GenericType>(f.type->info))
+          if (llvh::isa<GenericType>(f.type->info)) {
+            ++epoch;
             populateTypeAlias(f.type);
+          }
           startResolvedAliasArms(f, CompleteStep::GenericDone);
           break;
         case CompleteStep::GenericDone:
@@ -996,8 +1094,11 @@ class FlowChecker::DeclareScopeTypes {
           }
           break;
         case CompleteStep::Finish:
+          if (!f.foundSettled)
+            settleVisit(f);
           if (f.inVisited) {
             completeVisited.pop_back();
+            pathVisit.find(f.type)->second = kNoVisit;
             LLVM_DEBUG(
                 llvh::dbgs()
                 << "Returning to depth " << completeVisited.size() << '\n');
@@ -1006,6 +1107,131 @@ class FlowChecker::DeclareScopeTypes {
           break;
       }
     }
+    assert(pendingSettle.empty() && "every region closed at the root");
+    pathVisit.clear();
+  }
+
+  /// \return whether \p type is on the path of completeForwardType.
+  bool isOnPath(Type *type) const {
+    auto it = pathVisit.find(type);
+    return it != pathVisit.end() && it->second != kNoVisit;
+  }
+
+  /// \return whether \p type is settled: in settledTypes, filled since the
+  /// last event.
+  bool isSettled(Type *type) const {
+    return settledEpoch == epoch && settledTypes.count(type);
+  }
+
+  /// Settle \p type. Empties settledTypes first if an event happened since it
+  /// was last emptied.
+  void settle(Type *type) {
+    if (settledEpoch != epoch) {
+      settledTypes.clear();
+      settledEpoch = epoch;
+    }
+    settledTypes.insert(type);
+  }
+
+  /// \return whether \p type is not a forward generic class without a
+  /// classSpecialization.
+  bool isSpecializedIfGenericClass(Type *type) const {
+    auto it = forwardGenericInstantiations.find(type);
+    return it == forwardGenericInstantiations.end() ||
+        !it->second.typeDecl->genericClassDecl ||
+        it->second.classSpecialization;
+  }
+
+  /// \return whether a fresh visit of \p type would write nothing by itself:
+  /// it is resolved, it is not a forward generic class waiting for its
+  /// specialization, and if it is an alias of a forward generic class, the
+  /// source is off the path and specialized, and the alias holds the source's
+  /// info and classSpecialization.
+  bool isIdle(Type *type) const {
+    return isIdle(type, getForwardGenericClassAliasSource(type));
+  }
+
+  /// \return isIdle(\p type), given \p source, the result of
+  /// getForwardGenericClassAliasSource(\p type).
+  bool isIdle(Type *type, Type *source) const {
+    if (isUnresolved(type) || !isSpecializedIfGenericClass(type))
+      return false;
+    if (!source)
+      return true;
+    if (isOnPath(source) || !isSpecializedIfGenericClass(source) ||
+        type->info != source->info)
+      return false;
+    auto aliasIt = forwardGenericInstantiations.find(type);
+    return aliasIt == forwardGenericInstantiations.end() ||
+        aliasIt->second.classSpecialization ==
+        forwardGenericInstantiations.find(source)->second.classSpecialization;
+  }
+
+  /// Remove the entries of pendingSettle from \p begin on.
+  void truncatePending(size_t begin) {
+    while (pendingSettle.size() > begin)
+      pendingSettle.pop_back();
+  }
+
+  /// Before \p f pops: decide whether its visit was clean, close its region
+  /// or leave its type in pendingSettle, and report to the parent frame.
+  /// A visit that found its type on the path is clean if no event happened
+  /// during it; the frame of its type answers for the type. The alias source
+  /// that Begin found is still the type's when no event happened, since only
+  /// events write typeAliasResolutions and forwardGenericInstantiations.
+  void settleVisit(CompleteFrame &f) {
+    bool clean = f.clean && epoch == f.epochAtBegin &&
+        (f.foundOnPath || isIdle(f.type, f.source));
+    if (!clean) {
+      truncatePending(f.pendingBegin);
+    } else if (f.low >= f.num) {
+      assert(
+          !f.foundOnPath &&
+          "the frame that put a type on the path has a lower visit number");
+      clean = closeRegion(f);
+    } else {
+      deferToRegion(f);
+    }
+    if (completeFrames.size() > 1) {
+      CompleteFrame &parent = completeFrames[completeFrames.size() - 2];
+      parent.clean &= clean;
+      parent.low = std::min(parent.low, f.low);
+    }
+  }
+
+  /// Close the region of the clean visit \p f, which reached no type on the
+  /// path above it: settle its type with the types the visits below it left
+  /// in pendingSettle, if they are all still idle, and remove them from
+  /// pendingSettle.
+  /// \return whether they settled.
+  bool closeRegion(CompleteFrame &f) {
+    auto pending = llvh::make_range(
+        pendingSettle.begin() + f.pendingBegin, pendingSettle.end());
+    bool idle = llvh::all_of(
+        pending, [this](const auto &entry) { return isIdle(entry.first); });
+    if (idle) {
+      LLVM_DEBUG(
+          llvh::dbgs() << "Settling " << f.type << " with "
+                       << (pendingSettle.size() - f.pendingBegin)
+                       << " pending types\n");
+      settle(f.type);
+      for (const auto &entry : pending)
+        settle(entry.first);
+    }
+    truncatePending(f.pendingBegin);
+    return idle;
+  }
+
+  /// Leave the type of the clean visit \p f, which reached the path above
+  /// it, in pendingSettle for the region of the frame it reached. If an
+  /// earlier visit left it there, keep the lower of the two visit numbers
+  /// they reached, and report it as reached by \p f too.
+  void deferToRegion(CompleteFrame &f) {
+    auto [it, inserted] = pendingSettle.insert({f.type, f.low});
+    if (inserted)
+      return;
+    it->second = std::min(it->second, f.low);
+    f.low = it->second;
   }
 
   /// Run the Begin step of \p f: follow an alias of a forward generic class to
@@ -1014,10 +1240,20 @@ class FlowChecker::DeclareScopeTypes {
   /// completing a forward generic, or go on to the structure of the type.
   void beginForwardType(CompleteFrame &f) {
     Type *type = f.type;
+    assert(nextVisit != kNoVisit && "visit numbers exhausted");
+    f.num = nextVisit++;
+    f.epochAtBegin = epoch;
+    f.pendingBegin = pendingSettle.size();
     LLVM_DEBUG(
         llvh::dbgs() << "Completing forward type: " << type << " "
                      << type->info->getKindName() << " at depth "
                      << completeVisited.size() << '\n');
+
+    if (isSettled(type)) {
+      f.foundSettled = true;
+      f.step = CompleteStep::Finish;
+      return;
+    }
 
     if (Type *source = getForwardGenericClassAliasSource(type)) {
       f.source = source;
@@ -1026,14 +1262,21 @@ class FlowChecker::DeclareScopeTypes {
       return;
     }
 
-    bool inserted = completeVisited.insert(type);
+    auto [pathIt, inserted] = pathVisit.try_emplace(type, f.num);
+    if (!inserted && pathIt->second == kNoVisit) {
+      pathIt->second = f.num;
+      inserted = true;
+    }
     if (!inserted) {
+      f.foundOnPath = true;
+      f.low = pathIt->second;
       checkForwardTypeCycle(type);
       f.step = CompleteStep::Finish;
       return;
     }
 
     // Finish removes the type from the path.
+    completeVisited.push_back(type);
     f.inVisited = true;
 
     // An alias of an unresolved generic completes through its target. It is
@@ -1064,6 +1307,7 @@ class FlowChecker::DeclareScopeTypes {
   /// Handle a visit of \p type that found it already on the path: a cycle on
   /// this branch of the DFS. If the cycle has only unions, which have no real
   /// type to complete to, report an error and complete \p type to 'any'.
+  /// The error is an event of completeForwardType.
   void checkForwardTypeCycle(Type *type) {
     LLVM_DEBUG(
         llvh::dbgs() << "Found a cycle while completing forward type: " << type
@@ -1081,6 +1325,7 @@ class FlowChecker::DeclareScopeTypes {
       if (t == type) {
         // Managed to enumerate the whole cycle without finding a real type,
         // so this is an error.
+        ++epoch;
         outer.sm_.error(
             type->node->getSourceRange(),
             "ft: type contains a circular reference to itself");
@@ -1174,6 +1419,9 @@ class FlowChecker::DeclareScopeTypes {
   /// (FlowChecker::refileUnionKeys()). A rewrite that changes only equality
   /// leaves the records where they are; a collapse gives \p type the arm's
   /// info and leaves \p unionType, and the keys that hold it, unchanged.
+  /// Unless \p unionType was not canonical and does not collapse, this is an
+  /// event of completeForwardType; the increment of epoch is harmless when
+  /// the fixup calls this after the walks.
   ///
   /// \pre \p unionType is the info field of \p type.
   void canonicalizeUnionType(Type *type, UnionType *unionType) {
@@ -1199,6 +1447,11 @@ class FlowChecker::DeclareScopeTypes {
       singleType = nonLoopingTypes.front();
     else if (nonLoopingTypes.empty() && loopingTypes.size() == 1)
       singleType = loopingTypes.front();
+
+    // The first canonicalization of a union that does not collapse writes
+    // only the union, which no settled type reaches, so it is not an event.
+    if (singleType || unionType->getNumNonLoopingTypes() >= 0)
+      ++epoch;
 
     if (singleType) {
       // The arm may still be unresolved or a temporary class, so alias it to
@@ -1254,6 +1507,7 @@ class FlowChecker::DeclareScopeTypes {
     f.isGenericClass = isGenericClass;
 
     if (isGenericClass && llvh::isa<GenericType>(type->info)) {
+      ++epoch;
       // Install a temporary nominal type before completing arguments so
       // recursive references like C<Cycle> see a cycle breaker below.
       // We need a new type for each one so that the specialization isn't
@@ -1279,6 +1533,8 @@ class FlowChecker::DeclareScopeTypes {
   /// GenericExpansionDone, or to complete the arms of a cached expansion, or
   /// to GenericDone.
   void specializeForwardGeneric(CompleteFrame &f) {
+    // Expanding an alias or specializing a class writes far beyond f.type.
+    ++epoch;
     Type *type = f.type;
     // Nothing called here touches completeGenerics.
     const FlowChecker::GenericTypeInstantiation &generic =
