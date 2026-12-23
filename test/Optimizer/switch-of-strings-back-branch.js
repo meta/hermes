@@ -202,7 +202,7 @@ function stringSwitch(x) {
 // HBC-NEXT:    bc 14: line 14 col 1
 // HBC-NEXT:  0x000b  function idx 1, starts at line 14 col 1
 // HBC-NEXT:    bc 11: line 17 col 5
-// HBC-NEXT:    bc 17: line 17 col 10
+// HBC-NEXT:    bc 17: line 17 col 5
 // HBC-NEXT:  0x0016  end of debug source table
 
 // HBCRAW:Bytecode File Information:
@@ -334,5 +334,5 @@ function stringSwitch(x) {
 // HBCRAW-NEXT:    bc 14: line 14 col 1
 // HBCRAW-NEXT:  0x000b  function idx 1, starts at line 14 col 1
 // HBCRAW-NEXT:    bc 11: line 17 col 5
-// HBCRAW-NEXT:    bc 17: line 17 col 10
+// HBCRAW-NEXT:    bc 17: line 17 col 5
 // HBCRAW-NEXT:  0x0016  end of debug source table
