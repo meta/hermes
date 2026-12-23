@@ -10,8 +10,13 @@
 
 #include "hermes/napi/node_api.h"
 
+#include <stdint.h>
+
 #ifdef __cplusplus
 extern "C" {
+#define HERMES_NAPI_ALIGN_AS(T) alignas(T)
+#else
+#define HERMES_NAPI_ALIGN_AS(T) _Alignas(T)
 #endif
 
 //===========================================================================
@@ -184,6 +189,19 @@ hermes_napi_load_module(napi_env env, const char *path, napi_value *result);
 // Script execution
 //===========================================================================
 
+/// Bytecode compiler backend selection for hermes_run_script().
+typedef enum hermes_compiler_mode {
+  /// Follow the runtime's default (DirectBCGen when compiled in and
+  /// RuntimeConfig::DirectEval is enabled, else IR).
+  hermes_compiler_default = 0,
+  /// Request the Direct AST-to-HBC baseline compiler (falls back to IR if
+  /// HERMES_ENABLE_DIRECT_BCGEN is disabled or the script uses unsupported
+  /// constructs).
+  hermes_compiler_direct = 1,
+  /// Force the IR compiler pipeline (opt out of DirectBCGen).
+  hermes_compiler_ir = 2,
+} hermes_compiler_mode;
+
 /// Flags for hermes_run_script(). The first field is the struct
 /// size for ABI-stable extensibility — newer versions can append
 /// fields without breaking older callers.
@@ -201,6 +219,10 @@ struct hermes_run_script_flags {
   /// load times.  Do not set this for short-lived modules (e.g. REPL
   /// input) — they would accumulate and never be freed.
   bool persistent;
+  /// Select the bytecode compiler backend (a hermes_compiler_mode value;
+  /// default: hermes_compiler_default). Aligned to size_t so it begins past
+  /// the legacy struct's tail padding on both 32-bit and 64-bit ABIs.
+  HERMES_NAPI_ALIGN_AS(size_t) uint32_t compiler_mode;
 };
 
 /// Compile and run JavaScript source in a single call.
@@ -210,10 +232,12 @@ struct hermes_run_script_flags {
 /// is size-1). Otherwise, an internal copy is made to add the null
 /// terminator required by the compiler.
 ///
-/// The runtime takes ownership of the buffer: \p finalize_cb is
-/// called with (\p data, \p size, \p finalize_hint) when the buffer
-/// is no longer needed. Pass NULL for \p finalize_cb if the buffer
-/// is static or externally managed.
+/// After argument validation succeeds, the runtime takes ownership of the
+/// buffer and calls \p finalize_cb with (\p data, \p size, \p finalize_hint)
+/// when the buffer is no longer needed. On argument validation errors (e.g.
+/// napi_invalid_arg), ownership stays with the caller and \p finalize_cb is
+/// not called. Pass NULL for \p finalize_cb if the buffer is static or
+/// externally managed.
 ///
 /// \p source_url appears in stack traces (NULL → empty string).
 /// \p flags controls compilation options (NULL → all defaults).
@@ -270,6 +294,8 @@ NAPI_EXTERN napi_status NAPI_CDECL hermes_run_bytecode(
     const char *source_url,
     const hermes_bytecode_flags *flags,
     napi_value *result);
+
+#undef HERMES_NAPI_ALIGN_AS
 
 #ifdef __cplusplus
 }

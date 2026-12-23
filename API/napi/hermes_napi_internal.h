@@ -14,6 +14,18 @@
 #include "hermes/VM/HandleRootOwner.h"
 #include "hermes/VM/StringPrimitive.h"
 
+#include <cstddef>
+#include <type_traits>
+
+/// Check whether an ABI-versioned flags struct (whose first field is
+/// `struct_size`) is non-null and large enough to contain \p field.
+/// Uses offsetof without forming a pointer into out-of-bounds memory.
+#define NAPI_HAS_FLAG_FIELD(flags, field)                                      \
+  ((flags) != nullptr &&                                                       \
+   offsetof(std::remove_cv_t<std::remove_pointer_t<decltype(flags)>>, field) + \
+           sizeof((flags)->field) <=                                           \
+       (flags)->struct_size)
+
 /// Helper: capture the runtime's thrown value as a NAPI pending
 /// exception and return \p status.
 inline napi_status captureRuntimeException(napi_env env, napi_status status) {

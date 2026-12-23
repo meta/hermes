@@ -662,6 +662,17 @@ napi_status hermes_run_script(
   using namespace hermes::vm;
   Runtime &runtime = env->runtime;
 
+  // Validate flags before taking ownership of data / finalize_cb.
+  uint32_t compilerMode = hermes_compiler_default;
+  if (NAPI_HAS_FLAG_FIELD(flags, compiler_mode)) {
+    compilerMode = flags->compiler_mode;
+    if (compilerMode != hermes_compiler_default &&
+        compilerMode != hermes_compiler_direct &&
+        compilerMode != hermes_compiler_ir) {
+      return napi_set_last_error(env, napi_invalid_arg);
+    }
+  }
+
   // createBCProviderFromSrc requires buffer.data()[buffer.size()] == '\0'.
   // Build a buffer that satisfies this and carries the finalize callback.
   std::unique_ptr<hermes::Buffer> buffer;
@@ -689,9 +700,22 @@ napi_status hermes_run_script(
   // Include debug info so the debugger can set breakpoints and pause.
   compileFlags.debug = true;
 #endif
-  if (flags && flags->struct_size >= sizeof(hermes_run_script_flags)) {
+  if (NAPI_HAS_FLAG_FIELD(flags, strict)) {
     compileFlags.strict = flags->strict;
+  }
+  if (NAPI_HAS_FLAG_FIELD(flags, enable_ts)) {
     compileFlags.enableTS = flags->enable_ts;
+  }
+  switch (compilerMode) {
+    case hermes_compiler_default:
+      compileFlags.directBCGen = runtime.directEval;
+      break;
+    case hermes_compiler_direct:
+      compileFlags.directBCGen = true;
+      break;
+    case hermes_compiler_ir:
+      compileFlags.directBCGen = false;
+      break;
   }
 
   // Compile source to bytecode.
@@ -706,7 +730,7 @@ napi_status hermes_run_script(
   // Set up runtime module flags. persistent defaults to false so
   // compiled scripts don't leak into persistentBCProviders_.
   RuntimeModuleFlags rmflags{};
-  if (flags && flags->struct_size >= sizeof(hermes_run_script_flags)) {
+  if (NAPI_HAS_FLAG_FIELD(flags, persistent)) {
     rmflags.persistent = flags->persistent;
   }
 

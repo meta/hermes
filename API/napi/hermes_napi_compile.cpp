@@ -37,6 +37,30 @@ napi_status hermes_compile_to_bytecode(
 
   Runtime &runtime = env->runtime;
 
+  // Read and validate compile flags before allocating buffers.
+  hbc::CompileFlags compileFlags;
+  compileFlags.format = EmitBundle;
+  compileFlags.includeLibHermes = false;
+  compileFlags.enableGenerator = true;
+  compileFlags.enableES6BlockScoping = true;
+  compileFlags.enableAsyncGenerators = true;
+  if (NAPI_HAS_FLAG_FIELD(flags, strict)) {
+    compileFlags.strict = flags->strict;
+  }
+  if (NAPI_HAS_FLAG_FIELD(flags, emit_async_break_check)) {
+    compileFlags.emitAsyncBreakCheck = flags->emit_async_break_check;
+  }
+  if (NAPI_HAS_FLAG_FIELD(flags, enable_ts)) {
+    compileFlags.enableTS = flags->enable_ts;
+  }
+  const bool optimize = NAPI_HAS_FLAG_FIELD(flags, optimize) && flags->optimize;
+  const bool directBCGen =
+      NAPI_HAS_FLAG_FIELD(flags, direct_bcgen) && flags->direct_bcgen;
+  if (optimize && directBCGen) {
+    return napi_set_last_error(env, napi_invalid_arg);
+  }
+  compileFlags.directBCGen = directBCGen;
+
   // Wrap source in a Buffer. createBCProviderFromSrc requires
   // buffer.data()[buffer.size()] == '\0'.
   std::unique_ptr<Buffer> buffer;
@@ -51,22 +75,6 @@ napi_status hermes_compile_to_bytecode(
     std::string copy(reinterpret_cast<const char *>(source), source_size);
     buffer = std::make_unique<StdStringBuffer>(std::move(copy));
   }
-
-  // Read compile flags.
-  hbc::CompileFlags compileFlags;
-  compileFlags.format = EmitBundle;
-  compileFlags.includeLibHermes = false;
-  compileFlags.enableGenerator = true;
-  compileFlags.enableES6BlockScoping = true;
-  compileFlags.enableAsyncGenerators = true;
-  if (flags && flags->struct_size >= sizeof(hermes_compile_flags)) {
-    compileFlags.strict = flags->strict;
-    compileFlags.emitAsyncBreakCheck = flags->emit_async_break_check;
-    compileFlags.enableTS = flags->enable_ts;
-  }
-
-  bool optimize = flags && flags->struct_size >= sizeof(hermes_compile_flags) &&
-      flags->optimize;
 
   // Compile source to bytecode.
   auto res = hbc::createBCProviderFromSrc(

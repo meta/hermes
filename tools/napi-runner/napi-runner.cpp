@@ -39,8 +39,20 @@ static llvh::cl::opt<std::string> CompileOutput(
 
 static llvh::cl::opt<bool> Optimize(
     "O",
-    llvh::cl::desc("Enable optimizations when compiling"),
+    llvh::cl::desc("Enable optimizations when compiling with --compile"),
     llvh::cl::init(false));
+
+static llvh::cl::opt<bool> DirectBCGen(
+    "Od",
+    llvh::cl::desc("Use Direct AST-to-HBC baseline compiler"),
+    llvh::cl::init(false));
+
+static llvh::cl::opt<bool> DirectEval(
+    "direct-eval",
+    llvh::cl::desc(
+        "Use Direct AST-to-HBC baseline compiler in eval(), Function(), "
+        "and default hermes_run_script()"),
+    llvh::cl::init(true));
 
 static llvh::cl::opt<bool> EnableTS(
     "enable-ts",
@@ -106,6 +118,17 @@ int main(int argc, char **argv) {
   llvh::PrettyStackTraceProgram X(argc, argv);
   llvh::cl::ParseCommandLineOptions(argc, argv, "Hermes NAPI runner\n");
 
+#ifndef HERMES_ENABLE_DIRECT_BCGEN
+  if (DirectBCGen) {
+    llvh::errs() << "Error: -Od is not enabled in this build\n";
+    return 1;
+  }
+#endif
+  if (DirectBCGen && Optimize) {
+    llvh::errs() << "Error: -Od and -O are mutually exclusive\n";
+    return 1;
+  }
+
   // Read input file.
   auto fileBufOrErr = llvh::MemoryBuffer::getFile(InputFilename);
   if (!fileBufOrErr) {
@@ -119,7 +142,8 @@ int main(int argc, char **argv) {
   bool isBytecode = (ext == ".hbc");
 
   // Create runtime and NAPI env.
-  auto rtConfig = vm::RuntimeConfig::Builder().build();
+  auto rtConfig =
+      vm::RuntimeConfig::Builder().withDirectEval(DirectEval).build();
   auto runtime = vm::Runtime::create(rtConfig);
   napi_env env = hermes_napi_create_env(&*runtime);
 
@@ -144,6 +168,7 @@ int main(int argc, char **argv) {
     cflags.struct_size = sizeof(cflags);
     cflags.optimize = Optimize;
     cflags.enable_ts = EnableTS;
+    cflags.direct_bcgen = DirectBCGen;
     uint8_t *bytecode = nullptr;
     size_t bytecodeSize = 0;
     status = hermes_compile_to_bytecode(
@@ -189,6 +214,13 @@ int main(int argc, char **argv) {
     hermes_run_script_flags rflags{};
     rflags.struct_size = sizeof(rflags);
     rflags.enable_ts = EnableTS;
+    if (DirectBCGen) {
+      rflags.compiler_mode = hermes_compiler_direct;
+    } else if (!DirectEval) {
+      rflags.compiler_mode = hermes_compiler_ir;
+    } else {
+      rflags.compiler_mode = hermes_compiler_default;
+    }
     status = hermes_run_script(
         env,
         data,

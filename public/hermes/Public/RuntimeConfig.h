@@ -171,8 +171,8 @@ using ThreadRunner = std::function<void(std::function<void()>)>;
   /* Whether to enable TDZ checks for let/const. */                    \
   F(constexpr, bool, EnableTDZ, false)                                 \
                                                                        \
-  /* Whether global eval() and new Function() use Direct AST-to-HBC */ \
-  /* when HERMES_ENABLE_DIRECT_BCGEN is enabled. */                    \
+  /* Whether eval(), Function(), and default N-API run_script use */   \
+  /* Direct AST-to-HBC when HERMES_ENABLE_DIRECT_BCGEN is enabled. */  \
   F(constexpr, bool, DirectEval, true)                                 \
   /* RUNTIME_FIELDS END */
 

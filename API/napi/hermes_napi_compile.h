@@ -26,6 +26,12 @@ struct hermes_compile_flags {
   bool emit_async_break_check;
   /// Enable TypeScript support.
   bool enable_ts;
+  /// Use the Direct AST-to-HBC baseline compiler (-Od). Mutually exclusive
+  /// with optimize (returns napi_invalid_arg if both are true); falls back to
+  /// IR if HERMES_ENABLE_DIRECT_BCGEN is off or unsupported constructs appear.
+  /// Aligned to size_t so it begins past the legacy struct's tail padding on
+  /// both 32-bit and 64-bit ABIs.
+  alignas(size_t) bool direct_bcgen;
 };
 
 /// Compile JavaScript source to serialized Hermes bytecode.
@@ -44,8 +50,10 @@ struct hermes_compile_flags {
 /// allocated buffer containing the serialized bytecode. Free it with
 /// hermes_free_bytecode().
 ///
-/// Returns napi_ok on success, napi_pending_exception on parse/compile
-/// error (the exception describes the error).
+/// Returns napi_ok on success, napi_invalid_arg on invalid arguments or
+/// conflicting flags (e.g. both optimize and direct_bcgen set), or
+/// napi_pending_exception on parse/compile error (the exception describes
+/// the error).
 napi_status hermes_compile_to_bytecode(
     napi_env env,
     const uint8_t *source,

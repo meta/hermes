@@ -989,7 +989,8 @@ class Runtime : public RuntimeBase, public HandleRootOwner {
   /// Whether to optimize the code in the string passed to eval and the Function
   /// ctor.
   const bool optimizedEval : 1;
-  /// Whether global eval() and the Function ctor use DirectBCGen when built in.
+  /// Whether global eval(), the Function ctor, and default N-API run_script
+  /// use DirectBCGen when built in.
   const bool directEval : 1;
   /// Whether to emit async break check instructions in eval().
   const bool asyncBreakCheckInEval : 1;

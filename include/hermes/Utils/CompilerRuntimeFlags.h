@@ -46,7 +46,8 @@ struct CompilerRuntimeFlags {
   llvh::cl::opt<bool> DirectEval{
       "direct-eval",
       llvh::cl::desc(
-          "Use Direct AST-to-HBC baseline compiler in eval() and Function()"),
+          "Use Direct AST-to-HBC baseline compiler in eval(), Function(), "
+          "and default N-API run_script"),
       llvh::cl::init(true)};
 
   llvh::cl::opt<bool> ES6BlockScoping{

@@ -146,7 +146,7 @@ endif()
 
 add_hermes_unittest(NapiTests
   ${napi_test_sources}
-  LINK_LIBS hermesNapi hermesvm_a
+  LINK_LIBS hermesNapi hermesNapiCompile hermesvm_a
 )
 
 # Allow tests to include hermes_napi_impl.h (the internal header).

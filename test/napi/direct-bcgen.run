@@ -1,0 +1,45 @@
+/**
+ * Copyright (c) Meta Platforms, Inc. and affiliates.
+ *
+ * This source code is licensed under the MIT license found in the
+ * LICENSE file in the root directory of this source tree.
+ */
+
+// REQUIRES: napi, direct_bcgen
+
+// Verify DirectBCGen exposure via napi-runner (-Od, -direct-eval=0, --compile).
+
+// Build a script whose 66,000-argument call succeeds under DirectBCGen and
+// throws RangeError under IR -O0 (under default 128K MaxNumRegisters).
+// Pass output path via sys.argv[1] for Windows backslash-path portability.
+// RUN: %python -c 'import sys; args = ",".join(str(i) for i in range(66000)); open(sys.argv[1], "w").write("function run() { return (function(a0,a1,a2,a3,a4,a5,a6,a7,a8,a9,a10){return a10;})(" + args + "); }\ntry { run(); } catch (e) { e.name; }\n")' %t.big.js
+
+// 1. hermes_run_script defaults to DirectBCGen; -direct-eval=0 opts out to IR.
+// RUN: %napi-runner %t.big.js | %FileCheck --match-full-lines --check-prefix=DIRECT %s
+// RUN: %napi-runner -Od %t.big.js | %FileCheck --match-full-lines --check-prefix=DIRECT %s
+// RUN: %napi-runner -direct-eval=0 %t.big.js | %FileCheck --match-full-lines --check-prefix=IR %s
+
+// 2. Mixed -Od -direct-eval=0: outer script uses Direct, inner eval uses IR.
+// RUN: %python -c 'import sys; args = ",".join(str(i) for i in range(66000)); call = "function run() { return (function(a0,a1,a2,a3,a4,a5,a6,a7,a8,a9,a10){return a10;})(" + args + "); }"; eval_src = call + " try { run(); } catch (e) { e.name; }"; open(sys.argv[1], "w").write(call + "\nvar outer; try { outer = run(); } catch (e) { outer = e.name; }\nvar inner = (0, eval)(" + repr(eval_src) + ");\nouter + \":\" + inner;\n")' %t.mixed.js
+// RUN: %napi-runner -Od -direct-eval=0 %t.mixed.js | %FileCheck --match-full-lines --check-prefix=MIXED %s
+
+// 3. hermes_compile_to_bytecode defaults to IR -O0; -Od opts into DirectBCGen.
+// RUN: %napi-runner --compile %t.ir.hbc %t.big.js
+// RUN: %napi-runner %t.ir.hbc | %FileCheck --match-full-lines --check-prefix=IR %s
+// RUN: %napi-runner -Od --compile %t.od.hbc %t.big.js
+// RUN: %napi-runner %t.od.hbc | %FileCheck --match-full-lines --check-prefix=DIRECT %s
+
+// 4. -Od and -O are mutually exclusive (capture stderr so pipefail cannot hide FileCheck).
+// RUN: (! %napi-runner -Od -O --compile %t.bad.hbc %t.big.js > %t.conflict.err 2>&1) && %FileCheck --check-prefix=CONFLICT %s < %t.conflict.err
+
+// 5. TypeScript stripping works with -Od in both run and compile modes.
+// RUN: echo 'function mul(a: number, b: number): number { return a * b; } mul(6, 7)' > %t.ts
+// RUN: %napi-runner -Od --enable-ts %t.ts | %FileCheck --match-full-lines --check-prefix=TS %s
+// RUN: %napi-runner -Od --enable-ts --compile %t.ts.hbc %t.ts
+// RUN: %napi-runner %t.ts.hbc | %FileCheck --match-full-lines --check-prefix=TS %s
+
+// DIRECT: 10
+// IR: RangeError
+// MIXED: 10:RangeError
+// CONFLICT: -Od and -O are mutually exclusive
+// TS: 42
