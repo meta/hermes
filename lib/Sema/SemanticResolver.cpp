@@ -2726,7 +2726,8 @@ void SemanticResolver::validateAndDeclareIdentifier(
   }
 
   // Special case: this is a lexically-scoped declaration in global scope
-  // which is a restricted global.
+  // which is a restricted global. This only applies to scripts, because the
+  // top-level declarations of a module are not in global scope.
   // ES14.0 16.1.7 GlobalDeclarationInstantiation
   // For each element name of lexNames, do
   //  a. If env.HasVarDeclaration(name) is true,
@@ -2737,7 +2738,8 @@ void SemanticResolver::validateAndDeclareIdentifier(
   //  d. If hasRestrictedGlobal is true,
   //    throw a SyntaxError exception.
   //  (a-b) are handled by the checks above, so just do (c-d) here.
-  if (curScope_ == semCtx_.getGlobalScope() && Decl::isKindLetLike(kind) &&
+  if (!astContext_.getUseCJSModules() &&
+      curScope_ == semCtx_.getGlobalScope() && Decl::isKindLetLike(kind) &&
       restrictedGlobalProperties_.count(ident->_name)) {
     sm_.error(
         ident->getSourceRange(),
