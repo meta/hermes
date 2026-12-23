@@ -28,30 +28,30 @@ function a(arg) {
 // Does not skip frames by default
 print(a());
 //CHECK: Error
-//CHECK-NEXT:  at c ({{.*/error-capture-stack-trace.js}}:13:26)
-//CHECK-NEXT:  at f ({{.*/error-capture-stack-trace.js}}:19:13)
-//CHECK-NEXT:  at b ({{.*/error-capture-stack-trace.js}}:21:11)
-//CHECK-NEXT:  at a ({{.*/error-capture-stack-trace.js}}:25:11)
-//CHECK-NEXT:  at global ({{.*/error-capture-stack-trace.js}}:29:8)
+//CHECK-NEXT:  at c ({{.*/error-capture-stack-trace.js}}:13:9)
+//CHECK-NEXT:  at f ({{.*/error-capture-stack-trace.js}}:19:12)
+//CHECK-NEXT:  at b ({{.*/error-capture-stack-trace.js}}:21:10)
+//CHECK-NEXT:  at a ({{.*/error-capture-stack-trace.js}}:25:10)
+//CHECK-NEXT:  at global ({{.*/error-capture-stack-trace.js}}:29:7)
 
 // Skips the top frame (`c`)
 print(a(c));
 //CHECK-NEXT: Error
-//CHECK-NEXT:  at f ({{.*/error-capture-stack-trace.js}}:19:13)
-//CHECK-NEXT:  at b ({{.*/error-capture-stack-trace.js}}:21:11)
-//CHECK-NEXT:  at a ({{.*/error-capture-stack-trace.js}}:25:11)
-//CHECK-NEXT:  at global ({{.*/error-capture-stack-trace.js}}:38:8)
+//CHECK-NEXT:  at f ({{.*/error-capture-stack-trace.js}}:19:12)
+//CHECK-NEXT:  at b ({{.*/error-capture-stack-trace.js}}:21:10)
+//CHECK-NEXT:  at a ({{.*/error-capture-stack-trace.js}}:25:10)
+//CHECK-NEXT:  at global ({{.*/error-capture-stack-trace.js}}:38:7)
 
 // Skips everything down to `b`
 print(a(b));
 //CHECK-NEXT: Error
-//CHECK-NEXT:  at a ({{.*/error-capture-stack-trace.js}}:25:11)
-//CHECK-NEXT:  at global ({{.*/error-capture-stack-trace.js}}:46:8)
+//CHECK-NEXT:  at a ({{.*/error-capture-stack-trace.js}}:25:10)
+//CHECK-NEXT:  at global ({{.*/error-capture-stack-trace.js}}:46:7)
 
 // Skips everything down to `a`
 print(a(a));
 //CHECK-NEXT: Error
-//CHECK-NEXT:  at global ({{.*/error-capture-stack-trace.js}}:52:8)
+//CHECK-NEXT:  at global ({{.*/error-capture-stack-trace.js}}:52:7)
 
 // Drills through a bound sentinel function to reach the underlying JSFunction
 var bound_a = a.bind(null);

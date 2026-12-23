@@ -34,9 +34,9 @@ test();
 
 // CHECK: fooCallee: foo
 // CHECK-NEXT: RangeError: Maximum call stack size exceeded
-// CHECK-NEXT:   at foo ({{.*}}.js:18:14)
-// CHECK-NEXT:   at foo ({{.*}}.js:18:14)
-// CHECK-NEXT:   at foo ({{.*}}.js:18:14)
+// CHECK-NEXT:   at foo ({{.*}}.js:18:5)
+// CHECK-NEXT:   at foo ({{.*}}.js:18:5)
+// CHECK-NEXT:   at foo ({{.*}}.js:18:5)
 
 // Test a call to foo.bind(), which forces a recursive interpreter invocation.
 print("fooCallee: foo.bind()")
@@ -44,9 +44,9 @@ fooCallee = foo.bind();
 test();
 // CHECK: fooCallee: foo.bind()
 // CHECK-NEXT: RangeError: Maximum call stack size exceeded
-// CHECK-NEXT:   at foo ({{.*}}.js:18:14)
-// CHECK-NEXT:   at foo ({{.*}}.js:18:14)
-// CHECK-NEXT:   at foo ({{.*}}.js:18:14)
+// CHECK-NEXT:   at foo ({{.*}}.js:18:5)
+// CHECK-NEXT:   at foo ({{.*}}.js:18:5)
+// CHECK-NEXT:   at foo ({{.*}}.js:18:5)
 
 // Test mutual recursion with different mixes of tail and recursive calls.
 print("Mutual recursion");

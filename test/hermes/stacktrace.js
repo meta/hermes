@@ -27,10 +27,10 @@ try {
   print(e.stack);
 }
 //CHECK-LABEL: Error: helloworld
-//CHECK-NEXT:     at anonVar ({{.*}}stacktrace.js:13:22)
-//CHECK-NEXT:     at bar ({{.*}}stacktrace.js:15:12)
-//CHECK-NEXT:     at foo ({{.*}}stacktrace.js:17:6)
-//CHECK-NEXT:     at global ({{.*}}stacktrace.js:22:8)
+//CHECK-NEXT:     at anonVar ({{.*}}stacktrace.js:13:13)
+//CHECK-NEXT:     at bar ({{.*}}stacktrace.js:15:5)
+//CHECK-NEXT:     at foo ({{.*}}stacktrace.js:17:3)
+//CHECK-NEXT:     at global ({{.*}}stacktrace.js:22:5)
 
 try {
   Object.a();
@@ -38,7 +38,7 @@ try {
   print(e.stack);
 }
 //CHECK-LABEL: TypeError: undefined is not a function
-//CHECK-NEXT:     at global ({{.*}}stacktrace.js:36:11)
+//CHECK-NEXT:     at global ({{.*}}stacktrace.js:36:10)
 
 function throwit() { throw new Error("EvalTest"); }
 try {
@@ -48,9 +48,9 @@ try {
 }
 
 //CHECK-LABEL: Error: EvalTest
-//CHECK-NEXT:    at throwit ({{.*}}stacktrace.js:43:37)
-//CHECK-NEXT:    at eval (:1:8)
-//CHECK-NEXT:    at global ({{.*}}stacktrace.js:45:7)
+//CHECK-NEXT:    at throwit ({{.*}}stacktrace.js:43:28)
+//CHECK-NEXT:    at eval (:1:1)
+//CHECK-NEXT:    at global ({{.*}}stacktrace.js:45:3)
 
 function runAndPrint(f) {
   try {
@@ -179,7 +179,7 @@ baz.displayName = "MyComponent";
 
 try { baz(); } catch (e) { print(e.stack); }
 //CHECK-LABEL: Error: oops
-//CHECK-NEXT:     at MyComponent ({{.*}}stacktrace.js:176:18)
+//CHECK-NEXT:     at MyComponent ({{.*}}stacktrace.js:176:9)
 
 // Empty strings should be ignored.
 function qux() {
@@ -189,7 +189,7 @@ qux.displayName = "";
 
 try { qux(); } catch (e) { print(e.stack); }
 //CHECK-LABEL: Error: oops
-//CHECK-NEXT:     at qux ({{.*}}stacktrace.js:186:18)
+//CHECK-NEXT:     at qux ({{.*}}stacktrace.js:186:9)
 
 // Non-strings should be ignored.
 function bop() {
@@ -199,7 +199,7 @@ bop.displayName = 123;
 
 try { bop(); } catch (e) { print(e.stack); }
 //CHECK-LABEL: Error: oops
-//CHECK-NEXT:     at bop ({{.*}}stacktrace.js:196:18)
+//CHECK-NEXT:     at bop ({{.*}}stacktrace.js:196:9)
 
 try {
   Array.prototype.map = function() {
@@ -211,7 +211,7 @@ try {
   print(e.stack);
 }
 //CHECK-LABEL: Error: oops
-//CHECK-NEXT:     at map2 ({{.*}}stacktrace.js:206:20)
+//CHECK-NEXT:     at map2 ({{.*}}stacktrace.js:206:11)
 
 let object = {
   someMethod: function() {
@@ -223,11 +223,11 @@ object.someMethod.displayName = 'anotherMethod';
 
 try { object.someMethod(); } catch (e) { print(e.stack); }
 //CHECK-LABEL: Error: oops
-//CHECK-NEXT:     at anotherMethod ({{.*}}stacktrace.js:218:20)
+//CHECK-NEXT:     at anotherMethod ({{.*}}stacktrace.js:218:11)
 
 function *gen() {
   print(new Error().stack);
 }
 gen().next();
 //CHECK-LABEL: Error
-//CHECK-NEXT:     at gen ({{.*}}stacktrace.js:229:18)
+//CHECK-NEXT:     at gen ({{.*}}stacktrace.js:229:9)

@@ -13,5 +13,5 @@
 Error.prepareStackTrace = (e, callSites) => {throw new Error("inner")};
 throw new Error("outer");
 // CHECK: Uncaught Error: outer
-// CHECK-NEXT: at global ([[SRC]]:14:16)
+// CHECK-NEXT: at global ([[SRC]]:14:7)
 // CHECK-EMPTY

@@ -19,4 +19,4 @@ try{ throw new Error(); } catch (e) {
     print(e.stack);
 }
 //CHECK-NEXT: Error
-//CHECK-NEXT:   at global (foo:18:21)
+//CHECK-NEXT:   at global (foo:18:12)
