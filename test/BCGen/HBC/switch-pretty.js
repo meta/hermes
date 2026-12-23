@@ -277,9 +277,9 @@ function f(x) {
 // CHECK-NEXT:    bc 30: line 10 col 1
 // CHECK-NEXT:  0x0011  function idx 2, starts at line 12 col 1
 // CHECK-NEXT:    bc 119: line 23 col 13
-// CHECK-NEXT:    bc 126: line 23 col 14
+// CHECK-NEXT:    bc 126: line 23 col 13
 // CHECK-NEXT:    bc 240: line 58 col 13
-// CHECK-NEXT:    bc 247: line 58 col 14
+// CHECK-NEXT:    bc 247: line 58 col 13
 // CHECK-NEXT:    bc 282: line 75 col 13
-// CHECK-NEXT:    bc 289: line 75 col 14
+// CHECK-NEXT:    bc 289: line 75 col 13
 // CHECK-NEXT:  0x002d  end of debug source table

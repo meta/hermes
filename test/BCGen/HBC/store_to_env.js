@@ -122,11 +122,11 @@ function foo() {
 // CHECK-NEXT:    bc 14: line 10 col 1
 // CHECK-NEXT:  0x000b  function idx 1, starts at line 10 col 1
 // CHECK-NEXT:    bc 15: line 14 col 21
-// CHECK-NEXT:    bc 21: line 14 col 27
-// CHECK-NEXT:    bc 30: line 14 col 27
+// CHECK-NEXT:    bc 21: line 14 col 17
+// CHECK-NEXT:    bc 30: line 14 col 17
 // CHECK-NEXT:  0x0019  function idx 2, starts at line 17 col 18
 // CHECK-NEXT:    bc 20: line 21 col 9
-// CHECK-NEXT:    bc 32: line 21 col 14
+// CHECK-NEXT:    bc 32: line 21 col 9
 // CHECK-NEXT:    bc 37: line 22 col 9
-// CHECK-NEXT:    bc 47: line 22 col 14
+// CHECK-NEXT:    bc 47: line 22 col 9
 // CHECK-NEXT:  0x002a  end of debug source table

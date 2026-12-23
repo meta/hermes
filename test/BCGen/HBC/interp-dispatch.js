@@ -111,8 +111,8 @@ print(bench(4e6, 100))
 // CHECK-NEXT:    bc 14: line 10 col 1
 // CHECK-NEXT:    bc 20: line 28 col 1
 // CHECK-NEXT:    bc 26: line 28 col 7
-// CHECK-NEXT:    bc 40: line 28 col 12
-// CHECK-NEXT:    bc 46: line 28 col 6
+// CHECK-NEXT:    bc 40: line 28 col 7
+// CHECK-NEXT:    bc 46: line 28 col 1
 // CHECK-NEXT:  0x0018  function idx 1, starts at line 12 col 1
 // CHECK-NEXT:    bc 3: line 14 col 10
 // CHECK-NEXT:    bc 9: line 15 col 10
