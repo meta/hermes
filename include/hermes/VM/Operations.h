@@ -516,6 +516,12 @@ bool isConstructor(Runtime &runtime, HermesValue value);
 /// is allowed, and returns false.
 bool isConstructor(Runtime &runtime, Callable *callable);
 
+/// ES GetFunctionRealm, for its only effect in Hermes, which has a single
+/// realm: throw a TypeError if \p fn is a revoked Proxy, or reaches one
+/// through bound function and Proxy targets. Does not allocate unless it
+/// throws.
+ExecutionStatus checkFunctionRealm(Runtime &runtime, Callable *fn);
+
 /// ES15 10.1.13 OrdinaryCreateFromConstructor
 /// Return an object which is intended to be used as the `this` argument in a
 /// construct call.

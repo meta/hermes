@@ -1281,6 +1281,11 @@ CallResult<PseudoHandle<JSObject>> NativeConstructor::parentForNewThis_RJS(
   }
   if (vmisa<JSObject>(prototypeProp->get()))
     return PseudoHandle<JSObject>::vmcast(std::move(prototypeProp.getValue()));
+  if (LLVM_UNLIKELY(
+          checkFunctionRealm(runtime, *newTarget) ==
+          ExecutionStatus::EXCEPTION)) {
+    return ExecutionStatus::EXCEPTION;
+  }
   return PseudoHandle<JSObject>{nativeCtorProto};
 }
 

@@ -2130,6 +2130,22 @@ bool isConstructor(Runtime &runtime, Callable *callable) {
   return false;
 }
 
+ExecutionStatus checkFunctionRealm(Runtime &runtime, Callable *fn) {
+  while (true) {
+    if (auto *proxy = dyn_vmcast<JSCallableProxy>(fn)) {
+      fn = proxy->getTarget(runtime);
+      if (!fn) {
+        return runtime.raiseTypeError(
+            "Cannot get the realm of a revoked Proxy");
+      }
+    } else if (auto *bound = dyn_vmcast<BoundFunction>(fn)) {
+      fn = bound->getTarget(runtime);
+    } else {
+      return ExecutionStatus::RETURNED;
+    }
+  }
+}
+
 CallResult<PseudoHandle<JSObject>> ordinaryCreateFromConstructor_RJS(
     Runtime &runtime,
     Handle<Callable> constructor,
@@ -2146,6 +2162,13 @@ CallResult<PseudoHandle<JSObject>> ordinaryCreateFromConstructor_RJS(
   lv.proto = std::move(*protoRes);
 
   // 3. If proto is not an Object, then
+  // a. Let realm be ? GetFunctionRealm(constructor).
+  if (LLVM_UNLIKELY(!lv.proto->isObject()) &&
+      LLVM_UNLIKELY(
+          checkFunctionRealm(runtime, *constructor) ==
+          ExecutionStatus::EXCEPTION)) {
+    return ExecutionStatus::EXCEPTION;
+  }
   // b. Set proto to realm's intrinsic object named intrinsicDefaultProto.
   // 4. Return proto.
   return JSObject::create(
