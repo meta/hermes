@@ -2180,38 +2180,66 @@ ordinaryHasInstance(Runtime &runtime, Handle<> constructor, Handle<> object) {
     return false;
   }
 
-  Callable *ctor = vmcast<Callable>(*constructor);
-
-  BoundFunction *bound;
-  // 2. If C has a [[BoundTargetFunction]] internal slot, then
-  while (LLVM_UNLIKELY(bound = dyn_vmcast<BoundFunction>(ctor))) {
-    // 2a. Let BC be the value of C’s [[BoundTargetFunction]] internal slot.
-    // 2b. Return InstanceofOperator(O,BC) (see 12.9.4).
-    // Note that we can do this with the loop instead,
-    // because bound->getTarget() must be a Callable, and Callables cannot
-    // redefine @@hasInstance (non-configurable).
-    // Callables call this function directly from their @@hasInstance
-    // function.
-    ctor = bound->getTarget(runtime);
+  // 3. If Type(O) is not Object, return false.
+  // (Step 2 can call user code for a bound function, so this early exit only
+  // applies otherwise.)
+  if (LLVM_UNLIKELY(!object->isObject()) &&
+      !vmisa<BoundFunction>(*constructor)) {
+    return false;
   }
 
-  // At this point 'ctor' is the actual function with a prototype.
-  assert(ctor != nullptr && "ctor must not be null");
+  struct : public Locals {
+    PinnedValue<Callable> ctor;
+    PinnedValue<> instOfHandler;
+    PinnedValue<JSObject> ctorPrototype;
+    PinnedValue<JSObject> head;
+  } lv;
+  LocalsRAII lraii(runtime, &lv);
+  lv.ctor = vmcast<Callable>(*constructor);
+
+  // 2. If C has a [[BoundTargetFunction]] internal slot, then
+  //   a. Let BC be C.[[BoundTargetFunction]].
+  //   b. Return ? InstanceofOperator(O, BC).
+  // InstanceofOperator(O, BC) comes back to OrdinaryHasInstance(BC, O) when
+  // BC's @@hasInstance is the default one or absent (BC is callable), so loop
+  // in that case instead of recursing on long bind chains. A target may define
+  // its own @@hasInstance, which must be called.
+  while (auto *bound = dyn_vmcast<BoundFunction>(lv.ctor.get())) {
+    lv.ctor = bound->getTarget(runtime);
+    CallResult<PseudoHandle<>> instOfHandlerRes = JSObject::getNamed_RJS(
+        lv.ctor,
+        runtime,
+        Predefined::getSymbolID(Predefined::SymbolHasInstance));
+    if (LLVM_UNLIKELY(instOfHandlerRes == ExecutionStatus::EXCEPTION)) {
+      return ExecutionStatus::EXCEPTION;
+    }
+    lv.instOfHandler = std::move(*instOfHandlerRes);
+    if (lv.instOfHandler->getRaw() ==
+            runtime.functionPrototypeSymbolHasInstance.getHermesValue()
+                .getRaw() ||
+        lv.instOfHandler->isUndefined() || lv.instOfHandler->isNull()) {
+      continue;
+    }
+    if (!vmisa<Callable>(*lv.instOfHandler)) {
+      return runtime.raiseTypeError("instanceof handler must be callable");
+    }
+    auto callRes = Callable::executeCall1(
+        Handle<Callable>::vmcast(Handle<>(lv.instOfHandler)),
+        runtime,
+        lv.ctor,
+        *object);
+    if (LLVM_UNLIKELY(callRes == ExecutionStatus::EXCEPTION)) {
+      return ExecutionStatus::EXCEPTION;
+    }
+    return toBoolean(callRes->get());
+  }
 
   // 3. If Type(O) is not Object, return false.
   if (LLVM_UNLIKELY(!object->isObject())) {
     return false;
   }
 
-  struct : public Locals {
-    PinnedValue<Callable> ctor;
-    PinnedValue<JSObject> ctorPrototype;
-    PinnedValue<JSObject> head;
-  } lv;
-  LocalsRAII lraii(runtime, &lv);
-
   // 4. Let P be Get(C, "prototype").
-  lv.ctor = ctor;
   auto propRes = JSObject::getNamed_RJS(
       lv.ctor, runtime, Predefined::getSymbolID(Predefined::prototype));
   if (LLVM_UNLIKELY(propRes == ExecutionStatus::EXCEPTION)) {
