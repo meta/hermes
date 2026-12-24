@@ -38,12 +38,14 @@ void JSCallableProxyBuildMeta(const GCCell *cell, Metadata::Builder &mb) {
   mb.addField("@handler", &self->slots_.handler);
 }
 
-PseudoHandle<JSCallableProxy> JSCallableProxy::create(Runtime &runtime) {
+PseudoHandle<JSCallableProxy> JSCallableProxy::create(
+    Runtime &runtime,
+    bool hasConstruct) {
   auto *cproxy = runtime.makeAFixed<JSCallableProxy>(
       runtime,
       HandleRootOwner::makeNullHandle<JSObject>(),
-      runtime.getHiddenClassForPrototype(
-          nullptr, runtime.classJSCallableProxy));
+      runtime.getHiddenClassForPrototype(nullptr, runtime.classJSCallableProxy),
+      hasConstruct);
 
   assert(
       cproxy->isProxyObject(runtime) &&

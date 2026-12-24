@@ -31,7 +31,12 @@ class JSCallableProxy : public NativeFunction {
     return cell->getKind() == CellKind::JSCallableProxyKind;
   }
 
-  static PseudoHandle<JSCallableProxy> create(Runtime &runtime);
+  /// Create a callable proxy. \p hasConstruct is whether the target is a
+  /// constructor, which decides whether the proxy has a [[Construct]] method
+  /// for its whole life, even after it is revoked.
+  static PseudoHandle<JSCallableProxy> create(
+      Runtime &runtime,
+      bool hasConstruct);
 
   void setTargetAndHandler(
       Runtime &runtime,
@@ -41,14 +46,16 @@ class JSCallableProxy : public NativeFunction {
   JSCallableProxy(
       Runtime &runtime,
       Handle<JSObject> parent,
-      Handle<HiddenClass> clazz)
+      Handle<HiddenClass> clazz,
+      bool hasConstruct)
       : NativeFunction(
             runtime,
             parent,
             clazz,
             Runtime::makeNullHandle<Environment>(),
             nullptr /* context */,
-            &JSCallableProxy::_proxyNativeCall) {}
+            &JSCallableProxy::_proxyNativeCall),
+        hasConstruct_(hasConstruct) {}
 
   /// \return the target function of this proxy. Can be nullptr (in the case of
   /// a revoked proxy.)
@@ -56,10 +63,18 @@ class JSCallableProxy : public NativeFunction {
     return vmcast_or_null<Callable>(slots_.target.get(runtime));
   }
 
+  /// \return whether this proxy has a [[Construct]] internal method.
+  bool hasConstruct() const {
+    return hasConstruct_;
+  }
+
  private:
   static CallResult<HermesValue> _proxyNativeCall(void *, Runtime &runtime);
 
   detail::ProxySlots slots_;
+
+  /// Whether the target was a constructor when the proxy was created.
+  bool hasConstruct_;
 };
 
 } // namespace vm

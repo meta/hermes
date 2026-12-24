@@ -72,9 +72,10 @@ ExecutionStatus proxyCreate(
     //   b. If IsConstructor(target) is true, then
     //     i. Set P.[[Construct]] as specified in 9.5.13.
     // We need to throw away the object passed as this, so we can create
-    // a CallableProxy instead.  Simply being a CallableProxy has the
-    // effect of setting the [[Call]] and [[Construct]] internal methods.
-    lv.callableProxy = JSCallableProxy::create(runtime);
+    // a CallableProxy instead.  Being a CallableProxy sets [[Call]], and
+    // the hasConstruct argument sets [[Construct]].
+    lv.callableProxy = JSCallableProxy::create(
+        runtime, isConstructor(runtime, vmcast<Callable>(*target)));
     proxy = lv.callableProxy;
   }
 

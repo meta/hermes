@@ -2093,15 +2093,11 @@ bool isConstructor(Runtime &runtime, Callable *callable) {
     return false;
   }
 
-  // Traverse through BoundFunction & JSCallableProxy target chain to find the
-  // eventual target.
+  // Traverse through the BoundFunction target chain to find the eventual
+  // target. A JSCallableProxy recorded the answer when it was created.
   while (true) {
     if (auto *proxy = dyn_vmcast<JSCallableProxy>(callable)) {
-      callable = proxy->getTarget(runtime);
-      if (!callable) {
-        return false;
-      }
-      continue;
+      return proxy->hasConstruct();
     }
     if (auto *bound = dyn_vmcast<BoundFunction>(callable)) {
       callable = bound->getTarget(runtime);
