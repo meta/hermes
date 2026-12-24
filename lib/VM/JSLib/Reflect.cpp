@@ -42,37 +42,14 @@ CallResult<HermesValue> reflectConstruct(void *, Runtime &runtime) {
   if (LLVM_UNLIKELY(!target)) {
     return runtime.raiseTypeError("target is not constructible");
   }
-  // We don't verify for constructors here. That is handled when we attempt to
-  // create the 'this' object later.
-  struct : public Locals {
-    PinnedValue<> newTarget;
-    PinnedValue<> thisVal;
-  } lv;
-  LocalsRAII lraii(runtime, &lv);
-  if (args.getArgCount() >= 3) {
-    lv.newTarget = args.getArg(2);
-  } else {
-    lv.newTarget = target;
-  }
+  Handle<> newTarget =
+      args.getArgCount() >= 3 ? args.getArgHandle(2) : Handle<>(target);
   auto arguments = args.dyncastArg<JSObject>(1);
   if (LLVM_UNLIKELY(!arguments)) {
     return runtime.raiseTypeError("target arguments is not an object");
   }
-
-  CallResult<PseudoHandle<>> thisValRes =
-      Callable::createThisForConstruct_RJS(target, runtime, lv.newTarget);
-  if (LLVM_UNLIKELY(thisValRes == ExecutionStatus::EXCEPTION)) {
-    return ExecutionStatus::EXCEPTION;
-  }
-
-  lv.thisVal = std::move(*thisValRes);
-  CallResult<PseudoHandle<>> objRes = Callable::executeCall(
-      target, runtime, lv.newTarget, lv.thisVal, arguments);
-  if (LLVM_UNLIKELY(objRes == ExecutionStatus::EXCEPTION)) {
-    return ExecutionStatus::EXCEPTION;
-  }
-  return (*objRes)->isObject() ? objRes.toCallResultHermesValue()
-                               : lv.thisVal.getHermesValue();
+  return Callable::executeConstruct(target, runtime, newTarget, arguments)
+      .toCallResultHermesValue();
 }
 
 namespace {

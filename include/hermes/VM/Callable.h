@@ -275,6 +275,16 @@ class Callable : public JSObject {
       Handle<> thisArgument,
       Handle<JSObject> arrayLike);
 
+  /// Construct with this function and \p newTarget, taking the arguments from
+  /// \p arrayLike: Construct(self, CreateListFromArrayLike(arrayLike),
+  /// newTarget), with the IsConstructor checks of Reflect.construct first.
+  /// The arguments are read before `this` is created.
+  static CallResult<PseudoHandle<>> executeConstruct(
+      Handle<Callable> selfHandle,
+      Runtime &runtime,
+      Handle<> newTarget,
+      Handle<JSObject> arrayLike);
+
   /// Calls CallableVTable::call.
   static CallResult<PseudoHandle<>> call(
       Handle<Callable> selfHandle,

@@ -457,6 +457,70 @@ CallResult<PseudoHandle<>> Callable::executeCall(
   return Callable::call(selfHandle, runtime);
 }
 
+CallResult<PseudoHandle<>> Callable::executeConstruct(
+    Handle<Callable> selfHandle,
+    Runtime &runtime,
+    Handle<> newTarget,
+    Handle<JSObject> arrayLike) {
+  if (LLVM_UNLIKELY(!isConstructor(runtime, *selfHandle))) {
+    return runtime.raiseTypeError(
+        "This function cannot be used as a constructor.");
+  }
+  if (LLVM_UNLIKELY(!isConstructor(runtime, *newTarget))) {
+    return runtime.raiseTypeError(
+        "new.target cannot be used as a constructor.");
+  }
+  CallResult<uint64_t> nRes = getArrayLikeLength_RJS(arrayLike, runtime);
+  if (LLVM_UNLIKELY(nRes == ExecutionStatus::EXCEPTION)) {
+    return ExecutionStatus::EXCEPTION;
+  }
+  if (*nRes > UINT32_MAX) {
+    return runtime.raiseRangeError("Too many arguments for construct");
+  }
+  uint32_t n = static_cast<uint32_t>(*nRes);
+
+  struct : public Locals {
+    PinnedValue<> thisArg;
+  } lv;
+  LocalsRAII lraii(runtime, &lv);
+
+  // `this` is filled in after the arguments are read.
+  ScopedNativeCallFrame newFrame{
+      runtime,
+      n,
+      selfHandle.getHermesValue(),
+      *newTarget,
+      HermesValue::encodeUndefinedValue()};
+  if (LLVM_UNLIKELY(newFrame.overflowed()))
+    return runtime.raiseStackOverflow(Runtime::StackOverflowKind::NativeStack);
+
+  // Initialize the arguments to undefined because we might allocate and cause
+  // a gc while populating them.
+  newFrame.fillArguments(n, HermesValue::encodeUndefinedValue());
+
+  if (LLVM_UNLIKELY(
+          createListFromArrayLike_RJS(
+              arrayLike,
+              runtime,
+              n,
+              [&newFrame](Runtime &, uint64_t index, PseudoHandle<> value) {
+                newFrame->getArgRef(index) = value.getHermesValue();
+                return ExecutionStatus::RETURNED;
+              }) == ExecutionStatus::EXCEPTION)) {
+    return ExecutionStatus::EXCEPTION;
+  }
+
+  CallResult<PseudoHandle<>> thisArgRes =
+      createThisForConstruct_RJS(selfHandle, runtime, newTarget);
+  if (LLVM_UNLIKELY(thisArgRes == ExecutionStatus::EXCEPTION)) {
+    return ExecutionStatus::EXCEPTION;
+  }
+  lv.thisArg = std::move(*thisArgRes);
+  newFrame->getThisArgRef() = lv.thisArg.getHermesValue();
+
+  return construct(selfHandle, runtime, lv.thisArg);
+}
+
 CallResult<PseudoHandle<>> Callable::executeConstruct0(
     Handle<Callable> selfHandle,
     Runtime &runtime) {
