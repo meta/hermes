@@ -303,23 +303,18 @@ CallResult<HermesValue> setConstructor(void *, Runtime &runtime) {
         auto element = arr.get()->at(runtime, i);
         if (LLVM_LIKELY(!element.isEmpty())) {
           lv.tmpHandle = element.unboxToHV(runtime);
-          if (LLVM_UNLIKELY(
-                  JSSet::insert(lv.self, runtime, lv.tmpHandle) ==
-                  ExecutionStatus::EXCEPTION)) {
-            return ExecutionStatus::EXCEPTION;
-          }
         } else {
           CallResult<PseudoHandle<>> valueRes = getIndexed_RJS(runtime, arr, i);
           if (LLVM_UNLIKELY(valueRes == ExecutionStatus::EXCEPTION)) {
             return ExecutionStatus::EXCEPTION;
           }
-
           lv.tmpHandle = valueRes->getHermesValue();
-          if (LLVM_UNLIKELY(
-                  JSSet::insert(lv.self, runtime, lv.tmpHandle) ==
-                  ExecutionStatus::EXCEPTION)) {
-            return ExecutionStatus::EXCEPTION;
-          }
+        }
+        lv.tmpHandle = canonicalizeKeyedCollectionKey(*lv.tmpHandle);
+        if (LLVM_UNLIKELY(
+                JSSet::insert(lv.self, runtime, lv.tmpHandle) ==
+                ExecutionStatus::EXCEPTION)) {
+          return ExecutionStatus::EXCEPTION;
         }
       }
 
