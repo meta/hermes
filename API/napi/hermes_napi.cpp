@@ -24,6 +24,7 @@
 #include <atomic>
 #include <cstring>
 #include <mutex>
+#include <string>
 #include <unordered_map>
 
 //===========================================================================
@@ -819,8 +820,11 @@ static thread_local const napi_module *pendingModule = nullptr;
 /// the same handle without rerunning its static constructors, so this is the
 /// only record of its module. The mutex is held across dlopen(), so that a
 /// concurrent first load of the same library cannot look the handle up before
-/// it is recorded. It is recursive in case a static constructor loads another
-/// addon.
+/// it is recorded, and across the other dynamic loader calls, so that no thread
+/// waits for it while holding a loader lock taken by one of them. Library code
+/// run by a dlopen() or dlclose() made elsewhere can still deadlock if it loads
+/// an addon. It is recursive in case a static constructor or destructor loads
+/// another addon.
 static std::recursive_mutex moduleByHandleMutex;
 static std::unordered_map<void *, const napi_module *> moduleByHandle;
 
@@ -856,16 +860,24 @@ hermes_napi_load_module(napi_env env, const char *path, napi_value *result) {
   // Open the shared library. RTLD_LOCAL prevents symbol collisions
   // between different addons. RTLD_NOW ensures all symbols are resolved
   // immediately so we get a clear error if something is missing.
-  void *handle;
-  const napi_module *registeredModule;
+  // The mutex is held across every dynamic loader call below, as each may
+  // run library code under the loader's own lock.
+  using InitFunc = napi_value (*)(napi_env, napi_value);
+  InitFunc initFunc = nullptr;
+  bool opened = false;
+  std::string loadError;
   {
     std::lock_guard<std::recursive_mutex> lock(moduleByHandleMutex);
     const napi_module *outerPending = pendingModule;
     pendingModule = nullptr;
-    handle = dlopen(path, RTLD_NOW | RTLD_LOCAL);
-    registeredModule = pendingModule;
+    void *handle = dlopen(path, RTLD_NOW | RTLD_LOCAL);
+    const napi_module *registeredModule = pendingModule;
     pendingModule = outerPending;
-    if (handle) {
+    opened = handle != nullptr;
+    if (!handle) {
+      const char *err = dlerror();
+      loadError = err ? err : "";
+    } else {
       if (registeredModule) {
         moduleByHandle[handle] = registeredModule;
       } else {
@@ -873,32 +885,29 @@ hermes_napi_load_module(napi_env env, const char *path, napi_value *result) {
         if (it != moduleByHandle.end())
           registeredModule = it->second;
       }
+
+      // Look up the modern symbol-based entry point.
+      initFunc =
+          reinterpret_cast<InitFunc>(dlsym(handle, "napi_register_module_v1"));
+
+      // If the modern symbol isn't found, use the module this library
+      // registered through the deprecated napi_module_register() from its
+      // static constructors.
+      if (!initFunc && registeredModule && registeredModule->nm_register_func)
+        initFunc = registeredModule->nm_register_func;
+
+      if (!initFunc) {
+        moduleByHandle.erase(handle);
+        dlclose(handle);
+      }
     }
   }
-  if (!handle) {
-    const char *err = dlerror();
+  if (!opened) {
     (void)runtime.raiseTypeError(
-        TwineChar16("Failed to load module: ") + (err ? err : ""));
+        TwineChar16("Failed to load module: ") + loadError.c_str());
     return captureRuntimeException(env, napi_pending_exception);
   }
-
-  // Look up the modern symbol-based entry point.
-  using InitFunc = napi_value (*)(napi_env, napi_value);
-  auto initFunc =
-      reinterpret_cast<InitFunc>(dlsym(handle, "napi_register_module_v1"));
-
-  // If the modern symbol isn't found, use the module this library
-  // registered through the deprecated napi_module_register() from its
-  // static constructors.
-  if (!initFunc && registeredModule && registeredModule->nm_register_func)
-    initFunc = registeredModule->nm_register_func;
-
   if (!initFunc) {
-    {
-      std::lock_guard<std::recursive_mutex> lock(moduleByHandleMutex);
-      moduleByHandle.erase(handle);
-    }
-    dlclose(handle);
     (void)runtime.raiseTypeError(TwineChar16(
         "Module has no 'napi_register_module_v1' "
         "export and no registered napi_module"));
