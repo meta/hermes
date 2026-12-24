@@ -385,6 +385,68 @@ struct ExprVal {
   }
 };
 
+/// The local variable registers that evaluating a subexpression may assign.
+/// An uncaptured local changes only through an assignment or update naming
+/// it in the current function, so an earlier operand holding a local needs a
+/// copy only if that local's register is in the set of a later operand.
+class LocalMutationSet {
+ public:
+  /// \return a set that may assign every local.
+  static LocalMutationSet all() {
+    LocalMutationSet s{};
+    s.size_ = kAll;
+    return s;
+  }
+
+  /// \return true if the set already represents "may assign any local".
+  bool isAll() const {
+    return size_ == kAll;
+  }
+
+  /// \return true if register \p reg may be assigned.
+  bool mayMutate(uint32_t reg) const {
+    if (size_ == kAll)
+      return true;
+    for (uint8_t i = 0; i < size_; ++i) {
+      if (regs_[i] == reg)
+        return true;
+    }
+    return false;
+  }
+
+  /// \return true if \p val is a mutable local that may be assigned.
+  bool mayClobber(const ExprVal &val) const {
+    return val.isMutableLocal() && mayMutate(val.reg);
+  }
+
+  /// Record that register \p reg may be assigned. Past kMaxRegs registers
+  /// the set becomes "may assign any local".
+  void addReg(uint32_t reg);
+
+  /// Record that any local may be assigned.
+  void setAll() {
+    size_ = kAll;
+  }
+
+  /// Add every register of \p other to this set.
+  void unionWith(const LocalMutationSet &other);
+
+ private:
+  /// Most registers tracked individually. Fixed inline storage keeps the set
+  /// trivially copyable with zero heap allocations and bounds suffix sets of a
+  /// long argument list to linear time.
+  static constexpr uint8_t kMaxRegs = 8;
+
+  /// Sentinel size_ value meaning any local may be assigned.
+  static constexpr uint8_t kAll = kMaxRegs + 1;
+
+  /// Registers that may be assigned, without duplicates (first size_ entries).
+  uint32_t regs_[kMaxRegs];
+
+  /// Number of entries in regs_, or kAll when any local may be assigned.
+  uint8_t size_{0};
+};
+
 /// Bit-exact constant cache key for prepended `constPrologue_` entries.
 /// Distinguishes +0.0 (0x0) from -0.0 (0x8000000000000000) and canonicalizes
 /// all NaNs to 0xfff8000000000000. Never represents strings or BigInts.
@@ -2330,9 +2392,19 @@ class DirectFuncEmitter {
       bool allowUndefined,
       DirectLiteralElem &out);
 
-  /// \return true if evaluating \p node may assign to or update any local
-  /// variable in the current function (stops at nested function boundaries).
-  static bool exprMayMutateLocals(const ESTree::Node *node);
+  /// \return the local variable registers of the current function that
+  /// evaluating \p node may assign (stops at nested function boundaries).
+  LocalMutationSet collectLocalMutations(const ESTree::Node *node);
+
+  /// Populate \p out with `nodes.size() + 1` suffix mutation sets so `out[i]`
+  /// holds the union of mutations across `nodes[i..]`.
+  void collectSuffixMutations(
+      llvh::ArrayRef<ESTree::Node *> nodes,
+      llvh::SmallVectorImpl<LocalMutationSet> &out);
+
+  /// \return true if \p val is a mutable local that evaluating \p later may
+  /// assign, so it must be copied before \p later is evaluated.
+  bool laterMayClobber(const ExprVal &val, const ESTree::Node *later);
 
   // === Expressions (DirectFuncEmitter-expr.cpp) ===
 
@@ -2592,9 +2664,9 @@ class DirectFuncEmitter {
       bool isDeclInit);
 
   /// Create an evaluated DirectLRef for an assignment or update target.
-  /// If \p protectAgainstLaterMutation is true, copies mutable-local object and
-  /// property registers to temps.
-  DirectLRef createLRef(ESTree::Node *target, bool protectAgainstLaterMutation);
+  /// Mutable-local object and property registers that code evaluated after the
+  /// target may assign (\p later) are copied to temps.
+  DirectLRef createLRef(ESTree::Node *target, const LocalMutationSet &later);
 
   /// Load the current value of \p lref into a register / ExprVal.
   ExprVal loadLRef(const DirectLRef &lref, uint32_t dstReg = kNoReg);

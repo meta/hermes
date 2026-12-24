@@ -136,9 +136,36 @@ DirectLiteralElem makeObjectKeyElem(
 
 } // namespace
 
-bool DirectFuncEmitter::exprMayMutateLocals(const ESTree::Node *node) {
+void LocalMutationSet::addReg(uint32_t reg) {
+  if (size_ == kAll)
+    return;
+  for (uint8_t i = 0; i < size_; ++i) {
+    if (regs_[i] == reg)
+      return;
+  }
+  if (size_ == kMaxRegs) {
+    size_ = kAll;
+    return;
+  }
+  regs_[size_++] = reg;
+}
+
+void LocalMutationSet::unionWith(const LocalMutationSet &other) {
+  if (size_ == kAll || other.size_ == 0)
+    return;
+  if (other.size_ == kAll) {
+    size_ = kAll;
+    return;
+  }
+  for (uint8_t i = 0; i < other.size_; ++i)
+    addReg(other.regs_[i]);
+}
+
+LocalMutationSet DirectFuncEmitter::collectLocalMutations(
+    const ESTree::Node *node) {
+  LocalMutationSet out{};
   if (!node)
-    return false;
+    return out;
   static constexpr DirectNodeKindMask kTrivialPureMask{
       ESTree::NodeKind::Empty,
       ESTree::NodeKind::Identifier,
@@ -155,30 +182,58 @@ bool DirectFuncEmitter::exprMayMutateLocals(const ESTree::Node *node) {
       ESTree::NodeKind::ArrowFunctionExpression,
   };
   if (kTrivialPureMask.test(node->getKind()))
-    return false;
+    return out;
 
   static constexpr DirectNodeKindMask kMutationInterestMask{
       ESTree::NodeKind::AssignmentExpression,
       ESTree::NodeKind::UpdateExpression,
       ESTree::NodeKind::CallExpression,
   };
-  bool mayMutate = false;
+  bool stop = false;
+  auto mayAssignAny = [&]() {
+    out.setAll();
+    stop = true;
+  };
+  // Record the register of an assignment target naming a register local.
+  // Member targets assign no local; their subexpressions are walked anyway.
+  auto addTarget = [&](ESTree::Node *target) {
+    if (llvh::isa<ESTree::PatternNode>(target)) {
+      mayAssignAny();
+      return;
+    }
+    auto *id = llvh::dyn_cast<ESTree::IdentifierNode>(target);
+    if (!id)
+      return;
+    const sema::Decl *decl = resolveIdentDecl(id);
+    if (!decl) {
+      mayAssignAny();
+      return;
+    }
+    auto it = declStorage_.find(decl);
+    if (it != declStorage_.end() &&
+        it->second.kind == DeclStorage::Kind::LocalReg) {
+      out.addReg(it->second.index);
+    }
+  };
   walkDirectExecutableAST(
       const_cast<ESTree::Node *>(node),
       kMutationInterestMask,
       [&](ESTree::Node *n) -> bool {
-        if (mayMutate)
+        if (stop)
           return false;
-        if (llvh::isa<ESTree::AssignmentExpressionNode>(n) ||
-            llvh::isa<ESTree::UpdateExpressionNode>(n)) {
-          mayMutate = true;
-          return false;
+        if (auto *ae = llvh::dyn_cast<ESTree::AssignmentExpressionNode>(n)) {
+          addTarget(ae->_left);
+          return !stop;
+        }
+        if (auto *ue = llvh::dyn_cast<ESTree::UpdateExpressionNode>(n)) {
+          addTarget(ue->_argument);
+          return !stop;
         }
         if (auto *call = llvh::dyn_cast<ESTree::CallExpressionNode>(n)) {
           if (auto *id =
                   llvh::dyn_cast<ESTree::IdentifierNode>(call->_callee)) {
-            if (id->_name->str() == "eval") {
-              mayMutate = true;
+            if (id->_name == kw_.identEval) {
+              mayAssignAny();
               return false;
             }
           }
@@ -186,9 +241,29 @@ bool DirectFuncEmitter::exprMayMutateLocals(const ESTree::Node *node) {
         return true;
       },
       /* onLeave */ {},
-      /* onDepthExceeded */ [&](ESTree::Node *) { mayMutate = true; },
-      &mayMutate);
-  return mayMutate;
+      /* onDepthExceeded */ [&](ESTree::Node *) { mayAssignAny(); },
+      &stop);
+  return out;
+}
+
+void DirectFuncEmitter::collectSuffixMutations(
+    llvh::ArrayRef<ESTree::Node *> nodes,
+    llvh::SmallVectorImpl<LocalMutationSet> &out) {
+  out.resize(nodes.size() + 1);
+  for (size_t i = nodes.size(); i > 0; --i) {
+    if (out[i].isAll()) {
+      out[i - 1].setAll();
+      continue;
+    }
+    out[i - 1] = out[i];
+    out[i - 1].unionWith(collectLocalMutations(nodes[i - 1]));
+  }
+}
+
+bool DirectFuncEmitter::laterMayClobber(
+    const ExprVal &val,
+    const ESTree::Node *later) {
+  return val.isMutableLocal() && collectLocalMutations(later).mayClobber(val);
 }
 
 void DirectFuncEmitter::genExprVoid(ESTree::Node *node) {
@@ -319,7 +394,7 @@ void DirectFuncEmitter::genCondBranch(
 
     if (shortOp != UnreachableOp) {
       ExprVal lhsVal = genExpr(bin->_left);
-      if (lhsVal.isMutableLocal() && exprMayMutateLocals(bin->_right)) {
+      if (laterMayClobber(lhsVal, bin->_right)) {
         lhsVal = copyToTemp(lhsVal);
       }
       bool lhsIsTemp = false;
@@ -841,8 +916,7 @@ ExprVal DirectFuncEmitter::genUnaryExpr(
       }
 
       ExprVal objVal = genExpr(mem->_object);
-      if (mem->_computed && objVal.isMutableLocal() &&
-          exprMayMutateLocals(mem->_property)) {
+      if (mem->_computed && laterMayClobber(objVal, mem->_property)) {
         objVal = copyToTemp(objVal);
       }
       bool objIsTemp = false;
@@ -1133,7 +1207,7 @@ ExprVal DirectFuncEmitter::genBinaryExpr(
     ExprVal lhsVal = genExpr(list[0]->_left);
     for (size_t i = 0, e = list.size(); i < e; ++i) {
       ESTree::BinaryExpressionNode *cur = list[i];
-      if (lhsVal.isMutableLocal() && exprMayMutateLocals(cur->_right)) {
+      if (laterMayClobber(lhsVal, cur->_right)) {
         lhsVal = copyToTemp(lhsVal);
       }
       bool lhsIsTemp = false;
@@ -1174,7 +1248,7 @@ ExprVal DirectFuncEmitter::genBinaryExpr(
   }
 
   ExprVal lhsVal = genExpr(bin->_left);
-  if (lhsVal.isMutableLocal() && exprMayMutateLocals(bin->_right)) {
+  if (laterMayClobber(lhsVal, bin->_right)) {
     lhsVal = copyToTemp(lhsVal);
   }
   bool lhsIsTemp = false;
@@ -1380,8 +1454,7 @@ ExprVal DirectFuncEmitter::genMemberExpr(
   }
 
   ExprVal objVal = genExpr(mem->_object);
-  if (mem->_computed && objVal.isMutableLocal() &&
-      exprMayMutateLocals(mem->_property)) {
+  if (mem->_computed && laterMayClobber(objVal, mem->_property)) {
     objVal = copyToTemp(objVal);
   }
   bool objIsTemp = false;
@@ -1466,9 +1539,9 @@ ExprVal DirectFuncEmitter::genOptionalMemberExpr(
     baseVal = genExpr(mem->_object);
   }
 
-  if (baseVal.isMutableLocal() &&
-      ((mem->_computed && exprMayMutateLocals(mem->_property)) ||
-       (outBaseReg && llvh::isa<ESTree::PrivateNameNode>(mem->_property)))) {
+  if ((mem->_computed && laterMayClobber(baseVal, mem->_property)) ||
+      (baseVal.isMutableLocal() && outBaseReg &&
+       llvh::isa<ESTree::PrivateNameNode>(mem->_property))) {
     baseVal = copyToTemp(baseVal);
   }
 
@@ -1588,12 +1661,9 @@ ExprVal DirectFuncEmitter::genOptionalCallExpr(
   for (ESTree::Node &arg : call->_arguments) {
     argNodes.push_back(&arg);
   }
-  llvh::SmallVector<bool, 4> suffixMutates(argNodes.size() + 1, false);
-  for (size_t i = argNodes.size(); i > 0; --i) {
-    suffixMutates[i - 1] =
-        suffixMutates[i] || exprMayMutateLocals(argNodes[i - 1]);
-  }
-  const bool anyArgMutates = !argNodes.empty() && suffixMutates[0];
+  llvh::SmallVector<LocalMutationSet, 4> suffixMutations;
+  collectSuffixMutations(argNodes, suffixMutations);
+  const LocalMutationSet &argMutations = suffixMutations[0];
 
   ExprVal calleeVal;
   uint32_t thisReg = kInvalidReg;
@@ -1610,10 +1680,9 @@ ExprVal DirectFuncEmitter::genOptionalCallExpr(
       const bool isPrivProp =
           !me->_computed && llvh::isa<ESTree::PrivateNameNode>(me->_property);
       ExprVal objVal = genExpr(me->_object);
-      if (objVal.isMutableLocal() &&
-          (isPrivProp ||
-           (me->_computed && exprMayMutateLocals(me->_property)) ||
-           anyArgMutates)) {
+      if ((objVal.isMutableLocal() && isPrivProp) ||
+          (me->_computed && laterMayClobber(objVal, me->_property)) ||
+          argMutations.mayClobber(objVal)) {
         objVal = copyToTemp(objVal);
       }
       thisReg = materializeToReg(objVal, thisIsTemp);
@@ -1656,7 +1725,8 @@ ExprVal DirectFuncEmitter::genOptionalCallExpr(
         &thisReg,
         &thisIsTemp,
         kNoReg);
-    if (!thisIsTemp && isUserLocalReg(thisReg) && anyArgMutates) {
+    if (!thisIsTemp && isUserLocalReg(thisReg) &&
+        argMutations.mayMutate(thisReg)) {
       uint32_t tmpThis = allocTemp();
       emitMov(tmpThis, thisReg);
       thisReg = tmpThis;
@@ -1672,7 +1742,7 @@ ExprVal DirectFuncEmitter::genOptionalCallExpr(
     thisReg = getConstReg(ExprVal::makeUndefined(), thisIsTemp);
   }
 
-  if (calleeVal.isMutableLocal() && anyArgMutates) {
+  if (argMutations.mayClobber(calleeVal)) {
     calleeVal = copyToTemp(calleeVal);
   }
   bool calleeIsTemp = false;
@@ -1703,7 +1773,7 @@ ExprVal DirectFuncEmitter::genOptionalCallExpr(
     argVals.reserve(argNodes.size());
     for (size_t i = 0; i < argNodes.size(); ++i) {
       ExprVal av = genExpr(argNodes[i]);
-      if (av.isMutableLocal() && suffixMutates[i + 1]) {
+      if (suffixMutations[i + 1].mayClobber(av)) {
         av = copyToTemp(av);
       }
       argVals.push_back(av);
@@ -1738,7 +1808,7 @@ ExprVal DirectFuncEmitter::genOptionalCallExpr(
 
 DirectFuncEmitter::DirectLRef DirectFuncEmitter::createLRef(
     ESTree::Node *target,
-    bool protectAgainstLaterMutation) {
+    const LocalMutationSet &later) {
   ScopedLocChange slc(curLoc_, target->getDebugLoc());
   DirectLRef lref{};
   if (auto *id = llvh::dyn_cast<ESTree::IdentifierNode>(target)) {
@@ -1773,7 +1843,7 @@ DirectFuncEmitter::DirectLRef DirectFuncEmitter::createLRef(
     } else {
       lref.kind = DirectLRef::Kind::SuperPropByVal;
       ExprVal propVal = genExpr(mem->_property);
-      if (propVal.isMutableLocal() && protectAgainstLaterMutation) {
+      if (later.mayClobber(propVal)) {
         propVal = copyToTemp(propVal);
       }
       lref.propReg = materializeToReg(propVal, lref.propIsTemp);
@@ -1799,9 +1869,8 @@ DirectFuncEmitter::DirectLRef DirectFuncEmitter::createLRef(
   }
 
   ExprVal objVal = genExpr(mem->_object);
-  if (objVal.isMutableLocal() &&
-      (protectAgainstLaterMutation ||
-       (mem->_computed && exprMayMutateLocals(mem->_property)))) {
+  if (later.mayClobber(objVal) ||
+      (mem->_computed && laterMayClobber(objVal, mem->_property))) {
     objVal = copyToTemp(objVal);
   }
   lref.objReg = materializeToReg(objVal, lref.objIsTemp);
@@ -1813,7 +1882,7 @@ DirectFuncEmitter::DirectLRef DirectFuncEmitter::createLRef(
   } else {
     lref.kind = DirectLRef::Kind::MemberByVal;
     ExprVal propVal = genExpr(mem->_property);
-    if (propVal.isMutableLocal() && protectAgainstLaterMutation) {
+    if (later.mayClobber(propVal)) {
       propVal = copyToTemp(propVal);
     }
     lref.propReg = materializeToReg(propVal, lref.propIsTemp);
@@ -1925,7 +1994,11 @@ ExprVal DirectFuncEmitter::genAssignmentExpr(
     ESTree::AssignmentExpressionNode *ae,
     uint32_t dstReg) {
   llvh::StringRef opStr = ae->_operator->str();
-  const bool rhsMutates = exprMayMutateLocals(ae->_right);
+  auto rhsMutationsFor = [&]() -> LocalMutationSet {
+    return llvh::isa<ESTree::IdentifierNode>(ae->_left)
+        ? LocalMutationSet{}
+        : collectLocalMutations(ae->_right);
+  };
 
   if (opStr == "=") {
     // Destructuring assignment: `[a, b] = rhs` or `({a, b} = rhs)`.
@@ -1971,7 +2044,7 @@ ExprVal DirectFuncEmitter::genAssignmentExpr(
       }
     }
 
-    DirectLRef lref = createLRef(ae->_left, rhsMutates);
+    DirectLRef lref = createLRef(ae->_left, rhsMutationsFor());
     Identifier nameHint = lref.kind == DirectLRef::Kind::Ident
         ? Identifier::getFromPointer(lref.identName)
         : Identifier{};
@@ -1993,7 +2066,7 @@ ExprVal DirectFuncEmitter::genAssignmentExpr(
 
   // Logical assignment: &&=, ||=, ??=.
   if (opStr == "&&=" || opStr == "||=" || opStr == "\?\?=") {
-    DirectLRef lref = createLRef(ae->_left, rhsMutates);
+    DirectLRef lref = createLRef(ae->_left, rhsMutationsFor());
     Identifier nameHint = lref.kind == DirectLRef::Kind::Ident
         ? Identifier::getFromPointer(lref.identName)
         : Identifier{};
@@ -2040,9 +2113,9 @@ ExprVal DirectFuncEmitter::genAssignmentExpr(
   }
 
   // Compound arithmetic/bitwise assignment (`+=`, `-=`, etc.).
-  DirectLRef lref = createLRef(ae->_left, rhsMutates);
+  DirectLRef lref = createLRef(ae->_left, rhsMutationsFor());
   ExprVal oldVal = loadLRef(lref);
-  if (oldVal.isMutableLocal() && rhsMutates) {
+  if (laterMayClobber(oldVal, ae->_right)) {
     oldVal = copyToTemp(oldVal);
   }
   bool oldIsTemp = false;
@@ -2089,7 +2162,7 @@ ExprVal DirectFuncEmitter::genUpdateExpr(
   const bool isInc = (ue->_operator == kw_.identPlusPlus);
   const bool isPrefix = ue->_prefix;
 
-  DirectLRef lref = createLRef(ue->_argument, /* protect */ false);
+  DirectLRef lref = createLRef(ue->_argument, LocalMutationSet{});
 
   // Fast path when updating a mutable, TDZ-ready same-function LocalReg
   // directly: emit Inc/Dec straight into localReg without a redundant temp +
@@ -2249,16 +2322,13 @@ ExprVal DirectFuncEmitter::genSuperCallExpr(
     for (ESTree::Node &arg : call->_arguments) {
       argNodes.push_back(&arg);
     }
-    llvh::SmallVector<bool, 4> suffixMutates(argNodes.size() + 1, false);
-    for (size_t i = argNodes.size(); i > 0; --i) {
-      suffixMutates[i - 1] =
-          suffixMutates[i] || exprMayMutateLocals(argNodes[i - 1]);
-    }
+    llvh::SmallVector<LocalMutationSet, 4> suffixMutations;
+    collectSuffixMutations(argNodes, suffixMutations);
     llvh::SmallVector<ExprVal, 4> argVals;
     argVals.reserve(argNodes.size());
     for (size_t i = 0; i < argNodes.size(); ++i) {
       ExprVal av = genExpr(argNodes[i]);
-      if (av.isMutableLocal() && suffixMutates[i + 1]) {
+      if (suffixMutations[i + 1].mayClobber(av)) {
         av = copyToTemp(av);
       }
       argVals.push_back(av);
@@ -2378,21 +2448,18 @@ bool DirectFuncEmitter::tryGenStaticMathImul(
     return true;
   }
 
-  llvh::SmallVector<bool, 4> suffixMutates(argNodes.size() + 1, false);
-  for (size_t i = argNodes.size(); i > 0; --i) {
-    suffixMutates[i - 1] =
-        suffixMutates[i] || exprMayMutateLocals(argNodes[i - 1]);
-  }
+  llvh::SmallVector<LocalMutationSet, 4> suffixMutations;
+  collectSuffixMutations(argNodes, suffixMutations);
 
   ExprVal lhsVal = genExpr(argNodes[0]);
-  if (lhsVal.isMutableLocal() && suffixMutates[1]) {
+  if (suffixMutations[1].mayClobber(lhsVal)) {
     lhsVal = copyToTemp(lhsVal);
   }
 
   ExprVal rhsVal = ExprVal::makeNumber(0.0);
   if (argNodes.size() >= 2) {
     rhsVal = genExpr(argNodes[1]);
-    if (rhsVal.isMutableLocal() && suffixMutates[2]) {
+    if (suffixMutations[2].mayClobber(rhsVal)) {
       rhsVal = copyToTemp(rhsVal);
     }
     for (size_t i = 2; i < argNodes.size(); ++i) {
@@ -2442,12 +2509,9 @@ ExprVal DirectFuncEmitter::genCallExpr(
   for (ESTree::Node &arg : call->_arguments) {
     argNodes.push_back(&arg);
   }
-  llvh::SmallVector<bool, 4> suffixMutates(argNodes.size() + 1, false);
-  for (size_t i = argNodes.size(); i > 0; --i) {
-    suffixMutates[i - 1] =
-        suffixMutates[i] || exprMayMutateLocals(argNodes[i - 1]);
-  }
-  const bool anyArgMutates = !argNodes.empty() && suffixMutates[0];
+  llvh::SmallVector<LocalMutationSet, 4> suffixMutations;
+  collectSuffixMutations(argNodes, suffixMutations);
+  const LocalMutationSet &argMutations = suffixMutations[0];
 
   uint32_t thisReg = kInvalidReg;
   bool thisIsTemp = false;
@@ -2463,10 +2527,9 @@ ExprVal DirectFuncEmitter::genCallExpr(
       const bool isPrivProp =
           !mem->_computed && llvh::isa<ESTree::PrivateNameNode>(mem->_property);
       ExprVal objVal = genExpr(mem->_object);
-      if (objVal.isMutableLocal() &&
-          (isPrivProp ||
-           (mem->_computed && exprMayMutateLocals(mem->_property)) ||
-           anyArgMutates)) {
+      if ((objVal.isMutableLocal() && isPrivProp) ||
+          (mem->_computed && laterMayClobber(objVal, mem->_property)) ||
+          argMutations.mayClobber(objVal)) {
         objVal = copyToTemp(objVal);
       }
       thisReg = materializeToReg(objVal, thisIsTemp);
@@ -2520,19 +2583,20 @@ ExprVal DirectFuncEmitter::genCallExpr(
         &thisReg,
         &thisIsTemp,
         kNoReg);
-    if (!thisIsTemp && isUserLocalReg(thisReg) && anyArgMutates) {
+    if (!thisIsTemp && isUserLocalReg(thisReg) &&
+        argMutations.mayMutate(thisReg)) {
       uint32_t tmpThis = allocTemp();
       emitMov(tmpThis, thisReg);
       thisReg = tmpThis;
       thisIsTemp = true;
     }
-    if (calleeVal.isMutableLocal() && anyArgMutates) {
+    if (argMutations.mayClobber(calleeVal)) {
       calleeVal = copyToTemp(calleeVal);
     }
     calleeReg = materializeToReg(calleeVal, calleeIsTemp);
   } else {
     ExprVal calleeVal = genExpr(call->_callee);
-    if (calleeVal.isMutableLocal() && anyArgMutates) {
+    if (argMutations.mayClobber(calleeVal)) {
       calleeVal = copyToTemp(calleeVal);
     }
     calleeReg = materializeToReg(calleeVal, calleeIsTemp);
@@ -2615,7 +2679,7 @@ ExprVal DirectFuncEmitter::genCallExpr(
     argVals.reserve(argNodes.size());
     for (size_t i = 0; i < argNodes.size(); ++i) {
       ExprVal av = genExpr(argNodes[i]);
-      if (av.isMutableLocal() && suffixMutates[i + 1]) {
+      if (suffixMutations[i + 1].mayClobber(av)) {
         av = copyToTemp(av);
       }
       argVals.push_back(av);
@@ -2659,7 +2723,7 @@ ExprVal DirectFuncEmitter::genCallExpr(
     argVals.reserve(argNodes.size());
     for (size_t i = 0; i < argNodes.size(); ++i) {
       ExprVal av = genExpr(argNodes[i]);
-      if (av.isMutableLocal() && suffixMutates[i + 1]) {
+      if (suffixMutations[i + 1].mayClobber(av)) {
         av = copyToTemp(av);
       }
       argVals.push_back(av);
@@ -2685,15 +2749,12 @@ ExprVal DirectFuncEmitter::genCallEvalExpr(
   for (ESTree::Node &arg : call->_arguments) {
     argNodes.push_back(&arg);
   }
-  llvh::SmallVector<bool, 4> suffixMutates(argNodes.size() + 1, false);
-  for (size_t i = argNodes.size(); i > 0; --i) {
-    suffixMutates[i - 1] =
-        suffixMutates[i] || exprMayMutateLocals(argNodes[i - 1]);
-  }
-  const bool anyArgMutates = !argNodes.empty() && suffixMutates[0];
+  llvh::SmallVector<LocalMutationSet, 4> suffixMutations;
+  collectSuffixMutations(argNodes, suffixMutations);
+  const LocalMutationSet &argMutations = suffixMutations[0];
 
   ExprVal calleeVal = genExpr(call->_callee);
-  if (calleeVal.isMutableLocal() && anyArgMutates) {
+  if (argMutations.mayClobber(calleeVal)) {
     calleeVal = copyToTemp(calleeVal);
   }
   bool calleeIsTemp = false;
@@ -2765,7 +2826,7 @@ ExprVal DirectFuncEmitter::genCallEvalExpr(
   argVals.reserve(argNodes.size());
   for (size_t i = 0; i < argNodes.size(); ++i) {
     ExprVal av = genExpr(argNodes[i]);
-    if (av.isMutableLocal() && suffixMutates[i + 1]) {
+    if (suffixMutations[i + 1].mayClobber(av)) {
       av = copyToTemp(av);
     }
     argVals.push_back(av);
@@ -2830,15 +2891,12 @@ ExprVal DirectFuncEmitter::genNewExpr(
   for (ESTree::Node &arg : ne->_arguments) {
     argNodes.push_back(&arg);
   }
-  llvh::SmallVector<bool, 4> suffixMutates(argNodes.size() + 1, false);
-  for (size_t i = argNodes.size(); i > 0; --i) {
-    suffixMutates[i - 1] =
-        suffixMutates[i] || exprMayMutateLocals(argNodes[i - 1]);
-  }
-  const bool anyArgMutates = !argNodes.empty() && suffixMutates[0];
+  llvh::SmallVector<LocalMutationSet, 4> suffixMutations;
+  collectSuffixMutations(argNodes, suffixMutations);
+  const LocalMutationSet &argMutations = suffixMutations[0];
 
   ExprVal calleeVal = genExpr(ne->_callee);
-  if (calleeVal.isMutableLocal() && anyArgMutates) {
+  if (argMutations.mayClobber(calleeVal)) {
     calleeVal = copyToTemp(calleeVal);
   }
   bool calleeIsTemp = false;
@@ -2868,7 +2926,7 @@ ExprVal DirectFuncEmitter::genNewExpr(
   argVals.reserve(argNodes.size());
   for (size_t i = 0; i < argNodes.size(); ++i) {
     ExprVal av = genExpr(argNodes[i]);
-    if (av.isMutableLocal() && suffixMutates[i + 1]) {
+    if (suffixMutations[i + 1].mayClobber(av)) {
       av = copyToTemp(av);
     }
     argVals.push_back(av);
@@ -3767,12 +3825,9 @@ ExprVal DirectFuncEmitter::genTaggedTemplateExpr(
   for (ESTree::Node &sub : templateLit->_expressions) {
     subNodes.push_back(&sub);
   }
-  llvh::SmallVector<bool, 4> suffixMutates(subNodes.size() + 1, false);
-  for (size_t i = subNodes.size(); i > 0; --i) {
-    suffixMutates[i - 1] =
-        suffixMutates[i] || exprMayMutateLocals(subNodes[i - 1]);
-  }
-  const bool anySubMutates = !subNodes.empty() && suffixMutates[0];
+  llvh::SmallVector<LocalMutationSet, 4> suffixMutations;
+  collectSuffixMutations(subNodes, suffixMutations);
+  const LocalMutationSet &subMutations = suffixMutations[0];
 
   // ES spec evaluation order: evaluate tag (and receiver for MemberExpression)
   // into owned temps BEFORE evaluating substitutions so `obj.tag`${obj =
@@ -3790,10 +3845,9 @@ ExprVal DirectFuncEmitter::genTaggedTemplateExpr(
       const bool isPrivProp =
           !mem->_computed && llvh::isa<ESTree::PrivateNameNode>(mem->_property);
       ExprVal objVal = genExpr(mem->_object);
-      if (objVal.isMutableLocal() &&
-          (isPrivProp ||
-           (mem->_computed && exprMayMutateLocals(mem->_property)) ||
-           anySubMutates)) {
+      if ((objVal.isMutableLocal() && isPrivProp) ||
+          (mem->_computed && laterMayClobber(objVal, mem->_property)) ||
+          subMutations.mayClobber(objVal)) {
         objVal = copyToTemp(objVal);
       }
       thisReg = materializeToReg(objVal, thisIsTemp);
@@ -3838,19 +3892,20 @@ ExprVal DirectFuncEmitter::genTaggedTemplateExpr(
         &thisReg,
         &thisIsTemp,
         kNoReg);
-    if (!thisIsTemp && isUserLocalReg(thisReg) && anySubMutates) {
+    if (!thisIsTemp && isUserLocalReg(thisReg) &&
+        subMutations.mayMutate(thisReg)) {
       uint32_t tmpThis = allocTemp();
       emitMov(tmpThis, thisReg);
       thisReg = tmpThis;
       thisIsTemp = true;
     }
-    if (calleeVal.isMutableLocal() && anySubMutates) {
+    if (subMutations.mayClobber(calleeVal)) {
       calleeVal = copyToTemp(calleeVal);
     }
     calleeReg = materializeToReg(calleeVal, calleeIsTemp);
   } else {
     ExprVal calleeVal = genExpr(tt->_tag);
-    if (calleeVal.isMutableLocal() && anySubMutates) {
+    if (subMutations.mayClobber(calleeVal)) {
       calleeVal = copyToTemp(calleeVal);
     }
     calleeReg = materializeToReg(calleeVal, calleeIsTemp);
@@ -3899,7 +3954,7 @@ ExprVal DirectFuncEmitter::genTaggedTemplateExpr(
   callArgs.push_back(ExprVal::makeReg(templateObjReg, /* isTemp */ false));
   for (size_t i = 0; i < subNodes.size(); ++i) {
     ExprVal sv = genExpr(subNodes[i]);
-    if (sv.isMutableLocal() && suffixMutates[i + 1]) {
+    if (suffixMutations[i + 1].mayClobber(sv)) {
       sv = copyToTemp(sv);
     }
     callArgs.push_back(sv);
@@ -4073,7 +4128,7 @@ void DirectFuncEmitter::emitDestructuringStore(
     emitDestructuringObject(opn, srcReg, isDeclInit);
     return;
   }
-  DirectLRef lref = createLRef(target, /* protect */ false);
+  DirectLRef lref = createLRef(target, LocalMutationSet{});
   storeLRef(lref, srcReg, isDeclInit);
   releaseLRef(lref);
 }
@@ -4129,7 +4184,7 @@ void DirectFuncEmitter::emitDestructuringArray(
           llvh::isa<ESTree::MemberExpressionNode>(rest->_argument);
       DirectLRef memberLRef{};
       if (hasMemberLRef) {
-        memberLRef = createLRef(rest->_argument, /* protect */ true);
+        memberLRef = createLRef(rest->_argument, LocalMutationSet::all());
       }
 
       uint32_t restArr = allocTemp();
@@ -4173,7 +4228,7 @@ void DirectFuncEmitter::emitDestructuringArray(
     bool hasMemberLRef = llvh::isa<ESTree::MemberExpressionNode>(target);
     DirectLRef memberLRef{};
     if (hasMemberLRef) {
-      memberLRef = createLRef(target, /* protect */ true);
+      memberLRef = createLRef(target, LocalMutationSet::all());
     }
 
     uint32_t valReg = allocTemp();
@@ -4263,7 +4318,7 @@ void DirectFuncEmitter::emitDestructuringObject(
           llvh::isa<ESTree::MemberExpressionNode>(rest->_argument);
       DirectLRef memberLRef{};
       if (hasMemberLRef) {
-        memberLRef = createLRef(rest->_argument, /* protect */ true);
+        memberLRef = createLRef(rest->_argument, LocalMutationSet::all());
       }
 
       uint32_t excludedObj = allocTemp();
@@ -4342,7 +4397,7 @@ void DirectFuncEmitter::emitDestructuringObject(
       bool hasMemberLRef = llvh::isa<ESTree::MemberExpressionNode>(valueTarget);
       DirectLRef memberLRef{};
       if (hasMemberLRef) {
-        memberLRef = createLRef(valueTarget, /* protect */ true);
+        memberLRef = createLRef(valueTarget, LocalMutationSet::all());
       }
 
       uint32_t valReg = allocTemp();
@@ -4392,7 +4447,7 @@ void DirectFuncEmitter::emitDestructuringObject(
       bool hasMemberLRef = llvh::isa<ESTree::MemberExpressionNode>(valueTarget);
       DirectLRef memberLRef{};
       if (hasMemberLRef) {
-        memberLRef = createLRef(valueTarget, /* protect */ true);
+        memberLRef = createLRef(valueTarget, LocalMutationSet::all());
       }
 
       uint32_t valReg = allocTemp();
