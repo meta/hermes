@@ -647,8 +647,8 @@ class BigIntLiteralParsingToolBox {
     return isEnd() ? true : fail(err);
   }
 
-  template <char c>
-  static bool anyOf(char rhs) {
+  template <CharT c>
+  static bool anyOf(CharT rhs) {
     return c == rhs;
   }
 
