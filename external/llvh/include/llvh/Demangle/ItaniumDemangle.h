@@ -24,6 +24,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <numeric>
+#include <type_traits>
 #include <utility>
 
 #define FOR_EACH_NODE_KIND(X) \
@@ -2017,7 +2018,8 @@ FOR_EACH_NODE_KIND(SPECIALIZATION)
 
 template <class T, size_t N>
 class PODSmallVector {
-  static_assert(std::is_pod<T>::value,
+  static_assert(std::is_trivial<T>::value &&
+                    std::is_standard_layout<T>::value,
                 "T is required to be a plain old data type");
 
   T* First;

@@ -81,3 +81,11 @@ LLVH does not use the LLVM build system, so `include/llvh/Config/abi-breaking.h`
 is a hand-written header that defines both macros to 0. Without these
 definitions, `#if LLVM_ENABLE_ABI_BREAKING_CHECKS` silently evaluates to 0
 (correct behavior, but produces `-Wundef` warnings).
+
+## Demangler and newer libc++
+
+libc++ 23 no longer makes `std::terminate` and `std::is_pod` visible
+through the headers the demangler includes, so the demangler includes
+`<exception>` and `<type_traits>`, and spells out the deprecated
+`std::is_pod` as `std::is_trivial` and `std::is_standard_layout`.
+Patch: `patches/demangle-libcxx23.patch`.
