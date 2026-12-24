@@ -1568,6 +1568,66 @@ CallResult<bool> JSObject::hasNamedOrIndexed(
   return hasNamed(selfHandle, runtime, name);
 }
 
+/// CanonicalNumericIndexString (ES2026 7.1.21), applied to the property key
+/// \p key, which is a primitive.
+/// \return the numeric index, or None if \p key is not a canonical numeric
+///   string.
+static CallResult<OptValue<double>> canonicalNumericIndex(
+    Runtime &runtime,
+    Handle<> key) {
+  // ToPropertyKey turns a number into its canonical string, whose numeric
+  // index is the number itself, except that -0 becomes "0".
+  if (key->isNumber())
+    return OptValue<double>(key->getNumber() + 0.0);
+  if (key->isBigInt()) {
+    struct : public Locals {
+      PinnedValue<> str;
+    } lv;
+    LocalsRAII lraii(runtime, &lv);
+    CallResult<PseudoHandle<StringPrimitive>> strRes =
+        toString_RJS(runtime, key);
+    if (LLVM_UNLIKELY(strRes == ExecutionStatus::EXCEPTION))
+      return ExecutionStatus::EXCEPTION;
+    lv.str = HermesValue::encodeStringValue(strRes->get());
+    return canonicalNumericIndex(runtime, lv.str);
+  }
+  if (!key->isString())
+    return OptValue<double>(llvh::None);
+  StringPrimitive *str = key->getString();
+  // A canonical numeric string is the output of Number::toString.
+  if (str->getStringLength() >= NUMBER_TO_STRING_BUF_SIZE)
+    return OptValue<double>(llvh::None);
+  char ascii[NUMBER_TO_STRING_BUF_SIZE];
+  uint32_t len = str->getStringLength();
+  for (uint32_t i = 0; i < len; ++i) {
+    char16_t ch = str->at(i);
+    if (ch > 127)
+      return OptValue<double>(llvh::None);
+    ascii[i] = (char)ch;
+  }
+  llvh::StringRef ref(ascii, len);
+  if (ref == "-0")
+    return OptValue<double>(-0.0);
+  CallResult<HermesValue> numRes = toNumber_RJS(runtime, key);
+  if (LLVM_UNLIKELY(numRes == ExecutionStatus::EXCEPTION))
+    return ExecutionStatus::EXCEPTION;
+  double num = numRes->getNumber();
+  char buf[NUMBER_TO_STRING_BUF_SIZE];
+  if (numberToString(num, buf, sizeof(buf)) != ref)
+    return OptValue<double>(llvh::None);
+  return OptValue<double>(num);
+}
+
+/// The spec's IsValidIntegerIndex for TypedArrays.
+static bool
+isValidIntegerIndex(JSTypedArrayBase *ta, Runtime &runtime, double index) {
+  if (!ta->attached(runtime))
+    return false;
+  if (std::trunc(index) != index || (index == 0 && std::signbit(index)))
+    return false;
+  return index >= 0 && index < ta->getLength();
+}
+
 CallResult<bool> JSObject::hasComputed(
     Handle<JSObject> selfHandle,
     Runtime &runtime,
@@ -1590,6 +1650,7 @@ CallResult<bool> JSObject::hasComputed(
     PinnedValue<> key;
     PinnedValue<SymbolID> descSym;
     PinnedValue<JSObject> propObj;
+    PinnedValue<JSTypedArrayBase> typedArray;
   } lv;
   LocalsRAII lraii(runtime, &lv);
   auto converted = toPropertyKeyIfObject(runtime, nameValHandle);
@@ -1604,8 +1665,27 @@ CallResult<bool> JSObject::hasComputed(
       ExecutionStatus::EXCEPTION) {
     return ExecutionStatus::EXCEPTION;
   }
+  // A valid index of a TypedArray would have been found as its own property,
+  // so a miss is the right answer even for a canonical numeric key.
   if (!propObj) {
     return false;
+  }
+  // A TypedArray's [[HasProperty]] answers for a canonical numeric key
+  // itself, without consulting its own properties or its prototype. Look for
+  // one up to the object the lookup found the property on.
+  for (JSObject *obj = *selfHandle;; obj = obj->getParent(runtime)) {
+    if (auto *ta = dyn_vmcast<JSTypedArrayBase>(obj)) {
+      lv.typedArray = ta;
+      CallResult<OptValue<double>> indexRes =
+          canonicalNumericIndex(runtime, lv.key);
+      if (LLVM_UNLIKELY(indexRes == ExecutionStatus::EXCEPTION))
+        return ExecutionStatus::EXCEPTION;
+      if (indexRes->hasValue())
+        return isValidIntegerIndex(*lv.typedArray, runtime, **indexRes);
+      break;
+    }
+    if (obj == *propObj || obj->isProxyObject(runtime))
+      break;
   }
   if (LLVM_UNLIKELY(desc.flags.proxyObject)) {
     CallResult<PseudoHandle<>> key = toPropertyKey(runtime, lv.key);
