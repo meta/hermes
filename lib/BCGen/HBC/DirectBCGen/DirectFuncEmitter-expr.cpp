@@ -1905,6 +1905,22 @@ void DirectFuncEmitter::releaseLRef(const DirectLRef &lref) {
   }
 }
 
+uint32_t DirectFuncEmitter::directStoreLocalReg(const sema::Decl *decl) {
+  auto it = declStorage_.find(decl);
+  if (it == declStorage_.end() ||
+      it->second.kind != DeclStorage::Kind::LocalReg ||
+      sema::Decl::getKindConstness(decl->kind) !=
+          sema::Decl::Constness::Never) {
+    return kInvalidReg;
+  }
+  if (declObeysTDZ(decl)) {
+    auto tdzIt = curTdzState_.find(packPhysicalBindingID(it->second));
+    if (tdzIt == curTdzState_.end() || tdzIt->second != TdzState::DefInit)
+      return kInvalidReg;
+  }
+  return it->second.index;
+}
+
 ExprVal DirectFuncEmitter::genAssignmentExpr(
     ESTree::AssignmentExpressionNode *ae,
     uint32_t dstReg) {
@@ -1940,31 +1956,18 @@ ExprVal DirectFuncEmitter::genAssignmentExpr(
       assert(decl && "assignment LHS identifier must have resolved Decl");
       Identifier nameHint = Identifier::getFromPointer(id->_name);
 
-      auto it = declStorage_.find(decl);
-      if (it != declStorage_.end() &&
-          it->second.kind == DeclStorage::Kind::LocalReg &&
-          sema::Decl::getKindConstness(decl->kind) ==
-              sema::Decl::Constness::Never) {
-        bool tdzReady = true;
-        if (declObeysTDZ(decl)) {
-          auto tdzIt = curTdzState_.find(packPhysicalBindingID(it->second));
-          tdzReady =
-              (tdzIt != curTdzState_.end() &&
-               tdzIt->second == TdzState::DefInit);
+      const uint32_t localReg = directStoreLocalReg(decl);
+      if (localReg != kInvalidReg) {
+        ExprVal rhsVal = genExpr(ae->_right, localReg, nameHint);
+        if (rhsVal.kind != ExprVal::Kind::Reg || rhsVal.reg != localReg) {
+          emitMaterializeInto(rhsVal, localReg);
+          releaseVal(rhsVal);
         }
-        if (tdzReady) {
-          uint32_t localReg = it->second.index;
-          ExprVal rhsVal = genExpr(ae->_right, localReg, nameHint);
-          if (rhsVal.kind != ExprVal::Kind::Reg || rhsVal.reg != localReg) {
-            emitMaterializeInto(rhsVal, localReg);
-            releaseVal(rhsVal);
-          }
-          if (dstReg != kNoReg && dstReg != localReg) {
-            emitMov(dstReg, localReg);
-            return ExprVal::makeReg(dstReg, /* isTemp */ false);
-          }
-          return ExprVal::makeReg(localReg, /* isTemp */ false);
+        if (dstReg != kNoReg && dstReg != localReg) {
+          emitMov(dstReg, localReg);
+          return ExprVal::makeReg(dstReg, /* isTemp */ false);
         }
+        return ExprVal::makeReg(localReg, /* isTemp */ false);
       }
     }
 
@@ -2049,8 +2052,17 @@ ExprVal DirectFuncEmitter::genAssignmentExpr(
   bool rhsIsTemp = false;
   uint32_t rhsReg = materializeToReg(rhsVal, rhsIsTemp);
 
-  const bool useTempRes = (dstReg == kNoReg || isUserLocalReg(dstReg));
-  uint32_t resReg = useTempRes ? allocTemp() : dstReg;
+  // A register local that is already initialized takes the result directly:
+  // the operator reads its operands before writing, and a throwing operator
+  // leaves the register unchanged.
+  const uint32_t localReg = lref.kind == DirectLRef::Kind::Ident
+      ? directStoreLocalReg(lref.decl)
+      : kInvalidReg;
+  const bool useTempRes =
+      localReg == kInvalidReg && (dstReg == kNoReg || isUserLocalReg(dstReg));
+  uint32_t resReg = localReg != kInvalidReg ? localReg
+      : useTempRes                          ? allocTemp()
+                                            : dstReg;
   emitBinaryOp(compoundAssignToBinaryOp(opStr), resReg, oldReg, rhsReg);
 
   if (rhsIsTemp)
@@ -2058,11 +2070,13 @@ ExprVal DirectFuncEmitter::genAssignmentExpr(
   if (oldIsTemp)
     freeTemp(oldReg);
 
-  storeLRef(lref, resReg, /* isDeclInit */ false);
+  if (localReg == kInvalidReg)
+    storeLRef(lref, resReg, /* isDeclInit */ false);
   releaseLRef(lref);
   if (dstReg != kNoReg && resReg != dstReg) {
     emitMov(dstReg, resReg);
-    freeTemp(resReg);
+    if (useTempRes)
+      freeTemp(resReg);
     return ExprVal::makeReg(dstReg, /* isTemp */ false);
   }
   return ExprVal::makeReg(resReg, useTempRes);
@@ -2080,24 +2094,9 @@ ExprVal DirectFuncEmitter::genUpdateExpr(
   // Fast path when updating a mutable, TDZ-ready same-function LocalReg
   // directly: emit Inc/Dec straight into localReg without a redundant temp +
   // Mov (and when resultUnused is true, postfix behaves identically to prefix).
-  uint32_t directLocalReg = kInvalidReg;
-  if (lref.kind == DirectLRef::Kind::Ident) {
-    auto it = declStorage_.find(lref.decl);
-    if (it != declStorage_.end() &&
-        it->second.kind == DeclStorage::Kind::LocalReg &&
-        sema::Decl::getKindConstness(lref.decl->kind) ==
-            sema::Decl::Constness::Never) {
-      bool tdzReady = true;
-      if (declObeysTDZ(lref.decl)) {
-        auto tdzIt = curTdzState_.find(packPhysicalBindingID(it->second));
-        tdzReady =
-            (tdzIt != curTdzState_.end() && tdzIt->second == TdzState::DefInit);
-      }
-      if (tdzReady) {
-        directLocalReg = it->second.index;
-      }
-    }
-  }
+  const uint32_t directLocalReg = lref.kind == DirectLRef::Kind::Ident
+      ? directStoreLocalReg(lref.decl)
+      : kInvalidReg;
 
   if (directLocalReg != kInvalidReg) {
     if (isPrefix || resultUnused) {

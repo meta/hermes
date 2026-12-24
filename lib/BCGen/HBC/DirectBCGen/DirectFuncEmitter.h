@@ -1283,6 +1283,11 @@ class DirectFuncEmitter {
     return reg != kInvalidReg && reg >= localStart_ && reg < fixedLocalEnd_;
   }
 
+  /// \return the register of \p decl if it is a mutable local held in a
+  /// register and already initialized, so that storing to it is a plain write
+  /// of the register; kInvalidReg otherwise.
+  uint32_t directStoreLocalReg(const sema::Decl *decl);
+
   /// \return true if \c GetGlobalObject may allocate a new short prologue reg.
   bool canAllocGlobalObjCacheReg() const {
     return wideMode_ ? (widePrologueNext_ < widePrologueLimit_)
