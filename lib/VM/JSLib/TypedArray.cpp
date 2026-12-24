@@ -836,6 +836,10 @@ CallResult<HermesValue> typedArrayPrototypeSetTypedArray(
         "and the offset cannot be greater than the length "
         "of this TypedArray");
   }
+  if (isBigIntTypedArrayKind(self->getKind()) !=
+      isBigIntTypedArrayKind(src->getKind())) {
+    return runtime.raiseTypeError("Cannot mix BigInt and other types");
+  }
   // Since `src` is immutable, put the rest of the function into a continuation
   // to be called with a different `src` parameter.
   if (self->getBuffer(runtime)->getDataBlock() !=
