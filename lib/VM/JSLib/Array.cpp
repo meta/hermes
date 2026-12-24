@@ -3064,9 +3064,11 @@ CallResult<HermesValue> arrayPrototypeSplice(void *, Runtime &runtime) {
 
     // Use i here to refer to (k-1) in the spec, and reindex the loop.
     double i = len - 1;
+    // Cannot underflow, since itemCount < actualDeleteCount <= len.
+    uint64_t newLen = len - actualDeleteCount + itemCount;
 
     // Delete the remaining elements from the right that we didn't copy into.
-    while (i > (len - actualDeleteCount + itemCount - 1)) {
+    while (i >= newLen) {
       lv.i = HermesValue::encodeTrustedNumberValue(i);
       if (LLVM_UNLIKELY(
               JSObject::deleteComputed(
