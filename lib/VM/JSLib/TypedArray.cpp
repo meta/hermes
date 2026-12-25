@@ -1338,9 +1338,12 @@ typedArrayPrototypeJoin(void *, Runtime &runtime, NativeArgs args) {
         runtime.getPredefinedString(Predefined::emptyString));
   }
 
-  if (len > std::numeric_limits<uint32_t>::max() ||
-      sep->getStringLength() >
-          (double)StringPrimitive::MAX_STRING_LENGTH / len) {
+  static_assert(
+      std::numeric_limits<decltype(len)>::max() <=
+          std::numeric_limits<uint32_t>::max(),
+      "The overflow check below assumes len fits in uint32_t");
+  if (sep->getStringLength() >
+      (double)StringPrimitive::MAX_STRING_LENGTH / len) {
     // Check for overflow.
     return runtime.raiseRangeError(
         "String.prototype.repeat result exceeds limit");
