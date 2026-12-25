@@ -53,6 +53,7 @@ Hermes provides broad support for ECMAScript features, including:
     *   `Symbol.prototype.description` (ES2019)
     *   `WeakRef` and `FinalizationRegistry` (ES2021). `WeakRef`, `WeakMap` and `WeakSet` also accept symbols as targets (ES2023).
     *   `Object.hasOwn` (ES2022), `Array.prototype.at` / `findLast` (ES2022), `Array.prototype.toSorted` / `toReversed` / `with` / `toSpliced` (ES2023)
+    *   `TypedArray.prototype.toSorted` / `toReversed` / `with` (ES2023)
     *   `String.prototype.isWellFormed` / `toWellFormed` (ES2024)
     *   Iterator Helpers (ES2025): `Iterator` with `map`, `filter`, `take`, `drop`, `flatMap`, `reduce`, `toArray`, `forEach`, `some`, `every`, `find`, plus `Iterator.from` and `Iterator.concat`
     *   Array grouping (ES2024): `Object.groupBy` and `Map.groupBy`
