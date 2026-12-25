@@ -764,6 +764,50 @@ void typedArraySortDirect(
   }
 }
 
+/// Sort the BigInt64Array or BigUint64Array \p self using \p compareFn.
+/// Encoding a 64-bit element into a HermesValue allocates a BigIntPrimitive,
+/// so doing it for every compareFn call would be very expensive. Instead, the
+/// elements are copied to an ArrayStorage once, sorted there, and written back.
+/// \p self is left unmodified if compareFn detaches its buffer.
+ExecutionStatus sortBigIntTypedArray(
+    Runtime &runtime,
+    Handle<JSTypedArrayBase> self,
+    Handle<Callable> compareFn) {
+  assert(
+      isBigIntTypedArrayKind(self->getKind()) &&
+      "only BigInt typed arrays need an ArrayStorage");
+  struct : public Locals {
+    PinnedValue<ArrayStorage> arrStorage;
+    PinnedValue<> value;
+  } lv;
+  LocalsRAII lraii(runtime, &lv);
+
+  const JSTypedArrayBase::size_type len = self->getLength();
+  auto itemsRes = ArrayStorage::create(runtime, len, 0);
+  if (LLVM_UNLIKELY(itemsRes == ExecutionStatus::EXCEPTION)) {
+    return ExecutionStatus::EXCEPTION;
+  }
+  lv.arrStorage.castAndSetHermesValue<ArrayStorage>(*itemsRes);
+
+  // ES16 23.1.3.30.1 SortIndexedProperties, we need to copy the values into
+  // an internal list.
+  for (JSTypedArrayBase::size_type i = 0; i < len; ++i) {
+    lv.value = JSTypedArrayBase::polyReadMayAlloc(self.get(), runtime, i);
+    lv.arrStorage->pushWithinCapacity(runtime, *lv.value);
+  }
+  TypedArraySortModel sm(runtime, lv.arrStorage, compareFn);
+  if (LLVM_UNLIKELY(quickSort(&sm, 0, len) == ExecutionStatus::EXCEPTION))
+    return ExecutionStatus::EXCEPTION;
+
+  if (self->attached(runtime)) {
+    for (JSTypedArrayBase::size_type i = 0; i < len; ++i) {
+      HermesValue value = lv.arrStorage->at(i);
+      JSTypedArrayBase::polyWriteNoAlloc(*self, runtime, i, value);
+    }
+  }
+  return ExecutionStatus::RETURNED;
+}
+
 } // namespace
 
 // ES7 22.2.3.23.1
@@ -2058,40 +2102,12 @@ CallResult<HermesValue> typedArrayPrototypeSort(void *, Runtime &runtime) {
   const JSTypedArrayBase::size_type len = self->getLength();
 
   if (compareFn) {
-    // If this array is BigUint64 or BigInt64 typed array, we copy the source
-    // to an ArrayStorage. Otherwise, we copy the source to another TypedArray.
-    // The reason is that to encode BigUint64/BigInt64 value into a HermesValue,
-    // we need to allocate BigIntPrimitive for every compareFn call, which would
-    // be very expensive.
-    if (self->getKind() == CellKind::BigUint64ArrayKind ||
-        self->getKind() == CellKind::BigInt64ArrayKind) {
-      struct : public Locals {
-        PinnedValue<ArrayStorage> arrStorage;
-        PinnedValue<> value;
-      } lv;
-      LocalsRAII lraii(runtime, &lv);
-
-      auto itemsRes = ArrayStorage::create(runtime, len, 0);
-      if (LLVM_UNLIKELY(itemsRes == ExecutionStatus::EXCEPTION)) {
+    // Sort a copy of the elements, since compareFn can observe and modify self.
+    if (isBigIntTypedArrayKind(self->getKind())) {
+      if (LLVM_UNLIKELY(
+              sortBigIntTypedArray(runtime, self, compareFn) ==
+              ExecutionStatus::EXCEPTION)) {
         return ExecutionStatus::EXCEPTION;
-      }
-      lv.arrStorage.castAndSetHermesValue<ArrayStorage>(*itemsRes);
-
-      // ES16 23.1.3.30.1 SortIndexedProperties, we need to copy the values into
-      // an internal list.
-      for (JSTypedArrayBase::size_type i = 0; i < len; ++i) {
-        lv.value = JSTypedArrayBase::polyReadMayAlloc(self.get(), runtime, i);
-        lv.arrStorage->pushWithinCapacity(runtime, *lv.value);
-      }
-      TypedArraySortModel sm(runtime, lv.arrStorage, compareFn);
-      if (LLVM_UNLIKELY(quickSort(&sm, 0, len) == ExecutionStatus::EXCEPTION))
-        return ExecutionStatus::EXCEPTION;
-
-      if (self->attached(runtime)) {
-        for (JSTypedArrayBase::size_type i = 0; i < len; ++i) {
-          HermesValue value = lv.arrStorage->at(i);
-          JSTypedArrayBase::polyWriteNoAlloc(*self, runtime, i, value);
-        }
       }
     } else {
       struct : public Locals {
