@@ -1351,9 +1351,10 @@ bool TypeInferenceImpl::runOnFunctionsAndVars(
 /// together by type inference.
 using Partition = std::pair<std::vector<Function *>, std::vector<Variable *>>;
 
-/// Partition the functions in \p M into groups such that each group contains
-/// all functions and variables that have usages within the same group, and no
-/// usages outside the group.
+/// Partition the functions in \p M into groups such that no type information
+/// flows between groups. Each group contains all functions and variables that
+/// have usages within the same group. The only usage allowed outside the group
+/// is creating a closure of the function, which does not carry types.
 static std::vector<Partition> partitionFunctionsAndVars(Module *M) {
   // EquivalenceClasses basically implements union-find (disjoint-set).
   // This is convenient for finding all the functions use each other, as well as
@@ -1367,9 +1368,14 @@ static std::vector<Partition> partitionFunctionsAndVars(Module *M) {
     // NOTE: unionSets automatically inserts both arguments if they don't exist
     // before unioning.
 
-    // Include any users of the function, to account for known callsites
-    // as well as closure creation.
+    // Include any users of the function, to account for known callsites.
+    // Skip closure creation: the type of the closure depends only on the
+    // declaration of F, not on anything inferred here. Bundles create every
+    // module in the global function, so including it would put the whole
+    // bundle in one group and iterate all of it until convergence.
     for (const Instruction *user : F.getUsers()) {
+      if (llvh::isa<BaseCreateCallableInst>(user))
+        continue;
       groups.unionSets(&F, user->getFunction());
     }
   }
