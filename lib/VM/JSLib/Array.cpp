@@ -3434,8 +3434,56 @@ CallResult<HermesValue> arrayPrototypePop(void *, Runtime &runtime) {
   return lv.element.get();
 }
 
+/// Fast path for Array.prototype.shift() when the array is a normal array.
+/// \param arr the array to remove the first element from.
+/// \param len the length of \p arr (before removing the element).
+/// \pre \p arr passes arrayFastPathCheck with classJSArray and length \p len.
+static CallResult<HermesValue> arrayPrototypeShiftFastPath(
+    Runtime &runtime,
+    Handle<JSArray> arr,
+    uint32_t len) {
+  if (len == 0) {
+    return HermesValue::encodeUndefinedValue();
+  }
+
+  struct : Locals {
+    PinnedValue<JSArray::StorageType> storage;
+  } lv;
+  LocalsRAII lraii{runtime, &lv};
+
+  // May allocate, so encode before NoAllocScope.
+  auto newLen = SmallHermesValue::encodeNumberValue(len - 1, runtime);
+
+  NoAllocScope noAlloc{runtime};
+  lv.storage = arr->getIndexedStorageUnsafe(runtime);
+  assert(lv.storage->size() == len && "storage must end at the length");
+  SmallHermesValue first = lv.storage->at(0);
+  // Move the other elements, holes included, one slot to the left.
+  // Shrinking happens in place, so it cannot fail or replace the storage.
+  auto res = JSArray::StorageType::resizeLeft(lv.storage, runtime, len - 1);
+  assert(res == ExecutionStatus::RETURNED && "shrinking cannot fail");
+  (void)res;
+  arr->setElemCountUnsafe(len - 1);
+  // The fast path check ensured that the length is not read-only.
+  JSArray::putLengthUnsafe(*arr, runtime, newLen);
+
+  // The fast path check ensured that there are no index-like properties in any
+  // parents, so a hole reads as undefined.
+  return first.isEmpty() ? HermesValue::encodeUndefinedValue()
+                         : first.unboxToHV(runtime);
+}
+
 CallResult<HermesValue> arrayPrototypeShift(void *, Runtime &runtime) {
   NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
+
+  if (LLVM_LIKELY(vmisa<JSArray>(args.getThisArg()))) {
+    auto arr = args.vmcastThis<JSArray>();
+    uint32_t len = JSArray::getLength(*arr, runtime);
+    if (arrayFastPathCheck(runtime, arr, runtime.classJSArray, len)) {
+      return arrayPrototypeShiftFastPath(runtime, arr, len);
+    }
+  }
+
   struct : Locals {
     PinnedValue<JSObject> O;
     PinnedValue<> lenProp;
@@ -3489,7 +3537,6 @@ CallResult<HermesValue> arrayPrototypeShift(void *, Runtime &runtime) {
   lv.from = HermesValue::encodeTrustedNumberValue(1);
 
   // Move every element to the left one slot.
-  // TODO: Add a fast path for actual arrays.
   while (lv.from->getDouble() < len) {
     // Moving an element from "from" to "from - 1".
     lv.to = HermesValue::encodeTrustedNumberValue(lv.from->getDouble() - 1);
@@ -3814,8 +3861,75 @@ indexOfHelper(Runtime &runtime, NativeArgs args, const bool reverse) {
   return HermesValue::encodeTrustedNumberValue(-1);
 }
 
+/// Fast path for Array.prototype.unshift() when the array is a normal array.
+/// \param arr the array to insert the arguments into.
+/// \param len the length of \p arr (before inserting).
+/// \param args the original NativeArgs to unshift().
+/// \pre \p arr passes arrayFastPathCheck with classJSArray and length \p len.
+/// \pre \p len plus the number of arguments is less than UINT32_MAX.
+static CallResult<HermesValue> arrayPrototypeUnshiftFastPath(
+    Runtime &runtime,
+    Handle<JSArray> arr,
+    uint32_t len,
+    const NativeArgs &args) {
+  uint32_t argCount = args.getArgCount();
+  if (argCount == 0) {
+    return HermesValue::encodeTrustedNumberValue(len);
+  }
+  // Inserting into an empty array, which may have no storage, is the same as
+  // appending to it.
+  if (len == 0) {
+    return arrayPrototypePushFastPath(runtime, arr, len, args);
+  }
+
+  struct : Locals {
+    PinnedValue<JSArray::StorageType> storage;
+  } lv;
+  LocalsRAII lraii{runtime, &lv};
+
+  assert(
+      UINT32_MAX - len > argCount &&
+      "integer overflow checked before calling fast path");
+  uint32_t finalLen = len + argCount;
+
+  // Move the elements, holes included, argCount slots to the right. If the
+  // storage cannot grow, this throws before anything has changed.
+  lv.storage = arr->getIndexedStorageUnsafe(runtime);
+  assert(lv.storage->size() == len && "storage must end at the length");
+  if (LLVM_UNLIKELY(
+          JSArray::StorageType::resizeLeft(lv.storage, runtime, finalLen) ==
+          ExecutionStatus::EXCEPTION)) {
+    return ExecutionStatus::EXCEPTION;
+  }
+  arr->setIndexedStorage(runtime, lv.storage.get(), runtime.getHeap());
+  arr->setElemCountUnsafe(finalLen);
+
+  for (uint32_t i = 0; i < argCount; ++i) {
+    // Perform potential allocation before dereferencing arr.
+    SmallHermesValue shv =
+        SmallHermesValue::encodeHermesValue(args.getArg(i), runtime);
+    JSArray::unsafeSetExistingElementAt(*arr, runtime, i, shv);
+  }
+
+  auto newLen = SmallHermesValue::encodeNumberValue(finalLen, runtime);
+  // The fast path check ensured that the length is not read-only.
+  JSArray::putLengthUnsafe(*arr, runtime, newLen);
+
+  return HermesValue::encodeTrustedNumberValue(finalLen);
+}
+
 CallResult<HermesValue> arrayPrototypeUnshift(void *, Runtime &runtime) {
   NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
+
+  if (LLVM_LIKELY(vmisa<JSArray>(args.getThisArg()))) {
+    auto arr = args.vmcastThis<JSArray>();
+    uint32_t len = JSArray::getLength(*arr, runtime);
+    if (LLVM_LIKELY(len < UINT32_MAX - args.getArgCount()) &&
+        arrayFastPathCheck(runtime, arr, runtime.classJSArray, len)) {
+      return arrayPrototypeUnshiftFastPath(runtime, arr, len, args);
+    }
+  }
+
   struct : Locals {
     PinnedValue<JSObject> O;
     PinnedValue<> lenProp;
@@ -3860,7 +3974,6 @@ CallResult<HermesValue> arrayPrototypeUnshift(void *, Runtime &runtime) {
     uint64_t j = 0;
 
     // Move elements to the right by argCount to account for the new elements.
-    // TODO: Add a fast path for actual arrays.
     while (k > 0) {
       lv.from = HermesValue::encodeTrustedNumberValue(k - 1);
       lv.to = HermesValue::encodeTrustedNumberValue(k + argCount - 1);
