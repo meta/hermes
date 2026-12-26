@@ -24,10 +24,17 @@
 /// instead of starting with types that are too loose prior to the pass and not
 /// be able to narrow them properly.
 /// 3. Infer the type of every instruction, function, and variable in the group.
-/// Iterate until no more changes are made.
+/// Iterate until no more changes are made. This always ends, because the types
+/// of phis, variables, stack slots, parameters and return types only grow
+/// during the iteration (see TypeInferenceImpl::growTy).
+/// A cast, narrow or TDZ check that no value of its operand's type can pass has
+/// no type to infer. It waits, since the type of its operand may still grow.
+/// When nothing else changes any more, it gets its type from before the pass
+/// (see TypeInferenceImpl::waitingChecks_).
 ///
-/// The pass never widens types of any value, because it intersects the result
-/// types with the types prior to the pass before setting them.
+/// The pass never widens the type of any value except a phi, because it
+/// intersects the result types with the types prior to the pass before setting
+/// them.
 //===----------------------------------------------------------------------===//
 
 #define DEBUG_TYPE "typeinference"
@@ -302,8 +309,9 @@ static Type inferBinaryInst(TypeContext &tc, BinaryOperatorInst *BOI) {
 /// is run from first principles on each of the instructions.
 ///
 /// Each of the "inferXXXInst" functions returns a Type.
-/// The only instructions which are allowed to return NoType from their infer
-/// implementations are those instructions which have no output.
+/// An instruction that has an output is allowed to return NoType from its infer
+/// implementation only while a type that it depends on is not known yet, or if
+/// it is one of the checks described at \c waitingChecks_.
 /// Each of these infer functions for Instructions do NOT themselves have to
 /// check if the newly inferred type is _different_ - that will be done
 /// by the dispatch function. However, other infer functions that are called
@@ -317,13 +325,29 @@ class TypeInferenceImpl {
   Module *M_;
 
   /// Map from various values to their types prior to the pass.
-  /// Store types for Instruction, Parameter, Variable.
+  /// Store types for Instruction (except LoadFrameInst and LoadStackInst),
+  /// Parameter, Variable.
   /// Store return type for Function.
   llvh::DenseMap<Value *, Type> prePassTypes_{};
 
   /// IR type context for the module being analyzed. Bound to M_ at
   /// construction.
   TypeContext &typeCtx_;
+
+  /// The checks that cannot succeed according to the types inferred so far, as
+  /// found by the current sweep. A "check" is a CheckedTypeCastInst, a
+  /// UnionNarrowTrustedInst or a ThrowIfInst. It cannot succeed if no value of
+  /// its operand's type passes it, or if the type that the check had before the
+  /// pass contains none of those that do. A check in this list has no type, as
+  /// if its operand had none, because the type of the operand can still grow.
+  llvh::SmallVector<Instruction *, 8> waitingChecks_{};
+
+  /// The checks that were still waiting when no type changed any more. They
+  /// never succeed, so their result never exists. NoType would say so, but then
+  /// the verifier and every user of a value would have to accept NoType
+  /// (T134361858). Any other type is right as well. These checks keep the one
+  /// from before the pass, because every use of the result was valid with it.
+  llvh::SmallPtrSet<Value *, 8> impossibleChecks_{};
 
  public:
   explicit TypeInferenceImpl(Module *M)
@@ -334,6 +358,35 @@ class TypeInferenceImpl {
   bool runOnModule();
 
  private:
+  /// Decide whether the type of a phi, variable, stack slot, parameter or
+  /// return type changes. A type can depend on itself only through one of these
+  /// five, and their types only grow while types are inferred. That makes the
+  /// inference loop end: each is a union of leaf types that exist when the pass
+  /// starts, and all other types follow from these.
+  /// To grow is to get a new value. A different id is not enough, because equal
+  /// types can have different ids.
+  /// \return \p newTy if it has a value that \p oldTy lacks, else \p oldTy.
+  Type growTy(Type oldTy, Type newTy) const {
+    return newTy == oldTy || typeCtx_.isSubsetOf(newTy, oldTy) ? oldTy : newTy;
+  }
+
+  /// Infer the type of \p inst, one of the checks described at waitingChecks_.
+  /// \param passingTy a type that contains the values of its operand that can
+  ///   pass it, and no others that are in the type it had before the pass.
+  /// \return the type of the result. If it is NoType, \p inst is added to
+  ///   waitingChecks_.
+  Type inferCheck(Instruction *inst, Type passingTy) {
+    auto it = prePassTypes_.find(inst);
+    assert(it != prePassTypes_.end() && "Missing pre-pass type.");
+    Type prePassTy = it->second;
+    if (LLVM_UNLIKELY(impossibleChecks_.count(inst)))
+      return prePassTy;
+    Type resultTy = typeCtx_.intersectTy(prePassTy, passingTy);
+    if (LLVM_UNLIKELY(resultTy.isNoType()))
+      waitingChecks_.push_back(inst);
+    return resultTy;
+  }
+
   /// Run type inference on an instruction.
   /// This just does a case-based dispatch.
   /// \return true when another iteration will be required to fully infer the
@@ -388,9 +441,16 @@ class TypeInferenceImpl {
         llvm_unreachable("Invalid kind");
     }
 
+    // The current type is within the pre-pass type, so there is nothing to do
+    // if it was inferred again.
+    if (inferredTy == originalTy)
+      return false;
+
     // Only return true if the type actually changed.
     inst->setType(inferredTy);
     checkAndSetPrePassType(inst);
+    if (llvh::isa<AllocStackInst>(inst))
+      inst->setType(growTy(originalTy, inst->getType()));
     inferredTy = inst->getType();
     bool changed = inferredTy != originalTy;
 
@@ -422,13 +482,14 @@ class TypeInferenceImpl {
 
     Type originalTy = inst->getType();
 
-    Type newTy = Type::createNoType();
+    Type newTy = originalTy;
 
     // Union all possible incoming values into this phi:
     for (auto *input : values) {
       newTy = typeCtx_.unionTy(input->getType(), newTy);
     }
 
+    newTy = growTy(originalTy, newTy);
     inst->setType(newTy);
     return newTy != originalTy;
   }
@@ -684,17 +745,10 @@ class TypeInferenceImpl {
     Type type = inst->getCheckedValue()->getType();
     assert(!type.isNoType() && "input to throwIfEmpty cannot be NoType");
 
-    if (LLVM_UNLIKELY(type.isEmptyType() || type.isUninitType())) {
-      // We remove "Empty" and "Uninit" from the possible types of inst,
-      // which would result in a "NoType" (i.e. TDZ is always going to throw),
-      // so instead we use the last "valid" type we know about.
-      // While this might seem "hacky", it eliminates a lot of complexity that
-      // would result from having to deal with unreachable code expressed via
-      // the type system (T134361858).
-      return inst->getSavedResultType();
-    }
-
-    return typeCtx_.subtractTy(type, Type::createEmpty());
+    // The invalid types do not have to be subtracted here. The pre-pass type,
+    // with which inferCheck() intersects this one, never contains them (see
+    // Verifier::visitThrowIfInst()).
+    return inferCheck(inst, type);
   }
   Type inferThrowIfThisInitializedInst(ThrowIfThisInitializedInst *inst) {
     return Type::createNoType();
@@ -962,35 +1016,19 @@ class TypeInferenceImpl {
     hermes_fatal("typed instruction");
   }
   Type inferUnionNarrowTrustedInst(UnionNarrowTrustedInst *inst) {
-    auto res = typeCtx_.intersectTy(
-        inst->getSavedResultType(), inst->getSingleOperand()->getType());
-
-    // It may be possible that the input value would be proven to always be
-    // empty and this code is unreachable. Similarly to ThrowIf, in that
-    // case we simply return something to avoid breaking invariants.
-    if (LLVM_UNLIKELY(res.isNoType())) {
-      return inst->getSavedResultType();
-    }
-    return res;
+    return inferCheck(
+        inst,
+        typeCtx_.intersectTy(
+            inst->getSavedResultType(), inst->getSingleOperand()->getType()));
   }
   Type inferCheckedTypeCastInst(CheckedTypeCastInst *inst) {
     Type inputType = inst->getCheckedValue()->getType();
     assert(
         !inputType.isNoType() && "input to CheckedTypeCast cannot be NoType");
 
-    Type resultType =
-        typeCtx_.intersectTy(inst->getSpecifiedType()->getData(), inputType);
-
-    if (LLVM_UNLIKELY(resultType.isNoType())) {
-      // Some checked casts can be proven at compile time to always throw. In
-      // that case, the result type of CheckedTypeCastInst would theoretically
-      // need to be something that represents an "unreachable" type. Handling
-      // this "unreachable" type everywhere would require a lot of complexity.
-      // Instead, when we get to that point, we simply return the known type.
-      return inst->getSpecifiedType()->getData();
-    }
-
-    return resultType;
+    return inferCheck(
+        inst,
+        typeCtx_.intersectTy(inst->getSpecifiedType()->getData(), inputType));
   }
   Type inferLIRDeadValueInst(LIRDeadValueInst *inst) {
     return inst->getSavedResultType();
@@ -1054,6 +1092,7 @@ class TypeInferenceImpl {
 
       P->setType(paramTy);
       checkAndSetPrePassType(P);
+      P->setType(growTy(originalTy, P->getType()));
 
       if (P->getType() != originalTy) {
         LLVM_DEBUG(
@@ -1092,6 +1131,7 @@ class TypeInferenceImpl {
     }
     F->setReturnType(returnTy);
     checkAndSetPrePassType(F);
+    F->setReturnType(growTy(originalTy, F->getReturnType()));
     return F->getReturnType() != originalTy;
   }
 
@@ -1105,6 +1145,7 @@ class TypeInferenceImpl {
     if (T != V->getType()) {
       V->setType(T);
       checkAndSetPrePassType(V);
+      V->setType(growTy(originalTy, V->getType()));
       return V->getType() != originalTy;
     }
     return false;
@@ -1123,10 +1164,19 @@ class TypeInferenceImpl {
           // Don't modify them.
           continue;
         }
+        Type prePassTy = inst->getType();
+        // A load has exactly the type of its variable or stack slot, by id, and
+        // that type is within the same pre-pass type. So the load needs none.
+        if (!llvh::isa<LoadFrameInst>(inst) && !llvh::isa<LoadStackInst>(inst))
+          prePassTypes_.try_emplace(inst, prePassTy);
+        // Clear to the inherent type if possible. It can be wider than the
+        // pre-pass type, which bounds the type inferred below. The wider type
+        // must not be visible in the first sweep, because the types that grow
+        // from it (see growTy) never shrink again.
         llvh::Optional<Type> inherent = inst->getInherentType();
-        prePassTypes_.try_emplace(inst, inst->getType());
-        // Clear to the inherent type if possible.
-        inst->setType(inherent ? *inherent : Type::createNoType());
+        inst->setType(
+            inherent ? typeCtx_.intersectTy(prePassTy, *inherent)
+                     : Type::createNoType());
       }
     }
     // Parameters
@@ -1239,6 +1289,8 @@ bool TypeInferenceImpl::runOnFunctionsAndVars(
       dbgs() << "\nStart Type Inference on " << functions.size()
              << " functions and " << vars.size() << "vars.\n");
 
+  impossibleChecks_.clear();
+
   // Post-order traversal of blocks for each function.
   // Reverse when iterating, so that we visit the blocks in reverse post-order.
   // Precomputed to avoid recomputing it in the inner loop.
@@ -1269,6 +1321,7 @@ bool TypeInferenceImpl::runOnFunctionsAndVars(
     LLVM_DEBUG(dbgs() << "\nStart TypeInference pass:\n");
 
     localChanged = false;
+    waitingChecks_.clear();
 
     // Infer the type of formal parameters, based on knowing the (full) set
     // of call sites from which this function may be invoked.
@@ -1313,6 +1366,19 @@ bool TypeInferenceImpl::runOnFunctionsAndVars(
     if (inferredVarType)
       LLVM_DEBUG(dbgs() << ">> Inferred variable type\n");
     localChanged |= inferredVarType;
+
+    // The standard loop above failed to find any changes, but some checks have
+    // no type yet, so they can never succeed. Give them one, and continue with
+    // the types that depend on them. This must come before the reset step:
+    // that would mark a function that returns the result of such a check as one
+    // that never returns.
+    // All of them get their type at once, even if one depends on the result of
+    // another. Its type is then wider than necessary (dz 01a2ab35-2a26).
+    if (!localChanged && !waitingChecks_.empty()) {
+      LLVM_DEBUG(dbgs() << ">> Resolving checks that cannot succeed\n");
+      impossibleChecks_.insert(waitingChecks_.begin(), waitingChecks_.end());
+      localChanged = true;
+    }
 
     // The standard loop above failed to find any changes.
     // Run the reset step to populate remaining NoTypes.

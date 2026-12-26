@@ -1133,9 +1133,9 @@ class Instruction
 
   /// An "inherent type" is a type that the instruction will _always_ have,
   /// regardless of the operands that it is provided with.
-  /// The inherent type MUST be the tightest type bound that can be placed
-  /// on the result of the instruction - it must not be possible to narrow
-  /// the inherent type through any kind of type inference.
+  /// It MUST be the tightest type for which this holds. For a given instruction
+  /// type inference can still find a smaller one, e.g. a function type for a
+  /// CreateFunctionInst, whose inherent type is object.
   ///
   /// If an Instruction has an inherent type, the constructor should set the
   /// type of the Instruction to the inherent type by calling

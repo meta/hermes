@@ -1805,8 +1805,8 @@ bool Verifier::visitThrowIfInst(const ThrowIfInst &Inst) {
       "ThrowIfInst invalid types set can only contain Empty or Uninit");
 
   // Note: we are not performing a subtraction and equality check here, because
-  // if the invalid types and the input types are proven disjoint after
-  // TypeInference, we deliberately don't return NoType.
+  // if all types of the input are proven to be invalid, TypeInference
+  // deliberately doesn't return NoType.
   AssertIWithMsg(
       Inst,
       typeCtx_.intersectTy(Inst.getType(), invTypes).isNoType(),

@@ -98,4 +98,44 @@ TEST(TypeInferenceTest, CreateClassTakesTypeFromCode) {
       << "class type: " << typeStr(tc, cls->getType());
 }
 
+/// A cast that no value can pass gets its type from before the pass, even if
+/// that is known only after the reset step at the end of inference: here the
+/// operand of the cast is the result of a call that never returns, which has no
+/// type until then.
+TEST(TypeInferenceTest, CastOfResultOfNoReturnFunction) {
+  auto context = std::make_shared<Context>();
+  Module M(context);
+  IRBuilder builder(&M);
+
+  auto *callee = builder.createFunction(
+      "callee", Function::DefinitionKind::ES5Function, true);
+  callee->setReturnType(Type::createString());
+  builder.setInsertionBlock(builder.createBasicBlock(callee));
+  builder.createThrowInst(builder.getLiteralNumber(1));
+
+  auto *caller = builder.createFunction(
+      "caller", Function::DefinitionKind::ES5Function, true);
+  builder.setInsertionBlock(builder.createBasicBlock(caller));
+  auto *call = builder.createCallInst(
+      builder.getLiteralUndefined(),
+      callee,
+      /* calleeIsAlwaysClosure */ true,
+      builder.getEmptySentinel(),
+      builder.getLiteralUndefined(),
+      builder.getLiteralUndefined(),
+      {});
+  auto *cast = builder.createCheckedTypeCastInst(call, Type::createNumber());
+  builder.createReturnInst(cast);
+
+  PassManager PM("TypeInferenceTest");
+  PM.addTypeInference();
+  PM.run(&M);
+
+  TypeContext &tc = M.getTypeContext();
+  ASSERT_EQ(call->getType(), Type::createString())
+      << "call type: " << typeStr(tc, call->getType());
+  EXPECT_EQ(cast->getType(), Type::createNumber())
+      << "cast type: " << typeStr(tc, cast->getType());
+}
+
 } // namespace

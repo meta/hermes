@@ -1726,7 +1726,6 @@ Instruction *ESTreeIRGen::emitLoad(Value *from, bool inhibitThrow) {
           // value with the correct type.
           thr->setType(
               getTypeContext().subtractTy(var->getType(), Type::createEmpty()));
-          thr->updateSavedResultType();
           res = thr;
         } else {
           res = Builder.createUnionNarrowTrustedInst(
@@ -1794,7 +1793,6 @@ void ESTreeIRGen::emitStore(Value *storedValue, Value *ptr, bool declInit) {
             auto thr = Builder.createThrowIfInst(
                 Builder.getLiteralEmpty(), Type::createEmpty());
             thr->setType(Type::createUndefined());
-            thr->updateSavedResultType();
           }
         } else {
           // Must verify whether the variable is initialized.

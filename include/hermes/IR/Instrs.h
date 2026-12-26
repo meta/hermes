@@ -4139,19 +4139,6 @@ class ThrowIfInst : public Instruction {
   ThrowIfInst(const ThrowIfInst &) = delete;
   void operator=(const ThrowIfInst &) = delete;
 
-  /// Record the result type when the instruction was created. The recorded type
-  /// must be correct with respect to the instructions that consume it, which
-  /// is an invariant enforced by IRGen.
-  /// If through optimization we get to a point where the input type is Empty,
-  /// meaning that the TDZ is always going to throw, the result type of
-  /// ThrowIfInst would theoretically need to be something that represents
-  /// an "unreachable" type. Such a type would violate the type requirements of
-  /// all instructions consuming the result of ThrowIf, even though they
-  /// will never execute. Handling this "unreachable" type everywhere would
-  /// require a lot of complexity.
-  /// Instead, when we get to that point, we simply return the recorded type.
-  Type savedResultType_;
-
  public:
   enum { CheckedValueIdx, InvalidTypesIdx };
 
@@ -4163,29 +4150,15 @@ class ThrowIfInst : public Instruction {
       Value *checkedValue,
       LiteralIRType *invalidTypes,
       Type resultType)
-      : Instruction(ValueKind::ThrowIfInstKind),
-        savedResultType_(Type::createAnyType()) {
+      : Instruction(ValueKind::ThrowIfInstKind) {
     pushOperand(checkedValue);
     pushOperand(invalidTypes);
 
     // Result type was computed by the builder, where TypeContext is available.
     setType(resultType);
-    updateSavedResultType();
   }
   explicit ThrowIfInst(const ThrowIfInst *src, llvh::ArrayRef<Value *> operands)
-      : Instruction(src, operands), savedResultType_(src->savedResultType_) {}
-
-  /// For use only by TypeInference. Returns the result type that was recorded
-  /// before type inference. Please see doc for \c savedResultType_.
-  Type getSavedResultType() const {
-    return savedResultType_;
-  }
-  /// Record the current result type in \c savedResultType_ . This method only
-  /// needs to be called externally (by IRGen) if the operand type wasn't
-  /// correct during construction and was changed afterwards.
-  void updateSavedResultType() {
-    savedResultType_ = getType();
-  }
+      : Instruction(src, operands) {}
 
   Value *getCheckedValue() const {
     return getOperand(CheckedValueIdx);
@@ -6279,9 +6252,7 @@ class UnionNarrowTrustedInst : public SingleOperandInst {
 
   /// The original result type of the instruction, when it was created.
   /// This is used to intersect with the type of the operand during type
-  /// inference, and also to avoid corner cases where the type of the operand is
-  /// narrowed so that the intersection is empty.
-  /// Also see the comment in ThrowIfInst.
+  /// inference.
   Type savedResultType_;
 
  public:
