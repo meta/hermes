@@ -548,7 +548,7 @@ impl<'gc> Resolver<'gc, '_> {
             // associate that with the function expression itself.
             pself.in_new_scope(lock, body, |pself| {
                 // All parameter identifiers.
-                let mut param_ids = SmallVec::<[&Node; 8]>::new();
+                let mut param_ids = SmallVec::<&Node, 8>::new();
                 // Set to false if the parameter list contains binding patterns.
                 let simple_param_list =
                     node.function_like_params()
@@ -872,7 +872,7 @@ impl<'gc> Resolver<'gc, '_> {
     /// calling [`Self::validate_and_declare_identifier()`].
     fn process_declarations(&mut self, lock: &'gc GCLock, scope_decls: &[&'gc Node<'gc>]) {
         for &decl in scope_decls {
-            let mut idents = SmallVec::<[&Node; 4]>::new();
+            let mut idents = SmallVec::<&Node, 4>::new();
             let decl_kind = self.extract_idents_from_decl(lock, decl, &mut idents);
 
             for &id_node in &idents {
@@ -1099,11 +1099,11 @@ impl<'gc> Resolver<'gc, '_> {
     /// Extract the list of declared identifiers in a declaration node and return
     /// the declaration kind of the node. Function declarations are always returned
     /// as DeclKind::ScopedFunction, so they can be distinguished.
-    fn extract_idents_from_decl<A: smallvec::Array<Item = &'gc Node<'gc>>>(
+    fn extract_idents_from_decl<const N: usize>(
         &self,
         lock: &'gc GCLock,
         decl: &'gc Node<'gc>,
-        idents: &mut SmallVec<A>,
+        idents: &mut SmallVec<&'gc Node<'gc>, N>,
     ) -> DeclKind {
         match decl {
             Node::VariableDeclaration(n) => {
@@ -1177,10 +1177,10 @@ impl<'gc> Resolver<'gc, '_> {
     /// Extract the declared identifiers from a declaration AST node's "id" field.
     /// Normally that is just a single identifier, but it can be more in case of
     /// destructuring.
-    fn extract_declared_idents_from_id<A: smallvec::Array<Item = &'gc Node<'gc>>>(
+    fn extract_declared_idents_from_id<const N: usize>(
         lock: &'gc GCLock,
         node_opt: Option<&'gc Node<'gc>>,
-        idents: &mut SmallVec<A>,
+        idents: &mut SmallVec<&'gc Node<'gc>, N>,
     ) {
         // The identifier is sometimes optional, in which case it is valid.
         if node_opt.is_none() {
@@ -1434,7 +1434,7 @@ impl<'gc> Visitor<'gc> for Resolver<'gc, '_> {
                         // https://www.ecma-international.org/ecma-262/10.0/index.html#sec-variablestatements-in-catch-blocks
                         pself.validate_and_declare_identifier(lock, DeclKind::ES5Catch, id_node);
                     } else {
-                        let mut idents = SmallVec::<[&Node; 4]>::new();
+                        let mut idents = SmallVec::<&Node, 4>::new();
                         Self::extract_declared_idents_from_id(lock, *param, &mut idents);
                         for id_node in idents {
                             pself.validate_and_declare_identifier(lock, DeclKind::Let, id_node);
@@ -1689,7 +1689,7 @@ impl<'a, 'gc, 'mode> ScopedFunctionPromoter<'a, 'gc, 'mode> {
             Some(decls) => decls,
         };
 
-        let mut idents = SmallVec::<[&Node; 4]>::new();
+        let mut idents = SmallVec::<&Node, 4>::new();
 
         // Whenever we encounter one of the scoped func decls we are trying to promote,
         // we store the entry here (so we can promote it if we want to).
@@ -1777,10 +1777,10 @@ impl<'a, 'gc, 'mode> ScopedFunctionPromoter<'a, 'gc, 'mode> {
     /// Extract the list of declared identifiers in a declaration node into `idents`.
     /// Return the declaration kind of the node.
     /// Function declarations are always returned as `ScopedFunction`, so they can be distinguished.
-    fn extract_declared_idents<A: smallvec::Array<Item = &'gc Node<'gc>>>(
+    fn extract_declared_idents<const N: usize>(
         lock: &'gc GCLock,
         node: &'gc Node<'gc>,
-        idents: &mut SmallVec<A>,
+        idents: &mut SmallVec<&'gc Node<'gc>, N>,
     ) -> DeclKind {
         match node {
             Node::VariableDeclaration(decl) => {

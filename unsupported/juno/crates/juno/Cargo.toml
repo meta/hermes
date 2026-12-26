@@ -11,4 +11,4 @@ juno_ast = { path = "../juno_ast" }
 juno_support = { path = "../juno_support" }
 thiserror = "1.0"
 sourcemap = "6.0"
-smallvec = "1.6.1"
+smallvec = "2.0.0"
