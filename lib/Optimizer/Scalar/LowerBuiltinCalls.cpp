@@ -182,6 +182,9 @@ static CallBuiltinInst *tryLowerStaticBuiltin(
 
   CallBuiltinInst *replacement =
       builder.createCallBuiltinInst(*builtinIndex, args);
+  // The users of the call may rely on its type. A typed call can get the
+  // builtin as its callee from Inlining.
+  replacement->setType(callInst->getType());
   callInst->replaceAllUsesWith(replacement);
   callInst->eraseFromParent();
 
@@ -202,9 +205,9 @@ static CallBuiltinInst *tryLowerStaticBuiltin(
 /// itself, so a Math.imul builtin call from any producer running before this
 /// pass becomes the instruction as well. The pass runs in both backend
 /// lowering pipelines at every optimization level, which today is every
-/// producer there is. A producer may already have typed the call, so the
-/// replacement must be at least as narrow: ImulInst's inherent Int32 type is
-/// what keeps the users of a Number-typed call valid.
+/// producer there is. A producer may already have typed the call. ImulInst's
+/// inherent Int32 type keeps the users of a Number-typed call valid. Only in
+/// code that is never reached can the call have an unrelated type.
 /// \return true if \p callBuiltin was replaced.
 static bool tryLowerImulBuiltin(
     IRBuilder &builder,
@@ -234,7 +237,7 @@ static bool tryLowerImulBuiltin(
   Value *right = arg(1);
 
   auto *imul = builder.createImulInst(left, right);
-  callBuiltin->replaceAllUsesWith(imul);
+  callBuiltin->replaceAllUsesWith(narrowForUsers(builder, callBuiltin, imul));
   callBuiltin->eraseFromParent();
 
   ++NumImul;
@@ -380,7 +383,10 @@ static bool run(Function *F, bool optimize) {
         CallBuiltinInst *lowered =
             tryLowerStaticBuiltin(builder, F, callInst, loadProp, propLit);
         if (!lowered) {
-          if (optimize &&
+          // The fast path would lose the type of the call. A call with a type
+          // is one of a typed method that has this name, which is hardly ever
+          // the builtin.
+          if (optimize && callInst->getType().isAnyType() &&
               builtins.shouldTryOptimizeCalleeName(propLit->getValue())) {
             // Add to the worklist for later processing. We can't process it
             // now because we don't want to alter the BasicBlock list.

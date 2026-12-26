@@ -396,6 +396,7 @@ bool LowerArgumentsArray::runOnFunction(Function *F) {
         // For `arguments.length`, get the length.
         auto *length = builder.createLIRGetArgumentsLengthInst(
             builder.createLoadStackInst(lazyReg));
+        length->setType(load->getType());
         load->replaceAllUsesWith(length);
         load->eraseFromParent();
       } else {
@@ -407,6 +408,7 @@ bool LowerArgumentsArray::runOnFunction(Function *F) {
         else
           get = builder.createLIRGetArgumentsPropByValLooseInst(
               load->getProperty(), lazyReg);
+        get->setType(load->getType());
         load->replaceAllUsesWith(get);
         load->eraseFromParent();
       }

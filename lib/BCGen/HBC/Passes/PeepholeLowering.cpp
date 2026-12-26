@@ -141,7 +141,7 @@ class DoLower {
     builder_.setInsertionPoint(GTO);
     auto *call = builder_.createCallBuiltinInst(
         BuiltinMethod::HermesBuiltin_getTemplateObject, argList);
-    GTO->replaceAllUsesWith(call);
+    call->setType(GTO->getType());
     return call;
   }
 

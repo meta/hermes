@@ -333,6 +333,7 @@ bool LowerCalls::runOnFunction(Function *F) {
               builder.getLiteralNumber(argCount),
               CI->getThis(),
               getArgumentsWithoutThis(CI));
+          replacement->setType(CI->getType());
           CI->replaceAllUsesWith(replacement);
           destroyer.add(CI);
           changed = true;

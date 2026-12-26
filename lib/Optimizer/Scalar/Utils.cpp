@@ -153,8 +153,8 @@ Value *getSinglePhiValue(PhiInst *P) {
 
 /// \return true if \p user, a user of \p old, cannot use a value of type \p
 /// type in place of it. Most instructions accept operands of any type. This has
-/// to cover those whose operands the IR verifier checks, except private names,
-/// which a program cannot pass around.
+/// to cover the others that exist when a caller of narrowForUsers() runs,
+/// except for private names, which a program cannot pass around.
 static bool needsNarrowerType(
     const TypeContext &tc,
     Instruction *old,
@@ -186,7 +186,7 @@ static bool needsNarrowerType(
   if (llvh::isa<FUnaryMathInst>(user) || llvh::isa<FBinaryMathInst>(user) ||
       llvh::isa<FCompareInst>(user))
     return !type.isNumberType();
-  if (llvh::isa<StringConcatInst>(user))
+  if (llvh::isa<StringConcatInst>(user) || llvh::isa<HBCStringConcatInst>(user))
     return !type.isStringType();
   return false;
 }
