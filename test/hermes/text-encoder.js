@@ -29,15 +29,15 @@ try {
   const b = {};
   TextEncoder.prototype.encode.call(b, '');
 } catch (e) {
-  print(e.message);
-  // CHECK-NEXT: TextEncoder.prototype.encode() called on non-TextEncoder object
+  print(e.name, e.message);
+  // CHECK-NEXT: TypeError TextEncoder.prototype.encode() called on non-TextEncoder object
 }
 
 try {
   TextEncoder.prototype.encode.call(undefined, '');
 } catch (e) {
-  print(e.message);
-  // CHECK-NEXT: TextEncoder.prototype.encode() called on non-TextEncoder object
+  print(e.name, e.message);
+  // CHECK-NEXT: TypeError TextEncoder.prototype.encode() called on non-TextEncoder object
 }
 
 let result = encoder.encode('test');
@@ -98,16 +98,49 @@ try {
   const b = {};
   TextEncoder.prototype.encodeInto.call(b, '', result);
 } catch (e) {
-  print(e.message);
-  // CHECK-NEXT: TextEncoder.prototype.encodeInto() called on non-TextEncoder object
+  print(e.name, e.message);
+  // CHECK-NEXT: TypeError TextEncoder.prototype.encodeInto() called on non-TextEncoder object
 }
 
 try {
   TextEncoder.prototype.encodeInto.call(undefined, '', result);
 } catch (e) {
-  print(e.message);
-  // CHECK-NEXT: TextEncoder.prototype.encodeInto() called on non-TextEncoder object
+  print(e.name, e.message);
+  // CHECK-NEXT: TypeError TextEncoder.prototype.encodeInto() called on non-TextEncoder object
 }
+
+function printError(f) {
+  try {
+    f();
+    print('no exception');
+  } catch (e) {
+    print(e.name, e.message);
+  }
+}
+
+printError(() => encoder.encodeInto('a'));
+// CHECK-NEXT: TypeError TextEncoder.encodeInto requires 2 arguments
+printError(() => encoder.encodeInto('a', {}));
+// CHECK-NEXT: TypeError The second argument should be a Uint8Array
+printError(() => encoder.encodeInto('a', 123));
+// CHECK-NEXT: TypeError The second argument should be a Uint8Array
+printError(() => encoder.encodeInto('a', undefined));
+// CHECK-NEXT: TypeError The second argument should be a Uint8Array
+// A duck-typed view whose buffer is not an ArrayBuffer.
+printError(() =>
+  encoder.encodeInto('a', {buffer: {}, byteOffset: 0, byteLength: 1}));
+// CHECK-NEXT: TypeError The second argument should be a Uint8Array
+// A duck-typed view with an invalid byteOffset or byteLength.
+printError(() =>
+  encoder.encodeInto('a', {buffer: new ArrayBuffer(4), byteOffset: -1, byteLength: 1}));
+// CHECK-NEXT: TypeError The second argument should be a Uint8Array
+printError(() =>
+  encoder.encodeInto('a', {buffer: new ArrayBuffer(4), byteOffset: 0, byteLength: 0.5}));
+// CHECK-NEXT: TypeError The second argument should be a Uint8Array
+// A duck-typed view that extends past the end of its buffer.
+printError(() =>
+  encoder.encodeInto('a', {buffer: new ArrayBuffer(4), byteOffset: 2, byteLength: 3}));
+// CHECK-NEXT: TypeError The second argument should be a Uint8Array
 
 // Test the ASCII case that just fits within the provided buffer
 let stats = encoder.encodeInto('test', result);

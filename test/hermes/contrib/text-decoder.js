@@ -251,40 +251,87 @@ try {
   const b = {};
   TextDecoder.prototype.decode.call(b, new Uint8Array(0));
 } catch (e) {
-  print(e.message);
-  // CHECK-NEXT: TextDecoder.prototype.decode() called on non-TextDecoder object
+  print(e.name, e.message);
+  // CHECK-NEXT: TypeError TextDecoder.prototype.decode() called on non-TextDecoder object
 }
 
 try {
   TextDecoder.prototype.decode.call(undefined, new Uint8Array(0));
 } catch (e) {
-  print(e.message);
-  // CHECK-NEXT: TextDecoder.prototype.decode() called on non-TextDecoder object
+  print(e.name, e.message);
+  // CHECK-NEXT: TypeError TextDecoder.prototype.decode() called on non-TextDecoder object
 }
 
 // Test error handling for encoding getter
 try {
   TextDecoder.prototype.encoding;
 } catch (e) {
-  print(e.message);
-  // CHECK-NEXT: TextDecoder.prototype.encoding called on non-TextDecoder object
+  print(e.name, e.message);
+  // CHECK-NEXT: TypeError TextDecoder.prototype.encoding called on non-TextDecoder object
 }
 
 // Test error handling for fatal getter
 try {
   TextDecoder.prototype.fatal;
 } catch (e) {
-  print(e.message);
-  // CHECK-NEXT: TextDecoder.prototype.fatal called on non-TextDecoder object
+  print(e.name, e.message);
+  // CHECK-NEXT: TypeError TextDecoder.prototype.fatal called on non-TextDecoder object
 }
 
 // Test error handling for ignoreBOM getter
 try {
   TextDecoder.prototype.ignoreBOM;
 } catch (e) {
-  print(e.message);
-  // CHECK-NEXT: TextDecoder.prototype.ignoreBOM called on non-TextDecoder object
+  print(e.name, e.message);
+  // CHECK-NEXT: TypeError TextDecoder.prototype.ignoreBOM called on non-TextDecoder object
 }
+
+function printError(f) {
+  try {
+    f();
+    print('no exception');
+  } catch (e) {
+    print(e.name, e.message);
+  }
+}
+
+// The getters, called on an object that is not a TextDecoder.
+for (const name of ['encoding', 'fatal', 'ignoreBOM']) {
+  printError(() =>
+    Object.getOwnPropertyDescriptor(TextDecoder.prototype, name).get.call({}));
+}
+// CHECK-NEXT: TypeError TextDecoder.prototype.encoding called on non-TextDecoder object
+// CHECK-NEXT: TypeError TextDecoder.prototype.fatal called on non-TextDecoder object
+// CHECK-NEXT: TypeError TextDecoder.prototype.ignoreBOM called on non-TextDecoder object
+
+// decode() with an argument that is not a buffer source.
+printError(() => decoder.decode({}));
+// CHECK-NEXT: TypeError TextDecoder.prototype.decode() requires an ArrayBuffer or ArrayBufferView
+printError(() => decoder.decode(123));
+// CHECK-NEXT: TypeError TextDecoder.prototype.decode() requires an ArrayBuffer or ArrayBufferView
+printError(() => decoder.decode('str'));
+// CHECK-NEXT: TypeError TextDecoder.prototype.decode() requires an ArrayBuffer or ArrayBufferView
+printError(() => decoder.decode([1, 2]));
+// CHECK-NEXT: TypeError TextDecoder.prototype.decode() requires an ArrayBuffer or ArrayBufferView
+// A duck-typed view whose buffer is not an ArrayBuffer.
+printError(() =>
+  decoder.decode({buffer: {}, byteOffset: 0, byteLength: 1}));
+// CHECK-NEXT: TypeError TextDecoder.prototype.decode() requires an ArrayBuffer or ArrayBufferView
+// A duck-typed view with an invalid byteOffset or byteLength.
+printError(() =>
+  decoder.decode({buffer: new ArrayBuffer(4), byteOffset: -1, byteLength: 1}));
+// CHECK-NEXT: TypeError TextDecoder.prototype.decode() requires an ArrayBuffer or ArrayBufferView
+printError(() =>
+  decoder.decode({buffer: new ArrayBuffer(4), byteOffset: 0, byteLength: 0.5}));
+// CHECK-NEXT: TypeError TextDecoder.prototype.decode() requires an ArrayBuffer or ArrayBufferView
+// A duck-typed view that extends past the end of its buffer.
+printError(() =>
+  decoder.decode({buffer: new ArrayBuffer(4), byteOffset: 2, byteLength: 3}));
+// CHECK-NEXT: TypeError TextDecoder.prototype.decode() requires an ArrayBuffer or ArrayBufferView
+
+// An unknown encoding is still a RangeError.
+printError(() => new TextDecoder('bogus-enc'));
+// CHECK-NEXT: RangeError Unknown encoding: bogus-enc
 
 // Test that TextDecoder must be called as a constructor
 try {
