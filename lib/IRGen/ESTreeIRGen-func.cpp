@@ -1154,13 +1154,18 @@ void ESTreeIRGen::emitHoistedFunctionDeclaration(
 void ESTreeIRGen::emitParameters(ESTree::FunctionLikeNode *funcNode) {
   auto *newFunc = curFunction()->function;
   sema::FunctionInfo *semInfo = funcNode->getSemInfo();
+  sema::LexicalScope *paramScope = semInfo->getParameterScope();
   Function::ScopedLexicalScopeChange lexScopeChange(
-      curFunction()->function, semInfo->getParameterScope());
+      curFunction()->function, paramScope);
+  // With parameter expressions, this is not the body scope, so
+  // emitScopeDeclarations() never sees it.
+  setLexicalScopeData(
+      paramScope, curFunction()->curScope()->getVariableScope());
 
   LLVM_DEBUG(llvh::dbgs() << "IRGen function parameters.\n");
 
   // Create a variable for every parameter.
-  for (sema::Decl *decl : semInfo->getParameterScope()->decls) {
+  for (sema::Decl *decl : paramScope->decls) {
     if (decl->kind != sema::Decl::Kind::Parameter)
       break;
     // Skip the 'this' parameter, because it's implicit.

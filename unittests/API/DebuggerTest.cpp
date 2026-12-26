@@ -3266,4 +3266,193 @@ TEST(DebuggerTest, EvalNestedArrowThisInArrowFrame) {
   EXPECT_EQ(rt->global().getProperty(*rt, "res").asNumber(), 40.0);
 }
 
+namespace {
+
+/// Names and values of the variables in one frame, innermost scope first.
+using FrameVariables = std::vector<std::pair<std::string, std::string>>;
+
+/// \return all the variables visible in frame \p frameIdx of \p state. Numbers
+/// and undefined are shown by value, anything else as "other".
+FrameVariables listVariables(const ProgramState &state, uint32_t frameIdx) {
+  FrameVariables vars;
+  auto lex = state.getLexicalInfo(frameIdx);
+  for (uint32_t s = 0; s < lex.getScopesCount(); ++s) {
+    for (uint32_t v = 0; v < lex.getVariablesCountInScope(s); ++v) {
+      auto info = state.getVariableInfo(frameIdx, s, v);
+      std::string value = "other";
+      if (info.value.isUndefined())
+        value = "undefined";
+      else if (info.value.isNumber())
+        value = std::to_string((int)info.value.asNumber());
+      vars.emplace_back(info.name, std::move(value));
+    }
+  }
+  return vars;
+}
+
+/// Run \p test for every way of compiling the debugged code, with and without
+/// TDZ. \p test receives the new runtime and whether TDZ is enabled.
+void forEachDebugRuntime(
+    const std::function<void(HermesRuntime &, bool)> &test) {
+  using hermes::vm::CompilationMode;
+  for (bool direct : {false, true}) {
+    for (auto mode :
+         {CompilationMode::ForceEagerCompilation,
+          CompilationMode::ForceLazyCompilation}) {
+      for (bool enableTDZ : {false, true}) {
+        SCOPED_TRACE(
+            ::testing::Message()
+            << "direct=" << direct
+            << " lazy=" << (mode == CompilationMode::ForceLazyCompilation)
+            << " tdz=" << enableTDZ);
+        auto rt = makeHermesRuntime(
+            hermes::vm::RuntimeConfig::Builder()
+                .withDirectBCGen(direct)
+                .withEnableTDZ(enableTDZ)
+                .withCompilationMode(mode)
+                .build());
+        test(*rt, enableTDZ);
+      }
+    }
+  }
+}
+
+} // namespace
+
+// Parameter expressions put the parameters in a lexical scope of their own,
+// outside the scope of the body.
+TEST(DebuggerTest, ParameterScopeOfEveryFunctionKind) {
+  // The arrow function pauses with `p` initialized but not `a`. The body has
+  // its own `p`, separate from the parameter.
+  const std::string params =
+      "(p = 5, a = (() => { debugger; return 10; })(), get = () => p)";
+  const std::string body =
+      "var p; p = p + 1; debugger; globalThis.res = get();";
+  const std::vector<std::string> sources{
+      "function f" + params + " {" + body + "} f();",
+      "function* f" + params + " {" + body + "} f().next();",
+      "async function f" + params + " {" + body + "} f();",
+      "var f = " + params + " => {" + body + "}; f();",
+      "var f = async " + params + " => {" + body + "}; f();",
+      "({ *m" + params + " {" + body + "} }).m().next();",
+      "class C extends Object { constructor" + params + " { super(); " + body +
+          "} } new C();",
+  };
+
+  // Evaluated in the frame of the function initializing its parameters.
+  const std::vector<std::pair<std::string, double>> evals{
+      {"p", 5},
+      {"(() => p + 1)()", 6},
+      {"(function* (z = p + 2) { yield z; })().next().value", 7},
+      {"p = 8", 8},
+  };
+
+  forEachDebugRuntime([&](HermesRuntime &rt, bool enableTDZ) {
+    for (const std::string &src : sources) {
+      SCOPED_TRACE(src);
+      size_t numPauses = 0;
+      size_t numEvals = 0;
+      CallbackEventObserver obs([&](Debugger &dbg) {
+        const auto &state = dbg.getProgramState();
+        if (state.getPauseReason() == PauseReason::DebuggerStatement) {
+          if (++numPauses == 2) {
+            const FrameVariables expected{
+                {"p", "9"}, {"p", "8"}, {"a", "10"}, {"get", "other"}};
+            EXPECT_EQ(listVariables(state, 0), expected);
+            return Command::continueExecution();
+          }
+          const FrameVariables expected{
+              {"p", "5"}, {"a", "undefined"}, {"get", "undefined"}};
+          EXPECT_EQ(listVariables(state, 0), expected);
+          EXPECT_EQ(listVariables(state, 1), expected);
+          return Command::eval(evals[0].first, 1);
+        }
+
+        const auto &res = state.getEvalResult();
+        if (numEvals == evals.size()) {
+          // The last eval reads `a`, which is not initialized.
+          EXPECT_EQ(res.isException, enableTDZ);
+          EXPECT_TRUE(enableTDZ || res.value.isUndefined());
+          return Command::continueExecution();
+        }
+        EXPECT_FALSE(res.isException) << res.exceptionDetails.text;
+        EXPECT_TRUE(
+            res.value.isNumber() &&
+            res.value.asNumber() == evals[numEvals].second)
+            << evals[numEvals].first;
+        ++numEvals;
+        return Command::eval(
+            numEvals == evals.size() ? "a" : evals[numEvals].first, 1);
+      });
+      rt.getDebugger().setEventObserver(&obs);
+      rt.debugJavaScript(src, "params.js", {});
+      rt.getDebugger().setEventObserver(nullptr);
+
+      EXPECT_EQ(numPauses, 2u);
+      EXPECT_EQ(numEvals, evals.size());
+      // The closure in the parameters sees the parameter, not the body's `p`.
+      EXPECT_EQ(rt.global().getProperty(rt, "res").asNumber(), 8.0);
+      rt.global().setProperty(rt, "res", facebook::jsi::Value::undefined());
+    }
+  });
+}
+
+TEST(DebuggerTest, PauseInParameterExpressionOfGenerator) {
+  const std::string src =
+      "function* g(p = {k: 5},\n"
+      "    a = p.none.none) {\n" // Throws.
+      "  yield a;\n"
+      "}\n"
+      "debugger;\n"
+      "try { g(); } catch (e) { }\n";
+
+  forEachDebugRuntime([&](HermesRuntime &rt, bool) {
+    std::vector<PauseReason> reasons;
+    std::vector<double> results;
+    CallbackEventObserver obs([&](Debugger &dbg) {
+      const auto &state = dbg.getProgramState();
+      switch (state.getPauseReason()) {
+        case PauseReason::EvalComplete: {
+          const auto &res = state.getEvalResult();
+          EXPECT_FALSE(res.isException) << res.exceptionDetails.text;
+          if (res.value.isNumber())
+            results.push_back(res.value.asNumber());
+          const FrameVariables expected{{"p", "other"}, {"a", "undefined"}};
+          EXPECT_EQ(listVariables(state, 0), expected);
+          return Command::continueExecution();
+        }
+        case PauseReason::DebuggerStatement: {
+          reasons.push_back(state.getPauseReason());
+          SourceLocation loc;
+          loc.fileName = "params_throw.js";
+          loc.line = 2;
+          EXPECT_NE(dbg.setBreakpoint(loc), kInvalidBreakpoint);
+          dbg.setPauseOnThrowMode(PauseOnThrowMode::All);
+          return Command::continueExecution();
+        }
+        default: {
+          reasons.push_back(state.getPauseReason());
+          // Do not pause again in the outer function of the generator.
+          if (state.getPauseReason() == PauseReason::Exception)
+            dbg.setPauseOnThrowMode(PauseOnThrowMode::None);
+          EXPECT_EQ(
+              state.getStackTrace().callFrameForIndex(0).location.line, 2u);
+          return Command::eval("p.k", 0);
+        }
+      }
+    });
+    rt.getDebugger().setEventObserver(&obs);
+    rt.debugJavaScript(src, "params_throw.js", {});
+    rt.getDebugger().setEventObserver(nullptr);
+
+    const std::vector<PauseReason> expectedReasons{
+        PauseReason::DebuggerStatement,
+        PauseReason::Breakpoint,
+        PauseReason::Exception};
+    EXPECT_EQ(reasons, expectedReasons);
+    const std::vector<double> expectedResults{5, 5};
+    EXPECT_EQ(results, expectedResults);
+  });
+}
+
 #endif
