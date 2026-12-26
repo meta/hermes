@@ -238,6 +238,8 @@ void hermes::vm::sh_unit_mark_roots(
     acceptor.acceptPtr(it.second);
   }
 
+  acceptor.acceptPtr(reinterpret_cast<ArrayStorage *&>(unit->moduleExports));
+
   if (markLongLived) {
     for (const SHSymbolID *p = unit->symbols, *e = p + unit->num_symbols;
          p != e;
