@@ -1,0 +1,14 @@
+/**
+ * Copyright (c) Meta Platforms, Inc. and affiliates.
+ *
+ * This source code is licensed under the MIT license found in the
+ * LICENSE file in the root directory of this source tree.
+ */
+
+// Base bytecode for shared-key-buffer.js. The two object literals have the
+// same keys but different parents, so they get separate shape table entries
+// that share one key buffer.
+
+var a = {__proto__: null, a: 1};
+var b = {a: 2};
+print(Object.getPrototypeOf(a), b.a);

@@ -88,8 +88,11 @@ namespace {
 class UniquedStringVector {
  public:
   /// Append a string.
-  void push_back(llvh::StringRef str) {
+  /// \return true if the string was not already in the set.
+  bool push_back(llvh::StringRef str) {
+    size_t setSize = set_.size();
     indexInSet_.push_back(set_.insert(str));
+    return set_.size() != setSize;
   }
 
   /// \return how many strings the vector contains, in other words, how many
@@ -366,11 +369,16 @@ void Builder::reseedFromBaseBytecode() {
     }
     auto sizeInBytes = SerializedLiteralParser::parseKeyBuffer(
         keyBuf.slice(keyBufferOffset), numProps, emptyVisitor);
-    keyStrTable.push_back({keyBufferOffset, (uint32_t)sizeInBytes, false});
-    objKeys_.push_back(
+    // Shape table entries that differ only in their parent share a key list.
+    // keyStorage_ must hold exactly one entry per unique key list, in the
+    // order of the set in objKeys_, because makeBufferStorages() and
+    // generate() index each with positions in the other.
+    bool newKeys = objKeys_.push_back(
         llvh::StringRef{
             reinterpret_cast<const char *>(keyBuf.data() + keyBufferOffset),
             sizeInBytes});
+    if (newKeys)
+      keyStrTable.push_back({keyBufferOffset, (uint32_t)sizeInBytes, false});
     // Add to keyOffsetToShapeIdx_ here because the common way to
     // instantiate an object is without a custom parent.
     // If a non-standard parent is used, a new shape table entry will be
