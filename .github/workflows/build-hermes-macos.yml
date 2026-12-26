@@ -53,7 +53,7 @@ jobs:
           mv build_xrsimulator_${{ matrix.flavor }} build_xrsimulator
       - name: Prepare destroot folder
         shell: bash
-        run: ./utils/build-apple-framework.sh prepare_dest_root
+        run: BUILD_TYPE="${{ matrix.flavor }}" ./utils/build-apple-framework.sh prepare_dest_root
       - name: Create universal xcframework
         shell: bash
         run: |
