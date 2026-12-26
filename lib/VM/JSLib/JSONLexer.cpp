@@ -159,13 +159,18 @@ CallResult<char16_t> JSONLexer<Kind>::consumeUnicode() {
     if (!hasChar()) {
       return error("Unexpected end of input");
     }
-    int ch = *iter_.cur | 32;
+    int ch = *iter_.cur;
     if (ch >= '0' && ch <= '9') {
       ch -= '0';
-    } else if (ch >= 'a' && ch <= 'f') {
-      ch -= 'a' - 10;
     } else {
-      return errorWithChar(u"Invalid unicode point character: ", *iter_.cur);
+      // Now that we know it is not a digit, it is safe to lowercase. Folding
+      // the case first would map U+0010 thru U+0019 onto '0' thru '9'.
+      ch |= 32;
+      if (ch >= 'a' && ch <= 'f') {
+        ch -= 'a' - 10;
+      } else {
+        return errorWithChar(u"Invalid unicode point character: ", *iter_.cur);
+      }
     }
     val = (val << 4) + ch;
     ++iter_.cur;
