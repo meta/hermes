@@ -489,10 +489,15 @@ Runtime::Runtime(
   jitContext_.setForceJIT(runtimeConfig.getForceJIT());
   jitContext_.setDefaultExecThreshold(runtimeConfig.getJITThreshold());
   jitContext_.setMemoryLimit(runtimeConfig.getJITMemoryLimit());
+#ifdef HERMES_RN_089_ABI
+  jitContext_.setMaxRecompiles(2);
+  jitContext_.setRecompileDeclineThreshold(64);
+#else
   jitContext_.setMaxRecompiles(
       std::min<uint32_t>(runtimeConfig.getJITMaxRecompiles(), 255));
   jitContext_.setRecompileDeclineThreshold(
       std::max<uint32_t>(runtimeConfig.getJITRecompileThreshold(), 1));
+#endif
 #ifndef HERMESVM_DISABLE_CODE_COVERAGE_PROFILER
   codeCoverageProfiler_->restore();
 #endif
