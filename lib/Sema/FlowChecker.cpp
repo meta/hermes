@@ -727,12 +727,14 @@ class FlowChecker::ParseClassType {
       fieldType = outer_.parseTypeAnnotation(
           llvh::cast<ESTree::TypeAnnotationNode>(typeAnnotation)
               ->_typeAnnotation);
-    } else if ((llvh::isa<ESTree::NullLiteralNode>(value) ||
-                llvh::isa<ESTree::NumericLiteralNode>(value) ||
-                llvh::isa<ESTree::BooleanLiteralNode>(value) ||
-                llvh::isa<ESTree::StringLiteralNode>(value) ||
-                llvh::isa<ESTree::RegExpLiteralNode>(value) ||
-                llvh::isa<ESTree::BigIntLiteralNode>(value))) {
+    } else if (
+        value &&
+        (llvh::isa<ESTree::NullLiteralNode>(value) ||
+         llvh::isa<ESTree::NumericLiteralNode>(value) ||
+         llvh::isa<ESTree::BooleanLiteralNode>(value) ||
+         llvh::isa<ESTree::StringLiteralNode>(value) ||
+         llvh::isa<ESTree::RegExpLiteralNode>(value) ||
+         llvh::isa<ESTree::BigIntLiteralNode>(value))) {
       // TODO: Figure out a more general-purpose way to do inference here.
       // We likely need to share some of the logic of AnnotateScopeDecls,
       // given that there's IDZ considerations during the inference of each
@@ -743,7 +745,7 @@ class FlowChecker::ParseClassType {
       // its base type, mirroring let/var widening.
       fieldType = outer_.widenLiteralType(outer_.getNodeTypeOrAny(value));
     } else {
-      // Unable to infer, just assume 'any'.
+      // No initializer, or unable to infer from it, so just assume 'any'.
       fieldType = outer_.flowContext_.getAny();
     }
 
