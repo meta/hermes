@@ -1257,6 +1257,11 @@ void SemanticResolver::visit(ESTree::CallExpressionNode *node) {
       sm_.error(
           node->getSourceRange(),
           "super() call only allowed in derived class constructor");
+    } else if (typed_ && curFunctionInfo()->arrow) {
+      // The constructor of a typed class must start with its only super() call.
+      sm_.error(
+          node->getSourceRange(),
+          "ft: super() call in an arrow function is not supported");
     }
   }
 
