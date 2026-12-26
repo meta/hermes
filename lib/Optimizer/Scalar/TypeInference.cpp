@@ -28,9 +28,11 @@
 /// of phis, variables, stack slots, parameters and return types only grow
 /// during the iteration (see TypeInferenceImpl::growTy).
 /// A cast, narrow or TDZ check that no value of its operand's type can pass has
-/// no type to infer. It waits, since the type of its operand may still grow.
-/// When nothing else changes any more, it gets its type from before the pass
-/// (see TypeInferenceImpl::waitingChecks_).
+/// no type to infer. It waits, since the type of its operand may still grow. So
+/// does any other instruction whose inferred type has no value in common with
+/// its type from before the pass. When nothing else changes any more, all of
+/// them get the latter type (see TypeInferenceImpl::waiting_). At the very end,
+/// so does everything else that still has no type (see restoreMissingTypes()).
 ///
 /// The pass never widens the type of any value except a phi, because it
 /// intersects the result types with the types prior to the pass before setting
@@ -311,7 +313,7 @@ static Type inferBinaryInst(TypeContext &tc, BinaryOperatorInst *BOI) {
 /// Each of the "inferXXXInst" functions returns a Type.
 /// An instruction that has an output is allowed to return NoType from its infer
 /// implementation only while a type that it depends on is not known yet, or if
-/// it is one of the checks described at \c waitingChecks_.
+/// it is one of the checks described at \c waiting_.
 /// Each of these infer functions for Instructions do NOT themselves have to
 /// check if the newly inferred type is _different_ - that will be done
 /// by the dispatch function. However, other infer functions that are called
@@ -340,14 +342,26 @@ class TypeInferenceImpl {
   /// its operand's type passes it, or if the type that the check had before the
   /// pass contains none of those that do. A check in this list has no type, as
   /// if its operand had none, because the type of the operand can still grow.
-  llvh::SmallVector<Instruction *, 8> waitingChecks_{};
+  /// Any other instruction waits here too if the type inferred for it and the
+  /// type it had before the pass have no value in common.
+  llvh::SmallVector<Instruction *, 8> waiting_{};
 
-  /// The checks that were still waiting when no type changed any more. They
-  /// never succeed, so their result never exists. NoType would say so, but then
-  /// the verifier and every user of a value would have to accept NoType
-  /// (T134361858). Any other type is right as well. These checks keep the one
-  /// from before the pass, because every use of the result was valid with it.
-  llvh::SmallPtrSet<Value *, 8> impossibleChecks_{};
+  /// The instructions that were still waiting when no type changed any more,
+  /// and those found by restoreMissingTypes(). Their result never exists, e.g.
+  /// because a check never succeeds or a call never returns, unless a cast from
+  /// `any` that is not checked was wrong. NoType would say so, but then the
+  /// verifier and every user of a value would have to accept NoType
+  /// (T134361858). Any other type is right as well. A check in this set has the
+  /// one from before the pass, because every use of the result was valid with
+  /// it, and so does any other instruction for which no type can be inferred.
+  llvh::SmallPtrSet<Value *, 8> impossible_{};
+
+  /// Whether the current sweep has come across a call of a function without a
+  /// return type, or an instruction with an operand that has no type. If not,
+  /// and if nothing is waiting, all instructions with an output have a type: a
+  /// stack slot without one has users, a phi without one has an input without
+  /// one that is not a phi, and all others get one if their operands have one.
+  bool foundMissingType_ = false;
 
  public:
   explicit TypeInferenceImpl(Module *M)
@@ -370,20 +384,20 @@ class TypeInferenceImpl {
     return newTy == oldTy || typeCtx_.isSubsetOf(newTy, oldTy) ? oldTy : newTy;
   }
 
-  /// Infer the type of \p inst, one of the checks described at waitingChecks_.
+  /// Infer the type of \p inst, one of the checks described at waiting_.
   /// \param passingTy a type that contains the values of its operand that can
   ///   pass it, and no others that are in the type it had before the pass.
   /// \return the type of the result. If it is NoType, \p inst is added to
-  ///   waitingChecks_.
+  ///   waiting_.
   Type inferCheck(Instruction *inst, Type passingTy) {
     auto it = prePassTypes_.find(inst);
     assert(it != prePassTypes_.end() && "Missing pre-pass type.");
     Type prePassTy = it->second;
-    if (LLVM_UNLIKELY(impossibleChecks_.count(inst)))
+    if (LLVM_UNLIKELY(impossible_.count(inst)))
       return prePassTy;
     Type resultTy = typeCtx_.intersectTy(prePassTy, passingTy);
     if (LLVM_UNLIKELY(resultTy.isNoType()))
-      waitingChecks_.push_back(inst);
+      waiting_.push_back(inst);
     return resultTy;
   }
 
@@ -418,6 +432,7 @@ class TypeInferenceImpl {
         LLVM_DEBUG(
             dbgs() << llvh::format("Missing type for operand %u of ", i)
                    << inst->getName() << "(" << operand->getKindStr() << ")\n");
+        foundMissingType_ = true;
         return false;
       }
     }
@@ -448,9 +463,18 @@ class TypeInferenceImpl {
 
     // Only return true if the type actually changed.
     inst->setType(inferredTy);
-    checkAndSetPrePassType(inst);
+    bool clamped = checkAndSetPrePassType(inst);
     if (llvh::isa<AllocStackInst>(inst))
       inst->setType(growTy(originalTy, inst->getType()));
+    // There is no type if the clamp has left nothing, or if none was inferred.
+    // Testing for these two first is cheaper.
+    if (LLVM_UNLIKELY(
+            (clamped || inferredTy.isNoType()) && inst->getType().isNoType())) {
+      if (impossible_.count(inst))
+        inst->setType(prePassTypes_.find(inst)->second);
+      else if (!inferredTy.isNoType())
+        waiting_.push_back(inst);
+    }
     inferredTy = inst->getType();
     bool changed = inferredTy != originalTy;
 
@@ -830,16 +854,22 @@ class TypeInferenceImpl {
     return Type::createNoType();
   }
 
+  /// \return the type of a call of \p F.
+  Type inferKnownCall(Function *F) {
+    if (LLVM_UNLIKELY(F->getReturnType().isNoType()))
+      foundMissingType_ = true;
+    return F->getReturnType();
+  }
   Type inferCallInst(CallInst *inst) {
     // If the target of this call is known, propagate its return type.
     if (auto *F = llvh::dyn_cast<Function>(inst->getTarget()))
-      return F->getReturnType();
+      return inferKnownCall(F);
     return Type::createAnyType();
   }
   Type inferHBCCallWithArgCountInst(HBCCallWithArgCountInst *inst) {
     // If the target of this call is known, propagate its return type.
     if (auto *F = llvh::dyn_cast<Function>(inst->getTarget()))
-      return F->getReturnType();
+      return inferKnownCall(F);
     return Type::createAnyType();
   }
   Type inferCallBuiltinInst(CallBuiltinInst *inst) {
@@ -1248,6 +1278,41 @@ class TypeInferenceImpl {
     return false;
   }
 
+  /// Give each instruction in \p functions that has an output but no type its
+  /// type from before the pass, and add it to impossible_. Must be called when
+  /// nothing else can give an instruction a type any more: no type changes, no
+  /// instruction is waiting, and the types of parameters, variables and
+  /// functions have been reset. Then what is left depends on a value that never
+  /// exists, like the load from a stack slot to which only that load is stored.
+  /// \return whether an instruction got a type.
+  bool restoreMissingTypes(llvh::ArrayRef<Function *> functions) {
+    bool changed = false;
+    for (Function *F : functions) {
+      for (BasicBlock &BB : *F) {
+        for (Instruction &inst : BB) {
+          if (!inst.getType().isNoType() || !inst.hasOutput())
+            continue;
+          auto it = prePassTypes_.find(&inst);
+          if (it == prePassTypes_.end()) {
+            // A load gets the type of its stack slot in the next sweep.
+            assert(
+                (llvh::isa<LoadStackInst>(inst) ||
+                 llvh::isa<LoadFrameInst>(inst)) &&
+                "Missing pre-pass type.");
+            continue;
+          }
+          inst.setType(it->second);
+          impossible_.insert(&inst);
+          // The IR was invalid if there was no type before the pass either.
+          changed |= !it->second.isNoType();
+        }
+      }
+    }
+    if (changed)
+      LLVM_DEBUG(dbgs() << ">> Restored missing types\n");
+    return changed;
+  }
+
   /// Ensure that the type of \p val is not wider than its type prior to the
   /// pass by checking against the pre-pass type and intersecting the type with
   /// it when the pre-pass type is different than \p val's type.
@@ -1289,7 +1354,7 @@ bool TypeInferenceImpl::runOnFunctionsAndVars(
       dbgs() << "\nStart Type Inference on " << functions.size()
              << " functions and " << vars.size() << "vars.\n");
 
-  impossibleChecks_.clear();
+  impossible_.clear();
 
   // Post-order traversal of blocks for each function.
   // Reverse when iterating, so that we visit the blocks in reverse post-order.
@@ -1321,7 +1386,8 @@ bool TypeInferenceImpl::runOnFunctionsAndVars(
     LLVM_DEBUG(dbgs() << "\nStart TypeInference pass:\n");
 
     localChanged = false;
-    waitingChecks_.clear();
+    foundMissingType_ = false;
+    waiting_.clear();
 
     // Infer the type of formal parameters, based on knowing the (full) set
     // of call sites from which this function may be invoked.
@@ -1367,16 +1433,16 @@ bool TypeInferenceImpl::runOnFunctionsAndVars(
       LLVM_DEBUG(dbgs() << ">> Inferred variable type\n");
     localChanged |= inferredVarType;
 
-    // The standard loop above failed to find any changes, but some checks have
-    // no type yet, so they can never succeed. Give them one, and continue with
-    // the types that depend on them. This must come before the reset step:
-    // that would mark a function that returns the result of such a check as one
-    // that never returns.
+    // The standard loop above failed to find any changes, but some instructions
+    // are still waiting for a type, most of them checks that can never succeed.
+    // Give them one, and continue with the types that depend on them. This must
+    // come before the reset step: that would mark a function that returns the
+    // result of such an instruction as one that never returns.
     // All of them get their type at once, even if one depends on the result of
     // another. Its type is then wider than necessary (dz 01a2ab35-2a26).
-    if (!localChanged && !waitingChecks_.empty()) {
-      LLVM_DEBUG(dbgs() << ">> Resolving checks that cannot succeed\n");
-      impossibleChecks_.insert(waitingChecks_.begin(), waitingChecks_.end());
+    if (!localChanged && !waiting_.empty()) {
+      LLVM_DEBUG(dbgs() << ">> Resolving waiting instructions\n");
+      impossible_.insert(waiting_.begin(), waiting_.end());
       localChanged = true;
     }
 
@@ -1397,6 +1463,11 @@ bool TypeInferenceImpl::runOnFunctionsAndVars(
       if (localChanged)
         LLVM_DEBUG(dbgs() << ">> Reset NoTypes\n");
     }
+
+    // Looking at every instruction is only necessary if this sweep, which has
+    // changed nothing, has found one without a type.
+    if (!localChanged && foundMissingType_)
+      localChanged = restoreMissingTypes(functions);
   } while (localChanged);
 
   // Since we always infer from scratch, the inference has always "changed".
