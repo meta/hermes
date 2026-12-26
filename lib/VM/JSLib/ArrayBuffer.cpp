@@ -70,6 +70,20 @@ HermesValue createArrayBufferConstructor(Runtime &runtime) {
       nullptr,
       arrayBufferPrototypeSlice,
       2);
+  defineMethod(
+      runtime,
+      arrayBufferPrototype,
+      Predefined::getSymbolID(Predefined::transfer),
+      nullptr,
+      arrayBufferPrototypeTransfer,
+      0);
+  defineMethod(
+      runtime,
+      arrayBufferPrototype,
+      Predefined::getSymbolID(Predefined::transferToFixedLength),
+      nullptr,
+      arrayBufferPrototypeTransferToFixedLength,
+      0);
 
   auto dpf = DefinePropertyFlags::getDefaultNewPropertyFlags();
   dpf.writable = 0;
@@ -270,6 +284,92 @@ CallResult<HermesValue> arrayBufferPrototypeSlice(void *, Runtime &runtime) {
       runtime, *lv.newBuf, 0, *self, first_int, newLen_int);
   // 26. Return new.
   return lv.newBuf.getHermesValue();
+}
+
+/// ES2024 25.1.3.14 ArrayBufferCopyAndDetach(arrayBuffer, newLength,
+/// preserveResizability), for the this value and the first argument of the
+/// current frame. ArrayBuffers are never resizable, so there is no
+/// resizability to preserve: transfer and transferToFixedLength do the same.
+/// \p name is the name of the method, for the messages of errors.
+static CallResult<HermesValue> arrayBufferCopyAndDetach(
+    Runtime &runtime,
+    const char *name) {
+  NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
+  // 1. Perform ? RequireInternalSlot(arrayBuffer, [[ArrayBufferData]]).
+  // 2. If IsSharedArrayBuffer(arrayBuffer) is true, throw a TypeError
+  // exception.
+  auto self = args.dyncastThis<JSArrayBuffer>();
+  if (!self) {
+    return runtime.raiseTypeError(
+        TwineChar16("Called ArrayBuffer.prototype.") + name +
+        " on a non-ArrayBuffer");
+  }
+
+  struct : public Locals {
+    PinnedValue<JSArrayBuffer> newBuf;
+  } lv;
+  LocalsRAII lraii(runtime, &lv);
+
+  // 3. If newLength is undefined, then
+  //   a. Let newByteLength be arrayBuffer.[[ArrayBufferByteLength]].
+  // 4. Else,
+  //   a. Let newByteLength be ? ToIndex(newLength).
+  uint64_t newByteLength = self->size();
+  if (!args.getArg(0).isUndefined()) {
+    auto res = toIndex(runtime, args.getArgHandle(0));
+    if (res == ExecutionStatus::EXCEPTION) {
+      return ExecutionStatus::EXCEPTION;
+    }
+    newByteLength = res->getNumberAs<uint64_t>();
+  }
+  // 5. If IsDetachedBuffer(arrayBuffer) is true, throw a TypeError exception.
+  // The conversion of newLength may have detached it.
+  if (!self->attached()) {
+    return runtime.raiseTypeError(
+        TwineChar16("Cannot ") + name + " a detached ArrayBuffer");
+  }
+  // 9. Let newBuffer be ? AllocateArrayBuffer(%ArrayBuffer%, newByteLength,
+  // newMaxByteLength).
+  if (newByteLength > std::numeric_limits<JSArrayBuffer::size_type>::max()) {
+    return runtime.raiseRangeError("Too large of a byteLength requested");
+  }
+  lv.newBuf.castAndSetHermesValue<JSArrayBuffer>(
+      JSArrayBuffer::create(
+          runtime, Handle<JSObject>::vmcast(&runtime.arrayBufferPrototype))
+          .getHermesValue());
+  if (JSArrayBuffer::createDataBlock(runtime, lv.newBuf, newByteLength) ==
+      ExecutionStatus::EXCEPTION) {
+    return ExecutionStatus::EXCEPTION;
+  }
+  // 10. Let copyLength be min(newByteLength,
+  // arrayBuffer.[[ArrayBufferByteLength]]).
+  // 11. Let fromBlock be arrayBuffer.[[ArrayBufferData]].
+  // 12. Let toBlock be newBuffer.[[ArrayBufferData]].
+  // 13. Perform CopyDataBlockBytes(toBlock, 0, fromBlock, 0, copyLength).
+  // 14. NOTE: Neither creation of the new Data Block nor copying from the old
+  // Data Block are observable.
+  JSArrayBuffer::size_type copyLength =
+      min<uint64_t>(newByteLength, self->size());
+  if (copyLength > 0) {
+    JSArrayBuffer::copyDataBlockBytes(
+        runtime, *lv.newBuf, 0, *self, 0, copyLength);
+  }
+  // 15. Perform ! DetachArrayBuffer(arrayBuffer).
+  JSArrayBuffer::detach(runtime, self);
+  // 16. Return newBuffer.
+  return lv.newBuf.getHermesValue();
+}
+
+/// ES2024 25.1.6.8 ArrayBuffer.prototype.transfer([newLength])
+CallResult<HermesValue> arrayBufferPrototypeTransfer(void *, Runtime &runtime) {
+  return arrayBufferCopyAndDetach(runtime, "transfer");
+}
+
+/// ES2024 25.1.6.9 ArrayBuffer.prototype.transferToFixedLength([newLength])
+CallResult<HermesValue> arrayBufferPrototypeTransferToFixedLength(
+    void *,
+    Runtime &runtime) {
+  return arrayBufferCopyAndDetach(runtime, "transferToFixedLength");
 }
 /// @}
 } // namespace vm
