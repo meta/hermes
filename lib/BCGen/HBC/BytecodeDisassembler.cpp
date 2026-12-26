@@ -16,6 +16,7 @@
 #include "hermes/Support/JenkinsHash.h"
 #include "hermes/Support/SHA1.h"
 
+#include <cmath>
 #include <cstdint>
 #include <iomanip>
 #include <locale>
@@ -890,28 +891,33 @@ void PrettyDisassembleVisitor::visitOperand(
       getBytecodeTableForOperand(opcode_, operandIndex);
 
   switch (operandType) {
-#define DEFINE_OPERAND_TYPE(name, ctype)                            \
-  case OperandType::name: {                                         \
-    ctype operandVal;                                               \
-    decodeOperand(operandBuf, &operandVal);                         \
-    if (operandType == OperandType::Addr8 ||                        \
-        operandType == OperandType::Addr32) {                       \
-      /* operandVal is relative to current ip.*/                    \
-      os_ << "L" << jumpTargets_[ip + (int32_t)operandVal];         \
-    } else if (bytecodeTable == BytecodeTable::String) {            \
-      dumpOperandString(operandVal, os_);                           \
-    } else if (bytecodeTable == BytecodeTable::BigInt) {            \
-      dumpOperandBigInt(operandVal, os_);                           \
-    } else if (bytecodeTable == BytecodeTable::Function) {          \
-      dumpOperandFunction(operandVal, os_);                         \
-    } else if (operandType == OperandType::Double) {                \
-      char buf[hermes::NUMBER_TO_STRING_BUF_SIZE];                  \
-      os_ << hermes::numberToString(operandVal, buf, sizeof(buf));  \
-    } else {                                                        \
-      /* Trick to print out 1-byte value as int instead of char. */ \
-      os_ << +operandVal;                                           \
-    }                                                               \
-    break;                                                          \
+#define DEFINE_OPERAND_TYPE(name, ctype)                             \
+  case OperandType::name: {                                          \
+    ctype operandVal;                                                \
+    decodeOperand(operandBuf, &operandVal);                          \
+    if (operandType == OperandType::Addr8 ||                         \
+        operandType == OperandType::Addr32) {                        \
+      /* operandVal is relative to current ip.*/                     \
+      os_ << "L" << jumpTargets_[ip + (int32_t)operandVal];          \
+    } else if (bytecodeTable == BytecodeTable::String) {             \
+      dumpOperandString(operandVal, os_);                            \
+    } else if (bytecodeTable == BytecodeTable::BigInt) {             \
+      dumpOperandBigInt(operandVal, os_);                            \
+    } else if (bytecodeTable == BytecodeTable::Function) {           \
+      dumpOperandFunction(operandVal, os_);                          \
+    } else if (operandType == OperandType::Double) {                 \
+      if (operandVal == 0 && std::signbit(operandVal)) {             \
+        /* numberToString prints -0 as 0. */                         \
+        os_ << "-0";                                                 \
+      } else {                                                       \
+        char buf[hermes::NUMBER_TO_STRING_BUF_SIZE];                 \
+        os_ << hermes::numberToString(operandVal, buf, sizeof(buf)); \
+      }                                                              \
+    } else {                                                         \
+      /* Trick to print out 1-byte value as int instead of char. */  \
+      os_ << +operandVal;                                            \
+    }                                                                \
+    break;                                                           \
   }
 #include "hermes/BCGen/HBC/BytecodeList.def"
   }
