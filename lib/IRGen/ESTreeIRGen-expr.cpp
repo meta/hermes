@@ -1673,8 +1673,8 @@ Value *ESTreeIRGen::emitLoadClassMemberVar(sema::Decl *decl) {
   // A class member Variable holds empty until the class declaration stores
   // its closure, or its initializer runs, so check loads that may come first.
   // Method closures are always empty until then; fields only when their type
-  // has no representable literal default. Like a TDZ variable, empty is used
-  // rather than uninit so that TDZDedup understands the initial store.
+  // has no representable literal default. The Variable holds empty and not
+  // uninit, like a TDZ variable.
   if (getTypeContext().canBeEmpty(val->getType()))
     val = Builder.createThrowIfInst(val, Type::createEmpty());
   return val;

@@ -65,6 +65,13 @@ class TDZDedupContext : public DomTreeDFS::Visitor<TDZDedupContext, StackNode> {
  private:
   friend StackNode;
 
+  /// \return true if a value of type \p type can be uninitialized, which is
+  /// "empty" for a variable and "uninit" for a field of a typed class.
+  bool canBeEmptyOrUninit(Type type) {
+    TypeContext &tc = builder_.getTypeContext();
+    return tc.canBeEmpty(type) || tc.canBeUninit(type);
+  }
+
   Function *const F_;
   IRBuilder builder_;
 
@@ -72,17 +79,18 @@ class TDZDedupContext : public DomTreeDFS::Visitor<TDZDedupContext, StackNode> {
   llvh::DenseSet<Value *> tdzState_{};
 
   /// AvailableValues - This scoped hash table conceptually contains the
-  /// TDZ-obeying values and whether they are known to be non-empty. It maps
+  /// TDZ-obeying values and whether they are known to be initialized. It maps
   /// from instances of Variable, AllocStackInst, or theoretically an
   /// Instruction * if the value has been SSA-ed, to a boolean. True means the
-  /// value is known to be non-empty, false means it could be empty.
+  /// value is known to be initialized, false means it could be uninitialized.
   ///
   /// Values can transition between these states as we walk the dominator tree.
   /// Due to the recursive nature of the dominator walk, we must be careful
   /// how we update them. If he value is in the current scope, we update its
   /// value in-place. Otherwise, we insert a new key/value in the current scope.
   ///
-  /// We eliminate checks to values that are known to be non-empty at the time.
+  /// We eliminate checks to values that are known to be initialized at the
+  /// time.
   ScopedHTType availableValues_{};
 };
 
@@ -126,7 +134,7 @@ bool TDZDedupContext::processNode(StackNode *SN) {
   // See if any instructions in the block can be eliminated.  If so, do it.  If
   // not, add them to AvailableValues.
   for (auto &inst : *BB) {
-    // The storage containing the value that can potentially be empty.
+    // The storage containing the value that can potentially be uninitialized.
     Value *tdzStorage = nullptr;
     // The scope instance through which a frame variable is accessed, or null
     // for stack and other values.
@@ -144,15 +152,18 @@ bool TDZDedupContext::processNode(StackNode *SN) {
       } else {
         tdzStorage = checkedValue;
       }
+      // A check for "empty" does not tell whether the value is "uninit".
+      if (canBeEmptyOrUninit(TIE->getType()))
+        continue;
     } else if (auto *SF = llvh::dyn_cast<StoreFrameInst>(&inst)) {
       tdzStorage = SF->getVariable();
       tdzScope = SF->getScope();
       // Is the target a TDZ state variable?
       if (!tdzState_.count(tdzStorage))
         continue;
-      // Check whether it is setting the target to empty, in which case we
-      // mark it is "unavailable".
-      if (builder_.getTypeContext().canBeEmpty(SF->getValue()->getType())) {
+      // Check whether the stored value can be uninitialized, in which case we
+      // mark the target as "unavailable".
+      if (canBeEmptyOrUninit(SF->getValue()->getType())) {
         availableValues_.setInCurrentScope({tdzScope, tdzStorage}, false);
         continue;
       }
@@ -162,8 +173,8 @@ bool TDZDedupContext::processNode(StackNode *SN) {
       // Is the target a TDZ state variable?
       if (!tdzState_.count(tdzStorage))
         continue;
-      // Check whether it is setting the target to non-empty.
-      if (builder_.getTypeContext().canBeEmpty(SS->getValue()->getType())) {
+      // The same as for StoreFrameInst.
+      if (canBeEmptyOrUninit(SS->getValue()->getType())) {
         availableValues_.setInCurrentScope({tdzScope, tdzStorage}, false);
         continue;
       }
