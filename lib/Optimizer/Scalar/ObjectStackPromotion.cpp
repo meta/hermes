@@ -13,6 +13,9 @@
 #include "hermes/Optimizer/Scalar/Utils.h"
 #include "hermes/Support/Statistic.h"
 
+#include "llvh/ADT/DenseMap.h"
+#include "llvh/ADT/DenseSet.h"
+
 STATISTIC(ObjsEliminated, "Object allocations eliminated");
 
 namespace hermes {
@@ -98,6 +101,22 @@ bool tryPromoteObject(
     return false;
   };
 
+  /// \return the slot index of the given property key \p propKey.
+  auto slotOfPropKey = [&objLayout,
+                        &conversionMapping](Literal *propKey) -> size_t {
+    if (auto *LS = llvh::dyn_cast<LiteralString>(propKey)) {
+      return objLayout[LS];
+    }
+    if (auto *LPN = llvh::dyn_cast<LiteralPrivateName>(propKey)) {
+      return objLayout[LPN];
+    }
+    auto *LN = llvh::cast<LiteralNumber>(propKey);
+    assert(
+        conversionMapping.count(LN) &&
+        "numeric key should have already been converted");
+    return objLayout[conversionMapping[LN]];
+  };
+
   const bool isTypedObject = llvh::isa<AllocTypedObjectInst>(alloc) ||
       llvh::isa<AllocTypedNonEnumObjectInst>(alloc);
 
@@ -116,6 +135,8 @@ bool tryPromoteObject(
       if (!llvh::isa<UnionNarrowTrustedInst>(U))
         users.push_back(U);
 
+  // The slots that are loaded by name.
+  llvh::SmallDenseSet<size_t, 4> namedLoadSlots;
   for (auto *U : users) {
     // Loading from the object does not escape.
     if ([[maybe_unused]] auto *L = llvh::dyn_cast<PrLoadInst>(U)) {
@@ -168,6 +189,8 @@ bool tryPromoteObject(
     if (auto *LP = llvh::dyn_cast<LoadPropertyInst>(U)) {
       if (!isInLayout(LP->getProperty()))
         return false;
+      namedLoadSlots.insert(
+          slotOfPropKey(llvh::cast<Literal>(LP->getProperty())));
       continue;
     }
 
@@ -190,6 +213,14 @@ bool tryPromoteObject(
   // of retrieving that here.
   if (!llvh::isa<EmptySentinel>(alloc->getParentObject()))
     builder.createStoreStackInst(alloc->getParentObject(), parentLoc);
+  // The stack locations that loads by name read. A field that is not
+  // initialized yet reads as undefined there, while a typed load by slot gets
+  // "uninit" and checks for it. So such a field needs a second location if it
+  // is loaded by name. For the others it is the one in stackLocs. Stores by
+  // name are of no concern: a typed object with one is not promoted, and an
+  // untyped one has no such fields.
+  llvh::SmallVector<AllocStackInst *, 8> namedLocs;
+  namedLocs.reserve(numElems);
   auto numericPropName = builder.createIdentifier("[numeric prop]");
   for (size_t i = 0; i < numElems; ++i) {
     auto *LS = llvh::dyn_cast<LiteralString>(alloc->getKey(i));
@@ -203,24 +234,14 @@ bool tryPromoteObject(
             : Type::createAnyType());
     stackLocs.push_back(loc);
     builder.createStoreStackInst(alloc->getValue(i), loc);
-  }
 
-  /// \return the AllocStackInst replacement of the given property key \p
-  /// propKey.
-  auto stackLocOfPropKey =
-      [&stackLocs, &objLayout, &conversionMapping](Literal *propKey) {
-        if (auto *LS = llvh::dyn_cast<LiteralString>(propKey)) {
-          return stackLocs[objLayout[LS]];
-        }
-        if (auto *LPN = llvh::dyn_cast<LiteralPrivateName>(propKey)) {
-          return stackLocs[objLayout[LPN]];
-        }
-        auto *LN = llvh::cast<LiteralNumber>(propKey);
-        assert(
-            conversionMapping.count(LN) &&
-            "numeric key should have already been converted");
-        return stackLocs[objLayout[conversionMapping[LN]]];
-      };
+    if (tc.canBeUninit(valueType) && namedLoadSlots.count(i)) {
+      assert(valueType.isUninitType() && "Partially initialized field");
+      loc = builder.createAllocStackInst(name, Type::createAnyType());
+      builder.createStoreStackInst(builder.getLiteralUndefined(), loc);
+    }
+    namedLocs.push_back(loc);
+  }
 
   for (auto *U : users) {
     builder.setLocation(U->getLocation());
@@ -245,14 +266,16 @@ bool tryPromoteObject(
 
     // Replace stores with stores to the stack location.
     if (auto *S = llvh::dyn_cast<PrStoreInst>(U)) {
-      builder.createStoreStackInst(
-          S->getStoredValue(), stackLocs[S->getPropIndex()]);
+      size_t slot = S->getPropIndex();
+      builder.createStoreStackInst(S->getStoredValue(), stackLocs[slot]);
+      if (namedLocs[slot] != stackLocs[slot])
+        builder.createStoreStackInst(S->getStoredValue(), namedLocs[slot]);
       continue;
     }
 
     if (auto *LP = llvh::dyn_cast<LoadPropertyInst>(U)) {
       auto *replace = builder.createLoadStackInst(
-          stackLocOfPropKey(llvh::cast<Literal>(LP->getProperty())));
+          namedLocs[slotOfPropKey(llvh::cast<Literal>(LP->getProperty()))]);
       LP->replaceAllUsesWith(narrowForUsers(builder, LP, replace));
       continue;
     }
@@ -260,7 +283,7 @@ bool tryPromoteObject(
     if (auto *SP = llvh::dyn_cast<StorePropertyInst>(U)) {
       auto *replace = builder.createStoreStackInst(
           SP->getStoredValue(),
-          stackLocOfPropKey(llvh::cast<Literal>(SP->getProperty())));
+          stackLocs[slotOfPropKey(llvh::cast<Literal>(SP->getProperty()))]);
       SP->replaceAllUsesWith(replace);
       continue;
     }
@@ -268,7 +291,7 @@ bool tryPromoteObject(
     if (auto *SOP = llvh::dyn_cast<DefineOwnPropertyInst>(U)) {
       auto *replace = builder.createStoreStackInst(
           SOP->getStoredValue(),
-          stackLocOfPropKey(llvh::cast<Literal>(SOP->getProperty())));
+          stackLocs[slotOfPropKey(llvh::cast<Literal>(SOP->getProperty()))]);
       SOP->replaceAllUsesWith(replace);
       continue;
     }

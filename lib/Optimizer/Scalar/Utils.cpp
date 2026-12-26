@@ -154,7 +154,8 @@ Value *getSinglePhiValue(PhiInst *P) {
 /// \return true if \p user cannot use a value of type \p type in place of one
 /// of its operands. Most instructions accept operands of any type. This has to
 /// cover the others that exist when a caller of narrowForUsers() runs, except
-/// for private names, which a program cannot pass around.
+/// for private names, which a program cannot pass around, and for the types
+/// "empty" and "uninit", which no replacement adds.
 /// \param F the function that uses the new value. \p user can be in another
 ///   function that is about to be inlined into it.
 static bool needsNarrowerType(
