@@ -2253,6 +2253,33 @@ TEST_P(HermesRuntimeTest, PropNameIDFromAsciiAndUtf8) {
   EXPECT_EQ(eval("obj['caf\\u00e9']").getNumber(), 2);
 }
 
+TEST_P(HermesRuntimeTest, PropNameIDKnownNameNoAllocTest) {
+  // HermesSandboxRuntime uses the default JSI instrumentation, which reports no
+  // heap information, so the allocations cannot be measured.
+  if (dynamic_cast<HermesSandboxRuntime *>(rt.get()))
+    return;
+
+  auto allocatedBytes = [&] {
+    return rt->instrumentation().getHeapInfo(
+        false)["hermes_totalAllocatedBytes"];
+  };
+
+  // A name that is known must not allocate on the JS heap. Check a predefined
+  // name, and a name that an earlier call made an identifier.
+  auto made = PropNameID::forAscii(*rt, "propNameIDKnownNameTest");
+  auto before = allocatedBytes();
+  auto asciiPredefined = PropNameID::forAscii(*rt, "length");
+  auto utf8Predefined = PropNameID::forUtf8(*rt, std::string("length"));
+  auto asciiMade = PropNameID::forAscii(*rt, "propNameIDKnownNameTest");
+  auto utf8Made =
+      PropNameID::forUtf8(*rt, std::string("propNameIDKnownNameTest"));
+  EXPECT_EQ(allocatedBytes(), before);
+
+  EXPECT_TRUE(PropNameID::compare(*rt, asciiPredefined, utf8Predefined));
+  EXPECT_TRUE(PropNameID::compare(*rt, asciiMade, made));
+  EXPECT_TRUE(PropNameID::compare(*rt, utf8Made, made));
+}
+
 TEST_P(HermesRuntimeTest, PropNameIDFromUtf8NonAscii) {
   // One non-ASCII character at each position, for lengths that use each
   // branch of the ASCII check (up to 4, up to 16, and longer).
