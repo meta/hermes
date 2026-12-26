@@ -151,13 +151,15 @@ Value *getSinglePhiValue(PhiInst *P) {
   return incoming;
 }
 
-/// \return true if \p user, a user of \p old, cannot use a value of type \p
-/// type in place of it. Most instructions accept operands of any type. This has
-/// to cover the others that exist when a caller of narrowForUsers() runs,
-/// except for private names, which a program cannot pass around.
+/// \return true if \p user cannot use a value of type \p type in place of one
+/// of its operands. Most instructions accept operands of any type. This has to
+/// cover the others that exist when a caller of narrowForUsers() runs, except
+/// for private names, which a program cannot pass around.
+/// \param F the function that uses the new value. \p user can be in another
+///   function that is about to be inlined into it.
 static bool needsNarrowerType(
     const TypeContext &tc,
-    Instruction *old,
+    Function *F,
     Instruction *user,
     Type type) {
   // Memory only holds values of its own type.
@@ -171,11 +173,9 @@ static bool needsNarrowerType(
     return !tc.isSubsetOf(type, user->getType());
   // A function with a signature cannot return a value of an unrelated type. In
   // code that is never reached, a wider type can turn out to be one later. The
-  // returns of an inlined function are not copied, so only the result of a call
-  // is of interest.
+  // returns of a function that is inlined into F are not copied.
   if (llvh::isa<ReturnInst>(user)) {
-    Function *F = user->getFunction();
-    return llvh::isa<BaseCallInst>(old) &&
+    return user->getFunction() == F &&
         tc.getFunctionCodeSignature(F->getType()) &&
         !tc.isSubsetOf(type, F->getReturnType());
   }
@@ -196,8 +196,9 @@ Value *narrowForUsers(IRBuilder &builder, Instruction *old, Value *value) {
   Type type = value->getType();
   if (tc.isSubsetOf(type, old->getType()))
     return value;
+  Function *F = builder.getInsertionBlock()->getParent();
   for (Instruction *user : old->getUsers()) {
-    if (needsNarrowerType(tc, old, user, type))
+    if (needsNarrowerType(tc, F, user, type))
       return builder.createUnionNarrowTrustedInst(value, old->getType());
   }
   return value;

@@ -10,6 +10,7 @@
 #include "hermes/IR/IRBuilder.h"
 #include "hermes/IR/Instrs.h"
 #include "hermes/Optimizer/PassManager/Pass.h"
+#include "hermes/Optimizer/Scalar/Utils.h"
 #include "hermes/Support/Statistic.h"
 
 STATISTIC(ObjsEliminated, "Object allocations eliminated");
@@ -252,7 +253,7 @@ bool tryPromoteObject(
     if (auto *LP = llvh::dyn_cast<LoadPropertyInst>(U)) {
       auto *replace = builder.createLoadStackInst(
           stackLocOfPropKey(llvh::cast<Literal>(LP->getProperty())));
-      LP->replaceAllUsesWith(replace);
+      LP->replaceAllUsesWith(narrowForUsers(builder, LP, replace));
       continue;
     }
 
