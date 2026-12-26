@@ -80,8 +80,13 @@ class InstSimplifyImpl {
             continue;
 
           // We have a better and simpler instruction. Replace the original
-          // instruction and mark it for deletion.
-          II->replaceAllUsesWith(newVal);
+          // instruction and mark it for deletion. In code that is never
+          // reached, its operands can contradict its type, and so can newVal.
+          // The inputs of a phi are always within its type, so it needs no
+          // narrow.
+          II->replaceAllUsesWith(
+              llvh::isa<PhiInst>(II) ? newVal
+                                     : narrowForUsers(builder_, II, newVal));
         } else {
           changed = true;
           NumSimp++;
@@ -404,6 +409,17 @@ class InstSimplifyImpl {
         other, builder_.getLiteralTypeOfIsTypes(types));
   }
 
+  /// Replace the operator of \p binary by \p kind, which gives the same result
+  /// for its operands.
+  /// \return the new instruction. It has the type of \p binary, because other
+  /// types may have been inferred from that.
+  Instruction *changeOperator(BinaryOperatorInst *binary, ValueKind kind) {
+    auto *res = builder_.createBinaryOperatorInst(
+        binary->getLeftHandSide(), binary->getRightHandSide(), kind);
+    res->setType(binary->getType());
+    return res;
+  }
+
   Value *simplifyBinOp(BinaryOperatorInst *binary) {
     const Keywords &kw = builder_.getModule()->getContext().keywords();
     Value *lhs = binary->getLeftHandSide();
@@ -458,8 +474,7 @@ class InstSimplifyImpl {
         // Promote equality to strict equality if we know that the types are
         // identical primitive types.
         if (typeCtx_.isKnownPrimitiveType(leftTy) && rightTy == leftTy) {
-          return builder_.createBinaryOperatorInst(
-              lhs, rhs, ValueKind::BinaryStrictlyEqualInstKind);
+          return changeOperator(binary, ValueKind::BinaryStrictlyEqualInstKind);
         }
 
         // ~(null|undefined) == null|undefined is always false.
@@ -484,8 +499,8 @@ class InstSimplifyImpl {
         // Promote inequality to strict inequality if we know that the types are
         // identical primitive types.
         if (typeCtx_.isKnownPrimitiveType(leftTy) && rightTy == leftTy) {
-          return builder_.createBinaryOperatorInst(
-              lhs, rhs, ValueKind::BinaryStrictlyNotEqualInstKind);
+          return changeOperator(
+              binary, ValueKind::BinaryStrictlyNotEqualInstKind);
         }
 
         // ~(null|undefined) != null|undefined is always true.
