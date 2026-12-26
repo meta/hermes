@@ -20,7 +20,7 @@
 #include "llvh/ADT/DenseSet.h"
 #include "llvh/Support/Debug.h"
 
-STATISTIC(NumParamOpt, "Number of parameters optimized");
+STATISTIC(NumParamOpt, "Number of parameter loads optimized");
 STATISTIC(NumArgsOpt, "Number of arguments optimized");
 
 using namespace hermes;
@@ -148,6 +148,7 @@ static bool performFSO(Function *F, std::vector<Function *> &worklist) {
   LLVM_DEBUG(dbgs() << "-- Found " << unusedParams.size() << " unused args.\n");
 
   bool changed = false;
+  TypeContext &tc = builder.getTypeContext();
 
   {
     IRBuilder::InstructionDestroyer destroyer{};
@@ -164,12 +165,17 @@ static bool performFSO(Function *F, std::vector<Function *> &worklist) {
                    << P->getName().str() << ".\n");
 
         for (auto *I : P->getUsers()) {
+          // If the literal is not in the type that the parameter has here, the
+          // calls are in code that is never reached, or the program breaks the
+          // declared type. Leave the load alone, because its users may rely on
+          // the type.
+          if (!tc.isSubsetOf(L->getType(), I->getType()))
+            continue;
           I->replaceAllUsesWith(L);
           destroyer.add(I);
           changed = true;
+          NumParamOpt++;
         }
-
-        NumParamOpt++;
       }
     }
   }
