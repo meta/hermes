@@ -138,9 +138,12 @@ bool tryPromoteObject(
   // The slots that are loaded by name.
   llvh::SmallDenseSet<size_t, 4> namedLoadSlots;
   for (auto *U : users) {
-    // Loading from the object does not escape.
-    if ([[maybe_unused]] auto *L = llvh::dyn_cast<PrLoadInst>(U)) {
+    // Loading from the object does not escape. In code that is never reached, a
+    // load or a store can be for another type that has more slots.
+    if (auto *L = llvh::dyn_cast<PrLoadInst>(U)) {
       assert(isAlias(L->getObject()) && "Load from a different object");
+      if (L->getPropIndex() >= numElems)
+        return false;
       continue;
     }
     if ([[maybe_unused]] auto *LP = llvh::dyn_cast<TypedLoadParentInst>(U)) {
@@ -157,6 +160,8 @@ bool tryPromoteObject(
     if (auto *S = llvh::dyn_cast<PrStoreInst>(U)) {
       if (!isAlias(S->getStoredValue())) {
         assert(isAlias(S->getObject()) && "Unknown usage of object.");
+        if (S->getPropIndex() >= numElems)
+          return false;
         continue;
       }
     }
