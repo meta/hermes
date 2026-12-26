@@ -1138,6 +1138,9 @@ void SemanticResolver::visit(ESTree::SuperNode *node, ESTree::Node *parent) {
   if (llvh::isa<MemberExpressionLikeNode>(parent) && !canReferenceSuper_) {
     sm_.error(parent->getSourceRange(), "super not allowed here");
   }
+  if (llvh::isa<ESTree::NewExpressionNode>(parent)) {
+    sm_.error(node->getSourceRange(), "Invalid expression encountered");
+  }
 }
 
 #ifdef HERMES_ENABLE_DIRECT_BCGEN
