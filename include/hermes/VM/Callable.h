@@ -1224,7 +1224,7 @@ static CallResult<std::pair<Callable *, JSObject *>> createClass(
   if (LLVM_UNLIKELY(makeConstructorRes == ExecutionStatus::EXCEPTION)) {
     return ExecutionStatus::EXCEPTION;
   }
-  assert(*makeConstructorRes && "failed to add F.protoype");
+  assert(*makeConstructorRes && "failed to add F.prototype");
 
   // 18. Perform CreateMethodProperty(proto, "constructor", F).
   CallResult<bool> createMethodRes = JSObject::defineOwnProperty(

@@ -595,6 +595,12 @@ print(RegExp.prototype[Symbol.split].name);
 // CHECK-NEXT: [Symbol.split]
 print(/-/[Symbol.split]('a-b-c'));
 // CHECK-NEXT: a,b,c
+try {
+  RegExp.prototype[Symbol.split].call(1, 'a-b');
+} catch (e) {
+  print(e);
+}
+// CHECK-NEXT: TypeError: Cannot call RegExp.prototype[Symbol.split] on a non-object.
 
 // Check UTF-16 string matching executes correctly
 print(/abc/u.exec("\u20ac\u20ac\u20ac\u20ac"));
