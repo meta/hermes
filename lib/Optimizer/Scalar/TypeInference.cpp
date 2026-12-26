@@ -164,6 +164,9 @@ static void collectPHIInputs(
   }
 }
 
+/// \return the type of the result of \p BOI, an operator that returns a BigInt
+/// for two BigInts, a number of type \p numberType for two numbers, and throws
+/// for a mix of the two. An object operand can convert to either.
 static Type inferBinaryArith(
     TypeContext &tc,
     BinaryOperatorInst *BOI,
@@ -189,19 +192,6 @@ static Type inferBinaryArith(
   // ?? - ?? => Number|?BigInt. BigInt is only possible if both operands are
   // BigInt|Object due to the no automatic BigInt conversion.
   return tc.unionTy(numberType, mayBeBigInt);
-}
-
-static Type inferBinaryBitwise(TypeContext &tc, BinaryOperatorInst *BOI) {
-  Type LeftTy = BOI->getLeftHandSide()->getType();
-  Type RightTy = BOI->getRightHandSide()->getType();
-
-  Type mayBeBigInt = tc.canBeBigInt(LeftTy) && tc.canBeBigInt(RightTy)
-      ? Type::createBigInt()
-      : Type::createNoType();
-
-  // ?? - ?? => Int32|?BigInt. BigInt is only possible if both operands can be
-  // BigInt due to the no automatic BigInt conversion.
-  return tc.unionTy(Type::createInt32(), mayBeBigInt);
 }
 
 static Type inferBinaryInst(TypeContext &tc, BinaryOperatorInst *BOI) {
@@ -294,7 +284,7 @@ static Type inferBinaryInst(TypeContext &tc, BinaryOperatorInst *BOI) {
     case ValueKind::BinaryAndInstKind:
     case ValueKind::BinaryOrInstKind:
     case ValueKind::BinaryXorInstKind:
-      return inferBinaryBitwise(tc, BOI);
+      return inferBinaryArith(tc, BOI, Type::createInt32());
 
     default:
       LLVM_DEBUG(
