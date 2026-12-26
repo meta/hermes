@@ -715,7 +715,7 @@ class InstSimplifyImpl {
     if (Function *F = llvh::dyn_cast<Function>(CI->getTarget())) {
       if (CI->hasUsers()) {
         if (Value *V = getKnownReturnValue(F, CI)) {
-          CI->replaceAllUsesWith(V);
+          CI->replaceAllUsesWith(narrowForUsers(builder_, CI, V));
           changed = true;
         }
       }

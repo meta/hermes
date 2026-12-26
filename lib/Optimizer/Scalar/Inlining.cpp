@@ -341,16 +341,18 @@ static Value *inlineFunction(
       // LoadParamInst is translated to a direct usage of the argument.
       if (auto *LPI = llvh::dyn_cast<LoadParamInst>(&I)) {
         uint32_t index = LPI->getParam()->getIndexInParamList();
-        operandMap[&I] = index < CI->getNumArguments()
-            ? CI->getArgument(index)
-            : builder.getLiteralUndefined();
+        operandMap[&I] = narrowForUsers(
+            builder,
+            &I,
+            index < CI->getNumArguments() ? CI->getArgument(index)
+                                          : builder.getLiteralUndefined());
         continue;
       }
 
       // GetNewTargetInst is translated to a direct usage of the call's
       // new.target value.
       if (llvh::isa<GetNewTargetInst>(&I)) {
-        operandMap[&I] = CI->getNewTarget();
+        operandMap[&I] = narrowForUsers(builder, &I, CI->getNewTarget());
         continue;
       }
 
@@ -440,6 +442,8 @@ static Value *inlineFunction(
   }
 
   builder.setInsertionBlock(returnBlock);
+  if (returnValue)
+    returnValue = narrowForUsers(builder, CI, returnValue);
   builder.createBranchInst(nextBlock);
 
   return returnValue ? returnValue : cast<Value>(builder.getLiteralUndefined());

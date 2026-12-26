@@ -151,6 +151,58 @@ Value *getSinglePhiValue(PhiInst *P) {
   return incoming;
 }
 
+/// \return true if \p user, a user of \p old, cannot use a value of type \p
+/// type in place of it. Most instructions accept operands of any type. This has
+/// to cover those whose operands the IR verifier checks, except private names,
+/// which a program cannot pass around.
+static bool needsNarrowerType(
+    const TypeContext &tc,
+    Instruction *old,
+    Instruction *user,
+    Type type) {
+  // Memory only holds values of its own type.
+  if (auto *SF = llvh::dyn_cast<StoreFrameInst>(user))
+    return !tc.isSubsetOf(type, SF->getVariable()->getType());
+  if (auto *SS = llvh::dyn_cast<StoreStackInst>(user))
+    return !tc.isSubsetOf(type, SS->getPtr()->getType());
+  // These pass the value on. Keep their type even if none of their users needs
+  // it now: later passes make instructions that rely on it.
+  if (llvh::isa<PhiInst>(user) || llvh::isa<ThrowIfInst>(user))
+    return !tc.isSubsetOf(type, user->getType());
+  // A function with a signature cannot return a value of an unrelated type. In
+  // code that is never reached, a wider type can turn out to be one later. The
+  // returns of an inlined function are not copied, so only the result of a call
+  // is of interest.
+  if (llvh::isa<ReturnInst>(user)) {
+    Function *F = user->getFunction();
+    return llvh::isa<BaseCallInst>(old) &&
+        tc.getFunctionCodeSignature(F->getType()) &&
+        !tc.isSubsetOf(type, F->getReturnType());
+  }
+  // Instructions with operands of a fixed type.
+  if (llvh::isa<LoadParentNoTrapsInst>(user) ||
+      llvh::isa<TypedLoadParentInst>(user))
+    return !tc.isSubsetOf(type, Type::createObject());
+  if (llvh::isa<FUnaryMathInst>(user) || llvh::isa<FBinaryMathInst>(user) ||
+      llvh::isa<FCompareInst>(user))
+    return !type.isNumberType();
+  if (llvh::isa<StringConcatInst>(user))
+    return !type.isStringType();
+  return false;
+}
+
+Value *narrowForUsers(IRBuilder &builder, Instruction *old, Value *value) {
+  TypeContext &tc = builder.getTypeContext();
+  Type type = value->getType();
+  if (tc.isSubsetOf(type, old->getType()))
+    return value;
+  for (Instruction *user : old->getUsers()) {
+    if (needsNarrowerType(tc, old, user, type))
+      return builder.createUnionNarrowTrustedInst(value, old->getType());
+  }
+  return value;
+}
+
 void splitCriticalEdge(IRBuilder *builder, BasicBlock *from, BasicBlock *to) {
   // Special case: If the target block is Catch block, there's only one
   // possible arrow and we can't insert anything between them. Just

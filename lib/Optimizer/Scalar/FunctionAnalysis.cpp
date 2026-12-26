@@ -285,20 +285,18 @@ void analyzeCreateCallable(BaseCreateCallableInst *create) {
 
       TypeContext &tc = builder.getTypeContext();
       // UnionNarrowTrustedInst is a cast, the result is the same as its input.
-      // That means we can add it to the worklist to follow it.
-      if (llvh::isa<UnionNarrowTrustedInst>(closureUser)) {
+      // That means we can add it to the worklist to follow it, unless the
+      // result cannot be an object. Then the closure never gets here: the input
+      // can also have another value, for example if it is loaded from a
+      // variable.
+      if (auto *UNT = llvh::dyn_cast<UnionNarrowTrustedInst>(closureUser)) {
         assert(
-            tc.canBeObject(
-                llvh::cast<UnionNarrowTrustedInst>(closureUser)
-                    ->getSingleOperand()
-                    ->getType()) &&
+            tc.canBeObject(UNT->getSingleOperand()->getType()) &&
             "closure type is not object");
-        assert(
-            tc.canBeObject(
-                llvh::cast<UnionNarrowTrustedInst>(closureUser)->getType()) &&
-            "The result UnionNarrowTrusted of closure is not object");
-        worklist.push_back(
-            {closureUser, isAlwaysClosure, knownScope, knownVarScope});
+        if (tc.canBeObject(UNT->getType())) {
+          worklist.push_back(
+              {closureUser, isAlwaysClosure, knownScope, knownVarScope});
+        }
         continue;
       }
 

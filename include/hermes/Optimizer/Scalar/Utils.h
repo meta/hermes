@@ -50,6 +50,16 @@ bool deleteIncomingBlockFromPhis(
 /// same, return that value. Otherwise return nullptr.
 Value *getSinglePhiValue(PhiInst *P);
 
+/// \p value is about to replace \p old. Both are the same at run time, but the
+/// type of \p value need not be within that of \p old: for example, a class
+/// constructor knows that its new.target is an object, but its caller may not.
+/// If a user of \p old relies on the type of \p old, narrow \p value to that
+/// type, which claims no more than \p old did. Otherwise leave it alone,
+/// because a narrow can cost a move.
+/// \param builder used to insert the narrow.
+/// \return the value to replace \p old with.
+Value *narrowForUsers(IRBuilder &builder, Instruction *old, Value *value);
+
 /// Position a builder on the arrow between \p from and \p to.
 /// This can be used to insert instructions to be run on the transition from one
 /// block to another. After this call, the blocks may no longer be neighbors
