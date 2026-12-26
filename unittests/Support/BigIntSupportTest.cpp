@@ -9,10 +9,14 @@
 
 #include "hermes/Support/BigIntSupport.h"
 #include "hermes/Support/BigIntTestHelpers.h"
+#include "llvh/ADT/APInt.h"
 #include "llvh/ADT/Optional.h"
 #include "llvh/ADT/bit.h"
 
+#include <algorithm>
 #include <limits>
+#include <random>
+#include <sstream>
 #include <tuple>
 #include <vector>
 
@@ -699,6 +703,310 @@ TEST(BigIntTest, truncateToSingleDigitTest) {
               digit(0x80, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00)),
           signedTruncation),
       lossy(0x8000000000000000ull));
+}
+
+/// A bigint, stored as its canonical two's complement digits.
+using Digits = std::vector<BigIntDigitType>;
+
+/// \return an ImmutableBigIntRef to \p d.
+ImmutableBigIntRef toRef(const Digits &d) {
+  return ImmutableBigIntRef{d.data(), static_cast<uint32_t>(d.size())};
+}
+
+/// \return the canonical form of the two's complement digits \p d.
+Digits canonicalize(const Digits &input) {
+  // initWithBytes memcpys, so the source must not alias the destination.
+  Digits d(input.size());
+  uint32_t numDigits = d.size();
+  auto res = initWithBytes(
+      MutableBigIntRef{d.data(), numDigits},
+      llvh::makeArrayRef(
+          reinterpret_cast<const uint8_t *>(input.data()),
+          input.size() * BigIntDigitSizeInBytes));
+  EXPECT_EQ(res, OperationStatus::RETURNED);
+  d.resize(numDigits);
+  return d;
+}
+
+/// \return the bigint whose magnitude is \p magnitude (little-endian digits)
+/// and whose sign is negative if \p negative.
+Digits fromMagnitude(Digits magnitude, bool negative) {
+  magnitude.push_back(0);
+  if (negative) {
+    llvh::APInt::tcNegate(magnitude.data(), magnitude.size());
+  }
+  return canonicalize(std::move(magnitude));
+}
+
+/// \return \p d sign-extended to a \p numBits wide APInt.
+llvh::APInt toAPInt(const Digits &d, unsigned numBits) {
+  const BigIntDigitType signExt = isNegative(toRef(d)) ? ~0ull : 0ull;
+  std::vector<uint64_t> words(numBits / 64, signExt);
+  std::copy(d.begin(), d.end(), words.begin());
+  return llvh::APInt(numBits, words);
+}
+
+/// \return \p v as a canonical bigint.
+Digits fromAPInt(const llvh::APInt &v) {
+  return canonicalize(Digits(v.getRawData(), v.getRawData() + v.getNumWords()));
+}
+
+/// \return a description of \p lhs and \p rhs for test failure messages.
+std::string describeOperands(const Digits &lhs, const Digits &rhs) {
+  std::ostringstream os;
+  os << "lhs = " << bigint::toString(toRef(lhs), 16)
+     << "n, rhs = " << bigint::toString(toRef(rhs), 16) << "n";
+  return os.str();
+}
+
+/// Checks bigint::divide and bigint::remainder against llvh::APInt::sdiv and
+/// llvh::APInt::srem, which implement the same truncating semantics. Also
+/// checks that lhs == quotient * rhs + remainder, and |remainder| < |rhs|.
+void checkDivideAndRemainder(const Digits &lhs, const Digits &rhs) {
+  ASSERT_NE(compare(toRef(rhs), 0), 0);
+
+  // One extra digit ensures sdiv can't overflow (e.g., INT_MIN / -1).
+  const unsigned numBits =
+      (std::max(lhs.size(), rhs.size()) + 1) * BigIntDigitSizeInBits;
+  const llvh::APInt lhsAP = toAPInt(lhs, numBits);
+  const llvh::APInt rhsAP = toAPInt(rhs, numBits);
+  const Digits expectedQuotient = fromAPInt(lhsAP.sdiv(rhsAP));
+  const Digits expectedRemainder = fromAPInt(lhsAP.srem(rhsAP));
+
+  Digits quotient(divideResultSize(toRef(lhs), toRef(rhs)));
+  uint32_t quotientSize = quotient.size();
+  ASSERT_EQ(
+      divide(
+          MutableBigIntRef{quotient.data(), quotientSize},
+          toRef(lhs),
+          toRef(rhs)),
+      OperationStatus::RETURNED)
+      << describeOperands(lhs, rhs);
+  quotient.resize(quotientSize);
+  EXPECT_EQ(quotient, expectedQuotient) << describeOperands(lhs, rhs);
+
+  Digits rem(remainderResultSize(toRef(lhs), toRef(rhs)));
+  uint32_t remSize = rem.size();
+  ASSERT_EQ(
+      remainder(MutableBigIntRef{rem.data(), remSize}, toRef(lhs), toRef(rhs)),
+      OperationStatus::RETURNED)
+      << describeOperands(lhs, rhs);
+  rem.resize(remSize);
+  EXPECT_EQ(rem, expectedRemainder) << describeOperands(lhs, rhs);
+
+  // lhs == quotient * rhs + remainder.
+  // Keep one backing digit so a zero-sized product doesn't pass a null
+  // pointer to memcpy in add.
+  uint32_t productSize = multiplyResultSize(toRef(quotient), toRef(rhs));
+  Digits product(std::max<uint32_t>(1, productSize));
+  ASSERT_EQ(
+      multiply(
+          MutableBigIntRef{product.data(), productSize},
+          toRef(quotient),
+          toRef(rhs)),
+      OperationStatus::RETURNED);
+  product.resize(productSize);
+  Digits sum(addResultSize(toRef(product), toRef(rem)));
+  uint32_t sumSize = sum.size();
+  ASSERT_EQ(
+      add(MutableBigIntRef{sum.data(), sumSize}, toRef(product), toRef(rem)),
+      OperationStatus::RETURNED);
+  sum.resize(sumSize);
+  EXPECT_EQ(sum, lhs) << describeOperands(lhs, rhs);
+
+  // |remainder| < |rhs|, and remainder is either zero or has lhs's sign.
+  EXPECT_TRUE(rem.empty() || isNegative(toRef(rem)) == isNegative(toRef(lhs)))
+      << describeOperands(lhs, rhs);
+  EXPECT_TRUE(toAPInt(rem, numBits).abs().ult(rhsAP.abs()))
+      << describeOperands(lhs, rhs);
+}
+
+/// Checks all sign combinations of the operands with magnitudes \p lhsMag and
+/// \p rhsMag.
+void checkDivideAndRemainderAllSigns(
+    const Digits &lhsMag,
+    const Digits &rhsMag) {
+  for (bool lhsNeg : {false, true}) {
+    for (bool rhsNeg : {false, true}) {
+      checkDivideAndRemainder(
+          fromMagnitude(lhsMag, lhsNeg), fromMagnitude(rhsMag, rhsNeg));
+    }
+  }
+}
+
+TEST(BigIntTest, divideRemainderErrors) {
+  const Digits one = fromMagnitude({1}, false);
+  const Digits big = fromMagnitude({1, 2, 3}, true);
+  const Digits zero;
+
+  for (const Digits *lhs : {&zero, &one, &big}) {
+    Digits dst(divideResultSize(toRef(*lhs), toRef(zero)));
+    uint32_t dstSize = dst.size();
+    EXPECT_EQ(
+        divide(MutableBigIntRef{dst.data(), dstSize}, toRef(*lhs), toRef(zero)),
+        OperationStatus::DIVISION_BY_ZERO);
+    dstSize = dst.size();
+    EXPECT_EQ(
+        remainder(
+            MutableBigIntRef{dst.data(), dstSize}, toRef(*lhs), toRef(zero)),
+        OperationStatus::DIVISION_BY_ZERO);
+  }
+
+  Digits dst(divideResultSize(toRef(big), toRef(one)) - 1);
+  uint32_t dstSize = dst.size();
+  EXPECT_EQ(
+      divide(MutableBigIntRef{dst.data(), dstSize}, toRef(big), toRef(one)),
+      OperationStatus::DEST_TOO_SMALL);
+  dstSize = dst.size();
+  EXPECT_EQ(
+      remainder(MutableBigIntRef{dst.data(), dstSize}, toRef(big), toRef(one)),
+      OperationStatus::DEST_TOO_SMALL);
+}
+
+TEST(BigIntTest, divideRemainderEdgeCases) {
+  // Digit values around the 32- and 64-bit boundaries.
+  const BigIntDigitType kDigits[] = {
+      0,
+      1,
+      2,
+      3,
+      10,
+      0x7fffffffull,
+      0x80000000ull,
+      0xffffffffull,
+      0x100000000ull,
+      0x100000001ull,
+      0x7fffffffffffffffull,
+      0x8000000000000000ull,
+      0x8000000000000001ull,
+      0xfffffffeffffffffull,
+      0xffffffff00000000ull,
+      0xffffffffffffffffull,
+  };
+
+  // Zero dividend.
+  for (BigIntDigitType d : kDigits) {
+    if (d != 0) {
+      checkDivideAndRemainderAllSigns({}, {d});
+    }
+  }
+
+  // All 1- and 2-digit combinations of the values above.
+  std::vector<Digits> mags;
+  for (BigIntDigitType lo : kDigits) {
+    mags.push_back({lo});
+    for (BigIntDigitType hi : kDigits) {
+      mags.push_back({lo, hi});
+    }
+  }
+  for (const Digits &lhs : mags) {
+    for (const Digits &rhs : mags) {
+      if (compare(toRef(fromMagnitude(rhs, false)), 0) != 0) {
+        checkDivideAndRemainderAllSigns(lhs, rhs);
+      }
+    }
+  }
+
+  // Powers of two, as dividends and divisors, including +/-2**(64k - 1),
+  // whose two's complement representation is one digit shorter when negative.
+  const Digits many = {
+      0x0123456789abcdefull,
+      0xfedcba9876543210ull,
+      0xdeadbeefcafef00dull,
+      0x0f0f0f0f0f0f0f0full,
+      0x7fffffffffffffffull};
+  for (uint32_t bit = 0; bit < 5 * BigIntDigitSizeInBits; ++bit) {
+    Digits pow2(bit / BigIntDigitSizeInBits + 1, 0);
+    pow2.back() = 1ull << (bit % BigIntDigitSizeInBits);
+    checkDivideAndRemainderAllSigns(many, pow2);
+    checkDivideAndRemainderAllSigns(pow2, many);
+    checkDivideAndRemainderAllSigns(pow2, {3});
+    checkDivideAndRemainderAllSigns(pow2, pow2);
+  }
+
+  // Equal values, divisor > dividend, and all-ones digits.
+  for (uint32_t n = 1; n <= 6; ++n) {
+    const Digits ones(n, ~0ull);
+    Digits onesPlusOne(n, 0);
+    onesPlusOne.push_back(1);
+    checkDivideAndRemainderAllSigns(ones, ones);
+    checkDivideAndRemainderAllSigns(ones, onesPlusOne);
+    checkDivideAndRemainderAllSigns(onesPlusOne, ones);
+    checkDivideAndRemainderAllSigns(ones, {~0ull});
+    checkDivideAndRemainderAllSigns(ones, {1});
+  }
+
+  // Operands for which Knuth's Algorithm D needs its rare "add back" step
+  // (D6), found by instrumenting the implementation. They cover divisors that
+  // need normalization (with an odd and even number of 32-bit half digits) and
+  // ones that don't.
+  const std::pair<Digits, Digits> kAddBack[] = {
+      {{0x0000000000000003ull, 0x0000000080000000ull},
+       {0x0000000000000001ull, 0x0000000020000000ull}},
+      {{0x0000000000000003ull, 0x0000000000008000ull},
+       {0x0000000000000001ull, 0x0000000000002000ull}},
+      {{0x0000000000000003ull, 0xfffffffffffffffeull},
+       {0x0000000000000002ull, 0x7fffffffffffffffull}},
+      {{0x35e0d3973e628e26ull, 0xdb4e667207d65c9dull, 0x7fffffffffffffffull},
+       {0xffffffff00000000ull, 0xffffffffffffffffull}},
+      {{0xffffffffffffffffull, 0x7fffffffffffffffull, 0x8000000000000000ull},
+       {0x0000000000000001ull, 0x8cbc584b7f7c4877ull, 0x8000000000000000ull}},
+      {{0x000000007fffffffull,
+        0x00000000fffffffeull,
+        0x0000000000000000ull,
+        0xffffffff00000000ull},
+       {0x0000000000000003ull, 0x000000007fffffffull, 0x00000000ffffffffull}},
+  };
+  for (const auto &[lhs, rhs] : kAddBack) {
+    checkDivideAndRemainderAllSigns(lhs, rhs);
+  }
+}
+
+TEST(BigIntTest, divideRemainderRandom) {
+  std::mt19937_64 rng(0x5eed);
+
+  // Returns a random digit, biased towards values that tend to exercise edge
+  // cases in division.
+  auto randomDigit = [&rng]() -> BigIntDigitType {
+    switch (rng() % 8) {
+      case 0:
+        return 0;
+      case 1:
+        return ~0ull;
+      case 2:
+        return rng() & 0xffffffffull;
+      case 3:
+        return 0x8000000000000000ull | (rng() % 4);
+      default:
+        return rng();
+    }
+  };
+
+  // Returns a random magnitude with \p numDigits digits.
+  auto randomMagnitude = [&](uint32_t numDigits) {
+    Digits mag(numDigits);
+    for (BigIntDigitType &d : mag) {
+      d = randomDigit();
+    }
+    // Sometimes make the most significant 32 bits zero, so the magnitude has
+    // an odd number of 32-bit half digits.
+    if (numDigits > 0 && rng() % 4 == 0) {
+      mag.back() &= 0xffffffffull;
+    }
+    return mag;
+  };
+
+  for (uint32_t i = 0; i < 20000; ++i) {
+    const uint32_t lhsDigits = rng() % 11;
+    const uint32_t rhsDigits = 1 + rng() % 10;
+    Digits lhs = fromMagnitude(randomMagnitude(lhsDigits), rng() % 2);
+    Digits rhs = fromMagnitude(randomMagnitude(rhsDigits), rng() % 2);
+    if (compare(toRef(rhs), 0) == 0) {
+      continue;
+    }
+    checkDivideAndRemainder(lhs, rhs);
+    checkDivideAndRemainder(rhs, lhs.empty() ? rhs : lhs);
+  }
 }
 
 // This class is used to format the output of the CHECK_* macros below so the

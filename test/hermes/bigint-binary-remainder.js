@@ -72,6 +72,55 @@ print(typeAndValue(BigInt("0xffffffff") % BigInt("0x1000000000")));
 print(typeAndValue(BigInt("0xffffffffffffffff") % BigInt("0x100000000000000000")));
 // CHECK-NEXT: bigint 18446744073709551615
 
+// Operands with several digits, exercising the multi-digit division paths.
+print(typeAndValue(BigInt("1000000000000000000000000000000") % BigInt("7")));
+// CHECK-NEXT: bigint 1
+
+print(typeAndValue(-BigInt("1000000000000000000000000000000") % BigInt("7")));
+// CHECK-NEXT: bigint -1
+
+print(typeAndValue(BigInt("1000000000000000000000000000000") % (-BigInt("7"))));
+// CHECK-NEXT: bigint 1
+
+print(typeAndValue(BigInt("0x400000000000000000000000000003039") % BigInt("0x123456789")));
+// CHECK-NEXT: bigint 3525594169
+
+print(typeAndValue(-BigInt("0x400000000000000000000000000003039") % (-BigInt("0x123456789"))));
+// CHECK-NEXT: bigint -3525594169
+
+print(typeAndValue(BigInt("0xffffffffffffffffffffffffffffffffffffffffffffffffff") % BigInt("0x10000000000000000000000003")));
+// CHECK-NEXT: bigint 8
+
+print(typeAndValue(-BigInt("0xffffffffffffffffffffffffffffffffffffffffffffffffff") % BigInt("0x10000000000000000000000003")));
+// CHECK-NEXT: bigint -8
+
+print(typeAndValue(BigInt("0xffffffffffffffffffffffffffffffffffffffffffffffffff") % (-BigInt("0x10000000000000000000000003"))));
+// CHECK-NEXT: bigint 8
+
+print(typeAndValue(BigInt("0x800000000000000000000003") % BigInt("0x200000000000000000000001")));
+// CHECK-NEXT: bigint 9903520314283042199192993792
+
+print(typeAndValue(-BigInt("0x800000000000000000000003") % BigInt("0x200000000000000000000001")));
+// CHECK-NEXT: bigint -9903520314283042199192993792
+
+print(typeAndValue(BigInt("0x7fffffffffffffffdb4e667207d65c9d35e0d3973e628e26") % BigInt("0xffffffffffffffffffffffff00000000")));
+// CHECK-NEXT: bigint 291508008111692015626493547220746538534
+
+print(typeAndValue(BigInt("0x123456789abcdef0123456789abcdef") % BigInt("0x123456789abcdef0123456789abcdef0")));
+// CHECK-NEXT: bigint 1512366075204170929049582354406559215
+
+print(typeAndValue(-BigInt("0x123456789abcdef0123456789abcdef") % (-BigInt("0x123456789abcdef0123456789abcdef"))));
+// CHECK-NEXT: bigint 0
+
+print(typeAndValue(-BigInt("0x8000000000000000") % (-BigInt("1"))));
+// CHECK-NEXT: bigint 0
+
+print(typeAndValue(-BigInt("0x10000000000000000") % BigInt("0x8000000000000000")));
+// CHECK-NEXT: bigint 0
+
+print(typeAndValue(BigInt("123450000000000000000000000000000000000000000") % BigInt("1000")));
+// CHECK-NEXT: bigint 0
+
 function numberPlusBigInt() {
   return (1+(BigInt(2)%BigInt(1)));
 }
