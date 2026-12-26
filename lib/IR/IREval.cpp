@@ -482,6 +482,9 @@ Literal *hermes::evalBinaryOperator(
 
       if (leftNull) {
         if (rightLiteralNum) {
+          // `null` coerces to +0, and +0 + -0 is +0.
+          if (rightLiteralNum->isNegativeZero())
+            return builder.getLiteralPositiveZero();
           return rhs;
         } else if (rightStr) {
           SmallString<256> result =
@@ -492,6 +495,8 @@ Literal *hermes::evalBinaryOperator(
 
       if (rightNull) {
         if (leftLiteralNum) {
+          if (leftLiteralNum->isNegativeZero())
+            return builder.getLiteralPositiveZero();
           return lhs;
         } else if (leftStr) {
           SmallString<256> result =
