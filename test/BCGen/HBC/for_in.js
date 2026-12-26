@@ -87,7 +87,7 @@ test_one(1,2,3)
 // CHECK-NEXT:    bc 0: line 14 col 1
 // CHECK-NEXT:    bc 14: line 14 col 1
 // CHECK-NEXT:    bc 20: line 20 col 1
-// CHECK-NEXT:    bc 34: line 20 col 9
+// CHECK-NEXT:    bc 34: line 20 col 1
 // CHECK-NEXT:  0x0011  function idx 1, starts at line 14 col 1
 // CHECK-NEXT:    bc 6: line 15 col 3
 // CHECK-NEXT:    bc 14: line 15 col 3

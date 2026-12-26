@@ -104,8 +104,8 @@ function foo(fn, x) {
 // CHECK-NEXT:    bc 6: line 10 col 1
 // CHECK-NEXT:    bc 18: line 10 col 1
 // CHECK-NEXT:  0x000b  function idx 1, starts at line 10 col 1
-// CHECK-NEXT:    bc 53: line 11 col 5
-// CHECK-NEXT:    bc 71: line 11 col 5
-// CHECK-NEXT:    bc 104: line 12 col 9
-// CHECK-NEXT:    bc 117: line 12 col 9
+// CHECK-NEXT:    bc 53: line 11 col 3
+// CHECK-NEXT:    bc 71: line 11 col 3
+// CHECK-NEXT:    bc 104: line 12 col 3
+// CHECK-NEXT:    bc 117: line 12 col 3
 // CHECK-NEXT:  0x001c  end of debug source table

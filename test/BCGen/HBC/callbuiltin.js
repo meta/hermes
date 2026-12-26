@@ -207,16 +207,16 @@ print(foo({a: 10, b: 20, lastKey:30, 5:6}))
 // CHKBC-NEXT:    bc 46: line 12 col 1
 // CHKBC-NEXT:    bc 52: line 26 col 1
 // CHKBC-NEXT:    bc 58: line 26 col 7
-// CHKBC-NEXT:    bc 69: line 26 col 10
-// CHKBC-NEXT:    bc 74: line 26 col 6
+// CHKBC-NEXT:    bc 69: line 26 col 7
+// CHKBC-NEXT:    bc 74: line 26 col 1
 // CHKBC-NEXT:  0x0024  function idx 1, starts at line 12 col 1
-// CHKBC-NEXT:    bc 3: line 13 col 23
+// CHKBC-NEXT:    bc 3: line 13 col 19
 // CHKBC-NEXT:  0x002c  function idx 2, starts at line 17 col 1
 // CHKBC-NEXT:    bc 8: line 18 col 25
-// CHKBC-NEXT:    bc 18: line 19 col 16
-// CHKBC-NEXT:    bc 27: line 19 col 16
+// CHKBC-NEXT:    bc 18: line 19 col 12
+// CHKBC-NEXT:    bc 27: line 19 col 12
 // CHKBC-NEXT:  0x003a  function idx 3, starts at line 22 col 1
 // CHKBC-NEXT:    bc 2: line 23 col 3
-// CHKBC-NEXT:    bc 8: line 23 col 24
-// CHKBC-NEXT:    bc 17: line 23 col 24
+// CHKBC-NEXT:    bc 8: line 23 col 18
+// CHKBC-NEXT:    bc 17: line 23 col 18
 // CHKBC-NEXT:  0x0048  end of debug source table

@@ -31,6 +31,6 @@ function frameOf(name, fn) {
 }
 
 print(frameOf('viaCall', () => viaCall(fail, 1)));
-// CHECK: at viaCall ({{.*}}call-fastpath-stack-location.js:18:16)
+// CHECK: at viaCall ({{.*}}call-fastpath-stack-location.js:18:12)
 print(frameOf('viaApply', () => viaApply(fail, 1)));
-// CHECK-NEXT: at viaApply ({{.*}}call-fastpath-stack-location.js:22:17)
+// CHECK-NEXT: at viaApply ({{.*}}call-fastpath-stack-location.js:22:12)
