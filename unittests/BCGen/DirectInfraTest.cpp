@@ -10,6 +10,9 @@
 #include "hermes/AST/TransformAST.h"
 #include "hermes/BCGen/HBC/BCProviderFromSrc.h"
 #include "hermes/BCGen/HBC/Bytecode.h"
+#include "hermes/BCGen/HBC/BytecodeDisassembler.h"
+#include "hermes/BCGen/HBC/BytecodeInstructionGenerator.h"
+#include "hermes/BCGen/HBC/BytecodeStream.h"
 #include "hermes/BCGen/HBC/DebugInfo.h"
 #include "hermes/BCGen/HBC/DirectBCGen.h"
 #include "hermes/BCGen/HBC/DirectMeta.h"
@@ -29,6 +32,7 @@
 #include "gtest/gtest.h"
 
 #include <cmath>
+#include <cstring>
 #include <memory>
 #include <vector>
 
@@ -1923,6 +1927,80 @@ TEST(DirectInfraTest, DirectOptInDefault) {
     EXPECT_EQ(provider, nullptr);
     EXPECT_NE(err.find(tc.expectedErr), std::string::npos) << err;
   }
+}
+
+TEST(DirectInfraTest, DisassemblerSingletonAndBackwardUIntSwitchImm) {
+  // Construct a tiny BytecodeFunction whose UIntSwitchImm sits AFTER its case 0
+  // label (negative signed int32_t displacement) with singleton range [0, 0].
+  BytecodeInstructionGenerator gen{};
+  uint32_t targetOff = static_cast<uint32_t>(gen.getCurrentLocation());
+  gen.emitLoadConstUndefined(0);
+  gen.emitRet(0);
+
+  gen.emitLoadConstZero(1);
+  uint32_t swInstOff = static_cast<uint32_t>(gen.getCurrentLocation());
+  // Reserve UIntSwitchImm with placeholder table offset, default -> targetOff.
+  int32_t defaultDisp =
+      static_cast<int32_t>(targetOff) - static_cast<int32_t>(swInstOff);
+  gen.emitUIntSwitchImm(1, 0, defaultDisp, 0, 0);
+
+  std::vector<opcode_atom_t> code = gen.acquireBytecode();
+  const uint32_t bodySize = static_cast<uint32_t>(code.size());
+  // Align to 4 bytes for jump table and patch op2 (UInt32 at swInstOff + 2).
+  while (code.size() % sizeof(int32_t) != 0) {
+    code.push_back(0);
+  }
+  uint32_t tableRel = static_cast<uint32_t>(code.size()) - swInstOff;
+  std::memcpy(code.data() + swInstOff + 2, &tableRel, sizeof(uint32_t));
+  // Append 1 signed int32_t backward displacement for case 0 -> targetOff.
+  int32_t case0Disp =
+      static_cast<int32_t>(targetOff) - static_cast<int32_t>(swInstOff);
+  size_t entryOff = code.size();
+  code.resize(entryOff + sizeof(int32_t));
+  std::memcpy(code.data() + entryOff, &case0Disp, sizeof(int32_t));
+
+  FunctionHeader header(
+      bodySize,
+      /* paramCount */ 1,
+      /* loopDepth */ 0,
+      /* frameSize */ 2,
+      /* numberRegCount */ 0,
+      /* nonPtrRegCount */ 0,
+      /* functionNameID */ 0,
+      /* readCacheSize */ 0,
+      /* writeCacheSize */ 0,
+      /* privateCacheSize */ 0);
+  auto bm = std::make_unique<BytecodeModule>(1);
+  bm->setFunction(
+      0,
+      std::make_unique<BytecodeFunction>(
+          std::move(code),
+          std::move(header),
+          std::vector<HBCExceptionHandlerInfo>{}));
+  bm->getStringLiteralTableMut().addString(
+      "testSwitch", /* isIdentifier */ true);
+  bm->getStringLiteralTableMut().populateStorage(
+      StringLiteralTable::OptimizeMode::None);
+  bm->populateStringMetadataFromStringTable();
+
+  llvh::SmallVector<char, 256> hbcBytes;
+  llvh::raw_svector_ostream hbcOS(hbcBytes);
+  serializeBytecodeModule(*bm, SHA1{}, hbcOS);
+  auto [bufProv, bufErr] = BCProviderFromBuffer::createBCProviderFromBuffer(
+      std::make_unique<OwnedMemoryBuffer>(llvh::MemoryBuffer::getMemBufferCopy(
+          llvh::StringRef(hbcBytes.data(), hbcBytes.size()), "sw.hbc")));
+  ASSERT_NE(bufProv, nullptr) << bufErr;
+
+  std::string disasmStr;
+  llvh::raw_string_ostream disasmOS(disasmStr);
+  BytecodeDisassembler disasm(std::shared_ptr<BCProvider>(std::move(bufProv)));
+  disasm.setOptions(DisassemblyOptions::Pretty);
+  disasm.disassemble(disasmOS);
+  disasmOS.flush();
+  EXPECT_NE(disasmStr.find("UIntSwitchImm"), std::string::npos) << disasmStr;
+  EXPECT_NE(disasmStr.find("L2:\n    LoadConstUndefined r0"), std::string::npos)
+      << disasmStr;
+  EXPECT_NE(disasmStr.find("0 : L2"), std::string::npos) << disasmStr;
 }
 
 } // namespace

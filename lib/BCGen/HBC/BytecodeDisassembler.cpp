@@ -495,20 +495,20 @@ void switchJumpTableForEach(const inst::Inst *inst, F f) {
       inst->opCode == inst::OpCode::UIntSwitchImm && "expected UIntSwitchImm");
   unsigned start = inst->iUIntSwitchImm.op4;
   unsigned end = inst->iUIntSwitchImm.op5;
-  assert(start < end);
+  assert(start <= end);
   unsigned numberOfEntries = end - start;
 
   /// Get the current UIntSwitchImm instruction's subview [start, end]
   /// start pointer from primary jump table. This is the same computation done
   /// by the interpreter to figure out the start of the jump table view.
   const auto *curJmpTableView =
-      reinterpret_cast<const uint32_t *>(llvh::alignAddr(
-          (const uint8_t *)inst + inst->iUIntSwitchImm.op2, sizeof(uint32_t)));
+      reinterpret_cast<const int32_t *>(llvh::alignAddr(
+          (const uint8_t *)inst + inst->iUIntSwitchImm.op2, sizeof(int32_t)));
 
   for (unsigned curJmpTableViewOffset = 0;
        curJmpTableViewOffset <= numberOfEntries;
        curJmpTableViewOffset++) {
-    auto jumpTargetOffset = curJmpTableView[curJmpTableViewOffset];
+    int32_t jumpTargetOffset = curJmpTableView[curJmpTableViewOffset];
     f(curJmpTableViewOffset + start,
       jumpTargetOffset,
       (const uint8_t *)inst + jumpTargetOffset);

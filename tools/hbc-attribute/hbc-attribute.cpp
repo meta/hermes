@@ -368,7 +368,7 @@ class UsageCounter : public BytecodeVisitor {
 
     unsigned start = inst->iUIntSwitchImm.op4;
     unsigned end = inst->iUIntSwitchImm.op5;
-    assert(start < end && "Jump table spans negative range");
+    assert(start <= end && "Jump table spans negative range");
     unsigned count = end - start + 1;
 
     uintptr_t newEnd = (uintptr_t)&curJmpTableView[count];
