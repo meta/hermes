@@ -727,6 +727,15 @@ class CollectMessagesRAII {
     storage_.emplace_back(dk, loc, sm, msg);
   }
 
+  /// \return true if any collected message has kind DK_Error.
+  bool hasErrors() const {
+    for (const StoredMessage &msg : storage_) {
+      if (msg.dk == SourceErrorManager::DK_Error)
+        return true;
+    }
+    return false;
+  }
+
   void setDiscardMessages(bool discardMessages) {
     discardMessages_ = discardMessages;
   }

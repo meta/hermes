@@ -6182,6 +6182,7 @@ Optional<ESTree::Node *> JSParserImpl::reparseObjectAssignmentPattern(
 Optional<ESTree::Node *> JSParserImpl::tryParseTypedAsyncArrowFunction(
     Param param,
     bool forceEagerly,
+    AllowTypedArrowFunction allowTypedArrowFunction,
     bool &matched) {
   matched = false;
   assert(context_.getParseFlow());
@@ -6241,10 +6242,39 @@ Optional<ESTree::Node *> JSParserImpl::tryParseTypedAsyncArrowFunction(
       }
     }
 
-    if (!check(TokenKind::equalgreater)) {
+    if (!check(TokenKind::equalgreater) ||
+        lexer_.isNewLineBeforeCurrentToken()) {
       savePoint.restore();
       return None;
     }
+  }
+
+  // When AllowTypedArrowFunction::No (e.g. Pass 2 of conditional consequent)
+  // and we consumed a ':' return type/predicate, only commit if a ':' follows
+  // the parsed arrow body with no errors. Otherwise restore so
+  // `0 ? async(a) : c => 2` and `1 ? async(a.b) : c => 2` fall back to
+  // `CallExpression(async, ...)`.
+  if (allowTypedArrowFunction == AllowTypedArrowFunction::No &&
+      (returnType || predicate)) {
+    CollectMessagesRAII bodyCollect{&sm_, /* discardMessages */ true};
+    auto optArrow = parseArrowFunctionExpression(
+        param,
+        forceEagerly,
+        leftExpr,
+        hasNewLine,
+        typeParams,
+        returnType,
+        predicate,
+        start,
+        allowTypedArrowFunction,
+        /* forceAsync */ true);
+    if (optArrow && check(TokenKind::colon) && !bodyCollect.hasErrors()) {
+      bodyCollect.setDiscardMessages(false);
+      matched = true;
+      return optArrow;
+    }
+    savePoint.restore();
+    return None;
   }
 
   matched = true;
@@ -6257,7 +6287,7 @@ Optional<ESTree::Node *> JSParserImpl::tryParseTypedAsyncArrowFunction(
       returnType,
       predicate,
       start,
-      AllowTypedArrowFunction::Yes,
+      allowTypedArrowFunction,
       /* forceAsync */ true);
 }
 #endif
@@ -6310,8 +6340,8 @@ Optional<ESTree::Node *> JSParserImpl::parseAssignmentExpression(
       if (context_.getParseFlow() && optNext.hasValue() &&
           (*optNext == TokenKind::less || *optNext == TokenKind::l_paren)) {
         bool matched = false;
-        auto optAsyncArrow =
-            tryParseTypedAsyncArrowFunction(param, forceEagerly, matched);
+        auto optAsyncArrow = tryParseTypedAsyncArrowFunction(
+            param, forceEagerly, allowTypedArrowFunction, matched);
         if (matched) {
           return optAsyncArrow;
         }

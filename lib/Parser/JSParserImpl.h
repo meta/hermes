@@ -1097,13 +1097,18 @@ class JSParserImpl {
 
 #if HERMES_PARSE_FLOW
   /// Try to parse a Flow typed async arrow function starting at `async`,
-  /// forwarding \p forceEagerly to parseArrowFunctionExpression().
-  /// Sets \p matched to true once `=>` has been recognized (committing to the
-  /// arrow function parse, so a None return is a real parse error rather than
-  /// a failed probe).
+  /// forwarding \p forceEagerly and \p allowTypedArrowFunction to
+  /// parseArrowFunctionExpression(). When \p allowTypedArrowFunction is No and
+  /// a return-type/predicate `:` was consumed, the arrow is committed only if
+  /// `:` still follows the parsed arrow (so conditionals like
+  /// `0 ? async(a) : c => 2` fall back to `CallExpression`, while
+  /// `1 ? async (x): T => (x) : c => 2` keeps its return type).
+  /// Sets \p matched to true once committed to the arrow parse, so a None
+  /// return is a real parse error rather than a failed probe.
   Optional<ESTree::Node *> tryParseTypedAsyncArrowFunction(
       Param param,
       bool forceEagerly,
+      AllowTypedArrowFunction allowTypedArrowFunction,
       bool &matched);
 
   /// Attempt to parse a CoverTypedIdentifierNode which consists of a
