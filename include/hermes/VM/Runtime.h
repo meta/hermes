@@ -689,6 +689,9 @@ class Runtime : public RuntimeBase, public HandleRootOwner {
   /// for a lazy object.
   /// Lazy objects have a different HiddenClass hierarchy in order to avoid
   /// collisions with real objects.
+  /// Function.prototype, %GeneratorFunction.prototype% and
+  /// %AsyncFunction.prototype% are served from cached classes
+  /// (lazyFunctionClass_ and its siblings) without a transition lookup.
   /// IMPORTANT: This returns a Handle that is stored in a Runtime PHV field,
   /// so DO NOT hold the result of this function call through another
   /// getHiddenClassForPrototype call.

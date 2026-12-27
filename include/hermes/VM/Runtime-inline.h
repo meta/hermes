@@ -63,6 +63,25 @@ inline Handle<HiddenClass> Runtime::getLazyHiddenClassForPrototype(
   auto clazzWithNullObjParent = Handle<HiddenClass>::vmcast(clazz);
   if (!proto)
     return clazzWithNullObjParent;
+  // The realm function prototypes have cached lazy classes, the same objects
+  // the lookup below returns. A field is empty until initGlobalObject sets
+  // it, so the null check covers functions created with these parents
+  // before then; none are today. Store into clazzForPrototypeTmp like the
+  // lookup, so the class an earlier call left there does not keep its
+  // parent alive.
+  // functionPrototype.get() is a NativeFunction *, which is not known to
+  // convert to JSObject * here, so compare with functionPrototypeRawPtr.
+  const PinnedValue<HiddenClass> *cached = nullptr;
+  if (proto == functionPrototypeRawPtr)
+    cached = &lazyFunctionClass_;
+  else if (proto == generatorFunctionPrototype.get())
+    cached = &lazyGeneratorFunctionClass_;
+  else if (proto == asyncFunctionPrototype.get())
+    cached = &lazyAsyncFunctionClass_;
+  if (cached && cached->get()) {
+    clazzForPrototypeTmp = HermesValue::encodeObjectValue(cached->get());
+    return Handle<HiddenClass>::vmcast(&clazzForPrototypeTmp);
+  }
   clazzForPrototypeTmp = HermesValue::encodeObjectValue(
       HiddenClass::updateObjectParent(
           clazzWithNullObjParent, *this, createPseudoHandle(proto)));

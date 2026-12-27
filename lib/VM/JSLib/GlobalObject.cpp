@@ -437,6 +437,13 @@ void initGlobalObject(Runtime &runtime, const JSLibFlags &jsLibFlags) {
       0,
       Runtime::makeNullHandle<JSObject>());
   runtime.functionPrototypeRawPtr = *runtime.functionPrototype;
+  // Take the lazy class of functions with this parent from
+  // lazyObjectClass_'s transitions, so getLazyHiddenClassForPrototype() can
+  // return it without a lookup.
+  runtime.lazyFunctionClass_ = HiddenClass::updateObjectParent(
+      Handle<HiddenClass>::vmcast(&runtime.lazyObjectClass_),
+      runtime,
+      createPseudoHandle<JSObject>(*runtime.functionPrototype));
   runtime.ignoreAllocationFailure(
       JSObject::defineOwnProperty(
           runtime.functionPrototype,
@@ -602,6 +609,17 @@ void initGlobalObject(Runtime &runtime, const JSLibFlags &jsLibFlags) {
   // "Forward declaration" of %AsyncFunction.prototype%
   runtime.asyncFunctionPrototype =
       JSObject::create(runtime, runtime.functionPrototype);
+
+  // Lazy classes of generator and async functions, as for
+  // lazyFunctionClass_ above.
+  runtime.lazyGeneratorFunctionClass_ = HiddenClass::updateObjectParent(
+      Handle<HiddenClass>::vmcast(&runtime.lazyObjectClass_),
+      runtime,
+      createPseudoHandle(*runtime.generatorFunctionPrototype));
+  runtime.lazyAsyncFunctionClass_ = HiddenClass::updateObjectParent(
+      Handle<HiddenClass>::vmcast(&runtime.lazyObjectClass_),
+      runtime,
+      createPseudoHandle(*runtime.asyncFunctionPrototype));
 
   // Populate the root classes for each JSObject.
 

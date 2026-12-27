@@ -82,6 +82,15 @@ RUNTIME_HV_FIELD(regExpMatchClass, HiddenClass)
 /// Class of the {value, done} objects createIterResultObject() returns.
 RUNTIME_HV_FIELD(iterResultClass, HiddenClass)
 RUNTIME_HV_FIELD(lazyObjectClass_, HiddenClass)
+/// Lazy class of functions whose parent is Function.prototype: the parent
+/// transition of lazyObjectClass_ to it.
+RUNTIME_HV_FIELD(lazyFunctionClass_, HiddenClass)
+/// Lazy class of functions whose parent is %GeneratorFunction.prototype%:
+/// the parent transition of lazyObjectClass_ to it.
+RUNTIME_HV_FIELD(lazyGeneratorFunctionClass_, HiddenClass)
+/// Lazy class of functions whose parent is %AsyncFunction.prototype%: the
+/// parent transition of lazyObjectClass_ to it.
+RUNTIME_HV_FIELD(lazyAsyncFunctionClass_, HiddenClass)
 
 #define CELL_JSOBJECT_NAME(name, vmClassName) \
     RUNTIME_HV_FIELD(class##name, HiddenClass)

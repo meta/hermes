@@ -910,4 +910,44 @@ TEST_F(HiddenClassTest, ObjectParentTransitionCycleIsCollectedTest) {
   weakProto.releaseSlot();
 }
 
+/// The cached lazy class of each realm function prototype must be the
+/// parent transition of lazyObjectClass_ stored in its parentTransitionMap_,
+/// not a separate class with the same parent, before and after a collection.
+TEST_F(HiddenClassTest, LazyFunctionClassMatchesParentTransitionTest) {
+  struct : public Locals {
+    PinnedValue<JSObject> proto;
+    PinnedValue<HiddenClass> cached;
+    PinnedValue<HiddenClass> viaMap;
+  } lv;
+  LocalsRAII lraii{runtime, &lv};
+
+  // Check that the lazy class for lv.proto is the parent transition of
+  // lazyObjectClass_ to lv.proto and is the class held in \p classField.
+  auto check = [&](const char *name,
+                   const PinnedValue<HiddenClass> &classField) {
+    SCOPED_TRACE(name);
+    lv.cached = *runtime.getLazyHiddenClassForPrototype(*lv.proto);
+    lv.viaMap = HiddenClass::updateObjectParent(
+        Handle<HiddenClass>::vmcast(&runtime.lazyObjectClass_),
+        runtime,
+        createPseudoHandle(*lv.proto));
+    EXPECT_EQ(*lv.cached, *lv.viaMap);
+    EXPECT_EQ(*lv.cached, classField.get());
+    EXPECT_EQ(lv.cached->getObjectParent(runtime), *lv.proto);
+  };
+  // Check all three prototypes, reading them from the Runtime each time.
+  auto checkAll = [&]() {
+    lv.proto = *runtime.functionPrototype;
+    check("Function.prototype", runtime.lazyFunctionClass_);
+    lv.proto = *runtime.generatorFunctionPrototype;
+    check("%GeneratorFunction.prototype%", runtime.lazyGeneratorFunctionClass_);
+    lv.proto = *runtime.asyncFunctionPrototype;
+    check("%AsyncFunction.prototype%", runtime.lazyAsyncFunctionClass_);
+  };
+
+  checkAll();
+  runtime.collect("test");
+  checkAll();
+}
+
 } // namespace
