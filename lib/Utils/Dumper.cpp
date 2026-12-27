@@ -143,6 +143,17 @@ VariableNamer::Name VariableNamer::getName(Variable *var) {
   return Name{var->getName(), varIt->second - 1};
 }
 
+void Namer::numberFunction(
+    const Function *F,
+    llvh::ArrayRef<BasicBlock *> order) {
+  newFunction(F);
+  for (auto *BB : order) {
+    getBBNumber(BB);
+    for (auto &I : *BB)
+      getInstNumber(&I);
+  }
+}
+
 llvh::raw_ostream &operator<<(
     llvh::raw_ostream &os,
     const VariableNamer::Name &n) {
@@ -408,14 +419,9 @@ void IRPrinter::visitFunction(
   }
 
   auto *UF = const_cast<Function *>(&F);
-  namer_.newFunction(&F);
+  namer_.numberFunction(&F, order);
   for (auto *BB : order) {
-    // Number all basic blocks sequentially.
-    namer_.getBBNumber(BB);
-    // Number all instructions sequentially.
     for (auto &I : *BB) {
-      namer_.getInstNumber(&I);
-
       // Dump the scopes that are being encountered for the first time.
       for (size_t i = 0; i < I.getNumOperands(); i++)
         if (auto *VS = dyn_cast<VariableScope>(I.getOperand(i)))

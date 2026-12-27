@@ -145,17 +145,6 @@ class Namer {
     }
   }
 
-  /// Restore the function state for the given \p F. In contrast to newFunction,
-  /// this will not invoke nextGeneration on the function state. This function
-  /// is meant to prepare the dumper to retrieve BB/Inst labels. As such, this
-  /// should only be used when in persistent mode, and when the function has
-  /// already been visited.
-  void restoreFunctionState(const Function *F) {
-    assert(persistent_ && "Not in persistent mode");
-    assert(functionMap_.count(F) && "Function hasn't been visited before");
-    curFunctionState_ = functionMap_[F].get();
-  }
-
   void newFunction(const Function *F) {
     if (persistent_) {
       auto [it, inserted] =
@@ -168,6 +157,11 @@ class Namer {
       curFunctionState_->clear();
     }
   }
+
+  /// Start function \p F and number its basic blocks and instructions
+  /// sequentially in \p order. In persistent mode, a value keeps the number
+  /// that it got the last time, if its kind is still the same.
+  void numberFunction(const Function *F, llvh::ArrayRef<BasicBlock *> order);
 
   /// Return the number associated with \p inst.
   unsigned getInstNumber(const Instruction *inst) {

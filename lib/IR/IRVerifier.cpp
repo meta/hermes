@@ -162,19 +162,25 @@ class Verifier : public InstructionVisitor<Verifier, bool> {
   /// are reachable only through the enclosing TryStartInst.
   LLVM_NODISCARD bool verifyTryStructure(const Function &F);
 
+  /// Make \p F the current function of the namer, and make sure that it is
+  /// numbered. If the printer has printed it, the numbers stay the same, but an
+  /// option like -Xdump-functions can leave it out.
+  void setUpNamer(const Function *F) {
+    llvh::SmallVector<BasicBlock *, 8> order{};
+    for (auto &BB : *const_cast<Function *>(F))
+      order.push_back(&BB);
+    printer.namer_.numberFunction(F, order);
+  }
+
   /// Helper function to get the label of a BasicBlock.
   llvh::format_object<unsigned> bbLabel(const BasicBlock &block) {
-    // Ensure the namer has the correct per-function state set up correctly
-    // before we ask it for the BB number.
-    printer.namer_.restoreFunctionState(block.getParent());
+    setUpNamer(block.getParent());
     return llvh::format("%%BB%u", printer.namer_.getBBNumber(&block));
   }
 
   /// Helper function to get the label of an Instruction.
   llvh::format_object<unsigned> iLabel(const Instruction &I) {
-    // Ensure the namer has the correct per-function state set up correctly
-    // before we ask it for the inst number.
-    printer.namer_.restoreFunctionState(I.getParent()->getParent());
+    setUpNamer(I.getParent()->getParent());
     return llvh::format("%%%u", printer.namer_.getInstNumber(&I));
   }
 };

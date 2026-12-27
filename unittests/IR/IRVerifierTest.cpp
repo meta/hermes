@@ -165,6 +165,49 @@ TEST(IRVerifierTest, TryStructureTest) {
   EXPECT_FALSE(verifyModule(M, &llvh::nulls()));
 }
 
+/// An error in a function that is left out of dumps is reported like any other,
+/// with the numbers that a dump of the function would have.
+TEST(IRVerifierTest, ErrorInFunctionThatIsNotDumped) {
+  for (bool exclude : {false, true}) {
+    CodeGenerationSettings settings;
+    if (exclude)
+      settings.noDumpFunctions.insert("bad");
+    else
+      settings.dumpFunctions.insert("good");
+    auto Ctx = std::make_shared<Context>(std::move(settings));
+    Module M{Ctx};
+    IRBuilder builder(&M);
+
+    Function *good = builder.createFunction(
+        "good", Function::DefinitionKind::ES5Function, true);
+    builder.setInsertionBlock(builder.createBasicBlock(good));
+    builder.createReturnInst(builder.getLiteralUndefined());
+
+    Function *bad = builder.createFunction(
+        "bad", Function::DefinitionKind::ES5Function, true);
+    BasicBlock *entry = builder.createBasicBlock(bad);
+    BasicBlock *next = builder.createBasicBlock(bad);
+    builder.setInsertionBlock(entry);
+    AllocStackInst *loc =
+        builder.createAllocStackInst("x", Type::createNumber());
+    builder.createBranchInst(next);
+    builder.setInsertionBlock(next);
+    // %2 is the load, and %3 stores a string into a location for numbers.
+    builder.createLoadStackInst(loc);
+    builder.createStoreStackInst(builder.getLiteralString("a"), loc);
+    builder.createReturnInst(builder.getLiteralUndefined());
+
+    std::string out;
+    llvh::raw_string_ostream os(out);
+    EXPECT_FALSE(verifyModule(M, &os));
+    os.flush();
+    llvh::StringRef text = out;
+    EXPECT_TRUE(text.contains("function good("));
+    EXPECT_FALSE(text.contains("function bad("));
+    EXPECT_TRUE(text.contains("in function \"bad\" in %BB1, %3")) << out;
+  }
+}
+
 /// \return the signature (this: \p thisTy, \p params) => \p ret. \p thisTy is
 /// NoType when absent.
 static Type createSignature(
