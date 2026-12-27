@@ -69,6 +69,23 @@ if(NOT WIN32)
     )
   endif()
 
+  # Addon that calls napi_define_properties() with index names, for lit tests.
+  add_library(napi_define_properties_addon SHARED
+    ${PROJECT_SOURCE_DIR}/test/napi/define_properties_addon/define_properties.c
+  )
+  target_include_directories(napi_define_properties_addon PRIVATE
+    ${PROJECT_SOURCE_DIR}/include
+  )
+  set_target_properties(napi_define_properties_addon PROPERTIES
+    PREFIX ""
+    SUFFIX ".node"
+  )
+  if(APPLE)
+    target_link_options(napi_define_properties_addon PRIVATE
+      -undefined dynamic_lookup
+    )
+  endif()
+
   # Addons that register through the deprecated napi_module_register(),
   # and a library with no NAPI entry point, for NapiModuleLoadTest.
   foreach(name a b)

@@ -1,0 +1,115 @@
+/*
+ * Copyright (c) Meta Platforms, Inc. and affiliates.
+ *
+ * This source code is licensed under the MIT license found in the
+ * LICENSE file in the root directory of this source tree.
+ */
+
+/**
+ * A NAPI addon for test/napi/define-properties-napi.js. Each export calls
+ * napi_define_properties() with one property, which has the attributes
+ * napi_default: it is not writable, enumerable or configurable. If the call
+ * fails, the export throws its exception.
+ *
+ * Exports:
+ *   defineValue(object)      -- defines "0", given as utf8name, as the value 7
+ *   defineMethod(object)     -- defines "0" as a method that returns 8
+ *   defineGetter(object)     -- defines "0" with a getter that returns 9
+ *   defineName(object, name) -- defines name, a string or a symbol, as the
+ *                               value 7
+ */
+
+#include "hermes/napi/js_native_api.h"
+#include "hermes/napi/node_api.h"
+
+/// Return a new number, \p value.
+static napi_value makeNumber(napi_env env, int32_t value) {
+  napi_value result;
+  napi_create_int32(env, value, &result);
+  return result;
+}
+
+/// The method that defineMethod() defines.
+static napi_value method(napi_env env, napi_callback_info info) {
+  (void)info;
+  return makeNumber(env, 8);
+}
+
+/// The getter that defineGetter() defines.
+static napi_value getter(napi_env env, napi_callback_info info) {
+  (void)info;
+  return makeNumber(env, 9);
+}
+
+/// Define \p prop on the first argument of the call \p info.
+/// \return NULL. An exception is then pending if the definition failed.
+static napi_value defineOnFirstArg(
+    napi_env env,
+    napi_callback_info info,
+    napi_property_descriptor prop) {
+  size_t argc = 1;
+  napi_value object;
+  napi_get_cb_info(env, info, &argc, &object, NULL, NULL);
+  napi_status status = napi_define_properties(env, object, 1, &prop);
+  if (status != napi_ok && status != napi_pending_exception)
+    napi_throw_error(env, NULL, "napi_define_properties failed");
+  return NULL;
+}
+
+/// defineValue(object)
+static napi_value defineValue(napi_env env, napi_callback_info info) {
+  napi_property_descriptor prop = {0};
+  prop.utf8name = "0";
+  prop.value = makeNumber(env, 7);
+  prop.attributes = napi_default;
+  return defineOnFirstArg(env, info, prop);
+}
+
+/// defineMethod(object)
+static napi_value defineMethod(napi_env env, napi_callback_info info) {
+  napi_property_descriptor prop = {0};
+  prop.utf8name = "0";
+  prop.method = method;
+  prop.attributes = napi_default;
+  return defineOnFirstArg(env, info, prop);
+}
+
+/// defineGetter(object)
+static napi_value defineGetter(napi_env env, napi_callback_info info) {
+  napi_property_descriptor prop = {0};
+  prop.utf8name = "0";
+  prop.getter = getter;
+  prop.attributes = napi_default;
+  return defineOnFirstArg(env, info, prop);
+}
+
+/// defineName(object, name)
+static napi_value defineName(napi_env env, napi_callback_info info) {
+  size_t argc = 2;
+  napi_value argv[2];
+  napi_get_cb_info(env, info, &argc, argv, NULL, NULL);
+  napi_property_descriptor prop = {0};
+  prop.name = argv[1];
+  prop.value = makeNumber(env, 7);
+  prop.attributes = napi_default;
+  return defineOnFirstArg(env, info, prop);
+}
+
+/// Set the property \p name of \p exports to a new function that calls \p cb.
+static void exportFunction(
+    napi_env env,
+    napi_value exports,
+    const char *name,
+    napi_callback cb) {
+  napi_value fn;
+  napi_create_function(env, name, NAPI_AUTO_LENGTH, cb, NULL, &fn);
+  napi_set_named_property(env, exports, name, fn);
+}
+
+NAPI_MODULE_INIT() {
+  exportFunction(env, exports, "defineValue", defineValue);
+  exportFunction(env, exports, "defineMethod", defineMethod);
+  exportFunction(env, exports, "defineGetter", defineGetter);
+  exportFunction(env, exports, "defineName", defineName);
+  return exports;
+}

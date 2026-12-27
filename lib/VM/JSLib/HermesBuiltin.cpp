@@ -222,6 +222,46 @@ CallResult<HermesValue> hermesBuiltinThrowReferenceError(
 
 namespace {
 
+/// \return true if every own property of \p obj is in its hidden class: it is
+///   not a proxy, a host object or a lazy object, and has no indexed storage.
+///   An own property can then be found and defined by its SymbolID, even one
+///   with an index name, and that runs no JS. This is a single mask test.
+bool hasOnlyNamedProperties(const JSObject *obj, PointerBase &base) {
+  ClassFlags mask{};
+  mask.hostObject = 1;
+  mask.lazyObject = 1;
+  mask.proxyObject = 1;
+  mask.indexedStorage = 1;
+  return !(obj->getClass(base)->getFlags()._flags & mask._flags);
+}
+
+/// Check if the property \p name of the source must not be copied. Only the own
+/// properties of \p excludedItems are excluded, so this runs no JS, whatever
+/// kind of object it is. This is out of line to keep it out of the way of a
+/// copy that excludes nothing.
+/// \param tmp is overwritten.
+LLVM_ATTRIBUTE_NOINLINE
+CallResult<bool> isExcluded(
+    Handle<JSObject> excludedItems,
+    Runtime &runtime,
+    SymbolID name,
+    MutableHandle<> tmp) {
+  // The compiler passes only objects like this.
+  if (LLVM_LIKELY(hasOnlyNamedProperties(*excludedItems, runtime))) {
+    NamedPropertyDescriptor desc;
+    return JSObject::getOwnNamedDescriptor(excludedItems, runtime, name, desc);
+  }
+  tmp.set(
+      name.isUniqued() ? HermesValue::encodeStringValue(
+                             runtime.getStringPrimFromSymbolID(name))
+                       : HermesValue::encodeSymbolValue(name));
+  ComputedPropertyDescriptor desc;
+  return JSObject::getOwnComputedPrimitiveDescriptor(
+      excludedItems, runtime, tmp, JSObject::IgnoreProxy::Yes, desc);
+}
+
+/// The general case of HermesBuiltin.copyDataProperties(), for any \p target,
+/// \p from and \p excludedItems. A null \p excludedItems excludes nothing.
 CallResult<HermesValue> copyDataPropertiesSlowPath_RJS(
     Runtime &runtime,
     Handle<JSObject> target,
@@ -297,16 +337,17 @@ CallResult<HermesValue> copyDataPropertiesSlowPath_RJS(
       if (LLVM_UNLIKELY(crv == ExecutionStatus::EXCEPTION))
         return ExecutionStatus::EXCEPTION;
       lv.propValueHandle = std::move(*crv);
-      //     2. Perform ! CreateDataProperty(target, nextKey, propValue).
+      //     2. Perform ? CreateDataPropertyOrThrow(target, nextKey, propValue).
       crb = JSObject::defineOwnComputed(
           target,
           runtime,
           lv.nextKeyHandle,
           DefinePropertyFlags::getDefaultNewPropertyFlags(),
-          lv.propValueHandle);
+          lv.propValueHandle,
+          PropOpFlags().plusThrowOnError());
       if (LLVM_UNLIKELY(crb == ExecutionStatus::EXCEPTION))
         return ExecutionStatus::EXCEPTION;
-      assert(*crb && "CreateDataProperty failed");
+      assert(*crb && "a definition that fails must throw");
     }
   }
   return target.getHermesValue();
@@ -320,9 +361,9 @@ CallResult<HermesValue> copyDataPropertiesSlowPath_RJS(
 /// \endcode
 ///
 /// Copy all enumerable own properties of object \p source, that are not also
-/// properties of \p excludedItems, into \p target, which must be an object, and
-/// return \p target. If \p excludedItems is not specified, it is assumed
-/// to be empty.
+/// own properties of \p excludedItems, into \p target, which must be an object,
+/// and return \p target. If \p excludedItems is not specified, it is assumed to
+/// be empty. Throw a TypeError if \p target does not accept a property.
 CallResult<HermesValue> hermesBuiltinCopyDataProperties(
     void *,
     Runtime &runtime) {
@@ -370,8 +411,13 @@ CallResult<HermesValue> hermesBuiltinCopyDataProperties(
   // because in order to use JSObject::forEachOwnPropertyWhile, we must not
   // modify the underlying property map or hidden class. However, if we have an
   // accessor, we cannot guarantee that condition, so we use the slow path.
+  // The target cannot be a proxy either, because a trap could do the same, and
+  // cannot have indexed storage, because namedCB defines an index name as a
+  // named property. The compiler always passes a new object, so this is only
+  // for HermesInternal.copyDataProperties().
   if (source->isProxyObject(runtime) || source->isHostObject(runtime) ||
-      source->getClass(runtime)->getMayHaveAccessor()) {
+      source->getClass(runtime)->getMayHaveAccessor() ||
+      LLVM_UNLIKELY(!hasOnlyNamedProperties(*target, runtime))) {
     return copyDataPropertiesSlowPath_RJS(
         runtime, target, source, excludedItems);
   }
@@ -408,15 +454,16 @@ CallResult<HermesValue> hermesBuiltinCopyDataProperties(
         lv.valueHandle = JSObject::getOwnIndexed(
             createPseudoHandle(source.get()), runtime, index);
 
-        if (LLVM_UNLIKELY(
-                JSObject::defineOwnComputedPrimitive(
-                    target,
-                    runtime,
-                    lv.nameHandle,
-                    DefinePropertyFlags::getDefaultNewPropertyFlags(),
-                    lv.valueHandle) == ExecutionStatus::EXCEPTION)) {
+        auto defRes = JSObject::defineOwnComputedPrimitive(
+            target,
+            runtime,
+            lv.nameHandle,
+            DefinePropertyFlags::getDefaultNewPropertyFlags(),
+            lv.valueHandle,
+            PropOpFlags().plusThrowOnError());
+        if (LLVM_UNLIKELY(defRes == ExecutionStatus::EXCEPTION))
           return false;
-        }
+        assert(*defRes && "a definition that fails must throw");
 
         return true;
       },
@@ -430,11 +477,9 @@ CallResult<HermesValue> hermesBuiltinCopyDataProperties(
 
         // Skip excluded items.
         if (excludedItems) {
-          auto cr = JSObject::hasNamedOrIndexed(excludedItems, runtime, sym);
-          assert(
-              cr != ExecutionStatus::EXCEPTION &&
-              "hasNamedOrIndex failed, which can only happen with a proxy, "
-              "but excludedItems should never be a proxy");
+          auto cr = isExcluded(excludedItems, runtime, sym, lv.nameHandle);
+          if (LLVM_UNLIKELY(cr == ExecutionStatus::EXCEPTION))
+            return false;
           if (*cr)
             return true;
         }
@@ -445,15 +490,16 @@ CallResult<HermesValue> hermesBuiltinCopyDataProperties(
 
         // sym can be an index-like property, so we have to bypass the assert in
         // defineOwnPropertyInternal.
-        if (LLVM_UNLIKELY(
-                JSObject::defineOwnPropertyInternal(
-                    target,
-                    runtime,
-                    sym,
-                    DefinePropertyFlags::getDefaultNewPropertyFlags(),
-                    lv.valueHandle) == ExecutionStatus::EXCEPTION)) {
+        auto defRes = JSObject::defineOwnPropertyInternal(
+            target,
+            runtime,
+            sym,
+            DefinePropertyFlags::getDefaultNewPropertyFlags(),
+            lv.valueHandle,
+            PropOpFlags().plusThrowOnError());
+        if (LLVM_UNLIKELY(defRes == ExecutionStatus::EXCEPTION))
           return false;
-        }
+        assert(*defRes && "a definition that fails must throw");
 
         return true;
       });

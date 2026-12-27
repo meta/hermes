@@ -781,6 +781,43 @@ napi_status createNapiNativeFunction(
   return napi_ok;
 }
 
+/// Helper: define the own property \p name of \p obj, a string or a symbol, as
+/// JSObject::defineOwnProperty does. On an array or an arguments object, a name
+/// that is an array index defines the element with that index.
+/// \return an exception if the definition fails.
+static hermes::vm::CallResult<bool> defineOwnNamedOrIndexed(
+    hermes::vm::Handle<hermes::vm::JSObject> obj,
+    hermes::vm::Runtime &runtime,
+    hermes::vm::SymbolID name,
+    hermes::vm::DefinePropertyFlags dpFlags,
+    hermes::vm::Handle<> valueOrAccessor) {
+  using namespace hermes::vm;
+
+  if (vmisa<ArrayImpl>(*obj)) {
+    if (auto index = runtime.getIdentifierTable().symbolToArrayIndex(name)) {
+      struct : public Locals {
+        PinnedValue<> index;
+      } lv;
+      LocalsRAII lraii(runtime, &lv);
+      lv.index = HermesValue::encodeTrustedNumberValue(*index);
+      return JSObject::defineOwnComputedPrimitive(
+          obj,
+          runtime,
+          lv.index,
+          dpFlags,
+          valueOrAccessor,
+          PropOpFlags().plusThrowOnError());
+    }
+  }
+  return JSObject::defineOwnProperty(
+      obj,
+      runtime,
+      name,
+      dpFlags,
+      valueOrAccessor,
+      PropOpFlags().plusThrowOnError());
+}
+
 napi_status NAPI_CDECL napi_define_properties(
     napi_env env,
     napi_value object,
@@ -873,13 +910,8 @@ napi_status NAPI_CDECL napi_define_properties(
       dpf.setGetter = 1;
       dpf.setSetter = 1;
 
-      auto defRes = JSObject::defineOwnProperty(
-          objHandle,
-          runtime,
-          *lv.propSym,
-          dpf,
-          lv.accessor,
-          PropOpFlags().plusThrowOnError());
+      auto defRes = defineOwnNamedOrIndexed(
+          objHandle, runtime, *lv.propSym, dpf, lv.accessor);
       if (LLVM_UNLIKELY(defRes == ExecutionStatus::EXCEPTION)) {
         return captureRuntimeException(env, napi_pending_exception);
       }
@@ -900,13 +932,8 @@ napi_status NAPI_CDECL napi_define_properties(
       dpf.configurable = (p->attributes & napi_configurable) ? 1 : 0;
       dpf.setValue = 1;
 
-      auto defRes = JSObject::defineOwnProperty(
-          objHandle,
-          runtime,
-          *lv.propSym,
-          dpf,
-          lv.method,
-          PropOpFlags().plusThrowOnError());
+      auto defRes = defineOwnNamedOrIndexed(
+          objHandle, runtime, *lv.propSym, dpf, lv.method);
       if (LLVM_UNLIKELY(defRes == ExecutionStatus::EXCEPTION)) {
         return captureRuntimeException(env, napi_pending_exception);
       }
@@ -925,13 +952,8 @@ napi_status NAPI_CDECL napi_define_properties(
       dpf.configurable = (p->attributes & napi_configurable) ? 1 : 0;
       dpf.setValue = 1;
 
-      auto defRes = JSObject::defineOwnProperty(
-          objHandle,
-          runtime,
-          *lv.propSym,
-          dpf,
-          valHandle,
-          PropOpFlags().plusThrowOnError());
+      auto defRes = defineOwnNamedOrIndexed(
+          objHandle, runtime, *lv.propSym, dpf, valHandle);
       if (LLVM_UNLIKELY(defRes == ExecutionStatus::EXCEPTION)) {
         return captureRuntimeException(env, napi_pending_exception);
       }
