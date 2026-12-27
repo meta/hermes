@@ -1,4 +1,5 @@
 ---
+oncalls: ['hermes']
 name: add-ir-instruction
 description: >
   Guide for adding a new IR instruction to the Hermes compiler. Use when the
