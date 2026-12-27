@@ -57,12 +57,28 @@ std::pair<std::unique_ptr<BCProvider>, std::string> createBCProviderFromSrc(
       defaultBytecodeGenerationOptions);
 }
 
+/// Bytecode cannot call native functions. Report an error for every function
+/// that the program of \p M declares with extern_c, also if it is not used, so
+/// that the result does not depend on the optimization level.
+/// \return true if there is none.
+static bool checkNoNativeExterns(Module *M) {
+  auto externs = M->getContext().getNativeContext().getAllExterns();
+  for (NativeExtern *ne : externs) {
+    M->getContext().getSourceErrorManager().error(
+        ne->loc(), "extern_c is not supported in bytecode");
+  }
+  return externs.empty();
+}
+
 std::unique_ptr<BytecodeModule> generateBytecodeModule(
     Module *M,
     Function *entryPoint,
     const BytecodeGenerationOptions &options,
     hermes::OptValue<uint32_t> segment,
     std::unique_ptr<BCProviderBase> baseBCProvider) {
+  if (!checkNoNativeExterns(M))
+    return nullptr;
+
   PerfSection perf("Bytecode Generation");
   auto bm = std::make_unique<BytecodeModule>();
   FileAndSourceMapIdCache debugIdCache{};
