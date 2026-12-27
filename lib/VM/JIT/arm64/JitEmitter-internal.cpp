@@ -854,9 +854,8 @@ void Emitter::emitPutByIdAddThunk() {
   assert(
       a64::Utils::isLogicalImm(
           RuntimeOffsets::classFlagsCachedUsingEpochMask(), 32) &&
-      RuntimeOffsets::classFlagsCachedUsingEpochMask() <= 0xFFFF &&
-      "the flag must be one logical immediate in the 16-bit ClassFlags word");
-  a.ldrh(t.w(), a64::Mem(clazz, RuntimeOffsets::hiddenClassFlags));
+      "the flag must be one logical immediate");
+  a.ldr(t.w(), a64::Mem(clazz, RuntimeOffsets::hiddenClassFlags));
   a.tst(t.w(), RuntimeOffsets::classFlagsCachedUsingEpochMask());
   a.b_ne(failLab);
   // Only a young object: then neither the class nor the slot needs a write

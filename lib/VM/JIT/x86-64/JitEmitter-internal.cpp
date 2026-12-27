@@ -840,11 +840,8 @@ void Emitter::emitPutByIdAddThunk() {
   a.jne(failLab);
   // JSObject::updateClass() bumps the parent cache epoch for an object
   // whose class is cached by epoch: leave that to the helper.
-  assert(
-      RuntimeOffsets::classFlagsCachedUsingEpochMask() <= 0xFFFF &&
-      "the flag must be in the 16-bit ClassFlags word");
   a.test(
-      x86::word_ptr(clazz, RuntimeOffsets::hiddenClassFlags),
+      x86::dword_ptr(clazz, RuntimeOffsets::hiddenClassFlags),
       asmjit::Imm(RuntimeOffsets::classFlagsCachedUsingEpochMask()));
   a.jnz(failLab);
   // Only a young object: then neither the class nor the slot needs a write

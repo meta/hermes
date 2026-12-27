@@ -371,10 +371,10 @@ struct RuntimeOffsets {
   /// write barrier and is therefore emitted under every GC -- uses them too.
   /// @{
 
-  /// Offset of the 16-bit ClassFlags word in a HiddenClass.
+  /// Offset of the 32-bit ClassFlags word in a HiddenClass.
   static constexpr uint32_t hiddenClassFlags = offsetof(HiddenClass, flags_);
 
-  /// Bit mask, within a HiddenClass's 16-bit ClassFlags word, of the three
+  /// Bit mask, within a HiddenClass's 32-bit ClassFlags word, of the three
   /// class flags the inline fast array store depends on, and the value that
   /// word must have under that mask: indexedStorage set,
   /// hasIndexLikeProperties clear and frozen clear. The first two together
@@ -480,7 +480,7 @@ struct RuntimeOffsets {
       kAddCacheParentEpochMask == 0xFFFFFF,
       "the epoch is the word shifted right by the slot's eight bits");
 
-  /// Bit mask, within a HiddenClass's 16-bit ClassFlags word, of
+  /// Bit mask, within a HiddenClass's 32-bit ClassFlags word, of
   /// isCachedUsingEpoch. A function for the reason given at
   /// classFlagsFastArrayMask().
   static uint32_t classFlagsCachedUsingEpochMask() {

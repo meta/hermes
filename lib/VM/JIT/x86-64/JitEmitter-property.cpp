@@ -124,7 +124,7 @@ void Emitter::emitPutByValFastArrayTier(
       "unexpected ClassFlags bit layout");
   emit_load_cp(a, temp1, x86::ptr(loc, offsetof(SHJSObject, clazz)));
   emit_sh_cp_decode_non_null(a, temp1);
-  a.movzx(temp1.r32(), x86::word_ptr(temp1, RuntimeOffsets::hiddenClassFlags));
+  a.mov(temp1.r32(), x86::dword_ptr(temp1, RuntimeOffsets::hiddenClassFlags));
   a.and_(temp1.r32(), asmjit::Imm(flagsMask));
   a.cmp(temp1.r32(), asmjit::Imm(flagsValue));
   a.jne(helperLab);
@@ -319,7 +319,7 @@ void Emitter::emitPutByValTypedArrayTier(
       "unexpected ClassFlags bit layout");
   emit_load_cp(a, temp1, x86::ptr(loc, offsetof(SHJSObject, clazz)));
   emit_sh_cp_decode_non_null(a, temp1);
-  a.movzx(temp1.r32(), x86::word_ptr(temp1, RuntimeOffsets::hiddenClassFlags));
+  a.mov(temp1.r32(), x86::dword_ptr(temp1, RuntimeOffsets::hiddenClassFlags));
   a.and_(temp1.r32(), asmjit::Imm(flagsMask));
   a.cmp(temp1.r32(), asmjit::Imm(flagsValue));
   a.jne(helperLab);

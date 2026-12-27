@@ -124,9 +124,9 @@ void Emitter::emitPutByValFastArrayTier(
   // non-allocated scratch, so this sequence needs no temporary of its own.
   // The value it is compared against is a single bit and encodes directly.
   static_assert(
-      RuntimeOffsets::hiddenClassFlags % 2 == 0 &&
-          RuntimeOffsets::hiddenClassFlags < maxNaturalBaseOffset(2),
-      "the class flags must be reachable by an unsigned-offset LDRH");
+      RuntimeOffsets::hiddenClassFlags % 4 == 0 &&
+          RuntimeOffsets::hiddenClassFlags < maxNaturalBaseOffset(4),
+      "the class flags must be reachable by an unsigned-offset LDR");
   const uint32_t flagsMask = RuntimeOffsets::classFlagsFastArrayMask();
   const uint32_t flagsValue = RuntimeOffsets::classFlagsFastArrayValue();
   assert(
@@ -137,7 +137,7 @@ void Emitter::emitPutByValFastArrayTier(
       "the flags value must encode as a compare immediate");
   emit_load_cp(a, xTemp1, a64::Mem(xLoc, offsetof(SHJSObject, clazz)));
   emit_sh_cp_decode_non_null(a, xTemp1);
-  a.ldrh(xTemp1.w(), a64::Mem(xTemp1, RuntimeOffsets::hiddenClassFlags));
+  a.ldr(xTemp1.w(), a64::Mem(xTemp1, RuntimeOffsets::hiddenClassFlags));
   a.mov(xScratch.w(), flagsMask);
   a.and_(xTemp1.w(), xTemp1.w(), xScratch.w());
   a.cmp(xTemp1.w(), flagsValue);
@@ -382,9 +382,9 @@ void Emitter::emitPutByValTypedArrayTier(
   // xScratch is the right place for it: nothing in this tier holds a value
   // there, and nothing else is live in it across these instructions.
   static_assert(
-      RuntimeOffsets::hiddenClassFlags % 2 == 0 &&
-          RuntimeOffsets::hiddenClassFlags < maxNaturalBaseOffset(2),
-      "the class flags must be reachable by an unsigned-offset LDRH");
+      RuntimeOffsets::hiddenClassFlags % 4 == 0 &&
+          RuntimeOffsets::hiddenClassFlags < maxNaturalBaseOffset(4),
+      "the class flags must be reachable by an unsigned-offset LDR");
   const uint32_t flagsMask = RuntimeOffsets::classFlagsFastArrayMask();
   const uint32_t flagsValue = RuntimeOffsets::classFlagsFastArrayValue();
   assert(
@@ -395,7 +395,7 @@ void Emitter::emitPutByValTypedArrayTier(
       "the flags value must encode as a compare immediate");
   emit_load_cp(a, xTemp1, a64::Mem(xLoc, offsetof(SHJSObject, clazz)));
   emit_sh_cp_decode_non_null(a, xTemp1);
-  a.ldrh(xTemp1.w(), a64::Mem(xTemp1, RuntimeOffsets::hiddenClassFlags));
+  a.ldr(xTemp1.w(), a64::Mem(xTemp1, RuntimeOffsets::hiddenClassFlags));
   a.mov(xScratch.w(), flagsMask);
   a.and_(xTemp1.w(), xTemp1.w(), xScratch.w());
   a.cmp(xTemp1.w(), flagsValue);

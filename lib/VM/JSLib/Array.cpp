@@ -61,9 +61,8 @@ lengthOfArrayLike(Runtime &runtime, Handle<JSObject> O, Handle<JSArray> jsArr) {
 
 /// Try to perform the HasProperty(O, k) and Get(O, k) steps of the array
 /// iteration methods without calling into JS. This succeeds if \p O is a
-/// JSArray with fast index properties and its indexed storage holds a value
-/// at index \p k. Such an element is an own data property, so it is present
-/// and Get returns the stored value.
+/// JSArray and its indexed storage holds a value at index \p k. Such an element
+/// is an own data property, so it is present and Get returns the stored value.
 /// \p k must be below the length of \p O when the caller read it. A JSArray's
 /// length is at most 2^32 - 1, so \p k then fits in the storage's index type.
 /// This function does not allocate, so the caller can pass the result to a
@@ -73,17 +72,13 @@ lengthOfArrayLike(Runtime &runtime, Handle<JSObject> O, Handle<JSArray> jsArr) {
 static inline HermesValue
 tryGetFastArrayElement(Runtime &runtime, JSObject *O, uint64_t k) {
   auto *arr = dyn_vmcast<JSArray>(O);
-  // An array without fast index properties has index-like named properties
-  // (accessors, or elements with non-default attributes). Its non-empty slots
-  // would still be own data properties, since no element is stored both in
-  // the indexed storage and as a named property, but such arrays are rare, so
-  // leave them to the generic lookup. The check only reads the hidden class,
-  // and it matches the condition under which the generic lookup reads only the
-  // indexed storage.
-  if (LLVM_UNLIKELY(!arr || !arr->hasFastIndexProperties(runtime)))
+  if (LLVM_UNLIKELY(!arr))
     return HermesValue::encodeEmptyValue();
   assert(k < UINT32_MAX && "k must be below the length of a JSArray");
-  // An empty slot (a hole) unboxes to empty.
+  // An empty slot (a hole) unboxes to empty. If the element is a named
+  // property, because it is an accessor, has other attributes or is far from
+  // the others, it has no slot or an empty one, so no test for fast index
+  // properties is needed.
   return arr->at(runtime, static_cast<uint32_t>(k)).unboxToHV(runtime);
 }
 
@@ -579,12 +574,7 @@ bool arrayFastPathCheck(
     arrClassFlags.parentChangeCounter = 0;
     arrClassFlags.unusedPadding = 0;
 
-    static_assert(
-        sizeof(ClassFlags) == sizeof(uint16_t), "ClassFlags must be uint16_t");
-    if (LLVM_UNLIKELY(
-            std::memcmp(
-                &arrayFastPathClassFlags, &arrClassFlags, sizeof(uint16_t)) !=
-            0))
+    if (LLVM_UNLIKELY(arrClassFlags != arrayFastPathClassFlags))
       return false;
 
     // Fast path assumes that the array storage goes from 0 to len.

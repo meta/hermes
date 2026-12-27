@@ -114,8 +114,11 @@ print(f32[1]);
 // and frozen clear. The mask is three non-adjacent bits, which is not an
 // AArch64 logical immediate, so unlike x86-64 it has to be materialized
 // first -- in x16, the backend's non-allocated scratch.
-// SPEC: ldrh {{w[0-9]+}}, [{{x[0-9]+}}, {{[0-9]+}}]
-// SPEC: mov w16, 0x884
+// Under HV32, the load of the class pointer is as wide as that of the flags, so
+// match it first.
+// SPEC-HV32: ldr {{w[0-9]+}}, [{{x[0-9]+}}, {{[0-9]+}}]
+// SPEC: ldr {{w[0-9]+}}, [{{x[0-9]+}}, {{[0-9]+}}]
+// SPEC-NEXT: mov w16, 0x884
 // SPEC: and {{w[0-9]+}}, {{w[0-9]+}}, w16
 // SPEC: cmp {{w[0-9]+}}, 0x800
 // SPEC: b.ne [[SLOW]]
@@ -285,7 +288,10 @@ print(f32[1]);
 // ... whose hidden class has fast index properties and is not frozen, the
 // same masked compare the fast array tier makes, and through x16 for the same
 // reason.
-// SPEC: ldrh {{w[0-9]+}}, [{{x[0-9]+}}, {{[0-9]+}}]
+// Under HV32, the load of the class pointer is as wide as that of the flags, so
+// match it first.
+// SPEC-HV32: ldr {{w[0-9]+}}, [{{x[0-9]+}}, {{[0-9]+}}]
+// SPEC: ldr {{w[0-9]+}}, [{{x[0-9]+}}, {{[0-9]+}}]
 // SPEC-NEXT: mov w16, 0x884
 // SPEC-NEXT: and {{w[0-9]+}}, {{w[0-9]+}}, w16
 // SPEC-NEXT: cmp {{w[0-9]+}}, 0x800

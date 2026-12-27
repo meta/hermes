@@ -38,7 +38,7 @@ struct ClassFlags {
       /// fields doesn't cause transitions but simply updates the property map.
       /// (We may still change hidden classes; see dictionaryNoCacheMode,
       /// below).
-      uint16_t dictionaryMode : 1;
+      uint32_t dictionaryMode : 1;
 
       /// If dictionaryMode is set, this indicates whether the hidden class can
       /// be used as the key in property caches.  If we delete properties, or
@@ -48,29 +48,29 @@ struct ClassFlags {
       /// created this way (currently we allow just one).  To do this, we
       /// set this property of the hidden class property, so that the new
       /// hidden class is never added to an property cache.
-      uint16_t dictionaryNoCacheMode : 1;
+      uint32_t dictionaryNoCacheMode : 1;
 
       /// Set when we have index-like named properties (e.g. "0", "1", etc)
       /// defined using defineOwnProperty. Array accesses will have to check the
       /// named properties first. The absence of this flag is important as it
       /// indicates that named properties whose name is an integer index don't
       /// need to be searched for - they don't exist.
-      uint16_t hasIndexLikeProperties : 1;
+      uint32_t hasIndexLikeProperties : 1;
 
       /// There may be a accessor property somewhere in the entire chain of
       /// leading up to this HiddenClass. Set when a property is an accessor,
       /// and can never be unset. That means this is a pessimistic flag: if a
       /// getter/setter property is set and then deleted, this will still be set
       /// to true.
-      uint16_t mayHaveAccessor : 1;
+      uint32_t mayHaveAccessor : 1;
 
       /// This is not in dictionary mode, but it is a class allocated
       /// for a typed object, which means it doesn't have any transitions and
       /// the property map must never be null.
-      uint16_t typed : 1;
+      uint32_t typed : 1;
 
       /// New properties cannot be added.
-      uint16_t noExtend : 1;
+      uint32_t noExtend : 1;
 
       /// \c Object.seal() has been invoked on this object, marking all
       /// properties as non-configurable. When \c Sealed is set, \c NoExtend is
@@ -80,7 +80,7 @@ struct ClassFlags {
       /// JSObject::isSealed() function to return true, because this flag is set
       /// lazily in cases like preventExtensions. If JSObject::isSealed() is
       /// called and returns true, this flag will be set by that call.
-      uint16_t sealed : 1;
+      uint32_t sealed : 1;
 
       /// \c Object.freeze() has been invoked on this object, marking all
       /// properties as non-configurable and non-writable. When \c Frozen is
@@ -90,43 +90,43 @@ struct ClassFlags {
       /// JSObject::isFrozen() function to return true, because this flag is set
       /// lazily in cases like preventExtensions. If JSObject::isFrozen() is
       /// called and returns true, this flag will be set by that call.
-      uint16_t frozen : 1;
+      uint32_t frozen : 1;
 
       /// This flag indicates this is a special object whose properties are
       /// managed by C++ code, and not via the standard property storage
       /// mechanisms.
-      uint16_t hostObject : 1;
+      uint32_t hostObject : 1;
 
       /// This is lazily created object that must be initialized before it can
       /// be used. Note that lazy objects must have no properties defined on
       /// them.
-      uint16_t lazyObject : 1;
+      uint32_t lazyObject : 1;
 
       /// This flag indicates this is a proxy exotic Object
-      uint16_t proxyObject : 1;
+      uint32_t proxyObject : 1;
 
       /// This object has indexed storage. This flag will not change at runtime,
       /// it is set at construction and its value never changes. It is not a
       /// state.
-      uint16_t indexedStorage : 1;
+      uint32_t indexedStorage : 1;
 
       /// This flag is set when any object using this HiddenClass (or any object
       /// in its parent chain) is cached in the AddPropertyCache.
       /// If the flag is set, then changing the parent or HiddenClass of objects
       /// with this class in their parent chain will increment the
       /// parentCacheEpoch in Runtime.
-      uint16_t isCachedUsingEpoch : 1;
+      uint32_t isCachedUsingEpoch : 1;
 
       /// The number of times the parent of the object has been changed.
       /// If this counter maxes out, the HiddenClass changes to dictionary mode
       /// to avoid an infinite chain.
-      uint16_t parentChangeCounter : kParentChangeCounterSize;
+      uint32_t parentChangeCounter : kParentChangeCounterSize;
 
       /// Unused bits, tracked explicitly for convenience.
-      uint16_t unusedPadding : 1;
+      uint32_t unusedPadding : 17;
     };
 
-    uint16_t _flags;
+    uint32_t _flags;
   };
 
   ClassFlags() {
@@ -210,7 +210,8 @@ struct ClassFlags {
 /// but they have no entry in the DictPropertyMap.
 namespace detail {
 /// Encode a transition from a hidden class to a child, keyed on the
-/// name of the property and its property flags.
+/// name of the property and its property flags, or on the class flags of the
+/// child.
 /// This is an internal type but has to be made public so we can define
 /// a llvh::DenseMapInfo<> trait for it.
 class Transition {
@@ -218,19 +219,22 @@ class Transition {
   /// The name for the property being modified.
   /// Empty and Deleted are reserved for use by the DenseMapInfo.
   SymbolID symbolID;
-  PropertyFlags propertyFlags;
-  ClassFlags classFlags;
+  /// The bits of the PropertyFlags, or of the ClassFlags. The two kinds of
+  /// transitions can share the field, which keeps this type small, because
+  /// they never have the same symbolID: that of a transition of the class flags
+  /// is an internal one, which no property has.
+  uint32_t flags;
 
-  /// Construct a transition with default property flags. Used for DenseMap
-  /// sentinel values and internal-property transitions.
+  /// Construct a transition of the class flags. Also used for DenseMap sentinel
+  /// values.
   explicit Transition(SymbolID symbolID, ClassFlags classFlags)
-      : symbolID(symbolID), propertyFlags(), classFlags(classFlags) {}
-  Transition(SymbolID symbolID, PropertyFlags flags)
-      : symbolID(symbolID), propertyFlags(flags) {}
+      : symbolID(symbolID), flags(classFlags._flags) {}
+  /// Construct a transition that adds or updates a property.
+  Transition(SymbolID symbolID, PropertyFlags propertyFlags)
+      : symbolID(symbolID), flags(propertyFlags._flags) {}
 
   bool operator==(const Transition &a) const {
-    return symbolID == a.symbolID && propertyFlags == a.propertyFlags &&
-        classFlags == a.classFlags;
+    return symbolID == a.symbolID && flags == a.flags;
   }
 };
 
@@ -253,6 +257,7 @@ class TransitionMap {
 
   /// Look for a \p key and return the corresponding HiddenClass, or nullptr if
   /// it is not found.
+  LLVM_ATTRIBUTE_ALWAYS_INLINE
   HiddenClass *lookup(Runtime &runtime, const Transition &key) {
     if (smallKey_ == key) {
       return smallValue().get(runtime);
@@ -377,6 +382,14 @@ class HiddenClass final : public GCCell {
   /// The flags of the added symbol.
   const PropertyFlags propertyFlags_;
 
+#if HERMESVM_JIT
+  /// A unique identifier for this hidden class, lazily assigned by the JIT,
+  /// when it needs to keep track of the hidden class cheaply.
+  /// 0 means not assigned yet.
+  /// This is here to fill the space before numProperties_.
+  uint16_t lazyJITId_ = 0;
+#endif
+
   /// Total number of properties encoded in the entire chain from this class
   /// to the root. Note that some transitions do not introduce a new property,
   /// so this is not the same as the length of the transition chain.
@@ -384,18 +397,12 @@ class HiddenClass final : public GCCell {
   /// property.
   unsigned numProperties_;
 
-#if HERMESVM_JIT
-  /// A unique identifier for this hidden class, lazily assigned by the JIT,
-  /// when it needs to keep track of the hidden class cheaply.
-  /// 0 means not assigned yet.
-  uint16_t lazyJITId_ = 0;
-#endif
-
   /// Flags associated with this hidden class.
   ClassFlags flags_{};
 
   /// This hash table encodes the transitions from this class to child classes
-  /// keyed on the property being added (or updated) and its flags.
+  /// keyed on the property being added (or updated) and its flags, or on the
+  /// class flags of the child.
   detail::TransitionMap transitionMap_;
 
   /// This hash table encodes the transitions from this class to child classes
@@ -989,11 +996,10 @@ inline OptValue<HiddenClass::PropertyPos> HiddenClass::findProperty(
 
 inline void HiddenClass::staticAsserts() {
   static_assert(sizeof(PropertyFlags) == 2);
-  static_assert(sizeof(ClassFlags) == 2);
-  static_assert(sizeof(detail::Transition) == sizeof(SHTransition));
+  static_assert(sizeof(ClassFlags) == 4);
+  static_assert(sizeof(detail::Transition) == 8, "every class has one");
   static_assert(sizeof(detail::Transition) == sizeof(SHTransition));
   static_assert(sizeof(detail::TransitionMap) == sizeof(SHTransitionMap));
-  static_assert(sizeof(ClassFlags) == 2);
 
   static_assert(sizeof(HiddenClass) == sizeof(SHHiddenClass));
   static_assert(
@@ -1012,13 +1018,13 @@ inline void HiddenClass::staticAsserts() {
   static_assert(
       offsetof(HiddenClass, propertyFlags_) ==
       offsetof(SHHiddenClass, propertyFlags));
-  static_assert(
-      offsetof(HiddenClass, numProperties_) ==
-      offsetof(SHHiddenClass, numProperties));
 #if HERMESVM_JIT
   static_assert(
       offsetof(HiddenClass, lazyJITId_) == offsetof(SHHiddenClass, lazyJITId));
 #endif
+  static_assert(
+      offsetof(HiddenClass, numProperties_) ==
+      offsetof(SHHiddenClass, numProperties));
   static_assert(
       offsetof(HiddenClass, flags_) == offsetof(SHHiddenClass, flags));
   static_assert(sizeof(SHHiddenClass::flags) == sizeof(ClassFlags));
@@ -1059,7 +1065,7 @@ struct DenseMapInfo<HiddenClass::Transition> {
   }
 
   static inline unsigned getHashValue(HiddenClass::Transition transition) {
-    return transition.symbolID.unsafeGetRaw() ^ transition.propertyFlags._flags;
+    return transition.symbolID.unsafeGetRaw() ^ transition.flags;
   }
 
   static inline bool isEqual(

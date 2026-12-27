@@ -153,8 +153,7 @@ typedef struct SHBoxedDouble {
 /// Struct mirroring the layout of detail::Transition.
 typedef struct SHHiddenClassTransition {
   uint32_t symbolID;
-  uint16_t propertyFlags;
-  uint16_t classFlags;
+  uint32_t flags;
 } SHTransition;
 
 /// Struct mirroring the layout of detail::TransitionMap.
@@ -172,11 +171,11 @@ typedef struct SHHiddenClass {
   SHCompressedPointerRawType forInCache;
   SHSymbolID symbolID;
   uint16_t propertyFlags;
-  unsigned numProperties;
 #if HERMESVM_JIT
   uint16_t lazyJITId;
 #endif
-  uint16_t flags;
+  unsigned numProperties;
+  uint32_t flags;
   SHTransitionMap transitionMap;
   void *parentTransitionMap;
 } SHHiddenClass;
