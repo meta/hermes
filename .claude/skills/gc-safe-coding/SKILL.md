@@ -1,4 +1,5 @@
 ---
+oncalls: ['hermes']
 name: gc-safe-coding
 description: >
   Rules for writing and reviewing GC-safe C++ code in the Hermes VM runtime.
