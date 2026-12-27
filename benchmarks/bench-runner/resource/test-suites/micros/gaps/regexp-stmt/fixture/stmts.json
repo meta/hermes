@@ -1,0 +1,93 @@
+[
+ {
+  "id": 54,
+  "block": 1,
+  "loop": 0,
+  "K": 78,
+  "stmt": "sum += s29[i].replace(re17, '').length;"
+ },
+ {
+  "id": 55,
+  "block": 1,
+  "loop": 0,
+  "K": 78,
+  "stmt": "sum += s30[i].replace(re17, '').length;"
+ },
+ {
+  "id": 75,
+  "block": 1,
+  "loop": 3,
+  "K": 70,
+  "stmt": "sum += s48[i].replace(/d1/g, '').length;"
+ },
+ {
+  "id": 76,
+  "block": 1,
+  "loop": 3,
+  "K": 70,
+  "stmt": "sum += s49[i].replace(/NQ_VQ/g, '').length;"
+ },
+ {
+  "id": 77,
+  "block": 1,
+  "loop": 3,
+  "K": 70,
+  "stmt": "sum += s50[i].replace(/d2/g, '').length;"
+ },
+ {
+  "id": 1005,
+  "block": 11,
+  "loop": 0,
+  "K": 2,
+  "stmt": "sum += str92.replace(/\\b\\w+\\b/g, '').length;"
+ },
+ {
+  "id": 4,
+  "block": 0,
+  "loop": 2,
+  "K": 739,
+  "stmt": "sum += s2[i].replace(re2, '').length;"
+ },
+ {
+  "id": 16,
+  "block": 0,
+  "loop": 8,
+  "K": 177,
+  "stmt": "sum += s8[i].replace(re5, '').length;"
+ },
+ {
+  "id": 0,
+  "block": 0,
+  "loop": 0,
+  "K": 525,
+  "stmt": "sum += Exec(re0, s0[i]);"
+ },
+ {
+  "id": 1,
+  "block": 0,
+  "loop": 1,
+  "K": 1844,
+  "stmt": "sum += Exec(re0, s0[i + 525]);"
+ },
+ {
+  "id": 79,
+  "block": 1,
+  "loop": 3,
+  "K": 70,
+  "stmt": "sum += s52[i].split(re20).length;"
+ },
+ {
+  "id": 147,
+  "block": 3,
+  "loop": 4,
+  "K": 18,
+  "stmt": "sum += s74[i].split(re32).length;"
+ },
+ {
+  "id": 160,
+  "block": 3,
+  "loop": 5,
+  "K": 17,
+  "stmt": "s15[i].match(/zfvr/gi);"
+ }
+]
