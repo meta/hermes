@@ -985,6 +985,9 @@ void LowerToStateMachine::moveCrossingValuesToOuter() {
       // from the variable.
       llvh::DenseMap<BasicBlock *, LoadFrameInst *> loadFramePerBlock;
       moveBuilderAfter(&I, builder_);
+      // Another Phi can follow a Phi, and only Phis can precede it.
+      if (llvh::isa<PhiInst>(I))
+        movePastFirstInBlock(builder_, &BB);
       builder_.createStoreFrameInst(getParentOuterScope_, &I, storedValueOfI);
       // If this is a CreateScopeInst and the create scope has a valid ID
       // associated with it, we must update the value in the Function's

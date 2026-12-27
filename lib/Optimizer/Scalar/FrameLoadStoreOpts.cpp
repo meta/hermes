@@ -10,6 +10,7 @@
 #include "hermes/IR/Analysis.h"
 #include "hermes/IR/CFG.h"
 #include "hermes/IR/IRBuilder.h"
+#include "hermes/IR/IRUtils.h"
 #include "hermes/IR/Instrs.h"
 #include "hermes/Optimizer/PassManager/Pass.h"
 #include "hermes/Support/Statistic.h"
@@ -138,7 +139,12 @@ class FunctionLoadStoreOptimizer {
       // point creating an alloca.
       if (!scope || !loaded)
         continue;
-      builder.setInsertionPoint(scope);
+      // The alloca has to dominate all accesses. If the scope is a Phi, it
+      // cannot be inserted before it, because only Phis can precede a Phi.
+      if (llvh::isa<PhiInst>(scope))
+        movePastFirstInBlock(builder, scope->getParent());
+      else
+        builder.setInsertionPoint(scope);
       auto *ASI = builder.createAllocStackInst(V->getName(), V->getType());
       auto [it, first] = variableAllocas_.try_emplace(V, ASI);
       (void)first;

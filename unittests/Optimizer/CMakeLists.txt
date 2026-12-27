@@ -4,6 +4,7 @@
 # LICENSE file in the root directory of this source tree.
 
 set(OptimizerSources
+  Scalar/FrameLoadStoreOptsTest.cpp
   Scalar/InstructionEscapeAnalysisTest.cpp
   Scalar/LowerBuiltinCallsTest.cpp
   Scalar/ObjectStackPromotionTest.cpp
