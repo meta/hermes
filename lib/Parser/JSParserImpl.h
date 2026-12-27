@@ -1007,8 +1007,15 @@ class JSParserImpl {
   /// recursion depth.
   Optional<ESTree::Node *> parseBinaryExpression(Param param);
 
-  /// Whether to allow a typed arrow function in the assignment expression.
-  enum class AllowTypedArrowFunction { No, Yes };
+  /// Whether to allow parsing typed arrow functions (with a return type or
+  /// predicate). `Speculative` is used for Pass 1 of a conditional consequent
+  /// (and propagated into unparenthesized concise arrow bodies) so an errored
+  /// parameter list on a return-typed/predicate arrow fails cleanly instead of
+  /// committing a broken arrow over the conditional's `: alternate`. Delimited
+  /// subexpressions (e.g. `(...)`) reset to `Yes`, preserving normal non-fatal
+  /// parameter error recovery and linear parsing time for parameter errors
+  /// inside delimited subexpressions.
+  enum class AllowTypedArrowFunction { No, Yes, Speculative };
 
   /// Whether to parse CoverTypedIdentifier nodes when seeing a `:`.
   /// These can only be used as typed parameters in certain contexts.

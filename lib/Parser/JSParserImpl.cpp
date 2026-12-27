@@ -4532,6 +4532,8 @@ Optional<ESTree::Node *> JSParserImpl::parseConditionalExpression(
   SMRange questionRange = tok_->getSourceRange();
 
 #if HERMES_PARSE_FLOW || HERMES_PARSE_TS
+  CollectMessagesRAII::CollectedMessages pass1Errors;
+  const char *pass1FailLoc = nullptr;
   if (context_.getParseTypes()) {
     // Save here to save the question mark (we can only save on punctuators).
     // Early returns will happen if we find anything that leads to
@@ -4566,30 +4568,38 @@ Optional<ESTree::Node *> JSParserImpl::parseConditionalExpression(
     }
 
     // Now we're in the real backtracking stage.
-    // First, parse with AllowTypedArrowFunction::Yes to allow for the
-    // possibility of a concise arrow function with return types. However, we
-    // want to avoid the possibility of eating the ':' that we'll need for the
-    // conditional expression's alternate. For example:
+    // First, parse with AllowTypedArrowFunction::Speculative to allow for the
+    // possibility of a concise arrow function with return types while failing
+    // cleanly if parameter reparsing errors on a return-typed/predicate arrow.
+    // However, we want to avoid the possibility of eating the ':' that we'll
+    // need for the conditional expression's alternate. For example:
     // a ? b1 => (c1) : b2 => (c2)
     // We want to account for b2 incorrectly being parsed as the returnType
     // of an arrow function returned by the arrow function with param b1.
-    // Thus, after parsing with AllowTypedArrowFunction::Yes, we check to
-    // see if there is a ':' afterwards. If there isn't, failure is assured,
+    // Thus, after parsing with AllowTypedArrowFunction::Speculative, we check
+    // to see if there is a ':' afterwards. If there isn't, failure is assured,
     // so we restore to the '?' and try again below, with
     // AllowTypedArrowFunction::No.
-    SourceErrorManager::SaveAndSuppressMessages suppress{
-        &sm_, Subsystem::Parser};
+    // Collect messages rather than suppressing them so non-fatal diagnostics
+    // (e.g. `1 ? new x?.b() : 2`) are kept when the speculative parse succeeds,
+    // and Pass 1 errors can be replayed if Pass 2 fails earlier.
     CHECK_RECURSION;
+    CollectMessagesRAII collect{&sm_, /* discardMessages */ true};
     auto optConsequent = parseAssignmentExpression(
         ParamIn,
         /* eagerly */ false,
-        AllowTypedArrowFunction::Yes,
+        AllowTypedArrowFunction::Speculative,
         CoverTypedParameters::No);
     if (optConsequent && check(TokenKind::colon)) {
+      collect.setDiscardMessages(false);
       consequent = *optConsequent;
     } else {
+      if (!optConsequent && collect.hasErrors()) {
+        pass1Errors = collect.takeMessages();
+        pass1FailLoc = tok_->getStartLoc().getPointer();
+      }
       // Parsing with typed arrow functions failed because we don't have a :,
-      // so reset and try again.
+      // so reset and try again with AllowTypedArrowFunction::No.
       savePoint.restore();
     }
   }
@@ -4599,37 +4609,77 @@ Optional<ESTree::Node *> JSParserImpl::parseConditionalExpression(
   // parseConditionalExpression.
   CHECK_RECURSION;
 
-  // Only try with AllowTypedArrowFunction::No if we haven't already set
-  // up the consequent using AllowTypedArrowFunction::Yes.
-  if (!consequent) {
-    // Consume the '?' (either for the first time or after savePoint.restore()).
-    advance();
-    auto optConsequent = parseAssignmentExpression(
-        ParamIn,
+  ESTree::Node *alternate = nullptr;
+  auto parseColonAndAlternate = [&]() -> bool {
+    if (!eat(
+            TokenKind::colon,
+            JSLexer::AllowRegExp,
+            "in conditional expression after '... ? ...'",
+            "location of '?'",
+            questionRange.Start))
+      return false;
+
+    auto optAlternate = parseAssignmentExpression(
+        param,
         /* eagerly */ false,
-        AllowTypedArrowFunction::No,
+        AllowTypedArrowFunction::Yes,
         CoverTypedParameters::No);
-    if (!optConsequent)
+    if (!optAlternate)
+      return false;
+    alternate = *optAlternate;
+    return true;
+  };
+
+  // Only try with AllowTypedArrowFunction::No if we haven't already set
+  // up the consequent using AllowTypedArrowFunction::Speculative.
+#if HERMES_PARSE_FLOW || HERMES_PARSE_TS
+  if (!consequent && !pass1Errors.messages.empty()) {
+    bool usePass1Errors = false;
+    {
+      CollectMessagesRAII pass2Collect{&sm_, /* discardMessages */ false};
+      advance();
+      auto optConsequent = parseAssignmentExpression(
+          ParamIn,
+          /* eagerly */ false,
+          AllowTypedArrowFunction::No,
+          CoverTypedParameters::No);
+      bool pass2Failed = !optConsequent;
+      if (!pass2Failed) {
+        consequent = *optConsequent;
+        pass2Failed = !parseColonAndAlternate();
+      }
+      if (pass2Failed) {
+        if (pass1FailLoc > tok_->getStartLoc().getPointer()) {
+          pass2Collect.setDiscardMessages(true);
+          usePass1Errors = true;
+        } else {
+          return None;
+        }
+      }
+    }
+    if (usePass1Errors) {
+      CollectMessagesRAII::replayMessages(sm_, std::move(pass1Errors));
       return None;
-    consequent = *optConsequent;
+    }
+  } else
+#endif
+  {
+    if (!consequent) {
+      // Consume the '?' (either for the first time or after
+      // savePoint.restore()).
+      advance();
+      auto optConsequent = parseAssignmentExpression(
+          ParamIn,
+          /* eagerly */ false,
+          AllowTypedArrowFunction::No,
+          CoverTypedParameters::No);
+      if (!optConsequent)
+        return None;
+      consequent = *optConsequent;
+    }
+    if (!parseColonAndAlternate())
+      return None;
   }
-
-  if (!eat(
-          TokenKind::colon,
-          JSLexer::AllowRegExp,
-          "in conditional expression after '... ? ...'",
-          "location of '?'",
-          questionRange.Start))
-    return None;
-
-  auto optAlternate = parseAssignmentExpression(
-      param,
-      /* eagerly */ false,
-      AllowTypedArrowFunction::Yes,
-      CoverTypedParameters::No);
-  if (!optAlternate)
-    return None;
-  ESTree::Node *alternate = *optAlternate;
 
   return setLocation(
       startLoc,
@@ -5872,8 +5922,21 @@ Optional<ESTree::Node *> JSParserImpl::parseArrowFunctionExpression(
 
   bool isAsync = forceAsync;
   ESTree::NodeList paramList;
-  if (!reparseArrowParameters(leftExpr, hasNewLine, paramList, isAsync))
+  if ((returnType || predicate) &&
+      allowTypedArrowFunction != AllowTypedArrowFunction::Yes) {
+    // Inside a speculative conditional consequent (or Pass 2 async-arrow
+    // probe), `: alt => ...` may look like a return-type/predicate annotation.
+    // Fail cleanly if parameter reparsing emits an error so the caller can
+    // backtrack instead of committing a broken arrow. Delimited subexpressions
+    // use AllowTypedArrowFunction::Yes and keep normal non-fatal recovery.
+    CollectMessagesRAII paramCollect{&sm_, /* discardMessages */ false};
+    if (!reparseArrowParameters(leftExpr, hasNewLine, paramList, isAsync) ||
+        paramCollect.hasErrors())
+      return None;
+  } else if (!reparseArrowParameters(
+                 leftExpr, hasNewLine, paramList, isAsync)) {
     return None;
+  }
 
   SaveFunctionState saveFunctionState{this, /* arrow */ true};
 
@@ -6196,8 +6259,7 @@ Optional<ESTree::Node *> JSParserImpl::tryParseTypedAsyncArrowFunction(
   ESTree::Node *returnType = nullptr;
   ESTree::Node *predicate = nullptr;
   {
-    SourceErrorManager::SaveAndSuppressMessages suppress{
-        &sm_, Subsystem::Parser};
+    CollectMessagesRAII collect{&sm_, /* discardMessages */ true};
     if (check(TokenKind::less)) {
       auto optTypeParams = parseTypeParamsFlow();
       if (!optTypeParams) {
@@ -6247,34 +6309,36 @@ Optional<ESTree::Node *> JSParserImpl::tryParseTypedAsyncArrowFunction(
       savePoint.restore();
       return None;
     }
-  }
 
-  // When AllowTypedArrowFunction::No (e.g. Pass 2 of conditional consequent)
-  // and we consumed a ':' return type/predicate, only commit if a ':' follows
-  // the parsed arrow body with no errors. Otherwise restore so
-  // `0 ? async(a) : c => 2` and `1 ? async(a.b) : c => 2` fall back to
-  // `CallExpression(async, ...)`.
-  if (allowTypedArrowFunction == AllowTypedArrowFunction::No &&
-      (returnType || predicate)) {
-    CollectMessagesRAII bodyCollect{&sm_, /* discardMessages */ true};
-    auto optArrow = parseArrowFunctionExpression(
-        param,
-        forceEagerly,
-        leftExpr,
-        hasNewLine,
-        typeParams,
-        returnType,
-        predicate,
-        start,
-        allowTypedArrowFunction,
-        /* forceAsync */ true);
-    if (optArrow && check(TokenKind::colon) && !bodyCollect.hasErrors()) {
-      bodyCollect.setDiscardMessages(false);
-      matched = true;
-      return optArrow;
+    // When AllowTypedArrowFunction::No (e.g. Pass 2 of conditional consequent)
+    // and we consumed a ':' return type/predicate, only commit if a ':' follows
+    // the parsed arrow body. Otherwise restore (discarding both header and body
+    // diagnostics) so `0 ? async(a) : c => 2`, `1 ? async(a.b) : c => 2`, and
+    // `(x ? async(a.b) : c => 2 : T)` fall back to `CallExpression(async,
+    // ...)`.
+    if (allowTypedArrowFunction == AllowTypedArrowFunction::No &&
+        (returnType || predicate)) {
+      auto optArrow = parseArrowFunctionExpression(
+          param,
+          forceEagerly,
+          leftExpr,
+          hasNewLine,
+          typeParams,
+          returnType,
+          predicate,
+          start,
+          allowTypedArrowFunction,
+          /* forceAsync */ true);
+      if (optArrow && check(TokenKind::colon)) {
+        collect.setDiscardMessages(false);
+        matched = true;
+        return optArrow;
+      }
+      savePoint.restore();
+      return None;
     }
-    savePoint.restore();
-    return None;
+
+    collect.setDiscardMessages(false);
   }
 
   matched = true;
@@ -6351,8 +6415,8 @@ Optional<ESTree::Node *> JSParserImpl::parseAssignmentExpression(
 
 #if HERMES_PARSE_FLOW
     if (context_.getParseFlow() &&
-        allowTypedArrowFunction == AllowTypedArrowFunction::Yes &&
-        !typeParams && check(TokenKind::less)) {
+        allowTypedArrowFunction != AllowTypedArrowFunction::No && !typeParams &&
+        check(TokenKind::less)) {
       JSLexer::SavePoint savePoint{&lexer_};
       {
         // Suppress messages only during the speculative JSX and type-parameter
@@ -6389,7 +6453,7 @@ Optional<ESTree::Node *> JSParserImpl::parseAssignmentExpression(
         return parseAssignmentExpression(
             param,
             forceEagerly,
-            AllowTypedArrowFunction::Yes,
+            allowTypedArrowFunction,
             CoverTypedParameters::No,
             typeParams);
       }
@@ -6406,7 +6470,7 @@ Optional<ESTree::Node *> JSParserImpl::parseAssignmentExpression(
     ESTree::Node *predicate = nullptr;
 #if HERMES_PARSE_FLOW
     if (context_.getParseFlow()) {
-      if (allowTypedArrowFunction == AllowTypedArrowFunction::Yes &&
+      if (allowTypedArrowFunction != AllowTypedArrowFunction::No &&
           ((*state.optLeftExpr)->getParens() != 0 ||
            isa<ESTree::CoverEmptyArgsNode>(*state.optLeftExpr)) &&
           check(TokenKind::colon)) {
@@ -6464,7 +6528,7 @@ Optional<ESTree::Node *> JSParserImpl::parseAssignmentExpression(
     if (context_.getParseTS()) {
       // Separate logic for TS parsing here, because the semantics don't
       // require as much complexity as Flow due to a lack of predicates.
-      if (allowTypedArrowFunction == AllowTypedArrowFunction::Yes &&
+      if (allowTypedArrowFunction != AllowTypedArrowFunction::No &&
           ((*state.optLeftExpr)->getParens() != 0 ||
            isa<ESTree::CoverEmptyArgsNode>(*state.optLeftExpr)) &&
           check(TokenKind::colon)) {

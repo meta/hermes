@@ -673,17 +673,12 @@ class SourceErrorManager {
   findForCoordsImpl(unsigned bufId, unsigned line, OptValue<unsigned> col);
 };
 
-/// RAII to enable message buffering and restore the previous state of
-/// buffering on destruction, while discarding messages on request.
-/// Enables the caller to decide whether or not to actually print the messages
-/// upon destruction while this class is alive.
+/// RAII to buffer diagnostic messages and either replay or discard them on
+/// destruction. Nested collectors forward kept messages to their enclosing
+/// collector rather than emitting directly, so an outer discard still drops
+/// inner retained messages.
 class CollectMessagesRAII {
-  SourceErrorManager *const sm_;
-  CollectMessagesRAII *oldExternalMessageBuffer_;
-
-  /// Whether to show or discard messages upon destruction.
-  bool discardMessages_;
-
+ public:
   class StoredMessage {
    public:
     SourceErrorManager::DiagKind dk;
@@ -699,24 +694,67 @@ class CollectMessagesRAII {
         : dk(dk), loc(loc), sm(sm), msg(msg.str()) {}
   };
 
+  /// Detached batch of collected messages together with the note-suppression
+  /// state active at the point they were taken.
+  struct CollectedMessages {
+    std::vector<StoredMessage> messages{};
+    bool lastMessageSuppressed{false};
+  };
+
+ private:
+  SourceErrorManager *const sm_;
+  CollectMessagesRAII *oldExternalMessageBuffer_;
+
+  /// Saved value of sm_->lastMessageSuppressed_ to restore if discarded.
+  bool oldLastMessageSuppressed_;
+
+  /// Whether to show or discard messages upon destruction.
+  bool discardMessages_;
+
   std::vector<StoredMessage> storage_{};
 
  public:
   CollectMessagesRAII(SourceErrorManager *sm, bool discardMessages)
-      : sm_(sm), discardMessages_(discardMessages) {
+      : sm_(sm),
+        oldLastMessageSuppressed_(sm->lastMessageSuppressed_),
+        discardMessages_(discardMessages) {
     sm->enableBuffering();
     oldExternalMessageBuffer_ = sm->externalMessageBuffer_;
     sm->externalMessageBuffer_ = this;
   }
 
   ~CollectMessagesRAII() {
-    if (!discardMessages_) {
-      for (StoredMessage &msg : storage_) {
-        sm_->countAndGenMessage(msg.dk, msg.loc, msg.sm, std::move(msg.msg));
-      }
+    sm_->externalMessageBuffer_ = oldExternalMessageBuffer_;
+    if (discardMessages_) {
+      sm_->lastMessageSuppressed_ = oldLastMessageSuppressed_;
+    } else {
+      replayMessages(
+          *sm_,
+          CollectedMessages{std::move(storage_), sm_->lastMessageSuppressed_});
     }
     sm_->disableBuffering();
-    sm_->externalMessageBuffer_ = oldExternalMessageBuffer_;
+  }
+
+  /// Replay \p collected into \p sm (moving into its active external buffer if
+  /// nested inside another CollectMessagesRAII, otherwise counting and
+  /// generating them while honoring the error limit) and restore its final
+  /// note-suppression state.
+  static void replayMessages(
+      SourceErrorManager &sm,
+      CollectedMessages &&collected) {
+    if (sm.externalMessageBuffer_) {
+      auto &dest = sm.externalMessageBuffer_->storage_;
+      for (StoredMessage &msg : collected.messages) {
+        dest.push_back(std::move(msg));
+      }
+    } else {
+      for (const StoredMessage &msg : collected.messages) {
+        if (sm.errorLimitReached_)
+          break;
+        sm.countAndGenMessage(msg.dk, msg.loc, msg.sm, msg.msg);
+      }
+    }
+    sm.lastMessageSuppressed_ = collected.lastMessageSuppressed;
   }
 
   void addMessage(
@@ -734,6 +772,12 @@ class CollectMessagesRAII {
         return true;
     }
     return false;
+  }
+
+  /// Detach and return all messages collected so far along with the current
+  /// note-suppression state, leaving this collector empty.
+  CollectedMessages takeMessages() {
+    return CollectedMessages{std::move(storage_), sm_->lastMessageSuppressed_};
   }
 
   void setDiscardMessages(bool discardMessages) {
