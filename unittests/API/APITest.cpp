@@ -638,6 +638,130 @@ TEST_F(HermesRuntimeTestMethodsTest, ArrayBufferDetached) {
   EXPECT_TRUE(detachedAb.detached(*rt));
 }
 
+/// An index name finds an element of the array, and one of its prototype if the
+/// array has a hole there.
+TEST_F(
+    HermesRuntimeTestMethodsTest,
+    HasPropertyPropNameIDSeesPrototypeElement) {
+  eval("Array.prototype[0] = 10; var a = [, 20];");
+  auto a = rt->global().getPropertyAsObject(*rt, "a");
+  EXPECT_TRUE(a.hasProperty(*rt, PropNameID::forAscii(*rt, "1")));
+  EXPECT_TRUE(a.hasProperty(*rt, PropNameID::forAscii(*rt, "0")));
+  eval("delete Array.prototype[0]");
+  EXPECT_FALSE(a.hasProperty(*rt, PropNameID::forAscii(*rt, "0")));
+}
+
+/// An index name of an array without a prototype.
+TEST_F(HermesRuntimeTestMethodsTest, HasPropertyPropNameIDWithoutPrototype) {
+  eval("var a = [, 20]; Object.setPrototypeOf(a, null);");
+  auto a = rt->global().getPropertyAsObject(*rt, "a");
+  EXPECT_TRUE(a.hasProperty(*rt, PropNameID::forAscii(*rt, "1")));
+  EXPECT_FALSE(a.hasProperty(*rt, PropNameID::forAscii(*rt, "0")));
+}
+
+/// An index name finds a named property of an ordinary object behind two arrays
+/// that have a hole there.
+TEST_F(HermesRuntimeTestMethodsTest, HasPropertyPropNameIDSeesPastArrays) {
+  eval(
+      "var a = [, 20], b = [, 21];"
+      "Object.setPrototypeOf(a, b);"
+      "Object.setPrototypeOf(b, {0: 10});");
+  auto a = rt->global().getPropertyAsObject(*rt, "a");
+  EXPECT_TRUE(a.hasProperty(*rt, PropNameID::forAscii(*rt, "0")));
+  EXPECT_FALSE(a.hasProperty(*rt, PropNameID::forAscii(*rt, "2")));
+}
+
+/// An index that is out of range in a typed array is absent, whatever the
+/// prototypes of the typed array have. That ends the search from an array too.
+TEST_F(HermesRuntimeTestMethodsTest, HasPropertyPropNameIDStopsAtTypedArray) {
+  eval(
+      "Object.prototype[5] = 1;"
+      "var typed = new Uint8Array(2);"
+      "var behind = [];"
+      "Object.setPrototypeOf(behind, typed);"
+      "var array = [];"
+      "var string = new String('ab');");
+  auto has = [&](const char *object, const char *name) {
+    return rt->global()
+        .getPropertyAsObject(*rt, object)
+        .hasProperty(*rt, PropNameID::forAscii(*rt, name));
+  };
+  EXPECT_TRUE(has("typed", "1"));
+  EXPECT_FALSE(has("typed", "5"));
+  EXPECT_TRUE(has("behind", "1"));
+  EXPECT_FALSE(has("behind", "5"));
+
+  // Other objects with elements see the property.
+  EXPECT_TRUE(has("array", "5"));
+  EXPECT_TRUE(has("string", "5"));
+
+  // A typed array cannot have such a property. defineProperty adds one, but
+  // that is a bug, and `in` does not see it either.
+  eval("Object.defineProperty(typed, 6, {value: 1});");
+  EXPECT_FALSE(has("typed", "6"));
+}
+
+/// An exception while searching the prototypes reaches the caller.
+TEST_F(HermesRuntimeTestMethodsTest, HasPropertyPropNameIDThrows) {
+  eval(
+      "var array = [1];"
+      "Object.setPrototypeOf("
+      "    array, new Proxy({}, {has() { throw new Error('has'); }}));");
+  Object array = rt->global().getPropertyAsObject(*rt, "array");
+  EXPECT_TRUE(array.hasProperty(*rt, PropNameID::forAscii(*rt, "0")));
+  EXPECT_THROW(array.hasProperty(*rt, PropNameID::forAscii(*rt, "5")), JSError);
+}
+
+/// An index name finds a named property of an object that also has elements.
+TEST_F(
+    HermesRuntimeTestMethodsTest,
+    HasPropertyPropNameIDSeesIndexLikeProperty) {
+  eval(
+      "var s = new String('ab');"
+      "Object.defineProperty(s, 5, {value: 50});");
+  auto s = rt->global().getPropertyAsObject(*rt, "s");
+  EXPECT_TRUE(s.hasProperty(*rt, PropNameID::forAscii(*rt, "1")));
+  EXPECT_FALSE(s.hasProperty(*rt, PropNameID::forAscii(*rt, "2")));
+  EXPECT_TRUE(s.hasProperty(*rt, PropNameID::forAscii(*rt, "5")));
+}
+
+/// An index name deletes the element, and leaves the length.
+TEST_F(HermesRuntimeTestMethodsTest, DeletePropertyPropNameIDDeletesElement) {
+  eval("var a = [10, 20, 30];");
+  auto a = rt->global().getPropertyAsObject(*rt, "a");
+  a.deleteProperty(*rt, PropNameID::forAscii(*rt, "1"));
+  EXPECT_FALSE(eval("1 in a").getBool());
+  EXPECT_EQ(eval("a.length").getNumber(), 3);
+}
+
+/// Deleting an element that cannot be deleted throws.
+TEST_F(
+    HermesRuntimeTestMethodsTest,
+    DeletePropertyPropNameIDThrowsForTypedArrayElement) {
+  eval("var a = new Uint8Array(2);");
+  auto a = rt->global().getPropertyAsObject(*rt, "a");
+  EXPECT_THROW(a.deleteProperty(*rt, PropNameID::forAscii(*rt, "1")), JSError);
+}
+
+/// A name that is not an index finds a named property of an array.
+TEST_F(HermesRuntimeTestMethodsTest, HasPropertyPropNameIDSeesNamedProperty) {
+  eval("var a = [10]; a.foo = 20;");
+  auto a = rt->global().getPropertyAsObject(*rt, "a");
+  EXPECT_TRUE(a.hasProperty(*rt, PropNameID::forAscii(*rt, "foo")));
+  EXPECT_FALSE(a.hasProperty(*rt, PropNameID::forAscii(*rt, "bar")));
+}
+
+/// A name that is not an index deletes a named property of an array.
+TEST_F(
+    HermesRuntimeTestMethodsTest,
+    DeletePropertyPropNameIDDeletesNamedProperty) {
+  eval("var a = [10]; a.foo = 20;");
+  auto a = rt->global().getPropertyAsObject(*rt, "a");
+  a.deleteProperty(*rt, PropNameID::forAscii(*rt, "foo"));
+  EXPECT_FALSE(eval("'foo' in a").getBool());
+  EXPECT_EQ(eval("a.length").getNumber(), 1);
+}
+
 TEST(HermesRuntimeDecoratorTest, CreateArrayBufferCallsWith) {
   // Counts calls into a WithRuntimeDecorator.
   struct Count {

@@ -1547,23 +1547,55 @@ CallResult<bool> JSObject::hasNamed(
   return true;
 }
 
+/// The part of \c JSObject::hasNamedOrIndexed for the array index that \p name
+/// is, if \c haveOwnIndexed has not found that element in \p selfHandle. This
+/// is out of line, and does not take the index, so that finding the element
+/// does not pay for the locals or for keeping the index.
+LLVM_ATTRIBUTE_NOINLINE
+static CallResult<bool> hasIndexAfterOwnMiss(
+    Handle<JSObject> selfHandle,
+    Runtime &runtime,
+    SymbolID name) {
+  struct : public Locals {
+    PinnedValue<JSObject> obj;
+    PinnedValue<> index;
+  } lv;
+  LocalsRAII lraii(runtime, &lv);
+  const uint32_t index = *runtime.getIdentifierTable().symbolToArrayIndex(name);
+  lv.obj = *selfHandle;
+  // Here, obj does not have the element. If it is an array in which only an
+  // element can have this name, continue with the prototype.
+  while (vmisa<ArrayImpl>(*lv.obj) && lv.obj->hasFastIndexProperties(runtime)) {
+    lv.obj = lv.obj->getParent(runtime);
+    if (!*lv.obj)
+      return false;
+    if (JSObject::haveOwnIndexed(lv.obj, runtime, index))
+      return true;
+  }
+  lv.index = HermesValue::encodeTrustedNumberValue(index);
+  return JSObject::hasComputed(lv.obj, runtime, lv.index);
+}
+
 CallResult<bool> JSObject::hasNamedOrIndexed(
     Handle<JSObject> selfHandle,
     Runtime &runtime,
     SymbolID name) {
   if (LLVM_UNLIKELY(selfHandle->hasIndexedStorage(runtime))) {
+    // Note that symbolToArrayIndex can be satisfied without materializing the
+    // Identifier.
     if (auto nameAsIndex =
             runtime.getIdentifierTable().symbolToArrayIndex(name)) {
-      if (haveOwnIndexed(selfHandle.get(), runtime, *nameAsIndex)) {
+      if (haveOwnIndexed(selfHandle.get(), runtime, *nameAsIndex))
         return true;
-      }
-      if (selfHandle->hasFastIndexProperties(runtime)) {
-        return false;
-      }
+      // Returning this result directly adds an instruction to every other path:
+      // clang then merges it with the one of JSProxy::hasNamed().
+      auto res = hasIndexAfterOwnMiss(selfHandle, runtime, name);
+      if (LLVM_UNLIKELY(res == ExecutionStatus::EXCEPTION))
+        return ExecutionStatus::EXCEPTION;
+      return *res;
     }
-    // Here we have indexed properties but the symbol was not stored in the
-    // indexedStorage.
-    // Fall through to getNamed().
+    // Here we have indexed properties but the symbol was not index-like.
+    // Fall through to hasNamed().
   }
   return hasNamed(selfHandle, runtime, name);
 }
@@ -2444,6 +2476,29 @@ CallResult<bool> JSObject::deleteNamed(
   });
 
   return true;
+}
+
+CallResult<bool> JSObject::deleteNamedOrIndexed(
+    Handle<JSObject> selfHandle,
+    Runtime &runtime,
+    SymbolID name,
+    PropOpFlags opFlags) {
+  if (LLVM_UNLIKELY(selfHandle->hasIndexedStorage(runtime))) {
+    // Note that symbolToArrayIndex can be satisfied without materializing the
+    // Identifier.
+    if (auto nameAsIndex =
+            runtime.getIdentifierTable().symbolToArrayIndex(name)) {
+      struct : public Locals {
+        PinnedValue<> index;
+      } lv;
+      LocalsRAII lraii(runtime, &lv);
+      lv.index = HermesValue::encodeTrustedNumberValue(*nameAsIndex);
+      return deleteComputed(selfHandle, runtime, lv.index, opFlags);
+    }
+    // Here we have indexed properties but the symbol was not index-like.
+    // Fall through to deleteNamed().
+  }
+  return deleteNamed(selfHandle, runtime, name, opFlags);
 }
 
 CallResult<bool> JSObject::deleteComputed(

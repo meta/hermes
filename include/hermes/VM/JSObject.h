@@ -1004,7 +1004,8 @@ class JSObject : public GCCell {
   hasNamed(Handle<JSObject> selfHandle, Runtime &runtime, SymbolID name);
 
   /// hasNamedOrIndexed checks existence of a property for a SymbolID which may
-  /// be index-like.
+  /// be index-like. On an object with indexed storage, an index-like \p name is
+  /// looked up as \c hasComputed looks up the number.
   static CallResult<bool> hasNamedOrIndexed(
       Handle<JSObject> selfHandle,
       Runtime &runtime,
@@ -1069,6 +1070,14 @@ class JSObject : public GCCell {
 
   /// ES5.1 8.12.7.
   static CallResult<bool> deleteNamed(
+      Handle<JSObject> selfHandle,
+      Runtime &runtime,
+      SymbolID name,
+      PropOpFlags opFlags = PropOpFlags());
+  /// deleteNamedOrIndexed deletes a property for a SymbolID which may be
+  /// index-like. On an object with indexed storage, an index-like \p name is
+  /// deleted as \c deleteComputed deletes the number.
+  static CallResult<bool> deleteNamedOrIndexed(
       Handle<JSObject> selfHandle,
       Runtime &runtime,
       SymbolID name,

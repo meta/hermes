@@ -3042,7 +3042,7 @@ void HermesRuntimeImpl::deleteProperty(
     const jsi::Object &obj,
     const jsi::PropNameID &name) {
   ExecutionScopeRAII scopeRAII(mutatorScope);
-  auto res = vm::JSObject::deleteNamed(
+  auto res = vm::JSObject::deleteNamedOrIndexed(
       handle(obj),
       runtime_,
       phv(name).getSymbol(),
