@@ -7,6 +7,7 @@
 
 // RUN: %hermesc -Xenable-tdz -Xcustom-opt=simplestackpromotion,frameloadstoreopts,mem2reg,functionanalysis,inlining -Xdump-functions=captured,superInArrow,func -dump-ir %s | %FileCheck --match-full-lines --check-prefix=TDZ %s
 // RUN: %hermesc -O -Xdump-functions=make,makePlain -dump-ir %s | %FileCheck --match-full-lines %s
+// RUN: %hermesc -Xcustom-opt=simplestackpromotion,frameloadstoreopts,mem2reg,functionanalysis,inlining -Xdump-functions=makeFunc -dump-ir %s | %FileCheck --match-full-lines --check-prefix=FUNC %s
 
 // The new.target of a class constructor is an object, and that of a function is
 // an object or undefined, but the new.target operand of a call can have a wider
@@ -70,6 +71,21 @@ function early(sink) {
 // CHECK:  [[NT:%[0-9]+]] = UnionNarrowTrustedInst (:untypedFunction) %{{[0-9]+}}: undefined|untypedFunction
 // CHECK-NEXT:{{ +}}StoreFrameInst %{{[0-9]+}}: environment, [[NT]]: untypedFunction, {{.*}}new.target]: object
 // CHECK:function_end
+
+// The same happens without TDZ for a function that is loaded from its variable.
+function inOther(sink) {
+  function NT() {
+    const f = () => new.target;
+    sink(f() !== undefined);
+  }
+  sink(function makeFunc() {
+    return new NT();
+  });
+}
+// FUNC-LABEL:function makeFunc(): any{{.*}}
+// FUNC:  [[NT:%[0-9]+]] = UnionNarrowTrustedInst (:undefined|object) %{{[0-9]+}}: any
+// FUNC-NEXT:{{ +}}StoreFrameInst %{{[0-9]+}}: environment, [[NT]]: undefined|object, {{.*}}new.target]: undefined|object
+// FUNC:function_end
 
 // Nothing here needs the type of new.target: no narrow.
 function earlyPlain(sink) {
