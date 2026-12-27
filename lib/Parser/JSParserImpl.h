@@ -912,8 +912,9 @@ class JSParserImpl {
   Optional<ESTree::FunctionExpressionNode *> parseFunctionExpression(
       bool forceEagerly = false);
 
-  /// Indicates whether certain functions should recognize `?.` as a chaining
-  /// operator. `?.` is not allowed in a NewExpression, for example.
+  /// Indicates whether we are parsing the callee of a `new` expression.
+  /// `new` disallows `?.` optional chains as well as `super(...)` and
+  /// `import(...)` callees.
   enum class IsConstructorCall { No, Yes };
 
   /// Parse OptionalExpression except the MemberExpression production starting
@@ -973,9 +974,10 @@ class JSParserImpl {
   /// The difference is that in the first case there are no arguments to the
   /// constructor.
   /// \param isConstructorCall is Yes when we have already recognized a "new".
-  ///     This is used because we must disallow the ?. token before the
-  ///     arguments to a constructor call only when "new" is used. For example,
-  ///     the code `new a?.b()` is not valid.
+  ///     This is used because "new" disallows `?.` before constructor call
+  ///     arguments (e.g. `new a?.b()`) as well as `super(...)` and
+  ///     `import(...)` callees (which are CallExpressions, not
+  ///     MemberExpressions).
   Optional<ESTree::Node *> parseNewExpressionOrOptionalExpression(
       IsConstructorCall isConstructorCall);
   /// Indicates whether we are parsing the argument to a class `extends`.
@@ -1094,7 +1096,15 @@ class JSParserImpl {
       bool forceAsync);
 
 #if HERMES_PARSE_FLOW
-  Optional<ESTree::Node *> tryParseTypedAsyncArrowFunction(Param param);
+  /// Try to parse a Flow typed async arrow function starting at `async`,
+  /// forwarding \p forceEagerly to parseArrowFunctionExpression().
+  /// Sets \p matched to true once `=>` has been recognized (committing to the
+  /// arrow function parse, so a None return is a real parse error rather than
+  /// a failed probe).
+  Optional<ESTree::Node *> tryParseTypedAsyncArrowFunction(
+      Param param,
+      bool forceEagerly,
+      bool &matched);
 
   /// Attempt to parse a CoverTypedIdentifierNode which consists of a
   /// node which may be an arrow parameter, a colon, and a type.

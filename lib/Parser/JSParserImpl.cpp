@@ -3431,7 +3431,23 @@ Optional<ESTree::Node *> JSParserImpl::parseOptionalExpressionExceptNew(
     // must not have a TemplateLiteral immediately after the `super` keyword.
     expr = setLocation(tok_, tok_, new (context_) ESTree::SuperNode());
     advance();
-    if (!checkN(TokenKind::l_paren, TokenKind::l_square, TokenKind::period)) {
+    if (isConstructorCall == IsConstructorCall::Yes) {
+      if (check(TokenKind::l_paren)) {
+        error(expr->getSourceRange(), "cannot use 'new' with 'super()'");
+        return None;
+      }
+      if (!checkN(TokenKind::l_square, TokenKind::period)) {
+        errorExpected(
+            {TokenKind::l_square, TokenKind::period},
+            "after 'super' keyword",
+            "location of 'super'",
+            startLoc);
+        return None;
+      }
+    } else if (!checkN(
+                   TokenKind::l_paren,
+                   TokenKind::l_square,
+                   TokenKind::period)) {
       errorExpected(
           {TokenKind::l_paren, TokenKind::l_square, TokenKind::period},
           "after 'super' keyword",
@@ -3463,6 +3479,17 @@ Optional<ESTree::Node *> JSParserImpl::parseOptionalExpressionExceptNew(
           meta,
           getPrevTokenEndLoc(),
           new (context_) ESTree::MetaPropertyNode(meta, prop));
+    } else if (isConstructorCall == IsConstructorCall::Yes) {
+      if (check(TokenKind::l_paren)) {
+        error(importRange, "cannot use 'new' with 'import()'");
+      } else {
+        errorExpected(
+            TokenKind::period,
+            "after 'import' keyword",
+            "location of 'import'",
+            startLoc);
+      }
+      return None;
     } else {
       // Guard against parseAssignmentExpression without parsePrimaryExpression.
       CHECK_RECURSION;
@@ -5899,17 +5926,16 @@ Optional<ESTree::Node *> JSParserImpl::parseArrowFunctionExpression(
           isAsync));
 
   if (pass_ == PreParse) {
-    auto [it, inserted] = preParsed_->functionInfo.try_emplace(
-        startLoc,
-        PreParsedFunctionInfo{
-            body->getEndLoc(),
-            isStrictMode(),
-            copySeenDirectives(),
-            containsArrowFunctions_,
-            mayContainArrowFunctionsUsingArguments_,
-        });
-    (void)it;
-    assert(inserted);
+    // Use operator[] rather than try_emplace: speculative parses that roll back
+    // with SavePoint::restore() can visit the same arrow startLoc more than
+    // once, and the committed parse supplies the final metadata.
+    preParsed_->functionInfo[startLoc] = PreParsedFunctionInfo{
+        body->getEndLoc(),
+        isStrictMode(),
+        copySeenDirectives(),
+        containsArrowFunctions_,
+        mayContainArrowFunctionsUsingArguments_,
+    };
   }
 
   return arrow;
@@ -6157,7 +6183,10 @@ Optional<ESTree::Node *> JSParserImpl::reparseObjectAssignmentPattern(
 
 #if HERMES_PARSE_FLOW
 Optional<ESTree::Node *> JSParserImpl::tryParseTypedAsyncArrowFunction(
-    Param param) {
+    Param param,
+    bool forceEagerly,
+    bool &matched) {
+  matched = false;
   assert(context_.getParseFlow());
   assert(checkUnescaped(asyncIdent_));
   JSLexer::SavePoint savePoint{&lexer_};
@@ -6221,9 +6250,10 @@ Optional<ESTree::Node *> JSParserImpl::tryParseTypedAsyncArrowFunction(
     }
   }
 
+  matched = true;
   return parseArrowFunctionExpression(
       param,
-      /* eagerly */ false,
+      forceEagerly,
       leftExpr,
       hasNewLine,
       typeParams,
@@ -6282,9 +6312,11 @@ Optional<ESTree::Node *> JSParserImpl::parseAssignmentExpression(
 #if HERMES_PARSE_FLOW
       if (context_.getParseFlow() && optNext.hasValue() &&
           (*optNext == TokenKind::less || *optNext == TokenKind::l_paren)) {
-        auto optAsyncArrow = tryParseTypedAsyncArrowFunction(param);
-        if (optAsyncArrow.hasValue()) {
-          return *optAsyncArrow;
+        bool matched = false;
+        auto optAsyncArrow =
+            tryParseTypedAsyncArrowFunction(param, forceEagerly, matched);
+        if (matched) {
+          return optAsyncArrow;
         }
       }
 #endif
@@ -6295,50 +6327,44 @@ Optional<ESTree::Node *> JSParserImpl::parseAssignmentExpression(
         allowTypedArrowFunction == AllowTypedArrowFunction::Yes &&
         !typeParams && check(TokenKind::less)) {
       JSLexer::SavePoint savePoint{&lexer_};
-      // Suppress messages from the parser while still displaying lexer
-      // messages.
-      CollectMessagesRAII collect{&sm_, true};
-      // Do as the flow parser does due to JSX ambiguities.
-      // First we try and parse as an assignment expression disallowing
-      // typed arrow functions. If that fails, then try again while allowing
-      // typed arrow functions and attach the type parameters after the fact.
-      auto optAssign = parseAssignmentExpression(
-          param,
-          /* eagerly */ false,
-          AllowTypedArrowFunction::No,
-          CoverTypedParameters::No,
-          nullptr);
-      if (optAssign) {
-        // That worked, so just return it directly.
-        collect.setDiscardMessages(false);
-        return *optAssign;
-      } else {
-        // Consume the type parameters and try again.
+      {
+        // Suppress messages only during the speculative JSX and type-parameter
+        // probes; once we commit to the generic arrow parse below, diagnostics
+        // must remain enabled.
+        CollectMessagesRAII collect{&sm_, true};
+        // Do as the flow parser does due to JSX ambiguities.
+        // First we try and parse as an assignment expression disallowing
+        // typed arrow functions. If that fails, then try again while allowing
+        // typed arrow functions and attach the type parameters after the fact.
+        auto optAssign = parseAssignmentExpression(
+            param,
+            /* eagerly */ false,
+            AllowTypedArrowFunction::No,
+            CoverTypedParameters::No,
+            nullptr);
+        if (optAssign) {
+          // That worked, so just return it directly.
+          collect.setDiscardMessages(false);
+          return *optAssign;
+        }
+        // Consume the type parameters and check for '('.
         savePoint.restore();
         auto optTypeParams = parseTypeParamsFlow();
         // Type parameters must be followed by a '(' to be meaningful.
         if (optTypeParams && check(TokenKind::l_paren)) {
           typeParams = *optTypeParams;
-          optAssign = parseAssignmentExpression(
-              param,
-              /* eagerly */ false,
-              AllowTypedArrowFunction::Yes,
-              CoverTypedParameters::No,
-              typeParams);
-          if (optAssign) {
-            // We've got the arrow function now, return it directly.
-            return *optAssign;
-          } else {
-            // That's everything we can try.
-            error(
-                typeParams->getSourceRange(),
-                "type parameters must be used in an arrow function expression");
-            return None;
-          }
         } else {
           // Invalid type params, and also invalid JSX. Bail.
           savePoint.restore();
         }
+      }
+      if (typeParams) {
+        return parseAssignmentExpression(
+            param,
+            forceEagerly,
+            AllowTypedArrowFunction::Yes,
+            CoverTypedParameters::No,
+            typeParams);
       }
     }
 #endif
