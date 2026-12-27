@@ -1108,6 +1108,8 @@ bool validateFlags() {
     if (cl::CommonJS) {
       err("-lazy doesn't support CommonJS modules");
     }
+    if (cl::Typed)
+      err("-lazy does not work with -typed");
   }
 
   // Validate flags for more than one input file.
@@ -1284,8 +1286,8 @@ std::shared_ptr<Context> createContext(
 
   if (cl::BytecodeFormat != cl::BytecodeFormatKind::HBC ||
       cl::DumpTarget != Execute || cl::OptimizationLevel > cl::OptLevel::Og ||
-      cl::EagerCompilation) {
-    // Make sure nothing is lazy
+      cl::EagerCompilation || cl::Typed) {
+    // Make sure nothing is lazy. Typed mode does not support it.
     context->setLazyCompilation(false);
   } else if (cl::LazyCompilation) {
     // Make sure everything is lazy
