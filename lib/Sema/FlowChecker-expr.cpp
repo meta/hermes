@@ -467,6 +467,13 @@ class FlowChecker::ExprVisitor {
       auto *id = llvh::cast<ESTree::IdentifierNode>(node->_property);
       if (id->_name == outer_.kw_.identPush) {
         // TODO: Represent .push as a real function.
+        // Until then only a call can use it, which ASTLowering replaces.
+        if (!isDirectCallTarget(node, parent)) {
+          outer_.sm_.error(
+              node->_property->getSourceRange(),
+              "ft: method push of typed Array cannot be referenced outside a "
+              "call expression");
+        }
         return outer_.flowContext_.getAny();
       }
     }

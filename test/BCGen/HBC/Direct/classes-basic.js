@@ -730,10 +730,9 @@ print("delete-super-key:", testDeleteSuperNoToPropertyKey());
 
 // 13. Computed `super[key]` evaluates `key` before `LoadParentNoTraps`
 //     (matching ES2024 and Node on prototype swaps inside the key expression
-//     itself, where Hermes IR has a pre-existing difference), while deferring
-//     `ToPropertyKey` to `GetByValWithReceiver` / `PutByValWithReceiver`
-//     (matching ES2024, Node, and Hermes IR on assignment and compound-
-//     assignment ordering).
+//     itself), while deferring `ToPropertyKey` to `GetByValWithReceiver` /
+//     `PutByValWithReceiver` (matching Hermes IR; Node calls `ToPropertyKey`
+//     before it reads the prototype).
 function testComputedSuperProtoOrder() {
   const objLoadKeyExpr = {
     __proto__: { x: 1 },

@@ -1223,6 +1223,9 @@ ESTreeIRGen::MemberExpressionResult ESTreeIRGen::genMemberExpression(
     // derived constructor but no call to `super` has been made. We must throw
     // an error before we do the property load.
     Value *thisValue = genThisExpression();
+    // The key is evaluated before the prototype of the home object is read
+    // (ES2024 13.3.7.1), because the key expression can change the prototype.
+    Value *propName = genMemberExpressionProperty(mem);
     auto *homeObjectVar = curFunction()->capturedState.homeObject;
     assert(homeObjectVar && "homeObjectVar not populated");
     auto *RSI = emitResolveScopeInstIfNeeded(homeObjectVar->getParent());
@@ -1230,7 +1233,7 @@ ESTreeIRGen::MemberExpressionResult ESTreeIRGen::genMemberExpression(
     // We know that home objects are always ordinary objects.
     Value *superObj = Builder.createLoadParentNoTrapsInst(homeObjectVal);
     Value *propVal = Builder.createLoadPropertyWithReceiverInst(
-        superObj, genMemberExpressionProperty(mem), thisValue);
+        superObj, propName, thisValue);
     return MemberExpressionResult{propVal, nullptr, thisValue};
   }
 
@@ -3756,7 +3759,29 @@ Value *ESTreeIRGen::genTemplateLiteralExpr(ESTree::TemplateLiteralNode *Expr) {
 Value *ESTreeIRGen::genTaggedTemplateExpr(
     ESTree::TaggedTemplateExpressionNode *Expr) {
   LLVM_DEBUG(llvh::dbgs() << "IRGen 'TaggedTemplateExpression' expression.\n");
-  // Step 1: get the template object.
+  // Step 1: evaluate the tag function and its 'this'. This must come before the
+  // substitutions, which can have side effects.
+  Value *callee;
+  Value *thisVal;
+  if (auto *mem = llvh::dyn_cast<ESTree::MemberExpressionNode>(Expr->_tag)) {
+    MemberExpressionResult memResult =
+        genMemberExpression(mem, MemberExpressionOperation::Load);
+    thisVal = memResult.base;
+    callee = memResult.result;
+  } else if (
+      // A parenthesized optional chain, like (a?.b)`c`.
+      auto *ome =
+          llvh::dyn_cast<ESTree::OptionalMemberExpressionNode>(Expr->_tag)) {
+    MemberExpressionResult memResult = genOptionalMemberExpression(
+        ome, nullptr, MemberExpressionOperation::Load);
+    thisVal = memResult.base;
+    callee = memResult.result;
+  } else {
+    thisVal = Builder.getLiteralUndefined();
+    callee = genExpression(Expr->_tag);
+  }
+
+  // Step 2: get the template object.
   auto *templateLit = cast<ESTree::TemplateLiteralNode>(Expr->_quasi);
 
   // Empty if same as rawStringArgs.
@@ -3796,26 +3821,12 @@ Value *ESTreeIRGen::genTaggedTemplateExpr(
   auto *templateObj = Builder.createGetTemplateObjectInst(
       templateObjID, dup, rawStrings, cookedStrings);
 
-  // Step 2: call the tag function, passing the template object followed by a
+  // Step 3: call the tag function, passing the template object followed by a
   // list of substitutions as arguments.
   CallInst::ArgumentList tagFuncArgList;
   tagFuncArgList.push_back(templateObj);
   for (auto &sub : templateLit->_expressions) {
     tagFuncArgList.push_back(genExpression(&sub));
-  }
-
-  Value *callee;
-  Value *thisVal;
-  // Tag function is a member expression.
-  if (auto *Mem = llvh::dyn_cast<ESTree::MemberExpressionNode>(Expr->_tag)) {
-    Value *obj = genExpression(Mem->_object);
-    Value *prop = genMemberExpressionProperty(Mem);
-    // Call the callee with obj as the 'this'.
-    thisVal = obj;
-    callee = Builder.createLoadPropertyInst(obj, prop);
-  } else {
-    thisVal = Builder.getLiteralUndefined();
-    callee = genExpression(Expr->_tag);
   }
 
   return Builder.createCallInst(

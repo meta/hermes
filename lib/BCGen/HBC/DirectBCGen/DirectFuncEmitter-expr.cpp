@@ -654,11 +654,10 @@ void DirectFuncEmitter::emitSuperMemberCalleeAndThis(
     bool &outCalleeIsTemp,
     uint32_t &outThisReg,
     bool &outThisIsTemp) {
-  // ECMA-262 §13.3.7.1 (ES2024): GetThisBinding() precedes key evaluation,
-  // key is evaluated before LoadParentNoTraps (matching ES2024 & Node on
-  // prototype swaps in the key expression itself, where Hermes IR has a
-  // pre-existing difference), and ToPropertyKey is deferred to
-  // GetByValWithReceiver (matching ES2024, Node, and Hermes IR).
+  // ECMA-262 §13.3.7.1 (ES2024): GetThisBinding() precedes key evaluation, and
+  // key is evaluated before LoadParentNoTraps (matching ES2024, Node, and
+  // Hermes IR). ToPropertyKey is deferred to GetByValWithReceiver (matching
+  // Hermes IR, while Node does it before it reads the prototype).
   ExprVal thisVal = genThisExpr(kNoReg);
   outThisReg = materializeToReg(thisVal, outThisIsTemp);
 
@@ -1380,10 +1379,9 @@ ExprVal DirectFuncEmitter::genMemberExpr(
     uint32_t dstReg) {
   if (llvh::isa<ESTree::SuperNode>(mem->_object)) {
     // ECMA-262 §13.3.7.1 (ES2024): GetThisBinding() precedes key evaluation,
-    // key is evaluated before LoadParentNoTraps (matching ES2024 & Node on
-    // prototype swaps in the key expression itself, where Hermes IR has a
-    // pre-existing difference), and ToPropertyKey is deferred to
-    // GetByValWithReceiver (matching ES2024, Node, and Hermes IR).
+    // and key is evaluated before LoadParentNoTraps (matching ES2024, Node, and
+    // Hermes IR). ToPropertyKey is deferred to GetByValWithReceiver (matching
+    // Hermes IR, while Node does it before it reads the prototype).
     ExprVal thisVal = genThisExpr(kNoReg);
     bool thisIsTemp = false;
     uint32_t thisReg = materializeToReg(thisVal, thisIsTemp);
@@ -1825,11 +1823,11 @@ DirectFuncEmitter::DirectLRef DirectFuncEmitter::createLRef(
   lref.loc = mem->getDebugLoc();
   if (llvh::isa<ESTree::SuperNode>(mem->_object)) {
     // ECMA-262 §13.3.7.1 (ES2024): GetThisBinding() precedes key evaluation,
-    // key is evaluated before LoadParentNoTraps (matching ES2024 & Node on
-    // prototype swaps in the key expression itself, where Hermes IR has a
-    // pre-existing difference), and ToPropertyKey is deferred to
-    // GetByValWithReceiver / PutByValWithReceiver (matching ES2024, Node, and
-    // Hermes IR on assignment / compound-assignment ordering).
+    // and key is evaluated before LoadParentNoTraps (matching ES2024 & Node on
+    // prototype swaps in the key expression itself, where Hermes IR stores
+    // still have a pre-existing difference). ToPropertyKey is deferred to
+    // GetByValWithReceiver / PutByValWithReceiver (matching Hermes IR, while
+    // Node does it before reading the prototype).
     ExprVal thisVal = genThisExpr(kNoReg);
     lref.thisReg = materializeToReg(thisVal, lref.thisIsTemp);
 

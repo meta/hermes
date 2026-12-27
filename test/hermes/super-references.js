@@ -204,3 +204,21 @@ c3.asyncFun();
   obj.reads();
   obj.writes();
 })();
+
+// The key is evaluated before the prototype of the home object is read.
+(function () {
+  var obj = {
+    load() {
+      return super[(Object.setPrototypeOf(this, { x: "new" }), "x")];
+    },
+    call() {
+      return super[(Object.setPrototypeOf(this, { f: () => "new" }), "f")]();
+    },
+  };
+  Object.setPrototypeOf(obj, { x: "old" });
+  print(obj.load());
+//CHECK-NEXT: new
+  Object.setPrototypeOf(obj, { f: () => "old" });
+  print(obj.call());
+//CHECK-NEXT: new
+})();
