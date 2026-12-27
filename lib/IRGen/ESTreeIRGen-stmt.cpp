@@ -860,6 +860,7 @@ void ESTreeIRGen::genForInStatement(ESTree::ForInStatementNode *ForInStmt) {
   // Create a scope for the body if needed.
   if (createInnerScopes) {
     makeNewScope(curFunction()->curScope()->getVariableScope(), outerScope);
+    initIterationVariables(ForInStmt->_left, ForInStmt->getScope());
   }
 
   // The left hand side of For-In statements can be any lhs expression
@@ -879,6 +880,26 @@ void ESTreeIRGen::genForInStatement(ESTree::ForInStatementNode *ForInStmt) {
   restoreScope(outerScope);
 
   Builder.setInsertionBlock(exitBlock);
+}
+
+void ESTreeIRGen::initIterationVariables(
+    ESTree::Node *left,
+    sema::LexicalScope *scope) {
+  // Only the expressions in a pattern run before the assignment.
+  auto *VD = llvh::dyn_cast<ESTree::VariableDeclarationNode>(left);
+  if (!VD || !scope ||
+      llvh::isa<ESTree::IdentifierNode>(
+          llvh::cast<ESTree::VariableDeclaratorNode>(VD->_declarations.front())
+              ._id))
+    return;
+  for (sema::Decl *decl : scope->decls) {
+    auto *var = llvh::cast<Variable>(getDeclData(decl));
+    Builder.createStoreFrameInst(
+        curFunction()->curScope(),
+        var->getObeysTDZ() ? (Value *)Builder.getLiteralEmpty()
+                           : (Value *)Builder.getLiteralUndefined(),
+        var);
+  }
 }
 
 void ESTreeIRGen::genForOfStatement(ESTree::ForOfStatementNode *forOfStmt) {
@@ -931,6 +952,7 @@ void ESTreeIRGen::genForOfStatement(ESTree::ForOfStatementNode *forOfStmt) {
   // Create a scope for the body if needed.
   if (createInnerScopes) {
     makeNewScope(curFunction()->curScope()->getVariableScope(), outerScope);
+    initIterationVariables(forOfStmt->_left, forOfStmt->getScope());
   }
 
   emitTryCatchScaffolding(
@@ -1037,6 +1059,7 @@ void ESTreeIRGen::genAsyncForOfStatement(
     auto *innerScope = Builder.createCreateScopeInst(
         curFunction()->curScope()->getVariableScope(), outerScope);
     curFunction()->setCurScope(innerScope);
+    initIterationVariables(forOfStmt->_left, forOfStmt->getScope());
   }
 
   auto *nextValue = emitIteratorValueSlow(nextResult);
@@ -1144,6 +1167,7 @@ void ESTreeIRGen::genForOfFastArrayStatement(
   // Create a scope for the body if needed.
   if (createInnerScopes) {
     makeNewScope(curFunction()->curScope()->getVariableScope(), outerScope);
+    initIterationVariables(forOfStmt->_left, forOfStmt->getScope());
   }
 
   // Load the element from the array.

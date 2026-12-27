@@ -814,6 +814,14 @@ class ESTreeIRGen {
       ESTree::ForOfStatementNode *forOfStmt,
       flow::Type *arrayType);
   void genAsyncForOfStatement(ESTree::ForOfStatementNode *forOfStmt);
+
+  /// Initialize the variables of a for-in or for-of loop to "empty", or to
+  /// undefined without TDZ, at the start of an iteration that has a new scope,
+  /// if the program can read them before the loop assigns them.
+  /// \param left the left side of the loop.
+  /// \param scope the scope that declares the variables, or null.
+  void initIterationVariables(ESTree::Node *left, sema::LexicalScope *scope);
+
   void genWhileLoop(ESTree::WhileStatementNode *loop);
   void genDoWhileLoop(ESTree::DoWhileStatementNode *loop);
 
