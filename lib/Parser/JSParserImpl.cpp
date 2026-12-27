@@ -3609,6 +3609,7 @@ Optional<ESTree::Node *> JSParserImpl::parseOptionalExpressionExceptNew_tail(
       expr = setLocation(
           startLoc,
           optTemplate.getValue(),
+          nextObjectLoc,
           new (context_) ESTree::TaggedTemplateExpressionNode(
               expr, optTemplate.getValue()));
       objectLoc = nextObjectLoc;
@@ -3901,6 +3902,12 @@ Optional<ESTree::Node *> JSParserImpl::parseCallExpression(
     } else if (check(
                    TokenKind::no_substitution_template,
                    TokenKind::template_head)) {
+      if (seenOptionalChain) {
+        error(
+            tok_->getSourceRange(),
+            "invalid use of tagged template literal in optional chain");
+        sm_.note(expr->getSourceRange(), "location of optional chain");
+      }
       auto debugLoc = tok_->getStartLoc();
       auto optTemplate = parseTemplateLiteral(ParamTagged);
       if (!optTemplate)
@@ -4024,18 +4031,8 @@ Optional<ESTree::Node *> JSParserImpl::parseNewExpressionOrOptionalExpression(
       new (context_)
           ESTree::NewExpressionNode(expr, typeArgs, std::move(argList)));
 
-  SMLoc objectLoc = newRange.Start;
-  while (
-      checkN(TokenKind::l_square, TokenKind::period, TokenKind::questiondot)) {
-    SMLoc nextObjectLoc = tok_->getStartLoc();
-    auto optMSel = parseMemberSelect(newRange.Start, objectLoc, expr, false);
-    if (!optMSel)
-      return None;
-    objectLoc = nextObjectLoc;
-    expr = optMSel.getValue();
-  }
-
-  return expr;
+  return parseOptionalExpressionExceptNew_tail(
+      isConstructorCall, newRange.Start, expr);
 }
 
 Optional<ESTree::Node *> JSParserImpl::parseLeftHandSideExpression(

@@ -924,8 +924,8 @@ class JSParserImpl {
 
   /// The "tail" of \c parseOptionalExpressionExceptNew(). It parses the
   /// optional MemberExpression following the base PrimaryExpression. It is
-  /// ordinarily called by \c parseOptionalExpressionExceptNew(), but we need
-  /// to call it explicitly after parsing "new.target".
+  /// ordinarily called by \c parseOptionalExpressionExceptNew(), and also after
+  /// parsing "new.target" and "new MemberExpression(args)".
   Optional<ESTree::Node *> parseOptionalExpressionExceptNew_tail(
       IsConstructorCall isConstructorCall,
       SMLoc startLoc,
