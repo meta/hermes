@@ -25,8 +25,10 @@
 /// 3. Populate every inserted Phi with the definitions from its predecessors.
 ///    If a block does not already have a definition, insert a placeholder
 ///    Phi in that block to serve that purpose.
-/// 4. Delete the (many) redundant Phis inserted by the previous steps.
-/// 5. Delete store-only stack locations.
+/// 4. Replace the Phis in blocks without predecessors, which have no entries,
+///    with the value of a location that has not been stored to.
+/// 5. Delete the (many) redundant Phis inserted by the previous steps.
+/// 6. Delete store-only stack locations.
 //===----------------------------------------------------------------------===//
 
 #define DEBUG_TYPE "simplemem2reg"
@@ -350,6 +352,20 @@ void promoteAllocStackToSSA(AllocStackInst *ASI) {
       }
 
       phi->addEntry(it->second, pred);
+    }
+  }
+
+  // A Phi without entries is in a block without predecessors, so no store to
+  // the location comes before it.
+  {
+    IRBuilder::InstructionDestroyer destroyer;
+    for (auto *phi : phis) {
+      if (phi->getNumEntries() != 0)
+        continue;
+      builder.setInsertionPoint(phi);
+      builder.setLocation(phi->getLocation());
+      phi->replaceAllUsesWith(getValueWithoutStore(builder, phi->getType()));
+      destroyer.add(phi);
     }
   }
 

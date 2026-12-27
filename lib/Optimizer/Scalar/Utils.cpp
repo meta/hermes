@@ -205,6 +205,16 @@ Value *narrowForUsers(IRBuilder &builder, Instruction *old, Value *value) {
   return value;
 }
 
+Value *getValueWithoutStore(IRBuilder &builder, Type type) {
+  TypeContext &tc = builder.getTypeContext();
+  if (tc.canBeUninit(type))
+    return builder.getLiteralUninit();
+  Value *undefined = builder.getLiteralUndefined();
+  if (tc.canBeUndefined(type))
+    return undefined;
+  return builder.createUnionNarrowTrustedInst(undefined, type);
+}
+
 void splitCriticalEdge(IRBuilder *builder, BasicBlock *from, BasicBlock *to) {
   // Special case: If the target block is Catch block, there's only one
   // possible arrow and we can't insert anything between them. Just

@@ -7,6 +7,7 @@ set(OptimizerSources
   Scalar/FrameLoadStoreOptsTest.cpp
   Scalar/InstructionEscapeAnalysisTest.cpp
   Scalar/LowerBuiltinCallsTest.cpp
+  Scalar/Mem2RegTest.cpp
   Scalar/ObjectStackPromotionTest.cpp
   Scalar/TDZDedupTest.cpp
   Scalar/TypeInferenceTest.cpp

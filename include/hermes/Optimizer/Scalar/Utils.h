@@ -21,19 +21,21 @@ namespace hermes {
 /// If this is a variable that only has stores of a single value then
 /// return the value that initializes the variable.
 ///
-/// Notice that all variable are always explicitly initialized by stores and the
-/// initialization dominates any other uses. So if we find a single value
-/// stored, that means that the optimizer was able to figure out that the whole
-/// lifetime of the variable is constant.
+/// Notice that variables are explicitly initialized by stores and the
+/// initialization dominates any other uses, except where IRGen omits it because
+/// it relies on an earlier check to fail, see getValueWithoutStore(). So if we
+/// find a single value stored, that means that the optimizer was able to figure
+/// out that the whole lifetime of the variable is constant.
 Value *isStoreOnceVariable(Variable *V);
 
 /// If this is a stack location that only has stores of a single value then
 /// return the value that initializes the variable.
 ///
-/// Notice that all stack locations are always explicitly initialized by stores
-/// and the initialization dominates any other uses. So if we find a single
-/// value stored, that means that the optimizer was able to figure out that the
-/// whole lifetime of the variable is constant.
+/// Notice that stack locations are explicitly initialized by stores and the
+/// initialization dominates any other uses, with the same exception as for
+/// variables. So if we find a single value stored, that means that the
+/// optimizer was able to figure out that the whole lifetime of the variable is
+/// constant.
 Value *isStoreOnceStackLocation(AllocStackInst *AS);
 
 /// \return a list of known callsites of \p F based on its users.
@@ -59,6 +61,13 @@ Value *getSinglePhiValue(PhiInst *P);
 /// \param builder used to insert the narrow.
 /// \return the value to replace \p old with.
 Value *narrowForUsers(IRBuilder &builder, Instruction *old, Value *value);
+
+/// \return the value to use for a load from a stack location of type \p type
+///   if no store comes before it. If the type has no value that means that,
+///   IRGen only omits the first store because it relies on an earlier check to
+///   fail until there is one, but the value still needs the right type.
+/// \param builder used to insert an instruction if one is needed.
+Value *getValueWithoutStore(IRBuilder &builder, Type type);
 
 /// Position a builder on the arrow between \p from and \p to.
 /// This can be used to insert instructions to be run on the transition from one

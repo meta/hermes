@@ -291,7 +291,17 @@ static void computeDomTreeLevels(
   }
 }
 
+/// \return the value of \p ASI if no store comes before the load.
+static Value *getValueWithoutStore(AllocStackInst *ASI) {
+  BasicBlock &entry = ASI->getFunction()->front();
+  IRBuilder builder(ASI->getFunction());
+  builder.setInsertionPoint(&entry.front());
+  builder.setLocation(ASI->getLocation());
+  return getValueWithoutStore(builder, ASI->getType());
+}
+
 static Value *getLiveOutValue(
+    AllocStackInst *ASI,
     BasicBlock *startBB,
     BlockToInstMap &phiLoc,
     DominanceInfo &DT,
@@ -315,14 +325,14 @@ static Value *getLiveOutValue(
     }
     // Move to the next dominating block.
   }
-  LLVM_DEBUG(llvh::dbgs() << "Could not find a def. Using undefined.\n");
-  IRBuilder builder(startBB->getParent());
-  return builder.getLiteralUndefined();
+  LLVM_DEBUG(llvh::dbgs() << "Could not find a def.\n");
+  return getValueWithoutStore(ASI);
 }
 
 /// \returns the live-in value for basic block \p BB knowing that we've placed
 /// phi nodes in the blocks \p phiLoc.
 static Value *getLiveInValue(
+    AllocStackInst *ASI,
     BasicBlock *BB,
     BlockToInstMap &phiLoc,
     DominanceInfo &DT,
@@ -336,9 +346,8 @@ static Value *getLiveInValue(
   auto *node = DT.getNode(BB);
   if (!node) {
     // If the node is not in the dom tree then it means that the current value
-    // is unreachable. Just return undef.
-    IRBuilder builder(BB->getParent());
-    return builder.getLiteralUndefined();
+    // is unreachable.
+    return getValueWithoutStore(ASI);
   }
 
   assert(DT.getNode(BB) && "Block must be a part of the dom tree");
@@ -348,9 +357,11 @@ static Value *getLiveInValue(
   // the current basic block.
 
   DomTreeNode *IDom = node->getIDom();
-  assert(IDom && "Reached the top of the tree!");
+  // This is the entry block, so there is no store before the load.
+  if (!IDom)
+    return getValueWithoutStore(ASI);
 
-  return getLiveOutValue(IDom->getBlock(), phiLoc, DT, stores);
+  return getLiveOutValue(ASI, IDom->getBlock(), phiLoc, DT, stores);
 }
 
 static void promoteAllocStackToSSA(
@@ -482,7 +493,7 @@ static void promoteAllocStackToSSA(
       if (!processed.insert(pred).second)
         continue;
 
-      auto *val = getLiveOutValue(pred, phiLoc, DT, stores);
+      auto *val = getLiveOutValue(ASI, pred, phiLoc, DT, stores);
       phi->addEntry(val, pred);
     }
 
@@ -494,7 +505,7 @@ static void promoteAllocStackToSSA(
 
     // Replace all loads with the new phi nodes.
     for (auto &ld : loads) {
-      auto *repl = getLiveInValue(ld->getParent(), phiLoc, DT, stores);
+      auto *repl = getLiveInValue(ASI, ld->getParent(), phiLoc, DT, stores);
       ld->replaceAllUsesWith(repl);
       destroyer.add(ld);
     }
