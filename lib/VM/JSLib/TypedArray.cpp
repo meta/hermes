@@ -1750,6 +1750,53 @@ typedArrayPrototypeToLocaleString(void *, Runtime &runtime, NativeArgs args) {
   return HermesValue::encodeStringValue(*builder->getStringPrimitive());
 }
 
+/// ES14.0 23.2.3.32
+CallResult<HermesValue>
+typedArrayPrototypeToReversed(void *, Runtime &runtime, NativeArgs args) {
+  GCScope gcScope{runtime};
+
+  // 2. Perform ? ValidateTypedArray(O).
+  if (JSTypedArrayBase::validateTypedArray(runtime, args.getThisHandle()) ==
+      ExecutionStatus::EXCEPTION) {
+    return ExecutionStatus::EXCEPTION;
+  }
+
+  // 1. Let O be this value
+  auto self = args.vmcastThis<JSTypedArrayBase>();
+
+  // 3. Let len be O.[[ArrayLength]].
+  auto len = self->getLength();
+  auto byteLength = self->getByteLength();
+  auto byteWidth = self->getByteWidth();
+
+  // 4. Let A be ? TypedArrayCreateSameType(O, « 𝔽(len) »).
+  auto aRes = JSTypedArrayBase::allocateSpecies(runtime, self, len);
+  if (LLVM_UNLIKELY(aRes == ExecutionStatus::EXCEPTION)) {
+    return ExecutionStatus::EXCEPTION;
+  }
+  auto A = aRes.getValue();
+
+  // 5. Let k be 0.
+  JSArrayBuffer::size_type k = 0;
+
+  auto dstBlock = A->getBuffer(runtime)->getDataBlock(runtime);
+  auto srcBlock = self->getBuffer(runtime)->getDataBlock(runtime);
+
+  // 6. Repeat, while k < len,
+  while (k < byteLength) {
+    // 6a. Let from be ! ToString(𝔽(length - k - 1)).
+    size_t from = byteLength - k - byteWidth;
+
+    // 6d. Perform ! Set(A, Pk, fromValue, true).
+    memcpy(dstBlock + k, srcBlock + from, byteWidth);
+
+    // 6e. Set k to k + 1.
+    k += byteWidth;
+  }
+
+  return A.getHermesValue();
+}
+
 Handle<JSObject> createTypedArrayBaseConstructor(Runtime &runtime) {
   auto proto = Handle<JSObject>::vmcast(&runtime.typedArrayBasePrototype);
 
@@ -2051,6 +2098,14 @@ Handle<JSObject> createTypedArrayBaseConstructor(Runtime &runtime) {
       Predefined::getSymbolID(Predefined::toLocaleString),
       nullptr,
       typedArrayPrototypeToLocaleString,
+      0);
+
+  defineMethod(
+      runtime,
+      proto,
+      Predefined::getSymbolID(Predefined::toReversed),
+      nullptr,
+      typedArrayPrototypeToReversed,
       0);
 
   // TypedArrayBase.xxx
