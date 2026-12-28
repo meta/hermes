@@ -10,6 +10,7 @@
 #include "hermes/BCGen/FunctionInfo.h"
 #include "hermes/VM/ArrayLike.h"
 #include "hermes/VM/BuildMetadata.h"
+#include "hermes/VM/HostModel.h"
 #include "hermes/VM/JSCallableProxy.h"
 #include "hermes/VM/JSDataView.h"
 #include "hermes/VM/JSDate.h"
@@ -131,7 +132,8 @@ void Callable::defineLazyProperties(Handle<Callable> fn, Runtime &runtime) {
     PinnedValue<JSObject> prototypeObject;
   } lv;
   LocalsRAII lraii(runtime, &lv);
-  // lazy functions can be Bound or JS Functions.
+  // Lazy functions are JS functions, native JS functions, and the native and
+  // host functions created without a class.
   if (auto jsFun = Handle<JSFunction>::dyn_vmcast(fn)) {
     const CodeBlock *codeBlock = jsFun->getCodeBlock();
 
@@ -202,6 +204,33 @@ void Callable::defineLazyProperties(Handle<Callable> fn, Runtime &runtime) {
         name,
         argCount,
         lv.prototypeObject,
+        Callable::WritablePrototype::Yes);
+    assert(
+        cr != ExecutionStatus::EXCEPTION && "failed to define length and name");
+    (void)cr;
+  } else if (auto nativeFun = Handle<NativeFunction>::dyn_vmcast(fn)) {
+    // Only NativeFunction::create() and
+    // FinalizableNativeFunction::createWithoutPrototype() make these lazy.
+    // Neither takes a class, so the class to move to is the default one of
+    // the kind.
+    bool finalizable = vmisa<FinalizableNativeFunction>(*nativeFun);
+    assert(
+        (finalizable || nativeFun->getKind() == CellKind::NativeFunctionKind) &&
+        "this kind of NativeFunction cannot be lazy");
+    // Set the actual non-lazy hidden class.
+    // Preserve the object's parent: setParent() does not initialize a lazy
+    // object, so it may no longer be Function.prototype.
+    Handle<HiddenClass> newClass = runtime.getHiddenClassForPrototype(
+        nativeFun->getParent(runtime),
+        finalizable ? runtime.classFinalizableNativeFunction
+                    : runtime.classNativeFunction);
+    nativeFun->updateClassNoAllocPropStorageUnsafe(runtime, *newClass);
+    auto cr = Callable::defineNameLengthAndPrototype(
+        fn,
+        runtime,
+        nativeFun->getLazyName(),
+        nativeFun->getLazyParamCount(),
+        Runtime::makeNullHandle<JSObject>(),
         Callable::WritablePrototype::Yes);
     assert(
         cr != ExecutionStatus::EXCEPTION && "failed to define length and name");
@@ -1212,6 +1241,8 @@ void NativeFunctionBuildMeta(const GCCell *cell, Metadata::Builder &mb) {
   CallableBuildMeta(cell, mb);
   mb.setJitCall(&NativeFunction::_jitCallImpl);
   mb.setVTable(&NativeFunction::vt);
+  const auto *self = static_cast<const NativeFunction *>(cell);
+  mb.addField("lazyName", &self->lazyName_);
 }
 
 #ifdef HERMES_MEMORY_INSTRUMENTATION
@@ -1220,6 +1251,27 @@ std::string NativeFunction::_snapshotNameImpl(GCCell *cell, GC &gc) {
   return getFunctionName(self->functionPtr_);
 }
 #endif
+
+PseudoHandle<NativeFunction> NativeFunction::create(
+    Runtime &runtime,
+    void *context,
+    NativeFunctionPtr functionPtr,
+    SymbolID name,
+    unsigned paramCount) {
+  assert(name.isValid() && "A name must always be provided");
+  auto *cell = runtime.makeAFixed<NativeFunction>(
+      runtime,
+      runtime.functionPrototype,
+      runtime.getLazyHiddenClassForPrototype(runtime.functionPrototypeRawPtr),
+      Runtime::makeNullHandle<Environment>(),
+      context,
+      functionPtr,
+      name,
+      paramCount);
+  auto self = JSObjectInit::initToPseudoHandle(runtime, cell);
+  assert(self->isLazy(runtime) && "NativeFunction must be lazy");
+  return self;
+}
 
 PseudoHandle<NativeFunction> NativeFunction::create(
     Runtime &runtime,

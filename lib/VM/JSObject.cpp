@@ -3034,6 +3034,13 @@ std::string JSObject::getNameIfExists(PointerBase &base) {
       return converter(name);
     }
   }
+  // A native function that is still lazy has no "name" property yet, and
+  // defining it here would allocate. It keeps the name in the cell until
+  // then.
+  if (auto *nativeFun = dyn_vmcast<NativeFunction>(this)) {
+    if (nativeFun->isLazy(base))
+      return getRuntime(&base).convertSymbolToUTF8(nativeFun->getLazyName());
+  }
   // Next, use "name" if it is defined.
   if (auto nameVal = tryGetNamedNoAlloc(
           this, base, Predefined::getSymbolID(Predefined::name))) {

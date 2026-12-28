@@ -68,34 +68,21 @@ CallResult<HermesValue> FinalizableNativeFunction::createWithoutPrototype(
     unsigned paramCount) {
   auto parentHandle = Handle<JSObject>::vmcast(&runtime.functionPrototype);
 
+  assert(name.isValid() && "A name must always be provided");
+  // The function is created lazy, like a NativeFunction: a host creates many
+  // of these and most are only ever called.
   auto *cell = runtime.makeAFixed<FinalizableNativeFunction, HasFinalizer::Yes>(
       runtime,
       parentHandle,
-      runtime.getHiddenClassForPrototype(
-          *parentHandle, runtime.classFinalizableNativeFunction),
+      runtime.getLazyHiddenClassForPrototype(*parentHandle),
       context,
       functionPtr,
-      finalizePtr);
-  struct : public Locals {
-    PinnedValue<FinalizableNativeFunction> self;
-  } lv;
-  LocalsRAII lraii(runtime, &lv);
-  lv.self = JSObjectInit::initToPseudoHandle(runtime, cell);
-
-  auto prototypeObjectHandle = runtime.makeNullHandle<JSObject>();
-
-  auto st = defineNameLengthAndPrototype(
-      lv.self,
-      runtime,
+      finalizePtr,
       name,
-      paramCount,
-      prototypeObjectHandle,
-      Callable::WritablePrototype::Yes);
-  (void)st;
-  assert(
-      st != ExecutionStatus::EXCEPTION && "defineLengthAndPrototype() failed");
-
-  return lv.self.getHermesValue();
+      paramCount);
+  auto self = JSObjectInit::initToPseudoHandle(runtime, cell);
+  assert(self->isLazy(runtime) && "FinalizableNativeFunction must be lazy");
+  return self.getHermesValue();
 }
 
 HostObjectProxy::~HostObjectProxy() {}

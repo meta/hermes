@@ -688,6 +688,16 @@ class NativeFunction : public Callable {
   void *const context_;
   /// Pointer to the actual code.
   const NativeFunctionPtr functionPtr_;
+  /// The value of the "name" property of a function created lazy, which
+  /// defineLazyProperties() defines on the first use of the function as an
+  /// object. Empty in a function created with its properties.
+  /// With 64-bit pointers these two fields take the place of one direct
+  /// property slot with 64-bit values and add 8 bytes to the cell with 32-bit
+  /// values; with 32-bit pointers they take the place of two direct property
+  /// slots and the cell keeps its size.
+  const GCSymbolID lazyName_;
+  /// The value of the "length" property of a function created lazy.
+  const uint32_t lazyParamCount_;
 
 #ifdef HERMESVM_PROFILER_NATIVECALL
   /// How many times the function was called.
@@ -716,6 +726,18 @@ class NativeFunction : public Callable {
 
   NativeFunctionPtr getFunctionPtr() const {
     return functionPtr_;
+  }
+
+  /// \return the name a lazy function will get. Only meaningful while the
+  /// function is lazy.
+  SymbolID getLazyName() const {
+    return lazyName_;
+  }
+
+  /// \return the length a lazy function will get. Only meaningful while the
+  /// function is lazy.
+  uint32_t getLazyParamCount() const {
+    return lazyParamCount_;
   }
 
 #ifdef HERMESVM_PROFILER_NATIVECALL
@@ -757,7 +779,11 @@ class NativeFunction : public Callable {
   }
 
   /// Create an instance of NativeFunction with Function.prototype as the parent
-  /// and the default HiddenClass.
+  /// and the default HiddenClass. The function is created lazy: its "length"
+  /// and "name" properties are defined on its first use as an object, like
+  /// those of a JSFunction, and it has the default HiddenClass from then on.
+  /// The runtime creates several hundred of these and most are only ever
+  /// called.
   ///
   /// \param context the context to be passed to the function
   /// \param functionPtr the native function
@@ -768,20 +794,9 @@ class NativeFunction : public Callable {
       void *context,
       NativeFunctionPtr functionPtr,
       SymbolID name,
-      unsigned paramCount) {
-    return create(
-        runtime,
-        runtime.functionPrototype,
-        runtime.classNativeFunction,
-        Runtime::makeNullHandle<Environment>(),
-        context,
-        functionPtr,
-        name,
-        paramCount,
-        Runtime::makeNullHandle<JSObject>());
-  }
+      unsigned paramCount);
 
-  /// Create an instance of NativeFunction.
+  /// Create an instance of NativeFunction with its properties defined.
   /// \param parentHandle object to use as [[Prototype]].
   /// \param clazz the HiddenClass for the result object.
   /// \param parentEnvHandle the parent environment
@@ -824,16 +839,22 @@ class NativeFunction : public Callable {
         self, runtime, numOverlapSlots<NativeFunction>() + index, value);
   }
 
+  /// \param lazyName the name to define later, if \p clazz is lazy.
+  /// \param lazyParamCount the length to define later, if \p clazz is lazy.
   NativeFunction(
       Runtime &runtime,
       Handle<JSObject> parent,
       Handle<HiddenClass> clazz,
       Handle<Environment> environment,
       void *context,
-      NativeFunctionPtr functionPtr)
+      NativeFunctionPtr functionPtr,
+      SymbolID lazyName = SymbolID::empty(),
+      uint32_t lazyParamCount = 0)
       : Callable(runtime, *parent, *clazz, environment),
         context_(context),
-        functionPtr_(functionPtr) {}
+        functionPtr_(functionPtr),
+        lazyName_(lazyName),
+        lazyParamCount_(lazyParamCount) {}
 
  protected:
 #ifdef HERMES_MEMORY_INSTRUMENTATION

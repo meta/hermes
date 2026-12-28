@@ -34,7 +34,8 @@ class FinalizableNativeFunction final : public NativeFunction {
     return cell->getKind() == CellKind::FinalizableNativeFunctionKind;
   }
 
-  /// Create an instance of FinalizableNativeFunction.
+  /// Create an instance of FinalizableNativeFunction. It is created lazy: see
+  /// NativeFunction::create().
   /// \param functionPtr the host function
   /// \param finalizePtr the finalizer function
   /// \param paramCount number of parameters (excluding `this`)
@@ -56,14 +57,18 @@ class FinalizableNativeFunction final : public NativeFunction {
       Handle<HiddenClass> clazz,
       void *context,
       NativeFunctionPtr functionPtr,
-      FinalizeNativeFunctionPtr finalizePtr)
+      FinalizeNativeFunctionPtr finalizePtr,
+      SymbolID lazyName,
+      uint32_t lazyParamCount)
       : NativeFunction(
             runtime,
             parent,
             clazz,
             Runtime::makeNullHandle<Environment>(),
             context,
-            functionPtr),
+            functionPtr,
+            lazyName,
+            lazyParamCount),
         finalizePtr_(finalizePtr) {}
 
  protected:

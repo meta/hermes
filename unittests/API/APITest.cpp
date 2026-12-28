@@ -461,6 +461,67 @@ class HermesRuntimeTest : public ::testing::TestWithParam<RuntimeFactory>,
 /// version matches.
 class HermesRuntimeBytecodeTest : public HermesRuntimeTest {};
 
+// A host function defines its "length" and "name" properties on its first
+// use as an object. A program must not be able to tell, whatever that first
+// use is, and the name must outlive the PropNameID it was created from.
+TEST_P(HermesRuntimeTest, HostFunctionLazyNameAndLength) {
+  auto define = [this](const char *global, const char *name, unsigned count) {
+    rt->global().setProperty(
+        *rt,
+        global,
+        Function::createFromHostFunction(
+            *rt,
+            PropNameID::forAscii(*rt, name),
+            count,
+            [](Runtime &, const Value &, const Value *, size_t) {
+              return Value(42);
+            }));
+  };
+  auto evalStr = [this](const char *code) {
+    return eval(code).getString(*rt).utf8(*rt);
+  };
+  // Names that nothing else in the runtime refers to.
+  define("hf1", "lazyHostFunctionOne", 3);
+  define("hf2", "lazyHostFunctionTwo", 0);
+  define("hf3", "lazyHostFunctionThree", 1);
+  define("hf4", "lazyHostFunctionFour", 2);
+  rt->instrumentation().collectGarbage("test");
+
+  // First use: listing the own keys.
+  EXPECT_EQ("length,name", evalStr("Reflect.ownKeys(hf1).join()"));
+  EXPECT_EQ(
+      "lazyHostFunctionOne:3:false:false:true",
+      evalStr(
+          "var d = Object.getOwnPropertyDescriptor(hf1, 'name');"
+          "d.value + ':' + hf1.length + ':' + d.writable + ':' + d.enumerable"
+          " + ':' + d.configurable"));
+  // First use: adding a property.
+  EXPECT_EQ(
+      "length,name,extra:lazyHostFunctionTwo:0",
+      evalStr(
+          "hf2.extra = 1;"
+          "Reflect.ownKeys(hf2).join() + ':' + hf2.name + ':' + hf2.length"));
+  // A prototype change does not define the properties. They must still
+  // appear, and the function must keep the new prototype.
+  EXPECT_EQ(
+      "7:lazyHostFunctionThree:1:length,name:true",
+      evalStr(
+          "var p = {inherited: 7, name: 'shadowed'};"
+          "Object.setPrototypeOf(hf3, p);"
+          "hf3.inherited + ':' + hf3.name + ':' + hf3.length + ':' +"
+          "Reflect.ownKeys(hf3).join() + ':' +"
+          "(Object.getPrototypeOf(hf3) === p)"));
+  // First use: a call through Function.prototype.call, then bind.
+  EXPECT_EQ(
+      "42:bound lazyHostFunctionFour:1:42",
+      evalStr(
+          "var r = hf4.call(null);"
+          "var b = hf4.bind(null, 1);"
+          "r + ':' + b.name + ':' + b.length + ':' + b()"));
+  EXPECT_TRUE(
+      rt->global().getPropertyAsFunction(*rt, "hf4").isHostFunction(*rt));
+}
+
 // In JSC there's a bug where host functions are always ran with a this in
 // nonstrict mode so this must be a hermes only test. See
 // https://es5.github.io/#x10.4.3 for more info.
