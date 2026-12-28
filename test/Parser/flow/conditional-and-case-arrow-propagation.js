@@ -141,6 +141,49 @@
 // RUN: (! printf 'x ? (a): T[] => (b,) : 1;\n' | %hermesc -parse-ts -dump-ir - 2>&1) | %FileCheck --check-prefix=TRAILING-COMMA-BODY %s
 // RUN: printf 'x ? y ? z ? (a): T[] => 1 : (b) : c => 2 : 3;\n' | %hermesc -parse-flow -dump-ast -pretty-json - | %FileCheck --check-prefix=TRIPLE-TYPED-COND %s
 // RUN: printf 'x ? y ? z ? (a): T[] => 1 : (b) : c => 2 : 3;\n' | %hermesc -parse-ts -dump-ast -pretty-json - | %FileCheck --check-prefix=TRIPLE-TYPED-COND %s
+// Multi-separator nested conditionals and switch cases (dz 01a2b69a-741b):
+// RUN: printf 'x ? (a): T[] => y ? (b) : c => (d) : e => 1;\n' | %hermesc -parse-flow -dump-ast -pretty-json - | %FileCheck --check-prefix=MULTI-SEP-COND %s
+// RUN: printf 'x ? (a): T[] => y ? (b) : c => (d) : e => 1;\n' | %hermesc -parse-ts -dump-ast -pretty-json - | %FileCheck --check-prefix=MULTI-SEP-COND %s
+// RUN: printf 'x ? y ? (b): T[] => (c) : d => (e) : f => 1;\n' | %hermesc -parse-flow -dump-ast -pretty-json - | %FileCheck --check-prefix=MULTI-SEP-NESTED %s
+// RUN: printf 'x ? y ? (b): T[] => (c) : d => (e) : f => 1;\n' | %hermesc -parse-ts -dump-ast -pretty-json - | %FileCheck --check-prefix=MULTI-SEP-NESTED %s
+// RUN: printf 'switch (q) { case (a): T[] => y ? (b) : c => (d) : e => 1; }\n' | %hermesc -parse-flow -dump-ast -pretty-json - | %FileCheck --check-prefix=MULTI-SEP-CASE %s
+// RUN: printf 'switch (q) { case (a): T[] => y ? (b) : c => (d) : e => 1; }\n' | %hermesc -parse-ts -dump-ast -pretty-json - | %FileCheck --check-prefix=MULTI-SEP-CASE %s
+// RUN: printf 'x ? y ? (a): T => (b) : c => 1 : 2;\n' | %hermesc -parse-flow -dump-ast -pretty-json - | %FileCheck --check-prefix=SIMPLE-T-NESTED %s
+// RUN: printf 'x ? y ? (a): T => (b) : c => 1 : 2;\n' | %hermesc -parse-ts -dump-ast -pretty-json - | %FileCheck --check-prefix=SIMPLE-T-NESTED %s
+// RUN: printf 'x ? y ? (a): T => (b.m) : c => 1 : 2;\n' | %hermesc -parse-flow -dump-ast -pretty-json - | %FileCheck --check-prefix=SIMPLE-T-MEM %s
+// RUN: printf 'x ? y ? (a): T => (b.m) : c => 1 : 2;\n' | %hermesc -parse-ts -dump-ast -pretty-json - | %FileCheck --check-prefix=SIMPLE-T-MEM %s
+// RUN: printf 'switch (q) { case x ? y ? (a): T => (b) : c => 1 : 2: foo(); }\n' | %hermesc -parse-flow -dump-ast -pretty-json - | %FileCheck --check-prefix=SIMPLE-T-CASE %s
+// RUN: printf 'switch (q) { case x ? y ? (a): T => (b) : c => 1 : 2: foo(); }\n' | %hermesc -parse-ts -dump-ast -pretty-json - | %FileCheck --check-prefix=SIMPLE-T-CASE %s
+// RUN: printf '(f(x ? y ? (a): T => (b) : c => 1 : 2) : T);\n' | %hermesc -parse-flow -dump-ast -pretty-json - | %FileCheck --check-prefix=SIMPLE-T-IN-CAST %s
+// Must preserve existing valid parses and ASTs for ambiguous forms:
+// RUN: printf 'const f = x ? (a): U[] => y ? (b): U => (b) : c => c : null;\n' | %hermesc -parse-flow -dump-ast -pretty-json - | %FileCheck --check-prefix=PRESERVE-NULL-ALT %s
+// RUN: printf 'const f = x ? (a): U[] => y ? (b): U => (b) : c => c : null;\n' | %hermesc -parse-ts -dump-ast -pretty-json - | %FileCheck --check-prefix=PRESERVE-NULL-ALT %s
+// RUN: printf 'const f = x ? (): U => y ? (b): U => (b) : c => c : null;\n' | %hermesc -parse-flow -dump-ast -pretty-json - | %FileCheck --check-prefix=PRESERVE-NULL-ALT %s
+// RUN: printf 'const f = x ? (): U => y ? (b): U => (b) : c => c : null;\n' | %hermesc -parse-ts -dump-ast -pretty-json - | %FileCheck --check-prefix=PRESERVE-NULL-ALT %s
+// RUN: printf 'switch (q) { case x ? (a): U => async(a) : b => b: break; }\n' | %hermesc -parse-flow -dump-ast - >/dev/null
+// RUN: printf 'switch (q) { case x ? async (a): U => (a) : b => b: break; }\n' | %hermesc -parse-flow -dump-ast - >/dev/null
+// RUN: printf 'switch (q) { case x ? (a): U => (a) : b => b: foo(); }\n' | %hermesc -parse-flow -dump-ast -pretty-json - | %FileCheck --check-prefix=PRESERVE-CASE-AST %s
+// RUN: printf 'switch (q) { case x ? (a): U => (a) : b => b: foo(); }\n' | %hermesc -parse-ts -dump-ast -pretty-json - | %FileCheck --check-prefix=PRESERVE-CASE-AST %s
+// RUN: printf '(p, x ? y ? (b): T[] => (c) : d => (e) : f => 1 : T);\n' | %hermesc -parse-flow -dump-ast -pretty-json - | %FileCheck --check-prefix=PRESERVE-SEQ-AST %s
+// A recovered Pass-1 parameter failure inside a later inner conditional (`y.z`)
+// must not make an error-free Pass 2 provisional for an enclosing `case`:
+// RUN: printf 'switch (q) { case (b): U => (d) : a => q ? (y.z) : z => a }\n' | %hermesc -parse-flow -dump-ast -pretty-json - | %FileCheck --check-prefix=CASE-PASS2-CLEAN %s
+// RUN: printf 'switch (q) { case (b): U => (d) : a => q ? (y.z) : z => a }\n' | %hermesc -parse-ts -dump-ast -pretty-json - | %FileCheck --check-prefix=CASE-PASS2-CLEAN %s
+// Flow cast-paren context must not leak into nested non-cast delimiters (even
+// when the alternate could parse as a Flow type such as a string literal or
+// identifier), and direct `(E)` with non-type alternate `f()` must still parse:
+// RUN: printf '(<A b={x ? y ? (a): T => (b) : c => 1 : "s"}/>);\n' | %hermesc -parse-flow -parse-jsx -dump-ast - >/dev/null
+// RUN: printf '(<A>{x ? y ? (a): T => (b) : c => 1 : "s"}</A>);\n' | %hermesc -parse-flow -parse-jsx -dump-ast - >/dev/null
+// RUN: printf '(<A {...x ? y ? (a): T => (b) : c => 1 : "s"}/>);\n' | %hermesc -parse-flow -parse-jsx -dump-ast - >/dev/null
+// RUN: printf '(function (a = x ? y ? (a): T => (b) : c => 1 : v) {});\n' | %hermesc -parse-flow -dump-ast - >/dev/null
+// RUN: printf '(import(x ? y ? (a): T => (b) : c => 1 : "pkg"));\n' | %hermesc -parse-flow -dump-ast - >/dev/null
+// RUN: printf '(import(a, x ? y ? (a): T => (b) : c => 1 : v));\n' | %hermesc -parse-flow -dump-ast - >/dev/null
+// RUN: printf '(class { p = x ? y ? (a): T => (b) : c => 1 : v; });\n' | %hermesc -parse-flow -dump-ast - >/dev/null
+// RUN: printf '(@(x ? y ? (a): T => (b) : c => 1 : v) class {});\n' | %hermesc -parse-flow -dump-ast - >/dev/null
+// RUN: printf '(x ? y ? (a): T => (b) : c => 1 : f());\n' | %hermesc -parse-flow -dump-ast - >/dev/null
+// Reserved-colon bookkeeping failures must not win bestFailLoc and report
+// "':' expected" pointing at an existing ':'.
+// RUN: (! printf 'y ? async ([y]): T[] => q ? a.b : async(a) , : 1;\n' | %hermesc -parse-flow -dump-ast - 2>&1) | %FileCheck --check-prefix=NO-BOGUS-COLON %s
 // RUN: printf 'c ? async (x): T => async (y): U => (z) : z => 2;\n' | %hermesc -parse-flow -dump-ast -pretty-json - | %FileCheck --check-prefix=ASYNC-COMMA-ARG %s
 // RUN: printf 'c ? async (x) => async (y): T => (a) : z => 2;\n' | %hermesc -parse-flow -dump-ast -pretty-json - | %FileCheck --check-prefix=NESTED-ASYNC-CONSEQ %s
 // RUN: printf 'c ? x => async (y): T => (z) : z => 2;\n' | %hermesc -parse-flow -dump-ast -pretty-json - | %FileCheck --check-prefix=NESTED-ASYNC-CONSEQ %s
@@ -584,3 +627,109 @@
 // CASE-EXCL-PREFIX-FIRST: Emitted 1 errors. exiting.
 // EMPTY-ARROW-BODY: error: invalid empty parentheses '( )'
 // TRAILING-COMMA-BODY: error: expression expected after ','
+// MULTI-SEP-COND: "type": "ConditionalExpression",
+// MULTI-SEP-COND:   "alternate": {
+// MULTI-SEP-COND-NEXT:     "type": "ArrowFunctionExpression",
+// MULTI-SEP-COND:     "name": "e"
+// MULTI-SEP-COND:   "consequent": {
+// MULTI-SEP-COND-NEXT:     "type": "ArrowFunctionExpression",
+// MULTI-SEP-COND:     "body": {
+// MULTI-SEP-COND-NEXT:       "type": "ConditionalExpression",
+// MULTI-SEP-COND:       "alternate": {
+// MULTI-SEP-COND-NEXT:         "type": "ArrowFunctionExpression",
+// MULTI-SEP-COND:         "name": "c"
+// MULTI-SEP-COND:       "consequent": {
+// MULTI-SEP-COND-NEXT:         "type": "Identifier",
+// MULTI-SEP-COND-NEXT:         "name": "b"
+// MULTI-SEP-NESTED: "type": "ConditionalExpression",
+// MULTI-SEP-NESTED:   "alternate": {
+// MULTI-SEP-NESTED-NEXT:     "type": "ArrowFunctionExpression",
+// MULTI-SEP-NESTED:     "name": "f"
+// MULTI-SEP-NESTED:   "consequent": {
+// MULTI-SEP-NESTED-NEXT:     "type": "ConditionalExpression",
+// MULTI-SEP-NESTED:     "alternate": {
+// MULTI-SEP-NESTED-NEXT:       "type": "ArrowFunctionExpression",
+// MULTI-SEP-NESTED:       "name": "d"
+// MULTI-SEP-NESTED:     "consequent": {
+// MULTI-SEP-NESTED-NEXT:       "type": "ArrowFunctionExpression",
+// MULTI-SEP-NESTED:       "name": "b"
+// MULTI-SEP-CASE: "type": "SwitchCase",
+// MULTI-SEP-CASE:   "test": {
+// MULTI-SEP-CASE-NEXT:     "type": "ArrowFunctionExpression",
+// MULTI-SEP-CASE:     "body": {
+// MULTI-SEP-CASE-NEXT:       "type": "ConditionalExpression",
+// MULTI-SEP-CASE:   "consequent": [
+// MULTI-SEP-CASE:     "type": "ArrowFunctionExpression",
+// MULTI-SEP-CASE:     "name": "e"
+// SIMPLE-T-NESTED: "type": "ConditionalExpression",
+// SIMPLE-T-NESTED:   "alternate": {
+// SIMPLE-T-NESTED-NEXT:     "type": "NumericLiteral",
+// SIMPLE-T-NESTED-NEXT:     "value": 2
+// SIMPLE-T-NESTED:   "consequent": {
+// SIMPLE-T-NESTED-NEXT:     "type": "ConditionalExpression",
+// SIMPLE-T-NESTED:     "alternate": {
+// SIMPLE-T-NESTED-NEXT:       "type": "ArrowFunctionExpression",
+// SIMPLE-T-NESTED:       "name": "T"
+// SIMPLE-T-NESTED:       "type": "ArrowFunctionExpression",
+// SIMPLE-T-NESTED:       "name": "b"
+// SIMPLE-T-NESTED:     "consequent": {
+// SIMPLE-T-NESTED-NEXT:       "type": "Identifier",
+// SIMPLE-T-NESTED-NEXT:       "name": "a"
+// SIMPLE-T-MEM: "type": "ConditionalExpression",
+// SIMPLE-T-MEM:   "alternate": {
+// SIMPLE-T-MEM-NEXT:     "type": "NumericLiteral",
+// SIMPLE-T-MEM-NEXT:     "value": 2
+// SIMPLE-T-MEM:   "consequent": {
+// SIMPLE-T-MEM-NEXT:     "type": "ConditionalExpression",
+// SIMPLE-T-MEM:     "alternate": {
+// SIMPLE-T-MEM-NEXT:       "type": "ArrowFunctionExpression",
+// SIMPLE-T-MEM:       "name": "c"
+// SIMPLE-T-MEM:     "consequent": {
+// SIMPLE-T-MEM-NEXT:       "type": "ArrowFunctionExpression",
+// SIMPLE-T-MEM:       "name": "a"
+// SIMPLE-T-MEM:       "type": "MemberExpression",
+// SIMPLE-T-CASE: "type": "SwitchCase",
+// SIMPLE-T-CASE:   "test": {
+// SIMPLE-T-CASE-NEXT:     "type": "ConditionalExpression",
+// SIMPLE-T-CASE:     "alternate": {
+// SIMPLE-T-CASE-NEXT:       "type": "NumericLiteral",
+// SIMPLE-T-CASE-NEXT:       "value": 2
+// SIMPLE-T-CASE:   "consequent": [
+// SIMPLE-T-CASE:     "name": "foo"
+// SIMPLE-T-IN-CAST: "type": "TypeCastExpression",
+// SIMPLE-T-IN-CAST:   "expression": {
+// SIMPLE-T-IN-CAST-NEXT:     "type": "CallExpression",
+// SIMPLE-T-IN-CAST:     "type": "ConditionalExpression",
+// SIMPLE-T-IN-CAST:     "value": 2
+// PRESERVE-CASE-AST: "type": "SwitchCase",
+// PRESERVE-CASE-AST:   "test": {
+// PRESERVE-CASE-AST-NEXT:     "type": "ConditionalExpression",
+// PRESERVE-CASE-AST:     "alternate": {
+// PRESERVE-CASE-AST-NEXT:       "type": "ArrowFunctionExpression",
+// PRESERVE-CASE-AST:       "name": "b"
+// PRESERVE-CASE-AST:     "consequent": {
+// PRESERVE-CASE-AST-NEXT:       "type": "ArrowFunctionExpression",
+// PRESERVE-CASE-AST:       "name": "a"
+// PRESERVE-CASE-AST:       "returnType": {
+// PRESERVE-CASE-AST:         "name": "U"
+// PRESERVE-SEQ-AST-NOT: "type": "TypeCastExpression"
+// PRESERVE-SEQ-AST: "type": "SequenceExpression",
+// PRESERVE-SEQ-AST:   "type": "ConditionalExpression",
+// PRESERVE-SEQ-AST:   "alternate": {
+// PRESERVE-SEQ-AST-NEXT:     "type": "Identifier",
+// PRESERVE-SEQ-AST-NEXT:     "name": "T"
+// PRESERVE-NULL-ALT: "type": "ConditionalExpression",
+// PRESERVE-NULL-ALT:   "alternate": {
+// PRESERVE-NULL-ALT-NEXT:     "type": "NullLiteral"
+// PRESERVE-NULL-ALT:   "consequent": {
+// PRESERVE-NULL-ALT-NEXT:     "type": "ArrowFunctionExpression",
+// PRESERVE-NULL-ALT:     "type": "ConditionalExpression",
+// PRESERVE-NULL-ALT:     "alternate": {
+// PRESERVE-NULL-ALT-NEXT:       "type": "ArrowFunctionExpression",
+// PRESERVE-NULL-ALT:       "name": "c"
+// CASE-PASS2-CLEAN: "type": "SwitchCase",
+// CASE-PASS2-CLEAN:   "test": {
+// CASE-PASS2-CLEAN-NEXT:     "type": "Identifier",
+// CASE-PASS2-CLEAN-NEXT:     "name": "b"
+// NO-BOGUS-COLON-NOT: ':' expected
+// NO-BOGUS-COLON: error: invalid expression

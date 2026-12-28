@@ -129,6 +129,14 @@
 // RUN: %python -c 'n=20; print("<T>(x)=>{"*n + "1" + "}"*n + "; /* {" + "("*1100 + "1" + ")"*1100 + "} */")' | %hermesc -parse-flow -parse-jsx -dump-ast - >/dev/null
 // RUN: (! %python -c 's="1"; exec("for _ in range(1100): s=\"f(<T>(x) => { \" + s + \" })\""); print(s + ";")' | %hermesc -parse-flow -parse-jsx -dump-ast - 2>&1) | %FileCheck --check-prefix=REC-LIMIT %s
 // RUN: printf '<T>(x) => { <U>(y) => { return y; } };\n' | %hermesc -parse-flow -parse-jsx -dump-ast -pretty-json - | %FileCheck --check-prefix=NESTED-JSX-GEN-AST %s
+// Deep plain malformed conditionals (no typed arrows) and nested multi-separator
+// conditionals must stay fast without exponential exclusion blowup. The 25-deep
+// chain below is valid grammar, but exceeds `kMaxMultiColonExcludeDepth` (2) so
+// it is rejected cleanly rather than timing out.
+// RUN: (! %python -c 'print("x?"*40 + "1" + ":2"*39 + ";")' | %hermesc -parse-flow -ferror-limit=1 -dump-ast - 2>&1) | %FileCheck --check-prefix=PLAIN-COND-ERR %s
+// RUN: (! %python -c 'print("x?"*40 + "1" + ":2"*39 + ";")' | %hermesc -parse-ts -ferror-limit=1 -dump-ast - 2>&1) | %FileCheck --check-prefix=PLAIN-COND-ERR %s
+// RUN: (! %python -c 's="(d)"; exec("for _ in range(25): s=\"x ? (a): T[] => y ? (b) : c => \" + s + \" : e => 1\""); print(s + ";")' | %hermesc -parse-flow -ferror-limit=1 -dump-ast - 2>&1) | %FileCheck --check-prefix=NESTED-SYNTAX-ERR %s
+// RUN: %python -c 's="1"; exec("for i in range(24): s = (\"x ? (a): T[] => y ? (b) : c => \" + s + \" : e => 1\") if i%2==0 else (\"x ? (\" + s + \") : c => 1\")"); print(s + ";")' | %hermesc -parse-flow -dump-ast - >/dev/null
 // RUN: (! %python -c 's="a.b"; exec("for _ in range(25): s=\"x ? (\" + s + \") : T => 1 : 2\""); print(s + ";")' | %hermesc -parse-flow -ferror-limit=1 -dump-ast - 2>&1) | %FileCheck --check-prefix=NESTED-BACKTRACK-FLOW %s
 // RUN: (! %python -c 's="a.b"; exec("for _ in range(25): s=\"x ? (\" + s + \") : T => 1 : 2\""); print(s + ";")' | %hermesc -parse-ts -ferror-limit=1 -dump-ast - 2>&1) | %FileCheck --check-prefix=NESTED-BACKTRACK-TS %s
 
@@ -271,6 +279,7 @@
 // NESTED-JSX-ERR: Emitted 1 errors. exiting.
 // COND-JSX-ERR: <stdin>:1:26: error: invalid expression
 // COND-JSX-ERR: Emitted 1 errors. exiting.
+// PLAIN-COND-ERR: error: ':' expected in conditional expression
 // NESTED-BACKTRACK-FLOW: error: ';' expected
 // NESTED-BACKTRACK-FLOW: Emitted 1 errors. exiting.
 // NESTED-BACKTRACK-TS: error: ')' expected

@@ -24,6 +24,7 @@
 #include "llvh/ADT/StringRef.h"
 #include "llvh/Support/DataTypes.h"
 
+#include <algorithm>
 #include <utility>
 
 namespace hermes {
@@ -1033,10 +1034,16 @@ class JSParserImpl {
     FlowJsxLessFailFast = 8,
   };
 
-  /// Keys `(locPtr, kindAndContextFlags)` for speculative probes whose outcome
-  /// is already known during the active speculative parse (without hitting
-  /// recursion limits).
-  llvh::DenseSet<std::pair<const char *, unsigned>> failedSpeculativeProbes_{};
+  /// Composite key `((locPtr, effectiveExcludeColon), kindAndContextFlags)` for
+  /// speculative probe memoization. Encoding the active excluded colon pointer,
+  /// outer-reservation flag, and exclusion depth directly in the key lets inner
+  /// probes stay memoized even inside an active candidate-colon exclusion.
+  using SpeculativeProbeKey =
+      std::pair<std::pair<const char *, const char *>, unsigned>;
+
+  /// Keys for speculative probes whose outcome is already known during the
+  /// active speculative parse (without hitting recursion limits).
+  llvh::DenseSet<SpeculativeProbeKey> failedSpeculativeProbes_{};
 
   /// Cached candidate-colon exclusion outcome for a conditional expression.
   struct CachedConditionalExclude {
@@ -1045,6 +1052,10 @@ class JSParserImpl {
     /// True when the winning candidate failed (deepest diagnostic) and replay
     /// must still return `None`.
     bool expectFail;
+    /// True when `colon` must also be reserved against inner conditionals.
+    bool reserveOuter;
+    /// True when the first speculative arrow colon seen in Pass 1 was `async`.
+    bool firstWasAsync;
   };
 
   /// Cached candidate-colon exclusion outcome for a switch `case` clause.
@@ -1056,18 +1067,18 @@ class JSParserImpl {
     /// True when the winning candidate failed (deepest diagnostic) and replay
     /// must still return `None`.
     bool expectFail;
+    /// True when `colon` must also be reserved against inner conditionals.
+    bool reserveOuter;
   };
 
-  /// Maps a conditional `(questionLocPtr, contextFlags)` key to the `:`
-  /// pointer excluded when candidate-colon exclusion won (either succeeded or
-  /// produced the deepest failure diagnostic).
-  llvh::DenseMap<std::pair<const char *, unsigned>, CachedConditionalExclude>
+  /// Maps a conditional probe key to the `:` excluded when candidate-colon
+  /// exclusion won (either succeeded or produced the deepest failure).
+  llvh::DenseMap<SpeculativeProbeKey, CachedConditionalExclude>
       conditionalExcludeColon_{};
 
-  /// Maps a switch-case `(caseLocPtr, contextFlags)` key to `{colonPtr,
-  /// elemIdx, expectFail}` when candidate-colon exclusion won (either succeeded
-  /// or produced the deepest failure diagnostic).
-  llvh::DenseMap<std::pair<const char *, unsigned>, CachedCaseExclude>
+  /// Maps a switch-case probe key to `{colonPtr, elemIdx, expectFail,
+  /// reserveOuter}` when candidate-colon exclusion won.
+  llvh::DenseMap<SpeculativeProbeKey, CachedCaseExclude>
       switchCaseExcludeColon_{};
 
   /// Minimum `recursionDepth_` at which a Flow+JSX `<` probe's discarded JSX
@@ -1075,8 +1086,7 @@ class JSParserImpl {
   /// Any later re-entry at `recursionDepth_ >= minDepth` is expected to hit
   /// the same limit and skips directly to `parseTypeParamsFlow()`, while a
   /// shallower re-entry still probes JSX honestly.
-  llvh::DenseMap<std::pair<const char *, unsigned>, unsigned>
-      flowJsxRecLimitMinDepth_{};
+  llvh::DenseMap<SpeculativeProbeKey, unsigned> flowJsxRecLimitMinDepth_{};
 
   /// RAII guard for speculativeDepth_ that clears speculative caches when the
   /// outermost speculative parse finishes.
@@ -1099,15 +1109,6 @@ class JSParserImpl {
       }
     }
   };
-
-  /// Return true if a probe starting at \p locPtr can safely read/write the
-  /// speculative memoization caches (i.e. no active `noTypedArrowAtColon_`
-  /// lies at or after \p locPtr; whether an earlier exclusion is active is also
-  /// encoded in `makeSpeculativeProbeKey` so excluded and unexcluded contexts
-  /// never share outcomes).
-  bool canUseSpeculativeCache(const char *locPtr) const {
-    return !noTypedArrowAtColon_ || locPtr > noTypedArrowAtColon_;
-  }
 #endif
 
   /// Parse a binary expression using a precedence table, in order to decrease
@@ -1143,18 +1144,61 @@ class JSParserImpl {
     bool seenAny = false;
     bool firstWasAsync = false;
     bool sawAsyncColon = false;
+    /// Candidate `:` positions consumed as arrow return-type annotations
+    /// (tried first during exclusion).
     llvh::SmallVector<const char *, 8> colons{};
+    /// Candidate `:` positions consumed as inner conditional separators
+    /// (tried second, only when excluding arrow return-type colons fails).
+    llvh::SmallVector<const char *, 4> separatorColons{};
+    bool hasCandidates() const {
+      return !colons.empty() || !separatorColons.empty();
+    }
   };
 
   /// Active tracker for the current Speculative probe, if any.
   SpeculativeColonTracker *speculativeColonTracker_{nullptr};
 
+  /// Maximum nesting depth of multi-candidate colon exclusions (`0..2`) and
+  /// single-candidate trailing-colon exclusions (`0..3`) across unparenthesized
+  /// conditionals and switch `case` tests.
+  static constexpr unsigned kMaxMultiColonExcludeDepth = 2;
+  static constexpr unsigned kMaxColonExcludeDepth = 3;
+
   /// When non-null, forbids consuming this specific `:` token as an arrow
-  /// return-type/predicate annotation so earlier required annotations in a
-  /// chain (`x ? (a): T[] => (b): U[] => (c) : d => 2` or
-  /// `x ? (a): T[] => (b) : c => (d): U[] => d`) can survive while an
-  /// ambiguous `:` is reserved for an enclosing conditional or `case`.
+  /// return-type/predicate annotation. When `reserveOuterColon_` is also true,
+  /// inner conditionals may not consume it as their own `:` separator either,
+  /// reserving it for the enclosing conditional or `case`.
   const char *noTypedArrowAtColon_{nullptr};
+
+  /// True when `noTypedArrowAtColon_` is reserved as the enclosing construct's
+  /// own separator (Tier 2/3 exclusion) rather than only excluded as an arrow
+  /// return-type annotation (Tier 1 exclusion).
+  bool reserveOuterColon_{false};
+
+  /// Current nesting depth of active candidate-colon exclusions (0..3).
+  unsigned colonExcludeDepth_{0};
+
+  /// Monotonic count of internal bookkeeping failures caused by hitting a
+  /// reserved outer `:` in `parseColonAndAlternate()`. Probes that increment
+  /// this counter are never selected as `bestFailLoc` diagnostics.
+  uint64_t reservedColonErrorCount_{0};
+
+  /// True while directly parsing the top-level expression inside a
+  /// parenthesized expression under Flow (`(expr : Type)`), where a trailing
+  /// `:` after a conditional expression may begin a `TypeCastExpression`.
+  bool inFlowCastParen_{false};
+
+  /// Return true if the current token is the exact `:` reserved by an
+  /// enclosing conditional or `case` candidate-colon exclusion.
+  bool isReservedOuterColon() const {
+    return reserveOuterColon_ && noTypedArrowAtColon_ &&
+        tok_->getStartLoc().getPointer() == noTypedArrowAtColon_;
+  }
+
+  /// Return true when `inFlowCastParen_` is active and the current `:` begins a
+  /// valid Flow `TypeCastExpression` (`: Type )`). Restores the lexer without
+  /// emitting diagnostics or altering `recursionLimitHitCount_`.
+  bool canContinueFlowCast();
 
   /// Return true if \p node is (or wraps in a trailing expression slot) an
   /// unresolved arrow-parameter cover node (e.g. `()`, `(...a)`, `(a,)`, or a
@@ -1224,27 +1268,51 @@ class JSParserImpl {
     }
     if (isAsync)
       speculativeColonTracker_->sawAsyncColon = true;
-    if (speculativeColonTracker_->colons.empty() ||
-        speculativeColonTracker_->colons.back() != colonPtr) {
-      speculativeColonTracker_->colons.push_back(colonPtr);
-    }
+    auto it = std::lower_bound(
+        speculativeColonTracker_->colons.begin(),
+        speculativeColonTracker_->colons.end(),
+        colonPtr);
+    if (it == speculativeColonTracker_->colons.end() || *it != colonPtr)
+      speculativeColonTracker_->colons.insert(it, colonPtr);
   }
 
-  /// Merge candidate `:` positions from a child tracker into \p dst.
+  /// Record a `:` consumed as an inner conditional separator into \p dst in
+  /// source order without altering `seenAny`/`firstWasAsync`/`sawAsyncColon`,
+  /// so an enclosing conditional or `case` can reserve that `:` if needed.
+  static void recordSpeculativeSeparatorColon(
+      SpeculativeColonTracker *dst,
+      const char *colonPtr) {
+    if (!dst || !colonPtr)
+      return;
+    auto it = std::lower_bound(
+        dst->separatorColons.begin(), dst->separatorColons.end(), colonPtr);
+    if (it == dst->separatorColons.end() || *it != colonPtr)
+      dst->separatorColons.insert(it, colonPtr);
+  }
+
+  /// Merge candidate `:` positions from a child tracker into \p dst in source
+  /// order.
   static void appendSpeculativeColons(
       SpeculativeColonTracker *dst,
       const SpeculativeColonTracker &src) {
-    if (!dst || !src.seenAny)
+    if (!dst || !src.hasCandidates())
       return;
-    if (!dst->seenAny) {
+    if (src.seenAny && !dst->seenAny) {
       dst->seenAny = true;
       dst->firstWasAsync = src.firstWasAsync;
     }
     if (src.sawAsyncColon)
       dst->sawAsyncColon = true;
     for (const char *c : src.colons) {
-      if (dst->colons.empty() || dst->colons.back() != c)
-        dst->colons.push_back(c);
+      auto it = std::lower_bound(dst->colons.begin(), dst->colons.end(), c);
+      if (it == dst->colons.end() || *it != c)
+        dst->colons.insert(it, c);
+    }
+    for (const char *c : src.separatorColons) {
+      auto it = std::lower_bound(
+          dst->separatorColons.begin(), dst->separatorColons.end(), c);
+      if (it == dst->separatorColons.end() || *it != c)
+        dst->separatorColons.insert(it, c);
     }
   }
 #endif
@@ -1255,21 +1323,28 @@ class JSParserImpl {
 
 #if HERMES_PARSE_FLOW || HERMES_PARSE_TS
   /// Pack a speculative probe key from its kind (bits 0..3), lexer buffer
-  /// pointer, and all parser context flags that can affect the probe's result
-  /// (bits 4..11, zero overlap).
-  std::pair<const char *, unsigned> makeSpeculativeProbeKey(
+  /// pointer, effective active excluded colon pointer, and all parser context
+  /// flags that can affect the probe's result (bits 4..15, zero overlap).
+  SpeculativeProbeKey makeSpeculativeProbeKey(
       SpeculativeProbeKind kind,
       const char *locPtr,
       Param param,
       CoverTypedParameters cover,
       AllowTypedArrowFunction allow) const {
+    const char *effExclude =
+        (noTypedArrowAtColon_ && locPtr <= noTypedArrowAtColon_)
+        ? noTypedArrowAtColon_
+        : nullptr;
+    bool effReserve = effExclude != nullptr && reserveOuterColon_;
     unsigned flags = static_cast<unsigned>(kind) |
         (param.has(ParamIn) ? (1u << 4) : 0u) | (paramYield_ ? (1u << 5) : 0u) |
         (paramAwait_ ? (1u << 6) : 0u) | (static_cast<unsigned>(cover) << 7) |
         (static_cast<unsigned>(allow) << 8) |
-        (isStrictMode() ? (1u << 10) : 0u) |
-        (noTypedArrowAtColon_ ? (1u << 11) : 0u);
-    return {locPtr, flags};
+        (isStrictMode() ? (1u << 10) : 0u) | (effReserve ? (1u << 11) : 0u) |
+        (inFlowCastParen_ ? (1u << 12) : 0u) |
+        ((colonExcludeDepth_ & 3u) << 13) |
+        (noTypedArrowAtColon_ ? (1u << 15) : 0u);
+    return {{locPtr, effExclude}, flags};
   }
 #endif
 
