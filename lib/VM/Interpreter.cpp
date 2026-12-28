@@ -3094,8 +3094,8 @@ tailCall:
       CASE(UIntSwitchImm) {
         if (LLVM_LIKELY(O1REG(UIntSwitchImm).isNumber())) {
           double numVal = O1REG(UIntSwitchImm).getNumber();
-          uint32_t uintVal = (uint32_t)numVal;
-          if (LLVM_LIKELY(numVal == uintVal) && // Only integers.
+          uint32_t uintVal;
+          if (LLVM_LIKELY(sh_tryfast_f64_to_u32(numVal, uintVal)) &&
               LLVM_LIKELY(
                   uintVal >= ip->iUIntSwitchImm.op4) && // Bounds checking.
               LLVM_LIKELY(
@@ -3108,8 +3108,8 @@ tailCall:
 
             // Read the offset from the table.
             // Must be signed to account for backwards branching.
-            const int32_t *loc =
-                (const int32_t *)tablestart + uintVal - ip->iUIntSwitchImm.op4;
+            const int32_t *loc = (const int32_t *)tablestart +
+                (uintVal - ip->iUIntSwitchImm.op4);
 
             ip = IPADD(*loc);
             DISPATCH;
