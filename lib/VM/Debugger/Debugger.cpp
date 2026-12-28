@@ -769,6 +769,14 @@ Debugger::getBreakpointLocation(CodeBlock *codeBlock, uint32_t offset) const {
   return getBreakpointLocation(codeBlock->getOffsetPtr(offset));
 }
 
+bool Debugger::hasBreakpoints(const CodeBlock *codeBlock) const {
+  for (const auto &entry : breakpointLocations_) {
+    if (codeBlock->contains(entry.first))
+      return true;
+  }
+  return false;
+}
+
 auto Debugger::installBreakpoint(CodeBlock *codeBlock, uint32_t offset)
     -> BreakpointLocation & {
   auto opcodes = codeBlock->getOpcodeArray();
@@ -780,6 +788,9 @@ auto Debugger::installBreakpoint(CodeBlock *codeBlock, uint32_t offset)
   if (location.count() == 0) {
     // count used to be 0, so patch this in now that the count > 0.
     codeBlock->installBreakpointAtOffset(offset);
+    // JIT code ignores breakpoints. Even if this one is gone before the JIT
+    // sees the function, the next one must work.
+    codeBlock->setDontJIT(true);
   }
   return location;
 }

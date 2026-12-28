@@ -281,6 +281,12 @@ class Debugger {
       CodeBlock *codeBlock,
       uint32_t offset) const;
 
+  /// \return true if a breakpoint may have overwritten an opcode in the
+  /// bytecode of \p codeBlock. It can have been set through another CodeBlock,
+  /// because CodeBlocks can share bytecode, e.g. if a script is evaluated
+  /// twice.
+  bool hasBreakpoints(const CodeBlock *codeBlock) const;
+
   void setDidPauseCallback(DidPauseCallback callback) {
     didPauseCallback_ = std::move(callback);
   }

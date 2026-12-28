@@ -1595,7 +1595,9 @@ class Runtime : public RuntimeBase, public HandleRootOwner {
   /// It is a bits flag with each bit reserved for different clients
   /// defined by AsyncBreakReasonBits.
   /// This may be manipulated from multiple threads.
-  std::atomic<uint8_t> asyncBreakRequestFlag_{0};
+  /// JIT code reads it too. It is 32 bits wide because an arm64 byte load
+  /// can't encode its offset.
+  std::atomic<uint32_t> asyncBreakRequestFlag_{0};
 
 #if defined(HERMES_ENABLE_DEBUGGER)
   /// \return zero if no debugger async pause was requested, the old nonzero
@@ -1650,7 +1652,7 @@ class Runtime : public RuntimeBase, public HandleRootOwner {
   uint8_t testAndClearAsyncBreakRequest(uint8_t reasonBits) {
     /// Note that while the triggerTimeoutAsyncBreak() function may be called
     /// from any thread, this one may only be called from within the Interpreter
-    /// loop.
+    /// loop or from JIT code.
     uint8_t flag = asyncBreakRequestFlag_.load(std::memory_order_relaxed);
     if (LLVM_LIKELY((flag & (uint8_t)reasonBits) == 0)) {
       // Fast path.
@@ -1663,6 +1665,13 @@ class Runtime : public RuntimeBase, public HandleRootOwner {
     return oldFlag;
   }
 
+  /// Request the interpreter loop to take an asynchronous break
+  /// at a convenient point.
+  void triggerAsyncBreak(AsyncBreakReasonBits reason) {
+    asyncBreakRequestFlag_.fetch_or((uint8_t)reason, std::memory_order_relaxed);
+  }
+
+ public:
   /// \return whether timeout async break was requested or not. Clear the
   /// timeout request bit afterward.
   bool testAndClearTimeoutAsyncBreakRequest() {
@@ -1672,12 +1681,6 @@ class Runtime : public RuntimeBase, public HandleRootOwner {
         | test_and_clear_wasm_host_timeout()
 #endif
         ;
-  }
-
-  /// Request the interpreter loop to take an asynchronous break
-  /// at a convenient point.
-  void triggerAsyncBreak(AsyncBreakReasonBits reason) {
-    asyncBreakRequestFlag_.fetch_or((uint8_t)reason, std::memory_order_relaxed);
   }
 
   /// Notify runtime execution has timeout.

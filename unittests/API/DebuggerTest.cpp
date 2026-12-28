@@ -8,9 +8,12 @@
 #ifdef HERMES_ENABLE_DEBUGGER
 
 #include <gtest/gtest.h>
+#include <hermes/CompileJS.h>
 #include <hermes/DebuggerAPI.h>
 #include <hermes/hermes.h>
+#include <chrono>
 #include <memory>
+#include <thread>
 
 #include "hermes/BCGen/HBC/BCProviderFromSrc.h"
 #include "hermes/BCGen/HBC/BytecodeStream.h"
@@ -28,6 +31,7 @@
 #include "hermes/VM/Callable.h"
 #include "hermes/VM/CodeBlock.h"
 #include "hermes/VM/Debugger/Debugger.h"
+#include "hermes/VM/JIT/JitFunctionData.h"
 #include "hermes/VM/JSObject.h"
 #include "hermes/VM/Runtime.h"
 #include "hermes/VM/RuntimeModule.h"
@@ -764,6 +768,251 @@ std::unique_ptr<HermesRuntime> makeDirectDebugRuntime(
 #endif
 
 } // namespace
+
+// JIT code doesn't support the debugger, so the JIT must not compile a function
+// that was compiled for debugging, even if it is forced to compile everything.
+struct DebuggerForceJITTest : public ::testing::Test {
+  std::unique_ptr<HermesRuntime> rt = makeHermesRuntime(
+      hermes::vm::RuntimeConfig::Builder()
+          .withEnableJIT(true)
+          .withForceJIT(true)
+          .build());
+};
+
+TEST_F(DebuggerForceJITTest, DebugCodeStaysInInterpreter) {
+  auto &debugger = rt->getDebugger();
+  std::vector<std::pair<PauseReason, uint32_t>> pauses;
+  CallbackEventObserver obs([&](Debugger &dbg) {
+    const auto &state = dbg.getProgramState();
+    PauseReason reason = state.getPauseReason();
+    pauses.emplace_back(
+        reason, state.getStackTrace().callFrameForIndex(0).location.line);
+    if (reason == PauseReason::AsyncTriggerExplicit) {
+      // Stop the infinite loop.
+      rt->asyncTriggerTimeout();
+    }
+    return reason == PauseReason::Breakpoint ? Command::step(StepMode::Into)
+                                             : Command::continueExecution();
+  });
+  debugger.setEventObserver(&obs);
+  using Pauses = decltype(pauses);
+
+  // The JIT compiles a function when it is called for the first time. All of
+  // these but `fresh` are called before the debugger gets involved.
+  rt->debugJavaScript(
+      R"(function callee(x) {
+  return x + 1;
+}
+function caller(x) {
+  return callee(x);
+}
+function fresh(x) {
+  return callee(x);
+}
+function statement(x) {
+  debugger;
+  return x;
+}
+function thrower(x) {
+  try {
+    if (x) throw x;
+  } catch (e) {
+    return e;
+  }
+}
+function loop(x) {
+  for (var i = x * 1e9; i > 0; --i) {}
+}
+caller(0);
+thrower(0);
+loop(0);
+statement(0);
+)",
+      "test.js",
+      {});
+  EXPECT_EQ((Pauses{{PauseReason::DebuggerStatement, 11}}), pauses);
+  pauses.clear();
+  auto call = [&](const char *name) {
+    return rt->global()
+        .getPropertyAsFunction(*rt, name)
+        .call(*rt, 1)
+        .asNumber();
+  };
+
+  // A breakpoint, and a step into another function from there. When `fresh` is
+  // called for the first time, its bytecode already contains the breakpoint.
+  for (auto [name, line] : {std::pair("caller", 5u), std::pair("fresh", 8u)}) {
+    SourceLocation loc;
+    loc.fileName = "test.js";
+    loc.line = line;
+    BreakpointID id = debugger.setBreakpoint(loc);
+    EXPECT_EQ(2, call(name));
+    EXPECT_EQ(
+        (Pauses{{PauseReason::Breakpoint, line}, {PauseReason::StepFinish, 2}}),
+        pauses);
+    debugger.deleteBreakpoint(id);
+    pauses.clear();
+  }
+
+  // A pause on a throw.
+  debugger.setPauseOnThrowMode(PauseOnThrowMode::All);
+  EXPECT_EQ(1, call("thrower"));
+  EXPECT_EQ((Pauses{{PauseReason::Exception, 16}}), pauses);
+  debugger.setPauseOnThrowMode(PauseOnThrowMode::None);
+  pauses.clear();
+
+  // A pause requested by another thread while a long loop without calls runs.
+  std::thread t([&debugger]() {
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    debugger.triggerAsyncPause(AsyncPauseKind::Explicit);
+  });
+  EXPECT_THROW(call("loop"), facebook::jsi::JSError);
+  t.join();
+  EXPECT_EQ((Pauses{{PauseReason::AsyncTriggerExplicit, 22}}), pauses);
+}
+
+/// Compile a script whose value is a function of `x` with one statement, which
+/// is on line 2 and returns \p expr. The bytecode has source locations, but not
+/// full debug info.
+static std::shared_ptr<const facebook::jsi::PreparedJavaScript> prepareFunction(
+    HermesRuntime &rt,
+    const std::string &expr) {
+  std::string bytecode;
+  EXPECT_TRUE(
+      hermes::compileJS(
+          "(function f(x) {\n  return " + expr + ";\n})",
+          "test.js",
+          bytecode,
+          /* optimize */ false,
+          /* emitAsyncBreakCheck */ false,
+          /* diagHandler */ nullptr));
+  return rt.prepareJavaScript(
+      std::make_shared<facebook::jsi::StringBuffer>(std::move(bytecode)),
+      "test.js");
+}
+
+// Two CodeBlocks for the same bytecode share its breakpoints, no matter which
+// of them a breakpoint was set through.
+TEST_F(DebuggerForceJITTest, BreakpointInSharedBytecode) {
+  uint32_t numPauses = 0;
+  CallbackEventObserver obs([&](Debugger &) {
+    ++numPauses;
+    return Command::continueExecution();
+  });
+  rt->getDebugger().setEventObserver(&obs);
+
+  auto script = prepareFunction(*rt, "x + 1");
+  auto evaluate = [&]() {
+    return rt->evaluatePreparedJavaScript(script).asObject(*rt).asFunction(*rt);
+  };
+  facebook::jsi::Function first = evaluate();
+  facebook::jsi::Function second = evaluate();
+
+  SourceLocation loc;
+  loc.fileName = "test.js";
+  loc.line = 2;
+  for (uint32_t i = 1; i <= 2; ++i) {
+    numPauses = 0;
+    BreakpointID id = rt->getDebugger().setBreakpoint(loc);
+    EXPECT_EQ(2, first.call(*rt, 1).asNumber());
+    EXPECT_EQ(1, numPauses);
+    EXPECT_EQ(2, second.call(*rt, 1).asNumber());
+    EXPECT_EQ(2, numPauses);
+    rt->getDebugger().deleteBreakpoint(id);
+    EXPECT_EQ(2, first.call(*rt, 1).asNumber());
+    EXPECT_EQ(2, second.call(*rt, 1).asNumber());
+    EXPECT_EQ(2, numPauses);
+  }
+}
+
+// The JIT compiles code without full debug info. But once a function has had a
+// breakpoint, it stays in the interpreter, so that later breakpoints work too.
+TEST_F(DebuggerForceJITTest, BreakpointWithoutFullDebugInfo) {
+  uint32_t numPauses = 0;
+  CallbackEventObserver obs([&](Debugger &) {
+    ++numPauses;
+    return Command::continueExecution();
+  });
+  auto &debugger = rt->getDebugger();
+  debugger.setEventObserver(&obs);
+
+  auto fn = rt->evaluatePreparedJavaScript(prepareFunction(*rt, "x + 1"))
+                .asObject(*rt)
+                .asFunction(*rt);
+  SourceLocation loc;
+  loc.fileName = "test.js";
+  loc.line = 2;
+  // The JIT never sees this breakpoint.
+  debugger.deleteBreakpoint(debugger.setBreakpoint(loc));
+  EXPECT_EQ(2, fn.call(*rt, 1).asNumber());
+  EXPECT_EQ(0, numPauses);
+
+  BreakpointID id = debugger.setBreakpoint(loc);
+  EXPECT_EQ(2, fn.call(*rt, 1).asNumber());
+  EXPECT_EQ(1, numPauses);
+  debugger.deleteBreakpoint(id);
+  EXPECT_EQ(2, fn.call(*rt, 1).asNumber());
+  EXPECT_EQ(1, numPauses);
+}
+
+#if HERMESVM_JIT
+/// \return the JIT metadata of the global function \p name of \p rt.
+static const hermes::vm::JitFunctionData *getJitData(
+    HermesRuntime &rt,
+    const char *name) {
+  using namespace hermes::vm;
+  auto &runtime = *static_cast<hermes::vm::Runtime *>(rt.getVMRuntimeUnsafe());
+  struct : public Locals {
+    PinnedValue<SymbolID> sym;
+  } lv;
+  LocalsRAII lraii{runtime, &lv};
+  lv.sym =
+      *runtime.getIdentifierTable().getSymbolID(runtime, createASCIIRef(name));
+  auto fn = JSObject::getNamed_RJS(runtime.getGlobal(), runtime, *lv.sym);
+  return vmcast<JSFunction>(fn->get())->getCodeBlock()->getJitData();
+}
+
+// A breakpoint is too late for a function that already has JIT code, but the
+// function must go on working when the JIT wants to compile it again.
+TEST_F(DebuggerForceJITTest, BreakpointBeforeRecompile) {
+  rt = makeHermesRuntime(
+      hermes::vm::RuntimeConfig::Builder()
+          .withEnableJIT(true)
+          .withForceJIT(true)
+          .withJITRecompileThreshold(1)
+          .build());
+  // Without AVX the x86-64 JIT is off.
+  if (!static_cast<hermes::vm::Runtime *>(rt->getVMRuntimeUnsafe())
+           ->getJITContext()
+           .isEnabled())
+    return;
+  auto fn = rt->evaluatePreparedJavaScript(prepareFunction(*rt, "x.a"))
+                .asObject(*rt)
+                .asFunction(*rt);
+  rt->global().setProperty(*rt, "fn", fn);
+  facebook::jsi::Object first(*rt);
+  first.setProperty(*rt, "a", 1);
+  EXPECT_EQ(1, fn.call(*rt, first).asNumber());
+  const hermes::vm::JitFunctionData *jitData = getJitData(*rt, "fn");
+  ASSERT_TRUE(jitData && jitData->current);
+  const uint32_t version = jitData->version;
+  EXPECT_NE(0, jitData->recompileBudget);
+
+  SourceLocation loc;
+  loc.fileName = "test.js";
+  loc.line = 2;
+  rt->getDebugger().setBreakpoint(loc);
+  // The first object with another hidden class makes the JIT compile the
+  // function again.
+  facebook::jsi::Object second(*rt);
+  second.setProperty(*rt, "b", 1);
+  second.setProperty(*rt, "a", 2);
+  EXPECT_EQ(2, fn.call(*rt, second).asNumber());
+  // It tried, and gave up.
+  EXPECT_EQ(0, jitData->recompileBudget);
+  EXPECT_EQ(version, jitData->version);
+}
+#endif // HERMESVM_JIT
 
 #ifdef HERMES_ENABLE_DIRECT_BCGEN
 

@@ -101,7 +101,9 @@ class JITContext::Compiler {
 
   enum class Error {
     NoError,
-    UnsupportedInst,
+    /// Not a failure: the function has to stay in the interpreter, because
+    /// the debugger may be used on it.
+    Debuggable,
     Other,
   };
   /// In case of error, the error reason is stored here.
@@ -111,8 +113,8 @@ class JITContext::Compiler {
 
   /// Scratch buffers owned by the compiler rather than by the frame that
   /// fills them. An emitter can abandon compilation with a longjmp back to
-  /// compileCodeBlock() -- on a genuine AsmJit error, or when a backend
-  /// under bring-up meets an instruction it does not implement yet -- which
+  /// compileCodeBlock() -- on a genuine AsmJit error, or because the function
+  /// has to stay in the interpreter for the debugger -- which
   /// skips the destructors of every local between here and there. Anything
   /// owning heap memory across an emitter call therefore has to live in this
   /// object, which the longjmp target destroys normally.
@@ -263,6 +265,16 @@ class JITContext::Compiler {
 JITCompiledFunctionPtr JITContext::compileImpl(
     Runtime &runtime,
     CodeBlock *codeBlock) {
+#ifdef HERMES_ENABLE_DEBUGGER
+  // A breakpoint overwrites the opcode of an instruction but not its operands,
+  // so bytecode with a breakpoint can't be decoded. The debugger already turned
+  // off the JIT for the CodeBlock that it set the breakpoint through, but this
+  // can be another one with the same bytecode, or a recompilation.
+  if (runtime.getDebugger().hasBreakpoints(codeBlock)) {
+    codeBlock->setDontJIT(true);
+    return nullptr;
+  }
+#endif
   Compiler compiler(runtime, *this, codeBlock);
   return compiler.compileCodeBlock();
 }
@@ -552,8 +564,8 @@ JITCompiledFunctionPtr JITContext::Compiler::compileCodeBlock() {
   } else {
     // We arrive here on error.
 
-    const char *errMsg = error_ == Error::UnsupportedInst
-        ? "unsupported instruction"
+    const char *errMsg = error_ == Error::Debuggable
+        ? "left to the interpreter for the debugger"
         : otherErrorMessage_.c_str();
     auto printError = [this, errMsg](llvh::raw_ostream &OS) {
       OS << "jit error: " << errMsg << '\n';
@@ -565,7 +577,7 @@ JITCompiledFunctionPtr JITContext::Compiler::compileCodeBlock() {
       }
     };
 
-    if (jc_.crashOnError_) {
+    if (jc_.crashOnError_ && error_ != Error::Debuggable) {
       printError(llvh::errs());
       hermes_fatal(errMsg);
     } else {
@@ -796,15 +808,20 @@ JITCompiledFunctionPtr JITContext::Compiler::compileCodeBlockImpl() {
   return codeBlock_->getJITCompiled();
 }
 
-#define EMIT_UNIMPLEMENTED(name)                                               \
-  inline void JITContext::Compiler::emit##name(const inst::name##Inst *inst) { \
-    error_ = Error::UnsupportedInst;                                           \
-    _sh_longjmp(errorJmpBuf_, 1);                                              \
-  }
-
-EMIT_UNIMPLEMENTED(AsyncBreakCheck)
-
-#undef EMIT_UNIMPLEMENTED
+inline void JITContext::Compiler::emitAsyncBreakCheck(
+    const inst::AsyncBreakCheckInst *inst) {
+#ifdef HERMES_ENABLE_DEBUGGER
+  // Every function compiled with full debug info contains this instruction,
+  // and JIT code supports nothing the debugger does: no breakpoints, stepping,
+  // `debugger` statements, pausing on a throw or on request. Leave such
+  // functions to the interpreter even if no debugger is attached, because one
+  // can be attached while they run.
+  error_ = Error::Debuggable;
+  _sh_longjmp(errorJmpBuf_, 1);
+#else
+  em_.asyncBreakCheck();
+#endif
+}
 
 inline void JITContext::Compiler::emitUnreachable(
     const inst::UnreachableInst *inst) {

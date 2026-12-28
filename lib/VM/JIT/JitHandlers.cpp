@@ -1358,6 +1358,17 @@ void _jit_throw_non_object_call(SHRuntime *shr) {
   _sh_throw_current(shr);
 }
 
+void _jit_async_break(SHRuntime *shr) {
+  Runtime &runtime = getRuntime(shr);
+  // JIT code can't resume after this: it has saved none of its registers.
+  if (LLVM_UNLIKELY(
+          !runtime.testAndClearTimeoutAsyncBreakRequest() ||
+          runtime.notifyTimeout() != ExecutionStatus::EXCEPTION)) {
+    hermes_fatal("jit: async break without an exception");
+  }
+  _sh_throw_current(shr);
+}
+
 SHLegacyValue _jit_call_builtin(
     SHRuntime *shr,
     SHLegacyValue *frame,

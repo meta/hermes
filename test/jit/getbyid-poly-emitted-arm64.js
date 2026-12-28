@@ -9,8 +9,8 @@
 // RUN: %hermes -fno-inline -Xjit -Xjit-threshold=2 -Xjit-crash-on-error -Xjit-recompile-threshold=16 %s | %FileCheck --check-prefix=OUT %s
 // REQUIRES: jit, jit-arch-arm64
 // UNSUPPORTED: handle_san
-// Debugger builds compile new Function bodies with an AsyncBreakCheck,
-// which the JIT does not implement.
+// Debugger builds compile new Function bodies with an AsyncBreakCheck, which
+// makes the JIT leave them to the interpreter.
 // UNSUPPORTED: debugger
 
 // arm64 emission of the polymorphic GetById tier: the recording call

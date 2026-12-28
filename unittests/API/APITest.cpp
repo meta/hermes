@@ -9,7 +9,10 @@
 #include <hermes/BCGen/HBC/BytecodeFileFormat.h>
 #include <hermes/CompileJS.h>
 #include <hermes/Public/JSOutOfMemoryError.h>
+#include <hermes/VM/Callable.h>
+#include <hermes/VM/CodeBlock.h>
 #include <hermes/VM/Profiler/SamplingProfilerDefs.h>
+#include <hermes/VM/Runtime.h>
 #include <hermes/VM/TimeLimitMonitor.h>
 #include <hermes/VM/VMExperiments.h>
 #include <hermes/VM/sh_config.h>
@@ -1326,6 +1329,103 @@ TEST(HermesWatchTimeLimitTest, WatchTimeLimit) {
     rt2 = nullptr;
     EXPECT_EQ(watchedRuntimes.size(), 2);
   }
+}
+
+/// \return true if the global function \p name of \p rt has JIT code.
+static bool hasJITCode(HermesRuntime &rt, const char *name) {
+  using namespace hermes::vm;
+  auto &runtime = *static_cast<hermes::vm::Runtime *>(rt.getVMRuntimeUnsafe());
+  struct : public Locals {
+    PinnedValue<SymbolID> sym;
+  } lv;
+  LocalsRAII lraii{runtime, &lv};
+  lv.sym =
+      *runtime.getIdentifierTable().getSymbolID(runtime, createASCIIRef(name));
+  auto fn = JSObject::getNamed_RJS(runtime.getGlobal(), runtime, *lv.sym);
+  return vmcast<JSFunction>(fn->get())->getCodeBlock()->getJITCompiled();
+}
+
+// The runtime adds async break checks to all code that it compiles from source
+// by default. The JIT compiles that code, and every kind of timeout stops it
+// without breaking the runtime.
+TEST(HermesWatchTimeLimitTest, ForceJIT) {
+  auto rt = makeHermesRuntime(
+      hermes::vm::RuntimeConfig::Builder()
+          .withEnableJIT(true)
+          .withForceJIT(true)
+          .build());
+  // JIT code doesn't support the debugger, so with the debugger all of the
+  // functions below stay in the interpreter.
+#ifdef HERMES_ENABLE_DEBUGGER
+  const bool expectJITCode = false;
+#else
+  const bool expectJITCode =
+      static_cast<hermes::vm::Runtime *>(rt->getVMRuntimeUnsafe())
+          ->getJITContext()
+          .isEnabled();
+#endif
+  rt->evaluateJavaScript(
+      std::make_unique<StringBuffer>(R"#(
+var handled = false;
+function loop() {
+  for (;;) {}
+}
+function recurse(n) {
+  return n === 0 ? 1 : recurse(n - 1) + recurse(n - 1);
+}
+function tryLoop() {
+  try {
+    for (;;) {}
+  } catch (e) {
+    handled = true;
+  } finally {
+    handled = true;
+  }
+}
+function sum(n) {
+  var res = 0;
+  for (var i = 1; i <= n; ++i)
+    res += i;
+  return res;
+}
+)#"),
+      "timeout.js");
+
+  auto call = [&rt](const char *name) {
+    return rt->global().getPropertyAsFunction(*rt, name).call(*rt, 100);
+  };
+  auto expectTimeout = [&](const char *name) {
+    try {
+      call(name);
+      ADD_FAILURE() << name << " returned";
+    } catch (const JSError &e) {
+      EXPECT_EQ("Javascript execution has timed out.", e.getMessage());
+      EXPECT_NE(std::string::npos, e.getStack().find(name)) << e.getStack();
+    }
+    EXPECT_EQ(5050, call("sum").asNumber());
+  };
+
+  for (const char *name : {"loop", "recurse", "tryLoop"}) {
+    // From the thread of the time limit monitor.
+    rt->watchTimeLimit(50);
+    expectTimeout(name);
+
+    // From any other thread.
+    std::thread t([&rt]() {
+      std::this_thread::sleep_for(std::chrono::milliseconds(50));
+      rt->asyncTriggerTimeout();
+    });
+    expectTimeout(name);
+    t.join();
+  }
+  EXPECT_FALSE(rt->global().getProperty(*rt, "handled").getBool());
+
+  // A limit that isn't reached.
+  rt->watchTimeLimit(1234567);
+  EXPECT_EQ(5050, call("sum").asNumber());
+
+  for (const char *name : {"loop", "recurse", "tryLoop", "sum"})
+    EXPECT_EQ(expectJITCode, hasJITCode(*rt, name)) << name;
 }
 
 #if HERMESVM_GCKIND == _HERMESVM_GCVALUE_HADES

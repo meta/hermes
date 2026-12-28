@@ -22,7 +22,8 @@
 // They carry -Xjit-crash-on-error because EVERY function in this file
 // compiles in every one of those four configurations (the CHECK/CHECK0
 // lines below enumerate them), so a decline here is a regression and must
-// abort rather than silently fall back to the interpreter. The two
+// abort rather than silently fall back to the interpreter. The eval'd
+// programs in a debugger build are the exception, see below. The two
 // -Xdump-jitcode=2 lines pin the compile status itself.
 //
 // LoadConstString is what unblocked `global` for the whole suite: a single
@@ -257,17 +258,14 @@ print(ck.dyn(), ck.dyn.name, computedKey(7)[7]());
 // CHECK0: JIT successfully compiled FunctionID 18, ''
 // CHECK0-NEXT: 7 dyn 7
 
-// The eval'd programs are compiled too -- each is its own module whose top
-// level is FunctionID 0, named 'eval'.
+// The eval'd programs are compiled too, except in a debugger build, which
+// leaves them to the interpreter. So their compile status isn't checked here,
+// but in test/jit/async-break-eval.js.
 print(evalIt("1 + 1"), evalIt("'e' + 'v'"));
 // CHECK: JIT successfully compiled FunctionID 13, 'evalIt'
-// CHECK: JIT successfully compiled FunctionID 0, 'eval'
-// CHECK: JIT successfully compiled FunctionID 0, 'eval'
-// CHECK-NEXT: 2 ev
+// CHECK: 2 ev
 // CHECK0: JIT successfully compiled FunctionID 13, 'evalIt'
-// CHECK0: JIT successfully compiled FunctionID 0, 'eval'
-// CHECK0: JIT successfully compiled FunctionID 0, 'eval'
-// CHECK0-NEXT: 2 ev
+// CHECK0: 2 ev
 
 print(dbg(41));
 // CHECK: JIT successfully compiled FunctionID 14, 'dbg'

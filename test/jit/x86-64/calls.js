@@ -50,9 +50,7 @@
 // GetBuiltinClosure is likewise not covered by a lit test: it is reachable
 // from plain JS through a direct `eval(...)` call, which landed in
 // milestone 5; checked by hand to compile and match. The async/iterator lowerings
-// that also produce it remain out of reach -- async through the permanent
-// AsyncBreakCheck decline, iterators through opcodes this file does not
-// build.
+// that also produce it are not built by this file.
 
 // Direct recursion. fib refers to itself through makeFib's environment, so
 // the self-call is a real call in compiled code rather than an inlined one.

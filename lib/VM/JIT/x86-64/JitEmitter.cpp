@@ -1065,6 +1065,26 @@ void Emitter::debugger() {
     a.int3();
 }
 
+void Emitter::asyncBreakCheck() {
+  comment("// AsyncBreakCheck");
+  asmjit::Label slowPathLab = newSlowPathLabel();
+
+  // JIT code never catches the timeout error, so unlike other throwing
+  // instructions this one doesn't sync the FRs even in a try region: nothing
+  // reads them after the slow path, which doesn't return.
+  a.cmp(x86::dword_ptr(xRuntime, RuntimeOffsets::asyncBreakRequestFlag), 0);
+  a.jne(slowPathLab);
+
+  slowPaths_.emplace_back(
+      slowPathLab, emittingIP, [](Emitter &em, SlowPath &sp) {
+        em.comment("// Slow path: AsyncBreakCheck");
+        em.a.bind(sp.slowPathLab);
+        em.a.mov(x86::rdi, xRuntime);
+        EMIT_RUNTIME_CALL(em, void (*)(SHRuntime *), _jit_async_break);
+        // Call does not return.
+      });
+}
+
 void Emitter::createRegExp(
     FR frRes,
     SHSymbolID patternID,

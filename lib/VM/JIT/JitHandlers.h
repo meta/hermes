@@ -179,6 +179,11 @@ void *_jit_find_catch_target(
 /// registers must already have been set up.
 [[noreturn]] void _jit_throw_non_object_call(SHRuntime *shr);
 
+/// Slow path of AsyncBreakCheck, called when an async break was requested:
+/// raise the timeout error. The debugger's requests never get here, because
+/// the JIT doesn't compile AsyncBreakCheck in debugger builds.
+[[noreturn]] void _jit_async_break(SHRuntime *shr);
+
 /// Calls the builtin with index \p builtinMethodID. The new frame is at the top
 /// of the stack. The arguments (excluding 'this') must be populated.
 SHLegacyValue _jit_call_builtin(

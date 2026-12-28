@@ -45,6 +45,15 @@ struct RuntimeOffsets {
   static constexpr uint32_t identifierTable =
       offsetof(Runtime, identifierTable_);
   static constexpr uint32_t shLocals = offsetof(Runtime, shLocals);
+  /// Runtime::asyncBreakRequestFlag_. Other threads set it, and JIT code tests
+  /// it with an ordinary load, which is a relaxed atomic load on both
+  /// architectures.
+  static constexpr uint32_t asyncBreakRequestFlag =
+      offsetof(Runtime, asyncBreakRequestFlag_);
+  static_assert(
+      sizeof(Runtime::asyncBreakRequestFlag_) == 4 &&
+          decltype(Runtime::asyncBreakRequestFlag_)::is_always_lock_free,
+      "JIT code loads the async break flags as one 32-bit value");
 
   using BuiltinsType = decltype(Runtime::builtins_);
   static constexpr uint32_t builtins = offsetof(Runtime, builtins_);

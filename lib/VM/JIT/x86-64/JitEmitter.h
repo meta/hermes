@@ -1150,6 +1150,7 @@ class Emitter {
   iteratorClose(FR frIteratorOrIdx, FR frSourceOrNext, bool ignoreExceptions);
 
   void debugger();
+  void asyncBreakCheck();
   void throwInst(FR frInput);
   void throwIfEmpty(FR frRes, FR frInput) {
     throwIfEmptyUndefinedImpl(frRes, frInput, true);

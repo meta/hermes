@@ -9,8 +9,8 @@
 // RUN: %hermes -fno-inline -Xjit -Xjit-threshold=2 -Xjit-crash-on-error -Xjit-recompile-threshold=16 -Xjit-max-recompiles=8 -Xjit-emit-counters %s 2>&1 | %FileCheck --check-prefix=CNT %s
 // RUN: %hermes -fno-inline -Xjit -Xjit-threshold=2 -Xjit-crash-on-error -Xjit-recompile-threshold=16 -Xjit-max-recompiles=8 -Xdump-jitcode=3 %s | %FileCheck --check-prefixes=DUMP,DUMP%jit_arch_prefix %s
 // REQUIRES: jit
-// Debugger builds compile new Function bodies with an AsyncBreakCheck,
-// which the JIT does not implement.
+// Debugger builds compile new Function bodies with an AsyncBreakCheck, which
+// makes the JIT leave them to the interpreter.
 // UNSUPPORTED: debugger
 
 // String.prototype's class gets a lazy JIT ID above 4095 that is not a

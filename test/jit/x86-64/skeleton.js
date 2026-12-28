@@ -11,8 +11,7 @@
 // The first functions the x86-64 backend compiled natively: prologue,
 // epilogue, the FR register file, and the LoadConst*/LoadParam/Mov/Ret
 // emitters. That was true when this file was the entire backend; as of
-// milestone 5 the backend reaches arm64's full opcode surface (only
-// AsyncBreakCheck stays permanently unsupported, in code shared with arm64),
+// milestone 5 the backend reaches arm64's full opcode surface,
 // so nothing here declines for lack of coverage any more. This file is kept
 // as a minimal regression check on the original emitters, with each
 // function's compile status still checked alongside its output.

@@ -62,11 +62,17 @@ JIT is disabled. `forceJIT` compiles everything on first call.
 
 Compilation failure paths:
 
-- Unsupported instruction or asmjit error: the compiler `longjmp`s out
-  (`_sh_longjmp` on `errorJmpBuf_`), sets `setDontJIT(true)` on the CodeBlock
-  and returns nullptr (or `hermes_fatal` if `crashOnError`). The only
-  currently-unsupported opcode is `AsyncBreakCheck` (plus anything new that
-  hasn't been implemented).
+- asmjit error, or an operand that a backend can't encode: the compiler
+  `longjmp`s out (`_sh_longjmp` on `errorJmpBuf_`), sets `setDontJIT(true)` on
+  the CodeBlock and returns nullptr (or `hermes_fatal` if `crashOnError`).
+- In a build with `HERMES_ENABLE_DEBUGGER` the JIT refuses two kinds of
+  functions on purpose, because JIT code has no support for the debugger, and
+  `crashOnError` ignores that. Functions with an `AsyncBreakCheck` take the same
+  exit as above: all code compiled with full debug info contains one, and in
+  these builds that includes what `eval` and JSI runtimes compile from source.
+  Functions that have had a breakpoint are the other kind. While a breakpoint is
+  set, the bytecode can't be decoded, since it overwrites an opcode. Neither
+  rule removes JIT code that a function already has.
 - Memory limit (default 32 MB of emitted code): compilation succeeds or is
   discarded, and the JIT disables itself globally (`enabled_ = false`).
 
@@ -308,12 +314,13 @@ different purposes:
   resumes with those temps live; the catch handler begins a new basic block,
   which re-normalizes temp state via `newBasicBlock`.
 
-That rule accounts for all three shapes in the emitter:
+That rule accounts for all four shapes in the emitter:
 
 | Emitter | Shape | Why |
 |---|---|---|
 | `throwIfThisInitialized`, `fastArrayLoad` (`#else` arm) | in-try sync, no free | only call is a non-returning throw, out of line |
 | `throwInst` | in-try sync, unconditional free | emits its `_sh_throw` call inline |
+| `asyncBreakCheck` | no sync, no free | same as the first row, and `_jit_find_catch_target` skips the handlers for the timeout error, so none reads the frame |
 | `fastArrayLoad` (`HERMESVM_COMPRESSED_POINTERS` / `HERMESVM_BOXED_DOUBLES` arm) | unconditional sync + free, no `isInTry()` | emits an unconditional `_sh_fastarray_load` call |
 
 `throwIfEmpty` also does both; there the free is plausibly for allocation
@@ -1650,15 +1657,11 @@ against any of the three.
 **Milestone 5 status: the backend reaches arm64's full opcode surface.**
 `JitEmitter-stubs.cpp` -- the file that once held every emitter that
 declined outright -- is gone; there is no x86-64-specific "unsupported
-opcode" list left to enumerate. The one permanent decline is
-`AsyncBreakCheck`, and it is not an x86-64 gap at all: `EMIT_UNIMPLEMENTED
-(AsyncBreakCheck)` lives in the architecture-independent driver
-(`JitCompiler.cpp`) and declines identically on both backends. Everything
-else -- exceptions/try/catch/finally with the per-function catch table,
-switches (dense uint jump table and string), iterators/for-of, arguments
-(reified and not), for-in, strings (AddS, AddEmptyString, LoadConstString,
-LoadConstBigInt), typeof/typeOfIs/jmpBuiltinIs, direct eval -- compiles,
-in all three heap-value modes.
+opcode" list left to enumerate. Everything -- exceptions/try/catch/finally
+with the per-function catch table, switches (dense uint jump table and
+string), iterators/for-of, arguments (reified and not), for-in, strings (AddS,
+AddEmptyString, LoadConstString, LoadConstBigInt), typeof/typeOfIs/
+jmpBuiltinIs, direct eval -- compiles, in all three heap-value modes.
 
 The headline gate is `test/jit/x86-64/stress.js`, a standing lit copy of
 `aarch64/jit-stress.js` (the differential soak test the plan requires):
