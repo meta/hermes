@@ -174,6 +174,25 @@ return 1;
   });
 });
 
+test('Module declarations can be named like restricted globals', () => {
+  for (const source of [
+    'const Infinity = 1;',
+    'let NaN;',
+    'class undefined {}',
+    `import {Infinity} from 'icons';`,
+  ]) {
+    expect(parse(source, {sourceType: 'module'})).toMatchObject({
+      type: 'Program',
+      sourceType: 'module',
+    });
+  }
+
+  // Other duplicate declarations are still errors
+  expect(() => parse('const Infinity = 1; let Infinity;')).toThrow(
+    /Identifier 'Infinity' is already declared/,
+  );
+});
+
 test('Allow return outside function', () => {
   expect(() => parse('return 1')).toThrow(
     new SyntaxError(

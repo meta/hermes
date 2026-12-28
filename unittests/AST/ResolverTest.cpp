@@ -301,6 +301,35 @@ TEST(ResolverTest, SourceVisibilityTest) {
   }
 }
 
+/// In CommonJS mode, as hermes-parser resolves every program, lexical
+/// declarations may be named like restricted globals.
+TEST(ResolverTest, RestrictedGlobalNameInCJSModeTest) {
+  Context ctx;
+  ctx.setUseCJSModules(true);
+  sema::SemContext semCtx(ctx);
+  DiagContext diag(ctx);
+  JSParser parser(ctx, "let Infinity; const NaN = 1; class undefined {}");
+  auto parsed = parser.parse();
+  ASSERT_TRUE(parsed.hasValue());
+
+  EXPECT_TRUE(sema::resolveASTForParser(ctx, semCtx, *parsed));
+  EXPECT_EQ(0, diag.getErrCount());
+}
+
+/// In a script, a lexical declaration named like a restricted global is an
+/// error.
+TEST(ResolverTest, RestrictedGlobalNameInScriptTest) {
+  Context ctx;
+  sema::SemContext semCtx(ctx);
+  DiagContext diag(ctx);
+  JSParser parser(ctx, "let Infinity;");
+  auto parsed = parser.parse();
+  ASSERT_TRUE(parsed.hasValue());
+
+  EXPECT_FALSE(sema::resolveASTForParser(ctx, semCtx, *parsed));
+  EXPECT_EQ(1, diag.getErrCount());
+}
+
 #ifdef HERMES_ENABLE_DIRECT_BCGEN
 
 /// Find a Decl by name in \p scope, or nullptr if absent.
