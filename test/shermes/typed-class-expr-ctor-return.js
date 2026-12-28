@@ -5,18 +5,16 @@
  * LICENSE file in the root directory of this source tree.
  */
 
-// RUN: %shermes -typed -O0 -verify-ir -Xdump-functions=L,M,C -dump-ir %s | %FileCheck --match-full-lines --check-prefix=IR %s
-// RUN: %shermes -typed -O -verify-ir -Xdump-functions=L,M,C -dump-ir %s | %FileCheck --match-full-lines --check-prefix=IR %s
+// RUN: %shermes -typed -O0 -verify-ir -Xdump-functions='L,L 1#,C' -dump-ir %s | %FileCheck --match-full-lines --check-prefix=IR %s
+// RUN: %shermes -typed -O -verify-ir -Xdump-functions='L,L 1#,C' -dump-ir %s | %FileCheck --match-full-lines --check-prefix=IR %s
 // RUN: %shermes -typed -O0 -verify-ir -exec %s | %FileCheck --match-full-lines %s
 // RUN: %shermes -typed -O -verify-ir -exec %s | %FileCheck --match-full-lines %s
 // RUN: %hermes -typed -O0 -verify-ir %s | %FileCheck --match-full-lines %s
 // RUN: %hermes -typed -O -verify-ir %s | %FileCheck --match-full-lines %s
 
-// A constructor compiled by the legacy class lowering returns the object it
-// constructs, so its signature returns object, even though Flow types every
-// constructor as returning void. With a signature returning undefined,
-// TypeInference marked it noReturn and every known-target `new` of it ended
-// in unreachable code at -O.
+// The constructor of a typed class expression returns undefined, and the
+// function that is the value of the class returns the instance. The code after a
+// `new` of either one must not become unreachable at -O.
 
 const L: any = class {
   constructor() {
@@ -65,9 +63,8 @@ function many(): void {
 }
 many();
 
-// A typed class declared in a method of a class expression inherits the
-// legacy class context, so the legacy class lowering compiles its
-// constructor too (dz 01a1d499).
+// A typed class declared in a method of a class expression has nothing to do
+// with the class expression.
 const N: any = class {
   m(): void {
     class C {
@@ -81,9 +78,9 @@ const N: any = class {
 };
 new N().m();
 
-// IR-LABEL: base constructor L(): object [typed]
-// IR-LABEL: base constructor M(): object [typed]
-// IR-LABEL: base constructor C(): object [typed]
+// IR-LABEL: base constructor L(): undefined [{{.*}}typed]
+// IR-LABEL: base constructor "L 1#"(): classInstance(){{.*}}
+// IR-LABEL: base constructor C(): undefined [{{.*}}typed]
 
 // CHECK: after new
 // CHECK-NEXT: ctor

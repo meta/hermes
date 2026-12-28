@@ -208,6 +208,15 @@ void analyzeCreateCallable(BaseCreateCallableInst *create) {
           }
           registerCallsite(call, create, isAlwaysClosure, callScope);
         }
+        // The result of functionToClass is a closure with the code and the
+        // scope of its first argument.
+        if (auto *builtin = llvh::dyn_cast<CallBuiltinInst>(call); builtin &&
+            builtin->getBuiltinIndex() ==
+                BuiltinMethod::HermesBuiltin_functionToClass &&
+            builtin->getArgument(1) == closureInst) {
+          worklist.push_back(
+              {builtin, isAlwaysClosure, knownScope, knownVarScope});
+        }
         continue;
       }
 

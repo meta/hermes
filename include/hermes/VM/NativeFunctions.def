@@ -162,6 +162,7 @@ NATIVE_FUNCTION(hermesBuiltinFastArraySlice)
 NATIVE_FUNCTION(hermesBuiltinObjectKeys)
 NATIVE_FUNCTION(hermesBuiltinObjectValues)
 NATIVE_FUNCTION(hermesBuiltinObjectEntries)
+NATIVE_FUNCTION(hermesBuiltinFunctionToClass)
 
 NATIVE_FUNCTION(hermesInternalGetCallStack)
 NATIVE_FUNCTION(hermesInternalDetachArrayBuffer)

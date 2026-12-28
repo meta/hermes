@@ -10,10 +10,9 @@
 // RUN: %shermes -typed -O -verify-ir -exec %s | %FileCheck --match-full-lines %s
 // RUN: %hermes -typed -O -verify-ir %s | %FileCheck --match-full-lines %s
 
-// A class expression in a typed file without an explicit constructor is
-// lowered as a legacy class, whose implicit constructor has untyped code. Its
-// CreateClassInst is typed classConstructor(C) all the same, from the class
-// expression's Flow type, at -O0 and through TypeInference at -O.
+// The value of a class expression in a typed file is typed classConstructor(C),
+// from the class expression's Flow type, at -O0 and through TypeInference at -O,
+// also if the class has no explicit constructor.
 
 function main(): void {
   'noinline';
@@ -27,6 +26,6 @@ function main(): void {
 main();
 
 // IR-LABEL:function main(): undefined {{.*}}
-// IR:  %{{[0-9]+}} = CreateClassInst (:classConstructor()) {{.*}}, %L(): functionCode(untyped), {{.*}}
+// IR:  %{{[0-9]+}} = CreateFunctionInst (:classConstructor()) {{.*}}, %"L 1#"(): functionCode(untyped)
 
 // CHECK: 7

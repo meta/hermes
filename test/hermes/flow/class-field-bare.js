@@ -196,10 +196,13 @@ print('class expression');
 // CHECK-LABEL: class expression
 const E: any = class {
   x;
+  set(v: any): void {
+    this.x = v;
+  }
 };
 const e: any = new E();
 print(e.x);
 // CHECK-NEXT: undefined
-e.x = 8;
+e.set(8);
 print(e.x);
 // CHECK-NEXT: 8

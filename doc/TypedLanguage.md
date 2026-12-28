@@ -203,6 +203,24 @@ class B extends A {
 B.x = 4; // ERROR
 ```
 
+Class expressions are typed classes too, without static members, private fields and methods, final methods, accessors and type parameters. Their values are often used as `any`:
+```
+const L: any = class {
+  x: number = 1;
+  getX(): number { return this.x; }
+  setX(x: number): void { this.x = x; }
+};
+const o: any = new L();
+print(o.x, o.getX(), o instanceof L); // OK
+o.setX(2); // OK
+o.x = 2; // TypeError
+```
+* The instances and the prototype of a class expression are frozen to untyped code, like all typed objects: untyped code cannot add, delete or write their properties. In strict mode this throws a TypeError. As with any frozen object, it applies to an assignment to an object that inherits such a property too. The methods of the class can write its fields.
+* An untyped class can extend a class expression. In its class body it can add and override methods, but calls through the type of the class expression, like `this.getX()` in its methods, do not call the overrides. It cannot have public fields, or write to those it inherits. The prototype of its instances is an internal object that inherits from the `prototype` of the untyped class.
+* Typed code can construct and extend a class expression only in the function that evaluates it, and in functions nested in that one. Elsewhere, construct it through `any`.
+* A class expression can extend a variable. If the variable does not hold the class that it has by its type, but a subclass of that one, or if that class was evaluated again in the meantime (in a loop), this throws a TypeError. The same check is made for a class declaration that extends a variable, if the class in the type of the variable is a class expression.
+* If a class expression is evaluated several times in one call of a function, for instance in a loop, every evaluation makes a class, but the typed code of all of them uses the methods of the last one, just as closures share the variables of the function.
+
 ### Optional Types
 
 The `?` indicates that a type may also be either `null` or `void`:

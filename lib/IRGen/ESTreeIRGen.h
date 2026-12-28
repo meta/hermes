@@ -86,11 +86,14 @@ struct CapturedState {
 // conveying info about the current typed class, for use in compiling
 // constructors and related implicit methods.
 struct TypedClassContext {
-  /// The declaration node of the innermost typed class we are compiliing.
-  ESTree::ClassDeclarationNode *node = nullptr;
+  /// The node of the innermost typed class we are compiliing.
+  ESTree::ClassLikeNode *node = nullptr;
 
   /// The type of the innermost typed class we are compiliing.
   flow::ClassType *type = nullptr;
+
+  /// The name of that class. It can be the empty string for a class expression.
+  Identifier name{};
 };
 
 /// Holds class state.
@@ -603,9 +606,65 @@ class ESTreeIRGen {
     /// The variable containing the ".prototype" object, used as the vtable.
     Variable *homeObjectVar;
 
-    ClassConstructorInfo(Function *constructorFunc, Variable *homeObjectVar)
-        : constructorFunc(constructorFunc), homeObjectVar(homeObjectVar) {}
+    /// The variable containing the closure of constructorFunc. For a class
+    /// declaration, it is the variable of its name.
+    Variable *constructorVar;
+
+    /// The variable containing the closure of the constructor of the superclass
+    /// for super() calls. Null if there is no superclass, or if both classes
+    /// are declarations, which evaluate the superclass expression again.
+    Variable *superConstructorVar;
+
+    /// Whether the class is an expression. Then its value is not the closure of
+    /// constructorFunc, but that of another function (see
+    /// ClassExpressionFactory).
+    bool isExpression;
+
+    /// Whether the constructor, or the one that an implicit constructor passes
+    /// its arguments to, reads 'arguments'.
+    bool readsArguments;
+
+    ClassConstructorInfo(
+        Function *constructorFunc,
+        Variable *homeObjectVar,
+        Variable *constructorVar,
+        Variable *superConstructorVar,
+        bool isExpression,
+        bool readsArguments)
+        : constructorFunc(constructorFunc),
+          homeObjectVar(homeObjectVar),
+          constructorVar(constructorVar),
+          superConstructorVar(superConstructorVar),
+          isExpression(isExpression),
+          readsArguments(readsArguments) {}
   };
+
+  /// The function that the value of a typed class expression runs.
+  ///
+  /// The constructor of a typed class takes an instance that its caller
+  /// allocated with the layout of the class. Typed code does that, but the
+  /// value of a class expression is mostly used through 'any', where 'new'
+  /// passes no such instance. So the value does not run the constructor, but
+  /// this function. It allocates the instance, passes it to the constructor
+  /// with its arguments, and returns it.
+  struct ClassExpressionFactory {
+    Function *function;
+
+    /// The variable containing the home object of the class.
+    Variable *homeObjectVar;
+    /// The variable containing the closure of the constructor.
+    Variable *constructorVar;
+
+    /// The variable containing the last new.target.prototype that was not the
+    /// home object, and the variable containing the parent that the factory
+    /// made for its instances. Both contain the home object at first.
+    Variable *foreignPrototypeVar;
+    Variable *foreignParentVar;
+  };
+
+  /// Map from the type of a class expression to its factory.
+  llvh::DenseMap<flow::ClassType *, ClassExpressionFactory>
+      classExpressionFactories_{};
 
   /// Map from a class type to IR information about the class.
   llvh::DenseMap<flow::ClassType *, ClassConstructorInfo> classConstructors_{};
@@ -815,6 +874,72 @@ class ESTreeIRGen {
 
   void genClassDeclaration(ESTree::ClassDeclarationNode *node);
 
+  /// Generate IR for a class expression, typed or legacy.
+  Value *genClassExpression(
+      ESTree::ClassExpressionNode *node,
+      Identifier nameHint);
+
+  /// Generate IR for the typed class \p node of type \p classType.
+  /// \param className the name of the class.
+  /// \param decl the declaration to store the class value in, null for a class
+  ///   expression without a name.
+  /// \return the class value.
+  Value *genTypedClassLike(
+      ESTree::ClassLikeNode *node,
+      flow::ClassType *classType,
+      Identifier className,
+      sema::Decl *decl);
+
+  /// Generate the factory of the class expression of the current typed class
+  /// context, or find it if the expression was compiled before.
+  /// \param constructor the function of its constructor.
+  ClassExpressionFactory getClassExpressionFactory(Function *constructor);
+
+  /// Emit a check that \p superClass, the value of a variable that a class
+  /// extends, is the class \p superInfo that it has in its type. The value can
+  /// be a subclass of that one, whose constructor cannot initialize an instance
+  /// of the class, or an older evaluation of \p superInfo.
+  void emitSuperClassCheck(
+      Value *superClass,
+      const ClassConstructorInfo &superInfo);
+
+  /// Create a hidden Variable of \p type for the current typed class context in
+  /// the current scope. Its name is that of the class and \p suffix.
+  Variable *createTypedClassVar(llvh::StringRef suffix, Type type);
+
+  /// \return the ClassConstructorInfo::readsArguments of the current typed
+  ///   class.
+  bool typedConstructorReadsArguments();
+
+  /// \return the type of the constructor that defines the parameters of
+  /// the constructor of \p classType: its explicit constructor, or that of its
+  /// nearest ancestor that has one. Null if there is none.
+  static flow::TypedFunctionType *nearestConstructorType(
+      flow::ClassType *classType);
+
+  /// Declare in \p func, which forwards its arguments, the parameters
+  /// \p ctorType takes, none if it is null, and append their values to
+  /// \p args.
+  /// \return true if \p ctorType has a rest parameter, so \p args does not
+  ///   have all arguments.
+  bool declareForwardedParams(
+      Function *func,
+      flow::TypedFunctionType *ctorType,
+      CallInst::ArgumentList &args);
+
+  /// Call the constructor \p callee and forward the arguments of the current
+  /// function to it.
+  /// \param target the function of \p callee if known, or the empty sentinel.
+  /// \param args the arguments, unless \p forwardAll is set. Then exactly the
+  ///   arguments of the current function are passed.
+  void emitForwardingConstructorCall(
+      Value *callee,
+      Value *target,
+      Value *newTarget,
+      Value *thisVal,
+      const CallInst::ArgumentList &args,
+      bool forwardAll);
+
   // Assumes that the class of the current class context has no
   // explicit constructor.  The \p consName argument is the
   // constructor name for that class.  If the class has a superclass,
@@ -911,16 +1036,37 @@ class ESTreeIRGen {
       const Identifier &className,
       ESTree::Node *superClassNode);
 
+  /// Allocate an instance of the typed class \p classType, which is a fast
+  /// array if the class derives from Array.
+  /// \param homeObject the home object of the class.
+  Value *emitTypedInstanceAllocation(
+      flow::ClassType *classType,
+      Value *homeObject);
+
+  /// \return true if constructing an instance of \p classType must call its
+  ///   constructor: it is explicit, performs field initializations or has a
+  ///   super class to forward to.
+  bool needsTypedConstructorCall(flow::ClassType *classType) const {
+    return classType->getConstructorType() || classType->getSuperClass() ||
+        classFieldInitInfo_.count(classType);
+  }
+
   /// Emit code to allocate an empty instance or home object of the specified
   /// class and return it.
   /// \param parent the parent object of the newly allocated class, nullptr to
   /// default to the Object prototype.
   /// \param propertiesEnumerable whether properties are enumerable. Set to
   ///   false for home objects (class prototypes with methods).
+  /// \param ofClassExpression whether this is the home object of a class
+  ///   expression. Untyped code uses it, so like in an untyped class the
+  ///   methods that the class declares cannot be constructed, and it has a
+  ///   property 'constructor', after the slots of its layout. The caller must
+  ///   set that one to the class value.
   Value *emitTypedClassAllocation(
       flow::ClassType *classType,
       Value *parent,
-      bool propertiesEnumerable);
+      bool propertiesEnumerable,
+      bool ofClassExpression = false);
 
   /// Return the default init value for the specified type.
   Value *getDefaultInitValue(flow::Type *type);
@@ -1295,6 +1441,24 @@ class ESTreeIRGen {
   ///   genClassDeclaration stored it in.
   Value *emitLoadTypedHomeObject(flow::ClassType *classInfo);
 
+  /// \return the information about the typed class \p classType, valid until
+  ///   the next typed class is compiled, or null after reporting an error at
+  ///   \p node, if the class was not compiled yet or, if \p checkScope is set
+  ///   or the class is an expression, if its variables are out of reach. They
+  ///   can be, because type inference can carry the type of a class out of the
+  ///   function that defines it.
+  /// \param what what \p node does with the class, for the error.
+  const ClassConstructorInfo *findClassConstructor(
+      flow::ClassType *classType,
+      ESTree::Node *node,
+      llvh::StringRef what,
+      bool checkScope);
+
+  /// Load the closure of the constructor of the superclass of the current typed
+  /// class context, for a super() call.
+  /// \param superClassNode the superclass expression.
+  Value *emitLoadTypedSuperConstructor(ESTree::Node *superClassNode);
+
   /// \return an instruction that is the currently visible scope described by
   /// \p targetVarScope, emitting a ResolveScopeInst if necessary.
   Instruction *emitResolveScopeInstIfNeeded(VariableScope *targetVarScope);
@@ -1504,9 +1668,7 @@ class ESTreeIRGen {
   /// CreateFunctionInst of \p F is created. If \p F is the inner function of
   /// a generator or async function, its signature instead has the same
   /// `this`, parameters and rest, returns any, and is neither async nor a
-  /// generator; LowerGeneratorFunction replaces it. If \p F is a constructor
-  /// compiled in a legacy class context, its signature returns object, the
-  /// object its code returns.
+  /// generator; LowerGeneratorFunction replaces it.
   void setFunctionTypeFromFlow(
       Function *F,
       ESTree::FunctionLikeNode *functionNode);

@@ -1133,6 +1133,21 @@ class InstSimplifyImpl {
     return nullptr;
   }
 
+  Value *simplifyLoadProperty(LoadPropertyInst *load) {
+    // The property 'prototype' of the result of functionToClass is read-only,
+    // so its value is the second argument.
+    auto *builtin = llvh::dyn_cast<CallBuiltinInst>(load->getObject());
+    auto *name = llvh::dyn_cast<LiteralString>(load->getProperty());
+    if (builtin && name &&
+        builtin->getBuiltinIndex() ==
+            BuiltinMethod::HermesBuiltin_functionToClass &&
+        name->getValue().getUnderlyingPointer() ==
+            builder_.getModule()->getContext().keywords().identPrototype) {
+      return builtin->getArgument(2);
+    }
+    return nullptr;
+  }
+
   OptValue<Value *> simplifyCreateThisInst(CreateThisInst *CTI) {
     auto *F = llvh::dyn_cast<Function>(CTI->getFunctionCode());
     if (!F)
@@ -1219,6 +1234,8 @@ class InstSimplifyImpl {
         return simplifyTypeOf(cast<TypeOfInst>(I));
       case ValueKind::TypeOfIsInstKind:
         return simplifyTypeOfIs(cast<TypeOfIsInst>(I));
+      case ValueKind::LoadPropertyInstKind:
+        return simplifyLoadProperty(cast<LoadPropertyInst>(I));
       case ValueKind::CreateThisInstKind:
         return simplifyCreateThisInst(cast<CreateThisInst>(I));
 

@@ -264,20 +264,6 @@ void ESTreeIRGen::setFunctionTypeFromFlow(
         Type::createAnyType(),
         /* isAsync */ false,
         /* isGenerator */ false);
-  } else if (
-      curFunction()->hasLegacyClassContext() &&
-      functionNode->getSemInfo()->constructorKind !=
-          sema::FunctionInfo::ConstructorKind::None) {
-    // The function inherits the legacy class context, so the legacy class
-    // lowering compiles it as a constructor that returns the object it
-    // constructs (emitFunctionEpilogue, genReturnStatement). A constructor is
-    // never async or a generator.
-    sig = replaceFunctionReturn(
-        tc,
-        sig,
-        Type::createObject(),
-        /* isAsync */ false,
-        /* isGenerator */ false);
   }
   setFunctionSignature(F, sig);
 }
@@ -1317,11 +1303,10 @@ void ESTreeIRGen::emitFunctionEpilogue(Value *returnValue) {
 llvh::Optional<Type> ESTreeIRGen::typedClassMethodThisType(
     ESTree::FunctionLikeNode *funcNode) {
   const TypedClassContext &typedClassContext = curFunction()->typedClassContext;
-  ESTree::ClassDeclarationNode *classNode = typedClassContext.node;
+  ESTree::ClassLikeNode *classNode = typedClassContext.node;
   if (!funcNode || !classNode)
     return llvh::None;
-  for (ESTree::Node &member :
-       llvh::cast<ESTree::ClassBodyNode>(classNode->_body)->_body) {
+  for (ESTree::Node &member : ESTree::getClassBody(classNode)->_body) {
     auto *method = llvh::dyn_cast<ESTree::MethodDefinitionNode>(&member);
     if (!method || method->_value != funcNode)
       continue;
@@ -1339,8 +1324,7 @@ void ESTreeIRGen::markTypedClassConstructor(
   if (kind != Function::DefinitionKind::ES6BaseConstructor &&
       kind != Function::DefinitionKind::ES6DerivedConstructor)
     return;
-  ESTree::ClassDeclarationNode *classNode =
-      curFunction()->typedClassContext.node;
+  ESTree::ClassLikeNode *classNode = curFunction()->typedClassContext.node;
   if (!classNode)
     return;
   ESTree::MethodDefinitionNode *ctor = semCtx_.getConstructor(classNode);
@@ -1349,11 +1333,11 @@ void ESTreeIRGen::markTypedClassConstructor(
 }
 
 Type ESTreeIRGen::typedClassConstructorType() {
-  ESTree::ClassDeclarationNode *classNode =
-      curFunction()->typedClassContext.node;
+  ESTree::ClassLikeNode *classNode = curFunction()->typedClassContext.node;
   assert(classNode && "no typed class context");
-  sema::Decl *classDecl =
-      getIDDecl(llvh::cast<ESTree::IdentifierNode>(classNode->_id));
+  if (llvh::isa<ESTree::ClassExpressionNode>(classNode))
+    return flowTypeToIRType(flowContext_.findNodeType(classNode));
+  sema::Decl *classDecl = getIDDecl(ESTree::getClassID(classNode));
   return flowTypeToIRType(flowContext_.findDeclType(classDecl));
 }
 
@@ -1361,7 +1345,7 @@ Function *ESTreeIRGen::genFieldInitFunction(
     bool staticElements,
     Type thisType) {
   const auto &typedClassContext = curFunction()->typedClassContext;
-  ESTree::ClassDeclarationNode *classNode = typedClassContext.node;
+  ESTree::ClassLikeNode *classNode = typedClassContext.node;
   auto *classDecoration =
       ESTree::getDecoration<ESTree::ClassLikeDecoration>(classNode);
   sema::FunctionInfo *initFuncInfo = staticElements
@@ -1382,9 +1366,7 @@ Function *ESTreeIRGen::genFieldInitFunction(
       ? "<static_elements_initializer:"
       : "<instance_members_initializer:";
   auto initFunc = llvh::cast<Function>(Builder.createFunction(
-      (llvh::Twine(namePrefix) + typedClassContext.type->getClassName().str() +
-       ">")
-          .str(),
+      (llvh::Twine(namePrefix) + typedClassContext.name.str() + ">").str(),
       Function::DefinitionKind::ES5Function,
       true /*strictMode*/));
   setFunctionSignature(
@@ -1422,8 +1404,7 @@ Function *ESTreeIRGen::genFieldInitFunction(
         DoEmitDeclarations::No,
         parentScope);
 
-    auto *classBody =
-        llvh::cast<ESTree::ClassBodyNode>(typedClassContext.node->_body);
+    auto *classBody = ESTree::getClassBody(typedClassContext.node);
     for (ESTree::Node &it : classBody->_body) {
       ESTree::Node *key;
       ESTree::Node *init;
@@ -1449,11 +1430,16 @@ Function *ESTreeIRGen::genFieldInitFunction(
       if (isStatic != staticElements || !init)
         continue;
 
+      // An anonymous function or class gets the name of the field.
+      // TODO: In class declarations too.
+      Identifier nameHint{};
+      if (llvh::isa<ESTree::ClassExpressionNode>(typedClassContext.node))
+        nameHint = getNameFieldFromID(key);
       // The property's Flow type is the field's declared type, which bounds
       // the stored value like the type of a member expression does in
       // emitMemberStore.
       Value *value = narrowToFlowType(
-          genExpression(init), flowContext_.findNodeType(&it), &it);
+          genExpression(init, nameHint), flowContext_.findNodeType(&it), &it);
       if (staticElements) {
         auto *id = llvh::cast<ESTree::IdentifierNode>(key);
         sema::Decl *decl = semCtx_.getExpressionDecl(id);
@@ -1494,8 +1480,8 @@ void ESTreeIRGen::emitCreateTypedFieldInitFunction() {
   if (!classInfo.fieldInitFunctionVar) {
     classInfo.fieldInitFunctionVar = Builder.createVariable(
         curFunction()->curScope()->getVariableScope(),
-        (llvh::Twine("<fieldInitFuncVar:") + classType->getClassName().str() +
-         ">"),
+        (llvh::Twine("<fieldInitFuncVar:") +
+         curFunction()->typedClassContext.name.str() + ">"),
         Type::createObject(),
         /* hidden */ true);
   }

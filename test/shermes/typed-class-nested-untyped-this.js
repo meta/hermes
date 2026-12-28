@@ -20,8 +20,8 @@ class C {
 }
 print(new C().m());
 
-// The same holds for a method of a class expression, which the legacy class
-// lowering compiles, nested in a method of a typed class.
+// A method of a class expression nested in a method of a typed class takes an
+// instance of its own class.
 class D {
   m(): boolean {
     const L: any = class {
@@ -38,7 +38,7 @@ print(new D().m());
 // IR-NEXT:   %0 = LoadParamInst (:any) %<this>: any
 // IR-LABEL: method k(): any
 // IR-NEXT: %BB0:
-// IR-NEXT:   %0 = LoadParamInst (:any) %<this>: any
+// IR-NEXT:   %0 = LoadParamInst (:classInstance()) %<this>: classInstance()
 
 // CHECK: true
 // CHECK-NEXT: true

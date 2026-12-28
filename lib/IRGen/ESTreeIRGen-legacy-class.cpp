@@ -463,13 +463,6 @@ CreateClassInst *ESTreeIRGen::genLegacyClassLike(
         clsPrototypeVar,
         consMethodNode);
   }
-  // The closure of a typed class expression's constructor, explicit or
-  // implicit, is typed by its class (DS8).
-  if (flow::Type *classValueType = flowContext_.findNodeType(classNode);
-      classValueType &&
-      llvh::isa<flow::ClassConstructorType>(classValueType->info)) {
-    constructorCode->setClassConstructorType(flowTypeToIRType(classValueType));
-  }
   AllocStackInst *clsPrototypeOutput = Builder.createAllocStackInst(
       genAnonymousLabelName("clsPrototype"), Type::createObject());
   CreateClassInst *createClass = Builder.createCreateClassInst(
@@ -997,14 +990,12 @@ NormalFunction *ESTreeIRGen::genStaticElementsInitFunction(
                       staticElementsFunc,
                       staticElementsFuncInfo,
                       legacyClassNode = legacyClassNode,
-                      typedClassContext = curFunction()->typedClassContext,
                       legacyClassContext = curFunction()->legacyClassContext,
                       parentScope =
                           curFunction()->curScope()->getVariableScope(),
                       consName] {
     FunctionContext newFunctionContext{
         this, staticElementsFunc, staticElementsFuncInfo};
-    newFunctionContext.typedClassContext = typedClassContext;
     newFunctionContext.legacyClassContext = legacyClassContext;
     newFunctionContext.capturedState.homeObject =
         legacyClassContext->constructor;
@@ -1117,7 +1108,6 @@ NormalFunction *ESTreeIRGen::genStaticElementsInitFunction(
         auto compileStaticBlock =
             [this,
              staticBlockFunc,
-             typedClassContext = curFunction()->typedClassContext,
              legacyClassContext = curFunction()->legacyClassContext,
              parentScope = curFunction()->curScope()->getVariableScope(),
              SB] {
@@ -1125,7 +1115,6 @@ NormalFunction *ESTreeIRGen::genStaticElementsInitFunction(
                   this, staticBlockFunc, SB->functionInfo};
               Function::ScopedLexicalScopeChange lexScopeChange(
                   curFunction()->function, SB->getScope());
-              newFunctionContext.typedClassContext = typedClassContext;
               newFunctionContext.legacyClassContext = legacyClassContext;
               newFunctionContext.capturedState.homeObject =
                   legacyClassContext->constructor;
@@ -1196,13 +1185,11 @@ NormalFunction *ESTreeIRGen::genLegacyInstanceElementsInit(
                       initFunc,
                       initFuncInfo,
                       legacyClassNode = legacyClassNode,
-                      typedClassContext = curFunction()->typedClassContext,
                       legacyClassContext = curFunction()->legacyClassContext,
                       parentScope =
                           curFunction()->curScope()->getVariableScope(),
                       homeObjectVar] {
     FunctionContext newFunctionContext{this, initFunc, initFuncInfo};
-    newFunctionContext.typedClassContext = typedClassContext;
     newFunctionContext.legacyClassContext = legacyClassContext;
     newFunctionContext.capturedState.homeObject = homeObjectVar;
     Function::ScopedLexicalScopeChange lexScopeChange(

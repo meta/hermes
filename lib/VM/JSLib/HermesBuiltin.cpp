@@ -18,6 +18,7 @@
 #include "hermes/VM/JSRegExp.h"
 #include "hermes/VM/Operations.h"
 #include "hermes/VM/PrimitiveBox.h"
+#include "hermes/VM/RuntimeModule-inline.h"
 #include "hermes/VM/StackFrame-inline.h"
 #include "hermes/VM/StringBuilder.h"
 #include "hermes/VM/StringView.h"
@@ -1211,6 +1212,62 @@ CallResult<HermesValue> hermesBuiltinObjectEntries(void *, Runtime &runtime) {
 }
 /// @}
 
+/// \code
+///   HermesBuiltin.functionToClass = function(F, prototype, superClass) {}
+/// \endcode
+/// Make a class constructor with the code and the environment of \p F, a
+/// function that has not been used yet. Its read-only property 'prototype' is
+/// \p prototype. It inherits from \p superClass, or from the parent of \p F if
+/// that is undefined.
+/// \return the class constructor.
+CallResult<HermesValue> hermesBuiltinFunctionToClass(void *, Runtime &runtime) {
+  NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
+  struct : public Locals {
+    PinnedValue<JSObject> parent;
+    PinnedValue<Environment> env;
+    PinnedValue<Domain> domain;
+    PinnedValue<Callable> classCons;
+  } lv;
+  LocalsRAII lraii(runtime, &lv);
+
+  auto *F = vmcast<Callable>(args.getArg(0));
+  assert(F->isLazy(runtime) && "the function already has properties");
+  lv.parent = args.getArg(2).isUndefined() ? F->getParent(runtime)
+                                           : vmcast<JSObject>(args.getArg(2));
+  lv.env = F->getEnvironment(runtime);
+
+  if (auto *nativeF = dyn_vmcast<NativeJSFunction>(F)) {
+    lv.classCons = NativeJSClass::create(
+                       runtime,
+                       lv.parent,
+                       lv.env,
+                       nativeF->getFunctionPtr(),
+                       nativeF->getFunctionInfo(),
+                       nativeF->getUnit())
+                       .get();
+  } else {
+    CodeBlock *codeBlock = vmcast<JSFunction>(F)->getCodeBlock();
+    lv.domain = codeBlock->getRuntimeModule()->getDomainUnsafe(runtime);
+    lv.classCons =
+        JSClass::create(runtime, lv.domain, lv.parent, lv.env, codeBlock).get();
+  }
+
+  DefinePropertyFlags dpf = DefinePropertyFlags::getNewNonEnumerableFlags();
+  dpf.writable = 0;
+  dpf.configurable = 0;
+  auto defineRes = JSObject::defineOwnProperty(
+      lv.classCons,
+      runtime,
+      Predefined::getSymbolID(Predefined::prototype),
+      dpf,
+      args.getArgHandle(1));
+  if (LLVM_UNLIKELY(defineRes == ExecutionStatus::EXCEPTION))
+    return ExecutionStatus::EXCEPTION;
+  assert(*defineRes && "failed to define prototype");
+
+  return lv.classCons.getHermesValue();
+}
+
 void createHermesBuiltins(Runtime &runtime) {
   struct : public Locals {
     PinnedValue<NativeFunction> method;
@@ -1334,6 +1391,11 @@ void createHermesBuiltins(Runtime &runtime) {
       P::objectEntries,
       hermesBuiltinObjectEntries,
       2);
+  defineInternMethod(
+      B::HermesBuiltin_functionToClass,
+      P::functionToClass,
+      hermesBuiltinFunctionToClass,
+      3);
 
   // Define the 'requireFast' function, which takes a number argument.
   defineInternMethod(

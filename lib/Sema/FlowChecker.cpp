@@ -1376,10 +1376,10 @@ void FlowChecker::visitClassNode(
 void FlowChecker::visit(ESTree::ClassExpressionNode *node) {
   visitExpression(node->_superClass, node, nullptr);
 
-  // Class expressions are lowered by the legacy IRGen path, which doesn't
-  // create the Variables that typed statics, and private and final methods,
-  // are stored in. Accessors must be final, so they are covered too. It also
-  // doesn't support typed private fields.
+  // Typed statics, and private and final methods, are stored in Variables.
+  // IRGen creates those at the top of the scope for its class declarations, but
+  // not for class expressions. Accessors must be final, so they are covered
+  // too. Private fields are not supported yet either.
   bool hasUnsupported = false;
   for (ESTree::Node &member :
        llvh::cast<ESTree::ClassBodyNode>(node->_body)->_body) {

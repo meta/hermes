@@ -44,10 +44,14 @@ Value *ESTreeIRGen::narrowToFlowType(
              .canAFlowIntoB(srcFlowType, flowType)
              .canFlowWithoutCast();
     if (!flowCast) {
-      Mod->getContext().getSourceErrorManager().error(
-          loc->getSourceRange(),
-          "Internal error: the IR type of the value is neither a subset nor "
-          "a superset of its Flow type");
+      // After another error, the value can be a placeholder.
+      SourceErrorManager &sm = Mod->getContext().getSourceErrorManager();
+      if (sm.getErrorCount() == 0) {
+        sm.error(
+            loc->getSourceRange(),
+            "Internal error: the IR type of the value is neither a subset nor "
+            "a superset of its Flow type");
+      }
       return value;
     }
     if (tc.areDisjoint(targetIRType, valueType)) {
@@ -247,7 +251,7 @@ Value *ESTreeIRGen::_genExpressionImpl(
   }
 
   if (auto *classExpr = llvh::dyn_cast<ESTree::ClassExpressionNode>(expr)) {
-    return genLegacyClassExpression(classExpr, nameHint);
+    return genClassExpression(classExpr, nameHint);
   }
 
   if (auto *ICK = llvh::dyn_cast<ESTree::ImplicitCheckedCastNode>(expr)) {
@@ -591,7 +595,7 @@ Value *ESTreeIRGen::genCallExpr(ESTree::CallExpressionNode *call) {
       curFunction()->superClassNode_ &&
       "SemanticResolver must check super() is in a class with a superclass");
   CalleeResult callee{
-      genExpression(curFunction()->superClassNode_),
+      emitLoadTypedSuperConstructor(curFunction()->superClassNode_),
       /* target */ nullptr,
       // Call with the passed-in 'this'.
       /* thisVal */ curFunction()->jsParams[0],
@@ -1683,12 +1687,52 @@ Value *ESTreeIRGen::emitLoadClassMemberVar(sema::Decl *decl) {
   return val;
 }
 
+const ESTreeIRGen::ClassConstructorInfo *ESTreeIRGen::findClassConstructor(
+    flow::ClassType *classType,
+    ESTree::Node *node,
+    llvh::StringRef what,
+    bool checkScope) {
+  SourceErrorManager &sm = Mod->getContext().getSourceErrorManager();
+  auto it = classConstructors_.find(classType);
+  if (it == classConstructors_.end()) {
+    sm.error(
+        node->getSourceRange(),
+        llvh::Twine("Cannot ") + what + " class before its definition.");
+    return nullptr;
+  }
+  // TODO: Always check it.
+  if (!checkScope && !it->second.isExpression)
+    return &it->second;
+  VariableScope *scope = curFunction()->curScope()->getVariableScope();
+  while (scope && scope != it->second.homeObjectVar->getParent())
+    scope = scope->getParentScope();
+  if (!scope) {
+    sm.error(
+        node->getSourceRange(),
+        llvh::Twine("Cannot ") + what +
+            " class outside of the function that defines it.");
+    return nullptr;
+  }
+  return &it->second;
+}
+
 Value *ESTreeIRGen::emitLoadTypedHomeObject(flow::ClassType *classInfo) {
   auto it = classConstructors_.find(classInfo);
   assert(it != classConstructors_.end() && "class not compiled");
   return Builder.createLoadFrameInst(
       emitResolveScopeInstIfNeeded(it->second.homeObjectVar->getParent()),
       it->second.homeObjectVar);
+}
+
+Value *ESTreeIRGen::emitLoadTypedSuperConstructor(
+    ESTree::Node *superClassNode) {
+  auto it = classConstructors_.find(curFunction()->typedClassContext.type);
+  assert(it != classConstructors_.end() && "class not compiled");
+  Variable *var = it->second.superConstructorVar;
+  if (!var)
+    return genExpression(superClassNode);
+  return Builder.createLoadFrameInst(
+      emitResolveScopeInstIfNeeded(var->getParent()), var);
 }
 
 ESTreeIRGen::MemberExpressionResult ESTreeIRGen::emitTypedSuperLoad(
@@ -3493,55 +3537,38 @@ Value *ESTreeIRGen::genNewExpr(ESTree::NewExpressionNode *N) {
     // This is an error, since we can statically determine that the constructor
     // will not have been populated.
     // TODO: This error should be raised earlier, when the callee is loaded.
-    auto it = classConstructors_.find(classType);
-    if (it == classConstructors_.end()) {
-      Builder.getModule()->getContext().getSourceErrorManager().error(
-          N->_callee->getSourceRange(),
-          Twine("Cannot construct class before its definition."));
+    const ClassConstructorInfo *found = findClassConstructor(
+        classType, N->_callee, "construct", /* checkScope */ false);
+    if (!found)
       return Builder.getLiteralUndefined();
-    }
+
+    // Copy it, because a class expression in the arguments adds an entry to
+    // classConstructors_.
+    const ClassConstructorInfo info = *found;
 
     // Since the callee has already been loaded at this point, we know that the
     // constructor has already beenn created and initialized. This means that we
     // do not need to perform any TDZ check on the home object variable.
-    auto *RSI =
-        emitResolveScopeInstIfNeeded(it->second.homeObjectVar->getParent());
-    auto *proto = Builder.createLoadFrameInst(RSI, it->second.homeObjectVar);
-    Value *newInst;
-    if (flowContext_.derivesFromArrayClass(classType)) {
-      // Instances of Array<T> and of its subclasses are fast arrays. The
-      // FlowChecker rejects such classes with stored fields, so there is
-      // nothing to allocate besides the array. Narrow the allocation to the
-      // class's lowered type, as genFastArrayFromElements does.
-      assert(
-          classType->getNumLayoutSlots() == 0 &&
-          "a class deriving from Array cannot have stored fields");
-      assert(
-          (!flowContext_.isArrayClassType(classType) ||
-           (!classType->getConstructorType() && !classType->getSuperClass() &&
-            !classFieldInitInfo_.count(classType))) &&
-          "Array<T> must not need a constructor call");
-      newInst = Builder.createUnionNarrowTrustedInst(
-          Builder.createAllocFastArrayInst(Builder.getLiteralNumber(0), proto),
-          flowTypeToIRType(classType));
-    } else {
-      newInst = emitTypedClassAllocation(
-          classType, proto, /* propertiesEnumerable */ true);
-    }
+    auto *RSI = emitResolveScopeInstIfNeeded(info.homeObjectVar->getParent());
+    auto *proto = Builder.createLoadFrameInst(RSI, info.homeObjectVar);
+    Value *newInst = emitTypedInstanceAllocation(classType, proto);
 
     // Call the constructor, if necessary. There is always a constructor,
-    // either explicit or implicit. We must invoke it if it has an explicit
-    // type, performs field initializations, or has a super class to forward
-    // to. An implicit constructor takes no arguments, so there is nothing to
-    // evaluate when the call is skipped.
-    if (classType->getConstructorType() || classType->getSuperClass() ||
-        (classFieldInitInfo_.find(classType) != classFieldInitInfo_.end())) {
+    // either explicit or implicit. An implicit constructor takes no arguments,
+    // so there is nothing to evaluate when the call is skipped.
+    if (needsTypedConstructorCall(classType)) {
       CallInst::ArgumentList args;
       emitTypedCallArguments(N->_arguments, /* offset */ 0, args);
 
-      Function *target = it->second.constructorFunc;
+      Function *target = info.constructorFunc;
+      Value *constructor = callee;
+      if (info.isExpression) {
+        constructor = Builder.createLoadFrameInst(
+            emitResolveScopeInstIfNeeded(info.constructorVar->getParent()),
+            info.constructorVar);
+      }
       Builder.createCallInst(
-          callee,
+          constructor,
           target,
           /* calleeIsAlwaysClosure */ true,
           Builder.getEmptySentinel(),

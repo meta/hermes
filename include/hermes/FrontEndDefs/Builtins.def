@@ -177,6 +177,8 @@ PRIVATE_BUILTIN(objectKeys)
 PRIVATE_BUILTIN(objectValues)
 PRIVATE_BUILTIN(objectEntries)
 
+PRIVATE_BUILTIN(functionToClass)
+
 JS_BUILTIN(spawnAsync)
 MARK_FIRST_JS_BUILTIN(spawnAsync)
 JS_BUILTIN(makeAsyncIterator)

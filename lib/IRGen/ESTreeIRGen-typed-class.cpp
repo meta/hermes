@@ -81,15 +81,75 @@ void ESTreeIRGen::genClassDeclaration(ESTree::ClassDeclarationNode *node) {
   }
 
   flow::ClassType *classType = consType->getClassTypeInfo();
+  genTypedClassLike(node, classType, classType->getClassName(), decl);
+}
 
+Value *ESTreeIRGen::genClassExpression(
+    ESTree::ClassExpressionNode *node,
+    Identifier nameHint) {
+  flow::Type *type = flowContext_.findNodeType(node);
+  auto *consType = llvh::dyn_cast_or_null<flow::ClassConstructorType>(
+      type ? type->info : nullptr);
+
+  // If the class is not annotated with a type, it is legacy.
+  if (!consType)
+    return genLegacyClassExpression(node, nameHint);
+
+  // This is the possibly empty scope containing the class expression name.
+  emitScopeDeclarations(node->getScope());
+  ESTree::IdentifierNode *id = ESTree::getClassID(node);
+  Identifier className = id ? Identifier::getFromPointer(id->_name)
+      : nameHint.isValid()  ? nameHint
+                            : Builder.createIdentifier("");
+  return genTypedClassLike(
+      node,
+      consType->getClassTypeInfo(),
+      className,
+      id ? getIDDecl(id) : nullptr);
+}
+
+Value *ESTreeIRGen::genTypedClassLike(
+    ESTree::ClassLikeNode *node,
+    flow::ClassType *classType,
+    Identifier className,
+    sema::Decl *decl) {
+  const bool isExpression = llvh::isa<ESTree::ClassExpressionNode>(node);
+  ESTree::Node *superClassNode = ESTree::getSuperClass(node);
   Value *superClass = nullptr;
-  if (node->_superClass) {
-    superClass = genExpression(node->_superClass);
+  // The closure of the constructor of the superclass, if super() calls load it
+  // from a Variable.
+  Value *superConstructor = nullptr;
+  if (superClassNode) {
+    superClass = genExpression(superClassNode);
+    const ClassConstructorInfo *superInfo = findClassConstructor(
+        classType->getSuperClassInfo(),
+        superClassNode,
+        "extend",
+        /* checkScope */ isExpression);
+    if (!superInfo)
+      return Builder.getLiteralUndefined();
+    if (isExpression || superInfo->isExpression) {
+      Variable *constructorVar = superInfo->constructorVar;
+      // There is nothing to check if the superclass is given by the name of its
+      // declaration.
+      auto *superClassID = llvh::cast<ESTree::IdentifierNode>(superClassNode);
+      if (getDeclData(getIDDecl(superClassID)) != constructorVar)
+        emitSuperClassCheck(superClass, *superInfo);
+      // Do not take it from superClass, even if the check guarantees that it is
+      // the same. The optimizer may know that it is not, and would inline the
+      // constructor of a larger instance into code that is never reached. The
+      // Variable of a name can have other types, but not at this point.
+      superConstructor = Builder.createUnionNarrowTrustedInst(
+          Builder.createLoadFrameInst(
+              emitResolveScopeInstIfNeeded(constructorVar->getParent()),
+              constructorVar),
+          superInfo->constructorFunc->getClassConstructorType());
+    }
   }
 
   // Push a new typed class context.
   TypedClassContext savedClsCtx = curFunction()->typedClassContext;
-  curFunction()->typedClassContext = {node, classType};
+  curFunction()->typedClassContext = {node, classType, className};
   // Pop the class context on function exit.
   auto popClsContext = llvh::make_scope_exit([&savedClsCtx, this]() {
     curFunction()->typedClassContext = savedClsCtx;
@@ -114,16 +174,13 @@ void ESTreeIRGen::genClassDeclaration(ESTree::ClassDeclarationNode *node) {
 
   // Emit the explicit constructor, if present.
   Value *consFunction;
-  Identifier consName = classType->getClassName().isValid()
-      ? classType->getClassName()
-      : Identifier();
   if (ESTree::MethodDefinitionNode *consMethod = semCtx_.getConstructor(node)) {
     // Check that 'super()' call is the first statement in SH for derived
     // classes.
     // TODO: This is intentionally overly restrictive. In the future, we can
     // check that super() call happens prior to any function calls or 'this'
     // accesses.
-    if (node->_superClass) {
+    if (superClassNode) {
       // Attempt to extract the super() call from the first statement of the
       // block.
       ESTree::NodeList &blockStmtBody =
@@ -156,15 +213,24 @@ void ESTreeIRGen::genClassDeclaration(ESTree::ClassDeclarationNode *node) {
 
     consFunction = genFunctionExpression(
         llvh::cast<ESTree::FunctionExpressionNode>(consMethod->_value),
-        consName,
-        node->_superClass,
-        node->_superClass ? Function::DefinitionKind::ES6DerivedConstructor
-                          : Function::DefinitionKind::ES6BaseConstructor);
+        className,
+        superClassNode,
+        superClassNode ? Function::DefinitionKind::ES6DerivedConstructor
+                       : Function::DefinitionKind::ES6BaseConstructor);
   } else {
     // The constructor is implicit.
-    consFunction = genTypedImplicitConstructor(consName, superClass);
+    consFunction = genTypedImplicitConstructor(className, superClass);
   }
-  emitStore(consFunction, getDeclData(decl), true);
+
+  // The value of a declaration is the closure of the constructor, that of an
+  // expression is made from the closure of its factory, further down.
+  ClassExpressionFactory factory{};
+  if (isExpression) {
+    factory = getClassExpressionFactory(
+        llvh::cast<CreateFunctionInst>(consFunction)->getFunctionCode());
+  } else {
+    emitStore(consFunction, getDeclData(decl), true);
+  }
 
   // Create and populate the "prototype" property (vtable).
   // Must be done even if there are no methods to enable 'instanceof'.
@@ -177,6 +243,10 @@ void ESTreeIRGen::genClassDeclaration(ESTree::ClassDeclarationNode *node) {
     // because we want to use PrLoad on it.
     vtable = Builder.createUnionNarrowTrustedInst(
         superHomeObject, Type::createObject());
+  } else if (isExpression) {
+    // Untyped code uses the instances of class expressions, so let them inherit
+    // from Object.prototype.
+    vtable = Builder.getEmptySentinel();
   } else {
     vtable = Builder.getLiteralNull();
   }
@@ -184,7 +254,8 @@ void ESTreeIRGen::genClassDeclaration(ESTree::ClassDeclarationNode *node) {
   auto *homeObject = emitTypedClassAllocation(
       classType->getHomeObjectTypeInfo(),
       vtable,
-      /* propertiesEnumerable */ false);
+      /* propertiesEnumerable */ false,
+      isExpression);
 
   // Handle generic method specializations.
   // Compile each specialization and store its closure in the Variable that
@@ -198,28 +269,47 @@ void ESTreeIRGen::genClassDeclaration(ESTree::ClassDeclarationNode *node) {
   // e.g. when we emit method calls. Check if we already have a cached entry
   // (e.g., when recompiling a finally block) and reuse it.
   Variable *homeObjectVar;
+  Variable *superConstructorVar = nullptr;
   auto existingIt = classConstructors_.find(classType);
   if (existingIt != classConstructors_.end()) {
-    // Reuse existing variable from previous compilation.
+    // Reuse existing variables from previous compilation.
     homeObjectVar = existingIt->second.homeObjectVar;
+    superConstructorVar = existingIt->second.superConstructorVar;
   } else {
-    // First compilation: create new variable.
-    homeObjectVar = Builder.createVariable(
-        curFunction()->curScope()->getVariableScope(),
-        Builder.createIdentifier(
-            llvh::Twine("?") + classType->getClassName().str() + ".prototype"),
-        flowTypeToIRType(classType->getHomeObjectType()),
-        /* hidden */ true);
+    // First compilation: create new variables.
+    homeObjectVar = isExpression
+        ? factory.homeObjectVar
+        : createTypedClassVar(
+              ".prototype", flowTypeToIRType(classType->getHomeObjectType()));
+    if (superConstructor) {
+      superConstructorVar =
+          createTypedClassVar(".super", superConstructor->getType());
+    }
   }
-  Builder.createStoreFrameInst(
-      curFunction()->curScope(), homeObject, homeObjectVar);
+  CreateScopeInst *scope = curFunction()->curScope();
+  Builder.createStoreFrameInst(scope, homeObject, homeObjectVar);
+  if (superConstructor)
+    Builder.createStoreFrameInst(scope, superConstructor, superConstructorVar);
+  if (isExpression) {
+    Builder.createStoreFrameInst(scope, consFunction, factory.constructorVar);
+    Builder.createStoreFrameInst(
+        scope, homeObject, factory.foreignPrototypeVar);
+    Builder.createStoreFrameInst(scope, homeObject, factory.foreignParentVar);
+  }
 
   // Check to make sure this is a valid class definition,
   // because there may have been errors.
   if (auto *createCallable =
           llvh::dyn_cast<BaseCreateCallableInst>(consFunction)) {
     auto [it, inserted] = classConstructors_.try_emplace(
-        classType, createCallable->getFunctionCode(), homeObjectVar);
+        classType,
+        createCallable->getFunctionCode(),
+        homeObjectVar,
+        isExpression ? factory.constructorVar
+                     : llvh::cast<Variable>(getDeclData(decl)),
+        superConstructorVar,
+        isExpression,
+        typedConstructorReadsArguments());
     (void)it;
     (void)inserted;
     // On recompilation, the entry already exists. Verify consistency.
@@ -229,6 +319,28 @@ void ESTreeIRGen::genClassDeclaration(ESTree::ClassDeclarationNode *node) {
     assert(
         it->second.homeObjectVar == homeObjectVar &&
         "redefinition with different homeObjectVar");
+  }
+
+  if (isExpression) {
+    // Untyped code gets the class value, so make it the same kind of object as
+    // that of an untyped class. For such a callee, 'new' does not allocate a
+    // 'this', which the factory would ignore.
+    Value *classValue = genBuiltinCall(
+        BuiltinMethod::HermesBuiltin_functionToClass,
+        {Builder.createCreateFunctionInst(scope, factory.function),
+         homeObject,
+         superClass ? superClass : Builder.getLiteralUndefined()});
+    classValue->setType(consFunction->getType());
+    Builder.createPrStoreInst(
+        classValue,
+        homeObject,
+        classType->getHomeObjectTypeInfo()->getNumLayoutSlots(),
+        Builder.getLiteralString(kw_.identConstructor->str()),
+        /* nonPointer */ false);
+    if (decl)
+      emitStore(classValue, getDeclData(decl), true);
+    // Class expressions have no static elements.
+    return classValue;
   }
 
   // The 'prototype' property is initially set as non-configurable,
@@ -256,6 +368,192 @@ void ESTreeIRGen::genClassDeclaration(ESTree::ClassDeclarationNode *node) {
             /* args */ {})
         ->setType(Type::createUndefined());
   }
+  return consFunction;
+}
+
+ESTreeIRGen::ClassExpressionFactory ESTreeIRGen::getClassExpressionFactory(
+    Function *constructor) {
+  auto *node = llvh::cast<ESTree::ClassExpressionNode>(
+      curFunction()->typedClassContext.node);
+  flow::ClassType *classType = curFunction()->typedClassContext.type;
+  Identifier className = curFunction()->typedClassContext.name;
+
+  auto it = classExpressionFactories_.find(classType);
+  if (it != classExpressionFactories_.end())
+    return it->second;
+
+  Type homeObjectType = flowTypeToIRType(classType->getHomeObjectType());
+  ClassExpressionFactory factory{};
+  factory.homeObjectVar = createTypedClassVar(".prototype", homeObjectType);
+  factory.constructorVar =
+      createTypedClassVar(".constructor", typedClassConstructorType());
+  factory.foreignPrototypeVar =
+      createTypedClassVar(".foreignPrototype", Type::createAnyType());
+  factory.foreignParentVar =
+      createTypedClassVar(".foreignParent", homeObjectType);
+
+  // The class has the length and the source visibility of its explicit
+  // constructor.
+  uint32_t length = 1;
+  CustomDirectives directives{};
+  if (ESTree::MethodDefinitionNode *method = semCtx_.getConstructor(node)) {
+    auto *FE = llvh::cast<ESTree::FunctionExpressionNode>(method->_value);
+    length = countExpectedArgumentsIncludingThis(FE);
+    directives.sourceVisibility =
+        FE->getSemInfo()->customDirectives.sourceVisibility;
+  }
+  Function *func = Builder.createFunction(
+      className,
+      Function::DefinitionKind::ES6BaseConstructor,
+      /* strictMode */ true,
+      directives,
+      node->getSourceRange());
+  func->setClassConstructorType(typedClassConstructorType());
+  func->setExpectedParamCountIncludingThis(length);
+  factory.function = func;
+  classExpressionFactories_.try_emplace(classType, factory);
+
+  // The function has no AST and needs no scope of its own, so generate it right
+  // away, without a FunctionContext.
+  IRBuilder::SaveRestore saveState{Builder};
+  Builder.setLocation(node->getStartLoc());
+  BasicBlock *entryBB = Builder.createBasicBlock(func);
+  BasicBlock *foreignBB = Builder.createBasicBlock(func);
+  BasicBlock *copyBB = Builder.createBasicBlock(func);
+  BasicBlock *allocBB = Builder.createBasicBlock(func);
+
+  Builder.setInsertionBlock(entryBB);
+  Builder.createJSThisParam(func);
+  CallInst::ArgumentList args;
+  bool hasRest =
+      declareForwardedParams(func, nearestConstructorType(classType), args);
+  auto *scopeInst = Builder.createGetParentScopeInst(
+      factory.homeObjectVar->getParent(), func->getParentScopeParam());
+
+  // Read this first: it can run a getter, which can evaluate the class
+  // expression again.
+  Value *newTarget = Builder.createGetNewTargetInst(func->getNewTargetParam());
+  Value *proto = Builder.createLoadPropertyInst(
+      newTarget, Builder.getLiteralString(kw_.identPrototype->str()));
+
+  // Typed code finds the methods of an instance in the slots of its parent.
+  // That is the home object, unless new.target.prototype is another object:
+  // untyped code extends the class or passes another new.target, or the class
+  // expression was evaluated again in the same scope. Then the parent is a copy
+  // of the home object that inherits from new.target.prototype. Its keys are
+  // private names, which untyped code cannot find.
+  auto *homeObject =
+      Builder.createLoadFrameInst(scopeInst, factory.homeObjectVar);
+  Builder.createCondBranchInst(
+      Builder.createBinaryOperatorInst(
+          proto, homeObject, ValueKind::BinaryStrictlyEqualInstKind),
+      allocBB,
+      foreignBB);
+
+  Builder.setInsertionBlock(foreignBB);
+  Value *foreignParent =
+      Builder.createLoadFrameInst(scopeInst, factory.foreignParentVar);
+  Builder.createCondBranchInst(
+      Builder.createBinaryOperatorInst(
+          proto,
+          Builder.createLoadFrameInst(scopeInst, factory.foreignPrototypeVar),
+          ValueKind::BinaryStrictlyEqualInstKind),
+      allocBB,
+      copyBB);
+
+  Builder.setInsertionBlock(copyBB);
+  flow::ClassType *homeType = classType->getHomeObjectTypeInfo();
+  AllocTypedObjectInst::ObjectPropertyMap propMap{};
+  propMap.resize(homeType->getNumLayoutSlots());
+  for (const auto &entry : homeType->getFieldNameMap()) {
+    const flow::ClassType::Field &method = *entry.second.getField();
+    if (!method.isStoredOnObject())
+      continue;
+    propMap[*method.layoutSlotIR] = {
+        Builder.getLiteralPrivateName(method.name),
+        Builder.createPrLoadInst(
+            homeObject,
+            *method.layoutSlotIR,
+            Builder.getLiteralString(method.name),
+            flowTypeToIRType(method.type))};
+  }
+  Value *copy = Builder.createUnionNarrowTrustedInst(
+      Builder.createAllocTypedNonEnumObjectInst(propMap, proto),
+      homeObject->getType());
+  Builder.createStoreFrameInst(scopeInst, proto, factory.foreignPrototypeVar);
+  Builder.createStoreFrameInst(scopeInst, copy, factory.foreignParentVar);
+  Builder.createBranchInst(allocBB);
+
+  Builder.setInsertionBlock(allocBB);
+  Value *instance = emitTypedInstanceAllocation(
+      classType,
+      Builder.createPhiInst(
+          {homeObject, foreignParent, copy}, {entryBB, foreignBB, copyBB}));
+  if (needsTypedConstructorCall(classType)) {
+    emitForwardingConstructorCall(
+        Builder.createLoadFrameInst(scopeInst, factory.constructorVar),
+        constructor,
+        newTarget,
+        instance,
+        args,
+        hasRest || typedConstructorReadsArguments());
+  }
+  Builder.createReturnInst(instance);
+  func->setReturnType(instance->getType());
+  return factory;
+}
+
+void ESTreeIRGen::emitSuperClassCheck(
+    Value *superClass,
+    const ClassConstructorInfo &superInfo) {
+  // The value of a class expression is the 'constructor' of its home object,
+  // that of a declaration is in the Variable of its name.
+  Value *expected;
+  if (superInfo.isExpression) {
+    Variable *var = superInfo.homeObjectVar;
+    expected = Builder.createLoadPropertyInst(
+        Builder.createLoadFrameInst(
+            emitResolveScopeInstIfNeeded(var->getParent()), var),
+        Builder.getLiteralString(kw_.identConstructor->str()));
+  } else {
+    expected = emitLoad(superInfo.constructorVar, /* inhibitThrow */ false);
+  }
+  Function *func = Builder.getInsertionBlock()->getParent();
+  BasicBlock *throwBB = Builder.createBasicBlock(func);
+  BasicBlock *nextBB = Builder.createBasicBlock(func);
+  Builder.createCondBranchInst(
+      Builder.createBinaryOperatorInst(
+          superClass, expected, ValueKind::BinaryStrictlyEqualInstKind),
+      nextBB,
+      throwBB);
+  Builder.setInsertionBlock(throwBB);
+  Builder.createThrowTypeErrorInst(Builder.getLiteralString(
+      "The superclass is not the class in the type of its variable"));
+  Builder.setInsertionBlock(nextBB);
+}
+
+Variable *ESTreeIRGen::createTypedClassVar(llvh::StringRef suffix, Type type) {
+  return Builder.createVariable(
+      curFunction()->curScope()->getVariableScope(),
+      Builder.createIdentifier(
+          llvh::Twine("?") + curFunction()->typedClassContext.name.str() +
+          suffix),
+      type,
+      /* hidden */ true);
+}
+
+bool ESTreeIRGen::typedConstructorReadsArguments() {
+  const TypedClassContext &context = curFunction()->typedClassContext;
+  if (ESTree::MethodDefinitionNode *method =
+          semCtx_.getConstructor(context.node)) {
+    sema::FunctionInfo *semInfo =
+        llvh::cast<ESTree::FunctionExpressionNode>(method->_value)
+            ->getSemInfo();
+    return semInfo->usesArguments ||
+        semInfo->containsArrowFunctionsUsingArguments;
+  }
+  auto it = classConstructors_.find(context.type->getSuperClassInfo());
+  return it != classConstructors_.end() && it->second.readsArguments;
 }
 
 Variable *ESTreeIRGen::defineClassMemberVar(
@@ -360,6 +658,69 @@ Type ESTreeIRGen::implicitConstructorSignature(
       /* isGenerator */ false);
 }
 
+flow::TypedFunctionType *ESTreeIRGen::nearestConstructorType(
+    flow::ClassType *classType) {
+  for (auto *cur = classType; cur; cur = cur->getSuperClassInfo()) {
+    if (cur->getConstructorType())
+      return cur->getConstructorTypeInfo();
+  }
+  return nullptr;
+}
+
+bool ESTreeIRGen::declareForwardedParams(
+    Function *func,
+    flow::TypedFunctionType *ctorType,
+    CallInst::ArgumentList &args) {
+  if (!ctorType)
+    return false;
+  // Type the parameters as emitParameters() does. A rest parameter, always the
+  // last one, gets no JSDynamicParam.
+  for (const flow::TypedFunctionType::Param &param : ctorType->getParams()) {
+    if (param.rest)
+      return true;
+    // A destructured parameter has no name.
+    auto *jsParam = Builder.createJSDynamicParam(
+        func,
+        param.name.isValid() ? param.name : genAnonymousLabelName("param"));
+    Type irType = flowTypeToIRType(param.type);
+    // Optional parameters can receive undefined when omitted.
+    if (param.optional)
+      irType = getTypeContext().unionTy(irType, Type::createUndefined());
+    jsParam->setType(irType);
+    args.push_back(Builder.createLoadParamInst(jsParam));
+  }
+  return false;
+}
+
+void ESTreeIRGen::emitForwardingConstructorCall(
+    Value *callee,
+    Value *target,
+    Value *newTarget,
+    Value *thisVal,
+    const CallInst::ArgumentList &args,
+    bool forwardAll) {
+  if (forwardAll) {
+    // The constructor takes a variable number of arguments, so forward all of
+    // them, like super(...arguments). Not applyArguments: FuncSigOpts
+    // recognizes only copyRestArgs as reading all arguments, and would zero a
+    // known caller's extras.
+    Value *allArgs = genBuiltinCall(
+        BuiltinMethod::HermesBuiltin_copyRestArgs, Builder.getLiteralNumber(0));
+    genBuiltinCall(
+        BuiltinMethod::HermesBuiltin_applyWithNewTarget,
+        {callee, allArgs, thisVal, newTarget});
+    return;
+  }
+  Builder.createCallInst(
+      callee,
+      target,
+      /* calleeIsAlwaysClosure */ true,
+      Builder.getEmptySentinel(),
+      newTarget,
+      thisVal,
+      args);
+}
+
 CreateFunctionInst *ESTreeIRGen::genTypedImplicitConstructor(
     const Identifier &consName,
     Value *superClass) {
@@ -387,7 +748,7 @@ CreateFunctionInst *ESTreeIRGen::genTypedImplicitConstructor(
 
     // AST Node for the superClass, null if no superclass.
     ESTree::Node *superClassNode = superClass
-        ? curFunction()->typedClassContext.node->_superClass
+        ? ESTree::getSuperClass(curFunction()->typedClassContext.node)
         : nullptr;
 
     // Determine if the implicit constructor needs to emit a super() call.
@@ -409,15 +770,13 @@ CreateFunctionInst *ESTreeIRGen::genTypedImplicitConstructor(
     // The nearest ancestor's explicit constructor, whose parameters this one
     // takes and forwards. Null if no ancestor has one, which includes every
     // class that needs no super call.
-    flow::TypedFunctionType *superCtorTypeInfo = nullptr;
-    for (auto *cur = curFunction()->typedClassContext.type->getSuperClassInfo();
-         cur;
-         cur = cur->getSuperClassInfo()) {
-      if (cur->getConstructorType()) {
-        superCtorTypeInfo = cur->getConstructorTypeInfo();
-        break;
-      }
-    }
+    flow::TypedFunctionType *superCtorTypeInfo =
+        nearestConstructorType(curFunction()->typedClassContext.type);
+    // Untyped code can pass any number of arguments to a class expression.
+    // TODO: To a class declaration too.
+    bool forwardAll = llvh::isa<ESTree::ClassExpressionNode>(
+                          curFunction()->typedClassContext.node) &&
+        typedConstructorReadsArguments();
 
     func = Builder.createFunction(
         consName,
@@ -437,6 +796,7 @@ CreateFunctionInst *ESTreeIRGen::genTypedImplicitConstructor(
                         superClassNode,
                         needsSuperCall,
                         superCtorTypeInfo,
+                        forwardAll,
                         typedClassContext = curFunction()->typedClassContext,
                         parentScope =
                             curFunction()->curScope()->getVariableScope()] {
@@ -456,61 +816,26 @@ CreateFunctionInst *ESTreeIRGen::genTypedImplicitConstructor(
 
       if (needsSuperCall) {
         // Generate implicit super call forwarding the parameters.
-        // Declare the super constructor's parameters, if any, typed as
-        // emitParameters() types them. A rest parameter, always the last
-        // one, gets no JSDynamicParam.
         CallInst::ArgumentList args;
-        bool hasRest = false;
-        if (superCtorTypeInfo) {
-          for (const flow::TypedFunctionType::Param &param :
-               superCtorTypeInfo->getParams()) {
-            if (param.rest) {
-              hasRest = true;
-              break;
-            }
-            auto *jsParam = Builder.createJSDynamicParam(func, param.name);
-            Type irType = flowTypeToIRType(param.type);
-            // Optional parameters can receive undefined when omitted.
-            if (param.optional)
-              irType =
-                  getTypeContext().unionTy(irType, Type::createUndefined());
-            jsParam->setType(irType);
-            auto *loadParam = Builder.createLoadParamInst(jsParam);
-            curFunction()->jsParams.push_back(loadParam);
-            args.push_back(loadParam);
-          }
-        }
+        bool hasRest = declareForwardedParams(func, superCtorTypeInfo, args);
+        for (Value *arg : args)
+          curFunction()->jsParams.push_back(llvh::cast<Instruction>(arg));
         // Like a default derived constructor, which behaves like
         // constructor(...args) { super(...args); }, this one has length 0.
         func->setExpectedParamCountIncludingThis(1);
 
         // Load the super class callee and call it.
-        Value *callee = genExpression(superClassNode);
+        Value *callee = emitLoadTypedSuperConstructor(superClassNode);
         Value *thisVal = curFunction()->jsParams[0];
         Value *newTarget =
             Builder.createGetNewTargetInst(func->getNewTargetParam());
-
-        if (hasRest) {
-          // The rest parameter takes a variable number of arguments, so
-          // forward all of them, like super(...arguments). Not
-          // applyArguments: FuncSigOpts recognizes only copyRestArgs as
-          // reading all arguments, and would zero a known caller's extras.
-          Value *allArgs = genBuiltinCall(
-              BuiltinMethod::HermesBuiltin_copyRestArgs,
-              Builder.getLiteralNumber(0));
-          genBuiltinCall(
-              BuiltinMethod::HermesBuiltin_applyWithNewTarget,
-              {callee, allArgs, thisVal, newTarget});
-        } else {
-          Builder.createCallInst(
-              callee,
-              /* target */ Builder.getEmptySentinel(),
-              /* calleeIsAlwaysClosure */ true,
-              Builder.getEmptySentinel(),
-              newTarget,
-              thisVal,
-              args);
-        }
+        emitForwardingConstructorCall(
+            callee,
+            /* target */ Builder.getEmptySentinel(),
+            newTarget,
+            thisVal,
+            args,
+            hasRest || forwardAll);
       }
 
       emitTypedFieldInitCall(curFunction()->typedClassContext.type);
@@ -527,10 +852,35 @@ CreateFunctionInst *ESTreeIRGen::genTypedImplicitConstructor(
   return Builder.createCreateFunctionInst(curFunction()->curScope(), func);
 }
 
+Value *ESTreeIRGen::emitTypedInstanceAllocation(
+    flow::ClassType *classType,
+    Value *homeObject) {
+  if (!flowContext_.derivesFromArrayClass(classType)) {
+    return emitTypedClassAllocation(
+        classType, homeObject, /* propertiesEnumerable */ true);
+  }
+  // Instances of Array<T> and of its subclasses are fast arrays. The
+  // FlowChecker rejects such classes with stored fields, so there is nothing to
+  // allocate besides the array. Narrow the allocation to the class's lowered
+  // type, as genFastArrayFromElements does.
+  assert(
+      classType->getNumLayoutSlots() == 0 &&
+      "a class deriving from Array cannot have stored fields");
+  assert(
+      (!flowContext_.isArrayClassType(classType) ||
+       (!classType->getConstructorType() && !classType->getSuperClass() &&
+        !classFieldInitInfo_.count(classType))) &&
+      "Array<T> must not need a constructor call");
+  return Builder.createUnionNarrowTrustedInst(
+      Builder.createAllocFastArrayInst(Builder.getLiteralNumber(0), homeObject),
+      flowTypeToIRType(classType));
+}
+
 Value *ESTreeIRGen::emitTypedClassAllocation(
     flow::ClassType *classType,
     Value *parent,
-    bool propertiesEnumerable) {
+    bool propertiesEnumerable,
+    bool ofClassExpression) {
   assert(parent && "parent must be specified");
   // TODO: should create a sealed object, etc.
   AllocTypedObjectInst::ObjectPropertyMap propMap{};
@@ -540,7 +890,7 @@ Value *ESTreeIRGen::emitTypedClassAllocation(
   // getNumLayoutSlots() instead of getFieldNameMap().size().
   size_t numFields = classType->getNumLayoutSlots();
   propMap.resize(numFields);
-  auto addField = [this, &propMap, classType, parent](
+  auto addField = [this, &propMap, classType, parent, ofClassExpression](
                       const flow::ClassType::FieldLookupEntry &entry) {
     const flow::ClassType::Field &field = *entry.getField();
 
@@ -560,9 +910,17 @@ Value *ESTreeIRGen::emitTypedClassAllocation(
     if (field.isMethod()) {
       if (entry.classType == classType) {
         // Create the code for the method.
-        Value *function = genFunctionExpression(
-            llvh::cast<ESTree::FunctionExpressionNode>(field.method->_value),
-            field.name);
+        auto *FE =
+            llvh::cast<ESTree::FunctionExpressionNode>(field.method->_value);
+        Value *function = ofClassExpression
+            ? genFunctionExpression(
+                  FE,
+                  field.name,
+                  /* superClassNode */ nullptr,
+                  Function::DefinitionKind::ES6Method,
+                  /* homeObject */ nullptr,
+                  field.method)
+            : genFunctionExpression(FE, field.name);
         propMap[*field.layoutSlotIR] = {name, function};
         if (auto *CFI = llvh::dyn_cast<CreateFunctionInst>(function)) {
           // If this field represents a non-overridden method, record the
@@ -614,6 +972,12 @@ Value *ESTreeIRGen::emitTypedClassAllocation(
       flow::ClassType::FieldLookupEntry entry{cur, idx};
       addField(entry);
     }
+  }
+
+  if (ofClassExpression) {
+    propMap.emplace_back(
+        Builder.getLiteralString(kw_.identConstructor->str()),
+        Builder.getLiteralUndefined());
   }
 
   Value *obj = propertiesEnumerable
