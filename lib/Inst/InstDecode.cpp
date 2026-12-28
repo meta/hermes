@@ -12,6 +12,8 @@
 #include "llvh/Support/Format.h"
 #include "llvh/Support/raw_ostream.h"
 
+#include <cmath>
+
 namespace hermes {
 namespace inst {
 
@@ -182,8 +184,13 @@ void dumpOperand(llvh::raw_ostream &OS, OperandType type, OperandValue value) {
       OS << value.integer;
       break;
     case OperandType::Double:
-      char buf[NUMBER_TO_STRING_BUF_SIZE];
-      OS << hermes::numberToString(value.floating, buf, sizeof(buf));
+      if (value.floating == 0 && std::signbit(value.floating)) {
+        // numberToString prints -0 as 0.
+        OS << "-0";
+      } else {
+        char buf[NUMBER_TO_STRING_BUF_SIZE];
+        OS << hermes::numberToString(value.floating, buf, sizeof(buf));
+      }
       break;
   }
 }
