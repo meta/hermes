@@ -247,7 +247,8 @@ HiddenClass *HiddenClass::create(
     PropertyFlags propertyFlags,
     unsigned numProperties) {
   assert(
-      (flags.dictionaryMode || numProperties == 0 || *parent) &&
+      (flags.dictionaryMode || flags.singleOwner || numProperties == 0 ||
+       *parent) &&
       "non-empty non-dictionary orphan");
   auto *obj =
       runtime.makeAFixed<HiddenClass, HasFinalizer::Yes, LongLived::Yes>(
@@ -276,6 +277,7 @@ PseudoHandle<HiddenClass> HiddenClass::copyToNewDictionary(
 
   auto newFlags = selfHandle->flags_;
   newFlags.dictionaryMode = true;
+  newFlags.singleOwner = false;
   // If the requested, transition to no-cache mode.
   if (noCache) {
     newFlags.dictionaryNoCacheMode = true;
@@ -308,10 +310,118 @@ PseudoHandle<HiddenClass> HiddenClass::copyToNewDictionary(
   return createPseudoHandle(*lv.newClass);
 }
 
+PseudoHandle<HiddenClass> HiddenClass::copyToPresizedDictionary(
+    Handle<HiddenClass> selfHandle,
+    Runtime &runtime,
+    unsigned capacity) {
+  assert(
+      !selfHandle->isDictionary() && !selfHandle->isTyped() &&
+      !selfHandle->isLazyObject() && !selfHandle->isSingleOwner() &&
+      "only an ordinary class can be copied to a presized dictionary");
+  assert(
+      capacity >= selfHandle->numProperties_ &&
+      "capacity is too small for the existing properties");
+
+  struct : public Locals {
+    PinnedValue<JSObject> objectParent;
+    PinnedValue<HiddenClass> newClass;
+    PinnedValue<DictPropertyMap> map;
+  } lv;
+  LocalsRAII lraii{runtime, &lv};
+
+  if (!selfHandle->propertyMap_)
+    initializeMissingPropertyMap(selfHandle, runtime);
+  lv.map = selfHandle->propertyMap_.getNonNull(runtime);
+
+  auto newFlags = selfHandle->flags_;
+  newFlags.dictionaryMode = true;
+  lv.objectParent = selfHandle->objectParent_.get(runtime);
+  lv.newClass = HiddenClass::create(
+      runtime,
+      newFlags,
+      Runtime::makeNullHandle<HiddenClass>(),
+      lv.objectParent,
+      SymbolID{},
+      PropertyFlags{},
+      selfHandle->numProperties_);
+
+  PseudoHandle<DictPropertyMap> newMap = runtime.ignoreAllocationFailure(
+      DictPropertyMap::copyWithCapacity(
+          lv.map,
+          runtime,
+          std::max(
+              (DictPropertyMap::size_type)capacity,
+              toRValue(DictPropertyMap::DEFAULT_CAPACITY))));
+  lv.newClass->propertyMap_.setNonNull(
+      runtime, newMap.get(), runtime.getHeap());
+
+  return createPseudoHandle(*lv.newClass);
+}
+
+void HiddenClass::publishAsSingleOwner() {
+  assert(isDictionary() && "only a dictionary can be published");
+  assert(
+      !isTyped() && !isLazyObject() && !isSingleOwner() &&
+      "a typed, lazy or single-owner class cannot be published");
+  assert(
+      numProperties_ <= kDictionaryThreshold &&
+      "too many properties for a class that is not a dictionary");
+  assert(propertyMap_ && "a dictionary must have a property map");
+  flags_.dictionaryMode = false;
+  flags_.dictionaryNoCacheMode = false;
+  flags_.singleOwner = true;
+}
+
+void HiddenClass::makeDictionaryCacheable() {
+  assert(isDictionary() && "class must be a dictionary");
+  flags_.dictionaryNoCacheMode = false;
+}
+
+PseudoHandle<HiddenClass> HiddenClass::replaceSingleOwner(
+    Handle<HiddenClass> selfHandle,
+    Runtime &runtime) {
+  assert(selfHandle->isSingleOwner() && "class must be single-owner");
+  assert(
+      selfHandle->propertyMap_ &&
+      "single-owner class has already been replaced");
+
+  struct : public Locals {
+    PinnedValue<JSObject> objectParent;
+  } lv;
+  LocalsRAII lraii{runtime, &lv};
+
+  lv.objectParent = selfHandle->objectParent_.get(runtime);
+  // Nothing below allocates, so the replacement doesn't need to be pinned.
+  HiddenClass *replacement = HiddenClass::create(
+      runtime,
+      selfHandle->flags_,
+      Runtime::makeNullHandle<HiddenClass>(),
+      lv.objectParent,
+      SymbolID{},
+      PropertyFlags{},
+      selfHandle->numProperties_);
+
+  replacement->propertyMap_.set(
+      runtime, selfHandle->propertyMap_, runtime.getHeap());
+  selfHandle->propertyMap_.setNull(runtime.getHeap());
+
+  LLVM_DEBUG(
+      dbgs() << "Replaced single-owner Class:"
+             << selfHandle->getDebugAllocationId()
+             << " with Class:" << replacement->getDebugAllocationId() << "\n");
+
+  return createPseudoHandle(replacement);
+}
+
 void HiddenClass::forEachPropertyNoAlloc(
     HiddenClass *self,
     PointerBase &base,
     std::function<void(SymbolID, NamedPropertyDescriptor)> callback) {
+  // A replaced class has neither a map nor a parent, so the walk below would
+  // report no properties.
+  assert(
+      !(self->isSingleOwner() && !self->propertyMap_) &&
+      "property lookup in a replaced single-owner class");
   std::vector<std::pair<SymbolID, NamedPropertyDescriptor>> properties;
   HiddenClass *curr = self;
   while (curr && !curr->propertyMap_) {
@@ -394,6 +504,11 @@ llvh::Optional<NamedPropertyDescriptor> HiddenClass::findPropertyNoAlloc(
     HiddenClass *self,
     PointerBase &base,
     SymbolID name) {
+  // A replaced class has neither a map nor a parent to find the property in,
+  // so the walk below would report every property as missing.
+  assert(
+      !(self->isSingleOwner() && !self->propertyMap_) &&
+      "property lookup in a replaced single-owner class");
   // The flags of the newest flags transition of \p name seen so far. A flags
   // transition keeps the property's slot, so the slot still has to come from
   // the class that added the property, or from a map.
@@ -437,6 +552,11 @@ bool HiddenClass::debugIsPropertyDefined(
     HiddenClass *self,
     PointerBase &base,
     SymbolID name) {
+  // A replaced class has neither a map nor a parent, so the walk below would
+  // report every property as missing.
+  assert(
+      !(self->isSingleOwner() && !self->propertyMap_) &&
+      "property lookup in a replaced single-owner class");
   do {
     // If we happen to have a property map, use it.
     if (self->propertyMap_)
@@ -473,6 +593,78 @@ PseudoHandle<HiddenClass> HiddenClass::deleteProperty(
   return newClass;
 }
 
+CallResult<SlotIndex> HiddenClass::addPropertyInPlace(
+    Handle<HiddenClass> selfHandle,
+    Runtime &runtime,
+    SymbolID name,
+    PropertyFlags propertyFlags,
+    MutableHandle<HiddenClass> out) {
+  auto isIndexLike =
+      runtime.getIdentifierTable().symbolToArrayIndex(name).hasValue();
+  selfHandle->flags_ =
+      computeFlags(selfHandle->flags_, propertyFlags, isIndexLike);
+
+  // Allocate a new slot.
+  // TODO: this changes the property map, so if we want to support OOM
+  // handling in the future, and the following operation fails, we would have
+  // to somehow be able to undo it, or use an approach where we peek the slot
+  // but not consume until we are sure (which is less efficient, but more
+  // robust). T31555339.
+  SlotIndex newSlot = DictPropertyMap::allocatePropertySlot(
+      selfHandle->propertyMap_.getNonNull(runtime), runtime);
+
+  if (LLVM_UNLIKELY(
+          addToPropertyMap(
+              selfHandle,
+              runtime,
+              name,
+              NamedPropertyDescriptor(propertyFlags, newSlot)) ==
+          ExecutionStatus::EXCEPTION)) {
+    return ExecutionStatus::EXCEPTION;
+  }
+
+  ++selfHandle->numProperties_;
+  out.set(*selfHandle);
+  return newSlot;
+}
+
+CallResult<SlotIndex> HiddenClass::addPropertySingleOwner(
+    Handle<HiddenClass> selfHandle,
+    Runtime &runtime,
+    SymbolID name,
+    PropertyFlags propertyFlags,
+    MutableHandle<HiddenClass> out) {
+  struct : public Locals {
+    PinnedValue<HiddenClass> replacement;
+    PinnedValue<DictPropertyMap> map;
+  } lv;
+  LocalsRAII lraii{runtime, &lv};
+
+  // Grow the map, if the add needs that, while selfHandle still owns it: once
+  // the map has moved, nothing may allocate until the object has the new class.
+  // If this fails, selfHandle is unchanged.
+  lv.map = selfHandle->propertyMap_.getNonNull(runtime);
+  if (LLVM_UNLIKELY(
+          DictPropertyMap::reserveForAdd(
+              MutableHandle<DictPropertyMap>(lv.map), runtime) ==
+          ExecutionStatus::EXCEPTION)) {
+    return ExecutionStatus::EXCEPTION;
+  }
+  selfHandle->propertyMap_.setNonNull(runtime, *lv.map, runtime.getHeap());
+
+  // The new slot always comes from the property map: a class published after a
+  // delete has a free slot, and numProperties_ is then the number of a slot in
+  // use.
+  if (LLVM_UNLIKELY(selfHandle->numProperties_ == kDictionaryThreshold))
+    lv.replacement = copyToNewDictionary(selfHandle, runtime);
+  else
+    lv.replacement = replaceSingleOwner(selfHandle, runtime);
+
+  // The map has room, so this cannot fail.
+  NoAllocScope noAlloc{runtime};
+  return addPropertyInPlace(lv.replacement, runtime, name, propertyFlags, out);
+}
+
 CallResult<SlotIndex> HiddenClass::addProperty(
     Handle<HiddenClass> selfHandle,
     Runtime &runtime,
@@ -481,34 +673,12 @@ CallResult<SlotIndex> HiddenClass::addProperty(
     MutableHandle<HiddenClass> out) {
   assert(propertyFlags.isValid() && "propertyFlags must be valid");
 
-  if (LLVM_UNLIKELY(selfHandle->isDictionary())) {
-    auto isIndexLike =
-        runtime.getIdentifierTable().symbolToArrayIndex(name).hasValue();
-    selfHandle->flags_ =
-        computeFlags(selfHandle->flags_, propertyFlags, isIndexLike);
-
-    // Allocate a new slot.
-    // TODO: this changes the property map, so if we want to support OOM
-    // handling in the future, and the following operation fails, we would have
-    // to somehow be able to undo it, or use an approach where we peek the slot
-    // but not consume until we are sure (which is less efficient, but more
-    // robust). T31555339.
-    SlotIndex newSlot = DictPropertyMap::allocatePropertySlot(
-        selfHandle->propertyMap_.getNonNull(runtime), runtime);
-
-    if (LLVM_UNLIKELY(
-            addToPropertyMap(
-                selfHandle,
-                runtime,
-                name,
-                NamedPropertyDescriptor(propertyFlags, newSlot)) ==
-            ExecutionStatus::EXCEPTION)) {
-      return ExecutionStatus::EXCEPTION;
-    }
-
-    ++selfHandle->numProperties_;
-    out.set(*selfHandle);
-    return newSlot;
+  // One test for both, so that an ordinary class pays for a single branch.
+  if (LLVM_UNLIKELY(selfHandle->isDictionaryOrSingleOwner())) {
+    if (selfHandle->isSingleOwner())
+      return addPropertySingleOwner(
+          selfHandle, runtime, name, propertyFlags, out);
+    return addPropertyInPlace(selfHandle, runtime, name, propertyFlags, out);
   }
 
   // Do we already have a transition for that property+flags pair?
@@ -663,6 +833,16 @@ PseudoHandle<HiddenClass> HiddenClass::updateProperty(
   if (descPair->second.flags == newFlags)
     return createPseudoHandle(*selfHandle);
 
+  if (LLVM_UNLIKELY(selfHandle->isSingleOwner())) {
+    // The replacement gets the same map object, so pos stays valid.
+    auto replacement = replaceSingleOwner(selfHandle, runtime);
+    replacement->flags_ = computeFlags(replacement->flags_, newFlags, false);
+    DictPropertyMap::getDescriptorPair(
+        replacement->propertyMap_.getNonNull(runtime), pos)
+        ->second.flags = newFlags;
+    return replacement;
+  }
+
   auto name = descPair->first;
 
   // The transition flags must indicate that it is a "flags transition".
@@ -788,14 +968,16 @@ HiddenClass *HiddenClass::updateClassFlags(
   // sibling object broken. Typed objects are marked non-extensible and frozen
   // at construction, so every caller short-circuits above.
   assert(!selfHandle->isTyped() && "typed classes cannot change flags");
-  // Only the state flags may be updated here. The dictionary flags describe the
-  // structure of the class, and changing them would produce a class that claims
-  // to be a dictionary without a property map (or vice versa).
+  // Only the state flags may be updated here. The dictionary and single-owner
+  // flags describe the structure of the class, and changing them would produce
+  // a class that claims to be a dictionary without a property map (or vice
+  // versa).
   assert(
       newFlags.dictionaryMode == selfHandle->flags_.dictionaryMode &&
       newFlags.dictionaryNoCacheMode ==
           selfHandle->flags_.dictionaryNoCacheMode &&
-      "updateClassFlags cannot change dictionary mode");
+      newFlags.singleOwner == selfHandle->flags_.singleOwner &&
+      "updateClassFlags cannot change dictionary or single-owner mode");
 
   // In dictionary mode we simply update our map (which must exist).
   if (LLVM_UNLIKELY(selfHandle->isDictionary())) {
@@ -807,6 +989,12 @@ HiddenClass *HiddenClass::updateClassFlags(
     if (!selfHandle->isDictionaryNoCache())
       return copyToNewDictionary(selfHandle, runtime, /*noCache*/ true).get();
     return *selfHandle;
+  }
+
+  if (LLVM_UNLIKELY(selfHandle->isSingleOwner())) {
+    HiddenClass *replacement = replaceSingleOwner(selfHandle, runtime).get();
+    replacement->flags_ = newFlags;
+    return replacement;
   }
 
   // Check whether we have already cached the final state.
@@ -895,6 +1083,13 @@ HiddenClass *HiddenClass::updateObjectParentSlowPath(
     return dictionary;
   }
 
+  if (LLVM_UNLIKELY(selfHandle->isSingleOwner())) {
+    HiddenClass *replacement = replaceSingleOwner(selfHandle, runtime).get();
+    replacement->objectParent_.set(runtime, *lv.newParent, runtime.getHeap());
+    ++replacement->flags_.parentChangeCounter;
+    return replacement;
+  }
+
   // Check for existing transition in parentTransitionMap_.
   if (!selfHandle->parentTransitionMap_) {
     selfHandle->parentTransitionMap_ =
@@ -924,9 +1119,49 @@ HiddenClass *HiddenClass::updateObjectParentSlowPath(
   return *lv.child;
 }
 
+HiddenClass *HiddenClass::sealOrFreezeSingleOwner(
+    Handle<HiddenClass> selfHandle,
+    Runtime &runtime,
+    bool freeze) {
+  if (freeze ? selfHandle->isFrozen() : selfHandle->isSealed())
+    return *selfHandle;
+
+  struct : public Locals {
+    PinnedValue<HiddenClass> replacement;
+    PinnedValue<DictPropertyMap> map;
+  } lv;
+  LocalsRAII lraii{runtime, &lv};
+
+  lv.replacement = replaceSingleOwner(selfHandle, runtime);
+  lv.map = lv.replacement->propertyMap_.getNonNull(runtime);
+
+  ClassFlags classFlags = lv.replacement->flags_;
+  DictPropertyMap::forEachMutablePropertyDescriptor(
+      lv.map, runtime, [freeze, &classFlags](NamedPropertyDescriptor &desc) {
+        PropertyFlags newFlags = desc.flags;
+        newFlags.configurable = 0;
+        if (freeze && !newFlags.accessor)
+          newFlags.writable = 0;
+        if (desc.flags == newFlags)
+          return;
+        desc.flags = newFlags;
+        classFlags = computeFlags(classFlags, newFlags, false);
+      });
+
+  classFlags.noExtend = 1;
+  classFlags.sealed = 1;
+  if (freeze)
+    classFlags.frozen = 1;
+  lv.replacement->flags_ = classFlags;
+  return *lv.replacement;
+}
+
 HiddenClass *HiddenClass::seal(
     Handle<HiddenClass> selfHandle,
     Runtime &runtime) {
+  if (LLVM_UNLIKELY(selfHandle->isSingleOwner()))
+    return sealOrFreezeSingleOwner(selfHandle, runtime, /*freeze*/ false);
+
   if (!selfHandle->propertyMap_)
     initializeMissingPropertyMap(selfHandle, runtime);
 
@@ -978,6 +1213,9 @@ HiddenClass *HiddenClass::seal(
 HiddenClass *HiddenClass::freeze(
     Handle<HiddenClass> selfHandle,
     Runtime &runtime) {
+  if (LLVM_UNLIKELY(selfHandle->isSingleOwner()))
+    return sealOrFreezeSingleOwner(selfHandle, runtime, /*freeze*/ true);
+
   // Check whether we have already cached the final state of freezing this
   // class.
   if (LLVM_LIKELY(!selfHandle->isDictionary())) {
@@ -1179,6 +1417,9 @@ void HiddenClass::initializeMissingPropertyMap(
     Handle<HiddenClass> selfHandle,
     Runtime &runtime) {
   assert(!selfHandle->propertyMap_ && "property map is already initialized");
+  assert(
+      !selfHandle->isSingleOwner() &&
+      "the map of a single-owner class cannot be rebuilt");
   ++NumHCInitPropMap;
 
   // Check whether we can steal our parent's map. If we can, we only need
@@ -1254,6 +1495,7 @@ void HiddenClass::stealPropertyMapFromParent(
   // Most of this method uses raw pointers.
   NoAllocScope noAlloc(runtime);
   auto *self = *selfHandle;
+  assert(!self->isSingleOwner() && "a single-owner class has no parent");
   assert(
       self->parent_ && self->parent_.getNonNull(runtime)->propertyMap_ &&
       !self->propertyMap_ &&

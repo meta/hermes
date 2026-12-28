@@ -12,6 +12,7 @@
 #include "JSLibInternal.h"
 
 #include "hermes/BCGen/GeneratorResumeMethod.h"
+#include "hermes/VM/BuiltinObjectScope.h"
 #include "hermes/VM/JSGeneratorObject.h"
 #include "hermes/VM/Operations.h"
 #include "hermes/VM/Runtime.h"
@@ -26,6 +27,8 @@ void populateGeneratorPrototype(Runtime &runtime) {
   LocalsRAII lraii(runtime, &lv);
 
   auto proto = Handle<JSObject>::vmcast(&runtime.generatorPrototype);
+
+  BuiltinObjectScope protoScope{runtime, proto, 5};
 
   defineMethod(
       runtime,

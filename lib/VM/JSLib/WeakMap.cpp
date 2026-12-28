@@ -7,6 +7,7 @@
 
 #include "JSLibInternal.h"
 
+#include "hermes/VM/BuiltinObjectScope.h"
 #include "hermes/VM/CellKind.h"
 #include "hermes/VM/JSWeakMapImpl.h"
 #include "hermes/VM/StringPrimitive.h"
@@ -22,6 +23,8 @@ HermesValue createWeakMapConstructor(Runtime &runtime) {
     PinnedValue<StringPrimitive> str;
   } lv;
   LocalsRAII lraii(runtime, &lv);
+
+  BuiltinObjectScope protoScope{runtime, weakMapPrototype, 8};
 
   defineMethod(
       runtime,

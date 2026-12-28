@@ -122,8 +122,14 @@ struct ClassFlags {
       /// to avoid an infinite chain.
       uint32_t parentChangeCounter : kParentChangeCounterSize;
 
+      /// This class belongs to exactly one object and is replaced, not
+      /// extended with a child, by every change. It has no parent class and no
+      /// transitions, so its property map cannot be rebuilt. Exclusive with
+      /// dictionaryMode and typed.
+      uint32_t singleOwner : 1;
+
       /// Unused bits, tracked explicitly for convenience.
-      uint32_t unusedPadding : 17;
+      uint32_t unusedPadding : 16;
     };
 
     uint32_t _flags;
@@ -179,6 +185,18 @@ struct ClassFlags {
 /// without a parent and placed in "dictionary mode". In that mode the class
 /// is not shared - it belongs to exactly one object - and updates are done "in
 /// place" instead of creating new child classes.
+///
+/// Single-Owner Classes
+/// ====================
+/// A dictionary can be "published" as a single-owner class. Like a dictionary,
+/// it has no parent and belongs to exactly one object. Unlike a dictionary, it
+/// is never mutated, so all property caches can treat it as an ordinary class.
+/// It never gets children: every change allocates a new class (a "replacement")
+/// that takes over the property map, and leaves the old class without a map and
+/// without an owner. The replacement is again a single-owner class, except when
+/// a property is deleted, when property flags are changed in bulk, and when a
+/// limit (\c kDictionaryThreshold or \c parentChangeCounter) is reached: then
+/// it is a dictionary.
 ///
 /// Property Maps
 /// =============
@@ -495,6 +513,12 @@ class HiddenClass final : public GCCell {
     return flags_.dictionaryMode;
   }
 
+  /// \return true if this class belongs to exactly one object and every
+  /// change replaces it. Never true for a dictionary.
+  bool isSingleOwner() const {
+    return flags_.singleOwner;
+  }
+
   /// \return true if new properties can be added to the class.
   bool isExtensible() const {
     return !flags_.noExtend;
@@ -590,12 +614,48 @@ class HiddenClass final : public GCCell {
     forInCache_.setNull(runtime.getHeap());
   }
 
-  /// Reset the property map, unless this class is in dictionary mode or typed.
+  /// Reset the property map, unless this class is in dictionary mode, typed or
+  /// single-owner, and so could not rebuild it.
   /// May be called by the GC for any HiddenClass not in a Handle.
   void clearPropertyMap(GC &gc) {
-    if (!isDictionary() && !isTyped())
+    if (!isDictionary() && !isTyped() && !isSingleOwner())
       propertyMap_.setNull(gc);
   }
+
+  /// \return the property map, or nullptr if the class has none.
+  DictPropertyMap *getPropertyMapForTest(PointerBase &base) const {
+    return propertyMap_.get(base);
+  }
+
+  /// \return a new cacheable dictionary class with the flags (plus
+  /// dictionaryMode), object parent, property count and properties of
+  /// \p selfHandle, with the same slots and order, whose property map has
+  /// capacity max(capacity, DictPropertyMap::DEFAULT_CAPACITY).
+  /// \p selfHandle keeps its own property map and stays usable. If it has no
+  /// property map, one is first built and cached on it, which allocates and may
+  /// take the map from its parent class.
+  /// Only for the construction of a built-in object in a BuiltinObjectScope.
+  /// \pre \p selfHandle is not a dictionary, typed, lazy or single-owner,
+  ///   and capacity >= selfHandle->getNumProperties().
+  static PseudoHandle<HiddenClass> copyToPresizedDictionary(
+      Handle<HiddenClass> selfHandle,
+      Runtime &runtime,
+      unsigned capacity);
+
+  /// Turn this dictionary into a single-owner class in place: clear
+  /// dictionaryMode and dictionaryNoCacheMode, set singleOwner.
+  /// Only for the construction of a built-in object in a BuiltinObjectScope.
+  /// \pre isDictionary() && getNumProperties() <= kDictionaryThreshold.
+  void publishAsSingleOwner();
+
+  /// Clear dictionaryNoCacheMode in place.
+  /// Only for the construction of a built-in object in a BuiltinObjectScope.
+  /// It is unsafe unless no property cache has recorded the class: deletes and
+  /// attribute changes modify a non-cacheable dictionary in place, so an older
+  /// cache entry for it would be stale. That is known inside such a scope, but
+  /// not elsewhere.
+  /// \pre isDictionary().
+  void makeDictionaryCacheable();
 
   /// An opaque class representing a reference to a valid property in the
   /// property map.
@@ -852,6 +912,47 @@ class HiddenClass final : public GCCell {
       Runtime &runtime,
       bool noCache = false);
 
+  /// \return a new single-owner class with the flags, object parent and
+  /// property count of \p selfHandle and no parent class, to which the
+  /// property map of \p selfHandle has been moved. \p selfHandle is left
+  /// without a map. The for-in cache is not carried over.
+  /// After this returns, nothing may allocate until the owner of \p selfHandle
+  /// has the new class: a collection must not find an object whose class has
+  /// neither a map nor a parent to rebuild it from.
+  static PseudoHandle<HiddenClass> replaceSingleOwner(
+      Handle<HiddenClass> selfHandle,
+      Runtime &runtime);
+
+  /// Implement seal() and freeze() for a single-owner \p selfHandle with one
+  /// replacement.
+  /// \param freeze if true, also make data properties non-writable and mark
+  ///   the class as frozen.
+  /// \return the resulting class.
+  static HiddenClass *sealOrFreezeSingleOwner(
+      Handle<HiddenClass> selfHandle,
+      Runtime &runtime,
+      bool freeze);
+
+  /// Add a new property to \p selfHandle itself, which must be a dictionary or
+  /// a replacement that is not the class of any object yet.
+  /// \param[out] out receives \p selfHandle on success and may alias it.
+  /// \return the index of the new property.
+  static CallResult<SlotIndex> addPropertyInPlace(
+      Handle<HiddenClass> selfHandle,
+      Runtime &runtime,
+      SymbolID name,
+      PropertyFlags propertyFlags,
+      MutableHandle<HiddenClass> out);
+
+  /// Out-of-line path of addProperty for a single-owner \p selfHandle. \p out
+  /// may alias \p selfHandle.
+  LLVM_ATTRIBUTE_NOINLINE static CallResult<SlotIndex> addPropertySingleOwner(
+      Handle<HiddenClass> selfHandle,
+      Runtime &runtime,
+      SymbolID name,
+      PropertyFlags propertyFlags,
+      MutableHandle<HiddenClass> out);
+
   /// Out-of-line slow path of addProperty for a class-mode \p selfHandle with
   /// no existing transition: either converts to a dictionary or allocates a
   /// new child class. \p out may alias \p selfHandle.
@@ -905,6 +1006,10 @@ class HiddenClass final : public GCCell {
 #endif
 
  private:
+  /// \return isDictionary() || isSingleOwner(), with a single test of the flags
+  /// word.
+  inline bool isDictionaryOrSingleOwner() const;
+
   /// Computes the updated class flags for a class with flags \p flags for when
   /// a property is added or updated with property flags \p pf and based on
   /// whether a new index like property has been added.
@@ -955,6 +1060,10 @@ inline OptValue<bool> HiddenClass::tryFindPropertyFast(
     PointerBase &base,
     SymbolID name,
     NamedPropertyDescriptor &desc) {
+  // Without this, a replaced class with no properties would answer false below.
+  assert(
+      !(self->isSingleOwner() && !self->propertyMap_) &&
+      "property lookup in a replaced single-owner class");
   if (LLVM_LIKELY(self->propertyMap_)) {
     auto found =
         DictPropertyMap::find(self->propertyMap_.getNonNull(base), name);
@@ -969,6 +1078,14 @@ inline OptValue<bool> HiddenClass::tryFindPropertyFast(
   }
   return llvh::None;
 }
+
+inline bool HiddenClass::isDictionaryOrSingleOwner() const {
+  ClassFlags mask;
+  mask.dictionaryMode = 1;
+  mask.singleOwner = 1;
+  return flags_._flags & mask._flags;
+}
+
 inline ClassFlags HiddenClass::computeFlags(
     ClassFlags flags,
     PropertyFlags pf,
@@ -1048,8 +1165,9 @@ inline void HiddenClass::staticAsserts() {
 }
 
 /// The key of a class in its parent's parentTransitionMap_ is its object
-/// parent. It never changes, because classes in the map are not dictionaries,
-/// and only dictionaries update their object parent in place.
+/// parent. It never changes, because classes in the map are neither
+/// dictionaries nor single-owner classes, and only those have their object
+/// parent set in place.
 template <>
 struct WeakValueObjectMapKey<HiddenClass> {
   /// \return the object parent of \p clazz, which may be null.

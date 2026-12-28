@@ -139,6 +139,69 @@ ExecutionStatus DictPropertyMap::grow(
   return ExecutionStatus::RETURNED;
 }
 
+CallResult<PseudoHandle<DictPropertyMap>> DictPropertyMap::copyWithCapacity(
+    Handle<DictPropertyMap> self,
+    Runtime &runtime,
+    size_type capacity) {
+  assert(capacity >= self->size() && "the properties don't fit");
+  assert(
+      self->size() == self->numDescriptors_.load(std::memory_order_relaxed) &&
+      "the map has deleted entries");
+
+  struct : public Locals {
+    PinnedValue<DictPropertyMap> copy;
+  } lv;
+  LocalsRAII lraii{runtime, &lv};
+
+  // grow() only reads the original map. It writes the new one to the handle.
+  lv.copy = *self;
+  if (LLVM_UNLIKELY(
+          grow(lv.copy, runtime, capacity) == ExecutionStatus::EXCEPTION)) {
+    return ExecutionStatus::EXCEPTION;
+  }
+  return createPseudoHandle(*lv.copy);
+}
+
+ExecutionStatus DictPropertyMap::growForAdd(
+    MutableHandle<DictPropertyMap> selfHandleRef,
+    Runtime &runtime) {
+  auto *self = *selfHandleRef;
+  assert(
+      self->numDescriptors_.load(std::memory_order_relaxed) ==
+          self->descriptorCapacity_ &&
+      "the map still has room");
+
+  size_type newCapacity;
+  if (self->numProperties_ == self->descriptorCapacity_) {
+    // Double the new capacity, up to kMaxCapacity. However make sure that
+    // we try to allocate at least one extra property. If we are already
+    // exactly at kMaxCapacity, there is nothing we can do, so grow() will
+    // simply fail.
+    newCapacity = self->numProperties_ * 2;
+    if (newCapacity > getMaxCapacity())
+      newCapacity =
+          std::max(toRValue(getMaxCapacity()), self->numProperties_ + 1);
+  } else {
+    // Calculate the new capacity to be exactly as much as we need to
+    // accommodate the deleted list plus one extra property. It it happens
+    // to exceed kMaxCapacity, there is nothing we can do, so grow() will
+    // raise an exception.
+    newCapacity = self->numProperties_ + 1 + self->deletedListSize_;
+  }
+
+  return grow(selfHandleRef, runtime, newCapacity);
+}
+
+ExecutionStatus DictPropertyMap::reserveForAdd(
+    MutableHandle<DictPropertyMap> selfHandleRef,
+    Runtime &runtime) {
+  auto *self = *selfHandleRef;
+  if (self->numDescriptors_.load(std::memory_order_relaxed) !=
+      self->descriptorCapacity_)
+    return ExecutionStatus::RETURNED;
+  return growForAdd(selfHandleRef, runtime);
+}
+
 CallResult<std::pair<NamedPropertyDescriptor *, bool>>
 DictPropertyMap::findOrAdd(
     MutableHandle<DictPropertyMap> selfHandleRef,
@@ -159,27 +222,8 @@ DictPropertyMap::findOrAdd(
   // sufficient to only check for the latter.
 
   if (numDescriptors == self->descriptorCapacity_) {
-    size_type newCapacity;
-    if (self->numProperties_ == self->descriptorCapacity_) {
-      // Double the new capacity, up to kMaxCapacity. However make sure that
-      // we try to allocate at least one extra property. If we are already
-      // exactly at kMaxCapacity, there is nothing we can do, so grow() will
-      // simply fail.
-      newCapacity = self->numProperties_ * 2;
-      if (newCapacity > getMaxCapacity())
-        newCapacity =
-            std::max(toRValue(getMaxCapacity()), self->numProperties_ + 1);
-    } else {
-      // Calculate the new capacity to be exactly as much as we need to
-      // accommodate the deleted list plus one extra property. It it happens
-      // to exceed kMaxCapacity, there is nothing we can do, so grow() will
-      // raise an exception.
-      newCapacity = self->numProperties_ + 1 + self->deletedListSize_;
-    }
-
     if (LLVM_UNLIKELY(
-            grow(selfHandleRef, runtime, newCapacity) ==
-            ExecutionStatus::EXCEPTION)) {
+            growForAdd(selfHandleRef, runtime) == ExecutionStatus::EXCEPTION)) {
       return ExecutionStatus::EXCEPTION;
     }
 

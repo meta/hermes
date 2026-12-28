@@ -276,6 +276,9 @@ class JSObject : public GCCell {
   friend void JSObjectBuildMeta(const GCCell *cell, Metadata::Builder &mb);
   /// Runtime needs setEmptyClassUnsafe to bootstrap Object.prototype.
   friend class Runtime;
+  /// BuiltinObjectScope brackets the construction of a built-in object with
+  /// beginBuiltinConstruction and endBuiltinConstruction.
+  friend class BuiltinObjectScope;
 
  protected:
   /// Flags affecting the entire object.
@@ -307,6 +310,9 @@ class JSObject : public GCCell {
             needsBarriers),
         propStorage_(nullptr) {
     assert(
+        !clazz->isSingleOwner() &&
+        "a single-owner class cannot be given to another object");
+    assert(
         parent == clazz->getObjectParentGCPtr().get(runtime) &&
         "creation failed");
     // Direct property slots are initialized by initDirectPropStorage.
@@ -324,6 +330,9 @@ class JSObject : public GCCell {
             runtime.getHeap(),
             needsBarriers),
         propStorage_(nullptr) {
+    assert(
+        !clazz->isSingleOwner() &&
+        "a single-owner class cannot be given to another object");
     assert(
         *parent == clazz->getObjectParentGCPtr().get(runtime) &&
         "creation failed");
@@ -497,6 +506,11 @@ class JSObject : public GCCell {
   /// \return the hidden class of this object.
   const GCPointer<HiddenClass> &getClassGCPtr() const {
     return clazzDoNotAccessDirectly_;
+  }
+
+  /// \return the indirect property storage, or nullptr if there is none.
+  PropStorage *getPropStorageForTest(PointerBase &base) const {
+    return propStorage_.get(base);
   }
 
   /// Update the hidden class of this object to \p clazz. This does not allocate
@@ -1518,6 +1532,31 @@ class JSObject : public GCCell {
   static void
   replaceClass(Handle<JSObject> selfHandle, Runtime &runtime, F &&f);
 
+  /// Prepare \p selfHandle for the addition of \p count properties: initialize
+  /// it if it is lazy, make it a cacheable dictionary whose property map has
+  /// room for the total, and give it indirect storage with that room. The
+  /// class it had stays usable by other objects.
+  /// \pre the class of \p selfHandle is not a dictionary, typed or
+  ///   single-owner, and \p selfHandle is not a proxy or a host object.
+  /// \pre the indirect property storage of \p selfHandle, if any, holds at most
+  ///   total - DIRECT_PROPERTY_SLOTS elements, where total is the property
+  ///   count of its class plus \p count. An object created with an explicit
+  ///   property count larger than that breaks this.
+  /// \return the property count of the object's class before the call, or, if
+  ///   the object was lazy, after its initialization.
+  static unsigned beginBuiltinConstruction(
+      Handle<JSObject> selfHandle,
+      Runtime &runtime,
+      unsigned count);
+
+  /// End what beginBuiltinConstruction started: publish the class of
+  /// \p selfHandle as a single-owner class, or, if it has more than
+  /// HiddenClass::kDictionaryThreshold properties, make it a cacheable
+  /// dictionary. Does not allocate.
+  static void endBuiltinConstruction(
+      Handle<JSObject> selfHandle,
+      Runtime &runtime);
+
   /// Allocate storage for a new slot after the slot index itself has been
   /// allocated by the hidden class.
   /// Note that slot storage is never truly released once allocated. Released
@@ -1571,7 +1610,8 @@ class JSObject : public GCCell {
   ///   AddPropertyCacheEntry.
   /// \param unit the SHUnit in which to allocate AddPropertyCacheEntry.
   /// \param writeCacheEntry the existing cache entry (non-null)
-  /// \param startClazz the HiddenClass prior to adding the property
+  /// \param startClazz the HiddenClass prior to adding the property (must not
+  ///   be single-owner: the add leaves no object with it)
   /// \param slot the slot index at which the property will be added
   /// \param resultClazz the HiddenClass after adding the property (must not be
   ///   in dictionary mode)
@@ -1607,7 +1647,8 @@ class JSObject : public GCCell {
   /// \pre called only from addOwnPropertyImpl, for an add that
   ///   putComputedWithReceiver_RJS reached with a uniqued string key whose
   ///   SymbolID is \p name and with \p self as the receiver.
-  /// \pre \p resultClazz is not a dictionary.
+  /// \pre \p resultClazz is not a dictionary and \p startClazz is not
+  ///   single-owner.
   static void tryCacheComputedAdd(
       Handle<JSObject> self,
       Runtime &runtime,

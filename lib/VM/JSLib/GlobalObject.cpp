@@ -11,6 +11,7 @@
 //===----------------------------------------------------------------------===//
 #include "hermes/Platform/Intl/PlatformIntl.h"
 #include "hermes/Support/FastStrToDouble.h"
+#include "hermes/VM/BuiltinObjectScope.h"
 #include "hermes/VM/Callable.h"
 #include "hermes/VM/DecoratedObject.h"
 #include "hermes/VM/FastArray.h"
@@ -292,6 +293,12 @@ void initGlobalObject(Runtime &runtime, const JSLibFlags &jsLibFlags) {
     PinnedValue<NativeFunction> throwTypeErrorFunction;
   } lv;
   LocalsRAII lraii(runtime, &lv);
+
+  // The number of properties defined by this function and the functions it
+  // calls, with every runtime option on and in a build with the debugger and
+  // Intl. Other configurations define fewer.
+  BuiltinObjectScope globalScope{
+      runtime, runtime.getGlobal(), 71, BuiltinObjectScope::Count::AtMost};
 
   // Initialize constant values
 
@@ -1003,7 +1010,8 @@ void initGlobalObject(Runtime &runtime, const JSLibFlags &jsLibFlags) {
   // prototypes that must not shadow them, so that every change to them
   // bumps the parent cache epoch (intrinsicGetterGroupValid). Last, after
   // all the accessors are installed, so that installing them bumps no
-  // epoch: each prototype takes one flags transition here.
+  // epoch: each prototype takes one flags transition here, or, if its
+  // class is single-owner, one replacement of the class.
   JSObject::setCachedUsingEpoch(runtime.typedArrayBasePrototype, runtime);
 #define TYPED_ARRAY(name, type) \
   JSObject::setCachedUsingEpoch(runtime.name##ArrayPrototype, runtime);

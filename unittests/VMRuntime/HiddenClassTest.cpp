@@ -950,4 +950,658 @@ TEST_F(HiddenClassTest, LazyFunctionClassMatchesParentTransitionTest) {
   checkAll();
 }
 
+/// Store the symbol "p<i>" in \p out.
+/// \return a handle viewing \p out.
+static Handle<SymbolID>
+makePropName(Runtime &runtime, unsigned i, MutableHandle<SymbolID> out) {
+  std::string name = "p" + std::to_string(i);
+  return *getSymbolHandleForTest(runtime, createASCIIRef(name.c_str()), out);
+}
+
+/// Add the property "p<i>" with flags \p flags to \p clazz, and store the
+/// resulting class back in it.
+/// \return the slot of the new property.
+static SlotIndex addNumbered(
+    Runtime &runtime,
+    MutableHandle<HiddenClass> clazz,
+    unsigned i,
+    PropertyFlags flags = PropertyFlags::defaultNewNamedPropertyFlags()) {
+  struct : public Locals {
+    PinnedValue<SymbolID> name;
+  } lv;
+  LocalsRAII lraii{runtime, &lv};
+  makePropName(runtime, i, lv.name);
+  auto res = addPropertyForTest(clazz, runtime, *lv.name, flags, clazz);
+  EXPECT_EQ(ExecutionStatus::RETURNED, res.getStatus());
+  return res->second;
+}
+
+/// Store in \p out an ordinary class with properties p0..p(n-1) in slots
+/// 0..n-1, reached from a new root.
+static void
+makeOrdinary(Runtime &runtime, unsigned n, MutableHandle<HiddenClass> out) {
+  out = HiddenClass::createRoot(
+      runtime, Runtime::makeNullHandle<JSObject>(), ClassFlags{});
+  for (unsigned i = 0; i < n; ++i)
+    EXPECT_EQ(i, addNumbered(runtime, out, i));
+}
+
+/// Store in \p out a single-owner class with properties p0..p(n-1) in slots
+/// 0..n-1 and a property map of capacity \p capacity.
+/// \return a handle viewing \p out.
+static Handle<HiddenClass> makeSingleOwner(
+    Runtime &runtime,
+    unsigned n,
+    unsigned capacity,
+    MutableHandle<HiddenClass> out) {
+  makeOrdinary(runtime, n, out);
+  out = HiddenClass::copyToPresizedDictionary(out, runtime, capacity);
+  out->publishAsSingleOwner();
+  return out;
+}
+
+/// Look up the property "p<i>" of \p clazz.
+/// \return its descriptor, or None if it doesn't exist.
+static llvh::Optional<NamedPropertyDescriptor>
+findNumbered(Runtime &runtime, Handle<HiddenClass> clazz, unsigned i) {
+  struct : public Locals {
+    PinnedValue<SymbolID> name;
+  } lv;
+  LocalsRAII lraii{runtime, &lv};
+  makePropName(runtime, i, lv.name);
+  NamedPropertyDescriptor desc;
+  if (!HiddenClass::findProperty(
+          createPseudoHandle(*clazz), runtime, *lv.name, desc))
+    return llvh::None;
+  return desc;
+}
+
+/// Set the flags of the existing property "p<i>" of \p clazz to \p flags.
+/// \return the resulting class.
+static PseudoHandle<HiddenClass> updateNumbered(
+    Runtime &runtime,
+    Handle<HiddenClass> clazz,
+    unsigned i,
+    PropertyFlags flags) {
+  struct : public Locals {
+    PinnedValue<SymbolID> name;
+  } lv;
+  LocalsRAII lraii{runtime, &lv};
+  makePropName(runtime, i, lv.name);
+  NamedPropertyDescriptor desc;
+  auto pos = HiddenClass::findProperty(
+      createPseudoHandle(*clazz), runtime, *lv.name, desc);
+  EXPECT_TRUE(pos.hasValue());
+  return HiddenClass::updateProperty(clazz, runtime, *pos, flags);
+}
+
+/// Delete the existing property "p<i>" of \p clazz.
+/// \return the resulting class.
+static PseudoHandle<HiddenClass>
+deleteNumbered(Runtime &runtime, Handle<HiddenClass> clazz, unsigned i) {
+  struct : public Locals {
+    PinnedValue<SymbolID> name;
+  } lv;
+  LocalsRAII lraii{runtime, &lv};
+  makePropName(runtime, i, lv.name);
+  NamedPropertyDescriptor desc;
+  auto pos = HiddenClass::findProperty(
+      createPseudoHandle(*clazz), runtime, *lv.name, desc);
+  EXPECT_TRUE(pos.hasValue());
+  return HiddenClass::deleteProperty(clazz, runtime, *pos);
+}
+
+/// Check that the properties of \p clazz are p0..p(n-1), enumerated in that
+/// order and each in the slot of its number.
+static void
+expectNumberedInOrder(Runtime &runtime, Handle<HiddenClass> clazz, unsigned n) {
+  std::vector<std::pair<SymbolID, SlotIndex>> actual;
+  HiddenClass::forEachProperty(
+      clazz, runtime, [&actual](SymbolID id, NamedPropertyDescriptor desc) {
+        actual.emplace_back(id, desc.slot);
+      });
+  struct : public Locals {
+    PinnedValue<SymbolID> name;
+  } lv;
+  LocalsRAII lraii{runtime, &lv};
+  EXPECT_EQ(n, clazz->getNumProperties());
+  ASSERT_EQ(n, actual.size());
+  for (unsigned i = 0; i < n; ++i) {
+    EXPECT_EQ(*makePropName(runtime, i, lv.name), actual[i].first);
+    EXPECT_EQ(i, actual[i].second);
+  }
+}
+
+/// Publishing a presized copy gives a class with only the single-owner flag,
+/// and the class it was copied from stays usable. Fails if the copy steals
+/// the source's map or if publishing leaves a dictionary flag.
+TEST_F(HiddenClassTest, SingleOwnerPublish) {
+  struct : public Locals {
+    PinnedValue<HiddenClass> source;
+    PinnedValue<HiddenClass> so;
+    PinnedValue<DictPropertyMap> sourceMap;
+  } lv;
+  LocalsRAII lraii{runtime, &lv};
+
+  makeOrdinary(runtime, 3, lv.source);
+  // Adds alone don't build a map. A lookup does.
+  ASSERT_TRUE(findNumbered(runtime, lv.source, 1).hasValue());
+  lv.sourceMap = lv.source->getPropertyMapForTest(runtime);
+  ASSERT_NE(nullptr, *lv.sourceMap);
+
+  lv.so = HiddenClass::copyToPresizedDictionary(lv.source, runtime, 5);
+  EXPECT_TRUE(lv.so->isDictionary());
+  EXPECT_FALSE(lv.so->isDictionaryNoCache());
+  EXPECT_FALSE(lv.so->isSingleOwner());
+
+  lv.so->publishAsSingleOwner();
+  EXPECT_FALSE(lv.so->isDictionary());
+  EXPECT_FALSE(lv.so->isDictionaryNoCache());
+  EXPECT_TRUE(lv.so->isSingleOwner());
+  ASSERT_NE(nullptr, lv.so->getPropertyMapForTest(runtime));
+  EXPECT_EQ(5u, lv.so->getPropertyMapForTest(runtime)->getCapacityForTest());
+  expectNumberedInOrder(runtime, lv.so, 3);
+
+  EXPECT_NE(*lv.source, *lv.so);
+  EXPECT_FALSE(lv.source->isSingleOwner());
+  EXPECT_EQ(*lv.sourceMap, lv.source->getPropertyMapForTest(runtime));
+  auto desc = findNumbered(runtime, lv.source, 1);
+  ASSERT_TRUE(desc.hasValue());
+  EXPECT_EQ(1u, desc->slot);
+}
+
+/// A presized map can always take an add. Fails if the map is created with
+/// capacity zero, which doubling cannot grow.
+TEST_F(HiddenClassTest, PresizedDictionaryMinimumCapacity) {
+  struct : public Locals {
+    PinnedValue<HiddenClass> clazz;
+  } lv;
+  LocalsRAII lraii{runtime, &lv};
+
+  makeSingleOwner(runtime, 0, 0, lv.clazz);
+  DictPropertyMap::size_type defaultCapacity =
+      DictPropertyMap::DEFAULT_CAPACITY;
+  ASSERT_EQ(
+      defaultCapacity,
+      lv.clazz->getPropertyMapForTest(runtime)->getCapacityForTest());
+
+  EXPECT_EQ(0u, addNumbered(runtime, lv.clazz, 0));
+  expectNumberedInOrder(runtime, lv.clazz, 1);
+  EXPECT_TRUE(findNumbered(runtime, lv.clazz, 0).hasValue());
+}
+
+/// Making a dictionary cacheable changes only that. Fails if the no-cache
+/// flag survives or the class stops being a dictionary.
+TEST_F(HiddenClassTest, MakeDictionaryCacheable) {
+  struct : public Locals {
+    PinnedValue<HiddenClass> clazz;
+  } lv;
+  LocalsRAII lraii{runtime, &lv};
+
+  makeOrdinary(runtime, 3, lv.clazz);
+  lv.clazz = HiddenClass::copyToPresizedDictionary(lv.clazz, runtime, 3);
+  // Deleting from a cacheable dictionary makes it non-cacheable.
+  lv.clazz = deleteNumbered(runtime, lv.clazz, 2);
+  ASSERT_TRUE(lv.clazz->isDictionaryNoCache());
+
+  lv.clazz->makeDictionaryCacheable();
+  EXPECT_TRUE(lv.clazz->isDictionary());
+  EXPECT_FALSE(lv.clazz->isDictionaryNoCache());
+  EXPECT_FALSE(lv.clazz->isSingleOwner());
+  expectNumberedInOrder(runtime, lv.clazz, 2);
+}
+
+/// Adding a property replaces the class and moves its map. Fails if the add
+/// changes the class in place.
+TEST_F(HiddenClassTest, SingleOwnerAdd) {
+  struct : public Locals {
+    PinnedValue<HiddenClass> so;
+    PinnedValue<HiddenClass> res;
+    PinnedValue<DictPropertyMap> map;
+  } lv;
+  LocalsRAII lraii{runtime, &lv};
+
+  makeSingleOwner(runtime, 3, 4, lv.so);
+  lv.map = lv.so->getPropertyMapForTest(runtime);
+
+  lv.res = *lv.so;
+  EXPECT_EQ(3u, addNumbered(runtime, lv.res, 3));
+  EXPECT_NE(*lv.so, *lv.res);
+  EXPECT_TRUE(lv.res->isSingleOwner());
+  EXPECT_FALSE(lv.res->isDictionary());
+  // The capacity is 4, so the map did not have to be reallocated.
+  EXPECT_EQ(*lv.map, lv.res->getPropertyMapForTest(runtime));
+  EXPECT_EQ(nullptr, lv.so->getPropertyMapForTest(runtime));
+  EXPECT_EQ(3u, lv.so->getNumProperties());
+  expectNumberedInOrder(runtime, lv.res, 4);
+}
+
+/// An add to a class whose map is full grows the map before the class is
+/// replaced, both below 64 properties and at 64, where the result is a
+/// dictionary. Fails if the grown map is lost or gets another capacity. If the
+/// map grows only after it has moved to the replacement, a build with
+/// assertions does not fail an expectation but aborts here, because that part
+/// of the add runs under a NoAllocScope.
+TEST_F(HiddenClassTest, SingleOwnerAddGrowsMapFirst) {
+  struct : public Locals {
+    PinnedValue<HiddenClass> so;
+    PinnedValue<HiddenClass> res;
+  } lv;
+  LocalsRAII lraii{runtime, &lv};
+
+  for (unsigned n : {4u, +HiddenClass::kDictionaryThreshold}) {
+    SCOPED_TRACE(n);
+    makeSingleOwner(runtime, n, n, lv.so);
+    ASSERT_EQ(n, lv.so->getPropertyMapForTest(runtime)->getCapacityForTest());
+
+    lv.res = *lv.so;
+    EXPECT_EQ(n, addNumbered(runtime, lv.res, n));
+    EXPECT_NE(*lv.so, *lv.res);
+    EXPECT_EQ(n < HiddenClass::kDictionaryThreshold, lv.res->isSingleOwner());
+    EXPECT_EQ(n == HiddenClass::kDictionaryThreshold, lv.res->isDictionary());
+    ASSERT_NE(nullptr, lv.res->getPropertyMapForTest(runtime));
+    EXPECT_EQ(
+        2 * n, lv.res->getPropertyMapForTest(runtime)->getCapacityForTest());
+    EXPECT_EQ(nullptr, lv.so->getPropertyMapForTest(runtime));
+    expectNumberedInOrder(runtime, lv.res, n + 1);
+  }
+}
+
+/// An add at 64 properties gives a dictionary, and takes the free slot.
+/// Fails if the add uses the property count (64, in use) as the slot, or if
+/// singleOwner is kept on a dictionary.
+TEST_F(HiddenClassTest, SingleOwnerAddAtThreshold) {
+  struct : public Locals {
+    PinnedValue<HiddenClass> clazz;
+  } lv;
+  LocalsRAII lraii{runtime, &lv};
+  constexpr unsigned kCount = HiddenClass::kDictionaryThreshold + 1;
+
+  makeOrdinary(runtime, 0, lv.clazz);
+  lv.clazz = HiddenClass::copyToPresizedDictionary(lv.clazz, runtime, kCount);
+  for (unsigned i = 0; i < kCount; ++i)
+    ASSERT_EQ(i, addNumbered(runtime, lv.clazz, i));
+  lv.clazz = deleteNumbered(runtime, lv.clazz, 0);
+  lv.clazz->publishAsSingleOwner();
+  ASSERT_EQ(+HiddenClass::kDictionaryThreshold, lv.clazz->getNumProperties());
+  ASSERT_TRUE(lv.clazz->isSingleOwner());
+
+  EXPECT_EQ(0u, addNumbered(runtime, lv.clazz, kCount));
+  EXPECT_TRUE(lv.clazz->isDictionary());
+  EXPECT_FALSE(lv.clazz->isDictionaryNoCache());
+  EXPECT_FALSE(lv.clazz->isSingleOwner());
+  EXPECT_EQ(kCount, lv.clazz->getNumProperties());
+  auto last = findNumbered(runtime, lv.clazz, kCount - 1);
+  ASSERT_TRUE(last.hasValue());
+  EXPECT_EQ(kCount - 1, last->slot);
+}
+
+/// Deleting a property gives a cacheable dictionary. Fails if singleOwner is
+/// kept on a dictionary.
+TEST_F(HiddenClassTest, SingleOwnerDelete) {
+  struct : public Locals {
+    PinnedValue<HiddenClass> so;
+    PinnedValue<HiddenClass> res;
+  } lv;
+  LocalsRAII lraii{runtime, &lv};
+
+  makeSingleOwner(runtime, 3, 3, lv.so);
+  lv.res = deleteNumbered(runtime, lv.so, 1);
+  EXPECT_NE(*lv.so, *lv.res);
+  EXPECT_TRUE(lv.res->isDictionary());
+  EXPECT_FALSE(lv.res->isDictionaryNoCache());
+  EXPECT_FALSE(lv.res->isSingleOwner());
+  EXPECT_EQ(2u, lv.res->getNumProperties());
+  EXPECT_FALSE(findNumbered(runtime, lv.res, 1).hasValue());
+  EXPECT_TRUE(findNumbered(runtime, lv.res, 2).hasValue());
+}
+
+/// Changing a property's flags replaces the class once; setting the same
+/// flags does nothing. Fails if the change is made in place or if it takes
+/// the step to a non-cacheable dictionary.
+TEST_F(HiddenClassTest, SingleOwnerUpdateProperty) {
+  struct : public Locals {
+    PinnedValue<HiddenClass> so;
+    PinnedValue<HiddenClass> res;
+    PinnedValue<DictPropertyMap> map;
+  } lv;
+  LocalsRAII lraii{runtime, &lv};
+
+  makeSingleOwner(runtime, 3, 3, lv.so);
+  lv.map = lv.so->getPropertyMapForTest(runtime);
+  PropertyFlags flags = PropertyFlags::defaultNewNamedPropertyFlags();
+
+  lv.res = updateNumbered(runtime, lv.so, 1, flags);
+  EXPECT_EQ(*lv.so, *lv.res);
+  EXPECT_EQ(*lv.map, lv.so->getPropertyMapForTest(runtime));
+
+  flags.writable = 0;
+  lv.res = updateNumbered(runtime, lv.so, 1, flags);
+  EXPECT_NE(*lv.so, *lv.res);
+  EXPECT_TRUE(lv.res->isSingleOwner());
+  EXPECT_FALSE(lv.res->isDictionary());
+  EXPECT_EQ(*lv.map, lv.res->getPropertyMapForTest(runtime));
+  EXPECT_EQ(nullptr, lv.so->getPropertyMapForTest(runtime));
+  expectNumberedInOrder(runtime, lv.res, 3);
+  EXPECT_EQ(flags, findNumbered(runtime, lv.res, 1)->flags);
+  EXPECT_TRUE(findNumbered(runtime, lv.res, 0)->flags.writable);
+}
+
+/// Changing a class flag replaces the class; setting it again does nothing.
+/// Fails if the flag is set in place, if the result is an ordinary child or
+/// a dictionary, or if an unchanged flag replaces the class.
+TEST_F(HiddenClassTest, SingleOwnerClassFlags) {
+  struct : public Locals {
+    PinnedValue<HiddenClass> so;
+    PinnedValue<HiddenClass> noExtend;
+    PinnedValue<HiddenClass> epoch;
+    PinnedValue<HiddenClass> again;
+    PinnedValue<DictPropertyMap> map;
+  } lv;
+  LocalsRAII lraii{runtime, &lv};
+
+  makeSingleOwner(runtime, 3, 3, lv.so);
+  lv.map = lv.so->getPropertyMapForTest(runtime);
+
+  lv.noExtend = HiddenClass::markNoExtend(lv.so, runtime);
+  EXPECT_NE(*lv.so, *lv.noExtend);
+  EXPECT_TRUE(lv.noExtend->isSingleOwner());
+  EXPECT_FALSE(lv.noExtend->isDictionary());
+  EXPECT_FALSE(lv.noExtend->isExtensible());
+  EXPECT_TRUE(lv.so->isExtensible());
+  EXPECT_TRUE(lv.so->isKnownLeaf());
+  EXPECT_EQ(nullptr, lv.so->getPropertyMapForTest(runtime));
+  EXPECT_EQ(*lv.map, lv.noExtend->getPropertyMapForTest(runtime));
+  lv.again = HiddenClass::markNoExtend(lv.noExtend, runtime);
+  EXPECT_EQ(*lv.noExtend, *lv.again);
+
+  lv.epoch = HiddenClass::markAsCachedUsingEpoch(lv.noExtend, runtime);
+  EXPECT_NE(*lv.noExtend, *lv.epoch);
+  EXPECT_TRUE(lv.epoch->isSingleOwner());
+  EXPECT_FALSE(lv.epoch->isDictionary());
+  EXPECT_TRUE(lv.epoch->getIsCachedUsingEpoch());
+  EXPECT_FALSE(lv.epoch->isExtensible());
+  EXPECT_FALSE(lv.noExtend->getIsCachedUsingEpoch());
+  EXPECT_TRUE(lv.noExtend->isKnownLeaf());
+  EXPECT_EQ(nullptr, lv.noExtend->getPropertyMapForTest(runtime));
+  EXPECT_EQ(*lv.map, lv.epoch->getPropertyMapForTest(runtime));
+  lv.again = HiddenClass::markAsCachedUsingEpoch(lv.epoch, runtime);
+  EXPECT_EQ(*lv.epoch, *lv.again);
+  expectNumberedInOrder(runtime, lv.epoch, 3);
+}
+
+/// The first three parent changes replace the class, the fourth gives a
+/// cacheable dictionary. Fails if the change ignores the counter, is made in
+/// place, or creates an ordinary child.
+TEST_F(HiddenClassTest, SingleOwnerParentChange) {
+  struct : public Locals {
+    PinnedValue<HiddenClass> cur;
+    PinnedValue<HiddenClass> res;
+    PinnedValue<JSObject> parent;
+    PinnedValue<DictPropertyMap> map;
+  } lv;
+  LocalsRAII lraii{runtime, &lv};
+
+  makeSingleOwner(runtime, 3, 3, lv.cur);
+  lv.map = lv.cur->getPropertyMapForTest(runtime);
+  for (unsigned i = 0; i < 4; ++i) {
+    SCOPED_TRACE(i);
+    lv.parent = JSObject::create(runtime);
+    lv.res = HiddenClass::updateObjectParent(
+        lv.cur, runtime, createPseudoHandle(*lv.parent));
+    EXPECT_NE(*lv.cur, *lv.res);
+    EXPECT_EQ(*lv.parent, lv.res->getObjectParent(runtime));
+    EXPECT_NE(*lv.parent, lv.cur->getObjectParent(runtime));
+    EXPECT_EQ(nullptr, lv.cur->getPropertyMapForTest(runtime));
+    EXPECT_EQ(*lv.map, lv.res->getPropertyMapForTest(runtime));
+    EXPECT_EQ(i < 3, lv.res->isSingleOwner());
+    EXPECT_EQ(i == 3, lv.res->isDictionary());
+    EXPECT_FALSE(lv.res->isDictionaryNoCache());
+    lv.cur = *lv.res;
+  }
+  auto desc = findNumbered(runtime, lv.cur, 1);
+  ASSERT_TRUE(desc.hasValue());
+  EXPECT_EQ(1u, desc->slot);
+  expectNumberedInOrder(runtime, lv.cur, 3);
+}
+
+/// Sealing replaces the class, changes every descriptor and sets the class
+/// flags; sealing again does nothing. Fails if a descriptor stays
+/// configurable, the result is not single-owner, or a transition is added to
+/// the old class.
+TEST_F(HiddenClassTest, SingleOwnerSeal) {
+  struct : public Locals {
+    PinnedValue<HiddenClass> so;
+    PinnedValue<HiddenClass> res;
+    PinnedValue<HiddenClass> again;
+  } lv;
+  LocalsRAII lraii{runtime, &lv};
+
+  makeSingleOwner(runtime, 3, 3, lv.so);
+  lv.res = HiddenClass::seal(lv.so, runtime);
+  EXPECT_NE(*lv.so, *lv.res);
+  EXPECT_TRUE(lv.res->isSingleOwner());
+  EXPECT_FALSE(lv.res->isDictionary());
+  EXPECT_TRUE(lv.res->isSealed());
+  EXPECT_FALSE(lv.res->isFrozen());
+  EXPECT_FALSE(lv.res->isExtensible());
+  EXPECT_FALSE(lv.so->isSealed());
+  EXPECT_TRUE(lv.so->isKnownLeaf());
+  EXPECT_EQ(nullptr, lv.so->getPropertyMapForTest(runtime));
+  expectNumberedInOrder(runtime, lv.res, 3);
+  for (unsigned i = 0; i < 3; ++i) {
+    SCOPED_TRACE(i);
+    auto desc = findNumbered(runtime, lv.res, i);
+    ASSERT_TRUE(desc.hasValue());
+    EXPECT_FALSE(desc->flags.configurable);
+    EXPECT_TRUE(desc->flags.writable);
+    EXPECT_TRUE(desc->flags.enumerable);
+  }
+
+  lv.again = HiddenClass::seal(lv.res, runtime);
+  EXPECT_EQ(*lv.res, *lv.again);
+}
+
+/// Freezing replaces the class, changes every descriptor and sets the class
+/// flags; freezing again does nothing. Fails without a single-owner branch
+/// in freeze, because the ordinary path adds a transition to the old class.
+/// Also fails if an accessor's writable flag is changed.
+TEST_F(HiddenClassTest, SingleOwnerFreeze) {
+  struct : public Locals {
+    PinnedValue<HiddenClass> so;
+    PinnedValue<HiddenClass> res;
+    PinnedValue<HiddenClass> again;
+  } lv;
+  LocalsRAII lraii{runtime, &lv};
+
+  makeSingleOwner(runtime, 2, 3, lv.so);
+  PropertyFlags accessorFlags = PropertyFlags::defaultNewNamedPropertyFlags();
+  accessorFlags.accessor = 1;
+  ASSERT_EQ(2u, addNumbered(runtime, lv.so, 2, accessorFlags));
+  ASSERT_TRUE(lv.so->isSingleOwner());
+
+  lv.res = HiddenClass::freeze(lv.so, runtime);
+  EXPECT_NE(*lv.so, *lv.res);
+  EXPECT_TRUE(lv.res->isSingleOwner());
+  EXPECT_FALSE(lv.res->isDictionary());
+  EXPECT_TRUE(lv.res->isSealed());
+  EXPECT_TRUE(lv.res->isFrozen());
+  EXPECT_FALSE(lv.res->isExtensible());
+  EXPECT_TRUE(lv.res->getMayHaveAccessor());
+  EXPECT_FALSE(lv.so->isFrozen());
+  EXPECT_TRUE(lv.so->isKnownLeaf());
+  EXPECT_EQ(nullptr, lv.so->getPropertyMapForTest(runtime));
+  expectNumberedInOrder(runtime, lv.res, 3);
+  for (unsigned i = 0; i < 3; ++i) {
+    SCOPED_TRACE(i);
+    auto desc = findNumbered(runtime, lv.res, i);
+    ASSERT_TRUE(desc.hasValue());
+    EXPECT_FALSE(desc->flags.configurable);
+    EXPECT_EQ(i == 2, desc->flags.writable);
+    EXPECT_EQ(i == 2, desc->flags.accessor);
+    EXPECT_TRUE(desc->flags.enumerable);
+  }
+
+  lv.again = HiddenClass::freeze(lv.res, runtime);
+  EXPECT_EQ(*lv.res, *lv.again);
+}
+
+#ifndef NDEBUG
+/// Sealing allocates one cell, the replacement class. Two samples of the
+/// allocation counter differ by that cell plus the second sample. Fails
+/// without a single-owner branch in seal, because the ordinary path replaces
+/// the class once per property and once for the class flags.
+TEST_F(HiddenClassTest, SingleOwnerSealAllocatesOnce) {
+  struct : public Locals {
+    PinnedValue<HiddenClass> so;
+    PinnedValue<HiddenClass> res;
+  } lv;
+  LocalsRAII lraii{runtime, &lv};
+
+  makeSingleOwner(runtime, 3, 3, lv.so);
+  uint64_t before = runtime.getHeap().nextObjectID();
+  lv.res = HiddenClass::seal(lv.so, runtime);
+  uint64_t after = runtime.getHeap().nextObjectID();
+  EXPECT_EQ(2u, after - before);
+  EXPECT_TRUE(lv.res->isSealed());
+}
+
+/// Same as SingleOwnerSealAllocatesOnce, for freeze.
+TEST_F(HiddenClassTest, SingleOwnerFreezeAllocatesOnce) {
+  struct : public Locals {
+    PinnedValue<HiddenClass> so;
+    PinnedValue<HiddenClass> res;
+  } lv;
+  LocalsRAII lraii{runtime, &lv};
+
+  makeSingleOwner(runtime, 3, 3, lv.so);
+  uint64_t before = runtime.getHeap().nextObjectID();
+  lv.res = HiddenClass::freeze(lv.so, runtime);
+  uint64_t after = runtime.getHeap().nextObjectID();
+  EXPECT_EQ(2u, after - before);
+  EXPECT_TRUE(lv.res->isFrozen());
+}
+#endif
+
+/// Changing property flags in bulk gives a cacheable dictionary. Fails if
+/// singleOwner is kept on a dictionary or a descriptor is not changed.
+TEST_F(HiddenClassTest, SingleOwnerBulkFlags) {
+  struct : public Locals {
+    PinnedValue<HiddenClass> so;
+    PinnedValue<HiddenClass> res;
+  } lv;
+  LocalsRAII lraii{runtime, &lv};
+
+  makeSingleOwner(runtime, 3, 3, lv.so);
+  PropertyFlags clearFlags;
+  clearFlags.writable = 1;
+  lv.res = HiddenClass::updatePropertyFlagsWithoutTransitions(
+      lv.so, runtime, clearFlags, PropertyFlags{}, llvh::None);
+  EXPECT_NE(*lv.so, *lv.res);
+  EXPECT_TRUE(lv.res->isDictionary());
+  EXPECT_FALSE(lv.res->isDictionaryNoCache());
+  EXPECT_FALSE(lv.res->isSingleOwner());
+  expectNumberedInOrder(runtime, lv.res, 3);
+  for (unsigned i = 0; i < 3; ++i) {
+    SCOPED_TRACE(i);
+    auto desc = findNumbered(runtime, lv.res, i);
+    ASSERT_TRUE(desc.hasValue());
+    EXPECT_FALSE(desc->flags.writable);
+    EXPECT_TRUE(desc->flags.configurable);
+  }
+}
+
+/// MallocGC clears the property maps of classes that can rebuild them; a
+/// single-owner class cannot. Fails if clearPropertyMap does not exempt it.
+TEST_F(HiddenClassTest, SingleOwnerKeepsMapWhenCleared) {
+  struct : public Locals {
+    PinnedValue<HiddenClass> so;
+  } lv;
+  LocalsRAII lraii{runtime, &lv};
+
+  makeSingleOwner(runtime, 3, 3, lv.so);
+  lv.so->clearPropertyMap(runtime.getHeap());
+  EXPECT_NE(nullptr, lv.so->getPropertyMapForTest(runtime));
+}
+
+/// A replaced class that is still referred to survives a collection without
+/// its map. Fails if the collector or a remaining accessor reads the map of
+/// the dead class, or if the replacement loses a property.
+TEST_F(HiddenClassTest, SingleOwnerReplacedClassAfterCollection) {
+  struct : public Locals {
+    PinnedValue<HiddenClass> so;
+    PinnedValue<HiddenClass> res;
+  } lv;
+  LocalsRAII lraii{runtime, &lv};
+
+  makeSingleOwner(runtime, 3, 4, lv.so);
+  lv.res = *lv.so;
+  EXPECT_EQ(3u, addNumbered(runtime, lv.res, 3));
+  ASSERT_NE(*lv.so, *lv.res);
+  runtime.collect("test");
+
+  EXPECT_EQ(3u, lv.so->getNumProperties());
+  EXPECT_TRUE(lv.so->getFlags().singleOwner);
+  EXPECT_EQ(nullptr, lv.so->getForInCache(runtime));
+  EXPECT_EQ(nullptr, lv.so->getPropertyMapForTest(runtime));
+  expectNumberedInOrder(runtime, lv.res, 4);
+  for (unsigned i = 0; i < 4; ++i)
+    EXPECT_TRUE(findNumbered(runtime, lv.res, i).hasValue());
+}
+
+#ifndef NDEBUG
+/// Looking a property up in a replaced class is an error. Fails if a lookup
+/// that does not allocate reports the property as missing instead: with
+/// properties (both the walk and the lookup that tries the map first), and
+/// without any, which the fast path answers from the property count alone.
+/// Fails too if the lookup for assertions reports the property as missing, or
+/// if the iteration that does not allocate reports no properties.
+TEST_F(HiddenClassTest, SingleOwnerReplacedClassLookup) {
+  struct : public Locals {
+    PinnedValue<HiddenClass> so;
+    PinnedValue<HiddenClass> empty;
+    PinnedValue<HiddenClass> res;
+    PinnedValue<SymbolID> name;
+  } lv;
+  LocalsRAII lraii{runtime, &lv};
+
+  makeSingleOwner(runtime, 3, 4, lv.so);
+  lv.res = *lv.so;
+  addNumbered(runtime, lv.res, 3);
+  ASSERT_NE(*lv.so, *lv.res);
+  makeSingleOwner(runtime, 0, 1, lv.empty);
+  lv.res = *lv.empty;
+  addNumbered(runtime, lv.res, 0);
+  ASSERT_NE(*lv.empty, *lv.res);
+
+  lv.name = Predefined::getSymbolID(Predefined::toString);
+  NamedPropertyDescriptor desc;
+  const char *message = "property lookup in a replaced single-owner class";
+  EXPECT_DEATH_IF_SUPPORTED(
+      { (void)HiddenClass::findPropertyNoAlloc(*lv.so, runtime, *lv.name); },
+      message);
+  EXPECT_DEATH_IF_SUPPORTED(
+      {
+        (void)HiddenClass::findOwnPropertyNoAlloc(
+            *lv.so, runtime, *lv.name, desc);
+      },
+      message);
+  EXPECT_DEATH_IF_SUPPORTED(
+      {
+        (void)HiddenClass::tryFindPropertyFast(
+            *lv.empty, runtime, *lv.name, desc);
+      },
+      message);
+  EXPECT_DEATH_IF_SUPPORTED(
+      { (void)HiddenClass::debugIsPropertyDefined(*lv.so, runtime, *lv.name); },
+      message);
+  EXPECT_DEATH_IF_SUPPORTED(
+      {
+        HiddenClass::forEachPropertyNoAlloc(
+            *lv.so, runtime, [](SymbolID, NamedPropertyDescriptor) {});
+      },
+      message);
+}
+#endif // !NDEBUG
+
 } // namespace

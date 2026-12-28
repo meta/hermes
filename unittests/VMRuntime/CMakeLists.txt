@@ -15,6 +15,7 @@ set(RTSources
   Base64UtilTest.cpp
   BigIntPrimitiveTest.cpp
   BCProviderTest.cpp
+  BuiltinObjectScopeTest.cpp
   CallResultTest.cpp
   CardObjectBoundaryNCTest.cpp
   CardTableNCTest.cpp

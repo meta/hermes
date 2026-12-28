@@ -12,6 +12,7 @@
 
 #include "JSLibInternal.h"
 
+#include "hermes/VM/BuiltinObjectScope.h"
 #include "hermes/VM/CallResult.h"
 #include "hermes/VM/Operations.h"
 #include "hermes/VM/PropertyAccessor.h"
@@ -35,6 +36,8 @@ HermesValue createErrorConstructor(Runtime &runtime) {
   LocalsRAII lraii(runtime, &lv);
 
   auto errorPrototype = Handle<JSObject>::vmcast(&runtime.ErrorPrototype);
+
+  BuiltinObjectScope protoScope{runtime, errorPrototype, 5};
 
   // Error.prototype.xxx methods.
   defineMethod(

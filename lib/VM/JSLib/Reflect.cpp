@@ -12,6 +12,8 @@
 #include "JSLibInternal.h"
 #include "Object.h"
 
+#include "hermes/VM/BuiltinObjectScope.h"
+
 namespace hermes {
 namespace vm {
 
@@ -203,6 +205,7 @@ void createReflectObject(Runtime &runtime, MutableHandle<JSObject> result) {
   } lv;
   LocalsRAII lraii(runtime, &lv);
   lv.reflect = JSObject::create(runtime);
+  BuiltinObjectScope reflectScope{runtime, lv.reflect, 14};
 
   auto defineReflectMethod =
       [&](Predefined::Str symID, NativeFunctionPtr func, uint8_t count) {

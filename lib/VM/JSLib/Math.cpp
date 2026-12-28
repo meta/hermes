@@ -12,6 +12,7 @@
 #include "JSLibInternal.h"
 
 #include "hermes/Support/Conversions.h"
+#include "hermes/VM/BuiltinObjectScope.h"
 #include "hermes/VM/JSLib/JSLibStorage.h"
 #include "hermes/VM/Operations.h"
 #include "hermes/VM/SingleObject.h"
@@ -405,6 +406,10 @@ HermesValue createMathObject(Runtime &runtime) {
   auto objRes = JSMath::create(runtime);
   assert(objRes != ExecutionStatus::EXCEPTION && "unable to define Math");
   lv.math.castAndSetHermesValue<JSMath>(*objRes);
+  // 45 properties, and room for sumPrecise, which the internal JS adds later
+  // (lib/InternalJavaScript/20-MathPrototypeSumPrecise.js).
+  BuiltinObjectScope mathScope{
+      runtime, lv.math, 46, BuiltinObjectScope::Count::AtMost};
 
   DefinePropertyFlags constantDPF =
       DefinePropertyFlags::getDefaultNewPropertyFlags();

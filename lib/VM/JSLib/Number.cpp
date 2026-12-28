@@ -12,6 +12,7 @@
 
 #include "JSLibInternal.h"
 
+#include "hermes/VM/BuiltinObjectScope.h"
 #include "hermes/VM/Operations.h"
 #include "hermes/VM/PrimitiveBox.h"
 #include "hermes/VM/SmallXString.h"
@@ -27,6 +28,8 @@ namespace vm {
 
 HermesValue createNumberConstructor(Runtime &runtime) {
   Handle<JSNumber> numberPrototype{runtime.numberPrototype};
+
+  BuiltinObjectScope protoScope{runtime, numberPrototype, 7};
 
   defineMethod(
       runtime,
@@ -90,6 +93,7 @@ HermesValue createNumberConstructor(Runtime &runtime) {
       numberPrototype,
       1,
       lv.cons);
+  BuiltinObjectScope consScope{runtime, lv.cons, 14};
 
   auto setNumberValueProperty = [&](SymbolID name, double value) {
     lv.numberValueHandle = HermesValue::encodeTrustedNumberValue(value);

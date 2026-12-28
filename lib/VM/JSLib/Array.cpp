@@ -13,6 +13,7 @@
 
 #include "hermes/ADT/SafeInt.h"
 #include "hermes/Support/FastArraySearch.h"
+#include "hermes/VM/BuiltinObjectScope.h"
 #include "hermes/VM/HandleRootOwner-inline.h"
 #include "hermes/VM/JSLib.h"
 #include "hermes/VM/JSLib/Sorting.h"
@@ -132,6 +133,8 @@ HermesValue createArrayConstructor(Runtime &runtime) {
     PinnedValue<NativeConstructor> cons;
   } lv;
   LocalsRAII lraii(runtime, &lv);
+
+  BuiltinObjectScope protoScope{runtime, arrayPrototype, 40};
 
   // Array.prototype.xxx methods.
   defineMethod(
@@ -470,6 +473,7 @@ static constexpr void setArrayFastPathClassFlags(ClassFlags &res) {
   res.proxyObject = 0;
   res.isCachedUsingEpoch = 0;
   res.parentChangeCounter = 0;
+  res.singleOwner = 0;
   res.unusedPadding = 0;
 }
 
@@ -572,6 +576,7 @@ bool arrayFastPathCheck(
     arrClassFlags.typed = 0;
     arrClassFlags.isCachedUsingEpoch = 0;
     arrClassFlags.parentChangeCounter = 0;
+    arrClassFlags.singleOwner = 0;
     arrClassFlags.unusedPadding = 0;
 
     if (LLVM_UNLIKELY(arrClassFlags != arrayFastPathClassFlags))

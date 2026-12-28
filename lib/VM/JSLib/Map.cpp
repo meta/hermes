@@ -12,6 +12,7 @@
 
 #include "JSLibInternal.h"
 
+#include "hermes/VM/BuiltinObjectScope.h"
 #include "hermes/VM/StringPrimitive.h"
 
 namespace hermes {
@@ -25,6 +26,8 @@ HermesValue createMapConstructor(Runtime &runtime) {
     PinnedValue<StringPrimitive> str;
   } lv;
   LocalsRAII lraii(runtime, &lv);
+
+  BuiltinObjectScope protoScope{runtime, mapPrototype, 15};
 
   // Map.prototype.xxx methods.
   defineMethod(

@@ -8,6 +8,7 @@
 #include "JSLibInternal.h"
 
 #include "hermes/VM/BigIntPrimitive.h"
+#include "hermes/VM/BuiltinObjectScope.h"
 #include "hermes/VM/JSDataView.h"
 #include "hermes/VM/JSTypedArray.h"
 #include "hermes/VM/StringPrimitive.h"
@@ -266,6 +267,8 @@ HermesValue createDataViewConstructor(Runtime &runtime) {
     PinnedValue<StringPrimitive> str;
   } lv;
   LocalsRAII lraii(runtime, &lv);
+
+  BuiltinObjectScope protoScope{runtime, proto, 27};
 
   defineSystemConstructor(
       runtime,

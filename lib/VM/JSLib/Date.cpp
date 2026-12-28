@@ -12,6 +12,7 @@
 #include "JSLibInternal.h"
 
 #include "hermes/Support/OSCompat.h"
+#include "hermes/VM/BuiltinObjectScope.h"
 #include "hermes/VM/HermesValue.h"
 #include "hermes/VM/JSLib/DateUtil.h"
 #include "hermes/VM/JSLib/JSLibStorage.h"
@@ -108,6 +109,8 @@ HermesValue createDateConstructor(Runtime &runtime) {
     PinnedValue<NativeConstructor> cons;
   } lv;
   LocalsRAII lraii(runtime, &lv);
+
+  BuiltinObjectScope protoScope{runtime, datePrototype, 48};
 
   defineSystemConstructor(
       runtime,

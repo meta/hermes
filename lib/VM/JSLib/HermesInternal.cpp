@@ -10,6 +10,7 @@
 #include "hermes/BCGen/HBC/BytecodeFileFormat.h"
 #include "hermes/Support/Base64vlq.h"
 #include "hermes/Support/OSCompat.h"
+#include "hermes/VM/BuiltinObjectScope.h"
 #include "hermes/VM/Callable.h"
 #include "hermes/VM/JSArray.h"
 #include "hermes/VM/JSArrayBuffer.h"
@@ -776,6 +777,10 @@ HermesValue createHermesInternalObject(
   } lv;
   LocalsRAII lraii(runtime, &lv);
   lv.intern = JSObject::create(runtime);
+  // The number of properties with every flag and build option on. Without
+  // them there are fewer.
+  BuiltinObjectScope internScope{
+      runtime, lv.intern, 21, BuiltinObjectScope::Count::AtMost};
 
   DefinePropertyFlags constantDPF =
       DefinePropertyFlags::getDefaultNewPropertyFlags();

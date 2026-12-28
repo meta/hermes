@@ -12,6 +12,7 @@
 
 #include "JSLibInternal.h"
 
+#include "hermes/VM/BuiltinObjectScope.h"
 #include "hermes/VM/JSObject.h"
 #include "hermes/VM/JSRegExpStringIterator.h"
 #include "hermes/VM/Operations.h"
@@ -64,6 +65,8 @@ HermesValue createRegExpConstructor(Runtime &runtime) {
   } lv;
   LocalsRAII lraii(runtime, &lv);
 
+  BuiltinObjectScope protoScope{runtime, proto, 19};
+
   defineSystemConstructor(
       runtime,
       Predefined::getSymbolID(Predefined::RegExp),
@@ -71,6 +74,7 @@ HermesValue createRegExpConstructor(Runtime &runtime) {
       proto,
       2,
       lv.cons);
+  BuiltinObjectScope consScope{runtime, lv.cons, 20};
 
   // ES2025 22.2.5.2.1 RegExp.escape ( S )
   defineMethod(
@@ -756,9 +760,9 @@ static CallResult<PseudoHandle<JSObject>> buildGroupsObject(
 
   lv.clazz = mappingObj->getClass(runtime);
 
-  if (LLVM_LIKELY(!lv.clazz->isDictionary())) {
-    // Fast path: non-dictionary class is safe to share between groupsObj and
-    // mappingObj.
+  if (LLVM_LIKELY(!lv.clazz->isDictionary() && !lv.clazz->isSingleOwner())) {
+    // Fast path: a class that is neither a dictionary nor single-owner is safe
+    // to share between groupsObj and mappingObj.
     lv.groupsObj =
         JSObject::create(runtime, Runtime::makeNullHandle<JSObject>(), lv.clazz)
             .get();
@@ -777,11 +781,14 @@ static CallResult<PseudoHandle<JSObject>> buildGroupsObject(
     return PseudoHandle<JSObject>::create(lv.groupsObj.get());
   }
 
-  // Slow path: mappingObj's class is in dictionary mode. Dictionary classes
-  // are owned by a single object and mutated in place; sharing one with
-  // groupsObj would let a later mutation on this `groups` grow the shared
-  // class past the underlying propStorage of any sibling (out-of-bounds
-  // read/write). Build groupsObj with its own fresh class instead.
+  // Slow path: mappingObj's class is a dictionary or single-owner, so it is
+  // owned by a single object. Build groupsObj with its own fresh class instead
+  // of sharing it.
+  // A dictionary is mutated in place: a later mutation on this `groups` would
+  // grow the shared class past the underlying propStorage of any sibling
+  // (out-of-bounds read/write).
+  // A single-owner class loses its property map to the class that replaces it
+  // on a change, which would leave a sibling's class without one.
   //
   // Calling defineNewOwnProperty inside HiddenClass::forEachPropertyWhile is
   // safe: it only touches groupsObj's class chain (independent from

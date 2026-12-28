@@ -11,6 +11,7 @@
 //===----------------------------------------------------------------------===//
 #include "JSLibInternal.h"
 
+#include "hermes/VM/BuiltinObjectScope.h"
 #include "hermes/VM/Operations.h"
 #include "hermes/VM/PrimitiveBox.h"
 #include "hermes/VM/Runtime.h"
@@ -30,6 +31,8 @@ void createSymbolConstructor(Runtime &runtime) {
   } lv;
   LocalsRAII lraii(runtime, &lv);
 
+  BuiltinObjectScope protoScope{runtime, symbolPrototype, 6};
+
   defineSystemConstructor(
       runtime,
       Predefined::getSymbolID(Predefined::Symbol),
@@ -37,6 +40,7 @@ void createSymbolConstructor(Runtime &runtime) {
       symbolPrototype,
       0,
       lv.cons);
+  BuiltinObjectScope consScope{runtime, lv.cons, 13};
 
   defineMethod(
       runtime,

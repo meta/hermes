@@ -12,6 +12,7 @@
 #include "JSLibInternal.h"
 #include "hermes/Support/FastArraySearch.h"
 #include "hermes/VM/ArrayStorage.h"
+#include "hermes/VM/BuiltinObjectScope.h"
 #include "hermes/VM/JSArrayBuffer.h"
 #include "hermes/VM/JSLib.h"
 #include "hermes/VM/JSLib/Base64Util.h"
@@ -2905,6 +2906,8 @@ HermesValue createTypedArrayBaseConstructor(Runtime &runtime) {
   LocalsRAII lraii(runtime, &lv);
 
   auto proto = Handle<JSObject>::vmcast(&runtime.typedArrayBasePrototype);
+
+  BuiltinObjectScope protoScope{runtime, proto, 35};
 
   // Create NativeConstructor manually to avoid global object assignment.
   // Use NativeConstructor because %TypedArray% is supposed to be

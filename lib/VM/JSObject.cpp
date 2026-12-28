@@ -276,6 +276,67 @@ void JSObject::replaceClass(
   selfHandle->updateClass(runtime, newClazz.get());
 }
 
+unsigned JSObject::beginBuiltinConstruction(
+    Handle<JSObject> selfHandle,
+    Runtime &runtime,
+    unsigned count) {
+  // This replaces the class, so it must come first.
+  if (LLVM_UNLIKELY(selfHandle->isLazy(runtime)))
+    initializeLazyObject(runtime, selfHandle);
+
+  assert(
+      !selfHandle->isProxyObject(runtime) &&
+      !selfHandle->isHostObject(runtime) &&
+      "a proxy or a host object cannot be constructed in a scope");
+  assert(
+      !selfHandle->getClass(runtime)->isDictionary() &&
+      !selfHandle->getClass(runtime)->isTyped() &&
+      !selfHandle->getClass(runtime)->isSingleOwner() &&
+      "only an object with an ordinary class can be constructed in a scope");
+
+  const unsigned numProperties =
+      selfHandle->getClass(runtime)->getNumProperties();
+  const unsigned total = numProperties + count;
+  assert(
+      (!selfHandle->propStorage_ ||
+       selfHandle->propStorage_.getNonNull(runtime)->size() == 0 ||
+       selfHandle->propStorage_.getNonNull(runtime)->size() +
+               DIRECT_PROPERTY_SLOTS <=
+           total) &&
+      "the existing indirect storage is larger than the total needs");
+  replaceClass(
+      selfHandle, runtime, [&runtime, total](Handle<HiddenClass> clazz) {
+        return HiddenClass::copyToPresizedDictionary(clazz, runtime, total);
+      });
+
+  if (total > DIRECT_PROPERTY_SLOTS) {
+    // The size must stay what it was: allocateNewSlotStorage extends it
+    // within the capacity as the slots are allocated.
+    auto storageRes = runtime.ignoreAllocationFailure(
+        PropStorage::create(runtime, total - DIRECT_PROPERTY_SLOTS));
+    NoAllocScope noAlloc{runtime};
+    auto *storage = vmcast<PropStorage>(storageRes);
+    if (PropStorage *oldStorage = selfHandle->propStorage_.get(runtime))
+      storage->appendWithinCapacity(runtime, oldStorage);
+    selfHandle->propStorage_.setNonNull(runtime, storage, runtime.getHeap());
+  }
+
+  return numProperties;
+}
+
+void JSObject::endBuiltinConstruction(
+    Handle<JSObject> selfHandle,
+    Runtime &runtime) {
+  NoAllocScope noAlloc{runtime};
+  // Not necessarily the class that beginBuiltinConstruction installed: a
+  // delete or an attribute change replaces a dictionary with a new one.
+  HiddenClass *clazz = selfHandle->getClass(runtime);
+  if (clazz->getNumProperties() <= HiddenClass::kDictionaryThreshold)
+    clazz->publishAsSingleOwner();
+  else
+    clazz->makeDictionaryCacheable();
+}
+
 namespace {
 
 CallResult<bool> proxyOpFlags(
@@ -3667,6 +3728,9 @@ void JSObject::tryCacheAddProperty(
     Handle<HiddenClass> startClazz,
     SlotIndex slot,
     Handle<HiddenClass> resultClazz) {
+  assert(
+      !startClazz->isSingleOwner() &&
+      "an add to a single-owner class can never be hit again");
   assert(writeCacheEntry && !resultClazz->isDictionary());
   assert(*startClazz != *resultClazz && "must be a transition");
   assert(
@@ -3788,6 +3852,9 @@ void JSObject::tryCacheComputedAdd(
     NoAllocScope noAlloc{runtime};
     HiddenClass *start = *startClazz;
     HiddenClass *result = *resultClazz;
+    assert(
+        !start->isSingleOwner() &&
+        "an add to a single-owner class can never be hit again");
     assert(start != result && "must be a transition");
     // A start class that is not extensible cannot have reached the add
     // without InternalForce, which no computed put passes; the entry must
@@ -3862,7 +3929,10 @@ ExecutionStatus JSObject::addOwnPropertyImpl(
     return ExecutionStatus::EXCEPTION;
   }
 
-  if (cacheEntry && !lv.resultClazz->isDictionary()) {
+  // Every change to a single-owner class replaces it, so nothing can hit an
+  // add recorded with one as the start class.
+  if (cacheEntry && !lv.resultClazz->isDictionary() &&
+      !lv.startClazz->isSingleOwner()) {
     tryCacheAddProperty(
         selfHandle,
         runtime,
@@ -3872,7 +3942,9 @@ ExecutionStatus JSObject::addOwnPropertyImpl(
         lv.startClazz,
         slot,
         lv.resultClazz);
-  } else if (cacheComputedAdd && !lv.resultClazz->isDictionary()) {
+  } else if (
+      cacheComputedAdd && !lv.resultClazz->isDictionary() &&
+      !lv.startClazz->isSingleOwner()) {
     tryCacheComputedAdd(
         selfHandle, runtime, name, lv.startClazz, slot, lv.resultClazz);
   }

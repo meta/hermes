@@ -13,6 +13,7 @@
 #include "JSLibInternal.h"
 
 #include "hermes/VM/ArrayStorage.h"
+#include "hermes/VM/BuiltinObjectScope.h"
 #include "hermes/VM/FastArray.h"
 #include "hermes/VM/HermesValueTraits.h"
 #include "hermes/VM/JSLib.h"
@@ -36,6 +37,8 @@ HermesValue createObjectConstructor(Runtime &runtime) {
   } lv;
   LocalsRAII lraii(runtime, &lv);
 
+  BuiltinObjectScope protoScope{runtime, objectPrototype, 12};
+
   defineSystemConstructor(
       runtime,
       Predefined::getSymbolID(Predefined::Object),
@@ -43,6 +46,8 @@ HermesValue createObjectConstructor(Runtime &runtime) {
       Handle<JSObject>::vmcast(&runtime.objectPrototype),
       1,
       lv.cons);
+  BuiltinObjectScope consScope{runtime, lv.cons, 23};
+
   void *ctx = nullptr;
 
   // Object.prototype.xxx methods.

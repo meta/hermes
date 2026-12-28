@@ -12,6 +12,7 @@
 #include "JSLibInternal.h"
 
 #include "hermes/VM/BigIntPrimitive.h"
+#include "hermes/VM/BuiltinObjectScope.h"
 #include "hermes/VM/Operations.h"
 #include "hermes/VM/PrimitiveBox.h"
 
@@ -26,6 +27,8 @@ void createBigIntConstructor(Runtime &runtime) {
     PinnedValue<StringPrimitive> str;
   } lv;
   LocalsRAII lraii(runtime, &lv);
+
+  BuiltinObjectScope protoScope{runtime, bigintPrototype, 5};
 
   defineSystemConstructor(
       runtime,

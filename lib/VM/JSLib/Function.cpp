@@ -14,6 +14,7 @@
 #include "hermes/Regex/Executor.h"
 #include "hermes/Regex/RegexTraits.h"
 #include "hermes/VM/ArrayLike.h"
+#include "hermes/VM/BuiltinObjectScope.h"
 #include "hermes/VM/Callable.h"
 #include "hermes/VM/Operations.h"
 #include "hermes/VM/PropertyAccessor.h"
@@ -35,6 +36,8 @@ HermesValue createFunctionConstructor(Runtime &runtime) {
     PinnedValue<NativeConstructor> cons;
   } lv;
   LocalsRAII lraii(runtime, &lv);
+
+  BuiltinObjectScope protoScope{runtime, functionPrototype, 8};
 
   defineSystemConstructor(
       runtime,

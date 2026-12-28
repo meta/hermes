@@ -11,6 +11,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "JSLibInternal.h"
+#include "hermes/VM/BuiltinObjectScope.h"
 #include "hermes/VM/JSCallSite.h"
 #include "hermes/VM/StringPrimitive.h"
 
@@ -24,6 +25,8 @@ void populateCallSitePrototype(Runtime &runtime) {
   LocalsRAII lraii(runtime, &lv);
 
   auto callSitePrototype = Handle<JSObject>::vmcast(&runtime.callSitePrototype);
+
+  BuiltinObjectScope protoScope{runtime, callSitePrototype, 18};
 
   // CallSite.prototype.xxx methods.
   defineMethod(

@@ -16,6 +16,7 @@
 #include "hermes/Support/Allocator.h"
 #include "hermes/Support/Compiler.h"
 #include "hermes/VM/AlignedHeapSegment.h"
+#include "hermes/VM/BuiltinObjectScope.h"
 #include "hermes/VM/Callable.h"
 #include "hermes/VM/CellKind.h"
 #include "hermes/VM/Domain.h"
@@ -1819,6 +1820,131 @@ B(4) @ test.js(2):7:15)#");
 }
 
 #endif // HERMES_ENABLE_DEBUGGER
+
+#if HERMESVM_GCKIND == _HERMESVM_GCVALUE_MALLOC && HERMESVM_SANITIZE_HANDLES
+/// A snapshot that the tripwire takes in a collection while a property is added
+/// to an object with a single-owner class still has the object's properties.
+/// Fails (an assertion, or missing edges) if the object has a replaced class,
+/// which has no property map, when the add allocates.
+///
+/// With handle sanitizing at rate 1 every allocation collects. The tripwire
+/// fires once per runtime, in the first collection with enough live data, so
+/// each round needs a little more data allocated by the add itself than the one
+/// before, until the add doesn't allocate that much.
+TEST(HeapSnapshotTest, TripwireDuringSingleOwnerAdd) {
+  constexpr uint32_t kLimit = 100000000;
+  // Less than the size of any cell that the add allocates, so that no
+  // allocation is skipped.
+  constexpr uint32_t kStep = 40;
+  static_assert(kStep < sizeof(HiddenClass), "step may skip an allocation");
+  constexpr unsigned kNumProps = 4;
+
+  // The collections, counted from the start of the add, that took a snapshot.
+  std::set<unsigned> seen;
+  bool fired = true;
+  for (uint32_t margin = 0; fired; margin += kStep) {
+    ASSERT_LT(margin, 4096u) << "the tripwire always fires";
+    SCOPED_TRACE(margin);
+
+    fired = false;
+    std::ostringstream os;
+    Runtime *rtPtr = nullptr;
+    unsigned startCollections = 0;
+    auto rt = Runtime::create(
+        RuntimeConfig::Builder()
+            .withGCConfig(
+                GCConfig::Builder(kTestGCConfigBuilder)
+                    .withSanitizeConfig(
+                        GCSanitizeConfig::Builder()
+                            .withSanitizeRate(1.0)
+                            .build())
+                    .withTripwireConfig(
+                        GCTripwireConfig::Builder()
+                            .withLimit(kLimit)
+                            .withCallback([&](GCTripwireContext &ctx) {
+                              fired = true;
+                              GCBase::HeapInfo info;
+                              rtPtr->getHeap().getHeapInfo(info);
+                              seen.insert(
+                                  info.numCollections - startCollections);
+                              EXPECT_FALSE(ctx.createSnapshot(os, true));
+                            })
+                            .build())
+                    .build())
+            .build());
+    rtPtr = rt.get();
+    Runtime &runtime = *rt;
+    auto &gc = runtime.getHeap();
+    struct : public Locals {
+      PinnedValue<JSObject> obj;
+      PinnedValue<JSObject> value;
+    } lv;
+    LocalsRAII lraii{runtime, &lv};
+
+    // Symbols that exist already, so that the add allocates nothing for them.
+    const Predefined::Str names[kNumProps + 1] = {
+        Predefined::length,
+        Predefined::name,
+        Predefined::prototype,
+        Predefined::constructor,
+        Predefined::toString};
+    auto add = [&](Predefined::Str name) {
+      EXPECT_EQ(
+          ExecutionStatus::RETURNED,
+          JSObject::defineNewOwnProperty(
+              lv.obj,
+              runtime,
+              Predefined::getSymbolID(name),
+              PropertyFlags::defaultNewNamedPropertyFlags(),
+              lv.value));
+    };
+
+    // An object whose map is full. The values are objects because only a value
+    // with a node of its own gets an edge.
+    lv.value = JSObject::create(runtime);
+    lv.obj = JSObject::create(runtime);
+    {
+      BuiltinObjectScope scope{runtime, lv.obj, kNumProps};
+      for (unsigned i = 0; i < kNumProps; ++i)
+        add(names[i]);
+    }
+    ASSERT_TRUE(lv.obj->getClass(runtime)->isSingleOwner());
+    const auto objID = gc.getObjectID(*lv.obj);
+
+    runtime.collect("test");
+    GCBase::HeapInfo info;
+    gc.getHeapInfo(info);
+    startCollections = info.numCollections;
+    const uint32_t external = kLimit - info.allocatedBytes - margin;
+    gc.creditExternalMemory(*lv.obj, external);
+    add(names[kNumProps]);
+    gc.debitExternalMemory(*lv.obj, external);
+    if (!fired)
+      break;
+
+    JSONFactory::Allocator alloc;
+    JSONFactory jsonFactory{alloc};
+    JSONObject *root = PARSE_SNAPSHOT(os.str(), jsonFactory);
+    ASSERT_NE(nullptr, root);
+    auto nodeAndEdges = FIND_NODE_AND_EDGES_FOR_ID(
+        objID,
+        *llvh::cast<JSONArray>(root->at("nodes")),
+        *llvh::cast<JSONArray>(root->at("edges")),
+        *llvh::cast<JSONArray>(root->at("strings")));
+    std::set<std::string> edgeNames;
+    for (const Edge &edge : nodeAndEdges.second) {
+      if (edge.type == HeapSnapshot::EdgeType::Property)
+        edgeNames.insert(edge.name);
+    }
+    for (const char *name : {"length", "name", "prototype", "constructor"})
+      EXPECT_EQ(1u, edgeNames.count(name)) << name;
+  }
+
+  // The add allocates a map and a class, and a snapshot was taken at both.
+  EXPECT_EQ(1u, seen.count(1));
+  EXPECT_EQ(1u, seen.count(2));
+}
+#endif
 
 } // namespace heapsnapshottest
 } // namespace unittest

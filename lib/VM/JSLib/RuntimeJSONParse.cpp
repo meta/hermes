@@ -478,8 +478,12 @@ CallResult<HermesValue> RuntimeJSONParser<Kind>::parseValue() {
           // Populate cache entry. Dictionary-mode HiddenClasses are owned by
           // a single object and mutated in place, so caching one would let a
           // mutation on a sibling object grow the shared class past this
-          // object's propStorage (out-of-bounds access).
-          if (LLVM_LIKELY(!lv.newObject->getClass(runtime_)->isDictionary())) {
+          // object's propStorage (out-of-bounds access). A single-owner class
+          // belongs to one object as well, and loses its property map when
+          // that object changes.
+          if (LLVM_LIKELY(
+                  !lv.newObject->getClass(runtime_)->isDictionary() &&
+                  !lv.newObject->getClass(runtime_)->isSingleOwner())) {
             if (lv.hcCache->size() < depth + 1) {
               if (LLVM_UNLIKELY(
                       ArrayStorage::resize(lv.hcCache, runtime_, depth + 1) ==

@@ -192,6 +192,14 @@ class DictPropertyMap final
       Runtime &runtime,
       size_type capacity = DEFAULT_CAPACITY);
 
+  /// \return a new map with capacity \p capacity holding the properties
+  /// of \p self with the same descriptors and order. \p self is unchanged.
+  /// \pre capacity >= self->size() and self has no deleted entries.
+  static CallResult<PseudoHandle<DictPropertyMap>> copyWithCapacity(
+      Handle<DictPropertyMap> self,
+      Runtime &runtime,
+      size_type capacity);
+
   /// Return the number of non-deleted properties in the map.
   size_type size() const {
     return numProperties_;
@@ -262,6 +270,14 @@ class DictPropertyMap final
       SymbolID id,
       NamedPropertyDescriptor desc);
 
+  /// Make sure that the next \c add() of a new property does not allocate: if
+  /// it would have to grow the map, grow it now, in the same way. If this
+  /// fails, the map is unchanged. \param[in,out] selfHandleRef the map, updated
+  /// if it is re-allocated.
+  static ExecutionStatus reserveForAdd(
+      MutableHandle<DictPropertyMap> selfHandleRef,
+      Runtime &runtime);
+
   /// Remove the property at the specified position. This invalidates all
   /// positions.
   static void erase(DictPropertyMap *self, Runtime &runtime, PropertyPos pos);
@@ -272,6 +288,11 @@ class DictPropertyMap final
   static SlotIndex allocatePropertySlot(
       DictPropertyMap *self,
       Runtime &runtime);
+
+  /// \return the number of descriptors the map can hold without growing.
+  size_type getCapacityForTest() const {
+    return descriptorCapacity_;
+  }
 
   void dump();
 
@@ -403,6 +424,15 @@ class DictPropertyMap final
       MutableHandle<DictPropertyMap> selfHandleRef,
       Runtime &runtime,
       size_type newCapacity);
+
+  /// Grow a map whose descriptor array is full so that it has room for at least
+  /// one more property. If the needed capacity exceeds the maximum possible
+  /// capacity, an exception will be raised.
+  /// \param[in,out] selfHandleRef the original object handle on input, the new
+  ///   object handle on output.
+  static ExecutionStatus growForAdd(
+      MutableHandle<DictPropertyMap> selfHandleRef,
+      Runtime &runtime);
 
   /// Gets the amount of memory required by this object for a given capacity.
   static size_type allocationSize(

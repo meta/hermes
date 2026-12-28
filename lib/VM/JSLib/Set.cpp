@@ -12,6 +12,7 @@
 
 #include "JSLibInternal.h"
 
+#include "hermes/VM/BuiltinObjectScope.h"
 #include "hermes/VM/StringPrimitive.h"
 
 namespace hermes {
@@ -25,6 +26,8 @@ HermesValue createSetConstructor(Runtime &runtime) {
     PinnedValue<StringPrimitive> str;
   } lv;
   LocalsRAII lraii(runtime, &lv);
+
+  BuiltinObjectScope protoScope{runtime, setPrototype, 19};
 
   // Set.prototype.xxx methods.
   runtime.setPrototypeAdd = defineMethod(

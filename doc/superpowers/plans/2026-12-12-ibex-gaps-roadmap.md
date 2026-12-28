@@ -155,6 +155,7 @@ argues from its issue and must re-read the code it cites.
 | 17 | boot trims, runtime side (done; init-lock item dropped) | 495c | measured: boot -15.6% instrs, -31 faults, -0.14..0.36 ms |
 | 18 | boot trims, Hades side (done: lazy thread; JSI and mark-bit items dropped) | 495c | measured: boot -0.1..0.16 ms task-clock, 1 thread instead of 2 |
 | 19 | required-literal prefilter in lib/Regex (done) | 4981 | measured: Octane RegExp +62% interp, +76% JIT; group-A micro -96% instrs |
+| 20 | large built-in objects built with one hidden class (done) | 495c | measured: boot -15.7% instrs (HV64), boot heap -65.8 KB, 942 -> 448 hidden classes |
 
 Task 19 is the largest Octane RegExp item (86% of the gap to Ibex) and
 independent of the others; with Task 16 it covers groups A-C of dz
@@ -1154,6 +1155,33 @@ Tests:
 
 Gate: the group-A micro and the per-statement harness sum for group A;
 Octane RegExp; groups D (exec) and E (split) must not regress.
+
+### Task 20: Large built-in objects built with one hidden class (done)
+
+Done by "VM: build the large built-in objects with one hidden class".
+Spec: doc/superpowers/specs/2026-12-19-builtin-single-owner-classes-design.md;
+plan: doc/superpowers/plans/2026-12-21-builtin-single-owner-classes.md.
+
+Each of 27 built-in objects with five or more properties of its own is
+filled inside a `BuiltinObjectScope`: a presized dictionary while it is
+filled, published at the end as a single-owner hidden class, which the
+property caches treat as an ordinary class. (The global object has more
+than 64 properties by then in most configurations and stays a
+dictionary, as today.) While the class is
+single-owner, a change to the object's shape replaces it with a fresh
+class; a delete, the add past 64 properties and the fourth prototype
+change make it a dictionary, as today. Objects that share a class today
+are not marked and still share it.
+
+Measured (Release `hvm`, boot-empty, per runtime): HV64 1.839M -> 1.551M
+user instructions (-15.7%), HV32 1.976M -> 1.671M (-15.4%); bytes
+allocated at boot 216.5 -> 150.7 KB (HV64), 170.5 -> 115.9 KB (HV32);
+hidden classes created 942 -> 448. Octane and React unchanged (geomean
+1.003 interpreter, 1.000 JIT).
+
+Next for start-up: static tables for the built-ins' methods (the other
+half of `defineMethod`), then the GC mutex held for all of runtime
+creation, which Task 17 dropped.
 
 ## Decisions for the user
 

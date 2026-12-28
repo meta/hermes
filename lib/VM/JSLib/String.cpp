@@ -12,6 +12,7 @@
 #include "JSLibInternal.h"
 
 #include "hermes/Platform/Unicode/PlatformUnicode.h"
+#include "hermes/VM/BuiltinObjectScope.h"
 #include "hermes/VM/CallResult.h"
 #include "hermes/VM/Operations.h"
 #include "hermes/VM/PrimitiveBox.h"
@@ -44,6 +45,8 @@ HermesValue createStringConstructor(Runtime &runtime) {
   LocalsRAII lraii(runtime, &lv);
 
   Handle<JSString> stringPrototype{runtime.stringPrototype};
+
+  BuiltinObjectScope protoScope{runtime, stringPrototype, 39};
 
   defineSystemConstructor(
       runtime,
