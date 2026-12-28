@@ -114,6 +114,21 @@
 // RUN: (! %python -c 's="1 +"; exec("for _ in range(25): s=\"x ? (a): T[] => (\" + s + \") : 2\""); print(s + ";")' | %hermesc -parse-flow -ferror-limit=1 -dump-ast - 2>&1) | %FileCheck --check-prefix=NESTED-SYNTAX-ERR %s
 // RUN: (! %python -c 's="1 +"; exec("for _ in range(25): s=\"x ? (a): T[] => (\" + s + \") : 2\""); print(s + ";")' | %hermesc -parse-ts -ferror-limit=1 -dump-ast - 2>&1) | %FileCheck --check-prefix=NESTED-SYNTAX-ERR %s
 // RUN: (! %python -c 's="@"; exec("for _ in range(25): s=\"(1 ? <T>(x): U => (\" + s + \") : c => 2)\""); print(s + ";")' | %hermesc -parse-flow -ferror-limit=1 -dump-ast - 2>&1) | %FileCheck --check-prefix=NESTED-GENERIC-ERR %s
+// Nested Flow+JSX `<` probes (malformed JSX expression containers and nested
+// generic arrows with block bodies) must not reparse exponentially.
+// RUN: (! %python -c 's="1 +"; exec("for _ in range(25): s=\"<div>{\" + s + \"}</div>\""); print(s + ";")' | %hermesc -parse-flow -parse-jsx -ferror-limit=1 -dump-ast - 2>&1) | %FileCheck --check-prefix=NESTED-JSX-ERR %s
+// RUN: (! printf 'w ? (x) : y => (<div>{1 +}</div>);\n' | %hermesc -parse-flow -parse-jsx -dump-ast - 2>&1) | %FileCheck --check-prefix=COND-JSX-ERR %s
+// RUN: (! %python -c 's="1"; exec("for _ in range(1100): s=\"<div>{\" + s + \"}</div>\""); print(s + ";")' | %hermesc -parse-flow -parse-jsx -dump-ast - 2>&1) | %FileCheck --check-prefix=REC-LIMIT %s
+// RUN: %python -c 's="1"; exec("for _ in range(25): s=\"<T>(x) => { \" + s + \" }\""); print(s + ";")' | %hermesc -parse-flow -parse-jsx -dump-ast - >/dev/null
+// A discarded JSX probe hitting the recursion limit inside a trailing comment
+// must still fall back to Flow generic arrow type parameters.
+// RUN: %python -c 'print("const id = <T>(x) => x; /* {" + "("*1100 + "1" + ")"*1100 + "} */")' | %hermesc -parse-flow -parse-jsx -dump-ast - >/dev/null
+// RUN: %python -c 'print("1 ? <T>(x) => (a.b) : c => 2; /* {" + "("*1100 + "1" + ")"*1100 + "} */")' | %hermesc -parse-flow -parse-jsx -dump-ast - >/dev/null
+// Nested generic arrows combined with a recursion-limit-hitting comment (and
+// over-deep nested generic arrows) must also stay fast.
+// RUN: %python -c 'n=20; print("<T>(x)=>{"*n + "1" + "}"*n + "; /* {" + "("*1100 + "1" + ")"*1100 + "} */")' | %hermesc -parse-flow -parse-jsx -dump-ast - >/dev/null
+// RUN: (! %python -c 's="1"; exec("for _ in range(1100): s=\"f(<T>(x) => { \" + s + \" })\""); print(s + ";")' | %hermesc -parse-flow -parse-jsx -dump-ast - 2>&1) | %FileCheck --check-prefix=REC-LIMIT %s
+// RUN: printf '<T>(x) => { <U>(y) => { return y; } };\n' | %hermesc -parse-flow -parse-jsx -dump-ast -pretty-json - | %FileCheck --check-prefix=NESTED-JSX-GEN-AST %s
 // RUN: (! %python -c 's="a.b"; exec("for _ in range(25): s=\"x ? (\" + s + \") : T => 1 : 2\""); print(s + ";")' | %hermesc -parse-flow -ferror-limit=1 -dump-ast - 2>&1) | %FileCheck --check-prefix=NESTED-BACKTRACK-FLOW %s
 // RUN: (! %python -c 's="a.b"; exec("for _ in range(25): s=\"x ? (\" + s + \") : T => 1 : 2\""); print(s + ";")' | %hermesc -parse-ts -ferror-limit=1 -dump-ast - 2>&1) | %FileCheck --check-prefix=NESTED-BACKTRACK-TS %s
 
@@ -244,6 +259,18 @@
 // NESTED-SYNTAX-ERR: Emitted 1 errors. exiting.
 // NESTED-GENERIC-ERR: error: 'identifier' expected in decorator
 // NESTED-GENERIC-ERR: Emitted 1 errors. exiting.
+// NESTED-JSX-GEN-AST: "type": "ArrowFunctionExpression",
+// NESTED-JSX-GEN-AST:   "body": {
+// NESTED-JSX-GEN-AST-NEXT:     "type": "BlockStatement",
+// NESTED-JSX-GEN-AST:     "type": "ArrowFunctionExpression",
+// NESTED-JSX-GEN-AST:       "typeParameters": {
+// NESTED-JSX-GEN-AST:         "name": "U"
+// NESTED-JSX-GEN-AST:   "typeParameters": {
+// NESTED-JSX-GEN-AST:     "name": "T"
+// NESTED-JSX-ERR: <stdin>:1:154: error: invalid expression
+// NESTED-JSX-ERR: Emitted 1 errors. exiting.
+// COND-JSX-ERR: <stdin>:1:26: error: invalid expression
+// COND-JSX-ERR: Emitted 1 errors. exiting.
 // NESTED-BACKTRACK-FLOW: error: ';' expected
 // NESTED-BACKTRACK-FLOW: Emitted 1 errors. exiting.
 // NESTED-BACKTRACK-TS: error: ')' expected

@@ -7341,8 +7341,41 @@ Optional<ESTree::Node *> JSParserImpl::parseAssignmentExpression(
 #if HERMES_PARSE_FLOW
     if (context_.getParseFlow() && allowGenericArrow && !typeParams &&
         check(TokenKind::less)) {
+      SpeculativeScope jsxSpecScope{this, true};
+      const char *lessLocPtr = tok_->getStartLoc().getPointer();
+      auto jsxUseTypeParamsKey = makeSpeculativeProbeKey(
+          SpeculativeProbeKind::FlowJsxLessUseTypeParams,
+          lessLocPtr,
+          param,
+          CoverTypedParameters::No,
+          allowTypedArrowFunction);
+      auto jsxFailFastKey = makeSpeculativeProbeKey(
+          SpeculativeProbeKind::FlowJsxLessFailFast,
+          lessLocPtr,
+          param,
+          CoverTypedParameters::No,
+          allowTypedArrowFunction);
+      bool cachedUseTypeParams = false;
+      bool cachedJsxFailFast = false;
+      if (canUseSpeculativeCache(lessLocPtr)) {
+        cachedUseTypeParams =
+            failedSpeculativeProbes_.count(jsxUseTypeParamsKey) != 0;
+        if (!cachedUseTypeParams) {
+          auto recIt = flowJsxRecLimitMinDepth_.find(jsxUseTypeParamsKey);
+          if (recIt != flowJsxRecLimitMinDepth_.end() &&
+              recursionDepth_ >= recIt->second) {
+            cachedUseTypeParams = true;
+          }
+        }
+        cachedJsxFailFast = !cachedUseTypeParams &&
+            failedSpeculativeProbes_.count(jsxFailFastKey) != 0;
+      }
+
+      unsigned jsxEntryDepth = recursionDepth_;
+      uint64_t savedJsxRecHits = recursionLimitHitCount_;
       JSLexer::SavePoint savePoint{&lexer_};
-      {
+      CollectMessagesRAII::CollectedMessages jsxErrors;
+      if (!cachedUseTypeParams) {
         // Do as the flow parser does due to JSX ambiguities.
         // First try parsing without re-entering this generic-arrow branch
         // while preserving allowTypedArrowFunction for the rest of the
@@ -7350,7 +7383,7 @@ Optional<ESTree::Node *> JSParserImpl::parseAssignmentExpression(
         CollectMessagesRAII jsxCollect{&sm_, /* discardMessages */ true};
         auto optAssign = parseAssignmentExpression(
             param,
-            /* eagerly */ false,
+            forceEagerly,
             allowTypedArrowFunction,
             CoverTypedParameters::No,
             nullptr,
@@ -7360,22 +7393,63 @@ Optional<ESTree::Node *> JSParserImpl::parseAssignmentExpression(
           jsxCollect.setDiscardMessages(false);
           return *optAssign;
         }
+        if (cachedJsxFailFast) {
+          jsxCollect.setDiscardMessages(false);
+          return None;
+        }
+        jsxErrors = jsxCollect.takeMessages();
         savePoint.restore();
       }
+      bool replayJsxFail = false;
       {
         // JSX failed; try consuming Flow type parameters followed by '('.
-        // Use a separate collector so non-fatal diagnostics inside committed
-        // type parameters are preserved while failed JSX errors stay discarded.
+        // Even if the discarded JSX probe hit the recursion limit (e.g. a
+        // deeply nested `{(((...)))}` inside a trailing comment treated as JSX
+        // text), still try Flow type parameters before giving up.
+        uint64_t savedTypeParamsRecHits = recursionLimitHitCount_;
         CollectMessagesRAII typeParamsCollect{&sm_, /* discardMessages */ true};
         auto optTypeParams = parseTypeParamsFlow();
+        if (!optTypeParams &&
+            recursionLimitHitCount_ != savedTypeParamsRecHits) {
+          typeParamsCollect.setDiscardMessages(false);
+          return None;
+        }
         // Type parameters must be followed by a '(' to be meaningful.
         if (optTypeParams && check(TokenKind::l_paren)) {
           typeParamsCollect.setDiscardMessages(false);
           typeParams = *optTypeParams;
+          if (!cachedUseTypeParams && speculativeDepth_ > 1 &&
+              canUseSpeculativeCache(lessLocPtr)) {
+            if (recursionLimitHitCount_ == savedJsxRecHits) {
+              failedSpeculativeProbes_.insert(jsxUseTypeParamsKey);
+            } else {
+              auto res = flowJsxRecLimitMinDepth_.try_emplace(
+                  jsxUseTypeParamsKey, jsxEntryDepth);
+              if (!res.second && jsxEntryDepth < res.first->second)
+                res.first->second = jsxEntryDepth;
+            }
+          }
+          // Discard any recursion-limit bump from the abandoned JSX probe so
+          // enclosing speculative parses do not mistake it for a real limit.
+          recursionLimitHitCount_ = savedJsxRecHits;
         } else {
-          // Invalid type params, and also invalid JSX. Bail.
+          // Invalid type params, and also invalid JSX. Replay the JSX attempt's
+          // diagnostics after typeParamsCollect exits scope instead of falling
+          // through and re-parsing JSX a second time.
           savePoint.restore();
+          if (!cachedUseTypeParams) {
+            if (speculativeDepth_ > 1 &&
+                recursionLimitHitCount_ == savedJsxRecHits &&
+                canUseSpeculativeCache(lessLocPtr)) {
+              failedSpeculativeProbes_.insert(jsxFailFastKey);
+            }
+            replayJsxFail = true;
+          }
         }
+      }
+      if (replayJsxFail) {
+        CollectMessagesRAII::replayMessages(sm_, std::move(jsxErrors));
+        return None;
       }
       if (typeParams) {
         return parseAssignmentExpression(

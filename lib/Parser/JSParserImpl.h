@@ -1006,20 +1006,21 @@ class JSParserImpl {
   inline void convertIdentOpIfPossible();
 
 #if HERMES_PARSE_FLOW || HERMES_PARSE_TS
-  /// Monotonic count of recursionDepthExceeded() hits. Speculative failure
-  /// memoization never caches a decision if this count changed during the
-  /// probe, and any speculative/retry pass that hits the recursion limit stops
-  /// immediately with its diagnostic so deep nesting never hangs.
+  /// Count of `recursionDepthExceeded()` hits. Speculative failure memoization
+  /// never caches a non-depth-qualified decision if this count changed during
+  /// the probe; most speculative/retry passes stop immediately when it changes,
+  /// while the Flow+JSX `<` probe still tries `parseTypeParamsFlow()` after a
+  /// discarded JSX limit hit and restores this count if type parameters commit.
   uint64_t recursionLimitHitCount_{0};
 
   /// Depth of active speculative parses (`parseConditionalExpression`,
   /// `parseSwitchStatement` `case`, and `parseAssignmentExpression`'s Flow
-  /// `async(...)` header probe + fallback call parse). When this returns to 0,
+  /// `async(...)` and `<` JSX-vs-generic-arrow probes). When this returns to 0,
   /// all speculative caches are cleared so entries never outlive a single
   /// top-level speculative construct.
   unsigned speculativeDepth_{0};
 
-  /// Discriminator for failedSpeculativeProbes_ keys (3 bits: values 0..6).
+  /// Discriminator for failedSpeculativeProbes_ keys (4 bits: values 0..8).
   enum class SpeculativeProbeKind : unsigned {
     ConditionalUsePass2 = 0,
     ConditionalUseAsyncOnly = 1,
@@ -1028,6 +1029,8 @@ class JSParserImpl {
     AsyncArrowHeader = 4,
     SwitchCaseFailFast = 5,
     ConditionalFailFast = 6,
+    FlowJsxLessUseTypeParams = 7,
+    FlowJsxLessFailFast = 8,
   };
 
   /// Keys `(locPtr, kindAndContextFlags)` for speculative probes whose outcome
@@ -1067,6 +1070,14 @@ class JSParserImpl {
   llvh::DenseMap<std::pair<const char *, unsigned>, CachedCaseExclude>
       switchCaseExcludeColon_{};
 
+  /// Minimum `recursionDepth_` at which a Flow+JSX `<` probe's discarded JSX
+  /// attempt hit the recursion limit before `parseTypeParamsFlow()` succeeded.
+  /// Any later re-entry at `recursionDepth_ >= minDepth` is expected to hit
+  /// the same limit and skips directly to `parseTypeParamsFlow()`, while a
+  /// shallower re-entry still probes JSX honestly.
+  llvh::DenseMap<std::pair<const char *, unsigned>, unsigned>
+      flowJsxRecLimitMinDepth_{};
+
   /// RAII guard for speculativeDepth_ that clears speculative caches when the
   /// outermost speculative parse finishes.
   class SpeculativeScope {
@@ -1084,6 +1095,7 @@ class JSParserImpl {
         parser_->failedSpeculativeProbes_.clear();
         parser_->conditionalExcludeColon_.clear();
         parser_->switchCaseExcludeColon_.clear();
+        parser_->flowJsxRecLimitMinDepth_.clear();
       }
     }
   };
@@ -1242,9 +1254,9 @@ class JSParserImpl {
   enum class CoverTypedParameters { No, Yes };
 
 #if HERMES_PARSE_FLOW || HERMES_PARSE_TS
-  /// Pack a speculative probe key from its kind (bits 0..2), lexer buffer
+  /// Pack a speculative probe key from its kind (bits 0..3), lexer buffer
   /// pointer, and all parser context flags that can affect the probe's result
-  /// (bits 3..10, zero overlap).
+  /// (bits 4..11, zero overlap).
   std::pair<const char *, unsigned> makeSpeculativeProbeKey(
       SpeculativeProbeKind kind,
       const char *locPtr,
@@ -1252,11 +1264,11 @@ class JSParserImpl {
       CoverTypedParameters cover,
       AllowTypedArrowFunction allow) const {
     unsigned flags = static_cast<unsigned>(kind) |
-        (param.has(ParamIn) ? (1u << 3) : 0u) | (paramYield_ ? (1u << 4) : 0u) |
-        (paramAwait_ ? (1u << 5) : 0u) | (static_cast<unsigned>(cover) << 6) |
-        (static_cast<unsigned>(allow) << 7) |
-        (isStrictMode() ? (1u << 9) : 0u) |
-        (noTypedArrowAtColon_ ? (1u << 10) : 0u);
+        (param.has(ParamIn) ? (1u << 4) : 0u) | (paramYield_ ? (1u << 5) : 0u) |
+        (paramAwait_ ? (1u << 6) : 0u) | (static_cast<unsigned>(cover) << 7) |
+        (static_cast<unsigned>(allow) << 8) |
+        (isStrictMode() ? (1u << 10) : 0u) |
+        (noTypedArrowAtColon_ ? (1u << 11) : 0u);
     return {locPtr, flags};
   }
 #endif
