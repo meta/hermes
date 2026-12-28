@@ -692,6 +692,26 @@ class HadesGC final : public GCBase {
   bool needsWriteBarrierInCtor(
       const GCSmallHermesValueBase *loc,
       SmallHermesValue value) const override;
+
+  /// \return whether the background executor has started its thread. Call
+  /// only from the mutator. Always false if the GC is not concurrent.
+  bool hasBackgroundThreadForTests() const;
+
+  /// \return the ID of the background thread, or a default-constructed ID if
+  /// it has not started. Call only from the mutator.
+  std::thread::id backgroundThreadIdForTests() const;
+
+  /// \return how many threads the background executor has started. Reads an
+  /// atomic counter and does not take gcMutex_.
+  uint64_t backgroundThreadsStartedForTests() const;
+
+  /// \return how many tasks have been enqueued on the background executor.
+  /// Reads an atomic counter and does not take gcMutex_.
+  uint64_t backgroundTasksEnqueuedForTests() const;
+
+  /// \return how many tasks the background executor has run to completion.
+  /// Reads an atomic counter and does not take gcMutex_.
+  uint64_t backgroundTasksCompletedForTests() const;
   /// \}
 #endif
 
@@ -1271,7 +1291,9 @@ class HadesGC final : public GCBase {
   llvh::Optional<MarkState> markState_;
 
   /// This provides the background thread for doing marking and sweeping
-  /// concurrently with the mutator.
+  /// concurrently with the mutator. The thread starts with the first task,
+  /// which the first old-generation collection enqueues. Null if the GC is
+  /// not concurrent.
   std::unique_ptr<Executor> backgroundExecutor_;
 
   /// True from the time the background task is created, to the time it exits

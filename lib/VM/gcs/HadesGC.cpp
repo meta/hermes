@@ -23,6 +23,7 @@
 #include <array>
 #include <functional>
 #include <stack>
+#include <system_error>
 
 #define DEBUG_TYPE "hadesgc"
 
@@ -1171,45 +1172,121 @@ class HadesGC::MarkWeakRootsAcceptor final : public WeakRootAcceptor {
   const llvh::BitVector &markedSymbols_;
 };
 
+/// Runs tasks on a single background thread, which the first task starts, so
+/// that a runtime that never collects the old generation creates no thread.
 class HadesGC::Executor {
  public:
-  Executor() : thread_([this] { worker(); }) {}
+  /// Create the executor without starting its thread.
+  Executor() = default;
+
+  /// Run any queued task and join the thread, if it was started. add()
+  /// starts the thread whenever it queues a task, so without a thread there
+  /// is no task to run, and worker() drains the queue before it exits, even
+  /// if shutdown_ was set before it first took mtx_.
   ~Executor() {
+    bool started;
     {
       std::lock_guard<std::mutex> lk(mtx_);
       shutdown_ = true;
       cv_.notify_one();
+      started = thread_.joinable();
     }
-    thread_.join();
+    if (started)
+      thread_.join();
+    assert(queue_.empty() && "The executor exited with tasks queued");
   }
 
-  /// Enqueue the function \p fn for execution on the executor thread.
+  /// Enqueue the function \p fn for execution on the executor thread,
+  /// starting the thread if this is the first task. The thread is started
+  /// while mtx_ is held, and worker() takes mtx_ before it runs a task, so
+  /// everything the caller did before add() happens before the task, and the
+  /// write of thread_ happens before any read of it on the executor thread.
+  /// Failure to create the thread is fatal, and happens at the first
+  /// old-generation collection, which enqueues the first task.
   template <typename Fn>
   void add(Fn &&fn) {
     std::lock_guard<std::mutex> lk(mtx_);
     queue_.emplace_back(std::forward<Fn>(fn));
+#ifndef NDEBUG
+    tasksEnqueued_.fetch_add(1);
+#endif
+    if (!thread_.joinable())
+      startThread();
     cv_.notify_one();
   }
 
-  /// Get the ID of the executor thread.
+  /// Get the ID of the executor thread, or a default-constructed ID if it has
+  /// not started. thread_ is written only once, by the first add() on the
+  /// mutator, and reset only by the join in ~Executor, after the worker has
+  /// exited, so the mutator and the executor thread (see add()) may read it
+  /// without taking mtx_.
   std::thread::id getThreadId() const {
     return thread_.get_id();
   }
 
+#ifndef NDEBUG
+  /// \return whether the executor thread has been started.
+  bool hasThread() const {
+    return thread_.joinable();
+  }
+  /// \return how many executor threads have been started.
+  uint64_t threadsStarted() const {
+    return threadsStarted_.load();
+  }
+  /// \return how many tasks have been enqueued.
+  uint64_t tasksEnqueued() const {
+    return tasksEnqueued_.load();
+  }
+  /// \return how many tasks have run to completion.
+  uint64_t tasksCompleted() const {
+    return tasksCompleted_.load();
+  }
+#endif
+
  private:
-  /// Drain enqueued tasks from the queue and run them.
+  /// Start the executor thread. Must be called with mtx_ held. Failure is
+  /// fatal: if it threw out of add(), the caller would be left with a queued
+  /// task that never runs (and collectOGInBackground() with
+  /// backgroundTaskActive_ set), so a later collection would wait forever.
+  /// Without exceptions, the failure already terminates.
+  void startThread() {
+#ifdef LLVM_ENABLE_EXCEPTIONS
+    try {
+      thread_ = std::thread([this] { worker(); });
+    } catch (const std::system_error &e) {
+      hermes_fatal("Failed to start the Hades background thread", e.code());
+    } catch (...) {
+      hermes_fatal("Failed to start the Hades background thread");
+    }
+#else
+    thread_ = std::thread([this] { worker(); });
+#endif
+#ifndef NDEBUG
+    threadsStarted_.fetch_add(1);
+#endif
+  }
+
+  /// Run enqueued tasks until shutdown_ is set, then drain the queue and
+  /// exit. The queue is drained before shutdown_ is checked, so a task
+  /// enqueued before shutdown_ is set always runs, even if shutdown_ was set
+  /// before this thread first took mtx_.
   void worker() {
     oscompat::set_thread_name("hades");
     std::unique_lock<std::mutex> lk(mtx_);
-    while (!shutdown_) {
+    while (true) {
       cv_.wait(lk, [this]() { return !queue_.empty() || shutdown_; });
       while (!queue_.empty()) {
         auto fn = std::move(queue_.front());
         queue_.pop_front();
         lk.unlock();
         fn();
+#ifndef NDEBUG
+        tasksCompleted_.fetch_add(1);
+#endif
         lk.lock();
       }
+      if (shutdown_)
+        return;
     }
   }
 
@@ -1218,6 +1295,15 @@ class HadesGC::Executor {
   std::deque<std::function<void()>> queue_;
   bool shutdown_{false};
   std::thread thread_;
+#ifndef NDEBUG
+  // Test counters, read by HadesGC's test accessors without any lock.
+  /// Number of threads started by add().
+  std::atomic<uint64_t> threadsStarted_{0};
+  /// Number of tasks enqueued by add().
+  std::atomic<uint64_t> tasksEnqueued_{0};
+  /// Number of tasks worker() has run to completion.
+  std::atomic<uint64_t> tasksCompleted_{0};
+#endif
 };
 
 bool HadesGC::OldGen::sweepNext(bool backgroundThread) {
@@ -1823,6 +1909,8 @@ void HadesGC::collectOGInBackground() {
 
   backgroundTaskActive_ = true;
 
+  // The first OG collection creates the background thread here, in add(),
+  // while the mutator holds gcMutex_.
   backgroundExecutor_->add([this]() {
     std::unique_lock<Mutex> lk(gcMutex_);
     while (true) {
@@ -2446,10 +2534,32 @@ void HadesGC::ttiReached() {
 #ifndef NDEBUG
 
 bool HadesGC::calledByBackgroundThread() const {
-  // If the background thread is active, check if this thread matches the
-  // background thread.
+  // Check if this thread matches the background thread. Before the first
+  // background task starts the thread, its ID is the default one, which
+  // matches no thread.
   return kConcurrentGC &&
       backgroundExecutor_->getThreadId() == std::this_thread::get_id();
+}
+
+bool HadesGC::hasBackgroundThreadForTests() const {
+  return backgroundExecutor_ && backgroundExecutor_->hasThread();
+}
+
+std::thread::id HadesGC::backgroundThreadIdForTests() const {
+  return backgroundExecutor_ ? backgroundExecutor_->getThreadId()
+                             : std::thread::id{};
+}
+
+uint64_t HadesGC::backgroundThreadsStartedForTests() const {
+  return backgroundExecutor_ ? backgroundExecutor_->threadsStarted() : 0;
+}
+
+uint64_t HadesGC::backgroundTasksEnqueuedForTests() const {
+  return backgroundExecutor_ ? backgroundExecutor_->tasksEnqueued() : 0;
+}
+
+uint64_t HadesGC::backgroundTasksCompletedForTests() const {
+  return backgroundExecutor_ ? backgroundExecutor_->tasksCompleted() : 0;
 }
 
 bool HadesGC::validPointer(const void *p) const {

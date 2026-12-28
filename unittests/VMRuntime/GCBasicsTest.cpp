@@ -1106,6 +1106,129 @@ TEST_F(GCBasicsTestGCOptions, CollectWithGCOptionsMajorAsyncCoalesces) {
   EXPECT_EQ(0u, info.allocatedBytes);
 }
 
+#ifndef NDEBUG
+/// Poll \p done, without holding gcMutex_, until it returns true or 30 seconds
+/// pass. \return the last result of \p done.
+template <typename Fn>
+static bool waitForBackgroundExecutor(Fn done) {
+  const auto deadline =
+      std::chrono::steady_clock::now() + std::chrono::seconds(30);
+  while (!done()) {
+    if (std::chrono::steady_clock::now() >= deadline)
+      return done();
+    std::this_thread::yield();
+  }
+  return true;
+}
+
+/// A runtime that allocates and collects only in the young generation never
+/// starts the Hades background thread, and is destroyed cleanly without one.
+/// Fails if the executor starts its thread before the first task.
+TEST(GCBackgroundThreadTest, NoThreadWithoutOldGenCollection) {
+  std::shared_ptr<DummyRuntime> runtime{DummyRuntime::create(
+      TestGCConfigFixedSize(4 * FixedSizeHeapSegment::storageSize()))};
+  {
+    DummyRuntime &rt = *runtime;
+    auto &gc = rt.getHeap();
+    EXPECT_FALSE(gc.hasBackgroundThreadForTests());
+    for (unsigned i = 0; i < 100; ++i)
+      DummyObject::create(gc, rt);
+    gc.collectWithOptions(
+        "test",
+        GCBase::GCOptions{
+            GCBase::GCType::Minor, GCBase::GCExecutionPolicy::Sync});
+    GCBase::HeapInfo info;
+    gc.getHeapInfo(info);
+    // The minor collection ran and found the objects unreachable.
+    EXPECT_EQ(0u, info.allocatedBytes);
+    EXPECT_FALSE(gc.hasBackgroundThreadForTests());
+    EXPECT_EQ(std::thread::id{}, gc.backgroundThreadIdForTests());
+    EXPECT_EQ(0u, gc.backgroundThreadsStartedForTests());
+    EXPECT_EQ(0u, gc.backgroundTasksEnqueuedForTests());
+  }
+  // Destroy the runtime with no thread ever started: no join, no hang.
+  runtime.reset();
+}
+
+/// Destroying a runtime right after its first asynchronous major collection
+/// enqueued the first background task, possibly before the new thread has
+/// first taken the executor's lock, neither hangs nor touches freed memory
+/// (under ASan). Repeated to widen the window.
+TEST(GCBackgroundThreadTest, DestroyRightAfterFirstTask) {
+  for (unsigned i = 0; i < 20; ++i) {
+    std::shared_ptr<DummyRuntime> runtime{DummyRuntime::create(
+        TestGCConfigFixedSize(4 * FixedSizeHeapSegment::storageSize()))};
+    auto &gc = runtime->getHeap();
+    DummyObject::createLongLived(gc);
+    gc.collectWithOptions(
+        "test",
+        GCBase::GCOptions{
+            GCBase::GCType::Major, GCBase::GCExecutionPolicy::Async});
+    EXPECT_EQ(kConcurrentGC ? 1u : 0u, gc.backgroundTasksEnqueuedForTests());
+    runtime.reset();
+  }
+}
+
+/// The first old-generation collection starts the background thread, and later
+/// collections reuse it. In a non-concurrent build there is never a thread and
+/// the collections only need to complete.
+TEST_F(GCBasicsTestGCOptions, BackgroundThreadStartsOnFirstOldGenCollection) {
+  auto &gc = rt.getHeap();
+  GCBase::HeapInfo info;
+  const GCBase::GCOptions async{
+      GCBase::GCType::Major, GCBase::GCExecutionPolicy::Async};
+  const auto drained = [&gc] {
+    return gc.backgroundTasksCompletedForTests() ==
+        gc.backgroundTasksEnqueuedForTests();
+  };
+
+  DummyObject::createLongLived(gc);
+  EXPECT_FALSE(gc.hasBackgroundThreadForTests());
+  EXPECT_EQ(0u, gc.backgroundThreadsStartedForTests());
+
+  // The YG is empty of reachable objects and no OG collection is running, so
+  // this starts exactly one OG collection, which enqueues one task.
+  gc.collectWithOptions("test", async);
+  std::thread::id threadId{};
+  if (kConcurrentGC) {
+    EXPECT_TRUE(gc.hasBackgroundThreadForTests());
+    EXPECT_EQ(1u, gc.backgroundThreadsStartedForTests());
+    EXPECT_EQ(1u, gc.backgroundTasksEnqueuedForTests());
+    threadId = gc.backgroundThreadIdForTests();
+    EXPECT_NE(std::thread::id{}, threadId);
+    EXPECT_NE(std::this_thread::get_id(), threadId);
+    // The task marks until the collection reaches CompleteMarking, without
+    // help from the mutator.
+    ASSERT_TRUE(waitForBackgroundExecutor(
+        [&gc] { return gc.backgroundTasksCompletedForTests() >= 1; }));
+  }
+  // Finish the collection, possibly queueing another task.
+  gc.collect("test");
+  gc.getHeapInfo(info);
+  EXPECT_EQ(0u, info.allocatedBytes);
+
+  if (!kConcurrentGC) {
+    gc.collectWithOptions("test", async);
+    gc.collect("test");
+    EXPECT_FALSE(gc.hasBackgroundThreadForTests());
+    EXPECT_EQ(0u, gc.backgroundThreadsStartedForTests());
+    EXPECT_EQ(0u, gc.backgroundTasksEnqueuedForTests());
+    EXPECT_EQ(0u, gc.backgroundTasksCompletedForTests());
+    return;
+  }
+
+  ASSERT_TRUE(waitForBackgroundExecutor(drained));
+  const uint64_t baseline = gc.backgroundTasksCompletedForTests();
+  gc.collectWithOptions("test", async);
+  ASSERT_TRUE(waitForBackgroundExecutor([&] {
+    return gc.backgroundTasksCompletedForTests() > baseline && drained();
+  }));
+  EXPECT_EQ(1u, gc.backgroundThreadsStartedForTests());
+  EXPECT_EQ(threadId, gc.backgroundThreadIdForTests());
+  gc.collect("test");
+}
+#endif // !NDEBUG
+
 /// Test scanning a dirty card when an OG collection completes while an object
 /// in the card is being marked. Marking the object promotes a YG object, and
 /// since the OG is full and the heap is at its maximum size, OldGen::allocSlow
