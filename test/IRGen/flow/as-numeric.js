@@ -16,19 +16,18 @@ function baz(x: number): void {
 
 // Auto-generated content below. Please do not modify manually.
 
-// CHECK:scope %VS0 [exports: any, baz: any]
+// CHECK:scope %VS0 [exports: any, baz: function((number) => undefined)]
 
-// CHECK:scope %VS1 [x: any]
+// CHECK:scope %VS1 [x: number]
 
 // CHECK:function baz(x: number): undefined [typed]
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
 // CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS1: any, %0: environment
 // CHECK-NEXT:  %2 = LoadParamInst (:number) %x: number
-// CHECK-NEXT:       StoreFrameInst %1: environment, %2: number, [%VS1.x]: any
-// CHECK-NEXT:  %4 = LoadFrameInst (:any) %1: environment, [%VS1.x]: any
-// CHECK-NEXT:  %5 = CheckedTypeCastInst (:number) %4: any, type(number)
-// CHECK-NEXT:  %6 = UnaryIncInst (:number) %5: number
-// CHECK-NEXT:       StoreFrameInst %1: environment, %6: number, [%VS1.x]: any
+// CHECK-NEXT:       StoreFrameInst %1: environment, %2: number, [%VS1.x]: number
+// CHECK-NEXT:  %4 = LoadFrameInst (:number) %1: environment, [%VS1.x]: number
+// CHECK-NEXT:  %5 = UnaryIncInst (:number) %4: number
+// CHECK-NEXT:       StoreFrameInst %1: environment, %5: number, [%VS1.x]: number
 // CHECK-NEXT:       ReturnInst undefined: undefined
 // CHECK-NEXT:function_end

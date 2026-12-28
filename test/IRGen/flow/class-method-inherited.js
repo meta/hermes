@@ -41,7 +41,7 @@ new D().inherited();
 // CHECK-NEXT:       ReturnInst %8: any
 // CHECK-NEXT:function_end
 
-// CHECK:scope %VS1 [exports: any, C: any, D: any, ?C.prototype: classInstance(), ?D.prototype: classInstance()]
+// CHECK:scope %VS1 [exports: any, C: uninit|classConstructor(C), D: uninit|classConstructor(D), ?C.prototype: classInstance(), ?D.prototype: classInstance()]
 
 // CHECK:function ""(exports: any): any
 // CHECK-NEXT:%BB0:
@@ -49,19 +49,19 @@ new D().inherited();
 // CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS1: any, %0: environment
 // CHECK-NEXT:  %2 = LoadParamInst (:any) %exports: any
 // CHECK-NEXT:       StoreFrameInst %1: environment, %2: any, [%VS1.exports]: any
-// CHECK-NEXT:       StoreFrameInst %1: environment, undefined: undefined, [%VS1.C]: any
-// CHECK-NEXT:       StoreFrameInst %1: environment, undefined: undefined, [%VS1.D]: any
+// CHECK-NEXT:       StoreFrameInst %1: environment, uninit: uninit, [%VS1.C]: uninit|classConstructor(C)
+// CHECK-NEXT:       StoreFrameInst %1: environment, uninit: uninit, [%VS1.D]: uninit|classConstructor(D)
 // CHECK-NEXT:  %6 = CreateFunctionInst (:classConstructor(C)) %1: environment, %VS1: any, %C(): functionCode((this: classInstance(C)) => undefined)
-// CHECK-NEXT:       StoreFrameInst %1: environment, %6: classConstructor(C), [%VS1.C]: any
+// CHECK-NEXT:       StoreFrameInst %1: environment, %6: classConstructor(C), [%VS1.C]: uninit|classConstructor(C)
 // CHECK-NEXT:  %8 = CreateFunctionInst (:function((this: classInstance(C)) => number)) %1: environment, %VS1: any, %inherited(): functionCode((this: classInstance(C)) => number)
 // CHECK-NEXT:  %9 = AllocTypedNonEnumObjectInst (:object) null: null, "inherited": string, %8: function((this: classInstance(C)) => number)
 // CHECK-NEXT:  %10 = UnionNarrowTrustedInst (:classInstance()) %9: object
 // CHECK-NEXT:        StoreFrameInst %1: environment, %10: classInstance(), [%VS1.?C.prototype]: classInstance()
 // CHECK-NEXT:        StorePropertyStrictInst %10: classInstance(), %6: classConstructor(C), "prototype": string
-// CHECK-NEXT:  %13 = LoadFrameInst (:any) %1: environment, [%VS1.C]: any
-// CHECK-NEXT:  %14 = CheckedTypeCastInst (:classConstructor(C)) %13: any, type(classConstructor(C))
+// CHECK-NEXT:  %13 = LoadFrameInst (:uninit|classConstructor(C)) %1: environment, [%VS1.C]: uninit|classConstructor(C)
+// CHECK-NEXT:  %14 = ThrowIfInst (:classConstructor(C)) %13: uninit|classConstructor(C), type(uninit)
 // CHECK-NEXT:  %15 = CreateFunctionInst (:classConstructor(D)) %1: environment, %VS1: any, %D(): functionCode((this: classInstance(D)) => undefined)
-// CHECK-NEXT:        StoreFrameInst %1: environment, %15: classConstructor(D), [%VS1.D]: any
+// CHECK-NEXT:        StoreFrameInst %1: environment, %15: classConstructor(D), [%VS1.D]: uninit|classConstructor(D)
 // CHECK-NEXT:  %17 = LoadFrameInst (:classInstance()) %1: environment, [%VS1.?C.prototype]: classInstance()
 // CHECK-NEXT:  %18 = UnionNarrowTrustedInst (:object) %17: classInstance()
 // CHECK-NEXT:  %19 = PrLoadInst (:function((this: classInstance(C)) => number)) %18: object, 0: uint31, "inherited": string
@@ -69,8 +69,8 @@ new D().inherited();
 // CHECK-NEXT:  %21 = UnionNarrowTrustedInst (:classInstance()) %20: object
 // CHECK-NEXT:        StoreFrameInst %1: environment, %21: classInstance(), [%VS1.?D.prototype]: classInstance()
 // CHECK-NEXT:        StorePropertyStrictInst %21: classInstance(), %15: classConstructor(D), "prototype": string
-// CHECK-NEXT:  %24 = LoadFrameInst (:any) %1: environment, [%VS1.D]: any
-// CHECK-NEXT:  %25 = CheckedTypeCastInst (:classConstructor(D)) %24: any, type(classConstructor(D))
+// CHECK-NEXT:  %24 = LoadFrameInst (:uninit|classConstructor(D)) %1: environment, [%VS1.D]: uninit|classConstructor(D)
+// CHECK-NEXT:  %25 = ThrowIfInst (:classConstructor(D)) %24: uninit|classConstructor(D), type(uninit)
 // CHECK-NEXT:  %26 = LoadFrameInst (:classInstance()) %1: environment, [%VS1.?D.prototype]: classInstance()
 // CHECK-NEXT:  %27 = AllocTypedObjectInst (:object) %26: classInstance()
 // CHECK-NEXT:  %28 = UnionNarrowTrustedInst (:classInstance(D)) %27: object
@@ -106,8 +106,8 @@ new D().inherited();
 // CHECK-NEXT:  %0 = LoadParamInst (:classInstance(D)) %<this>: classInstance(D)
 // CHECK-NEXT:  %1 = GetParentScopeInst (:environment) %VS1: any, %parentScope: environment
 // CHECK-NEXT:  %2 = CreateScopeInst (:environment) %VS4: any, %1: environment
-// CHECK-NEXT:  %3 = LoadFrameInst (:any) %1: environment, [%VS1.C]: any
-// CHECK-NEXT:  %4 = CheckedTypeCastInst (:classConstructor(C)) %3: any, type(classConstructor(C))
+// CHECK-NEXT:  %3 = LoadFrameInst (:uninit|classConstructor(C)) %1: environment, [%VS1.C]: uninit|classConstructor(C)
+// CHECK-NEXT:  %4 = ThrowIfInst (:classConstructor(C)) %3: uninit|classConstructor(C), type(uninit)
 // CHECK-NEXT:  %5 = GetNewTargetInst (:object) %new.target: object
 // CHECK-NEXT:  %6 = CallInst (:any) %4: classConstructor(C), empty: any, false: boolean, empty: any, %5: object, %0: classInstance(D)
 // CHECK-NEXT:       ReturnInst undefined: undefined

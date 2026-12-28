@@ -7,8 +7,6 @@
 
 // RUN: %hermes -Werror -typed -O0 -verify-ir %s | %FileCheck --match-full-lines %s
 // RUN: %hermes -Werror -typed -O -verify-ir %s | %FileCheck --match-full-lines %s
-// RUN: %hermes -Werror -typed -O0 -Xenable-tdz -verify-ir %s | %FileCheck --match-full-lines %s
-// RUN: %hermes -Werror -typed -O -Xenable-tdz -verify-ir %s | %FileCheck --match-full-lines %s
 // RUN: %shermes -Werror -typed -O0 -verify-ir -exec %s | %FileCheck --match-full-lines %s
 // RUN: %shermes -Werror -typed -O -verify-ir -exec %s | %FileCheck --match-full-lines %s
 

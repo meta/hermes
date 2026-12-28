@@ -903,6 +903,15 @@ void ESTreeIRGen::emitScopeDeclarations(sema::LexicalScope *scope) {
     return;
   setLexicalScopeData(scope, curFunction()->curScope()->getVariableScope());
 
+  // The declarations of the functions that are stored below, before anything
+  // can read them.
+  llvh::SmallPtrSet<sema::Decl *, 8> hoistedDecls{};
+  for (auto *funcDecl : scope->hoistedFunctions) {
+    if (funcDecl->_id)
+      hoistedDecls.insert(
+          getIDDecl(llvh::cast<ESTree::IdentifierNode>(funcDecl->_id)));
+  }
+
   bool tdz = Mod->getContext().getCodeGenerationSettings().enableTDZ;
   for (sema::Decl *decl : scope->decls) {
     if (decl->generic) {
@@ -916,7 +925,6 @@ void ESTreeIRGen::emitScopeDeclarations(sema::LexicalScope *scope) {
       case sema::Decl::Kind::Let:
       case sema::Decl::Kind::Const:
       case sema::Decl::Kind::Class:
-      case sema::Decl::Kind::TypedBuiltin:
       case sema::Decl::Kind::Catch:
         assert(
             ((curFunction()->debugAllowRecompileCounter != 0) ||
@@ -927,9 +935,7 @@ void ESTreeIRGen::emitScopeDeclarations(sema::LexicalScope *scope) {
           var = Builder.createVariable(
               curFunction()->curScope()->getVariableScope(),
               decl->name,
-              tdz ? getTypeContext().unionTy(
-                        Type::createAnyType(), Type::createEmpty())
-                  : Type::createAnyType(),
+              getVariableStorage(decl, tdz).type,
               false);
           var->setObeysTDZ(tdz);
           var->setConstness(sema::Decl::getKindConstness(decl->kind));
@@ -953,6 +959,7 @@ void ESTreeIRGen::emitScopeDeclarations(sema::LexicalScope *scope) {
       case sema::Decl::Kind::ES5Catch:
       case sema::Decl::Kind::FunctionExprName:
       case sema::Decl::Kind::ClassExprName:
+      case sema::Decl::Kind::TypedBuiltin:
       case sema::Decl::Kind::ScopedFunction: {
         // NOTE: we are overwriting the decl's customData, even if it is already
         // set. Ordinarily we shouldn't be evaluating the same declarations
@@ -963,14 +970,21 @@ void ESTreeIRGen::emitScopeDeclarations(sema::LexicalScope *scope) {
             "customData can be bound only if recompiling AST");
 
         auto isClsExpr = decl->kind == sema::Decl::Kind::ClassExprName;
+        // Var declarations and class expression names must be initialized at
+        // the beginning of the scope. So must builtins in a block, because
+        // calls outside of it find them too. The others are stored to before
+        // anything can read them.
+        init = isClsExpr ||
+            (decl->kind == sema::Decl::Kind::Var &&
+             !hoistedDecls.count(decl)) ||
+            (decl->kind == sema::Decl::Kind::TypedBuiltin &&
+             scope != scope->parentFunction->getFunctionBodyScope());
         if (!decl->customData) {
           var = Builder.createVariable(
               curFunction()->curScope()->getVariableScope(),
               decl->name,
-              (isClsExpr && tdz)
-                  ? getTypeContext().unionTy(
-                        Type::createAnyType(), Type::createEmpty())
-                  : Type::createAnyType(),
+              init ? getVariableStorage(decl, isClsExpr && tdz).type
+                   : getAssignedVariableType(decl),
               // FunctionExprName isn't supposed to show up in the list when
               // debugging.
               /* hidden */ decl->kind == sema::Decl::Kind::FunctionExprName);
@@ -982,9 +996,6 @@ void ESTreeIRGen::emitScopeDeclarations(sema::LexicalScope *scope) {
         } else {
           var = llvh::cast<Variable>(getDeclData(decl));
         }
-        // Var declarations and class expression names must be initialized to
-        // undefined at the beginning of the scope.
-        init = (decl->kind == sema::Decl::Kind::Var || isClsExpr);
         break;
       }
 
@@ -1017,9 +1028,7 @@ void ESTreeIRGen::emitScopeDeclarations(sema::LexicalScope *scope) {
 
     if (init) {
       assert(var);
-      Value *initValue = var->getObeysTDZ()
-          ? (Value *)Builder.getLiteralEmpty()
-          : (Value *)Builder.getLiteralUndefined();
+      Value *initValue = getVariableStorage(decl, var->getObeysTDZ()).initValue;
       // With parameter expressions, a body "var" that shares a parameter's name
       // is a separate binding initialized from the parameter (ES2026 10.2.11,
       // step 30.e.i.4).
@@ -1034,7 +1043,13 @@ void ESTreeIRGen::emitScopeDeclarations(sema::LexicalScope *scope) {
           if (param->kind != sema::Decl::Kind::Parameter)
             break;
           if (param->name == decl->name) {
-            initValue = emitLoad(getDeclData(param), false);
+            SMLoc loc = Builder.getLocation();
+            initValue = narrowToFlowType(
+                emitLoad(getDeclData(param), false),
+                flowContext_.findDeclType(decl),
+                SMRange{loc, loc},
+                loc,
+                flowContext_.findDeclType(param));
             break;
           }
         }
@@ -1051,9 +1066,8 @@ void ESTreeIRGen::emitScopeDeclarations(sema::LexicalScope *scope) {
 
   // Generate and initialize the code for the hoisted function declarations
   // before generating the rest of the body.
-  for (auto *funcDecl : scope->hoistedFunctions) {
-    emitHoistedFunctionDeclaration(scope, funcDecl);
-  }
+  for (auto *funcDecl : scope->hoistedFunctions)
+    genFunctionDeclaration(funcDecl);
 }
 
 void ESTreeIRGen::emitLazyGlobalDeclarations(sema::LexicalScope *globalScope) {
@@ -1071,53 +1085,6 @@ void ESTreeIRGen::emitLazyGlobalDeclarations(sema::LexicalScope *globalScope) {
     auto *prop =
         Builder.createGlobalObjectProperty(decl->name, /* declared */ false);
     setDeclData(decl, prop);
-  }
-}
-
-void ESTreeIRGen::emitHoistedFunctionDeclaration(
-    sema::LexicalScope *scope,
-    ESTree::FunctionDeclarationNode *funcDecl) {
-  genFunctionDeclaration(funcDecl);
-
-  if (!funcDecl->_id)
-    return;
-
-  sema::Decl *decl =
-      getIDDecl(llvh::cast<ESTree::IdentifierNode>(funcDecl->_id));
-
-  if (decl->generic) {
-    // Skip generics that aren't specialized.
-    return;
-  }
-
-  // Function-level var-scoped functions may have a previous store of
-  // 'undefined', which is now dead. If this isn't a function-level scope, don't
-  // try to delete anything.
-  if (scope->parentFunction->getFunctionBodyScope() != scope)
-    return;
-
-  Value *storage = getDeclData(decl);
-
-  // This cleanup is only focused on the case where there are two stores,
-  // one of which we'll clean up.
-  if (storage->getNumUsers() != 2)
-    return;
-
-  assert(
-      storage->getUsers()[0]->getParent() ==
-          storage->getUsers()[1]->getParent() &&
-      "both stores must be in the same block");
-
-  IRBuilder::InstructionDestroyer destroyer{};
-  for (auto *user : storage->getUsers()) {
-    if (auto *store = llvh::dyn_cast<StoreFrameInst>(user); store &&
-        store->getVariable() == storage &&
-        llvh::isa<LiteralUndefined>(store->getValue())) {
-      // This is a dead 'undefined' store that we can clean up
-      // because we know there's another store.
-      destroyer.add(store);
-      break;
-    }
   }
 }
 
@@ -1150,9 +1117,8 @@ void ESTreeIRGen::emitParameters(ESTree::FunctionLikeNode *funcNode) {
     Variable *var = Builder.createVariable(
         curFunction()->curScope()->getVariableScope(),
         decl->name,
-        tdz ? getTypeContext().unionTy(
-                  Type::createAnyType(), Type::createEmpty())
-            : Type::createAnyType(),
+        semInfo->simpleParameterList ? getAssignedVariableType(decl)
+                                     : getVariableStorage(decl, tdz).type,
         /* hidden */ false);
     setDeclData(decl, var);
 
@@ -1161,8 +1127,7 @@ void ESTreeIRGen::emitParameters(ESTree::FunctionLikeNode *funcNode) {
       var->setObeysTDZ(tdz);
       Builder.createStoreFrameInst(
           curFunction()->curScope(),
-          tdz ? (Literal *)Builder.getLiteralEmpty()
-              : (Literal *)Builder.getLiteralUndefined(),
+          getVariableStorage(decl, tdz).initValue,
           var);
     }
   }

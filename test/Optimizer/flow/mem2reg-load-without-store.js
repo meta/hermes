@@ -32,4 +32,4 @@
     print(e.name);
   }
 })();
-// CHECK:TypeError
+// CHECK:ReferenceError

@@ -47,10 +47,10 @@ function store(o: {x: number}): void {
   S.wo = o;
 }
 // CHECK-LABEL: function store(o: exactObject(x: number)): undefined [typed]
-// CHECK:  [[O1:%[0-9]+]] = CheckedTypeCastInst (:exactObject(x: number)) %{{[0-9]+}}: any, type(exactObject(x: number))
-// CHECK-NEXT:  StoreFrameInst %{{[0-9]+}}: environment, [[O1]]: exactObject(x: number), [%VS{{[0-9]+}}.ro]: empty|exactObject(+x: number)
-// CHECK:  [[O2:%[0-9]+]] = CheckedTypeCastInst (:exactObject(x: number)) %{{[0-9]+}}: any, type(exactObject(x: number))
-// CHECK-NEXT:  StoreFrameInst %{{[0-9]+}}: environment, [[O2]]: exactObject(x: number), [%VS{{[0-9]+}}.wo]: empty|exactObject(-x: number)
+// CHECK:  [[O1:%[0-9]+]] = LoadFrameInst (:exactObject(x: number)) %{{[0-9]+}}: environment, [%VS{{[0-9]+}}.o]: exactObject(x: number)
+// CHECK-NEXT:  StoreFrameInst %{{[0-9]+}}: environment, [[O1]]: exactObject(x: number), [%VS{{[0-9]+}}.ro]: uninit|exactObject(+x: number)
+// CHECK:  [[O2:%[0-9]+]] = LoadFrameInst (:exactObject(x: number)) %{{[0-9]+}}: environment, [%VS{{[0-9]+}}.o]: exactObject(x: number)
+// CHECK-NEXT:  StoreFrameInst %{{[0-9]+}}: environment, [[O2]]: exactObject(x: number), [%VS{{[0-9]+}}.wo]: uninit|exactObject(-x: number)
 
 // The type of a write-only field bounds the value stored through it, not the
 // value it replaces: w's field holds a string here. So the nonPointer flag of

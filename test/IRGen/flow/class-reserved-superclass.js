@@ -91,7 +91,7 @@ print(getT(d)[0] === b, useD2(d2), getT2(d2)[0] === d2);
 // CHECK-LABEL: function_end
 
 // CHECK-LABEL: function setCb(d: classInstance(D), f: function((classInstance(Base)) => undefined)): undefined [typed]
-// CHECK: [[F:%[0-9]+]] = CheckedTypeCastInst (:function((classInstance(Base)) => undefined)) %{{[0-9]+}}: any, type(function((classInstance(Base)) => undefined))
+// CHECK: [[F:%[0-9]+]] = LoadFrameInst (:function((classInstance(Base)) => undefined)) %{{[0-9]+}}: environment, [%VS{{[0-9]+}}.f]: function((classInstance(Base)) => undefined)
 // CHECK-NEXT: PrStoreInst [[F]]: function((classInstance(Base)) => undefined), %{{[0-9]+}}: classInstance(D), 1: uint31, "cb": string, false: boolean
 // CHECK-LABEL: function_end
 

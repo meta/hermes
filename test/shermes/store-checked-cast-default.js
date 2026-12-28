@@ -57,16 +57,16 @@ print(h(1, 2));
 // IR-LABEL: function main(
 // IR: [[DEF1:%[0-9]+]] = CheckedTypeCastInst (:function((number, number) => number)) %{{[0-9]+}}: function((number) => number), type(function((number, number) => number))
 // IR: [[PHI1:%[0-9]+]] = PhiInst (:function((number, number) => number)) %{{[0-9]+}}: function((number, number) => number), %BB{{[0-9]+}}, [[DEF1]]: function((number, number) => number), %BB{{[0-9]+}}
-// IR-NEXT: StoreFrameInst %{{[0-9]+}}: environment, [[PHI1]]: function((number, number) => number), [%VS{{[0-9]+}}.h]: any
+// IR-NEXT: StoreFrameInst %{{[0-9]+}}: environment, [[PHI1]]: function((number, number) => number), [%VS{{[0-9]+}}.h]: uninit|function((number, number) => number)
 // IR: [[DEF2:%[0-9]+]] = CheckedTypeCastInst (:string|function((number, number) => number)) %{{[0-9]+}}: function((number) => number), type(string|function((number, number) => number))
 // IR: [[PHI2:%[0-9]+]] = PhiInst (:string|function((number, number) => number)) %{{[0-9]+}}: string, %BB{{[0-9]+}}, [[DEF2]]: string|function((number, number) => number), %BB{{[0-9]+}}
-// IR-NEXT: StoreFrameInst %{{[0-9]+}}: environment, [[PHI2]]: string|function((number, number) => number), [%VS{{[0-9]+}}.hs]: any
+// IR-NEXT: StoreFrameInst %{{[0-9]+}}: environment, [[PHI2]]: string|function((number, number) => number), [%VS{{[0-9]+}}.hs]: string|function((number, number) => number)
 // IR: [[DEF3:%[0-9]+]] = CheckedTypeCastInst (:string|function((number, number) => number)) %{{[0-9]+}}: function((number) => number), type(string|function((number, number) => number))
 // IR: [[PHI3:%[0-9]+]] = PhiInst (:string|function((number, number) => number)) %{{[0-9]+}}: string, %BB{{[0-9]+}}, [[DEF3]]: string|function((number, number) => number), %BB{{[0-9]+}}
-// IR-NEXT: StoreFrameInst %{{[0-9]+}}: environment, [[PHI3]]: string|function((number, number) => number), [%VS{{[0-9]+}}.hs]: any
+// IR-NEXT: StoreFrameInst %{{[0-9]+}}: environment, [[PHI3]]: string|function((number, number) => number), [%VS{{[0-9]+}}.hs]: string|function((number, number) => number)
 // IR: [[DEF5:%[0-9]+]] = CheckedTypeCastInst (:string|function((number, number) => number)) %{{[0-9]+}}: function((number) => number), type(string|function((number, number) => number))
 // IR: [[PHI5:%[0-9]+]] = PhiInst (:string|function((number) => number)|function((number, number) => number)) %{{[0-9]+}}: function((number) => number), %BB{{[0-9]+}}, [[DEF5]]: string|function((number, number) => number), %BB{{[0-9]+}}
 // IR-NEXT: [[V5:%[0-9]+]] = CheckedTypeCastInst (:string|function((number, number) => number)) [[PHI5]]: string|function((number) => number)|function((number, number) => number), type(string|function((number, number) => number))
-// IR-NEXT: StoreFrameInst %{{[0-9]+}}: environment, [[V5]]: string|function((number, number) => number), [%VS{{[0-9]+}}.hs]: any
+// IR-NEXT: StoreFrameInst %{{[0-9]+}}: environment, [[V5]]: string|function((number, number) => number), [%VS{{[0-9]+}}.hs]: string|function((number, number) => number)
 // IR: [[DEF4:%[0-9]+]] = CheckedTypeCastInst (:function((number, number) => number)) %{{[0-9]+}}: function((number) => number), type(function((number, number) => number))
 // IR-NEXT: StoreStackInst [[DEF4]]: function((number, number) => number), %{{[0-9]+}}: any

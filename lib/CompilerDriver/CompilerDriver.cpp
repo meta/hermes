@@ -1056,6 +1056,9 @@ bool validateFlags() {
     }
   }
 
+  if (cl::Typed && cl::EnableTDZ)
+    err("-Xenable-tdz does not work with -typed");
+
   if (cl::Xg3 && cl::OptimizationLevel > cl::OptLevel::Og) {
     err("Error! Full debug info is not compatible with full optimization");
   }

@@ -110,5 +110,5 @@
 // IR-NOT:{{.*}}AllocTypedObjectInst{{.*}}
 // IR:  %{{[0-9]+}} = ThrowIfInst (:array(number)) [[LIST:%[0-9]+]]: uninit|array(number), type(uninit)
 // IR-NEXT:  %{{[0-9]+}} = UnionNarrowTrustedInst (:array(number)) [[LIST]]: uninit|array(number)
-// IR-NOT:{{.*}}type(uninit){{.*}}
+// IR-NOT:{{.*}}ThrowIfInst (:array(number)){{.*}}
 // IR:function_end

@@ -40,7 +40,7 @@ class A {
 // CHECK-NEXT:       ReturnInst %8: any
 // CHECK-NEXT:function_end
 
-// CHECK:scope %VS1 [exports: any, before: any, A: any, x: number, foo: empty|object, viaThis: empty|object, ?A.prototype: classInstance()]
+// CHECK:scope %VS1 [exports: any, before: number, A: uninit|classConstructor(A), x: number, foo: uninit|object, viaThis: uninit|object, ?A.prototype: classInstance()]
 
 // CHECK:function ""(exports: any): any
 // CHECK-NEXT:%BB0:
@@ -48,18 +48,18 @@ class A {
 // CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS1: any, %0: environment
 // CHECK-NEXT:  %2 = LoadParamInst (:any) %exports: any
 // CHECK-NEXT:       StoreFrameInst %1: environment, %2: any, [%VS1.exports]: any
-// CHECK-NEXT:       StoreFrameInst %1: environment, undefined: undefined, [%VS1.before]: any
-// CHECK-NEXT:       StoreFrameInst %1: environment, undefined: undefined, [%VS1.A]: any
+// CHECK-NEXT:       StoreFrameInst %1: environment, 0: uint31, [%VS1.before]: number
+// CHECK-NEXT:       StoreFrameInst %1: environment, uninit: uninit, [%VS1.A]: uninit|classConstructor(A)
 // CHECK-NEXT:       StoreFrameInst %1: environment, 0: uint31, [%VS1.x]: number
-// CHECK-NEXT:       StoreFrameInst %1: environment, empty: empty, [%VS1.foo]: empty|object
-// CHECK-NEXT:       StoreFrameInst %1: environment, empty: empty, [%VS1.viaThis]: empty|object
-// CHECK-NEXT:       StoreFrameInst %1: environment, 1: uint31, [%VS1.before]: any
+// CHECK-NEXT:       StoreFrameInst %1: environment, uninit: uninit, [%VS1.foo]: uninit|object
+// CHECK-NEXT:       StoreFrameInst %1: environment, uninit: uninit, [%VS1.viaThis]: uninit|object
+// CHECK-NEXT:       StoreFrameInst %1: environment, 1: uint31, [%VS1.before]: number
 // CHECK-NEXT:  %10 = CreateFunctionInst (:function((this: classConstructor(A)) => number)) %1: environment, %VS1: any, %foo(): functionCode((this: classConstructor(A)) => number)
-// CHECK-NEXT:        StoreFrameInst %1: environment, %10: function((this: classConstructor(A)) => number), [%VS1.foo]: empty|object
+// CHECK-NEXT:        StoreFrameInst %1: environment, %10: function((this: classConstructor(A)) => number), [%VS1.foo]: uninit|object
 // CHECK-NEXT:  %12 = CreateFunctionInst (:function((this: classConstructor(A)) => number)) %1: environment, %VS1: any, %viaThis(): functionCode((this: classConstructor(A)) => number)
-// CHECK-NEXT:        StoreFrameInst %1: environment, %12: function((this: classConstructor(A)) => number), [%VS1.viaThis]: empty|object
+// CHECK-NEXT:        StoreFrameInst %1: environment, %12: function((this: classConstructor(A)) => number), [%VS1.viaThis]: uninit|object
 // CHECK-NEXT:  %14 = CreateFunctionInst (:classConstructor(A)) %1: environment, %VS1: any, %A(): functionCode((this: classInstance(A)) => undefined)
-// CHECK-NEXT:        StoreFrameInst %1: environment, %14: classConstructor(A), [%VS1.A]: any
+// CHECK-NEXT:        StoreFrameInst %1: environment, %14: classConstructor(A), [%VS1.A]: uninit|classConstructor(A)
 // CHECK-NEXT:  %16 = CreateFunctionInst (:function((this: classInstance(A)) => number)) %1: environment, %VS1: any, %bar(): functionCode((this: classInstance(A)) => number)
 // CHECK-NEXT:  %17 = AllocTypedNonEnumObjectInst (:object) null: null, "bar": string, %16: function((this: classInstance(A)) => number)
 // CHECK-NEXT:  %18 = UnionNarrowTrustedInst (:classInstance()) %17: object

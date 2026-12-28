@@ -413,8 +413,8 @@ class FlowChecker::ExprVisitor {
     if (!type && !sema::Decl::isKindGlobal(decl->kind) && !decl->generic &&
         decl->special != sema::Decl::Special::Arguments) {
       // Assume "any" during the call to setNodeType below.
-      // If we're in the same function as decl was declared,
-      // then IRGen can report TDZ violations early when applicable.
+      // If we're in the same function as decl was declared, then the read finds
+      // the initial value of the variable, or throws if its type has none.
       // See FlowChecker::AnnotateScopeDecls doc-comment.
 
       // Report a warning because this is likely unintended.

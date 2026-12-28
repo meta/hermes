@@ -70,22 +70,22 @@ for (const g: (x: number) => number of rs) print(g(1));
 
 // IR-LABEL: function main(
 // IR: [[DECL:%[0-9]+]] = CheckedTypeCastInst (:function((number, number) => number)) %{{[0-9]+}}: function((number) => number), type(function((number, number) => number))
-// IR-NEXT: StoreFrameInst %{{[0-9]+}}: environment, [[DECL]]: function((number, number) => number), [%VS{{[0-9]+}}.h]: any
+// IR-NEXT: StoreFrameInst %{{[0-9]+}}: environment, [[DECL]]: function((number, number) => number), [%VS{{[0-9]+}}.h]: uninit|function((number, number) => number)
 // IR: [[FOROFDECL:%[0-9]+]] = CheckedTypeCastInst (:function((number, number) => number)) %{{[0-9]+}}: function((number) => number), type(function((number, number) => number))
-// IR-NEXT: StoreFrameInst %{{[0-9]+}}: environment, [[FOROFDECL]]: function((number, number) => number), [%VS{{[0-9]+}}.g]: any
+// IR-NEXT: StoreFrameInst %{{[0-9]+}}: environment, [[FOROFDECL]]: function((number, number) => number), [%VS{{[0-9]+}}.g]: uninit|function((number, number) => number)
 // IR: [[FOROF:%[0-9]+]] = CheckedTypeCastInst (:function((number, number) => number)) %{{[0-9]+}}: function((number) => number), type(function((number, number) => number))
-// IR-NEXT: StoreFrameInst %{{[0-9]+}}: environment, [[FOROF]]: function((number, number) => number), [%VS{{[0-9]+}}.h]: any
+// IR-NEXT: StoreFrameInst %{{[0-9]+}}: environment, [[FOROF]]: function((number, number) => number), [%VS{{[0-9]+}}.h]: uninit|function((number, number) => number)
 // IR: [[TUPLE:%[0-9]+]] = CheckedTypeCastInst (:function((number, number) => number)) %{{[0-9]+}}: function((number) => number), type(function((number, number) => number))
-// IR-NEXT: StoreFrameInst %{{[0-9]+}}: environment, [[TUPLE]]: function((number, number) => number), [%VS{{[0-9]+}}.h]: any
+// IR-NEXT: StoreFrameInst %{{[0-9]+}}: environment, [[TUPLE]]: function((number, number) => number), [%VS{{[0-9]+}}.h]: uninit|function((number, number) => number)
 // IR: [[ARRAY:%[0-9]+]] = CheckedTypeCastInst (:function((number, number) => number)) %{{[0-9]+}}: function((number) => number), type(function((number, number) => number))
-// IR-NEXT: StoreFrameInst %{{[0-9]+}}: environment, [[ARRAY]]: function((number, number) => number), [%VS{{[0-9]+}}.h]: any
+// IR-NEXT: StoreFrameInst %{{[0-9]+}}: environment, [[ARRAY]]: function((number, number) => number), [%VS{{[0-9]+}}.h]: uninit|function((number, number) => number)
 // IR: [[OBJECT:%[0-9]+]] = CheckedTypeCastInst (:function((number, number) => number)) %{{[0-9]+}}: function((number) => number), type(function((number, number) => number))
-// IR-NEXT: StoreFrameInst %{{[0-9]+}}: environment, [[OBJECT]]: function((number, number) => number), [%VS{{[0-9]+}}.h]: any
+// IR-NEXT: StoreFrameInst %{{[0-9]+}}: environment, [[OBJECT]]: function((number, number) => number), [%VS{{[0-9]+}}.h]: uninit|function((number, number) => number)
 // IR: [[INDEXER:%[0-9]+]] = CheckedTypeCastInst (:function((number, number) => number)) %{{[0-9]+}}: function((number) => number), type(function((number, number) => number))
-// IR-NEXT: StoreFrameInst %{{[0-9]+}}: environment, [[INDEXER]]: function((number, number) => number), [%VS{{[0-9]+}}.h]: any
+// IR-NEXT: StoreFrameInst %{{[0-9]+}}: environment, [[INDEXER]]: function((number, number) => number), [%VS{{[0-9]+}}.h]: uninit|function((number, number) => number)
 // IR: [[NESTED:%[0-9]+]] = CheckedTypeCastInst (:function((number, number) => number)) %{{[0-9]+}}: function((number) => number), type(function((number, number) => number))
-// IR-NEXT: StoreFrameInst %{{[0-9]+}}: environment, [[NESTED]]: function((number, number) => number), [%VS{{[0-9]+}}.h]: any
+// IR-NEXT: StoreFrameInst %{{[0-9]+}}: environment, [[NESTED]]: function((number, number) => number), [%VS{{[0-9]+}}.h]: uninit|function((number, number) => number)
 // IR: [[MEMBER:%[0-9]+]] = CheckedTypeCastInst (:function((number, number) => number)) %{{[0-9]+}}: function((number) => number), type(function((number, number) => number))
 // IR-NEXT: PrStoreInst [[MEMBER]]: function((number, number) => number), %{{[0-9]+}}: classInstance(C), 0: uint31, "h": string, false: boolean
 // IR: [[REST:%[0-9]+]] = CheckedTypeCastInst (:function((number) => number)) %{{[0-9]+}}: function((...array(number)) => number), type(function((number) => number))
-// IR-NEXT: StoreFrameInst %{{[0-9]+}}: environment, [[REST]]: function((number) => number), [%VS{{[0-9]+}}.g#1]: any
+// IR-NEXT: StoreFrameInst %{{[0-9]+}}: environment, [[REST]]: function((number) => number), [%VS{{[0-9]+}}.g#1]: uninit|function((number) => number)

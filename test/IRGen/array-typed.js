@@ -21,12 +21,12 @@ return foo;
 
 // Auto-generated content below. Please do not modify manually.
 
-// CHECK:scope %VS0 [length: empty|function((this: array(number)) => number)]
+// CHECK:scope %VS0 [length: uninit|function((this: array(number)) => number)]
 
 // CHECK:function global(): function((array(number), any=) => undefined)
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = CreateScopeInst (:environment) %VS0: any, empty: any
-// CHECK-NEXT:       StoreFrameInst %0: environment, empty: empty, [%VS0.length]: empty|function((this: array(number)) => number)
+// CHECK-NEXT:       StoreFrameInst %0: environment, uninit: uninit, [%VS0.length]: uninit|function((this: array(number)) => number)
 // CHECK-NEXT:  %2 = CreateFunctionInst (:classConstructor(array(string))) empty: any, empty: any, %Array(): functionCode((this: array(string)) => undefined)
 // CHECK-NEXT:  %3 = AllocTypedNonEnumObjectInst (:object) null: null
 // CHECK-NEXT:  %4 = UnionNarrowTrustedInst (:classInstance()) %3: object
@@ -40,7 +40,7 @@ return foo;
 // CHECK-NEXT:  %12 = UnionNarrowTrustedInst (:classInstance()) %11: object
 // CHECK-NEXT:        StorePropertyStrictInst %12: classInstance(), %10: classConstructor(array(tuple(string, any))), "prototype": string
 // CHECK-NEXT:  %14 = CreateFunctionInst (:function((this: array(number)) => number)) empty: any, empty: any, %"length 3#"(): functionCode((this: array(number)) => number)
-// CHECK-NEXT:        StoreFrameInst %0: environment, %14: function((this: array(number)) => number), [%VS0.length]: empty|function((this: array(number)) => number)
+// CHECK-NEXT:        StoreFrameInst %0: environment, %14: function((this: array(number)) => number), [%VS0.length]: uninit|function((this: array(number)) => number)
 // CHECK-NEXT:  %16 = CreateFunctionInst (:classConstructor(array(number))) empty: any, empty: any, %"Array 3#"(): functionCode((this: array(number)) => undefined)
 // CHECK-NEXT:  %17 = AllocTypedNonEnumObjectInst (:object) null: null
 // CHECK-NEXT:  %18 = UnionNarrowTrustedInst (:classInstance()) %17: object
@@ -107,8 +107,8 @@ return foo;
 // CHECK-NEXT:  %6 = FastArrayLengthInst (:uint32) %1: array(number)
 // CHECK-NEXT:  %7 = CallInst (:any) %2: any, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, %6: uint32
 // CHECK-NEXT:       FastArrayStoreInst 42: uint31, %1: array(number), 3: uint31
-// CHECK-NEXT:  %9 = LoadFrameInst (:empty|function((this: array(number)) => number)) %0: environment, [%VS0.length]: empty|function((this: array(number)) => number)
-// CHECK-NEXT:  %10 = ThrowIfInst (:function((this: array(number)) => number)) %9: empty|function((this: array(number)) => number), type(empty)
+// CHECK-NEXT:  %9 = LoadFrameInst (:uninit|function((this: array(number)) => number)) %0: environment, [%VS0.length]: uninit|function((this: array(number)) => number)
+// CHECK-NEXT:  %10 = ThrowIfInst (:function((this: array(number)) => number)) %9: uninit|function((this: array(number)) => number), type(uninit)
 // CHECK-NEXT:  %11 = FastArrayLengthInst (:uint32) %1: array(number)
 // CHECK-NEXT:  %12 = FLessThanInst (:boolean) 0: uint31, %11: uint32
 // CHECK-NEXT:        CondBranchInst %12: boolean, %BB1, %BB2

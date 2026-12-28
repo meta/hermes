@@ -34,11 +34,11 @@ print(S.slot.x, new S().field.x, use());
 })();
 
 // IR-LABEL: function main(
-// IR: [[T:%[0-9]+]] = CheckedTypeCastInst (:exactObject(x: number)) %{{[0-9]+}}: any, type(exactObject(x: number))
-// IR-NEXT: StoreFrameInst %{{[0-9]+}}: environment, [[T]]: exactObject(x: number), [%VS{{[0-9]+}}.t]: any
+// IR: [[T:%[0-9]+]] = ThrowIfInst (:exactObject(x: number)) %{{[0-9]+}}: uninit|exactObject(x: number), type(uninit)
+// IR-NEXT: StoreFrameInst %{{[0-9]+}}: environment, [[T]]: exactObject(x: number), [%VS{{[0-9]+}}.t]: uninit|exactObject(+x: string|number)
 // IR-LABEL: function <instance_members_initializer:S>(
-// IR: [[F:%[0-9]+]] = CheckedTypeCastInst (:exactObject(x: number)) %{{[0-9]+}}: any, type(exactObject(x: number))
+// IR: [[F:%[0-9]+]] = ThrowIfInst (:exactObject(x: number)) %{{[0-9]+}}: uninit|exactObject(x: number), type(uninit)
 // IR-NEXT: PrStoreInst [[F]]: exactObject(x: number), %{{[0-9]+}}: classInstance(S), 0: uint31, "field": string, false: boolean
 // IR-LABEL: function <static_elements_initializer:S>(
-// IR: [[S:%[0-9]+]] = CheckedTypeCastInst (:exactObject(x: number)) %{{[0-9]+}}: any, type(exactObject(x: number))
-// IR-NEXT: StoreFrameInst %{{[0-9]+}}: environment, [[S]]: exactObject(x: number), [%VS{{[0-9]+}}.slot]: empty|exactObject(+x: string|number)
+// IR: [[S:%[0-9]+]] = ThrowIfInst (:exactObject(x: number)) %{{[0-9]+}}: uninit|exactObject(x: number), type(uninit)
+// IR-NEXT: StoreFrameInst %{{[0-9]+}}: environment, [[S]]: exactObject(x: number), [%VS{{[0-9]+}}.slot]: uninit|exactObject(+x: string|number)

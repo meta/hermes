@@ -34,16 +34,16 @@ print(S.slot.x, use());
 })();
 
 // IR-LABEL: function main(
-// IR: [[O1:%[0-9]+]] = CheckedTypeCastInst (:exactObject(x: number)) %{{[0-9]+}}: any, type(exactObject(x: number))
+// IR: [[O1:%[0-9]+]] = ThrowIfInst (:exactObject(x: number)) %{{[0-9]+}}: uninit|exactObject(x: number), type(uninit)
 // IR-NOT: UnionNarrowTrustedInst
-// IR: StoreFrameInst %{{[0-9]+}}: environment, [[O1]]: exactObject(x: number), [%VS{{[0-9]+}}.g]: any
-// IR: [[O2:%[0-9]+]] = CheckedTypeCastInst (:exactObject(x: number)) %{{[0-9]+}}: any, type(exactObject(x: number))
+// IR: StoreFrameInst %{{[0-9]+}}: environment, [[O1]]: exactObject(x: number), [%VS{{[0-9]+}}.g]: uninit|exactObject(+x: any)
+// IR: [[O2:%[0-9]+]] = ThrowIfInst (:exactObject(x: number)) %{{[0-9]+}}: uninit|exactObject(x: number), type(uninit)
 // IR-NOT: UnionNarrowTrustedInst
-// IR: StoreFrameInst %{{[0-9]+}}: environment, [[O2]]: exactObject(x: number), [%VS{{[0-9]+}}.slot]: empty|exactObject(+x: any)
-// IR: [[O3:%[0-9]+]] = CheckedTypeCastInst (:exactObject(x: number)) %{{[0-9]+}}: any, type(exactObject(x: number))
+// IR: StoreFrameInst %{{[0-9]+}}: environment, [[O2]]: exactObject(x: number), [%VS{{[0-9]+}}.slot]: uninit|exactObject(+x: any)
+// IR: [[O3:%[0-9]+]] = ThrowIfInst (:exactObject(x: number)) %{{[0-9]+}}: uninit|exactObject(x: number), type(uninit)
 // IR-NOT: UnionNarrowTrustedInst
-// IR: StoreFrameInst %{{[0-9]+}}: environment, [[O3]]: exactObject(x: number), [%VS{{[0-9]+}}.g]: any
+// IR: StoreFrameInst %{{[0-9]+}}: environment, [[O3]]: exactObject(x: number), [%VS{{[0-9]+}}.g]: uninit|exactObject(+x: any)
 // IR-LABEL: function <static_elements_initializer:S>(
-// IR: [[O4:%[0-9]+]] = CheckedTypeCastInst (:exactObject(x: number)) %{{[0-9]+}}: any, type(exactObject(x: number))
+// IR: [[O4:%[0-9]+]] = ThrowIfInst (:exactObject(x: number)) %{{[0-9]+}}: uninit|exactObject(x: number), type(uninit)
 // IR-NOT: UnionNarrowTrustedInst
-// IR: StoreFrameInst %{{[0-9]+}}: environment, [[O4]]: exactObject(x: number), [%VS{{[0-9]+}}.slot]: empty|exactObject(+x: any)
+// IR: StoreFrameInst %{{[0-9]+}}: environment, [[O4]]: exactObject(x: number), [%VS{{[0-9]+}}.slot]: uninit|exactObject(+x: any)

@@ -101,13 +101,13 @@ print(widen(5).x, Store.o.x);
 // CHECK-NEXT:       ReturnInst %4: exactObject(b: string, c: number)
 // CHECK-NEXT:function_end
 
-// CHECK:scope %VS0 [o: empty|exactObject(x: number)]
+// CHECK:scope %VS0 [o: uninit|exactObject(x: number)]
 
 // CHECK:function widen(n: uint31): exactObject(x: number) [allCallsitesKnownInStrictMode,typed]
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
 // CHECK-NEXT:  %1 = AllocTypedObjectInst (:object) empty: any, "x": string, 5: uint31
 // CHECK-NEXT:  %2 = UnionNarrowTrustedInst (:exactObject(x: number)) %1: object
-// CHECK-NEXT:       StoreFrameInst %0: environment, %2: exactObject(x: number), [%VS0.o]: empty|exactObject(x: number)
+// CHECK-NEXT:       StoreFrameInst %0: environment, %2: exactObject(x: number), [%VS0.o]: uninit|exactObject(x: number)
 // CHECK-NEXT:       ReturnInst %2: exactObject(x: number)
 // CHECK-NEXT:function_end

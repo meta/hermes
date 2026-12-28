@@ -21,6 +21,7 @@ namespace hermes {
 
 /// Eliminate any stores of undefined to newly created environments, since we
 /// know the VM will always initialize slots in an environment to undefined.
+/// This includes uninit, which is the same value at runtime.
 /// WARNING: This pass violates IR invariants, because it removes
 /// initializing stores to Variables. It should be run very late in the pipeline
 /// after any passes that depend on the stores being present (e.g.
@@ -56,7 +57,8 @@ static bool optEnvironmentInit(Function *F) {
           break;
 
         // If we are not storing undefined, mark the slot as written.
-        if (!llvh::isa<LiteralUndefined>(SFI->getValue())) {
+        if (!llvh::isa<LiteralUndefined>(SFI->getValue()) &&
+            !llvh::isa<LiteralUninit>(SFI->getValue())) {
           writtenSlots.insert(SFI->getVariable());
           continue;
         }

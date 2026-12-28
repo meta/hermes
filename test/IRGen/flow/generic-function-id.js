@@ -35,7 +35,7 @@ id<string>('a');
 // CHECK-NEXT:       ReturnInst %8: any
 // CHECK-NEXT:function_end
 
-// CHECK:scope %VS1 [exports: any, id: any, id#1: any]
+// CHECK:scope %VS1 [exports: any, id: function((number) => number), id#1: function((string) => string)]
 
 // CHECK:function ""(exports: any): any
 // CHECK-NEXT:%BB0:
@@ -44,40 +44,36 @@ id<string>('a');
 // CHECK-NEXT:  %2 = LoadParamInst (:any) %exports: any
 // CHECK-NEXT:       StoreFrameInst %1: environment, %2: any, [%VS1.exports]: any
 // CHECK-NEXT:  %4 = CreateFunctionInst (:function((number) => number)) %1: environment, %VS1: any, %id(): functionCode((number) => number)
-// CHECK-NEXT:       StoreFrameInst %1: environment, %4: function((number) => number), [%VS1.id]: any
+// CHECK-NEXT:       StoreFrameInst %1: environment, %4: function((number) => number), [%VS1.id]: function((number) => number)
 // CHECK-NEXT:  %6 = CreateFunctionInst (:function((string) => string)) %1: environment, %VS1: any, %"id 1#"(): functionCode((string) => string)
-// CHECK-NEXT:       StoreFrameInst %1: environment, %6: function((string) => string), [%VS1.id#1]: any
-// CHECK-NEXT:  %8 = LoadFrameInst (:any) %1: environment, [%VS1.id]: any
-// CHECK-NEXT:  %9 = CheckedTypeCastInst (:function((number) => number)) %8: any, type(function((number) => number))
-// CHECK-NEXT:  %10 = CallInst [njsf] (:number) %9: function((number) => number), empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, 1: uint31
-// CHECK-NEXT:  %11 = LoadFrameInst (:any) %1: environment, [%VS1.id#1]: any
-// CHECK-NEXT:  %12 = CheckedTypeCastInst (:function((string) => string)) %11: any, type(function((string) => string))
-// CHECK-NEXT:  %13 = CallInst [njsf] (:string) %12: function((string) => string), empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, "a": string
+// CHECK-NEXT:       StoreFrameInst %1: environment, %6: function((string) => string), [%VS1.id#1]: function((string) => string)
+// CHECK-NEXT:  %8 = LoadFrameInst (:function((number) => number)) %1: environment, [%VS1.id]: function((number) => number)
+// CHECK-NEXT:  %9 = CallInst [njsf] (:number) %8: function((number) => number), empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, 1: uint31
+// CHECK-NEXT:  %10 = LoadFrameInst (:function((string) => string)) %1: environment, [%VS1.id#1]: function((string) => string)
+// CHECK-NEXT:  %11 = CallInst [njsf] (:string) %10: function((string) => string), empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, "a": string
 // CHECK-NEXT:        ReturnInst undefined: undefined
 // CHECK-NEXT:function_end
 
-// CHECK:scope %VS2 [x: any]
+// CHECK:scope %VS2 [x: number]
 
 // CHECK:function id(x: number): number [typed]
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS1: any, %parentScope: environment
 // CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS2: any, %0: environment
 // CHECK-NEXT:  %2 = LoadParamInst (:number) %x: number
-// CHECK-NEXT:       StoreFrameInst %1: environment, %2: number, [%VS2.x]: any
-// CHECK-NEXT:  %4 = LoadFrameInst (:any) %1: environment, [%VS2.x]: any
-// CHECK-NEXT:  %5 = CheckedTypeCastInst (:number) %4: any, type(number)
-// CHECK-NEXT:       ReturnInst %5: number
+// CHECK-NEXT:       StoreFrameInst %1: environment, %2: number, [%VS2.x]: number
+// CHECK-NEXT:  %4 = LoadFrameInst (:number) %1: environment, [%VS2.x]: number
+// CHECK-NEXT:       ReturnInst %4: number
 // CHECK-NEXT:function_end
 
-// CHECK:scope %VS3 [x: any]
+// CHECK:scope %VS3 [x: string]
 
 // CHECK:function "id 1#"(x: string): string [typed]
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS1: any, %parentScope: environment
 // CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS3: any, %0: environment
 // CHECK-NEXT:  %2 = LoadParamInst (:string) %x: string
-// CHECK-NEXT:       StoreFrameInst %1: environment, %2: string, [%VS3.x]: any
-// CHECK-NEXT:  %4 = LoadFrameInst (:any) %1: environment, [%VS3.x]: any
-// CHECK-NEXT:  %5 = CheckedTypeCastInst (:string) %4: any, type(string)
-// CHECK-NEXT:       ReturnInst %5: string
+// CHECK-NEXT:       StoreFrameInst %1: environment, %2: string, [%VS3.x]: string
+// CHECK-NEXT:  %4 = LoadFrameInst (:string) %1: environment, [%VS3.x]: string
+// CHECK-NEXT:       ReturnInst %4: string
 // CHECK-NEXT:function_end

@@ -40,32 +40,30 @@ function getA(b: B): A | null {
 
 // Auto-generated content below. Please do not modify manually.
 
-// CHECK:scope %VS0 [A: any, B: any, getB: any, getA: any, ?A.prototype: classInstance(), ?B.prototype: classInstance()]
+// CHECK:scope %VS0 [A: uninit|classConstructor(A), B: uninit|classConstructor(B), getB: function((classInstance(A)) => null|classInstance(B)), getA: function((classInstance(B)) => null|classInstance(A)), ?A.prototype: classInstance(), ?B.prototype: classInstance()]
 
-// CHECK:scope %VS1 [a: any]
+// CHECK:scope %VS1 [a: classInstance(A)]
 
 // CHECK:function getB(a: classInstance(A)): null|classInstance(B) [typed]
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
 // CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS1: any, %0: environment
 // CHECK-NEXT:  %2 = LoadParamInst (:classInstance(A)) %a: classInstance(A)
-// CHECK-NEXT:       StoreFrameInst %1: environment, %2: classInstance(A), [%VS1.a]: any
-// CHECK-NEXT:  %4 = LoadFrameInst (:any) %1: environment, [%VS1.a]: any
-// CHECK-NEXT:  %5 = CheckedTypeCastInst (:classInstance(A)) %4: any, type(classInstance(A))
-// CHECK-NEXT:  %6 = PrLoadInst (:null|classInstance(B)) %5: classInstance(A), 0: uint31, "b": string
-// CHECK-NEXT:       ReturnInst %6: null|classInstance(B)
+// CHECK-NEXT:       StoreFrameInst %1: environment, %2: classInstance(A), [%VS1.a]: classInstance(A)
+// CHECK-NEXT:  %4 = LoadFrameInst (:classInstance(A)) %1: environment, [%VS1.a]: classInstance(A)
+// CHECK-NEXT:  %5 = PrLoadInst (:null|classInstance(B)) %4: classInstance(A), 0: uint31, "b": string
+// CHECK-NEXT:       ReturnInst %5: null|classInstance(B)
 // CHECK-NEXT:function_end
 
-// CHECK:scope %VS2 [b: any]
+// CHECK:scope %VS2 [b: classInstance(B)]
 
 // CHECK:function getA(b: classInstance(B)): null|classInstance(A) [typed]
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
 // CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS2: any, %0: environment
 // CHECK-NEXT:  %2 = LoadParamInst (:classInstance(B)) %b: classInstance(B)
-// CHECK-NEXT:       StoreFrameInst %1: environment, %2: classInstance(B), [%VS2.b]: any
-// CHECK-NEXT:  %4 = LoadFrameInst (:any) %1: environment, [%VS2.b]: any
-// CHECK-NEXT:  %5 = CheckedTypeCastInst (:classInstance(B)) %4: any, type(classInstance(B))
-// CHECK-NEXT:  %6 = PrLoadInst (:null|classInstance(A)) %5: classInstance(B), 0: uint31, "a": string
-// CHECK-NEXT:       ReturnInst %6: null|classInstance(A)
+// CHECK-NEXT:       StoreFrameInst %1: environment, %2: classInstance(B), [%VS2.b]: classInstance(B)
+// CHECK-NEXT:  %4 = LoadFrameInst (:classInstance(B)) %1: environment, [%VS2.b]: classInstance(B)
+// CHECK-NEXT:  %5 = PrLoadInst (:null|classInstance(A)) %4: classInstance(B), 0: uint31, "a": string
+// CHECK-NEXT:       ReturnInst %5: null|classInstance(A)
 // CHECK-NEXT:function_end

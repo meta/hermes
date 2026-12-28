@@ -32,4 +32,4 @@ print(k(), k(2));
 // IR: [[PARAM:%[0-9]+]] = LoadParamInst (:undefined|number) %x: undefined|number
 // IR: [[N:%[0-9]+]] = UnionNarrowTrustedInst (:number) [[PARAM]]: undefined|number
 // IR: [[P:%[0-9]+]] = PhiInst (:number) [[N]]: number, %BB{{[0-9]+}}, 1: uint31, %BB{{[0-9]+}}
-// IR-NEXT: StoreFrameInst %{{[0-9]+}}: environment, [[P]]: number, [%VS{{[0-9]+}}.x]: any
+// IR-NEXT: StoreFrameInst %{{[0-9]+}}: environment, [[P]]: number, [%VS{{[0-9]+}}.x]: number

@@ -21,6 +21,16 @@ Value *ESTreeIRGen::narrowToFlowType(
     flow::Type *flowType,
     ESTree::Node *loc,
     flow::Type *srcFlowType) {
+  return narrowToFlowType(
+      value, flowType, loc->getSourceRange(), loc->getDebugLoc(), srcFlowType);
+}
+
+Value *ESTreeIRGen::narrowToFlowType(
+    hermes::Value *value,
+    flow::Type *flowType,
+    SMRange errorRange,
+    SMLoc debugLoc,
+    flow::Type *srcFlowType) {
   if (!flowType)
     return value;
 
@@ -48,7 +58,7 @@ Value *ESTreeIRGen::narrowToFlowType(
       SourceErrorManager &sm = Mod->getContext().getSourceErrorManager();
       if (sm.getErrorCount() == 0) {
         sm.error(
-            loc->getSourceRange(),
+            errorRange,
             "Internal error: the IR type of the value is neither a subset nor "
             "a superset of its Flow type");
       }
@@ -56,7 +66,7 @@ Value *ESTreeIRGen::narrowToFlowType(
     }
     if (tc.areDisjoint(targetIRType, valueType)) {
       Mod->getContext().getSourceErrorManager().error(
-          loc->getSourceRange(),
+          errorRange,
           "Internal error: the IR type of the value is disjoint from the "
           "Flow type it is cast to");
       return value;
@@ -64,7 +74,7 @@ Value *ESTreeIRGen::narrowToFlowType(
   }
 
   Instruction *cast = Builder.createCheckedTypeCastInst(value, targetIRType);
-  cast->setLocation(loc->getDebugLoc());
+  cast->setLocation(debugLoc);
   return cast;
 }
 
@@ -622,7 +632,7 @@ ESTreeIRGen::CalleeResult ESTreeIRGen::genCallee(ESTree::Node *callee) {
         Identifier::getFromPointer(kw_.identSHCall));
     const flow::ClassType::Field *field = optCall->getField();
     sema::Decl *decl = semCtx_.getExpressionDecl(field->staticKeyNode);
-    Value *closure = emitLoadClassMemberVar(decl);
+    Value *closure = emitLoad(getDeclData(decl), false);
     return {
         closure,
         declFunctions_.lookup(decl),
@@ -1141,12 +1151,13 @@ Value *ESTreeIRGen::genBuiltinMethodCall(
   // All builtin calls must have a member expression.
   auto *memExpr = llvh::cast<ESTree::MemberExpressionNode>(call->_callee);
 
+  Value *receiver = genExpression(memExpr->_object);
+
   // Load the closure from the variable.
   Variable *var = llvh::cast<Variable>(getDeclData(decl));
-  Value *callee = emitLoadClassMemberVar(decl);
+  Value *callee = emitLoad(var, false);
 
   // Generate the arguments.
-  Value *receiver = genExpression(memExpr->_object);
   CallInst::ArgumentList args;
   emitTypedCallArguments(call->_arguments, /* offset */ 0, args);
 
@@ -1297,7 +1308,7 @@ Value *ESTreeIRGen::emitTypedGetterCall(
     sema::Decl *decl,
     Value *thisArg,
     flow::Type *resultType) {
-  Value *closure = emitLoadClassMemberVar(decl);
+  Value *closure = emitLoad(getDeclData(decl), false);
   Value *target = closure;
   if (auto *func = declFunctions_.lookup(decl))
     target = func;
@@ -1318,7 +1329,7 @@ void ESTreeIRGen::emitTypedSetterCall(
     sema::Decl *decl,
     Value *thisArg,
     Value *storedValue) {
-  Value *closure = emitLoadClassMemberVar(decl);
+  Value *closure = emitLoad(getDeclData(decl), false);
   Value *target = closure;
   if (auto *func = declFunctions_.lookup(decl))
     target = func;
@@ -1360,7 +1371,7 @@ ESTreeIRGen::MemberExpressionResult ESTreeIRGen::emitMemberLoad(
   // Getters never have their Decl propagated to the call-site, so they
   // won't be caught here — they are handled below.
   if (sema::Decl *decl = getTypedMemberExpressionDeclIfExists(mem)) {
-    Value *val = emitLoadClassMemberVar(decl);
+    Value *val = emitLoad(getDeclData(decl), false);
     return MemberExpressionResult{val, declFunctions_.lookup(decl), baseValue};
   }
 
@@ -1457,7 +1468,7 @@ ESTreeIRGen::MemberExpressionResult ESTreeIRGen::emitMemberLoad(
         }
         sema::Decl *decl =
             getIDDecl(llvh::cast<ESTree::IdentifierNode>(privateName->_id));
-        Value *closure = emitLoadClassMemberVar(decl);
+        Value *closure = emitLoad(getDeclData(decl), false);
         return MemberExpressionResult{
             closure,
             nonOverriddenMethods_.lookup(optMethodLookup->getField()),
@@ -1675,18 +1686,6 @@ ESTreeIRGen::StaticAccessor ESTreeIRGen::findStaticAccessor(
       field->hasSetter() ? declFor(field->setterMethod) : nullptr};
 }
 
-Value *ESTreeIRGen::emitLoadClassMemberVar(sema::Decl *decl) {
-  Value *val = emitLoad(getDeclData(decl), false);
-  // A class member Variable holds empty until the class declaration stores
-  // its closure, or its initializer runs, so check loads that may come first.
-  // Method closures are always empty until then; fields only when their type
-  // has no representable literal default. The Variable holds empty and not
-  // uninit, like a TDZ variable.
-  if (getTypeContext().canBeEmpty(val->getType()))
-    val = Builder.createThrowIfInst(val, Type::createEmpty());
-  return val;
-}
-
 const ESTreeIRGen::ClassConstructorInfo *ESTreeIRGen::findClassConstructor(
     flow::ClassType *classType,
     ESTree::Node *node,
@@ -1742,7 +1741,7 @@ ESTreeIRGen::MemberExpressionResult ESTreeIRGen::emitTypedSuperLoad(
   // Decl set on the call-site property by the FlowChecker. Load the
   // closure from the Variable stored in the Decl's data.
   if (auto *decl = semCtx_.getExpressionDecl(property)) {
-    Value *closure = emitLoadClassMemberVar(decl);
+    Value *closure = emitLoad(getDeclData(decl), false);
     return MemberExpressionResult{
         closure, declFunctions_.lookup(decl), thisValue};
   }

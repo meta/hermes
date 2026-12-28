@@ -89,7 +89,7 @@ These features are not supported, often due to incompatibility with Hermes' AOT 
 
 Specific behaviors where Hermes differs from the ECMAScript specification or has notable implementation characteristics. These deviations are often deliberate choices prioritizing performance, simplicity, or compatibility with Hermes' AOT compilation model, especially concerning rarely used or complex legacy features. [SpecIncompat.md](SpecIncompat.md) discusses some of them in more detail.
 
-*   **Temporal Dead Zone (TDZ) Checks:** Reading a `let` or `const` binding before its initializer has run should throw a `ReferenceError`. Hermes implements these checks, but they are **off by default**, because they impose a cost on every access to a lexical variable. By default such a read produces `undefined` instead of throwing. Pass `-Xenable-tdz` to `hermes` or `shermes` to enable them:
+*   **Temporal Dead Zone (TDZ) Checks:** Reading a `let` or `const` binding before its initializer has run should throw a `ReferenceError`. Hermes implements these checks, but they are **off by default**, because they impose a cost on every access to a lexical variable. By default such a read produces `undefined` instead of throwing. Pass `-Xenable-tdz` to `hermes` or `shermes` to enable them. Typed mode does not support the flag, and has its own rules, see "Initial Values" in [TypedLanguage.md](TypedLanguage.md):
 
     ```javascript
     function f() {
@@ -101,7 +101,7 @@ Specific behaviors where Hermes differs from the ECMAScript specification or has
 
     With the flag on, a violation the compiler can prove statically becomes a compile-time error rather than a runtime throw. Class declarations follow the same rule: by default a class binding reads as `undefined` before its declaration, so `typeof C` yields `"undefined"` and `new C()` throws a `TypeError` (not a `ReferenceError`).
 
-*   **Block Scoping of Captured Bindings:** A `let`, `const` or `class` binding declared in a block or a loop head should be created anew each time the block is entered or the loop iterates. By default Hermes creates it once per function call instead. Name resolution and shadowing are unaffected; the difference shows only when closures capture the binding, because closures created in different iterations then share one variable. Pass `-Xes6-block-scoping` to `hermes` or `shermes` to get spec behavior:
+*   **Block Scoping of Captured Bindings:** A `let`, `const` or `class` binding declared in a block or a loop head should be created anew each time the block is entered or the loop iterates. By default Hermes creates it once per function call instead. Name resolution and shadowing are unaffected; the difference shows only when closures capture the binding (in typed mode also in a read that comes before the assignment, see "Initial Values" in [TypedLanguage.md](TypedLanguage.md)), because closures created in different iterations then share one variable. Pass `-Xes6-block-scoping` to `hermes` or `shermes` to get spec behavior:
 
     ```javascript
     var fns = [];

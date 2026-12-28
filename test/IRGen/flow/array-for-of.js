@@ -18,62 +18,58 @@ return function main(x: number[]) {
 
 // Auto-generated content below. Please do not modify manually.
 
-// CHECK:scope %VS0 [exports: any, main: any]
+// CHECK:scope %VS0 [exports: any, main: function((array(number)) => any)]
 
-// CHECK:scope %VS1 [x: any, i: any]
+// CHECK:scope %VS1 [x: array(number), i: number]
 
 // CHECK:function main(x: array(number)): any [typed]
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
 // CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS1: any, %0: environment
 // CHECK-NEXT:  %2 = LoadParamInst (:array(number)) %x: array(number)
-// CHECK-NEXT:       StoreFrameInst %1: environment, %2: array(number), [%VS1.x]: any
-// CHECK-NEXT:       StoreFrameInst %1: environment, undefined: undefined, [%VS1.i]: any
-// CHECK-NEXT:  %5 = LoadFrameInst (:any) %1: environment, [%VS1.x]: any
-// CHECK-NEXT:  %6 = CheckedTypeCastInst (:array(number)) %5: any, type(array(number))
-// CHECK-NEXT:  %7 = AllocStackInst (:number) $?anon_0_forOfIndex: any
-// CHECK-NEXT:       StoreStackInst 0: uint31, %7: number
-// CHECK-NEXT:  %9 = LoadStackInst (:number) %7: number
-// CHECK-NEXT:  %10 = FastArrayLengthInst (:uint32) %6: array(number)
-// CHECK-NEXT:  %11 = FLessThanInst (:boolean) %9: number, %10: uint32
-// CHECK-NEXT:        CondBranchInst %11: boolean, %BB1, %BB2
+// CHECK-NEXT:       StoreFrameInst %1: environment, %2: array(number), [%VS1.x]: array(number)
+// CHECK-NEXT:       StoreFrameInst %1: environment, 0: uint31, [%VS1.i]: number
+// CHECK-NEXT:  %5 = LoadFrameInst (:array(number)) %1: environment, [%VS1.x]: array(number)
+// CHECK-NEXT:  %6 = AllocStackInst (:number) $?anon_0_forOfIndex: any
+// CHECK-NEXT:       StoreStackInst 0: uint31, %6: number
+// CHECK-NEXT:  %8 = LoadStackInst (:number) %6: number
+// CHECK-NEXT:  %9 = FastArrayLengthInst (:uint32) %5: array(number)
+// CHECK-NEXT:  %10 = FLessThanInst (:boolean) %8: number, %9: uint32
+// CHECK-NEXT:        CondBranchInst %10: boolean, %BB1, %BB2
 // CHECK-NEXT:%BB1:
-// CHECK-NEXT:  %13 = LoadStackInst (:number) %7: number
-// CHECK-NEXT:  %14 = FastArrayLoadInst (:number) %6: array(number), %13: number
-// CHECK-NEXT:        StoreFrameInst %1: environment, %14: number, [%VS1.i]: any
-// CHECK-NEXT:  %16 = LoadFrameInst (:any) %1: environment, [%VS1.i]: any
-// CHECK-NEXT:  %17 = CheckedTypeCastInst (:number) %16: any, type(number)
-// CHECK-NEXT:  %18 = BinaryStrictlyEqualInst (:boolean) %17: number, 0: uint31
-// CHECK-NEXT:        CondBranchInst %18: boolean, %BB5, %BB6
+// CHECK-NEXT:  %12 = LoadStackInst (:number) %6: number
+// CHECK-NEXT:  %13 = FastArrayLoadInst (:number) %5: array(number), %12: number
+// CHECK-NEXT:        StoreFrameInst %1: environment, %13: number, [%VS1.i]: number
+// CHECK-NEXT:  %15 = LoadFrameInst (:number) %1: environment, [%VS1.i]: number
+// CHECK-NEXT:  %16 = BinaryStrictlyEqualInst (:boolean) %15: number, 0: uint31
+// CHECK-NEXT:        CondBranchInst %16: boolean, %BB5, %BB6
 // CHECK-NEXT:%BB2:
 // CHECK-NEXT:        ReturnInst undefined: undefined
 // CHECK-NEXT:%BB3:
-// CHECK-NEXT:  %21 = LoadStackInst (:number) %7: number
-// CHECK-NEXT:  %22 = FastArrayLengthInst (:uint32) %6: array(number)
-// CHECK-NEXT:  %23 = FLessThanInst (:boolean) %21: number, %22: uint32
-// CHECK-NEXT:        CondBranchInst %23: boolean, %BB1, %BB2
+// CHECK-NEXT:  %19 = LoadStackInst (:number) %6: number
+// CHECK-NEXT:  %20 = FastArrayLengthInst (:uint32) %5: array(number)
+// CHECK-NEXT:  %21 = FLessThanInst (:boolean) %19: number, %20: uint32
+// CHECK-NEXT:        CondBranchInst %21: boolean, %BB1, %BB2
 // CHECK-NEXT:%BB4:
-// CHECK-NEXT:  %25 = LoadStackInst (:number) %7: number
-// CHECK-NEXT:  %26 = FAddInst (:number) %25: number, 1: uint31
-// CHECK-NEXT:        StoreStackInst %26: number, %7: number
+// CHECK-NEXT:  %23 = LoadStackInst (:number) %6: number
+// CHECK-NEXT:  %24 = FAddInst (:number) %23: number, 1: uint31
+// CHECK-NEXT:        StoreStackInst %24: number, %6: number
 // CHECK-NEXT:        BranchInst %BB3
 // CHECK-NEXT:%BB5:
 // CHECK-NEXT:        BranchInst %BB2
 // CHECK-NEXT:%BB6:
 // CHECK-NEXT:        BranchInst %BB7
 // CHECK-NEXT:%BB7:
-// CHECK-NEXT:  %31 = LoadFrameInst (:any) %1: environment, [%VS1.i]: any
-// CHECK-NEXT:  %32 = CheckedTypeCastInst (:number) %31: any, type(number)
-// CHECK-NEXT:  %33 = BinaryStrictlyEqualInst (:boolean) %32: number, 1: uint31
-// CHECK-NEXT:        CondBranchInst %33: boolean, %BB8, %BB9
+// CHECK-NEXT:  %29 = LoadFrameInst (:number) %1: environment, [%VS1.i]: number
+// CHECK-NEXT:  %30 = BinaryStrictlyEqualInst (:boolean) %29: number, 1: uint31
+// CHECK-NEXT:        CondBranchInst %30: boolean, %BB8, %BB9
 // CHECK-NEXT:%BB8:
 // CHECK-NEXT:        BranchInst %BB4
 // CHECK-NEXT:%BB9:
 // CHECK-NEXT:        BranchInst %BB10
 // CHECK-NEXT:%BB10:
-// CHECK-NEXT:  %37 = TryLoadGlobalPropertyInst (:any) globalObject: object, "print": string
-// CHECK-NEXT:  %38 = LoadFrameInst (:any) %1: environment, [%VS1.i]: any
-// CHECK-NEXT:  %39 = CheckedTypeCastInst (:number) %38: any, type(number)
-// CHECK-NEXT:  %40 = CallInst (:any) %37: any, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, %39: number
+// CHECK-NEXT:  %34 = TryLoadGlobalPropertyInst (:any) globalObject: object, "print": string
+// CHECK-NEXT:  %35 = LoadFrameInst (:number) %1: environment, [%VS1.i]: number
+// CHECK-NEXT:  %36 = CallInst (:any) %34: any, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, %35: number
 // CHECK-NEXT:        BranchInst %BB4
 // CHECK-NEXT:function_end

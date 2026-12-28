@@ -26,5 +26,5 @@
 // CHECK-LABEL:function never(v: number): any{{.*}}
 // CHECK:  [[MUL:%[0-9]+]] = FMultiplyInst (:number) [[V:%[0-9]+]]: number, [[V]]: number
 // CHECK-NEXT:  [[R:%[0-9]+]] = UnionNarrowTrustedInst (:bigint) [[MUL]]: number
-// CHECK-NEXT:{{ +}}StoreFrameInst %{{[0-9]+}}: environment, [[R]]: bigint, [{{.*}}.r]: undefined|bigint
+// CHECK-NEXT:{{ +}}StoreFrameInst %{{[0-9]+}}: environment, [[R]]: bigint, [{{.*}}.r]: bigint
 // CHECK:function_end

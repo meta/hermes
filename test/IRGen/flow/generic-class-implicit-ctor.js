@@ -20,7 +20,7 @@ a.foo();
 
 // CHECK:scope %VS0 []
 
-// CHECK:scope %VS1 [exports: any, a: any, A: any, ?A.prototype: classInstance()]
+// CHECK:scope %VS1 [exports: any, a: uninit|classInstance(A), A: uninit|classConstructor(A), ?A.prototype: classInstance()]
 
 // CHECK:function ""(exports: any): any
 // CHECK-NEXT:%BB0:
@@ -28,23 +28,23 @@ a.foo();
 // CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS1: any, %0: environment
 // CHECK-NEXT:  %2 = LoadParamInst (:any) %exports: any
 // CHECK-NEXT:       StoreFrameInst %1: environment, %2: any, [%VS1.exports]: any
-// CHECK-NEXT:       StoreFrameInst %1: environment, undefined: undefined, [%VS1.a]: any
-// CHECK-NEXT:       StoreFrameInst %1: environment, undefined: undefined, [%VS1.A]: any
+// CHECK-NEXT:       StoreFrameInst %1: environment, uninit: uninit, [%VS1.a]: uninit|classInstance(A)
+// CHECK-NEXT:       StoreFrameInst %1: environment, uninit: uninit, [%VS1.A]: uninit|classConstructor(A)
 // CHECK-NEXT:  %6 = CreateFunctionInst (:classConstructor(A)) %1: environment, %VS1: any, %A(): functionCode((this: classInstance(A)) => undefined)
-// CHECK-NEXT:       StoreFrameInst %1: environment, %6: classConstructor(A), [%VS1.A]: any
+// CHECK-NEXT:       StoreFrameInst %1: environment, %6: classConstructor(A), [%VS1.A]: uninit|classConstructor(A)
 // CHECK-NEXT:  %8 = CreateFunctionInst (:function((this: classInstance(A)) => undefined)) %1: environment, %VS1: any, %foo(): functionCode((this: classInstance(A)) => undefined)
 // CHECK-NEXT:  %9 = AllocTypedNonEnumObjectInst (:object) null: null, "foo": string, %8: function((this: classInstance(A)) => undefined)
 // CHECK-NEXT:  %10 = UnionNarrowTrustedInst (:classInstance()) %9: object
 // CHECK-NEXT:        StoreFrameInst %1: environment, %10: classInstance(), [%VS1.?A.prototype]: classInstance()
 // CHECK-NEXT:        StorePropertyStrictInst %10: classInstance(), %6: classConstructor(A), "prototype": string
-// CHECK-NEXT:  %13 = LoadFrameInst (:any) %1: environment, [%VS1.A]: any
-// CHECK-NEXT:  %14 = CheckedTypeCastInst (:classConstructor(A)) %13: any, type(classConstructor(A))
+// CHECK-NEXT:  %13 = LoadFrameInst (:uninit|classConstructor(A)) %1: environment, [%VS1.A]: uninit|classConstructor(A)
+// CHECK-NEXT:  %14 = ThrowIfInst (:classConstructor(A)) %13: uninit|classConstructor(A), type(uninit)
 // CHECK-NEXT:  %15 = LoadFrameInst (:classInstance()) %1: environment, [%VS1.?A.prototype]: classInstance()
 // CHECK-NEXT:  %16 = AllocTypedObjectInst (:object) %15: classInstance()
 // CHECK-NEXT:  %17 = UnionNarrowTrustedInst (:classInstance(A)) %16: object
-// CHECK-NEXT:        StoreFrameInst %1: environment, %17: classInstance(A), [%VS1.a]: any
-// CHECK-NEXT:  %19 = LoadFrameInst (:any) %1: environment, [%VS1.a]: any
-// CHECK-NEXT:  %20 = CheckedTypeCastInst (:classInstance(A)) %19: any, type(classInstance(A))
+// CHECK-NEXT:        StoreFrameInst %1: environment, %17: classInstance(A), [%VS1.a]: uninit|classInstance(A)
+// CHECK-NEXT:  %19 = LoadFrameInst (:uninit|classInstance(A)) %1: environment, [%VS1.a]: uninit|classInstance(A)
+// CHECK-NEXT:  %20 = ThrowIfInst (:classInstance(A)) %19: uninit|classInstance(A), type(uninit)
 // CHECK-NEXT:  %21 = TypedLoadParentInst (:object) %20: classInstance(A)
 // CHECK-NEXT:  %22 = PrLoadInst (:function((this: classInstance(A)) => undefined)) %21: object, 0: uint31, "foo": string
 // CHECK-NEXT:  %23 = CallInst [njsf] (:undefined) %22: function((this: classInstance(A)) => undefined), %foo(): functionCode((this: classInstance(A)) => undefined), true: boolean, empty: any, undefined: undefined, %20: classInstance(A)

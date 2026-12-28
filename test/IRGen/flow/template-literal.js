@@ -31,7 +31,7 @@ return function main() {
 // CHECK-NEXT:       ReturnInst %8: any
 // CHECK-NEXT:function_end
 
-// CHECK:scope %VS1 [exports: any, main: any]
+// CHECK:scope %VS1 [exports: any, main: untypedFunction]
 
 // CHECK:function ""(exports: any): any
 // CHECK-NEXT:%BB0:
@@ -40,21 +40,20 @@ return function main() {
 // CHECK-NEXT:  %2 = LoadParamInst (:any) %exports: any
 // CHECK-NEXT:       StoreFrameInst %1: environment, %2: any, [%VS1.exports]: any
 // CHECK-NEXT:  %4 = CreateFunctionInst (:untypedFunction) %1: environment, %VS1: any, %main(): functionCode(untyped)
-// CHECK-NEXT:       StoreFrameInst %1: environment, %4: untypedFunction, [%VS1.main]: any
+// CHECK-NEXT:       StoreFrameInst %1: environment, %4: untypedFunction, [%VS1.main]: untypedFunction
 // CHECK-NEXT:       ReturnInst %4: untypedFunction
 // CHECK-NEXT:function_end
 
-// CHECK:scope %VS2 [x: any]
+// CHECK:scope %VS2 [x: string]
 
 // CHECK:function main(): any
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS1: any, %parentScope: environment
 // CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS2: any, %0: environment
-// CHECK-NEXT:       StoreFrameInst %1: environment, undefined: undefined, [%VS2.x]: any
-// CHECK-NEXT:       StoreFrameInst %1: environment, "X": string, [%VS2.x]: any
-// CHECK-NEXT:  %4 = LoadFrameInst (:any) %1: environment, [%VS2.x]: any
-// CHECK-NEXT:  %5 = CheckedTypeCastInst (:string) %4: any, type(string)
-// CHECK-NEXT:  %6 = CheckedTypeCastInst (:string) %5: string, type(string)
-// CHECK-NEXT:  %7 = StringConcatInst (:string) "hello": string, %6: string, "world": string
-// CHECK-NEXT:       ReturnInst %7: string
+// CHECK-NEXT:       StoreFrameInst %1: environment, "": string, [%VS2.x]: string
+// CHECK-NEXT:       StoreFrameInst %1: environment, "X": string, [%VS2.x]: string
+// CHECK-NEXT:  %4 = LoadFrameInst (:string) %1: environment, [%VS2.x]: string
+// CHECK-NEXT:  %5 = CheckedTypeCastInst (:string) %4: string, type(string)
+// CHECK-NEXT:  %6 = StringConcatInst (:string) "hello": string, %5: string, "world": string
+// CHECK-NEXT:       ReturnInst %6: string
 // CHECK-NEXT:function_end

@@ -44,8 +44,8 @@ for (const p: {+x: number | string} of objs) print(p.x);
 
 // IR-LABEL: function main(
 // IR: [[FOROF:%[0-9]+]] = CheckedTypeCastInst (:classInstance(Base)) %{{[0-9]+}}: undefined|null|classInstance(Derived), type(classInstance(Base))
-// IR-NEXT: StoreFrameInst %{{[0-9]+}}: environment, [[FOROF]]: classInstance(Base), [%VS{{[0-9]+}}.d]: any
+// IR-NEXT: StoreFrameInst %{{[0-9]+}}: environment, [[FOROF]]: classInstance(Base), [%VS{{[0-9]+}}.d]: uninit|classInstance(Base)
 // IR: [[TUPLE:%[0-9]+]] = CheckedTypeCastInst (:classInstance(Base)) %{{[0-9]+}}: undefined|null|classInstance(Derived), type(classInstance(Base))
-// IR-NEXT: StoreFrameInst %{{[0-9]+}}: environment, [[TUPLE]]: classInstance(Base), [%VS{{[0-9]+}}.b]: any
+// IR-NEXT: StoreFrameInst %{{[0-9]+}}: environment, [[TUPLE]]: classInstance(Base), [%VS{{[0-9]+}}.b]: uninit|classInstance(Base)
 // IR: [[OBJ:%[0-9]+]] = CheckedTypeCastInst (:exactObject(+x: string|number)) %{{[0-9]+}}: undefined|null|exactObject(x: number), type(exactObject(+x: string|number))
-// IR-NEXT: StoreFrameInst %{{[0-9]+}}: environment, [[OBJ]]: exactObject(+x: string|number), [%VS{{[0-9]+}}.p]: any
+// IR-NEXT: StoreFrameInst %{{[0-9]+}}: environment, [[OBJ]]: exactObject(+x: string|number), [%VS{{[0-9]+}}.p]: uninit|exactObject(+x: string|number)

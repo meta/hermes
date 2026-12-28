@@ -86,7 +86,7 @@ Value *LReference::emitLoad() {
   llvm_unreachable("invalid LReference kind");
 }
 
-void LReference::emitStore(Value *value, flow::Type *srcFlowType, bool narrow) {
+void LReference::emitStore(Value *value, flow::Type *srcFlowType) {
   switch (kind_) {
     case Kind::Empty:
       return;
@@ -104,10 +104,7 @@ void LReference::emitStore(Value *value, flow::Type *srcFlowType, bool narrow) {
       // checked cast that Flow requires for it (srcFlowType).
       // Narrow it against the variable's declared type here, like
       // enforceExprType does for expressions.
-      // When we actually enforce Variables being the correct type (requires
-      // IRGen changes), we can remove the narrow flag.
-      if (auto *id = llvh::dyn_cast_or_null<ESTree::IdentifierNode>(ast_);
-          id && narrow)
+      if (auto *id = llvh::dyn_cast_or_null<ESTree::IdentifierNode>(ast_))
         value = irgen_->enforceDeclType(value, id, srcFlowType);
       irgen_->emitStore(value, base_, declInit_);
       return;
@@ -1618,6 +1615,8 @@ Instruction *ESTreeIRGen::emitLoad(Value *from, bool inhibitThrow) {
       }
     } else {
       res = Builder.createLoadFrameInst(RSI, var);
+      if (getTypeContext().canBeUninit(var->getType()))
+        res = Builder.createThrowIfInst(res, Type::createUninit());
     }
 
     return res;

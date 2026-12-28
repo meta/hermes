@@ -40,9 +40,9 @@ print(S.slot[0], a.length);
 
 // IR-LABEL: function main(
 // IR-NOT: UnionNarrowTrustedInst (:array(number)) %{{[0-9]+}}: classInstance(Foo)
-// IR: StoreFrameInst %{{[0-9]+}}: environment, %{{[0-9]+}}: classInstance(Foo), [%VS{{[0-9]+}}.a]: any
+// IR: StoreFrameInst %{{[0-9]+}}: environment, %{{[0-9]+}}: classInstance(Foo), [%VS{{[0-9]+}}.a]: uninit|array(number)
 // IR-NOT: UnionNarrowTrustedInst (:array(number)) %{{[0-9]+}}: classInstance(Foo)
-// IR: StoreFrameInst %{{[0-9]+}}: environment, %{{[0-9]+}}: classInstance(Foo), [%VS{{[0-9]+}}.slot]: empty|array(number)
+// IR: StoreFrameInst %{{[0-9]+}}: environment, %{{[0-9]+}}: classInstance(Foo), [%VS{{[0-9]+}}.slot]: uninit|array(number)
 // IR-NOT: UnionNarrowTrustedInst (:array(number)) %{{[0-9]+}}: classInstance(Foo)
 // IR: function_end
 

@@ -18,34 +18,29 @@ function main() {
 
 // Auto-generated content below. Please do not modify manually.
 
-// CHECK:scope %VS0 [exports: any, main: any]
+// CHECK:scope %VS0 [exports: any, main: untypedFunction]
 
-// CHECK:scope %VS1 [s: any, len: any, c: any]
+// CHECK:scope %VS1 [s: string, len: number, c: string]
 
 // CHECK:function main(): any
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
 // CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS1: any, %0: environment
-// CHECK-NEXT:       StoreFrameInst %1: environment, undefined: undefined, [%VS1.s]: any
-// CHECK-NEXT:       StoreFrameInst %1: environment, undefined: undefined, [%VS1.len]: any
-// CHECK-NEXT:       StoreFrameInst %1: environment, undefined: undefined, [%VS1.c]: any
-// CHECK-NEXT:       StoreFrameInst %1: environment, "hello": string, [%VS1.s]: any
-// CHECK-NEXT:  %6 = LoadFrameInst (:any) %1: environment, [%VS1.s]: any
-// CHECK-NEXT:  %7 = CheckedTypeCastInst (:string) %6: any, type(string)
-// CHECK-NEXT:  %8 = LoadPropertyInst (:number) %7: string, "length": string
-// CHECK-NEXT:       StoreFrameInst %1: environment, %8: number, [%VS1.len]: any
-// CHECK-NEXT:  %10 = LoadFrameInst (:any) %1: environment, [%VS1.s]: any
-// CHECK-NEXT:  %11 = CheckedTypeCastInst (:string) %10: any, type(string)
-// CHECK-NEXT:  %12 = LoadPropertyInst (:undefined|string) %11: string, 0: uint31
-// CHECK-NEXT:  %13 = CheckedTypeCastInst (:string) %12: undefined|string, type(string)
-// CHECK-NEXT:        StoreFrameInst %1: environment, %13: string, [%VS1.c]: any
-// CHECK-NEXT:  %15 = TryLoadGlobalPropertyInst (:any) globalObject: object, "print": string
-// CHECK-NEXT:  %16 = LoadFrameInst (:any) %1: environment, [%VS1.s]: any
-// CHECK-NEXT:  %17 = CheckedTypeCastInst (:string) %16: any, type(string)
-// CHECK-NEXT:  %18 = LoadFrameInst (:any) %1: environment, [%VS1.len]: any
-// CHECK-NEXT:  %19 = CheckedTypeCastInst (:number) %18: any, type(number)
-// CHECK-NEXT:  %20 = LoadFrameInst (:any) %1: environment, [%VS1.c]: any
-// CHECK-NEXT:  %21 = CheckedTypeCastInst (:string) %20: any, type(string)
-// CHECK-NEXT:  %22 = CallInst (:any) %15: any, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, %17: string, %19: number, %21: string
+// CHECK-NEXT:       StoreFrameInst %1: environment, "": string, [%VS1.s]: string
+// CHECK-NEXT:       StoreFrameInst %1: environment, 0: uint31, [%VS1.len]: number
+// CHECK-NEXT:       StoreFrameInst %1: environment, "": string, [%VS1.c]: string
+// CHECK-NEXT:       StoreFrameInst %1: environment, "hello": string, [%VS1.s]: string
+// CHECK-NEXT:  %6 = LoadFrameInst (:string) %1: environment, [%VS1.s]: string
+// CHECK-NEXT:  %7 = LoadPropertyInst (:number) %6: string, "length": string
+// CHECK-NEXT:       StoreFrameInst %1: environment, %7: number, [%VS1.len]: number
+// CHECK-NEXT:  %9 = LoadFrameInst (:string) %1: environment, [%VS1.s]: string
+// CHECK-NEXT:  %10 = LoadPropertyInst (:undefined|string) %9: string, 0: uint31
+// CHECK-NEXT:  %11 = CheckedTypeCastInst (:string) %10: undefined|string, type(string)
+// CHECK-NEXT:        StoreFrameInst %1: environment, %11: string, [%VS1.c]: string
+// CHECK-NEXT:  %13 = TryLoadGlobalPropertyInst (:any) globalObject: object, "print": string
+// CHECK-NEXT:  %14 = LoadFrameInst (:string) %1: environment, [%VS1.s]: string
+// CHECK-NEXT:  %15 = LoadFrameInst (:number) %1: environment, [%VS1.len]: number
+// CHECK-NEXT:  %16 = LoadFrameInst (:string) %1: environment, [%VS1.c]: string
+// CHECK-NEXT:  %17 = CallInst (:any) %13: any, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, %14: string, %15: number, %16: string
 // CHECK-NEXT:        ReturnInst undefined: undefined
 // CHECK-NEXT:function_end

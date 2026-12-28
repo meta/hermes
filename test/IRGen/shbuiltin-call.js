@@ -14,7 +14,7 @@ $SHBuiltin.call(foo, 11, 12, 13);
 
 // CHECK:scope %VS0 []
 
-// CHECK:scope %VS1 [exports: any, foo: any]
+// CHECK:scope %VS1 [exports: any, foo: untypedFunction]
 
 // CHECK:function ""(exports: any): any
 // CHECK-NEXT:%BB0:
@@ -23,9 +23,8 @@ $SHBuiltin.call(foo, 11, 12, 13);
 // CHECK-NEXT:  %2 = LoadParamInst (:any) %exports: any
 // CHECK-NEXT:       StoreFrameInst %1: environment, %2: any, [%VS1.exports]: any
 // CHECK-NEXT:  %4 = CreateFunctionInst (:untypedFunction) %1: environment, %VS1: any, %foo(): functionCode(untyped)
-// CHECK-NEXT:       StoreFrameInst %1: environment, %4: untypedFunction, [%VS1.foo]: any
-// CHECK-NEXT:  %6 = LoadFrameInst (:any) %1: environment, [%VS1.foo]: any
-// CHECK-NEXT:  %7 = CheckedTypeCastInst (:untypedFunction) %6: any, type(untypedFunction)
-// CHECK-NEXT:  %8 = CallInst (:any) %7: untypedFunction, empty: any, false: boolean, empty: any, undefined: undefined, 11: uint31, 12: uint31, 13: uint31
+// CHECK-NEXT:       StoreFrameInst %1: environment, %4: untypedFunction, [%VS1.foo]: untypedFunction
+// CHECK-NEXT:  %6 = LoadFrameInst (:untypedFunction) %1: environment, [%VS1.foo]: untypedFunction
+// CHECK-NEXT:  %7 = CallInst (:any) %6: untypedFunction, empty: any, false: boolean, empty: any, undefined: undefined, 11: uint31, 12: uint31, 13: uint31
 // CHECK-NEXT:       ReturnInst undefined: undefined
 // CHECK-NEXT:function_end

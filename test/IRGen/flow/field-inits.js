@@ -69,7 +69,7 @@ function f(i: number): number {
 // CHECK-NEXT:       ReturnInst %8: any
 // CHECK-NEXT:function_end
 
-// CHECK:scope %VS1 [exports: any, A: any, B: any, C0: any, C1: any, f: any, <fieldInitFuncVar:A>: object, ?A.prototype: classInstance(), <fieldInitFuncVar:B>: object, ?B.prototype: classInstance(), <fieldInitFuncVar:C0>: object, ?C0.prototype: classInstance(), <fieldInitFuncVar:C1>: object, ?C1.prototype: classInstance()]
+// CHECK:scope %VS1 [exports: any, A: uninit|classConstructor(A), B: uninit|classConstructor(B), C0: uninit|classConstructor(C0), C1: uninit|classConstructor(C1), f: function((number) => number), <fieldInitFuncVar:A>: object, ?A.prototype: classInstance(), <fieldInitFuncVar:B>: object, ?B.prototype: classInstance(), <fieldInitFuncVar:C0>: object, ?C0.prototype: classInstance(), <fieldInitFuncVar:C1>: object, ?C1.prototype: classInstance()]
 
 // CHECK:function ""(exports: any): any
 // CHECK-NEXT:%BB0:
@@ -77,16 +77,16 @@ function f(i: number): number {
 // CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS1: any, %0: environment
 // CHECK-NEXT:  %2 = LoadParamInst (:any) %exports: any
 // CHECK-NEXT:       StoreFrameInst %1: environment, %2: any, [%VS1.exports]: any
-// CHECK-NEXT:       StoreFrameInst %1: environment, undefined: undefined, [%VS1.A]: any
-// CHECK-NEXT:       StoreFrameInst %1: environment, undefined: undefined, [%VS1.B]: any
-// CHECK-NEXT:       StoreFrameInst %1: environment, undefined: undefined, [%VS1.C0]: any
-// CHECK-NEXT:       StoreFrameInst %1: environment, undefined: undefined, [%VS1.C1]: any
+// CHECK-NEXT:       StoreFrameInst %1: environment, uninit: uninit, [%VS1.A]: uninit|classConstructor(A)
+// CHECK-NEXT:       StoreFrameInst %1: environment, uninit: uninit, [%VS1.B]: uninit|classConstructor(B)
+// CHECK-NEXT:       StoreFrameInst %1: environment, uninit: uninit, [%VS1.C0]: uninit|classConstructor(C0)
+// CHECK-NEXT:       StoreFrameInst %1: environment, uninit: uninit, [%VS1.C1]: uninit|classConstructor(C1)
 // CHECK-NEXT:  %8 = CreateFunctionInst (:function((number) => number)) %1: environment, %VS1: any, %f(): functionCode((number) => number)
-// CHECK-NEXT:       StoreFrameInst %1: environment, %8: function((number) => number), [%VS1.f]: any
+// CHECK-NEXT:       StoreFrameInst %1: environment, %8: function((number) => number), [%VS1.f]: function((number) => number)
 // CHECK-NEXT:  %10 = CreateFunctionInst (:function((this: classInstance(A)) => undefined)) %1: environment, %VS1: any, %<instance_members_initializer:A>(): functionCode((this: classInstance(A)) => undefined)
 // CHECK-NEXT:        StoreFrameInst %1: environment, %10: function((this: classInstance(A)) => undefined), [%VS1.<fieldInitFuncVar:A>]: object
 // CHECK-NEXT:  %12 = CreateFunctionInst (:classConstructor(A)) %1: environment, %VS1: any, %A(): functionCode((this: classInstance(A)) => undefined)
-// CHECK-NEXT:        StoreFrameInst %1: environment, %12: classConstructor(A), [%VS1.A]: any
+// CHECK-NEXT:        StoreFrameInst %1: environment, %12: classConstructor(A), [%VS1.A]: uninit|classConstructor(A)
 // CHECK-NEXT:  %14 = AllocTypedNonEnumObjectInst (:object) null: null
 // CHECK-NEXT:  %15 = UnionNarrowTrustedInst (:classInstance()) %14: object
 // CHECK-NEXT:        StoreFrameInst %1: environment, %15: classInstance(), [%VS1.?A.prototype]: classInstance()
@@ -94,7 +94,7 @@ function f(i: number): number {
 // CHECK-NEXT:  %18 = CreateFunctionInst (:function((this: classInstance(B)) => undefined)) %1: environment, %VS1: any, %<instance_members_initializer:B>(): functionCode((this: classInstance(B)) => undefined)
 // CHECK-NEXT:        StoreFrameInst %1: environment, %18: function((this: classInstance(B)) => undefined), [%VS1.<fieldInitFuncVar:B>]: object
 // CHECK-NEXT:  %20 = CreateFunctionInst (:classConstructor(B)) %1: environment, %VS1: any, %B(): functionCode((this: classInstance(B)) => undefined)
-// CHECK-NEXT:        StoreFrameInst %1: environment, %20: classConstructor(B), [%VS1.B]: any
+// CHECK-NEXT:        StoreFrameInst %1: environment, %20: classConstructor(B), [%VS1.B]: uninit|classConstructor(B)
 // CHECK-NEXT:  %22 = AllocTypedNonEnumObjectInst (:object) null: null
 // CHECK-NEXT:  %23 = UnionNarrowTrustedInst (:classInstance()) %22: object
 // CHECK-NEXT:        StoreFrameInst %1: environment, %23: classInstance(), [%VS1.?B.prototype]: classInstance()
@@ -102,18 +102,18 @@ function f(i: number): number {
 // CHECK-NEXT:  %26 = CreateFunctionInst (:function((this: classInstance(C0)) => undefined)) %1: environment, %VS1: any, %<instance_members_initializer:C0>(): functionCode((this: classInstance(C0)) => undefined)
 // CHECK-NEXT:        StoreFrameInst %1: environment, %26: function((this: classInstance(C0)) => undefined), [%VS1.<fieldInitFuncVar:C0>]: object
 // CHECK-NEXT:  %28 = CreateFunctionInst (:classConstructor(C0)) %1: environment, %VS1: any, %C0(): functionCode((this: classInstance(C0)) => undefined)
-// CHECK-NEXT:        StoreFrameInst %1: environment, %28: classConstructor(C0), [%VS1.C0]: any
+// CHECK-NEXT:        StoreFrameInst %1: environment, %28: classConstructor(C0), [%VS1.C0]: uninit|classConstructor(C0)
 // CHECK-NEXT:  %30 = CreateFunctionInst (:function((this: classInstance(C0)) => number)) %1: environment, %VS1: any, %m(): functionCode((this: classInstance(C0)) => number)
 // CHECK-NEXT:  %31 = AllocTypedNonEnumObjectInst (:object) null: null, "m": string, %30: function((this: classInstance(C0)) => number)
 // CHECK-NEXT:  %32 = UnionNarrowTrustedInst (:classInstance()) %31: object
 // CHECK-NEXT:        StoreFrameInst %1: environment, %32: classInstance(), [%VS1.?C0.prototype]: classInstance()
 // CHECK-NEXT:        StorePropertyStrictInst %32: classInstance(), %28: classConstructor(C0), "prototype": string
-// CHECK-NEXT:  %35 = LoadFrameInst (:any) %1: environment, [%VS1.C0]: any
-// CHECK-NEXT:  %36 = CheckedTypeCastInst (:classConstructor(C0)) %35: any, type(classConstructor(C0))
+// CHECK-NEXT:  %35 = LoadFrameInst (:uninit|classConstructor(C0)) %1: environment, [%VS1.C0]: uninit|classConstructor(C0)
+// CHECK-NEXT:  %36 = ThrowIfInst (:classConstructor(C0)) %35: uninit|classConstructor(C0), type(uninit)
 // CHECK-NEXT:  %37 = CreateFunctionInst (:function((this: classInstance(C1)) => undefined)) %1: environment, %VS1: any, %<instance_members_initializer:C1>(): functionCode((this: classInstance(C1)) => undefined)
 // CHECK-NEXT:        StoreFrameInst %1: environment, %37: function((this: classInstance(C1)) => undefined), [%VS1.<fieldInitFuncVar:C1>]: object
 // CHECK-NEXT:  %39 = CreateFunctionInst (:classConstructor(C1)) %1: environment, %VS1: any, %C1(): functionCode((this: classInstance(C1)) => undefined)
-// CHECK-NEXT:        StoreFrameInst %1: environment, %39: classConstructor(C1), [%VS1.C1]: any
+// CHECK-NEXT:        StoreFrameInst %1: environment, %39: classConstructor(C1), [%VS1.C1]: uninit|classConstructor(C1)
 // CHECK-NEXT:  %41 = LoadFrameInst (:classInstance()) %1: environment, [%VS1.?C0.prototype]: classInstance()
 // CHECK-NEXT:  %42 = UnionNarrowTrustedInst (:object) %41: classInstance()
 // CHECK-NEXT:  %43 = PrLoadInst (:function((this: classInstance(C0)) => number)) %42: object, 0: uint31, "m": string
@@ -124,33 +124,33 @@ function f(i: number): number {
 // CHECK-NEXT:        ReturnInst undefined: undefined
 // CHECK-NEXT:function_end
 
-// CHECK:scope %VS2 [i: any, A: any, a: any, <fieldInitFuncVar:A>: object, ?A.prototype: classInstance()]
+// CHECK:scope %VS2 [i: number, A: uninit|classConstructor(A), a: uninit|classInstance(A), <fieldInitFuncVar:A>: object, ?A.prototype: classInstance()]
 
 // CHECK:function f(i: number): number [typed]
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS1: any, %parentScope: environment
 // CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS2: any, %0: environment
 // CHECK-NEXT:  %2 = LoadParamInst (:number) %i: number
-// CHECK-NEXT:       StoreFrameInst %1: environment, %2: number, [%VS2.i]: any
-// CHECK-NEXT:       StoreFrameInst %1: environment, undefined: undefined, [%VS2.A]: any
-// CHECK-NEXT:       StoreFrameInst %1: environment, undefined: undefined, [%VS2.a]: any
+// CHECK-NEXT:       StoreFrameInst %1: environment, %2: number, [%VS2.i]: number
+// CHECK-NEXT:       StoreFrameInst %1: environment, uninit: uninit, [%VS2.A]: uninit|classConstructor(A)
+// CHECK-NEXT:       StoreFrameInst %1: environment, uninit: uninit, [%VS2.a]: uninit|classInstance(A)
 // CHECK-NEXT:  %6 = CreateFunctionInst (:function((this: classInstance(A)) => undefined)) %1: environment, %VS2: any, %"<instance_members_initializer:A> 1#"(): functionCode((this: classInstance(A)) => undefined)
 // CHECK-NEXT:       StoreFrameInst %1: environment, %6: function((this: classInstance(A)) => undefined), [%VS2.<fieldInitFuncVar:A>]: object
 // CHECK-NEXT:  %8 = CreateFunctionInst (:classConstructor(A)) %1: environment, %VS2: any, %"A 1#"(): functionCode((this: classInstance(A)) => undefined)
-// CHECK-NEXT:       StoreFrameInst %1: environment, %8: classConstructor(A), [%VS2.A]: any
+// CHECK-NEXT:       StoreFrameInst %1: environment, %8: classConstructor(A), [%VS2.A]: uninit|classConstructor(A)
 // CHECK-NEXT:  %10 = AllocTypedNonEnumObjectInst (:object) null: null
 // CHECK-NEXT:  %11 = UnionNarrowTrustedInst (:classInstance()) %10: object
 // CHECK-NEXT:        StoreFrameInst %1: environment, %11: classInstance(), [%VS2.?A.prototype]: classInstance()
 // CHECK-NEXT:        StorePropertyStrictInst %11: classInstance(), %8: classConstructor(A), "prototype": string
-// CHECK-NEXT:  %14 = LoadFrameInst (:any) %1: environment, [%VS2.A]: any
-// CHECK-NEXT:  %15 = CheckedTypeCastInst (:classConstructor(A)) %14: any, type(classConstructor(A))
+// CHECK-NEXT:  %14 = LoadFrameInst (:uninit|classConstructor(A)) %1: environment, [%VS2.A]: uninit|classConstructor(A)
+// CHECK-NEXT:  %15 = ThrowIfInst (:classConstructor(A)) %14: uninit|classConstructor(A), type(uninit)
 // CHECK-NEXT:  %16 = LoadFrameInst (:classInstance()) %1: environment, [%VS2.?A.prototype]: classInstance()
 // CHECK-NEXT:  %17 = AllocTypedObjectInst (:object) %16: classInstance(), "x": string, undefined: undefined
 // CHECK-NEXT:  %18 = UnionNarrowTrustedInst (:classInstance(A)) %17: object
 // CHECK-NEXT:  %19 = CallInst (:any) %15: classConstructor(A), %"A 1#"(): functionCode((this: classInstance(A)) => undefined), true: boolean, empty: any, %15: classConstructor(A), %18: classInstance(A)
-// CHECK-NEXT:        StoreFrameInst %1: environment, %18: classInstance(A), [%VS2.a]: any
-// CHECK-NEXT:  %21 = LoadFrameInst (:any) %1: environment, [%VS2.a]: any
-// CHECK-NEXT:  %22 = CheckedTypeCastInst (:classInstance(A)) %21: any, type(classInstance(A))
+// CHECK-NEXT:        StoreFrameInst %1: environment, %18: classInstance(A), [%VS2.a]: uninit|classInstance(A)
+// CHECK-NEXT:  %21 = LoadFrameInst (:uninit|classInstance(A)) %1: environment, [%VS2.a]: uninit|classInstance(A)
+// CHECK-NEXT:  %22 = ThrowIfInst (:classInstance(A)) %21: uninit|classInstance(A), type(uninit)
 // CHECK-NEXT:  %23 = PrLoadInst (:any) %22: classInstance(A), 0: uint31, "x": string
 // CHECK-NEXT:  %24 = CheckedTypeCastInst (:number) %23: any, type(number)
 // CHECK-NEXT:        ReturnInst %24: number
@@ -269,8 +269,8 @@ function f(i: number): number {
 // CHECK-NEXT:  %0 = LoadParamInst (:classInstance(C1)) %<this>: classInstance(C1)
 // CHECK-NEXT:  %1 = GetParentScopeInst (:environment) %VS1: any, %parentScope: environment
 // CHECK-NEXT:  %2 = CreateScopeInst (:environment) %VS11: any, %1: environment
-// CHECK-NEXT:  %3 = LoadFrameInst (:any) %1: environment, [%VS1.C0]: any
-// CHECK-NEXT:  %4 = CheckedTypeCastInst (:classConstructor(C0)) %3: any, type(classConstructor(C0))
+// CHECK-NEXT:  %3 = LoadFrameInst (:uninit|classConstructor(C0)) %1: environment, [%VS1.C0]: uninit|classConstructor(C0)
+// CHECK-NEXT:  %4 = ThrowIfInst (:classConstructor(C0)) %3: uninit|classConstructor(C0), type(uninit)
 // CHECK-NEXT:  %5 = GetNewTargetInst (:object) %new.target: object
 // CHECK-NEXT:  %6 = CallInst (:any) %4: classConstructor(C0), empty: any, false: boolean, empty: any, %5: object, %0: classInstance(C1)
 // CHECK-NEXT:  %7 = LoadFrameInst (:object) %1: environment, [%VS1.<fieldInitFuncVar:C1>]: object
@@ -285,11 +285,10 @@ function f(i: number): number {
 // CHECK-NEXT:  %0 = LoadParamInst (:classInstance(A)) %<this>: classInstance(A)
 // CHECK-NEXT:  %1 = GetParentScopeInst (:environment) %VS2: any, %parentScope: environment
 // CHECK-NEXT:  %2 = CreateScopeInst (:environment) %VS12: any, %1: environment
-// CHECK-NEXT:  %3 = LoadFrameInst (:any) %1: environment, [%VS2.i]: any
-// CHECK-NEXT:  %4 = CheckedTypeCastInst (:number) %3: any, type(number)
-// CHECK-NEXT:  %5 = BinaryMultiplyInst (:any) %4: number, 1000: uint31
-// CHECK-NEXT:  %6 = CheckedTypeCastInst (:number) %5: any, type(number)
-// CHECK-NEXT:       PrStoreInst %6: number, %0: classInstance(A), 0: uint31, "x": string, false: boolean
+// CHECK-NEXT:  %3 = LoadFrameInst (:number) %1: environment, [%VS2.i]: number
+// CHECK-NEXT:  %4 = BinaryMultiplyInst (:any) %3: number, 1000: uint31
+// CHECK-NEXT:  %5 = CheckedTypeCastInst (:number) %4: any, type(number)
+// CHECK-NEXT:       PrStoreInst %5: number, %0: classInstance(A), 0: uint31, "x": string, false: boolean
 // CHECK-NEXT:       ReturnInst undefined: undefined
 // CHECK-NEXT:function_end
 

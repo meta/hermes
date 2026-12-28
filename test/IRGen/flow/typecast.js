@@ -13,7 +13,7 @@ return function main() {
 
 // Auto-generated content below. Please do not modify manually.
 
-// CHECK:scope %VS0 [exports: any, main: any]
+// CHECK:scope %VS0 [exports: any, main: untypedFunction]
 
 // CHECK:scope %VS1 []
 

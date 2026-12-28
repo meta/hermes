@@ -44,7 +44,7 @@ new C(1, 2);
 // CHECK-NEXT:       ReturnInst %8: any
 // CHECK-NEXT:function_end
 
-// CHECK:scope %VS1 [exports: any, C: any, #privateMethod: empty|object, <fieldInitFuncVar:C>: object, ?C.prototype: classInstance()]
+// CHECK:scope %VS1 [exports: any, C: uninit|classConstructor(C), #privateMethod: uninit|object, <fieldInitFuncVar:C>: object, ?C.prototype: classInstance()]
 
 // CHECK:function ""(exports: any): any
 // CHECK-NEXT:%BB0:
@@ -52,21 +52,21 @@ new C(1, 2);
 // CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS1: any, %0: environment
 // CHECK-NEXT:  %2 = LoadParamInst (:any) %exports: any
 // CHECK-NEXT:       StoreFrameInst %1: environment, %2: any, [%VS1.exports]: any
-// CHECK-NEXT:       StoreFrameInst %1: environment, undefined: undefined, [%VS1.C]: any
-// CHECK-NEXT:       StoreFrameInst %1: environment, empty: empty, [%VS1.#privateMethod]: empty|object
+// CHECK-NEXT:       StoreFrameInst %1: environment, uninit: uninit, [%VS1.C]: uninit|classConstructor(C)
+// CHECK-NEXT:       StoreFrameInst %1: environment, uninit: uninit, [%VS1.#privateMethod]: uninit|object
 // CHECK-NEXT:  %6 = CreateFunctionInst (:function((this: classInstance(C)) => number)) %1: environment, %VS1: any, %#privateMethod(): functionCode((this: classInstance(C)) => number)
-// CHECK-NEXT:       StoreFrameInst %1: environment, %6: function((this: classInstance(C)) => number), [%VS1.#privateMethod]: empty|object
+// CHECK-NEXT:       StoreFrameInst %1: environment, %6: function((this: classInstance(C)) => number), [%VS1.#privateMethod]: uninit|object
 // CHECK-NEXT:  %8 = CreateFunctionInst (:function((this: classInstance(C)) => undefined)) %1: environment, %VS1: any, %<instance_members_initializer:C>(): functionCode((this: classInstance(C)) => undefined)
 // CHECK-NEXT:       StoreFrameInst %1: environment, %8: function((this: classInstance(C)) => undefined), [%VS1.<fieldInitFuncVar:C>]: object
 // CHECK-NEXT:  %10 = CreateFunctionInst (:classConstructor(C)) %1: environment, %VS1: any, %C(): functionCode((this: classInstance(C), any=, any=) => undefined)
-// CHECK-NEXT:        StoreFrameInst %1: environment, %10: classConstructor(C), [%VS1.C]: any
+// CHECK-NEXT:        StoreFrameInst %1: environment, %10: classConstructor(C), [%VS1.C]: uninit|classConstructor(C)
 // CHECK-NEXT:  %12 = CreateFunctionInst (:function((this: classInstance(C)) => number)) %1: environment, %VS1: any, %method(): functionCode((this: classInstance(C)) => number)
 // CHECK-NEXT:  %13 = AllocTypedNonEnumObjectInst (:object) null: null, "method": string, %12: function((this: classInstance(C)) => number)
 // CHECK-NEXT:  %14 = UnionNarrowTrustedInst (:classInstance()) %13: object
 // CHECK-NEXT:        StoreFrameInst %1: environment, %14: classInstance(), [%VS1.?C.prototype]: classInstance()
 // CHECK-NEXT:        StorePropertyStrictInst %14: classInstance(), %10: classConstructor(C), "prototype": string
-// CHECK-NEXT:  %17 = LoadFrameInst (:any) %1: environment, [%VS1.C]: any
-// CHECK-NEXT:  %18 = CheckedTypeCastInst (:classConstructor(C)) %17: any, type(classConstructor(C))
+// CHECK-NEXT:  %17 = LoadFrameInst (:uninit|classConstructor(C)) %1: environment, [%VS1.C]: uninit|classConstructor(C)
+// CHECK-NEXT:  %18 = ThrowIfInst (:classConstructor(C)) %17: uninit|classConstructor(C), type(uninit)
 // CHECK-NEXT:  %19 = LoadFrameInst (:classInstance()) %1: environment, [%VS1.?C.prototype]: classInstance()
 // CHECK-NEXT:  %20 = AllocTypedObjectInst (:object) %19: classInstance(), private "#x": any, 0: uint31, "y": string, 0: uint31
 // CHECK-NEXT:  %21 = UnionNarrowTrustedInst (:classInstance(C)) %20: object
@@ -125,8 +125,8 @@ new C(1, 2);
 // CHECK-NEXT:  %0 = LoadParamInst (:classInstance(C)) %<this>: classInstance(C)
 // CHECK-NEXT:  %1 = GetParentScopeInst (:environment) %VS1: any, %parentScope: environment
 // CHECK-NEXT:  %2 = CreateScopeInst (:environment) %VS5: any, %1: environment
-// CHECK-NEXT:  %3 = LoadFrameInst (:empty|object) %1: environment, [%VS1.#privateMethod]: empty|object
-// CHECK-NEXT:  %4 = ThrowIfInst (:object) %3: empty|object, type(empty)
+// CHECK-NEXT:  %3 = LoadFrameInst (:uninit|object) %1: environment, [%VS1.#privateMethod]: uninit|object
+// CHECK-NEXT:  %4 = ThrowIfInst (:object) %3: uninit|object, type(uninit)
 // CHECK-NEXT:  %5 = CallInst [njsf] (:number) %4: object, %#privateMethod(): functionCode((this: classInstance(C)) => number), true: boolean, empty: any, undefined: undefined, %0: classInstance(C)
 // CHECK-NEXT:       ReturnInst %5: number
 // CHECK-NEXT:function_end

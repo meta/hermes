@@ -280,6 +280,35 @@ Otherwise the initializer is visited and its type becomes the declaration's type
 
 Reassignments to a `let`/`var` variable must obey the type inferred/declared at the variable's declaration.
 
+#### Initial Values
+
+A variable or field that has no value yet has the default value of its type:
+
+| Type | Default |
+|------|---------|
+| `number`, `bigint` | `0`, `0n` |
+| `string` | `""` |
+| `boolean` | `false` |
+| `c_ptr` | the null pointer |
+| a literal type | the literal |
+| `any`, `mixed`, `void`, `?T` | `undefined` |
+| `null` | `null` |
+| a union | `undefined` or `null` if it allows them, otherwise the default of one of its types |
+
+Other types, such as classes, arrays, functions and `symbol`, have no default. Reading such a variable or field before it is assigned throws a `ReferenceError`.
+```
+let n: number;
+print(n);                  // 0
+let a: Array<number>;
+print(a);                  // ReferenceError
+```
+
+This also holds for a read that runs before the declaration. There is no temporal dead zone in typed mode, and `-Xenable-tdz` is an error. The iterations of a `for-of` or `for-in` loop share the variables that it declares with `let` or `const`, unless `-Xes6-block-scoping` is used, so in a later iteration such a read finds the value of the previous one.
+
+If the parameters of a function contain expressions, for example default values, a `var` in its body with the name of a parameter is a separate variable that starts with the value of the parameter, as in JS. The types must allow that, like those of a variable and its initializer. If a function declaration in the body has the name, the variable starts with the function instead.
+
+If the parameters contain no expressions, a `var` or a function declaration with the name of a parameter is the parameter itself. A function replaces the value of the parameter, so its type must fit that of the parameter, and it cannot be generic.
+
 #### Array and Tuple Literals
 
 An array literal becomes a tuple or an array based on the constraint:

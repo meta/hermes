@@ -102,12 +102,12 @@ print(f());
 // CHECK-NEXT:       ReturnInst undefined: undefined
 // CHECK-NEXT:function_end
 
-// CHECK:scope %VS0 [O: classConstructor(O), Foo: undefined|classConstructor(Foo), ?O.prototype: classInstance(), ?Foo.prototype: classInstance()]
+// CHECK:scope %VS0 [O: classConstructor(O), Foo: uninit|classConstructor(Foo), ?O.prototype: classInstance(), ?Foo.prototype: classInstance()]
 
 // CHECK:function " 1#"(exports: uint31): undefined [allCallsitesKnownInStrictMode]
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = CreateScopeInst (:environment) %VS0: any, empty: any
-// CHECK-NEXT:       StoreFrameInst %0: environment, undefined: undefined, [%VS0.Foo]: undefined|classConstructor(Foo)
+// CHECK-NEXT:       StoreFrameInst %0: environment, uninit: uninit, [%VS0.Foo]: uninit|classConstructor(Foo)
 // CHECK-NEXT:  %2 = CreateFunctionInst (:function(() => undefined)) %0: environment, %VS0: any, %f(): functionCode(() => undefined)
 // CHECK-NEXT:  %3 = CreateFunctionInst (:classConstructor(O)) empty: any, empty: any, %O(): functionCode((this: classInstance(O)) => undefined)
 // CHECK-NEXT:       StoreFrameInst %0: environment, %3: classConstructor(O), [%VS0.O]: classConstructor(O)
@@ -116,7 +116,7 @@ print(f());
 // CHECK-NEXT:       StoreFrameInst %0: environment, %6: classInstance(), [%VS0.?O.prototype]: classInstance()
 // CHECK-NEXT:       StorePropertyStrictInst %6: classInstance(), %3: classConstructor(O), "prototype": string
 // CHECK-NEXT:  %9 = CreateFunctionInst (:classConstructor(Foo)) %0: environment, %VS0: any, %Foo(): functionCode((this: classInstance(Foo)) => undefined)
-// CHECK-NEXT:        StoreFrameInst %0: environment, %9: classConstructor(Foo), [%VS0.Foo]: undefined|classConstructor(Foo)
+// CHECK-NEXT:        StoreFrameInst %0: environment, %9: classConstructor(Foo), [%VS0.Foo]: uninit|classConstructor(Foo)
 // CHECK-NEXT:  %11 = AllocTypedNonEnumObjectInst (:object) null: null
 // CHECK-NEXT:  %12 = UnionNarrowTrustedInst (:classInstance()) %11: object
 // CHECK-NEXT:        StoreFrameInst %0: environment, %12: classInstance(), [%VS0.?Foo.prototype]: classInstance()
@@ -130,8 +130,8 @@ print(f());
 // CHECK:function f(): undefined [allCallsitesKnownInStrictMode,typed]
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
-// CHECK-NEXT:  %1 = LoadFrameInst (:undefined|classConstructor(Foo)) %0: environment, [%VS0.Foo]: undefined|classConstructor(Foo)
-// CHECK-NEXT:  %2 = CheckedTypeCastInst (:classConstructor(Foo)) %1: undefined|classConstructor(Foo), type(classConstructor(Foo))
+// CHECK-NEXT:  %1 = LoadFrameInst (:uninit|classConstructor(Foo)) %0: environment, [%VS0.Foo]: uninit|classConstructor(Foo)
+// CHECK-NEXT:  %2 = ThrowIfInst (:classConstructor(Foo)) %1: uninit|classConstructor(Foo), type(uninit)
 // CHECK-NEXT:  %3 = LoadFrameInst (:classInstance()) %0: environment, [%VS0.?Foo.prototype]: classInstance()
 // CHECK-NEXT:  %4 = AllocTypedObjectInst (:object) %3: classInstance(), "o": string, uninit: uninit, "y": string, 0: uint31
 // CHECK-NEXT:  %5 = UnionNarrowTrustedInst (:classInstance(Foo)) %4: object

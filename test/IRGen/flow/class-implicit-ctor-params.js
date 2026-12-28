@@ -29,7 +29,7 @@ new D(1, 2, 3);
 
 // Auto-generated content below. Please do not modify manually.
 
-// CHECK:scope %VS0 [exports: any, A: any, B: any, C: any, D: any, ?A.prototype: classInstance(), ?B.prototype: classInstance(), ?C.prototype: classInstance(), ?D.prototype: classInstance()]
+// CHECK:scope %VS0 [exports: any, A: uninit|classConstructor(A), B: uninit|classConstructor(B), C: uninit|classConstructor(C), D: uninit|classConstructor(D), ?A.prototype: classInstance(), ?B.prototype: classInstance(), ?C.prototype: classInstance(), ?D.prototype: classInstance()]
 
 // CHECK:scope %VS1 []
 
@@ -40,8 +40,8 @@ new D(1, 2, 3);
 // CHECK-NEXT:  %2 = CreateScopeInst (:environment) %VS1: any, %1: environment
 // CHECK-NEXT:  %3 = LoadParamInst (:number) %x: number
 // CHECK-NEXT:  %4 = LoadParamInst (:undefined|number) %y: undefined|number
-// CHECK-NEXT:  %5 = LoadFrameInst (:any) %1: environment, [%VS0.A]: any
-// CHECK-NEXT:  %6 = CheckedTypeCastInst (:classConstructor(A)) %5: any, type(classConstructor(A))
+// CHECK-NEXT:  %5 = LoadFrameInst (:uninit|classConstructor(A)) %1: environment, [%VS0.A]: uninit|classConstructor(A)
+// CHECK-NEXT:  %6 = ThrowIfInst (:classConstructor(A)) %5: uninit|classConstructor(A), type(uninit)
 // CHECK-NEXT:  %7 = GetNewTargetInst (:object) %new.target: object
 // CHECK-NEXT:  %8 = CallInst (:any) %6: classConstructor(A), empty: any, true: boolean, empty: any, %7: object, %0: classInstance(B), %3: number, %4: undefined|number
 // CHECK-NEXT:       ReturnInst undefined: undefined
@@ -55,8 +55,8 @@ new D(1, 2, 3);
 // CHECK-NEXT:  %1 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
 // CHECK-NEXT:  %2 = CreateScopeInst (:environment) %VS2: any, %1: environment
 // CHECK-NEXT:  %3 = LoadParamInst (:number) %x: number
-// CHECK-NEXT:  %4 = LoadFrameInst (:any) %1: environment, [%VS0.C]: any
-// CHECK-NEXT:  %5 = CheckedTypeCastInst (:classConstructor(C)) %4: any, type(classConstructor(C))
+// CHECK-NEXT:  %4 = LoadFrameInst (:uninit|classConstructor(C)) %1: environment, [%VS0.C]: uninit|classConstructor(C)
+// CHECK-NEXT:  %5 = ThrowIfInst (:classConstructor(C)) %4: uninit|classConstructor(C), type(uninit)
 // CHECK-NEXT:  %6 = GetNewTargetInst (:object) %new.target: object
 // CHECK-NEXT:  %7 = CallBuiltinInst (:any) [HermesBuiltin.copyRestArgs]: number, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, 0: uint31
 // CHECK-NEXT:  %8 = CallBuiltinInst (:any) [HermesBuiltin.applyWithNewTarget]: number, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, %5: classConstructor(C), %7: any, %0: classInstance(D), %6: object

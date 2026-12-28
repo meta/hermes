@@ -72,7 +72,8 @@ class TDZDedupContext : public DomTreeDFS::Visitor<TDZDedupContext, StackNode> {
   friend StackNode;
 
   /// \return true if a value of type \p type can be uninitialized, which is
-  /// "empty" for a variable and "uninit" for a field of a typed class.
+  /// "empty" for a variable that obeys TDZ and "uninit" for a typed variable or
+  /// field.
   bool canBeEmptyOrUninit(Type type) {
     TypeContext &tc = builder_.getTypeContext();
     return tc.canBeEmpty(type) || tc.canBeUninit(type);

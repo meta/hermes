@@ -13,7 +13,7 @@ function test_as(): number {
 
 // Auto-generated content below. Please do not modify manually.
 
-// CHECK:scope %VS0 [exports: any, test_as: any]
+// CHECK:scope %VS0 [exports: any, test_as: function(() => number)]
 
 // CHECK:scope %VS1 []
 

@@ -62,9 +62,7 @@ main();
 // The printed IR function type shows the async or generator flag, so af and g
 // print as distinct types.
 // IR-LABEL: function main(): undefined [typed]
-// IR:         {{%.*}} = LoadFrameInst (:any) %1: environment, [%VS1.af]: any
-// IR-NEXT:    [[AF:%.*]] = CheckedTypeCastInst (:function(async () => object)) {{%.*}}: any, type(function(async () => object))
+// IR:         [[AF:%.*]] = LoadFrameInst (:function(async () => object)) %1: environment, [%VS1.af]: function(async () => object)
 // IR-NEXT:    {{%.*}} = CallInst [njsf] (:object) [[AF]]: function(async () => object), {{.*}}
-// IR:         {{%.*}} = LoadFrameInst (:any) %1: environment, [%VS1.g]: any
-// IR-NEXT:    [[G:%.*]] = CheckedTypeCastInst (:function(generator () => object)) {{%.*}}: any, type(function(generator () => object))
+// IR:         [[G:%.*]] = LoadFrameInst (:function(generator () => object)) %1: environment, [%VS1.g]: function(generator () => object)
 // IR-NEXT:    {{%.*}} = CallInst [njsf] (:object) [[G]]: function(generator () => object), {{.*}}

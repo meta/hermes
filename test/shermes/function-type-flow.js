@@ -19,8 +19,8 @@ function bar(x: number): number|string { return x; }
 // it is, with neither a narrow nor a runtime CheckedTypeCast.
 bar = foo;
 // IR-LABEL: function main(
-// IR: [[FOO:%[0-9]+]] = CheckedTypeCastInst (:function((string|number) => number)) %{{[0-9]+}}: any, type(function((string|number) => number))
-// IR-NEXT: StoreFrameInst %{{[0-9]+}}: environment, [[FOO]]: function((string|number) => number), [%VS{{[0-9]+}}.bar]: any
+// IR: [[FOO:%[0-9]+]] = LoadFrameInst (:function((string|number) => number)) %{{[0-9]+}}: environment, [%VS{{[0-9]+}}.foo]: function((string|number) => number)
+// IR-NEXT: StoreFrameInst %{{[0-9]+}}: environment, [[FOO]]: function((string|number) => number), [%VS{{[0-9]+}}.bar]: function((number) => string|number)
 
 print(bar(1));
 // CHECK: 2

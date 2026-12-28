@@ -31,36 +31,34 @@ function f6(n: number, a: any): number {
 
 // Auto-generated content below. Please do not modify manually.
 
-// CHECK:scope %VS0 [exports: any, f1: any, f2: any, f3: any, f4: any, f5: any, f6: any]
+// CHECK:scope %VS0 [exports: any, f1: function((number) => number), f2: function((number) => number), f3: function((any=) => any), f4: function((any=) => any), f5: function((number) => number), f6: function((number, any=) => number)]
 
-// CHECK:scope %VS1 [n: any]
+// CHECK:scope %VS1 [n: number]
 
 // CHECK:function f1(n: number): number [typed]
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
 // CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS1: any, %0: environment
 // CHECK-NEXT:  %2 = LoadParamInst (:number) %n: number
-// CHECK-NEXT:       StoreFrameInst %1: environment, %2: number, [%VS1.n]: any
-// CHECK-NEXT:  %4 = LoadFrameInst (:any) %1: environment, [%VS1.n]: any
-// CHECK-NEXT:  %5 = CheckedTypeCastInst (:number) %4: any, type(number)
-// CHECK-NEXT:  %6 = UnaryIncInst (:number) %5: number
-// CHECK-NEXT:       StoreFrameInst %1: environment, %6: number, [%VS1.n]: any
-// CHECK-NEXT:       ReturnInst %6: number
+// CHECK-NEXT:       StoreFrameInst %1: environment, %2: number, [%VS1.n]: number
+// CHECK-NEXT:  %4 = LoadFrameInst (:number) %1: environment, [%VS1.n]: number
+// CHECK-NEXT:  %5 = UnaryIncInst (:number) %4: number
+// CHECK-NEXT:       StoreFrameInst %1: environment, %5: number, [%VS1.n]: number
+// CHECK-NEXT:       ReturnInst %5: number
 // CHECK-NEXT:function_end
 
-// CHECK:scope %VS2 [n: any]
+// CHECK:scope %VS2 [n: number]
 
 // CHECK:function f2(n: number): number [typed]
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
 // CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS2: any, %0: environment
 // CHECK-NEXT:  %2 = LoadParamInst (:number) %n: number
-// CHECK-NEXT:       StoreFrameInst %1: environment, %2: number, [%VS2.n]: any
-// CHECK-NEXT:  %4 = LoadFrameInst (:any) %1: environment, [%VS2.n]: any
-// CHECK-NEXT:  %5 = CheckedTypeCastInst (:number) %4: any, type(number)
-// CHECK-NEXT:  %6 = UnaryIncInst (:number) %5: number
-// CHECK-NEXT:       StoreFrameInst %1: environment, %6: number, [%VS2.n]: any
-// CHECK-NEXT:       ReturnInst %5: number
+// CHECK-NEXT:       StoreFrameInst %1: environment, %2: number, [%VS2.n]: number
+// CHECK-NEXT:  %4 = LoadFrameInst (:number) %1: environment, [%VS2.n]: number
+// CHECK-NEXT:  %5 = UnaryIncInst (:number) %4: number
+// CHECK-NEXT:       StoreFrameInst %1: environment, %5: number, [%VS2.n]: number
+// CHECK-NEXT:       ReturnInst %4: number
 // CHECK-NEXT:function_end
 
 // CHECK:scope %VS3 [n: any]
@@ -92,37 +90,35 @@ function f6(n: number, a: any): number {
 // CHECK-NEXT:       ReturnInst %5: number|bigint
 // CHECK-NEXT:function_end
 
-// CHECK:scope %VS5 [n: any]
+// CHECK:scope %VS5 [n: number]
 
 // CHECK:function f5(n: number): number [typed]
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
 // CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS5: any, %0: environment
 // CHECK-NEXT:  %2 = LoadParamInst (:number) %n: number
-// CHECK-NEXT:       StoreFrameInst %1: environment, %2: number, [%VS5.n]: any
-// CHECK-NEXT:  %4 = LoadFrameInst (:any) %1: environment, [%VS5.n]: any
-// CHECK-NEXT:  %5 = CheckedTypeCastInst (:number) %4: any, type(number)
-// CHECK-NEXT:  %6 = BinaryAddInst (:any) %5: number, 10: uint31
-// CHECK-NEXT:  %7 = CheckedTypeCastInst (:number) %6: any, type(number)
-// CHECK-NEXT:       StoreFrameInst %1: environment, %7: number, [%VS5.n]: any
-// CHECK-NEXT:       ReturnInst %7: number
+// CHECK-NEXT:       StoreFrameInst %1: environment, %2: number, [%VS5.n]: number
+// CHECK-NEXT:  %4 = LoadFrameInst (:number) %1: environment, [%VS5.n]: number
+// CHECK-NEXT:  %5 = BinaryAddInst (:any) %4: number, 10: uint31
+// CHECK-NEXT:  %6 = CheckedTypeCastInst (:number) %5: any, type(number)
+// CHECK-NEXT:       StoreFrameInst %1: environment, %6: number, [%VS5.n]: number
+// CHECK-NEXT:       ReturnInst %6: number
 // CHECK-NEXT:function_end
 
-// CHECK:scope %VS6 [n: any, a: any]
+// CHECK:scope %VS6 [n: number, a: any]
 
 // CHECK:function f6(n: number, a: any): number [typed]
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
 // CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS6: any, %0: environment
 // CHECK-NEXT:  %2 = LoadParamInst (:number) %n: number
-// CHECK-NEXT:       StoreFrameInst %1: environment, %2: number, [%VS6.n]: any
+// CHECK-NEXT:       StoreFrameInst %1: environment, %2: number, [%VS6.n]: number
 // CHECK-NEXT:  %4 = LoadParamInst (:any) %a: any
 // CHECK-NEXT:       StoreFrameInst %1: environment, %4: any, [%VS6.a]: any
-// CHECK-NEXT:  %6 = LoadFrameInst (:any) %1: environment, [%VS6.n]: any
-// CHECK-NEXT:  %7 = CheckedTypeCastInst (:number) %6: any, type(number)
-// CHECK-NEXT:  %8 = LoadFrameInst (:any) %1: environment, [%VS6.a]: any
-// CHECK-NEXT:  %9 = BinaryAddInst (:any) %7: number, %8: any
-// CHECK-NEXT:  %10 = CheckedTypeCastInst (:number) %9: any, type(number)
-// CHECK-NEXT:        StoreFrameInst %1: environment, %10: number, [%VS6.n]: any
-// CHECK-NEXT:        ReturnInst %10: number
+// CHECK-NEXT:  %6 = LoadFrameInst (:number) %1: environment, [%VS6.n]: number
+// CHECK-NEXT:  %7 = LoadFrameInst (:any) %1: environment, [%VS6.a]: any
+// CHECK-NEXT:  %8 = BinaryAddInst (:any) %6: number, %7: any
+// CHECK-NEXT:  %9 = CheckedTypeCastInst (:number) %8: any, type(number)
+// CHECK-NEXT:        StoreFrameInst %1: environment, %9: number, [%VS6.n]: number
+// CHECK-NEXT:        ReturnInst %9: number
 // CHECK-NEXT:function_end

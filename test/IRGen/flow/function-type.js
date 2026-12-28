@@ -31,7 +31,7 @@ function takesFn(cb: (x: number) => string): void {
 // CHECK-NEXT:       ReturnInst %8: any
 // CHECK-NEXT:function_end
 
-// CHECK:scope %VS1 [exports: any, takesFn: any]
+// CHECK:scope %VS1 [exports: any, takesFn: function((function((number) => string)) => undefined)]
 
 // CHECK:function ""(exports: any): any
 // CHECK-NEXT:%BB0:
@@ -40,20 +40,19 @@ function takesFn(cb: (x: number) => string): void {
 // CHECK-NEXT:  %2 = LoadParamInst (:any) %exports: any
 // CHECK-NEXT:       StoreFrameInst %1: environment, %2: any, [%VS1.exports]: any
 // CHECK-NEXT:  %4 = CreateFunctionInst (:function((function((number) => string)) => undefined)) %1: environment, %VS1: any, %takesFn(): functionCode((function((number) => string)) => undefined)
-// CHECK-NEXT:       StoreFrameInst %1: environment, %4: function((function((number) => string)) => undefined), [%VS1.takesFn]: any
+// CHECK-NEXT:       StoreFrameInst %1: environment, %4: function((function((number) => string)) => undefined), [%VS1.takesFn]: function((function((number) => string)) => undefined)
 // CHECK-NEXT:       ReturnInst undefined: undefined
 // CHECK-NEXT:function_end
 
-// CHECK:scope %VS2 [cb: any]
+// CHECK:scope %VS2 [cb: function((number) => string)]
 
 // CHECK:function takesFn(cb: function((number) => string)): undefined [typed]
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS1: any, %parentScope: environment
 // CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS2: any, %0: environment
 // CHECK-NEXT:  %2 = LoadParamInst (:function((number) => string)) %cb: function((number) => string)
-// CHECK-NEXT:       StoreFrameInst %1: environment, %2: function((number) => string), [%VS2.cb]: any
-// CHECK-NEXT:  %4 = LoadFrameInst (:any) %1: environment, [%VS2.cb]: any
-// CHECK-NEXT:  %5 = CheckedTypeCastInst (:function((number) => string)) %4: any, type(function((number) => string))
-// CHECK-NEXT:  %6 = CallInst [njsf] (:string) %5: function((number) => string), empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, 1: uint31
+// CHECK-NEXT:       StoreFrameInst %1: environment, %2: function((number) => string), [%VS2.cb]: function((number) => string)
+// CHECK-NEXT:  %4 = LoadFrameInst (:function((number) => string)) %1: environment, [%VS2.cb]: function((number) => string)
+// CHECK-NEXT:  %5 = CallInst [njsf] (:string) %4: function((number) => string), empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, 1: uint31
 // CHECK-NEXT:       ReturnInst undefined: undefined
 // CHECK-NEXT:function_end

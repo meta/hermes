@@ -46,7 +46,7 @@ return C;
 
 // Auto-generated content below. Please do not modify manually.
 
-// CHECK:scope %VS0 [exports: any, A: any, B: any, C: any, ?A.prototype: classInstance(), ?B.prototype: classInstance(), ?C.prototype: classInstance()]
+// CHECK:scope %VS0 [exports: any, A: uninit|classConstructor(A), B: uninit|classConstructor(B), C: uninit|classConstructor(C), ?A.prototype: classInstance(), ?B.prototype: classInstance(), ?C.prototype: classInstance()]
 
 // CHECK:scope %VS1 []
 
@@ -67,8 +67,8 @@ return C;
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
 // CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS2: any, %0: environment
-// CHECK-NEXT:  %2 = LoadFrameInst (:any) %0: environment, [%VS0.C]: any
-// CHECK-NEXT:  %3 = CheckedTypeCastInst (:classConstructor(C)) %2: any, type(classConstructor(C))
+// CHECK-NEXT:  %2 = LoadFrameInst (:uninit|classConstructor(C)) %0: environment, [%VS0.C]: uninit|classConstructor(C)
+// CHECK-NEXT:  %3 = ThrowIfInst (:classConstructor(C)) %2: uninit|classConstructor(C), type(uninit)
 // CHECK-NEXT:  %4 = LoadFrameInst (:classInstance()) %0: environment, [%VS0.?C.prototype]: classInstance()
 // CHECK-NEXT:  %5 = AllocTypedObjectInst (:object) %4: classInstance(), "p1": string, 0: uint31, "p2": string, 0: uint31, "p3": string, undefined: undefined, "p4": string, uninit: uninit, "p5": string, uninit: uninit, "p6": string, uninit: uninit
 // CHECK-NEXT:  %6 = UnionNarrowTrustedInst (:classInstance(C)) %5: object

@@ -20,7 +20,7 @@ function bar() {
 
 // Auto-generated content below. Please do not modify manually.
 
-// CHECK:scope %VS0 [exports: any, foo: any, bar: any]
+// CHECK:scope %VS0 [exports: any, foo: any, bar: untypedFunction]
 
 // CHECK:scope %VS1 []
 

@@ -16,24 +16,24 @@ return function main() {
 
 // Auto-generated content below. Please do not modify manually.
 
-// CHECK:scope %VS0 [exports: any, main: any]
+// CHECK:scope %VS0 [exports: any, main: untypedFunction]
 
-// CHECK:scope %VS1 [d: any, r: any]
+// CHECK:scope %VS1 [d: uninit|object, r: uninit|object]
 
 // CHECK:function main(): any
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
 // CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS1: any, %0: environment
-// CHECK-NEXT:       StoreFrameInst %1: environment, undefined: undefined, [%VS1.d]: any
-// CHECK-NEXT:       StoreFrameInst %1: environment, undefined: undefined, [%VS1.r]: any
+// CHECK-NEXT:       StoreFrameInst %1: environment, uninit: uninit, [%VS1.d]: uninit|object
+// CHECK-NEXT:       StoreFrameInst %1: environment, uninit: uninit, [%VS1.r]: uninit|object
 // CHECK-NEXT:  %4 = AllocObjectLiteralInst (:object) empty: any
 // CHECK-NEXT:       DefineOwnPropertyInst 1: uint31, %4: object, "a": string, true: boolean
-// CHECK-NEXT:       StoreFrameInst %1: environment, %4: object, [%VS1.d]: any
+// CHECK-NEXT:       StoreFrameInst %1: environment, %4: object, [%VS1.d]: uninit|object
 // CHECK-NEXT:  %7 = AllocObjectLiteralInst (:object) empty: any
-// CHECK-NEXT:  %8 = LoadFrameInst (:any) %1: environment, [%VS1.d]: any
-// CHECK-NEXT:  %9 = CheckedTypeCastInst (:object) %8: any, type(object)
+// CHECK-NEXT:  %8 = LoadFrameInst (:uninit|object) %1: environment, [%VS1.d]: uninit|object
+// CHECK-NEXT:  %9 = ThrowIfInst (:object) %8: uninit|object, type(uninit)
 // CHECK-NEXT:  %10 = CallBuiltinInst (:any) [HermesBuiltin.copyDataProperties]: number, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, %7: object, %9: object
 // CHECK-NEXT:        DefineOwnPropertyInst "s": string, %7: object, "x": string, true: boolean
-// CHECK-NEXT:        StoreFrameInst %1: environment, %7: object, [%VS1.r]: any
+// CHECK-NEXT:        StoreFrameInst %1: environment, %7: object, [%VS1.r]: uninit|object
 // CHECK-NEXT:        ReturnInst undefined: undefined
 // CHECK-NEXT:function_end

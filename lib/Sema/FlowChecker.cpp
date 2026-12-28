@@ -322,10 +322,11 @@ void FlowChecker::visitNonGenericFunctionDeclaration(
   Type *declType = getDeclType(decl);
 
   // If this declaration is of a global property, then it doesn't have a
-  // function type, because that would be unsound. So, we have to parse the
-  // function type here, to make it available inside the function.
+  // function type, because that would be unsound. If it has the name of a
+  // parameter, then it has the type of that. So, we have to parse the function
+  // type here, to make it available inside the function.
   auto *ftype = llvh::dyn_cast<BaseFunctionType>(declType->info);
-  if (!ftype) {
+  if (!ftype || decl->kind == sema::Decl::Kind::Parameter) {
     declType = parseFunctionType(
         node->_params, node->_returnType, node->_async, node->_generator);
     ftype = llvh::cast<BaseFunctionType>(declType->info);
@@ -2130,8 +2131,40 @@ void FlowChecker::visitFunctionLike(
   if (!resolveScopeTypesAndAnnotate(
           node, node->getSemInfo()->getFunctionBodyScope()))
     return;
+  checkVarsCopiedFromParams(node->getSemInfo());
   visitESTreeNode(*this, body, node);
   checkImplicitReturnType(node);
+}
+
+void FlowChecker::checkVarsCopiedFromParams(sema::FunctionInfo *semInfo) {
+  if (!semInfo->hasParameterExpressions)
+    return;
+  // Function declarations have the same kind, but start with the function.
+  llvh::SmallPtrSet<sema::Decl *, 4> functions{};
+  for (auto *func : semInfo->getFunctionBodyScope()->hoistedFunctions)
+    functions.insert(getDecl(llvh::cast<ESTree::IdentifierNode>(func->_id)));
+  for (sema::Decl *var : semInfo->getFunctionBodyScope()->decls) {
+    if (var->kind != sema::Decl::Kind::Var || functions.count(var))
+      continue;
+    for (sema::Decl *param : semInfo->getParameterScope()->decls) {
+      if (param->kind != sema::Decl::Kind::Parameter)
+        break;
+      if (param->name != var->name)
+        continue;
+      Type *paramType = flowContext_.findDeclType(param);
+      Type *varType = flowContext_.findDeclType(var);
+      if (paramType && varType &&
+          !tryNarrowType(paramType, varType).second.canFlow) {
+        sm_.error(
+            declNodes_.lookup(var)->getSourceRange(),
+            llvh::Twine("ft: variable '") + var->name.str() + "' of type " +
+                varType->messageString() +
+                " cannot start with the value of the parameter of type " +
+                paramType->messageString());
+      }
+      break;
+    }
+  }
 }
 
 void FlowChecker::checkImplicitReturnType(ESTree::FunctionLikeNode *node) {
@@ -2317,8 +2350,9 @@ void FlowChecker::assignDestructuringParamTypes(
 /// Assume "any", because:
 /// * If it's 'var': then it's untyped and may be init'ed later, assume "any".
 /// * If it's 'let':
-///   * If we're in the same function, it's declared late, assume "any",
-///     and IRGen will report a TDZ error early when possible.
+///   * If we're in the same function, it's declared late, assume "any". The
+///     read finds the initial value of the variable, or throws if its type has
+///     none.
 ///   * If we're in a different function the variable could be initialized in
 ///     the other function, assume "any".
 class FlowChecker::AnnotateScopeDecls {
@@ -2605,7 +2639,17 @@ class FlowChecker::AnnotateScopeDecls {
     auto *id = llvh::cast<ESTree::IdentifierNode>(funcDecl->_id);
     sema::Decl *decl = outer.getDecl(id);
     assert(decl && "unresolved identifier");
+    // Without parameter expressions, a function with the name of a parameter
+    // replaces the value of the parameter, whose type stays the same.
+    bool isParameter = decl->kind == sema::Decl::Kind::Parameter;
     if (funcDecl->_typeParameters) {
+      if (isParameter) {
+        outer.sm_.error(
+            id->getSourceRange(),
+            "ft: generic function '" + id->_name->str() +
+                "' cannot have the name of a parameter");
+        return;
+      }
       // Generics have no Decl type, but still record the node to catch
       // re-declarations.
       if (!outer.recordDeclNode(decl, id, funcDecl))
@@ -2631,6 +2675,20 @@ class FlowChecker::AnnotateScopeDecls {
             "ft: global property type annotations are unsound and are ignored");
       }
       type = outer.flowContext_.getAny();
+    }
+
+    if (isParameter) {
+      Type *paramType = outer.flowContext_.findDeclType(decl);
+      if (paramType &&
+          !outer.canAFlowIntoB(type, paramType).canFlowWithoutCast()) {
+        outer.sm_.error(
+            id->getSourceRange(),
+            llvh::Twine("ft: function '") + id->_name->str() + "' of type " +
+                type->messageString() +
+                " cannot replace the parameter of type " +
+                paramType->messageString());
+        return;
+      }
     }
 
     outer.recordDecl(decl, type, id, funcDecl);

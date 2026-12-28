@@ -588,9 +588,9 @@ void ESTreeIRGen::declareTypedClassMemberVars(sema::Decl *classDecl) {
   flow::ClassType *classType = consType->getClassTypeInfo();
 
   // Closures have no representable literal default, so like object-typed
-  // statics they start out empty and are checked on load.
+  // statics they start out uninitialized and are checked on load.
   Type closureStorageType =
-      getTypeContext().unionTy(Type::createObject(), Type::createEmpty());
+      getTypeContext().unionTy(Type::createObject(), Type::createUninit());
 
   /// Declare the Variable backing the closure of \p method. The closure itself
   /// is stored when the class declaration is emitted.
@@ -603,15 +603,15 @@ void ESTreeIRGen::declareTypedClassMemberVars(sema::Decl *classDecl) {
         ? Mod->getContext().getPrivateNameIdentifier(id->_name)
         : Identifier::getFromPointer(id->_name);
     defineClassMemberVar(
-        decl, name, closureStorageType, Builder.getLiteralEmpty());
+        decl, name, closureStorageType, Builder.getLiteralUninit());
   };
   auto declareFieldVar = [this](const flow::ClassType::Field &field) {
     assert(
         field.staticKeyNode &&
         "non-method Variable-backed field must be static");
     sema::Decl *decl = semCtx_.getExpressionDecl(field.staticKeyNode);
-    auto [initValue, storageType] = getClassMemberVarInit(field.type);
-    defineClassMemberVar(decl, field.name, storageType, initValue);
+    VariableStorage storage = getTypedStorage(field.type);
+    defineClassMemberVar(decl, field.name, storage.type, storage.initValue);
   };
 
   // Final, private and accessor methods are not stored on the home object.
@@ -625,7 +625,7 @@ void ESTreeIRGen::declareTypedClassMemberVars(sema::Decl *classDecl) {
         specializedDecl,
         specializedDecl->name,
         closureStorageType,
-        Builder.getLiteralEmpty());
+        Builder.getLiteralUninit());
   }
 
   // All static elements are currently Variable-backed.
@@ -991,6 +991,19 @@ Value *ESTreeIRGen::emitTypedClassAllocation(
   return Builder.createUnionNarrowTrustedInst(obj, flowTypeToIRType(classType));
 }
 
+bool ESTreeIRGen::hasDefaultInitValue(flow::Type *type) {
+  // A native function is a pointer in a number, so its IR type does not tell.
+  if (llvh::isa<flow::NativeFunctionType>(type->info))
+    return false;
+  if (auto *unionType = llvh::dyn_cast<flow::UnionType>(type->info)) {
+    return llvh::any_of(unionType->getTypes(), [this](flow::Type *arm) {
+      return hasDefaultInitValue(arm);
+    });
+  }
+  // The type 'empty' lowers to NoType, which is IDZ.
+  return !getTypeContext().isIDZType(flowTypeToIRType(type));
+}
+
 Value *ESTreeIRGen::getDefaultInitValue(flow::Type *type) {
   switch (type->info->getKind()) {
     case flow::TypeKind::Void:
@@ -1023,9 +1036,7 @@ Value *ESTreeIRGen::getDefaultInitValue(flow::Type *type) {
       return Builder.getLiteralUndefined();
     case flow::TypeKind::Union: {
       for (auto *arm : llvh::cast<flow::UnionType>(type->info)->getTypes()) {
-        // Try to find a type that is not IDZ. An 'empty' arm lowers to NoType,
-        // which is IDZ, so it is skipped.
-        if (!getTypeContext().isIDZType(flowTypeToIRType(arm)))
+        if (hasDefaultInitValue(arm))
           return getDefaultInitValue(arm);
       }
       return Builder.getLiteralPositiveZero();
@@ -1049,14 +1060,41 @@ Value *ESTreeIRGen::getDefaultInitValue(flow::Type *type) {
   llvm_unreachable("all cases handled");
 }
 
-std::pair<Value *, Type> ESTreeIRGen::getClassMemberVarInit(flow::Type *type) {
+ESTreeIRGen::VariableStorage ESTreeIRGen::getTypedStorage(flow::Type *type) {
   TypeContext &tc = getTypeContext();
   Type irType = flowTypeToIRType(type);
-  // Types without a representable literal default (object types and symbol)
-  // start out empty, like a TDZ variable, and are checked on load.
-  if (tc.isIDZType(irType))
-    return {Builder.getLiteralEmpty(), tc.unionTy(irType, Type::createEmpty())};
+  if (!hasDefaultInitValue(type))
+    return {
+        Builder.getLiteralUninit(), tc.unionTy(irType, Type::createUninit())};
   return {getDefaultInitValue(type), irType};
+}
+
+ESTreeIRGen::VariableStorage ESTreeIRGen::getVariableStorage(
+    sema::Decl *decl,
+    bool tdz) {
+  if (decl->kind == sema::Decl::Kind::TypedBuiltin)
+    return {
+        Builder.getLiteralUninit(),
+        getTypeContext().unionTy(
+            getAssignedVariableType(decl), Type::createUninit())};
+  flow::Type *type = flowContext_.findDeclType(decl);
+  assert(!(tdz && type) && "typed mode has no TDZ");
+  if (type)
+    return getTypedStorage(type);
+  if (tdz)
+    return {
+        Builder.getLiteralEmpty(),
+        getTypeContext().unionTy(Type::createAnyType(), Type::createEmpty())};
+  return {Builder.getLiteralUndefined(), Type::createAnyType()};
+}
+
+Type ESTreeIRGen::getAssignedVariableType(sema::Decl *decl) {
+  // The body of a builtin is not type checked, so its closure is untyped,
+  // although its declaration has a type.
+  if (decl->kind == sema::Decl::Kind::TypedBuiltin)
+    return Type::createObject();
+  flow::Type *type = flowContext_.findDeclType(decl);
+  return type ? flowTypeToIRType(type) : Type::createAnyType();
 }
 
 } // namespace irgen

@@ -35,16 +35,16 @@ main();
 // IR-LABEL:function main(): undefined [typed]
 // IR:  %{{[0-9]+}} = CreateFunctionInst (:classConstructor(A)) %{{[0-9]+}}: environment, %VS{{[0-9]+}}: any, %A(): functionCode((this: classInstance(A), number) => undefined)
 // IR:  %{{[0-9]+}} = CreateFunctionInst (:classConstructor(B)) %{{[0-9]+}}: environment, %VS{{[0-9]+}}: any, %B(): functionCode((this: classInstance(B), number) => undefined)
-// IR:       StoreFrameInst %{{[0-9]+}}: environment, %{{[0-9]+}}: classConstructor(A), [%VS{{[0-9]+}}.c]: any
-// IR-NEXT:  [[BLOAD:%[0-9]+]] = LoadFrameInst (:any) %{{[0-9]+}}: environment, [%VS{{[0-9]+}}.B]: any
-// IR-NEXT:  [[B:%[0-9]+]] = CheckedTypeCastInst (:classConstructor(B)) [[BLOAD]]: any, type(classConstructor(B))
+// IR:       StoreFrameInst %{{[0-9]+}}: environment, %{{[0-9]+}}: classConstructor(A), [%VS{{[0-9]+}}.c]: uninit|classConstructor(A)
+// IR-NEXT:  [[BLOAD:%[0-9]+]] = LoadFrameInst (:uninit|classConstructor(B)) %{{[0-9]+}}: environment, [%VS{{[0-9]+}}.B]: uninit|classConstructor(B)
+// IR-NEXT:  [[B:%[0-9]+]] = ThrowIfInst (:classConstructor(B)) [[BLOAD]]: uninit|classConstructor(B), type(uninit)
 // IR-NOT:   UnionNarrowTrustedInst
-// IR:       StoreFrameInst %{{[0-9]+}}: environment, [[B]]: classConstructor(B), [%VS{{[0-9]+}}.c]: any
-// IR:  [[CLOAD:%[0-9]+]] = LoadFrameInst (:any) %{{[0-9]+}}: environment, [%VS{{[0-9]+}}.c]: any
-// IR-NEXT:  [[C:%[0-9]+]] = CheckedTypeCastInst (:classConstructor(A)) [[CLOAD]]: any, type(classConstructor(A))
+// IR:       StoreFrameInst %{{[0-9]+}}: environment, [[B]]: classConstructor(B), [%VS{{[0-9]+}}.c]: uninit|classConstructor(A)
+// IR:  [[CLOAD:%[0-9]+]] = LoadFrameInst (:uninit|classConstructor(A)) %{{[0-9]+}}: environment, [%VS{{[0-9]+}}.c]: uninit|classConstructor(A)
+// IR-NEXT:  [[C:%[0-9]+]] = ThrowIfInst (:classConstructor(A)) [[CLOAD]]: uninit|classConstructor(A), type(uninit)
 // IR:  %{{[0-9]+}} = BinaryStrictlyEqualInst (:boolean) [[C]]: classConstructor(A), %{{[0-9]+}}: classConstructor(B)
-// IR-NEXT:  [[THISLOAD:%[0-9]+]] = LoadFrameInst (:any) %{{[0-9]+}}: environment, [%VS{{[0-9]+}}.B]: any
-// IR-NEXT:  [[THIS:%[0-9]+]] = CheckedTypeCastInst (:classConstructor(B)) [[THISLOAD]]: any, type(classConstructor(B))
+// IR-NEXT:  [[THISLOAD:%[0-9]+]] = LoadFrameInst (:uninit|classConstructor(B)) %{{[0-9]+}}: environment, [%VS{{[0-9]+}}.B]: uninit|classConstructor(B)
+// IR-NEXT:  [[THIS:%[0-9]+]] = ThrowIfInst (:classConstructor(B)) [[THISLOAD]]: uninit|classConstructor(B), type(uninit)
 // IR:  %{{[0-9]+}} = CallInst [njsf] (:any) %{{[0-9]+}}: object, %s(): functionCode((this: classConstructor(A)) => any), true: boolean, empty: any, undefined: undefined, [[THIS]]: classConstructor(B)
 // IR:  function_end
 

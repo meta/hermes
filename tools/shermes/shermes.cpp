@@ -600,9 +600,9 @@ std::shared_ptr<Context> createContext() {
   CodeGenerationSettings codeGenOpts;
   codeGenOpts.test262 = cli::compilerRuntimeFlags.Test262;
   // Test262 enables TDZ checking by default, unless the latter has been
-  // specified explicitly.
-  codeGenOpts.enableTDZ =
-      cli::compilerRuntimeFlags.Test262 && !cli::EnableTDZ.getNumOccurrences()
+  // specified explicitly. Typed mode does not support it.
+  codeGenOpts.enableTDZ = cli::compilerRuntimeFlags.Test262 &&
+          !cli::EnableTDZ.getNumOccurrences() && !cli::Typed
       ? true
       : cli::EnableTDZ;
   codeGenOpts.dumpRegisterInterval = cli::DumpRegisterInterval;
@@ -652,6 +652,11 @@ std::shared_ptr<Context> createContext() {
 
   if (cli::TransformTS && cli::Typed) {
     llvh::errs() << "error: --transform-ts is incompatible with typed mode\n";
+    return nullptr;
+  }
+
+  if (cli::Typed && cli::EnableTDZ) {
+    llvh::errs() << "error: -Xenable-tdz is incompatible with typed mode\n";
     return nullptr;
   }
 

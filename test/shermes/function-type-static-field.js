@@ -25,8 +25,8 @@ class K {
 
 K.f = foo;
 // IR-LABEL: function main(
-// IR: [[FOO:%[0-9]+]] = CheckedTypeCastInst (:function((string|number) => number)) %{{[0-9]+}}: any, type(function((string|number) => number))
-// IR-NEXT: StoreFrameInst %{{[0-9]+}}: environment, [[FOO]]: function((string|number) => number), [%VS{{[0-9]+}}.f]: empty|function((number) => string|number)
+// IR: [[FOO:%[0-9]+]] = LoadFrameInst (:function((string|number) => number)) %{{[0-9]+}}: environment, [%VS{{[0-9]+}}.foo]: function((string|number) => number)
+// IR-NEXT: StoreFrameInst %{{[0-9]+}}: environment, [[FOO]]: function((string|number) => number), [%VS{{[0-9]+}}.f]: uninit|function((number) => string|number)
 
 print(K.f(1));
 // CHECK: 2

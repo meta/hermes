@@ -34,16 +34,16 @@ print(S.slot(1), use());
 })();
 
 // IR-LABEL: function main(
-// IR: [[F1:%[0-9]+]] = CheckedTypeCastInst (:function((number) => number)) %{{[0-9]+}}: any, type(function((number) => number))
+// IR: [[F1:%[0-9]+]] = LoadFrameInst (:function((number) => number)) %{{[0-9]+}}: environment, [%VS{{[0-9]+}}.f]: function((number) => number)
 // IR-NOT: UnionNarrowTrustedInst
-// IR: StoreFrameInst %{{[0-9]+}}: environment, [[F1]]: function((number) => number), [%VS{{[0-9]+}}.g]: any
-// IR: [[F2:%[0-9]+]] = CheckedTypeCastInst (:function((number) => number)) %{{[0-9]+}}: any, type(function((number) => number))
+// IR: StoreFrameInst %{{[0-9]+}}: environment, [[F1]]: function((number) => number), [%VS{{[0-9]+}}.g]: uninit|function((number) => any)
+// IR: [[F2:%[0-9]+]] = LoadFrameInst (:function((number) => number)) %{{[0-9]+}}: environment, [%VS{{[0-9]+}}.f]: function((number) => number)
 // IR-NOT: UnionNarrowTrustedInst
-// IR: StoreFrameInst %{{[0-9]+}}: environment, [[F2]]: function((number) => number), [%VS{{[0-9]+}}.slot]: empty|function((number) => any)
-// IR: [[F3:%[0-9]+]] = CheckedTypeCastInst (:function((number) => number)) %{{[0-9]+}}: any, type(function((number) => number))
+// IR: StoreFrameInst %{{[0-9]+}}: environment, [[F2]]: function((number) => number), [%VS{{[0-9]+}}.slot]: uninit|function((number) => any)
+// IR: [[F3:%[0-9]+]] = LoadFrameInst (:function((number) => number)) %{{[0-9]+}}: environment, [%VS{{[0-9]+}}.f]: function((number) => number)
 // IR-NOT: UnionNarrowTrustedInst
-// IR: StoreFrameInst %{{[0-9]+}}: environment, [[F3]]: function((number) => number), [%VS{{[0-9]+}}.g]: any
+// IR: StoreFrameInst %{{[0-9]+}}: environment, [[F3]]: function((number) => number), [%VS{{[0-9]+}}.g]: uninit|function((number) => any)
 // IR-LABEL: function <static_elements_initializer:S>(
-// IR: [[F4:%[0-9]+]] = CheckedTypeCastInst (:function((number) => number)) %{{[0-9]+}}: any, type(function((number) => number))
+// IR: [[F4:%[0-9]+]] = LoadFrameInst (:function((number) => number)) %{{[0-9]+}}: environment, [%VS{{[0-9]+}}.f]: function((number) => number)
 // IR-NOT: UnionNarrowTrustedInst
-// IR: StoreFrameInst %{{[0-9]+}}: environment, [[F4]]: function((number) => number), [%VS{{[0-9]+}}.slot]: empty|function((number) => any)
+// IR: StoreFrameInst %{{[0-9]+}}: environment, [[F4]]: function((number) => number), [%VS{{[0-9]+}}.slot]: uninit|function((number) => any)

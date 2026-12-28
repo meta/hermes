@@ -24,46 +24,46 @@ return function main() {
 
 // Auto-generated content below. Please do not modify manually.
 
-// CHECK:scope %VS0 [exports: any, main: any]
+// CHECK:scope %VS0 [exports: any, main: untypedFunction]
 
-// CHECK:scope %VS1 [d: any, n: any, f: any, r: any, dn: any]
+// CHECK:scope %VS1 [d: uninit|object, n: number, f: uninit|object, r: number, dn: number]
 
 // CHECK:function main(): any
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
 // CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS1: any, %0: environment
-// CHECK-NEXT:       StoreFrameInst %1: environment, undefined: undefined, [%VS1.d]: any
-// CHECK-NEXT:       StoreFrameInst %1: environment, undefined: undefined, [%VS1.n]: any
-// CHECK-NEXT:       StoreFrameInst %1: environment, undefined: undefined, [%VS1.f]: any
-// CHECK-NEXT:       StoreFrameInst %1: environment, undefined: undefined, [%VS1.r]: any
-// CHECK-NEXT:       StoreFrameInst %1: environment, undefined: undefined, [%VS1.dn]: any
+// CHECK-NEXT:       StoreFrameInst %1: environment, uninit: uninit, [%VS1.d]: uninit|object
+// CHECK-NEXT:       StoreFrameInst %1: environment, 0: uint31, [%VS1.n]: number
+// CHECK-NEXT:       StoreFrameInst %1: environment, uninit: uninit, [%VS1.f]: uninit|object
+// CHECK-NEXT:       StoreFrameInst %1: environment, 0: uint31, [%VS1.r]: number
+// CHECK-NEXT:       StoreFrameInst %1: environment, 0: uint31, [%VS1.dn]: number
 // CHECK-NEXT:  %7 = AllocObjectLiteralInst (:object) empty: any
 // CHECK-NEXT:       DefineOwnPropertyInst 1: uint31, %7: object, "a": string, true: boolean
-// CHECK-NEXT:       StoreFrameInst %1: environment, %7: object, [%VS1.d]: any
-// CHECK-NEXT:  %10 = LoadFrameInst (:any) %1: environment, [%VS1.d]: any
-// CHECK-NEXT:  %11 = CheckedTypeCastInst (:object) %10: any, type(object)
+// CHECK-NEXT:       StoreFrameInst %1: environment, %7: object, [%VS1.d]: uninit|object
+// CHECK-NEXT:  %10 = LoadFrameInst (:uninit|object) %1: environment, [%VS1.d]: uninit|object
+// CHECK-NEXT:  %11 = ThrowIfInst (:object) %10: uninit|object, type(uninit)
 // CHECK-NEXT:  %12 = LoadPropertyInst (:undefined|number) %11: object, "x": string
 // CHECK-NEXT:  %13 = CheckedTypeCastInst (:number) %12: undefined|number, type(number)
-// CHECK-NEXT:        StoreFrameInst %1: environment, %13: number, [%VS1.n]: any
-// CHECK-NEXT:  %15 = LoadFrameInst (:any) %1: environment, [%VS1.d]: any
-// CHECK-NEXT:  %16 = CheckedTypeCastInst (:object) %15: any, type(object)
+// CHECK-NEXT:        StoreFrameInst %1: environment, %13: number, [%VS1.n]: number
+// CHECK-NEXT:  %15 = LoadFrameInst (:uninit|object) %1: environment, [%VS1.d]: uninit|object
+// CHECK-NEXT:  %16 = ThrowIfInst (:object) %15: uninit|object, type(uninit)
 // CHECK-NEXT:        StorePropertyStrictInst 3: uint31, %16: object, "y": string
 // CHECK-NEXT:  %18 = AllocTypedObjectInst (:object) empty: any
 // CHECK-NEXT:  %19 = UnionNarrowTrustedInst (:exactObject()) %18: object
-// CHECK-NEXT:        StoreFrameInst %1: environment, %19: exactObject(), [%VS1.f]: any
-// CHECK-NEXT:  %21 = LoadFrameInst (:any) %1: environment, [%VS1.f]: any
-// CHECK-NEXT:  %22 = CheckedTypeCastInst (:object) %21: any, type(object)
+// CHECK-NEXT:        StoreFrameInst %1: environment, %19: exactObject(), [%VS1.f]: uninit|object
+// CHECK-NEXT:  %21 = LoadFrameInst (:uninit|object) %1: environment, [%VS1.f]: uninit|object
+// CHECK-NEXT:  %22 = ThrowIfInst (:object) %21: uninit|object, type(uninit)
 // CHECK-NEXT:  %23 = LoadPropertyInst (:undefined|function(() => number)) %22: object, "g": string
 // CHECK-NEXT:  %24 = CheckedTypeCastInst (:function(() => number)) %23: undefined|function(() => number), type(function(() => number))
 // CHECK-NEXT:  %25 = CallInst [njsf] (:number) %24: function(() => number), empty: any, false: boolean, empty: any, undefined: undefined, %22: object
-// CHECK-NEXT:        StoreFrameInst %1: environment, %25: number, [%VS1.r]: any
-// CHECK-NEXT:  %27 = LoadFrameInst (:any) %1: environment, [%VS1.d]: any
-// CHECK-NEXT:  %28 = CheckedTypeCastInst (:object) %27: any, type(object)
+// CHECK-NEXT:        StoreFrameInst %1: environment, %25: number, [%VS1.r]: number
+// CHECK-NEXT:  %27 = LoadFrameInst (:uninit|object) %1: environment, [%VS1.d]: uninit|object
+// CHECK-NEXT:  %28 = ThrowIfInst (:object) %27: uninit|object, type(uninit)
 // CHECK-NEXT:  %29 = LoadPropertyInst (:undefined|number) %28: object, "x": string
 // CHECK-NEXT:  %30 = CheckedTypeCastInst (:number) %29: undefined|number, type(number)
-// CHECK-NEXT:        StoreFrameInst %1: environment, %30: number, [%VS1.dn]: any
-// CHECK-NEXT:  %32 = LoadFrameInst (:any) %1: environment, [%VS1.d]: any
-// CHECK-NEXT:  %33 = CheckedTypeCastInst (:object) %32: any, type(object)
+// CHECK-NEXT:        StoreFrameInst %1: environment, %30: number, [%VS1.dn]: number
+// CHECK-NEXT:  %32 = LoadFrameInst (:uninit|object) %1: environment, [%VS1.d]: uninit|object
+// CHECK-NEXT:  %33 = ThrowIfInst (:object) %32: uninit|object, type(uninit)
 // CHECK-NEXT:        StorePropertyStrictInst 4: uint31, %33: object, "y": string
 // CHECK-NEXT:        ReturnInst undefined: undefined
 // CHECK-NEXT:function_end

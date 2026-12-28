@@ -41,54 +41,52 @@ print(d.b, dn === null ? 'null' : dn.b, s.b, s.next === null);
 
 // Auto-generated content below. Please do not modify manually.
 
-// CHECK:scope %VS0 [decl: any, assign: any, tail: any, d: any, s: any, dn: any]
+// CHECK:scope %VS0 [decl: function((exactObject(a: number, b: string, next: null|#1=exactObject(b: string, next: null|^1))) => #1), assign: function((exactObject(a: number, b: string, next: null|#1=exactObject(b: string, next: null|^1))) => #1), tail: uninit|exactObject(b: string, next: null|^1), d: uninit|exactObject(b: string, next: null|^1), s: uninit|exactObject(b: string, next: null|^1), dn: null|exactObject(b: string, next: null|^1)]
 
-// CHECK:scope %VS1 [o: any, a: any, r: any]
+// CHECK:scope %VS1 [o: exactObject(a: number, b: string, next: null|exactObject(b: string, next: null|^1)), a: number, r: uninit|exactObject(b: string, next: null|^1)]
 
 // CHECK:function decl(o: exactObject(a: number, b: string, next: null|exactObject(b: string, next: null|^1))): exactObject(b: string, next: null|^1) [typed]
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
 // CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS1: any, %0: environment
 // CHECK-NEXT:  %2 = LoadParamInst (:exactObject(a: number, b: string, next: null|exactObject(b: string, next: null|^1))) %o: exactObject(a: number, b: string, next: null|exactObject(b: string, next: null|^1))
-// CHECK-NEXT:       StoreFrameInst %1: environment, %2: exactObject(a: number, b: string, next: null|exactObject(b: string, next: null|^1)), [%VS1.o]: any
-// CHECK-NEXT:       StoreFrameInst %1: environment, undefined: undefined, [%VS1.a]: any
-// CHECK-NEXT:       StoreFrameInst %1: environment, undefined: undefined, [%VS1.r]: any
-// CHECK-NEXT:  %6 = LoadFrameInst (:any) %1: environment, [%VS1.o]: any
-// CHECK-NEXT:  %7 = CheckedTypeCastInst (:exactObject(a: number, b: string, next: null|exactObject(b: string, next: null|^1))) %6: any, type(exactObject(a: number, b: string, next: null|exactObject(b: string, next: null|^1)))
-// CHECK-NEXT:  %8 = PrLoadInst (:number) %7: exactObject(a: number, b: string, next: null|exactObject(b: string, next: null|^1)), 0: uint31, "a": string
-// CHECK-NEXT:       StoreFrameInst %1: environment, %8: number, [%VS1.a]: any
-// CHECK-NEXT:  %10 = PrLoadInst (:string) %7: exactObject(a: number, b: string, next: null|exactObject(b: string, next: null|^1)), 1: uint31, "b": string
-// CHECK-NEXT:  %11 = PrLoadInst (:null|exactObject(b: string, next: null|^1)) %7: exactObject(a: number, b: string, next: null|exactObject(b: string, next: null|^1)), 2: uint31, "next": string
-// CHECK-NEXT:  %12 = AllocTypedObjectInst (:object) empty: any, "b": string, %10: string, "next": string, %11: null|exactObject(b: string, next: null|^1)
-// CHECK-NEXT:  %13 = UnionNarrowTrustedInst (:exactObject(b: string, next: null|^1)) %12: object
-// CHECK-NEXT:        StoreFrameInst %1: environment, %13: exactObject(b: string, next: null|^1), [%VS1.r]: any
-// CHECK-NEXT:  %15 = LoadFrameInst (:any) %1: environment, [%VS1.r]: any
-// CHECK-NEXT:  %16 = CheckedTypeCastInst (:exactObject(b: string, next: null|^1)) %15: any, type(exactObject(b: string, next: null|^1))
-// CHECK-NEXT:        ReturnInst %16: exactObject(b: string, next: null|^1)
+// CHECK-NEXT:       StoreFrameInst %1: environment, %2: exactObject(a: number, b: string, next: null|exactObject(b: string, next: null|^1)), [%VS1.o]: exactObject(a: number, b: string, next: null|exactObject(b: string, next: null|^1))
+// CHECK-NEXT:       StoreFrameInst %1: environment, 0: uint31, [%VS1.a]: number
+// CHECK-NEXT:       StoreFrameInst %1: environment, uninit: uninit, [%VS1.r]: uninit|exactObject(b: string, next: null|^1)
+// CHECK-NEXT:  %6 = LoadFrameInst (:exactObject(a: number, b: string, next: null|exactObject(b: string, next: null|^1))) %1: environment, [%VS1.o]: exactObject(a: number, b: string, next: null|exactObject(b: string, next: null|^1))
+// CHECK-NEXT:  %7 = PrLoadInst (:number) %6: exactObject(a: number, b: string, next: null|exactObject(b: string, next: null|^1)), 0: uint31, "a": string
+// CHECK-NEXT:       StoreFrameInst %1: environment, %7: number, [%VS1.a]: number
+// CHECK-NEXT:  %9 = PrLoadInst (:string) %6: exactObject(a: number, b: string, next: null|exactObject(b: string, next: null|^1)), 1: uint31, "b": string
+// CHECK-NEXT:  %10 = PrLoadInst (:null|exactObject(b: string, next: null|^1)) %6: exactObject(a: number, b: string, next: null|exactObject(b: string, next: null|^1)), 2: uint31, "next": string
+// CHECK-NEXT:  %11 = AllocTypedObjectInst (:object) empty: any, "b": string, %9: string, "next": string, %10: null|exactObject(b: string, next: null|^1)
+// CHECK-NEXT:  %12 = UnionNarrowTrustedInst (:exactObject(b: string, next: null|^1)) %11: object
+// CHECK-NEXT:        StoreFrameInst %1: environment, %12: exactObject(b: string, next: null|^1), [%VS1.r]: uninit|exactObject(b: string, next: null|^1)
+// CHECK-NEXT:  %14 = LoadFrameInst (:uninit|exactObject(b: string, next: null|^1)) %1: environment, [%VS1.r]: uninit|exactObject(b: string, next: null|^1)
+// CHECK-NEXT:  %15 = ThrowIfInst (:exactObject(b: string, next: null|^1)) %14: uninit|exactObject(b: string, next: null|^1), type(uninit)
+// CHECK-NEXT:        ReturnInst %15: exactObject(b: string, next: null|^1)
 // CHECK-NEXT:function_end
 
-// CHECK:scope %VS2 [o: any, a: any, r: any]
+// CHECK:scope %VS2 [o: exactObject(a: number, b: string, next: null|exactObject(b: string, next: null|^1)), a: number, r: uninit|exactObject(b: string, next: null|^1)]
 
 // CHECK:function assign(o: exactObject(a: number, b: string, next: null|exactObject(b: string, next: null|^1))): exactObject(b: string, next: null|^1) [typed]
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
 // CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS2: any, %0: environment
 // CHECK-NEXT:  %2 = LoadParamInst (:exactObject(a: number, b: string, next: null|exactObject(b: string, next: null|^1))) %o: exactObject(a: number, b: string, next: null|exactObject(b: string, next: null|^1))
-// CHECK-NEXT:       StoreFrameInst %1: environment, %2: exactObject(a: number, b: string, next: null|exactObject(b: string, next: null|^1)), [%VS2.o]: any
-// CHECK-NEXT:       StoreFrameInst %1: environment, undefined: undefined, [%VS2.a]: any
-// CHECK-NEXT:       StoreFrameInst %1: environment, undefined: undefined, [%VS2.r]: any
-// CHECK-NEXT:       StoreFrameInst %1: environment, undefined: undefined, [%VS2.a]: any
-// CHECK-NEXT:       StoreFrameInst %1: environment, undefined: undefined, [%VS2.r]: any
-// CHECK-NEXT:  %8 = LoadFrameInst (:any) %1: environment, [%VS2.o]: any
-// CHECK-NEXT:  %9 = CheckedTypeCastInst (:exactObject(a: number, b: string, next: null|exactObject(b: string, next: null|^1))) %8: any, type(exactObject(a: number, b: string, next: null|exactObject(b: string, next: null|^1)))
-// CHECK-NEXT:  %10 = PrLoadInst (:number) %9: exactObject(a: number, b: string, next: null|exactObject(b: string, next: null|^1)), 0: uint31, "a": string
-// CHECK-NEXT:        StoreFrameInst %1: environment, %10: number, [%VS2.a]: any
-// CHECK-NEXT:  %12 = PrLoadInst (:string) %9: exactObject(a: number, b: string, next: null|exactObject(b: string, next: null|^1)), 1: uint31, "b": string
-// CHECK-NEXT:  %13 = PrLoadInst (:null|exactObject(b: string, next: null|^1)) %9: exactObject(a: number, b: string, next: null|exactObject(b: string, next: null|^1)), 2: uint31, "next": string
-// CHECK-NEXT:  %14 = AllocTypedObjectInst (:object) empty: any, "b": string, %12: string, "next": string, %13: null|exactObject(b: string, next: null|^1)
-// CHECK-NEXT:  %15 = UnionNarrowTrustedInst (:exactObject(b: string, next: null|^1)) %14: object
-// CHECK-NEXT:        StoreFrameInst %1: environment, %15: exactObject(b: string, next: null|^1), [%VS2.r]: any
-// CHECK-NEXT:  %17 = LoadFrameInst (:any) %1: environment, [%VS2.r]: any
-// CHECK-NEXT:  %18 = CheckedTypeCastInst (:exactObject(b: string, next: null|^1)) %17: any, type(exactObject(b: string, next: null|^1))
-// CHECK-NEXT:        ReturnInst %18: exactObject(b: string, next: null|^1)
+// CHECK-NEXT:       StoreFrameInst %1: environment, %2: exactObject(a: number, b: string, next: null|exactObject(b: string, next: null|^1)), [%VS2.o]: exactObject(a: number, b: string, next: null|exactObject(b: string, next: null|^1))
+// CHECK-NEXT:       StoreFrameInst %1: environment, 0: uint31, [%VS2.a]: number
+// CHECK-NEXT:       StoreFrameInst %1: environment, uninit: uninit, [%VS2.r]: uninit|exactObject(b: string, next: null|^1)
+// CHECK-NEXT:       StoreFrameInst %1: environment, 0: uint31, [%VS2.a]: number
+// CHECK-NEXT:       StoreFrameInst %1: environment, uninit: uninit, [%VS2.r]: uninit|exactObject(b: string, next: null|^1)
+// CHECK-NEXT:  %8 = LoadFrameInst (:exactObject(a: number, b: string, next: null|exactObject(b: string, next: null|^1))) %1: environment, [%VS2.o]: exactObject(a: number, b: string, next: null|exactObject(b: string, next: null|^1))
+// CHECK-NEXT:  %9 = PrLoadInst (:number) %8: exactObject(a: number, b: string, next: null|exactObject(b: string, next: null|^1)), 0: uint31, "a": string
+// CHECK-NEXT:        StoreFrameInst %1: environment, %9: number, [%VS2.a]: number
+// CHECK-NEXT:  %11 = PrLoadInst (:string) %8: exactObject(a: number, b: string, next: null|exactObject(b: string, next: null|^1)), 1: uint31, "b": string
+// CHECK-NEXT:  %12 = PrLoadInst (:null|exactObject(b: string, next: null|^1)) %8: exactObject(a: number, b: string, next: null|exactObject(b: string, next: null|^1)), 2: uint31, "next": string
+// CHECK-NEXT:  %13 = AllocTypedObjectInst (:object) empty: any, "b": string, %11: string, "next": string, %12: null|exactObject(b: string, next: null|^1)
+// CHECK-NEXT:  %14 = UnionNarrowTrustedInst (:exactObject(b: string, next: null|^1)) %13: object
+// CHECK-NEXT:        StoreFrameInst %1: environment, %14: exactObject(b: string, next: null|^1), [%VS2.r]: uninit|exactObject(b: string, next: null|^1)
+// CHECK-NEXT:  %16 = LoadFrameInst (:uninit|exactObject(b: string, next: null|^1)) %1: environment, [%VS2.r]: uninit|exactObject(b: string, next: null|^1)
+// CHECK-NEXT:  %17 = ThrowIfInst (:exactObject(b: string, next: null|^1)) %16: uninit|exactObject(b: string, next: null|^1), type(uninit)
+// CHECK-NEXT:        ReturnInst %17: exactObject(b: string, next: null|^1)
 // CHECK-NEXT:function_end

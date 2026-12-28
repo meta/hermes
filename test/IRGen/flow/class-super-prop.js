@@ -45,7 +45,7 @@ class B extends A {
 // CHECK-NEXT:       ReturnInst %8: any
 // CHECK-NEXT:function_end
 
-// CHECK:scope %VS1 [exports: any, A: any, B: any, ?A.prototype: classInstance(), ?B.prototype: classInstance()]
+// CHECK:scope %VS1 [exports: any, A: uninit|classConstructor(A), B: uninit|classConstructor(B), ?A.prototype: classInstance(), ?B.prototype: classInstance()]
 
 // CHECK:function ""(exports: any): any
 // CHECK-NEXT:%BB0:
@@ -53,18 +53,18 @@ class B extends A {
 // CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS1: any, %0: environment
 // CHECK-NEXT:  %2 = LoadParamInst (:any) %exports: any
 // CHECK-NEXT:       StoreFrameInst %1: environment, %2: any, [%VS1.exports]: any
-// CHECK-NEXT:       StoreFrameInst %1: environment, undefined: undefined, [%VS1.A]: any
-// CHECK-NEXT:       StoreFrameInst %1: environment, undefined: undefined, [%VS1.B]: any
+// CHECK-NEXT:       StoreFrameInst %1: environment, uninit: uninit, [%VS1.A]: uninit|classConstructor(A)
+// CHECK-NEXT:       StoreFrameInst %1: environment, uninit: uninit, [%VS1.B]: uninit|classConstructor(B)
 // CHECK-NEXT:  %6 = CreateFunctionInst (:classConstructor(A)) %1: environment, %VS1: any, %A(): functionCode((this: classInstance(A), number) => undefined)
-// CHECK-NEXT:       StoreFrameInst %1: environment, %6: classConstructor(A), [%VS1.A]: any
+// CHECK-NEXT:       StoreFrameInst %1: environment, %6: classConstructor(A), [%VS1.A]: uninit|classConstructor(A)
 // CHECK-NEXT:  %8 = AllocTypedNonEnumObjectInst (:object) null: null
 // CHECK-NEXT:  %9 = UnionNarrowTrustedInst (:classInstance()) %8: object
 // CHECK-NEXT:        StoreFrameInst %1: environment, %9: classInstance(), [%VS1.?A.prototype]: classInstance()
 // CHECK-NEXT:        StorePropertyStrictInst %9: classInstance(), %6: classConstructor(A), "prototype": string
-// CHECK-NEXT:  %12 = LoadFrameInst (:any) %1: environment, [%VS1.A]: any
-// CHECK-NEXT:  %13 = CheckedTypeCastInst (:classConstructor(A)) %12: any, type(classConstructor(A))
+// CHECK-NEXT:  %12 = LoadFrameInst (:uninit|classConstructor(A)) %1: environment, [%VS1.A]: uninit|classConstructor(A)
+// CHECK-NEXT:  %13 = ThrowIfInst (:classConstructor(A)) %12: uninit|classConstructor(A), type(uninit)
 // CHECK-NEXT:  %14 = CreateFunctionInst (:classConstructor(B)) %1: environment, %VS1: any, %B(): functionCode((this: classInstance(B), number) => undefined)
-// CHECK-NEXT:        StoreFrameInst %1: environment, %14: classConstructor(B), [%VS1.B]: any
+// CHECK-NEXT:        StoreFrameInst %1: environment, %14: classConstructor(B), [%VS1.B]: uninit|classConstructor(B)
 // CHECK-NEXT:  %16 = LoadFrameInst (:classInstance()) %1: environment, [%VS1.?A.prototype]: classInstance()
 // CHECK-NEXT:  %17 = UnionNarrowTrustedInst (:object) %16: classInstance()
 // CHECK-NEXT:  %18 = CreateFunctionInst (:function((this: classInstance(B)) => number)) %1: environment, %VS1: any, %f(): functionCode((this: classInstance(B)) => number)
@@ -75,7 +75,7 @@ class B extends A {
 // CHECK-NEXT:        ReturnInst undefined: undefined
 // CHECK-NEXT:function_end
 
-// CHECK:scope %VS2 [x: any]
+// CHECK:scope %VS2 [x: number]
 
 // CHECK:base constructor A(x: number): undefined [typed]
 // CHECK-NEXT:%BB0:
@@ -83,14 +83,13 @@ class B extends A {
 // CHECK-NEXT:  %1 = GetParentScopeInst (:environment) %VS1: any, %parentScope: environment
 // CHECK-NEXT:  %2 = CreateScopeInst (:environment) %VS2: any, %1: environment
 // CHECK-NEXT:  %3 = LoadParamInst (:number) %x: number
-// CHECK-NEXT:       StoreFrameInst %2: environment, %3: number, [%VS2.x]: any
-// CHECK-NEXT:  %5 = LoadFrameInst (:any) %2: environment, [%VS2.x]: any
-// CHECK-NEXT:  %6 = CheckedTypeCastInst (:number) %5: any, type(number)
-// CHECK-NEXT:       PrStoreInst %6: number, %0: classInstance(A), 0: uint31, "x": string, true: boolean
+// CHECK-NEXT:       StoreFrameInst %2: environment, %3: number, [%VS2.x]: number
+// CHECK-NEXT:  %5 = LoadFrameInst (:number) %2: environment, [%VS2.x]: number
+// CHECK-NEXT:       PrStoreInst %5: number, %0: classInstance(A), 0: uint31, "x": string, true: boolean
 // CHECK-NEXT:       ReturnInst undefined: undefined
 // CHECK-NEXT:function_end
 
-// CHECK:scope %VS3 [x: any]
+// CHECK:scope %VS3 [x: number]
 
 // CHECK:derived constructor B(x: number): undefined [typed]
 // CHECK-NEXT:%BB0:
@@ -98,13 +97,12 @@ class B extends A {
 // CHECK-NEXT:  %1 = GetParentScopeInst (:environment) %VS1: any, %parentScope: environment
 // CHECK-NEXT:  %2 = CreateScopeInst (:environment) %VS3: any, %1: environment
 // CHECK-NEXT:  %3 = LoadParamInst (:number) %x: number
-// CHECK-NEXT:       StoreFrameInst %2: environment, %3: number, [%VS3.x]: any
-// CHECK-NEXT:  %5 = LoadFrameInst (:any) %1: environment, [%VS1.A]: any
-// CHECK-NEXT:  %6 = CheckedTypeCastInst (:classConstructor(A)) %5: any, type(classConstructor(A))
+// CHECK-NEXT:       StoreFrameInst %2: environment, %3: number, [%VS3.x]: number
+// CHECK-NEXT:  %5 = LoadFrameInst (:uninit|classConstructor(A)) %1: environment, [%VS1.A]: uninit|classConstructor(A)
+// CHECK-NEXT:  %6 = ThrowIfInst (:classConstructor(A)) %5: uninit|classConstructor(A), type(uninit)
 // CHECK-NEXT:  %7 = GetNewTargetInst (:object) %new.target: object
-// CHECK-NEXT:  %8 = LoadFrameInst (:any) %2: environment, [%VS3.x]: any
-// CHECK-NEXT:  %9 = CheckedTypeCastInst (:number) %8: any, type(number)
-// CHECK-NEXT:  %10 = CallInst [njsf] (:undefined) %6: classConstructor(A), empty: any, false: boolean, empty: any, %7: object, %0: classInstance(B), %9: number
+// CHECK-NEXT:  %8 = LoadFrameInst (:number) %2: environment, [%VS3.x]: number
+// CHECK-NEXT:  %9 = CallInst [njsf] (:undefined) %6: classConstructor(A), empty: any, false: boolean, empty: any, %7: object, %0: classInstance(B), %8: number
 // CHECK-NEXT:        ReturnInst undefined: undefined
 // CHECK-NEXT:function_end
 

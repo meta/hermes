@@ -247,21 +247,20 @@ void ESTreeIRGen::genVariableDeclarator(
   IRBuilder::ScopedLocationChange slc(Builder, declarator->getDebugLoc());
   Builder.getFunction()->incrementStatementCount();
 
-  auto lref = createLRef(declarator->_id, true);
   if (declarator->_init) {
+    auto lref = createLRef(declarator->_id, true);
     Identifier nameHint{};
     if (llvh::isa<ESTree::IdentifierNode>(declarator->_id))
       nameHint = getNameFieldFromID(declarator->_id);
     lref.emitStore(genExpression(declarator->_init, nameHint));
   } else if (kind == kw_.identLet) {
-    // "let" declarations without an initializer must be set to undefined.
-    // This is the placeholder so it isn't narrowed.
-    // NOTE: This narrow flag is a hack because the typed Variable isn't
-    // always properly typed in IR yet.
-    lref.emitStore(
-        Builder.getLiteralUndefined(),
-        /* srcFlowType */ nullptr,
-        /* narrow */ false);
+    // "let" declarations without an initializer reset the variable to its
+    // initial value, which is undefined if it has no declared type.
+    auto *id = llvh::cast<ESTree::IdentifierNode>(declarator->_id);
+    emitStore(
+        getVariableStorage(getIDDecl(id), /* tdz */ false).initValue,
+        resolveIdentifier(id),
+        /* declInit */ true);
   }
 }
 
@@ -508,8 +507,7 @@ void ESTreeIRGen::genForLoop(ESTree::ForStatementNode *loop) {
       // Make sure the outer var is initialized.
       Builder.createStoreFrameInst(
           outerScope,
-          outerVar->getObeysTDZ() ? (Value *)Builder.getLiteralEmpty()
-                                  : Builder.getLiteralUndefined(),
+          getVariableStorage(decl, outerVar->getObeysTDZ()).initValue,
           outerVar);
       vars.emplace_back(decl, outerVar, innerVar);
 
@@ -860,8 +858,9 @@ void ESTreeIRGen::genForInStatement(ESTree::ForInStatementNode *ForInStmt) {
   // Create a scope for the body if needed.
   if (createInnerScopes) {
     makeNewScope(curFunction()->curScope()->getVariableScope(), outerScope);
-    initIterationVariables(ForInStmt->_left, ForInStmt->getScope());
   }
+  initIterationVariables(
+      ForInStmt->_left, ForInStmt->getScope(), createInnerScopes);
 
   // The left hand side of For-In statements can be any lhs expression
   // ("PutValue"). Example:
@@ -884,7 +883,12 @@ void ESTreeIRGen::genForInStatement(ESTree::ForInStatementNode *ForInStmt) {
 
 void ESTreeIRGen::initIterationVariables(
     ESTree::Node *left,
-    sema::LexicalScope *scope) {
+    sema::LexicalScope *scope,
+    bool isNewScope) {
+  // Without block scoping, all iterations share the variables, and closures
+  // from earlier iterations can still use them.
+  if (!Mod->getContext().getEnableES6BlockScoping())
+    return;
   // Only the expressions in a pattern run before the assignment.
   auto *VD = llvh::dyn_cast<ESTree::VariableDeclarationNode>(left);
   if (!VD || !scope ||
@@ -894,11 +898,15 @@ void ESTreeIRGen::initIterationVariables(
     return;
   for (sema::Decl *decl : scope->decls) {
     auto *var = llvh::cast<Variable>(getDeclData(decl));
-    Builder.createStoreFrameInst(
-        curFunction()->curScope(),
-        var->getObeysTDZ() ? (Value *)Builder.getLiteralEmpty()
-                           : (Value *)Builder.getLiteralUndefined(),
-        var);
+    // Untyped code only needs this if the scope is new. Otherwise no closure
+    // can read the variable early. With TDZ, emitLoad() knows that all other
+    // early reads fail. Without it, they find the value of the previous
+    // iteration, as they do without block scoping.
+    if (flowContext_.findDeclType(decl) || isNewScope)
+      Builder.createStoreFrameInst(
+          curFunction()->curScope(),
+          getVariableStorage(decl, var->getObeysTDZ()).initValue,
+          var);
   }
 }
 
@@ -952,8 +960,9 @@ void ESTreeIRGen::genForOfStatement(ESTree::ForOfStatementNode *forOfStmt) {
   // Create a scope for the body if needed.
   if (createInnerScopes) {
     makeNewScope(curFunction()->curScope()->getVariableScope(), outerScope);
-    initIterationVariables(forOfStmt->_left, forOfStmt->getScope());
   }
+  initIterationVariables(
+      forOfStmt->_left, forOfStmt->getScope(), createInnerScopes);
 
   emitTryCatchScaffolding(
       getNextBlock,
@@ -1059,8 +1068,9 @@ void ESTreeIRGen::genAsyncForOfStatement(
     auto *innerScope = Builder.createCreateScopeInst(
         curFunction()->curScope()->getVariableScope(), outerScope);
     curFunction()->setCurScope(innerScope);
-    initIterationVariables(forOfStmt->_left, forOfStmt->getScope());
   }
+  initIterationVariables(
+      forOfStmt->_left, forOfStmt->getScope(), createInnerScopes);
 
   auto *nextValue = emitIteratorValueSlow(nextResult);
 
@@ -1167,8 +1177,9 @@ void ESTreeIRGen::genForOfFastArrayStatement(
   // Create a scope for the body if needed.
   if (createInnerScopes) {
     makeNewScope(curFunction()->curScope()->getVariableScope(), outerScope);
-    initIterationVariables(forOfStmt->_left, forOfStmt->getScope());
   }
+  initIterationVariables(
+      forOfStmt->_left, forOfStmt->getScope(), createInnerScopes);
 
   // Load the element from the array.
   flow::Type *elemType = flowContext_.getArrayElementType(arrayType);

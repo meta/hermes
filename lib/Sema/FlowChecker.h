@@ -595,6 +595,12 @@ class FlowChecker : public ESTree::RecursionDepthTracker<FlowChecker> {
       ESTree::Node *body,
       ESTree::NodeList &params);
 
+  /// With parameter expressions, a `var` in the body that has the name of a
+  /// parameter is a separate variable that starts with the value of the
+  /// parameter. Report an error if the types do not allow that, as for an
+  /// initializer.
+  void checkVarsCopiedFromParams(sema::FunctionInfo *semInfo);
+
   /// Check that the implicit return at the end of the function is valid if it
   /// may be reached. Report an error if it isn't valid.
   void checkImplicitReturnType(ESTree::FunctionLikeNode *node);

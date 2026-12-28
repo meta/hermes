@@ -8,8 +8,7 @@
 // RUN: %hermesc -typed -Xcustom-opt=simplestackpromotion,mem2reg,typeinference,instsimplify,functionanalysis,inlining -Xdump-functions=frame,phi,unary,binary,compare,addString,parent,other,returned -dump-ir %s | %FileCheck --match-full-lines %s
 // RUN: %hermesc -typed -Xcustom-opt=typeinference,functionanalysis,simplestackpromotion,inlining -Xdump-functions=stack -dump-ir %s | %FileCheck --match-full-lines --check-prefix=STACK %s
 // RUN: %hermesc -typed -Xcustom-opt=simplestackpromotion,mem2reg,functionanalysis,typeinference,instsimplify,inlining -Xdump-functions=result -dump-ir %s | %FileCheck --match-full-lines --check-prefix=RESULT %s
-// RUN: %hermesc -typed -O -Xdump-functions=phiLater,knownResult,ifNumber -dump-ir %s | %FileCheck --match-full-lines --check-prefix=OPT %s
-// RUN: %hermesc -typed -Xenable-tdz -O -Xdump-functions=throwIf -dump-ir %s | %FileCheck --match-full-lines --check-prefix=TDZ %s
+// RUN: %hermesc -typed -O -Xdump-functions=phiLater,throwIf,knownResult,ifNumber -dump-ir %s | %FileCheck --match-full-lines --check-prefix=OPT %s
 
 // A call through a variable of type any passes a value of type any to a typed
 // parameter, and gets it back if the function returns the parameter. When such
@@ -61,21 +60,6 @@ function phiLater(v: any, c: any): any {
 // OPT:  [[PHI:%[0-9]+]] = PhiInst (:number) [[X]]: number, {{.*}}
 // OPT-NEXT:  %{{[0-9]+}} = FMultiplyInst (:number) [[PHI]]: number, 2: {{.*}}
 // OPT:function_end
-
-// The check of y is removed after inlining, so that the multiplication uses the
-// argument.
-function throwIf(v: any): any {
-  const f = (x: number): number => {
-    let y: number = x;
-    return ((): number => y * 2)();
-  };
-  const apply: any = (g: any): any => g(v);
-  return apply(f);
-}
-// TDZ-LABEL:function throwIf(v: any): number{{.*}}
-// TDZ:  [[X:%[0-9]+]] = UnionNarrowTrustedInst (:number) %{{[0-9]+}}: any
-// TDZ-NEXT:  %{{[0-9]+}} = FMultiplyInst (:number) [[X]]: number, 2: {{.*}}
-// TDZ:function_end
 
 function unary(v: any): any {
   const f: any = (x: number): number => -x;
@@ -132,6 +116,21 @@ function parent(v: any): any {
 // CHECK-NEXT:  %{{[0-9]+}} = TypedLoadParentInst ({{.*}}) [[X]]: classInstance(A)
 // CHECK:function_end
 
+// The check that y has a value is removed after inlining, so that the load of
+// the parent uses the argument.
+function throwIf(v: any): any {
+  const f = (x: A): number => {
+    let y: A = x;
+    return ((): number => y.m())();
+  };
+  const apply: any = (g: any): any => g(v);
+  return apply(f);
+}
+// OPT-LABEL:function throwIf(v: any): {{.*}}
+// OPT:  [[X:%[0-9]+]] = UnionNarrowTrustedInst (:classInstance(A)) %{{[0-9]+}}: any
+// OPT-NEXT:  %{{[0-9]+}} = TypedLoadParentInst ({{.*}}) [[X]]: classInstance(A)
+// OPT:function_end
+
 function result(v: any): any {
   const f: any = (x: number, c: any): number => {
     if (c) return x;
@@ -149,7 +148,8 @@ function result(v: any): any {
 function knownResult(v: any): any {
   const f: any = (x: number): number => {
     'noinline';
-    return x;
+    const y: any = x;
+    return y;
   };
   return f(v) * 2;
 }

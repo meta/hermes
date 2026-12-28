@@ -428,14 +428,7 @@ class LReference {
   ///   Flow accepts only with a checked cast gets the cast. Null when Flow
   ///   already cast the value, or when its IR type is `any`, which the
   ///   narrow casts anyway.
-  /// \param narrow whether to narrow \p value to a variable target's declared
-  ///   Flow type. Member targets are always narrowed. Pass false only for
-  ///   values that aren't user-provided, like the `undefined` placeholder of
-  ///   TDZ, which lives outside the Flow-checked type.
-  void emitStore(
-      Value *value,
-      flow::Type *srcFlowType = nullptr,
-      bool narrow = true);
+  void emitStore(Value *value, flow::Type *srcFlowType = nullptr);
 
   /// \return the AST node associated with this LReference.
   ESTree::Node *getNode() const {
@@ -830,12 +823,17 @@ class ESTreeIRGen {
       flow::Type *arrayType);
   void genAsyncForOfStatement(ESTree::ForOfStatementNode *forOfStmt);
 
-  /// Initialize the variables of a for-in or for-of loop to "empty", or to
-  /// undefined without TDZ, at the start of an iteration that has a new scope,
-  /// if the program can read them before the loop assigns them.
+  /// Initialize the variables of a for-in or for-of loop at the start of an
+  /// iteration to the same values as emitScopeDeclarations(), if the program
+  /// can read them before the loop assigns them.
   /// \param left the left side of the loop.
   /// \param scope the scope that declares the variables, or null.
-  void initIterationVariables(ESTree::Node *left, sema::LexicalScope *scope);
+  /// \param isNewScope whether the current scope was created for this
+  ///   iteration, because a closure in the loop can capture the variables.
+  void initIterationVariables(
+      ESTree::Node *left,
+      sema::LexicalScope *scope,
+      bool isNewScope);
 
   void genWhileLoop(ESTree::WhileStatementNode *loop);
   void genDoWhileLoop(ESTree::DoWhileStatementNode *loop);
@@ -1068,14 +1066,33 @@ class ESTreeIRGen {
       bool propertiesEnumerable,
       bool ofClassExpression = false);
 
+  /// \return whether a variable of type \p type that is not assigned yet has a
+  ///   value.
+  bool hasDefaultInitValue(flow::Type *type);
+
   /// Return the default init value for the specified type.
   Value *getDefaultInitValue(flow::Type *type);
 
-  /// \return the initial value for a class member Variable of \p type, and
-  ///   the IR type the Variable must have. Types with no representable literal
-  ///   default start out empty and are checked on load, so their Variable type
-  ///   is widened with empty.
-  std::pair<Value *, Type> getClassMemberVarInit(flow::Type *type);
+  /// The IR type of a Variable and the value that it starts with.
+  struct VariableStorage {
+    Value *initValue;
+    Type type;
+  };
+
+  /// \return how a Variable of the Flow type \p type is stored. It starts with
+  ///   the default value of its type, like a field. If there is none, which is
+  ///   the case for object types and symbol, it starts uninitialized, and
+  ///   emitLoad() checks it.
+  VariableStorage getTypedStorage(flow::Type *type);
+
+  /// \return how the Variable of \p decl is stored. In typed mode this follows
+  ///   from its declared type. Otherwise it is an 'any' that starts as
+  ///   undefined, or as empty if \p tdz is set. There is no TDZ in typed mode.
+  VariableStorage getVariableStorage(sema::Decl *decl, bool tdz);
+
+  /// \return the type of the Variable of \p decl if it is always stored to
+  ///   before anything can read it, like a function declaration.
+  Type getAssignedVariableType(sema::Decl *decl);
 
   /// Store \p init into the Variable backing class member \p decl, creating it
   /// in the current scope with name \p name and type \p type if needed.
@@ -1124,6 +1141,14 @@ class ESTreeIRGen {
       flow::Type *flowType,
       ESTree::Node *loc,
       flow::Type *srcFlowType = nullptr);
+
+  /// The same for a value that has no AST node of its own.
+  Value *narrowToFlowType(
+      Value *value,
+      flow::Type *flowType,
+      SMRange errorRange,
+      SMLoc debugLoc,
+      flow::Type *srcFlowType);
 
   /// Optionally emit a checked cast if the IR value type does not match the
   /// Flow type of the specified expression.
@@ -1432,10 +1457,6 @@ class ESTreeIRGen {
   StaticAccessor findStaticAccessor(
       ESTree::MemberExpressionNode *mem,
       flow::ClassConstructorType *consType);
-
-  /// Load the value of the class member backed by \p decl's Variable,
-  /// checking it if the Variable's type admits empty.
-  Value *emitLoadClassMemberVar(sema::Decl *decl);
 
   /// \return the home object of \p classInfo, loaded from the Variable that
   ///   genClassDeclaration stored it in.
@@ -1861,12 +1882,6 @@ class ESTreeIRGen {
   /// \pre all undeclared declarations are at the end of the scope's list.
   void emitLazyGlobalDeclarations(sema::LexicalScope *globalScope);
 
-  /// Emit the function declaration for a hoisted function.
-  /// Eliminate dead stores of undefined when necessary.
-  void emitHoistedFunctionDeclaration(
-      sema::LexicalScope *scope,
-      ESTree::FunctionDeclarationNode *funcDecl);
-
   /// Emit the loading and initialization of parameters in the function
   /// prologue.
   void emitParameters(ESTree::FunctionLikeNode *funcNode);
@@ -2214,12 +2229,14 @@ class ESTreeIRGen {
       ESTree::Node *init,
       Identifier nameHint);
 
-  /// Emit an instruction to load a value from a specified location.
+  /// Emit an instruction to load a value from a specified location. If it is a
+  /// variable that can be "empty" or "uninit", also emit a check that throws in
+  /// that case.
   /// \param from location to load from, either a Variable or
   ///     GlobalObjectProperty.
   /// \param inhibitThrow  if true, do not throw when loading from missing
   ///     global properties.
-  /// \return the instruction performing the load.
+  /// \return the loaded value.
   Instruction *emitLoad(Value *from, bool inhibitThrow);
 
   /// Emit IR to store a value into the specified location.
