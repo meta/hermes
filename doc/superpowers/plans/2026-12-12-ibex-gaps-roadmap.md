@@ -157,13 +157,14 @@ argues from its issue and must re-read the code it cites.
 | 19 | required-literal prefilter in lib/Regex (done) | 4981 | measured: Octane RegExp +62% interp, +76% JIT; group-A micro -96% instrs |
 | 20 | large built-in objects built with one hidden class (done) | 495c | measured: boot -15.7% instrs (HV64), boot heap -65.8 KB, 942 -> 448 hidden classes |
 | 21 | direct property adds for built-ins under construction (done) | 495c | measured: boot -10.6% instrs (HV64), -10.1% (HV32) |
+| 22 | card boundary table filled in runs (done) | 495c | measured: boot -136k instrs (-9.8% HV64, -9.1% HV32); splay -0.18%, earley-boyer -0.05% instrs |
 
 Task 19 is the largest Octane RegExp item (86% of the gap to Ibex) and
 independent of the others; with Task 16 it covers groups A-C of dz
 01a26bb9-4981's per-statement table. Tasks 14-19 change runtime code
 that native code reaches through
 the same functions, so their native part is a `%shermes -exec` run of
-their tests. Tasks 0-4, 7, 10, 14, 17, 18 and 19 are done (measurements on the tracker and on dz 48d9, 48ff and 4935); 10's register-allocator changes
+their tests. Tasks 0-4, 7, 10, 14 and 17-22 are done (measurements on the tracker and on dz 48d9, 48ff and 4935); 10's register-allocator changes
 were also ported to SH upstream (9bd48fc8c, ff61baab9). Tasks 2-4 are independent and small. Task 6
 builds on Task 5's side structure. Task 9's compiler step waits for its
 runtime step. Tasks 12, 13 and 19 each change the bytecode format (Task
@@ -1224,6 +1225,54 @@ calls in `initGlobalObject`, 17 in
 16 for the `Math` and `Number` constants, and the rest in ones and
 twos. No Intl build was run (Linux cannot configure it); its counts
 were checked by reading.
+
+### Task 22: Card boundary table filled in runs (done)
+
+Done by "Hades: fill the card boundary table in runs".
+Plan: doc/superpowers/plans/2026-12-25-card-boundary-run-fill.md.
+
+`CardBoundaryTable::updateBoundaries` wrote one table entry per
+512-byte card that a cell covers, one entry per loop iteration, at
+about 17 instructions each. Its only caller outside the unit test is
+`FixedSizeHeapSegment::setCellHead`, which Hades calls for the cells
+and free-list cells it creates in the old generation's fixed-size
+segments (jumbo segments have no table). After the first card the
+entries are runs of equal values (one entry with exponent 0, two with
+exponent 1, four with exponent 2, and so on), and each run is now
+filled with `memset`. The table's contents and the function's contract
+do not change; a unit test pins every entry. Cells that cross one
+boundary write one entry and call nothing, as before.
+
+Where the cost was (Release HV64, x86-64, 2026-12-25): the rest of each
+new old-generation segment goes on the free list as one cell of about
+4 MB (`OldGen::addSegment`), so one call wrote 8030 entries. For the
+first segment that was 9.7% of the instructions of creating a runtime.
+In running programs the sweeper's coalescing produces the other large
+cells: on splay 25,956 of 1,285,297 calls were for cells of 16 cards or
+more, and 1,241,920 were for cells under 512 bytes.
+
+Measured (Release, x86-64):
+
+- Runtime creation, per runtime in a loop of 2000, medians of 6: HV64
+  1.385M -> 1.249M user instructions (-136k, -9.8%) and 594k -> 564k
+  cycles (-5.0%, ranges disjoint); HV32 1.500M -> 1.364M (-136k, -9.1%)
+  and 612k -> 577k cycles (-5.7%). Task-clock per runtime: HV32 284 ->
+  278 us (ranges disjoint), HV64 281 -> 276 us (ranges overlap).
+- Running programs, fixed work, interpreter, medians of 5:
+  earley-boyer 377.158G -> 376.955G instructions (-0.054%, each range
+  0.005% wide); splay 51.486G -> 51.391G (-0.18%) and relay-feed-long
+  55.891G -> 55.831G (-0.11%), both with overlapping ranges. None rose.
+- The share of instruction samples overstated the gain. Before the
+  change `updateBoundaries` had 0.53% of the samples on splay (0.26% on
+  relay-feed-long, 0.12% on earley-boyer, at most 0.13% on the rest of
+  Octane and React). After it the function has 0.42% on splay and
+  `memset` went from 0.02% to 0.09%: most of the samples are on the
+  calls for cells that cross one boundary, which this change leaves as
+  they were.
+- Octane and React, 9 rounds: geomean 1.001 interpreter, 1.003 JIT;
+  every benchmark between 0.989 and 1.026 with overlapping ranges.
+
+Native backend and JIT: no part; neither names the table.
 
 Next for start-up: the GC mutex held for all of runtime creation, which
 Task 17 dropped.

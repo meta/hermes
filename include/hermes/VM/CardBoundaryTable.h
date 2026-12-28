@@ -94,7 +94,9 @@ class CardBoundaryTable {
   /// \post for all card indices I s.t. start <= indexToAddress(I) < end,
   ///   firstObjForCard(I) == start
   ///
-  /// \post *boundary == nextBoundary(end)
+  /// \post *boundary is the first card boundary at or after \p end. This
+  ///   is nextBoundary(end), unless \p end is the end of the segment,
+  ///   where its index is one past the table and its address is \p end.
   void updateBoundaries(Boundary *boundary, const char *start, const char *end);
 
   /// Returns the start address of the first object that extends onto the card
@@ -159,7 +161,6 @@ class CardBoundaryTable {
     return res;
   }
 
- private:
   /// Computing the lowLim and hiLim of the segment owning \p addr.
   static char *storageStart(const void *addr) {
     return reinterpret_cast<char *>(

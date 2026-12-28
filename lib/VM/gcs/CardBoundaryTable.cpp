@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <cassert>
 #include <cstdint>
+#include <cstring>
 #include <functional>
 
 namespace hermes {
@@ -45,26 +46,32 @@ void CardBoundaryTable::updateBoundaries(
       (boundary->address() - start) >> LogHeapAlign;
   boundary->bump();
 
-  // Now we must fill in the remainder of the card boundaries crossed by the
-  // allocation.  We use a logarithmic scheme, so we fill in one card
-  // with -1, 2 with -2, etc., where each negative value k indicates
-  // that we should go backwards by 2^(-k - 1) cards, and consult the
-  // table there.
+  // The cards after the first use a logarithmic scheme: one card gets
+  // -1, two get -2, four get -3, etc., where each negative value k
+  // indicates that we should go backwards by 2^(-k - 1) cards, and
+  // consult the table there. Most cells are smaller than a card and end
+  // here.
+  if (boundary->address() >= end)
+    return;
+  // The number of cards that start in [boundary->address(), end).
+  size_t remaining =
+      (end - boundary->address() + kCardSize - 1) >> kLogCardSize;
+  size_t index = boundary->index();
+  *boundary =
+      Boundary(index + remaining, boundary->address() + remaining * kCardSize);
+  // Fill run by run: a free cell that covers most of a segment has
+  // thousands of entries in about a dozen runs. 7 bits of exponent
+  // handle any object size, so the int8_t cannot overflow.
   int8_t currentExp = 0;
-  unsigned currentIndexDelta = 1;
-  unsigned numWithCurrentExp = 0;
-  while (boundary->address() < end) {
-    boundaries_[boundary->index()] = encodeExp(currentExp);
-    numWithCurrentExp++;
-    if (numWithCurrentExp == currentIndexDelta) {
-      numWithCurrentExp = 0;
-      currentExp++;
-      currentIndexDelta *= 2;
-      // Note that 7 bits handles object sizes up to 2^128, so we
-      // don't have to worry about overflow of the int8_t.
-    }
-    boundary->bump();
-  }
+  size_t runLength = 1;
+  do {
+    size_t n = std::min(runLength, remaining);
+    std::memset(boundaries_ + index, encodeExp(currentExp), n);
+    index += n;
+    remaining -= n;
+    ++currentExp;
+    runLength *= 2;
+  } while (remaining != 0);
 }
 
 GCCell *CardBoundaryTable::firstObjForCard(
