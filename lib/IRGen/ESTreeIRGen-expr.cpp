@@ -2400,6 +2400,11 @@ Value *ESTreeIRGen::genObjectExpr(ESTree::ObjectExpressionNode *Expr) {
             Function::DefinitionKind::ES6Method,
             /* homeObject */ capturedObj,
             /* parentNode */ prop);
+      } else if (auto *ce =
+                     llvh::dyn_cast<ESTree::ClassExpressionNode>(prop->_value);
+                 ce && !ce->_id) {
+        value = genComputedNameClassExpression(ce, propKey);
+        needsSetFunctionName = false;
       } else {
         value = genExpression(prop->_value, Identifier{});
       }

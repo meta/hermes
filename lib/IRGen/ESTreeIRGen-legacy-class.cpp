@@ -324,10 +324,22 @@ void ESTreeIRGen::emitPrivateStore(
 
 Value *ESTreeIRGen::genLegacyClassExpression(
     ESTree::ClassExpressionNode *node,
-    Identifier nameHint) {
+    Identifier nameHint,
+    Value *computedName) {
   // This is the possibly empty scope containing the class expression name.
   emitScopeDeclarations(node->getScope());
-  return genLegacyClassLike(node, nameHint);
+  return genLegacyClassLike(node, nameHint, computedName);
+}
+
+Value *ESTreeIRGen::genComputedNameClassExpression(
+    ESTree::ClassExpressionNode *node,
+    Value *computedName) {
+  Value *cls;
+  {
+    IRBuilder::ScopedLocationChange slc(Builder, node->getDebugLoc());
+    cls = genLegacyClassExpression(node, Identifier{}, computedName);
+  }
+  return enforceExprType(cls, node);
 }
 
 void ESTreeIRGen::genLegacyClassDeclaration(
@@ -346,7 +358,8 @@ void ESTreeIRGen::genLegacyClassDeclaration(
 
 CreateClassInst *ESTreeIRGen::genLegacyClassLike(
     ESTree::ClassLikeNode *classNode,
-    Identifier nameHint) {
+    Identifier nameHint,
+    Value *computedName) {
   ESTree::IdentifierNode *id = getClassID(classNode);
   Identifier className = id ? Identifier::getFromPointer(id->_name)
       : nameHint.isValid()  ? nameHint
@@ -462,6 +475,13 @@ CreateClassInst *ESTreeIRGen::genLegacyClassLike(
   CreateClassInst *createClass = Builder.createCreateClassInst(
       curScope, constructorCode, superCls, clsPrototypeOutput);
   auto *clsPrototype = Builder.createLoadStackInst(clsPrototypeOutput);
+
+  if (computedName) {
+    assert(!id && "computedName should only be set for anonymous classes");
+    genBuiltinCall(
+        BuiltinMethod::HermesBuiltin_setFunctionName,
+        {createClass, computedName, Builder.getLiteralNumber(0)});
+  }
 
   /// Add a method to a given object \p O. In practice, O should either be the
   /// class itself or the class prototype.
@@ -1050,8 +1070,17 @@ NormalFunction *ESTreeIRGen::genStaticElementsInitFunction(
           propKey =
               Builder.getLiteralString(propertyKeyAsString(buffer, prop->_key));
         }
-        Value *propValue = prop->_value ? genExpression(prop->_value, nameHint)
-                                        : Builder.getLiteralUndefined();
+        Value *propValue;
+        if (!prop->_value) {
+          propValue = Builder.getLiteralUndefined();
+        } else if (auto *ce = llvh::dyn_cast<ESTree::ClassExpressionNode>(
+                       prop->_value);
+                   prop->_computed && ce && !ce->_id) {
+          propValue = genComputedNameClassExpression(ce, propKey);
+          needsSetFunctionName = false;
+        } else {
+          propValue = genExpression(prop->_value, nameHint);
+        }
         if (needsSetFunctionName) {
           genBuiltinCall(
               BuiltinMethod::HermesBuiltin_setFunctionName,
@@ -1270,8 +1299,17 @@ NormalFunction *ESTreeIRGen::genLegacyInstanceElementsInit(
           propKey =
               Builder.getLiteralString(propertyKeyAsString(buffer, prop->_key));
         }
-        Value *propValue = prop->_value ? genExpression(prop->_value, nameHint)
-                                        : Builder.getLiteralUndefined();
+        Value *propValue;
+        if (!prop->_value) {
+          propValue = Builder.getLiteralUndefined();
+        } else if (auto *ce = llvh::dyn_cast<ESTree::ClassExpressionNode>(
+                       prop->_value);
+                   prop->_computed && ce && !ce->_id) {
+          propValue = genComputedNameClassExpression(ce, propKey);
+          needsSetFunctionName = false;
+        } else {
+          propValue = genExpression(prop->_value, nameHint);
+        }
         if (needsSetFunctionName) {
           genBuiltinCall(
               BuiltinMethod::HermesBuiltin_setFunctionName,

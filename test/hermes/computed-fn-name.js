@@ -98,3 +98,41 @@ print(C3[sym].name);
 // CHECK-NEXT: [desc]
 print(C3["strStaticNamedFunc"].name);
 // CHECK-NEXT: myFunc
+
+// Anonymous class expressions with computed keys must be named before static
+// elements run so own `static name` definitions are not overwritten.
+var objClass = {
+  [k("a b")]: class { static name = "own"; },
+  [k("m b")]: class { static name() {} },
+  [k("g b")]: class { static get name() { return "getter"; } },
+  [sym]: class { static name = "symOwn"; },
+  [k("anon")]: class {},
+};
+print(objClass["a b"].name);
+// CHECK-NEXT: own
+print(typeof objClass["m b"].name);
+// CHECK-NEXT: function
+print(objClass["g b"].name);
+// CHECK-NEXT: getter
+print(objClass[sym].name);
+// CHECK-NEXT: symOwn
+print(objClass["anon"].name);
+// CHECK-NEXT: anon
+
+var seenInStaticBlock;
+var objClassBlock = {
+  [k("blk")]: class {
+    static { seenInStaticBlock = this.name; }
+  },
+};
+print(seenInStaticBlock, objClassBlock["blk"].name);
+// CHECK-NEXT: blk blk
+
+class C4 {
+  static [k("sf")] = class { static name = "ownStatic"; };
+  [k("if")] = class { static name = "ownInst"; };
+}
+print(C4["sf"].name);
+// CHECK-NEXT: ownStatic
+print((new C4())["if"].name);
+// CHECK-NEXT: ownInst
