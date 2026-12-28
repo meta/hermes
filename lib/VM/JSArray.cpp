@@ -426,7 +426,10 @@ ExecutionStatus ArrayImpl::setStorageEndIndex(
     NoAllocScope scope{runtime};
 
     if (newLength <= beginIndex) {
-      // the new length is prior to beginIndex, clearing the storage.
+      // the new length is prior to beginIndex, clearing the storage. The empty
+      // range must not end after the new length, or cutting off more elements
+      // would allocate a storage up to that index.
+      selfHandle->beginIndex_ = 0;
       selfHandle->elemCount_ = 0;
       // Remove the storage. If this array grows again it can be re-allocated.
       self->setIndexedStorage(runtime, nullptr, runtime.getHeap());
