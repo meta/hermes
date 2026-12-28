@@ -336,6 +336,41 @@ CallResult<HermesValue> StringPrimitive::concat(
         .getHermesValue();
   }
 
+  bool xASCII = xPtr->isASCII();
+  bool yASCII = yPtr->isASCII();
+  // Copy a short result directly, unless it is ASCII + UTF-16, which goes
+  // through the StringBuilder below: that pair is rare, about once per
+  // string built by repeated `+`, where the string turns UTF-16.
+  if (!xASCII || yASCII) {
+    auto res = StringPrimitive::create(runtime, xyLen.get(), xASCII && yASCII);
+    if (LLVM_UNLIKELY(res == ExecutionStatus::EXCEPTION))
+      return ExecutionStatus::EXCEPTION;
+    auto *result = vmcast<StringPrimitive>(*res);
+    // The allocation may have moved the operands: read them again.
+    xPtr = xHandle.get();
+    yPtr = yHandle.get();
+    if (xASCII) {
+      // ASCII + ASCII.
+      const char *x = xPtr->castToASCIIPointer();
+      const char *y = yPtr->castToASCIIPointer();
+      char *out = result->castToASCIIPointerForWrite();
+      std::copy(y, y + yLen, std::copy(x, x + xLen, out));
+    } else {
+      // UTF-16 + UTF-16, or UTF-16 + ASCII with the ASCII operand widened.
+      const char16_t *x = xPtr->castToUTF16Pointer();
+      char16_t *out =
+          std::copy(x, x + xLen, result->castToUTF16PointerForWrite());
+      if (yASCII) {
+        const char *y = yPtr->castToASCIIPointer();
+        std::copy(y, y + yLen, out);
+      } else {
+        const char16_t *y = yPtr->castToUTF16Pointer();
+        std::copy(y, y + yLen, out);
+      }
+    }
+    return *res;
+  }
+
   struct : public Locals {
     PinnedValue<StringPrimitive> result;
   } lv;

@@ -13,6 +13,7 @@
 #include "VMRuntimeTestHelpers.h"
 
 #include <climits>
+#include <iterator>
 #include <random>
 
 #include "gtest/gtest.h"
@@ -400,6 +401,257 @@ TEST_F(StringPrimTest, FastConcatTest) {
   EXPECT_TRUE(utf16Ref.size() == utfStr3.size());
   EXPECT_TRUE(std::equal(utfStr3.begin(), utfStr3.end(), utf16Ref.begin()));
 }
+
+/// The operand widths of a concatenation.
+struct ConcatWidths {
+  bool xASCII;
+  bool yASCII;
+  const char *name;
+};
+
+/// Every pair of operand widths. The first three are those that a short
+/// concat copies directly; ASCII + UTF-16, last, goes through a
+/// StringBuilder.
+static constexpr ConcatWidths kConcatWidths[] = {
+    {false, true, "UTF-16 + ASCII"},
+    {true, true, "ASCII + ASCII"},
+    {false, false, "UTF-16 + UTF-16"},
+    {true, false, "ASCII + UTF-16"},
+};
+
+/// The number of entries of kConcatWidths that a short concat copies
+/// directly: all but the last.
+static constexpr unsigned kNumDirectConcatWidths = 3;
+static_assert(
+    std::size(kConcatWidths) == kNumDirectConcatWidths + 1 &&
+        kConcatWidths[kNumDirectConcatWidths].xASCII &&
+        !kConcatWidths[kNumDirectConcatWidths].yASCII,
+    "ASCII + UTF-16 must be the one entry after the directly copied ones");
+
+/// \return \p len code units for a concat operand: ASCII letters if \p ascii,
+/// otherwise UTF-16 code units of which the first is not ASCII (so that the
+/// string is stored as UTF-16) and every third is. \p seed varies the
+/// contents.
+static std::u16string
+concatOperandUnits(bool ascii, uint32_t len, uint32_t seed) {
+  std::u16string units;
+  for (uint32_t i = 0; i < len; ++i) {
+    uint32_t k = i + seed;
+    if (ascii || i % 3 == 2)
+      units.push_back(u'a' + k % 26);
+    else
+      units.push_back(0x3b1 + k % 20);
+  }
+  return units;
+}
+
+/// Create a string of the code units \p units in \p out: an ASCII string if
+/// \p ascii (\p units must then be ASCII), a UTF-16 one otherwise. If
+/// \p external, the string is made by createEfficient from a moved
+/// std::string or std::u16string, which makes an external string when there
+/// are at least EXTERNAL_STRING_MIN_SIZE units; otherwise it is made by
+/// StringPrimitive::create from a ref.
+static void createConcatOperand(
+    Runtime &runtime,
+    const std::u16string &units,
+    bool ascii,
+    bool external,
+    PinnedValue<StringPrimitive> &out) {
+  CallResult<HermesValue> cr{ExecutionStatus::EXCEPTION};
+  if (ascii) {
+    std::string str(units.begin(), units.end());
+    cr = external
+        ? StringPrimitive::createEfficient(runtime, std::move(str))
+        : StringPrimitive::create(runtime, ASCIIRef(str.data(), str.size()));
+  } else {
+    std::u16string str(units);
+    cr = external
+        ? StringPrimitive::createEfficient(runtime, std::move(str))
+        : StringPrimitive::create(runtime, UTF16Ref(str.data(), str.size()));
+  }
+  ASSERT_NE(ExecutionStatus::EXCEPTION, cr);
+  out.castAndSetHermesValue<StringPrimitive>(*cr);
+  ASSERT_EQ(ascii, out->isASCII());
+}
+
+/// \return success if \p str consists of exactly the code units \p units.
+static ::testing::AssertionResult hasCodeUnits(
+    const StringPrimitive *str,
+    const std::u16string &units) {
+  if (str->getStringLength() != units.size()) {
+    return ::testing::AssertionFailure()
+        << "length " << str->getStringLength() << ", expected " << units.size();
+  }
+  for (uint32_t i = 0; i < units.size(); ++i) {
+    if (str->at(i) != units[i]) {
+      return ::testing::AssertionFailure()
+          << "code unit " << i << " is " << unsigned(str->at(i))
+          << ", expected " << unsigned(units[i]);
+    }
+  }
+  return ::testing::AssertionSuccess();
+}
+
+/// The shape and contents of short concatenations: below
+/// CONCAT_STRING_MIN_SIZE (256) the result is a flat string, at and above it
+/// a buffered one; the result is ASCII exactly when both operands are; and
+/// external operands are read correctly.
+TEST_F(StringPrimTest, ShortConcatShapeTest) {
+  static_assert(
+      StringPrimitive::CONCAT_STRING_MIN_SIZE == 256,
+      "the lengths below straddle CONCAT_STRING_MIN_SIZE");
+  struct : public Locals {
+    PinnedValue<StringPrimitive> x;
+    PinnedValue<StringPrimitive> y;
+    PinnedValue<StringPrimitive> result;
+  } lv;
+  LocalsRAII lraii(runtime, &lv);
+
+  for (const ConcatWidths &w : kConcatWidths) {
+    for (uint32_t total : {2u, 255u, 256u, 257u}) {
+      SCOPED_TRACE(::testing::Message() << w.name << ", length " << total);
+      uint32_t xLen = total / 2;
+      std::u16string xUnits = concatOperandUnits(w.xASCII, xLen, total);
+      std::u16string yUnits =
+          concatOperandUnits(w.yASCII, total - xLen, total + 1);
+      ASSERT_NO_FATAL_FAILURE(
+          createConcatOperand(runtime, xUnits, w.xASCII, false, lv.x));
+      ASSERT_NO_FATAL_FAILURE(
+          createConcatOperand(runtime, yUnits, w.yASCII, false, lv.y));
+      auto cr = StringPrimitive::concat(runtime, lv.x, lv.y);
+      ASSERT_NE(ExecutionStatus::EXCEPTION, cr);
+      lv.result.castAndSetHermesValue<StringPrimitive>(*cr);
+      EXPECT_TRUE(hasCodeUnits(lv.result.get(), xUnits + yUnits));
+      EXPECT_EQ(w.xASCII && w.yASCII, lv.result->isASCII());
+      EXPECT_EQ(total >= 256, isBufferedStringPrimitive(lv.result.get()));
+    }
+  }
+
+  // External operands, left or right, for the directly copied widths.
+  const uint32_t extLen = StringPrimitive::EXTERNAL_STRING_MIN_SIZE;
+  static_assert(
+      StringPrimitive::EXTERNAL_STRING_MIN_SIZE + 100 <
+          StringPrimitive::CONCAT_STRING_MIN_SIZE,
+      "an external operand plus 100 characters must stay below "
+      "CONCAT_STRING_MIN_SIZE");
+  for (unsigned i = 0; i < kNumDirectConcatWidths; ++i) {
+    const ConcatWidths &w = kConcatWidths[i];
+    for (bool externalLeft : {true, false}) {
+      SCOPED_TRACE(
+          ::testing::Message()
+          << w.name << ", external " << (externalLeft ? "left" : "right"));
+      std::u16string xUnits =
+          concatOperandUnits(w.xASCII, externalLeft ? extLen : 100, 3);
+      std::u16string yUnits =
+          concatOperandUnits(w.yASCII, externalLeft ? 100 : extLen, 5);
+      ASSERT_NO_FATAL_FAILURE(
+          createConcatOperand(runtime, xUnits, w.xASCII, externalLeft, lv.x));
+      ASSERT_NO_FATAL_FAILURE(
+          createConcatOperand(runtime, yUnits, w.yASCII, !externalLeft, lv.y));
+      ASSERT_TRUE((externalLeft ? lv.x : lv.y)->isExternal());
+      auto cr = StringPrimitive::concat(runtime, lv.x, lv.y);
+      ASSERT_NE(ExecutionStatus::EXCEPTION, cr);
+      lv.result.castAndSetHermesValue<StringPrimitive>(*cr);
+      EXPECT_TRUE(hasCodeUnits(lv.result.get(), xUnits + yUnits));
+      EXPECT_EQ(w.xASCII && w.yASCII, lv.result->isASCII());
+      EXPECT_FALSE(isBufferedStringPrimitive(lv.result.get()));
+    }
+  }
+}
+
+// The test below observes collections through the young-generation counter
+// of HadesGC; MallocGC does not keep one.
+#if HERMESVM_GCKIND == _HERMESVM_GCVALUE_HADES
+
+/// A runtime whose GC overwrites the dead young generation after every young
+/// collection, so that an operand read at its location from before a
+/// collection reads garbage in any build, not only where a Debug build
+/// clears or poisons it.
+class ShortConcatGCTest : public RuntimeTestFixtureBase {
+ public:
+  ShortConcatGCTest()
+      : RuntimeTestFixtureBase(
+            RuntimeConfig::Builder()
+                .withGCConfig(
+                    GCConfig::Builder(kTestGCConfigBuilder)
+                        .withOverwriteDeadYGObjects(true)
+                        .build())
+                .build()) {}
+};
+
+/// \return the number of young-generation collections run so far.
+static unsigned youngGenCollections(Runtime &runtime) {
+  GCBase::HeapInfo info;
+  runtime.getHeap().getHeapInfo(info);
+  return info.youngGenStats.numCollections;
+}
+
+/// A short concat whose result allocation runs a young-generation
+/// collection, which moves both operands: the result must hold the operands'
+/// contents, read from where the collection moved them. Whether a given
+/// concat collects depends on the bytes left in the young generation, so
+/// each one is observed: a hit is a concat during which the young
+/// collection count changed, after operands made with no collection
+/// between them (so both were young).
+TEST_F(ShortConcatGCTest, ResultAllocationCollects) {
+  struct : public Locals {
+    PinnedValue<StringPrimitive> x;
+    PinnedValue<StringPrimitive> y;
+    PinnedValue<StringPrimitive> result;
+  } lv;
+  LocalsRAII lraii(runtime, &lv);
+
+  constexpr unsigned kMinHits = 3;
+  constexpr unsigned kMaxIterations = 2000000;
+  unsigned hits[kNumDirectConcatWidths] = {};
+  auto enoughHits = [&hits]() {
+    for (unsigned h : hits) {
+      if (h < kMinHits)
+        return false;
+    }
+    return true;
+  };
+
+  unsigned startCollections = youngGenCollections(runtime);
+  unsigned iter = 0;
+  for (; iter < kMaxIterations && !enoughHits(); ++iter) {
+    unsigned pair = iter % kNumDirectConcatWidths;
+    const ConcatWidths &w = kConcatWidths[pair];
+    std::u16string xUnits =
+        concatOperandUnits(w.xASCII, 40 + iter * 7 % 61, iter);
+    std::u16string yUnits =
+        concatOperandUnits(w.yASCII, 40 + iter * 13 % 61, iter + 1);
+
+    unsigned c0 = youngGenCollections(runtime);
+    ASSERT_NO_FATAL_FAILURE(
+        createConcatOperand(runtime, xUnits, w.xASCII, false, lv.x));
+    ASSERT_NO_FATAL_FAILURE(
+        createConcatOperand(runtime, yUnits, w.yASCII, false, lv.y));
+    unsigned c1 = youngGenCollections(runtime);
+    auto cr = StringPrimitive::concat(runtime, lv.x, lv.y);
+    unsigned c2 = youngGenCollections(runtime);
+    ASSERT_NE(ExecutionStatus::EXCEPTION, cr);
+    lv.result.castAndSetHermesValue<StringPrimitive>(*cr);
+    ASSERT_TRUE(hasCodeUnits(lv.result.get(), xUnits + yUnits))
+        << w.name << ", iteration " << iter;
+    if (c0 == c1 && c2 != c1)
+      ++hits[pair];
+  }
+
+  // The run's counts, reported when an assertion fails.
+  ::testing::Message counts;
+  counts << iter << " iterations, "
+         << youngGenCollections(runtime) - startCollections
+         << " young collections, hits:";
+  for (unsigned i = 0; i < kNumDirectConcatWidths; ++i)
+    counts << " " << kConcatWidths[i].name << " " << hits[i];
+  for (unsigned i = 0; i < kNumDirectConcatWidths; ++i) {
+    EXPECT_GE(hits[i], kMinHits)
+        << kConcatWidths[i].name << "; " << counts.GetString();
+  }
+}
+
+#endif // HERMESVM_GCKIND == _HERMESVM_GCVALUE_HADES
 
 /// Run \p code, which must evaluate to a string, and store it in \p out.
 static void evalToString(

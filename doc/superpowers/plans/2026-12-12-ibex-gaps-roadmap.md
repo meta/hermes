@@ -141,7 +141,7 @@ argues from its issue and must re-read the code it cites.
 | 4 | inline strict equality and boolean tests (done) | 48ff, 4935 | ~20 instrs per `===` |
 | 5 | polymorphic read cache, shared with the JIT and native code | 48eb | j1 2/4-shape ~3.45 -> ~2.3 ms; JIT: fewer declines and recompiles |
 | 6 | chain and accessor entries, shared with the JIT and native code | 48d9, 4923 | ~260 instrs per getter read; ~60 cycles per `gen.next` |
-| 7 | short string concat | 48ff, 4935 | 371 -> ~150 instrs per Add |
+| 7 | short string concat (done) | 48ff, 4935 | measured: ~121-131 instrs saved per concat, all three engines |
 | 8 | object literal templates | 48ff, 4935, 4923 | obj4 ~123 -> ~75 cycles |
 | 9 | array literal templates | 48ff | arr4 ~118 -> ~80 cycles |
 | 10 | loop-exit phi takes the loop register (done, 93e504598 upstream) | 4949 | the latch `Mov` is gone |
@@ -160,7 +160,7 @@ independent of the others; with Task 16 it covers groups A-C of dz
 01a26bb9-4981's per-statement table. Tasks 14-19 change runtime code
 that native code reaches through
 the same functions, so their native part is a `%shermes -exec` run of
-their tests. Tasks 0-4 and 10 are done (measurements on the tracker and on dz 48d9, 48ff and 4935); 10's register-allocator changes
+their tests. Tasks 0-4, 7 and 10 are done (measurements on the tracker and on dz 48d9, 48ff and 4935); 10's register-allocator changes
 were also ported to SH upstream (9bd48fc8c, ff61baab9). Tasks 2-4 are independent and small. Task 6
 builds on Task 5's side structure. Task 9's compiler step waits for its
 runtime step. Tasks 12, 13 and 19 each change the bytecode format (Task
@@ -595,32 +595,34 @@ Gate: getter micro, generator micro, subclass method micro; with
 `-Xjit`, chain walks (`jitWalkChain` calls) at chain sites on Octane and
 React go down.
 
-### Task 7: Short string concat
+### Task 7: Short string concat (done)
 
-**Files:** `lib/VM/StringPrimitive.cpp:305-352`,
-`include/hermes/VM/StringPrimitive.h:169` (`CONCAT_STRING_MIN_SIZE`,
-256), `lib/VM/Interpreter.cpp:2496` (`Add`), `:2514` (`AddS`),
-`lib/VM/Operations.cpp:1346` (`addOp_RJS`).
+**Files:** `lib/VM/StringPrimitive.cpp:305-352` (`concat`);
+context: `include/hermes/VM/StringPrimitive.h:170`
+(`CONCAT_STRING_MIN_SIZE`, 256), `lib/VM/Operations.cpp:1346`
+(`addOp_RJS`).
 
-Decisions: in `StringPrimitive::concat`, when both operands are flat
-and of the same width and the total length is below
-`CONCAT_STRING_MIN_SIZE`, allocate the result directly and copy without
-StringBuilder or Locals; re-read the operands after the allocation. In
-`Add`, test string + string inline before calling `addOp_RJS`; that test
-is already the first thing `addOp_RJS` does (Operations.cpp:1348-1353),
-so the gain is the call. The JIT's generic add (`_sh_ljs_add_rjs`,
-Operations.cpp:3151, through `addOp_RJS`) and `AddS` (interpreter
-:2514, JIT `_sh_ljs_string_add`, lib/VM/JIT/JitHandlers.cpp:300) benefit
-through `concat`.
+Decisions: in `StringPrimitive::concat`, below
+`CONCAT_STRING_MIN_SIZE` with the left operand not buffered, allocate
+the result directly and copy without StringBuilder or Locals when the
+operands are ASCII + ASCII, UTF-16 + UTF-16 or UTF-16 + ASCII; re-read
+the operands after the allocation. UTF-16 + ASCII is the step a string
+built by repeated `+` takes once it holds a non-ASCII character (the
+pieces appended to it are mostly literals and numbers, which are
+ASCII); its result is UTF-16 and the ASCII operand is widened while
+copied. ASCII + UTF-16 happens about once per such string, where it
+turns UTF-16, and keeps the StringBuilder path.
 
-Native backend: native `+` calls `_sh_ljs_add_rjs_inline`
-(include/hermes/VM/static_h.h:1122-1133), which tests only two numbers
-inline; its out-of-line half `_sh_ljs_add_rjs` goes through `addOp_RJS`
-and so gets the `concat` change. Add the string + string test to the
-inline wrapper only if the interpreter's `Add` test pays for itself.
-`concat-short.js` also runs under `%shermes -exec`.
+No inline string + string test in the interpreter's `Add` or in native
+code's `_sh_ljs_add_rjs_inline`: every engine reaches `concat` through
+`addOp_RJS` (interpreter `Add`, JIT `_sh_ljs_add_rjs`, native
+`_sh_ljs_add_rjs`, Operations.cpp:3151) or `AddS` (interpreter :2514,
+JIT `_sh_ljs_string_add`, lib/VM/JIT/JitHandlers.cpp:300), so all of
+them get the change through `concat`. `concat-short.js` also runs
+under `%shermes -exec`.
 
-Tests: `concat-short.js` covering ASCII + ASCII, ASCII + UTF-16, empty
+Tests: `concat-short.js` covering ASCII + ASCII, UTF-16 + UTF-16 and
+UTF-16 + ASCII (fast path), ASCII + UTF-16 (StringBuilder path), empty
 operands, results of length 255/256/257 around the threshold, and a
 concat that triggers a GC (run with a small young generation).
 

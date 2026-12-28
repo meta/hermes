@@ -38,6 +38,7 @@ guard.
 | branch-typeof | `if (typeof vals[j] === "number")` over the same mix | typeof test and branch | 01a26bb9-48ff, 01a26bb9-4935 | 4 |
 | strict-eq | pair `a[j] === b[j]` and `a[j] !== b[j]`, taken branches counted | strict equality branches | 01a26bb9-48ff, 01a26bb9-4935 | 4 |
 | concat-short | two short concatenations `pa[j] + j` and `pa[j] + "-" + pb[j]`, lengths summed | short string Add | 01a26bb9-48ff, 01a26bb9-4935 | 7 |
+| concat-utf16-ascii | two concatenations `pa[j] + j` and `pa[j] + "-" + pb[j]`, `pa` UTF-16, lengths summed | short string Add, UTF-16 + ASCII | 01a26bb9-48ff, 01a26bb9-4935 | 7 |
 | alloc-obj-literal | `{a: j, b: y, c: z, d: w}` stored into `out[j]` | object literal creation | 01a26bb9-48ff, 01a26bb9-4935, 01a26bb9-4923 | 8 |
 | alloc-arr-literal | `[j, "b", y, z]` stored into `out[j]` | array literal creation | 01a26bb9-48ff | 9 |
 | alloc-closure | a closure `() => k + j` plus its per-iteration environment, stored, not called (the loop also does CreateEnvironment and a store, because of the per-iteration binding of `j`) | closure allocation (guard for 4912) | 01a26bb9-48ff, 01a26bb9-4912 | 1 (done) |
