@@ -96,6 +96,14 @@ class AsyncGenerator : public TransformationsBase {
     }
   }
 
+  void visit(ESTree::ArrowFunctionExpressionNode *arrowFunc) {
+    // An arrow function can't be a generator, so an await inside it belongs
+    // to the arrow itself, even when the arrow is nested in an async
+    // generator. Pass the whole arrow, because an expression body can itself
+    // be an async generator that needs transforming.
+    recurseFunctionBody(arrowFunc, false);
+  }
+
   void visit(ESTree::AwaitExpressionNode *awaitExpr, ESTree::Node **ppNode) {
     if (!insideAsyncGenerator) {
       return;
