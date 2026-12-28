@@ -13,6 +13,7 @@
 #include "JSLibInternal.h"
 
 #include "hermes/VM/BuiltinObjectScope.h"
+#include "hermes/VM/Operations.h"
 #include "hermes/VM/StringPrimitive.h"
 
 namespace hermes {
@@ -279,11 +280,11 @@ CallResult<HermesValue> setConstructor(void *, Runtime &runtime) {
       runtime.setPrototypeAdd.getHermesValue().getRaw();
   // If the adder is the default one, we can call JSSet::insert directly.
   if (LLVM_LIKELY(originalAdd)) {
-    // If the iterable is an array with unmodified iterator,
+    // If the iterable is an array that can be iterated by index (its
+    // iterator and `%ArrayIteratorPrototype%.next` are unmodified),
     // then we can do for-loop.
-    if (Handle<JSArray> arr = args.dyncastArg<JSArray>(0); arr &&
-        LLVM_LIKELY(lv.iterMethod.getHermesValue().getRaw() ==
-                    runtime.arrayPrototypeValues.getHermesValue().getRaw())) {
+    if (Handle<JSArray> arr = args.dyncastArg<JSArray>(0);
+        arr && LLVM_LIKELY(canIterateArrayByIndex(runtime, arr))) {
       for (JSArray::size_type i = 0; i < JSArray::getLength(arr.get(), runtime);
            i++) {
         // Add each element to the set.
