@@ -1831,11 +1831,10 @@ class DirectFuncEmitter {
   void recordTdzAtPossibleThrow();
 
   /// Emit TDZ diagnostic + ThrowIfEmpty(Empty) for a provably Uninit access.
-  void emitTdzUninitThrow(
-      const sema::Decl *decl,
-      bool isWrite,
-      SMLoc loc,
-      uint32_t dstReg);
+  /// Both use curLoc_, like IRGen, so the compile-time and runtime errors
+  /// agree.
+  void
+  emitTdzUninitThrow(const sema::Decl *decl, bool isWrite, uint32_t dstReg);
 
   // === Register allocation and ExprVal materialization ===
 
@@ -2794,19 +2793,12 @@ class DirectFuncEmitter {
 
   /// Load a value from \p decl (local reg, env slot, global, or arguments),
   /// enforcing TDZ checks when enabled.
-  ExprVal emitDeclLoad(
-      const sema::Decl *decl,
-      bool inhibitThrow,
-      uint32_t dstReg,
-      SMLoc loc = {});
+  ExprVal
+  emitDeclLoad(const sema::Decl *decl, bool inhibitThrow, uint32_t dstReg);
 
   /// Store \p valReg into \p decl, enforcing TDZ (before constness) and
   /// constness rules when \p isDeclInit is false.
-  void emitDeclStore(
-      const sema::Decl *decl,
-      uint32_t valReg,
-      bool isDeclInit,
-      SMLoc loc = {});
+  void emitDeclStore(const sema::Decl *decl, uint32_t valReg, bool isDeclInit);
 
   /// Emit GetById[Short|Long] or TryGetById[Long].
   void emitPropGetById(uint32_t dst, uint32_t obj, uint32_t id, bool tryGet);

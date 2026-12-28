@@ -67,10 +67,12 @@ TypeOfIsTypes typeOfStringToTypes(llvh::StringRef str) {
 
 /// Check if \p bin is `typeof x === "str"` (or `==`, `!=`, `!==`, in either
 /// operand order).
+/// If it is, set \p outTypeof to the `typeof` expression and \p outTypes to the
+/// types that make the comparison true.
 bool matchTypeOfCompare(
     ESTree::BinaryExpressionNode *bin,
     const Keywords &kw,
-    ESTree::Node *&outArg,
+    ESTree::UnaryExpressionNode *&outTypeof,
     TypeOfIsTypes &outTypes) {
   llvh::StringRef op = bin->_operator->str();
   bool isNegated = false;
@@ -106,7 +108,7 @@ bool matchTypeOfCompare(
   if (!typeofNode || !strNode)
     return false;
 
-  outArg = typeofNode->_argument;
+  outTypeof = typeofNode;
   outTypes = typeOfStringToTypes(strNode->_value->str());
   if (isNegated) {
     outTypes = outTypes.invert();
@@ -341,14 +343,17 @@ void DirectFuncEmitter::genCondBranch(
 
   // 4. Fused comparisons and `typeof x === "string"`.
   if (auto *bin = llvh::dyn_cast<ESTree::BinaryExpressionNode>(expr)) {
-    ESTree::Node *typeofArg = nullptr;
+    ESTree::UnaryExpressionNode *typeofExpr = nullptr;
     TypeOfIsTypes typeofTypes{};
-    if (matchTypeOfCompare(bin, kw_, typeofArg, typeofTypes)) {
+    if (matchTypeOfCompare(bin, kw_, typeofExpr, typeofTypes)) {
       ExprVal argVal;
-      if (auto *id = llvh::dyn_cast<ESTree::IdentifierNode>(typeofArg)) {
+      if (auto *id =
+              llvh::dyn_cast<ESTree::IdentifierNode>(typeofExpr->_argument)) {
+        // Unlike genExpr(), this does not set the location.
+        ScopedLocChange typeofSlc(curLoc_, typeofExpr->getDebugLoc());
         argVal = genIdentifierExpr(id, /* inhibitThrow */ true, kNoReg);
       } else {
-        argVal = genExpr(typeofArg);
+        argVal = genExpr(typeofExpr->_argument);
       }
       bool argIsTemp = false;
       uint32_t argReg = materializeToReg(argVal, argIsTemp);
@@ -569,7 +574,7 @@ ExprVal DirectFuncEmitter::genIdentifierExpr(
     uint32_t dstReg) {
   const sema::Decl *decl = semCtx_.getExpressionDecl(id);
   assert(decl && "IdentifierNode must have resolved expression Decl");
-  return emitDeclLoad(decl, inhibitThrow, dstReg, id->getStartLoc());
+  return emitDeclLoad(decl, inhibitThrow, dstReg);
 }
 
 ExprVal DirectFuncEmitter::genThisExpr(uint32_t dstReg) {
@@ -1928,8 +1933,7 @@ ExprVal DirectFuncEmitter::loadLRef(const DirectLRef &lref, uint32_t dstReg) {
   ScopedLocChange slc(curLoc_, lref.loc);
   switch (lref.kind) {
     case DirectLRef::Kind::Ident:
-      return emitDeclLoad(
-          lref.decl, /* inhibitThrow */ false, dstReg, lref.loc);
+      return emitDeclLoad(lref.decl, /* inhibitThrow */ false, dstReg);
     case DirectLRef::Kind::MemberById: {
       bool dstIsTemp = false;
       uint32_t dst = chooseDst(dstReg, dstIsTemp);
@@ -1966,7 +1970,7 @@ void DirectFuncEmitter::storeLRef(
     bool isDeclInit) {
   switch (lref.kind) {
     case DirectLRef::Kind::Ident:
-      emitDeclStore(lref.decl, valReg, isDeclInit, lref.loc);
+      emitDeclStore(lref.decl, valReg, isDeclInit);
       return;
     case DirectLRef::Kind::MemberById:
       emitPropPutById(lref.objReg, valReg, lref.propId, /* tryPut */ false);

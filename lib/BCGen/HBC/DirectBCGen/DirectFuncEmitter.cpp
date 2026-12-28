@@ -3112,9 +3112,8 @@ void DirectFuncEmitter::recordTdzAtPossibleThrow() {
 void DirectFuncEmitter::emitTdzUninitThrow(
     const sema::Decl *decl,
     bool isWrite,
-    SMLoc loc,
     uint32_t dstReg) {
-  SMLoc diagLoc = loc.isValid() ? loc : getFuncSourceRange().Start;
+  SMLoc diagLoc = curLoc_.isValid() ? curLoc_ : getFuncSourceRange().Start;
   if (diagLoc.isValid()) {
     stageDiag(
         context_.getCodeGenerationSettings().test262
@@ -3693,8 +3692,7 @@ void DirectFuncEmitter::emitStoreToEnv(
 ExprVal DirectFuncEmitter::emitDeclLoad(
     const sema::Decl *decl,
     bool inhibitThrow,
-    uint32_t dstReg,
-    SMLoc loc) {
+    uint32_t dstReg) {
   // 1. Global property.
   if (sema::Decl::isKindGlobal(decl->kind)) {
     bool tryGet = (decl->kind == sema::Decl::Kind::UndeclaredGlobalProperty) &&
@@ -3752,7 +3750,7 @@ ExprVal DirectFuncEmitter::emitDeclLoad(
     if (tdz && tdzState == TdzState::Uninit) {
       bool dstIsTemp = false;
       uint32_t dst = chooseDst(dstReg, dstIsTemp);
-      emitTdzUninitThrow(decl, /* isWrite */ false, loc, dst);
+      emitTdzUninitThrow(decl, /* isWrite */ false, dst);
       return ExprVal::makeReg(dst, dstIsTemp);
     }
 
@@ -3821,8 +3819,7 @@ ExprVal DirectFuncEmitter::emitDeclLoad(
 void DirectFuncEmitter::emitDeclStore(
     const sema::Decl *decl,
     uint32_t valReg,
-    bool isDeclInit,
-    SMLoc loc) {
+    bool isDeclInit) {
   // 1. Global property.
   if (sema::Decl::isKindGlobal(decl->kind)) {
     bool tryPut = (decl->kind == sema::Decl::Kind::UndeclaredGlobalProperty) &&
@@ -3851,7 +3848,7 @@ void DirectFuncEmitter::emitDeclStore(
             (tdzIt != curTdzState_.end()) ? tdzIt->second : TdzState::MaybeInit;
         if (tdzState == TdzState::Uninit) {
           uint32_t chk = allocTemp();
-          emitTdzUninitThrow(decl, /* isWrite */ true, loc, chk);
+          emitTdzUninitThrow(decl, /* isWrite */ true, chk);
           freeTemp(chk);
         } else if (tdzState == TdzState::MaybeInit) {
           uint32_t chk = allocTemp();

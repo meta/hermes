@@ -9,7 +9,8 @@
 // RUN: %hermes -Od %s | %FileCheck %s
 
 // Verify stack-trace column parity between IR and DirectBCGen when a member
-// read throws inside ++/--/+=/??=.
+// read throws inside ++/--/+=/??=, or a global read throws inside a typeof
+// comparison.
 
 function frameCol(fn, frameIdx) {
   try {
@@ -66,3 +67,10 @@ print("superById:", frameCol(function () { sub.incById(); }, 2));
 // CHECK-NEXT: superById: 20
 print("superByVal:", frameCol(function () { sub.addByVal(); }, 2));
 // CHECK-NEXT: superByVal: 21
+
+Object.defineProperty(globalThis, "badGlobal", {
+  get() { throw new Error("global-get"); },
+});
+function typeofCond() { if ("string" === typeof badGlobal) return 1; }
+print("typeofCond:", frameCol(typeofCond, 2));
+// CHECK-NEXT: typeofCond: 42

@@ -55,7 +55,7 @@ void DirectFuncEmitter::genClassDeclaration(
     assert(decl && "ClassDeclarationNode missing DeclarationDecl");
     bool clsIsTemp = false;
     uint32_t clsReg = materializeToReg(clsVal, clsIsTemp);
-    emitDeclStore(decl, clsReg, /* isDeclInit */ true, idNode->getStartLoc());
+    emitDeclStore(decl, clsReg, /* isDeclInit */ true);
     if (clsIsTemp)
       freeTemp(clsReg);
   } else {

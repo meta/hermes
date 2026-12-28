@@ -132,8 +132,7 @@ void DirectFuncEmitter::genVariableDeclaration(
           } else {
             uint32_t undefReg = allocTemp();
             emitLoadConstUndefined(undefReg);
-            emitDeclStore(
-                decl, undefReg, /* isDeclInit */ true, idNode->getStartLoc());
+            emitDeclStore(decl, undefReg, /* isDeclInit */ true);
             freeTemp(undefReg);
           }
         }
@@ -162,8 +161,7 @@ void DirectFuncEmitter::genVariableDeclaration(
       ExprVal initVal = genExpr(declNode->_init, kNoReg, nameHint);
       bool initIsTemp = false;
       uint32_t initReg = materializeToReg(initVal, initIsTemp);
-      emitDeclStore(
-          decl, initReg, /* isDeclInit */ true, idNode->getStartLoc());
+      emitDeclStore(decl, initReg, /* isDeclInit */ true);
       if (initIsTemp)
         freeTemp(initReg);
       continue;
