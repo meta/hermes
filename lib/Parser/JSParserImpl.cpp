@@ -605,6 +605,8 @@ bool JSParserImpl::parseFormalParameters(
     ESTree::NodeList &paramList) {
 #if HERMES_PARSE_FLOW || HERMES_PARSE_TS
   llvh::SaveAndRestore<bool> resetFlowCast(inFlowCastParen_, false);
+  llvh::SaveAndRestore<llvh::SmallVector<SpeculativeProbeKey, 8> *>
+      resetTailCommas(activeCaseTailCommas_, nullptr);
 #endif
   assert(check(TokenKind::l_paren) && "FormalParameters must start with '('");
   // (
@@ -756,6 +758,8 @@ Optional<ESTree::BlockStatementNode *> JSParserImpl::parseFunctionBody(
   llvh::SaveAndRestore<bool> resetReserveOuter(reserveOuterColon_, false);
   llvh::SaveAndRestore<unsigned> resetExcludeDepth(colonExcludeDepth_, 0);
   llvh::SaveAndRestore<bool> resetFlowCast(inFlowCastParen_, false);
+  llvh::SaveAndRestore<llvh::SmallVector<SpeculativeProbeKey, 8> *>
+      resetTailCommas(activeCaseTailCommas_, nullptr);
   llvh::SaveAndRestore<SpeculativeColonTracker *> resetTracker(
       speculativeColonTracker_, nullptr);
 #endif
@@ -995,6 +999,8 @@ Optional<ESTree::BlockStatementNode *> JSParserImpl::parseBlock(
   llvh::SaveAndRestore<bool> resetReserveOuter(reserveOuterColon_, false);
   llvh::SaveAndRestore<unsigned> resetExcludeDepth(colonExcludeDepth_, 0);
   llvh::SaveAndRestore<bool> resetFlowCast(inFlowCastParen_, false);
+  llvh::SaveAndRestore<llvh::SmallVector<SpeculativeProbeKey, 8> *>
+      resetTailCommas(activeCaseTailCommas_, nullptr);
   llvh::SaveAndRestore<SpeculativeColonTracker *> resetTracker(
       speculativeColonTracker_, nullptr);
 #endif
@@ -1305,6 +1311,8 @@ JSParserImpl::parseVariableDeclaration(
 Optional<ESTree::Node *> JSParserImpl::parseBindingPattern(Param param) {
 #if HERMES_PARSE_FLOW || HERMES_PARSE_TS
   llvh::SaveAndRestore<bool> resetFlowCast(inFlowCastParen_, false);
+  llvh::SaveAndRestore<llvh::SmallVector<SpeculativeProbeKey, 8> *>
+      resetTailCommas(activeCaseTailCommas_, nullptr);
 #endif
   assert(
       check(TokenKind::l_square, TokenKind::l_brace) &&
@@ -2252,6 +2260,8 @@ Optional<ESTree::SwitchStatementNode *> JSParserImpl::parseSwitchStatement(
   llvh::SaveAndRestore<bool> resetReserveOuter(reserveOuterColon_, false);
   llvh::SaveAndRestore<unsigned> resetExcludeDepth(colonExcludeDepth_, 0);
   llvh::SaveAndRestore<bool> resetFlowCast(inFlowCastParen_, false);
+  llvh::SaveAndRestore<llvh::SmallVector<SpeculativeProbeKey, 8> *>
+      resetTailCommas(activeCaseTailCommas_, nullptr);
   llvh::SaveAndRestore<SpeculativeColonTracker *> resetTracker(
       speculativeColonTracker_, nullptr);
 #endif
@@ -2523,8 +2533,31 @@ Optional<ESTree::SwitchStatementNode *> JSParserImpl::parseSwitchStatement(
                 if (optTail && check(TokenKind::colon) &&
                     !isCoverOnlyExpression(*optTail)) {
                   SMLoc tailEndLoc = getPrevTokenEndLoc();
-                  if (parseColonAndBody() &&
-                      arrowParamErrorCount_ == savedTailParamErrs) {
+                  llvh::SmallVector<SpeculativeProbeKey, 8> tailCommas;
+                  bool bodyOk = false;
+                  const char *failPtr = nullptr;
+                  {
+                    llvh::SaveAndRestore<
+                        llvh::SmallVector<SpeculativeProbeKey, 8> *>
+                        saveTailCommas(activeCaseTailCommas_, &tailCommas);
+                    llvh::SaveAndRestore<const char *> saveSkipLimit(
+                        caseTailSkipLimit_, nullptr);
+                    llvh::SaveAndRestore<const char *> saveShortLoc(
+                        caseTailShortCircuitLoc_, nullptr);
+                    bodyOk = parseColonAndBody();
+                    if (!bodyOk) {
+                      failPtr = caseTailShortCircuitLoc_
+                          ? caseTailShortCircuitLoc_
+                          : tok_->getStartLoc().getPointer();
+                    }
+                  }
+                  if (!bodyOk && recursionLimitHitCount_ == savedTailRecHits) {
+                    for (const auto &commaKey : tailCommas)
+                      failedCaseTailCommas_.try_emplace(commaKey, failPtr);
+                  }
+                  if (bodyOk &&
+                      (!tailCollect.hasErrors() ||
+                       arrowParamErrorCount_ == savedTailParamErrs)) {
                     size_t keep = commaPoints[i].prefixCount;
                     while (elemMessages.size() > keep) {
                       pass1ExprList.pop_back();
@@ -2783,8 +2816,32 @@ Optional<ESTree::SwitchStatementNode *> JSParserImpl::parseSwitchStatement(
                         advance();
                       }
                     }
-                    if (tailOk)
-                      tailOk = parseColonAndBody();
+                    if (tailOk) {
+                      llvh::SmallVector<SpeculativeProbeKey, 8> exclCommas;
+                      const char *failPtr = nullptr;
+                      {
+                        llvh::SaveAndRestore<
+                            llvh::SmallVector<SpeculativeProbeKey, 8> *>
+                            saveTailCommas(
+                                activeCaseTailCommas_,
+                                bestFailLoc ? &exclCommas : nullptr);
+                        llvh::SaveAndRestore<const char *> saveSkipLimit(
+                            caseTailSkipLimit_, bestFailLoc);
+                        llvh::SaveAndRestore<const char *> saveShortLoc(
+                            caseTailShortCircuitLoc_, nullptr);
+                        tailOk = parseColonAndBody();
+                        if (!tailOk) {
+                          failPtr = caseTailShortCircuitLoc_
+                              ? caseTailShortCircuitLoc_
+                              : tok_->getStartLoc().getPointer();
+                        }
+                      }
+                      if (!tailOk &&
+                          recursionLimitHitCount_ == savedExclRecHits) {
+                        for (const auto &commaKey : exclCommas)
+                          failedCaseTailCommas_.try_emplace(commaKey, failPtr);
+                      }
+                    }
                     if (tailOk && !tailCoverOnly &&
                         (pass2Failed || !excludeCollect.hasErrors() ||
                          arrowParamErrorCount_ == savedExclParamErrs)) {
@@ -3125,6 +3182,8 @@ Optional<ESTree::Node *> JSParserImpl::parsePrimaryExpression() {
   // function/class expressions, import(), decorators, literals, nested parens).
   // `case TokenKind::l_paren:` sets it directly around its own expression.
   llvh::SaveAndRestore<bool> resetFlowCast(inFlowCastParen_, false);
+  llvh::SaveAndRestore<llvh::SmallVector<SpeculativeProbeKey, 8> *>
+      resetTailCommas(activeCaseTailCommas_, nullptr);
 #endif
 
   switch (tok_->getKind()) {
@@ -4001,6 +4060,8 @@ Optional<ESTree::Node *> JSParserImpl::parsePropertyName() {
 Optional<ESTree::Node *> JSParserImpl::parseTemplateLiteral(Param param) {
 #if HERMES_PARSE_FLOW || HERMES_PARSE_TS
   llvh::SaveAndRestore<bool> resetFlowCast(inFlowCastParen_, false);
+  llvh::SaveAndRestore<llvh::SmallVector<SpeculativeProbeKey, 8> *>
+      resetTailCommas(activeCaseTailCommas_, nullptr);
 #endif
   assert(checkTemplateLiteral() && "invalid template literal start");
 
@@ -4168,6 +4229,8 @@ Optional<ESTree::Node *> JSParserImpl::parseOptionalExpressionExceptNew(
 
 #if HERMES_PARSE_FLOW || HERMES_PARSE_TS
       llvh::SaveAndRestore<bool> resetFlowCast(inFlowCastParen_, false);
+      llvh::SaveAndRestore<llvh::SmallVector<SpeculativeProbeKey, 8> *>
+          resetTailCommas(activeCaseTailCommas_, nullptr);
 #endif
       auto optSource = parseAssignmentExpression(ParamIn);
       if (!optSource)
@@ -4287,6 +4350,8 @@ Optional<ESTree::Node *> JSParserImpl::parseOptionalExpressionExceptNew_tail(
 bool JSParserImpl::parseArguments(ESTree::NodeList &argList, SMLoc &endLoc) {
 #if HERMES_PARSE_FLOW || HERMES_PARSE_TS
   llvh::SaveAndRestore<bool> resetFlowCast(inFlowCastParen_, false);
+  llvh::SaveAndRestore<llvh::SmallVector<SpeculativeProbeKey, 8> *>
+      resetTailCommas(activeCaseTailCommas_, nullptr);
 #endif
   assert(check(TokenKind::l_paren));
   SMLoc startLoc = advance().Start;
@@ -4357,6 +4422,8 @@ Optional<ESTree::Node *> JSParserImpl::parseMemberSelect(
     CHECK_RECURSION;
 #if HERMES_PARSE_FLOW || HERMES_PARSE_TS
     llvh::SaveAndRestore<bool> resetFlowCast(inFlowCastParen_, false);
+    llvh::SaveAndRestore<llvh::SmallVector<SpeculativeProbeKey, 8> *>
+        resetTailCommas(activeCaseTailCommas_, nullptr);
 #endif
     auto propExpr = parseExpression();
     if (!propExpr)
@@ -7987,6 +8054,23 @@ Optional<ESTree::Node *> JSParserImpl::parseExpression(
   exprList.push_back(*optExpr.getValue());
 
   while (check(TokenKind::comma)) {
+#if HERMES_PARSE_FLOW || HERMES_PARSE_TS
+    if (LLVM_UNLIKELY(activeCaseTailCommas_ != nullptr)) {
+      auto commaKey = makeSpeculativeProbeKey(
+          SpeculativeProbeKind::SwitchCaseTailComma,
+          tok_->getStartLoc().getPointer(),
+          param,
+          coverTypedParameters,
+          AllowTypedArrowFunction::Yes);
+      auto fit = failedCaseTailCommas_.find(commaKey);
+      if (fit != failedCaseTailCommas_.end() &&
+          (!caseTailSkipLimit_ || fit->second <= caseTailSkipLimit_)) {
+        caseTailShortCircuitLoc_ = fit->second;
+        return None;
+      }
+      activeCaseTailCommas_->push_back(commaKey);
+    }
+#endif
     // Eat the ",".
     auto commaRng = advance();
 

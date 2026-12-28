@@ -137,6 +137,31 @@
 // RUN: (! %python -c 'print("x?"*40 + "1" + ":2"*39 + ";")' | %hermesc -parse-ts -ferror-limit=1 -dump-ast - 2>&1) | %FileCheck --check-prefix=PLAIN-COND-ERR %s
 // RUN: (! %python -c 's="(d)"; exec("for _ in range(25): s=\"x ? (a): T[] => y ? (b) : c => \" + s + \" : e => 1\""); print(s + ";")' | %hermesc -parse-flow -ferror-limit=1 -dump-ast - 2>&1) | %FileCheck --check-prefix=NESTED-SYNTAX-ERR %s
 // RUN: %python -c 's="1"; exec("for i in range(24): s = (\"x ? (a): T[] => y ? (b) : c => \" + s + \" : e => 1\") if i%2==0 else (\"x ? (\" + s + \") : c => 1\")"); print(s + ";")' | %hermesc -parse-flow -dump-ast - >/dev/null
+// Nested typed async-arrow chains calling async(...), alternating mixed
+// conditional shapes around `()`, and wide malformed plain-type comma switch
+// cases (failing either inside the comma expression or in a later statement)
+// must stay fast without dropping or misplacing deeper syntax errors
+// (dz 01a2b6d8-51ab).
+// RUN: %python -c 's="1"; exec("for _ in range(25): s=\"(1 ? async (x): T => async (y): U => async(\" + s + \") : c => 2)\""); print(s + ";")' | %hermesc -parse-flow -dump-ast - >/dev/null
+// RUN: %python -c 's="()"; exec("for i in range(25): s = (\"x ? (a.b) : c => \" + s) if i%2==0 else (\"x ? async (a): T => \" + s + \" : c => 1\")"); print(s + ";")' | %hermesc -parse-flow -dump-ast - >/dev/null
+// RUN: (! %python -c 'print("switch(q){case (a): T[] => (b): c => 1" + ", (z): T => 1"*400 + ", 1 +;}")' | %hermesc -parse-flow -ferror-limit=1 -dump-ast - 2>&1) | %FileCheck --check-prefix=NESTED-SYNTAX-ERR %s
+// RUN: (! %python -c 'print("switch(q){case (a): T[] => (b): c => 1" + ", (z): T => 1"*400 + ", 1 +;}")' | %hermesc -parse-ts -ferror-limit=1 -dump-ast - 2>&1) | %FileCheck --check-prefix=NESTED-SYNTAX-ERR %s
+// RUN: (! %python -c 'print("switch(q){case (a): T[] => (b): c => 1" + ", (z): T => 1"*400 + "; 1 +;}")' | %hermesc -parse-flow -ferror-limit=1 -dump-ast - 2>&1) | %FileCheck --check-prefix=NESTED-SYNTAX-ERR %s
+// RUN: (! %python -c 'print("switch(q){case (a): T[] => (b): c => 1" + ", (z): T => 1"*400 + "; 1 +;}")' | %hermesc -parse-ts -ferror-limit=1 -dump-ast - 2>&1) | %FileCheck --check-prefix=NESTED-SYNTAX-ERR %s
+// Exact diagnostic preservation when suffix exclusion sees cached commas:
+// RUN: (! printf 'switch (q) { case (a): T[] => 1, (b): T => 1, (1): U[] => 1 +; }\n' | %hermesc -parse-flow -dump-ast - 2>&1) | %FileCheck --check-prefix=CASE-TAIL-ERR1 %s
+// RUN: (! printf 'switch (q) { case (a): T[] => 1, (b): T => 1, (1): U[] => 1 +; }\n' | %hermesc -parse-ts -dump-ast - 2>&1) | %FileCheck --check-prefix=CASE-TAIL-ERR1 %s
+// RUN: (! printf 'switch (q) { case (a): T[] => 1, (b): T => 1, (1): U[] => 1; foo(; }\n' | %hermesc -parse-flow -dump-ast - 2>&1) | %FileCheck --check-prefix=CASE-TAIL-ERR2 %s
+// RUN: (! printf 'switch (q) { case (a): T[] => 1, (b): T => 1, (1): U[] => 1; foo(; }\n' | %hermesc -parse-ts -dump-ast - 2>&1) | %FileCheck --check-prefix=CASE-TAIL-ERR2 %s
+// RUN: (! printf 'switch (q) { case (a): T[] => 1, (b): c => 1, (): U[] => 1 1; }\n' | %hermesc -parse-flow -dump-ast - 2>&1) | %FileCheck --check-prefix=CASE-TAIL-ERR3 %s
+// RUN: (! printf 'switch (q) { case (a): T[] => 1, (b): c => 1, (): U[] => 1 1; }\n' | %hermesc -parse-ts -dump-ast - 2>&1) | %FileCheck --check-prefix=CASE-TAIL-ERR3 %s
+// Chained cached commas must propagate the leaf failure location, not the
+// intermediate comma position:
+// RUN: (! printf 'switch (q) { case (a): T[] => 1, (b): T => 1, x ? (a): (1) => (2) : c => d, (1): U[] => 1 +; }\n' | %hermesc -parse-flow -dump-ast - 2>&1) | %FileCheck --check-prefix=CASE-TAIL-ERR4 %s
+// An error-free `commaPoints` retry must not be rejected because a later inner
+// conditional recovered from a discarded Pass-1 arrow parameter error:
+// RUN: printf 'switch (q) { case (a): T[] => 1, (b): U => (d) : a => q ? (y.z) : z => a }\n' | %hermesc -parse-flow -dump-ast -pretty-json - | %FileCheck --check-prefix=CASE-COMMA-CLEAN %s
+// RUN: printf 'switch (q) { case (a): T[] => 1, (b): U => (d) : a => q ? (y.z) : z => a }\n' | %hermesc -parse-ts -dump-ast -pretty-json - | %FileCheck --check-prefix=CASE-COMMA-CLEAN %s
 // RUN: (! %python -c 's="a.b"; exec("for _ in range(25): s=\"x ? (\" + s + \") : T => 1 : 2\""); print(s + ";")' | %hermesc -parse-flow -ferror-limit=1 -dump-ast - 2>&1) | %FileCheck --check-prefix=NESTED-BACKTRACK-FLOW %s
 // RUN: (! %python -c 's="a.b"; exec("for _ in range(25): s=\"x ? (\" + s + \") : T => 1 : 2\""); print(s + ";")' | %hermesc -parse-ts -ferror-limit=1 -dump-ast - 2>&1) | %FileCheck --check-prefix=NESTED-BACKTRACK-TS %s
 
@@ -280,6 +305,25 @@
 // COND-JSX-ERR: <stdin>:1:26: error: invalid expression
 // COND-JSX-ERR: Emitted 1 errors. exiting.
 // PLAIN-COND-ERR: error: ':' expected in conditional expression
+// CASE-TAIL-ERR1: <stdin>:1:48: error: identifier or pattern expected
+// CASE-TAIL-ERR1: <stdin>:1:62: error: invalid expression
+// CASE-TAIL-ERR1: Emitted 2 errors. exiting.
+// CASE-TAIL-ERR2: <stdin>:1:48: error: identifier or pattern expected
+// CASE-TAIL-ERR2: <stdin>:1:66: error: invalid expression
+// CASE-TAIL-ERR2: Emitted 2 errors. exiting.
+// CASE-TAIL-ERR3: <stdin>:1:60: error: ';' expected
+// CASE-TAIL-ERR3: Emitted 1 errors. exiting.
+// CASE-TAIL-ERR4: <stdin>:1:78: error: identifier or pattern expected
+// CASE-TAIL-ERR4: <stdin>:1:92: error: invalid expression
+// CASE-TAIL-ERR4: Emitted 2 errors. exiting.
+// CASE-COMMA-CLEAN: "type": "SwitchCase",
+// CASE-COMMA-CLEAN:   "test": {
+// CASE-COMMA-CLEAN-NEXT:     "type": "SequenceExpression",
+// CASE-COMMA-CLEAN:     "type": "ArrowFunctionExpression",
+// CASE-COMMA-CLEAN:     "name": "T"
+// CASE-COMMA-CLEAN:     "type": "Identifier",
+// CASE-COMMA-CLEAN-NEXT:     "name": "b"
+// CASE-COMMA-CLEAN:   "consequent": [
 // NESTED-BACKTRACK-FLOW: error: ';' expected
 // NESTED-BACKTRACK-FLOW: Emitted 1 errors. exiting.
 // NESTED-BACKTRACK-TS: error: ')' expected

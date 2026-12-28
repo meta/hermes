@@ -1021,7 +1021,7 @@ class JSParserImpl {
   /// top-level speculative construct.
   unsigned speculativeDepth_{0};
 
-  /// Discriminator for failedSpeculativeProbes_ keys (4 bits: values 0..8).
+  /// Discriminator for failedSpeculativeProbes_ keys (4 bits: values 0..9).
   enum class SpeculativeProbeKind : unsigned {
     ConditionalUsePass2 = 0,
     ConditionalUseAsyncOnly = 1,
@@ -1032,6 +1032,7 @@ class JSParserImpl {
     ConditionalFailFast = 6,
     FlowJsxLessUseTypeParams = 7,
     FlowJsxLessFailFast = 8,
+    SwitchCaseTailComma = 9,
   };
 
   /// Composite key `((locPtr, effectiveExcludeColon), kindAndContextFlags)` for
@@ -1081,6 +1082,29 @@ class JSParserImpl {
   llvh::DenseMap<SpeculativeProbeKey, CachedCaseExclude>
       switchCaseExcludeColon_{};
 
+  /// When non-null during `parseSwitchStatement`'s discarding `commaPoints` or
+  /// suffix-exclusion `parseColonAndBody()` probe, collects undelimited
+  /// statement-level comma keys traversed by `parseExpression` (reset inside
+  /// nested blocks, functions, parens, brackets, and templates).
+  llvh::SmallVector<SpeculativeProbeKey, 8> *activeCaseTailCommas_{nullptr};
+
+  /// Maps a comma key to the leaf source location where its remaining `case`
+  /// body tail failed during a discarding switch-case retry.
+  llvh::DenseMap<SpeculativeProbeKey, const char *> failedCaseTailCommas_{};
+
+  /// When non-null (during suffix exclusion), `parseExpression` only
+  /// short-circuits on a `failedCaseTailCommas_` entry whose recorded failure
+  /// location is `<= caseTailSkipLimit_` (`bestFailLoc`), so a deeper real
+  /// error is never dropped or misplaced. When null (`commaPoints` retry), any
+  /// cached failure short-circuits immediately (returning `None` with no
+  /// diagnostic and `tok_` left on the comma).
+  const char *caseTailSkipLimit_{nullptr};
+
+  /// When `parseExpression` short-circuits on a cached comma, holds that
+  /// comma's recorded leaf failure location so outer probes propagate the true
+  /// failure position rather than the intermediate comma token.
+  const char *caseTailShortCircuitLoc_{nullptr};
+
   /// Minimum `recursionDepth_` at which a Flow+JSX `<` probe's discarded JSX
   /// attempt hit the recursion limit before `parseTypeParamsFlow()` succeeded.
   /// Any later re-entry at `recursionDepth_ >= minDepth` is expected to hit
@@ -1106,6 +1130,7 @@ class JSParserImpl {
         parser_->conditionalExcludeColon_.clear();
         parser_->switchCaseExcludeColon_.clear();
         parser_->flowJsxRecLimitMinDepth_.clear();
+        parser_->failedCaseTailCommas_.clear();
       }
     }
   };
