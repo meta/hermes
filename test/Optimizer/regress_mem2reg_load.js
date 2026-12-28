@@ -37,7 +37,7 @@ function foo(x) {
 // CHECK-NEXT:  %7 = IteratorNextInst (:any) %1: any, %6: any
 // CHECK-NEXT:  %8 = IteratorNextInst (:any) %1: any, %6: any
 // CHECK-NEXT:  %9 = LoadStackInst (:any) %1: any
-// CHECK-NEXT:  %10 = IteratorCloseInst (:any) %9: any, false: boolean
+// CHECK-NEXT:  %10 = IteratorCloseInst (:any) %9: any, %6: any, false: boolean
 // CHECK-NEXT:  %11 = TryLoadGlobalPropertyInst (:any) globalObject: object, "print": string
 // CHECK-NEXT:  %12 = CallInst (:any) %11: any, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, %7: any, %8: any
 // CHECK-NEXT:        ReturnInst undefined: undefined

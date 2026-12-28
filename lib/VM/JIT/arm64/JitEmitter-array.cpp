@@ -352,20 +352,28 @@ void Emitter::iteratorNext(FR frRes, FR frIteratorOrIdx, FR frSourceOrNext) {
   frUpdatedWithHW(frRes, hwRes);
 }
 
-void Emitter::iteratorClose(FR frIteratorOrIdx, bool ignoreExceptions) {
+void Emitter::iteratorClose(
+    FR frIteratorOrIdx,
+    FR frSourceOrNext,
+    bool ignoreExceptions) {
   comment(
-      "// IteratorClose r%u, %u", frIteratorOrIdx.index(), ignoreExceptions);
+      "// IteratorClose r%u, r%u, %u",
+      frIteratorOrIdx.index(),
+      frSourceOrNext.index(),
+      ignoreExceptions);
 
   syncAllFRTempExcept({});
   syncToFrame(frIteratorOrIdx);
+  syncToFrame(frSourceOrNext);
   freeAllFRTempExcept({});
 
   a.mov(a64::x0, xRuntime);
   loadFrameAddr(a64::x1, frIteratorOrIdx);
-  a.mov(a64::w2, ignoreExceptions);
+  loadFrameAddr(a64::x2, frSourceOrNext);
+  a.mov(a64::w3, ignoreExceptions);
   EMIT_RUNTIME_CALL(
       *this,
-      void (*)(SHRuntime *, const SHLegacyValue *, bool),
+      void (*)(SHRuntime *, const SHLegacyValue *, const SHLegacyValue *, bool),
       _sh_ljs_iterator_close_rjs);
 }
 

@@ -1057,6 +1057,35 @@ TEST_F(BuiltinObjectScopeTest, DirectAddEpoch) {
   }
 }
 
+/// A direct add to an object watched by the runtime resets the facts that
+/// depend on it, and one to another object does not. Fails if the notification
+/// is dropped, or done unconditionally.
+TEST_F(BuiltinObjectScopeTest, DirectAddWatched) {
+  struct : public Locals {
+    PinnedValue<JSObject> watched;
+    PinnedValue<JSObject> cached;
+  } lv;
+  LocalsRAII lraii{runtime, &lv};
+
+  lv.watched = JSObject::create(runtime);
+  JSObject::setWatchedByRuntime(lv.watched, runtime);
+  lv.cached = JSObject::create(runtime);
+  JSObject::setCachedUsingEpoch(lv.cached, runtime);
+  {
+    BuiltinObjectScope scope{runtime, lv.watched, 1};
+    runtime.arrayIterationFacts.known = true;
+    addNumberedDirect(runtime, lv.watched, 0, 1);
+    EXPECT_FALSE(runtime.arrayIterationFacts.known);
+  }
+  {
+    BuiltinObjectScope scope{runtime, lv.cached, 1};
+    runtime.arrayIterationFacts.known = true;
+    addNumberedDirect(runtime, lv.cached, 0, 1);
+    EXPECT_TRUE(runtime.arrayIterationFacts.known);
+  }
+  runtime.arrayIterationFacts = {};
+}
+
 /// A direct add that finds the property map full aborts in every build. Fails
 /// if the check of the map is removed.
 TEST_F(BuiltinObjectScopeTest, DirectAddMapFullDies) {

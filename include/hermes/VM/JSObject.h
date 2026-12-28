@@ -458,6 +458,13 @@ class JSObject : public GCCell {
   /// in the runtime.
   static void setCachedUsingEpoch(Handle<JSObject> self, Runtime &runtime);
 
+  /// Mark this object so any change to its hidden class or parent notifies
+  /// Runtime::onWatchedObjectChanged() (used by builtin prototype protectors).
+  /// Also sets isCachedUsingEpoch(), materializes lazy objects, and may
+  /// allocate. Does nothing for typed objects, whose class and parent never
+  /// change.
+  static void setWatchedByRuntime(Handle<JSObject> self, Runtime &runtime);
+
   /// \return true if this object's HiddenClass is marked as being cached using
   /// the epoch mechanism.
   bool isCachedUsingEpoch(PointerBase &pb) const {
@@ -1518,8 +1525,11 @@ class JSObject : public GCCell {
     // in the parent chain that would prevent adding the property to the cached
     // HiddenClass.
     // We must break the cache, so increment the epoch.
-    if (LLVM_UNLIKELY(isCachedUsingEpoch(runtime)))
+    if (LLVM_UNLIKELY(clazz->getIsCachedUsingEpoch())) {
       runtime.incParentCacheEpoch();
+      if (LLVM_UNLIKELY(clazz->getWatchedByRuntime()))
+        runtime.onWatchedObjectChanged();
+    }
   }
 
   /// Replace the class of \p self with \p clazz without going through a
@@ -1531,11 +1541,11 @@ class JSObject : public GCCell {
   setEmptyClassUnsafe(JSObject *self, Runtime &runtime, HiddenClass *clazz);
 
   /// Update the hidden class of this object to \p clazz,
-  /// but ignore the parent cache epoch.
+  /// ignoring the parent cache epoch and runtime watched-object notifications.
   /// SAFETY: this function must only be used when we know that the
-  /// class change doesn't introduce any setter/readonly properties that require
-  /// incrementing the epoch, for example just setting the isCachedUsingEpoch
-  /// flag on the HiddenClass.
+  /// class change doesn't introduce any setter/readonly properties or alter
+  /// any runtime-watched invariants (e.g. just setting isCachedUsingEpoch or
+  /// watchedByRuntime on the HiddenClass).
   /// This does not allocate indirect property storage, it is an internal API.
   ///
   /// \param clazz the new class, must not be null.
@@ -1545,6 +1555,11 @@ class JSObject : public GCCell {
         clazz->getNumProperties() ==
             clazzDoNotAccessDirectly_.getNonNull(runtime)->getNumProperties() &&
         "Do not change the number of properties without incrementing the epoch");
+    assert(
+        (!clazzDoNotAccessDirectly_.getNonNull(runtime)
+              ->getWatchedByRuntime() ||
+         clazz->getWatchedByRuntime()) &&
+        "Do not clear watchedByRuntime without notifying runtime");
     clazzDoNotAccessDirectly_.setNonNull(runtime, clazz, runtime.getHeap());
   }
 

@@ -5480,13 +5480,15 @@ class IteratorCloseInst : public Instruction {
   void operator=(const IteratorCloseInst &) = delete;
 
  public:
-  enum { IteratorIdx, IgnoreInnerExceptionIdx };
+  enum { IteratorIdx, SourceOrNextIdx, IgnoreInnerExceptionIdx };
 
-  using TargetList = llvh::SmallVector<Value *, 2>;
-
-  explicit IteratorCloseInst(Value *iterator, LiteralBool *ignoreInnerException)
+  explicit IteratorCloseInst(
+      Value *iterator,
+      Value *sourceOrNext,
+      LiteralBool *ignoreInnerException)
       : Instruction(ValueKind::IteratorCloseInstKind) {
     pushOperand(iterator);
+    pushOperand(sourceOrNext);
     pushOperand(ignoreInnerException);
   }
   explicit IteratorCloseInst(
@@ -5507,6 +5509,9 @@ class IteratorCloseInst : public Instruction {
 
   Value *getIterator() const {
     return getOperand(IteratorIdx);
+  }
+  Value *getSourceOrNext() const {
+    return getOperand(SourceOrNextIdx);
   }
 
   bool getIgnoreInnerException() const {

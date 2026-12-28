@@ -28,13 +28,14 @@ for (const [] = []; ; class C {}) {
 // CHECK-NEXT:       StoreStackInst %7: any, %4: any
 // CHECK-NEXT:  %9 = AllocStackInst (:any) $?anon_3_iterValue: any
 // CHECK-NEXT:  %10 = LoadStackInst (:any) %4: any
-// CHECK-NEXT:  %11 = IteratorCloseInst (:any) %10: any, false: boolean
+// CHECK-NEXT:  %11 = LoadStackInst (:any) %5: any
+// CHECK-NEXT:  %12 = IteratorCloseInst (:any) %10: any, %11: any, false: boolean
 // CHECK-NEXT:        BranchInst %BB1
 // CHECK-NEXT:%BB1:
 // CHECK-NEXT:        BranchInst %BB2
 // CHECK-NEXT:%BB2:
-// CHECK-NEXT:  %14 = LoadStackInst (:any) %1: any
-// CHECK-NEXT:        ReturnInst %14: any
+// CHECK-NEXT:  %15 = LoadStackInst (:any) %1: any
+// CHECK-NEXT:        ReturnInst %15: any
 // CHECK-NEXT:function_end
 
 // CHECK:scope %VS1 [this: object]

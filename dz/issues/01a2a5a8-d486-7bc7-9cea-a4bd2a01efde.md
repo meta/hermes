@@ -3,8 +3,8 @@ id: 01a2a5a8-d486-7bc7-9cea-a4bd2a01efde
 title: IteratorBegin/IteratorNext/IteratorClose array fast path ignores
   %ArrayIteratorPrototype% mutations
 type: bug
-status: open
-resolution: null
+status: closed
+resolution: fixed
 component: vm
 assignee: null
 created: 2026-12-24T01:27:14.823Z
@@ -63,3 +63,5 @@ Expected-to-fail lit tests (both IR and Direct mode):
 ## Log
 
 - 2026-12-24T01:27:14.823Z  Tzvetan Mikov <tmikov@fb.com>  created
+- 2026-12-26T05:03:38.907Z  Tzvetan Mikov <tmikov@meta.com>  status: open -> closed (fixed)
+    IteratorBegin iterates by index only if %ArrayIteratorPrototype%.next is the builtin. IteratorClose gets the source array, and calls `return` if array iterators have or inherit it.

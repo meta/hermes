@@ -1553,6 +1553,7 @@ class DirectFuncEmitter {
       SurroundingTry &tryObj,
       DirectLabel &exitLabel,
       uint32_t iterReg,
+      uint32_t srcOrNextReg,
       bool isAsync,
       bool needsOverloadYield,
       bool guardUndefined = false);
@@ -2638,7 +2639,8 @@ class DirectFuncEmitter {
       uint32_t size);
   void emitIteratorBegin(uint32_t iter, uint32_t srcOrNext);
   void emitIteratorNext(uint32_t dst, uint32_t iter, uint32_t srcOrNext);
-  void emitIteratorClose(uint32_t iter, uint8_t ignoreInner);
+  void
+  emitIteratorClose(uint32_t iter, uint32_t srcOrNext, uint8_t ignoreInner);
   void emitGetArgumentsLength(uint32_t dst, uint32_t args) {
     assert(args <= UINT8_MAX && "canonical r_args must always be < 256");
     emitOut1In1(packOpSpec(GetArgumentsLengthOp, kDbgThrowForce), dst, args);
@@ -2902,7 +2904,12 @@ class DirectFuncEmitter {
   emitOptionalInit(uint32_t valReg, ESTree::Node *init, Identifier nameHint);
 
   /// Emit JmpUndefined guard + IteratorClose on \p iterReg.
-  void emitGuardedIteratorClose(uint32_t iterReg, bool ignoreInnerException);
+  /// \param srcOrNextReg the register that IteratorBegin and IteratorNext used
+  ///   for the source array or the next method.
+  void emitGuardedIteratorClose(
+      uint32_t iterReg,
+      uint32_t srcOrNextReg,
+      bool ignoreInnerException);
 
   // === Constant folding & AST helpers ===
 

@@ -5051,11 +5051,15 @@ void DirectFuncEmitter::emitIteratorNext(
   flushSpill(spDst);
 }
 
-void DirectFuncEmitter::emitIteratorClose(uint32_t iter, uint8_t ignoreInner) {
+void DirectFuncEmitter::emitIteratorClose(
+    uint32_t iter,
+    uint32_t srcOrNext,
+    uint8_t ignoreInner) {
   uint8_t s = 0;
   uint8_t rIter = shortIn(iter, s);
+  uint8_t rSrc = shortIn(srcOrNext, s);
   recordDebugLoc(/* canThrow */ true, /* forceValid */ true);
-  bcGen_.emitIteratorClose(rIter, ignoreInner);
+  bcGen_.emitIteratorClose(rIter, rSrc, ignoreInner);
 }
 
 offset_t DirectFuncEmitter::emitUIntSwitchImm(
@@ -5256,10 +5260,11 @@ void DirectFuncEmitter::emitOptionalInit(
 
 void DirectFuncEmitter::emitGuardedIteratorClose(
     uint32_t iterReg,
+    uint32_t srcOrNextReg,
     bool ignoreInnerException) {
   DirectLabel skipClose;
   emitCondJmp1(JmpUndefinedOp, JmpUndefinedLongOp, skipClose, iterReg);
-  emitIteratorClose(iterReg, ignoreInnerException ? 1 : 0);
+  emitIteratorClose(iterReg, srcOrNextReg, ignoreInnerException ? 1 : 0);
   bindLabel(skipClose);
 }
 

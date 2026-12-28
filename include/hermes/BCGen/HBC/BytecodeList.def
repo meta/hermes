@@ -906,9 +906,10 @@ OPERAND_FUNCTION_ID(CreateGeneratorLongIndex, 3)
 
 /// Arg1 [out] is the result iterator or index.
 /// Arg2 [in/out] is the source. Output for either the source or next method.
-/// If source is an array with an unmodified [Symbol.iterator], the result is
-/// 0. Else the result is source[Symbol.iterator] and the output is the .next()
-/// method on the iterator.
+/// If source is an array with an unmodified [Symbol.iterator] and
+/// %ArrayIteratorPrototype%.next is unmodified, the result is 0 and source is
+/// not changed. Else the result is the iterator returned by
+/// source[Symbol.iterator]() and the output is its .next() method.
 /// See IR.md for IteratorBeginInst.
 DEFINE_OPCODE_2(IteratorBegin, Reg8, Reg8)
 
@@ -927,11 +928,15 @@ DEFINE_OPCODE_2(IteratorBegin, Reg8, Reg8)
 DEFINE_OPCODE_3(IteratorNext, Reg8, Reg8, Reg8)
 
 /// Arg1 [in] is the iterator or array index.
-/// Arg2 is a bool indicating whether to ignore the inner exception.
+/// Arg2 [in] is the source or the next method.
+/// Arg3 is a bool indicating whether to ignore the inner exception.
+/// If the iterator is undefined, do nothing.
+/// If the iterator is a number and array iterators have a `return` property,
+/// iterator = an array iterator of source positioned at that index.
 /// If the iterator is an object, call iterator.return().
-/// If Arg2 is true, ignore exceptions which are thrown by iterator.return().
+/// If Arg3 is true, ignore catchable exceptions thrown by iterator.return().
 /// See IR.md for IteratorCloseInst.
-DEFINE_OPCODE_2(IteratorClose, Reg8, UInt8)
+DEFINE_OPCODE_3(IteratorClose, Reg8, Reg8, UInt8)
 
 /// Arg1 [out] is the result.
 /// Arg2 [in] is the source (must be an object).

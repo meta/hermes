@@ -128,8 +128,16 @@ struct ClassFlags {
       /// dictionaryMode and typed.
       uint32_t singleOwner : 1;
 
+      /// Set on objects whose structural changes (HiddenClass or parent
+      /// updates) must notify the Runtime via onWatchedObjectChanged(), e.g.
+      /// builtin prototypes backing runtime protector caches such as
+      /// Runtime::arrayIterationFacts.
+      /// Whenever watchedByRuntime is set, isCachedUsingEpoch is set too, so
+      /// code which changes classes needs only one test in the common case.
+      uint32_t watchedByRuntime : 1;
+
       /// Unused bits, tracked explicitly for convenience.
-      uint32_t unusedPadding : 16;
+      uint32_t unusedPadding : 15;
     };
 
     uint32_t _flags;
@@ -583,6 +591,12 @@ class HiddenClass final : public GCCell {
     return flags_.isCachedUsingEpoch;
   }
 
+  /// \return true if structural changes to objects with this HiddenClass must
+  /// notify the Runtime via onWatchedObjectChanged().
+  bool getWatchedByRuntime() const {
+    return flags_.watchedByRuntime;
+  }
+
   /// Mark this HiddenClass as being used by objects cached using the parent
   /// cache epoch mechanism.
   /// \return the resulting class
@@ -598,6 +612,24 @@ class HiddenClass final : public GCCell {
     }
     ClassFlags newFlags = selfHandle->flags_;
     newFlags.isCachedUsingEpoch = 1;
+    return HiddenClass::updateClassFlags(selfHandle, runtime, newFlags);
+  }
+
+  /// Mark this HiddenClass so structural changes to objects using it notify
+  /// Runtime::onWatchedObjectChanged().
+  /// \pre getIsCachedUsingEpoch() is true.
+  /// \return the resulting class
+  static HiddenClass *markAsWatchedByRuntime(
+      Handle<HiddenClass> selfHandle,
+      Runtime &runtime) {
+    assert(selfHandle->getIsCachedUsingEpoch() && "must be marked as cached");
+    // Set it in place for the same reason as in markAsCachedUsingEpoch().
+    if (selfHandle->isDictionary()) {
+      selfHandle->flags_.watchedByRuntime = 1;
+      return *selfHandle;
+    }
+    ClassFlags newFlags = selfHandle->flags_;
+    newFlags.watchedByRuntime = 1;
     return HiddenClass::updateClassFlags(selfHandle, runtime, newFlags);
   }
 

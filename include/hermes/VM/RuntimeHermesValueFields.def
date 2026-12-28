@@ -105,6 +105,8 @@ RUNTIME_HV_FIELD(classDecoratedObject1Reserved, HiddenClass)
 RUNTIME_HV_FIELD(iteratorPrototype, JSObject)
 RUNTIME_HV_FIELD(arrayIteratorPrototype, JSObject)
 RUNTIME_HV_FIELD(arrayPrototypeValues, NativeFunction)
+/// %ArrayIteratorPrototype%.next as defined, to recognize the builtin.
+RUNTIME_HV_FIELD(arrayIteratorPrototypeNext, NativeFunction)
 RUNTIME_HV_FIELD(asyncFunctionConstructor, NativeConstructor)
 RUNTIME_HV_FIELD(asyncFunctionPrototype, JSObject)
 RUNTIME_HV_FIELD(stringIteratorPrototype, JSObject)

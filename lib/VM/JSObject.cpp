@@ -371,8 +371,11 @@ void JSObject::addBuiltinProperty(
   }
 
   // The class has changed in place: do what updateClass does for a new one.
-  if (LLVM_UNLIKELY(clazz->getIsCachedUsingEpoch()))
+  if (LLVM_UNLIKELY(clazz->getIsCachedUsingEpoch())) {
     runtime.incParentCacheEpoch();
+    if (LLVM_UNLIKELY(clazz->getWatchedByRuntime()))
+      runtime.onWatchedObjectChanged();
+  }
 }
 
 void JSObject::endBuiltinConstruction(
@@ -3379,6 +3382,9 @@ void JSObject::preventExtensionsNonProxy(
   // because materialization replaces the class.
   if (LLVM_UNLIKELY(self->isLazy(runtime)))
     initializeLazyObject(runtime, self);
+  // Don't update the class, which invalidates caches, if nothing changes.
+  if (!self->isExtensible(runtime))
+    return;
   struct : public Locals {
     PinnedValue<HiddenClass> clazz;
   } lv;
@@ -3715,6 +3721,24 @@ void JSObject::setCachedUsingEpoch(Handle<JSObject> self, Runtime &runtime) {
   // Ensure that the epoch doesn't get incremented during this operation
   // We're just flipping the flag on the HiddenClass, so it's safe to bypass the
   // increment in this case.
+  self->updateClassIgnoringEpochUnsafe(runtime, newClazz);
+}
+
+void JSObject::setWatchedByRuntime(Handle<JSObject> self, Runtime &runtime) {
+  // Typed objects never change.
+  if (self->getClass(runtime)->getWatchedByRuntime() ||
+      self->getClass(runtime)->isTyped())
+    return;
+  setCachedUsingEpoch(self, runtime);
+  struct : public Locals {
+    PinnedValue<HiddenClass> clazz;
+  } lv;
+  LocalsRAII lraii{runtime, &lv};
+
+  lv.clazz = self->getClass(runtime);
+  HiddenClass *newClazz =
+      HiddenClass::markAsWatchedByRuntime(lv.clazz, runtime);
+  // This only sets a flag, like in setCachedUsingEpoch().
   self->updateClassIgnoringEpochUnsafe(runtime, newClazz);
 }
 

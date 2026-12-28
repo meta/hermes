@@ -1958,8 +1958,11 @@ class ESTreeIRGen {
   Value *emitIteratorClose(
       IteratorRecord iteratorRecord,
       bool ignoreInnerException) {
-    auto *LSI = Builder.createLoadStackInst(iteratorRecord.iterStorage);
-    return Builder.createIteratorCloseInst(LSI, ignoreInnerException);
+    auto *iter = Builder.createLoadStackInst(iteratorRecord.iterStorage);
+    auto *sourceOrNext =
+        Builder.createLoadStackInst(iteratorRecord.sourceOrNext);
+    return Builder.createIteratorCloseInst(
+        iter, sourceOrNext, ignoreInnerException);
   }
 
   /// Generate code for destructuring assignment to ArrayPattern or

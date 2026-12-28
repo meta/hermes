@@ -1596,9 +1596,10 @@ SHERMES_EXPORT SHLegacyValue _sh_ljs_get_next_pname_rjs(
     SHLegacyValue *index,
     SHLegacyValue *size);
 
-/// If \p src is an array with an unmodified [Symbol.iterator], return 0. Else
-/// return the Symbol.iterator property of \p src and update \p src in place to
-/// the .next() method on the iterator.
+/// If \p src is an array with an unmodified [Symbol.iterator] and
+/// %ArrayIteratorPrototype%.next is unmodified, return 0. Else call the
+/// [Symbol.iterator] method of \p src, update \p src in place to the .next()
+/// method of the resulting iterator, and return the iterator.
 SHERMES_EXPORT SHLegacyValue
 _sh_ljs_iterator_begin_rjs(SHRuntime *shr, SHLegacyValue *src);
 
@@ -1611,11 +1612,14 @@ SHERMES_EXPORT SHLegacyValue _sh_ljs_iterator_next_rjs(
     SHLegacyValue *iteratorOrIdx,
     const SHLegacyValue *srcOrNext);
 
-/// If the given iterator is an object, call iterator.return(), ignoring
-/// catchable exceptions if ignoreExceptions is true.
+/// Close the given iterator by calling its return() method, if it has one,
+/// ignoring catchable exceptions if ignoreExceptions is true. \p srcOrNext is
+/// as in \c _sh_ljs_iterator_next_rjs. Closing an exhausted iterator does
+/// nothing.
 SHERMES_EXPORT void _sh_ljs_iterator_close_rjs(
     SHRuntime *shr,
     const SHLegacyValue *iteratorOrIdx,
+    const SHLegacyValue *srcOrNext,
     bool ignoreExceptions);
 
 SHERMES_EXPORT SHLegacyValue

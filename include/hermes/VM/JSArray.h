@@ -536,6 +536,11 @@ class JSArrayIterator : public JSObject {
   static PseudoHandle<JSArrayIterator>
   create(Runtime &runtime, Handle<JSObject> array, IterationKind iterationKind);
 
+  /// Make \p index the index of the next element to iterate to.
+  void setNextIndex(uint64_t index) {
+    nextIndex_ = index;
+  }
+
   /// Iterate to the next element and return.
   static CallResult<HermesValue> nextElement(
       Handle<JSArrayIterator> self,

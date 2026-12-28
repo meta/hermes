@@ -374,28 +374,29 @@ var initializer = function*(x = foo()) {
 // CHECK-NEXT:  %18 = LoadStackInst (:any) %14: any
 // CHECK-NEXT:        StoreFrameInst %6: environment, %18: any, [%VS6.x]: any
 // CHECK-NEXT:  %20 = LoadStackInst (:any) %9: any
-// CHECK-NEXT:  %21 = IteratorCloseInst (:any) %20: any, false: boolean
+// CHECK-NEXT:  %21 = LoadStackInst (:any) %10: any
+// CHECK-NEXT:  %22 = IteratorCloseInst (:any) %20: any, %21: any, false: boolean
 // CHECK-NEXT:        SaveAndYieldInst undefined: undefined, false: boolean, %BB3
 // CHECK-NEXT:%BB2:
 // CHECK-NEXT:        ReturnInst %1: any
 // CHECK-NEXT:%BB3:
-// CHECK-NEXT:  %24 = ResumeGeneratorInst (:any) %4: boolean
-// CHECK-NEXT:  %25 = LoadStackInst (:boolean) %4: boolean
-// CHECK-NEXT:        CondBranchInst %25: boolean, %BB5, %BB4
+// CHECK-NEXT:  %25 = ResumeGeneratorInst (:any) %4: boolean
+// CHECK-NEXT:  %26 = LoadStackInst (:boolean) %4: boolean
+// CHECK-NEXT:        CondBranchInst %26: boolean, %BB5, %BB4
 // CHECK-NEXT:%BB4:
-// CHECK-NEXT:  %27 = LoadFrameInst (:any) %6: environment, [%VS6.x]: any
-// CHECK-NEXT:  %28 = AllocStackInst (:boolean) $?anon_7_isReturn: any
-// CHECK-NEXT:        SaveAndYieldInst %27: any, false: boolean, %BB6
+// CHECK-NEXT:  %28 = LoadFrameInst (:any) %6: environment, [%VS6.x]: any
+// CHECK-NEXT:  %29 = AllocStackInst (:boolean) $?anon_7_isReturn: any
+// CHECK-NEXT:        SaveAndYieldInst %28: any, false: boolean, %BB6
 // CHECK-NEXT:%BB5:
-// CHECK-NEXT:        ReturnInst %24: any
+// CHECK-NEXT:        ReturnInst %25: any
 // CHECK-NEXT:%BB6:
-// CHECK-NEXT:  %31 = ResumeGeneratorInst (:any) %28: boolean
-// CHECK-NEXT:  %32 = LoadStackInst (:boolean) %28: boolean
-// CHECK-NEXT:        CondBranchInst %32: boolean, %BB8, %BB7
+// CHECK-NEXT:  %32 = ResumeGeneratorInst (:any) %29: boolean
+// CHECK-NEXT:  %33 = LoadStackInst (:boolean) %29: boolean
+// CHECK-NEXT:        CondBranchInst %33: boolean, %BB8, %BB7
 // CHECK-NEXT:%BB7:
 // CHECK-NEXT:        ReturnInst undefined: undefined
 // CHECK-NEXT:%BB8:
-// CHECK-NEXT:        ReturnInst %31: any
+// CHECK-NEXT:        ReturnInst %32: any
 // CHECK-NEXT:function_end
 
 // CHECK:scope %VS7 [x: any]

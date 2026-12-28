@@ -874,6 +874,11 @@ void Runtime::invalidateAllAddCacheEntries() {
   }
 }
 
+void Runtime::onWatchedObjectChanged() {
+  NoAllocScope noAlloc{*this};
+  arrayIterationFacts = {};
+}
+
 void Runtime::printRuntimeGCStats(JSONEmitter &json) const {
   const unsigned kNumPhases =
       static_cast<unsigned>(RootAcceptor::Section::NumSections);

@@ -961,7 +961,7 @@ IteratorBegin | _
 Description | Begins array destructuring on a given iterable source.
 Example |  %0 = IteratorBegin %sourceOrNext
 Arguments | %sourceOrNext[in/out] is the stack location for source to destructure from. Is set to source if performing array iteration, else set to the `.next()` method of the iterator.
-Semantics | If %sourceOrNext is an Array then it remains unmodified and the instruction returns `0`, but if it is not, it is replaced with the 'next' method so that it can be called on each step of the iteration and the instruction returns the iterator object. If the `[Symbol.iterator]` function throws, this instruction will throw.
+Semantics | If %sourceOrNext is an Array, and the VM can tell without running JS that it is iterated by the builtin `Array.prototype.values` and `%ArrayIteratorPrototype%.next`, then it remains unmodified and the instruction returns `0`. Otherwise it is replaced with the 'next' method so that it can be called on each step of the iteration and the instruction returns the iterator object. If the `[Symbol.iterator]` function throws, this instruction will throw.
 Effects | May read and write memory, may throw or execute.
 
 ### IteratorNext
@@ -997,9 +997,9 @@ Effects | May read and write memory, may throw or execute.
 IteratorClose | _
 --- | --- |
 Description | Closes an iterator if it exists.
-Example |  %0 = IteratorClose %iterator %ignoreInnerException
-Arguments | %iterator is the index or the iterator. %ignoreInnerException is a boolean literal.
-Semantics | If %iterator is an iterator, calls `.return()` on it to close it. Otherwise, this is a no-op. If `.return()` throws, the exception is ignored when %ignoreInnerException is true.
+Example |  %0 = IteratorClose %iterator %sourceOrNext %ignoreInnerException
+Arguments | %iterator is the index or the iterator. %sourceOrNext is the source array if %iterator is an index, or the next method. %ignoreInnerException is a boolean literal.
+Semantics | If %iterator is undefined, the iteration is complete and this is a no-op. If it is an iterator, calls its `.return()` method, if it has one. If it is an index and `%ArrayIteratorPrototype%` has a `return` property (own or inherited), does the same with a new array iterator of %sourceOrNext positioned at that index. If `.return()` throws a catchable exception, it is ignored when %ignoreInnerException is true.
 Effects | May read and write memory, may throw or execute.
 
 ### UnreachableInst

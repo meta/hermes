@@ -64,46 +64,49 @@ function* g(arr) {
 // CHECK-NEXT:        ReturnInst %1: any
 // CHECK-NEXT:%BB3:
 // CHECK-NEXT:  %18 = LoadStackInst (:any) %9: any
-// CHECK-NEXT:  %19 = IteratorCloseInst (:any) %18: any, true: boolean
-// CHECK-NEXT:  %20 = LoadStackInst (:any) %15: any
-// CHECK-NEXT:        ThrowInst %20: any
+// CHECK-NEXT:  %19 = LoadStackInst (:any) %10: any
+// CHECK-NEXT:  %20 = IteratorCloseInst (:any) %18: any, %19: any, true: boolean
+// CHECK-NEXT:  %21 = LoadStackInst (:any) %15: any
+// CHECK-NEXT:        ThrowInst %21: any
 // CHECK-NEXT:%BB4:
-// CHECK-NEXT:  %22 = CatchInst (:any)
-// CHECK-NEXT:        StoreStackInst %22: any, %15: any
+// CHECK-NEXT:  %23 = CatchInst (:any)
+// CHECK-NEXT:        StoreStackInst %23: any, %15: any
 // CHECK-NEXT:        BranchInst %BB3
 // CHECK-NEXT:%BB5:
-// CHECK-NEXT:  %25 = LoadStackInst (:any) %10: any
-// CHECK-NEXT:  %26 = IteratorNextInst (:any) %9: any, %25: any
-// CHECK-NEXT:        StoreStackInst %26: any, %14: any
+// CHECK-NEXT:  %26 = LoadStackInst (:any) %10: any
+// CHECK-NEXT:  %27 = IteratorNextInst (:any) %9: any, %26: any
+// CHECK-NEXT:        StoreStackInst %27: any, %14: any
 // CHECK-NEXT:        TryStartInst %BB12, %BB14
 // CHECK-NEXT:%BB6:
-// CHECK-NEXT:  %29 = AllocStackInst (:boolean) $?anon_5_isReturn: any
+// CHECK-NEXT:  %30 = AllocStackInst (:boolean) $?anon_5_isReturn: any
 // CHECK-NEXT:        SaveAndYieldInst undefined: undefined, false: boolean, %BB7
 // CHECK-NEXT:%BB7:
-// CHECK-NEXT:  %31 = ResumeGeneratorInst (:any) %29: boolean
-// CHECK-NEXT:  %32 = LoadStackInst (:boolean) %29: boolean
-// CHECK-NEXT:        CondBranchInst %32: boolean, %BB9, %BB8
+// CHECK-NEXT:  %32 = ResumeGeneratorInst (:any) %30: boolean
+// CHECK-NEXT:  %33 = LoadStackInst (:boolean) %30: boolean
+// CHECK-NEXT:        CondBranchInst %33: boolean, %BB9, %BB8
 // CHECK-NEXT:%BB8:
 // CHECK-NEXT:        TryEndInst %BB4, %BB11
 // CHECK-NEXT:%BB9:
 // CHECK-NEXT:        TryEndInst %BB4, %BB10
 // CHECK-NEXT:%BB10:
-// CHECK-NEXT:  %36 = LoadStackInst (:any) %9: any
-// CHECK-NEXT:  %37 = IteratorCloseInst (:any) %36: any, false: boolean
-// CHECK-NEXT:        ReturnInst %31: any
+// CHECK-NEXT:  %37 = LoadStackInst (:any) %9: any
+// CHECK-NEXT:  %38 = LoadStackInst (:any) %10: any
+// CHECK-NEXT:  %39 = IteratorCloseInst (:any) %37: any, %38: any, false: boolean
+// CHECK-NEXT:        ReturnInst %32: any
 // CHECK-NEXT:%BB11:
 // CHECK-NEXT:        BranchInst %BB5
 // CHECK-NEXT:%BB12:
-// CHECK-NEXT:  %40 = CatchInst (:any)
-// CHECK-NEXT:        StoreStackInst %40: any, %15: any
+// CHECK-NEXT:  %42 = CatchInst (:any)
+// CHECK-NEXT:        StoreStackInst %42: any, %15: any
 // CHECK-NEXT:        BranchInst %BB3
 // CHECK-NEXT:%BB13:
-// CHECK-NEXT:  %43 = LoadStackInst (:any) %9: any
-// CHECK-NEXT:  %44 = IteratorCloseInst (:any) %43: any, false: boolean
+// CHECK-NEXT:  %45 = LoadStackInst (:any) %9: any
+// CHECK-NEXT:  %46 = LoadStackInst (:any) %10: any
+// CHECK-NEXT:  %47 = IteratorCloseInst (:any) %45: any, %46: any, false: boolean
 // CHECK-NEXT:        ReturnInst undefined: undefined
 // CHECK-NEXT:%BB14:
-// CHECK-NEXT:  %46 = LoadStackInst (:any) %14: any
-// CHECK-NEXT:        StorePropertyLooseInst %46: any, %31: any, "p": string
+// CHECK-NEXT:  %49 = LoadStackInst (:any) %14: any
+// CHECK-NEXT:        StorePropertyLooseInst %49: any, %32: any, "p": string
 // CHECK-NEXT:        TryEndInst %BB12, %BB15
 // CHECK-NEXT:%BB15:
 // CHECK-NEXT:        BranchInst %BB13

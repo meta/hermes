@@ -94,13 +94,14 @@ function forof_continue(seq) {
 // CHECK-NEXT:%BB4:
 // CHECK-NEXT:  %21 = CatchInst (:any)
 // CHECK-NEXT:  %22 = LoadStackInst (:any) %8: any
-// CHECK-NEXT:  %23 = IteratorCloseInst (:any) %22: any, true: boolean
+// CHECK-NEXT:  %23 = LoadStackInst (:any) %9: any
+// CHECK-NEXT:  %24 = IteratorCloseInst (:any) %22: any, %23: any, true: boolean
 // CHECK-NEXT:        ThrowInst %21: any
 // CHECK-NEXT:%BB5:
 // CHECK-NEXT:        StoreFrameInst %1: environment, %15: any, [%VS1.i]: any
-// CHECK-NEXT:  %26 = LoadFrameInst (:any) %1: environment, [%VS1.cb]: any
-// CHECK-NEXT:  %27 = LoadFrameInst (:any) %1: environment, [%VS1.i]: any
-// CHECK-NEXT:  %28 = CallInst (:any) %26: any, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, %27: any
+// CHECK-NEXT:  %27 = LoadFrameInst (:any) %1: environment, [%VS1.cb]: any
+// CHECK-NEXT:  %28 = LoadFrameInst (:any) %1: environment, [%VS1.i]: any
+// CHECK-NEXT:  %29 = CallInst (:any) %27: any, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, %28: any
 // CHECK-NEXT:        TryEndInst %BB4, %BB6
 // CHECK-NEXT:%BB6:
 // CHECK-NEXT:        BranchInst %BB1
@@ -140,15 +141,16 @@ function forof_continue(seq) {
 // CHECK-NEXT:%BB4:
 // CHECK-NEXT:  %24 = CatchInst (:any)
 // CHECK-NEXT:  %25 = LoadStackInst (:any) %10: any
-// CHECK-NEXT:  %26 = IteratorCloseInst (:any) %25: any, true: boolean
+// CHECK-NEXT:  %26 = LoadStackInst (:any) %11: any
+// CHECK-NEXT:  %27 = IteratorCloseInst (:any) %25: any, %26: any, true: boolean
 // CHECK-NEXT:        ThrowInst %24: any
 // CHECK-NEXT:%BB5:
-// CHECK-NEXT:  %28 = LoadFrameInst (:any) %1: environment, [%VS2.ar]: any
-// CHECK-NEXT:  %29 = LoadFrameInst (:any) %1: environment, [%VS2.i]: any
-// CHECK-NEXT:  %30 = AsNumericInst (:number|bigint) %29: any
-// CHECK-NEXT:  %31 = UnaryIncInst (:number|bigint) %30: number|bigint
-// CHECK-NEXT:        StoreFrameInst %1: environment, %31: number|bigint, [%VS2.i]: any
-// CHECK-NEXT:        StorePropertyLooseInst %17: any, %28: any, %30: number|bigint
+// CHECK-NEXT:  %29 = LoadFrameInst (:any) %1: environment, [%VS2.ar]: any
+// CHECK-NEXT:  %30 = LoadFrameInst (:any) %1: environment, [%VS2.i]: any
+// CHECK-NEXT:  %31 = AsNumericInst (:number|bigint) %30: any
+// CHECK-NEXT:  %32 = UnaryIncInst (:number|bigint) %31: number|bigint
+// CHECK-NEXT:        StoreFrameInst %1: environment, %32: number|bigint, [%VS2.i]: any
+// CHECK-NEXT:        StorePropertyLooseInst %17: any, %29: any, %31: number|bigint
 // CHECK-NEXT:        TryEndInst %BB4, %BB6
 // CHECK-NEXT:%BB6:
 // CHECK-NEXT:        BranchInst %BB1
@@ -186,26 +188,28 @@ function forof_continue(seq) {
 // CHECK-NEXT:%BB4:
 // CHECK-NEXT:  %22 = CatchInst (:any)
 // CHECK-NEXT:  %23 = LoadStackInst (:any) %8: any
-// CHECK-NEXT:  %24 = IteratorCloseInst (:any) %23: any, true: boolean
+// CHECK-NEXT:  %24 = LoadStackInst (:any) %9: any
+// CHECK-NEXT:  %25 = IteratorCloseInst (:any) %23: any, %24: any, true: boolean
 // CHECK-NEXT:        ThrowInst %22: any
 // CHECK-NEXT:%BB5:
 // CHECK-NEXT:        StoreFrameInst %1: environment, %15: any, [%VS3.i]: any
-// CHECK-NEXT:  %27 = LoadFrameInst (:any) %1: environment, [%VS3.i]: any
-// CHECK-NEXT:  %28 = BinaryLessThanInst (:boolean) %27: any, 0: number
-// CHECK-NEXT:        CondBranchInst %28: boolean, %BB6, %BB7
+// CHECK-NEXT:  %28 = LoadFrameInst (:any) %1: environment, [%VS3.i]: any
+// CHECK-NEXT:  %29 = BinaryLessThanInst (:boolean) %28: any, 0: number
+// CHECK-NEXT:        CondBranchInst %29: boolean, %BB6, %BB7
 // CHECK-NEXT:%BB6:
 // CHECK-NEXT:        TryEndInst %BB4, %BB9
 // CHECK-NEXT:%BB7:
 // CHECK-NEXT:        BranchInst %BB8
 // CHECK-NEXT:%BB8:
-// CHECK-NEXT:  %32 = LoadFrameInst (:any) %1: environment, [%VS3.sum]: any
-// CHECK-NEXT:  %33 = LoadFrameInst (:any) %1: environment, [%VS3.i]: any
-// CHECK-NEXT:  %34 = BinaryAddInst (:any) %32: any, %33: any
-// CHECK-NEXT:        StoreFrameInst %1: environment, %34: any, [%VS3.sum]: any
+// CHECK-NEXT:  %33 = LoadFrameInst (:any) %1: environment, [%VS3.sum]: any
+// CHECK-NEXT:  %34 = LoadFrameInst (:any) %1: environment, [%VS3.i]: any
+// CHECK-NEXT:  %35 = BinaryAddInst (:any) %33: any, %34: any
+// CHECK-NEXT:        StoreFrameInst %1: environment, %35: any, [%VS3.sum]: any
 // CHECK-NEXT:        TryEndInst %BB4, %BB10
 // CHECK-NEXT:%BB9:
-// CHECK-NEXT:  %37 = LoadStackInst (:any) %8: any
-// CHECK-NEXT:  %38 = IteratorCloseInst (:any) %37: any, false: boolean
+// CHECK-NEXT:  %38 = LoadStackInst (:any) %8: any
+// CHECK-NEXT:  %39 = LoadStackInst (:any) %9: any
+// CHECK-NEXT:  %40 = IteratorCloseInst (:any) %38: any, %39: any, false: boolean
 // CHECK-NEXT:        BranchInst %BB3
 // CHECK-NEXT:%BB10:
 // CHECK-NEXT:        BranchInst %BB1
@@ -243,22 +247,23 @@ function forof_continue(seq) {
 // CHECK-NEXT:%BB4:
 // CHECK-NEXT:  %22 = CatchInst (:any)
 // CHECK-NEXT:  %23 = LoadStackInst (:any) %8: any
-// CHECK-NEXT:  %24 = IteratorCloseInst (:any) %23: any, true: boolean
+// CHECK-NEXT:  %24 = LoadStackInst (:any) %9: any
+// CHECK-NEXT:  %25 = IteratorCloseInst (:any) %23: any, %24: any, true: boolean
 // CHECK-NEXT:        ThrowInst %22: any
 // CHECK-NEXT:%BB5:
 // CHECK-NEXT:        StoreFrameInst %1: environment, %15: any, [%VS4.i]: any
-// CHECK-NEXT:  %27 = LoadFrameInst (:any) %1: environment, [%VS4.i]: any
-// CHECK-NEXT:  %28 = BinaryLessThanInst (:boolean) %27: any, 0: number
-// CHECK-NEXT:        CondBranchInst %28: boolean, %BB6, %BB7
+// CHECK-NEXT:  %28 = LoadFrameInst (:any) %1: environment, [%VS4.i]: any
+// CHECK-NEXT:  %29 = BinaryLessThanInst (:boolean) %28: any, 0: number
+// CHECK-NEXT:        CondBranchInst %29: boolean, %BB6, %BB7
 // CHECK-NEXT:%BB6:
 // CHECK-NEXT:        TryEndInst %BB4, %BB9
 // CHECK-NEXT:%BB7:
 // CHECK-NEXT:        BranchInst %BB8
 // CHECK-NEXT:%BB8:
-// CHECK-NEXT:  %32 = LoadFrameInst (:any) %1: environment, [%VS4.sum]: any
-// CHECK-NEXT:  %33 = LoadFrameInst (:any) %1: environment, [%VS4.i]: any
-// CHECK-NEXT:  %34 = BinaryAddInst (:any) %32: any, %33: any
-// CHECK-NEXT:        StoreFrameInst %1: environment, %34: any, [%VS4.sum]: any
+// CHECK-NEXT:  %33 = LoadFrameInst (:any) %1: environment, [%VS4.sum]: any
+// CHECK-NEXT:  %34 = LoadFrameInst (:any) %1: environment, [%VS4.i]: any
+// CHECK-NEXT:  %35 = BinaryAddInst (:any) %33: any, %34: any
+// CHECK-NEXT:        StoreFrameInst %1: environment, %35: any, [%VS4.sum]: any
 // CHECK-NEXT:        TryEndInst %BB4, %BB10
 // CHECK-NEXT:%BB9:
 // CHECK-NEXT:        BranchInst %BB1

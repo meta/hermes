@@ -103,37 +103,39 @@ var obj = {
 // CHECK-NEXT:        TryStartInst %BB2, %BB4
 // CHECK-NEXT:%BB1:
 // CHECK-NEXT:  %15 = LoadStackInst (:any) %7: any
-// CHECK-NEXT:  %16 = IteratorCloseInst (:any) %15: any, true: boolean
-// CHECK-NEXT:  %17 = LoadStackInst (:any) %13: any
-// CHECK-NEXT:        ThrowInst %17: any
+// CHECK-NEXT:  %16 = LoadStackInst (:any) %8: any
+// CHECK-NEXT:  %17 = IteratorCloseInst (:any) %15: any, %16: any, true: boolean
+// CHECK-NEXT:  %18 = LoadStackInst (:any) %13: any
+// CHECK-NEXT:        ThrowInst %18: any
 // CHECK-NEXT:%BB2:
-// CHECK-NEXT:  %19 = CatchInst (:any)
-// CHECK-NEXT:        StoreStackInst %19: any, %13: any
+// CHECK-NEXT:  %20 = CatchInst (:any)
+// CHECK-NEXT:        StoreStackInst %20: any, %13: any
 // CHECK-NEXT:        BranchInst %BB1
 // CHECK-NEXT:%BB3:
-// CHECK-NEXT:  %22 = LoadStackInst (:any) %8: any
-// CHECK-NEXT:  %23 = IteratorNextInst (:any) %7: any, %22: any
-// CHECK-NEXT:        StoreStackInst %23: any, %12: any
+// CHECK-NEXT:  %23 = LoadStackInst (:any) %8: any
+// CHECK-NEXT:  %24 = IteratorNextInst (:any) %7: any, %23: any
+// CHECK-NEXT:        StoreStackInst %24: any, %12: any
 // CHECK-NEXT:        TryStartInst %BB6, %BB8
 // CHECK-NEXT:%BB4:
-// CHECK-NEXT:  %26 = LoadFrameInst (:any) %3: environment, [%VS3.key]: any
-// CHECK-NEXT:  %27 = CallInst (:any) %26: any, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined
-// CHECK-NEXT:  %28 = LoadFrameInst (:object) %2: environment, [%VS0.?obj]: object
-// CHECK-NEXT:  %29 = LoadParentNoTrapsInst (:null|object) %28: object
+// CHECK-NEXT:  %27 = LoadFrameInst (:any) %3: environment, [%VS3.key]: any
+// CHECK-NEXT:  %28 = CallInst (:any) %27: any, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined
+// CHECK-NEXT:  %29 = LoadFrameInst (:object) %2: environment, [%VS0.?obj]: object
+// CHECK-NEXT:  %30 = LoadParentNoTrapsInst (:null|object) %29: object
 // CHECK-NEXT:        TryEndInst %BB2, %BB5
 // CHECK-NEXT:%BB5:
 // CHECK-NEXT:        BranchInst %BB3
 // CHECK-NEXT:%BB6:
-// CHECK-NEXT:  %32 = CatchInst (:any)
-// CHECK-NEXT:        StoreStackInst %32: any, %13: any
+// CHECK-NEXT:  %33 = CatchInst (:any)
+// CHECK-NEXT:        StoreStackInst %33: any, %13: any
 // CHECK-NEXT:        BranchInst %BB1
 // CHECK-NEXT:%BB7:
-// CHECK-NEXT:  %35 = LoadStackInst (:any) %7: any
-// CHECK-NEXT:  %36 = IteratorCloseInst (:any) %35: any, false: boolean
+// CHECK-NEXT:  %36 = LoadStackInst (:any) %7: any
+// CHECK-NEXT:  %37 = LoadStackInst (:any) %8: any
+// CHECK-NEXT:  %38 = IteratorCloseInst (:any) %36: any, %37: any, false: boolean
 // CHECK-NEXT:        ReturnInst undefined: undefined
 // CHECK-NEXT:%BB8:
-// CHECK-NEXT:  %38 = LoadStackInst (:any) %12: any
-// CHECK-NEXT:        StorePropertyWithReceiverInst %38: any, %29: null|object, %27: any, %1: object, false: boolean
+// CHECK-NEXT:  %40 = LoadStackInst (:any) %12: any
+// CHECK-NEXT:        StorePropertyWithReceiverInst %40: any, %30: null|object, %28: any, %1: object, false: boolean
 // CHECK-NEXT:        TryEndInst %BB6, %BB9
 // CHECK-NEXT:%BB9:
 // CHECK-NEXT:        BranchInst %BB7

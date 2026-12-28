@@ -1906,6 +1906,8 @@ class InstrGen {
   void generateIteratorCloseInst(IteratorCloseInst &inst) {
     os_ << "  _sh_ljs_iterator_close_rjs(shr, ";
     generateRegisterPtr(*inst.getIterator());
+    os_ << ", ";
+    generateRegisterPtr(*inst.getSourceOrNext());
     os_ << ", " << boolStr(inst.getIgnoreInnerException());
     os_ << ");\n";
   }

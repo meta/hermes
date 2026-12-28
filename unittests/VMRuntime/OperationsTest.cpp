@@ -7,6 +7,8 @@
 
 #include "hermes/VM/Operations.h"
 
+#include "hermes/VM/HostModel.h"
+#include "hermes/VM/JSArray.h"
 #include "hermes/VM/JSObject.h"
 #include "hermes/VM/PrimitiveBox.h"
 #include "hermes/VM/StringView.h"
@@ -1593,4 +1595,306 @@ TEST_F(OperationsTest, IterResultObjectClassTest) {
   ASSERT_NE(ExecutionStatus::EXCEPTION, doneRes.getStatus());
   EXPECT_TRUE(doneRes->get().getBool());
 }
+
+/// Tests of the checks that allow iterating an array by index. What a script
+/// prints does not depend on whether it is iterated by index, so check the
+/// decisions directly.
+class ArrayIterationTest : public RuntimeTestFixture {
+ protected:
+  /// Run \p source, which must not throw.
+  void run(const char *source) {
+    hermes::hbc::CompileFlags flags;
+    ASSERT_EQ(
+        ExecutionStatus::RETURNED, runtime.run(source, "", flags).getStatus())
+        << source;
+  }
+
+  /// \return whether the array which is the value of \p source is iterated by
+  /// index.
+  bool byIndex(const char *source = "[1, 2]") {
+    struct : public Locals {
+      PinnedValue<JSArray> arr;
+    } lv;
+    LocalsRAII lraii{runtime, &lv};
+    hermes::hbc::CompileFlags flags;
+    auto arrRes = runtime.run(source, "", flags);
+    if (arrRes == ExecutionStatus::EXCEPTION) {
+      ADD_FAILURE() << "exception thrown by " << source;
+      return false;
+    }
+    lv.arr = vmcast<JSArray>(*arrRes);
+    return canIterateArrayByIndex(runtime, lv.arr);
+  }
+
+  /// Close an iteration by index, which must not throw, and \return whether
+  /// array iterators are then known not to have `return`.
+  bool noReturn() {
+    struct : public Locals {
+      PinnedValue<JSArray> arr;
+      PinnedValue<> index;
+    } lv;
+    LocalsRAII lraii{runtime, &lv};
+    lv.arr = runtime.ignoreAllocationFailure(JSArray::create(runtime, 0, 0));
+    lv.index = HermesValue::encodeTrustedNumberValue(0);
+    EXPECT_EQ(
+        ExecutionStatus::RETURNED,
+        closeArrayIterationByIndex(runtime, lv.index, lv.arr));
+    EXPECT_TRUE(facts().known);
+    return facts().noReturn;
+  }
+
+  /// \return what the runtime knows without looking at the objects.
+  const Runtime::ArrayIterationFacts &facts() const {
+    return runtime.arrayIterationFacts;
+  }
+
+  /// Set the parent of \p obj, which must succeed.
+  void setParent(JSObject *obj, JSObject *parent) {
+    auto res = JSObject::setParent(obj, runtime, parent);
+    ASSERT_EQ(ExecutionStatus::RETURNED, res.getStatus());
+    ASSERT_TRUE(*res);
+  }
+
+  /// \return a new host object without properties and parent.
+  PseudoHandle<JSObject> createHostObject() {
+    class EmptyHostObject final : public HostObjectProxy {
+      CallResult<HermesValue> get(SymbolID) override {
+        return HermesValue::encodeUndefinedValue();
+      }
+      CallResult<bool> set(SymbolID, HermesValue) override {
+        return false;
+      }
+      ExecutionStatus getHostPropertyNames(MutableHandle<JSArray>) override {
+        return ExecutionStatus::RETURNED;
+      }
+    };
+    return createPseudoHandle(
+        vmcast<JSObject>(runtime.ignoreAllocationFailure(
+            HostObject::createWithoutPrototype(
+                runtime, std::make_unique<EmptyHostObject>()))));
+  }
+
+  /// \return true if \p obj is a dictionary.
+  bool isDictionary(JSObject *obj) {
+    return obj->getClass(runtime)->isDictionary();
+  }
+
+  void SetUp() override {
+    run("var AP = Array.prototype, values = AP.values;"
+        "var AIP = Object.getPrototypeOf([][Symbol.iterator]());"
+        "var IP = Object.getPrototypeOf(AIP), next = AIP.next;"
+        "function ret() { return {}; }");
+  }
+};
+
+TEST_F(ArrayIterationTest, Methods) {
+  EXPECT_FALSE(facts().known);
+  EXPECT_TRUE(byIndex());
+  EXPECT_TRUE(facts().haveMethodSlots);
+
+  // Plain writes don't reset the facts.
+  run("AIP.next = function () {};");
+  EXPECT_TRUE(facts().haveMethodSlots);
+  EXPECT_FALSE(byIndex());
+  run("AIP.next = next; AP[Symbol.iterator] = AP.keys;");
+  EXPECT_TRUE(facts().haveMethodSlots);
+  EXPECT_FALSE(byIndex());
+  run("AP[Symbol.iterator] = values;");
+  EXPECT_TRUE(byIndex());
+
+  // An accessor. This is known until something changes.
+  run("Object.defineProperty(AIP, 'next', "
+      "    {get() { throw 1; }, configurable: true});");
+  EXPECT_FALSE(facts().known);
+  EXPECT_FALSE(byIndex());
+  EXPECT_TRUE(facts().known);
+  EXPECT_FALSE(facts().haveMethodSlots);
+  EXPECT_FALSE(byIndex());
+  run("Object.defineProperty(AIP, 'next', {value: next, writable: true});");
+  EXPECT_FALSE(facts().known);
+  EXPECT_TRUE(byIndex());
+
+  run("Object.defineProperty(AP, Symbol.iterator, "
+      "    {get() { throw 1; }, configurable: true});");
+  EXPECT_FALSE(byIndex());
+  EXPECT_FALSE(facts().haveMethodSlots);
+  run("Object.defineProperty(AP, Symbol.iterator, "
+      "    {value: values, writable: true});");
+  EXPECT_TRUE(byIndex());
+
+  run("delete AIP.next;");
+  EXPECT_FALSE(byIndex());
+  run("AIP.next = next;");
+  EXPECT_TRUE(byIndex());
+  run("delete AP[Symbol.iterator];");
+  EXPECT_FALSE(byIndex());
+  run("AP[Symbol.iterator] = values;");
+  EXPECT_TRUE(byIndex());
+
+  // Both are dictionaries, which keep their class when they change.
+  EXPECT_TRUE(isDictionary(*runtime.arrayPrototype));
+  EXPECT_TRUE(isDictionary(*runtime.arrayIteratorPrototype));
+  run("AIP.foo = 1;");
+  EXPECT_FALSE(facts().known);
+  EXPECT_TRUE(byIndex());
+  run("AP.foo = 1;");
+  EXPECT_FALSE(facts().known);
+  EXPECT_TRUE(byIndex());
+  run("AIP.next = values;");
+  EXPECT_FALSE(byIndex());
+}
+
+TEST_F(ArrayIterationTest, Arrays) {
+  EXPECT_TRUE(byIndex("var a = [1]; a.foo = 1; a"));
+  EXPECT_TRUE(byIndex("var a = [1]; a[Symbol.iterator] = values; a"));
+  EXPECT_TRUE(byIndex("Object.setPrototypeOf([1], Object.create(AP))"));
+  EXPECT_FALSE(byIndex("var a = [1]; a[Symbol.iterator] = AP.keys; a"));
+  EXPECT_FALSE(byIndex(
+      "Object.defineProperty([1], Symbol.iterator, {get() { throw 1; }})"));
+  EXPECT_FALSE(byIndex("Object.setPrototypeOf([1], {})"));
+  EXPECT_FALSE(byIndex("Object.setPrototypeOf([1], null)"));
+  // The trap is not called.
+  EXPECT_FALSE(byIndex(
+      "Object.setPrototypeOf([1], new Proxy(AP, {get() { throw 1; }}))"));
+  EXPECT_FALSE(byIndex(
+      "var p = Object.create(AP); p[Symbol.iterator] = AP.keys;"
+      "Object.setPrototypeOf([1], p)"));
+
+  // A host object may have any property, so its parent doesn't matter.
+  struct : public Locals {
+    PinnedValue<JSArray> arr;
+    PinnedValue<JSObject> host;
+  } lv;
+  LocalsRAII lraii{runtime, &lv};
+  lv.arr = runtime.ignoreAllocationFailure(JSArray::create(runtime, 0, 0));
+  lv.host = createHostObject();
+  setParent(*lv.host, *runtime.arrayPrototype);
+  setParent(*lv.arr, *lv.host);
+  EXPECT_FALSE(canIterateArrayByIndex(runtime, lv.arr));
+}
+
+TEST_F(ArrayIterationTest, Return) {
+  for (const char *obj : {"AIP", "IP", "Object.prototype"}) {
+    SCOPED_TRACE(obj);
+    const std::string add = std::string(obj) + ".return = ret;";
+    const std::string remove = std::string("delete ") + obj + ".return;";
+    EXPECT_TRUE(noReturn());
+    // The second time, the object is a dictionary, because of the deletion.
+    for (int i = 0; i < 2; ++i) {
+      run(add.c_str());
+      EXPECT_FALSE(facts().known);
+      EXPECT_FALSE(noReturn());
+      // Iterating by index does not depend on `return`.
+      EXPECT_TRUE(byIndex());
+      run(remove.c_str());
+      EXPECT_FALSE(facts().known);
+      EXPECT_TRUE(noReturn());
+    }
+  }
+}
+
+// Objects which are dictionaries before they are looked at the first time.
+TEST_F(ArrayIterationTest, InitiallyDictionaries) {
+  const char *objs[] = {"AP", "AIP", "IP", "Object.prototype"};
+  for (const char *obj : objs) {
+    run((std::string(obj) + ".foo = 1; delete " + obj + ".foo;").c_str());
+  }
+  EXPECT_FALSE(facts().known);
+  for (JSObject *obj :
+       {*runtime.objectPrototype,
+        static_cast<JSObject *>(*runtime.arrayPrototype),
+        *runtime.arrayIteratorPrototype,
+        *runtime.iteratorPrototype}) {
+    EXPECT_TRUE(isDictionary(obj));
+  }
+  for (const char *obj : objs) {
+    SCOPED_TRACE(obj);
+    EXPECT_TRUE(byIndex());
+    EXPECT_TRUE(noReturn());
+    // Marking the objects doesn't prevent caching their properties.
+    EXPECT_FALSE(
+        runtime.objectPrototype->getClass(runtime)->isDictionaryNoCache());
+    run((std::string(obj) + ".return = ret;").c_str());
+    EXPECT_FALSE(facts().known);
+    // `return` of arrays has no effect.
+    EXPECT_EQ(std::string("AP") == obj, noReturn());
+    run((std::string("delete ") + obj + ".return;").c_str());
+    EXPECT_FALSE(facts().known);
+  }
+}
+
+// The facts depend only on changes of the objects involved, although all
+// objects that are parents of others share one epoch.
+TEST_F(ArrayIterationTest, UnrelatedChange) {
+  EXPECT_TRUE(byIndex());
+  EXPECT_TRUE(noReturn());
+  const uint64_t epoch = runtime.getFullParentCacheEpoch();
+  run("var parent = {};"
+      "for (var i = 0; i < 3; ++i) Object.create(parent).x = 1;"
+      "parent.y = 1; delete parent.y; Object.setPrototypeOf(parent, null);");
+  EXPECT_NE(epoch, runtime.getFullParentCacheEpoch());
+  EXPECT_TRUE(facts().known);
+
+  // Neither do they depend on operations that change nothing.
+  run("Object.preventExtensions(AIP);");
+  EXPECT_FALSE(facts().known);
+  EXPECT_TRUE(byIndex());
+  run("Object.preventExtensions(AIP);");
+  EXPECT_TRUE(facts().known);
+}
+
+TEST_F(ArrayIterationTest, OtherParents) {
+  EXPECT_TRUE(noReturn());
+  run("var mid = Object.create(IP); Object.setPrototypeOf(AIP, mid);");
+  EXPECT_FALSE(facts().known);
+  EXPECT_TRUE(noReturn());
+  run("mid.return = ret;");
+  EXPECT_FALSE(facts().known);
+  EXPECT_FALSE(noReturn());
+  run("delete mid.return;");
+  EXPECT_TRUE(noReturn());
+  run("Object.setPrototypeOf(mid, {return: ret});");
+  EXPECT_FALSE(noReturn());
+  run("Object.setPrototypeOf(AIP, IP);");
+  EXPECT_TRUE(noReturn());
+
+  // A function is a lazy object until it is used.
+  run("Object.setPrototypeOf(AIP, function () {});");
+  EXPECT_TRUE(noReturn());
+  run("Object.getPrototypeOf(AIP).return = ret;");
+  EXPECT_FALSE(noReturn());
+
+  // Looking up a property of these may run JS.
+  run("Object.setPrototypeOf(AIP, new Proxy({}, {}));");
+  EXPECT_FALSE(noReturn());
+  EXPECT_TRUE(byIndex());
+
+  struct : public Locals {
+    PinnedValue<JSObject> host;
+    PinnedValue<JSObject> typed;
+    PinnedValue<HiddenClass> typedClazz;
+  } lv;
+  LocalsRAII lraii{runtime, &lv};
+
+  // A typed object never changes, and its class must not be changed to mark it.
+  lv.typedClazz = HiddenClass::createForTypedObject(
+      runtime, runtime.objectPrototype, /* capacity */ 1);
+  lv.typed = JSObject::create(runtime, runtime.objectPrototype, lv.typedClazz);
+  setParent(*runtime.arrayIteratorPrototype, *lv.typed);
+  EXPECT_TRUE(noReturn());
+  EXPECT_EQ(*lv.typedClazz, lv.typed->getClass(runtime));
+  // The object after it is marked.
+  run("Object.prototype.return = ret;");
+  EXPECT_FALSE(noReturn());
+  run("delete Object.prototype.return;");
+  EXPECT_TRUE(noReturn());
+
+  lv.host = createHostObject();
+  run("Object.setPrototypeOf(AIP, null);");
+  EXPECT_TRUE(noReturn());
+  setParent(*runtime.arrayIteratorPrototype, *lv.host);
+  EXPECT_FALSE(noReturn());
+  EXPECT_TRUE(byIndex());
+}
+
 } // namespace

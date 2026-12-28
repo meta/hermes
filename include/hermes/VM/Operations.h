@@ -529,6 +529,21 @@ ExecutionStatus iteratorCloseAndRethrow(
     Runtime &runtime,
     Handle<JSObject> iterator);
 
+/// Check whether iterating over \p arr only reads its elements by index, i.e.
+/// whether GetIterator(arr) would call the builtin Array.prototype.values and
+/// then get the builtin %ArrayIteratorPrototype%.next. Such an iteration can
+/// use an index instead of an iterator object. Changing `next` later does not
+/// affect it, because an iteration gets `next` only once.
+/// Does not run JS.
+bool canIterateArrayByIndex(Runtime &runtime, Handle<JSArray> arr);
+
+/// Close an iteration of \p array by index, i.e. call the `return` method of an
+/// array iterator at \p index if array iterators have one.
+/// \param index the index of the next element, or undefined if the iteration is
+///   complete, in which case nothing is done.
+ExecutionStatus
+closeArrayIterationByIndex(Runtime &runtime, Handle<> index, Handle<> array);
+
 /// This function combines ES2023 7.4.12 IterableToList and 7.3.18
 /// CreateArrayFromList into one API.
 CallResult<PseudoHandle<JSArray>> iterableToArray(

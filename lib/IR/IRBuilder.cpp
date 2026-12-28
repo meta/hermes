@@ -1280,9 +1280,10 @@ IteratorNextInst *IRBuilder::createIteratorNextInst(
 
 IteratorCloseInst *IRBuilder::createIteratorCloseInst(
     Value *iterator,
+    Value *sourceOrNext,
     bool ignoreInnerException) {
-  auto *I =
-      new IteratorCloseInst(iterator, getLiteralBool(ignoreInnerException));
+  auto *I = new IteratorCloseInst(
+      iterator, sourceOrNext, getLiteralBool(ignoreInnerException));
   insert(I);
   return I;
 }

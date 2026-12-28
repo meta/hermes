@@ -739,6 +739,24 @@ class Runtime : public RuntimeBase, public HandleRootOwner {
     arrayFastPathParentCacheEpoch_ = parentCacheEpoch_;
   }
 
+  /// What is known about the objects involved in iterating arrays. Reset by
+  /// onWatchedObjectChanged() when one of the objects changes, except by a
+  /// write to an existing data property. These objects have
+  /// ClassFlags::watchedByRuntime.
+  struct ArrayIterationFacts {
+    /// Whether the facts below have been determined.
+    bool known{false};
+    /// [Symbol.iterator] is an own data property of Array.prototype in
+    /// \c valuesSlot, and `next` is an own data property of
+    /// %ArrayIteratorPrototype% in \c nextSlot.
+    bool haveMethodSlots{false};
+    /// Array iterators neither have nor inherit a `return` property.
+    bool noReturn{false};
+    SlotIndex valuesSlot{0};
+    SlotIndex nextSlot{0};
+  };
+  ArrayIterationFacts arrayIterationFacts{};
+
 #ifdef UNIT_TEST
   /// Unsafe function to use for testing the overflow mechanism. Sets the
   /// full counter.
@@ -782,6 +800,13 @@ class Runtime : public RuntimeBase, public HandleRootOwner {
   /// The number of intrinsic getter group revalidations so far; tests use
   /// it to show that an invalid group is not revalidated on every read.
   uint64_t intrinsicGetterRevalidations_ = 0;
+
+  /// Called by JSObject::updateClass() when an object marked with
+  /// ClassFlags::watchedByRuntime changes its HiddenClass or parent.
+  /// The new class is already installed, but property storage may not match it
+  /// yet, so implementations must only invalidate cached runtime state — never
+  /// allocate, trigger GC, invoke JS, or read properties from any object.
+  LLVM_ATTRIBUTE_NOINLINE void onWatchedObjectChanged();
 
   void printHeapStats(llvh::raw_ostream &os);
 

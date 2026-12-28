@@ -436,6 +436,7 @@ static constexpr void setArrayFastPathClassFlags(ClassFlags &res) {
   res.isCachedUsingEpoch = 0;
   res.parentChangeCounter = 0;
   res.singleOwner = 0;
+  res.watchedByRuntime = 0;
   res.unusedPadding = 0;
 }
 
@@ -539,6 +540,7 @@ bool arrayFastPathCheck(
     arrClassFlags.isCachedUsingEpoch = 0;
     arrClassFlags.parentChangeCounter = 0;
     arrClassFlags.singleOwner = 0;
+    arrClassFlags.watchedByRuntime = 0;
     arrClassFlags.unusedPadding = 0;
 
     if (LLVM_UNLIKELY(arrClassFlags != arrayFastPathClassFlags))

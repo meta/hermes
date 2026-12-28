@@ -72,31 +72,32 @@ function f4(t) {
 // CHECK-NEXT:        BranchInst %BB2
 // CHECK-NEXT:%BB1:
 // CHECK-NEXT:  %17 = LoadStackInst (:any) %6: any
-// CHECK-NEXT:  %18 = IteratorCloseInst (:any) %17: any, true: boolean
-// CHECK-NEXT:  %19 = LoadStackInst (:any) %12: any
-// CHECK-NEXT:        ThrowInst %19: any
+// CHECK-NEXT:  %18 = LoadStackInst (:any) %7: any
+// CHECK-NEXT:  %19 = IteratorCloseInst (:any) %17: any, %18: any, true: boolean
+// CHECK-NEXT:  %20 = LoadStackInst (:any) %12: any
+// CHECK-NEXT:        ThrowInst %20: any
 // CHECK-NEXT:%BB2:
-// CHECK-NEXT:  %21 = LoadStackInst (:any) %7: any
-// CHECK-NEXT:  %22 = IteratorNextInst (:any) %6: any, %21: any
-// CHECK-NEXT:  %23 = LoadStackInst (:any) %6: any
-// CHECK-NEXT:  %24 = BinaryStrictlyEqualInst (:any) %23: any, undefined: undefined
-// CHECK-NEXT:        CondBranchInst %24: any, %BB4, %BB3
+// CHECK-NEXT:  %22 = LoadStackInst (:any) %7: any
+// CHECK-NEXT:  %23 = IteratorNextInst (:any) %6: any, %22: any
+// CHECK-NEXT:  %24 = LoadStackInst (:any) %6: any
+// CHECK-NEXT:  %25 = BinaryStrictlyEqualInst (:any) %24: any, undefined: undefined
+// CHECK-NEXT:        CondBranchInst %25: any, %BB4, %BB3
 // CHECK-NEXT:%BB3:
-// CHECK-NEXT:  %26 = LoadStackInst (:number) %14: number
+// CHECK-NEXT:  %27 = LoadStackInst (:number) %14: number
 // CHECK-NEXT:        TryStartInst %BB5, %BB7
 // CHECK-NEXT:%BB4:
 // CHECK-NEXT:        StoreFrameInst %1: environment, %13: object, [%VS1.a]: any
 // CHECK-NEXT:        ReturnInst undefined: undefined
 // CHECK-NEXT:%BB5:
-// CHECK-NEXT:  %30 = CatchInst (:any)
-// CHECK-NEXT:        StoreStackInst %30: any, %12: any
+// CHECK-NEXT:  %31 = CatchInst (:any)
+// CHECK-NEXT:        StoreStackInst %31: any, %12: any
 // CHECK-NEXT:        BranchInst %BB1
 // CHECK-NEXT:%BB6:
-// CHECK-NEXT:  %33 = BinaryAddInst (:number) %26: number, 1: number
-// CHECK-NEXT:        StoreStackInst %33: number, %14: number
+// CHECK-NEXT:  %34 = BinaryAddInst (:number) %27: number, 1: number
+// CHECK-NEXT:        StoreStackInst %34: number, %14: number
 // CHECK-NEXT:        BranchInst %BB2
 // CHECK-NEXT:%BB7:
-// CHECK-NEXT:        DefineOwnPropertyInst %22: any, %13: object, %26: number, true: boolean
+// CHECK-NEXT:        DefineOwnPropertyInst %23: any, %13: object, %27: number, true: boolean
 // CHECK-NEXT:        TryEndInst %BB5, %BB8
 // CHECK-NEXT:%BB8:
 // CHECK-NEXT:        BranchInst %BB6
@@ -123,71 +124,73 @@ function f4(t) {
 // CHECK-NEXT:        TryStartInst %BB5, %BB7
 // CHECK-NEXT:%BB1:
 // CHECK-NEXT:  %15 = LoadStackInst (:any) %7: any
-// CHECK-NEXT:  %16 = IteratorCloseInst (:any) %15: any, true: boolean
-// CHECK-NEXT:  %17 = LoadStackInst (:any) %13: any
-// CHECK-NEXT:        ThrowInst %17: any
+// CHECK-NEXT:  %16 = LoadStackInst (:any) %8: any
+// CHECK-NEXT:  %17 = IteratorCloseInst (:any) %15: any, %16: any, true: boolean
+// CHECK-NEXT:  %18 = LoadStackInst (:any) %13: any
+// CHECK-NEXT:        ThrowInst %18: any
 // CHECK-NEXT:%BB2:
-// CHECK-NEXT:  %19 = LoadStackInst (:any) %8: any
-// CHECK-NEXT:  %20 = IteratorNextInst (:any) %7: any, %19: any
-// CHECK-NEXT:  %21 = LoadStackInst (:any) %7: any
-// CHECK-NEXT:  %22 = BinaryStrictlyEqualInst (:any) %21: any, undefined: undefined
-// CHECK-NEXT:        CondBranchInst %22: any, %BB4, %BB3
+// CHECK-NEXT:  %20 = LoadStackInst (:any) %8: any
+// CHECK-NEXT:  %21 = IteratorNextInst (:any) %7: any, %20: any
+// CHECK-NEXT:  %22 = LoadStackInst (:any) %7: any
+// CHECK-NEXT:  %23 = BinaryStrictlyEqualInst (:any) %22: any, undefined: undefined
+// CHECK-NEXT:        CondBranchInst %23: any, %BB4, %BB3
 // CHECK-NEXT:%BB3:
-// CHECK-NEXT:  %24 = LoadStackInst (:number) %31: number
+// CHECK-NEXT:  %25 = LoadStackInst (:number) %32: number
 // CHECK-NEXT:        TryStartInst %BB9, %BB11
 // CHECK-NEXT:%BB4:
 // CHECK-NEXT:        TryStartInst %BB13, %BB15
 // CHECK-NEXT:%BB5:
-// CHECK-NEXT:  %27 = CatchInst (:any)
-// CHECK-NEXT:        StoreStackInst %27: any, %13: any
+// CHECK-NEXT:  %28 = CatchInst (:any)
+// CHECK-NEXT:        StoreStackInst %28: any, %13: any
 // CHECK-NEXT:        BranchInst %BB1
 // CHECK-NEXT:%BB6:
-// CHECK-NEXT:  %30 = AllocArrayInst (:object) 0: number
-// CHECK-NEXT:  %31 = AllocStackInst (:number) $?anon_4_n: any
-// CHECK-NEXT:        StoreStackInst 0: number, %31: number
+// CHECK-NEXT:  %31 = AllocArrayInst (:object) 0: number
+// CHECK-NEXT:  %32 = AllocStackInst (:number) $?anon_4_n: any
+// CHECK-NEXT:        StoreStackInst 0: number, %32: number
 // CHECK-NEXT:        BranchInst %BB2
 // CHECK-NEXT:%BB7:
 // CHECK-NEXT:        TryEndInst %BB5, %BB8
 // CHECK-NEXT:%BB8:
 // CHECK-NEXT:        BranchInst %BB6
 // CHECK-NEXT:%BB9:
-// CHECK-NEXT:  %36 = CatchInst (:any)
-// CHECK-NEXT:        StoreStackInst %36: any, %13: any
+// CHECK-NEXT:  %37 = CatchInst (:any)
+// CHECK-NEXT:        StoreStackInst %37: any, %13: any
 // CHECK-NEXT:        BranchInst %BB1
 // CHECK-NEXT:%BB10:
-// CHECK-NEXT:  %39 = BinaryAddInst (:number) %24: number, 1: number
-// CHECK-NEXT:        StoreStackInst %39: number, %31: number
+// CHECK-NEXT:  %40 = BinaryAddInst (:number) %25: number, 1: number
+// CHECK-NEXT:        StoreStackInst %40: number, %32: number
 // CHECK-NEXT:        BranchInst %BB2
 // CHECK-NEXT:%BB11:
-// CHECK-NEXT:        DefineOwnPropertyInst %20: any, %30: object, %24: number, true: boolean
+// CHECK-NEXT:        DefineOwnPropertyInst %21: any, %31: object, %25: number, true: boolean
 // CHECK-NEXT:        TryEndInst %BB9, %BB12
 // CHECK-NEXT:%BB12:
 // CHECK-NEXT:        BranchInst %BB10
 // CHECK-NEXT:%BB13:
-// CHECK-NEXT:  %45 = CatchInst (:any)
-// CHECK-NEXT:        StoreStackInst %45: any, %13: any
+// CHECK-NEXT:  %46 = CatchInst (:any)
+// CHECK-NEXT:        StoreStackInst %46: any, %13: any
 // CHECK-NEXT:        BranchInst %BB1
 // CHECK-NEXT:%BB14:
 // CHECK-NEXT:        ReturnInst undefined: undefined
 // CHECK-NEXT:%BB15:
-// CHECK-NEXT:  %49 = AllocStackInst (:any) $?anon_5_iter: any
-// CHECK-NEXT:  %50 = AllocStackInst (:any) $?anon_6_sourceOrNext: any
-// CHECK-NEXT:        StoreStackInst %30: object, %50: any
-// CHECK-NEXT:  %52 = IteratorBeginInst (:any) %50: any
-// CHECK-NEXT:        StoreStackInst %52: any, %49: any
-// CHECK-NEXT:  %54 = AllocStackInst (:any) $?anon_7_iterValue: any
-// CHECK-NEXT:  %55 = LoadStackInst (:any) %50: any
-// CHECK-NEXT:  %56 = IteratorNextInst (:any) %49: any, %55: any
-// CHECK-NEXT:        StoreStackInst %56: any, %54: any
-// CHECK-NEXT:  %58 = LoadStackInst (:any) %54: any
-// CHECK-NEXT:        StoreFrameInst %1: environment, %58: any, [%VS2.b]: any
-// CHECK-NEXT:  %60 = LoadStackInst (:any) %50: any
-// CHECK-NEXT:  %61 = IteratorNextInst (:any) %49: any, %60: any
-// CHECK-NEXT:        StoreStackInst %61: any, %54: any
-// CHECK-NEXT:  %63 = LoadStackInst (:any) %54: any
-// CHECK-NEXT:        StoreFrameInst %1: environment, %63: any, [%VS2.c]: any
-// CHECK-NEXT:  %65 = LoadStackInst (:any) %49: any
-// CHECK-NEXT:  %66 = IteratorCloseInst (:any) %65: any, false: boolean
+// CHECK-NEXT:  %50 = AllocStackInst (:any) $?anon_5_iter: any
+// CHECK-NEXT:  %51 = AllocStackInst (:any) $?anon_6_sourceOrNext: any
+// CHECK-NEXT:        StoreStackInst %31: object, %51: any
+// CHECK-NEXT:  %53 = IteratorBeginInst (:any) %51: any
+// CHECK-NEXT:        StoreStackInst %53: any, %50: any
+// CHECK-NEXT:  %55 = AllocStackInst (:any) $?anon_7_iterValue: any
+// CHECK-NEXT:  %56 = LoadStackInst (:any) %51: any
+// CHECK-NEXT:  %57 = IteratorNextInst (:any) %50: any, %56: any
+// CHECK-NEXT:        StoreStackInst %57: any, %55: any
+// CHECK-NEXT:  %59 = LoadStackInst (:any) %55: any
+// CHECK-NEXT:        StoreFrameInst %1: environment, %59: any, [%VS2.b]: any
+// CHECK-NEXT:  %61 = LoadStackInst (:any) %51: any
+// CHECK-NEXT:  %62 = IteratorNextInst (:any) %50: any, %61: any
+// CHECK-NEXT:        StoreStackInst %62: any, %55: any
+// CHECK-NEXT:  %64 = LoadStackInst (:any) %55: any
+// CHECK-NEXT:        StoreFrameInst %1: environment, %64: any, [%VS2.c]: any
+// CHECK-NEXT:  %66 = LoadStackInst (:any) %50: any
+// CHECK-NEXT:  %67 = LoadStackInst (:any) %51: any
+// CHECK-NEXT:  %68 = IteratorCloseInst (:any) %66: any, %67: any, false: boolean
 // CHECK-NEXT:        TryEndInst %BB13, %BB16
 // CHECK-NEXT:%BB16:
 // CHECK-NEXT:        BranchInst %BB14
@@ -229,31 +232,32 @@ function f4(t) {
 // CHECK-NEXT:        BranchInst %BB5
 // CHECK-NEXT:%BB4:
 // CHECK-NEXT:  %27 = LoadStackInst (:any) %16: any
-// CHECK-NEXT:  %28 = IteratorCloseInst (:any) %27: any, true: boolean
-// CHECK-NEXT:  %29 = LoadStackInst (:any) %22: any
-// CHECK-NEXT:        ThrowInst %29: any
+// CHECK-NEXT:  %28 = LoadStackInst (:any) %17: any
+// CHECK-NEXT:  %29 = IteratorCloseInst (:any) %27: any, %28: any, true: boolean
+// CHECK-NEXT:  %30 = LoadStackInst (:any) %22: any
+// CHECK-NEXT:        ThrowInst %30: any
 // CHECK-NEXT:%BB5:
-// CHECK-NEXT:  %31 = LoadStackInst (:any) %17: any
-// CHECK-NEXT:  %32 = IteratorNextInst (:any) %16: any, %31: any
-// CHECK-NEXT:  %33 = LoadStackInst (:any) %16: any
-// CHECK-NEXT:  %34 = BinaryStrictlyEqualInst (:any) %33: any, undefined: undefined
-// CHECK-NEXT:        CondBranchInst %34: any, %BB7, %BB6
+// CHECK-NEXT:  %32 = LoadStackInst (:any) %17: any
+// CHECK-NEXT:  %33 = IteratorNextInst (:any) %16: any, %32: any
+// CHECK-NEXT:  %34 = LoadStackInst (:any) %16: any
+// CHECK-NEXT:  %35 = BinaryStrictlyEqualInst (:any) %34: any, undefined: undefined
+// CHECK-NEXT:        CondBranchInst %35: any, %BB7, %BB6
 // CHECK-NEXT:%BB6:
-// CHECK-NEXT:  %36 = LoadStackInst (:number) %24: number
+// CHECK-NEXT:  %37 = LoadStackInst (:number) %24: number
 // CHECK-NEXT:        TryStartInst %BB8, %BB10
 // CHECK-NEXT:%BB7:
 // CHECK-NEXT:        StoreFrameInst %1: environment, %23: object, [%VS3.d]: any
 // CHECK-NEXT:        BranchInst %BB2
 // CHECK-NEXT:%BB8:
-// CHECK-NEXT:  %40 = CatchInst (:any)
-// CHECK-NEXT:        StoreStackInst %40: any, %22: any
+// CHECK-NEXT:  %41 = CatchInst (:any)
+// CHECK-NEXT:        StoreStackInst %41: any, %22: any
 // CHECK-NEXT:        BranchInst %BB4
 // CHECK-NEXT:%BB9:
-// CHECK-NEXT:  %43 = BinaryAddInst (:number) %36: number, 1: number
-// CHECK-NEXT:        StoreStackInst %43: number, %24: number
+// CHECK-NEXT:  %44 = BinaryAddInst (:number) %37: number, 1: number
+// CHECK-NEXT:        StoreStackInst %44: number, %24: number
 // CHECK-NEXT:        BranchInst %BB5
 // CHECK-NEXT:%BB10:
-// CHECK-NEXT:        DefineOwnPropertyInst %32: any, %23: object, %36: number, true: boolean
+// CHECK-NEXT:        DefineOwnPropertyInst %33: any, %23: object, %37: number, true: boolean
 // CHECK-NEXT:        TryEndInst %BB8, %BB11
 // CHECK-NEXT:%BB11:
 // CHECK-NEXT:        BranchInst %BB9
@@ -285,91 +289,94 @@ function f4(t) {
 // CHECK-NEXT:        TryStartInst %BB5, %BB7
 // CHECK-NEXT:%BB1:
 // CHECK-NEXT:  %20 = LoadStackInst (:any) %7: any
-// CHECK-NEXT:  %21 = IteratorCloseInst (:any) %20: any, true: boolean
-// CHECK-NEXT:  %22 = LoadStackInst (:any) %13: any
-// CHECK-NEXT:        ThrowInst %22: any
+// CHECK-NEXT:  %21 = LoadStackInst (:any) %8: any
+// CHECK-NEXT:  %22 = IteratorCloseInst (:any) %20: any, %21: any, true: boolean
+// CHECK-NEXT:  %23 = LoadStackInst (:any) %13: any
+// CHECK-NEXT:        ThrowInst %23: any
 // CHECK-NEXT:%BB2:
-// CHECK-NEXT:  %24 = LoadStackInst (:any) %8: any
-// CHECK-NEXT:  %25 = IteratorNextInst (:any) %7: any, %24: any
-// CHECK-NEXT:  %26 = LoadStackInst (:any) %7: any
-// CHECK-NEXT:  %27 = BinaryStrictlyEqualInst (:any) %26: any, undefined: undefined
-// CHECK-NEXT:        CondBranchInst %27: any, %BB4, %BB3
+// CHECK-NEXT:  %25 = LoadStackInst (:any) %8: any
+// CHECK-NEXT:  %26 = IteratorNextInst (:any) %7: any, %25: any
+// CHECK-NEXT:  %27 = LoadStackInst (:any) %7: any
+// CHECK-NEXT:  %28 = BinaryStrictlyEqualInst (:any) %27: any, undefined: undefined
+// CHECK-NEXT:        CondBranchInst %28: any, %BB4, %BB3
 // CHECK-NEXT:%BB3:
-// CHECK-NEXT:  %29 = LoadStackInst (:number) %36: number
+// CHECK-NEXT:  %30 = LoadStackInst (:number) %37: number
 // CHECK-NEXT:        TryStartInst %BB9, %BB11
 // CHECK-NEXT:%BB4:
 // CHECK-NEXT:        TryStartInst %BB13, %BB15
 // CHECK-NEXT:%BB5:
-// CHECK-NEXT:  %32 = CatchInst (:any)
-// CHECK-NEXT:        StoreStackInst %32: any, %13: any
+// CHECK-NEXT:  %33 = CatchInst (:any)
+// CHECK-NEXT:        StoreStackInst %33: any, %13: any
 // CHECK-NEXT:        BranchInst %BB1
 // CHECK-NEXT:%BB6:
-// CHECK-NEXT:  %35 = AllocArrayInst (:object) 0: number
-// CHECK-NEXT:  %36 = AllocStackInst (:number) $?anon_4_n: any
-// CHECK-NEXT:        StoreStackInst 0: number, %36: number
+// CHECK-NEXT:  %36 = AllocArrayInst (:object) 0: number
+// CHECK-NEXT:  %37 = AllocStackInst (:number) $?anon_4_n: any
+// CHECK-NEXT:        StoreStackInst 0: number, %37: number
 // CHECK-NEXT:        BranchInst %BB2
 // CHECK-NEXT:%BB7:
 // CHECK-NEXT:        TryEndInst %BB5, %BB8
 // CHECK-NEXT:%BB8:
 // CHECK-NEXT:        BranchInst %BB6
 // CHECK-NEXT:%BB9:
-// CHECK-NEXT:  %41 = CatchInst (:any)
-// CHECK-NEXT:        StoreStackInst %41: any, %13: any
+// CHECK-NEXT:  %42 = CatchInst (:any)
+// CHECK-NEXT:        StoreStackInst %42: any, %13: any
 // CHECK-NEXT:        BranchInst %BB1
 // CHECK-NEXT:%BB10:
-// CHECK-NEXT:  %44 = BinaryAddInst (:number) %29: number, 1: number
-// CHECK-NEXT:        StoreStackInst %44: number, %36: number
+// CHECK-NEXT:  %45 = BinaryAddInst (:number) %30: number, 1: number
+// CHECK-NEXT:        StoreStackInst %45: number, %37: number
 // CHECK-NEXT:        BranchInst %BB2
 // CHECK-NEXT:%BB11:
-// CHECK-NEXT:        DefineOwnPropertyInst %25: any, %35: object, %29: number, true: boolean
+// CHECK-NEXT:        DefineOwnPropertyInst %26: any, %36: object, %30: number, true: boolean
 // CHECK-NEXT:        TryEndInst %BB9, %BB12
 // CHECK-NEXT:%BB12:
 // CHECK-NEXT:        BranchInst %BB10
 // CHECK-NEXT:%BB13:
-// CHECK-NEXT:  %50 = CatchInst (:any)
-// CHECK-NEXT:        StoreStackInst %50: any, %13: any
+// CHECK-NEXT:  %51 = CatchInst (:any)
+// CHECK-NEXT:        StoreStackInst %51: any, %13: any
 // CHECK-NEXT:        BranchInst %BB1
 // CHECK-NEXT:%BB14:
 // CHECK-NEXT:        ReturnInst undefined: undefined
 // CHECK-NEXT:%BB15:
-// CHECK-NEXT:  %54 = AllocStackInst (:any) $?anon_5_iter: any
-// CHECK-NEXT:  %55 = AllocStackInst (:any) $?anon_6_sourceOrNext: any
-// CHECK-NEXT:        StoreStackInst %35: object, %55: any
-// CHECK-NEXT:  %57 = IteratorBeginInst (:any) %55: any
-// CHECK-NEXT:        StoreStackInst %57: any, %54: any
-// CHECK-NEXT:  %59 = AllocStackInst (:any) $?anon_7_iterValue: any
-// CHECK-NEXT:  %60 = AllocStackInst (:any) $?anon_8_exc: any
+// CHECK-NEXT:  %55 = AllocStackInst (:any) $?anon_5_iter: any
+// CHECK-NEXT:  %56 = AllocStackInst (:any) $?anon_6_sourceOrNext: any
+// CHECK-NEXT:        StoreStackInst %36: object, %56: any
+// CHECK-NEXT:  %58 = IteratorBeginInst (:any) %56: any
+// CHECK-NEXT:        StoreStackInst %58: any, %55: any
+// CHECK-NEXT:  %60 = AllocStackInst (:any) $?anon_7_iterValue: any
+// CHECK-NEXT:  %61 = AllocStackInst (:any) $?anon_8_exc: any
 // CHECK-NEXT:        TryStartInst %BB17, %BB19
 // CHECK-NEXT:%BB16:
-// CHECK-NEXT:  %62 = LoadStackInst (:any) %54: any
-// CHECK-NEXT:  %63 = IteratorCloseInst (:any) %62: any, true: boolean
-// CHECK-NEXT:  %64 = LoadStackInst (:any) %60: any
-// CHECK-NEXT:        ThrowInst %64: any, %BB13
+// CHECK-NEXT:  %63 = LoadStackInst (:any) %55: any
+// CHECK-NEXT:  %64 = LoadStackInst (:any) %56: any
+// CHECK-NEXT:  %65 = IteratorCloseInst (:any) %63: any, %64: any, true: boolean
+// CHECK-NEXT:  %66 = LoadStackInst (:any) %61: any
+// CHECK-NEXT:        ThrowInst %66: any, %BB13
 // CHECK-NEXT:%BB17:
-// CHECK-NEXT:  %66 = CatchInst (:any)
-// CHECK-NEXT:        StoreStackInst %66: any, %60: any
+// CHECK-NEXT:  %68 = CatchInst (:any)
+// CHECK-NEXT:        StoreStackInst %68: any, %61: any
 // CHECK-NEXT:        BranchInst %BB16
 // CHECK-NEXT:%BB18:
-// CHECK-NEXT:  %69 = LoadStackInst (:any) %55: any
-// CHECK-NEXT:  %70 = IteratorNextInst (:any) %54: any, %69: any
-// CHECK-NEXT:        StoreStackInst %70: any, %59: any
+// CHECK-NEXT:  %71 = LoadStackInst (:any) %56: any
+// CHECK-NEXT:  %72 = IteratorNextInst (:any) %55: any, %71: any
+// CHECK-NEXT:        StoreStackInst %72: any, %60: any
 // CHECK-NEXT:        TryStartInst %BB21, %BB23
 // CHECK-NEXT:%BB19:
-// CHECK-NEXT:  %73 = LoadFrameInst (:any) %1: environment, [%VS4.b]: any
+// CHECK-NEXT:  %75 = LoadFrameInst (:any) %1: environment, [%VS4.b]: any
 // CHECK-NEXT:        TryEndInst %BB17, %BB20
 // CHECK-NEXT:%BB20:
 // CHECK-NEXT:        BranchInst %BB18
 // CHECK-NEXT:%BB21:
-// CHECK-NEXT:  %76 = CatchInst (:any)
-// CHECK-NEXT:        StoreStackInst %76: any, %60: any
+// CHECK-NEXT:  %78 = CatchInst (:any)
+// CHECK-NEXT:        StoreStackInst %78: any, %61: any
 // CHECK-NEXT:        BranchInst %BB16
 // CHECK-NEXT:%BB22:
-// CHECK-NEXT:  %79 = LoadStackInst (:any) %54: any
-// CHECK-NEXT:  %80 = IteratorCloseInst (:any) %79: any, false: boolean
+// CHECK-NEXT:  %81 = LoadStackInst (:any) %55: any
+// CHECK-NEXT:  %82 = LoadStackInst (:any) %56: any
+// CHECK-NEXT:  %83 = IteratorCloseInst (:any) %81: any, %82: any, false: boolean
 // CHECK-NEXT:        TryEndInst %BB13, %BB25
 // CHECK-NEXT:%BB23:
-// CHECK-NEXT:  %82 = LoadStackInst (:any) %59: any
-// CHECK-NEXT:        StorePropertyLooseInst %82: any, %73: any, 0: number
+// CHECK-NEXT:  %85 = LoadStackInst (:any) %60: any
+// CHECK-NEXT:        StorePropertyLooseInst %85: any, %75: any, 0: number
 // CHECK-NEXT:        TryEndInst %BB21, %BB24
 // CHECK-NEXT:%BB24:
 // CHECK-NEXT:        BranchInst %BB22

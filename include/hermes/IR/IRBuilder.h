@@ -732,6 +732,7 @@ class IRBuilder {
 
   IteratorCloseInst *createIteratorCloseInst(
       Value *iterator,
+      Value *sourceOrNext,
       bool ignoreInnerException);
 
   UnreachableInst *createUnreachableInst();

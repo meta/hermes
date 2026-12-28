@@ -391,8 +391,8 @@ void Emitter::iteratorBegin(FR frRes, FR frSource) {
       SHLegacyValue (*)(SHRuntime *, SHLegacyValue *),
       _sh_ljs_iterator_begin_rjs);
 
-  // frSource is an in/out parameter: the handler overwrites it with the
-  // iteration index for the fast-array path, or leaves the iterator there.
+  // frSource is an in/out parameter: the handler overwrites it with the `next`
+  // method of the iterator, unless the array is iterated by index.
   syncFrameOutParam(frSource);
 
   HWReg hwRes = getOrAllocFRInAnyReg(frRes, false, HWReg::gpX(0));
@@ -429,20 +429,28 @@ void Emitter::iteratorNext(FR frRes, FR frIteratorOrIdx, FR frSourceOrNext) {
   frUpdatedWithHW(frRes, hwRes);
 }
 
-void Emitter::iteratorClose(FR frIteratorOrIdx, bool ignoreExceptions) {
+void Emitter::iteratorClose(
+    FR frIteratorOrIdx,
+    FR frSourceOrNext,
+    bool ignoreExceptions) {
   comment(
-      "// IteratorClose r%u, %u", frIteratorOrIdx.index(), ignoreExceptions);
+      "// IteratorClose r%u, r%u, %u",
+      frIteratorOrIdx.index(),
+      frSourceOrNext.index(),
+      ignoreExceptions);
 
   syncAllFRTempExcept({});
   syncToFrame(frIteratorOrIdx);
+  syncToFrame(frSourceOrNext);
   freeAllFRTempExcept({});
 
   a.mov(x86::rdi, xRuntime);
   loadFrameAddr(x86::rsi, frIteratorOrIdx);
-  a.mov(x86::edx, asmjit::Imm(ignoreExceptions));
+  loadFrameAddr(x86::rdx, frSourceOrNext);
+  a.mov(x86::ecx, asmjit::Imm(ignoreExceptions));
   EMIT_RUNTIME_CALL(
       *this,
-      void (*)(SHRuntime *, const SHLegacyValue *, bool),
+      void (*)(SHRuntime *, const SHLegacyValue *, const SHLegacyValue *, bool),
       _sh_ljs_iterator_close_rjs);
 }
 

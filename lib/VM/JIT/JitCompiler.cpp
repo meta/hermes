@@ -1704,7 +1704,7 @@ inline void JITContext::Compiler::emitIteratorNext(
 
 inline void JITContext::Compiler::emitIteratorClose(
     const inst::IteratorCloseInst *inst) {
-  em_.iteratorClose(FR(inst->op1), (bool)inst->op2);
+  em_.iteratorClose(FR(inst->op1), FR(inst->op2), (bool)inst->op3);
 }
 
 #define EMIT_GET_ARGUMENTS_PROP_BY_VAL(name, op)                               \

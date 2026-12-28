@@ -4538,11 +4538,14 @@ void DirectFuncEmitter::emitDestructuringArray(
   if (isGeneratorInner()) {
     enterGenCleanupTry(patTry, pat, finBodyLabel, genReturnLabel);
   } else {
-    enterTry(patTry, [this, iterReg](ControlFlowChange cfc, DirectLabel *) {
-      if (cfc == ControlFlowChange::Break) {
-        emitGuardedIteratorClose(iterReg, /* ignoreInnerException */ false);
-      }
-    });
+    enterTry(
+        patTry,
+        [this, iterReg, srcOrNextReg](ControlFlowChange cfc, DirectLabel *) {
+          if (cfc == ControlFlowChange::Break) {
+            emitGuardedIteratorClose(
+                iterReg, srcOrNextReg, /* ignoreInnerException */ false);
+          }
+        });
   }
 
   // Helper to temporarily close ONLY this pattern's span around IteratorNext,
@@ -4669,6 +4672,7 @@ void DirectFuncEmitter::emitDestructuringArray(
         patTry,
         afterTry,
         iterReg,
+        srcOrNextReg,
         /* isAsync */ false,
         /* needsOverloadYield */ false,
         /* guardUndefined */ true);
@@ -4678,7 +4682,8 @@ void DirectFuncEmitter::emitDestructuringArray(
     curTdzState_ = std::move(normalExitTdz);
   } else {
     if (!emittedRest) {
-      emitGuardedIteratorClose(iterReg, /* ignoreInnerException */ false);
+      emitGuardedIteratorClose(
+          iterReg, srcOrNextReg, /* ignoreInnerException */ false);
     }
 
     DirectLabel afterCatch;
@@ -4687,7 +4692,8 @@ void DirectFuncEmitter::emitDestructuringArray(
     bindLabel(patTry.catchLabel);
     uint32_t exReg = allocTemp();
     emitCatch(exReg);
-    emitGuardedIteratorClose(iterReg, /* ignoreInnerException */ true);
+    emitGuardedIteratorClose(
+        iterReg, srcOrNextReg, /* ignoreInnerException */ true);
     emitThrow(exReg);
     freeTemp(exReg);
 

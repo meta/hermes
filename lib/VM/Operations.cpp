@@ -1662,6 +1662,24 @@ numberToStringWithRadix(Runtime &runtime, double number, unsigned radix) {
           StringPrimitive::create(runtime, result))));
 }
 
+/// The part of GetMethod after getting the property, whose value is \p funcRes.
+/// \return the method, or undefined if there is none. An exception if getting
+/// it threw, or if it is not callable.
+static CallResult<PseudoHandle<>> checkMethod(
+    Runtime &runtime,
+    CallResult<PseudoHandle<>> funcRes) {
+  if (LLVM_UNLIKELY(funcRes == ExecutionStatus::EXCEPTION)) {
+    return ExecutionStatus::EXCEPTION;
+  }
+  if ((*funcRes)->isUndefined() || (*funcRes)->isNull()) {
+    return PseudoHandle<>::create(HermesValue::encodeUndefinedValue());
+  }
+  if (!vmisa<Callable>(funcRes->get())) {
+    return runtime.raiseTypeError("Could not get callable method from object");
+  }
+  return funcRes;
+}
+
 CallResult<PseudoHandle<>>
 getMethod(Runtime &runtime, Handle<> O, Handle<> key) {
   struct : public Locals {
@@ -1673,17 +1691,7 @@ getMethod(Runtime &runtime, Handle<> O, Handle<> key) {
     return ExecutionStatus::EXCEPTION;
   }
   lv.obj.castAndSetHermesValue<JSObject>(*objRes);
-  auto funcRes = JSObject::getComputed_RJS(lv.obj, runtime, key);
-  if (LLVM_UNLIKELY(funcRes == ExecutionStatus::EXCEPTION)) {
-    return ExecutionStatus::EXCEPTION;
-  }
-  if ((*funcRes)->isUndefined() || (*funcRes)->isNull()) {
-    return PseudoHandle<>::create(HermesValue::encodeUndefinedValue());
-  }
-  if (!vmisa<Callable>(funcRes->get())) {
-    return runtime.raiseTypeError("Could not get callable method from object");
-  }
-  return funcRes;
+  return checkMethod(runtime, JSObject::getComputed_RJS(lv.obj, runtime, key));
 }
 
 /// Common part of getIterator and getCheckedIterator. Store the iterator in
@@ -1847,7 +1855,6 @@ ExecutionStatus iteratorClose(
     Handle<JSObject> iterator,
     Handle<> completion) {
   struct : public Locals {
-    PinnedValue<SymbolID> key;
     PinnedValue<Callable> returnFn;
   } lv;
   LocalsRAII lraii(runtime, &lv);
@@ -1856,8 +1863,10 @@ ExecutionStatus iteratorClose(
       : ExecutionStatus::EXCEPTION;
 
   // 4. Let innerResult be GetMethod(iterator, "return").
-  lv.key = Predefined::getSymbolID(Predefined::returnStr);
-  auto returnRes = getMethod(runtime, iterator, lv.key);
+  auto returnRes = checkMethod(
+      runtime,
+      JSObject::getNamed_RJS(
+          iterator, runtime, Predefined::getSymbolID(Predefined::returnStr)));
 
   // The only information we need to preserve is whether innerResult is an
   // exception, or if it contained an object. By default, initialize it to an
@@ -1887,6 +1896,9 @@ ExecutionStatus iteratorClose(
     } else {
       innerResultIsObject = innerResultRes->getHermesValue().isObject();
     }
+  } else if (isUncatchableError(runtime.getThrownValue())) {
+    // The same applies to getting `return`, which may call a getter or a Proxy.
+    return ExecutionStatus::EXCEPTION;
   }
   // Runtime::thrownValue now contains the innerResult's exception if it
   // was thrown.
@@ -1930,6 +1942,170 @@ ExecutionStatus iteratorCloseAndRethrow(
   assert(
       status == ExecutionStatus::EXCEPTION && "exception swallowed mistakenly");
   return ExecutionStatus::EXCEPTION;
+}
+
+/// Determine the facts in Runtime::arrayIterationFacts. Does not run JS.
+LLVM_ATTRIBUTE_NOINLINE
+static void determineArrayIterationFacts(Runtime &runtime) {
+  struct : public Locals {
+    PinnedValue<JSObject> cur;
+  } lv;
+  LocalsRAII lraii(runtime, &lv);
+
+  Runtime::ArrayIterationFacts facts{};
+  facts.known = true;
+
+  // Mark each object before looking at it.
+  Handle<JSObject> arrayProto = runtime.arrayPrototype;
+  Handle<JSObject> arrayIterProto = runtime.arrayIteratorPrototype;
+  JSObject::setWatchedByRuntime(arrayProto, runtime);
+  JSObject::setWatchedByRuntime(arrayIterProto, runtime);
+
+  NamedPropertyDescriptor valuesDesc;
+  NamedPropertyDescriptor nextDesc;
+  if (JSObject::getOwnNamedDescriptor(
+          arrayProto,
+          runtime,
+          Predefined::getSymbolID(Predefined::SymbolIterator),
+          valuesDesc) &&
+      !valuesDesc.flags.accessor &&
+      JSObject::getOwnNamedDescriptor(
+          arrayIterProto,
+          runtime,
+          Predefined::getSymbolID(Predefined::next),
+          nextDesc) &&
+      !nextDesc.flags.accessor) {
+    facts.haveMethodSlots = true;
+    facts.valuesSlot = valuesDesc.slot;
+    facts.nextSlot = nextDesc.slot;
+  }
+
+  facts.noReturn = true;
+  for (lv.cur = *arrayIterProto; *lv.cur; lv.cur = lv.cur->getParent(runtime)) {
+    // Looking up `return` in a Proxy or host object may run JS, so assume that
+    // they have it.
+    if (LLVM_UNLIKELY(
+            lv.cur->isProxyObject(runtime) || lv.cur->isHostObject(runtime))) {
+      facts.noReturn = false;
+      break;
+    }
+    JSObject::setWatchedByRuntime(lv.cur, runtime);
+    NamedPropertyDescriptor desc;
+    if (JSObject::getOwnNamedDescriptor(
+            lv.cur,
+            runtime,
+            Predefined::getSymbolID(Predefined::returnStr),
+            desc)) {
+      facts.noReturn = false;
+      break;
+    }
+  }
+
+  runtime.arrayIterationFacts = facts;
+}
+
+/// \return true if \p slot of \p obj contains the function \p builtin. It never
+/// does if the property is an accessor, because then it contains a
+/// PropertyAccessor.
+static inline bool slotContainsBuiltin(
+    Runtime &runtime,
+    JSObject *obj,
+    SlotIndex slot,
+    NativeFunction *builtin) {
+  return JSObject::getNamedSlotValueUnsafe(obj, runtime, slot).getRaw() ==
+      SmallHermesValue::encodeObjectValue(builtin, runtime).getRaw();
+}
+
+/// Check whether [Symbol.iterator] of Array.prototype is the builtin.
+/// \pre runtime.arrayIterationFacts.haveMethodSlots is true.
+static inline bool isArrayPrototypeIteratorBuiltin(Runtime &runtime) {
+  return slotContainsBuiltin(
+      runtime,
+      *runtime.arrayPrototype,
+      runtime.arrayIterationFacts.valuesSlot,
+      *runtime.arrayPrototypeValues);
+}
+
+/// Check whether [Symbol.iterator] of \p arr is the builtin, for an array which
+/// may have any own properties and any prototype.
+/// \pre runtime.arrayIterationFacts.haveMethodSlots is true.
+/// \return false if it isn't, or if finding out may run JS.
+LLVM_ATTRIBUTE_NOINLINE
+static bool isArrayIteratorBuiltinSlowPath(
+    Runtime &runtime,
+    Handle<JSArray> arr) {
+  constexpr SymbolID name = Predefined::getSymbolID(Predefined::SymbolIterator);
+  NamedPropertyDescriptor desc;
+  if (JSObject::getOwnNamedDescriptor(arr, runtime, name, desc)) {
+    return slotContainsBuiltin(
+        runtime, *arr, desc.slot, *runtime.arrayPrototypeValues);
+  }
+
+  struct : public Locals {
+    PinnedValue<JSObject> cur;
+  } lv;
+  LocalsRAII lraii(runtime, &lv);
+  for (lv.cur = arr->getParent(runtime); *lv.cur;
+       lv.cur = lv.cur->getParent(runtime)) {
+    if (LLVM_LIKELY(*lv.cur == *runtime.arrayPrototype))
+      return isArrayPrototypeIteratorBuiltin(runtime);
+    if (LLVM_UNLIKELY(
+            lv.cur->isProxyObject(runtime) || lv.cur->isHostObject(runtime) ||
+            lv.cur->isLazy(runtime))) {
+      return false;
+    }
+    if (JSObject::getOwnNamedDescriptor(lv.cur, runtime, name, desc)) {
+      return slotContainsBuiltin(
+          runtime, *lv.cur, desc.slot, *runtime.arrayPrototypeValues);
+    }
+  }
+  return false;
+}
+
+bool canIterateArrayByIndex(Runtime &runtime, Handle<JSArray> arr) {
+  if (LLVM_UNLIKELY(!runtime.arrayIterationFacts.haveMethodSlots)) {
+    if (!runtime.arrayIterationFacts.known)
+      determineArrayIterationFacts(runtime);
+    if (!runtime.arrayIterationFacts.haveMethodSlots)
+      return false;
+  }
+
+  // Replacing a method by a plain write doesn't reset the facts, so the values
+  // of the methods must be checked every time.
+  if (LLVM_UNLIKELY(!slotContainsBuiltin(
+          runtime,
+          *runtime.arrayIteratorPrototype,
+          runtime.arrayIterationFacts.nextSlot,
+          *runtime.arrayIteratorPrototypeNext))) {
+    return false;
+  }
+
+  // The initial class of arrays has no own [Symbol.iterator], and its parent is
+  // Array.prototype.
+  if (LLVM_LIKELY(arr->getClass(runtime) == *runtime.classJSArray))
+    return isArrayPrototypeIteratorBuiltin(runtime);
+  return isArrayIteratorBuiltinSlowPath(runtime, arr);
+}
+
+ExecutionStatus
+closeArrayIterationByIndex(Runtime &runtime, Handle<> index, Handle<> array) {
+  if (index->isUndefined())
+    return ExecutionStatus::RETURNED;
+  if (!runtime.arrayIterationFacts.known)
+    determineArrayIterationFacts(runtime);
+  if (runtime.arrayIterationFacts.noReturn)
+    return ExecutionStatus::RETURNED;
+
+  // `return` may use its `this`, so create the iterator that the iteration
+  // would have used if it wasn't done by index.
+  struct : public Locals {
+    PinnedValue<JSArrayIterator> iterator;
+  } lv;
+  LocalsRAII lraii(runtime, &lv);
+  lv.iterator = JSArrayIterator::create(
+      runtime, Handle<JSArray>::vmcast(array), IterationKind::Value);
+  lv.iterator->setNextIndex(index->getNumberAs<JSArray::size_type>());
+  return iteratorClose(runtime, lv.iterator, Runtime::getEmptyValue());
 }
 
 CallResult<PseudoHandle<JSArray>> iterableToArray(
@@ -3857,26 +4033,10 @@ extern "C" SHLegacyValue _sh_ljs_iterator_begin_rjs(
   auto res = [&]() -> CallResult<HermesValue> {
     Runtime &runtime = getRuntime(shr);
     Handle srcHandle{toPHV(src)};
-    if (LLVM_LIKELY(vmisa<JSArray>(*srcHandle))) {
-      // Check if we can take the fast path for array iteration, if the
-      // Symbol.iterator field is unmodified.
-      NamedPropertyDescriptor desc;
-      JSObject *propObj = JSObject::getNamedDescriptorPredefined(
-          Handle<JSArray>::vmcast(srcHandle),
-          runtime,
-          Predefined::SymbolIterator,
-          desc);
-      if (LLVM_LIKELY(propObj)) {
-        auto slotValueRes = JSObject::getNamedSlotValue(
-            createPseudoHandle(propObj), runtime, desc);
-        if (LLVM_UNLIKELY(slotValueRes == ExecutionStatus::EXCEPTION))
-          return ExecutionStatus::EXCEPTION;
-        PseudoHandle<> slotValue = std::move(*slotValueRes);
-        if (LLVM_LIKELY(
-                slotValue->getRaw() ==
-                runtime.arrayPrototypeValues.getHermesValue().getRaw()))
-          return HermesValue::encodeTrustedNumberValue(0);
-      }
+    if (LLVM_LIKELY(vmisa<JSArray>(*srcHandle)) &&
+        LLVM_LIKELY(canIterateArrayByIndex(
+            runtime, Handle<JSArray>::vmcast(srcHandle)))) {
+      return HermesValue::encodeTrustedNumberValue(0);
     }
 
     // Fall back to the general case.
@@ -3894,6 +4054,16 @@ extern "C" SHLegacyValue _sh_ljs_iterator_begin_rjs(
   if (LLVM_UNLIKELY(res == ExecutionStatus::EXCEPTION))
     _sh_throw_current(shr);
   return *res;
+}
+
+/// Throw because the `next` method of an iterator is not callable.
+/// Out-of-line, so that it does not affect the code of its caller.
+/// \pre no LocalsRAII is active in the caller.
+[[noreturn]] LLVM_ATTRIBUTE_NOINLINE static void throwNextNotCallable(
+    SHRuntime *shr) {
+  (void)getRuntime(shr).raiseTypeError(
+      "'next' method on iterator must be callable");
+  _sh_throw_current(shr);
 }
 
 LLVM_ATTRIBUTE_NOINLINE
@@ -3947,6 +4117,9 @@ extern "C" SHLegacyValue _sh_ljs_iterator_next_rjs(
       return HermesValue::encodeUndefinedValue();
     }
 
+    if (LLVM_UNLIKELY(!vmisa<Callable>(*srcOrNextHandle)))
+      throwNextNotCallable(shr);
+
     struct : public Locals {
       PinnedValue<JSObject> resultObj;
     } lv;
@@ -3966,7 +4139,9 @@ extern "C" SHLegacyValue _sh_ljs_iterator_next_rjs(
         lv.resultObj, runtime, Predefined::getSymbolID(Predefined::done));
     if (LLVM_UNLIKELY(doneRes == ExecutionStatus::EXCEPTION))
       return ExecutionStatus::EXCEPTION;
-    if (toBoolean(doneRes->get())) {
+    // Avoid the call in the common case.
+    const HermesValue done = doneRes->get();
+    if (done.isBool() ? done.getBool() : toBoolean(done)) {
       // Done with iteration. Clear the iterator so that subsequent
       // instructions do not call next() or return().
       *iteratorOrIdx = HermesValue::encodeUndefinedValue();
@@ -3990,17 +4165,18 @@ LLVM_ATTRIBUTE_NOINLINE
 extern "C" void _sh_ljs_iterator_close_rjs(
     SHRuntime *shr,
     const SHLegacyValue *iteratorOrIdx,
+    const SHLegacyValue *srcOrNext,
     bool ignoreExceptions) {
   Handle<> iteratorOrIdxHandle{toPHV(iteratorOrIdx)};
-  if (LLVM_LIKELY(!iteratorOrIdxHandle->isObject()))
-    return;
-
   Runtime &runtime = getRuntime(shr);
   ExecutionStatus res;
-  {
-    // The iterator must be closed if it's still an object.
-    // That means it was never an index and is not done iterating (a state
-    // which is indicated by `undefined`).
+  if (LLVM_LIKELY(!iteratorOrIdxHandle->isObject())) {
+    // An index, or undefined if the iteration is complete.
+    if (LLVM_LIKELY(runtime.arrayIterationFacts.noReturn))
+      return;
+    res = closeArrayIterationByIndex(
+        runtime, iteratorOrIdxHandle, Handle<>{toPHV(srcOrNext)});
+  } else {
     res = iteratorClose(
         runtime,
         Handle<JSObject>::vmcast(iteratorOrIdxHandle),

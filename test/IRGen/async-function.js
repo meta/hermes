@@ -165,22 +165,23 @@ var simpleAsyncFE = async function () {
 // CHECK-NEXT:  %17 = LoadStackInst (:any) %13: any
 // CHECK-NEXT:        StoreFrameInst %5: environment, %17: any, [%VS3.x]: any
 // CHECK-NEXT:  %19 = LoadStackInst (:any) %8: any
-// CHECK-NEXT:  %20 = IteratorCloseInst (:any) %19: any, false: boolean
-// CHECK-NEXT:  %21 = LoadFrameInst (:any) %5: environment, [%VS3.x]: any
-// CHECK-NEXT:  %22 = AllocStackInst (:boolean) $?anon_6_isReturn: any
-// CHECK-NEXT:        SaveAndYieldInst %21: any, false: boolean, %BB3
+// CHECK-NEXT:  %20 = LoadStackInst (:any) %9: any
+// CHECK-NEXT:  %21 = IteratorCloseInst (:any) %19: any, %20: any, false: boolean
+// CHECK-NEXT:  %22 = LoadFrameInst (:any) %5: environment, [%VS3.x]: any
+// CHECK-NEXT:  %23 = AllocStackInst (:boolean) $?anon_6_isReturn: any
+// CHECK-NEXT:        SaveAndYieldInst %22: any, false: boolean, %BB3
 // CHECK-NEXT:%BB2:
 // CHECK-NEXT:        ReturnInst %1: any
 // CHECK-NEXT:%BB3:
-// CHECK-NEXT:  %25 = ResumeGeneratorInst (:any) %22: boolean
-// CHECK-NEXT:  %26 = LoadStackInst (:boolean) %22: boolean
-// CHECK-NEXT:        CondBranchInst %26: boolean, %BB5, %BB4
+// CHECK-NEXT:  %26 = ResumeGeneratorInst (:any) %23: boolean
+// CHECK-NEXT:  %27 = LoadStackInst (:boolean) %23: boolean
+// CHECK-NEXT:        CondBranchInst %27: boolean, %BB5, %BB4
 // CHECK-NEXT:%BB4:
-// CHECK-NEXT:        StoreFrameInst %5: environment, %25: any, [%VS3.x]: any
-// CHECK-NEXT:  %29 = LoadFrameInst (:any) %5: environment, [%VS3.x]: any
-// CHECK-NEXT:        ReturnInst %29: any
+// CHECK-NEXT:        StoreFrameInst %5: environment, %26: any, [%VS3.x]: any
+// CHECK-NEXT:  %30 = LoadFrameInst (:any) %5: environment, [%VS3.x]: any
+// CHECK-NEXT:        ReturnInst %30: any
 // CHECK-NEXT:%BB5:
-// CHECK-NEXT:        ReturnInst %25: any
+// CHECK-NEXT:        ReturnInst %26: any
 // CHECK-NEXT:function_end
 
 // CHECK:scope %VS4 [x: any]

@@ -1015,7 +1015,8 @@ class Emitter {
 
   void iteratorBegin(FR frRes, FR frSource);
   void iteratorNext(FR frRes, FR frIteratorOrIdx, FR frSourceOrNext);
-  void iteratorClose(FR frIteratorOrIdx, bool ignoreExceptions);
+  void
+  iteratorClose(FR frIteratorOrIdx, FR frSourceOrNext, bool ignoreExceptions);
 
   void debugger();
   void throwInst(FR frInput);

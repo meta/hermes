@@ -329,28 +329,11 @@ ExecutionStatus Interpreter::caseIteratorBegin(
     Runtime &runtime,
     PinnedHermesValue *frameRegs,
     const inst::Inst *ip) {
-  if (LLVM_LIKELY(vmisa<JSArray>(O2REG(IteratorBegin)))) {
-    // Attempt to get the fast path for array iteration.
-    NamedPropertyDescriptor desc;
-    JSObject *propObj = JSObject::getNamedDescriptorPredefined(
-        Handle<JSArray>::vmcast(&O2REG(IteratorBegin)),
-        runtime,
-        Predefined::SymbolIterator,
-        desc);
-    if (LLVM_LIKELY(propObj)) {
-      auto slotValueRes = JSObject::getNamedSlotValue(
-          createPseudoHandle(propObj), runtime, desc);
-      if (LLVM_UNLIKELY(slotValueRes == ExecutionStatus::EXCEPTION)) {
-        return ExecutionStatus::EXCEPTION;
-      }
-      PseudoHandle<> slotValue = std::move(*slotValueRes);
-      if (LLVM_LIKELY(
-              slotValue->getRaw() ==
-              runtime.arrayPrototypeValues.getHermesValue().getRaw())) {
-        O1REG(IteratorBegin) = HermesValue::encodeTrustedNumberValue(0);
-        return ExecutionStatus::RETURNED;
-      }
-    }
+  if (LLVM_LIKELY(vmisa<JSArray>(O2REG(IteratorBegin))) &&
+      LLVM_LIKELY(canIterateArrayByIndex(
+          runtime, Handle<JSArray>::vmcast(&O2REG(IteratorBegin))))) {
+    O1REG(IteratorBegin) = HermesValue::encodeTrustedNumberValue(0);
+    return ExecutionStatus::RETURNED;
   }
   struct : public Locals {
     UncheckedIteratorRecordStorage iterStorage;

@@ -15,7 +15,8 @@ function add3(a, b, c) {
 
 // 1. Wide function with 280+ live locals exercising:
 //    - for-in on primitive string "ab" (GetPNameList base InOut spill),
-//    - array destructuring (IteratorBegin write-only iter Out spill, NO reload),
+//    - array destructuring (IteratorBegin write-only iter Out spill, NO reload;
+//      IteratorClose reloads both the iterator and the source),
 //    - Call4 downgraded to Call (3 explicit args => argCount = 4).
 function wideOps() {
   var v0 = 0, v1 = 1, v2 = 2, v3 = 3, v4 = 4, v5 = 5, v6 = 6, v7 = 7, v8 = 8, v9 = 9;
@@ -58,7 +59,7 @@ function wideOps() {
           for (let k in "ab") {
             keys.push(k);
           }
-          [d0, d1] = [10, 20];
+          [d0, d1] = [10, 20, 30];
           c4 = add3(v1, v2, v3);
         }
       }
@@ -71,8 +72,16 @@ function wideOps() {
     (v0 + v140 + v279)
   );
 }
-print("wideOps:", wideOps());
-// CHKOUT: wideOps: 0,1|30|321|419
+// Closing the unfinished pattern reads the source array from a wide register.
+var ArrayIterProto = Object.getPrototypeOf([][Symbol.iterator]());
+var remaining = [];
+ArrayIterProto.return = function () {
+  remaining.push(this.next().value);
+  return this;
+};
+print("wideOps:", wideOps(), remaining.join(","));
+// CHKOUT: wideOps: 0,1|30|321|419 30
+delete ArrayIterProto.return;
 
 // 2. Prototype getter on Object.prototype[0] saving `this` and throwing,
 //    invoked via `arguments[0]` in a wide function called with 0 explicit args:
@@ -583,7 +592,11 @@ print("widePrologueExhaust:", widePrologueExhaust());
 // CHKBC-NEXT: MovLong [[SRC_S:r[0-4]]], [[SRC_W]]
 // CHKBC-NEXT: IteratorBegin [[ITB_S:r[0-4]]], [[SRC_S]]
 // CHKBC-NEXT: MovLong [[SRC_W]], [[SRC_S]]
-// CHKBC-NEXT: MovLong {{r(25[6-9]|2[6-9][0-9]|[3-9][0-9][0-9])}}, [[ITB_S]]
+// CHKBC-NEXT: MovLong [[ITB_W:r(25[6-9]|2[6-9][0-9]|[3-9][0-9][0-9])]], [[ITB_S]]
+// CHKBC: JmpUndefinedLong L{{[0-9]+}}, r{{[0-4]}}
+// CHKBC-NEXT: MovLong [[CIT_S:r[0-4]]], [[ITB_W]]
+// CHKBC-NEXT: MovLong [[CSRC_S:r[0-4]]], [[SRC_W]]
+// CHKBC-NEXT: IteratorClose [[CIT_S]], [[CSRC_S]], 0
 
 // CHKBC-NOT: Call4
 // CHKBC: Call {{r[0-4]}}, {{r[0-4]}}, 4

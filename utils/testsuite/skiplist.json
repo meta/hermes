@@ -2189,8 +2189,6 @@
     "test262/test/staging/sm/Array/toLocaleString.js",
     "test262/test/staging/sm/Array/from_realms.js",
     "test262/test/staging/sm/Array/frozen-dense-array.js",
-    "test262/test/staging/sm/destructuring/order.js",
-    "test262/test/staging/sm/destructuring/order-super.js",
     "test262/test/staging/sm/regress/regress-577648-1.js",
     "test262/test/staging/sm/regress/regress-383902.js",
     "test262/test/staging/sm/regress/regress-1507322-deep-weakmap.js",

@@ -6,15 +6,13 @@
  */
 
 // RUN: %hermes %s | %FileCheck --match-full-lines %s
-// XFAIL: *
 
-// Tracked by dz issue 01a2a5a8-d486-7bc7-9cea-a4bd2a01efde
+// Regression test for dz issue 01a2a5a8-d486-7bc7-9cea-a4bd2a01efde
 // (see also test/BCGen/HBC/Direct/array-iterator-proto-mutation.js for -Od).
 //
-// IteratorBegin's array fast path stores a numeric index instead of a real
-// %ArrayIterator% object whenever arr[Symbol.iterator] === Array.prototype.values.
-// As a result, IteratorNext ignores %ArrayIteratorPrototype%.next mutations and
-// IteratorClose skips %ArrayIteratorPrototype%.return mutations.
+// for-of and array destructuring iterate arrays by index, without creating an
+// iterator. Check that they still use %ArrayIteratorPrototype%.next and
+// %ArrayIteratorPrototype%.return if user code defines them.
 
 var ArrayIterProto = Object.getPrototypeOf([][Symbol.iterator]());
 var origNext = ArrayIterProto.next;

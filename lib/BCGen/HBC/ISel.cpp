@@ -2238,8 +2238,9 @@ void HBCISel::generateIteratorCloseInst(
     hermes::IteratorCloseInst *Inst,
     hermes::BasicBlock *next) {
   auto iter = encodeValue(Inst->getIterator());
+  auto src = encodeValue(Inst->getSourceOrNext());
   bool ignoreInnerException = Inst->getIgnoreInnerException();
-  BCFGen_->emitIteratorClose(iter, ignoreInnerException);
+  BCFGen_->emitIteratorClose(iter, src, ignoreInnerException);
 }
 
 void HBCISel::generateCreateClassInst(CreateClassInst *Inst, BasicBlock *next) {

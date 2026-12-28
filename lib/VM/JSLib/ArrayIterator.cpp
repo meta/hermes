@@ -26,7 +26,7 @@ void populateArrayIteratorPrototype(Runtime &runtime) {
 
   auto proto = Handle<JSObject>::vmcast(&runtime.arrayIteratorPrototype);
 
-  defineMethod(
+  runtime.arrayIteratorPrototypeNext = defineMethod(
       runtime,
       proto,
       Predefined::getSymbolID(Predefined::next),

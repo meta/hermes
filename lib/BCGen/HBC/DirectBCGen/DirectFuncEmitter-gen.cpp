@@ -1054,6 +1054,7 @@ void DirectFuncEmitter::emitGenLoopCloseCleanup(
     SurroundingTry &tryObj,
     DirectLabel &exitLabel,
     uint32_t iterReg,
+    uint32_t srcOrNextReg,
     bool isAsync,
     bool needsOverloadYield,
     bool guardUndefined) {
@@ -1069,7 +1070,7 @@ void DirectFuncEmitter::emitGenLoopCloseCleanup(
     emitAsyncIteratorCloseSlow(
         iterReg, /* ignoreInnerException */ true, needsOverloadYield);
   } else {
-    emitIteratorClose(iterReg, /* ignoreInnerException */ 1);
+    emitIteratorClose(iterReg, srcOrNextReg, /* ignoreInnerException */ 1);
   }
   emitJmpTo(closeDone);
   bindLabel(closeNonThrow);
@@ -1077,7 +1078,7 @@ void DirectFuncEmitter::emitGenLoopCloseCleanup(
     emitAsyncIteratorCloseSlow(
         iterReg, /* ignoreInnerException */ false, needsOverloadYield);
   } else {
-    emitIteratorClose(iterReg, /* ignoreInnerException */ 0);
+    emitIteratorClose(iterReg, srcOrNextReg, /* ignoreInnerException */ 0);
   }
   bindLabel(closeDone);
   emitCleanupExitDispatch(tryObj, exitLabel);
@@ -1869,6 +1870,7 @@ void DirectFuncEmitter::genAsyncForOfStatement(
           forAwaitTry,
           exitLabel,
           iterReg,
+          kInvalidReg,
           /* isAsync */ true,
           needsOverloadYield);
     }

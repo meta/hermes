@@ -878,14 +878,15 @@ void DirectFuncEmitter::genForOfStatement(ESTree::ForOfStatementNode *loop) {
     } else {
       enterTry(
           forOfTry,
-          [this, iterReg, &getNextLabel](
+          [this, iterReg, srcOrNextReg, &getNextLabel](
               ControlFlowChange cfc, DirectLabel *continueTarget) {
             // `continue` targeting THIS `for-of` loop leaves the iterator OPEN;
             // `break`, `return`, or `continue` targeting an outer loop closes
             // it.
             if (cfc == ControlFlowChange::Break ||
                 continueTarget != &getNextLabel) {
-              emitIteratorClose(iterReg, /* ignoreInnerException */ false);
+              emitIteratorClose(
+                  iterReg, srcOrNextReg, /* ignoreInnerException */ false);
             }
           });
     }
@@ -905,13 +906,14 @@ void DirectFuncEmitter::genForOfStatement(ESTree::ForOfStatementNode *loop) {
           forOfTry,
           exitLabel,
           iterReg,
+          srcOrNextReg,
           /* isAsync */ false,
           /* needsOverloadYield */ false);
     } else {
       bindLabel(forOfTry.catchLabel);
       uint32_t exReg = allocTemp();
       emitCatch(exReg);
-      emitIteratorClose(iterReg, /* ignoreInnerException */ true);
+      emitIteratorClose(iterReg, srcOrNextReg, /* ignoreInnerException */ true);
       emitThrow(exReg);
       freeTemp(exReg);
 

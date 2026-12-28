@@ -3379,24 +3379,32 @@ tailCall:
       CASE_OUTOFLINE(IteratorBegin);
       CASE_OUTOFLINE(IteratorNext);
       CASE(IteratorClose) {
+        ExecutionStatus res = ExecutionStatus::RETURNED;
         if (LLVM_UNLIKELY(O1REG(IteratorClose).isObject())) {
-          // The iterator must be closed if it's still an object.
-          // That means it was never an index and is not done iterating (a state
-          // which is indicated by `undefined`).
           CAPTURE_IP_ASSIGN(
-              auto res,
+              res,
               iteratorClose(
                   runtime,
                   Handle<JSObject>::vmcast(&O1REG(IteratorClose)),
                   Runtime::getEmptyValue()));
-          if (LLVM_UNLIKELY(res == ExecutionStatus::EXCEPTION)) {
-            if (ip->iIteratorClose.op2 &&
-                !isUncatchableError(*runtime.thrownValue_)) {
-              // Ignore inner exception.
-              runtime.clearThrownValue();
-            } else {
-              goto exception;
-            }
+        } else if (LLVM_UNLIKELY(!runtime.arrayIterationFacts.noReturn)) {
+          // An array is iterated by index, or the iteration is complete (a
+          // state which is indicated by `undefined`). Closing it only has an
+          // effect if array iterators have a `return` method.
+          CAPTURE_IP_ASSIGN(
+              res,
+              closeArrayIterationByIndex(
+                  runtime,
+                  Handle<>{&O1REG(IteratorClose)},
+                  Handle<>{&O2REG(IteratorClose)}));
+        }
+        if (LLVM_UNLIKELY(res == ExecutionStatus::EXCEPTION)) {
+          if (ip->iIteratorClose.op3 &&
+              !isUncatchableError(*runtime.thrownValue_)) {
+            // Ignore inner exception.
+            runtime.clearThrownValue();
+          } else {
+            goto exception;
           }
         }
         ip = NEXTINST(IteratorClose);
