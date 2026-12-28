@@ -35,7 +35,6 @@ FunctionInfo::FunctionInfo(
       mayReachImplicitReturn(function->mayReachImplicitReturn),
 #ifdef HERMES_ENABLE_DIRECT_BCGEN
       hasLazyChildren(function->hasLazyChildren),
-      hasDirectBCUnsupported(function->hasDirectBCUnsupported),
       usesThis(function->usesThis),
       usesSuper(function->usesSuper),
       maxLoopDepth(function->maxLoopDepth),

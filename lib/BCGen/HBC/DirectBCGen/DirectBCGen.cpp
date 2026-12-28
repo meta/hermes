@@ -19,10 +19,18 @@
 
 #include "llvh/ADT/SmallPtrSet.h"
 
+#include <atomic>
+
 namespace hermes {
 namespace hbc {
 
 namespace {
+
+std::atomic<uint8_t> sDirectGeneratorModeForTest{
+    static_cast<uint8_t>(DirectGeneratorMode::Default)};
+std::atomic<uint64_t> sFallbackReservationsForTest{0};
+std::atomic<uint64_t> sOuterWideRetriesForTest{0};
+std::atomic<uint64_t> sInnerWideRetriesForTest{0};
 
 #ifndef NDEBUG
 llvh::Optional<uint32_t> sFailOnFallbackRootIndexForTest{llvh::None};
@@ -553,6 +561,45 @@ void rollbackScopeTableEntries(
   scopeTable.scopes.resize(scopesBefore);
 }
 
+void setDirectGeneratorModeForTest(DirectGeneratorMode mode) {
+  sDirectGeneratorModeForTest.store(
+      static_cast<uint8_t>(mode), std::memory_order_relaxed);
+}
+
+DirectGeneratorMode getDirectGeneratorModeForTest() {
+  return static_cast<DirectGeneratorMode>(
+      sDirectGeneratorModeForTest.load(std::memory_order_relaxed));
+}
+
+void resetDirectBatchStatsForTest() {
+  sFallbackReservationsForTest.store(0, std::memory_order_relaxed);
+  sOuterWideRetriesForTest.store(0, std::memory_order_relaxed);
+  sInnerWideRetriesForTest.store(0, std::memory_order_relaxed);
+}
+
+DirectBatchStats getDirectBatchStatsForTest() {
+  DirectBatchStats stats{};
+  stats.fallbackReservations =
+      sFallbackReservationsForTest.load(std::memory_order_relaxed);
+  stats.outerWideRetries =
+      sOuterWideRetriesForTest.load(std::memory_order_relaxed);
+  stats.innerWideRetries =
+      sInnerWideRetriesForTest.load(std::memory_order_relaxed);
+  return stats;
+}
+
+void recordDirectFallbackReservation() {
+  sFallbackReservationsForTest.fetch_add(1, std::memory_order_relaxed);
+}
+
+void recordDirectOuterWideRetry() {
+  sOuterWideRetriesForTest.fetch_add(1, std::memory_order_relaxed);
+}
+
+void recordDirectInnerWideRetry() {
+  sInnerWideRetriesForTest.fetch_add(1, std::memory_order_relaxed);
+}
+
 #ifndef NDEBUG
 void setFailOnFallbackRootIndexForTest(llvh::Optional<uint32_t> rootIdx) {
   sFailOnFallbackRootIndexForTest = rootIdx;
@@ -695,10 +742,25 @@ void commitDirectBatchTransaction(
   }
 }
 
+DirectBatchTransaction beginDirectBatchTransaction(const BytecodeModule &bm) {
+  DirectBatchTransaction tx{};
+  tx.numFuncsBefore = bm.getNumFunctions();
+  auto litSnap = bm.snapshotLiteralBuffers();
+  tx.literalValSizeBefore = static_cast<uint32_t>(litSnap.valSize);
+  tx.objKeySizeBefore = static_cast<uint32_t>(litSnap.keySize);
+  tx.objShapeSizeBefore = static_cast<uint32_t>(litSnap.shapeSize);
+  tx.numStringSwitchImmBefore = bm.getNumStringSwitchImmInstrs();
+  tx.hasSnapshot = true;
+  return tx;
+}
+
 void rollbackDirectBatchTransaction(
     BytecodeModule &bm,
     Module *fallbackMod,
     DirectBatchTransaction &tx) {
+  assert(
+      tx.hasSnapshot &&
+      "DirectBatchTransaction must be created via beginDirectBatchTransaction");
   tx.stagedFunctions.clear();
   tx.lazyRootReplacement.reset();
   tx.stagedFunctionSources.clear();
@@ -707,6 +769,10 @@ void rollbackDirectBatchTransaction(
   tx.reservedFallbackFuncIDs.clear();
 
   bm.truncateFunctions(tx.numFuncsBefore);
+  bm.restoreLiteralBuffers(
+      BytecodeModule::LiteralBufferSnapshot{
+          tx.literalValSizeBefore, tx.objKeySizeBefore, tx.objShapeSizeBefore});
+  bm.truncateStringSwitchImm(tx.numStringSwitchImmBefore);
 
   if (fallbackMod && !tx.batchFallbackIRFuncs.empty()) {
     llvh::SmallPtrSet<Function *, 16> erased;
@@ -1063,6 +1129,9 @@ bool isDirectBCFunctionSupported(ESTree::FunctionLikeNode *funcNode) {
       ESTree::NodeKind::DoWhileStatement,
       ESTree::NodeKind::ForStatement,
       ESTree::NodeKind::ForInStatement,
+      ESTree::NodeKind::ForOfStatement,
+      ESTree::NodeKind::YieldExpression,
+      ESTree::NodeKind::AwaitExpression,
       ESTree::NodeKind::SwitchStatement,
       ESTree::NodeKind::SwitchCase,
       ESTree::NodeKind::LabeledStatement,
@@ -1116,6 +1185,10 @@ bool isDirectBCFunctionSupported(ESTree::FunctionLikeNode *funcNode) {
   static constexpr DirectNodeKindMask kInterestMask =
       ~kUnconditionallySupportedMask;
 
+  const DirectGeneratorMode genMode = getDirectGeneratorModeForTest();
+  const bool forceFallbackGenerators =
+      genMode == DirectGeneratorMode::ForceFallback;
+
   bool unsupported = false;
   walkDirectESTree(
       funcNode,
@@ -1135,8 +1208,9 @@ bool isDirectBCFunctionSupported(ESTree::FunctionLikeNode *funcNode) {
             if (fn != funcNode)
               return false;
             sema::FunctionInfo *info = fn->getSemInfo();
-            if (!info || info->hasDirectBCUnsupported ||
-                ESTree::isGenerator(fn) || ESTree::isAsync(fn)) {
+            const bool isGenOrAsync =
+                ESTree::isGenerator(fn) || ESTree::isAsync(fn);
+            if (!info || (forceFallbackGenerators && isGenOrAsync)) {
               unsupported = true;
               return false;
             }
@@ -1146,12 +1220,6 @@ bool isDirectBCFunctionSupported(ESTree::FunctionLikeNode *funcNode) {
             }
             return true;
           }
-          case ESTree::NodeKind::ForOfStatement:
-            if (llvh::cast<ESTree::ForOfStatementNode>(node)->_await) {
-              unsupported = true;
-              return false;
-            }
-            return true;
           case ESTree::NodeKind::VariableDeclaration: {
             llvh::StringRef kind =
                 llvh::cast<ESTree::VariableDeclarationNode>(node)->_kind->str();
@@ -1206,8 +1274,7 @@ std::unique_ptr<BytecodeModule> generateBytecodeModuleDirect(
   auto bm = createDirectBytecodeModule(options);
   auto scopeTable = std::make_shared<DirectScopeTable>();
 
-  DirectBatchTransaction tx{};
-  tx.numFuncsBefore = bm->getNumFunctions();
+  DirectBatchTransaction tx = beginDirectBatchTransaction(*bm);
 
   DirectModuleContext modCtx{
       *context, semCtx, *bm, *scopeTable, options, debugIdCache, tx};
@@ -1263,16 +1330,16 @@ bool generateBytecodeFunctionLazyDirect(
   const unsigned errorsBefore =
       context->getSourceErrorManager().getErrorCount();
 
-  DirectBatchTransaction tx{};
-  tx.numFuncsBefore = bm.getNumFunctions();
+  DirectBatchTransaction tx = beginDirectBatchTransaction(bm);
 
   DirectModuleContext modCtx{
       *context, semCtx, bm, *scopeTable, options, debugIdCache, tx};
   modCtx.initCachedIdents();
 
   if (!isDirectBCFunctionSupported(funcNode)) {
-    // Reparsed lazy body requires IR fallback (e.g. async/generator):
-    // route directly into per-function IR fallback replacing lazyFuncID.
+    // Reparsed lazy body requires IR fallback (e.g. test-forced generator
+    // fallback): route directly into per-function IR fallback replacing
+    // lazyFuncID.
     DirectBatchTransaction::DirectPendingFallback fb{};
     fb.funcID = lazyFuncID;
     fb.funcNode = funcNode;
@@ -1282,10 +1349,14 @@ bool generateBytecodeFunctionLazyDirect(
     fb.parentScopeTable = lazyMeta->parentScopeTable;
     fb.incomingCapturedState = lazyMeta->capturedState;
     fb.isLazyRoot = true;
+    recordDirectFallbackReservation();
     tx.pendingFallbacks.push_back(std::move(fb));
   } else {
     DirectPendingFunc root{};
     root.funcID = lazyFuncID;
+    root.genRole = ESTree::isAsync(funcNode) ? DirectGenRole::AsyncOuter
+        : ESTree::isGenerator(funcNode)      ? DirectGenRole::GeneratorOuter
+                                             : DirectGenRole::None;
     root.funcNode = funcNode;
     root.overrideSourceRange = lazyMeta->sourceRange;
     root.originalName = lazyMeta->originalName;
@@ -1341,8 +1412,7 @@ std::unique_ptr<BytecodeModule> generateBytecodeModuleForEvalDirect(
   auto bm = createDirectBytecodeModule(options);
   auto evalScopeTable = std::make_shared<DirectScopeTable>();
 
-  DirectBatchTransaction tx{};
-  tx.numFuncsBefore = bm->getNumFunctions();
+  DirectBatchTransaction tx = beginDirectBatchTransaction(*bm);
 
   DirectModuleContext modCtx{
       *context, evalSemCtx, *bm, *evalScopeTable, options, debugIdCache, tx};

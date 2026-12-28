@@ -62,6 +62,11 @@ VariableScope *buildDirectIRBridge(
     DirectScopeTable *ownerScopeTable,
     DirectFallbackCapturedState &outCaptured);
 
+/// Create a DirectBatchTransaction capturing \p bm's pre-batch function count,
+/// literal buffer/shape table sizes, and StringSwitchImm count for lossless
+/// rollback.
+DirectBatchTransaction beginDirectBatchTransaction(const BytecodeModule &bm);
+
 /// Commit a completed DirectBatchTransaction into \p bm, publishing staged
 /// debug info, restoring retained IR ownership, installing staged functions
 /// (installing lazyRootReplacement last), merging sorted FunctionSourceTable
@@ -91,7 +96,7 @@ void rollbackScopeTableEntries(
 
 /// Compile an already-parsed, semantically resolved Program directly to a
 /// BytecodeModule without constructing Hermes IR (falling back per-function to
-/// IR only for constructs that require IR lowering, such as generators).
+/// IR only for constructs that require IR lowering or test-forced fallback).
 std::unique_ptr<BytecodeModule> generateBytecodeModuleDirect(
     const std::shared_ptr<Context> &context,
     sema::SemContext &semCtx,
@@ -127,6 +132,45 @@ std::unique_ptr<BytecodeModule> generateBytecodeModuleForEvalDirect(
     const BytecodeGenerationOptions &options,
     FileAndSourceMapIdCache &debugIdCache,
     std::shared_ptr<Module> *outFallbackModule = nullptr);
+
+/// Test-only routing override for generator and async functions in
+/// DirectBCGen (available in both Debug and Release builds so lit tests can
+/// exercise IR-bridge fallback coverage).
+enum class DirectGeneratorMode : uint8_t {
+  Default,
+  ForceFallback,
+};
+
+/// Configure the process-wide test override for generator/async routing in
+/// DirectBCGen (thread-safe relaxed atomic).
+void setDirectGeneratorModeForTest(DirectGeneratorMode mode);
+
+/// \return the active generator/async routing override.
+DirectGeneratorMode getDirectGeneratorModeForTest();
+
+/// Process-wide relaxed atomic counters recording DirectBCGen fallback
+/// reservations and generator outer/inner normal->wide retries for tests.
+struct DirectBatchStats {
+  uint64_t fallbackReservations = 0;
+  uint64_t outerWideRetries = 0;
+  uint64_t innerWideRetries = 0;
+};
+
+/// Reset all DirectBatchStats counters to zero.
+void resetDirectBatchStatsForTest();
+
+/// \return a snapshot of DirectBatchStats counters.
+DirectBatchStats getDirectBatchStatsForTest();
+
+/// Increment the fallback reservation counter (called when queuing a pending IR
+/// fallback root).
+void recordDirectFallbackReservation();
+
+/// Increment the generator/async outer normal->wide retry counter.
+void recordDirectOuterWideRetry();
+
+/// Increment the generator/async inner normal->wide retry counter.
+void recordDirectInnerWideRetry();
 
 #ifndef NDEBUG
 /// Test-only hook forcing BytecodeModuleGenerator::generateFallbackFunctions to

@@ -154,6 +154,15 @@ list<std::string> InputFilenames(desc("<file1> <file2>..."), Positional);
 static opt<bool> PrintStats("print-stats", desc("Print statistics"));
 #endif
 
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
+static cl::opt<bool> ForceDirectFallbackGenerators(
+    "Xdirect-force-fallback-generators",
+    cl::init(false),
+    cl::Hidden,
+    cl::desc(
+        "Force generator and async functions in -Od mode to fall back to IR"));
+#endif
+
 enum class OptLevel {
   O0,
   Od,
@@ -2141,11 +2150,14 @@ CompileResult processSourceFiles(
       return Success;
     }
 #ifdef HERMES_ENABLE_DIRECT_BCGEN
+    if (cl::ForceDirectFallbackGenerators) {
+      hbc::setDirectGeneratorModeForTest(
+          hbc::DirectGeneratorMode::ForceFallback);
+    }
     globalSourceRange = ast->getSourceRange();
     auto *program = llvh::cast<ESTree::ProgramNode>(ast);
     const bool tryDirect = shouldUseDirectBCGen() &&
         !context->getUseCJSModules() &&
-        !program->getSemInfo()->hasDirectBCUnsupported &&
         hbc::isDirectBCFunctionSupported(program);
 
     if (tryDirect) {

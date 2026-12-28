@@ -658,6 +658,15 @@ class BytecodeModule {
 
   /// Truncate literal buffers and shape table back to a prior snapshot.
   void restoreLiteralBuffers(LiteralBufferSnapshot snap);
+
+  /// Restore the allocated StringSwitchImm count back to a prior snapshot on
+  /// batch rollback so discarded switches never grow the runtime switch cache.
+  void truncateStringSwitchImm(uint32_t count) {
+    assert(
+        count <= numStringSwitchImm_ &&
+        "Cannot grow numStringSwitchImm_ via truncateStringSwitchImm");
+    numStringSwitchImm_ = count;
+  }
 #endif
 
   /// Returns the amount of bytes in the object key buffer

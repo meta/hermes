@@ -6,6 +6,7 @@
  */
 
 // RUN: %hermes -Od -lazy %s | %FileCheck %s
+// RUN: %hermes -Od -Xdirect-force-fallback-generators -lazy %s | %FileCheck %s
 
 // 1. Direct lazy function + captured closures across lazy boundaries.
 function makeCounter(seed) {

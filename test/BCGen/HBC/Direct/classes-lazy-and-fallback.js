@@ -9,6 +9,8 @@
 // RUN: %hermes -Od -lazy -Xes6-block-scoping -Xenable-tdz -test262 %s | %FileCheck %s
 // RUN: %hermes -Od -eager -Xg3 -Xes6-block-scoping -Xenable-tdz -test262 %s | %FileCheck %s
 // RUN: %hermes -Od -lazy -Xg3 -Xes6-block-scoping -Xenable-tdz -test262 %s | %FileCheck %s
+// RUN: %hermes -Od -Xdirect-force-fallback-generators -eager -Xes6-block-scoping -Xenable-tdz -test262 %s | %FileCheck %s
+// RUN: %hermes -Od -Xdirect-force-fallback-generators -lazy -Xes6-block-scoping -Xenable-tdz -test262 %s | %FileCheck %s
 
 // 1. Lazy class constructors & methods (bodies > 200 B so isLazyFunctionBody
 //    is true under -lazy), including lazy MethodDefinition re-parsing.

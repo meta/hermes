@@ -1811,12 +1811,6 @@ void SemanticResolver::visitFunctionLikeInFunctionContext(
     }
   }
 
-#ifdef HERMES_ENABLE_DIRECT_BCGEN
-  if (ESTree::isGenerator(node) || ESTree::isAsync(node)) {
-    curFunctionInfo()->hasDirectBCUnsupported = true;
-  }
-#endif
-
   FoundDirectives directives{};
 
   // Arrow functions have their bodies turned into BlockStatement before visit,

@@ -230,6 +230,13 @@ void DirectFuncEmitter::genReturnStatement(ESTree::ReturnStatementNode *ret) {
     }
   }
 
+  if (isGeneratorInner()) {
+    emitGenReturn(resReg);
+    if (resIsTemp)
+      freeTemp(resReg);
+    return;
+  }
+
   emitUnwindAndTransfer(
       /* targetTry */ nullptr,
       ControlFlowChange::Break,
@@ -337,34 +344,39 @@ void DirectFuncEmitter::genWhileStatement(ESTree::WhileStatementNode *loop) {
   {
     LoopDepthGuard loopGuard{curLoopDepth_};
     auto envIt = loopEnvInfo_.find(loop);
-    const LoopEnvInfo *envInfo =
+    const LoopEnvInfo *envDesc =
         (envIt != loopEnvInfo_.end() &&
          (envIt->second.kind == LoopEnvKind::WhileBodyEnv ||
           envIt->second.kind == LoopEnvKind::WhileTestEnv))
         ? &envIt->second
         : nullptr;
+    const LoopEnvInfo *envRegs = envDesc;
     const bool envBeforeTest =
-        envInfo && envInfo->kind == LoopEnvKind::WhileTestEnv;
+        envDesc && envDesc->kind == LoopEnvKind::WhileTestEnv;
 
     bindLabel(testLabel);
     if (envBeforeTest) {
-      emitCreateInnerLoopEnv(envInfo->envReg, envInfo->iterEnvSize);
+      emitCreateInnerLoopEnv(envRegs->envReg, envDesc->iterEnvSize);
       pushActiveEnv(
-          envInfo->iterEnvDepth, envInfo->envReg, envInfo->iterScopeID);
+          envDesc->iterEnvDepth, envRegs->envReg, envDesc->iterScopeID);
     }
+    ScopedActiveFixedReg activeTestEnv(
+        *this, envBeforeTest ? envRegs->envReg : kInvalidReg);
     genCondBranch(
         loop->_test, bodyLabel, exitLabel, /* fallthroughTrue */ true);
 
     bindLabel(bodyLabel);
-    if (envInfo && !envBeforeTest) {
-      emitCreateInnerLoopEnv(envInfo->envReg, envInfo->iterEnvSize);
+    if (envDesc && !envBeforeTest) {
+      emitCreateInnerLoopEnv(envRegs->envReg, envDesc->iterEnvSize);
       pushActiveEnv(
-          envInfo->iterEnvDepth, envInfo->envReg, envInfo->iterScopeID);
+          envDesc->iterEnvDepth, envRegs->envReg, envDesc->iterScopeID);
     }
+    ScopedActiveFixedReg activeBodyEnv(
+        *this, (envDesc && !envBeforeTest) ? envRegs->envReg : kInvalidReg);
 
     genStatement(loop->_body);
 
-    if (envInfo) {
+    if (envDesc) {
       popActiveEnv();
     }
     emitJmpTo(testLabel);
@@ -386,25 +398,28 @@ void DirectFuncEmitter::genDoWhileStatement(
   {
     LoopDepthGuard loopGuard{curLoopDepth_};
     auto envIt = loopEnvInfo_.find(loop);
-    const LoopEnvInfo *envInfo =
+    const LoopEnvInfo *envDesc =
         (envIt != loopEnvInfo_.end() &&
          (envIt->second.kind == LoopEnvKind::WhileBodyEnv ||
           envIt->second.kind == LoopEnvKind::WhileTestEnv))
         ? &envIt->second
         : nullptr;
+    const LoopEnvInfo *envRegs = envDesc;
+    ScopedActiveFixedReg activeLoopEnv(
+        *this, envRegs ? envRegs->envReg : kInvalidReg);
     const bool envCoversTest =
-        envInfo && envInfo->kind == LoopEnvKind::WhileTestEnv;
+        envDesc && envDesc->kind == LoopEnvKind::WhileTestEnv;
 
     bindLabel(bodyLabel);
-    if (envInfo) {
-      emitCreateInnerLoopEnv(envInfo->envReg, envInfo->iterEnvSize);
+    if (envDesc) {
+      emitCreateInnerLoopEnv(envRegs->envReg, envDesc->iterEnvSize);
       pushActiveEnv(
-          envInfo->iterEnvDepth, envInfo->envReg, envInfo->iterScopeID);
+          envDesc->iterEnvDepth, envRegs->envReg, envDesc->iterScopeID);
     }
 
     genStatement(loop->_body);
 
-    if (envInfo && !envCoversTest) {
+    if (envDesc && !envCoversTest) {
       popActiveEnv();
     }
 
@@ -421,7 +436,8 @@ void DirectFuncEmitter::genDoWhileStatement(
 
 void DirectFuncEmitter::genScopedForStatement(
     ESTree::ForStatementNode *loop,
-    const LoopEnvInfo &info) {
+    const LoopEnvInfo &desc) {
+  const LoopEnvInfo &regs = desc;
   DirectLabel loopLabel;
   DirectLabel testLabel;
   DirectLabel bodyLabel;
@@ -431,9 +447,12 @@ void DirectFuncEmitter::genScopedForStatement(
 
   degradeUninitToMaybeInit(curTdzState_);
 
-  // 1. Allocate initEnv and run loop->_init inside it.
-  emitCreateInnerLoopEnv(info.envReg, info.iterEnvSize);
-  pushActiveEnv(info.iterEnvDepth, info.envReg, info.iterScopeID);
+  // 1. Allocate initEnv and run loop->_init inside it (only envReg is written
+  //    during init; scopedFirstReg and scopedCarryRegs are populated right
+  //    after init so a yield in init never spills unwritten registers!).
+  emitCreateInnerLoopEnv(regs.envReg, desc.iterEnvSize);
+  ScopedActiveFixedReg activeIterEnv(*this, regs.envReg);
+  pushActiveEnv(desc.iterEnvDepth, regs.envReg, desc.iterScopeID);
 
   sema::LexicalScope *prevScope = curLexScope_;
   sema::LexicalScope *loopScope = loop->getScope();
@@ -453,12 +472,17 @@ void DirectFuncEmitter::genScopedForStatement(
   const uint32_t headerStmt = statementCount_;
 
   // Save initialized header bindings into loop-carried temp registers.
-  for (const auto &[decl, carryReg] : info.scopedCarryRegs) {
-    const DeclStorage &st = declStorage_[decl];
+  // Neither scopedFirstReg nor scopedCarryRegs are live across any user code
+  // that can suspend (they are read immediately at loopLabel before update/test
+  // and overwritten right at updateLabel before jumping to loopLabel), so they
+  // are intentionally NOT registered in activeFixedRegs_ (avoids Theta(K*Y)
+  // dead spills across body yields).
+  for (size_t i = 0; i < desc.scopedCarryDecls.size(); ++i) {
+    const DeclStorage &st = declStorage_[desc.scopedCarryDecls[i]];
     assert(st.kind == DeclStorage::Kind::EnvSlot);
-    emitLoadFromEnv(carryReg, info.envReg, st.index);
+    emitLoadFromEnv(regs.scopedCarryRegs[i], regs.envReg, st.index);
   }
-  emitLoadConstTrue(info.scopedFirstReg);
+  emitLoadConstTrue(regs.scopedFirstReg);
   curLexScope_ = prevScope;
   popActiveEnv();
 
@@ -472,16 +496,17 @@ void DirectFuncEmitter::genScopedForStatement(
       ScopedLocChange headerSlc(curLoc_, headerLoc);
       statementCount_ = 0;
       bindLabel(loopLabel);
-      emitCreateInnerLoopEnv(info.envReg, info.iterEnvSize);
+      emitCreateInnerLoopEnv(regs.envReg, desc.iterEnvSize);
       if (loopScope) {
         curLexScope_ = loopScope;
       }
-      pushActiveEnv(info.iterEnvDepth, info.envReg, info.iterScopeID);
+      pushActiveEnv(desc.iterEnvDepth, regs.envReg, desc.iterScopeID);
 
       // Copy loop-carried values into fresh iterEnv and mark DefInit for TDZ.
-      for (const auto &[decl, carryReg] : info.scopedCarryRegs) {
+      for (size_t i = 0; i < desc.scopedCarryDecls.size(); ++i) {
+        const sema::Decl *decl = desc.scopedCarryDecls[i];
         const DeclStorage &st = declStorage_[decl];
-        emitStoreToEnv(info.envReg, st.index, carryReg);
+        emitStoreToEnv(regs.envReg, st.index, regs.scopedCarryRegs[i]);
         if (declObeysTDZ(decl)) {
           curTdzState_[packPhysicalBindingID(st)] = TdzState::DefInit;
         }
@@ -492,7 +517,7 @@ void DirectFuncEmitter::genScopedForStatement(
       // Run `update` inside the new iteration's environment on all iterations
       // after the first (matching ES6 CreatePerIterationEnvironment +
       // ESTreeIRGen).
-      emitCondJmp1(JmpTrueOp, JmpTrueLongOp, testLabel, info.scopedFirstReg);
+      emitCondJmp1(JmpTrueOp, JmpTrueLongOp, testLabel, regs.scopedFirstReg);
       if (loop->_update) {
         ScopedLocChange updSlc(curLoc_, loop->_update->getDebugLoc());
         genExprVoid(loop->_update);
@@ -516,11 +541,11 @@ void DirectFuncEmitter::genScopedForStatement(
     // `continue` target: copy updated bindings out to carryRegs and clear
     // `first`.
     bindLabel(updateLabel);
-    for (const auto &[decl, carryReg] : info.scopedCarryRegs) {
-      const DeclStorage &st = declStorage_[decl];
-      emitLoadFromEnv(carryReg, info.envReg, st.index);
+    for (size_t i = 0; i < desc.scopedCarryDecls.size(); ++i) {
+      const DeclStorage &st = declStorage_[desc.scopedCarryDecls[i]];
+      emitLoadFromEnv(regs.scopedCarryRegs[i], regs.envReg, st.index);
     }
-    emitLoadConstFalse(info.scopedFirstReg);
+    emitLoadConstFalse(regs.scopedFirstReg);
     emitJmpTo(loopLabel);
 
     curLexScope_ = prevScope;
@@ -541,6 +566,7 @@ void DirectFuncEmitter::genForStatement(ESTree::ForStatementNode *loop) {
                                 envIt->second.kind == LoopEnvKind::ForBodyEnv)
       ? &envIt->second
       : nullptr;
+  const LoopEnvInfo *bodyRegs = bodyEnv;
   const bool hasOuterHeaderEnv =
       (bodyEnv && bodyEnv->outerScopeID != kInvalidDirectScopeID);
 
@@ -552,10 +578,12 @@ void DirectFuncEmitter::genForStatement(ESTree::ForStatementNode *loop) {
 
   sema::LexicalScope *prevScope = curLexScope_;
   if (hasOuterHeaderEnv) {
-    emitCreateInnerLoopEnv(bodyEnv->outerEnvReg, bodyEnv->outerEnvSize);
+    emitCreateInnerLoopEnv(bodyRegs->outerEnvReg, bodyEnv->outerEnvSize);
     pushActiveEnv(
-        bodyEnv->outerEnvDepth, bodyEnv->outerEnvReg, bodyEnv->outerScopeID);
+        bodyEnv->outerEnvDepth, bodyRegs->outerEnvReg, bodyEnv->outerScopeID);
   }
+  ScopedActiveFixedReg activeOuterEnv(
+      *this, hasOuterHeaderEnv ? bodyRegs->outerEnvReg : kInvalidReg);
   if (sema::LexicalScope *scope = loop->getScope()) {
     curLexScope_ = scope;
     recordScopeTransitionDebugLoc();
@@ -593,44 +621,55 @@ void DirectFuncEmitter::genForStatement(ESTree::ForStatementNode *loop) {
     }
 
     bindLabel(bodyLabel);
-    if (bodyEnv) {
-      if (hasOuterHeaderEnv) {
-        emitCreateSiblingLoopEnv(bodyEnv->envReg, bodyEnv->iterEnvSize);
-        uint32_t copyTmp = allocTemp();
-        for (const LoopEnvInfo::ForVarCopy &vc : bodyEnv->forVarCopies) {
-          assert(vc.outerStorage.kind == DeclStorage::Kind::EnvSlot);
-          assert(vc.innerStorage.kind == DeclStorage::Kind::EnvSlot);
-          emitLoadFromEnv(copyTmp, bodyEnv->outerEnvReg, vc.outerStorage.index);
-          emitStoreToEnv(bodyEnv->envReg, vc.innerStorage.index, copyTmp);
-          declStorage_[vc.decl] = vc.innerStorage;
-          if (declObeysTDZ(vc.decl)) {
-            curTdzState_[packPhysicalBindingID(vc.innerStorage)] =
-                TdzState::DefInit;
+    uint32_t postBodyStmt = 0;
+    {
+      if (bodyEnv) {
+        if (hasOuterHeaderEnv) {
+          emitCreateSiblingLoopEnv(bodyRegs->envReg, bodyEnv->iterEnvSize);
+          uint32_t copyTmp = allocTemp();
+          for (size_t i = 0; i < bodyEnv->forVarCopies.size(); ++i) {
+            const LoopEnvInfo::ForVarCopy &vc = bodyEnv->forVarCopies[i];
+            const DeclStorage &outerSt = bodyRegs->forVarOuterStorage[i];
+            assert(outerSt.kind == DeclStorage::Kind::EnvSlot);
+            assert(vc.innerStorage.kind == DeclStorage::Kind::EnvSlot);
+            emitLoadFromEnv(copyTmp, bodyRegs->outerEnvReg, outerSt.index);
+            emitStoreToEnv(bodyRegs->envReg, vc.innerStorage.index, copyTmp);
+            declStorage_[vc.decl] = vc.innerStorage;
+            if (declObeysTDZ(vc.decl)) {
+              curTdzState_[packPhysicalBindingID(vc.innerStorage)] =
+                  TdzState::DefInit;
+            }
           }
-        }
-        freeTemp(copyTmp);
-        replaceTopActiveEnv(
-            bodyEnv->iterEnvDepth, bodyEnv->envReg, bodyEnv->iterScopeID);
-      } else {
-        emitCreateInnerLoopEnv(bodyEnv->envReg, bodyEnv->iterEnvSize);
-        pushActiveEnv(
-            bodyEnv->iterEnvDepth, bodyEnv->envReg, bodyEnv->iterScopeID);
-        for (const LoopEnvInfo::ForVarCopy &vc : bodyEnv->forVarCopies) {
-          assert(vc.outerStorage.kind == DeclStorage::Kind::LocalReg);
-          assert(vc.innerStorage.kind == DeclStorage::Kind::EnvSlot);
-          emitStoreToEnv(
-              bodyEnv->envReg, vc.innerStorage.index, vc.outerStorage.index);
-          declStorage_[vc.decl] = vc.innerStorage;
-          if (declObeysTDZ(vc.decl)) {
-            curTdzState_[packPhysicalBindingID(vc.innerStorage)] =
-                TdzState::DefInit;
+          freeTemp(copyTmp);
+          replaceTopActiveEnv(
+              bodyEnv->iterEnvDepth, bodyRegs->envReg, bodyEnv->iterScopeID);
+        } else {
+          emitCreateInnerLoopEnv(bodyRegs->envReg, bodyEnv->iterEnvSize);
+          pushActiveEnv(
+              bodyEnv->iterEnvDepth, bodyRegs->envReg, bodyEnv->iterScopeID);
+          for (size_t i = 0; i < bodyEnv->forVarCopies.size(); ++i) {
+            const LoopEnvInfo::ForVarCopy &vc = bodyEnv->forVarCopies[i];
+            const DeclStorage &outerSt = bodyRegs->forVarOuterStorage[i];
+            assert(outerSt.kind == DeclStorage::Kind::LocalReg);
+            assert(vc.innerStorage.kind == DeclStorage::Kind::EnvSlot);
+            emitStoreToEnv(
+                bodyRegs->envReg, vc.innerStorage.index, outerSt.index);
+            declStorage_[vc.decl] = vc.innerStorage;
+            if (declObeysTDZ(vc.decl)) {
+              curTdzState_[packPhysicalBindingID(vc.innerStorage)] =
+                  TdzState::DefInit;
+            }
           }
         }
       }
+      // Register bodyRegs->envReg ONLY while it is initialized (inside body,
+      // not during init/test before CreateEnvironment or during update after
+      // copyback!).
+      ScopedActiveFixedReg activeBodyEnv(
+          *this, bodyRegs ? bodyRegs->envReg : kInvalidReg);
+      genStatement(loop->_body);
+      postBodyStmt = statementCount_;
     }
-
-    genStatement(loop->_body);
-    const uint32_t postBodyStmt = statementCount_;
 
     // `continue` target: copy inner env bindings back to outer loop-carried
     // storage before running `update` with shared `headerStmt`.
@@ -644,22 +683,25 @@ void DirectFuncEmitter::genForStatement(ESTree::ForStatementNode *loop) {
       if (bodyEnv) {
         if (hasOuterHeaderEnv) {
           uint32_t copyTmp = allocTemp();
-          for (const LoopEnvInfo::ForVarCopy &vc : bodyEnv->forVarCopies) {
-            emitLoadFromEnv(copyTmp, bodyEnv->envReg, vc.innerStorage.index);
-            emitStoreToEnv(
-                bodyEnv->outerEnvReg, vc.outerStorage.index, copyTmp);
-            declStorage_[vc.decl] = vc.outerStorage;
+          for (size_t i = 0; i < bodyEnv->forVarCopies.size(); ++i) {
+            const LoopEnvInfo::ForVarCopy &vc = bodyEnv->forVarCopies[i];
+            const DeclStorage &outerSt = bodyRegs->forVarOuterStorage[i];
+            emitLoadFromEnv(copyTmp, bodyRegs->envReg, vc.innerStorage.index);
+            emitStoreToEnv(bodyRegs->outerEnvReg, outerSt.index, copyTmp);
+            declStorage_[vc.decl] = outerSt;
           }
           freeTemp(copyTmp);
           replaceTopActiveEnv(
               bodyEnv->outerEnvDepth,
-              bodyEnv->outerEnvReg,
+              bodyRegs->outerEnvReg,
               bodyEnv->outerScopeID);
         } else {
-          for (const LoopEnvInfo::ForVarCopy &vc : bodyEnv->forVarCopies) {
+          for (size_t i = 0; i < bodyEnv->forVarCopies.size(); ++i) {
+            const LoopEnvInfo::ForVarCopy &vc = bodyEnv->forVarCopies[i];
+            const DeclStorage &outerSt = bodyRegs->forVarOuterStorage[i];
             emitLoadFromEnv(
-                vc.outerStorage.index, bodyEnv->envReg, vc.innerStorage.index);
-            declStorage_[vc.decl] = vc.outerStorage;
+                outerSt.index, bodyRegs->envReg, vc.innerStorage.index);
+            declStorage_[vc.decl] = outerSt;
           }
           popActiveEnv();
         }
@@ -684,19 +726,22 @@ void DirectFuncEmitter::genForStatement(ESTree::ForStatementNode *loop) {
 
 void DirectFuncEmitter::genForInStatement(ESTree::ForInStatementNode *loop) {
   auto envIt = loopEnvInfo_.find(loop);
-  const LoopEnvInfo *envInfo = (envIt != loopEnvInfo_.end() &&
+  const LoopEnvInfo *envDesc = (envIt != loopEnvInfo_.end() &&
                                 envIt->second.kind == LoopEnvKind::ForInOfEnv)
       ? &envIt->second
       : nullptr;
+  const LoopEnvInfo *envRegs = envDesc;
+  ScopedActiveFixedReg activeLoopEnv(
+      *this, envRegs ? envRegs->envReg : kInvalidReg);
 
   sema::LexicalScope *prevScope = curLexScope_;
   sema::LexicalScope *loopScope = loop->getScope();
 
   // 1. Allocate head TDZ initialization env BEFORE evaluating `rhs` so any
   //    closure or reference in `rhs` sees the uninitialized loop-head bindings.
-  if (envInfo) {
-    emitCreateInnerLoopEnv(envInfo->envReg, envInfo->iterEnvSize);
-    pushActiveEnv(envInfo->iterEnvDepth, envInfo->envReg, envInfo->iterScopeID);
+  if (envDesc) {
+    emitCreateInnerLoopEnv(envRegs->envReg, envDesc->iterEnvSize);
+    pushActiveEnv(envDesc->iterEnvDepth, envRegs->envReg, envDesc->iterScopeID);
   }
   if (loopScope) {
     curLexScope_ = loopScope;
@@ -723,11 +768,12 @@ void DirectFuncEmitter::genForInStatement(ESTree::ForInStatementNode *loop) {
   //    primitive bases in place).
   uint32_t baseReg = allocTemp();
   {
+    ScopedExcludeFromSpill excludeBase(*this, baseReg);
     ExprVal rhsVal = genExpr(loop->_right);
     emitMaterializeInto(rhsVal, baseReg);
     releaseVal(rhsVal);
   }
-  if (envInfo) {
+  if (envDesc) {
     curLexScope_ = prevScope;
     popActiveEnv();
   }
@@ -736,7 +782,6 @@ void DirectFuncEmitter::genForInStatement(ESTree::ForInStatementNode *loop) {
   uint32_t iterReg = allocTemp();
   uint32_t idxReg = allocTemp();
   uint32_t sizeReg = allocTemp();
-  uint32_t propReg = allocTemp();
   emitLoadConstZero(idxReg);
   emitLoadConstZero(sizeReg);
 
@@ -754,36 +799,17 @@ void DirectFuncEmitter::genForInStatement(ESTree::ForInStatementNode *loop) {
   {
     LoopDepthGuard loopGuard{curLoopDepth_};
     bindLabel(getNextLabel);
+    uint32_t propReg = allocTemp();
     emitGetNextPName(propReg, iterReg, baseReg, idxReg, sizeReg);
     emitCondJmp1(JmpUndefinedOp, JmpUndefinedLongOp, exitLabel, propReg);
 
-    if (envInfo) {
-      emitCreateInnerLoopEnv(envInfo->envReg, envInfo->iterEnvSize);
-      if (loopScope) {
-        curLexScope_ = loopScope;
-      }
-      pushActiveEnv(
-          envInfo->iterEnvDepth, envInfo->envReg, envInfo->iterScopeID);
-    }
-    if (loopScope) {
-      emitScopeDeclarations(loopScope);
-    }
-
-    if (auto *vd =
-            llvh::dyn_cast<ESTree::VariableDeclarationNode>(loop->_left)) {
-      auto *declarator = llvh::cast<ESTree::VariableDeclaratorNode>(
-          &vd->_declarations.front());
-      emitDestructuringStore(declarator->_id, propReg, /* isDeclInit */ true);
-    } else {
-      emitDestructuringStore(loop->_left, propReg, /* isDeclInit */ false);
-    }
+    enterForInOfIterEnv(envDesc, loopScope, /* emitDecls */ true);
+    emitForInOfLhsStore(loop->_left, propReg);
+    freeTemp(propReg);
 
     genStatement(loop->_body);
 
-    if (envInfo) {
-      curLexScope_ = prevScope;
-      popActiveEnv();
-    }
+    leaveForInOfIterEnv(envDesc, prevScope);
     emitJmpTo(getNextLabel);
   }
 
@@ -792,7 +818,6 @@ void DirectFuncEmitter::genForInStatement(ESTree::ForInStatementNode *loop) {
   recordScopeTransitionDebugLoc();
   bindLabel(exitLabel);
 
-  freeTemp(propReg);
   freeTemp(sizeReg);
   freeTemp(idxReg);
   freeTemp(iterReg);
@@ -800,21 +825,27 @@ void DirectFuncEmitter::genForInStatement(ESTree::ForInStatementNode *loop) {
 }
 
 void DirectFuncEmitter::genForOfStatement(ESTree::ForOfStatementNode *loop) {
-  assert(!loop->_await && "for-await-of uses IR fallback");
+  if (loop->_await) {
+    genAsyncForOfStatement(loop);
+    return;
+  }
 
   auto envIt = loopEnvInfo_.find(loop);
-  const LoopEnvInfo *envInfo = (envIt != loopEnvInfo_.end() &&
+  const LoopEnvInfo *envDesc = (envIt != loopEnvInfo_.end() &&
                                 envIt->second.kind == LoopEnvKind::ForInOfEnv)
       ? &envIt->second
       : nullptr;
+  const LoopEnvInfo *envRegs = envDesc;
+  ScopedActiveFixedReg activeLoopEnv(
+      *this, envRegs ? envRegs->envReg : kInvalidReg);
 
   sema::LexicalScope *prevScope = curLexScope_;
   sema::LexicalScope *loopScope = loop->getScope();
 
   // 1. Allocate head TDZ initialization env BEFORE evaluating `rhs`.
-  if (envInfo) {
-    emitCreateInnerLoopEnv(envInfo->envReg, envInfo->iterEnvSize);
-    pushActiveEnv(envInfo->iterEnvDepth, envInfo->envReg, envInfo->iterScopeID);
+  if (envDesc) {
+    emitCreateInnerLoopEnv(envRegs->envReg, envDesc->iterEnvSize);
+    pushActiveEnv(envDesc->iterEnvDepth, envRegs->envReg, envDesc->iterScopeID);
   }
   if (loopScope) {
     curLexScope_ = loopScope;
@@ -825,11 +856,12 @@ void DirectFuncEmitter::genForOfStatement(ESTree::ForOfStatementNode *loop) {
   // 2. Evaluate `rhs` into fresh loop-owned `srcOrNext` temp.
   uint32_t srcOrNextReg = allocTemp();
   {
+    ScopedExcludeFromSpill excludeSrc(*this, srcOrNextReg);
     ExprVal rhsVal = genExpr(loop->_right);
     emitMaterializeInto(rhsVal, srcOrNextReg);
     releaseVal(rhsVal);
   }
-  if (envInfo) {
+  if (envDesc) {
     curLexScope_ = prevScope;
     popActiveEnv();
   }
@@ -840,72 +872,68 @@ void DirectFuncEmitter::genForOfStatement(ESTree::ForOfStatementNode *loop) {
 
   DirectLabel getNextLabel;
   DirectLabel exitLabel;
-  ScopedLabel labelGuard(*this, loop, &exitLabel, &getNextLabel);
+  ScopedLabel labelGuard(
+      *this, loop, &exitLabel, &getNextLabel, /* isClosingLoop */ true);
 
   // 4. IteratorNext OUTSIDE this loop's own close handler.
   degradeUninitToMaybeInit(curTdzState_);
   TdzStateMap preLoopTdz = curTdzState_;
 
-  uint32_t nextValReg = allocTemp();
   {
     LoopDepthGuard loopGuard{curLoopDepth_};
     bindLabel(getNextLabel);
+    uint32_t nextValReg = allocTemp();
     emitIteratorNext(nextValReg, iterReg, srcOrNextReg);
     emitCondJmp1(JmpUndefinedOp, JmpUndefinedLongOp, exitLabel, iterReg);
 
     // 5. Protected binding + body INSIDE this loop's SurroundingTry.
     SurroundingTry forOfTry{};
-    enterTry(
-        forOfTry,
-        [this, iterReg, &getNextLabel](
-            ControlFlowChange cfc, DirectLabel *continueTarget) {
-          // `continue` targeting THIS `for-of` loop leaves the iterator OPEN;
-          // `break`, `return`, or `continue` targeting an outer loop closes it.
-          if (cfc == ControlFlowChange::Break ||
-              continueTarget != &getNextLabel) {
-            emitIteratorClose(iterReg, /* ignoreInnerException */ false);
-          }
-        });
-
-    if (envInfo) {
-      emitCreateInnerLoopEnv(envInfo->envReg, envInfo->iterEnvSize);
-      if (loopScope) {
-        curLexScope_ = loopScope;
-      }
-      pushActiveEnv(
-          envInfo->iterEnvDepth, envInfo->envReg, envInfo->iterScopeID);
-    }
-    if (loopScope) {
-      emitScopeDeclarations(loopScope);
-    }
-
-    if (auto *vd =
-            llvh::dyn_cast<ESTree::VariableDeclarationNode>(loop->_left)) {
-      auto *declarator = llvh::cast<ESTree::VariableDeclaratorNode>(
-          &vd->_declarations.front());
-      emitDestructuringStore(
-          declarator->_id, nextValReg, /* isDeclInit */ true);
+    DirectLabel finBodyLabel;
+    DirectLabel genReturnLabel;
+    if (isGeneratorInner()) {
+      enterGenCleanupTry(forOfTry, loop, finBodyLabel, genReturnLabel);
     } else {
-      emitDestructuringStore(loop->_left, nextValReg, /* isDeclInit */ false);
+      enterTry(
+          forOfTry,
+          [this, iterReg, &getNextLabel](
+              ControlFlowChange cfc, DirectLabel *continueTarget) {
+            // `continue` targeting THIS `for-of` loop leaves the iterator OPEN;
+            // `break`, `return`, or `continue` targeting an outer loop closes
+            // it.
+            if (cfc == ControlFlowChange::Break ||
+                continueTarget != &getNextLabel) {
+              emitIteratorClose(iterReg, /* ignoreInnerException */ false);
+            }
+          });
     }
+
+    enterForInOfIterEnv(envDesc, loopScope, /* emitDecls */ true);
+    emitForInOfLhsStore(loop->_left, nextValReg);
+    freeTemp(nextValReg);
 
     genStatement(loop->_body);
 
-    if (envInfo) {
-      curLexScope_ = prevScope;
-      popActiveEnv();
-    }
+    leaveForInOfIterEnv(envDesc, prevScope);
     leaveTry(forOfTry);
     emitJmpTo(getNextLabel);
 
-    bindLabel(forOfTry.catchLabel);
-    uint32_t exReg = allocTemp();
-    emitCatch(exReg);
-    emitIteratorClose(iterReg, /* ignoreInnerException */ true);
-    emitThrow(exReg);
-    freeTemp(exReg);
+    if (isGeneratorInner()) {
+      emitGenLoopCloseCleanup(
+          forOfTry,
+          exitLabel,
+          iterReg,
+          /* isAsync */ false,
+          /* needsOverloadYield */ false);
+    } else {
+      bindLabel(forOfTry.catchLabel);
+      uint32_t exReg = allocTemp();
+      emitCatch(exReg);
+      emitIteratorClose(iterReg, /* ignoreInnerException */ true);
+      emitThrow(exReg);
+      freeTemp(exReg);
 
-    finalizeTryHandlers(forOfTry);
+      finalizeTryHandlers(forOfTry);
+    }
   }
 
   curTdzState_ = std::move(preLoopTdz);
@@ -913,7 +941,6 @@ void DirectFuncEmitter::genForOfStatement(ESTree::ForOfStatementNode *loop) {
   recordScopeTransitionDebugLoc();
   bindLabel(exitLabel);
 
-  freeTemp(nextValReg);
   freeTemp(iterReg);
   freeTemp(srcOrNextReg);
 }
@@ -922,11 +949,6 @@ void DirectFuncEmitter::genSwitchStatement(ESTree::SwitchStatementNode *sw) {
   sema::LexicalScope *prevScope = curLexScope_;
   auto restoreScope =
       llvh::make_scope_exit([this, prevScope]() { curLexScope_ = prevScope; });
-  if (sema::LexicalScope *scope = sw->getScope()) {
-    curLexScope_ = scope;
-    recordScopeTransitionDebugLoc();
-    emitScopeDeclarations(scope);
-  }
 
   llvh::SmallVector<ESTree::SwitchCaseNode *, 8> caseNodes;
   for (ESTree::Node &c : sw->_cases) {
@@ -1010,15 +1032,25 @@ void DirectFuncEmitter::genSwitchStatement(ESTree::SwitchStatementNode *sw) {
   DirectLabel exitLabel;
   ScopedLabel labelGuard(*this, sw, &exitLabel, nullptr);
 
-  // Evaluate discriminant. For comparison-chain switches, snapshot any mutable
-  // local into an owned temp so `switch (x) { case (x = 2): ... }` compares
-  // against the initial discriminant value!
+  // Evaluate discriminant BEFORE entering the switch lexical scope and
+  // instantiating case declarations (ES2023 §14.12.4,
+  // SemanticResolver.cpp:545). Snapshot any mutable local into an owned temp
+  // when the switch has its own scope (a promoted function declaration can
+  // overwrite a var) or uses a comparison chain (`switch (x) { case (x = 2):
+  // ... }`).
   ExprVal discrVal = genExpr(sw->_discriminant);
-  if (!useUIntSwitch && !useStringSwitch && discrVal.isMutableLocal()) {
+  if (discrVal.isMutableLocal() &&
+      (sw->getScope() || (!useUIntSwitch && !useStringSwitch))) {
     discrVal = copyToTemp(discrVal);
   }
   bool discrIsTemp = false;
   uint32_t discrReg = materializeToReg(discrVal, discrIsTemp);
+
+  if (sema::LexicalScope *scope = sw->getScope()) {
+    curLexScope_ = scope;
+    recordScopeTransitionDebugLoc();
+    emitScopeDeclarations(scope);
+  }
 
   uint32_t switchInstOff = 0;
   if (useUIntSwitch) {
@@ -1167,6 +1199,45 @@ void DirectFuncEmitter::genTryStatement(ESTree::TryStatementNode *tryStmt) {
   }
 
   assert(tryStmt->_finalizer && "TryStatement must have handler or finalizer");
+  if (isGeneratorInner()) {
+    SurroundingTry thisTry{};
+    DirectLabel finBodyLabel;
+    DirectLabel genReturnLabel;
+    DirectLabel afterTry;
+    enterGenCleanupTry(thisTry, tryStmt, finBodyLabel, genReturnLabel);
+    genStatement(tryStmt->_block);
+    bool tryTerminated = blockTerminated_;
+    leaveTry(thisTry);
+
+    // Normal fallthrough predecessor: finKind = 0 -> finBodyLabel.
+    if (!tryTerminated) {
+      mergeFinEntryTdz(thisTry);
+      emitStoreConstNumToGenEnv(thisTry.finKindSlot, 0.0);
+      emitJmpTo(finBodyLabel);
+    }
+
+    // Emit catch/genReturn predecessors, bind single finalizer body outside
+    // thisTry (inside thisTry.outer), run finalizer ONCE, and dispatch exit.
+    beginCleanupBody(thisTry);
+    {
+      ScopedLocChange finSlc(curLoc_, tryStmt->_finalizer->getDebugLoc());
+      genStatement(tryStmt->_finalizer);
+    }
+    TdzStateMap afterFinTdz = curTdzState_;
+    bool finTerminated = blockTerminated_;
+    if (!finTerminated) {
+      emitCleanupExitDispatch(thisTry, afterTry);
+    }
+    curTdzState_ = std::move(afterFinTdz);
+    if (!afterTry.patchList.empty()) {
+      bindLabel(afterTry);
+      blockTerminated_ = false;
+    } else {
+      blockTerminated_ = finTerminated;
+    }
+    return;
+  }
+
   SurroundingTry thisTry{};
   enterTry(
       thisTry,
@@ -1231,6 +1302,11 @@ void DirectFuncEmitter::genBreakStatement(ESTree::BreakStatementNode *brk) {
   const GotoLabel &label = labels_[idx];
   assert(label.breakTarget && "breakTarget not set");
 
+  if (isGeneratorInner()) {
+    emitGenTransfer(label, /* isContinue */ false, *label.breakTarget);
+    return;
+  }
+
   emitUnwindAndTransfer(
       label.surroundingTry,
       ControlFlowChange::Break,
@@ -1244,6 +1320,11 @@ void DirectFuncEmitter::genContinueStatement(
   assert(idx < labels_.size() && "continue labelIndex out of range");
   const GotoLabel &label = labels_[idx];
   assert(label.continueTarget && "continueTarget not set");
+
+  if (isGeneratorInner()) {
+    emitGenTransfer(label, /* isContinue */ true, *label.continueTarget);
+    return;
+  }
 
   emitUnwindAndTransfer(
       label.surroundingTry,

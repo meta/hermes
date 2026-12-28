@@ -7,6 +7,8 @@
 
 // RUN: %hermes -Od -eager -Xes6-block-scoping -Xenable-tdz %s | %FileCheck %s
 // RUN: %hermes -Od -lazy -Xes6-block-scoping -Xenable-tdz %s | %FileCheck %s
+// RUN: %hermes -Od -Xdirect-force-fallback-generators -eager -Xes6-block-scoping -Xenable-tdz %s | %FileCheck %s
+// RUN: %hermes -Od -Xdirect-force-fallback-generators -lazy -Xes6-block-scoping -Xenable-tdz %s | %FileCheck %s
 
 // 1. Direct outer A (synthetic `this`, captured `let x`, `const y` TDZ,
 //    `for (let i)` captured binding, uncaptured `z`) enclosing generator,

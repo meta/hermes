@@ -10,6 +10,7 @@ if(HERMES_ENABLE_DIRECT_BCGEN)
     DirectBCGen/DirectFuncEmitter.cpp
     DirectBCGen/DirectFuncEmitter-class.cpp
     DirectBCGen/DirectFuncEmitter-expr.cpp
+    DirectBCGen/DirectFuncEmitter-gen.cpp
     DirectBCGen/DirectFuncEmitter-stmt.cpp
   )
 endif()

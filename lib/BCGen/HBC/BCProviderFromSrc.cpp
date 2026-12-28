@@ -249,7 +249,6 @@ BCProviderFromSrc::create(
 
 #ifdef HERMES_ENABLE_DIRECT_BCGEN
   const bool tryDirect = compileFlags.directBCGen && !runOptimizationPasses &&
-      !program->getSemInfo()->hasDirectBCUnsupported &&
       isDirectBCFunctionSupported(program);
 
   if (tryDirect) {

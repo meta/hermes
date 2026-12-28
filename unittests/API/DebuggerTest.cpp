@@ -1573,22 +1573,23 @@ TEST(DirectDebuggerTest, EvalInFrameArgumentsInRegularAndArrow) {
        }},
   });
 
-  // Pause 1: Arrow function whose enclosing function did NOT capture arguments.
+  // Pause 1: Arrow function whose enclosing function captures arguments under
+  // DebugInfoSetting::ALL even without syntactic references (Spec §10.1).
   pausePlans.push_back({
       {"arguments[0]",
        [](const EvalResult &r) {
          ASSERT_FALSE(r.isException);
-         EXPECT_TRUE(r.value.isUndefined());
+         EXPECT_EQ(r.value.asNumber(), 7.0);
        }},
       {"(() => arguments)().length",
        [](const EvalResult &r) {
          ASSERT_FALSE(r.isException);
-         EXPECT_EQ(r.value.asNumber(), 0.0);
+         EXPECT_EQ(r.value.asNumber(), 1.0);
        }},
       {"(() => arguments[0])()",
        [](const EvalResult &r) {
          ASSERT_FALSE(r.isException);
-         EXPECT_TRUE(r.value.isUndefined());
+         EXPECT_EQ(r.value.asNumber(), 7.0);
        }},
   });
 
@@ -1853,6 +1854,15 @@ TEST(DirectDebuggerTest, ObjectMethodHomeObjectAndHasSuperBinding) {
 
 #ifndef NDEBUG
 TEST(DirectDebuggerTest, SmartCompilationFallbackRollbackAndReuse) {
+  auto resetGenMode = llvh::make_scope_exit([]() {
+    hermes::hbc::setDirectGeneratorModeForTest(
+        hermes::hbc::DirectGeneratorMode::Default);
+    hermes::hbc::resetDirectBatchStatsForTest();
+  });
+  hermes::hbc::resetDirectBatchStatsForTest();
+  hermes::hbc::setDirectGeneratorModeForTest(
+      hermes::hbc::DirectGeneratorMode::ForceFallback);
+
   auto rt = makeHermesRuntime(
       hermes::vm::RuntimeConfig::Builder()
           .withDirectBCGen(true)
@@ -1943,12 +1953,22 @@ TEST(DirectDebuggerTest, SmartCompilationFallbackRollbackAndReuse) {
   EXPECT_EQ(c3Res.asNumber(), 42.0);
   ASSERT_EQ(bpHitLines.size(), 1u);
   EXPECT_EQ(bpHitLines[0], 15u);
+  EXPECT_GT(hermes::hbc::getDirectBatchStatsForTest().fallbackReservations, 0u);
 }
 #endif
 
 TEST(
     DirectDebuggerTest,
     IRFallbackAsyncGeneratorInspectionAndEvalUnderDirectAncestors) {
+  auto resetGenMode = llvh::make_scope_exit([]() {
+    hermes::hbc::setDirectGeneratorModeForTest(
+        hermes::hbc::DirectGeneratorMode::Default);
+    hermes::hbc::resetDirectBatchStatsForTest();
+  });
+  hermes::hbc::resetDirectBatchStatsForTest();
+  hermes::hbc::setDirectGeneratorModeForTest(
+      hermes::hbc::DirectGeneratorMode::ForceFallback);
+
   auto rt = makeDirectDebugRuntime(
       /* enableTDZ */ true, /* enableES6BlockScoping */ true);
 
@@ -2035,6 +2055,7 @@ TEST(
   EXPECT_EQ(records[1].evalMutated, 120.0);
   EXPECT_EQ(rt->global().getProperty(*rt, "asyncRes").asNumber(), 125.0);
   EXPECT_EQ(rt->global().getProperty(*rt, "finalOuterX").asNumber(), 120.0);
+  EXPECT_GT(hermes::hbc::getDirectBatchStatsForTest().fallbackReservations, 0u);
 }
 
 TEST(
@@ -2158,6 +2179,15 @@ TEST(
 }
 
 TEST(DirectDebuggerTest, StandaloneEvalRootIRFallbackWithLazyMethod) {
+  auto resetGenMode = llvh::make_scope_exit([]() {
+    hermes::hbc::setDirectGeneratorModeForTest(
+        hermes::hbc::DirectGeneratorMode::Default);
+    hermes::hbc::resetDirectBatchStatsForTest();
+  });
+  hermes::hbc::resetDirectBatchStatsForTest();
+  hermes::hbc::setDirectGeneratorModeForTest(
+      hermes::hbc::DirectGeneratorMode::ForceFallback);
+
   auto config =
       hermes::vm::RuntimeConfig::Builder()
           .withDirectBCGen(true)
@@ -2371,9 +2401,19 @@ TEST(DirectDebuggerTest, StandaloneEvalRootIRFallbackWithLazyMethod) {
       hermes::vm::Runtime::makeNullHandle<hermes::vm::Environment>());
   EXPECT_NE(runRes, hermes::vm::ExecutionStatus::EXCEPTION);
   EXPECT_TRUE(verifiedEval);
+  EXPECT_GT(hermes::hbc::getDirectBatchStatsForTest().fallbackReservations, 0u);
 }
 
 TEST(DirectDebuggerTest, DirectRootEvalWithNestedIRFallbackStandaloneTeardown) {
+  auto resetGenMode = llvh::make_scope_exit([]() {
+    hermes::hbc::setDirectGeneratorModeForTest(
+        hermes::hbc::DirectGeneratorMode::Default);
+    hermes::hbc::resetDirectBatchStatsForTest();
+  });
+  hermes::hbc::resetDirectBatchStatsForTest();
+  hermes::hbc::setDirectGeneratorModeForTest(
+      hermes::hbc::DirectGeneratorMode::ForceFallback);
+
   auto rt = makeDirectDebugRuntime(
       /* enableTDZ */ true, /* enableES6BlockScoping */ true);
 
@@ -2407,6 +2447,7 @@ TEST(DirectDebuggerTest, DirectRootEvalWithNestedIRFallbackStandaloneTeardown) {
   rt->getDebugger().setEventObserver(&obs);
   rt->debugJavaScript(src, "direct_eval_nested_fallback.js", {});
   EXPECT_TRUE(evaluated);
+  EXPECT_GT(hermes::hbc::getDirectBatchStatsForTest().fallbackReservations, 0u);
 }
 
 TEST(DirectDebuggerTest, EvalRootIRFallbackArrowArguments) {
@@ -2715,6 +2756,15 @@ TEST(DirectDebuggerTest, DirectClassBreakpointsSteppingAndStaticBlockDebug) {
 }
 
 TEST(DirectDebuggerTest, DirectClassBaseAndDerivedConstructorEvalInFrame) {
+  auto resetGenMode = llvh::make_scope_exit([]() {
+    hermes::hbc::setDirectGeneratorModeForTest(
+        hermes::hbc::DirectGeneratorMode::Default);
+    hermes::hbc::resetDirectBatchStatsForTest();
+  });
+  hermes::hbc::resetDirectBatchStatsForTest();
+  hermes::hbc::setDirectGeneratorModeForTest(
+      hermes::hbc::DirectGeneratorMode::ForceFallback);
+
   auto rt = makeDirectDebugRuntime(
       /* enableTDZ */ true, /* enableES6BlockScoping */ true);
 
@@ -2853,6 +2903,7 @@ TEST(DirectDebuggerTest, DirectClassBaseAndDerivedConstructorEvalInFrame) {
           .asNumber(),
       10.0);
   EXPECT_EQ(rt->global().getProperty(*rt, "subAsyncEval").asNumber(), 34.0);
+  EXPECT_GT(hermes::hbc::getDirectBatchStatsForTest().fallbackReservations, 0u);
 }
 
 TEST(DirectDebuggerTest, DirectClassHeritageComputedKeyAndPostClassScopeEval) {
@@ -2979,6 +3030,15 @@ TEST(DirectDebuggerTest, DirectClassHeritageComputedKeyAndPostClassScopeEval) {
 }
 
 TEST(DirectDebuggerTest, DirectClassPrivateEvalDirectAndIRFallback) {
+  auto resetGenMode = llvh::make_scope_exit([]() {
+    hermes::hbc::setDirectGeneratorModeForTest(
+        hermes::hbc::DirectGeneratorMode::Default);
+    hermes::hbc::resetDirectBatchStatsForTest();
+  });
+  hermes::hbc::resetDirectBatchStatsForTest();
+  hermes::hbc::setDirectGeneratorModeForTest(
+      hermes::hbc::DirectGeneratorMode::ForceFallback);
+
   auto rt = makeDirectDebugRuntime(
       /* enableTDZ */ true, /* enableES6BlockScoping */ true);
 
@@ -3066,6 +3126,7 @@ TEST(DirectDebuggerTest, DirectClassPrivateEvalDirectAndIRFallback) {
   EXPECT_EQ(rt->global().getProperty(*rt, "asyncPrivRes").asNumber(), 82.0);
   // inspect() returns this.#sink + this.#gsVal = 5 + 35 = 40.
   EXPECT_EQ(rt->global().getProperty(*rt, "finalVal").asNumber(), 40.0);
+  EXPECT_GT(hermes::hbc::getDirectBatchStatsForTest().fallbackReservations, 0u);
 }
 
 TEST(DirectDebuggerTest, StepOverJmpTypeOfIs) {
@@ -3454,5 +3515,1371 @@ TEST(DebuggerTest, PauseInParameterExpressionOfGenerator) {
     EXPECT_EQ(results, expectedResults);
   });
 }
+
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
+TEST(DirectDebuggerTest, NativeGeneratorAndAsyncTask2Execution) {
+  auto resetMode = llvh::make_scope_exit([]() {
+    hermes::hbc::setDirectGeneratorModeForTest(
+        hermes::hbc::DirectGeneratorMode::Default);
+    hermes::hbc::resetDirectBatchStatsForTest();
+  });
+  hermes::hbc::resetDirectBatchStatsForTest();
+  hermes::hbc::setDirectGeneratorModeForTest(
+      hermes::hbc::DirectGeneratorMode::Default);
+
+  auto rt = makeHermesRuntime(
+      hermes::vm::RuntimeConfig::Builder()
+          .withDirectBCGen(true)
+          .withEnableTDZ(true)
+          .withES6BlockScoping(true)
+          .withMicrotaskQueue(true)
+          .build());
+
+  const std::string src = R"JS(
+    var out = [];
+
+    // 1. Basic sync generator + expression spilling + resume values.
+    function sum3(a, b, c) { return a * 100 + b * 10 + c; }
+    function* genBasic() {
+      var r = sum3(yield 1, yield 2, yield 3);
+      return r;
+    }
+    var it1 = genBasic();
+    out.push(it1.next().value);      // 1
+    out.push(it1.next(4).value);     // 2
+    out.push(it1.next(5).value);     // 3
+    var fin1 = it1.next(6);
+    out.push(fin1.value, fin1.done); // 456, true
+    // Completed state: .next() -> undefined, .return(9) -> 9, .throw(7) throws 7.
+    out.push(it1.next().value === undefined);
+    out.push(it1.return(9).value);
+    try { it1.throw(7); out.push("bad"); } catch (e) { out.push(e); }
+
+    // 2. Zero-suspension generator + SuspendedStart .return/.throw.
+    function* genZero() { return 42; }
+    out.push(genZero().next().value);
+    out.push(genZero().return(11).value);
+    try { genZero().throw(12); out.push("bad"); } catch (e) { out.push(e); }
+
+    // 3. Two consecutive caught re-entries do NOT mark state Completed.
+    var reIt;
+    function* genReentry() {
+      var e1 = false, e2 = false;
+      try { reIt.next(); } catch (e) { e1 = e instanceof TypeError; }
+      try { reIt.next(); } catch (e) { e2 = e instanceof TypeError; }
+      yield (e1 && e2);
+      return "ok";
+    }
+    reIt = genReentry();
+    out.push(reIt.next().value);
+    out.push(reIt.next().value);
+
+    // 4. try/catch across yield + .throw() + .return().
+    function* genCatch() {
+      try {
+        yield 10;
+      } catch (e) {
+        yield e + 1;
+      }
+      return 99;
+    }
+    var itC = genCatch();
+    out.push(itC.next().value);
+    out.push(itC.throw(50).value);
+    out.push(itC.next().value);
+
+    // 5. Call-time declaration instantiation snapshot (ES2023 §10.2.11).
+    var setA;
+    function* genSnap(a = 1, b = (setA = function(x) { a = x; })) {
+      var a;
+      yield a;
+    }
+    var itS = genSnap();
+    setA(9);
+    out.push(itS.next().value); // 1 (NOT 9!)
+
+    // 6. `this` in default param + `eval` + `arguments` + non-simple sloppy callee.
+    function* genThis(a = this.x) { yield a; yield this.x; }
+    var itT = genThis.call({x: 77});
+    out.push(itT.next().value, itT.next().value);
+
+    function* genEval() { eval("1"); yield 5; }
+    out.push(genEval().next().value);
+
+    function add2(a, b) { return a + b; }
+    function* genArgs() {
+      yield arguments.length;
+      yield arguments[1];
+      yield add2.apply(null, arguments);
+    }
+    var itA = genArgs(3, 4);
+    out.push(itA.next().value, itA.next().value, itA.next().value);
+
+    function* genCallee(a = 1) {
+      try { yield arguments.callee; } catch (e) { yield e.name; }
+    }
+    out.push(genCallee().next().value); // "TypeError"
+
+    // 7. Outer-only wide-mode retry executes and decodes inner's object literal.
+    function sumArgs() { return arguments.length; }
+    function one() { return 1; }
+    var bigArgs = [];
+    for (var i = 0; i < 260; ++i) bigArgs.push("one()");
+    var wideOuterFn = eval("(function* wo(a = sumArgs(" + bigArgs.join(",") + ")) { yield {a: a}; })");
+    out.push(wideOuterFn().next().value.a);
+
+    // 8. Async functions, async arrows, rest args, parameter default throw,
+    //    and derived constructor `async () => super()`.
+    var asyncOut = [];
+    async function afBasic(a, b, ...rest) {
+      return a + b + rest.length + rest[0];
+    }
+    afBasic(1, 2, 10, 20).then(function(v) { asyncOut.push("af:" + v); });
+
+    var afArrow = async () => 42;
+    afArrow().then(function(v) { asyncOut.push("arrow:" + v); });
+
+    async function afThrowParam(x = (function() { throw "badParam"; })()) {
+      return x;
+    }
+    afThrowParam().catch(function(e) { asyncOut.push("catch:" + e); });
+
+    class Base { constructor(v) { this.v = v; } }
+    class Derived extends Base {
+      constructor(v) {
+        var init = async () => { super(v); return this.v; };
+        return init();
+      }
+    }
+    new Derived(88).then(function(v) { asyncOut.push("super:" + v); });
+
+    globalThis.syncResult = out.join(",");
+    globalThis.getAsyncResult = function() { return asyncOut.join(","); };
+  )JS";
+
+  rt->evaluateJavaScript(
+      std::make_shared<facebook::jsi::StringBuffer>(src), "task2_native.js");
+  rt->drainMicrotasks();
+
+  EXPECT_EQ(hermes::hbc::getDirectBatchStatsForTest().fallbackReservations, 0u);
+  EXPECT_EQ(
+      rt->global().getProperty(*rt, "syncResult").asString(*rt).utf8(*rt),
+      "1,2,3,456,true,true,9,7,42,11,12,true,ok,10,51,99,1,77,77,5,2,4,7,TypeError,260");
+  EXPECT_EQ(
+      rt->global()
+          .getPropertyAsFunction(*rt, "getAsyncResult")
+          .call(*rt)
+          .asString(*rt)
+          .utf8(*rt),
+      "af:15,arrow:42,catch:badParam,super:88");
+}
+
+TEST(DirectDebuggerTest, NativeGeneratorCleanupTask3Execution) {
+  auto resetMode = llvh::make_scope_exit([]() {
+    hermes::hbc::setDirectGeneratorModeForTest(
+        hermes::hbc::DirectGeneratorMode::Default);
+    hermes::hbc::resetDirectBatchStatsForTest();
+  });
+  hermes::hbc::resetDirectBatchStatsForTest();
+  hermes::hbc::setDirectGeneratorModeForTest(
+      hermes::hbc::DirectGeneratorMode::Default);
+
+  auto rt = makeHermesRuntime(
+      hermes::vm::RuntimeConfig::Builder()
+          .withDirectBCGen(true)
+          .withEnableTDZ(true)
+          .withES6BlockScoping(true)
+          .withMicrotaskQueue(true)
+          .build());
+
+  const std::string src = R"JS(
+    var out = [];
+
+    // 1. Nested try/finally return preservation when inner finally cancels
+    //    intervening .return(2) with break L -> outer return 1 MUST survive!
+    function* genNestedReturn() {
+      try {
+        return 1;
+      } finally {
+        L: try {
+          yield 0;
+        } finally {
+          break L;
+        }
+      }
+    }
+    var itR = genNestedReturn();
+    out.push(itR.next().value);      // 0
+    out.push(itR.return(2).value);   // 1
+
+    // 2. Labeled break crossing try/finally -> intervening try/catch -> try/finally
+    //    with BOTH finalizers suspending!
+    function* genCrossCatch() {
+      var trace = [];
+      outer: try {
+        try {
+          try {
+            trace.push("b");
+            break outer;
+          } finally {
+            yield "f1";
+            trace.push("f1");
+          }
+        } catch (e) {
+          trace.push("catch");
+        }
+      } finally {
+        yield "f2";
+        trace.push("f2");
+      }
+      return trace.join("-");
+    }
+    var itX = genCrossCatch();
+    out.push(itX.next().value, itX.next().value, itX.next().value);
+
+    // 3. Switch break crossing try/finally.
+    function* genSwitch(x) {
+      switch (x) {
+        case 1:
+          try {
+            break;
+          } finally {
+            yield "swFin";
+          }
+      }
+      return "afterSw";
+    }
+    var itSw = genSwitch(1);
+    out.push(itSw.next().value, itSw.next().value);
+
+    // 4. Live for-of iterator preserved across L_transferDispatch on continue +
+    //    same-loop continue skips close while break/return/throw close iterator.
+    function makeIter(vals, log, closeThrow, nextThrowAt) {
+      var i = 0;
+      return {
+        [Symbol.iterator]() { return this; },
+        next() {
+          if (nextThrowAt === i) throw "nextErr";
+          if (i < vals.length) return { value: vals[i++], done: false };
+          return { value: undefined, done: true };
+        },
+        return() {
+          log.push("close");
+          if (closeThrow) throw "closeErr";
+          return { value: undefined, done: true };
+        }
+      };
+    }
+
+    var logCont = [];
+    function* genForOfCont(xs) {
+      for (const x of xs) {
+        try {
+          continue;
+        } finally {
+          yield x;
+        }
+      }
+      return "done";
+    }
+    var itFC = genForOfCont(makeIter([10, 20], logCont, false, -1));
+    out.push(itFC.next().value, itFC.next().value, itFC.next().value, logCont.length);
+
+    // 5. Competing close errors: throw wins over close error; return/break lets
+    //    close error propagate; throwing next() does NOT invoke close.
+    var logThrow = [];
+    function* genForOfThrow(xs) {
+      for (const x of xs) {
+        yield x;
+        throw "bodyErr";
+      }
+    }
+    var itFT = genForOfThrow(makeIter([1, 2], logThrow, true, -1));
+    itFT.next();
+    try { itFT.next(); out.push("bad"); } catch (e) { out.push(e, logThrow.length); }
+
+    var logRet = [];
+    function* genForOfRet(xs) {
+      for (const x of xs) {
+        yield x;
+        return "retVal";
+      }
+    }
+    var itFR = genForOfRet(makeIter([1, 2], logRet, true, -1));
+    itFR.next();
+    try { itFR.next(); out.push("bad"); } catch (e) { out.push(e, logRet.length); }
+
+    var logNextErr = [];
+    function* genForOfNextErr(xs) {
+      for (const x of xs) yield x;
+    }
+    var itFN = genForOfNextErr(makeIter([1, 2], logNextErr, false, 1));
+    out.push(itFN.next().value);
+    try { itFN.next(); out.push("bad"); } catch (e) { out.push(e, logNextErr.length); }
+
+    // 6. ArrayPattern: partially consumed custom iterator calls return() ONCE on
+    //    normal completion; exhausted iterator does NOT call return() on .return();
+    //    short array pattern [a, b] = [1] succeeds.
+    var logPatPartial = [];
+    function* genPatPartial(xs) {
+      let [a = yield "def"] = xs;
+      return a;
+    }
+    out.push(genPatPartial(makeIter([77, 88], logPatPartial, false, -1)).next().value, logPatPartial.length);
+
+    var logPatExh = [];
+    function* genPatExh(xs) {
+      let [a = yield "wait"] = xs;
+      return a;
+    }
+    var itPE = genPatExh(makeIter([], logPatExh, false, -1));
+    out.push(itPE.next().value, itPE.return("done").value, logPatExh.length);
+
+    function* genShortArr() {
+      const [a, b] = [1];
+      return [a, b === undefined].join(":");
+    }
+    out.push(genShortArr().next().value);
+
+    // 7. Capturing for (let i = 0; i < (yield); i++) with ForBodyEnv header env.
+    function* genCapFor() {
+      var fns = [];
+      for (let i = 0; i < (yield i); i++) {
+        fns.push(() => i);
+      }
+      return fns.map(f => f()).join(":");
+    }
+    var itCF = genCapFor();
+    itCF.next();         // yield 0
+    itCF.next(2);        // 0 < 2 -> push ()=>0, i++, yield 1
+    itCF.next(2);        // 1 < 2 -> push ()=>1, i++, yield 2
+    out.push(itCF.next(2).value); // 2 < 2 false -> "0:1"
+
+    globalThis.cleanupResult = out.join(",");
+  )JS";
+
+  rt->evaluateJavaScript(
+      std::make_shared<facebook::jsi::StringBuffer>(src), "task3_cleanup.js");
+  rt->drainMicrotasks();
+
+  EXPECT_EQ(hermes::hbc::getDirectBatchStatsForTest().fallbackReservations, 0u);
+  EXPECT_EQ(
+      rt->global().getProperty(*rt, "cleanupResult").asString(*rt).utf8(*rt),
+      "0,1,f1,f2,b-f1-f2,swFin,afterSw,10,20,done,0,bodyErr,1,closeErr,1,1,nextErr,0,77,1,wait,done,0,1:true,0:1");
+}
+
+TEST(DirectDebuggerTest, NativeYieldStarAwaitForAwaitTask4Execution) {
+  auto resetMode = llvh::make_scope_exit([]() {
+    hermes::hbc::setDirectGeneratorModeForTest(
+        hermes::hbc::DirectGeneratorMode::Default);
+    hermes::hbc::resetDirectBatchStatsForTest();
+  });
+  hermes::hbc::resetDirectBatchStatsForTest();
+  hermes::hbc::setDirectGeneratorModeForTest(
+      hermes::hbc::DirectGeneratorMode::Default);
+
+  auto rt = makeHermesRuntime(
+      hermes::vm::RuntimeConfig::Builder()
+          .withDirectBCGen(true)
+          .withEnableAsyncGenerators(true)
+          .withEnableTDZ(true)
+          .withES6BlockScoping(true)
+          .withMicrotaskQueue(true)
+          .build());
+
+  const std::string src = R"JS(
+    var out = [];
+
+    // 1. yield* 1-arg next(received), delegated identity, .throw(), .return().
+    var sentinel = { value: "raw", done: false };
+    var recvLog = [];
+    var customDel = {
+      [Symbol.iterator]() { return this; },
+      next(v) {
+        recvLog.push(arguments.length + ":" + v);
+        if (recvLog.length === 1) return sentinel;
+        return { value: "fin:" + v, done: true };
+      }
+    };
+    function* gStar1() { return yield* customDel; }
+    var it1 = gStar1();
+    var r1 = it1.next("ignored");
+    out.push(r1 === sentinel);
+    out.push(it1.next("hi").value);
+    out.push(recvLog.join("|"));
+
+    // yield* .throw() with absent delegate .throw() closes delegate then throws TypeError.
+    var noThrowClosed = 0;
+    var noThrowDel = {
+      [Symbol.iterator]() { return this; },
+      next() { return { value: 1, done: false }; },
+      return() { noThrowClosed++; return { value: undefined, done: true }; }
+    };
+    function* gStarNoThrow() { yield* noThrowDel; }
+    var itNT = gStarNoThrow();
+    itNT.next();
+    try { itNT.throw("boom"); out.push("bad"); }
+    catch (e) { out.push(e instanceof TypeError, noThrowClosed); }
+
+    // yield* .return() with done:false then done:true + enclosing finally.
+    var retTrace = [];
+    var retDel = {
+      [Symbol.iterator]() { return this; },
+      next() { return { value: "n1", done: false }; },
+      return(v) {
+        retTrace.push("r:" + v);
+        if (retTrace.length === 1) return { value: "hold", done: false };
+        return { value: "final:" + v, done: true };
+      }
+    };
+    function* gStarRet() {
+      try { yield* retDel; } finally { retTrace.push("fin"); }
+    }
+    var itSR = gStarRet();
+    out.push(itSR.next().value);
+    out.push(itSR.return("A").value);
+    out.push(itSR.return("B").value);
+    out.push(retTrace.join("|"));
+
+    // yield* uses intrinsic Symbol.iterator even when globalThis.Symbol is clobbered.
+    var origSymbol = globalThis.Symbol;
+    globalThis.Symbol = undefined;
+    function* gIntrinsicSym() { yield* [7, 8]; }
+    var itSym = gIntrinsicSym();
+    out.push(itSym.next().value, itSym.next().value);
+    globalThis.Symbol = origSymbol;
+
+    // 2. Async await + for-await-of + async function*.
+    var asyncOut = [];
+
+    // 2a. Basic await + expression spilling + rejected promise catch.
+    async function testAwait() {
+      var a = (await Promise.resolve(10)) + (await Promise.resolve(20));
+      var caught = "";
+      try { await Promise.reject("rej"); } catch (e) { caught = e; }
+      asyncOut.push("aw:" + a + ":" + caught);
+    }
+
+    // 2b. Throwing .value getter does NOT close iterator ([42, false]).
+    async function testThrowValGetter() {
+      var closed = false;
+      var xs = {
+        [Symbol.asyncIterator]() { return this; },
+        next() { return { done: false, get value() { throw 42; } }; },
+        return() { closed = true; return { done: true }; }
+      };
+      try { for await (const x of xs) {} }
+      catch (e) { asyncOut.push("vg:" + e + ":" + closed); }
+    }
+
+    // 2c. Absent .return method on for-await return fulfills without TypeError.
+    async function testNoReturnMethod() {
+      var xs = {
+        [Symbol.asyncIterator]() { return this; },
+        next() { return { done: false, value: 99 }; }
+      };
+      for await (const x of xs) return x;
+    }
+
+    // 2d. Same-loop continue skips AsyncIteratorClose.
+    async function testSameLoopContinue() {
+      var closed = false, i = 0, sum = 0;
+      var xs = {
+        [Symbol.asyncIterator]() { return this; },
+        next() { return i < 2 ? { done: false, value: ++i } : { done: true }; },
+        return() { closed = true; return { done: true }; }
+      };
+      outer: for await (const x of xs) {
+        try { sum += x; continue outer; } finally { await 0; }
+      }
+      asyncOut.push("cont:" + sum + ":" + closed);
+    }
+
+    // 2e. Post-await EnsureObject on primitive raw result + throw vs return close precedence.
+    async function testPostAwaitAndClosePrec() {
+      var badXs = { [Symbol.asyncIterator]() { return this; }, next() { return 5; } };
+      try { for await (const x of badXs) {} asyncOut.push("bad"); }
+      catch (e) { asyncOut.push("eo:" + (e instanceof TypeError)); }
+
+      var xsThrow = {
+        [Symbol.asyncIterator]() { return this; },
+        next() { return { done: false, value: 1 }; },
+        return() { return Promise.reject("closeRej"); }
+      };
+      try { for await (const x of xsThrow) throw "bodyErr"; }
+      catch (e) { asyncOut.push("tp:" + e); }
+
+      var xsRet = {
+        [Symbol.asyncIterator]() { return this; },
+        next() { return { done: false, value: 1 }; },
+        return() { return Promise.reject("closeRej"); }
+      };
+      try {
+        await (async function() { for await (const x of xsRet) return "r"; })();
+      } catch (e) { asyncOut.push("rp:" + e); }
+    }
+
+    // 2f. Non-lexical LHS + per-iteration TDZ ReferenceError.
+    async function testNonLexAndIterTdz() {
+      var v, vals = [];
+      for await (v of [Promise.resolve(3), Promise.resolve(4)]) vals.push(v);
+      var tdzErr = "";
+      try {
+        for await (let [x = (() => x)()] of [[]]) {}
+      } catch (e) { tdzErr = e.name; }
+      asyncOut.push("nl:" + vals.join("+") + ":" + tdzErr);
+    }
+
+    // 2g. Eager async function* using yield, await, and for-await-of.
+    async function* ag(xs) {
+      for await (const x of xs) {
+        yield (await Promise.resolve(x * 10));
+      }
+    }
+    async function testAsyncGen() {
+      var got = [];
+      for await (const v of ag([1, 2, 3])) got.push(v);
+      asyncOut.push("ag:" + got.join("-"));
+    }
+
+    testAwait();
+    testThrowValGetter();
+    testNoReturnMethod().then(function(v) { asyncOut.push("nr:" + v); });
+    testSameLoopContinue();
+    testPostAwaitAndClosePrec();
+    testNonLexAndIterTdz();
+    testAsyncGen();
+
+    globalThis.syncOut = out.join(",");
+    globalThis.getAsyncOut = function() {
+      return asyncOut.slice().sort().join(",");
+    };
+  )JS";
+
+  rt->evaluateJavaScript(
+      std::make_shared<facebook::jsi::StringBuffer>(src), "task4_async.js");
+  rt->drainMicrotasks();
+
+  EXPECT_EQ(hermes::hbc::getDirectBatchStatsForTest().fallbackReservations, 0u);
+  EXPECT_EQ(
+      rt->global().getProperty(*rt, "syncOut").asString(*rt).utf8(*rt),
+      "true,fin:hi,1:undefined|1:hi,true,1,n1,hold,final:B,r:A|r:B|fin,7,8");
+  EXPECT_EQ(
+      rt->global()
+          .getPropertyAsFunction(*rt, "getAsyncOut")
+          .call(*rt)
+          .asString(*rt)
+          .utf8(*rt),
+      "ag:10-20-30,aw:30:rej,cont:3:false,eo:true,nl:3+4:ReferenceError,nr:99,rp:closeRej,tp:bodyErr,vg:42:false");
+}
+
+TEST(DirectDebuggerTest, ZeroFallbackEagerAndLazyExecutionProof) {
+  auto guard = llvh::make_scope_exit([]() {
+#ifndef NDEBUG
+    hermes::hbc::setFailOnFallbackRootIndexForTest(llvh::None);
+#endif
+    hermes::hbc::resetDirectBatchStatsForTest();
+  });
+  hermes::hbc::resetDirectBatchStatsForTest();
+#ifndef NDEBUG
+  hermes::hbc::setFailOnFallbackRootIndexForTest(0);
+#endif
+
+  const std::string src = R"JS(
+    function* g(a) {
+      var pad = "padding for lazy generator execution proof over threshold";
+      var pad2 = "second padding string ensuring ForceLazy creates a stub";
+      void (pad + pad2);
+      yield a + 1;
+      yield* [a + 2, a + 3];
+    }
+    async function af(x) {
+      var pad = "padding for lazy async execution proof over threshold";
+      var pad2 = "second padding string ensuring ForceLazy creates a stub";
+      void (pad + pad2);
+      var sum = 0;
+      for await (const v of [Promise.resolve(x), Promise.resolve(x * 2)]) {
+        sum += v;
+      }
+      return sum;
+    }
+    async function* ag(x) {
+      var pad = "padding for lazy async generator proof over threshold";
+      var pad2 = "second padding string ensuring ForceLazy creates a stub";
+      void (pad + pad2);
+      yield await Promise.resolve(x + 100);
+    }
+    var it = g(10);
+    globalThis.syncAns = [it.next().value, it.next().value, it.next().value].join(",");
+    globalThis.asyncAns = "";
+    af(7).then(async function(s) {
+      var agVals = [];
+      for await (const v of ag(s)) agVals.push(v);
+      globalThis.asyncAns = s + ":" + agVals.join(",");
+    });
+  )JS";
+
+  for (auto mode :
+       {hermes::vm::CompilationMode::ForceEagerCompilation,
+        hermes::vm::CompilationMode::ForceLazyCompilation}) {
+    hermes::hbc::resetDirectBatchStatsForTest();
+    auto rt = makeHermesRuntime(
+        hermes::vm::RuntimeConfig::Builder()
+            .withDirectBCGen(true)
+            .withEnableAsyncGenerators(true)
+            .withEnableTDZ(true)
+            .withES6BlockScoping(true)
+            .withMicrotaskQueue(true)
+            .withCompilationMode(mode)
+            .build());
+    rt->evaluateJavaScript(
+        std::make_shared<facebook::jsi::StringBuffer>(src), "zero_fb_exec.js");
+    rt->drainMicrotasks();
+    EXPECT_EQ(
+        hermes::hbc::getDirectBatchStatsForTest().fallbackReservations, 0u);
+    EXPECT_EQ(
+        rt->global().getProperty(*rt, "syncAns").asString(*rt).utf8(*rt),
+        "11,12,13");
+    EXPECT_EQ(
+        rt->global().getProperty(*rt, "asyncAns").asString(*rt).utf8(*rt),
+        "21:121");
+  }
+}
+
+TEST(DirectDebuggerTest, TriggerAsyncPauseExplicitInGeneratorInner) {
+  auto rt = makeDirectDebugRuntime(
+      /* enableTDZ */ true, /* enableES6BlockScoping */ true);
+
+  const std::string src = R"JS(
+    function* g(a) {
+      yield 0;
+      yield a;
+    }
+    globalThis.it = g(42);
+    globalThis.genNext = Object.getPrototypeOf(it).next;
+    globalThis.firstVal = it.next().value;
+  )JS";
+
+  rt->debugJavaScript(src, "async_pause_gen.js", {});
+  EXPECT_EQ(rt->global().getProperty(*rt, "firstVal").asNumber(), 0.0);
+
+  bool pausedInInner = false;
+  bool didEval = false;
+  bool evalWasException = true;
+  double evalA = -1.0;
+
+  CallbackEventObserver obs([&](Debugger &dbg) {
+    const auto &state = dbg.getProgramState();
+    if (state.getPauseReason() == PauseReason::EvalComplete) {
+      auto r = state.getEvalResult();
+      evalWasException = r.isException;
+      if (!r.isException && r.value.isNumber()) {
+        evalA = r.value.asNumber();
+      }
+      return Command::continueExecution();
+    }
+    if (state.getPauseReason() == PauseReason::AsyncTriggerExplicit &&
+        !didEval) {
+      const auto &st = state.getStackTrace();
+      // Sync generator inner shares the outer name ("g") and pauses at
+      // L_dispatch's AsyncBreakCheck with statement == 0 and valid root scope.
+      if (st.callFrameCount() > 0 &&
+          st.callFrameForIndex(0).functionName == "g" &&
+          st.callFrameForIndex(0).location.line == 2) {
+        pausedInInner = true;
+      }
+      didEval = true;
+      return Command::eval("a", 0);
+    }
+    return Command::continueExecution();
+  });
+
+  rt->getDebugger().setEventObserver(&obs);
+  rt->getDebugger().triggerAsyncPause(AsyncPauseKind::Explicit);
+  auto itObj = rt->global().getPropertyAsObject(*rt, "it");
+  auto genNextFn = rt->global().getPropertyAsFunction(*rt, "genNext");
+  auto resObj = genNextFn.callWithThis(*rt, itObj).asObject(*rt);
+  EXPECT_EQ(resObj.getProperty(*rt, "value").asNumber(), 42.0);
+  EXPECT_TRUE(pausedInInner);
+  EXPECT_TRUE(didEval);
+  EXPECT_FALSE(evalWasException);
+  EXPECT_EQ(evalA, 42.0);
+}
+
+TEST(DirectDebuggerTest, PauseOnThrowUncaughtInGeneratorInner) {
+  auto rt = makeDirectDebugRuntime(
+      /* enableTDZ */ true, /* enableES6BlockScoping */ true);
+
+  bool sawUncaughtPause = false;
+  uint32_t pauseLine = 0;
+  bool evalOk = false;
+  double evalVal = 0.0;
+  bool sentEval = false;
+
+  CallbackEventObserver obs([&](Debugger &dbg) {
+    const auto &state = dbg.getProgramState();
+    if (state.getPauseReason() == PauseReason::EvalComplete) {
+      auto r = state.getEvalResult();
+      if (!r.isException && r.value.isNumber()) {
+        evalOk = true;
+        evalVal = r.value.asNumber();
+      }
+      return Command::continueExecution();
+    }
+    if (state.getPauseReason() == PauseReason::Exception && !sentEval) {
+      sawUncaughtPause = true;
+      pauseLine = state.getStackTrace().callFrameForIndex(0).location.line;
+      sentEval = true;
+      return Command::eval("x", 0);
+    }
+    return Command::continueExecution();
+  });
+
+  rt->getDebugger().setEventObserver(&obs);
+  rt->getDebugger().setPauseOnThrowMode(PauseOnThrowMode::Uncaught);
+
+  const std::string src =
+      "function* g(x) {\n" // line 1
+      "  yield 1;\n" // line 2
+      "  throw 2;\n" // line 3
+      "}\n" // line 4
+      "var it = g(99);\n" // line 5
+      "it.next();\n" // line 6
+      "it.next();\n"; // line 7
+
+  bool caught = false;
+  try {
+    rt->debugJavaScript(src, "gen_uncaught.js", {});
+  } catch (const facebook::jsi::JSError &) {
+    caught = true;
+  }
+  EXPECT_TRUE(caught);
+  EXPECT_TRUE(sawUncaughtPause);
+  EXPECT_GT(pauseLine, 0u);
+  EXPECT_TRUE(evalOk);
+  EXPECT_EQ(evalVal, 99.0);
+}
+
+TEST(DirectDebuggerTest, GeneratorHeaderAndBodyBreakpointsAndEvalInFrame) {
+  auto rt = makeHermesRuntime(
+      hermes::vm::RuntimeConfig::Builder()
+          .withDirectBCGen(true)
+          .withEnableTDZ(true)
+          .withES6BlockScoping(true)
+          .withMicrotaskQueue(true)
+          .withCompilationMode(
+              hermes::vm::CompilationMode::ForceEagerCompilation)
+          .build());
+
+  std::vector<std::string> hitEvents;
+  std::string evalSummary;
+  int evalStep = 0;
+
+  CallbackEventObserver obs([&](Debugger &dbg) {
+    const auto &state = dbg.getProgramState();
+    auto reason = state.getPauseReason();
+    if (reason == PauseReason::DebuggerStatement) {
+      auto scriptId =
+          state.getStackTrace().callFrameForIndex(0).location.fileId;
+      // 1) Multi-line generator header line (line 2) -> must bind to outer `g`!
+      SourceLocation locHeader;
+      locHeader.fileId = scriptId;
+      locHeader.line = 2;
+      dbg.setBreakpoint(locHeader);
+      // 2) Cached-constant `yield 1;` (line 3) -> must fire BEFORE suspending!
+      SourceLocation locYield;
+      locYield.fileId = scriptId;
+      locYield.line = 3;
+      dbg.setBreakpoint(locYield);
+      // 3) Post-await line in async function (line 7) -> eval `this.x + arg`.
+      SourceLocation locAsync;
+      locAsync.fileId = scriptId;
+      locAsync.line = 7;
+      dbg.setBreakpoint(locAsync);
+      return Command::continueExecution();
+    }
+    if (reason == PauseReason::EvalComplete) {
+      auto r = state.getEvalResult();
+      if (!r.isException && r.value.isString()) {
+        if (!evalSummary.empty())
+          evalSummary += ",";
+        evalSummary += r.value.asString(*rt).utf8(*rt);
+      }
+      return Command::continueExecution();
+    }
+    if (reason == PauseReason::Breakpoint) {
+      const auto &cf = state.getStackTrace().callFrameForIndex(0);
+      hitEvents.push_back(
+          cf.functionName + ":" + std::to_string(cf.location.line));
+      if (cf.location.line == 3 && evalStep == 0) {
+        evalStep = 1;
+        return Command::eval("'' + this.x + ':' + a + ':' + arguments[0]", 0);
+      }
+      if (cf.location.line == 7 && evalStep == 1) {
+        evalStep = 2;
+        return Command::eval("'' + this.x + ':' + v + ':' + r", 0);
+      }
+      return Command::continueExecution();
+    }
+    return Command::continueExecution();
+  });
+
+  rt->getDebugger().setEventObserver(&obs);
+
+  const std::string src =
+      "var headerPad = 0;\n" // line 1
+      "function* g(a) {\n" // line 2
+      "  yield 1;\n" // line 3
+      "}\n" // line 4
+      "async function af(v) {\n" // line 5
+      "  var r = await Promise.resolve(v + 1);\n" // line 6
+      "  return r;\n" // line 7
+      "}\n" // line 8
+      "debugger;\n" // line 9
+      "var it = g.call({x: 7}, 42);\n" // line 10
+      "globalThis.y1 = it.next().value;\n" // line 11
+      "af.call({x: 9}, 10).then(function(z) { globalThis.az = z; });\n";
+
+  rt->debugJavaScript(src, "gen_bp_eval.js", {});
+  rt->drainMicrotasks();
+
+  EXPECT_EQ(rt->global().getProperty(*rt, "y1").asNumber(), 1.0);
+  EXPECT_EQ(rt->global().getProperty(*rt, "az").asNumber(), 11.0);
+  ASSERT_GE(hitEvents.size(), 3u);
+  EXPECT_EQ(hitEvents[0], "g:2");
+  EXPECT_EQ(hitEvents[1], "g:3");
+  EXPECT_EQ(hitEvents[2], "?anon_0_af:7");
+  EXPECT_EQ(evalSummary, "7:42:42,9:10:11");
+}
+
+TEST(DirectDebuggerTest, StandaloneEvalRootNativeWithLazyMethod) {
+  hermes::hbc::resetDirectBatchStatsForTest();
+  auto config =
+      hermes::vm::RuntimeConfig::Builder()
+          .withDirectBCGen(true)
+          .withEnableTDZ(true)
+          .withES6BlockScoping(true)
+          .withCompilationMode(hermes::vm::CompilationMode::SmartCompilation)
+          .build();
+  std::shared_ptr<hermes::vm::Runtime> runtime =
+      hermes::vm::Runtime::create(config);
+
+  std::string parentSrc =
+      "function directPause() {\n"
+      "  let x = 41;\n"
+      "  debugger;\n"
+      "  return x;\n"
+      "}\n"
+      "directPause();\n"
+      "// " +
+      std::string(66 * 1024, 'p') + "\n";
+
+  std::string evalSrc =
+      "function* eagerNative() { yield x; }\n"
+      "class C {\n"
+      "  *lazyGen() {\n"
+      "    const p0 = 'padding to make lazyGen exceed 200 bytes for lazy';\n"
+      "    const p1 = 'more padding so lazyGen stays a lazy CodeBlock';\n"
+      "    const p2 = 'even more padding inside lazyGen generator body';\n"
+      "    yield p0.length > 0 && p1.length > 0 && p2.length > 0 ? x + 1 : 0;\n"
+      "  }\n"
+      "}\n"
+      "new C();\n"
+      "// " +
+      std::string(66 * 1024, 'e') + "\n";
+
+  bool verified = false;
+  runtime->getDebugger().setDidPauseCallback(
+      [&](hermes::vm::InterpreterState state,
+          PauseReason pauseReason,
+          hermes::vm::HermesValue evalVal,
+          const hermes::vm::Debugger::EvalResultMetadata &evalMeta,
+          BreakpointID) {
+        if (pauseReason != PauseReason::EvalComplete) {
+          return hermes::vm::DebugCommand::makeEval(0, evalSrc);
+        }
+        EXPECT_FALSE(evalMeta.isException) << evalMeta.exceptionDetails.text;
+        EXPECT_TRUE(evalVal.isObject());
+        if (evalMeta.isException || !evalVal.isObject()) {
+          return hermes::vm::DebugCommand::makeContinue();
+        }
+        struct : hermes::vm::Locals {
+          hermes::vm::PinnedValue<hermes::vm::JSObject> inst;
+          hermes::vm::PinnedValue<hermes::vm::StringPrimitive> sym;
+          hermes::vm::PinnedValue<hermes::vm::Callable> fn;
+          hermes::vm::PinnedValue<hermes::vm::JSObject> genObj;
+          hermes::vm::PinnedValue<hermes::vm::StringPrimitive> nextSym;
+          hermes::vm::PinnedValue<hermes::vm::Callable> nextFn;
+          hermes::vm::PinnedValue<hermes::vm::JSObject> nextRes;
+          hermes::vm::PinnedValue<hermes::vm::StringPrimitive> valSym;
+        } lv;
+        hermes::vm::LocalsRAII lraii(*runtime, &lv);
+        lv.inst.castAndSetHermesValue<hermes::vm::JSObject>(evalVal);
+        lv.sym =
+            hermes::vm::StringPrimitive::createNoThrow(*runtime, "lazyGen");
+        auto propRes =
+            hermes::vm::JSObject::getComputed_RJS(lv.inst, *runtime, lv.sym);
+        EXPECT_NE(propRes, hermes::vm::ExecutionStatus::EXCEPTION);
+        if (propRes == hermes::vm::ExecutionStatus::EXCEPTION)
+          return hermes::vm::DebugCommand::makeContinue();
+        auto *lazyFn =
+            hermes::vm::vmcast<hermes::vm::JSFunction>(propRes->get());
+        lv.fn = lazyFn;
+        hermes::vm::CodeBlock *cb = lazyFn->getCodeBlock();
+        auto *evalProvider = llvh::cast<hermes::hbc::BCProviderFromSrc>(
+            cb->getRuntimeModule()->getBytecode());
+        EXPECT_NE(evalProvider, nullptr);
+        if (!evalProvider)
+          return hermes::vm::DebugCommand::makeContinue();
+        // Native DirectBCGen compiles the generator eval with ZERO IR Module!
+        EXPECT_EQ(evalProvider->getModule(), nullptr);
+        EXPECT_TRUE(cb->isLazy());
+        auto callRes =
+            hermes::vm::Callable::executeCall0(lv.fn, *runtime, lv.inst);
+        EXPECT_NE(callRes, hermes::vm::ExecutionStatus::EXCEPTION);
+        if (callRes != hermes::vm::ExecutionStatus::EXCEPTION) {
+          EXPECT_FALSE(cb->isLazy());
+          EXPECT_EQ(evalProvider->getModule(), nullptr);
+          lv.genObj.castAndSetHermesValue<hermes::vm::JSObject>(callRes->get());
+          lv.nextSym =
+              hermes::vm::StringPrimitive::createNoThrow(*runtime, "next");
+          auto nextProp = hermes::vm::JSObject::getComputed_RJS(
+              lv.genObj, *runtime, lv.nextSym);
+          if (nextProp != hermes::vm::ExecutionStatus::EXCEPTION) {
+            lv.nextFn.castAndSetHermesValue<hermes::vm::Callable>(
+                nextProp->get());
+            auto stepRes = hermes::vm::Callable::executeCall0(
+                lv.nextFn, *runtime, lv.genObj);
+            if (stepRes != hermes::vm::ExecutionStatus::EXCEPTION) {
+              lv.nextRes.castAndSetHermesValue<hermes::vm::JSObject>(
+                  stepRes->get());
+              lv.valSym =
+                  hermes::vm::StringPrimitive::createNoThrow(*runtime, "value");
+              auto valProp = hermes::vm::JSObject::getComputed_RJS(
+                  lv.nextRes, *runtime, lv.valSym);
+              if (valProp != hermes::vm::ExecutionStatus::EXCEPTION) {
+                EXPECT_EQ(valProp->get().getNumber(), 42.0);
+                verified = true;
+              }
+            }
+          }
+        }
+        return hermes::vm::DebugCommand::makeContinue();
+      });
+
+  hermes::hbc::CompileFlags cflags{};
+  cflags.directBCGen = true;
+  cflags.debug = true;
+  cflags.lazy = true;
+  cflags.enableTDZ = true;
+  cflags.enableES6BlockScoping = true;
+  auto [parentProvider, perr] = hermes::hbc::BCProviderFromSrc::create(
+      std::make_unique<hermes::OwnedMemoryBuffer>(
+          llvh::MemoryBuffer::getMemBufferCopy(
+              parentSrc, "native_eval_parent.js")),
+      "native_eval_parent.js",
+      {},
+      cflags);
+  ASSERT_NE(parentProvider, nullptr) << perr;
+  auto runRes = runtime->runBytecode(
+      std::move(parentProvider),
+      hermes::vm::RuntimeModuleFlags{},
+      "native_eval_parent.js",
+      hermes::vm::Runtime::makeNullHandle<hermes::vm::Environment>());
+  EXPECT_NE(runRes, hermes::vm::ExecutionStatus::EXCEPTION);
+  EXPECT_TRUE(verified);
+  EXPECT_EQ(hermes::hbc::getDirectBatchStatsForTest().fallbackReservations, 0u);
+}
+
+TEST(DirectDebuggerTest, GeneratorDetailedStepColumnBraceArrowAndAsyncBreak) {
+  // Verify exact AsyncBreakCheck opcode + statement == 0 on explicit async
+  // pause (via VM callback), pauseOnThrow uncaught + step, single-line body
+  // column breakpoint, closing-brace breakpoint, step-into initial/subsequent
+  // .next(), async-arrow eval of [this.x, arguments[0]], and routed continue
+  // trampoline preserving loop binding `i`.
+
+  // Part 1: VM-level exact AsyncBreakCheck opcode & statement == 0 verification
+  // + routed continue trampoline loop-binding scope check.
+  {
+    auto config = hermes::vm::RuntimeConfig::Builder()
+                      .withDirectBCGen(true)
+                      .withEnableTDZ(true)
+                      .withES6BlockScoping(true)
+                      .build();
+    std::shared_ptr<hermes::vm::Runtime> runtime =
+        hermes::vm::Runtime::create(config);
+
+    bool sawDispatchAsyncBreak = false;
+    bool sawRoutedContinueScope = false;
+    bool requestedRoutedPause = false;
+    bool pendingContEval = false;
+    double contEvalI = -1.0;
+
+    runtime->getDebugger().setDidPauseCallback(
+        [&](hermes::vm::InterpreterState state,
+            PauseReason pauseReason,
+            hermes::vm::HermesValue evalVal,
+            const hermes::vm::Debugger::EvalResultMetadata &evalMeta,
+            BreakpointID) {
+          if (pauseReason == PauseReason::EvalComplete && pendingContEval) {
+            pendingContEval = false;
+            if (!evalMeta.isException && evalVal.isNumber()) {
+              contEvalI = evalVal.getNumber();
+            }
+            return hermes::vm::DebugCommand::makeContinue();
+          }
+          if (pauseReason == PauseReason::DebuggerStatement &&
+              !requestedRoutedPause) {
+            requestedRoutedPause = true;
+            runtime->getDebugger().triggerAsyncPause(AsyncPauseKind::Explicit);
+            return hermes::vm::DebugCommand::makeContinue();
+          }
+          if (pauseReason == PauseReason::AsyncTriggerExplicit) {
+            auto *cb = state.codeBlock;
+            auto *op = cb->getOffsetPtr(state.offset);
+            const auto *bc = cb->getRuntimeModule()->getBytecode();
+            auto dbgOff = cb->getDebugSourceLocationsOffset();
+            auto loc = dbgOff.hasValue()
+                ? bc->getDebugInfo()->getLocationForAddress(
+                      *dbgOff, state.offset)
+                : llvh::None;
+            if (op->opCode == hermes::inst::OpCode::AsyncBreakCheck &&
+                loc.hasValue() && loc->statement == 0) {
+              if (!requestedRoutedPause) {
+                sawDispatchAsyncBreak = true;
+              } else {
+                sawRoutedContinueScope = true;
+                pendingContEval = true;
+                return hermes::vm::DebugCommand::makeEval(0, "i");
+              }
+            }
+          }
+          return hermes::vm::DebugCommand::makeContinue();
+        });
+
+    const std::string src =
+        "function* g(a) { yield 0; yield a; }\n"
+        "globalThis.it1 = g(42);\n"
+        "globalThis.nextFn = Object.getPrototypeOf(it1).next;\n"
+        "it1.next();\n"
+        "function* routedCont() {\n"
+        "  for (let i = 0; i < 2; i++) {\n"
+        "    try {\n"
+        "      if (i === 1) { debugger; }\n"
+        "      continue;\n"
+        "    } finally {}\n"
+        "  }\n"
+        "  return 'ok';\n"
+        "}\n"
+        "globalThis.routedCont = routedCont;\n";
+
+    hermes::hbc::CompileFlags cflags{};
+    cflags.directBCGen = true;
+    cflags.debug = true;
+    cflags.enableTDZ = true;
+    cflags.enableES6BlockScoping = true;
+    auto [prov, err] = hermes::hbc::BCProviderFromSrc::create(
+        std::make_unique<hermes::OwnedMemoryBuffer>(
+            llvh::MemoryBuffer::getMemBufferCopy(src, "vm_async_brk.js")),
+        "vm_async_brk.js",
+        {},
+        cflags);
+    ASSERT_NE(prov, nullptr) << err;
+    ASSERT_NE(
+        runtime->runBytecode(
+            std::move(prov),
+            hermes::vm::RuntimeModuleFlags{},
+            "vm_async_brk.js",
+            hermes::vm::Runtime::makeNullHandle<hermes::vm::Environment>()),
+        hermes::vm::ExecutionStatus::EXCEPTION);
+
+    // Trigger explicit async pause right before resuming it1.next() via native
+    // GeneratorPrototype.next -> must hit L_dispatch's AsyncBreakCheck with
+    // statement == 0!
+    struct : hermes::vm::Locals {
+      hermes::vm::PinnedValue<hermes::vm::StringPrimitive> sIt;
+      hermes::vm::PinnedValue<hermes::vm::StringPrimitive> sNext;
+      hermes::vm::PinnedValue<hermes::vm::StringPrimitive> sRC;
+      hermes::vm::PinnedValue<hermes::vm::JSObject> itObj;
+      hermes::vm::PinnedValue<hermes::vm::Callable> nextFn;
+      hermes::vm::PinnedValue<hermes::vm::Callable> rcFn;
+      hermes::vm::PinnedValue<hermes::vm::JSObject> rcIt;
+    } lv;
+    hermes::vm::LocalsRAII lraii(*runtime, &lv);
+    lv.sIt = hermes::vm::StringPrimitive::createNoThrow(*runtime, "it1");
+    lv.sNext = hermes::vm::StringPrimitive::createNoThrow(*runtime, "nextFn");
+    lv.sRC = hermes::vm::StringPrimitive::createNoThrow(*runtime, "routedCont");
+    auto itRes = hermes::vm::JSObject::getComputed_RJS(
+        runtime->getGlobal(), *runtime, lv.sIt);
+    auto nextRes = hermes::vm::JSObject::getComputed_RJS(
+        runtime->getGlobal(), *runtime, lv.sNext);
+    ASSERT_NE(itRes, hermes::vm::ExecutionStatus::EXCEPTION);
+    ASSERT_NE(nextRes, hermes::vm::ExecutionStatus::EXCEPTION);
+    lv.itObj.castAndSetHermesValue<hermes::vm::JSObject>(itRes->get());
+    lv.nextFn.castAndSetHermesValue<hermes::vm::Callable>(nextRes->get());
+
+    runtime->getDebugger().triggerAsyncPause(AsyncPauseKind::Explicit);
+    ASSERT_NE(
+        hermes::vm::Callable::executeCall0(lv.nextFn, *runtime, lv.itObj),
+        hermes::vm::ExecutionStatus::EXCEPTION);
+    EXPECT_TRUE(sawDispatchAsyncBreak);
+
+    // Now run routedCont() -> hits `debugger;` at i === 1, triggers async pause
+    // on routed `continue` trampoline -> AsyncBreakCheck sees `i === 1`!
+    auto rcRes = hermes::vm::JSObject::getComputed_RJS(
+        runtime->getGlobal(), *runtime, lv.sRC);
+    ASSERT_NE(rcRes, hermes::vm::ExecutionStatus::EXCEPTION);
+    lv.rcFn.castAndSetHermesValue<hermes::vm::Callable>(rcRes->get());
+    auto rcItRes = hermes::vm::Callable::executeCall0(
+        lv.rcFn, *runtime, runtime->getGlobal());
+    ASSERT_NE(rcItRes, hermes::vm::ExecutionStatus::EXCEPTION);
+    lv.rcIt.castAndSetHermesValue<hermes::vm::JSObject>(rcItRes->get());
+    ASSERT_NE(
+        hermes::vm::Callable::executeCall0(lv.nextFn, *runtime, lv.rcIt),
+        hermes::vm::ExecutionStatus::EXCEPTION);
+    EXPECT_TRUE(sawRoutedContinueScope);
+    EXPECT_EQ(contEvalI, 1.0);
+  }
+
+  // Part 2: Single-line body-column BP, closing-brace BP, step-into initial &
+  // subsequent .next(), async-arrow eval [this.x, arguments[0]], and
+  // pauseOnThrow uncaught + step.
+  {
+    auto rt = makeHermesRuntime(
+        hermes::vm::RuntimeConfig::Builder()
+            .withDirectBCGen(true)
+            .withEnableTDZ(true)
+            .withES6BlockScoping(true)
+            .withMicrotaskQueue(true)
+            .withCompilationMode(
+                hermes::vm::CompilationMode::ForceEagerCompilation)
+            .build());
+
+    bool hitSingleCol = false;
+    bool hitClosingBrace = false;
+    bool steppedFirstNext = false;
+    bool steppedSecondNext = false;
+    bool sawSecondNextReStopOnLine7 = false;
+    bool sawUncaughtException = false;
+    std::string arrowEval;
+    int dbgStage = 0;
+
+    CallbackEventObserver obs([&](Debugger &dbg) {
+      const auto &state = dbg.getProgramState();
+      auto reason = state.getPauseReason();
+      const auto &cf = state.getStackTrace().callFrameForIndex(0);
+      if (reason == PauseReason::DebuggerStatement) {
+        ++dbgStage;
+        if (dbgStage == 1) {
+          auto fid = cf.location.fileId;
+          // Single-line `function* single(a) { yield a; }` (line 2), column 23
+          // points directly into the body (`yield a;`) rather than outer.
+          SourceLocation colLoc;
+          colLoc.fileId = fid;
+          colLoc.line = 2;
+          colLoc.column = 23;
+          dbg.setBreakpoint(colLoc);
+          // Closing brace `}` of multi-line `function* braceGen()` (line 5).
+          SourceLocation braceLoc;
+          braceLoc.fileId = fid;
+          braceLoc.line = 5;
+          dbg.setBreakpoint(braceLoc);
+          return Command::continueExecution();
+        }
+        if (dbgStage == 2 || dbgStage == 3) {
+          // Step into `itStep.next()` (initial and subsequent resumes).
+          return Command::step(StepMode::Into);
+        }
+        if (dbgStage == 4) {
+          // Inside `async () =>` after `await` -> evaluate this.x &
+          // arguments[0].
+          return Command::eval("'' + this.x + ':' + arguments[0]", 0);
+        }
+      }
+      if (reason == PauseReason::EvalComplete) {
+        auto r = state.getEvalResult();
+        if (!r.isException && r.value.isString()) {
+          arrowEval = r.value.asString(*rt).utf8(*rt);
+        }
+        return Command::continueExecution();
+      }
+      if (reason == PauseReason::Breakpoint) {
+        if (cf.location.line == 2 && cf.location.column >= 20) {
+          hitSingleCol = true;
+        }
+        if (cf.location.line == 5) {
+          hitClosingBrace = true;
+        }
+        return Command::continueExecution();
+      }
+      if (reason == PauseReason::StepFinish) {
+        if (dbgStage == 2 && cf.functionName == "stepGen" &&
+            cf.location.line == 7) {
+          steppedFirstNext = true;
+          return Command::continueExecution();
+        }
+        if (dbgStage == 3 && cf.functionName == "stepGen") {
+          if (cf.location.line == 7) {
+            sawSecondNextReStopOnLine7 = true;
+          }
+          if (cf.location.line == 8) {
+            steppedSecondNext = true;
+            return Command::continueExecution();
+          }
+        }
+        // Keep stepping from `debugger;` into `itStep.next()` body.
+        return Command::step(StepMode::Into);
+      }
+      if (reason == PauseReason::Exception) {
+        sawUncaughtException = true;
+        // Verify stepping from an uncaught throw inside GeneratorInner does not
+        // violate Debugger.cpp:367-369!
+        return Command::step(StepMode::Over);
+      }
+      return Command::continueExecution();
+    });
+
+    rt->getDebugger().setEventObserver(&obs);
+    rt->getDebugger().setPauseOnThrowMode(PauseOnThrowMode::Uncaught);
+
+    const std::string src =
+        "var pad = 0;\n" // line 1
+        "function* single(a) { yield a; }\n" // line 2
+        "function* braceGen() {\n" // line 3
+        "  yield 1;\n" // line 4
+        "}\n" // line 5
+        "function* stepGen() {\n" // line 6
+        "  yield 10;\n" // line 7
+        "  yield 20;\n" // line 8
+        "}\n" // line 9
+        "function host(arg) {\n" // line 10
+        "  var fn = async () => {\n" // line 11
+        "    await Promise.resolve();\n" // line 12
+        "    debugger;\n" // line 13
+        "  };\n" // line 14
+        "  return fn();\n" // line 15
+        "}\n" // line 16
+        "function* throwGen() { yield 1; throw 2; }\n" // line 17
+        "debugger;\n" // line 18
+        "single(7).next();\n" // line 19
+        "var bi = braceGen(); bi.next(); bi.next();\n" // line 20
+        "var itStep = stepGen();\n" // line 21
+        "debugger; itStep.next();\n" // line 22
+        "debugger; itStep.next();\n" // line 23
+        "host.call({x: 33}, 88);\n" // line 24
+        "var ti = throwGen(); ti.next(); ti.next();\n"; // line 25
+
+    bool caught = false;
+    try {
+      rt->debugJavaScript(src, "gen_detailed_dbg.js", {});
+    } catch (const facebook::jsi::JSError &) {
+      caught = true;
+    }
+    rt->drainMicrotasks();
+
+    EXPECT_TRUE(caught);
+    EXPECT_TRUE(sawUncaughtException);
+    EXPECT_TRUE(hitSingleCol);
+    EXPECT_TRUE(hitClosingBrace);
+    EXPECT_TRUE(steppedFirstNext);
+    EXPECT_TRUE(steppedSecondNext);
+    EXPECT_FALSE(sawSecondNextReStopOnLine7);
+    EXPECT_EQ(arrowEval, "33:88");
+  }
+
+  // Part 3: Outer-only wide-mode retry executes narrow inner's yielded object
+  // literal `{a: 1}` and completed value without corruption.
+  {
+    hermes::hbc::resetDirectBatchStatsForTest();
+    auto rt = makeHermesRuntime(
+        hermes::vm::RuntimeConfig::Builder().withDirectBCGen(true).build());
+    std::string wideOuterSrc =
+        "function sink() { return arguments.length; }\n"
+        "function one() { return 1; }\n"
+        "function* wideOuter(x = sink(";
+    for (int i = 0; i < 260; ++i) {
+      if (i > 0)
+        wideOuterSrc += ",";
+      wideOuterSrc += "one()";
+    }
+    wideOuterSrc +=
+        ")) {\n"
+        "  yield { a: 1 };\n"
+        "  return x;\n"
+        "}\n"
+        "var wo = wideOuter();\n"
+        "var r1 = wo.next();\n"
+        "var r2 = wo.next();\n"
+        "globalThis.woRes = '' + r1.value.a + ':' + r1.done + ':' + r2.value + "
+        "':' + r2.done;\n";
+    rt->evaluateJavaScript(
+        std::make_shared<facebook::jsi::StringBuffer>(wideOuterSrc),
+        "wide_outer_exec.js");
+    auto stats = hermes::hbc::getDirectBatchStatsForTest();
+    EXPECT_EQ(stats.fallbackReservations, 0u);
+    EXPECT_EQ(stats.outerWideRetries, 1u);
+    EXPECT_EQ(stats.innerWideRetries, 0u);
+    EXPECT_EQ(
+        rt->global().getProperty(*rt, "woRes").asString(*rt).utf8(*rt),
+        "1:false:260:true");
+  }
+
+  // Part 4: Rollback of a lazy function compiled via HBC.cpp (IR fallback
+  // inside a Direct-mode BytecodeModule) preserves existing live module literal
+  // buffers and shape table entries.
+  {
+    auto resetGenMode = llvh::make_scope_exit([]() {
+      hermes::hbc::setDirectGeneratorModeForTest(
+          hermes::hbc::DirectGeneratorMode::Default);
+      hermes::hbc::resetDirectBatchStatsForTest();
+    });
+    hermes::hbc::resetDirectBatchStatsForTest();
+    hermes::hbc::setDirectGeneratorModeForTest(
+        hermes::hbc::DirectGeneratorMode::ForceFallback);
+
+    auto rt = makeHermesRuntime(
+        hermes::vm::RuntimeConfig::Builder()
+            .withDirectBCGen(true)
+            .withEnableTDZ(true)
+            .withES6BlockScoping(true)
+            .withCompilationMode(
+                hermes::vm::CompilationMode::ForceLazyCompilation)
+            .build());
+    const std::string src = R"JS(
+      function liveLiterals() {
+        return { alpha: 10, beta: 20 };
+      }
+      function* irFallbackParent() {
+        const pad0 = "padding so irFallbackParent stays lazy under ForceLazy";
+        const pad1 = "more padding so innerBad is a lazy IR function too";
+        void (pad0 + pad1);
+        function innerBad() {
+          const pad2 = "padding so innerBad stays lazy until invoked directly";
+          const pad3 = "more padding so HBC.cpp:300 handles innerBad rollback";
+          void (pad2 + pad3);
+          return tdzVar;
+          let tdzVar = 1;
+        }
+        yield innerBad;
+      }
+      globalThis.beforeLit = liveLiterals();
+      var badFn = irFallbackParent().next().value;
+      globalThis.rollbackThrew = false;
+      try { badFn(); } catch (e) {
+        globalThis.rollbackThrew = (e instanceof SyntaxError);
+      }
+      var afterLit = liveLiterals();
+      globalThis.afterSum = afterLit.alpha + afterLit.beta;
+    )JS";
+    rt->evaluateJavaScript(
+        std::make_shared<facebook::jsi::StringBuffer>(src),
+        "ir_fallback_lazy_rollback.js");
+    EXPECT_TRUE(rt->global().getProperty(*rt, "rollbackThrew").getBool());
+    EXPECT_EQ(rt->global().getProperty(*rt, "afterSum").asNumber(), 30.0);
+    EXPECT_GT(
+        hermes::hbc::getDirectBatchStatsForTest().fallbackReservations, 0u);
+  }
+}
+#endif // HERMES_ENABLE_DIRECT_BCGEN
 
 #endif

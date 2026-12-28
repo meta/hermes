@@ -1400,6 +1400,13 @@ TEST(DirectInfraTest, DirectAllFourDebugInfoSettings) {
 
 #ifndef NDEBUG
 TEST(DirectInfraTest, FallbackBatchRollbackAndFuncIDReuse) {
+  auto resetGenMode = llvh::make_scope_exit([]() {
+    setDirectGeneratorModeForTest(DirectGeneratorMode::Default);
+    resetDirectBatchStatsForTest();
+  });
+  resetDirectBatchStatsForTest();
+  setDirectGeneratorModeForTest(DirectGeneratorMode::ForceFallback);
+
   // Smart compilation: file > 100 B, lazy parents P & P2 > 200 B, eager
   // fallback siblings C1 & C2 (< 200 B) inside P, eager child C3 (< 200 B)
   // inside P2.
@@ -1929,6 +1936,76 @@ TEST(DirectInfraTest, DirectOptInDefault) {
   }
 }
 
+TEST(DirectInfraTest, LazyAsyncGeneratorHeaderKindAndFallbackStats) {
+  resetDirectBatchStatsForTest();
+  // Lazy async function* stub must get FuncKind::Async (async takes precedence
+  // over generator, matching ESTreeIRGen-func.cpp:104-110).
+  const std::string src =
+      "async function* ag() {\n"
+      "  const pad = 'padding so async generator ag stays a lazy stub';\n"
+      "  yield pad;\n"
+      "}\n"
+      "function* sg() { yield 1; }\n";
+  CompileFlags flags{};
+  flags.directBCGen = true;
+  flags.enableAsyncGenerators = true;
+  flags.lazy = true;
+  flags.preemptiveFileCompilationThreshold = 0;
+  flags.preemptiveFunctionCompilationThreshold = 0;
+
+  auto [provider, err] = BCProviderFromSrc::create(
+      std::make_unique<OwnedMemoryBuffer>(
+          llvh::MemoryBuffer::getMemBufferCopy(src, "lazy_async_gen.js")),
+      "lazy_async_gen.js",
+      {},
+      flags);
+  ASSERT_NE(provider, nullptr) << err;
+  BytecodeModule &bm = *provider->getBytecodeModule();
+  ASSERT_TRUE(bm.isDirectMode());
+
+  bool foundAG = false;
+  bool foundSG = false;
+  for (uint32_t i = 1; i < bm.getNumFunctions(); ++i) {
+    const BytecodeFunction &fn = bm.getFunction(i);
+    ASSERT_TRUE(fn.isLazy());
+    ASSERT_NE(fn.getDirectMeta(), nullptr);
+    llvh::StringRef name = fn.getDirectMeta()->originalName.isValid()
+        ? fn.getDirectMeta()->originalName.str()
+        : llvh::StringRef("");
+    if (name == "ag") {
+      foundAG = true;
+      EXPECT_EQ(
+          static_cast<FuncKind>(fn.getHeader().flags.getKind()),
+          FuncKind::Async);
+    } else if (name == "sg") {
+      foundSG = true;
+      EXPECT_EQ(
+          static_cast<FuncKind>(fn.getHeader().flags.getKind()),
+          FuncKind::Generator);
+    }
+  }
+  EXPECT_TRUE(foundAG);
+  EXPECT_TRUE(foundSG);
+
+  // Forced fallback on eager generator increments DirectBatchStats counter.
+  auto resetMode = llvh::make_scope_exit([]() {
+    setDirectGeneratorModeForTest(DirectGeneratorMode::Default);
+    resetDirectBatchStatsForTest();
+  });
+  resetDirectBatchStatsForTest();
+  setDirectGeneratorModeForTest(DirectGeneratorMode::ForceFallback);
+  CompileFlags eagerFlags{};
+  eagerFlags.directBCGen = true;
+  auto [eagerProv, eagerErr] = BCProviderFromSrc::create(
+      std::make_unique<OwnedMemoryBuffer>(llvh::MemoryBuffer::getMemBufferCopy(
+          "function* g() { yield 1; }", "fb_stat.js")),
+      "fb_stat.js",
+      {},
+      eagerFlags);
+  ASSERT_NE(eagerProv, nullptr) << eagerErr;
+  EXPECT_GE(getDirectBatchStatsForTest().fallbackReservations, 1u);
+}
+
 TEST(DirectInfraTest, DisassemblerSingletonAndBackwardUIntSwitchImm) {
   // Construct a tiny BytecodeFunction whose UIntSwitchImm sits AFTER its case 0
   // label (negative signed int32_t displacement) with singleton range [0, 0].
@@ -2001,6 +2078,485 @@ TEST(DirectInfraTest, DisassemblerSingletonAndBackwardUIntSwitchImm) {
   EXPECT_NE(disasmStr.find("L2:\n    LoadConstUndefined r0"), std::string::npos)
       << disasmStr;
   EXPECT_NE(disasmStr.find("0 : L2"), std::string::npos) << disasmStr;
+}
+
+TEST(DirectInfraTest, NativeGeneratorHeadersRetriesAndSlotBounds) {
+  auto resetMode = llvh::make_scope_exit([]() {
+    setDirectGeneratorModeForTest(DirectGeneratorMode::Default);
+    resetDirectBatchStatsForTest();
+  });
+  setDirectGeneratorModeForTest(DirectGeneratorMode::Default);
+
+  // 1. Header contract: GeneratorOuter, AsyncOuter, and GeneratorInner
+  //    (FuncKind::Normal, ProhibitInvoke::Construct, ParamCount == 3) with zero
+  //    IR fallback reservations.
+  {
+    resetDirectBatchStatsForTest();
+    const std::string src =
+        "function* sg(a, b) { yield a + b; }\n"
+        "async function af(x) { return x + 1; }\n";
+    CompileFlags flags{};
+    flags.directBCGen = true;
+    auto [provider, err] = BCProviderFromSrc::create(
+        std::make_unique<OwnedMemoryBuffer>(
+            llvh::MemoryBuffer::getMemBufferCopy(src, "gen_headers.js")),
+        "gen_headers.js",
+        {},
+        flags);
+    ASSERT_NE(provider, nullptr) << err;
+    BytecodeModule &bm = *provider->getBytecodeModule();
+    ASSERT_TRUE(bm.isDirectMode());
+    EXPECT_EQ(getDirectBatchStatsForTest().fallbackReservations, 0u);
+    // global (0), sg outer (1), af outer (2), sg inner (3), af inner (4).
+    ASSERT_EQ(bm.getNumFunctions(), 5u);
+
+    auto checkHeader = [&](uint32_t id,
+                           FuncKind kind,
+                           ProhibitInvoke prohibit,
+                           uint32_t paramCount) {
+      const FunctionHeader &h = bm.getFunction(id).getHeader();
+      EXPECT_EQ(static_cast<FuncKind>(h.flags.getKind()), kind) << "id=" << id;
+      EXPECT_EQ(
+          static_cast<ProhibitInvoke>(h.flags.getProhibitInvoke()), prohibit)
+          << "id=" << id;
+      EXPECT_EQ(h.getParamCount(), paramCount) << "id=" << id;
+    };
+    checkHeader(1, FuncKind::Generator, ProhibitInvoke::Construct, 3);
+    checkHeader(2, FuncKind::Async, ProhibitInvoke::Construct, 2);
+    checkHeader(3, FuncKind::Normal, ProhibitInvoke::Construct, 3);
+    checkHeader(4, FuncKind::Normal, ProhibitInvoke::Construct, 3);
+  }
+
+  // 2. Sequential yields must NOT leak iterator-result temps into liveTempRegs_
+  //    (spill slots stay O(1)).
+  {
+    resetDirectBatchStatsForTest();
+    std::string src = "function* seq() {\n";
+    for (int i = 0; i < 30; ++i) {
+      src += "  yield " + std::to_string(i) + ";\n";
+    }
+    src += "}\n";
+    CompileFlags flags{};
+    flags.directBCGen = true;
+    auto [provider, err] = BCProviderFromSrc::create(
+        std::make_unique<OwnedMemoryBuffer>(
+            llvh::MemoryBuffer::getMemBufferCopy(src, "seq_yields.js")),
+        "seq_yields.js",
+        {},
+        flags);
+    ASSERT_NE(provider, nullptr) << err;
+    EXPECT_EQ(getDirectBatchStatsForTest().fallbackReservations, 0u);
+    // 30 sequential yields must stay narrow (zero retries) AND reuse O(1)
+    // spill slots (envSize stays small instead of growing linearly with 30
+    // yields).
+    EXPECT_EQ(getDirectBatchStatsForTest().innerWideRetries, 0u);
+    BytecodeModule &seqBm = *provider->getBytecodeModule();
+    // Inspect outer `seq`'s environment creation size
+    // (CreateTopLevelEnvironment or CreateFunctionEnvironment).
+    const BytecodeFunction &seqOuter = seqBm.getFunction(1);
+    const auto &ops = seqOuter.getOpcodeArray();
+    uint32_t seqEnvSize = UINT32_MAX;
+    for (size_t pc = 0; pc + 2 < ops.size(); ++pc) {
+      if (ops[pc] ==
+          static_cast<uint8_t>(
+              hermes::inst::OpCode::CreateFunctionEnvironment)) {
+        seqEnvSize = ops[pc + 2];
+        break;
+      }
+      if (ops[pc] ==
+              static_cast<uint8_t>(
+                  hermes::inst::OpCode::CreateTopLevelEnvironment) &&
+          pc + 5 < ops.size()) {
+        seqEnvSize = llvh::support::endian::read32le(&ops[pc + 2]);
+        break;
+      }
+    }
+    // 4 fixed hidden slots ($this, $state, $resumeIdx, $handoffVal) + at most
+    // O(1) spill slots across 30 sequential yields (never >= 30!).
+    EXPECT_LE(seqEnvSize, 8u);
+  }
+
+  // 3. Inner normal->wide retry AFTER an earlier try/catch + yield succeeds.
+  {
+    resetDirectBatchStatsForTest();
+    std::string src =
+        "function* wideInner(f, h) {\n"
+        "  try { yield 1; } catch (e) { yield e; }\n"
+        "  return f(";
+    for (int i = 0; i < 260; ++i) {
+      if (i > 0)
+        src += ",";
+      src += "h()";
+    }
+    src += ");\n}\n";
+    CompileFlags flags{};
+    flags.directBCGen = true;
+    auto [provider, err] = BCProviderFromSrc::create(
+        std::make_unique<OwnedMemoryBuffer>(
+            llvh::MemoryBuffer::getMemBufferCopy(src, "wide_inner.js")),
+        "wide_inner.js",
+        {},
+        flags);
+    ASSERT_NE(provider, nullptr) << err;
+    EXPECT_EQ(getDirectBatchStatsForTest().fallbackReservations, 0u);
+    EXPECT_EQ(getDirectBatchStatsForTest().innerWideRetries, 1u);
+    EXPECT_EQ(getDirectBatchStatsForTest().outerWideRetries, 0u);
+  }
+
+  // 4. Outer-only normal->wide retry with 260 independently materialized args
+  //    in outer default while inner stays narrow and yields an object literal.
+  {
+    resetDirectBatchStatsForTest();
+    std::string src = "function* wideOuter(f, h, a = f(";
+    for (int i = 0; i < 260; ++i) {
+      if (i > 0)
+        src += ",";
+      src += "h()";
+    }
+    src += ")) { yield {a: a}; }\n";
+    CompileFlags flags{};
+    flags.directBCGen = true;
+    auto [provider, err] = BCProviderFromSrc::create(
+        std::make_unique<OwnedMemoryBuffer>(
+            llvh::MemoryBuffer::getMemBufferCopy(src, "wide_outer.js")),
+        "wide_outer.js",
+        {},
+        flags);
+    ASSERT_NE(provider, nullptr) << err;
+    EXPECT_EQ(getDirectBatchStatsForTest().fallbackReservations, 0u);
+    EXPECT_EQ(getDirectBatchStatsForTest().outerWideRetries, 1u);
+    EXPECT_EQ(getDirectBatchStatsForTest().innerWideRetries, 0u);
+  }
+
+  // 5. Slot-limit boundary: 65,536 total slots succeeds, 65,537 fails cleanly
+  //    with "Error encoding bytecode".
+  //    Non-arrow sync generator with no params/arguments/cleanup/spills has 4
+  //    hidden slots ($this, $state, $resumeIdx, $handoffVal), so 65532 `var`s
+  //    gives exactly 65536 slots, and 65533 `var`s gives 65537 slots.
+  auto makeVarGen = [](uint32_t numVars) {
+    std::string s = "function* big() {\nvar ";
+    s.reserve(numVars * 9 + 64);
+    for (uint32_t i = 0; i < numVars; ++i) {
+      if (i > 0)
+        s += ',';
+      s += 'v';
+      s += std::to_string(i);
+    }
+    s += ";\nreturn 1;\n}\n";
+    return s;
+  };
+  {
+    CompileFlags flags{};
+    flags.directBCGen = true;
+    auto [okProv, okErr] = BCProviderFromSrc::create(
+        std::make_unique<OwnedMemoryBuffer>(
+            llvh::MemoryBuffer::getMemBufferCopy(
+                makeVarGen(65532), "gen_65536.js")),
+        "gen_65536.js",
+        {},
+        flags);
+    EXPECT_NE(okProv, nullptr) << okErr;
+  }
+  {
+    CompileFlags flags{};
+    flags.directBCGen = true;
+    auto [badProv, badErr] = BCProviderFromSrc::create(
+        std::make_unique<OwnedMemoryBuffer>(
+            llvh::MemoryBuffer::getMemBufferCopy(
+                makeVarGen(65533), "gen_65537.js")),
+        "gen_65537.js",
+        {},
+        flags);
+    EXPECT_EQ(badProv, nullptr);
+    EXPECT_NE(badErr.find("Error encoding bytecode"), std::string::npos)
+        << badErr;
+  }
+
+  // 6. 65,530 vars + 4 fixed ($this/$state/$resumeIdx/$handoffVal) +
+  //    2 live yield* regs (iter, nextMethod) = exact 65,536 slots succeeds
+  //    (receivedReg and innerResultReg are excluded during delegated yield).
+  {
+    std::string src = "function* ysExact() {\n  var ";
+    for (int i = 0; i < 65530; ++i) {
+      if (i > 0)
+        src += ",";
+      src += "v" + std::to_string(i);
+    }
+    src += ";\n  yield* [1];\n}\n";
+    CompileFlags flags{};
+    flags.directBCGen = true;
+    auto [okProv, okErr] = BCProviderFromSrc::create(
+        std::make_unique<OwnedMemoryBuffer>(
+            llvh::MemoryBuffer::getMemBufferCopy(src, "ys_65536.js")),
+        "ys_65536.js",
+        {},
+        flags);
+    EXPECT_NE(okProv, nullptr) << okErr;
+  }
+
+  // 7. Sync generator with destructuring param `[p]` and a class private field
+  //    initializer `#q = ([v0] = [1])` + 65,531 vars (65,532 user slots + 4
+  //    hidden = exact 65,536) succeeds because neither outer's param
+  //    ArrayPattern nor ClassPrivateProperty._value reserves genEnv cleanup
+  //    slots.
+  {
+    std::string src = "function* paramArrExact([p]) {\n  var ";
+    for (int i = 0; i < 65531; ++i) {
+      if (i > 0)
+        src += ",";
+      src += "v" + std::to_string(i);
+    }
+    src += ";\n  return class { #q = ([v0] = [1]); };\n}\n";
+    CompileFlags flags{};
+    flags.directBCGen = true;
+    auto [okProv, okErr] = BCProviderFromSrc::create(
+        std::make_unique<OwnedMemoryBuffer>(
+            llvh::MemoryBuffer::getMemBufferCopy(src, "param_arr_65536.js")),
+        "param_arr_65536.js",
+        {},
+        flags);
+    EXPECT_NE(okProv, nullptr) << okErr;
+  }
+
+  // 8. Oversized 65,537-binding capturing while-loop env inside a generator
+  //    fails cleanly with "Error encoding bytecode" without asserting on an
+  //    unwritten loop envReg.
+  {
+    std::string src = "function* bigLoopEnv() {\n  while (true) {\n    let ";
+    for (int i = 0; i < 65537; ++i) {
+      if (i > 0)
+        src += ",";
+      src += "v" + std::to_string(i) + "=0";
+    }
+    src += ";\n    yield () => v0;\n  }\n}\n";
+    CompileFlags flags{};
+    flags.directBCGen = true;
+    flags.enableES6BlockScoping = true;
+    auto [badProv, badErr] = BCProviderFromSrc::create(
+        std::make_unique<OwnedMemoryBuffer>(
+            llvh::MemoryBuffer::getMemBufferCopy(src, "big_loop_65537.js")),
+        "big_loop_65537.js",
+        {},
+        flags);
+    EXPECT_EQ(badProv, nullptr);
+    EXPECT_NE(badErr.find("Error encoding bytecode"), std::string::npos)
+        << badErr;
+  }
+
+  // 9. Single-body cleanup state machine keeps bytecode size O(N) for deeply
+  //    nested try/finally (10 nested levels with yield in both try and finally
+  //    would blow up exponentially under duplicated finalizers).
+  {
+    std::string src = "function* deepFin() {\n  var s = 0;\n";
+    for (int i = 0; i < 10; ++i) {
+      src += "  try { yield " + std::to_string(i) + ";\n";
+    }
+    src += "  return s;\n";
+    for (int i = 9; i >= 0; --i) {
+      src += "  } finally { s += " + std::to_string(i) + "; yield " +
+          std::to_string(100 + i) + "; }\n";
+    }
+    src += "}\n";
+    CompileFlags flags{};
+    flags.directBCGen = true;
+    auto [prov, err] = BCProviderFromSrc::create(
+        std::make_unique<OwnedMemoryBuffer>(
+            llvh::MemoryBuffer::getMemBufferCopy(src, "deep_fin.js")),
+        "deep_fin.js",
+        {},
+        flags);
+    ASSERT_NE(prov, nullptr) << err;
+    uint32_t maxFuncBytes = 0;
+    for (uint32_t i = 0; i < prov->getFunctionCount(); ++i) {
+      maxFuncBytes = std::max(
+          maxFuncBytes, prov->getFunctionHeader(i).getBytecodeSizeInBytes());
+    }
+    EXPECT_GT(maxFuncBytes, 0u);
+    EXPECT_LT(maxFuncBytes, 8192u);
+  }
+}
+
+TEST(DirectInfraTest, NativeGeneratorBatchRollbackAndFuncIDReuse) {
+  resetDirectBatchStatsForTest();
+  const std::string pad600(500, 'p');
+  const std::string src =
+      "function P(a) {\n"
+      "  let x = a + 1;\n"
+      "  const pad1 = '" +
+      pad600 +
+      "';\n"
+      "  function* C1(k) { 'show source';\n"
+      "    switch (k) {\n"
+      "      case 's0': yield 0; break; case 's1': yield 1; break;\n"
+      "      case 's2': yield 2; break; case 's3': yield 3; break;\n"
+      "      case 's4': yield 4; break; case 's5': yield 5; break;\n"
+      "      case 's6': yield 6; break; case 's7': yield 7; break;\n"
+      "      case 's8': yield 8; break; case 's9': yield 9; break;\n"
+      "    }\n"
+      "    yield x + 10;\n"
+      "  }\n"
+      "  async function C2() { return y; let y = 1; }\n"
+      "  return [C1, C2, pad1];\n"
+      "}\n"
+      "function P2(b) {\n"
+      "  let y = b + 2;\n"
+      "  const pad2 = '" +
+      pad600 +
+      "';\n"
+      "  function* C3(k) { 'show source';\n"
+      "    switch (k) {\n"
+      "      case 'a0': yield 0; break; case 'a1': yield 1; break;\n"
+      "      case 'a2': yield 2; break; case 'a3': yield 3; break;\n"
+      "      case 'a4': yield 4; break; case 'a5': yield 5; break;\n"
+      "      case 'a6': yield 6; break; case 'a7': yield 7; break;\n"
+      "      case 'a8': yield 8; break; case 'a9': yield 9; break;\n"
+      "    }\n"
+      "    yield y + 30;\n"
+      "  }\n"
+      "  return [C3, pad2];\n"
+      "}\n";
+
+  CompileFlags flags{};
+  flags.lazy = true;
+  flags.debug = true;
+  flags.enableTDZ = true;
+  flags.enableES6BlockScoping = true;
+  flags.directBCGen = true;
+  // Threshold > C1/C3 (~360 B) and < P/P2 (> 600 B) so P/P2 are lazy while
+  // C1/C3 compile eagerly and actually allocate a StringSwitchImm index!
+  flags.preemptiveFileCompilationThreshold = 100;
+  flags.preemptiveFunctionCompilationThreshold = 550;
+
+  auto [baseProvider, err] = createBCProviderFromSrc(
+      std::make_unique<OwnedMemoryBuffer>(
+          llvh::MemoryBuffer::getMemBufferCopy(src, "native_rollback.js")),
+      "native_rollback.js",
+      {},
+      flags);
+  ASSERT_NE(baseProvider, nullptr) << err;
+  auto *provider = llvh::cast<BCProviderFromSrc>(baseProvider.get());
+  BytecodeModule &bm = *provider->getBytecodeModule();
+  ASSERT_TRUE(bm.isDirectMode());
+
+  uint32_t pID = UINT32_MAX;
+  uint32_t p2ID = UINT32_MAX;
+  for (uint32_t i = 1; i < bm.getNumFunctions(); ++i) {
+    const BytecodeFunction &fn = bm.getFunction(i);
+    ASSERT_TRUE(fn.isLazy());
+    llvh::StringRef name = fn.getDirectMeta()->originalName.isValid()
+        ? fn.getDirectMeta()->originalName.str()
+        : llvh::StringRef("");
+    if (name == "P")
+      pID = i;
+    else if (name == "P2")
+      p2ID = i;
+  }
+  ASSERT_NE(pID, UINT32_MAX);
+  ASSERT_NE(p2ID, UINT32_MAX);
+
+  const uint32_t numFuncsBefore = bm.getNumFunctions();
+  const size_t numSourcesBefore = bm.getFunctionSourceTable().size();
+  const size_t debugDataBefore = bm.getDebugInfo().viewData().size();
+  const uint32_t litValBefore = bm.getLiteralValueBufferSize();
+  const uint32_t objKeyBefore = bm.getObjectKeyBufferSize();
+  const uint32_t objShapeBefore = bm.getObjectShapeTableSize();
+  const uint32_t strSwitchBefore = bm.getNumStringSwitchImmInstrs();
+
+  auto [okP, errP] = compileLazyFunction(provider, pID);
+  EXPECT_FALSE(okP);
+  EXPECT_NE(errP.find("TDZ"), std::string::npos) << errP.str();
+  EXPECT_EQ(bm.getNumFunctions(), numFuncsBefore);
+  EXPECT_EQ(bm.getFunctionSourceTable().size(), numSourcesBefore);
+  EXPECT_EQ(bm.getDebugInfo().viewData().size(), debugDataBefore);
+  EXPECT_EQ(bm.getLiteralValueBufferSize(), litValBefore);
+  EXPECT_EQ(bm.getObjectKeyBufferSize(), objKeyBefore);
+  EXPECT_EQ(bm.getObjectShapeTableSize(), objShapeBefore);
+  EXPECT_EQ(bm.getNumStringSwitchImmInstrs(), strSwitchBefore);
+  EXPECT_TRUE(bm.getFunction(pID).isLazy());
+  EXPECT_EQ(getDirectBatchStatsForTest().fallbackReservations, 0u);
+
+  auto [okP2, errP2] = compileLazyFunction(provider, p2ID);
+  ASSERT_TRUE(okP2) << errP2.str();
+  EXPECT_EQ(getDirectBatchStatsForTest().fallbackReservations, 0u);
+  // P2 adds C3 outer + C3 inner reusing C1's rolled-back funcIDs, and C3's
+  // eager 10-case string switch proves the same body size eagerly allocates
+  // StringSwitchImm (so C1 did too before rollback!).
+  EXPECT_EQ(bm.getNumFunctions(), numFuncsBefore + 2u);
+  EXPECT_EQ(bm.getNumStringSwitchImmInstrs(), strSwitchBefore + 1u);
+}
+
+TEST(DirectInfraTest, NativeGeneratorZeroFallbackCompileProof) {
+  auto guard = llvh::make_scope_exit([]() {
+#ifndef NDEBUG
+    setFailOnFallbackRootIndexForTest(llvh::None);
+#endif
+    resetDirectBatchStatsForTest();
+  });
+  resetDirectBatchStatsForTest();
+#ifndef NDEBUG
+  setFailOnFallbackRootIndexForTest(0);
+#endif
+
+  const std::string src = R"JS(
+    function* syncGen(a = 1) {
+      var pad = "padding so lazy mode produces a lazy stub for syncGen";
+      var pad2 = "more padding for syncGen lazy stub threshold check";
+      void (pad + pad2);
+      yield a;
+      yield* [2, 3];
+    }
+    async function asyncFn(x) {
+      var pad = "padding so lazy mode produces a lazy stub for asyncFn";
+      var pad2 = "more padding for asyncFn lazy stub threshold check";
+      void (pad + pad2);
+      for await (const v of [x]) return await v;
+    }
+    async function* asyncGen(x) {
+      var pad = "padding so lazy mode produces a lazy stub for asyncGen";
+      var pad2 = "more padding for asyncGen lazy stub threshold check";
+      void (pad + pad2);
+      yield await x;
+    }
+  )JS";
+
+  for (bool lazy : {false, true}) {
+    resetDirectBatchStatsForTest();
+    CompileFlags flags{};
+    flags.directBCGen = true;
+    flags.enableAsyncGenerators = true;
+    flags.enableTDZ = true;
+    flags.enableES6BlockScoping = true;
+    flags.lazy = lazy;
+    flags.preemptiveFileCompilationThreshold = 0;
+    flags.preemptiveFunctionCompilationThreshold = 0;
+
+    auto [baseProv, err] = createBCProviderFromSrc(
+        std::make_unique<OwnedMemoryBuffer>(
+            llvh::MemoryBuffer::getMemBufferCopy(src, "zero_fallback.js")),
+        "zero_fallback.js",
+        {},
+        flags);
+    ASSERT_NE(baseProv, nullptr) << err;
+    auto *prov = llvh::cast<BCProviderFromSrc>(baseProv.get());
+    BytecodeModule &bm = *prov->getBytecodeModule();
+    ASSERT_TRUE(bm.isDirectMode());
+    EXPECT_EQ(getDirectBatchStatsForTest().fallbackReservations, 0u);
+
+    if (lazy) {
+      uint32_t lazyCount = 0;
+      uint32_t initialFuncs = bm.getNumFunctions();
+      for (uint32_t id = 1; id < initialFuncs; ++id) {
+        if (bm.getFunction(id).isLazy()) {
+          ++lazyCount;
+          auto [ok, lerr] = compileLazyFunction(prov, id);
+          ASSERT_TRUE(ok) << lerr.str();
+          EXPECT_FALSE(bm.getFunction(id).isLazy());
+        }
+      }
+      EXPECT_GE(lazyCount, 3u);
+      EXPECT_EQ(getDirectBatchStatsForTest().fallbackReservations, 0u);
+    }
+  }
 }
 
 } // namespace

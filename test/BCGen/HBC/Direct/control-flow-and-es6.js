@@ -626,17 +626,46 @@ function testSwitchRegressions() {
       default: return "other";
     }
   }
+  function sloppySwitchDiscrChain() {
+    var f = 7;
+    switch (f) {
+      case 7:
+        function f() {}
+        return "hit:" + typeof f;
+    }
+    return "miss";
+  }
+  function sloppySwitchDiscrUIntTable() {
+    var f = 7;
+    switch (f) {
+      case 0: return "0";
+      case 1: return "1";
+      case 2: return "2";
+      case 3: return "3";
+      case 4: return "4";
+      case 5: return "5";
+      case 6: return "6";
+      case 7:
+        function f() {}
+        return "hit7:" + typeof f;
+      case 8: return "8";
+      case 9: return "9";
+    }
+    return "miss";
+  }
   return (
     nonConstSwitch(99, 5) + ":" +
     nonConstSwitch(5, 5) + ":" +
     mixedTypeSwitch(true) + ":" +
     maxUintSwitch(4294967294) + ":" +
     maxUintSwitch(4294967295) + ":" +
-    maxUintSwitch(0)
+    maxUintSwitch(0) + ":" +
+    sloppySwitchDiscrChain() + ":" +
+    sloppySwitchDiscrUIntTable()
   );
 }
 print("switchReg:", testSwitchRegressions());
-// CHKOUT: switchReg: def-nonconst:dyn:def-mixed:94:95:other
+// CHKOUT: switchReg: def-nonconst:dyn:def-mixed:94:95:other:hit:function:hit7:function
 
 // 20. Named FunctionExpression in for-of LHS default and for update header
 //     preserving per-iteration self-reference identity.

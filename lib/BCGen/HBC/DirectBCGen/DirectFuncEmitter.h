@@ -106,6 +106,15 @@ enum class DirectFuncKind : uint8_t {
   StaticBlock,
 };
 
+/// Orthogonal role for generator and async outer/inner function pairs (source
+/// AST functions always keep `DirectFuncKind::Regular`).
+enum class DirectGenRole : uint8_t {
+  None,
+  GeneratorOuter,
+  AsyncOuter,
+  GeneratorInner,
+};
+
 /// Worklist item describing a function queued for DirectBCGen emission within
 /// the current compilation batch.
 struct DirectPendingFunc {
@@ -114,6 +123,10 @@ struct DirectPendingFunc {
 
   /// Function emission kind (regular AST function or synthetic class helper).
   DirectFuncKind kind{DirectFuncKind::Regular};
+
+  /// Generator/async outer or inner role (DirectGenRole::None for regular
+  /// non-generator, non-async functions and synthetic class helpers).
+  DirectGenRole genRole{DirectGenRole::None};
 
   /// AST node for a regular function (ProgramNode, FunctionDeclarationNode,
   /// FunctionExpressionNode, or ArrowFunctionExpressionNode; nullptr for
@@ -271,6 +284,20 @@ struct DirectLabel {
   /// Offsets of forward jump instructions whose Addr32 operand at instLoc + 1
   /// must be patched when this label is bound.
   llvh::SmallVector<uint32_t, 2> patchList{};
+
+  /// Active debugger scope/environment at the point this label was bound
+  /// (used by routed `continue` AsyncBreakCheck trampolines to preserve the
+  /// exact loop scope at `continueTarget`).
+  sema::LexicalScope *boundLexScope{nullptr};
+  DirectScopeID boundDirectScopeID{kInvalidDirectScopeID};
+  uint32_t boundEnvReg{UINT32_MAX};
+
+  DirectLabel() = default;
+  DirectLabel(DirectLabel &&) = default;
+  DirectLabel &operator=(DirectLabel &&) = default;
+  DirectLabel(const DirectLabel &) = delete;
+  DirectLabel &operator=(const DirectLabel &) = delete;
+  LLVM_ATTRIBUTE_NOINLINE ~DirectLabel();
 };
 
 /// Result of emitting an expression in DirectFuncEmitter.
@@ -633,12 +660,25 @@ class DirectFuncEmitter {
   /// Sentinel destination register meaning the caller has no preference.
   static constexpr uint32_t kNoReg = kInvalidReg;
 
+  /// Immutable layout shared between a generator/async outer function and its
+  /// synchronous inner state-machine function (defined below).
+  struct GeneratorLayout;
+
   /// Construct an emitter for one pending function worklist item.
   DirectFuncEmitter(
       DirectModuleContext &modCtx,
-      const DirectPendingFunc &pending);
+      const DirectPendingFunc &pending,
+      const GeneratorLayout *genLayout = nullptr,
+      DirectBatchTransaction::StagedFunctionDebugData *deferredDebugData =
+          nullptr);
 
   ~DirectFuncEmitter();
+
+  /// \return maximum simultaneous spill slots needed across all suspension
+  /// points in a GeneratorInner function (0 for non-inner functions).
+  uint32_t getMaxSpillSlots() const {
+    return maxSpillSlots_;
+  }
 
   /// Emit bytecode for this function (retrying in wide mode if body registers
   /// exceed 256) and return the resulting BytecodeFunction, or nullptr on
@@ -776,36 +816,80 @@ class DirectFuncEmitter {
     ForInOfEnv,
   };
 
-  /// Pre-computed per-iteration environment layout for a capturing ES6 loop.
+  /// Pre-computed per-iteration environment layout and per-attempt register
+  /// assignments for a capturing ES6 loop (immutable pre-pass fields stay
+  /// intact across wide-mode retries and outer/inner swaps; per-attempt
+  /// register fields are overwritten in assignFixedRegisters()).
   struct LoopEnvInfo {
     LoopEnvKind kind{LoopEnvKind::None};
     DirectScopeID iterScopeID{kInvalidDirectScopeID};
     uint32_t iterEnvDepth{0};
     uint32_t iterEnvSize{0};
-    uint32_t envReg{kInvalidReg};
 
     /// Distinct outer header physical environment for ForBodyEnv under
-    /// DebugInfoSetting::ALL so pausing in the `for (let)` header vs. body
-    /// carries distinct DirectScopeIDs and inspects header bindings live.
+    /// DebugInfoSetting::ALL or inside generators so pausing in the `for (let)`
+    /// header vs. body carries distinct DirectScopeIDs and never leaves header
+    /// bindings in unspilled LocalRegs.
     DirectScopeID outerScopeID{kInvalidDirectScopeID};
     uint32_t outerEnvDepth{0};
     uint32_t outerEnvSize{0};
-    uint32_t outerEnvReg{kInvalidReg};
 
     /// Outer <-> inner variable copy mapping for body-only capturing `for`
-    /// loops.
+    /// loops (initialOuterStorage is EnvSlot when outerScopeID is valid, or
+    /// default LocalReg resolved per-attempt into forVarOuterStorage).
     struct ForVarCopy {
       const sema::Decl *decl{nullptr};
-      DeclStorage outerStorage{};
+      DeclStorage initialOuterStorage{};
       DeclStorage innerStorage{};
     };
     llvh::SmallVector<ForVarCopy, 4> forVarCopies{};
 
-    /// Loop-carried temp registers for header-capturing `for` loops.
-    llvh::SmallVector<std::pair<const sema::Decl *, uint32_t>, 4>
-        scopedCarryRegs{};
+    /// Header declarations carried between iterations of ForScopedEnv loops.
+    llvh::SmallVector<const sema::Decl *, 4> scopedCarryDecls{};
+
+    /// Per-attempt mutable register assignments (reset in
+    /// assignFixedRegisters() on every attempt).
+    uint32_t envReg{kInvalidReg};
+    uint32_t outerEnvReg{kInvalidReg};
     uint32_t scopedFirstReg{kInvalidReg};
+    /// Parallel to forVarCopies (resolved EnvSlot or per-attempt LocalReg).
+    llvh::SmallVector<DeclStorage, 4> forVarOuterStorage{};
+    /// Parallel to scopedCarryDecls.
+    llvh::SmallVector<uint32_t, 4> scopedCarryRegs{};
   };
+
+  /// Private `(finKind, finVal)` completion slots in `genEnv` for one
+  /// cleanup-bearing construct (`try/finally`, `for-of`, `for-await-of`,
+  /// `ArrayPattern`).
+  struct CleanupSlotPair {
+    uint32_t finKindSlot{UINT32_MAX};
+    uint32_t finValSlot{UINT32_MAX};
+  };
+
+  /// Canonical scope/environment snapshot captured at `enterTry` for a
+  /// single-body generator cleanup handler.
+  struct CleanupEntryState {
+    sema::LexicalScope *lexScope{nullptr};
+    DirectScopeID directScopeID{kInvalidDirectScopeID};
+    uint32_t envReg{kInvalidReg};
+    uint32_t envDepth{0};
+    size_t envStackSize{0};
+  };
+
+  /// Function-wide transfer target registered for a `break`/`continue` crossing
+  /// a generator cleanup handler, keyed by `packTransferKey(labelIndex,
+  /// isContinue)`.
+  struct TransferTargetEntry {
+    uint64_t key{0};
+    offset_t resolvedOffset{DirectLabel::kUnbound};
+  };
+
+  /// Pack `(labelIndex, isContinue)` into a uint64_t DenseMap key (llvh has no
+  /// `DenseMapInfo<bool>` specialization).
+  static uint64_t packTransferKey(uint32_t labelIndex, bool isContinue) {
+    return (static_cast<uint64_t>(labelIndex) << 1) |
+        static_cast<uint64_t>(isContinue ? 1 : 0);
+  }
 
   /// Control flow change kind when unwinding SurroundingTry finalizers.
   enum class ControlFlowChange : uint8_t { Break, Continue };
@@ -827,6 +911,27 @@ class DirectFuncEmitter {
     std::function<void(ControlFlowChange, DirectLabel *)> genFinalizer{};
     TdzStateMap catchTdzState{};
     bool hasCatchTdzEntry{false};
+    /// True for synthetic outer generator catch (`genOuterTry_`) whose handler
+    /// only marks `$state = Completed` and rethrows without reading user TDZ
+    /// bindings (avoids Theta(N^2) TDZ merging across top-level `let`s).
+    bool skipCatchTdzMerge{false};
+
+    /// Generator unified cleanup state machine fields (unused when
+    /// `!isGeneratorInner()`).
+    uint32_t cleanupDepth{0};
+    SurroundingTry *parentCleanup{nullptr};
+    SurroundingTry *nearestCleanup{nullptr};
+    DirectLabel *genReturnTarget{nullptr};
+    uint32_t finKindSlot{UINT32_MAX};
+    uint32_t finValSlot{UINT32_MAX};
+    DirectLabel *finBodyLabel{nullptr};
+    DirectLabel *genReturnLabel{nullptr};
+    CleanupEntryState savedEntryState{};
+    TdzStateMap finEntryTdz{};
+    bool hasFinEntryTdz{false};
+
+    LLVM_ATTRIBUTE_NOINLINE SurroundingTry();
+    LLVM_ATTRIBUTE_NOINLINE ~SurroundingTry();
   };
 
   /// Unsorted exception handler record tagged with nesting depth and insertion
@@ -844,6 +949,9 @@ class DirectFuncEmitter {
     DirectLabel *breakTarget{nullptr};
     DirectLabel *continueTarget{nullptr};
     SurroundingTry *surroundingTry{nullptr};
+    uint32_t labelIndex{UINT32_MAX};
+    uint32_t breakCleanupDepth{0};
+    uint32_t continueCleanupDepth{0};
   };
 
   /// RAII guard registering a break/continue entry in \c labels_ and restoring
@@ -860,7 +968,8 @@ class DirectFuncEmitter {
         DirectFuncEmitter &emitter,
         ESTree::LabelDecorationBase *node,
         DirectLabel *breakTarget,
-        DirectLabel *continueTarget);
+        DirectLabel *continueTarget,
+        bool isClosingLoop = false);
     ScopedLabel(const ScopedLabel &) = delete;
     ScopedLabel &operator=(const ScopedLabel &) = delete;
     ~ScopedLabel();
@@ -943,6 +1052,9 @@ class DirectFuncEmitter {
 
   uint32_t funcID_;
   DirectFuncKind funcKind_;
+  DirectGenRole genRole_;
+  const GeneratorLayout *genLayout_{nullptr};
+  DirectBatchTransaction::StagedFunctionDebugData *deferredDebugData_{nullptr};
   ESTree::FunctionLikeNode *funcNode_;
   ESTree::Node *parentNode_;
   SMRange overrideSourceRange_;
@@ -1008,8 +1120,8 @@ class DirectFuncEmitter {
   llvh::DenseMap<const sema::Decl *, DirectPrivateSlotInfo>
       outerPrivateCache_{};
 
-  /// Per-iteration environment layouts for capturing ES6 loops in this
-  /// function.
+  /// Per-iteration environment descriptors (immutable across retries) and
+  /// per-attempt mutable register assignments for capturing ES6 loops.
   llvh::DenseMap<const ESTree::Node *, LoopEnvInfo> loopEnvInfo_{};
 
   /// Pre-passed hidden homeObject EnvSlotRef for ObjectExpressionNodes with
@@ -1092,6 +1204,25 @@ class DirectFuncEmitter {
   /// Tracks immutable prologue-cached registers in debug builds so any
   /// accidental write or freeTemp asserts immediately.
   llvh::DenseSet<uint32_t> prologueRegs_{};
+
+  /// Tracks which virtual registers have been written on the current attempt
+  /// inside `GeneratorInner` so `emitYieldPoint` asserts immediately if any
+  /// unwritten register would be spilled (preventing JIT syncToFrame asserts).
+  llvh::DenseSet<uint32_t> debugWrittenRegs_{};
+
+  void markRegWritten(uint32_t reg) {
+    if (isGeneratorInner() && reg != kInvalidReg) {
+      debugWrittenRegs_.insert(reg);
+    }
+  }
+  void clearRegWritten(uint32_t reg) {
+    if (isGeneratorInner() && reg != kInvalidReg) {
+      debugWrittenRegs_.erase(reg);
+    }
+  }
+#else
+  void markRegWritten(uint32_t) {}
+  void clearRegWritten(uint32_t) {}
 #endif
 
   /// Active materialized environment state.
@@ -1155,6 +1286,369 @@ class DirectFuncEmitter {
   /// Diagnostics staged during the current emission attempt (cleared in
   /// resetForAttempt() and flushed once after the winning attempt finishes).
   llvh::SmallVector<StagedDiag, 0> stagedDiags_{};
+
+  /// Cached `{shapeIdx, valOff}` literal-buffer pairs for `{value: undefined,
+  /// done: false}` ([0]) and `{value: undefined, done: true}` ([1]), cleared on
+  /// every attempt reset so wide-mode retries never reuse truncated buffers.
+  struct IterResultShapeCache {
+    bool valid{false};
+    uint32_t shapeIdx{0};
+    uint32_t valOff{0};
+  };
+
+  /// Per-attempt state allocated ONLY for `GeneratorInner` functions so regular
+  /// functions pay zero constructor/destructor/reset overhead for generator
+  /// containers.
+  struct GenState {
+    IterResultShapeCache iterResultShapes[2]{};
+    llvh::SmallVector<uint32_t, 16> liveTempRegs{};
+    llvh::SmallVector<uint32_t, 8> activeFixedRegs{};
+    llvh::SmallVector<DirectLabel, 8> genResumeLabels{};
+    llvh::SmallVector<TransferTargetEntry, 4> transferTargets{};
+    DirectLabel *genTransferDispatchLabel{nullptr};
+    size_t cleanupCursor{0};
+  };
+
+  /// Generator/async state-machine scalars (reset per attempt in
+  /// resetForAttempt()).
+  uint32_t actionReg_{kInvalidReg};
+  uint32_t valueReg_{kInvalidReg};
+  uint32_t genScratchReg_{kInvalidReg};
+  uint32_t maxSpillSlots_{0};
+  uint32_t finalGenEnvSize_{0};
+  uint32_t innerFuncID_{0};
+  std::unique_ptr<GenState> gen_{};
+  bool inSyntheticGenCode_{false};
+
+  /// Resume dispatch behavior after a generator suspension point reloads its
+  /// spilled live registers.
+  enum class YieldResumeMode : uint8_t {
+    /// Standard `yield` / `await` dispatch (`Throw` -> rethrow, `Return` ->
+    /// `$handoffVal` + `genReturnTarget`, `Next` -> copy `valueReg_` to dst).
+    Standard,
+    /// Raw action dispatch for `yield*` (bypasses standard dispatch and falls
+    /// through with `actionReg_` and `valueReg_` live).
+    RawAction,
+  };
+
+  /// Out-of-line generator live-register tracking helpers (called only when
+  /// `gen_ != nullptr`, keeping non-generator call sites to a single null
+  /// check).
+  LLVM_ATTRIBUTE_NOINLINE void pushLiveTempReg(uint32_t reg);
+  LLVM_ATTRIBUTE_NOINLINE void popLiveTempReg(uint32_t reg);
+  LLVM_ATTRIBUTE_NOINLINE void pushActiveFixedReg(uint32_t reg);
+  LLVM_ATTRIBUTE_NOINLINE void popActiveFixedReg(uint32_t reg);
+  LLVM_ATTRIBUTE_NOINLINE bool excludeRegFromSpill(uint32_t reg);
+  LLVM_ATTRIBUTE_NOINLINE void restoreRegToSpill(uint32_t reg);
+  LLVM_ATTRIBUTE_NOINLINE void resolveGenTransferLabel(uint32_t idx);
+  LLVM_ATTRIBUTE_NOINLINE void resetGenState();
+
+  /// RAII guard pushing/popping a capturing-loop fixed register on
+  /// `gen_->activeFixedRegs` while inside `GeneratorInner` so suspension points
+  /// spill and reload it across `yield`/`await`.
+  class ScopedActiveFixedReg {
+    DirectFuncEmitter &emitter_;
+    uint32_t reg_{kInvalidReg};
+
+   public:
+    ScopedActiveFixedReg(DirectFuncEmitter &emitter, uint32_t reg)
+        : emitter_(emitter), reg_(reg) {
+      if (LLVM_UNLIKELY(emitter_.gen_ && reg_ != kInvalidReg)) {
+        emitter_.pushActiveFixedReg(reg_);
+      }
+    }
+    ScopedActiveFixedReg(const ScopedActiveFixedReg &) = delete;
+    ScopedActiveFixedReg &operator=(const ScopedActiveFixedReg &) = delete;
+    ~ScopedActiveFixedReg() {
+      if (LLVM_UNLIKELY(emitter_.gen_ && reg_ != kInvalidReg)) {
+        emitter_.popActiveFixedReg(reg_);
+      }
+    }
+  };
+
+  /// RAII guard temporarily removing a not-yet-written destination temp from
+  /// `gen_->liveTempRegs` across subexpression evaluation inside
+  /// `GeneratorInner` so a nested `yield`/`await` never spills an unwritten or
+  /// dead result reg.
+  class ScopedExcludeFromSpill {
+    DirectFuncEmitter &emitter_;
+    uint32_t reg_{kInvalidReg};
+    bool removed_{false};
+
+   public:
+    ScopedExcludeFromSpill(DirectFuncEmitter &emitter, uint32_t reg)
+        : emitter_(emitter), reg_(reg) {
+      if (LLVM_UNLIKELY(emitter_.gen_ && reg_ != kInvalidReg)) {
+        removed_ = emitter_.excludeRegFromSpill(reg_);
+      }
+    }
+    ScopedExcludeFromSpill(const ScopedExcludeFromSpill &) = delete;
+    ScopedExcludeFromSpill &operator=(const ScopedExcludeFromSpill &) = delete;
+    ~ScopedExcludeFromSpill() {
+      if (LLVM_UNLIKELY(removed_)) {
+        emitter_.restoreRegToSpill(reg_);
+      }
+    }
+  };
+
+  /// RAII guard suppressing user debug locations (`line=0` gaps, no
+  /// `getFuncSourceRange().Start` fallback, `hasRootEnvPublished_ = false`)
+  /// across synthetic entry dispatch, resume-reload loops, and post-body cold
+  /// blocks inside `GeneratorInner`.
+  class ScopedSyntheticGenCode {
+    DirectFuncEmitter &emitter_;
+    bool savedSynthetic_;
+    SMLoc savedLoc_;
+    bool savedRootPublished_;
+
+   public:
+    explicit ScopedSyntheticGenCode(DirectFuncEmitter &emitter)
+        : emitter_(emitter),
+          savedSynthetic_(emitter.inSyntheticGenCode_),
+          savedLoc_(emitter.curLoc_),
+          savedRootPublished_(emitter.hasRootEnvPublished_) {
+      emitter_.inSyntheticGenCode_ = true;
+      emitter_.curLoc_ = SMLoc{};
+      emitter_.hasRootEnvPublished_ = false;
+    }
+    ScopedSyntheticGenCode(const ScopedSyntheticGenCode &) = delete;
+    ScopedSyntheticGenCode &operator=(const ScopedSyntheticGenCode &) = delete;
+    ~ScopedSyntheticGenCode() {
+      emitter_.inSyntheticGenCode_ = savedSynthetic_;
+      emitter_.curLoc_ = savedLoc_;
+      emitter_.hasRootEnvPublished_ = savedRootPublished_;
+    }
+  };
+
+  /// RAII guard emitting an explicit nonzero source location
+  /// (`getFuncSourceRange().Start`), coherent root `DebugScopingInfo`, and
+  /// `statement = 0` at a specific synthetic instruction (`L_dispatch`'s
+  /// `AsyncBreakCheck`, no-suspension `L_case0` `AsyncBreakCheck`, and cold-
+  /// block `Throw`s) so async interrupts and `pauseOnThrow uncaught` inspect
+  /// root bindings while ordinary stepping (`statement == 0`) skips them.
+  class ScopedSyntheticExplicitDebug {
+    DirectFuncEmitter &emitter_;
+    bool savedSynthetic_;
+    SMLoc savedLoc_;
+    uint32_t savedEnvReg_;
+    sema::LexicalScope *savedLexScope_;
+    DirectScopeID savedDirectScopeID_;
+    bool savedRootPublished_;
+    uint32_t savedStmt_;
+
+   public:
+    explicit ScopedSyntheticExplicitDebug(DirectFuncEmitter &emitter)
+        : emitter_(emitter),
+          savedSynthetic_(emitter.inSyntheticGenCode_),
+          savedLoc_(emitter.curLoc_),
+          savedEnvReg_(emitter.curEnvReg_),
+          savedLexScope_(emitter.curLexScope_),
+          savedDirectScopeID_(emitter.curDirectScopeID_),
+          savedRootPublished_(emitter.hasRootEnvPublished_),
+          savedStmt_(emitter.statementCount_) {
+      emitter_.inSyntheticGenCode_ = false;
+      emitter_.curLoc_ = emitter_.getFuncSourceRange().Start;
+      emitter_.curEnvReg_ = emitter_.rootEnvReg_;
+      emitter_.curLexScope_ = emitter_.semInfo_->getFunctionBodyScope();
+      emitter_.curDirectScopeID_ = emitter_.rootDirectScopeID_;
+      emitter_.hasRootEnvPublished_ = true;
+      emitter_.statementCount_ = 0;
+    }
+    ScopedSyntheticExplicitDebug(const ScopedSyntheticExplicitDebug &) = delete;
+    ScopedSyntheticExplicitDebug &operator=(
+        const ScopedSyntheticExplicitDebug &) = delete;
+    ~ScopedSyntheticExplicitDebug() {
+      emitter_.inSyntheticGenCode_ = savedSynthetic_;
+      emitter_.curLoc_ = savedLoc_;
+      emitter_.curEnvReg_ = savedEnvReg_;
+      emitter_.curLexScope_ = savedLexScope_;
+      emitter_.curDirectScopeID_ = savedDirectScopeID_;
+      emitter_.hasRootEnvPublished_ = savedRootPublished_;
+      emitter_.statementCount_ = savedStmt_;
+    }
+  };
+
+  /// Role predicate helpers for generator/async emission.
+  bool isGeneratorOuter() const {
+    return genRole_ == DirectGenRole::GeneratorOuter;
+  }
+  bool isAsyncOuter() const {
+    return genRole_ == DirectGenRole::AsyncOuter;
+  }
+  bool isAnyGeneratorOuter() const {
+    return isGeneratorOuter() || isAsyncOuter();
+  }
+  bool isGeneratorInner() const {
+    return genRole_ == DirectGenRole::GeneratorInner;
+  }
+  bool isFromAsyncFunction() const {
+    return funcNode_ && ESTree::isAsync(funcNode_);
+  }
+
+  /// \return true iff \p decl (`Special::Arguments`) must be loaded from
+  /// `curCapturedState_.argumentsSlot` rather than local `argsReg_`.
+  bool useCapturedArguments(const sema::Decl *decl) const {
+    return curCapturedState_.argumentsSlot.isValid() &&
+        (isArrowLike_ || isGeneratorInner() || !decl->scope ||
+         decl->scope->parentFunction != semInfo_);
+  }
+
+  /// Synthesize a DirectBCGen anonymous inner function name (`?anon_0_<base>`),
+  /// matching ESTreeIRGen's naming convention expected by debugger tests.
+  Identifier makeDirectAnonName(llvh::StringRef base);
+
+  /// Build the immutable GeneratorLayout once for a GeneratorOuter/AsyncOuter
+  /// function (returns false and reports directly to SourceErrorManager on slot
+  /// overflow > 65536).
+  LLVM_ATTRIBUTE_NOINLINE bool buildGeneratorLayout(GeneratorLayout &outLayout);
+
+  /// Prepare a GeneratorOuter/AsyncOuter function: build `GeneratorLayout`,
+  /// synchronously compile `GeneratorInner` (swapping prepass maps in and back
+  /// out with zero copies), and finalize `genEnv` size.
+  LLVM_ATTRIBUTE_NOINLINE bool prepareGeneratorOuter(
+      std::unique_ptr<GeneratorLayout> &ownedGenLayout,
+      std::unique_ptr<DirectBatchTransaction::StagedFunctionDebugData>
+          &innerDebugData);
+
+  /// Swap prepass-derived maps between outer and inner emitters so inner reuses
+  /// them with zero DenseMap copies.
+  LLVM_ATTRIBUTE_NOINLINE void swapPrepassState(DirectFuncEmitter &other);
+
+  /// Emit the outer wrapper body for a sync `function*` (`GeneratorOuter`) or
+  /// `async function` / `async () =>` (`AsyncOuter`).
+  LLVM_ATTRIBUTE_NOINLINE void emitGeneratorOrAsyncOuterBody();
+
+  /// Shared compact bytecode-emission helpers for generator state machines
+  /// (marked NOINLINE so -O3 does not duplicate cold emitter glue across every
+  /// state-machine branch).
+  LLVM_ATTRIBUTE_NOINLINE void
+  emitJmpOnConstNum(bool equal, DirectLabel &target, uint32_t reg, double num);
+  LLVM_ATTRIBUTE_NOINLINE void emitStoreConstNumToGenEnv(
+      uint32_t slot,
+      double num);
+  LLVM_ATTRIBUTE_NOINLINE void emitStoreUndefToGenEnv(uint32_t slot);
+  LLVM_ATTRIBUTE_NOINLINE void emitColdThrow(uint32_t reg);
+  LLVM_ATTRIBUTE_NOINLINE void emitColdAsyncBreakCheck();
+  LLVM_ATTRIBUTE_NOINLINE void
+  emitGetMethod(uint32_t dstReg, uint32_t objReg, llvh::StringRef propName);
+  LLVM_ATTRIBUTE_NOINLINE void emitCallBuiltin1(
+      uint32_t dstReg,
+      BuiltinMethod::Enum builtin,
+      uint32_t argReg);
+  LLVM_ATTRIBUTE_NOINLINE void
+  emitJumpIfPropTrue(uint32_t objReg, uint32_t propId, DirectLabel &target);
+  LLVM_ATTRIBUTE_NOINLINE void emitGenLoopCloseCleanup(
+      SurroundingTry &tryObj,
+      DirectLabel &exitLabel,
+      uint32_t iterReg,
+      bool isAsync,
+      bool needsOverloadYield,
+      bool guardUndefined = false);
+
+  /// Shared helpers for `for-in` / `for-of` / `for-await-of` per-iteration
+  /// environment entry/exit and LHS destructuring store (also prevents -O3
+  /// from jump-threading and duplicating loop bodies across `if (envDesc)`).
+  LLVM_ATTRIBUTE_NOINLINE void enterForInOfIterEnv(
+      const LoopEnvInfo *envDesc,
+      sema::LexicalScope *loopScope,
+      bool emitDecls);
+  LLVM_ATTRIBUTE_NOINLINE void leaveForInOfIterEnv(
+      const LoopEnvInfo *envDesc,
+      sema::LexicalScope *prevScope);
+  LLVM_ATTRIBUTE_NOINLINE void emitForInOfLhsStore(
+      ESTree::Node *left,
+      uint32_t valReg);
+
+  /// Emit the inner state-machine body (`GeneratorInner`) for both sync
+  /// generators and async functions.
+  void emitGeneratorInnerBody();
+
+  /// Emit async formal-parameter initialization inside `GeneratorInner` from
+  /// `$rawParam[]` / `$rawRest` stored in `genEnv` by `AsyncOuter`.
+  void emitAsyncInnerParameters();
+
+  /// Emit a generator return (`$handoffVal = resReg; Jmp *genReturnTarget`).
+  void emitGenReturn(uint32_t resReg);
+
+  /// Register or look up a generator transfer target for `(labelIndex,
+  /// isContinue)` and emit the jump into `innermostCleanup->finBodyLabel`
+  /// (or a direct jump if no cleanup is crossed).
+  void emitGenTransfer(
+      const GotoLabel &label,
+      bool isContinue,
+      DirectLabel &directTarget);
+
+  /// Enter a unified single-body cleanup SurroundingTry inside GeneratorInner.
+  void enterGenCleanupTry(
+      SurroundingTry &tryObj,
+      const ESTree::Node *astNode,
+      DirectLabel &finBodyLabel,
+      DirectLabel &genReturnLabel);
+
+  /// Merge current TDZ state into `tryObj.finEntryTdz` (preserving exact state
+  /// on first predecessor instead of degrading to MaybeInit).
+  LLVM_ATTRIBUTE_NOINLINE void mergeFinEntryTdz(SurroundingTry &tryObj);
+
+  /// Emit `catchLabel` and `genReturnLabel` predecessors for a generator
+  /// cleanup try, bind `finBodyLabel`, and restore canonical CleanupEntryState.
+  void beginCleanupBody(SurroundingTry &tryObj);
+
+  /// Emit constant-size completion exit dispatch after a generator cleanup body
+  /// (`Normal` -> `afterTry`, `Throw` -> rethrow, `Return` -> outer
+  /// `genReturnTarget`, `Jump` -> parent cleanup or `L_transferDispatch`).
+  void emitCleanupExitDispatch(SurroundingTry &tryObj, DirectLabel &afterTry);
+
+  /// Emit a suspension + reload point for `yield`, `yield*`, or `await`.
+  ExprVal emitYieldPoint(
+      uint32_t yieldValReg,
+      bool yieldValOwnedTemp,
+      bool isDelegated,
+      YieldResumeMode mode,
+      uint32_t dstReg = kNoReg);
+
+  /// Emit a YieldExpressionNode (both plain `yield` and delegating `yield*`).
+  ExprVal genYieldExpr(ESTree::YieldExpressionNode *yieldNode, uint32_t dstReg);
+
+  /// Emit a delegating `yield* expr` (ES2023 §15.5.5) with one shared
+  /// suspension point using `YieldResumeMode::RawAction`.
+  ExprVal genYieldStarExpr(
+      ESTree::YieldExpressionNode *yieldNode,
+      uint32_t dstReg);
+
+  /// Emit an AwaitExpressionNode.
+  ExprVal genAwaitExpr(ESTree::AwaitExpressionNode *awaitNode, uint32_t dstReg);
+
+  /// Emit an `await` suspension (wrapping via
+  /// `HermesBuiltin_awaitAsyncGenerator` when `needsOverloadYield` is true
+  /// inside a transformed `async function*`).
+  ExprVal emitAwaitInternal(
+      uint32_t valReg,
+      bool valOwnedTemp,
+      bool needsOverloadYield,
+      uint32_t dstReg = kNoReg);
+
+  /// Close a synchronous iterator via `HermesBuiltin_getMethod(iter, "return")`
+  /// (used by `yield*` when `.throw` is absent).
+  void emitIteratorCloseSlow(uint32_t iterReg);
+
+  /// Close an async iterator via `HermesBuiltin_getMethod(iter, "return")` +
+  /// `emitAwaitInternal` (skipping call and extra await when absent).
+  void emitAsyncIteratorCloseSlow(
+      uint32_t iterReg,
+      bool ignoreInnerException,
+      bool needsOverloadYield);
+
+  /// Emit a `for await (lhs of rhs)` statement inside `GeneratorInner`.
+  void genAsyncForOfStatement(ESTree::ForOfStatementNode *loop);
+
+  /// Emit `HermesBuiltin_ensureObject(valReg, errorMsg)` into a separate
+  /// discard temp so `valReg` remains intact.
+  void emitEnsureObject(uint32_t valReg, llvh::StringRef errorMsg);
+
+  /// Emit `{value: valReg, done}` into `dstReg` (`dstReg != valReg`) using
+  /// `appendObjectLiteralBuffer` + `NewObjectWithBuffer[Long]` +
+  /// `PutOwnBySlotIdx(dstReg, valReg, 0)`.
+  void emitMakeIterResult(uint32_t dstReg, uint32_t valReg, bool done);
 
   // === Pre-pass, retry, prologue, epilogue, and finalization ===
 
@@ -1594,6 +2088,21 @@ class DirectFuncEmitter {
   void emitCreateClosureLongIndex(uint32_t dst, uint32_t env, uint32_t funcID) {
     emitOut1In1Imm(
         packOpSpec(CreateClosureLongIndexOp, kDbgNone, 4), dst, env, funcID);
+  }
+  void emitCreateGenerator(uint32_t dst, uint32_t envReg, uint32_t funcID) {
+    if (funcID <= UINT16_MAX) {
+      emitOut1In1Imm(
+          packOpSpec(CreateGeneratorOp, kDbgThrowForce, 2),
+          dst,
+          envReg,
+          funcID);
+    } else {
+      emitOut1In1Imm(
+          packOpSpec(CreateGeneratorLongIndexOp, kDbgThrowForce, 4),
+          dst,
+          envReg,
+          funcID);
+    }
   }
   void emitCreateBaseClass(
       uint32_t clsOut,
@@ -2316,6 +2825,11 @@ class DirectFuncEmitter {
   /// Emit JmpTypeOfIs to \p target.
   void emitJmpTypeOfIsTo(DirectLabel &target, uint32_t reg, uint16_t typesRaw);
 
+  /// Emit JStrictEqual / JStrictEqualLong to \p target.
+  void emitJStrictEqualTo(DirectLabel &target, uint32_t r1, uint32_t r2) {
+    emitCondJmp2(JStrictEqualOp, JStrictEqualLongOp, target, r1, r2);
+  }
+
   /// Emit JStrictNotEqual / JStrictNotEqualLong to \p target.
   void emitJStrictNotEqualTo(DirectLabel &target, uint32_t r1, uint32_t r2) {
     emitCondJmp2(JStrictNotEqualOp, JStrictNotEqualLongOp, target, r1, r2);
@@ -2740,6 +3254,31 @@ class DirectFuncEmitter {
 
   /// Emit a ContinueStatementNode (unwinding SurroundingTry finalizers).
   void genContinueStatement(ESTree::ContinueStatementNode *cont);
+};
+
+/// Immutable layout shared between a generator/async outer function and its
+/// synchronous inner state-machine function (computed once before emitting
+/// `inner` and never mutated across wide-mode retries; prepass maps are
+/// swapped directly between outer and inner with zero copies).
+struct DirectFuncEmitter::GeneratorLayout {
+  DirectScopeID genScopeID{kInvalidDirectScopeID};
+  uint32_t genEnvDepth{0};
+  bool hasSuspensions{false};
+  TdzStateMap initialBodyTdz{};
+
+  /// Generator hidden slot indices in `genEnv` (all allocated past
+  /// `numVisibleSlots`).
+  uint32_t stateSlot{UINT32_MAX};
+  uint32_t resumeIdxSlot{UINT32_MAX};
+  uint32_t handoffValSlot{UINT32_MAX};
+  llvh::SmallVector<uint32_t, 4> rawParamSlots{};
+  uint32_t rawRestSlot{UINT32_MAX};
+  /// Pre-order list of `(astNode, CleanupSlotPair)` allocated by
+  /// buildGeneratorLayout().
+  llvh::SmallVector<std::pair<const ESTree::Node *, CleanupSlotPair>, 4>
+      cleanupSlots{};
+  uint32_t spillBaseSlot{0};
+  uint32_t fixedEnvSize{0};
 };
 
 } // namespace hbc

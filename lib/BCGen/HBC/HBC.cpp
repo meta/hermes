@@ -313,8 +313,7 @@ static void compileLazyFunctionWorker(void *argPtr) {
     // DirectBatchTransaction BEFORE generateLazyFunctionIR so template IDs,
     // created IR functions, string IDs, staged debug/source tables, and
     // rollback remain uniform across the entire module.
-    DirectBatchTransaction tx{};
-    tx.numFuncsBefore = bcModule->getNumFunctions();
+    DirectBatchTransaction tx = hbc::beginDirectBatchTransaction(*bcModule);
 
     ScopedTemplateObjectIDCounter templateIDCounter(*lazyModule, *bcModule);
     Function *func = hermes::generateLazyFunctionIR(
@@ -523,8 +522,7 @@ static void compileEvalWorker(void *argPtr) {
         provider->getBytecodeGenerationOptions();
     bcGenOpts.verifyIR = data->compileFlags.verifyIR;
 
-    if (program->getSemInfo()->hasDirectBCUnsupported ||
-        !hbc::isDirectBCFunctionSupported(program)) {
+    if (!hbc::isDirectBCFunctionSupported(program)) {
       // Standalone eval-root IR fallback: build a fresh evalMod owned by the
       // eval BCProviderFromSrc::compilationData_.M, bridge the enclosing Direct
       // scope chain directly inside evalMod (isSharedFallbackMod = false), and

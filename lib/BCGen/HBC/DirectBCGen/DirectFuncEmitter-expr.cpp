@@ -551,6 +551,12 @@ ExprVal DirectFuncEmitter::genExpr(
     case ESTree::NodeKind::ClassExpression:
       return genClassExpression(
           llvh::cast<ESTree::ClassExpressionNode>(node), dstReg, nameHint);
+    case ESTree::NodeKind::YieldExpression:
+      return genYieldExpr(
+          llvh::cast<ESTree::YieldExpressionNode>(node), dstReg);
+    case ESTree::NodeKind::AwaitExpression:
+      return genAwaitExpr(
+          llvh::cast<ESTree::AwaitExpressionNode>(node), dstReg);
     default:
       llvm_unreachable("Unsupported expression node in DirectBCGen");
   }
@@ -591,13 +597,15 @@ ExprVal DirectFuncEmitter::genThisExpr(uint32_t dstReg) {
                      : ExprVal::makeReg(dst, /* isTemp */ false);
   }
 
-  // Base class constructors, arrow functions, and arrow-shaped debugger evals
-  // load `this` directly from `thisSlot` (no ThrowIfEmpty required).
-  if (isArrowLike_ ||
+  // Base class constructors, arrow functions, generator/async inner functions,
+  // and arrow-shaped debugger evals load `this` directly from `thisSlot` (no
+  // ThrowIfEmpty required).
+  if (isArrowLike_ || isGeneratorInner() ||
       semInfo_->constructorKind == sema::FunctionInfo::ConstructorKind::Base) {
     assert(
         curCapturedState_.thisSlot.isValid() &&
-        "arrow function or base constructor must have thisSlot");
+        "arrow function, generator inner, or base constructor must have "
+        "thisSlot");
     bool envIsTemp = false;
     uint32_t envReg =
         loadEnvRegForDepth(curCapturedState_.thisSlot.envDepth, envIsTemp);
@@ -619,7 +627,7 @@ ExprVal DirectFuncEmitter::genThisExpr(uint32_t dstReg) {
 }
 
 void DirectFuncEmitter::emitLoadNewTarget(uint32_t dst) {
-  if (!isArrowLike_) {
+  if (!isArrowLike_ && !isGeneratorInner()) {
     emitGetNewTarget(dst);
   } else if (curCapturedState_.newTargetSlot.isValid()) {
     bool envIsTemp = false;
@@ -1276,10 +1284,14 @@ ExprVal DirectFuncEmitter::genLogicalExpr(
   const bool useTempRes = (dstReg == kNoReg || isUserLocalReg(dstReg));
   uint32_t resReg = useTempRes ? allocTemp() : dstReg;
 
-  ExprVal lhsVal = genExpr(log->_left, resReg);
-  if (lhsVal.kind != ExprVal::Kind::Reg || lhsVal.reg != resReg) {
-    emitMaterializeInto(lhsVal, resReg);
-    releaseVal(lhsVal);
+  const uint32_t operandDst = isGeneratorInner() ? kNoReg : resReg;
+  {
+    ScopedExcludeFromSpill excludeRes(*this, resReg);
+    ExprVal lhsVal = genExpr(log->_left, operandDst);
+    if (lhsVal.kind != ExprVal::Kind::Reg || lhsVal.reg != resReg) {
+      emitMaterializeInto(lhsVal, resReg);
+      releaseVal(lhsVal);
+    }
   }
 
   TdzStateMap preRhsTdz = curTdzState_;
@@ -1298,10 +1310,13 @@ ExprVal DirectFuncEmitter::genLogicalExpr(
     llvm_unreachable("Unknown logical operator");
   }
 
-  ExprVal rhsVal = genExpr(log->_right, resReg);
-  if (rhsVal.kind != ExprVal::Kind::Reg || rhsVal.reg != resReg) {
-    emitMaterializeInto(rhsVal, resReg);
-    releaseVal(rhsVal);
+  {
+    ScopedExcludeFromSpill excludeRes(*this, resReg);
+    ExprVal rhsVal = genExpr(log->_right, operandDst);
+    if (rhsVal.kind != ExprVal::Kind::Reg || rhsVal.reg != resReg) {
+      emitMaterializeInto(rhsVal, resReg);
+      releaseVal(rhsVal);
+    }
   }
 
   joinTdzState(curTdzState_, preRhsTdz);
@@ -1327,22 +1342,29 @@ ExprVal DirectFuncEmitter::genConditionalExpr(
 
   const bool useTempRes = (dstReg == kNoReg || isUserLocalReg(dstReg));
   uint32_t resReg = useTempRes ? allocTemp() : dstReg;
+  const uint32_t operandDst = isGeneratorInner() ? kNoReg : resReg;
 
   bindLabel(thenLabel);
-  ExprVal consVal = genExpr(cond->_consequent, resReg);
-  if (consVal.kind != ExprVal::Kind::Reg || consVal.reg != resReg) {
-    emitMaterializeInto(consVal, resReg);
-    releaseVal(consVal);
+  {
+    ScopedExcludeFromSpill excludeRes(*this, resReg);
+    ExprVal consVal = genExpr(cond->_consequent, operandDst);
+    if (consVal.kind != ExprVal::Kind::Reg || consVal.reg != resReg) {
+      emitMaterializeInto(consVal, resReg);
+      releaseVal(consVal);
+    }
   }
   TdzStateMap thenTdz = curTdzState_;
   emitJmpTo(endLabel);
 
   curTdzState_ = std::move(preBranchTdz);
   bindLabel(elseLabel);
-  ExprVal altVal = genExpr(cond->_alternate, resReg);
-  if (altVal.kind != ExprVal::Kind::Reg || altVal.reg != resReg) {
-    emitMaterializeInto(altVal, resReg);
-    releaseVal(altVal);
+  {
+    ScopedExcludeFromSpill excludeRes(*this, resReg);
+    ExprVal altVal = genExpr(cond->_alternate, operandDst);
+    if (altVal.kind != ExprVal::Kind::Reg || altVal.reg != resReg) {
+      emitMaterializeInto(altVal, resReg);
+      releaseVal(altVal);
+    }
   }
 
   joinTdzState(curTdzState_, thenTdz);
@@ -1417,10 +1439,7 @@ ExprVal DirectFuncEmitter::genMemberExpr(
   if (auto *objId = llvh::dyn_cast<ESTree::IdentifierNode>(mem->_object)) {
     const sema::Decl *decl = semCtx_.getExpressionDecl(objId);
     if (decl && decl->special == sema::Decl::Special::Arguments) {
-      const bool useCapturedArgs = curCapturedState_.argumentsSlot.isValid() &&
-          (isArrowLike_ || !decl->scope ||
-           decl->scope->parentFunction != semInfo_);
-      if (!useCapturedArgs) {
+      if (!useCapturedArguments(decl)) {
         assert(argsReg_ != kInvalidReg && "argsReg_ must be allocated");
         if (!mem->_computed) {
           auto *propId = llvh::cast<ESTree::IdentifierNode>(mem->_property);
@@ -1471,9 +1490,10 @@ ExprVal DirectFuncEmitter::genMemberExpr(
   }
 
   bool dstIsTemp = false;
-  uint32_t dst = chooseDst(dstReg, dstIsTemp);
+  uint32_t dst = kInvalidReg;
 
   if (!mem->_computed) {
+    dst = chooseDst(dstReg, dstIsTemp);
     auto *propId = llvh::cast<ESTree::IdentifierNode>(mem->_property);
     uint32_t propStrID = modCtx_.getOrAddIdentifierID(propId->_name);
     emitPropGetById(dst, objReg, propStrID, /* tryGet */ false);
@@ -1483,11 +1503,13 @@ ExprVal DirectFuncEmitter::genMemberExpr(
     if (tryEvalConstExpr(mem->_property, constProp) &&
         constProp.constKind == ExprVal::ConstKind::Number &&
         isUInt8Index(constProp.numVal, idx)) {
+      dst = chooseDst(dstReg, dstIsTemp);
       emitGetByIndex(dst, objReg, idx);
     } else {
       ExprVal propVal = genExpr(mem->_property);
       bool propIsTemp = false;
       uint32_t propReg = materializeToReg(propVal, propIsTemp);
+      dst = chooseDst(dstReg, dstIsTemp);
       emitGetByVal(dst, objReg, propReg);
       if (propIsTemp)
         freeTemp(propReg);
@@ -1520,21 +1542,24 @@ ExprVal DirectFuncEmitter::genOptionalMemberExpr(
   }
 
   ExprVal baseVal;
-  if (auto *ome =
-          llvh::dyn_cast<ESTree::OptionalMemberExpressionNode>(mem->_object)) {
-    baseVal = genOptionalMemberExpr(
-        ome,
-        shortCircuit,
-        /* isDelete */ false,
-        /* outBaseReg */ nullptr,
-        /* outBaseIsTemp */ nullptr,
-        kNoReg);
-  } else if (
-      auto *oce =
-          llvh::dyn_cast<ESTree::OptionalCallExpressionNode>(mem->_object)) {
-    baseVal = genOptionalCallExpr(oce, shortCircuit, kNoReg);
-  } else {
-    baseVal = genExpr(mem->_object);
+  {
+    ScopedExcludeFromSpill excludeOutBase(*this, outBaseTemp);
+    if (auto *ome = llvh::dyn_cast<ESTree::OptionalMemberExpressionNode>(
+            mem->_object)) {
+      baseVal = genOptionalMemberExpr(
+          ome,
+          shortCircuit,
+          /* isDelete */ false,
+          /* outBaseReg */ nullptr,
+          /* outBaseIsTemp */ nullptr,
+          kNoReg);
+    } else if (
+        auto *oce =
+            llvh::dyn_cast<ESTree::OptionalCallExpressionNode>(mem->_object)) {
+      baseVal = genOptionalCallExpr(oce, shortCircuit, kNoReg);
+    } else {
+      baseVal = genExpr(mem->_object);
+    }
   }
 
   if ((mem->_computed && laterMayClobber(baseVal, mem->_property)) ||
@@ -1558,50 +1583,55 @@ ExprVal DirectFuncEmitter::genOptionalMemberExpr(
       !isFirstOptional || dstReg == kNoReg || isUserLocalReg(dstReg);
   uint32_t resReg = useTempRes ? allocTemp() : dstReg;
 
-  if (isDelete) {
-    bool propIsTemp = false;
-    uint32_t propReg = kInvalidReg;
-    if (!mem->_computed) {
-      auto *propId = llvh::cast<ESTree::IdentifierNode>(mem->_property);
-      propReg = allocTemp();
-      propIsTemp = true;
-      emitLoadConstStringByID(propReg, modCtx_.getOrAddStringID(propId->_name));
-    } else {
-      ExprVal propVal = genExpr(mem->_property);
-      propReg = materializeToReg(propVal, propIsTemp);
-    }
-    emitDelByVal(resReg, baseReg, propReg, strictMode_ ? 1 : 0);
-    if (propIsTemp)
-      freeTemp(propReg);
-  } else if (!mem->_computed) {
-    if (auto *pn = llvh::dyn_cast<ESTree::PrivateNameNode>(mem->_property)) {
-      auto *pnId = llvh::cast<ESTree::IdentifierNode>(pn->_id);
-      const sema::Decl *decl = semCtx_.getExpressionDecl(pnId);
-      assert(decl && sema::Decl::isKindPrivateName(decl->kind));
-      ExprVal pv = emitPrivateLoad(baseReg, decl, resReg);
-      if (pv.kind != ExprVal::Kind::Reg || pv.reg != resReg) {
-        emitMaterializeInto(pv, resReg);
-        releaseVal(pv);
-      }
-    } else {
-      auto *propId = llvh::cast<ESTree::IdentifierNode>(mem->_property);
-      uint32_t propStrID = modCtx_.getOrAddIdentifierID(propId->_name);
-      emitPropGetById(resReg, baseReg, propStrID, /* tryGet */ false);
-    }
-  } else {
-    ExprVal constProp;
-    uint8_t idx = 0;
-    if (tryEvalConstExpr(mem->_property, constProp) &&
-        constProp.constKind == ExprVal::ConstKind::Number &&
-        isUInt8Index(constProp.numVal, idx)) {
-      emitGetByIndex(resReg, baseReg, idx);
-    } else {
-      ExprVal propVal = genExpr(mem->_property);
+  {
+    ScopedExcludeFromSpill excludeRes(*this, resReg);
+    ScopedExcludeFromSpill excludeOutBase(*this, outBaseTemp);
+    if (isDelete) {
       bool propIsTemp = false;
-      uint32_t propReg = materializeToReg(propVal, propIsTemp);
-      emitGetByVal(resReg, baseReg, propReg);
+      uint32_t propReg = kInvalidReg;
+      if (!mem->_computed) {
+        auto *propId = llvh::cast<ESTree::IdentifierNode>(mem->_property);
+        propReg = allocTemp();
+        propIsTemp = true;
+        emitLoadConstStringByID(
+            propReg, modCtx_.getOrAddStringID(propId->_name));
+      } else {
+        ExprVal propVal = genExpr(mem->_property);
+        propReg = materializeToReg(propVal, propIsTemp);
+      }
+      emitDelByVal(resReg, baseReg, propReg, strictMode_ ? 1 : 0);
       if (propIsTemp)
         freeTemp(propReg);
+    } else if (!mem->_computed) {
+      if (auto *pn = llvh::dyn_cast<ESTree::PrivateNameNode>(mem->_property)) {
+        auto *pnId = llvh::cast<ESTree::IdentifierNode>(pn->_id);
+        const sema::Decl *decl = semCtx_.getExpressionDecl(pnId);
+        assert(decl && sema::Decl::isKindPrivateName(decl->kind));
+        ExprVal pv = emitPrivateLoad(baseReg, decl, resReg);
+        if (pv.kind != ExprVal::Kind::Reg || pv.reg != resReg) {
+          emitMaterializeInto(pv, resReg);
+          releaseVal(pv);
+        }
+      } else {
+        auto *propId = llvh::cast<ESTree::IdentifierNode>(mem->_property);
+        uint32_t propStrID = modCtx_.getOrAddIdentifierID(propId->_name);
+        emitPropGetById(resReg, baseReg, propStrID, /* tryGet */ false);
+      }
+    } else {
+      ExprVal constProp;
+      uint8_t idx = 0;
+      if (tryEvalConstExpr(mem->_property, constProp) &&
+          constProp.constKind == ExprVal::ConstKind::Number &&
+          isUInt8Index(constProp.numVal, idx)) {
+        emitGetByIndex(resReg, baseReg, idx);
+      } else {
+        ExprVal propVal = genExpr(mem->_property);
+        bool propIsTemp = false;
+        uint32_t propReg = materializeToReg(propVal, propIsTemp);
+        emitGetByVal(resReg, baseReg, propReg);
+        if (propIsTemp)
+          freeTemp(propReg);
+      }
     }
   }
 
@@ -1684,8 +1714,9 @@ ExprVal DirectFuncEmitter::genOptionalCallExpr(
         objVal = copyToTemp(objVal);
       }
       thisReg = materializeToReg(objVal, thisIsTemp);
-      uint32_t tmpCallee = allocTemp();
+      uint32_t tmpCallee = kInvalidReg;
       if (!me->_computed) {
+        tmpCallee = allocTemp();
         if (auto *pn = llvh::dyn_cast<ESTree::PrivateNameNode>(me->_property)) {
           auto *pnId = llvh::cast<ESTree::IdentifierNode>(pn->_id);
           const sema::Decl *decl = semCtx_.getExpressionDecl(pnId);
@@ -1707,6 +1738,7 @@ ExprVal DirectFuncEmitter::genOptionalCallExpr(
         ExprVal propVal = genExpr(me->_property);
         bool propIsTemp = false;
         uint32_t propReg = materializeToReg(propVal, propIsTemp);
+        tmpCallee = allocTemp();
         emitGetByVal(tmpCallee, thisReg, propReg);
         if (propIsTemp)
           freeTemp(propReg);
@@ -1758,27 +1790,30 @@ ExprVal DirectFuncEmitter::genOptionalCallExpr(
       !isFirstOptional || dstReg == kNoReg || isUserLocalReg(dstReg);
   uint32_t resReg = useTempRes ? allocTemp() : dstReg;
 
-  if (hasSpread) {
-    bool arrIsTemp = false;
-    uint32_t argsArr =
-        genArrayFromNodeList(call->_arguments, kNoReg, arrIsTemp);
-    uint32_t applyArgs[3] = {calleeReg, argsArr, thisReg};
-    emitBuiltinCall(resReg, BuiltinMethod::HermesBuiltin_apply, applyArgs);
-    if (arrIsTemp)
-      freeTemp(argsArr);
-  } else {
-    llvh::SmallVector<ExprVal, 4> argVals;
-    argVals.reserve(argNodes.size());
-    for (size_t i = 0; i < argNodes.size(); ++i) {
-      ExprVal av = genExpr(argNodes[i]);
-      if (suffixMutations[i + 1].mayClobber(av)) {
-        av = copyToTemp(av);
+  {
+    ScopedExcludeFromSpill excludeRes(*this, resReg);
+    if (hasSpread) {
+      bool arrIsTemp = false;
+      uint32_t argsArr =
+          genArrayFromNodeList(call->_arguments, kNoReg, arrIsTemp);
+      uint32_t applyArgs[3] = {calleeReg, argsArr, thisReg};
+      emitBuiltinCall(resReg, BuiltinMethod::HermesBuiltin_apply, applyArgs);
+      if (arrIsTemp)
+        freeTemp(argsArr);
+    } else {
+      llvh::SmallVector<ExprVal, 4> argVals;
+      argVals.reserve(argNodes.size());
+      for (size_t i = 0; i < argNodes.size(); ++i) {
+        ExprVal av = genExpr(argNodes[i]);
+        if (suffixMutations[i + 1].mayClobber(av)) {
+          av = copyToTemp(av);
+        }
+        argVals.push_back(av);
       }
-      argVals.push_back(av);
-    }
-    emitCallSequenceVals(resReg, calleeReg, thisReg, argVals);
-    for (size_t i = argVals.size(); i > 0; --i) {
-      releaseVal(argVals[i - 1]);
+      emitCallSequenceVals(resReg, calleeReg, thisReg, argVals);
+      for (size_t i = argVals.size(); i > 0; --i) {
+        releaseVal(argVals[i - 1]);
+      }
     }
   }
 
@@ -2302,8 +2337,11 @@ ExprVal DirectFuncEmitter::genSuperCallExpr(
   // 2. Evaluate arguments BEFORE CreateThisForSuper (ES spec 13.3.7.1).
   if (hasSpreadElement(call->_arguments)) {
     bool arrIsTemp = false;
-    uint32_t argsArr =
-        genArrayFromNodeList(call->_arguments, kNoReg, arrIsTemp);
+    uint32_t argsArr = kInvalidReg;
+    {
+      ScopedExcludeFromSpill excludeRes(*this, superResReg);
+      argsArr = genArrayFromNodeList(call->_arguments, kNoReg, arrIsTemp);
+    }
     uint32_t createdThis = allocTemp();
     emitCreateThisForSuper(createdThis, calleeReg, ntReg);
     uint32_t applyArgs[4] = {calleeReg, argsArr, createdThis, ntReg};
@@ -2323,12 +2361,15 @@ ExprVal DirectFuncEmitter::genSuperCallExpr(
     collectSuffixMutations(argNodes, suffixMutations);
     llvh::SmallVector<ExprVal, 4> argVals;
     argVals.reserve(argNodes.size());
-    for (size_t i = 0; i < argNodes.size(); ++i) {
-      ExprVal av = genExpr(argNodes[i]);
-      if (suffixMutations[i + 1].mayClobber(av)) {
-        av = copyToTemp(av);
+    {
+      ScopedExcludeFromSpill excludeRes(*this, superResReg);
+      for (size_t i = 0; i < argNodes.size(); ++i) {
+        ExprVal av = genExpr(argNodes[i]);
+        if (suffixMutations[i + 1].mayClobber(av)) {
+          av = copyToTemp(av);
+        }
+        argVals.push_back(av);
       }
-      argVals.push_back(av);
     }
 
     uint32_t createdThis = allocTemp();
@@ -2531,9 +2572,9 @@ ExprVal DirectFuncEmitter::genCallExpr(
       }
       thisReg = materializeToReg(objVal, thisIsTemp);
 
-      calleeReg = allocTemp();
       calleeIsTemp = true;
       if (!mem->_computed) {
+        calleeReg = allocTemp();
         if (auto *pn =
                 llvh::dyn_cast<ESTree::PrivateNameNode>(mem->_property)) {
           auto *pnId = llvh::cast<ESTree::IdentifierNode>(pn->_id);
@@ -2559,11 +2600,13 @@ ExprVal DirectFuncEmitter::genCallExpr(
         if (tryEvalConstExpr(mem->_property, constProp) &&
             constProp.constKind == ExprVal::ConstKind::Number &&
             isUInt8Index(constProp.numVal, idx)) {
+          calleeReg = allocTemp();
           emitGetByIndex(calleeReg, thisReg, idx);
         } else {
           ExprVal propVal = genExpr(mem->_property);
           bool propIsTemp = false;
           uint32_t propReg = materializeToReg(propVal, propIsTemp);
+          calleeReg = allocTemp();
           emitGetByVal(calleeReg, thisReg, propReg);
           if (propIsTemp)
             freeTemp(propReg);
@@ -2605,17 +2648,20 @@ ExprVal DirectFuncEmitter::genCallExpr(
 
   if (hasSpread) {
     bool arrIsTemp = false;
-    uint32_t argsArr =
-        genArrayFromNodeList(call->_arguments, kNoReg, arrIsTemp);
+    uint32_t argsArr = kInvalidReg;
+    {
+      ScopedExcludeFromSpill excludeDst(*this, dst);
+      argsArr = genArrayFromNodeList(call->_arguments, kNoReg, arrIsTemp);
+    }
     uint32_t applyArgs[3] = {calleeReg, argsArr, thisReg};
     emitBuiltinCall(dst, BuiltinMethod::HermesBuiltin_apply, applyArgs);
     if (arrIsTemp)
       freeTemp(argsArr);
   } else if (
       plainMemberPropId && plainMemberPropId->_name == modCtx_.identApply &&
-      argNodes.size() == 2 && !isArrowLike_ && !isGlobalProgram_ && !isEval_ &&
-      funcKind_ == DirectFuncKind::Regular && !debugMode_ &&
-      !semInfo_->containsArrowFunctionsUsingArguments &&
+      argNodes.size() == 2 && !isArrowLike_ && !isGeneratorInner() &&
+      !isGlobalProgram_ && !isEval_ && funcKind_ == DirectFuncKind::Regular &&
+      !debugMode_ && !semInfo_->containsArrowFunctionsUsingArguments &&
       !(semInfo_->getParameterScope() &&
         semInfo_->getParameterScope()->localEval) &&
       !(semInfo_->getFunctionBodyScope() &&
@@ -2625,7 +2671,8 @@ ExprVal DirectFuncEmitter::genCallExpr(
         const sema::Decl *arg1Decl = semCtx_.getExpressionDecl(arg1Id);
         return arg1Decl &&
             arg1Decl->special == sema::Decl::Special::Arguments &&
-            arg1Decl->scope && arg1Decl->scope->parentFunction == semInfo_;
+            !useCapturedArguments(arg1Decl) && arg1Decl->scope &&
+            arg1Decl->scope->parentFunction == semInfo_;
       }()) {
     assert(argsReg_ != kInvalidReg && "argsReg_ must be allocated");
     // Syntactic fn.apply(thisVal, arguments) fast path: evaluate arg0 once
@@ -2674,12 +2721,15 @@ ExprVal DirectFuncEmitter::genCallExpr(
     // then invoke thisReg directly when callee is Function.prototype.call.
     llvh::SmallVector<ExprVal, 4> argVals;
     argVals.reserve(argNodes.size());
-    for (size_t i = 0; i < argNodes.size(); ++i) {
-      ExprVal av = genExpr(argNodes[i]);
-      if (suffixMutations[i + 1].mayClobber(av)) {
-        av = copyToTemp(av);
+    {
+      ScopedExcludeFromSpill excludeDst(*this, dst);
+      for (size_t i = 0; i < argNodes.size(); ++i) {
+        ExprVal av = genExpr(argNodes[i]);
+        if (suffixMutations[i + 1].mayClobber(av)) {
+          av = copyToTemp(av);
+        }
+        argVals.push_back(av);
       }
-      argVals.push_back(av);
     }
 
     DirectLabel slowLabel;
@@ -2718,12 +2768,15 @@ ExprVal DirectFuncEmitter::genCallExpr(
   } else {
     llvh::SmallVector<ExprVal, 4> argVals;
     argVals.reserve(argNodes.size());
-    for (size_t i = 0; i < argNodes.size(); ++i) {
-      ExprVal av = genExpr(argNodes[i]);
-      if (suffixMutations[i + 1].mayClobber(av)) {
-        av = copyToTemp(av);
+    {
+      ScopedExcludeFromSpill excludeDst(*this, dst);
+      for (size_t i = 0; i < argNodes.size(); ++i) {
+        ExprVal av = genExpr(argNodes[i]);
+        if (suffixMutations[i + 1].mayClobber(av)) {
+          av = copyToTemp(av);
+        }
+        argVals.push_back(av);
       }
-      argVals.push_back(av);
     }
     emitCallSequenceVals(dst, calleeReg, thisReg, argVals);
     for (size_t i = argVals.size(); i > 0; --i) {
@@ -2906,7 +2959,11 @@ ExprVal DirectFuncEmitter::genNewExpr(
     // Spread `new C(...args)` -> HermesBuiltin_apply(callee, args) (2 explicit
     // args signals construct mode in hermesBuiltinApply).
     bool arrIsTemp = false;
-    uint32_t argsArr = genArrayFromNodeList(ne->_arguments, kNoReg, arrIsTemp);
+    uint32_t argsArr = kInvalidReg;
+    {
+      ScopedExcludeFromSpill excludeDst(*this, dst);
+      argsArr = genArrayFromNodeList(ne->_arguments, kNoReg, arrIsTemp);
+    }
     uint32_t applyArgs[2] = {calleeReg, argsArr};
     emitBuiltinCall(dst, BuiltinMethod::HermesBuiltin_apply, applyArgs);
     if (arrIsTemp)
@@ -2921,12 +2978,15 @@ ExprVal DirectFuncEmitter::genNewExpr(
   //    arguments (e.g. mutating C.prototype) take effect before prototype read.
   llvh::SmallVector<ExprVal, 4> argVals;
   argVals.reserve(argNodes.size());
-  for (size_t i = 0; i < argNodes.size(); ++i) {
-    ExprVal av = genExpr(argNodes[i]);
-    if (suffixMutations[i + 1].mayClobber(av)) {
-      av = copyToTemp(av);
+  {
+    ScopedExcludeFromSpill excludeDst(*this, dst);
+    for (size_t i = 0; i < argNodes.size(); ++i) {
+      ExprVal av = genExpr(argNodes[i]);
+      if (suffixMutations[i + 1].mayClobber(av)) {
+        av = copyToTemp(av);
+      }
+      argVals.push_back(av);
     }
-    argVals.push_back(av);
   }
 
   // 2. Create `this` object for construction.
@@ -3849,9 +3909,9 @@ ExprVal DirectFuncEmitter::genTaggedTemplateExpr(
       }
       thisReg = materializeToReg(objVal, thisIsTemp);
 
-      calleeReg = allocTemp();
       calleeIsTemp = true;
       if (!mem->_computed) {
+        calleeReg = allocTemp();
         if (auto *pn =
                 llvh::dyn_cast<ESTree::PrivateNameNode>(mem->_property)) {
           auto *pnId = llvh::cast<ESTree::IdentifierNode>(pn->_id);
@@ -3874,6 +3934,7 @@ ExprVal DirectFuncEmitter::genTaggedTemplateExpr(
         ExprVal propVal = genExpr(mem->_property);
         bool propIsTemp = false;
         uint32_t propReg = materializeToReg(propVal, propIsTemp);
+        calleeReg = allocTemp();
         emitGetByVal(calleeReg, thisReg, propReg);
         if (propIsTemp)
           freeTemp(propReg);
@@ -4143,11 +4204,17 @@ void DirectFuncEmitter::emitDestructuringArray(
 
   // 2. Open this pattern's SurroundingTry.
   SurroundingTry patTry{};
-  enterTry(patTry, [this, iterReg](ControlFlowChange cfc, DirectLabel *) {
-    if (cfc == ControlFlowChange::Break) {
-      emitGuardedIteratorClose(iterReg, /* ignoreInnerException */ false);
-    }
-  });
+  DirectLabel finBodyLabel;
+  DirectLabel genReturnLabel;
+  if (isGeneratorInner()) {
+    enterGenCleanupTry(patTry, pat, finBodyLabel, genReturnLabel);
+  } else {
+    enterTry(patTry, [this, iterReg](ControlFlowChange cfc, DirectLabel *) {
+      if (cfc == ControlFlowChange::Break) {
+        emitGuardedIteratorClose(iterReg, /* ignoreInnerException */ false);
+      }
+    });
+  }
 
   // Helper to temporarily close ONLY this pattern's span around IteratorNext,
   // keeping any outer ArrayPattern handler open!
@@ -4251,22 +4318,53 @@ void DirectFuncEmitter::emitDestructuringArray(
   // 3. Close this pattern's handler and handle normal vs exceptional exit.
   leaveTry(patTry);
 
-  if (!emittedRest) {
-    emitGuardedIteratorClose(iterReg, /* ignoreInnerException */ false);
+  if (isGeneratorInner()) {
+    TdzStateMap normalExitTdz = curTdzState_;
+    DirectLabel afterTry;
+    // Normal completion: bypass cleanup completely when exhausted (`iterReg ===
+    // undefined` or rest already exhausted it); otherwise store finKind = 0 and
+    // enter the single cleanup body.
+    if (emittedRest) {
+      emitJmpTo(afterTry);
+    } else {
+      emitCondJmp1(JmpUndefinedOp, JmpUndefinedLongOp, afterTry, iterReg);
+      mergeFinEntryTdz(patTry);
+      emitStoreConstNumToGenEnv(patTry.finKindSlot, 0.0);
+      emitJmpTo(finBodyLabel);
+    }
+
+    // Cleanup body: guard EVERY completion kind (`Normal`, `Throw`, `Return`,
+    // `Jump`) with `JmpUndefined skipClose, iterReg`, then call native
+    // IteratorClose with ignoreInnerException = (finKind == 1).
+    emitGenLoopCloseCleanup(
+        patTry,
+        afterTry,
+        iterReg,
+        /* isAsync */ false,
+        /* needsOverloadYield */ false,
+        /* guardUndefined */ true);
+    bindLabel(afterTry);
+    // afterTry is reachable only on normal completion, so restore post-pattern
+    // DefInit states instead of leaving degraded finEntryTdz.
+    curTdzState_ = std::move(normalExitTdz);
+  } else {
+    if (!emittedRest) {
+      emitGuardedIteratorClose(iterReg, /* ignoreInnerException */ false);
+    }
+
+    DirectLabel afterCatch;
+    emitJmpTo(afterCatch);
+
+    bindLabel(patTry.catchLabel);
+    uint32_t exReg = allocTemp();
+    emitCatch(exReg);
+    emitGuardedIteratorClose(iterReg, /* ignoreInnerException */ true);
+    emitThrow(exReg);
+    freeTemp(exReg);
+
+    bindLabel(afterCatch);
+    finalizeTryHandlers(patTry);
   }
-
-  DirectLabel afterCatch;
-  emitJmpTo(afterCatch);
-
-  bindLabel(patTry.catchLabel);
-  uint32_t exReg = allocTemp();
-  emitCatch(exReg);
-  emitGuardedIteratorClose(iterReg, /* ignoreInnerException */ true);
-  emitThrow(exReg);
-  freeTemp(exReg);
-
-  bindLabel(afterCatch);
-  finalizeTryHandlers(patTry);
 
   freeTemp(iterReg);
   freeTemp(srcOrNextReg);

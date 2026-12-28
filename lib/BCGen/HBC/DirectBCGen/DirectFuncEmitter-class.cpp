@@ -273,6 +273,7 @@ ExprVal DirectFuncEmitter::genClassLike(
         fb.parentScopeTable = &modCtx_.scopeTable;
         fb.incomingCapturedState = ctorCaptured;
         fb.isLazyRoot = false;
+        recordDirectFallbackReservation();
         modCtx_.tx.pendingFallbacks.push_back(std::move(fb));
         compiledChildIDs_[ctorKey] = ctorFuncID;
       } else {

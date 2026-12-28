@@ -384,11 +384,6 @@ class FunctionInfo {
   /// or transitively within the same parse unit).
   bool hasLazyChildren = false;
 
-  /// True if this function uses constructs unsupported by Direct AST-to-HBC
-  /// compilation (generators or async functions) and therefore requires IR
-  /// fallback.
-  bool hasDirectBCUnsupported = false;
-
   /// True if this function references `this` or `super`.
   bool usesThis = false;
 

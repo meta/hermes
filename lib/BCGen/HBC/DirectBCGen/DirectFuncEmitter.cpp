@@ -288,13 +288,16 @@ uint32_t countExpectedParamsIncludingThis(
 }
 
 /// \return the FuncKind header flag matching IR Function::getKind().
+/// Async takes precedence over generator (matching ESTreeIRGen-func.cpp:104-110
+/// and :143-151 for lazy async-generator stubs and residual untransformed
+/// `_async && _generator` nodes).
 FuncKind computeDirectFuncKind(ESTree::FunctionLikeNode *funcNode) {
   if (!funcNode)
     return FuncKind::Normal;
-  if (ESTree::isGenerator(funcNode))
-    return FuncKind::Generator;
   if (ESTree::isAsync(funcNode))
     return FuncKind::Async;
+  if (ESTree::isGenerator(funcNode))
+    return FuncKind::Generator;
   return FuncKind::Normal;
 }
 
@@ -330,13 +333,18 @@ void emitLoadConstNumberToGen(
 
 DirectFuncEmitter::DirectFuncEmitter(
     DirectModuleContext &modCtx,
-    const DirectPendingFunc &pending)
+    const DirectPendingFunc &pending,
+    const GeneratorLayout *genLayout,
+    DirectBatchTransaction::StagedFunctionDebugData *deferredDebugData)
     : modCtx_(modCtx),
       context_(modCtx.context),
       semCtx_(modCtx.semCtx),
       kw_(modCtx.semCtx.kw),
       funcID_(pending.funcID),
       funcKind_(pending.kind),
+      genRole_(pending.genRole),
+      genLayout_(genLayout),
+      deferredDebugData_(deferredDebugData),
       funcNode_(pending.funcNode),
       parentNode_(pending.parentNode),
       overrideSourceRange_(pending.overrideSourceRange),
@@ -375,7 +383,12 @@ DirectFuncEmitter::DirectFuncEmitter(
   assert(semInfo_ && "DirectFuncEmitter requires valid FunctionInfo");
 }
 
+DirectLabel::~DirectLabel() = default;
+
 DirectFuncEmitter::~DirectFuncEmitter() = default;
+
+DirectFuncEmitter::SurroundingTry::SurroundingTry() = default;
+DirectFuncEmitter::SurroundingTry::~SurroundingTry() = default;
 
 SMRange DirectFuncEmitter::getFuncSourceRange() const {
   if (overrideSourceRange_.isValid())
@@ -470,7 +483,22 @@ std::unique_ptr<BytecodeFunction> DirectFuncEmitter::buildLazyStubFunction(
 std::unique_ptr<BytecodeFunction> DirectFuncEmitter::emit() {
   // Run O(|decls|) scope/environment pre-pass ONCE so DirectScopeTable rows
   // and ScopeEntry IDs are never duplicated on wide-mode retry.
-  prepassEnvScopes();
+  std::unique_ptr<GeneratorLayout> ownedGenLayout;
+  std::unique_ptr<DirectBatchTransaction::StagedFunctionDebugData>
+      innerDebugData;
+
+  if (LLVM_UNLIKELY(isAnyGeneratorOuter())) {
+    if (!prepareGeneratorOuter(ownedGenLayout, innerDebugData))
+      return nullptr;
+  } else if (LLVM_UNLIKELY(isGeneratorInner())) {
+    assert(genLayout_ && "GeneratorInner requires non-null GeneratorLayout");
+    materializeRoot_ = true;
+    rootDirectScopeID_ = genLayout_->genScopeID;
+    rootEnvSize_ = genLayout_->fixedEnvSize;
+    ownsArgumentsSlot_ = false;
+  } else {
+    prepassEnvScopes();
+  }
 
   // Attempt normal mode first unless fixed locals already exceed the upfront
   // wide-mode threshold (> 220).
@@ -492,6 +520,11 @@ std::unique_ptr<BytecodeFunction> DirectFuncEmitter::emit() {
   // function-local buffers, restore literal buffers, reuse compiledChildIDs_,
   // and re-emit ONLY this function in wide mode.
   if (!wideMode_ && hitWideModeLimit_) {
+    if (isAnyGeneratorOuter()) {
+      recordDirectOuterWideRetry();
+    } else if (isGeneratorInner()) {
+      recordDirectInnerWideRetry();
+    }
     modCtx_.bm.restoreLiteralBuffers(litSnap);
     resetForAttempt(/* wide */ true);
     assignFixedRegisters();
@@ -508,7 +541,7 @@ std::unique_ptr<BytecodeFunction> DirectFuncEmitter::emit() {
 
   FunctionHeader header = buildFunctionHeader(frameSize, bytecodeSize);
   const SMRange funcRange = getFuncSourceRange();
-  if (funcKind_ == DirectFuncKind::Regular) {
+  if (funcKind_ == DirectFuncKind::Regular && !isGeneratorInner()) {
     modCtx_.recordFunctionSource(
         funcID_, funcNode_, funcRange, isGlobalProgram_);
   }
@@ -518,7 +551,17 @@ std::unique_ptr<BytecodeFunction> DirectFuncEmitter::emit() {
     dbgData.funcID = funcID_;
     dbgData.startLoc = funcRange.Start;
     dbgData.locations.assign(debugLocations_.begin(), debugLocations_.end());
-    modCtx_.tx.stagedDebugData.push_back(std::move(dbgData));
+    if (deferredDebugData_) {
+      *deferredDebugData_ = std::move(dbgData);
+    } else {
+      modCtx_.tx.stagedDebugData.push_back(std::move(dbgData));
+    }
+  }
+  // Stage inner's debug data strictly AFTER outer's so outerFuncID <
+  // innerFuncID order is preserved in DebugInfo (header-line breakpoints bind
+  // to outer's prologue, never to inner's cold blocks).
+  if (LLVM_UNLIKELY(innerDebugData != nullptr)) {
+    modCtx_.tx.stagedDebugData.push_back(std::move(*innerDebugData));
   }
 
   auto bcFunc = std::make_unique<BytecodeFunction>(
@@ -550,14 +593,14 @@ std::unique_ptr<BytecodeFunction> DirectFuncEmitter::emit() {
         nearestNonArrow->constructorKind !=
             sema::FunctionInfo::ConstructorKind::None;
     const bool shouldCaptureThisAndNewTarget =
-        isArrowLike_ || isNestedInClassCons;
+        isArrowLike_ || isNestedInClassCons || isGeneratorInner();
 
     DirectCapturedState evalCaptured{};
     if (shouldCaptureThisAndNewTarget) {
       evalCaptured.thisSlot = curCapturedState_.thisSlot;
       evalCaptured.newTargetSlot = curCapturedState_.newTargetSlot;
     }
-    if (isArrowLike_) {
+    if (isArrowLike_ || isGeneratorInner()) {
       evalCaptured.argumentsSlot = curCapturedState_.argumentsSlot;
     }
     evalCaptured.homeObjectSlot = curCapturedState_.homeObjectSlot;
@@ -573,6 +616,15 @@ std::unique_ptr<BytecodeFunction> DirectFuncEmitter::emit() {
 void DirectFuncEmitter::emitFunctionBody() {
   switch (funcKind_) {
     case DirectFuncKind::Regular: {
+      if (LLVM_UNLIKELY(isAnyGeneratorOuter())) {
+        emitGeneratorOrAsyncOuterBody();
+        return;
+      }
+      if (LLVM_UNLIKELY(isGeneratorInner())) {
+        emitGeneratorInnerBody();
+        return;
+      }
+
       emitPrologue();
       if (hitWideModeLimit_)
         return;
@@ -822,6 +874,7 @@ void DirectFuncEmitter::resetForAttempt(bool wide) {
   curLoopDepth_ = 0;
 #ifndef NDEBUG
   prologueRegs_.clear();
+  debugWrittenRegs_.clear();
 #endif
 
   curEnvDepth_ = 0;
@@ -851,6 +904,15 @@ void DirectFuncEmitter::resetForAttempt(bool wide) {
   lastLocWasValid_ = false;
   hasRootEnvPublished_ = false;
   stagedDiags_.clear();
+
+  actionReg_ = kInvalidReg;
+  valueReg_ = kInvalidReg;
+  genScratchReg_ = kInvalidReg;
+  maxSpillSlots_ = 0;
+  inSyntheticGenCode_ = false;
+  if (LLVM_UNLIKELY(isGeneratorInner())) {
+    resetGenState();
+  }
 }
 
 void DirectFuncEmitter::stageDiag(
@@ -1369,13 +1431,15 @@ void DirectFuncEmitter::prepassEnvScopes() {
       llvh::SmallVector<const ESTree::ObjectExpressionNode *, 4>>
       loopIterHomeObjNodes;
 
+  const bool isGen = isAnyGeneratorOuter();
+
   {
     llvh::SmallVector<std::pair<const ESTree::Node *, bool>, 4> ownerStack;
     walkWithLoopEnvs(
         kObjectExprMask,
         [&](const ESTree::Node *n) {
           auto *f = llvh::cast<ESTree::ForStatementNode>(n);
-          return debugMode_ && f->getScope() &&
+          return (debugMode_ || isGen) && f->getScope() &&
               scopeOwner_.lookup(f->getScope()) == f &&
               scopeHasAllocatableDecls(f->getScope(), kw_);
         },
@@ -1402,12 +1466,15 @@ void DirectFuncEmitter::prepassEnvScopes() {
 
   // Decide root environment materialization considering only root-owned scopes.
   bool anyRootCapturedOrEval = false;
+  bool anyLocalEval = false;
   for (sema::LexicalScope *scope : scopes) {
+    if (scope->localEval) {
+      anyLocalEval = true;
+    }
     if (scopeOwner_.count(scope))
       continue;
     if (scope->hasCapturedDecl || scope->localEval) {
       anyRootCapturedOrEval = true;
-      break;
     }
   }
 
@@ -1419,7 +1486,7 @@ void DirectFuncEmitter::prepassEnvScopes() {
       !isArrowLike_ && !isClassConstructor && semInfo_->containsArrowFunctions;
   const bool needsEvalArgsCapture = isEval_ && !inheritedArgsSlot &&
       semInfo_->containsArrowFunctionsUsingArguments;
-  materializeRoot_ = debugMode_ || semInfo_->hasLazyChildren ||
+  materializeRoot_ = isGen || debugMode_ || semInfo_->hasLazyChildren ||
       anyRootCapturedOrEval || isClassConstructor || needsArrowCaptureState ||
       needsEvalArgsCapture || !rootHomeObjNodes.empty();
 
@@ -1432,7 +1499,7 @@ void DirectFuncEmitter::prepassEnvScopes() {
       if (scopeOwner_.count(scope))
         continue;
       const bool forceAllEnv =
-          debugMode_ || semInfo_->hasLazyChildren || scope->localEval;
+          isGen || debugMode_ || semInfo_->hasLazyChildren || scope->localEval;
       for (sema::Decl *decl : scope->decls) {
         if (!isAllocatableLocalDecl(decl, kw_))
           continue;
@@ -1475,10 +1542,44 @@ void DirectFuncEmitter::prepassEnvScopes() {
               DeclStorage::Kind::EnvSlot, entry.envDepth, slot, entry.id});
     }
 
-    // Hidden synthetic slots for class constructors, arrow capture, or
-    // eval-arguments capture (`this`, `new.target`, `arguments`). Preserve any
-    // incoming `homeObjectSlot` / class context slots!
-    if (isClassConstructor) {
+    // Hidden synthetic slots for generators/async functions, class
+    // constructors, arrow capture, or eval-arguments capture (`this`,
+    // `new.target`, `arguments`). Preserve any incoming `homeObjectSlot` /
+    // class context slots!
+    if (isGen) {
+      if (!isArrowLike_) {
+        curCapturedState_.thisSlot = EnvSlotRef{};
+        curCapturedState_.newTargetSlot = EnvSlotRef{};
+        curCapturedState_.argumentsSlot = EnvSlotRef{};
+
+        uint32_t thisSlot = static_cast<uint32_t>(entry.slotDecls.size());
+        entry.slotDecls.push_back(nullptr);
+        curCapturedState_.thisSlot = EnvSlotRef{entry.envDepth, thisSlot};
+
+        if (semInfo_->containsArrowFunctions || debugMode_) {
+          uint32_t newTargetSlot =
+              static_cast<uint32_t>(entry.slotDecls.size());
+          entry.slotDecls.push_back(nullptr);
+          curCapturedState_.newTargetSlot =
+              EnvSlotRef{entry.envDepth, newTargetSlot};
+        }
+
+        if (semInfo_->usesArguments ||
+            semInfo_->containsArrowFunctionsUsingArguments || anyLocalEval ||
+            debugMode_) {
+          uint32_t argsSlot = static_cast<uint32_t>(entry.slotDecls.size());
+          const sema::Decl *argsDecl = semInfo_->argumentsDecl.hasValue()
+              ? *semInfo_->argumentsDecl
+              : nullptr;
+          entry.slotDecls.push_back(argsDecl);
+          curCapturedState_.argumentsSlot =
+              EnvSlotRef{entry.envDepth, argsSlot};
+          ownsArgumentsSlot_ = true;
+        }
+      }
+      // Arrow async (`async () =>`) preserves incoming `curCapturedState_`
+      // unchanged (`ownsArgumentsSlot_` remains false).
+    } else if (isClassConstructor) {
       curCapturedState_.thisSlot = EnvSlotRef{};
       curCapturedState_.newTargetSlot = EnvSlotRef{};
       curCapturedState_.argumentsSlot = EnvSlotRef{};
@@ -1497,7 +1598,8 @@ void DirectFuncEmitter::prepassEnvScopes() {
             EnvSlotRef{entry.envDepth, newTargetSlot};
       }
 
-      if (semInfo_->containsArrowFunctionsUsingArguments) {
+      if (semInfo_->containsArrowFunctionsUsingArguments ||
+          (debugMode_ && semInfo_->containsArrowFunctions)) {
         uint32_t argsSlot = static_cast<uint32_t>(entry.slotDecls.size());
         const sema::Decl *argsDecl = semInfo_->argumentsDecl.hasValue()
             ? *semInfo_->argumentsDecl
@@ -1520,7 +1622,8 @@ void DirectFuncEmitter::prepassEnvScopes() {
       curCapturedState_.newTargetSlot =
           EnvSlotRef{entry.envDepth, newTargetSlot};
 
-      if (semInfo_->containsArrowFunctionsUsingArguments) {
+      if (semInfo_->containsArrowFunctionsUsingArguments ||
+          (debugMode_ && semInfo_->containsArrowFunctions)) {
         uint32_t argsSlot = static_cast<uint32_t>(entry.slotDecls.size());
         const sema::Decl *argsDecl = semInfo_->argumentsDecl.hasValue()
             ? *semInfo_->argumentsDecl
@@ -1566,18 +1669,18 @@ void DirectFuncEmitter::prepassEnvScopes() {
   // Create ScopeEntry once for each capturing loop in parent-before-child
   // pre-order.
   for (const ESTree::Node *loopNode : loopPreOrder_) {
-    LoopEnvInfo info{};
-    info.kind = loopKinds[loopNode];
+    LoopEnvInfo desc{};
+    desc.kind = loopKinds[loopNode];
 
     const ESTree::Node *enclosingLoop = loopParent[loopNode];
     DirectScopeID parentSID = kInvalidDirectScopeID;
     const DirectScopeTable *parentTbl = nullptr;
     uint32_t parentDepth = 0;
     if (enclosingLoop) {
-      const LoopEnvInfo &parentInfo = loopEnvInfo_[enclosingLoop];
-      parentSID = parentInfo.iterScopeID;
+      const LoopEnvInfo &parentDesc = loopEnvInfo_[enclosingLoop];
+      parentSID = parentDesc.iterScopeID;
       parentTbl = &modCtx_.scopeTable;
-      parentDepth = parentInfo.iterEnvDepth;
+      parentDepth = parentDesc.iterEnvDepth;
     } else if (materializeRoot_) {
       parentSID = rootDirectScopeID_;
       parentTbl = &modCtx_.scopeTable;
@@ -1590,13 +1693,13 @@ void DirectFuncEmitter::prepassEnvScopes() {
 
     const sema::LexicalScope *forBodyHeadScope = nullptr;
     const sema::LexicalScope *forScopedHeadScope = nullptr;
-    if (info.kind == LoopEnvKind::ForBodyEnv) {
+    if (desc.kind == LoopEnvKind::ForBodyEnv) {
       const sema::LexicalScope *hs =
           llvh::cast<ESTree::ForStatementNode>(loopNode)->getScope();
       if (hs && scopeOwner_.lookup(hs) == loopNode) {
         forBodyHeadScope = hs;
       }
-    } else if (info.kind == LoopEnvKind::ForScopedEnv) {
+    } else if (desc.kind == LoopEnvKind::ForScopedEnv) {
       const sema::LexicalScope *hs =
           llvh::cast<ESTree::ForStatementNode>(loopNode)->getScope();
       if (hs && scopeOwner_.lookup(hs) == loopNode) {
@@ -1604,13 +1707,14 @@ void DirectFuncEmitter::prepassEnvScopes() {
       }
     }
 
-    // Under DebugInfoSetting::ALL, a ForBodyEnv with `let`/`const` header
-    // bindings materializes a distinct outer header physical Environment
-    // (`outerScopeID`, sibling of `iterScopeID` under `parentSID`) so pausing
-    // in the `for (let)` header vs. body carries distinct DirectScopeIDs and
-    // lets the debugger inspect and eval header bindings live.
+    // Under DebugInfoSetting::ALL or inside generators, a ForBodyEnv with
+    // `let`/`const` header bindings materializes a distinct outer header
+    // physical Environment (`outerScopeID`, sibling of `iterScopeID` under
+    // `parentSID`) so pausing in the `for (let)` header vs. body carries
+    // distinct DirectScopeIDs and never leaves header bindings in unspilled
+    // LocalRegs.
     llvh::DenseMap<const sema::Decl *, DeclStorage> forBodyOuterEnvStorage;
-    if (debugMode_ && forBodyHeadScope &&
+    if ((debugMode_ || isGen) && forBodyHeadScope &&
         scopeHasAllocatableDecls(forBodyHeadScope, kw_)) {
       DirectScopeTable::ScopeEntry outerEntry{};
       outerEntry.id =
@@ -1666,9 +1770,9 @@ void DirectFuncEmitter::prepassEnvScopes() {
       }
       outerEntry.envSize = static_cast<uint32_t>(outerEntry.slotDecls.size());
 
-      info.outerScopeID = outerEntry.id;
-      info.outerEnvDepth = outerEntry.envDepth;
-      info.outerEnvSize = outerEntry.envSize;
+      desc.outerScopeID = outerEntry.id;
+      desc.outerEnvDepth = outerEntry.envDepth;
+      desc.outerEnvSize = outerEntry.envSize;
       modCtx_.scopeTable.primaryScopeID[forBodyHeadScope] = outerEntry.id;
       outerEntry.lexScopes.push_back(forBodyHeadScope);
       modCtx_.scopeTable.scopes.push_back(std::move(outerEntry));
@@ -1685,7 +1789,7 @@ void DirectFuncEmitter::prepassEnvScopes() {
 
     for (sema::LexicalScope *scope : loopOwnedScopes_[loopNode]) {
       const bool forceAllEnv =
-          debugMode_ || semInfo_->hasLazyChildren || scope->localEval;
+          isGen || debugMode_ || semInfo_->hasLazyChildren || scope->localEval;
       for (sema::Decl *decl : scope->decls) {
         if (!isAllocatableLocalDecl(decl, kw_))
           continue;
@@ -1710,14 +1814,14 @@ void DirectFuncEmitter::prepassEnvScopes() {
         DeclStorage outerSt = (outerIt != forBodyOuterEnvStorage.end())
             ? outerIt->second
             : DeclStorage{};
-        // Outer loop-carried copy lives in outerEnv (under ALL) or a dedicated
-        // fixed LocalReg (non-debug); inner per-iteration copy lives in
-        // bodyEnv.
-        info.forVarCopies.push_back(
+        // Outer loop-carried copy lives in outerEnv (under ALL/generators) or a
+        // dedicated fixed LocalReg assigned per-attempt in LoopEnvInfo
+        // (non-debug non-generator); inner per-iteration copy lives in bodyEnv.
+        desc.forVarCopies.push_back(
             LoopEnvInfo::ForVarCopy{decl, outerSt, envSt});
       } else {
         if (forScopedHeadScope && decl->scope == forScopedHeadScope) {
-          info.scopedCarryRegs.push_back({decl, kInvalidReg});
+          desc.scopedCarryDecls.push_back(decl);
         }
         envDeclStorage_.emplace_back(decl, envSt);
       }
@@ -1740,12 +1844,12 @@ void DirectFuncEmitter::prepassEnvScopes() {
     }
     entry.envSize = static_cast<uint32_t>(entry.slotDecls.size());
 
-    info.iterScopeID = entry.id;
-    info.iterEnvDepth = entry.envDepth;
-    info.iterEnvSize = entry.envSize;
+    desc.iterScopeID = entry.id;
+    desc.iterEnvDepth = entry.envDepth;
+    desc.iterEnvSize = entry.envSize;
 
     for (sema::LexicalScope *scope : loopOwnedScopes_[loopNode]) {
-      if (info.outerScopeID != kInvalidDirectScopeID &&
+      if (desc.outerScopeID != kInvalidDirectScopeID &&
           scope == forBodyHeadScope) {
         continue;
       }
@@ -1753,7 +1857,7 @@ void DirectFuncEmitter::prepassEnvScopes() {
       entry.lexScopes.push_back(scope);
     }
     modCtx_.scopeTable.scopes.push_back(std::move(entry));
-    loopEnvInfo_[loopNode] = std::move(info);
+    loopEnvInfo_[loopNode] = std::move(desc);
   }
 
   // Allocate ONE ScopeEntry and DirectClassMeta per ClassLikeNode in
@@ -1784,14 +1888,14 @@ void DirectFuncEmitter::prepassEnvScopes() {
           return loopEnvInfo_[n].outerScopeID != kInvalidDirectScopeID;
         },
         [&](const ESTree::Node *loop, bool isOuter) {
-          const LoopEnvInfo &info = loopEnvInfo_[loop];
+          const LoopEnvInfo &desc = loopEnvInfo_[loop];
           parentStack.push_back(
               isOuter
-                  ? EnclosingScope{info.outerScopeID, &modCtx_.scopeTable, info.outerEnvDepth}
+                  ? EnclosingScope{desc.outerScopeID, &modCtx_.scopeTable, desc.outerEnvDepth}
                   : EnclosingScope{
-                        info.iterScopeID,
+                        desc.iterScopeID,
                         &modCtx_.scopeTable,
-                        info.iterEnvDepth});
+                        desc.iterEnvDepth});
         },
         [&]() { parentStack.pop_back(); },
         [&](ESTree::Node *n) -> bool {
@@ -1937,11 +2041,14 @@ void DirectFuncEmitter::assignFixedRegisters() {
   //    mode, never spills). Allocate whenever this function owns/reifies
   //    arguments rather than inheriting a parent's captured `argumentsSlot`
   //    (including debugger eval with `isArrowLike_ == true` when the enclosing
-  //    function did not capture `arguments`).
+  //    function did not capture `arguments`, and non-arrow generator/async
+  //    outers owning `$arguments`). GeneratorInner never reifies local
+  //    arguments (its frame receives `(action, value)`).
   const bool hasInheritedArgsSlot =
       curCapturedState_.argumentsSlot.isValid() && !ownsArgumentsSlot_;
-  if (!hasInheritedArgsSlot && (!isArrowLike_ || isEval_) &&
-      (semInfo_->usesArguments ||
+  if (!isGeneratorInner() && !hasInheritedArgsSlot &&
+      (!isArrowLike_ || isEval_) &&
+      (ownsArgumentsSlot_ || semInfo_->usesArguments ||
        semInfo_->containsArrowFunctionsUsingArguments ||
        (isEval_ && semInfo_->containsArrowFunctions))) {
     argsReg_ = nextFixed++;
@@ -1985,12 +2092,22 @@ void DirectFuncEmitter::assignFixedRegisters() {
     rootEnvReg_ = nextFixed++;
   }
 
+  // 2b. Dedicated fixed registers for GeneratorInner (never spilled, never in
+  //     freeTempRegs_, never aliased by loop temps).
+  if (isGeneratorInner()) {
+    actionReg_ = nextFixed++;
+    valueReg_ = nextFixed++;
+    genScratchReg_ = nextFixed++;
+  }
+
   // 3. Dedicated `this` register for non-arrow, non-constructor functions that
-  //    use `this` or capture it for inner arrows. Base and Derived class
-  //    constructors manage `this` exclusively via `thisSlot` in S_root.
-  if (!isArrowLike_ &&
+  //    use `this`, capture it for inner arrows, or are non-arrow generator /
+  //    async outers capturing `$this` into `genEnv`. Base and Derived class
+  //    constructors and GeneratorInner read `this` via `thisSlot` in S_root.
+  if (!isGeneratorInner() && !isArrowLike_ &&
       semInfo_->constructorKind == sema::FunctionInfo::ConstructorKind::None &&
-      (semInfo_->usesThis || semInfo_->containsArrowFunctions)) {
+      (isAnyGeneratorOuter() || semInfo_->usesThis ||
+       semInfo_->containsArrowFunctions)) {
     thisReg_ = nextFixed++;
   }
 
@@ -1999,16 +2116,17 @@ void DirectFuncEmitter::assignFixedRegisters() {
     globalReturnReg_ = nextFixed++;
   }
 
+  const bool isGenPair = isAnyGeneratorOuter() || isGeneratorInner();
+
   // 5. Dedicated per-loop environment and flag registers for capturing loops.
   for (const ESTree::Node *loopNode : loopPreOrder_) {
     LoopEnvInfo &info = loopEnvInfo_[loopNode];
     info.envReg = nextFixed++;
-    if (info.outerScopeID != kInvalidDirectScopeID) {
-      info.outerEnvReg = nextFixed++;
-    }
-    if (info.kind == LoopEnvKind::ForScopedEnv) {
-      info.scopedFirstReg = nextFixed++;
-    }
+    info.outerEnvReg = (info.outerScopeID != kInvalidDirectScopeID)
+        ? nextFixed++
+        : kInvalidReg;
+    info.scopedFirstReg =
+        (info.kind == LoopEnvKind::ForScopedEnv) ? nextFixed++ : kInvalidReg;
   }
 
   // 6. Populate declStorage_ with pre-passed EnvSlot bindings, then assign
@@ -2026,7 +2144,8 @@ void DirectFuncEmitter::assignFixedRegisters() {
       continue;
 
     const bool forceAllEnv = materializeRoot_ &&
-        (debugMode_ || semInfo_->hasLazyChildren || scope->localEval);
+        (isGenPair || debugMode_ || semInfo_->hasLazyChildren ||
+         scope->localEval);
 
     uint32_t localCursor = nextFixed;
     bool crossedSkipped = false;
@@ -2063,8 +2182,8 @@ void DirectFuncEmitter::assignFixedRegisters() {
   for (const ESTree::Node *loopNode : loopPreOrder_) {
     LoopEnvInfo &info = loopEnvInfo_[loopNode];
     for (sema::LexicalScope *scope : loopOwnedScopes_[loopNode]) {
-      const bool forceAllEnv =
-          debugMode_ || semInfo_->hasLazyChildren || scope->localEval;
+      const bool forceAllEnv = isGenPair || debugMode_ ||
+          semInfo_->hasLazyChildren || scope->localEval;
       uint32_t localCursor = maxLocalEnd;
       for (sema::Decl *decl : scope->decls) {
         if (!isAllocatableLocalDecl(decl, kw_))
@@ -2081,26 +2200,40 @@ void DirectFuncEmitter::assignFixedRegisters() {
       maxLocalEnd = std::max(maxLocalEnd, localCursor);
     }
 
-    for (LoopEnvInfo::ForVarCopy &vc : info.forVarCopies) {
-      if (vc.outerStorage.kind == DeclStorage::Kind::EnvSlot &&
-          vc.outerStorage.scopeID != kInvalidDirectScopeID) {
-        declStorage_[vc.decl] = vc.outerStorage;
+    info.forVarOuterStorage.clear();
+    info.forVarOuterStorage.reserve(info.forVarCopies.size());
+    for (const LoopEnvInfo::ForVarCopy &vc : info.forVarCopies) {
+      if (vc.initialOuterStorage.kind == DeclStorage::Kind::EnvSlot &&
+          vc.initialOuterStorage.scopeID != kInvalidDirectScopeID) {
+        info.forVarOuterStorage.push_back(vc.initialOuterStorage);
+        declStorage_[vc.decl] = vc.initialOuterStorage;
       } else {
         DeclStorage outerSt{
             DeclStorage::Kind::LocalReg,
             0,
             maxLocalEnd++,
             kInvalidDirectScopeID};
-        vc.outerStorage = outerSt;
+        info.forVarOuterStorage.push_back(outerSt);
         declStorage_[vc.decl] = outerSt;
       }
     }
-    for (auto &carry : info.scopedCarryRegs) {
-      carry.second = maxLocalEnd++;
+    info.scopedCarryRegs.clear();
+    info.scopedCarryRegs.reserve(info.scopedCarryDecls.size());
+    for (size_t i = 0; i < info.scopedCarryDecls.size(); ++i) {
+      info.scopedCarryRegs.push_back(maxLocalEnd++);
     }
   }
 
-  if (materializeRoot_) {
+  if (isGeneratorInner()) {
+    // GeneratorInner does NOT create a new root env; its incoming closure env
+    // (`GetParentEnvironment(rootEnvReg_, 0)`) IS `genEnv` at depth D_gen ==
+    // incomingEnvDepth_.
+    curEnvDepth_ = incomingEnvDepth_;
+    curEnvReg_ = rootEnvReg_;
+    curDirectScopeID_ = rootDirectScopeID_;
+    envStack_.push_back(
+        ActiveEnvFrame{curEnvDepth_, rootEnvReg_, rootDirectScopeID_});
+  } else if (materializeRoot_) {
     curEnvDepth_ = incomingEnvDepth_ + 1;
     curEnvReg_ = rootEnvReg_;
     curDirectScopeID_ = rootDirectScopeID_;
@@ -2804,6 +2937,8 @@ bool DirectFuncEmitter::finalizeBytecode(
 }
 
 uint32_t DirectFuncEmitter::countExpectedArgumentsIncludingThis() const {
+  if (isGeneratorInner())
+    return 3; // this, action, value
   if (funcKind_ != DirectFuncKind::Regular)
     return 1;
   return countExpectedParamsIncludingThis(funcNode_, kw_, isGlobalProgram_);
@@ -2836,10 +2971,17 @@ FunctionHeader DirectFuncEmitter::buildFunctionHeader(
       nextWriteCacheIdx_,
       nextPrivateNameCacheIdx_};
 
-  header.flags.setProhibitInvoke(
-      static_cast<uint8_t>(computeDirectProhibitInvoke(
-          funcKind_, funcNode_, semInfo_, isArrowLike_)));
-  header.flags.setKind(static_cast<uint8_t>(computeDirectFuncKind(funcNode_)));
+  if (isGeneratorInner()) {
+    header.flags.setProhibitInvoke(
+        static_cast<uint8_t>(ProhibitInvoke::Construct));
+    header.flags.setKind(static_cast<uint8_t>(FuncKind::Normal));
+  } else {
+    header.flags.setProhibitInvoke(
+        static_cast<uint8_t>(computeDirectProhibitInvoke(
+            funcKind_, funcNode_, semInfo_, isArrowLike_)));
+    header.flags.setKind(
+        static_cast<uint8_t>(computeDirectFuncKind(funcNode_)));
+  }
   header.flags.setStrictMode(strictMode_);
   header.flags.setHasExceptionHandler(!exceptionHandlers_.empty());
   return header;
@@ -2891,6 +3033,8 @@ void DirectFuncEmitter::recordTdzAtPossibleThrow() {
   if (!enableTDZ_ || !surroundingTry_)
     return;
   for (SurroundingTry *t = surroundingTry_; t != nullptr; t = t->outer) {
+    if (t->skipCatchTdzMerge)
+      continue;
     if (!t->hasCatchTdzEntry) {
       t->catchTdzState = curTdzState_;
       t->hasCatchTdzEntry = true;
@@ -2927,17 +3071,21 @@ void DirectFuncEmitter::emitTdzUninitThrow(
 // === Register allocation and ExprVal materialization ===
 
 uint32_t DirectFuncEmitter::allocTemp() {
+  uint32_t r = 0;
   if (wideMode_ && !shortFreeTemps_.empty()) {
-    return shortFreeTemps_.pop_back_val();
+    r = shortFreeTemps_.pop_back_val();
+  } else if (!freeTempRegs_.empty()) {
+    r = freeTempRegs_.pop_back_val();
+  } else {
+    r = nextReg_++;
+    if (!wideMode_ && r >= 256) {
+      hitWideModeLimit_ = true;
+      return 0;
+    }
   }
-  if (!freeTempRegs_.empty()) {
-    uint32_t r = freeTempRegs_.pop_back_val();
-    return r;
-  }
-  uint32_t r = nextReg_++;
-  if (!wideMode_ && r >= 256) {
-    hitWideModeLimit_ = true;
-    return 0;
+  if (LLVM_UNLIKELY(gen_)) {
+    pushLiveTempReg(r);
+    clearRegWritten(r);
   }
   return r;
 }
@@ -2945,6 +3093,10 @@ uint32_t DirectFuncEmitter::allocTemp() {
 void DirectFuncEmitter::freeTemp(uint32_t r) {
   if (hitWideModeLimit_)
     return;
+  if (LLVM_UNLIKELY(gen_)) {
+    clearRegWritten(r);
+    popLiveTempReg(r);
+  }
 #ifndef NDEBUG
   assert(
       !prologueRegs_.count(r) &&
@@ -3484,9 +3636,7 @@ ExprVal DirectFuncEmitter::emitDeclLoad(
 
   // 2. Special `arguments` object (matching ESTreeIRGen-expr.cpp:3272-3280).
   if (decl->special == sema::Decl::Special::Arguments) {
-    if (curCapturedState_.argumentsSlot.isValid() &&
-        (isArrowLike_ || !decl->scope ||
-         decl->scope->parentFunction != semInfo_)) {
+    if (useCapturedArguments(decl)) {
       bool envIsTemp = false;
       uint32_t envReg = loadEnvRegForDepth(
           curCapturedState_.argumentsSlot.envDepth, envIsTemp);
@@ -3803,7 +3953,7 @@ void DirectFuncEmitter::emitClosureForNode(
     const bool isLazyStub = (bodyBlock && bodyBlock->isLazyFunctionBody);
 
     if (!isLazyStub && !isDirectBCFunctionSupported(fn)) {
-      // Queue nested unsupported function (generator, async, class/super/etc.)
+      // Queue nested unsupported function (e.g. test-forced generator fallback)
       // for single-pass per-function IR fallback after all Direct functions in
       // this batch complete.
       childFuncID = modCtx_.bm.getNumFunctions();
@@ -3817,11 +3967,19 @@ void DirectFuncEmitter::emitClosureForNode(
       fb.parentScopeTable = childParentTable;
       fb.incomingCapturedState = childCaptured;
       fb.isLazyRoot = false;
+      recordDirectFallbackReservation();
       modCtx_.tx.pendingFallbacks.push_back(std::move(fb));
       compiledChildIDs_[childKey] = childFuncID;
     } else {
       DirectPendingFunc pending{};
       pending.kind = DirectFuncKind::Regular;
+      if (!isLazyStub) {
+        if (ESTree::isAsync(fn)) {
+          pending.genRole = DirectGenRole::AsyncOuter;
+        } else if (ESTree::isGenerator(fn)) {
+          pending.genRole = DirectGenRole::GeneratorOuter;
+        }
+      }
       pending.funcNode = fn;
       pending.parentNode = parentNode;
       pending.originalName = nameHint;
@@ -3874,20 +4032,32 @@ DirectFuncEmitter::ScopedLabel::ScopedLabel(
     DirectFuncEmitter &emitter,
     ESTree::LabelDecorationBase *node,
     DirectLabel *breakTarget,
-    DirectLabel *continueTarget)
+    DirectLabel *continueTarget,
+    bool isClosingLoop)
     : emitter_(emitter) {
   if (node && node->isLabelIndexSet()) {
     idx_ = node->getLabelIndex();
     assert(idx_ < emitter_.labels_.size() && "labelIndex out of range");
     prev_ = emitter_.labels_[idx_];
-    emitter_.labels_[idx_] =
-        GotoLabel{breakTarget, continueTarget, emitter_.surroundingTry_};
+    const uint32_t baseDepth =
+        emitter_.surroundingTry_ ? emitter_.surroundingTry_->cleanupDepth : 0;
+    GotoLabel gl{};
+    gl.breakTarget = breakTarget;
+    gl.continueTarget = continueTarget;
+    gl.surroundingTry = emitter_.surroundingTry_;
+    gl.labelIndex = idx_;
+    gl.breakCleanupDepth = baseDepth;
+    gl.continueCleanupDepth = isClosingLoop ? baseDepth + 1 : baseDepth;
+    emitter_.labels_[idx_] = gl;
     active_ = true;
   }
 }
 
 DirectFuncEmitter::ScopedLabel::~ScopedLabel() {
   if (active_) {
+    if (LLVM_UNLIKELY(emitter_.gen_ && !emitter_.hitWideModeLimit_)) {
+      emitter_.resolveGenTransferLabel(idx_);
+    }
     emitter_.labels_[idx_] = prev_;
   }
 }
@@ -3896,14 +4066,18 @@ void DirectFuncEmitter::bindLabel(DirectLabel &label) {
   assert(label.offset == DirectLabel::kUnbound && "DirectLabel bound twice");
   uint32_t cur = getCurrentLocation();
   label.offset = cur;
+  label.boundLexScope = curLexScope_;
+  label.boundDirectScopeID = curDirectScopeID_;
+  label.boundEnvReg = curEnvReg_;
   for (uint32_t instLoc : label.patchList) {
     patchAddr32(instLoc, cur);
   }
   label.patchList.clear();
   blockTerminated_ = false;
   // Branch targets carry an explicit entry-state DebugSourceLocation so no
-  // preceding block's envIdx or gap leaks across control-flow merges.
-  recordDebugLoc(/* canThrow */ false, /* forceValid */ true);
+  // preceding block's envIdx or gap leaks across control-flow merges (except
+  // inside ScopedSyntheticGenCode, where synthetic labels emit line=0 gaps).
+  recordDebugLoc(/* canThrow */ false, /* forceValid */ !inSyntheticGenCode_);
 }
 
 void DirectFuncEmitter::emitJmpTo(DirectLabel &target) {
@@ -4088,7 +4262,8 @@ void DirectFuncEmitter::recordDebugLoc(
   }
 
   // SOURCE_MAP and ALL:
-  if (debugMode_ && !loc.isValid() && (forceValid || canThrow)) {
+  if (debugMode_ && !inSyntheticGenCode_ && !loc.isValid() &&
+      (forceValid || canThrow)) {
     loc = getFuncSourceRange().Start;
   }
 
@@ -4129,6 +4304,7 @@ void DirectFuncEmitter::emitDeclareGlobalVar(uint32_t id) {
 }
 
 offset_t DirectFuncEmitter::emitMovLong(uint32_t dst, uint32_t src) {
+  markRegWritten(dst);
   recordDebugLoc(/* canThrow */ false);
   return bcGen_.emitMovLong(dst, src);
 }
@@ -4159,6 +4335,7 @@ uint8_t DirectFuncEmitter::shortOut(
         "Cannot write to immutable prologue-cached register");
   }
 #endif
+  markRegWritten(dst);
   if (dst <= UINT8_MAX)
     return static_cast<uint8_t>(dst);
   if (hitWideModeLimit_)
@@ -4182,6 +4359,7 @@ uint8_t DirectFuncEmitter::shortInOut(
         "Cannot pass immutable prologue-cached register as InOut");
   }
 #endif
+  markRegWritten(reg);
   if (reg <= UINT8_MAX)
     return static_cast<uint8_t>(reg);
   if (hitWideModeLimit_)
@@ -4210,6 +4388,7 @@ void DirectFuncEmitter::emitMov(uint32_t dst, uint32_t src) {
         "Cannot Mov into immutable prologue-cached register");
   }
 #endif
+  markRegWritten(dst);
   if (dst == src)
     return;
   recordDebugLoc(/* canThrow */ false);
@@ -4729,6 +4908,7 @@ void DirectFuncEmitter::emitCall4(
     uint32_t a2,
     uint32_t a3) {
   assert(!wideMode_ && "Call4 must be downgraded to Call in wide mode");
+  markRegWritten(dst);
   recordDebugLoc(/* canThrow */ true, /* forceValid */ true);
   bcGen_.emitCall4(dst, callee, a0, a1, a2, a3);
 }
@@ -4857,6 +5037,16 @@ void DirectFuncEmitter::enterTry(
   tryObj.genFinalizer = std::move(genFinalizer);
   tryObj.catchTdzState = curTdzState_;
   tryObj.hasCatchTdzEntry = true;
+  if (isGeneratorInner() && !tryObj.finBodyLabel && tryObj.outer != nullptr) {
+    // Catch-only try/catch inside GeneratorInner inherits the nearest enclosing
+    // cleanup and return target (never overwriting caller-initialized
+    // genOuterTry_.genReturnTarget when outer == nullptr).
+    tryObj.nearestCleanup = tryObj.outer->nearestCleanup;
+    tryObj.parentCleanup = tryObj.nearestCleanup;
+    tryObj.cleanupDepth =
+        tryObj.nearestCleanup ? tryObj.nearestCleanup->cleanupDepth : 0;
+    tryObj.genReturnTarget = tryObj.outer->genReturnTarget;
+  }
   surroundingTry_ = &tryObj;
 }
 
