@@ -70,7 +70,7 @@ GCBase::GCBase(
 #ifdef HERMESVM_PLATFORM_LOGGING
   hermesLog(
       "HermesGC",
-      "Initialisation (Init: %dMB, Max: %dMB, Tripwire: %dMB)",
+      "Initialisation (Init: %zuMB, Max: %zuMB, Tripwire: %zuMB)",
       gcConfig.getInitHeapSize() >> 20,
       gcConfig.getMaxHeapSize() >> 20,
       gcConfig.getTripwireConfig().getLimit() >> 20);
@@ -1695,7 +1695,7 @@ void GCBase::sizeDiagnosticCensus(size_t allocatedBytes) {
         totalSize += stat.second.size;
         totalCount += stat.second.count;
       }
-      if (size_t other = size - totalSize)
+      if (uint64_t other = size - totalSize)
         hermesLog(
             "HermesGC",
             fmtStr.c_str(),
