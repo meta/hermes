@@ -654,6 +654,7 @@ LReference ESTreeIRGen::createLRef(ESTree::Node *node, bool declInit) {
     LLVM_DEBUG(llvh::dbgs() << "Creating an LRef for member expression.\n");
 
     Value *obj;
+    Value *prop = nullptr;
     // `thisVal` should only be set for `super` references.
     Value *thisVal = nullptr;
     auto *objTypeInfo = flowContext_.getNodeTypeOrAny(ME->_object)->info;
@@ -685,6 +686,10 @@ LReference ESTreeIRGen::createLRef(ESTree::Node *node, bool declInit) {
         // none of which apply here, so walking it would be invalid.
         obj = thisVal;
       } else {
+        // The key is evaluated before the prototype of the home object is read
+        // (ES2024 13.3.7.1), because the key expression can change the
+        // prototype.
+        prop = genMemberExpressionProperty(ME);
         auto *homeObjectVar = curFunction()->capturedState.homeObject;
         assert(homeObjectVar && "homeObjectVar not populated");
         auto *RSI = emitResolveScopeInstIfNeeded(homeObjectVar->getParent());
@@ -695,8 +700,10 @@ LReference ESTreeIRGen::createLRef(ESTree::Node *node, bool declInit) {
       obj = genExpression(ME->_object);
     }
 
-    Value *prop;
-    if ((llvh::isa<flow::ClassType>(objTypeInfo) ||
+    if (prop) {
+      // Already evaluated for an untyped `super`.
+    } else if (
+        (llvh::isa<flow::ClassType>(objTypeInfo) ||
          llvh::isa<flow::ClassConstructorType>(objTypeInfo)) &&
         !ME->_computed) {
       // Named types shouldn't bother with genMemberExpressionProperty,

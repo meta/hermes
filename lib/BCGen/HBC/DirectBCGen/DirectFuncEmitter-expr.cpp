@@ -1823,11 +1823,10 @@ DirectFuncEmitter::DirectLRef DirectFuncEmitter::createLRef(
   lref.loc = mem->getDebugLoc();
   if (llvh::isa<ESTree::SuperNode>(mem->_object)) {
     // ECMA-262 §13.3.7.1 (ES2024): GetThisBinding() precedes key evaluation,
-    // and key is evaluated before LoadParentNoTraps (matching ES2024 & Node on
-    // prototype swaps in the key expression itself, where Hermes IR stores
-    // still have a pre-existing difference). ToPropertyKey is deferred to
-    // GetByValWithReceiver / PutByValWithReceiver (matching Hermes IR, while
-    // Node does it before reading the prototype).
+    // and key is evaluated before LoadParentNoTraps (matching ES2024, Node, and
+    // Hermes IR). ToPropertyKey is deferred to GetByValWithReceiver /
+    // PutByValWithReceiver (matching Hermes IR, while Node does it before
+    // reading the prototype).
     ExprVal thisVal = genThisExpr(kNoReg);
     lref.thisReg = materializeToReg(thisVal, lref.thisIsTemp);
 
