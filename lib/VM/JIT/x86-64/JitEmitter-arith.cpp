@@ -351,29 +351,121 @@ void Emitter::arithUnop(
 void Emitter::booleanNot(FR frRes, FR frInput) {
   comment("// Not r%u, r%u", frRes.index(), frInput.index());
 
-  // TODO: Add a fast path, perhaps by sharing some code with JmpTrue.
-  // x86-64: the by-value SHLegacyValue argument goes in rdi, not in the
-  // first allocatable Gp (arm64's x0 is both).
-  syncAndFreeTempReg(HWReg(x86::rdi));
-  movHWFromFR(HWReg(x86::rdi), frInput);
+  // !x decided inline with the cases of jmpTrueFalse(). frRes may be frInput,
+  // so on every path the result register is written only after the last read
+  // of the input.
+  if (isFRKnownType(frInput, FRType::Number)) {
+    HWReg hwInput = getOrAllocFRInVecD(frInput, true);
+    emitTypeAssert(frInput, hwInput, TypePred::IsNumber);
+    HWReg hwRes = getOrAllocFRInGpX(frRes, false);
+    // Scratch for the bool tag constant (see emit_sh_ljs_bool). Allocated
+    // after hwRes so it cannot alias it.
+    HWReg hwTmpTag = allocTempGpX();
+    freeReg(hwTmpTag);
+    const x86::Gp res = hwRes.gpq();
 
-  // Since we already loaded the input, no need to check for frRes == frInput.
-  syncAllFRTempExcept(frRes);
-  freeAllFRTempExcept({});
-  EMIT_RUNTIME_CALL(*this, bool (*)(SHLegacyValue), _sh_ljs_to_boolean);
+    // x86-64: vucomisd sets ZF for equal *and* for unordered, so !x, true
+    // exactly for 0, -0 and NaN, is ZF itself. (arm64 reads the two
+    // separately.)
+    a.vucomisd(hwInput.xmm(), roConst64(0, "0.0"));
+    a.sete(res.r8());
+    a.movzx(res.r32(), res.r8());
+    emit_sh_ljs_bool(a, res, hwTmpTag.gpq());
+    frUpdatedWithHW(frRes, hwRes, FRType::Bool);
+    return;
+  }
 
+  if (isFRKnownType(frInput, FRType::Bool)) {
+    HWReg hwInput = getOrAllocFRInGpX(frInput, true);
+    emitTypeAssert(frInput, hwInput, TypePred::IsBool);
+    HWReg hwRes = getOrAllocFRInGpX(frRes, false);
+
+    static_assert(
+        HERMESVALUE_VERSION == 2, "bool is encoded as a bit at kHV_BoolBitIdx");
+    // The two booleans differ only in the bool bit. x86-64: the bit is far
+    // above what an `xor` immediate can reach, so flip it with `btc`.
+    if (hwRes != hwInput)
+      a.mov(hwRes.gpq(), hwInput.gpq());
+    a.btc(hwRes.gpq(), kHV_BoolBitIdx);
+    frUpdatedWithHW(frRes, hwRes, FRType::Bool);
+    return;
+  }
+
+  // toBoolean() inline for objects, undefined, null, booleans, symbols and
+  // numbers; a string, a bigint and the empty value go to the helper, out of
+  // line. The helper is a call, so no temp survives this instruction on
+  // either path except the result, which the slow path writes after the
+  // call.
+  syncAllFRTempExcept(frRes != frInput ? frRes : FR());
+  syncToFrame(frInput);
+  HWReg hwInput = getOrAllocFRInGpX(frInput, true);
+  // As in jmpTrueFalse(), the temps emit no code: every FR but frRes is
+  // synced. The tag register doubles as the scratch of emit_sh_ljs_bool once
+  // the tag is dead, so it is allocated before hwRes and cannot alias it.
+  HWReg hwTag = allocTempGpX();
+  HWReg hwNum = allocTempVecD();
+  freeAllFRTempExcept(frRes);
   HWReg hwRes = getOrAllocFRInGpX(frRes, false);
-  // x86-64: SysV leaves everything above al undefined for a bool return, so
-  // the value has to be zero-extended before it can be negated and encoded
-  // (arm64 gets a clean 0/1 in x0).
-  a.movzx(hwRes.gpq().r32(), x86::al);
-  // Negate the result.
-  a.xor_(hwRes.gpq().r32(), asmjit::Imm(1));
-  // Add the bool tag.
-  HWReg hwTmp = allocTempGpX();
-  freeReg(hwTmp);
-  emit_sh_ljs_bool(a, hwRes.gpq(), hwTmp.gpq());
+  freeReg(hwTag);
+  freeReg(hwNum);
+
+  const x86::Gp input = hwInput.gpq();
+  const x86::Gp tag = hwTag.gpq();
+  const x86::Gp res = hwRes.gpq();
+  asmjit::Label slowPathLab = newSlowPathLabel();
+  asmjit::Label contLab = newContLabel();
+  asmjit::Label numLab = a.newLabel();
+  asmjit::Label truthyLab = a.newLabel();
+  asmjit::Label falsyLab = a.newLabel();
+  asmjit::Label encodeLab = a.newLabel();
+
+  emitToBooleanDispatch(input, tag, truthyLab, falsyLab, numLab, slowPathLab);
+  // A boolean or a symbol: only `false` is falsy.
+  a.cmp(
+      input, roConst64(HermesValue::encodeBoolValue(false).getRaw(), "false"));
+  a.sete(res.r8());
+  a.jmp(encodeLab);
+
+  a.bind(numLab);
+  // As above: ZF is set for 0, -0 and NaN.
+  a.vmovq(hwNum.xmm(), input);
+  a.vucomisd(hwNum.xmm(), roConst64(0, "0.0"));
+  a.sete(res.r8());
+  a.bind(encodeLab);
+  a.movzx(res.r32(), res.r8());
+  emit_sh_ljs_bool(a, res, tag);
+  a.jmp(contLab);
+
+  a.bind(falsyLab);
+  emit_sh_ljs_bool_const(a, res, true);
+  a.jmp(contLab);
+
+  a.bind(truthyLab);
+  emit_sh_ljs_bool_const(a, res, false);
+  a.bind(contLab);
   frUpdatedWithHW(frRes, hwRes, FRType::Bool);
+
+  slowPaths_.emplace_back(
+      slowPathLab,
+      contLab,
+      emittingIP,
+      [frRes, frInput, hwRes](Emitter &em, SlowPath &sp) {
+        em.comment(
+            "// Slow path: Not r%u, r%u", frRes.index(), frInput.index());
+        em.a.bind(sp.slowPathLab);
+        // x86-64: the by-value SHLegacyValue argument goes in rdi. The value
+        // was synced to the frame before the tests.
+        em.a.mov(x86::rdi, frMem(frInput));
+        EMIT_RUNTIME_CALL(em, bool (*)(SHLegacyValue), _sh_ljs_to_boolean);
+        // x86-64: SysV leaves everything above al undefined for a bool
+        // return, so zero-extend it before negating and encoding it.
+        em.a.movzx(hwRes.gpq().r32(), x86::al);
+        em.a.xor_(hwRes.gpq().r32(), asmjit::Imm(1));
+        // x86-64: xScratch, which only held the call target, is the scratch
+        // for the bool tag constant.
+        emit_sh_ljs_bool(em.a, hwRes.gpq(), xScratch);
+        em.a.jmp(sp.contLab);
+      });
 }
 
 void Emitter::bitNot(FR frRes, FR frInput) {

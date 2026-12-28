@@ -151,6 +151,30 @@ void Emitter::throwIfThisInitialized(FR frInput) {
       });
 }
 
+void Emitter::emitToBooleanDispatch(
+    const x86::Gp &input,
+    const x86::Gp &tag,
+    const asmjit::Label &truthyLab,
+    const asmjit::Label &falsyLab,
+    const asmjit::Label &numLab,
+    const asmjit::Label &slowPathLab) {
+  assert(tag != input && "the tag temp must differ from the input");
+  static_assert(
+      HERMESVALUE_VERSION == 2,
+      "a number's tag is below HVTag_First; undefined and null share a tag");
+  emit_sh_ljs_get_tag(a, tag, input);
+  a.cmp(tag, asmjit::Imm(HVTag_Object));
+  a.je(truthyLab);
+  a.cmp(tag, asmjit::Imm(HVTag_UndefinedNull));
+  a.je(falsyLab);
+  // Unsigned: every double, negative ones included, has a tag below the
+  // first non-number tag.
+  a.cmp(tag, asmjit::Imm(HVTag_First));
+  a.jb(numLab);
+  a.cmp(tag, asmjit::Imm(HVTag_BoolSymbol));
+  a.jne(slowPathLab);
+}
+
 void Emitter::jmpTrueFalse(
     bool onTrue,
     const asmjit::Label &target,
@@ -205,20 +229,7 @@ void Emitter::jmpTrueFalse(
     const asmjit::Label &trueLab = onTrue ? target : contLab;
     const asmjit::Label &falseLab = onTrue ? contLab : target;
 
-    static_assert(
-        HERMESVALUE_VERSION == 2,
-        "a number's tag is below HVTag_First; undefined and null share a tag");
-    emit_sh_ljs_get_tag(a, tag, input);
-    a.cmp(tag, asmjit::Imm(HVTag_Object));
-    a.je(trueLab);
-    a.cmp(tag, asmjit::Imm(HVTag_UndefinedNull));
-    a.je(falseLab);
-    // Unsigned: every double, negative ones included, has a tag below the
-    // first non-number tag.
-    a.cmp(tag, asmjit::Imm(HVTag_First));
-    a.jb(numLab);
-    a.cmp(tag, asmjit::Imm(HVTag_BoolSymbol));
-    a.jne(slowPathLab);
+    emitToBooleanDispatch(input, tag, trueLab, falseLab, numLab, slowPathLab);
     // A boolean or a symbol: only `false` is falsy.
     a.cmp(
         input,

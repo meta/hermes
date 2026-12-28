@@ -1485,6 +1485,20 @@ class Emitter {
 
   void strictEqualImpl(bool invert, FR frRes, FR frLeft, FR frRight);
 
+  /// Emit the tag dispatch of an inline toBoolean() on the value in \p input,
+  /// shared by JmpTrue/JmpFalse and Not. Jump to \p truthyLab for an object,
+  /// to \p falsyLab for undefined and null, to \p numLab for a number, and to
+  /// \p slowPathLab for a string, a bigint or the empty value; fall through
+  /// for a boolean or a symbol, of which only `false` is falsy. \p tag is
+  /// clobbered and must differ from \p input.
+  void emitToBooleanDispatch(
+      const a64::GpX &input,
+      const a64::GpX &tag,
+      const asmjit::Label &truthyLab,
+      const asmjit::Label &falsyLab,
+      const asmjit::Label &numLab,
+      const asmjit::Label &slowPathLab);
+
   void jCond(
       bool forceNumber,
       bool invert,

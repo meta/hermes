@@ -304,21 +304,110 @@ void Emitter::arithUnop(
 void Emitter::booleanNot(FR frRes, FR frInput) {
   comment("// Not r%u, r%u", frRes.index(), frInput.index());
 
-  // TODO: Add a fast path, perhaps by sharing some code with JmpTrue.
-  syncAndFreeTempReg(HWReg::gpX(0));
-  movHWFromFR(HWReg::gpX(0), frInput);
+  // !x decided inline with the cases of jmpTrueFalse(). frRes may be frInput,
+  // so on every path the result register is written only after the last read
+  // of the input.
+  if (isFRKnownType(frInput, FRType::Number)) {
+    HWReg hwInput = getOrAllocFRInVecD(frInput, true);
+    emitTypeAssert(frInput, hwInput, TypePred::IsNumber);
+    HWReg hwRes = getOrAllocFRInGpX(frRes, false);
+    const a64::GpX xRes = hwRes.a64GpX();
 
-  // Since we already loaded the input, no need to check for frRes == frInput.
-  syncAllFRTempExcept(frRes);
-  freeAllFRTempExcept({});
-  EMIT_RUNTIME_CALL(*this, bool (*)(SHLegacyValue), _sh_ljs_to_boolean);
+    // !x is true exactly for 0, -0 and NaN. fcmp reports equal (EQ) and
+    // unordered (VS) separately, so set the result on EQ and then force it
+    // to 1 when the compare was unordered.
+    a.fcmp(hwInput.a64VecD(), 0.0);
+    a.cset(xRes, a64::CondCode::kEQ);
+    a.csinc(xRes, xRes, a64::xzr, a64::CondCode::kVC);
+    emit_sh_ljs_bool(a, xRes);
+    frUpdatedWithHW(frRes, hwRes, FRType::Bool);
+    return;
+  }
 
+  if (isFRKnownType(frInput, FRType::Bool)) {
+    HWReg hwInput = getOrAllocFRInGpX(frInput, true);
+    emitTypeAssert(frInput, hwInput, TypePred::IsBool);
+    HWReg hwRes = getOrAllocFRInGpX(frRes, false);
+
+    static_assert(
+        HERMESVALUE_VERSION == 2, "bool is encoded as a bit at kHV_BoolBitIdx");
+    // The two booleans differ only in the bool bit.
+    a.eor(hwRes.a64GpX(), hwInput.a64GpX(), 1ull << kHV_BoolBitIdx);
+    frUpdatedWithHW(frRes, hwRes, FRType::Bool);
+    return;
+  }
+
+  // toBoolean() inline for objects, undefined, null, booleans, symbols and
+  // numbers; a string, a bigint and the empty value go to the helper, out of
+  // line. The helper is a call, so no temp survives this instruction on
+  // either path except the result, which the slow path writes after the
+  // call.
+  syncAllFRTempExcept(frRes != frInput ? frRes : FR());
+  syncToFrame(frInput);
+  HWReg hwInput = getOrAllocFRInGpX(frInput, true);
+  // As in jmpTrueFalse(), the temps emit no code: every FR but frRes is
+  // synced. They are allocated before hwRes so that it cannot alias them.
+  HWReg hwTag = allocTempGpX();
+  HWReg hwNum = allocTempVecD();
+  freeAllFRTempExcept(frRes);
   HWReg hwRes = getOrAllocFRInGpX(frRes, false);
-  // Negate the result.
-  a.eor(hwRes.a64GpX(), a64::x0, 1);
-  // Add the bool tag.
-  emit_sh_ljs_bool(a, hwRes.a64GpX());
+  freeReg(hwTag);
+  freeReg(hwNum);
+
+  const a64::GpX xInput = hwInput.a64GpX();
+  const a64::GpX xTag = hwTag.a64GpX();
+  const a64::GpX xRes = hwRes.a64GpX();
+  asmjit::Label slowPathLab = newSlowPathLabel();
+  asmjit::Label contLab = newContLabel();
+  asmjit::Label numLab = a.newLabel();
+  asmjit::Label truthyLab = a.newLabel();
+  asmjit::Label falsyLab = a.newLabel();
+  asmjit::Label encodeLab = a.newLabel();
+
+  emitToBooleanDispatch(xInput, xTag, truthyLab, falsyLab, numLab, slowPathLab);
+  // A boolean or a symbol: only `false` is falsy. The tag is dead, so its
+  // register holds the constant.
+  emit_sh_ljs_bool_const(a, xTag, false);
+  a.cmp(xInput, xTag);
+  a.cset(xRes, a64::CondCode::kEQ);
+  a.b(encodeLab);
+
+  a.bind(numLab);
+  // As above: EQ for 0 and -0, VS for NaN.
+  a.fmov(hwNum.a64VecD(), xInput);
+  a.fcmp(hwNum.a64VecD(), 0.0);
+  a.cset(xRes, a64::CondCode::kEQ);
+  a.csinc(xRes, xRes, a64::xzr, a64::CondCode::kVC);
+  a.bind(encodeLab);
+  emit_sh_ljs_bool(a, xRes);
+  a.b(contLab);
+
+  a.bind(falsyLab);
+  emit_sh_ljs_bool_const(a, xRes, true);
+  a.b(contLab);
+
+  a.bind(truthyLab);
+  emit_sh_ljs_bool_const(a, xRes, false);
+  a.bind(contLab);
   frUpdatedWithHW(frRes, hwRes, FRType::Bool);
+
+  slowPaths_.emplace_back(
+      slowPathLab,
+      contLab,
+      emittingIP,
+      [frRes, frInput, hwRes](Emitter &em, SlowPath &sp) {
+        em.comment(
+            "// Slow path: Not r%u, r%u", frRes.index(), frInput.index());
+        em.a.bind(sp.slowPathLab);
+        // The value was synced to the frame before the tests.
+        em.loadFrameAddr(a64::x0, frInput);
+        em.a.ldr(a64::x0, a64::Mem(a64::x0));
+        EMIT_RUNTIME_CALL(em, bool (*)(SHLegacyValue), _sh_ljs_to_boolean);
+        // Negate the result and add the bool tag.
+        em.a.eor(hwRes.a64GpX(), a64::x0, 1);
+        emit_sh_ljs_bool(em.a, hwRes.a64GpX());
+        em.a.b(sp.contLab);
+      });
 }
 
 void Emitter::bitNot(FR frRes, FR frInput) {

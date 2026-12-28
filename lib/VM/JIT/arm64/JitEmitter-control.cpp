@@ -647,6 +647,30 @@ void Emitter::stringSwitchImm(
   freeAllFRTempExcept({});
 }
 
+void Emitter::emitToBooleanDispatch(
+    const a64::GpX &input,
+    const a64::GpX &tag,
+    const asmjit::Label &truthyLab,
+    const asmjit::Label &falsyLab,
+    const asmjit::Label &numLab,
+    const asmjit::Label &slowPathLab) {
+  assert(tag != input && "the tag temp must differ from the input");
+  static_assert(
+      HERMESVALUE_VERSION == 2,
+      "a number's tag is below HVTag_First; undefined and null share a tag");
+  emit_sh_ljs_get_tag(a, tag, input);
+  emit_sh_ljs_tag_is_object(a, tag);
+  a.b_eq(truthyLab);
+  a.cmn(tag, -HVTag_UndefinedNull);
+  a.b_eq(falsyLab);
+  // Unsigned: every double, negative ones included, has a tag below the
+  // first non-number tag.
+  a.cmn(tag, -HVTag_First);
+  a.b_lo(numLab);
+  a.cmn(tag, -HVTag_BoolSymbol);
+  a.b_ne(slowPathLab);
+}
+
 void Emitter::jmpTrueFalse(
     bool onTrue,
     const asmjit::Label &target,
@@ -705,20 +729,7 @@ void Emitter::jmpTrueFalse(
     const asmjit::Label &trueLab = onTrue ? target : contLab;
     const asmjit::Label &falseLab = onTrue ? contLab : target;
 
-    static_assert(
-        HERMESVALUE_VERSION == 2,
-        "a number's tag is below HVTag_First; undefined and null share a tag");
-    emit_sh_ljs_get_tag(a, xTag, xInput);
-    emit_sh_ljs_tag_is_object(a, xTag);
-    a.b_eq(trueLab);
-    a.cmn(xTag, -HVTag_UndefinedNull);
-    a.b_eq(falseLab);
-    // Unsigned: every double, negative ones included, has a tag below the
-    // first non-number tag.
-    a.cmn(xTag, -HVTag_First);
-    a.b_lo(numLab);
-    a.cmn(xTag, -HVTag_BoolSymbol);
-    a.b_ne(slowPathLab);
+    emitToBooleanDispatch(xInput, xTag, trueLab, falseLab, numLab, slowPathLab);
     // A boolean or a symbol: only `false` is falsy. The tag is dead, so its
     // register holds the constant.
     emit_sh_ljs_bool_const(a, xTag, false);

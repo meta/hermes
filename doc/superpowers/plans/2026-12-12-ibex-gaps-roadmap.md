@@ -134,11 +134,11 @@ argues from its issue and must re-read the code it cites.
 
 | # | item | dz | estimate (inferred unless marked) |
 |---|---|---|---|
-| 0 | benchmark set | tracker | - |
+| 0 | benchmark set (done) | tracker | - |
 | 1 | closure hidden-class regression (done) | 4912 | measured: 482 -> 356 instrs per closure |
-| 2 | intrinsic getter fast path + string length (interpreter, native) | 48d9 | typed-array length 470 -> ~35 instrs |
-| 3 | same in the JIT | 48d9 | same, in JIT code |
-| 4 | inline strict equality and boolean tests | 48ff, 4935 | ~20 instrs per `===` |
+| 2 | intrinsic getter fast path + string length (interpreter, native) (done) | 48d9 | typed-array length 470 -> ~35 instrs |
+| 3 | same in the JIT (done) | 48d9 | same, in JIT code |
+| 4 | inline strict equality and boolean tests (done) | 48ff, 4935 | ~20 instrs per `===` |
 | 5 | polymorphic read cache, shared with the JIT and native code | 48eb | j1 2/4-shape ~3.45 -> ~2.3 ms; JIT: fewer declines and recompiles |
 | 6 | chain and accessor entries, shared with the JIT and native code | 48d9, 4923 | ~260 instrs per getter read; ~60 cycles per `gen.next` |
 | 7 | short string concat | 48ff, 4935 | 371 -> ~150 instrs per Add |
@@ -160,7 +160,7 @@ independent of the others; with Task 16 it covers groups A-C of dz
 01a26bb9-4981's per-statement table. Tasks 14-19 change runtime code
 that native code reaches through
 the same functions, so their native part is a `%shermes -exec` run of
-their tests. Tasks 1 and 10 are done; 10's register-allocator changes
+their tests. Tasks 0-4 and 10 are done (measurements on the tracker and on dz 48d9, 48ff and 4935); 10's register-allocator changes
 were also ported to SH upstream (9bd48fc8c, ff61baab9). Tasks 2-4 are independent and small. Task 6
 builds on Task 5's side structure. Task 9's compiler step waits for its
 runtime step. Tasks 12, 13 and 19 each change the bytecode format (Task
@@ -191,7 +191,7 @@ specific to it.
 
 ---
 
-### Task 0: Benchmark set for the gaps
+### Task 0: Benchmark set for the gaps (done)
 
 **Files:**
 - Create: `benchmarks/bench-runner/resource/test-suites/micros/gaps/*.js`
@@ -243,7 +243,7 @@ transition lookup per object, including each materialized generator or
 async function. Not scheduled in this roadmap; take it up if Task 0's
 profiles show it.
 
-### Task 2: Intrinsic getter fast path and string length (interpreter, native)
+### Task 2: Intrinsic getter fast path and string length (interpreter, native) (done)
 
 **Files:** `lib/VM/Interpreter-slowpaths.cpp:1500` (`doGetByIdSlowPath_RJS`),
 `lib/VM/Interpreter.cpp:1893-1940` (`GET_BY_ID_IMPL`),
@@ -338,7 +338,7 @@ step E mutations; the counter test fails today):
 
 Gate: Task 0 getter micros; j7 shape with `buf` from a parameter.
 
-### Task 3: Typed-array and collection getter tier in the JIT
+### Task 3: Typed-array and collection getter tier in the JIT (done)
 
 **Files:** `lib/VM/JIT/JitHandlers.cpp:768-802` (`prepareByIdString`,
 which picks the string-length tier at :776-781),
@@ -378,7 +378,7 @@ test/jit/getbyid-string-length.js:11,127, with `<n>` derived in writing:
 // CNT: NumByIdIntrinsicHits: <n>{{$}}
 ```
 
-### Task 4: Inline strict equality and boolean tests (interpreter, native)
+### Task 4: Inline strict equality and boolean tests (interpreter, native) (done)
 
 **Files:** `lib/VM/Interpreter.cpp:1016` (`JCOND_STRICT_EQ_IMPL`),
 `:2909-2920` (`StrictEq`/`StrictNeq`), `:2402-2429`
