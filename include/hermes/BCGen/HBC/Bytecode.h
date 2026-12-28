@@ -554,8 +554,8 @@ class BytecodeModule {
 
   void addCJSModuleStatic(uint32_t moduleID, uint32_t functionID) {
     assert(
-        cjsModuleTableStatic_.empty() &&
-        "Statically resolved modules must be in cjsModulesStatic_");
+        cjsModuleTable_.empty() &&
+        "Unresolved modules must be in cjsModuleTable_");
     cjsModuleTableStatic_.push_back({moduleID, functionID});
   }
 
