@@ -57,3 +57,14 @@ class Adder {
 }
 print(Adder(2, 3));
 // CHECK-NEXT: 105
+
+// A call can come before the class is initialized.
+try {
+  Late();
+} catch (e) {
+  print(e.name);
+}
+// CHECK-NEXT: ReferenceError
+class Late {
+  static SH_call(): void {}
+}

@@ -1885,11 +1885,50 @@ class FlowChecker::ExprVisitor {
       ESTree::TaggedTemplateExpressionNode *node,
       ESTree::Node *parent,
       Type *constraint) {
-    visitESTreeChildren(*this, node, nullptr);
-    outer_.sm_.warning(
-        node->getSourceRange(),
-        "ft: tagged template expression not supported, assuming 'any'");
+    visitESTreeNode(*this, node->_tag, node, nullptr);
     outer_.setNodeType(node, outer_.flowContext_.getAny());
+
+    auto *quasi = llvh::cast<ESTree::TemplateLiteralNode>(node->_quasi);
+    ESTree::NodeList &substitutions = quasi->_expressions;
+
+    // The tag is called like a function with the template object and the
+    // substitutions as arguments. If its type is not known, there is nothing to
+    // check.
+    BaseFunctionType *calleeFuncType = nullptr;
+    if (!llvh::isa<AnyType>(outer_.getNodeTypeOrAny(node->_tag)->info))
+      calleeFuncType = resolveCalleeFunctionType(node, node->_tag);
+    auto *ftype = llvh::dyn_cast_or_null<TypedFunctionType>(calleeFuncType);
+    if (!ftype) {
+      if (calleeFuncType && llvh::isa<NativeFunctionType>(calleeFuncType)) {
+        outer_.sm_.error(
+            node->_tag->getSourceRange(),
+            "ft: a native function cannot be used as a template tag");
+      }
+      visitESTreeNodeList(*this, substitutions, node, nullptr);
+      return;
+    }
+
+    llvh::ArrayRef<TypedFunctionType::Param> params = ftype->getParams();
+    // The template object is passed to the first parameter.
+    visitCallArgumentsWithConstraints(
+        substitutions, node, params, /* offset */ 0, /* firstParam */ 1);
+    if (!checkCalleeThisParam(node->_tag, ftype))
+      return;
+
+    outer_.setNodeType(node, outer_.flowContext_.getCallResultType(ftype));
+    // The template object is a frozen array created by untyped code, so typed
+    // code can't know anything about it. It must not be 'any', because a cast
+    // from 'any' to an object type is not fully checked at run time.
+    ImplicitArgument templateObject{
+        outer_.flowContext_.getMixed(), quasi->getSourceRange()};
+    checkCallArgumentTypes(
+        params,
+        node,
+        substitutions,
+        "tag function",
+        /* offset */ 0,
+        /* reportErrors */ true,
+        &templateObject);
   }
   void visit(
       ESTree::AsConstExpressionNode *node,
@@ -3014,62 +3053,13 @@ class FlowChecker::ExprVisitor {
       return;
     }
 
-    // A plain call `X(...)` on a typed class dispatches to the class's static
-    // `SH_call` method, if it declares one. This allows a class to be invoked
-    // without `new` (e.g. `Symbol()`). The callee must name a class
-    // declaration, since dispatch is resolved statically and IRGen loads
-    // SH_call from its decl. If there is no usable `SH_call`, fall through to
-    // the regular "callee is not a function" error below.
-    auto *calleeIdent = llvh::dyn_cast<ESTree::IdentifierNode>(node->_callee);
-    sema::Decl *calleeDecl =
-        calleeIdent ? outer_.getDecl(calleeIdent) : nullptr;
-    if (auto *consType = llvh::dyn_cast<ClassConstructorType>(calleeType->info);
-        consType && calleeDecl && calleeDecl->kind == sema::Decl::Kind::Class) {
-      ClassType *classInfo = consType->getClassTypeInfo();
-      ClassType *staticInfo = classInfo->getStaticObjectTypeInfo();
-      OptValue<ClassType::FieldLookupEntry> optCall;
-      if (staticInfo)
-        optCall = staticInfo->findPublicField(
-            Identifier::getFromPointer(outer_.kw_.identSHCall));
-      // Only a genuine static method (not a data field or accessor named
-      // SH_call) can be dispatched to. A data field of function type would
-      // otherwise satisfy the TypedFunctionType check below but crash IRGen,
-      // which assumes a method.
-      if (optCall && optCall->getField()->isMethod() &&
-          !optCall->getField()->isAccessor()) {
-        const ClassType::Field *field = optCall->getField();
-        if (field->isOverloaded()) {
-          // Overloaded SH_call requires extra work to support because we don't
-          // have an extra IdentifierNodes to use to store overload data.
-          // Leave it unsupported for now.
-          outer_.sm_.error(
-              node->getStartLoc(),
-              "ft: overloaded SH_call method not supported");
-          outer_.setNodeType(node, outer_.flowContext_.getAny());
-          return;
-        }
-
-        if (auto *ftype =
-                llvh::dyn_cast<TypedFunctionType>(field->type->info)) {
-          llvh::ArrayRef<TypedFunctionType::Param> params = ftype->getParams();
-          if (shouldVisitArguments)
-            visitCallArgumentsWithConstraints(node->_arguments, node, params);
-          outer_.setNodeType(
-              node, outer_.flowContext_.getCallResultType(ftype));
-          checkCallArgumentTypes(params, node, node->_arguments, "function");
-          return;
-        }
-      }
-    }
-
-    if (!llvh::isa<BaseFunctionType>(calleeType->info)) {
-      outer_.sm_.error(
-          node->_callee->getSourceRange(), "ft: callee is not a function");
+    BaseFunctionType *calleeFuncType =
+        resolveCalleeFunctionType(node, node->_callee);
+    if (!calleeFuncType)
       return;
-    }
 
     // If the callee is an untyped function, we have nothing to check.
-    if (llvh::isa<UntypedFunctionType>(calleeType->info)) {
+    if (llvh::isa<UntypedFunctionType>(calleeFuncType)) {
       visitESTreeNodeList(*this, node->_arguments, node, nullptr);
       checkMixedSpreads(node->_arguments);
       outer_.setNodeType(node, outer_.flowContext_.getAny());
@@ -3078,12 +3068,13 @@ class FlowChecker::ExprVisitor {
 
     Type *returnType;
     llvh::ArrayRef<TypedFunctionType::Param> params{};
+    auto *ftype = llvh::dyn_cast<TypedFunctionType>(calleeFuncType);
 
-    if (auto *ftype = llvh::dyn_cast<TypedFunctionType>(calleeType->info)) {
+    if (ftype) {
       returnType = outer_.flowContext_.getCallResultType(ftype);
       params = ftype->getParams();
     } else {
-      auto *nftype = llvh::cast<NativeFunctionType>(calleeType->info);
+      auto *nftype = llvh::cast<NativeFunctionType>(calleeFuncType);
       returnType = nftype->getReturnType();
       params = nftype->getParams();
     }
@@ -3091,70 +3082,112 @@ class FlowChecker::ExprVisitor {
     if (shouldVisitArguments)
       visitCallArgumentsWithConstraints(node->_arguments, node, params);
 
-    if (auto *ftype = llvh::dyn_cast<TypedFunctionType>(calleeType->info)) {
-      Type *expectedThisType = ftype->getThisParam()
-          ? ftype->getThisParam()
-          : outer_.flowContext_.getAny();
-
-      // Check the type of "this".
-      if (auto *methodCallee =
-              llvh::dyn_cast<ESTree::MemberExpressionNode>(node->_callee)) {
-        Type *thisArgType = nullptr;
-        if (llvh::isa<ESTree::SuperNode>(methodCallee->_object)) {
-          // 'super' calls implicitly pass the current class as 'this'.
-          if (!outer_.curClassContext_->classType) {
-            outer_.sm_.error(
-                node->_callee->getSourceRange(),
-                "ft: 'super' call outside class");
-            return;
-          }
-          // A super member access keeps 'this' as the receiver, which in a
-          // static context is the class constructor rather than an instance.
-          // That distinction is already baked into the enclosing function's
-          // 'this' type.
-          thisArgType = outer_.curFunctionContext_->thisParamType;
-        } else {
-          thisArgType = outer_.getNodeTypeOrAny(methodCallee->_object);
-        }
-
-        if (!outer_.canAFlowIntoB(thisArgType->info, expectedThisType->info)
-                 .canFlow) {
-          outer_.sm_.error(
-              methodCallee->getSourceRange(), "ft: 'this' type mismatch");
-          return;
-        }
-      } else if (llvh::isa<ESTree::SuperNode>(node->_callee)) {
-        // 'super' calls implicitly pass the current class as 'this'.
-        if (!outer_.curClassContext_->classType) {
-          outer_.sm_.error(
-              node->_callee->getSourceRange(),
-              "ft: 'super' call outside class");
-          return;
-        }
-        if (!outer_
-                 .canAFlowIntoB(
-                     outer_.curClassContext_->classType->info,
-                     expectedThisType->info)
-                 .canFlow) {
-          outer_.sm_.error(
-              node->_callee->getSourceRange(), "ft: 'this' type mismatch");
-          return;
-        }
-      } else {
-        if (!outer_
-                 .canAFlowIntoB(
-                     outer_.flowContext_.getVoid()->info,
-                     expectedThisType->info)
-                 .canFlow) {
-          outer_.sm_.error(
-              node->_callee->getSourceRange(), "ft: 'this' type mismatch");
-          return;
-        }
-      }
-    }
+    if (ftype && !checkCalleeThisParam(node->_callee, ftype))
+      return;
 
     outer_.setNodeType(node, returnType);
     checkCallArgumentTypes(params, node, node->_arguments, "function");
+  }
+
+  /// \param callNode the call or tagged template that calls \p callee.
+  /// \param callee an expression that was already visited, whose type is not
+  ///   'any'.
+  /// \return the type of the function that is called, or null if an error was
+  ///   reported because \p callee can't be called.
+  BaseFunctionType *resolveCalleeFunctionType(
+      ESTree::Node *callNode,
+      ESTree::Node *callee) {
+    Type *calleeType = outer_.getNodeTypeOrAny(callee);
+    if (auto *ftype = llvh::dyn_cast<BaseFunctionType>(calleeType->info))
+      return ftype;
+
+    if (const ClassType::Field *field = findStaticSHCall(callee)) {
+      if (field->isOverloaded()) {
+        // Overloaded SH_call requires extra work to support because we don't
+        // have an extra IdentifierNodes to use to store overload data.
+        // Leave it unsupported for now.
+        outer_.sm_.error(
+            callNode->getStartLoc(),
+            "ft: overloaded SH_call method not supported");
+        return nullptr;
+      }
+      if (auto *ftype = llvh::dyn_cast<TypedFunctionType>(field->type->info))
+        return ftype;
+    }
+
+    outer_.sm_.error(callee->getSourceRange(), "ft: callee is not a function");
+    return nullptr;
+  }
+
+  /// A plain call `X(...)` on a typed class dispatches to the class's static
+  /// `SH_call` method, if it declares one. This allows a class to be invoked
+  /// without `new` (e.g. `Symbol()`). The callee must name a class
+  /// declaration, since dispatch is resolved statically and IRGen loads
+  /// SH_call from its decl.
+  /// \return the `SH_call` method that a plain call of \p callee dispatches to,
+  ///   or null if there is none.
+  const ClassType::Field *findStaticSHCall(ESTree::Node *callee) {
+    auto *consType = llvh::dyn_cast<ClassConstructorType>(
+        outer_.getNodeTypeOrAny(callee)->info);
+    auto *calleeIdent = llvh::dyn_cast<ESTree::IdentifierNode>(callee);
+    if (!consType || !calleeIdent)
+      return nullptr;
+    sema::Decl *calleeDecl = outer_.getDecl(calleeIdent);
+    if (!calleeDecl || calleeDecl->kind != sema::Decl::Kind::Class)
+      return nullptr;
+    ClassType *staticInfo =
+        consType->getClassTypeInfo()->getStaticObjectTypeInfo();
+    if (!staticInfo)
+      return nullptr;
+    auto optCall = staticInfo->findPublicField(
+        Identifier::getFromPointer(outer_.kw_.identSHCall));
+    // Only a genuine static method (not a data field or accessor named
+    // SH_call) can be dispatched to. A data field can have a function type, but
+    // IRGen assumes a method.
+    if (!optCall || !optCall->getField()->isMethod() ||
+        optCall->getField()->isAccessor())
+      return nullptr;
+    return optCall->getField();
+  }
+
+  /// Check that the `this` which a call passes to \p callee can flow into the
+  /// `this` parameter of its type \p ftype.
+  /// \return false if an error was reported.
+  bool checkCalleeThisParam(ESTree::Node *callee, TypedFunctionType *ftype) {
+    // SH_call always gets the class it belongs to.
+    if (llvh::isa<ClassConstructorType>(outer_.getNodeTypeOrAny(callee)->info))
+      return true;
+
+    Type *expectedThisType = ftype->getThisParam()
+        ? ftype->getThisParam()
+        : outer_.flowContext_.getAny();
+
+    Type *thisArgType = outer_.flowContext_.getVoid();
+    auto *methodCallee = llvh::dyn_cast<ESTree::MemberExpressionNode>(callee);
+    if (llvh::isa<ESTree::SuperNode>(callee) ||
+        (methodCallee && llvh::isa<ESTree::SuperNode>(methodCallee->_object))) {
+      // 'super' calls implicitly pass the current class as 'this'.
+      if (!outer_.curClassContext_->classType) {
+        outer_.sm_.error(
+            callee->getSourceRange(), "ft: 'super' call outside class");
+        return false;
+      }
+      // A super member access keeps 'this' as the receiver, which in a
+      // static context is the class constructor rather than an instance.
+      // That distinction is already baked into the enclosing function's
+      // 'this' type.
+      thisArgType = methodCallee ? outer_.curFunctionContext_->thisParamType
+                                 : outer_.curClassContext_->classType;
+    } else if (methodCallee) {
+      thisArgType = outer_.getNodeTypeOrAny(methodCallee->_object);
+    }
+
+    if (!outer_.canAFlowIntoB(thisArgType->info, expectedThisType->info)
+             .canFlow) {
+      outer_.sm_.error(callee->getSourceRange(), "ft: 'this' type mismatch");
+      return false;
+    }
+    return true;
   }
 
   void checkSHBuiltin(
@@ -4069,6 +4102,23 @@ class FlowChecker::ExprVisitor {
     }
   }
 
+  /// \return the type that a call argument needs to be passed to the parameters
+  ///   \p params, where \p argIndex is its index among the flattened arguments.
+  ///   Null if there is no such parameter, or it is a rest parameter without an
+  ///   Array<T> type, whose arguments are not checked.
+  Type *expectedArgumentType(
+      llvh::ArrayRef<TypedFunctionType::Param> params,
+      size_t argIndex) {
+    if (params.empty() || !params.back().rest)
+      return argIndex < params.size() ? params[argIndex].type : nullptr;
+    if (argIndex < params.size() - 1)
+      return params[argIndex].type;
+    Type *restType = params.back().type;
+    return outer_.flowContext_.isArrayClassType(restType)
+        ? outer_.flowContext_.getArrayElementType(restType)
+        : nullptr;
+  }
+
   /// Visit the call arguments in \p arguments, skipping the first \p offset,
   /// constraining each to the type of the parameter it will be passed to.
   /// A spread element has no single parameter, so it is visited without a
@@ -4076,18 +4126,21 @@ class FlowChecker::ExprVisitor {
   /// it contributes.
   /// Errors are not reported here; checkCallArgumentTypes() reports them when
   /// it typechecks the arguments.
+  /// \param firstParam the index of the parameter that the first visited
+  ///   argument is passed to.
   void visitCallArgumentsWithConstraints(
       ESTree::NodeList &arguments,
       ESTree::Node *callNode,
       llvh::ArrayRef<TypedFunctionType::Param> params,
-      uint32_t offset = 0) {
+      uint32_t offset = 0,
+      size_t firstParam = 0) {
     auto it = arguments.begin();
     std::advance(it, offset);
-    size_t i = 0;
+    size_t i = firstParam;
     for (auto e = arguments.end(); it != e; ++it) {
       bool isSpread = llvh::isa<ESTree::SpreadElementNode>(&*it);
       Type *argConstraint =
-          !isSpread && i < params.size() ? params[i].type : nullptr;
+          isSpread ? nullptr : expectedArgumentType(params, i);
       visitESTreeNodeNoReplace(*this, &*it, callNode, argConstraint);
       // A spread's width is only known once it has been visited.
       OptValue<size_t> width = spreadWidth(&*it, /* reportErrors */ false);
@@ -4145,18 +4198,29 @@ class FlowChecker::ExprVisitor {
     return true;
   }
 
+  /// An argument that a call passes before the ones in its argument list.
+  /// There is no node that could hold a checked cast, so its type must not need
+  /// one to flow into a parameter.
+  struct ImplicitArgument {
+    Type *type;
+    /// Where to report errors about the argument.
+    llvh::SMRange loc;
+  };
+
   /// Check the types of the supplied arguments, adding checked casts if
   /// needed. If \p reportErrors is false, silently check without emitting
   /// errors or inserting casts.
   /// \param offset the number of arguments to ignore at the front of \p
   ///   arguments. Used for $SHBuiltin.call, which has extra args at the front.
+  /// \param implicitArg if not null, an argument passed before \p arguments.
   bool checkCallArgumentTypes(
       llvh::ArrayRef<TypedFunctionType::Param> params,
       ESTree::Node *callNode,
       ESTree::NodeList &arguments,
       const llvh::Twine &calleeName,
       uint32_t offset = 0,
-      bool reportErrors = true) {
+      bool reportErrors = true,
+      const ImplicitArgument *implicitArg = nullptr) {
     auto begin = arguments.begin();
     std::advance(begin, offset);
 
@@ -4164,7 +4228,7 @@ class FlowChecker::ExprVisitor {
         flattenedArgCount(arguments, offset, reportErrors);
     if (!flatCount)
       return false;
-    size_t numArgs = *flatCount;
+    size_t numArgs = *flatCount + (implicitArg ? 1 : 0);
 
     bool hasRest = !params.empty() && params.back().rest;
     size_t numNonRestParams = hasRest ? params.size() - 1 : params.size();
@@ -4172,16 +4236,6 @@ class FlowChecker::ExprVisitor {
     auto paramOmittable = [this](const TypedFunctionType::Param &p) -> bool {
       return outer_.relation_.isParamOmittable(p);
     };
-
-    // Extract element type for rest param if present.
-    Type *restElementType = nullptr;
-    if (hasRest) {
-      Type *restParamType = params.back().type;
-      if (outer_.flowContext_.isArrayClassType(restParamType)) {
-        restElementType =
-            outer_.flowContext_.getArrayElementType(restParamType);
-      }
-    }
 
     if (hasRest) {
       // With rest param, need at least the required non-rest params.
@@ -4229,7 +4283,7 @@ class FlowChecker::ExprVisitor {
     /// it is passed to, and consume its index. Errors are reported at \p loc.
     /// \param castIt the argument to replace if a checked cast is needed, or
     ///   nullptr if there is no argument node to hold the cast, which is the
-    ///   case for a tuple spread element.
+    ///   case for a tuple spread element and for the implicit argument.
     /// \return false if an error was reported.
     auto checkOne = [this,
                      &arguments,
@@ -4237,14 +4291,11 @@ class FlowChecker::ExprVisitor {
                      &argIndex,
                      &calleeName,
                      numNonRestParams,
-                     restElementType,
                      reportErrors](
                         Type *argType,
                         llvh::SMRange loc,
                         ESTree::NodeList::iterator *castIt) -> bool {
-      // A rest param without an Array<T> type is not checked.
-      Type *expectedType =
-          argIndex < numNonRestParams ? params[argIndex].type : restElementType;
+      Type *expectedType = expectedArgumentType(params, argIndex);
       size_t paramIndex = argIndex++;
       if (!expectedType)
         return true;
@@ -4292,6 +4343,9 @@ class FlowChecker::ExprVisitor {
       }
       return true;
     };
+
+    if (implicitArg && !checkOne(implicitArg->type, implicitArg->loc, nullptr))
+      return false;
 
     for (auto it = begin, e = arguments.end(); it != e; ++it) {
       // A spread of a tuple is expanded statically into one argument per

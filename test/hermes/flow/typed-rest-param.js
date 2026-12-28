@@ -50,4 +50,19 @@ print(pushBang());
 print(pushBang("a", "b"));
 // CHECK-NEXT: 3
 
+// A literal passed to a rest param is typed by the element type.
+function pairs(...xs: Array<[number, string]>): string {
+  var res: string = "";
+  for (var i: number = 0; i < xs.length; ++i)
+    res += String(xs[i][0]) + xs[i][1];
+  return res;
+}
+print(pairs([1, "a"], [2, "b"]));
+// CHECK-NEXT: 1a2b
+function nested(x: number, ...xs: number[][]): number {
+  return x + xs.length + xs[0].length;
+}
+print(nested(10, [1, 2, 3]), nested(10, [], [1]));
+// CHECK-NEXT: 14 12
+
 })();

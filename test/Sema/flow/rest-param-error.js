@@ -14,3 +14,9 @@ foo();
 
 // CHECK: {{.*}}:16:8: error: ft: function parameter #2 type mismatch: cannot assign 2 to string
 foo(1, 2);
+
+// An element type of `any` gives no context, like a parameter of type `any`.
+function anys(...args: any[]): void {}
+
+// CHECK: {{.*}}:22:6: error: ft: empty array with no context, assuming 'any' array
+anys([]);

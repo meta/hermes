@@ -548,39 +548,7 @@ Value *ESTreeIRGen::genCallExpr(ESTree::CallExpressionNode *call) {
       return genCallEvalExpr(call);
   }
 
-  Value *thisVal;
-  Value *callee;
-  Value *target = Builder.getEmptySentinel();
-  bool calleeIsAlwaysClosure = false;
-  // Function type of the resolved callee when it differs from the callee
-  // node's type (SH_call dispatch).
-  flow::BaseFunctionType *calleeFuncType = nullptr;
-  Value *newTarget = Builder.getLiteralUndefined();
-  // If this is nonnull, the call is a super() call, and
-  // we should call the field initialization function for the
-  // given class type immediately after.
-  flow::ClassType *fieldInitClassType = nullptr;
-
-  if (auto *consType = llvh::dyn_cast<flow::ClassConstructorType>(
-          flowContext_.getNodeTypeOrAny(call->_callee)->info)) {
-    // A plain call `X(...)` on a typed class dispatches to the class's static
-    // `SH_call` method (the FlowChecker guarantees it exists for this to
-    // type-check).
-    auto *classInfo = consType->getClassTypeInfo();
-    auto *staticInfo = classInfo->getStaticObjectTypeInfo();
-    auto optCall = staticInfo->findPublicField(
-        Identifier::getFromPointer(kw_.identSHCall));
-    const flow::ClassType::Field *field = optCall->getField();
-    sema::Decl *decl = semCtx_.getExpressionDecl(field->staticKeyNode);
-    callee = emitLoadClassMemberVar(decl);
-    target = declFunctions_.lookup(decl);
-    calleeIsAlwaysClosure = target != nullptr;
-    calleeFuncType = llvh::cast<flow::BaseFunctionType>(field->type->info);
-    // `this` for the static method is the class constructor object.
-    thisVal = genExpression(call->_callee);
-  } else if (
-      auto *Mem = llvh::dyn_cast<ESTree::MemberExpressionNode>(call->_callee)) {
-    // Handle MemberExpression expression calls that sets the 'this' property.
+  if (auto *Mem = llvh::dyn_cast<ESTree::MemberExpressionNode>(call->_callee)) {
     // Check for SHBuiltin.
     if (llvh::isa<ESTree::SHBuiltinNode>(Mem->_object)) {
       return genSHBuiltin(
@@ -600,67 +568,84 @@ Value *ESTreeIRGen::genCallExpr(ESTree::CallExpressionNode *call) {
         }
       }
     }
-
-    MemberExpressionResult memResult =
-        genMemberExpression(Mem, MemberExpressionOperation::Load);
-
-    // Call the callee with obj as the 'this' pointer.
-    thisVal = memResult.base;
-    callee = memResult.result;
-
-    if (memResult.resultFn) {
-      target = memResult.resultFn;
-      calleeIsAlwaysClosure = true;
-    }
-  } else if (
-      auto *Mem =
-          llvh::dyn_cast<ESTree::OptionalMemberExpressionNode>(call->_callee)) {
-    MemberExpressionResult memResult = genOptionalMemberExpression(
-        Mem, nullptr, MemberExpressionOperation::Load);
-
-    // Call the callee with obj as the 'this' pointer.
-    thisVal = memResult.base;
-    callee = memResult.result;
-  } else if (llvh::isa<ESTree::SuperNode>(call->_callee)) {
-    if (curFunction()->hasLegacyClassContext()) {
-      return genLegacyDirectSuper(call);
-    }
-    if (curFunction()->calledSuperConstructor_) {
-      // Found another super() call than the one that actually initializes the
-      // base class.
-      Mod->getContext().getSourceErrorManager().error(
-          call->getSourceRange(), "multiple super() calls in constructor");
-    }
-    // Register the super() call so we detect any other usages in the function.
-    curFunction()->calledSuperConstructor_ = true;
-    // Check for a super() call.
-    // Call with the passed-in 'this'.
-    thisVal = curFunction()->jsParams[0];
-    assert(
-        curFunction()->superClassNode_ &&
-        "SemanticResolver must check super() is in a class with a superclass");
-    callee = genExpression(curFunction()->superClassNode_);
-    newTarget = Builder.createGetNewTargetInst(
-        curFunction()->function->getNewTargetParam());
-    // Must call the field init function immediately after.
-    fieldInitClassType = curFunction()->typedClassContext.type;
-  } else {
-    thisVal = Builder.getLiteralUndefined();
-    callee = genExpression(call->_callee);
   }
 
-  Value *res = emitCall(
-      call,
-      callee,
-      target,
-      calleeIsAlwaysClosure,
-      thisVal,
-      newTarget,
-      calleeFuncType);
-  if (fieldInitClassType) {
-    emitTypedFieldInitCall(fieldInitClassType);
+  if (!llvh::isa<ESTree::SuperNode>(call->_callee)) {
+    return emitCall(
+        call, genCallee(call->_callee), Builder.getLiteralUndefined());
   }
+
+  // Check for a super() call.
+  if (curFunction()->hasLegacyClassContext()) {
+    return genLegacyDirectSuper(call);
+  }
+  if (curFunction()->calledSuperConstructor_) {
+    // Found another super() call than the one that actually initializes the
+    // base class.
+    Mod->getContext().getSourceErrorManager().error(
+        call->getSourceRange(), "multiple super() calls in constructor");
+  }
+  // Register the super() call so we detect any other usages in the function.
+  curFunction()->calledSuperConstructor_ = true;
+  assert(
+      curFunction()->superClassNode_ &&
+      "SemanticResolver must check super() is in a class with a superclass");
+  CalleeResult callee{
+      genExpression(curFunction()->superClassNode_),
+      /* target */ nullptr,
+      // Call with the passed-in 'this'.
+      /* thisVal */ curFunction()->jsParams[0],
+      llvh::dyn_cast<flow::BaseFunctionType>(
+          flowContext_.getNodeTypeOrAny(call->_callee)->info)};
+  Value *newTarget = Builder.createGetNewTargetInst(
+      curFunction()->function->getNewTargetParam());
+  Value *res = emitCall(call, callee, newTarget);
+  // Must call the field init function immediately after.
+  if (flow::ClassType *classType = curFunction()->typedClassContext.type)
+    emitTypedFieldInitCall(classType);
   return res;
+}
+
+ESTreeIRGen::CalleeResult ESTreeIRGen::genCallee(ESTree::Node *callee) {
+  flow::TypeInfo *calleeType = flowContext_.getNodeTypeOrAny(callee)->info;
+
+  if (auto *consType = llvh::dyn_cast<flow::ClassConstructorType>(calleeType)) {
+    // A plain call `X(...)` on a typed class dispatches to the class's static
+    // `SH_call` method (the FlowChecker guarantees it exists for this to
+    // type-check).
+    auto *staticInfo = consType->getClassTypeInfo()->getStaticObjectTypeInfo();
+    auto optCall = staticInfo->findPublicField(
+        Identifier::getFromPointer(kw_.identSHCall));
+    const flow::ClassType::Field *field = optCall->getField();
+    sema::Decl *decl = semCtx_.getExpressionDecl(field->staticKeyNode);
+    Value *closure = emitLoadClassMemberVar(decl);
+    return {
+        closure,
+        declFunctions_.lookup(decl),
+        // `this` for the static method is the class constructor object.
+        /* thisVal */ genExpression(callee),
+        llvh::cast<flow::BaseFunctionType>(field->type->info)};
+  }
+
+  auto *funcType = llvh::dyn_cast<flow::BaseFunctionType>(calleeType);
+  // A member expression sets 'this' to its object.
+  if (auto *mem = llvh::dyn_cast<ESTree::MemberExpressionNode>(callee)) {
+    MemberExpressionResult memResult =
+        genMemberExpression(mem, MemberExpressionOperation::Load);
+    return {memResult.result, memResult.resultFn, memResult.base, funcType};
+  }
+  // A parenthesized optional chain, like (a?.b)().
+  if (auto *mem =
+          llvh::dyn_cast<ESTree::OptionalMemberExpressionNode>(callee)) {
+    MemberExpressionResult memResult = genOptionalMemberExpression(
+        mem, nullptr, MemberExpressionOperation::Load);
+    return {memResult.result, /* target */ nullptr, memResult.base, funcType};
+  }
+  return {
+      genExpression(callee),
+      /* target */ nullptr,
+      Builder.getLiteralUndefined(),
+      funcType};
 }
 
 Value *ESTreeIRGen::genOptionalCallExpr(
@@ -736,12 +721,10 @@ Value *ESTreeIRGen::genOptionalCallExpr(
     Builder.setInsertionBlock(evalRHSBB);
   }
 
+  // The FlowChecker doesn't support optional calls, so there is no type.
   Value *callResult = emitCall(
       call,
-      callee,
-      /* target */ Builder.getEmptySentinel(),
-      /* calleeIsAlwaysClosure */ false,
-      thisVal,
+      {callee, /* target */ nullptr, thisVal, /* funcType */ nullptr},
       Builder.getLiteralUndefined());
 
   if (isFirstOptional) {
@@ -1070,40 +1053,12 @@ void ESTreeIRGen::emitTypedCallArguments(
 
 Value *ESTreeIRGen::emitCall(
     ESTree::CallExpressionLikeNode *call,
-    Value *callee,
-    Value *target,
-    bool calleeIsAlwaysClosure,
-    Value *thisVal,
-    Value *newTarget,
-    flow::BaseFunctionType *calleeFuncType) {
+    const CalleeResult &callee,
+    Value *newTarget) {
   if (canEmitTypedCallArguments(getArguments(call))) {
     CallInst::ArgumentList args;
     emitTypedCallArguments(getArguments(call), /* offset */ 0, args);
-
-    auto *callInst = Builder.createCallInst(
-        callee,
-        target,
-        calleeIsAlwaysClosure,
-        /* env */ Builder.getEmptySentinel(),
-        newTarget,
-        thisVal,
-        args);
-    auto *baseFunctionType = calleeFuncType
-        ? calleeFuncType
-        : llvh::dyn_cast<flow::BaseFunctionType>(
-              flowContext_.getNodeTypeOrAny(getCallee(call))->info);
-    if (baseFunctionType) {
-      // Every BaseFunctionType currently is going to be compiled to a
-      // NativeJSFunction, so always set this flag.
-      // Eventually we will have bytecode, etc.
-      callInst->getAttributesRef(Mod).isNativeJSFunction = true;
-      if (auto *typedFunc =
-              llvh::dyn_cast<flow::TypedFunctionType>(baseFunctionType)) {
-        callInst->setType(
-            getTypeContext().getFunctionReturn(flowTypeToIRType(typedFunc)));
-      }
-    }
-    return callInst;
+    return emitCallWithArgs(callee, newTarget, args);
   }
 
   // Otherwise, there exists a spread argument that cannot be expanded
@@ -1115,10 +1070,37 @@ Value *ESTreeIRGen::emitCall(
   if (!llvh::isa<LiteralUndefined>(newTarget)) {
     return genBuiltinCall(
         BuiltinMethod::HermesBuiltin_applyWithNewTarget,
-        {callee, args, thisVal, newTarget});
+        {callee.callee, args, callee.thisVal, newTarget});
   }
   return genBuiltinCall(
-      BuiltinMethod::HermesBuiltin_apply, {callee, args, thisVal});
+      BuiltinMethod::HermesBuiltin_apply,
+      {callee.callee, args, callee.thisVal});
+}
+
+CallInst *ESTreeIRGen::emitCallWithArgs(
+    const CalleeResult &callee,
+    Value *newTarget,
+    llvh::ArrayRef<Value *> args) {
+  auto *callInst = Builder.createCallInst(
+      callee.callee,
+      callee.target ? (Value *)callee.target : Builder.getEmptySentinel(),
+      /* calleeIsAlwaysClosure */ callee.target != nullptr,
+      /* env */ Builder.getEmptySentinel(),
+      newTarget,
+      callee.thisVal,
+      args);
+  if (callee.funcType) {
+    // Every BaseFunctionType currently is going to be compiled to a
+    // NativeJSFunction, so always set this flag.
+    // Eventually we will have bytecode, etc.
+    callInst->getAttributesRef(Mod).isNativeJSFunction = true;
+    if (auto *typedFunc =
+            llvh::dyn_cast<flow::TypedFunctionType>(callee.funcType)) {
+      callInst->setType(
+          getTypeContext().getFunctionReturn(flowTypeToIRType(typedFunc)));
+    }
+  }
+  return callInst;
 }
 
 Value *ESTreeIRGen::emitNativeCall(
@@ -3771,25 +3753,7 @@ Value *ESTreeIRGen::genTaggedTemplateExpr(
   LLVM_DEBUG(llvh::dbgs() << "IRGen 'TaggedTemplateExpression' expression.\n");
   // Step 1: evaluate the tag function and its 'this'. This must come before the
   // substitutions, which can have side effects.
-  Value *callee;
-  Value *thisVal;
-  if (auto *mem = llvh::dyn_cast<ESTree::MemberExpressionNode>(Expr->_tag)) {
-    MemberExpressionResult memResult =
-        genMemberExpression(mem, MemberExpressionOperation::Load);
-    thisVal = memResult.base;
-    callee = memResult.result;
-  } else if (
-      // A parenthesized optional chain, like (a?.b)`c`.
-      auto *ome =
-          llvh::dyn_cast<ESTree::OptionalMemberExpressionNode>(Expr->_tag)) {
-    MemberExpressionResult memResult = genOptionalMemberExpression(
-        ome, nullptr, MemberExpressionOperation::Load);
-    thisVal = memResult.base;
-    callee = memResult.result;
-  } else {
-    thisVal = Builder.getLiteralUndefined();
-    callee = genExpression(Expr->_tag);
-  }
+  CalleeResult callee = genCallee(Expr->_tag);
 
   // Step 2: get the template object.
   auto *templateLit = cast<ESTree::TemplateLiteralNode>(Expr->_quasi);
@@ -3839,11 +3803,8 @@ Value *ESTreeIRGen::genTaggedTemplateExpr(
     tagFuncArgList.push_back(genExpression(&sub));
   }
 
-  return Builder.createCallInst(
-      callee,
-      /* newTarget */ Builder.getLiteralUndefined(),
-      thisVal,
-      tagFuncArgList);
+  return emitCallWithArgs(
+      callee, /* newTarget */ Builder.getLiteralUndefined(), tagFuncArgList);
 }
 
 } // namespace irgen

@@ -389,6 +389,23 @@ not alongside a tuple spread, because tuples are not iterable.
 An element whose type needs a checked cast to reach the parameter type is
 rejected, because there is no argument expression to attach the cast to.
 
+### Tagged Templates
+
+A tagged template is checked like a call of the tag. The first argument is the
+template object, the others are the substitutions, and the result has the return
+type of the tag.
+
+```
+function tag(strings: any, x: number): string { return strings[0] + String(x); }
+const s: string = tag`a${1}`;
+```
+
+The template object is an untyped array, not an `Array<string>`. Its type is
+`mixed`, so the first parameter of the tag must have the type `any` or `mixed`.
+
+Generic functions, overloaded methods and native functions cannot be tags.
+The built-in methods of strings and numbers can be tags, but are untyped there.
+
 ### Overloading
 
 Class methods can be overloaded using the `@Hermes.overload` decoration. Overloaded methods must be final.

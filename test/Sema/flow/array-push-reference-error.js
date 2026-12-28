@@ -35,9 +35,6 @@ class C extends Array<number> {
 // CHECK:{{.*}}array-push-reference-error.js:18:18: error: ft: method push of typed Array cannot be referenced outside a call expression
 // CHECK-NEXT:    return super.push;
 // CHECK-NEXT:                 ^~~~
-// CHECK-NEXT:{{.*}}array-push-reference-error.js:21:12: warning: ft: tagged template expression not supported, assuming 'any'
-// CHECK-NEXT:    return super.push`x`;
-// CHECK-NEXT:           ^~~~~~~~~~~~~
 // CHECK-NEXT:{{.*}}array-push-reference-error.js:21:18: error: ft: method push of typed Array cannot be referenced outside a call expression
 // CHECK-NEXT:    return super.push`x`;
 // CHECK-NEXT:                 ^~~~
@@ -50,9 +47,6 @@ class C extends Array<number> {
 // CHECK-NEXT:{{.*}}array-push-reference-error.js:29:5: error: ft: method push of typed Array cannot be referenced outside a call expression
 // CHECK-NEXT:  a.push++;
 // CHECK-NEXT:    ^~~~
-// CHECK-NEXT:{{.*}}array-push-reference-error.js:30:3: warning: ft: tagged template expression not supported, assuming 'any'
-// CHECK-NEXT:  a.push`x`;
-// CHECK-NEXT:  ^~~~~~~~~
 // CHECK-NEXT:{{.*}}array-push-reference-error.js:30:5: error: ft: method push of typed Array cannot be referenced outside a call expression
 // CHECK-NEXT:  a.push`x`;
 // CHECK-NEXT:    ^~~~

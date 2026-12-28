@@ -1164,21 +1164,39 @@ class ESTreeIRGen {
       uint32_t offset,
       CallInst::ArgumentList &args);
 
+  /// The function that a call or a tagged template calls.
+  struct CalleeResult {
+    /// The closure to call.
+    Value *callee;
+    /// The IR Function if the callee is known to be a specific function, in
+    /// which case it is always a closure. Otherwise null.
+    Function *target;
+    /// The 'this' argument of the call.
+    Value *thisVal;
+    /// The type of the called function, or null if it is not known.
+    flow::BaseFunctionType *funcType;
+  };
+
+  /// Evaluate \p callee, the callee of a call or the tag of a tagged template,
+  /// and the 'this' that it is called with.
+  /// \pre \p callee is not 'super' or a member of $SHBuiltin.
+  CalleeResult genCallee(ESTree::Node *callee);
+
   /// Emits the actual call for \p call, and is used as a helper function for
   /// genCallExpr and genOptionalCallExpr.
   /// \param newTarget the new.target, undefined if not a constructor call.
-  /// \param calleeFuncType the resolved callee's function type, when it differs
-  ///   from the callee node's type (e.g. an SH_call dispatch, where the callee
-  ///   node is the class constructor). nullptr to use the callee node's type.
   /// \return the result value of the call.
   Value *emitCall(
       ESTree::CallExpressionLikeNode *call,
-      Value *callee,
-      Value *target,
-      bool calleeIsAlwaysClosure,
-      Value *thisVal,
+      const CalleeResult &callee,
+      Value *newTarget);
+
+  /// Emit a call of \p callee with the values \p args.
+  /// \param newTarget the new.target, undefined if not a constructor call.
+  CallInst *emitCallWithArgs(
+      const CalleeResult &callee,
       Value *newTarget,
-      flow::BaseFunctionType *calleeFuncType = nullptr);
+      llvh::ArrayRef<Value *> args);
 
   struct MemberExpressionResult {
     /// Value of the looked up property.
