@@ -3841,11 +3841,11 @@ Optional<ESTree::Node *> JSParserImpl::parseCallExpression(
       // Each call in a chain may have type arguments.
       // As such, we must attempt to parse them upon encountering '<',
       // but roll back if it just ended up being a comparison operator.
-      SourceErrorManager::SaveAndSuppressMessages suppress{
-          &sm_, Subsystem::Parser};
+      CollectMessagesRAII collect{&sm_, /* discardMessages */ true};
       auto optTypeArgs = parseTypeArguments();
-      if (optTypeArgs && check(TokenKind::l_paren)) {
+      if (optTypeArgs && !collect.hasErrors() && check(TokenKind::l_paren)) {
         // Call expression with type arguments.
+        collect.setDiscardMessages(false);
         typeArgs = *optTypeArgs;
       } else {
         // Failed to parse a call expression with type arguments,
@@ -3994,11 +3994,11 @@ Optional<ESTree::Node *> JSParserImpl::parseNewExpressionOrOptionalExpression(
     JSLexer::SavePoint savePoint{&lexer_};
     // Attempt to parse type args upon encountering '<',
     // but roll back if it just ended up being a comparison operator.
-    SourceErrorManager::SaveAndSuppressMessages suppress{
-        &sm_, Subsystem::Parser};
+    CollectMessagesRAII collect{&sm_, /* discardMessages */ true};
     auto optTypeArgs = parseTypeArguments();
-    if (optTypeArgs) {
+    if (optTypeArgs && !collect.hasErrors()) {
       // New expression with type arguments.
+      collect.setDiscardMessages(false);
       typeArgs = *optTypeArgs;
     } else {
       // Failed to parse a call expression with type arguments,
@@ -4066,16 +4066,15 @@ Optional<ESTree::Node *> JSParserImpl::parseLeftHandSideExpressionTail(
        context_.getParseTS()) &&
       check(TokenKind::less)) {
     JSLexer::SavePoint savePoint{&lexer_};
-    // Suppress messages from the parser while still displaying lexer messages.
-    SourceErrorManager::SaveAndSuppressMessages suppress{
-        &sm_, Subsystem::Parser};
+    CollectMessagesRAII collect{&sm_, /* discardMessages */ true};
     auto optTypeArgs = parseTypeArguments();
-    if (optTypeArgs &&
+    if (optTypeArgs && (optional || !collect.hasErrors()) &&
         (check(TokenKind::l_paren) ||
          (context_.getParseFlow() && context_.getParseFlowRecords() &&
           isClassHeritageArgument != IsClassHeritageArgument::Yes &&
           checkRecordExpressionFlow(expr)))) {
       // Call expression or Flow record expression with type arguments.
+      collect.setDiscardMessages(false);
       typeArgs = *optTypeArgs;
     } else {
       // Failed to parse a call expression with type arguments,
@@ -6419,14 +6418,10 @@ Optional<ESTree::Node *> JSParserImpl::parseAssignmentExpression(
         check(TokenKind::less)) {
       JSLexer::SavePoint savePoint{&lexer_};
       {
-        // Suppress messages only during the speculative JSX and type-parameter
-        // probes; once we commit to the generic arrow parse below, diagnostics
-        // must remain enabled.
-        CollectMessagesRAII collect{&sm_, true};
         // Do as the flow parser does due to JSX ambiguities.
         // First we try and parse as an assignment expression disallowing
-        // typed arrow functions. If that fails, then try again while allowing
-        // typed arrow functions and attach the type parameters after the fact.
+        // typed arrow functions.
+        CollectMessagesRAII jsxCollect{&sm_, /* discardMessages */ true};
         auto optAssign = parseAssignmentExpression(
             param,
             /* eagerly */ false,
@@ -6435,14 +6430,20 @@ Optional<ESTree::Node *> JSParserImpl::parseAssignmentExpression(
             nullptr);
         if (optAssign) {
           // That worked, so just return it directly.
-          collect.setDiscardMessages(false);
+          jsxCollect.setDiscardMessages(false);
           return *optAssign;
         }
-        // Consume the type parameters and check for '('.
         savePoint.restore();
+      }
+      {
+        // JSX failed; try consuming Flow type parameters followed by '('.
+        // Use a separate collector so non-fatal diagnostics inside committed
+        // type parameters are preserved while failed JSX errors stay discarded.
+        CollectMessagesRAII typeParamsCollect{&sm_, /* discardMessages */ true};
         auto optTypeParams = parseTypeParamsFlow();
         // Type parameters must be followed by a '(' to be meaningful.
         if (optTypeParams && check(TokenKind::l_paren)) {
+          typeParamsCollect.setDiscardMessages(false);
           typeParams = *optTypeParams;
         } else {
           // Invalid type params, and also invalid JSX. Bail.
