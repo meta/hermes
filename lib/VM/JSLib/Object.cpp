@@ -52,50 +52,43 @@ HermesValue createObjectConstructor(Runtime &runtime) {
 
   // Object.prototype.xxx methods.
   defineMethod(
-      runtime,
-      objectPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::toString),
       ctx,
       objectPrototypeToString,
       0);
   defineMethod(
-      runtime,
-      objectPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::toLocaleString),
       ctx,
       objectPrototypeToLocaleString,
       0);
   defineMethod(
-      runtime,
-      objectPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::valueOf),
       ctx,
       objectPrototypeValueOf,
       0);
   defineMethod(
-      runtime,
-      objectPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::hasOwnProperty),
       ctx,
       objectPrototypeHasOwnProperty,
       1);
   defineMethod(
-      runtime,
-      objectPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::isPrototypeOf),
       ctx,
       objectPrototypeIsPrototypeOf,
       1);
   defineMethod(
-      runtime,
-      objectPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::propertyIsEnumerable),
       ctx,
       objectPrototypePropertyIsEnumerable,
       1);
   defineAccessor(
-      runtime,
-      objectPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::underscore_proto),
       ctx,
       objectPrototypeProto_getter,
@@ -103,29 +96,25 @@ HermesValue createObjectConstructor(Runtime &runtime) {
       false,
       true);
   defineMethod(
-      runtime,
-      objectPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::__defineGetter__),
       ctx,
       objectPrototypeDefineGetter,
       2);
   defineMethod(
-      runtime,
-      objectPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::__defineSetter__),
       ctx,
       objectPrototypeDefineSetter,
       2);
   defineMethod(
-      runtime,
-      objectPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::__lookupGetter__),
       ctx,
       objectPrototypeLookupGetter,
       1);
   defineMethod(
-      runtime,
-      objectPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::__lookupSetter__),
       ctx,
       objectPrototypeLookupSetter,
@@ -133,163 +122,128 @@ HermesValue createObjectConstructor(Runtime &runtime) {
 
   // Object.xxx() methods.
   defineMethod(
-      runtime,
-      lv.cons,
+      consScope,
       Predefined::getSymbolID(Predefined::getPrototypeOf),
       ctx,
       objectGetPrototypeOf,
       1);
   defineMethod(
-      runtime,
-      lv.cons,
+      consScope,
       Predefined::getSymbolID(Predefined::getOwnPropertyDescriptor),
       ctx,
       objectGetOwnPropertyDescriptor,
       2);
   defineMethod(
-      runtime,
-      lv.cons,
+      consScope,
       Predefined::getSymbolID(Predefined::getOwnPropertyDescriptors),
       ctx,
       objectGetOwnPropertyDescriptors,
       1);
   defineMethod(
-      runtime,
-      lv.cons,
+      consScope,
       Predefined::getSymbolID(Predefined::getOwnPropertyNames),
       ctx,
       objectGetOwnPropertyNames,
       1);
   defineMethod(
-      runtime,
-      lv.cons,
+      consScope,
       Predefined::getSymbolID(Predefined::getOwnPropertySymbols),
       ctx,
       objectGetOwnPropertySymbols,
       1);
   defineMethod(
-      runtime,
-      lv.cons,
+      consScope,
       Predefined::getSymbolID(Predefined::groupBy),
       ctx,
       objectGroupBy,
       2);
   defineMethod(
-      runtime,
-      lv.cons,
+      consScope,
       Predefined::getSymbolID(Predefined::hasOwn),
       ctx,
       objectHasOwn,
       2);
   defineMethod(
-      runtime,
-      lv.cons,
-      Predefined::getSymbolID(Predefined::seal),
-      ctx,
-      objectSeal,
-      1);
+      consScope, Predefined::getSymbolID(Predefined::seal), ctx, objectSeal, 1);
   defineMethod(
-      runtime,
-      lv.cons,
+      consScope,
       Predefined::getSymbolID(Predefined::freeze),
       ctx,
       objectFreeze,
       1);
   defineMethod(
-      runtime,
-      lv.cons,
+      consScope,
       Predefined::getSymbolID(Predefined::fromEntries),
       ctx,
       objectFromEntries,
       1);
   defineMethod(
-      runtime,
-      lv.cons,
+      consScope,
       Predefined::getSymbolID(Predefined::preventExtensions),
       ctx,
       objectPreventExtensions,
       1);
 
   defineMethod(
-      runtime,
-      lv.cons,
-      Predefined::getSymbolID(Predefined::is),
-      ctx,
-      objectIs,
-      2);
+      consScope, Predefined::getSymbolID(Predefined::is), ctx, objectIs, 2);
   defineMethod(
-      runtime,
-      lv.cons,
+      consScope,
       Predefined::getSymbolID(Predefined::isSealed),
       ctx,
       objectIsSealed,
       1);
   defineMethod(
-      runtime,
-      lv.cons,
+      consScope,
       Predefined::getSymbolID(Predefined::isFrozen),
       ctx,
       objectIsFrozen,
       1);
   defineMethod(
-      runtime,
-      lv.cons,
+      consScope,
       Predefined::getSymbolID(Predefined::isExtensible),
       ctx,
       objectIsExtensible,
       1);
   defineMethod(
-      runtime,
-      lv.cons,
-      Predefined::getSymbolID(Predefined::keys),
-      ctx,
-      objectKeys,
-      1);
+      consScope, Predefined::getSymbolID(Predefined::keys), ctx, objectKeys, 1);
   defineMethod(
-      runtime,
-      lv.cons,
+      consScope,
       Predefined::getSymbolID(Predefined::values),
       ctx,
       objectValues,
       1);
   defineMethod(
-      runtime,
-      lv.cons,
+      consScope,
       Predefined::getSymbolID(Predefined::entries),
       ctx,
       objectEntries,
       1);
   defineMethod(
-      runtime,
-      lv.cons,
+      consScope,
       Predefined::getSymbolID(Predefined::create),
       ctx,
       objectCreate,
       2);
   defineMethod(
-      runtime,
-      lv.cons,
+      consScope,
       Predefined::getSymbolID(Predefined::defineProperty),
       ctx,
       objectDefineProperty,
       3);
   defineMethod(
-      runtime,
-      lv.cons,
+      consScope,
       Predefined::getSymbolID(Predefined::defineProperties),
       ctx,
       objectDefineProperties,
       2);
   defineMethod(
-      runtime,
-      lv.cons,
+      consScope,
       Predefined::getSymbolID(Predefined::assign),
       ctx,
       objectAssign,
       2);
   defineMethod(
-      runtime,
-      lv.cons,
+      consScope,
       Predefined::getSymbolID(Predefined::setPrototypeOf),
       ctx,
       objectSetPrototypeOf,

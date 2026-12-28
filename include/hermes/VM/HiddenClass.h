@@ -751,6 +751,18 @@ class HiddenClass final : public GCCell {
       PropertyFlags propertyFlags,
       MutableHandle<HiddenClass> out);
 
+  /// Add a new property to the class of a built-in object under construction in
+  /// a BuiltinObjectScope, in place. Aborts if the property map is full. Does
+  /// not allocate.
+  /// \pre \p self is a dictionary, and \p name is not a property of it and is
+  ///   not index-like.
+  /// \return the slot of the new property.
+  static SlotIndex addBuiltinProperty(
+      HiddenClass *self,
+      Runtime &runtime,
+      SymbolID name,
+      PropertyFlags propertyFlags);
+
   /// Update an existing property's flags and return the resulting class.
   /// \param pos is the position of the property into the property map.
   static PseudoHandle<HiddenClass> updateProperty(

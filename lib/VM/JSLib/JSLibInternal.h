@@ -21,6 +21,8 @@
 namespace hermes {
 namespace vm {
 
+class BuiltinObjectScope;
+
 /// This function declares a new system constructor (the likes of 'Object' and
 /// 'Array') with a specified object to be used as the 'prototype' property.
 /// This function must only be called during initialization and the assumption
@@ -33,6 +35,11 @@ namespace vm {
 ///   the created NativeFunction.
 /// - Lastly, it initializes the requested global property with the
 ///   NativeFunction.
+///
+/// It must be called while the BuiltinObjectScope of the global object is open,
+/// which initGlobalObject guarantees: the global property is added with
+/// JSObject::addBuiltinProperty. The global object must not have a property
+/// \p name yet.
 ///
 /// \param name the name of the global property to initialize (e.g. 'Object')
 /// \param nativeFunctionPtr the native function implementing the constructor.
@@ -52,6 +59,8 @@ Handle<NativeConstructor> defineSystemConstructor(
     unsigned paramCount,
     MutableHandle<NativeConstructor> constructorOut);
 
+/// Same as above, with Function.prototype as the internal prototype of the
+/// constructor function. The same preconditions apply.
 Handle<NativeConstructor> defineSystemConstructor(
     Runtime &runtime,
     SymbolID name,
@@ -84,6 +93,26 @@ NativeFunction *defineMethod(
     unsigned paramCount,
     DefinePropertyFlags dpf);
 
+/// Define a method in a built-in object under construction.
+/// The property is added with JSObject::addBuiltinProperty.
+/// \param scope the open scope of the object.
+/// \param propertyName the key in the object to insert the method at.
+/// \param methodName the value of the function.name property.
+/// \param context the context to pass to the native function.
+/// \param nativeFunctionPtr the native function implementing the method.
+/// \param paramCount the number of declared method parameters
+/// \param dpf the flags to set on the newly defined property.
+/// \pre the object does not have a property \p propertyName.
+/// \return the new NativeFunction.
+NativeFunction *defineMethod(
+    BuiltinObjectScope &scope,
+    SymbolID propertyName,
+    SymbolID methodName,
+    void *context,
+    NativeFunctionPtr nativeFunctionPtr,
+    unsigned paramCount,
+    DefinePropertyFlags dpf);
+
 /// Define a method in an object instance.
 /// \param objectHandle the instance where the method is defined.
 /// \param name the name of the method.
@@ -93,6 +122,23 @@ NativeFunction *defineMethod(
 NativeFunction *defineMethod(
     Runtime &runtime,
     Handle<JSObject> objectHandle,
+    SymbolID name,
+    void *context,
+    NativeFunctionPtr nativeFunctionPtr,
+    unsigned paramCount);
+
+/// Define a method in a built-in object under construction.
+/// The property is writable, configurable, but not enumerable.
+/// The property is added with JSObject::addBuiltinProperty.
+/// \param scope the open scope of the object.
+/// \param name the name of the method.
+/// \param context the context to pass to the native function.
+/// \param nativeFunctionPtr the native function implementing the method.
+/// \param paramCount the number of declared method parameters
+/// \pre the object does not have a property \p name.
+/// \return the new NativeFunction.
+NativeFunction *defineMethod(
+    BuiltinObjectScope &scope,
     SymbolID name,
     void *context,
     NativeFunctionPtr nativeFunctionPtr,
@@ -108,6 +154,27 @@ NativeFunction *defineMethod(
 void defineAccessor(
     Runtime &runtime,
     Handle<JSObject> objectHandle,
+    SymbolID propertyName,
+    SymbolID methodName,
+    void *context,
+    NativeFunctionPtr getterFunc,
+    NativeFunctionPtr setterFunc,
+    bool enumerable,
+    bool configurable);
+
+/// Define an accessor in a built-in object under construction.
+/// The property is added with JSObject::addBuiltinProperty.
+/// \param scope the open scope of the object.
+/// \param propertyName the key in the object at which to define the accessor.
+/// \param methodName the name of the function.
+/// \param context the context to pass to the native functions.
+/// \param getterFunc the native function implementing the getter.
+/// \param setterFunc the native function implementing the setter.
+/// \param enumerable whether the property is enumerable.
+/// \param configurable whether the property is configurable.
+/// \pre the object does not have a property \p propertyName.
+void defineAccessor(
+    BuiltinObjectScope &scope,
     SymbolID propertyName,
     SymbolID methodName,
     void *context,
@@ -143,6 +210,35 @@ inline void defineAccessor(
       configurable);
 }
 
+/// Define an accessor in a built-in object under construction.
+/// The property is added with JSObject::addBuiltinProperty.
+/// \param scope the open scope of the object.
+/// \param name the name of the accessor.
+/// \param context the context to pass to the native functions.
+/// \param getterFunc the native function implementing the getter.
+/// \param setterFunc the native function implementing the setter.
+/// \param enumerable whether the property is enumerable.
+/// \param configurable whether the property is configurable.
+/// \pre the object does not have a property \p name.
+inline void defineAccessor(
+    BuiltinObjectScope &scope,
+    SymbolID name,
+    void *context,
+    NativeFunctionPtr getterFunc,
+    NativeFunctionPtr setterFunc,
+    bool enumerable,
+    bool configurable) {
+  defineAccessor(
+      scope,
+      name,
+      name,
+      context,
+      getterFunc,
+      setterFunc,
+      enumerable,
+      configurable);
+}
+
 /// Define a property in an object instance.
 /// The property is writable, configurable, but not enumerable.
 /// \param objectHandle the instance where the property is defined.
@@ -154,6 +250,15 @@ void defineProperty(
     SymbolID name,
     Handle<> value);
 
+/// Define a property in a built-in object under construction.
+/// The property is writable, configurable, but not enumerable.
+/// The property is added with JSObject::addBuiltinProperty.
+/// \param scope the open scope of the object.
+/// \param name the name of the property.
+/// \param value the value to set to the property.
+/// \pre the object does not have a property \p name.
+void defineProperty(BuiltinObjectScope &scope, SymbolID name, Handle<> value);
+
 /// Define a property in an object instance.
 /// \param objectHandle the instance where the property is defined.
 /// \param name the name of the property.
@@ -162,6 +267,19 @@ void defineProperty(
 void defineProperty(
     Runtime &runtime,
     Handle<JSObject> objectHandle,
+    SymbolID name,
+    Handle<> value,
+    DefinePropertyFlags dpf);
+
+/// Define a property in a built-in object under construction.
+/// The property is added with JSObject::addBuiltinProperty.
+/// \param scope the open scope of the object.
+/// \param name the name of the property.
+/// \param value the value to set to the property.
+/// \param dpf the flags to set on the newly defined property.
+/// \pre the object does not have a property \p name.
+void defineProperty(
+    BuiltinObjectScope &scope,
     SymbolID name,
     Handle<> value,
     DefinePropertyFlags dpf);

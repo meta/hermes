@@ -8,6 +8,7 @@
 #define DEBUG_TYPE "class"
 #include "hermes/VM/HiddenClass.h"
 
+#include "hermes/Support/ErrorHandling.h"
 #include "hermes/Support/Statistic.h"
 #include "hermes/VM/ArrayStorage.h"
 #include "hermes/VM/GCPointer-inline.h"
@@ -625,6 +626,34 @@ CallResult<SlotIndex> HiddenClass::addPropertyInPlace(
 
   ++selfHandle->numProperties_;
   out.set(*selfHandle);
+  return newSlot;
+}
+
+SlotIndex HiddenClass::addBuiltinProperty(
+    HiddenClass *self,
+    Runtime &runtime,
+    SymbolID name,
+    PropertyFlags propertyFlags) {
+  assert(propertyFlags.isValid() && "propertyFlags must be valid");
+  assert(self->isDictionary() && "the class must be a dictionary");
+  assert(
+      !runtime.getIdentifierTable().symbolToArrayIndex(name) &&
+      "direct add of an index-like name");
+
+  self->flags_ =
+      computeFlags(self->flags_, propertyFlags, /* addedIndexLike */ false);
+
+  DictPropertyMap *map = self->propertyMap_.getNonNull(runtime);
+  SlotIndex newSlot = DictPropertyMap::allocatePropertySlot(map, runtime);
+  if (LLVM_UNLIKELY(!DictPropertyMap::addNewWithinCapacity(
+          map,
+          runtime,
+          name,
+          NamedPropertyDescriptor(propertyFlags, newSlot)))) {
+    hermes_fatal("BuiltinObjectScope count is too small: property map is full");
+  }
+
+  ++self->numProperties_;
   return newSlot;
 }
 

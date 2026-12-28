@@ -18,9 +18,18 @@ namespace vm {
 /// map and slot storage sized for \p count more properties; when it is
 /// destroyed, the object's class is published as a single-owner class, or,
 /// if the object has more than HiddenClass::kDictionaryThreshold properties,
-/// stays a cacheable dictionary. A count that is too small only costs
-/// reallocations, but fails an assertion.
+/// stays a cacheable dictionary. A count that is too small only costs the
+/// general adds reallocations, but fails an assertion.
 /// Scopes on different objects may nest and overlap.
+/// JSObject::addBuiltinProperty adds a property to the object directly. It
+/// aborts, in every build, if it finds no room. A count that is too small
+/// usually leaves no room, but not always: the map holds at least two
+/// descriptors, the direct slots exist whatever the count, and a general add
+/// grows both. What checks the count is the assertion at the scope's close, in
+/// debug builds. A property deleted inside the scope keeps its descriptor in
+/// the map until the map is rebuilt, so a later direct add can find the map
+/// full although the count is right: a scope that deletes must leave room for
+/// those descriptors, with Count::AtMost.
 /// See doc/superpowers/specs/2026-12-19-builtin-single-owner-classes-design.md.
 class BuiltinObjectScope {
  public:
@@ -52,6 +61,16 @@ class BuiltinObjectScope {
   BuiltinObjectScope(const BuiltinObjectScope &) = delete;
   /// Not assignable, for the same reason.
   void operator=(const BuiltinObjectScope &) = delete;
+
+  /// \return the runtime the object belongs to.
+  Runtime &getRuntime() const {
+    return runtime_;
+  }
+
+  /// \return the object under construction.
+  Handle<JSObject> getObject() const {
+    return obj_;
+  }
 
  private:
   /// The runtime \c obj_ belongs to.

@@ -78,24 +78,21 @@ HermesValue createRegExpConstructor(Runtime &runtime) {
 
   // ES2025 22.2.5.2.1 RegExp.escape ( S )
   defineMethod(
-      runtime,
-      lv.cons,
+      consScope,
       Predefined::getSymbolID(Predefined::escape),
       nullptr,
       regExpEscape,
       1);
 
   runtime.regExpPrototypeExec = defineMethod(
-      runtime,
-      proto,
+      protoScope,
       Predefined::getSymbolID(Predefined::exec),
       nullptr,
       regExpPrototypeExec,
       1);
 
   defineMethod(
-      runtime,
-      proto,
+      protoScope,
       Predefined::getSymbolID(Predefined::test),
       nullptr,
       regExpPrototypeTest,
@@ -104,8 +101,7 @@ HermesValue createRegExpConstructor(Runtime &runtime) {
   DefinePropertyFlags dpf = DefinePropertyFlags::getNewNonEnumerableFlags();
 
   (void)defineMethod(
-      runtime,
-      proto,
+      protoScope,
       Predefined::getSymbolID(Predefined::SymbolMatchAll),
       Predefined::getSymbolID(Predefined::squareSymbolMatchAll),
       nullptr,
@@ -116,13 +112,12 @@ HermesValue createRegExpConstructor(Runtime &runtime) {
   // The RegExp prototype and constructors have a variety of getters defined on
   // it; use this helper to define them. Note the context is passed as an
   // intptr_t which we convert to void*.
-  auto defineGetter = [&](Handle<JSObject> obj,
-                          Predefined::Str sym,
-                          NativeFunctionPtr getter,
-                          intptr_t ctx = 0) {
+  auto defineGetter = [](BuiltinObjectScope &scope,
+                         Predefined::Str sym,
+                         NativeFunctionPtr getter,
+                         intptr_t ctx = 0) {
     defineAccessor(
-        runtime,
-        obj,
+        scope,
         Predefined::getSymbolID(sym),
         ctx ? reinterpret_cast<void *>(ctx) : nullptr,
         getter,
@@ -131,46 +126,49 @@ HermesValue createRegExpConstructor(Runtime &runtime) {
         true);
   };
 
-  defineGetter(proto, Predefined::source, regExpSourceGetter);
-  defineGetter(proto, Predefined::multiline, regExpFlagPropertyGetter, 'm');
-  defineGetter(proto, Predefined::ignoreCase, regExpFlagPropertyGetter, 'i');
-  defineGetter(proto, Predefined::global, regExpFlagPropertyGetter, 'g');
-  defineGetter(proto, Predefined::unicode, regExpFlagPropertyGetter, 'u');
-  defineGetter(proto, Predefined::unicodeSets, regExpFlagPropertyGetter, 'v');
-  defineGetter(proto, Predefined::sticky, regExpFlagPropertyGetter, 'y');
-  defineGetter(proto, Predefined::dotAll, regExpFlagPropertyGetter, 's');
-  defineGetter(proto, Predefined::hasIndices, regExpFlagPropertyGetter, 'd');
+  defineGetter(protoScope, Predefined::source, regExpSourceGetter);
+  defineGetter(
+      protoScope, Predefined::multiline, regExpFlagPropertyGetter, 'm');
+  defineGetter(
+      protoScope, Predefined::ignoreCase, regExpFlagPropertyGetter, 'i');
+  defineGetter(protoScope, Predefined::global, regExpFlagPropertyGetter, 'g');
+  defineGetter(protoScope, Predefined::unicode, regExpFlagPropertyGetter, 'u');
+  defineGetter(
+      protoScope, Predefined::unicodeSets, regExpFlagPropertyGetter, 'v');
+  defineGetter(protoScope, Predefined::sticky, regExpFlagPropertyGetter, 'y');
+  defineGetter(protoScope, Predefined::dotAll, regExpFlagPropertyGetter, 's');
+  defineGetter(
+      protoScope, Predefined::hasIndices, regExpFlagPropertyGetter, 'd');
 
-  defineGetter(lv.cons, Predefined::dollar1, regExpDollarNumberGetter, 1);
-  defineGetter(lv.cons, Predefined::dollar2, regExpDollarNumberGetter, 2);
-  defineGetter(lv.cons, Predefined::dollar3, regExpDollarNumberGetter, 3);
-  defineGetter(lv.cons, Predefined::dollar4, regExpDollarNumberGetter, 4);
-  defineGetter(lv.cons, Predefined::dollar5, regExpDollarNumberGetter, 5);
-  defineGetter(lv.cons, Predefined::dollar6, regExpDollarNumberGetter, 6);
-  defineGetter(lv.cons, Predefined::dollar7, regExpDollarNumberGetter, 7);
-  defineGetter(lv.cons, Predefined::dollar8, regExpDollarNumberGetter, 8);
-  defineGetter(lv.cons, Predefined::dollar9, regExpDollarNumberGetter, 9);
-  defineGetter(lv.cons, Predefined::leftContext, regExpLeftContextGetter);
-  defineGetter(lv.cons, Predefined::dollarBacktick, regExpLeftContextGetter);
-  defineGetter(lv.cons, Predefined::rightContext, regExpRightContextGetter);
-  defineGetter(lv.cons, Predefined::dollarApostrophe, regExpRightContextGetter);
-  defineGetter(lv.cons, Predefined::dollarUnderscore, regExpInputGetter);
-  defineGetter(lv.cons, Predefined::input, regExpInputGetter);
-  defineGetter(lv.cons, Predefined::dollarAmpersand, regExpLastMatchGetter);
-  defineGetter(lv.cons, Predefined::lastMatch, regExpLastMatchGetter);
-  defineGetter(lv.cons, Predefined::dollarPlus, regExpLastParenGetter);
-  defineGetter(lv.cons, Predefined::lastParen, regExpLastParenGetter);
+  defineGetter(consScope, Predefined::dollar1, regExpDollarNumberGetter, 1);
+  defineGetter(consScope, Predefined::dollar2, regExpDollarNumberGetter, 2);
+  defineGetter(consScope, Predefined::dollar3, regExpDollarNumberGetter, 3);
+  defineGetter(consScope, Predefined::dollar4, regExpDollarNumberGetter, 4);
+  defineGetter(consScope, Predefined::dollar5, regExpDollarNumberGetter, 5);
+  defineGetter(consScope, Predefined::dollar6, regExpDollarNumberGetter, 6);
+  defineGetter(consScope, Predefined::dollar7, regExpDollarNumberGetter, 7);
+  defineGetter(consScope, Predefined::dollar8, regExpDollarNumberGetter, 8);
+  defineGetter(consScope, Predefined::dollar9, regExpDollarNumberGetter, 9);
+  defineGetter(consScope, Predefined::leftContext, regExpLeftContextGetter);
+  defineGetter(consScope, Predefined::dollarBacktick, regExpLeftContextGetter);
+  defineGetter(consScope, Predefined::rightContext, regExpRightContextGetter);
+  defineGetter(
+      consScope, Predefined::dollarApostrophe, regExpRightContextGetter);
+  defineGetter(consScope, Predefined::dollarUnderscore, regExpInputGetter);
+  defineGetter(consScope, Predefined::input, regExpInputGetter);
+  defineGetter(consScope, Predefined::dollarAmpersand, regExpLastMatchGetter);
+  defineGetter(consScope, Predefined::lastMatch, regExpLastMatchGetter);
+  defineGetter(consScope, Predefined::dollarPlus, regExpLastParenGetter);
+  defineGetter(consScope, Predefined::lastParen, regExpLastParenGetter);
 
   defineMethod(
-      runtime,
-      proto,
+      protoScope,
       Predefined::getSymbolID(Predefined::toString),
       nullptr,
       regExpPrototypeToString,
       0);
   (void)defineMethod(
-      runtime,
-      proto,
+      protoScope,
       Predefined::getSymbolID(Predefined::SymbolMatch),
       Predefined::getSymbolID(Predefined::squareSymbolMatch),
       nullptr,
@@ -178,8 +176,7 @@ HermesValue createRegExpConstructor(Runtime &runtime) {
       1,
       dpf);
   (void)defineMethod(
-      runtime,
-      proto,
+      protoScope,
       Predefined::getSymbolID(Predefined::SymbolSearch),
       Predefined::getSymbolID(Predefined::squareSymbolSearch),
       nullptr,
@@ -187,8 +184,7 @@ HermesValue createRegExpConstructor(Runtime &runtime) {
       1,
       dpf);
   (void)defineMethod(
-      runtime,
-      proto,
+      protoScope,
       Predefined::getSymbolID(Predefined::SymbolReplace),
       Predefined::getSymbolID(Predefined::squareSymbolReplace),
       nullptr,
@@ -196,8 +192,7 @@ HermesValue createRegExpConstructor(Runtime &runtime) {
       2,
       dpf);
   (void)defineMethod(
-      runtime,
-      proto,
+      protoScope,
       Predefined::getSymbolID(Predefined::SymbolSplit),
       Predefined::getSymbolID(Predefined::squareSymbolSplit),
       nullptr,
@@ -205,7 +200,7 @@ HermesValue createRegExpConstructor(Runtime &runtime) {
       2,
       dpf);
 
-  defineGetter(proto, Predefined::flags, regExpFlagsGetter);
+  defineGetter(protoScope, Predefined::flags, regExpFlagsGetter);
 
   return lv.cons.getHermesValue();
 }

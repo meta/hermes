@@ -10,6 +10,7 @@
 #include "hermes/Regex/Executor.h"
 #include "hermes/Regex/Regex.h"
 #include "hermes/Regex/RegexTraits.h"
+#include "hermes/VM/BuiltinObjectScope.h"
 #include "hermes/VM/PropertyAccessor.h"
 #include "hermes/VM/Runtime.h"
 #include "hermes/VM/StringBuilder.h"
@@ -52,12 +53,12 @@ Handle<NativeConstructor> defineSystemConstructor(
   // Define the global.
   DefinePropertyFlags dpf = DefinePropertyFlags::getNewNonEnumerableFlags();
 
-  auto res = JSObject::defineOwnProperty(
-      runtime.getGlobal(), runtime, name, dpf, lv.constructor);
-  assert(
-      res != ExecutionStatus::EXCEPTION && *res &&
-      "defineOwnProperty() failed");
-  (void)res;
+  JSObject::addBuiltinProperty(
+      runtime.getGlobal(),
+      runtime,
+      name,
+      JSObject::newPropertyFlags(dpf),
+      lv.constructor);
 
   constructorOut.castAndSetHermesValue<NativeConstructor>(
       lv.constructor.getHermesValue());
@@ -87,6 +88,33 @@ NativeFunction *defineMethod(
   assert(
       res != ExecutionStatus::EXCEPTION && *res &&
       "defineOwnProperty() failed");
+
+  return lv.method.get();
+}
+
+NativeFunction *defineMethod(
+    BuiltinObjectScope &scope,
+    SymbolID propertyName,
+    SymbolID methodName,
+    void *context,
+    NativeFunctionPtr nativeFunctionPtr,
+    unsigned paramCount,
+    DefinePropertyFlags dpf) {
+  Runtime &runtime = scope.getRuntime();
+  struct : public Locals {
+    PinnedValue<NativeFunction> method;
+  } lv;
+  LocalsRAII lraii(runtime, &lv);
+
+  lv.method = NativeFunction::create(
+      runtime, context, nativeFunctionPtr, methodName, paramCount);
+
+  JSObject::addBuiltinProperty(
+      scope.getObject(),
+      runtime,
+      propertyName,
+      JSObject::newPropertyFlags(dpf),
+      lv.method);
 
   return lv.method.get();
 }
@@ -127,26 +155,37 @@ NativeFunction *defineMethod(
       dpf);
 }
 
-void defineAccessor(
+NativeFunction *defineMethod(
+    BuiltinObjectScope &scope,
+    SymbolID name,
+    void *context,
+    NativeFunctionPtr nativeFunctionPtr,
+    unsigned paramCount) {
+  DefinePropertyFlags dpf = DefinePropertyFlags::getNewNonEnumerableFlags();
+  return defineMethod(
+      scope, name, name, context, nativeFunctionPtr, paramCount, dpf);
+}
+
+/// Create the accessor that both forms of \c defineAccessor define.
+/// \param methodName the name of the accessor; the names of the functions are
+///   this name with "get " and "set " prepended.
+/// \param context the context to pass to the native functions.
+/// \param getterFunc the native function implementing the getter, or null.
+/// \param setterFunc the native function implementing the setter, or null.
+/// \return the new accessor, which the caller must root.
+static PseudoHandle<PropertyAccessor> createAccessor(
     Runtime &runtime,
-    Handle<JSObject> objectHandle,
-    SymbolID propertyName,
     SymbolID methodName,
     void *context,
     NativeFunctionPtr getterFunc,
-    NativeFunctionPtr setterFunc,
-    bool enumerable,
-    bool configurable) {
+    NativeFunctionPtr setterFunc) {
   assert(
       (getterFunc || setterFunc) &&
       "at least a getter or a setter must be specified");
-  ExecutionStatus status{};
-  (void)status;
 
   struct : public Locals {
     PinnedValue<NativeFunction> getter;
     PinnedValue<NativeFunction> setter;
-    PinnedValue<PropertyAccessor> accessor;
     PinnedValue<SymbolID> getterName;
     PinnedValue<SymbolID> setterName;
     PinnedValue<StringPrimitive> methodNameStr;
@@ -193,8 +232,12 @@ void defineAccessor(
     lv.setter = funcRes.get();
   }
 
-  lv.accessor = PropertyAccessor::create(runtime, lv.getter, lv.setter);
+  return PropertyAccessor::create(runtime, lv.getter, lv.setter);
+}
 
+/// \return the flags with which both forms of \c defineAccessor define an
+/// accessor that is \p enumerable and \p configurable.
+static DefinePropertyFlags accessorFlags(bool enumerable, bool configurable) {
   DefinePropertyFlags dpf{};
   dpf.setEnumerable = 1;
   dpf.setConfigurable = 1;
@@ -202,13 +245,63 @@ void defineAccessor(
   dpf.setSetter = 1;
   dpf.enumerable = enumerable;
   dpf.configurable = configurable;
+  return dpf;
+}
+
+void defineAccessor(
+    Runtime &runtime,
+    Handle<JSObject> objectHandle,
+    SymbolID propertyName,
+    SymbolID methodName,
+    void *context,
+    NativeFunctionPtr getterFunc,
+    NativeFunctionPtr setterFunc,
+    bool enumerable,
+    bool configurable) {
+  struct : public Locals {
+    PinnedValue<PropertyAccessor> accessor;
+  } lv;
+  LocalsRAII lraii(runtime, &lv);
+
+  lv.accessor =
+      createAccessor(runtime, methodName, context, getterFunc, setterFunc);
 
   auto res = JSObject::defineOwnProperty(
-      objectHandle, runtime, propertyName, dpf, lv.accessor);
+      objectHandle,
+      runtime,
+      propertyName,
+      accessorFlags(enumerable, configurable),
+      lv.accessor);
   (void)res;
   assert(
       res != ExecutionStatus::EXCEPTION && *res &&
       "defineOwnProperty() failed");
+}
+
+void defineAccessor(
+    BuiltinObjectScope &scope,
+    SymbolID propertyName,
+    SymbolID methodName,
+    void *context,
+    NativeFunctionPtr getterFunc,
+    NativeFunctionPtr setterFunc,
+    bool enumerable,
+    bool configurable) {
+  Runtime &runtime = scope.getRuntime();
+  struct : public Locals {
+    PinnedValue<PropertyAccessor> accessor;
+  } lv;
+  LocalsRAII lraii(runtime, &lv);
+
+  lv.accessor =
+      createAccessor(runtime, methodName, context, getterFunc, setterFunc);
+
+  JSObject::addBuiltinProperty(
+      scope.getObject(),
+      runtime,
+      propertyName,
+      JSObject::newPropertyFlags(accessorFlags(enumerable, configurable)),
+      lv.accessor);
 }
 
 void defineProperty(
@@ -233,6 +326,25 @@ void defineProperty(
   DefinePropertyFlags dpf = DefinePropertyFlags::getNewNonEnumerableFlags();
 
   return defineProperty(runtime, objectHandle, name, value, dpf);
+}
+
+void defineProperty(
+    BuiltinObjectScope &scope,
+    SymbolID name,
+    Handle<> value,
+    DefinePropertyFlags dpf) {
+  JSObject::addBuiltinProperty(
+      scope.getObject(),
+      scope.getRuntime(),
+      name,
+      JSObject::newPropertyFlags(dpf),
+      value);
+}
+
+void defineProperty(BuiltinObjectScope &scope, SymbolID name, Handle<> value) {
+  DefinePropertyFlags dpf = DefinePropertyFlags::getNewNonEnumerableFlags();
+
+  defineProperty(scope, name, value, dpf);
 }
 
 static std::vector<uint8_t> getReturnThisRegexBytecode() {

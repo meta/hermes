@@ -13,6 +13,7 @@
 #include "hermes/VM/HiddenClass.h"
 #include "hermes/VM/JSObject.h"
 #include "hermes/VM/PrimitiveBox.h"
+#include "hermes/VM/PropertyAccessor.h"
 
 #include "VMRuntimeTestHelpers.h"
 
@@ -186,6 +187,72 @@ void expectKeys(
   ASSERT_EQ(names.size(), actual.size());
   for (size_t i = 0; i < names.size(); ++i)
     EXPECT_EQ(sym(runtime, names[i], lv.name), actual[i]) << names[i];
+}
+
+/// Add the property \p name, which \p obj must not have, with the value
+/// \p value and the flags \p dpf to \p obj, which must be in a scope, through
+/// JSObject::addBuiltinProperty.
+void addDirect(
+    Runtime &runtime,
+    Handle<JSObject> obj,
+    const std::string &name,
+    Handle<> value,
+    DefinePropertyFlags dpf = DefinePropertyFlags::getNewNonEnumerableFlags()) {
+  struct : public Locals {
+    PinnedValue<SymbolID> name;
+  } lv;
+  LocalsRAII lraii{runtime, &lv};
+  sym(runtime, name, lv.name);
+  JSObject::addBuiltinProperty(
+      obj, runtime, *lv.name, JSObject::newPropertyFlags(dpf), value);
+}
+
+/// Add the property \p name, which \p obj must not have, with the value
+/// \p value and the flags \p dpf to \p obj through
+/// JSObject::defineOwnProperty.
+void addGeneral(
+    Runtime &runtime,
+    Handle<JSObject> obj,
+    const std::string &name,
+    Handle<> value,
+    DefinePropertyFlags dpf = DefinePropertyFlags::getNewNonEnumerableFlags()) {
+  struct : public Locals {
+    PinnedValue<SymbolID> name;
+  } lv;
+  LocalsRAII lraii{runtime, &lv};
+  sym(runtime, name, lv.name);
+  auto res = JSObject::defineOwnProperty(obj, runtime, *lv.name, dpf, value);
+  ASSERT_EQ(ExecutionStatus::RETURNED, res.getStatus());
+  EXPECT_TRUE(*res);
+}
+
+/// Add the properties p<begin>..p<end-1> to \p obj, each holding its number,
+/// with addDirect.
+void addNumberedDirect(
+    Runtime &runtime,
+    Handle<JSObject> obj,
+    unsigned begin,
+    unsigned end) {
+  struct : public Locals {
+    PinnedValue<> value;
+  } lv;
+  LocalsRAII lraii{runtime, &lv};
+  for (unsigned i = begin; i < end; ++i) {
+    lv.value = HermesValue::encodeTrustedNumberValue(i);
+    addDirect(runtime, obj, numbered(i), lv.value);
+  }
+}
+
+/// \return the content of the slot of the own property \p name of \p obj: for
+/// an accessor, the PropertyAccessor.
+HermesValue
+slotValue(Runtime &runtime, Handle<JSObject> obj, const std::string &name) {
+  auto desc = find(runtime, obj, name);
+  EXPECT_TRUE(desc.hasValue()) << name;
+  if (!desc)
+    return HermesValue::encodeEmptyValue();
+  return JSObject::getNamedSlotValueUnsafe(*obj, runtime, *desc)
+      .unboxToHV(runtime);
 }
 
 /// Make \p out an ordinary object without properties, and publish its class
@@ -548,6 +615,576 @@ TEST_F(BuiltinObjectScopeTest, AtMostWithFewer) {
   EXPECT_TRUE(lv.obj->getClass(runtime)->isSingleOwner());
   expectKeys(runtime, lv.obj, {"p0", "p1", "p2", "p3"});
 }
+
+/// An object filled with the direct add is the same as one filled through
+/// defineOwnProperty, across the boundary between direct and indirect slots,
+/// while the scopes are open and after they close. Fails if the direct add
+/// gets a store, a slot, a property or class flag, the property count or the
+/// size of the storage wrong.
+TEST_F(BuiltinObjectScopeTest, DirectAddSameAsGeneral) {
+  struct : public Locals {
+    PinnedValue<JSObject> direct;
+    PinnedValue<JSObject> general;
+    PinnedValue<PropertyAccessor> directAccessor;
+    PinnedValue<PropertyAccessor> generalAccessor;
+    PinnedValue<> value;
+  } lv;
+  LocalsRAII lraii{runtime, &lv};
+
+  DefinePropertyFlags accessorFlags{};
+  accessorFlags.setEnumerable = 1;
+  accessorFlags.setConfigurable = 1;
+  accessorFlags.setGetter = 1;
+  accessorFlags.setSetter = 1;
+  accessorFlags.enumerable = 0;
+  accessorFlags.configurable = 1;
+
+  DefinePropertyFlags constantFlags =
+      DefinePropertyFlags::getNewNonEnumerableFlags();
+  constantFlags.writable = 0;
+  constantFlags.configurable = 0;
+
+  lv.direct = JSObject::create(runtime);
+  lv.general = JSObject::create(runtime);
+  lv.directAccessor = PropertyAccessor::create(
+      runtime,
+      Runtime::makeNullHandle<Callable>(),
+      Runtime::makeNullHandle<Callable>());
+  lv.generalAccessor = PropertyAccessor::create(
+      runtime,
+      Runtime::makeNullHandle<Callable>(),
+      Runtime::makeNullHandle<Callable>());
+
+  std::vector<std::string> names;
+  for (unsigned i = 0; i < D; ++i)
+    names.push_back(numbered(i));
+  names.insert(names.end(), {"accessor", "constant", "last"});
+
+  auto expectSame = [&]() {
+    HiddenClass *directClass = lv.direct->getClass(runtime);
+    HiddenClass *generalClass = lv.general->getClass(runtime);
+    EXPECT_EQ(D + 3, directClass->getNumProperties());
+    EXPECT_EQ(D + 3, generalClass->getNumProperties());
+    EXPECT_TRUE(directClass->getFlags() == generalClass->getFlags());
+    EXPECT_TRUE(directClass->getFlags().mayHaveAccessor);
+    PropStorage *directStorage = lv.direct->getPropStorageForTest(runtime);
+    PropStorage *generalStorage = lv.general->getPropStorageForTest(runtime);
+    ASSERT_NE(nullptr, directStorage);
+    ASSERT_NE(nullptr, generalStorage);
+    EXPECT_EQ(3u, directStorage->size());
+    EXPECT_EQ(3u, generalStorage->size());
+
+    expectKeys(runtime, lv.direct, names);
+    expectKeys(runtime, lv.general, names);
+    for (const std::string &name : names) {
+      auto directDesc = find(runtime, lv.direct, name);
+      auto generalDesc = find(runtime, lv.general, name);
+      ASSERT_TRUE(directDesc.hasValue()) << name;
+      ASSERT_TRUE(generalDesc.hasValue()) << name;
+      EXPECT_TRUE(directDesc->flags == generalDesc->flags) << name;
+      EXPECT_EQ(generalDesc->slot, directDesc->slot) << name;
+      if (name == "accessor")
+        continue;
+      lv.value = slotValue(runtime, lv.general, name);
+      EXPECT_EQ(
+          lv.value->getRaw(), slotValue(runtime, lv.direct, name).getRaw())
+          << name;
+    }
+    // slotValue allocates, so it must run before the accessor is read.
+    auto raw = slotValue(runtime, lv.direct, "accessor").getRaw();
+    EXPECT_EQ(lv.directAccessor.getHermesValue().getRaw(), raw);
+    raw = slotValue(runtime, lv.general, "accessor").getRaw();
+    EXPECT_EQ(lv.generalAccessor.getHermesValue().getRaw(), raw);
+    // The expected values, so that two equal wrong ones do not pass.
+    for (unsigned i = 0; i < D; ++i)
+      expectValue(runtime, lv.direct, numbered(i), i);
+    expectValue(runtime, lv.direct, "constant", 5);
+    expectValue(runtime, lv.direct, "last", 7);
+  };
+
+  {
+    BuiltinObjectScope directScope{runtime, lv.direct, D + 3};
+    BuiltinObjectScope generalScope{runtime, lv.general, D + 3};
+
+    for (unsigned i = 0; i < D; ++i) {
+      lv.value = HermesValue::encodeTrustedNumberValue(i);
+      addDirect(runtime, lv.direct, numbered(i), lv.value);
+      addGeneral(runtime, lv.general, numbered(i), lv.value);
+    }
+    addDirect(runtime, lv.direct, "accessor", lv.directAccessor, accessorFlags);
+    addGeneral(
+        runtime, lv.general, "accessor", lv.generalAccessor, accessorFlags);
+    lv.value = HermesValue::encodeTrustedNumberValue(5);
+    addDirect(runtime, lv.direct, "constant", lv.value, constantFlags);
+    addGeneral(runtime, lv.general, "constant", lv.value, constantFlags);
+    lv.value = HermesValue::encodeTrustedNumberValue(7);
+    addDirect(runtime, lv.direct, "last", lv.value);
+    addGeneral(runtime, lv.general, "last", lv.value);
+
+    expectSame();
+  }
+
+  expectSame();
+  EXPECT_TRUE(lv.direct->getClass(runtime)->isSingleOwner());
+  EXPECT_TRUE(lv.general->getClass(runtime)->isSingleOwner());
+}
+
+/// JSObject::newPropertyFlags gives a new property the flags that
+/// defineOwnProperty gives it, for every combination of the bits that the
+/// conversion reads. Fails if newPropertyFlags and the copy of the conversion
+/// in JSObject::addOwnProperty differ. One difference shows only in a Release
+/// build: addOwnProperty's copy not clearing the writable bits of an accessor,
+/// because a debug build clears those bits before the general path, which
+/// asserts that they are clear.
+TEST_F(BuiltinObjectScopeTest, NewPropertyFlagsSameAsGeneral) {
+  struct : public Locals {
+    PinnedValue<JSObject> obj;
+    PinnedValue<SymbolID> name;
+    PinnedValue<PropertyAccessor> accessor;
+  } lv;
+  LocalsRAII lraii{runtime, &lv};
+
+  sym(runtime, "p", lv.name);
+  lv.accessor = PropertyAccessor::create(
+      runtime,
+      Runtime::makeNullHandle<Callable>(),
+      Runtime::makeNullHandle<Callable>());
+
+  // One bit of the counter for each bit that the conversion reads.
+  for (unsigned bits = 0; bits < (1u << 9); ++bits) {
+    DefinePropertyFlags dpf{};
+    dpf.setEnumerable = bits & 1;
+    dpf.enumerable = (bits >> 1) & 1;
+    dpf.setWritable = (bits >> 2) & 1;
+    dpf.writable = (bits >> 3) & 1;
+    dpf.setConfigurable = (bits >> 4) & 1;
+    dpf.configurable = (bits >> 5) & 1;
+    // On an ordinary object this only marks the property. The internal setter
+    // runs on a write, and nothing here writes.
+    dpf.enableInternalSetter = (bits >> 6) & 1;
+    dpf.setGetter = (bits >> 7) & 1;
+    dpf.setSetter = (bits >> 8) & 1;
+    // Not read by the conversion: defineOwnProperty wants it for a value and
+    // rejects it for an accessor.
+    dpf.setValue = !dpf.isAccessor();
+
+    DefinePropertyFlags generalDpf = dpf;
+#ifndef NDEBUG
+    // defineOwnProperty asserts that an accessor comes without the writable
+    // bits. The conversion ignores them, so the result must be the same as
+    // without them. In Release the general path gets them too.
+    if (dpf.isAccessor()) {
+      generalDpf.setWritable = 0;
+      generalDpf.writable = 0;
+    }
+#endif
+
+    lv.obj = JSObject::create(runtime);
+    auto res = JSObject::defineOwnProperty(
+        lv.obj,
+        runtime,
+        *lv.name,
+        generalDpf,
+        dpf.isAccessor() ? Handle<>(lv.accessor)
+                         : Runtime::getUndefinedValue());
+    ASSERT_EQ(ExecutionStatus::RETURNED, res.getStatus());
+    ASSERT_TRUE(*res);
+    NamedPropertyDescriptor desc;
+    ASSERT_TRUE(
+        JSObject::getOwnNamedDescriptor(lv.obj, runtime, *lv.name, desc));
+    // The whole word: the general path sets no flag besides the conversion's.
+    EXPECT_EQ(desc.flags._flags, JSObject::newPropertyFlags(dpf)._flags)
+        << "DefinePropertyFlags " << dpf._flags;
+  }
+}
+
+/// The direct and the general add can alternate on one object. Fails if either
+/// leaves the map or the storage in a state the other does not expect.
+TEST_F(BuiltinObjectScopeTest, DirectAddMixedWithGeneral) {
+  struct : public Locals {
+    PinnedValue<JSObject> obj;
+  } lv;
+  LocalsRAII lraii{runtime, &lv};
+
+  lv.obj = JSObject::create(runtime);
+  std::vector<std::string> names;
+  {
+    BuiltinObjectScope scope{runtime, lv.obj, 2 * D};
+    for (unsigned i = 0; i < 2 * D; ++i) {
+      names.push_back(numbered(i));
+      if (i % 2 == 0)
+        addNumberedDirect(runtime, lv.obj, i, i + 1);
+      else
+        addNumbered(runtime, lv.obj, i, i + 1);
+    }
+  }
+  expectKeys(runtime, lv.obj, names);
+  for (unsigned i = 0; i < 2 * D; ++i) {
+    expectSlot(runtime, lv.obj, numbered(i), i);
+    expectValue(runtime, lv.obj, numbered(i), i);
+  }
+}
+
+/// A direct add takes the slot that a delete has freed, without changing the
+/// size of the storage, and the next one appends again. The deleted property
+/// keeps its descriptor in the map, and the bound counts it, so there is room.
+/// Fails if the direct add doesn't reuse the slot, or resizes the storage for a
+/// slot that it already has.
+TEST_F(BuiltinObjectScopeTest, DirectAddReusesDeletedSlot) {
+  struct : public Locals {
+    PinnedValue<JSObject> obj;
+    PinnedValue<> value;
+  } lv;
+  LocalsRAII lraii{runtime, &lv};
+
+  DefinePropertyFlags constantFlags =
+      DefinePropertyFlags::getNewNonEnumerableFlags();
+  constantFlags.writable = 0;
+  constantFlags.configurable = 0;
+
+  std::vector<std::string> names;
+  for (unsigned i = 0; i < D + 3; ++i) {
+    if (i != D + 1)
+      names.push_back(numbered(i));
+  }
+  names.insert(names.end(), {"reused", "appended"});
+
+  auto check = [&]() {
+    expectKeys(runtime, lv.obj, names);
+    for (unsigned i = 0; i < D + 3; ++i) {
+      if (i == D + 1)
+        continue;
+      expectSlot(runtime, lv.obj, numbered(i), i);
+      expectValue(runtime, lv.obj, numbered(i), i);
+    }
+    expectSlot(runtime, lv.obj, "reused", D + 1);
+    expectValue(runtime, lv.obj, "reused", 100);
+    EXPECT_TRUE(
+        JSObject::newPropertyFlags(constantFlags) ==
+        find(runtime, lv.obj, "reused")->flags);
+    expectSlot(runtime, lv.obj, "appended", D + 3);
+    expectValue(runtime, lv.obj, "appended", 101);
+    EXPECT_EQ(4u, lv.obj->getPropStorageForTest(runtime)->size());
+  };
+
+  lv.obj = JSObject::create(runtime);
+  {
+    // D + 4 properties at the end, and the descriptor of the deleted one.
+    BuiltinObjectScope scope{
+        runtime, lv.obj, D + 5, BuiltinObjectScope::Count::AtMost};
+    addNumberedDirect(runtime, lv.obj, 0, D + 3);
+    // The last slot but one, so that the storage has a slot above the freed
+    // one.
+    del(runtime, lv.obj, numbered(D + 1));
+    ASSERT_EQ(3u, lv.obj->getPropStorageForTest(runtime)->size());
+
+    lv.value = HermesValue::encodeTrustedNumberValue(100);
+    addDirect(runtime, lv.obj, "reused", lv.value, constantFlags);
+    EXPECT_EQ(3u, lv.obj->getPropStorageForTest(runtime)->size());
+    expectValue(runtime, lv.obj, numbered(D + 2), D + 2);
+
+    lv.value = HermesValue::encodeTrustedNumberValue(101);
+    addDirect(runtime, lv.obj, "appended", lv.value);
+    check();
+  }
+
+  EXPECT_TRUE(lv.obj->getClass(runtime)->isSingleOwner());
+  check();
+}
+
+/// Direct adds to an object that had indirect storage before the scope append
+/// to the storage and give the same object as general adds. Fails if the slot
+/// is not made relative to the indirect storage, or if the elements from before
+/// the scope are lost.
+TEST_F(BuiltinObjectScopeTest, DirectAddAfterIndirectStorageExists) {
+  struct : public Locals {
+    PinnedValue<JSObject> direct;
+    PinnedValue<JSObject> general;
+    PinnedValue<> value;
+  } lv;
+  LocalsRAII lraii{runtime, &lv};
+  constexpr unsigned kOld = D + 2;
+  constexpr unsigned kNew = 3;
+
+  DefinePropertyFlags constantFlags =
+      DefinePropertyFlags::getNewNonEnumerableFlags();
+  constantFlags.writable = 0;
+  constantFlags.configurable = 0;
+
+  std::vector<std::string> names;
+  for (unsigned i = 0; i < kOld + kNew; ++i)
+    names.push_back(numbered(i));
+
+  auto expectSame = [&]() {
+    expectKeys(runtime, lv.direct, names);
+    expectKeys(runtime, lv.general, names);
+    EXPECT_TRUE(
+        lv.direct->getClass(runtime)->getFlags() ==
+        lv.general->getClass(runtime)->getFlags());
+    EXPECT_EQ(
+        kOld + kNew - D, lv.direct->getPropStorageForTest(runtime)->size());
+    EXPECT_EQ(
+        kOld + kNew - D, lv.general->getPropStorageForTest(runtime)->size());
+    for (unsigned i = 0; i < kOld + kNew; ++i) {
+      auto directDesc = find(runtime, lv.direct, names[i]);
+      auto generalDesc = find(runtime, lv.general, names[i]);
+      ASSERT_TRUE(directDesc.hasValue()) << names[i];
+      ASSERT_TRUE(generalDesc.hasValue()) << names[i];
+      EXPECT_TRUE(directDesc->flags == generalDesc->flags) << names[i];
+      EXPECT_EQ(generalDesc->slot, directDesc->slot) << names[i];
+      expectValue(runtime, lv.direct, names[i], i);
+      expectValue(runtime, lv.general, names[i], i);
+    }
+  };
+
+  lv.direct = JSObject::create(runtime);
+  lv.general = JSObject::create(runtime);
+  for (unsigned i = 0; i < kOld; ++i) {
+    lv.value = HermesValue::encodeTrustedNumberValue(i);
+    addGeneral(runtime, lv.direct, names[i], lv.value);
+    addGeneral(runtime, lv.general, names[i], lv.value);
+  }
+  ASSERT_NE(nullptr, lv.direct->getPropStorageForTest(runtime));
+  ASSERT_EQ(kOld - D, lv.direct->getPropStorageForTest(runtime)->size());
+
+  {
+    BuiltinObjectScope directScope{runtime, lv.direct, kNew};
+    BuiltinObjectScope generalScope{runtime, lv.general, kNew};
+    for (unsigned i = kOld; i < kOld + kNew; ++i) {
+      // Not all with the same flags.
+      DefinePropertyFlags dpf = i == kOld
+          ? constantFlags
+          : DefinePropertyFlags::getNewNonEnumerableFlags();
+      lv.value = HermesValue::encodeTrustedNumberValue(i);
+      addDirect(runtime, lv.direct, names[i], lv.value, dpf);
+      addGeneral(runtime, lv.general, names[i], lv.value, dpf);
+    }
+    expectSame();
+  }
+
+  expectSame();
+  EXPECT_TRUE(lv.direct->getClass(runtime)->isSingleOwner());
+  EXPECT_TRUE(lv.general->getClass(runtime)->isSingleOwner());
+}
+
+/// A direct add of a number that has to be boxed allocates the box. Fails, in
+/// a build that boxes doubles and moves the heap at every allocation, if the
+/// object, its class, its map or its storage is read before the value is
+/// encoded.
+TEST_F(BuiltinObjectScopeTest, DirectAddBoxedNumber) {
+  struct : public Locals {
+    PinnedValue<JSObject> obj;
+    PinnedValue<JSObject> values[D];
+    PinnedValue<> number;
+  } lv;
+  LocalsRAII lraii{runtime, &lv};
+
+  lv.obj = JSObject::create(runtime);
+  for (unsigned i = 0; i < D; ++i)
+    lv.values[i] = JSObject::create(runtime);
+  lv.number = HermesValue::encodeTrustedNumberValue(0.1);
+  {
+    BuiltinObjectScope scope{runtime, lv.obj, D + 1};
+    for (unsigned i = 0; i < D; ++i)
+      addDirect(runtime, lv.obj, numbered(i), lv.values[i]);
+    addDirect(runtime, lv.obj, "number", lv.number);
+  }
+
+  EXPECT_EQ(D + 1, lv.obj->getClass(runtime)->getNumProperties());
+  for (unsigned i = 0; i < D; ++i) {
+    HermesValue value = slotValue(runtime, lv.obj, numbered(i));
+    ASSERT_TRUE(value.isObject()) << i;
+    EXPECT_EQ(*lv.values[i], value.getObject()) << i;
+  }
+  expectValue(runtime, lv.obj, "number", 0.1);
+#ifdef HERMESVM_BOXED_DOUBLES
+  auto desc = find(runtime, lv.obj, "number");
+  ASSERT_TRUE(desc.hasValue());
+  EXPECT_TRUE(
+      JSObject::getNamedSlotValueUnsafe(*lv.obj, runtime, *desc)
+          .isBoxedDouble());
+#endif
+}
+
+/// A scope opened with an upper bound accepts fewer direct adds. Fails if a
+/// direct add does not count its property in the class, or (the assertion in
+/// the destructor fires) if AtMost is checked as Exact.
+TEST_F(BuiltinObjectScopeTest, AtMostWithFewerDirect) {
+  struct : public Locals {
+    PinnedValue<JSObject> obj;
+  } lv;
+  LocalsRAII lraii{runtime, &lv};
+
+  lv.obj = JSObject::create(runtime);
+  {
+    BuiltinObjectScope scope{
+        runtime, lv.obj, D + 6, BuiltinObjectScope::Count::AtMost};
+    addNumberedDirect(runtime, lv.obj, 0, D + 2);
+  }
+  EXPECT_TRUE(lv.obj->getClass(runtime)->isSingleOwner());
+  EXPECT_EQ(D + 2, lv.obj->getClass(runtime)->getNumProperties());
+  for (unsigned i = 0; i < D + 2; ++i)
+    expectValue(runtime, lv.obj, numbered(i), i);
+}
+
+/// A direct add to an object cached by epoch bumps the parent-cache epoch, and
+/// one to another object does not. Fails if the increment is dropped, or done
+/// unconditionally.
+TEST_F(BuiltinObjectScopeTest, DirectAddEpoch) {
+  struct : public Locals {
+    PinnedValue<JSObject> marked;
+    PinnedValue<JSObject> unmarked;
+  } lv;
+  LocalsRAII lraii{runtime, &lv};
+
+  lv.marked = JSObject::create(runtime);
+  addNumbered(runtime, lv.marked, 0, 1);
+  JSObject::setCachedUsingEpoch(lv.marked, runtime);
+  lv.unmarked = JSObject::create(runtime);
+  {
+    BuiltinObjectScope scope{runtime, lv.marked, 1};
+    ASSERT_TRUE(lv.marked->isCachedUsingEpoch(runtime));
+    uint64_t epoch = runtime.getFullParentCacheEpoch();
+    addNumberedDirect(runtime, lv.marked, 1, 2);
+    EXPECT_NE(epoch, runtime.getFullParentCacheEpoch());
+  }
+  {
+    BuiltinObjectScope scope{runtime, lv.unmarked, 1};
+    ASSERT_FALSE(lv.unmarked->isCachedUsingEpoch(runtime));
+    uint64_t epoch = runtime.getFullParentCacheEpoch();
+    addNumberedDirect(runtime, lv.unmarked, 0, 1);
+    EXPECT_EQ(epoch, runtime.getFullParentCacheEpoch());
+  }
+}
+
+/// A direct add that finds the property map full aborts in every build. Fails
+/// if the check of the map is removed.
+TEST_F(BuiltinObjectScopeTest, DirectAddMapFullDies) {
+  auto overfillMap = [this]() {
+    struct : public Locals {
+      PinnedValue<JSObject> obj;
+    } lv;
+    LocalsRAII lraii{runtime, &lv};
+    lv.obj = JSObject::create(runtime);
+    BuiltinObjectScope scope{runtime, lv.obj, 2};
+    addNumberedDirect(runtime, lv.obj, 0, 2);
+    if (lv.obj->getClass(runtime)
+            ->getPropertyMapForTest(runtime)
+            ->getCapacityForTest() != 2)
+      hermes::hermes_fatal("test setup");
+    addNumberedDirect(runtime, lv.obj, 2, 3);
+  };
+  EXPECT_DEATH_IF_SUPPORTED(overfillMap(), "property map is full");
+}
+
+/// A direct add that finds no room in the slot storage aborts in every build.
+/// The map has room, because general adds have grown it. The first case has no
+/// indirect storage at all and fails if the check for that is removed; the
+/// second has a storage with every element used and fails if the check of its
+/// capacity is removed.
+TEST_F(BuiltinObjectScopeTest, DirectAddStorageFullDies) {
+  auto overfillStorage = [this]() {
+    struct : public Locals {
+      PinnedValue<JSObject> obj;
+    } lv;
+    LocalsRAII lraii{runtime, &lv};
+    lv.obj = JSObject::create(runtime);
+    BuiltinObjectScope scope{runtime, lv.obj, 2};
+    for (unsigned i = 0; i < D; ++i)
+      addGeneral(runtime, lv.obj, numbered(i), Runtime::getUndefinedValue());
+    if (lv.obj->getClass(runtime)
+                ->getPropertyMapForTest(runtime)
+                ->getCapacityForTest() <= D ||
+        lv.obj->getPropStorageForTest(runtime))
+      hermes::hermes_fatal("test setup");
+    addNumberedDirect(runtime, lv.obj, D, D + 1);
+  };
+  EXPECT_DEATH_IF_SUPPORTED(overfillStorage(), "slot storage is full");
+
+  auto overfillAllocatedStorage = [this]() {
+    struct : public Locals {
+      PinnedValue<JSObject> obj;
+    } lv;
+    LocalsRAII lraii{runtime, &lv};
+    lv.obj = JSObject::create(runtime);
+    BuiltinObjectScope scope{runtime, lv.obj, 2};
+    // General adds grow the map and the storage at different counts. Stop when
+    // the storage has no unused element and the map has an unused descriptor.
+    // Nothing is deleted, so every descriptor of the map is a property.
+    auto storageFullMapNot = [this, &lv]() {
+      PropStorage *storage = lv.obj->getPropStorageForTest(runtime);
+      HiddenClass *clazz = lv.obj->getClass(runtime);
+      return storage && storage->size() == storage->capacity() &&
+          clazz->getPropertyMapForTest(runtime)->getCapacityForTest() >
+          clazz->getNumProperties();
+    };
+    unsigned n = 0;
+    for (; n < 1000 && !storageFullMapNot(); ++n)
+      addGeneral(runtime, lv.obj, numbered(n), Runtime::getUndefinedValue());
+    if (!storageFullMapNot())
+      hermes::hermes_fatal("test setup");
+    addNumberedDirect(runtime, lv.obj, n, n + 1);
+  };
+  EXPECT_DEATH_IF_SUPPORTED(overfillAllocatedStorage(), "slot storage is full");
+}
+
+#ifndef NDEBUG
+/// The direct add asserts what it requires of its caller. Each case fails if
+/// its assertion is removed.
+TEST_F(BuiltinObjectScopeTest, DirectAddAssertions) {
+  auto addTwice = [this]() {
+    struct : public Locals {
+      PinnedValue<JSObject> obj;
+    } lv;
+    LocalsRAII lraii{runtime, &lv};
+    lv.obj = JSObject::create(runtime);
+    BuiltinObjectScope scope{runtime, lv.obj, 2};
+    addNumberedDirect(runtime, lv.obj, 0, 1);
+    addNumberedDirect(runtime, lv.obj, 0, 1);
+  };
+  EXPECT_DEATH_IF_SUPPORTED(addTwice(), "direct add of a property that exists");
+
+  auto addOutsideScope = [this]() {
+    struct : public Locals {
+      PinnedValue<JSObject> obj;
+    } lv;
+    LocalsRAII lraii{runtime, &lv};
+    lv.obj = JSObject::create(runtime);
+    addNumberedDirect(runtime, lv.obj, 0, 1);
+  };
+  EXPECT_DEATH_IF_SUPPORTED(
+      addOutsideScope(),
+      "direct add to an object that is not under construction");
+
+  auto addIndexLike = [this]() {
+    struct : public Locals {
+      PinnedValue<JSObject> obj;
+    } lv;
+    LocalsRAII lraii{runtime, &lv};
+    lv.obj = JSObject::create(runtime);
+    BuiltinObjectScope scope{runtime, lv.obj, 1};
+    addDirect(runtime, lv.obj, "0", Runtime::getUndefinedValue());
+  };
+  EXPECT_DEATH_IF_SUPPORTED(addIndexLike(), "direct add of an index-like name");
+
+  auto addWrongAccessor = [this]() {
+    struct : public Locals {
+      PinnedValue<JSObject> obj;
+    } lv;
+    LocalsRAII lraii{runtime, &lv};
+    lv.obj = JSObject::create(runtime);
+    BuiltinObjectScope scope{runtime, lv.obj, 1};
+    DefinePropertyFlags dpf{};
+    dpf.setGetter = 1;
+    if (!JSObject::newPropertyFlags(dpf).accessor)
+      hermes::hermes_fatal("test setup");
+    addDirect(runtime, lv.obj, "p", Runtime::getUndefinedValue(), dpf);
+  };
+  EXPECT_DEATH_IF_SUPPORTED(
+      addWrongAccessor(),
+      "direct add of an accessor that is not a PropertyAccessor");
+}
+#endif
 
 /// A PutById that adds a property to a published object is not cached. Fails
 /// (the assertion in tryCacheAddProperty fires) if the recording site does

@@ -27,24 +27,21 @@ HermesValue createWeakSetConstructor(Runtime &runtime) {
   BuiltinObjectScope protoScope{runtime, weakSetPrototype, 5};
 
   defineMethod(
-      runtime,
-      weakSetPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::add),
       nullptr,
       weakSetPrototypeAdd,
       1);
 
   defineMethod(
-      runtime,
-      weakSetPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::deleteStr),
       nullptr,
       weakSetPrototypeDelete,
       1);
 
   defineMethod(
-      runtime,
-      weakSetPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::has),
       nullptr,
       weakSetPrototypeHas,
@@ -55,8 +52,7 @@ HermesValue createWeakSetConstructor(Runtime &runtime) {
   dpf.enumerable = 0;
   lv.str = runtime.getPredefinedString(Predefined::WeakSet);
   defineProperty(
-      runtime,
-      weakSetPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::SymbolToStringTag),
       lv.str,
       dpf);
@@ -70,6 +66,8 @@ HermesValue createWeakSetConstructor(Runtime &runtime) {
       lv.cons);
 
   // ES6.0 23.4.3.1
+  // defineSystemConstructor has defined this property already, so it cannot be
+  // added through the scope.
   defineProperty(
       runtime,
       weakSetPrototype,

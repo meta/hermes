@@ -791,8 +791,7 @@ HermesValue createHermesInternalObject(
   auto defineInternMethod =
       [&](Predefined::Str symID, NativeFunctionPtr func, uint8_t count = 0) {
         (void)defineMethod(
-            runtime,
-            lv.intern,
+            internScope,
             Predefined::getSymbolID(symID),
             Predefined::getSymbolID(symID),
             nullptr /* context */,
@@ -807,8 +806,7 @@ HermesValue createHermesInternalObject(
         lv.sym = runtime.ignoreAllocationFailure(
             runtime.getIdentifierTable().getSymbolID(runtime, ref));
         (void)defineMethod(
-            runtime,
-            lv.intern,
+            internScope,
             *lv.sym,
             *lv.sym,
             nullptr /* context */,
@@ -884,8 +882,7 @@ HermesValue createHermesInternalObject(
     // Use getNewNonEnumerableFlags() so that getInstrumentedStats can be
     // overridden for synth trace case. See TracingRuntime.cpp.
     (void)defineMethod(
-        runtime,
-        lv.intern,
+        internScope,
         Predefined::getSymbolID(P::getInstrumentedStats),
         Predefined::getSymbolID(P::getInstrumentedStats),
         nullptr /* context */,

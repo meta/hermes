@@ -30,120 +30,103 @@ void populateCallSitePrototype(Runtime &runtime) {
 
   // CallSite.prototype.xxx methods.
   defineMethod(
-      runtime,
-      callSitePrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::getFunctionName),
       nullptr,
       callSitePrototypeGetFunctionName,
       0);
   defineMethod(
-      runtime,
-      callSitePrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::getFileName),
       nullptr,
       callSitePrototypeGetFileName,
       0);
   defineMethod(
-      runtime,
-      callSitePrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::getLineNumber),
       nullptr,
       callSitePrototypeGetLineNumber,
       0);
   defineMethod(
-      runtime,
-      callSitePrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::getColumnNumber),
       nullptr,
       callSitePrototypeGetColumnNumber,
       0);
   defineMethod(
-      runtime,
-      callSitePrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::getBytecodeAddress),
       nullptr,
       callSitePrototypeGetBytecodeAddress,
       0);
   defineMethod(
-      runtime,
-      callSitePrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::isNative),
       nullptr,
       callSitePrototypeIsNative,
       0);
   defineMethod(
-      runtime,
-      callSitePrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::getThis),
       nullptr,
       callSitePrototypeGetThis,
       0);
   defineMethod(
-      runtime,
-      callSitePrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::getTypeName),
       nullptr,
       callSitePrototypeGetTypeName,
       0);
   defineMethod(
-      runtime,
-      callSitePrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::getFunction),
       nullptr,
       callSitePrototypeGetFunction,
       0);
   defineMethod(
-      runtime,
-      callSitePrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::getMethodName),
       nullptr,
       callSitePrototypeGetMethodName,
       0);
   defineMethod(
-      runtime,
-      callSitePrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::getEvalOrigin),
       nullptr,
       callSitePrototypeGetEvalOrigin,
       0);
   defineMethod(
-      runtime,
-      callSitePrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::isToplevel),
       nullptr,
       callSitePrototypeIsToplevel,
       0);
   defineMethod(
-      runtime,
-      callSitePrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::isEval),
       nullptr,
       callSitePrototypeIsEval,
       0);
   defineMethod(
-      runtime,
-      callSitePrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::isConstructor),
       nullptr,
       callSitePrototypeIsConstructor,
       0);
   defineMethod(
-      runtime,
-      callSitePrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::isAsync),
       nullptr,
       callSitePrototypeIsAsync,
       0);
   defineMethod(
-      runtime,
-      callSitePrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::isPromiseAll),
       nullptr,
       callSitePrototypeIsPromiseAll,
       0);
   defineMethod(
-      runtime,
-      callSitePrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::getPromiseIndex),
       nullptr,
       callSitePrototypeGetPromiseIndex,
@@ -154,8 +137,7 @@ void populateCallSitePrototype(Runtime &runtime) {
   dpf.enumerable = 0;
   lv.str = runtime.getPredefinedString(Predefined::CallSite);
   defineProperty(
-      runtime,
-      callSitePrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::SymbolToStringTag),
       lv.str,
       dpf);

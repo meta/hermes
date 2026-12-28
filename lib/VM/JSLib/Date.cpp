@@ -122,15 +122,13 @@ HermesValue createDateConstructor(Runtime &runtime) {
 
   // Date.prototype.xxx() methods.
   defineMethod(
-      runtime,
-      datePrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::valueOf),
       nullptr,
       datePrototypeGetTime,
       0);
   defineMethod(
-      runtime,
-      datePrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::getTime),
       nullptr,
       datePrototypeGetTime,
@@ -138,12 +136,7 @@ HermesValue createDateConstructor(Runtime &runtime) {
 
   auto defineToStringMethod = [&](SymbolID name, ToStringKind kind) {
     defineMethod(
-        runtime,
-        datePrototype,
-        name,
-        (void *)kind,
-        datePrototypeToStringHelper,
-        0);
+        protoScope, name, (void *)kind, datePrototypeToStringHelper, 0);
   };
 
   defineToStringMethod(
@@ -168,12 +161,7 @@ HermesValue createDateConstructor(Runtime &runtime) {
   auto defineToLocaleStringMethod = [&](SymbolID name,
                                         ToLocaleStringKind kind) {
     defineMethod(
-        runtime,
-        datePrototype,
-        name,
-        (void *)kind,
-        datePrototypeToLocaleStringHelper,
-        0);
+        protoScope, name, (void *)kind, datePrototypeToLocaleStringHelper, 0);
   };
 
   defineToLocaleStringMethod(
@@ -187,13 +175,7 @@ HermesValue createDateConstructor(Runtime &runtime) {
       ToLocaleStringKind::TimeToLocaleString);
 
   auto defineGetterMethod = [&](SymbolID name, GetterKind kind) {
-    defineMethod(
-        runtime,
-        datePrototype,
-        name,
-        (void *)kind,
-        datePrototypeGetterHelper,
-        0);
+    defineMethod(protoScope, name, (void *)kind, datePrototypeGetterHelper, 0);
   };
 
   defineGetterMethod(
@@ -243,8 +225,7 @@ HermesValue createDateConstructor(Runtime &runtime) {
       GetterKind::GetTimezoneOffset);
 
   defineMethod(
-      runtime,
-      datePrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::setTime),
       nullptr,
       datePrototypeSetTime_RJS,
@@ -253,12 +234,7 @@ HermesValue createDateConstructor(Runtime &runtime) {
   auto defineSetterMethod =
       [&](SymbolID name, uint32_t length, bool isUTC, NativeFunctionPtr func) {
         defineMethod(
-            runtime,
-            datePrototype,
-            name,
-            reinterpret_cast<void *>(isUTC),
-            func,
-            length);
+            protoScope, name, reinterpret_cast<void *>(isUTC), func, length);
       };
 
   defineSetterMethod(
@@ -338,8 +314,7 @@ HermesValue createDateConstructor(Runtime &runtime) {
       datePrototypeSetYear_RJS);
 
   defineMethod(
-      runtime,
-      datePrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::toJSON),
       nullptr,
       datePrototypeToJSON_RJS,
@@ -349,8 +324,7 @@ HermesValue createDateConstructor(Runtime &runtime) {
   dpf.writable = 0;
   dpf.enumerable = 0;
   (void)defineMethod(
-      runtime,
-      datePrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::SymbolToPrimitive),
       Predefined::getSymbolID(Predefined::squareSymbolToPrimitive),
       nullptr,

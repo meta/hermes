@@ -31,23 +31,20 @@ void populateGeneratorPrototype(Runtime &runtime) {
   BuiltinObjectScope protoScope{runtime, proto, 5};
 
   defineMethod(
-      runtime,
-      proto,
+      protoScope,
       Predefined::getSymbolID(Predefined::next),
       (void *)Action::Next,
       generatorPrototypeResume,
       1);
 
   defineMethod(
-      runtime,
-      proto,
+      protoScope,
       Predefined::getSymbolID(Predefined::returnStr),
       (void *)Action::Return,
       generatorPrototypeResume,
       1);
   defineMethod(
-      runtime,
-      proto,
+      protoScope,
       Predefined::getSymbolID(Predefined::throwStr),
       (void *)Action::Throw,
       generatorPrototypeResume,
@@ -60,16 +57,14 @@ void populateGeneratorPrototype(Runtime &runtime) {
   // The initial value of GeneratorFunction.prototype.constructor is the
   // intrinsic object %Generator% (which is GeneratorFunction.prototype).
   defineProperty(
-      runtime,
-      proto,
+      protoScope,
       Predefined::getSymbolID(Predefined::constructor),
       runtime.generatorFunctionPrototype,
       dpf);
 
   lv.str = runtime.getPredefinedString(Predefined::Generator);
   defineProperty(
-      runtime,
-      proto,
+      protoScope,
       Predefined::getSymbolID(Predefined::SymbolToStringTag),
       lv.str,
       dpf);

@@ -49,8 +49,7 @@ HermesValue createFunctionConstructor(Runtime &runtime) {
 
   // Function.prototype.xxx() methods.
   defineMethod(
-      runtime,
-      functionPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::toString),
       nullptr,
       functionPrototypeToString,
@@ -58,8 +57,7 @@ HermesValue createFunctionConstructor(Runtime &runtime) {
   runtime.registerBuiltin(
       BuiltinMethod::HermesBuiltin_functionPrototypeApply,
       defineMethod(
-          runtime,
-          functionPrototype,
+          protoScope,
           Predefined::getSymbolID(Predefined::apply),
           nullptr,
           functionPrototypeApply,
@@ -68,15 +66,13 @@ HermesValue createFunctionConstructor(Runtime &runtime) {
   runtime.registerBuiltin(
       BuiltinMethod::HermesBuiltin_functionPrototypeCall,
       defineMethod(
-          runtime,
-          functionPrototype,
+          protoScope,
           Predefined::getSymbolID(Predefined::call),
           nullptr,
           functionPrototypeCall,
           1));
   defineMethod(
-      runtime,
-      functionPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::bind),
       nullptr,
       functionPrototypeBind,
@@ -87,8 +83,7 @@ HermesValue createFunctionConstructor(Runtime &runtime) {
   dpf.enumerable = 0;
   dpf.configurable = 0;
   runtime.functionPrototypeSymbolHasInstance = defineMethod(
-      runtime,
-      functionPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::SymbolHasInstance),
       Predefined::getSymbolID(Predefined::squareSymbolHasInstance),
       nullptr,

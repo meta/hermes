@@ -324,6 +324,57 @@ unsigned JSObject::beginBuiltinConstruction(
   return numProperties;
 }
 
+void JSObject::addBuiltinProperty(
+    Handle<JSObject> selfHandle,
+    Runtime &runtime,
+    SymbolID name,
+    PropertyFlags propertyFlags,
+    Handle<> valueOrAccessor) {
+  assert(
+      (!propertyFlags.accessor || vmisa<PropertyAccessor>(*valueOrAccessor)) &&
+      "direct add of an accessor that is not a PropertyAccessor");
+
+  // This may allocate, so it must come before anything is read from the object.
+  auto shv = SmallHermesValue::encodeHermesValue(*valueOrAccessor, runtime);
+
+  NoAllocScope noAlloc{runtime};
+  JSObject *self = *selfHandle;
+  HiddenClass *clazz = self->getClass(runtime);
+  assert(
+      clazz->isDictionary() && clazz->isExtensible() &&
+      !clazz->isLazyObject() && !clazz->isProxyObject() &&
+      !clazz->isHostObject() &&
+      "direct add to an object that is not under construction");
+  // Otherwise a collection could take away the room the scope has made.
+  assert(
+      VTable::getVTable(PropStorage::getCellKind())->trimSize_ == nullptr &&
+      "trimming must be disabled");
+
+  SlotIndex slot =
+      HiddenClass::addBuiltinProperty(clazz, runtime, name, propertyFlags);
+
+  if (slot < DIRECT_PROPERTY_SLOTS) {
+    self->directProps()[slot].set(shv, runtime.getHeap());
+  } else {
+    // Make the slot index relative to the indirect storage.
+    slot -= DIRECT_PROPERTY_SLOTS;
+    PropStorage *storage = self->propStorage_.get(runtime);
+    if (LLVM_UNLIKELY(!storage || slot >= storage->capacity())) {
+      hermes_fatal(
+          "BuiltinObjectScope count is too small: slot storage is full");
+    }
+    if (slot >= storage->size()) {
+      assert(slot == storage->size() && "allocated slot must be at end");
+      PropStorage::resizeWithinCapacity(storage, runtime, slot + 1);
+    }
+    storage->set(slot, shv, runtime.getHeap());
+  }
+
+  // The class has changed in place: do what updateClass does for a new one.
+  if (LLVM_UNLIKELY(clazz->getIsCachedUsingEpoch()))
+    runtime.incParentCacheEpoch();
+}
+
 void JSObject::endBuiltinConstruction(
     Handle<JSObject> selfHandle,
     Runtime &runtime) {
@@ -3686,6 +3737,8 @@ CallResult<bool> JSObject::addOwnProperty(
     return false;
   }
 
+  // JSObject::newPropertyFlags has a copy of this conversion. Calling it here
+  // changes the code generated for this function. Keep the two the same.
   PropertyFlags flags{};
 
   // Accessors don't set writeable.

@@ -42,22 +42,19 @@ void createBigIntConstructor(Runtime &runtime) {
   // https://tc39.es/ecma262/#sec-properties-of-the-bigint-prototype-object
   void *ctx = nullptr;
   defineMethod(
-      runtime,
-      bigintPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::toString),
       ctx,
       bigintPrototypeToString,
       0);
   defineMethod(
-      runtime,
-      bigintPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::valueOf),
       ctx,
       bigintPrototypeValueOf,
       0);
   defineMethod(
-      runtime,
-      bigintPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::toLocaleString),
       ctx,
       bigintPrototypeToLocaleString,
@@ -86,8 +83,7 @@ void createBigIntConstructor(Runtime &runtime) {
   dpf.enumerable = 0;
   lv.str = runtime.getPredefinedString(Predefined::BigInt);
   defineProperty(
-      runtime,
-      bigintPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::SymbolToStringTag),
       lv.str,
       dpf);

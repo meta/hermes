@@ -31,88 +31,77 @@ HermesValue createMapConstructor(Runtime &runtime) {
 
   // Map.prototype.xxx methods.
   defineMethod(
-      runtime,
-      mapPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::clear),
       nullptr,
       mapPrototypeClear,
       0);
 
   defineMethod(
-      runtime,
-      mapPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::deleteStr),
       nullptr,
       mapPrototypeDelete,
       1);
 
   runtime.mapPrototypeEntries = defineMethod(
-      runtime,
-      mapPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::entries),
       nullptr,
       mapPrototypeEntries,
       0);
 
   defineMethod(
-      runtime,
-      mapPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::forEach),
       nullptr,
       mapPrototypeForEach,
       1);
 
   defineMethod(
-      runtime,
-      mapPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::get),
       nullptr,
       mapPrototypeGet,
       1);
 
   defineMethod(
-      runtime,
-      mapPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::getOrInsert),
       nullptr,
       mapPrototypeGetOrInsert,
       2);
 
   defineMethod(
-      runtime,
-      mapPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::getOrInsertComputed),
       nullptr,
       mapPrototypeGetOrInsertComputed,
       2);
 
   defineMethod(
-      runtime,
-      mapPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::has),
       nullptr,
       mapPrototypeHas,
       1);
 
   defineMethod(
-      runtime,
-      mapPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::keys),
       nullptr,
       mapPrototypeKeys,
       0);
 
   runtime.mapPrototypeSet = defineMethod(
-      runtime,
-      mapPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::set),
       nullptr,
       mapPrototypeSet,
       2);
 
   defineAccessor(
-      runtime,
-      mapPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::size),
       nullptr,
       mapPrototypeSizeGetter,
@@ -121,8 +110,7 @@ HermesValue createMapConstructor(Runtime &runtime) {
       true);
 
   defineMethod(
-      runtime,
-      mapPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::values),
       nullptr,
       mapPrototypeValues,
@@ -142,8 +130,7 @@ HermesValue createMapConstructor(Runtime &runtime) {
   dpf.enumerable = 0;
   lv.str = runtime.getPredefinedString(Predefined::Map);
   defineProperty(
-      runtime,
-      mapPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::SymbolToStringTag),
       lv.str,
       dpf);

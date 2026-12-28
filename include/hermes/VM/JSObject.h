@@ -1178,6 +1178,29 @@ class JSObject : public GCCell {
         selfHandle, runtime, name, dpFlags, valueOrAccessor, opFlags);
   }
 
+  /// \return the flags of a new property defined with \p dpFlags: what
+  /// \p dpFlags does not set is false.
+  static inline PropertyFlags newPropertyFlags(DefinePropertyFlags dpFlags);
+
+  /// Add a property to a built-in object under construction in a
+  /// BuiltinObjectScope, without the checks and the growth of
+  /// \c defineOwnProperty. Aborts if the property map or the slot storage has
+  /// no room, which means that the count given to the scope is too small.
+  /// Allocates only to encode a number that has to be boxed.
+  /// \param valueOrAccessor the value of the new property, or, if
+  ///   \p propertyFlags has accessor set, a \c PropertyAccessor.
+  /// \pre a scope is open on \p selfHandle, and the object is extensible.
+  /// \pre \p name is not a property of the object and is not index-like.
+  /// \pre the count given to the scope has room for the descriptor of each
+  ///   property deleted from the object inside the scope: a deleted property
+  ///   keeps its descriptor until the map is rebuilt.
+  static void addBuiltinProperty(
+      Handle<JSObject> selfHandle,
+      Runtime &runtime,
+      SymbolID name,
+      PropertyFlags propertyFlags,
+      Handle<> valueOrAccessor);
+
   /// Same as \c defineOwnProperty, except the name can be a valid array index.
   /// Prefer \c defineOwnProperty and \c defineOwnComputedPrimitive instead.
   static CallResult<bool> defineOwnPropertyInternal(
@@ -1901,6 +1924,29 @@ HermesValue initToHermesValue(Runtime &runtime, JSObjectType *obj) {
 
 //===----------------------------------------------------------------------===//
 // Object inline methods.
+
+inline PropertyFlags JSObject::newPropertyFlags(DefinePropertyFlags dpFlags) {
+  // JSObject::addOwnProperty has a copy of this conversion. Keep the two the
+  // same.
+  PropertyFlags flags{};
+
+  // Accessors don't set writeable.
+  if (dpFlags.isAccessor()) {
+    dpFlags.setWritable = 0;
+    flags.accessor = 1;
+  }
+
+  // Override the default flags if specified.
+  if (dpFlags.setEnumerable)
+    flags.enumerable = dpFlags.enumerable;
+  if (dpFlags.setWritable)
+    flags.writable = dpFlags.writable;
+  if (dpFlags.setConfigurable)
+    flags.configurable = dpFlags.configurable;
+  flags.internalSetter = dpFlags.enableInternalSetter;
+
+  return flags;
+}
 
 template <typename IndexedCB, typename NamedCB>
 bool JSObject::forEachOwnPropertyWhile(

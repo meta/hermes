@@ -27,48 +27,42 @@ HermesValue createWeakMapConstructor(Runtime &runtime) {
   BuiltinObjectScope protoScope{runtime, weakMapPrototype, 8};
 
   defineMethod(
-      runtime,
-      weakMapPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::deleteStr),
       nullptr,
       weakMapPrototypeDelete,
       1);
 
   defineMethod(
-      runtime,
-      weakMapPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::get),
       nullptr,
       weakMapPrototypeGet,
       1);
 
   defineMethod(
-      runtime,
-      weakMapPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::getOrInsert),
       nullptr,
       weakMapPrototypeGetOrInsert,
       2);
 
   defineMethod(
-      runtime,
-      weakMapPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::getOrInsertComputed),
       nullptr,
       weakMapPrototypeGetOrInsertComputed,
       2);
 
   defineMethod(
-      runtime,
-      weakMapPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::has),
       nullptr,
       weakMapPrototypeHas,
       1);
 
   defineMethod(
-      runtime,
-      weakMapPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::set),
       nullptr,
       weakMapPrototypeSet,
@@ -79,8 +73,7 @@ HermesValue createWeakMapConstructor(Runtime &runtime) {
   dpf.enumerable = 0;
   lv.str = runtime.getPredefinedString(Predefined::WeakMap);
   defineProperty(
-      runtime,
-      weakMapPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::SymbolToStringTag),
       lv.str,
       dpf);
@@ -94,6 +87,8 @@ HermesValue createWeakMapConstructor(Runtime &runtime) {
       lv.cons);
 
   // ES6.0 23.3.3.1
+  // defineSystemConstructor has defined this property already, so it cannot be
+  // added through the scope.
   defineProperty(
       runtime,
       weakMapPrototype,

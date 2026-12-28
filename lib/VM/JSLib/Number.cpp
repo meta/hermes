@@ -32,43 +32,37 @@ HermesValue createNumberConstructor(Runtime &runtime) {
   BuiltinObjectScope protoScope{runtime, numberPrototype, 7};
 
   defineMethod(
-      runtime,
-      numberPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::valueOf),
       nullptr,
       numberPrototypeValueOf,
       0);
   defineMethod(
-      runtime,
-      numberPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::toString),
       nullptr,
       numberPrototypeToString,
       1);
   defineMethod(
-      runtime,
-      numberPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::toLocaleString),
       nullptr,
       numberPrototypeToLocaleString,
       0);
   defineMethod(
-      runtime,
-      numberPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::toFixed),
       nullptr,
       numberPrototypeToFixed,
       1);
   defineMethod(
-      runtime,
-      numberPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::toExponential),
       nullptr,
       numberPrototypeToExponential,
       1);
   defineMethod(
-      runtime,
-      numberPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::toPrecision),
       nullptr,
       numberPrototypeToPrecision,
@@ -133,41 +127,35 @@ HermesValue createNumberConstructor(Runtime &runtime) {
       Predefined::getSymbolID(Predefined::MIN_SAFE_INTEGER), -kMaxSafeInteger);
 
   defineMethod(
-      runtime,
-      lv.cons,
+      consScope,
       Predefined::getSymbolID(Predefined::isFinite),
       nullptr,
       numberIsFinite,
       1);
   defineMethod(
-      runtime,
-      lv.cons,
+      consScope,
       Predefined::getSymbolID(Predefined::isInteger),
       nullptr,
       numberIsInteger,
       1);
   defineMethod(
-      runtime,
-      lv.cons,
+      consScope,
       Predefined::getSymbolID(Predefined::isNaN),
       nullptr,
       numberIsNaN,
       1);
   defineMethod(
-      runtime,
-      lv.cons,
+      consScope,
       Predefined::getSymbolID(Predefined::isSafeInteger),
       nullptr,
       numberIsSafeInteger,
       1);
   defineProperty(
-      runtime,
-      lv.cons,
+      consScope,
       Predefined::getSymbolID(Predefined::parseInt),
       runtime.parseIntFunction);
   defineProperty(
-      runtime,
-      lv.cons,
+      consScope,
       Predefined::getSymbolID(Predefined::parseFloat),
       runtime.parseFloatFunction);
   return lv.cons.getHermesValue();

@@ -270,6 +270,16 @@ class DictPropertyMap final
       SymbolID id,
       NamedPropertyDescriptor desc);
 
+  /// Add a new property with id \p id and descriptor \p desc to a map that has
+  /// room for it. Does not allocate.
+  /// \pre \p id is not in the map.
+  /// \return false, with the map unchanged, if the descriptor array is full.
+  static bool addNewWithinCapacity(
+      DictPropertyMap *self,
+      Runtime &runtime,
+      SymbolID id,
+      NamedPropertyDescriptor desc);
+
   /// Make sure that the next \c add() of a new property does not allocate: if
   /// it would have to grow the map, grow it now, in the same way. If this
   /// fails, the map is unchanged. \param[in,out] selfHandleRef the map, updated
@@ -407,6 +417,19 @@ class DictPropertyMap final
   static inline std::pair<bool, HashPair *> lookupEntryFor(
       DictPropertyMap *self,
       SymbolID symbolID);
+
+  /// Append a descriptor pair for \p id and publish it to a concurrent marker.
+  /// \param hashPair where lookupEntryFor said that \p id is to be inserted.
+  /// \param numDescriptors the current value of numDescriptors_, which must be
+  ///   less than descriptorCapacity_.
+  /// \return the property descriptor of the new pair, which the caller must
+  ///   assign.
+  static inline NamedPropertyDescriptor *appendDescriptor(
+      DictPropertyMap *self,
+      Runtime &runtime,
+      HashPair *hashPair,
+      size_type numDescriptors,
+      SymbolID id);
 
   /// Given a valid HashPair, return whether it's an entry for the given ID.
   bool isMatch(const HashPair *entry, SymbolID symbolID) const {

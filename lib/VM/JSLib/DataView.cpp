@@ -280,8 +280,7 @@ HermesValue createDataViewConstructor(Runtime &runtime) {
 
   // DataView.prototype.xxx() methods.
   defineAccessor(
-      runtime,
-      proto,
+      protoScope,
       Predefined::getSymbolID(Predefined::buffer),
       nullptr,
       dataViewPrototypeBuffer,
@@ -289,8 +288,7 @@ HermesValue createDataViewConstructor(Runtime &runtime) {
       false,
       true);
   defineAccessor(
-      runtime,
-      proto,
+      protoScope,
       Predefined::getSymbolID(Predefined::byteLength),
       nullptr,
       dataViewPrototypeByteLength,
@@ -298,8 +296,7 @@ HermesValue createDataViewConstructor(Runtime &runtime) {
       false,
       true);
   defineAccessor(
-      runtime,
-      proto,
+      protoScope,
       Predefined::getSymbolID(Predefined::byteOffset),
       nullptr,
       dataViewPrototypeByteOffset,
@@ -309,15 +306,13 @@ HermesValue createDataViewConstructor(Runtime &runtime) {
 
 #define TYPED_ARRAY(name, type)                       \
   defineMethod(                                       \
-      runtime,                                        \
-      proto,                                          \
+      protoScope,                                     \
       Predefined::getSymbolID(Predefined::get##name), \
       nullptr,                                        \
       dataViewPrototypeGet##name,                     \
       1);                                             \
   defineMethod(                                       \
-      runtime,                                        \
-      proto,                                          \
+      protoScope,                                     \
       Predefined::getSymbolID(Predefined::set##name), \
       nullptr,                                        \
       dataViewPrototypeSet##name,                     \
@@ -330,8 +325,7 @@ HermesValue createDataViewConstructor(Runtime &runtime) {
   dpf.enumerable = 0;
   lv.str = runtime.getPredefinedString(Predefined::DataView);
   defineProperty(
-      runtime,
-      proto,
+      protoScope,
       Predefined::getSymbolID(Predefined::SymbolToStringTag),
       lv.str,
       dpf);

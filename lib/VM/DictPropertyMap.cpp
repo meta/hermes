@@ -202,6 +202,26 @@ ExecutionStatus DictPropertyMap::reserveForAdd(
   return growForAdd(selfHandleRef, runtime);
 }
 
+inline NamedPropertyDescriptor *DictPropertyMap::appendDescriptor(
+    DictPropertyMap *self,
+    Runtime &runtime,
+    HashPair *hashPair,
+    size_type numDescriptors,
+    SymbolID id) {
+  ++self->numProperties_;
+  if (hashPair->isDeleted())
+    self->decDeletedHashCount();
+
+  hashPair->setDescIndex(numDescriptors, id);
+
+  auto *descPair = self->getDescriptorPairs() + numDescriptors;
+
+  descPair->first.set(id, runtime.getHeap());
+  self->numDescriptors_.fetch_add(1, std::memory_order_acq_rel);
+
+  return &descPair->second;
+}
+
 CallResult<std::pair<NamedPropertyDescriptor *, bool>>
 DictPropertyMap::findOrAdd(
     MutableHandle<DictPropertyMap> selfHandleRef,
@@ -233,18 +253,25 @@ DictPropertyMap::findOrAdd(
     found = lookupEntryFor(self, id);
   }
 
-  ++self->numProperties_;
-  if (found.second->isDeleted())
-    self->decDeletedHashCount();
+  auto *desc =
+      appendDescriptor(self, runtime, found.second, numDescriptors, id);
+  return std::make_pair(desc, true);
+}
 
-  found.second->setDescIndex(numDescriptors, id);
+bool DictPropertyMap::addNewWithinCapacity(
+    DictPropertyMap *self,
+    Runtime &runtime,
+    SymbolID id,
+    NamedPropertyDescriptor desc) {
+  auto found = lookupEntryFor(self, id);
+  assert(!found.first && "direct add of a property that exists");
 
-  auto *descPair = self->getDescriptorPairs() + numDescriptors;
+  auto numDescriptors = self->numDescriptors_.load(std::memory_order_relaxed);
+  if (LLVM_UNLIKELY(numDescriptors == self->descriptorCapacity_))
+    return false;
 
-  descPair->first.set(id, runtime.getHeap());
-  self->numDescriptors_.fetch_add(1, std::memory_order_acq_rel);
-
-  return std::make_pair(&descPair->second, true);
+  *appendDescriptor(self, runtime, found.second, numDescriptors, id) = desc;
+  return true;
 }
 
 void DictPropertyMap::erase(

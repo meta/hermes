@@ -280,8 +280,31 @@ CallResult<HermesValue> throwTypeError(void *ctx, Runtime &runtime) {
   return runtime.raiseTypeError(TypeErrorMessage[kind]);
 }
 
+/// The bound given to the scope of the global object: the number of properties
+/// that initGlobalObject and the functions it calls define on it, in this build
+/// and with every runtime option on. With an option off there are fewer.
+/// - The base: the properties that every build defines, including those that
+///   depend on a runtime option (WeakRef, queueMicrotask, Proxy, Reflect, gc).
+/// - With the debugger: DebuggerInternal.
+/// - With Intl: Intl, and Collator, DateTimeFormat and NumberFormat, which
+///   defineSystemConstructor puts on the global object too.
+/// A new global must raise the bound. If it is too small, a runtime created
+/// with every option on fails the assertion that closes the scope in a debug
+/// build, and aborts in a Release build too if a constructor finds no room:
+/// constructors are added with JSObject::addBuiltinProperty, which cannot grow
+/// the object. The properties added with defineOwnProperty grow it instead, so
+/// a Release build does not catch every bound that is too small.
+static constexpr unsigned kMaxGlobalProperties = 66
+#ifdef HERMES_ENABLE_DEBUGGER
+    + 1
+#endif
+#ifdef HERMES_ENABLE_INTL
+    + 4
+#endif
+    ;
+
 // NOTE: when declaring more global symbols, don't forget to update
-// "Libhermes.h".
+// "Libhermes.h" and to raise kMaxGlobalProperties, above.
 void initGlobalObject(Runtime &runtime, const JSLibFlags &jsLibFlags) {
   struct : public Locals {
     PinnedValue<JSObject> tempHandle;
@@ -294,11 +317,11 @@ void initGlobalObject(Runtime &runtime, const JSLibFlags &jsLibFlags) {
   } lv;
   LocalsRAII lraii(runtime, &lv);
 
-  // The number of properties defined by this function and the functions it
-  // calls, with every runtime option on and in a build with the debugger and
-  // Intl. Other configurations define fewer.
   BuiltinObjectScope globalScope{
-      runtime, runtime.getGlobal(), 71, BuiltinObjectScope::Count::AtMost};
+      runtime,
+      runtime.getGlobal(),
+      kMaxGlobalProperties,
+      BuiltinObjectScope::Count::AtMost};
 
   // Initialize constant values
 

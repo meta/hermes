@@ -437,14 +437,14 @@ HermesValue createMathObject(Runtime &runtime) {
   setMathValueProperty(Predefined::getSymbolID(Predefined::SQRT2), M_SQRT2);
 
   // ES5.1 15.8.2, Math function properties
-  auto setMathFunctionProperty1Arg = [&runtime, &lv](
+  auto setMathFunctionProperty1Arg = [&mathScope](
                                          SymbolID name, MathKind kind) {
-    defineMethod(runtime, lv.math, name, (void *)kind, runContextFunc1Arg, 1);
+    defineMethod(mathScope, name, (void *)kind, runContextFunc1Arg, 1);
   };
 
-  auto setMathFunctionProperty2Arg = [&runtime, &lv](
+  auto setMathFunctionProperty2Arg = [&mathScope](
                                          SymbolID name, MathKind kind) {
-    defineMethod(runtime, lv.math, name, (void *)kind, runContextFunc2Arg, 2);
+    defineMethod(mathScope, name, (void *)kind, runContextFunc2Arg, 2);
   };
 
   // We use the C versions of some of these functions from <math.h>
@@ -470,8 +470,7 @@ HermesValue createMathObject(Runtime &runtime) {
   setMathFunctionProperty1Arg(
       Predefined::getSymbolID(Predefined::ceil), MathKind::ceil);
   defineMethod(
-      runtime,
-      lv.math,
+      mathScope,
       Predefined::getSymbolID(Predefined::clz32),
       nullptr,
       mathClz32,
@@ -487,22 +486,19 @@ HermesValue createMathObject(Runtime &runtime) {
   setMathFunctionProperty1Arg(
       Predefined::getSymbolID(Predefined::floor), MathKind::floor);
   defineMethod(
-      runtime,
-      lv.math,
+      mathScope,
       Predefined::getSymbolID(Predefined::fround),
       nullptr,
       mathFround,
       1);
   defineMethod(
-      runtime,
-      lv.math,
+      mathScope,
       Predefined::getSymbolID(Predefined::f16round),
       nullptr,
       mathF16round,
       1);
   defineMethod(
-      runtime,
-      lv.math,
+      mathScope,
       Predefined::getSymbolID(Predefined::hypot),
       nullptr,
       mathHypot,
@@ -518,36 +514,19 @@ HermesValue createMathObject(Runtime &runtime) {
   setMathFunctionProperty1Arg(
       Predefined::getSymbolID(Predefined::trunc), MathKind::trunc);
   defineMethod(
-      runtime,
-      lv.math,
-      Predefined::getSymbolID(Predefined::max),
-      nullptr,
-      mathMax,
-      2);
+      mathScope, Predefined::getSymbolID(Predefined::max), nullptr, mathMax, 2);
   defineMethod(
-      runtime,
-      lv.math,
-      Predefined::getSymbolID(Predefined::min),
-      nullptr,
-      mathMin,
-      2);
+      mathScope, Predefined::getSymbolID(Predefined::min), nullptr, mathMin, 2);
   defineMethod(
-      runtime,
-      lv.math,
+      mathScope,
       Predefined::getSymbolID(Predefined::imul),
       nullptr,
       mathImul,
       2);
   defineMethod(
-      runtime,
-      lv.math,
-      Predefined::getSymbolID(Predefined::pow),
-      nullptr,
-      mathPow,
-      2);
+      mathScope, Predefined::getSymbolID(Predefined::pow), nullptr, mathPow, 2);
   defineMethod(
-      runtime,
-      lv.math,
+      mathScope,
       Predefined::getSymbolID(Predefined::random),
       nullptr,
       mathRandom,
@@ -555,8 +534,7 @@ HermesValue createMathObject(Runtime &runtime) {
   setMathFunctionProperty1Arg(
       Predefined::getSymbolID(Predefined::round), MathKind::round);
   defineMethod(
-      runtime,
-      lv.math,
+      mathScope,
       Predefined::getSymbolID(Predefined::sign),
       nullptr,
       mathSign,
@@ -577,8 +555,7 @@ HermesValue createMathObject(Runtime &runtime) {
   dpf.enumerable = 0;
   lv.str = runtime.getPredefinedString(Predefined::Math);
   defineProperty(
-      runtime,
-      lv.math,
+      mathScope,
       Predefined::getSymbolID(Predefined::SymbolToStringTag),
       lv.str,
       dpf);

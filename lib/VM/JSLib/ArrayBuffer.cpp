@@ -49,8 +49,7 @@ HermesValue createArrayBufferConstructor(Runtime &runtime) {
 
   // ArrayBuffer.prototype.xxx() methods.
   defineAccessor(
-      runtime,
-      arrayBufferPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::byteLength),
       nullptr,
       arrayBufferPrototypeByteLength,
@@ -58,8 +57,7 @@ HermesValue createArrayBufferConstructor(Runtime &runtime) {
       false,
       true);
   defineAccessor(
-      runtime,
-      arrayBufferPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::detached),
       nullptr,
       arrayBufferPrototypeDetached,
@@ -67,8 +65,7 @@ HermesValue createArrayBufferConstructor(Runtime &runtime) {
       false,
       true);
   defineMethod(
-      runtime,
-      arrayBufferPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::slice),
       nullptr,
       arrayBufferPrototypeSlice,
@@ -79,8 +76,7 @@ HermesValue createArrayBufferConstructor(Runtime &runtime) {
   dpf.enumerable = 0;
   lv.str = runtime.getPredefinedString(Predefined::ArrayBuffer);
   defineProperty(
-      runtime,
-      arrayBufferPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::SymbolToStringTag),
       lv.str,
       dpf);

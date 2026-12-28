@@ -210,8 +210,7 @@ void createReflectObject(Runtime &runtime, MutableHandle<JSObject> result) {
   auto defineReflectMethod =
       [&](Predefined::Str symID, NativeFunctionPtr func, uint8_t count) {
         (void)defineMethod(
-            runtime,
-            lv.reflect,
+            reflectScope,
             Predefined::getSymbolID(symID),
             nullptr /* context */,
             func,
@@ -240,8 +239,7 @@ void createReflectObject(Runtime &runtime, MutableHandle<JSObject> result) {
   dpf.configurable = 1;
   lv.str = runtime.getPredefinedString(Predefined::Reflect);
   defineProperty(
-      runtime,
-      lv.reflect,
+      reflectScope,
       Predefined::getSymbolID(Predefined::SymbolToStringTag),
       lv.str,
       dpf);

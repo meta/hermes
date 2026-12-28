@@ -31,56 +31,49 @@ HermesValue createSetConstructor(Runtime &runtime) {
 
   // Set.prototype.xxx methods.
   runtime.setPrototypeAdd = defineMethod(
-      runtime,
-      setPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::add),
       nullptr,
       setPrototypeAdd,
       1);
 
   defineMethod(
-      runtime,
-      setPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::clear),
       nullptr,
       setPrototypeClear,
       0);
 
   defineMethod(
-      runtime,
-      setPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::deleteStr),
       nullptr,
       setPrototypeDelete,
       1);
 
   defineMethod(
-      runtime,
-      setPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::entries),
       nullptr,
       setPrototypeEntries,
       0);
 
   defineMethod(
-      runtime,
-      setPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::forEach),
       nullptr,
       setPrototypeForEach,
       1);
 
   runtime.setPrototypeHas = defineMethod(
-      runtime,
-      setPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::has),
       nullptr,
       setPrototypeHas,
       1);
 
   defineAccessor(
-      runtime,
-      setPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::size),
       nullptr,
       setPrototypeSizeGetter,
@@ -89,64 +82,56 @@ HermesValue createSetConstructor(Runtime &runtime) {
       true);
 
   runtime.setPrototypeValues = defineMethod(
-      runtime,
-      setPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::values),
       nullptr,
       setPrototypeValues,
       0);
 
   defineMethod(
-      runtime,
-      setPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::difference),
       nullptr,
       setPrototypeDifference,
       1);
 
   defineMethod(
-      runtime,
-      setPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::intersection),
       nullptr,
       setPrototypeIntersection,
       1);
 
   defineMethod(
-      runtime,
-      setPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::isDisjointFrom),
       nullptr,
       setPrototypeIsDisjointFrom,
       1);
 
   defineMethod(
-      runtime,
-      setPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::isSubsetOf),
       nullptr,
       setPrototypeIsSubsetOf,
       1);
 
   defineMethod(
-      runtime,
-      setPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::isSupersetOf),
       nullptr,
       setPrototypeIsSupersetOf,
       1);
 
   defineMethod(
-      runtime,
-      setPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::symmetricDifference),
       nullptr,
       setPrototypeSymmetricDifference,
       1);
 
   defineMethod(
-      runtime,
-      setPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::unionStr),
       nullptr,
       setPrototypeUnion,
@@ -175,8 +160,7 @@ HermesValue createSetConstructor(Runtime &runtime) {
   dpf.enumerable = 0;
   lv.str = runtime.getPredefinedString(Predefined::Set);
   defineProperty(
-      runtime,
-      setPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::SymbolToStringTag),
       lv.str,
       dpf);

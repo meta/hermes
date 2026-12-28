@@ -2935,8 +2935,7 @@ HermesValue createTypedArrayBaseConstructor(Runtime &runtime) {
   // TypedArrayBase.prototype.xxx().
   // Accessors.
   defineAccessor(
-      runtime,
-      proto,
+      protoScope,
       Predefined::getSymbolID(Predefined::buffer),
       nullptr,
       typedArrayPrototypeBuffer,
@@ -2944,8 +2943,7 @@ HermesValue createTypedArrayBaseConstructor(Runtime &runtime) {
       false,
       true);
   defineAccessor(
-      runtime,
-      proto,
+      protoScope,
       Predefined::getSymbolID(Predefined::byteLength),
       nullptr,
       typedArrayPrototypeByteLength,
@@ -2953,8 +2951,7 @@ HermesValue createTypedArrayBaseConstructor(Runtime &runtime) {
       false,
       true);
   defineAccessor(
-      runtime,
-      proto,
+      protoScope,
       Predefined::getSymbolID(Predefined::byteOffset),
       nullptr,
       typedArrayPrototypeByteOffset,
@@ -2962,8 +2959,7 @@ HermesValue createTypedArrayBaseConstructor(Runtime &runtime) {
       false,
       true);
   defineAccessor(
-      runtime,
-      proto,
+      protoScope,
       Predefined::getSymbolID(Predefined::length),
       nullptr,
       typedArrayPrototypeLength,
@@ -2971,8 +2967,7 @@ HermesValue createTypedArrayBaseConstructor(Runtime &runtime) {
       false,
       true);
   defineAccessor(
-      runtime,
-      proto,
+      protoScope,
       Predefined::getSymbolID(Predefined::SymbolToStringTag),
       Predefined::getSymbolID(Predefined::squareSymbolToStringTag),
       nullptr,
@@ -2982,177 +2977,152 @@ HermesValue createTypedArrayBaseConstructor(Runtime &runtime) {
       true);
   // Methods.
   defineMethod(
-      runtime,
-      proto,
+      protoScope,
       Predefined::getSymbolID(Predefined::at),
       nullptr,
       typedArrayPrototypeAt,
       1);
   defineMethod(
-      runtime,
-      proto,
+      protoScope,
       Predefined::getSymbolID(Predefined::copyWithin),
       nullptr,
       typedArrayPrototypeCopyWithin,
       2);
   defineMethod(
-      runtime,
-      proto,
+      protoScope,
       Predefined::getSymbolID(Predefined::every),
       (void *)true,
       typedArrayPrototypeEverySome,
       1);
   defineMethod(
-      runtime,
-      proto,
+      protoScope,
       Predefined::getSymbolID(Predefined::some),
       (void *)false,
       typedArrayPrototypeEverySome,
       1);
   defineMethod(
-      runtime,
-      proto,
+      protoScope,
       Predefined::getSymbolID(Predefined::fill),
       nullptr,
       typedArrayPrototypeFill,
       1);
   defineMethod(
-      runtime,
-      proto,
+      protoScope,
       Predefined::getSymbolID(Predefined::filter),
       (void *)false,
       typedArrayPrototypeMapFilter,
       1);
   defineMethod(
-      runtime,
-      proto,
+      protoScope,
       Predefined::getSymbolID(Predefined::find),
       (void *)false,
       typedArrayPrototypeFind,
       1);
   defineMethod(
-      runtime,
-      proto,
+      protoScope,
       Predefined::getSymbolID(Predefined::findIndex),
       (void *)true,
       typedArrayPrototypeFind,
       1);
   defineMethod(
-      runtime,
-      proto,
+      protoScope,
       Predefined::getSymbolID(Predefined::findLast),
       (void *)false,
       typedArrayPrototypeFindLast,
       1);
   defineMethod(
-      runtime,
-      proto,
+      protoScope,
       Predefined::getSymbolID(Predefined::findLastIndex),
       (void *)true,
       typedArrayPrototypeFindLast,
       1);
   defineMethod(
-      runtime,
-      proto,
+      protoScope,
       Predefined::getSymbolID(Predefined::forEach),
       nullptr,
       typedArrayPrototypeForEach,
       1);
   defineMethod(
-      runtime,
-      proto,
+      protoScope,
       Predefined::getSymbolID(Predefined::includes),
       (void *)IndexOfMode::includes,
       typedArrayPrototypeIndexOf,
       1);
   defineMethod(
-      runtime,
-      proto,
+      protoScope,
       Predefined::getSymbolID(Predefined::indexOf),
       (void *)IndexOfMode::indexOf,
       typedArrayPrototypeIndexOf,
       1);
   defineMethod(
-      runtime,
-      proto,
+      protoScope,
       Predefined::getSymbolID(Predefined::lastIndexOf),
       (void *)IndexOfMode::lastIndexOf,
       typedArrayPrototypeIndexOf,
       1);
   defineMethod(
-      runtime,
-      proto,
+      protoScope,
       Predefined::getSymbolID(Predefined::join),
       nullptr,
       typedArrayPrototypeJoin,
       1);
   defineMethod(
-      runtime,
-      proto,
+      protoScope,
       Predefined::getSymbolID(Predefined::map),
       (void *)true,
       typedArrayPrototypeMapFilter,
       1);
   defineMethod(
-      runtime,
-      proto,
+      protoScope,
       Predefined::getSymbolID(Predefined::reduce),
       (void *)false,
       typedArrayPrototypeReduce,
       1);
   defineMethod(
-      runtime,
-      proto,
+      protoScope,
       Predefined::getSymbolID(Predefined::reduceRight),
       (void *)true,
       typedArrayPrototypeReduce,
       1);
   defineMethod(
-      runtime,
-      proto,
+      protoScope,
       Predefined::getSymbolID(Predefined::reverse),
       nullptr,
       typedArrayPrototypeReverse,
       0);
   defineMethod(
-      runtime,
-      proto,
+      protoScope,
       Predefined::getSymbolID(Predefined::set),
       nullptr,
       typedArrayPrototypeSet,
       1);
   defineMethod(
-      runtime,
-      proto,
+      protoScope,
       Predefined::getSymbolID(Predefined::slice),
       nullptr,
       typedArrayPrototypeSlice,
       2);
   defineMethod(
-      runtime,
-      proto,
+      protoScope,
       Predefined::getSymbolID(Predefined::sort),
       nullptr,
       typedArrayPrototypeSort,
       1);
   defineMethod(
-      runtime,
-      proto,
+      protoScope,
       Predefined::getSymbolID(Predefined::subarray),
       nullptr,
       typedArrayPrototypeSubarray,
       2);
 
   defineMethod(
-      runtime,
-      proto,
+      protoScope,
       Predefined::getSymbolID(Predefined::keys),
       (void *)IterationKind::Key,
       typedArrayPrototypeIterator,
       0);
   lv.values = defineMethod(
-      runtime,
-      proto,
+      protoScope,
       Predefined::getSymbolID(Predefined::values),
       (void *)IterationKind::Value,
       typedArrayPrototypeIterator,
@@ -3169,8 +3139,7 @@ HermesValue createTypedArrayBaseConstructor(Runtime &runtime) {
           lv.values));
 
   defineMethod(
-      runtime,
-      proto,
+      protoScope,
       Predefined::getSymbolID(Predefined::entries),
       (void *)IterationKind::Entry,
       typedArrayPrototypeIterator,
@@ -3192,8 +3161,7 @@ HermesValue createTypedArrayBaseConstructor(Runtime &runtime) {
   }
 
   defineMethod(
-      runtime,
-      proto,
+      protoScope,
       Predefined::getSymbolID(Predefined::toLocaleString),
       nullptr,
       typedArrayPrototypeToLocaleString,

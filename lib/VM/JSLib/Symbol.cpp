@@ -43,15 +43,13 @@ void createSymbolConstructor(Runtime &runtime) {
   BuiltinObjectScope consScope{runtime, lv.cons, 13};
 
   defineMethod(
-      runtime,
-      lv.cons,
+      consScope,
       Predefined::getSymbolID(Predefined::predefinedFor),
       nullptr,
       symbolFor,
       1);
   defineMethod(
-      runtime,
-      lv.cons,
+      consScope,
       Predefined::getSymbolID(Predefined::keyFor),
       nullptr,
       symbolKeyFor,
@@ -69,84 +67,73 @@ void createSymbolConstructor(Runtime &runtime) {
 
   lv.symbolHandle = Predefined::getSymbolID(Predefined::SymbolHasInstance);
   defineProperty(
-      runtime,
-      lv.cons,
+      consScope,
       Predefined::getSymbolID(Predefined::hasInstance),
       lv.symbolHandle,
       dpf);
   lv.symbolHandle = Predefined::getSymbolID(Predefined::SymbolIterator);
   defineProperty(
-      runtime,
-      lv.cons,
+      consScope,
       Predefined::getSymbolID(Predefined::iterator),
       lv.symbolHandle,
       dpf);
   lv.symbolHandle = Predefined::getSymbolID(Predefined::SymbolAsyncIterator);
   defineProperty(
-      runtime,
-      lv.cons,
+      consScope,
       Predefined::getSymbolID(Predefined::asyncIterator),
       lv.symbolHandle,
       dpf);
   lv.symbolHandle =
       Predefined::getSymbolID(Predefined::SymbolIsConcatSpreadable);
   defineProperty(
-      runtime,
-      lv.cons,
+      consScope,
       Predefined::getSymbolID(Predefined::isConcatSpreadable),
       lv.symbolHandle,
       dpf);
   lv.symbolHandle = Predefined::getSymbolID(Predefined::SymbolToPrimitive);
   defineProperty(
-      runtime,
-      lv.cons,
+      consScope,
       Predefined::getSymbolID(Predefined::toPrimitive),
       lv.symbolHandle,
       dpf);
   lv.symbolHandle = Predefined::getSymbolID(Predefined::SymbolToStringTag);
   defineProperty(
-      runtime,
-      lv.cons,
+      consScope,
       Predefined::getSymbolID(Predefined::toStringTag),
       lv.symbolHandle,
       dpf);
 
   lv.symbolHandle = Predefined::getSymbolID(Predefined::SymbolMatch);
   defineProperty(
-      runtime,
-      lv.cons,
+      consScope,
       Predefined::getSymbolID(Predefined::match),
       lv.symbolHandle,
       dpf);
 
   lv.symbolHandle = Predefined::getSymbolID(Predefined::SymbolMatchAll);
   defineProperty(
-      runtime,
-      lv.cons,
+      consScope,
       Predefined::getSymbolID(Predefined::matchAll),
       lv.symbolHandle,
       dpf);
 
   lv.symbolHandle = Predefined::getSymbolID(Predefined::SymbolSearch);
   defineProperty(
-      runtime,
-      lv.cons,
+      consScope,
       Predefined::getSymbolID(Predefined::search),
       lv.symbolHandle,
       dpf);
 
   lv.symbolHandle = Predefined::getSymbolID(Predefined::SymbolReplace);
   defineProperty(
-      runtime,
-      lv.cons,
+      consScope,
       Predefined::getSymbolID(Predefined::replace),
       lv.symbolHandle,
       dpf);
 
   lv.symbolHandle = Predefined::getSymbolID(Predefined::SymbolSplit);
   defineProperty(
-      runtime,
-      lv.cons,
+      consScope,
       Predefined::getSymbolID(Predefined::split),
       lv.symbolHandle,
       dpf);
@@ -154,8 +141,7 @@ void createSymbolConstructor(Runtime &runtime) {
   // Symbol.prototype.xxx methods.
   void *ctx = nullptr;
   defineAccessor(
-      runtime,
-      symbolPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::description),
       ctx,
       symbolPrototypeDescriptionGetter,
@@ -163,15 +149,13 @@ void createSymbolConstructor(Runtime &runtime) {
       false,
       true);
   defineMethod(
-      runtime,
-      symbolPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::toString),
       ctx,
       symbolPrototypeToString,
       0);
   defineMethod(
-      runtime,
-      symbolPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::valueOf),
       ctx,
       symbolPrototypeValueOf,
@@ -182,14 +166,12 @@ void createSymbolConstructor(Runtime &runtime) {
   dpf.enumerable = 0;
   lv.str = runtime.getPredefinedString(Predefined::Symbol);
   defineProperty(
-      runtime,
-      symbolPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::SymbolToStringTag),
       lv.str,
       dpf);
   (void)defineMethod(
-      runtime,
-      symbolPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::SymbolToPrimitive),
       Predefined::getSymbolID(Predefined::squareSymbolToPrimitive),
       nullptr,

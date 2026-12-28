@@ -41,8 +41,7 @@ HermesValue createErrorConstructor(Runtime &runtime) {
 
   // Error.prototype.xxx methods.
   defineMethod(
-      runtime,
-      errorPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::toString),
       nullptr,
       errorPrototypeToString,
@@ -53,16 +52,12 @@ HermesValue createErrorConstructor(Runtime &runtime) {
   auto defaultName = runtime.getPredefinedString(Predefined::Error);
   lv.nameValue = HermesValue::encodeStringValue(defaultName);
   defineProperty(
-      runtime,
-      errorPrototype,
-      Predefined::getSymbolID(Predefined::name),
-      lv.nameValue);
+      protoScope, Predefined::getSymbolID(Predefined::name), lv.nameValue);
 
   auto defaultMessage = runtime.getPredefinedString(Predefined::emptyString);
   lv.messageValue = HermesValue::encodeStringValue(defaultMessage);
   defineProperty(
-      runtime,
-      errorPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::message),
       lv.messageValue);
 

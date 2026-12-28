@@ -156,6 +156,7 @@ argues from its issue and must re-read the code it cites.
 | 18 | boot trims, Hades side (done: lazy thread; JSI and mark-bit items dropped) | 495c | measured: boot -0.1..0.16 ms task-clock, 1 thread instead of 2 |
 | 19 | required-literal prefilter in lib/Regex (done) | 4981 | measured: Octane RegExp +62% interp, +76% JIT; group-A micro -96% instrs |
 | 20 | large built-in objects built with one hidden class (done) | 495c | measured: boot -15.7% instrs (HV64), boot heap -65.8 KB, 942 -> 448 hidden classes |
+| 21 | direct property adds for built-ins under construction (done) | 495c | measured: boot -10.6% instrs (HV64), -10.1% (HV32) |
 
 Task 19 is the largest Octane RegExp item (86% of the gap to Ibex) and
 independent of the others; with Task 16 it covers groups A-C of dz
@@ -1182,6 +1183,50 @@ hidden classes created 942 -> 448. Octane and React unchanged (geomean
 Next for start-up: static tables for the built-ins' methods (the other
 half of `defineMethod`), then the GC mutex held for all of runtime
 creation, which Task 17 dropped.
+
+### Task 21: Direct property adds for built-ins under construction (done)
+
+Done by "VM: add properties to built-in objects under construction
+directly".
+Spec: doc/superpowers/specs/2026-12-23-builtin-direct-property-add-design.md;
+plan: doc/superpowers/plans/2026-12-23-builtin-direct-property-add.md.
+
+This replaced the static tables planned after Task 20: filling an object
+lazily from a table moves the cost to first use, and a table filled
+eagerly still pays for each add. An object inside a `BuiltinObjectScope`
+already has room for its properties, so `JSObject::addBuiltinProperty`
+appends to the map and stores the slot without the lookup, the checks
+and the growth of `defineOwnProperty`. It asserts its preconditions and
+aborts in every build if it finds no room. `defineMethod`,
+`defineAccessor` and `defineProperty` have overloads that take the scope
+and use it (293 call sites), and `defineSystemConstructor` adds the
+global property the same way. The bound of the global object's scope is
+now exact for the build (66, +1 with the debugger, +4 with Intl), so a
+debug build of any configuration catches a global added without raising
+it, in a runtime created with every option on.
+
+Measured (Release `hvm`, boot-empty, per runtime): HV64 1.551M -> 1.387M
+user instructions (-164k, -10.6%), HV32 1.671M -> 1.501M (-169k,
+-10.1%); a cold process 4.014M -> 3.850M (HV64). In-place adds on the
+general path during runtime creation: 552 -> 86. The estimate was
+205k-240k: each of the 466 adds that moved saves about 350
+instructions, not the 470 estimated. The built-in objects are unchanged (a dump of
+every object reachable from the global object is identical on HV64,
+HV32 and boxed doubles). Octane and React: geomean 0.997 interpreter,
+1.000 JIT. In the interpreter deltablue is up 5%, gbemu down 4% and
+navier-stokes down 5%; the interpreter loop's code is identical in the
+two binaries and sits 112 bytes further, and the JIT runs show none of
+the three.
+
+The 86 adds left on the general path: 25 direct `defineOwnProperty`
+calls in `initGlobalObject`, 17 in
+`Callable::defineNameLengthAndPrototype`, 11 for the console bindings,
+16 for the `Math` and `Number` constants, and the rest in ones and
+twos. No Intl build was run (Linux cannot configure it); its counts
+were checked by reading.
+
+Next for start-up: the GC mutex held for all of runtime creation, which
+Task 17 dropped.
 
 ## Decisions for the user
 

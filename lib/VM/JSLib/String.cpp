@@ -59,113 +59,97 @@ HermesValue createStringConstructor(Runtime &runtime) {
   // String.prototype.xxx methods.
   void *ctx = nullptr;
   defineMethod(
-      runtime,
-      stringPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::toString),
       ctx,
       stringPrototypeToString,
       0);
   defineMethod(
-      runtime,
-      stringPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::at),
       ctx,
       stringPrototypeAt,
       1);
   defineMethod(
-      runtime,
-      stringPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::valueOf),
       ctx,
       stringPrototypeToString,
       0);
   defineMethod(
-      runtime,
-      stringPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::charCodeAt),
       ctx,
       stringPrototypeCharCodeAt,
       1);
   defineMethod(
-      runtime,
-      stringPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::codePointAt),
       ctx,
       stringPrototypeCodePointAt,
       1);
   defineMethod(
-      runtime,
-      stringPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::concat),
       ctx,
       stringPrototypeConcat,
       1);
   defineMethod(
-      runtime,
-      stringPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::substring),
       ctx,
       stringPrototypeSubstring,
       2);
   defineMethod(
-      runtime,
-      stringPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::toLowerCase),
       ctx,
       stringPrototypeToLowerCase,
       0);
   defineMethod(
-      runtime,
-      stringPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::toLocaleLowerCase),
       ctx,
       stringPrototypeToLocaleLowerCase,
       0);
   defineMethod(
-      runtime,
-      stringPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::toUpperCase),
       ctx,
       stringPrototypeToUpperCase,
       0);
   defineMethod(
-      runtime,
-      stringPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::toLocaleUpperCase),
       ctx,
       stringPrototypeToLocaleUpperCase,
       0);
   defineMethod(
-      runtime,
-      stringPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::substr),
       ctx,
       stringPrototypeSubstr,
       2);
   defineMethod(
-      runtime,
-      stringPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::trim),
       ctx,
       stringPrototypeTrim,
       0);
   defineMethod(
-      runtime,
-      stringPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::localeCompare),
       ctx,
       stringPrototypeLocaleCompare,
       1);
   defineMethod(
-      runtime,
-      stringPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::normalize),
       ctx,
       stringPrototypeNormalize,
       0);
   defineMethod(
-      runtime,
-      stringPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::repeat),
       ctx,
       stringPrototypeRepeat,
@@ -173,8 +157,7 @@ HermesValue createStringConstructor(Runtime &runtime) {
 
   DefinePropertyFlags dpf = DefinePropertyFlags::getNewNonEnumerableFlags();
   lv.trimStart = defineMethod(
-      runtime,
-      stringPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::trimStart),
       Predefined::getSymbolID(Predefined::trimStart),
       ctx,
@@ -182,8 +165,7 @@ HermesValue createStringConstructor(Runtime &runtime) {
       0,
       dpf);
   lv.trimEnd = defineMethod(
-      runtime,
-      stringPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::trimEnd),
       Predefined::getSymbolID(Predefined::trimEnd),
       ctx,
@@ -192,19 +174,12 @@ HermesValue createStringConstructor(Runtime &runtime) {
       dpf);
 
   defineProperty(
-      runtime,
-      stringPrototype,
-      Predefined::getSymbolID(Predefined::trimLeft),
-      lv.trimStart);
+      protoScope, Predefined::getSymbolID(Predefined::trimLeft), lv.trimStart);
   defineProperty(
-      runtime,
-      stringPrototype,
-      Predefined::getSymbolID(Predefined::trimRight),
-      lv.trimEnd);
+      protoScope, Predefined::getSymbolID(Predefined::trimRight), lv.trimEnd);
 
   (void)defineMethod(
-      runtime,
-      stringPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::SymbolIterator),
       Predefined::getSymbolID(Predefined::squareSymbolIterator),
       ctx,
@@ -235,120 +210,103 @@ HermesValue createStringConstructor(Runtime &runtime) {
       stringRaw,
       1);
   defineMethod(
-      runtime,
-      stringPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::matchAll),
       ctx,
       stringPrototypeMatchAll,
       1);
   defineMethod(
-      runtime,
-      stringPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::replaceAll),
       ctx,
       stringPrototypeReplaceAll,
       2);
   defineMethod(
-      runtime,
-      stringPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::match),
       ctx,
       stringPrototypeMatch,
       1);
   defineMethod(
-      runtime,
-      stringPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::padEnd),
       (void *)false,
       stringPrototypePad,
       1);
   defineMethod(
-      runtime,
-      stringPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::padStart),
       (void *)true,
       stringPrototypePad,
       1);
   defineMethod(
-      runtime,
-      stringPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::replace),
       ctx,
       stringPrototypeReplace,
       2);
   defineMethod(
-      runtime,
-      stringPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::search),
       ctx,
       stringPrototypeSearch,
       1);
   defineMethod(
-      runtime,
-      stringPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::charAt),
       ctx,
       stringPrototypeCharAt,
       1);
   defineMethod(
-      runtime,
-      stringPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::endsWith),
       ctx,
       stringPrototypeEndsWith,
       1);
   defineMethod(
-      runtime,
-      stringPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::slice),
       ctx,
       stringPrototypeSlice,
       2);
   defineMethod(
-      runtime,
-      stringPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::split),
       ctx,
       stringPrototypeSplit,
       2);
   defineMethod(
-      runtime,
-      stringPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::includes),
       (void *)false,
       stringPrototypeIncludesOrStartsWith,
       1);
   defineMethod(
-      runtime,
-      stringPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::indexOf),
       ctx,
       stringPrototypeIndexOf,
       1);
   defineMethod(
-      runtime,
-      stringPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::lastIndexOf),
       ctx,
       stringPrototypeLastIndexOf,
       1);
   defineMethod(
-      runtime,
-      stringPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::startsWith),
       (void *)true,
       stringPrototypeIncludesOrStartsWith,
       1);
   defineMethod(
-      runtime,
-      stringPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::isWellFormed),
       ctx,
       stringPrototypeIsWellFormed,
       0);
   defineMethod(
-      runtime,
-      stringPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::toWellFormed),
       ctx,
       stringPrototypeToWellFormed,

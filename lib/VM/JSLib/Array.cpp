@@ -138,121 +138,104 @@ HermesValue createArrayConstructor(Runtime &runtime) {
 
   // Array.prototype.xxx methods.
   defineMethod(
-      runtime,
-      arrayPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::toString),
       nullptr,
       arrayPrototypeToString,
       0);
   defineMethod(
-      runtime,
-      arrayPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::toLocaleString),
       nullptr,
       arrayPrototypeToLocaleString,
       0);
   defineMethod(
-      runtime,
-      arrayPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::at),
       nullptr,
       arrayPrototypeAt,
       1);
   defineMethod(
-      runtime,
-      arrayPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::concat),
       nullptr,
       arrayPrototypeConcat,
       1);
   defineMethod(
-      runtime,
-      arrayPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::join),
       nullptr,
       arrayPrototypeJoin,
       1);
   defineMethod(
-      runtime,
-      arrayPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::push),
       nullptr,
       arrayPrototypePush,
       1);
   defineMethod(
-      runtime,
-      arrayPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::sort),
       nullptr,
       arrayPrototypeSort,
       1);
   defineMethod(
-      runtime,
-      arrayPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::forEach),
       nullptr,
       arrayPrototypeForEach,
       1);
   defineMethod(
-      runtime,
-      arrayPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::flat),
       nullptr,
       arrayPrototypeFlat,
       0);
   defineMethod(
-      runtime,
-      arrayPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::flatMap),
       nullptr,
       arrayPrototypeFlatMap,
       1);
 
   defineMethod(
-      runtime,
-      arrayPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::keys),
       (void *)IterationKind::Key,
       arrayPrototypeIterator,
       0);
   runtime.arrayPrototypeValues = defineMethod(
-      runtime,
-      arrayPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::values),
       (void *)IterationKind::Value,
       arrayPrototypeIterator,
       0);
   defineMethod(
-      runtime,
-      arrayPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::entries),
       (void *)IterationKind::Entry,
       arrayPrototypeIterator,
       0);
   defineMethod(
-      runtime,
-      arrayPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::toReversed),
       nullptr,
       arrayPrototypeToReversed,
       0);
   defineMethod(
-      runtime,
-      arrayPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::toSpliced),
       nullptr,
       arrayPrototypeToSpliced,
       2);
   defineMethod(
-      runtime,
-      arrayPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::toSorted),
       nullptr,
       arrayPrototypeToSorted,
       1);
   defineMethod(
-      runtime,
-      arrayPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::with),
       nullptr,
       arrayPrototypeWith,
@@ -285,150 +268,129 @@ HermesValue createArrayConstructor(Runtime &runtime) {
       1);
 
   defineMethod(
-      runtime,
-      arrayPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::slice),
       nullptr,
       arrayPrototypeSlice,
       2);
   defineMethod(
-      runtime,
-      arrayPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::splice),
       nullptr,
       arrayPrototypeSplice,
       2);
   defineMethod(
-      runtime,
-      arrayPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::copyWithin),
       nullptr,
       arrayPrototypeCopyWithin,
       2);
   defineMethod(
-      runtime,
-      arrayPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::pop),
       nullptr,
       arrayPrototypePop,
       0);
   defineMethod(
-      runtime,
-      arrayPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::shift),
       nullptr,
       arrayPrototypeShift,
       0);
   defineMethod(
-      runtime,
-      arrayPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::unshift),
       nullptr,
       arrayPrototypeUnshift,
       1);
   defineMethod(
-      runtime,
-      arrayPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::indexOf),
       nullptr,
       arrayPrototypeIndexOf,
       1);
   defineMethod(
-      runtime,
-      arrayPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::lastIndexOf),
       nullptr,
       arrayPrototypeLastIndexOf,
       1);
   defineMethod(
-      runtime,
-      arrayPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::every),
       nullptr,
       arrayPrototypeEvery,
       1);
   defineMethod(
-      runtime,
-      arrayPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::some),
       nullptr,
       arrayPrototypeSome,
       1);
   defineMethod(
-      runtime,
-      arrayPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::map),
       nullptr,
       arrayPrototypeMap,
       1);
   defineMethod(
-      runtime,
-      arrayPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::filter),
       nullptr,
       arrayPrototypeFilter,
       1);
   defineMethod(
-      runtime,
-      arrayPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::fill),
       nullptr,
       arrayPrototypeFill,
       1);
   defineMethod(
-      runtime,
-      arrayPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::find),
       nullptr,
       arrayPrototypeFind,
       1);
   defineMethod(
-      runtime,
-      arrayPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::findIndex),
       // Pass a non-null pointer here to indicate we're finding the index.
       (void *)true,
       arrayPrototypeFind,
       1);
   defineMethod(
-      runtime,
-      arrayPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::findLast),
       nullptr,
       arrayPrototypeFindLast,
       1);
   defineMethod(
-      runtime,
-      arrayPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::findLastIndex),
       // Pass a non-null pointer here to indicate we're finding the index.
       (void *)true,
       arrayPrototypeFindLast,
       1);
   defineMethod(
-      runtime,
-      arrayPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::reduce),
       nullptr,
       arrayPrototypeReduce,
       1);
   defineMethod(
-      runtime,
-      arrayPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::reduceRight),
       nullptr,
       arrayPrototypeReduceRight,
       1);
   defineMethod(
-      runtime,
-      arrayPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::reverse),
       nullptr,
       arrayPrototypeReverse,
       0);
   defineMethod(
-      runtime,
-      arrayPrototype,
+      protoScope,
       Predefined::getSymbolID(Predefined::includes),
       nullptr,
       arrayPrototypeIncludes,
