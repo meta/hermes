@@ -52,6 +52,7 @@ Pass these with `-D` when configuring, e.g., `cmake -B build -DCMAKE_BUILD_TYPE=
 - `HERMES_FACEBOOK_BUILD` - Build Facebook internal version (default: OFF)
 - `HERMES_ENABLE_CONTRIB_EXTENSIONS` - Include community-contributed extensions (default: ON)
 - `HERMES_ENABLE_WERROR` - Treat warnings as errors (default: OFF)
+- `HERMES_PCH` - Use precompiled headers, for faster builds. Hides missing includes (default: OFF)
 
 **Sanitizers:**
 - `HERMES_ENABLE_ADDRESS_SANITIZER` - Enable ASan (default: OFF)

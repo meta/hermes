@@ -22,6 +22,11 @@ add_hermes_unittest(HermesBCGenTests
   ${BCSources}
 )
 
+hermes_precompile_headers(HermesBCGenTests
+  <hermes/IR/IRBuilder.h>
+  <gtest/gtest.h>
+)
+
 target_link_libraries(HermesBCGenTests
  hermesHBCBackend
  hermesBackend

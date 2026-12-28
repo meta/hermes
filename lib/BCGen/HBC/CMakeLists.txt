@@ -46,6 +46,11 @@ add_hermes_library(hermesHBCBackend
   hermesAST
 )
 
+hermes_precompile_headers(hermesHBCBackend_obj
+  <hermes/BCGen/HBC/BytecodeFileFormat.h>
+  <hermes/IR/IRBuilder.h>
+)
+
 add_hermes_library(hermesHBCBackendLean
   HBCStub.cpp
   BCProvider.cpp

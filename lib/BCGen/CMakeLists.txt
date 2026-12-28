@@ -16,5 +16,7 @@ add_hermes_library(hermesBackend
   LINK_OBJLIBS hermesFrontend hermesOptimizer
 )
 
+hermes_precompile_headers(hermesBackend_obj <hermes/IR/IRBuilder.h>)
+
 add_subdirectory(HBC)
 add_subdirectory(SH)

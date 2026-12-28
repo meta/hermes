@@ -38,6 +38,8 @@ add_hermes_library(hermesOptimizer
   LINK_OBJLIBS hermesFrontend
 )
 
+hermes_precompile_headers(hermesOptimizer_obj <hermes/IR/IRBuilder.h>)
+
 add_hermes_library(hermesFrontend
   IRGen/IRGen.cpp
   IRGen/ESTreeIRGen.cpp IRGen/ESTreeIRGen.h
@@ -62,6 +64,8 @@ add_hermes_library(hermesFrontend
   Utils/Dumper.cpp
   LINK_OBJLIBS hermesSupport hermesFrontEndDefs hermesAST hermesSema hermesParser
 )
+
+hermes_precompile_headers(hermesFrontend_obj <hermes/IR/IRBuilder.h>)
 
 if(HERMES_ENABLE_DIRECT_BCGEN)
   target_compile_definitions(hermesFrontend_obj PUBLIC HERMES_ENABLE_DIRECT_BCGEN)

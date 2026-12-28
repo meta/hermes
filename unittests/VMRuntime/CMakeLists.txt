@@ -86,6 +86,17 @@ add_hermes_unittest(HermesVMRuntimeTests
   LINK_LIBS hermesvm_a
   )
 
+# These are the large headers that VMRuntimeTestHelpers.h includes. It can't be
+# precompiled itself, because it defines variables with dynamic initialization.
+hermes_precompile_headers(HermesVMRuntimeTests
+  <hermes/BCGen/HBC/BCProviderFromSrc.h>
+  <hermes/VM/Callable.h>
+  <hermes/VM/JSArray.h>
+  <hermes/VM/Operations.h>
+  <hermes/VM/RuntimeModule-inline.h>
+  <gtest/gtest.h>
+)
+
 add_subdirectory(Instrumentation)
 
 if(HERMESVM_ALLOW_JIT)

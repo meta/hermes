@@ -212,6 +212,12 @@ elseif("${CMAKE_CXX_COMPILER_ID}" MATCHES "MSVC")
   set_source_files_properties(DecoratedObject.cpp HostModel.cpp PROPERTIES COMPILE_FLAGS /GR)
 endif()
 
+if(HERMES_PCH)
+  # These files override the RTTI setting that the precompiled header is built
+  # with, so they can't use it.
+  set_source_files_properties(DecoratedObject.cpp HostModel.cpp PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
+endif()
+
 # Take dependencies on hermesPublic and hermesapi so their headers are exposed.
 # On Windows, link winmm for timeBeginPeriod/timeEndPeriod used by SamplingProfilerSampler.
 if(WIN32)
@@ -221,6 +227,13 @@ endif()
 add_hermes_library(hermesVMRuntime ${source_files}
         LINK_OBJLIBS hermesPublic hermesapi
         LINK_LIBS ${JITLIBS} ${VM_PLATFORM_LIBS})
+
+hermes_precompile_headers(hermesVMRuntime_obj
+  <hermes/VM/Callable.h>
+  <hermes/VM/JSArray.h>
+  <hermes/VM/Operations.h>
+  <hermes/VM/SmallXString.h>
+)
 
 if(HERMES_ENABLE_DIRECT_BCGEN)
   target_compile_definitions(hermesVMRuntime_obj PUBLIC HERMES_ENABLE_DIRECT_BCGEN)

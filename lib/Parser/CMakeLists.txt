@@ -16,3 +16,5 @@ add_hermes_library(hermesParser
         rust-api.cpp
         LINK_OBJLIBS hermesSupport hermesAST dtoa LLVHSupport
 )
+
+hermes_precompile_headers(hermesParser_obj <hermes/AST/ESTree.h>)

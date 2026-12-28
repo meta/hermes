@@ -26,6 +26,9 @@ add_hermes_library(hermesNapi
   hermes_napi_wrap.cpp
   LINK_OBJLIBS hermesVMRuntime hermesPublic
 )
+
+hermes_precompile_headers(hermesNapi_obj hermes_napi_internal.h)
+
 target_include_directories(hermesNapi_obj PUBLIC
   ${PROJECT_SOURCE_DIR}/include
 )

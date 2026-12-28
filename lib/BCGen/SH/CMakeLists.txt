@@ -19,3 +19,5 @@ add_hermes_library(hermesSHBackend
   hermesSourceMap
   hermesAST
 )
+
+hermes_precompile_headers(hermesSHBackend_obj <hermes/IR/IRBuilder.h>)

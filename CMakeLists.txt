@@ -281,6 +281,9 @@ set(HERMESVM_PLATFORM_LOGGING OFF CACHE BOOL
 set(HERMES_ENABLE_WERROR OFF CACHE BOOL
   "Whether the build should have -Werror enabled")
 
+set(HERMES_PCH OFF CACHE BOOL
+  "Use precompiled headers to speed up the build")
+
 set(HERMES_THREAD_SAFETY_ANALYSIS OFF CACHE BOOL
   "Whether to compile with clang's -Wthread-safety")
 

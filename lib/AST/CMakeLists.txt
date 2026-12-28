@@ -20,3 +20,5 @@ add_hermes_library(hermesAST
     hermesRegex
     hermesSupport
 )
+
+hermes_precompile_headers(hermesAST_obj <hermes/AST/ESTree.h>)

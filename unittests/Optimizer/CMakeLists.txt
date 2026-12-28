@@ -18,6 +18,11 @@ add_hermes_unittest(HermesOptimizerTests
   ${OptimizerSources}
   )
 
+hermes_precompile_headers(HermesOptimizerTests
+  <hermes/IR/IRBuilder.h>
+  <gtest/gtest.h>
+)
+
 target_link_libraries(HermesOptimizerTests
  hermesOptimizer
  hermesFrontend

@@ -27,6 +27,8 @@ add_hermes_unittest(HermesIRTests
   ${IRSources}
   )
 
+hermes_precompile_headers(HermesIRTests <hermes/IR/IRBuilder.h> <gtest/gtest.h>)
+
 target_link_libraries(HermesIRTests
   hermesFrontend
  )

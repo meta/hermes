@@ -101,6 +101,18 @@ function(hermes_update_cxx_flags name)
       "$<$<COMPILE_LANGUAGE:CXX>:${flags}>")
 endfunction()
 
+# Use precompiled headers for the sources of a target if HERMES_PCH is enabled.
+# Takes the headers in the same form as target_precompile_headers(). Choose
+# headers that many sources of the target include, because a change to one of
+# them, or to a header they include, rebuilds every file that uses them. Do not
+# use headers that define variables with dynamic initialization: clang can
+# initialize them in the wrong order when they come from a precompiled header.
+function(hermes_precompile_headers name)
+  if(HERMES_PCH)
+    target_precompile_headers(${name} PRIVATE ${ARGN})
+  endif()
+endfunction()
+
 # LINK_OBJLIBS links in object libraries created by Hermes
 # LINK_LIBS links in regular libraries
 function(add_hermes_library name)

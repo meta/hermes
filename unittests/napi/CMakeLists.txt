@@ -166,6 +166,8 @@ add_hermes_unittest(NapiTests
   LINK_LIBS hermesNapi hermesNapiCompile hermesvm_a
 )
 
+hermes_precompile_headers(NapiTests NapiTestFixture.h)
+
 # Allow tests to include hermes_napi_impl.h (the internal header).
 target_include_directories(NapiTests PRIVATE
   ${PROJECT_SOURCE_DIR}/API/napi

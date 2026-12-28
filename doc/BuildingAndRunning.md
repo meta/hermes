@@ -51,6 +51,15 @@ The above instructions create an unoptimized debug build. The `-DCMAKE_BUILD_TYP
       -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
     cmake --build ./build_release
 
+## Precompiled Headers
+
+With `-DHERMES_PCH=ON`, the headers that most files of a library include are precompiled for the larger libraries and unit tests. It is off by default. On Linux with clang, it reduces the CPU time of a clean Release build of all targets by about 45%:
+
+    cmake -S hermes -B build_pch -G Ninja -DCMAKE_BUILD_TYPE=Release \
+      -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DHERMES_PCH=ON
+
+The precompiled headers are included in every file of the library, except a few that need other compiler flags. This can hide a missing `#include`, and warnings in these headers may not be reported. So before you submit a change, also build it with `-DHERMES_PCH=OFF`. A change to one of the precompiled headers, or to a header they include, rebuilds every file that uses them.
+
 ## Building on Windows
 
 To build on Windows using Visual Studio with a checkout in the `hermes` directory:
