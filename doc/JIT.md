@@ -1047,16 +1047,15 @@ described above. The typed-array tier itself guards, in order: the target is
 an object and its cell-kind byte matches the specialized kind (both ahead of
 any value-based decline, so a duo site's kind miss chains into the JSArray
 tier rather than declining to the helper on a non-number value the JSArray
-tier could still handle), the fast-array class-flags mask (the same
-fast-index-properties/`frozen` compare of the hidden class's flags the JSArray
-tier uses -- needed because
-an out-of-range `defineProperty` followed by `freeze` must still throw on a
-strict in-bounds store), the stored value is a number the specialized kind can
+tier could still handle), the stored value is a number the specialized kind can
 hold, the key is a uint32 (the fast-array tier's own sequence), the index is
 in bounds, and the buffer is attached (a free check riding the `data_` load
 the store needs anyway); every guard decline falls through to the current
 helper, preserving whatever it does for that case -- strict-mode throws
-included. Because typed-array storage holds no GC pointers the tier needs no
+included. It does not check the class flags, unlike the fast-array tier: a typed
+array cannot have index-like properties, and cannot be frozen while it has
+elements.
+Because typed-array storage holds no GC pointers the tier needs no
 write barrier, and its only heap-encoding-sensitive steps are the
 compressed-pointer decodes it shares with the fast-array tier, so it is
 heap-mode-neutral across HV64, HV32, and BOXED. It is also GC-kind-neutral in
@@ -1067,8 +1066,7 @@ backend -- the macro is driven by `HERMESVM_GCKIND`, not architecture,
 barrier and so is never wrapped in that gate at all, on x86-64 or on arm64
 (`emitPutByValTypedArrayTier` sits entirely outside the
 `#if HERMES_JIT_INLINE_SAFE_STORE` block that guards the JSArray tier's call
-on both backends) -- which is why `classFlagsFastArrayMask()`/`Value()`
-moved out of RuntimeOffsets.h's Hades-only section.
+on both backends).
 
 Both backends implement this tier and accept exactly the same value domain;
 they differ only in the machine idiom each uses to test it. x86-64's integer

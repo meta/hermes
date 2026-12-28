@@ -308,21 +308,10 @@ void Emitter::emitPutByValTypedArrayTier(
       asmjit::Imm((uint8_t)kind));
   a.jne(kindMissLab);
 
-  // Class flags: fast index properties (indexedStorage set,
-  // hasIndexLikeProperties and sparseIndexed clear), frozen clear -- the same
-  // masked compare the fast array tier emits. A typed array with elements
-  // always passes it: it has no index-like properties, and cannot be frozen.
-  const uint32_t flagsMask = RuntimeOffsets::classFlagsFastArrayMask();
-  const uint32_t flagsValue = RuntimeOffsets::classFlagsFastArrayValue();
-  assert(
-      flagsMask == 0x20C4 && flagsValue == 0x2000 &&
-      "unexpected ClassFlags bit layout");
-  emit_load_cp(a, temp1, x86::ptr(loc, offsetof(SHJSObject, clazz)));
-  emit_sh_cp_decode_non_null(a, temp1);
-  a.mov(temp1.r32(), x86::dword_ptr(temp1, RuntimeOffsets::hiddenClassFlags));
-  a.and_(temp1.r32(), asmjit::Imm(flagsMask));
-  a.cmp(temp1.r32(), asmjit::Imm(flagsValue));
-  a.jne(helperLab);
+  // The class flags need no check. The array cannot have index-like properties,
+  // because it refuses all numeric keys that are not valid indices. It can only
+  // be frozen if it has no elements, because its length is 0 or its buffer is
+  // detached, and the checks of these below decline.
 
   // The value conversion, which is also the "is it a number this element type
   // can hold" guard. Non-numbers are NaN-encoded, so:
@@ -1862,11 +1851,9 @@ void Emitter::emitGetByValTypedArrayTier(
       asmjit::Imm((uint8_t)kind));
   a.jne(kindMissLab);
 
-  // No object-flags check, unlike emitPutByValTypedArrayTier(): the read
-  // path checks neither fastIndexProperties nor frozen for a typed array
-  // (tryFastGetComputedNoAlloc(), JSObject-inline.h), because an element
-  // read is answered by length and attachedness alone. Checking them would
-  // decline reads the interpreter answers inline.
+  // As in emitPutByValTypedArrayTier(), the class flags are not checked.
+  // tryFastGetComputedNoAlloc() (JSObject-inline.h) does not check them either:
+  // an element read is answered by length and attachedness alone.
 
   // The key must be a double that converts to a uint32 and back unchanged.
   // As in the fast array tier, vucomisd reports an unordered compare (a NaN

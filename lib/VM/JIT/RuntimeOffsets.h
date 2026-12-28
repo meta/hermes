@@ -366,9 +366,8 @@ struct RuntimeOffsets {
 
   /// \name Indexed store class flags.
   ///
-  /// Deliberately outside the Hades-only block above: these depend only on
-  /// ClassFlags, and the inline typed-array store tier -- which needs no
-  /// write barrier and is therefore emitted under every GC -- uses them too.
+  /// Outside the Hades-only block above, because these depend only on
+  /// ClassFlags. Only the fast array store tier uses the mask and the value.
   /// @{
 
   /// Offset of the 32-bit ClassFlags word in a HiddenClass.
@@ -410,9 +409,8 @@ struct RuntimeOffsets {
   ///
   /// The layout the inline PutByVal typed-array tier reads out of a
   /// JSTypedArrayBase and its JSArrayBuffer. See
-  /// Emitter::emitPutByValTypedArrayTier(). Like the class flags above,
-  /// these are unconditional: the tier stores no GC pointers and so exists
-  /// under every GC.
+  /// Emitter::emitPutByValTypedArrayTier(). These are unconditional: the tier
+  /// stores no GC pointers and so exists under every GC.
   /// @{
   static constexpr uint32_t jsTypedArrayBaseBuffer =
       offsetof(JSTypedArrayBase, buffer_);

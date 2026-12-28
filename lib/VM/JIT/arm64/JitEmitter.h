@@ -1962,16 +1962,14 @@ class Emitter {
   /// the object and kind checks come first so that a duo site's non-number
   /// stores reach the JSArray tier rather than the helper):
   ///   - the target is an object of CellKind \p kind exactly;
-  ///   - hasFastIndexProperties() holds and the class is not frozen, the
-  ///     same masked compare the fast array tier emits: an out-of-range
-  ///     defineProperty gives the class index-like properties, and a frozen
-  ///     typed array must throw on a strict store rather than be written;
   ///   - the value is a number that the element type can hold without a
   ///     helper -- see the conversion comments at the emission site;
   ///   - the key is a double that converts to a uint32 and back unchanged,
   ///     exactly emit_double_is_uint32() as in the fast array tier;
   ///   - the index is below length_;
   ///   - the buffer is attached, i.e. its data_ is non-null.
+  /// The class flags are not checked: a typed array cannot have index-like
+  /// properties, and cannot be frozen while it has elements.
   ///
   /// On entry all three operands must already be synced to the frame,
   /// because \p helperLab and \p kindMissLab read them from there. On return
@@ -2092,17 +2090,12 @@ class Emitter {
   /// that is not an exact uint32 declines to \p helperLab.
   ///
   /// Semantics authority: tryFastGetComputedNoAlloc()'s typed-array branch
-  /// (JSObject-inline.h). Two differences from the store tier follow from
-  /// it, and both are load-side ONLY:
-  ///   - NO object-flags check. The read path tests neither
-  ///     fastIndexProperties nor frozen for a typed array: an element read
-  ///     is answered by length and attachedness alone, so a tier that
-  ///     checked the flags would decline where the interpreter does not.
-  ///   - An out-of-bounds index, and a detached buffer, are NOT declines.
-  ///     Both read as `undefined`, so both branch to this tier's own inline
-  ///     `undefined`, never to the helper -- which also means they record
-  ///     nothing, and rightly so: the site's shape at that point IS the
-  ///     specialized kind, and there is nothing left to learn.
+  /// (JSObject-inline.h). One difference from the store tier follows from it:
+  /// an out-of-bounds index, and a detached buffer, are NOT declines.
+  /// Both read as `undefined`, so both branch to this tier's own inline
+  /// `undefined`, never to the helper -- which also means they record
+  /// nothing, and rightly so: the site's shape at that point IS the
+  /// specialized kind, and there is nothing left to learn.
   ///
   /// The element is loaded, widened to a double per \p kind, and encoded as
   /// a number HermesValue. For the two float kinds the widened value is
@@ -2241,10 +2234,9 @@ class Emitter {
   /// \p helperLab. There is nothing else left to decline: with the key a
   /// constant there is no key conversion and so no parity exit.
   ///
-  /// Semantics authority, and the two load-side-only differences from the
-  /// store tier (no object-flags check; an out-of-bounds index and a
-  /// detached buffer are inline `undefined` rather than declines, and
-  /// therefore record nothing), are exactly as
+  /// Semantics authority, and the difference from the store tier (an
+  /// out-of-bounds index and a detached buffer are inline `undefined` rather
+  /// than declines, and therefore record nothing), are exactly as
   /// emitGetByValTypedArrayTier()'s doc comment describes.
   ///
   /// Two things differ from that tier, both consequences of the constant

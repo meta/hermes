@@ -2,8 +2,8 @@
 id: 01a2b68d-0cc9-7ec5-bdde-c4ec7874beb3
 title: "JIT: drop the class flags check before a store to a typed array"
 type: task
-status: open
-resolution: null
+status: closed
+resolution: fixed
 component: vm
 assignee: null
 created: 2026-12-27T08:10:26.890Z
@@ -26,3 +26,5 @@ and `Object.seal` need nothing either.
 ## Log
 
 - 2026-12-27T08:10:26.890Z  Tzvetan Mikov <tmikov@fb.com>  created
+- 2026-12-27T11:04:31.976Z  Tzvetan Mikov <tmikov@fb.com>  status: open -> closed (fixed)
+    Fixed by "[SH] JIT: Don't check the class flags before a store to a typed array".

@@ -285,17 +285,8 @@ print(f32[1]);
 // SPEC: ldrb {{w[0-9]+}}, [{{x[0-9]+}}, {{[0-9]+}}]
 // SPEC-NEXT: cmp {{w[0-9]+}}, 0x27
 // SPEC-NEXT: b.ne [[TAKINDMISS:L[0-9]+]]
-// ... whose hidden class has fast index properties and is not frozen, the
-// same masked compare the fast array tier makes, and through x16 for the same
-// reason.
-// Under HV32, the load of the class pointer is as wide as that of the flags, so
-// match it first.
-// SPEC-HV32: ldr {{w[0-9]+}}, [{{x[0-9]+}}, {{[0-9]+}}]
-// SPEC: ldr {{w[0-9]+}}, [{{x[0-9]+}}, {{[0-9]+}}]
-// SPEC-NEXT: mov w16, 0x20C4
-// SPEC-NEXT: and {{w[0-9]+}}, {{w[0-9]+}}, w16
-// SPEC-NEXT: cmp {{w[0-9]+}}, 0x2000
-// SPEC-NEXT: b.ne [[TASLOW]]
+// The class flags are not checked: a typed array cannot have index-like
+// properties, and cannot be frozen while it has elements.
 // The value conversion, which is also the "is this a number this element type
 // can hold" guard. An unordered self-compare declines every NaN, which is
 // every non-number -- without it a store of an object would skip the

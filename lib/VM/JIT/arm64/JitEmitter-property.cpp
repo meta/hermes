@@ -372,34 +372,10 @@ void Emitter::emitPutByValTypedArrayTier(
   a.cmp(xTemp1.w(), (uint32_t)kind);
   a.b_ne(kindMissLab);
 
-  // Class flags: fast index properties (indexedStorage set,
-  // hasIndexLikeProperties and sparseIndexed clear), frozen clear -- the same
-  // masked compare the fast array tier emits. A typed array with elements
-  // always passes it: it has no index-like properties, and cannot be frozen.
-  //
-  // arm64: the mask's four bits are not one run of ones and therefore not an
-  // AArch64 logical immediate, so it has to be materialized in a register
-  // first. xScratch is the right place for it: nothing in this tier holds a
-  // value there, and nothing else is live in it across these instructions.
-  static_assert(
-      RuntimeOffsets::hiddenClassFlags % 4 == 0 &&
-          RuntimeOffsets::hiddenClassFlags < maxNaturalBaseOffset(4),
-      "the class flags must be reachable by an unsigned-offset LDR");
-  const uint32_t flagsMask = RuntimeOffsets::classFlagsFastArrayMask();
-  const uint32_t flagsValue = RuntimeOffsets::classFlagsFastArrayValue();
-  assert(
-      flagsMask == 0x20C4 && flagsValue == 0x2000 &&
-      "unexpected ClassFlags bit layout");
-  assert(
-      a64::Utils::isAddSubImm(flagsValue) &&
-      "the flags value must encode as a compare immediate");
-  emit_load_cp(a, xTemp1, a64::Mem(xLoc, offsetof(SHJSObject, clazz)));
-  emit_sh_cp_decode_non_null(a, xTemp1);
-  a.ldr(xTemp1.w(), a64::Mem(xTemp1, RuntimeOffsets::hiddenClassFlags));
-  a.mov(xScratch.w(), flagsMask);
-  a.and_(xTemp1.w(), xTemp1.w(), xScratch.w());
-  a.cmp(xTemp1.w(), flagsValue);
-  a.b_ne(helperLab);
+  // The class flags need no check. The array cannot have index-like properties,
+  // because it refuses all numeric keys that are not valid indices. It can only
+  // be frozen if it has no elements, because its length is 0 or its buffer is
+  // detached, and the checks of these below decline.
 
   // The value conversion, which is also the "is it a number this element type
   // can hold" guard. Non-numbers are NaN-encoded, so:
@@ -430,7 +406,7 @@ void Emitter::emitPutByValTypedArrayTier(
   } else {
     // 2^63 as a double. Materialized once, here, for the whole tier; a single
     // MOVZ, since only bits 63:48 of the pattern are nonzero. xTemp1 is dead
-    // between the flags check above and the bounds check below.
+    // between the kind check above and the bounds check below.
     loadBits64InGp(xTemp1, UINT64_C(0x43E0000000000000), "double 2^63");
     a.fmov(d2p63, xTemp1);
     a.fabs(dValTmp, dValue);
@@ -2011,11 +1987,9 @@ void Emitter::emitGetByValTypedArrayTier(
   a.cmp(xTemp1.w(), (uint32_t)kind);
   a.b_ne(kindMissLab);
 
-  // No object-flags check, unlike emitPutByValTypedArrayTier(): the read path
-  // checks neither fastIndexProperties nor frozen for a typed array
-  // (tryFastGetComputedNoAlloc(), JSObject-inline.h), because an element read
-  // is answered by length and attachedness alone. Checking them would decline
-  // reads the interpreter answers inline.
+  // As in emitPutByValTypedArrayTier(), the class flags are not checked.
+  // tryFastGetComputedNoAlloc() (JSObject-inline.h) does not check them either:
+  // an element read is answered by length and attachedness alone.
 
   // The key must be a double that converts to a uint32 and back unchanged.
   // As in the fast array tier one exit covers every rejection, a NaN key

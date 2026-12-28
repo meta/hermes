@@ -11,15 +11,14 @@
 // REQUIRES: jit
 // UNSUPPORTED: handle_san
 
-// The inline typed-array PutByVal store tier's guards: the class-flags
-// check (fast index properties, frozen clear) and the bounds check
-// (idx < length_), both through a SINGLE, specialized, strict-mode
-// store site. Every guard exit here must decline to the same helper the
-// interpreter uses, so the strict-mode throw/no-throw/no-op behavior is
-// identical whether the site is interpreted or running its specialized
-// tier -- checked by the actual stdout diff below, following
-// taval-conversions.js and test/jit/putbyval-inline.js, not by a shared
-// FileCheck OUT prefix.
+// The inline typed-array PutByVal store tier's bounds and attached checks,
+// and that it needs no check of the class flags, through a SINGLE,
+// specialized, strict-mode store site. Every guard exit here must decline to
+// the same helper the interpreter uses, so the strict-mode
+// throw/no-throw/no-op behavior is identical whether the site is interpreted
+// or running its specialized tier -- checked by the actual stdout diff below,
+// following taval-conversions.js and test/jit/putbyval-inline.js, not by a
+// shared FileCheck OUT prefix.
 //
 // HermesInternal.detachArrayBuffer needs -Xhermes-internal-test-methods
 // (see test/hermes/typedarray-detached.js); every RUN line here runs the
@@ -47,9 +46,8 @@ print("warm", warm[0]);
 
 // An own property and a failed freeze, which only makes the array
 // non-extensible, change the class but not the elements, so the store must
-// still work. A typed array that is frozen has no elements, so a store to it
-// must be a no-op, whether it is the flags check or the bounds check that
-// declines.
+// still work. An attached typed array that is frozen has length 0, so the bounds
+// check declines a store to it, which must be a no-op.
 var b = new Int32Array(1);
 Object.defineProperty(b, "x", { value: 0 });
 try {
@@ -70,8 +68,7 @@ print("e state", e.length, e[0], Object.isFrozen(e));
 
 // preventExtensions() alone (no defineProperty, no freeze), then an
 // out-of-bounds store. It adds no property, so it does not throw. The
-// tier's decline here (whether through the flags check or the bounds
-// check) has to reach the same no-op.
+// tier's decline here has to reach the same no-op.
 var c = new Int32Array(4);
 Object.preventExtensions(c);
 try {
@@ -110,6 +107,12 @@ try {
   print("caught", err.name);
 }
 print("d state", d.length);
+
+// A detached typed array can be frozen, although the tier's bounds check still
+// uses the length from before.
+Object.freeze(d);
+f(d, 0, 9);
+print("d frozen", Object.isFrozen(d), d[0]);
 
 // SPEC: JIT compilation of FunctionID {{[0-9]+}}, 'f'
 // SPEC: JIT successfully compiled FunctionID {{[0-9]+}}, 'f'
