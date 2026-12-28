@@ -282,6 +282,10 @@ struct Width1LoopInsn : public Insn {
   JumpTarget32 notTakenTarget;
 };
 
+/// The maximum number of code units of the required literal stored in
+/// RegexBytecodeHeader.
+constexpr unsigned kMaxRequiredLength = 16;
+
 /// A header that appears at the beginning of a bytecode stream.
 struct RegexBytecodeHeader {
   /// Number of capture groups.
@@ -306,12 +310,24 @@ struct RegexBytecodeHeader {
   /// The ASCII members of the start set: bit u % 8 of startASCII[u / 8] is
   /// set if a match can begin with code unit u.
   uint8_t startASCII[16];
+
+  /// The number of units of the required literal, at most
+  /// kMaxRequiredLength; 0 if the regex has none.
+  uint8_t requiredLength;
+
+  /// The index in required of the literal's rarest unit, 0 if there is no
+  /// literal.
+  uint8_t requiredRareIndex;
+
+  /// The required literal: requiredLength ASCII code units that every match
+  /// consumes, in this order. The unused units are 0.
+  char required[kMaxRequiredLength];
 };
 
 LLVM_PACKED_END;
 
 static_assert(
-    sizeof(RegexBytecodeHeader) == 24,
+    sizeof(RegexBytecodeHeader) == 42,
     "RegexBytecodeHeader must stay packed");
 
 /// Flags of RegexBytecodeHeader::startFlags.

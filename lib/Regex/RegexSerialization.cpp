@@ -370,6 +370,20 @@ void dumpRegexBytecode(llvh::ArrayRef<uint8_t> bytes, llvh::raw_ostream &OS) {
       OS << " nonascii";
     OS << '\n';
   }
+  if (header->requiredLength > 0) {
+    // Printable units as themselves, '"' and '\' escaped, others as \xHH.
+    OS << "  RequiredLiteral: \"";
+    for (unsigned i = 0; i < header->requiredLength; ++i) {
+      const uint8_t u = static_cast<uint8_t>(header->required[i]);
+      if (u == '"' || u == '\\')
+        OS << '\\' << static_cast<char>(u);
+      else if (u >= 0x20 && u < 0x7f)
+        OS << static_cast<char>(u);
+      else
+        OS << llvh::format("\\x%02x", u);
+    }
+    OS << "\"\n";
+  }
   bytes = bytes.slice(sizeof *header);
   uint32_t cursor = 0;
   while (cursor < bytes.size()) {

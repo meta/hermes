@@ -8,6 +8,7 @@
 #include "hermes/Regex/Executor.h"
 #include "hermes/Regex/RegexTraits.h"
 #include "hermes/Support/OptValue.h"
+#include "hermes/Support/Statistic.h"
 
 #include "llvh/ADT/ScopeExit.h"
 #include "llvh/ADT/SmallVector.h"
@@ -16,6 +17,13 @@
 
 #include <cstring>
 #include <type_traits>
+
+#define DEBUG_TYPE "regex"
+
+HERMES_SLOW_STATISTIC(
+    NumRegexRequiredLiteralRejects,
+    "NumRegexRequiredLiteralRejects: Number of regex searches rejected by "
+    "the required-literal prefilter.");
 
 // This file contains the machinery for executing a regexp compiled to bytecode.
 
@@ -1711,6 +1719,59 @@ auto Context<Traits>::match(State<Traits> *s, bool onlyAtStart)
   return nullptr;
 }
 
+/// \return the first unit at or after \p p and before \p end that equals the
+/// ASCII code unit \p c, or \p end if there is none.
+static inline const char *findUnit(const char *p, const char *end, char c) {
+  const void *found = std::memchr(p, c, end - p);
+  return found ? static_cast<const char *>(found) : end;
+}
+
+/// \return the first unit at or after \p p and before \p end that equals the
+/// ASCII code unit \p c, or \p end if there is none.
+static inline const char16_t *
+findUnit(const char16_t *p, const char16_t *end, char c) {
+  while (p != end && *p != static_cast<char16_t>(c))
+    ++p;
+  return p;
+}
+
+/// \return whether the units [\p first + \p start, \p first + \p length)
+/// contain the required literal of \p header, which must have one. The
+/// rarest unit of the literal is searched for, then the whole literal is
+/// compared around each occurrence. The literal is ASCII, so a unit >= 0x80
+/// never matches it, on either input width.
+template <typename CharT>
+static bool containsRequiredLiteral(
+    const RegexBytecodeHeader &header,
+    const CharT *first,
+    uint32_t start,
+    uint32_t length) {
+  const uint32_t n = header.requiredLength;
+  const uint32_t rare = header.requiredRareIndex;
+  assert(n > 0 && rare < n && "no required literal");
+  if (start > length || length - start < n)
+    return false;
+  const char *const literal = header.required;
+  // The rarest unit lies in [first + start + rare, end): a literal placed
+  // there begins at or after first + start and ends at or before
+  // first + length.
+  const CharT *p = first + start + rare;
+  const CharT *const end = first + length - n + rare + 1;
+  for (;;) {
+    p = findUnit(p, end, literal[rare]);
+    if (p == end)
+      return false;
+    const CharT *const candidate = p - rare;
+    uint32_t i = 0;
+    while (i < n &&
+           candidate[i] == static_cast<CharT>(static_cast<uint8_t>(literal[i])))
+      ++i;
+    if (i == n)
+      return true;
+    ++p;
+  }
+}
+
 /// Entry point for searching a string via regex compiled bytecode.
 /// Given the bytecode \p bytecode, search the range starting at \p first up to
 /// (not including) \p last with the flags \p matchFlags. If the search
@@ -1736,6 +1797,22 @@ MatchRuntimeResult searchWithBytecodeImpl(
   if (!cursor.satisfiesConstraints(matchFlags, header->constraints))
     return MatchRuntimeResult::NoMatch;
 
+  // We check only one location if either the regex pattern constrains us to, or
+  // the flags request it (via the sticky flag 'y').
+  bool onlyAtStart = (header->constraints & MatchConstraintAnchoredAtStart) ||
+      (matchFlags & constants::matchOnlyAtStart);
+
+  // Reject the input if it lacks the required literal. Only a search that
+  // tries several positions uses the prefilter: a sticky search loop tries
+  // one position per call and must not rescan the rest of the input each
+  // time. Lookarounds recurse through Context::match, not through here.
+  if (!onlyAtStart && header->requiredLength > 0 &&
+      !(matchFlags & constants::matchNoRequiredLiteral) &&
+      !containsRequiredLiteral(*header, first, start, length)) {
+    ++NumRegexRequiredLiteralRejects;
+    return MatchRuntimeResult::NoMatch;
+  }
+
   auto markedCount = header->markedCount;
   auto loopCount = header->loopCount;
 
@@ -1749,11 +1826,6 @@ MatchRuntimeResult searchWithBytecodeImpl(
       header->loopCount,
       guard);
   State<Traits> state{cursor, markedCount, loopCount};
-
-  // We check only one location if either the regex pattern constrains us to, or
-  // the flags request it (via the sticky flag 'y').
-  bool onlyAtStart = (header->constraints & MatchConstraintAnchoredAtStart) ||
-      (matchFlags & constants::matchOnlyAtStart);
 
   auto res = ctx.match(&state, onlyAtStart);
   if (!res) {

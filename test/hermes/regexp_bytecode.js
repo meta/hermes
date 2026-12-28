@@ -5,7 +5,7 @@
  * LICENSE file in the root directory of this source tree.
  */
 
-// RUN: %hermes -dump-bytecode -target=HBC -non-strict %s | %FileCheck --match-full-lines %s
+// RUN: %hermes -dump-bytecode -target=HBC -non-strict -Xes6-block-scoping %s | %FileCheck --match-full-lines %s
 
 print(/a\x01\u017f/i);
 print(/a\x01\u017f/i);
@@ -23,6 +23,7 @@ print(/^a\u017f\x01$/);
 // CHECK:       1: /^a\u017f\x01$/
 // CHECK-NEXT:    Header: marked: 0 loops: 0 flags: 0 constraints: 7
 // CHECK-NEXT:    StartSet: 0x61
+// CHECK-NEXT:    RequiredLiteral: "\x01"
 // CHECK-NEXT:    0000  LeftAnchor
 // CHECK-NEXT:    0001  MatchChar8: 'a'
 // CHECK-NEXT:    0003  MatchChar16: 0x17f
@@ -55,6 +56,7 @@ print(/a(b(c)(d))e\1\2/);
 // CHECK:       4: /a(b(c)(d))e\1\2/
 // CHECK-NEXT:    Header: marked: 3 loops: 0 flags: 0 constraints: 4
 // CHECK-NEXT:    StartSet: 0x61
+// CHECK-NEXT:    RequiredLiteral: "abcde"
 // CHECK-NEXT:    0000  MatchChar8: 'a'
 // CHECK-NEXT:    0002  BeginMarkedSubexpression: 0
 // CHECK-NEXT:    0005  MatchChar8: 'b'
@@ -93,6 +95,7 @@ print(/ab*c+d{3,5}/);
 // CHECK:        7: /ab*c+d{3,5}/
 // CHECK-NEXT:    Header: marked: 0 loops: 3 flags: 0 constraints: 4
 // CHECK-NEXT:    StartSet: 0x61
+// CHECK-NEXT:    RequiredLiteral: "c"
 // CHECK-NEXT:    0000  MatchChar8: 'a'
 // CHECK-NEXT:    0002  Width1Loop: 0 greedy {0, 4294967295}
 // CHECK-NEXT:    0014  MatchChar8: 'b'
@@ -106,6 +109,7 @@ print(/a((b+){3})*/);
 // CHECK:        8: /a((b+){3})*/
 // CHECK-NEXT:    Header: marked: 2 loops: 3 flags: 0 constraints: 4
 // CHECK-NEXT:    StartSet: 0x61
+// CHECK-NEXT:    RequiredLiteral: "a"
 // CHECK-NEXT:     0000  MatchChar8: 'a'
 // CHECK-NEXT:     0002  BeginLoop: 2 greedy {0, 4294967295} (constraints: 4)
 // CHECK-NEXT:     0019  BeginMarkedSubexpression: 0
@@ -123,6 +127,7 @@ print(/(^b)+(c)*?/);
 // CHECK:        9: /(^b)+(c)*?/
 // CHECK-NEXT:    Header: marked: 2 loops: 2 flags: 0 constraints: 6
 // CHECK-NEXT:    StartSet: 0x62
+// CHECK-NEXT:    RequiredLiteral: "b"
 // CHECK-NEXT:     0000  BeginLoop: 0 greedy {1, 4294967295} (constraints: 6)
 // CHECK-NEXT:     0017  BeginMarkedSubexpression: 0
 // CHECK-NEXT:     001a  LeftAnchor
@@ -154,6 +159,7 @@ print(/a+/);
 // CHECK:        12: /a+/
 // CHECK-NEXT:    Header: marked: 0 loops: 1 flags: 0 constraints: 4
 // CHECK-NEXT:    StartSet: 0x61
+// CHECK-NEXT:    RequiredLiteral: "a"
 // CHECK-NEXT:    0000  Width1Loop: 0 greedy {1, 4294967295}
 // CHECK-NEXT:    0012  MatchChar8: 'a'
 // CHECK-NEXT:    0014  Goal
@@ -230,6 +236,7 @@ print(/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 // CHECK:        20: /{{a{255}overflow}}/
 // CHECK-NEXT:   Header: marked: 0 loops: 0 flags: 0 constraints: 4
 // CHECK-NEXT:    StartSet: 0x61
+// CHECK-NEXT:    RequiredLiteral: "aaaaaaaaoverflow"
 // CHECK-NEXT:   0000  MatchNChar8: {{'a{255}'}}
 // CHECK-NEXT:   0101  MatchNChar8: 'overflow'
 // CHECK-NEXT:   010b  Goal
@@ -311,6 +318,7 @@ print(/(?:(?<a>x)|(?<a>y))\k<a>(?<b>z)\k<b>/);
 // CHECK:       28: /(?:(?<a>x)|(?<a>y))\k<a>(?<b>z)\k<b>/
 // CHECK-NEXT:    Header: marked: 3 loops: 0 flags: 0 constraints: 4
 // CHECK-NEXT:    StartSet: 0x78-0x79
+// CHECK-NEXT:    RequiredLiteral: "z"
 // CHECK-NEXT:    0000  Alternation: Target 0x14, constraints 4,4
 // CHECK-NEXT:    0007  BeginMarkedSubexpression: 0
 // CHECK-NEXT:    000a  MatchChar8: 'x'

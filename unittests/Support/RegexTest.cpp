@@ -9,6 +9,7 @@
 #include "hermes/Regex/Executor.h"
 #include "hermes/Regex/RegexTraits.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -1645,16 +1646,284 @@ TEST(Regex, StartFilterAvoidsOverflow) {
   // Unfiltered, position 0 enters the loop and overflows the
   // backtrack stack before testing 'a'; filtered, no position is tried. It
   // runs once each way: an unfiltered run builds 2^24 backtrack records.
+  // The required-literal prefilter (literal "a") is off in both runs, so
+  // only the start filter decides.
   const std::vector<uint8_t> bytecode = cregex(u"(){999999999}a").compile();
   const char16_t text[] = u"b";
   cmatch m;
   EXPECT_EQ(
       MatchRuntimeResult::StackOverflow,
       searchWithBytecode(
-          bytecode, text, 0, 1, &m, constants::matchNoStartFilter));
+          bytecode,
+          text,
+          0,
+          1,
+          &m,
+          constants::matchNoStartFilter | constants::matchNoRequiredLiteral));
   EXPECT_EQ(
       MatchRuntimeResult::NoMatch,
-      searchWithBytecode(bytecode, text, 0, 1, &m, constants::matchDefault));
+      searchWithBytecode(
+          bytecode, text, 0, 1, &m, constants::matchNoRequiredLiteral));
+}
+
+/// \return the header of the regex \p pattern with \p flags, after checking
+/// that its required-literal fields are consistent: requiredRareIndex is
+/// inside the literal (0 when there is none) and the unused bytes of
+/// required are zero.
+RegexBytecodeHeader requiredHeaderOf(
+    const std::u16string &pattern,
+    const char16_t *flags = u"") {
+  RegexBytecodeHeader header{};
+  cregex re(pattern.c_str(), flags);
+  EXPECT_TRUE(re.valid()) << printable(pattern);
+  if (!re.valid())
+    return header;
+  const std::vector<uint8_t> bytecode = re.compile();
+  EXPECT_GE(bytecode.size(), sizeof(header));
+  std::memcpy(&header, bytecode.data(), sizeof(header));
+  EXPECT_LE(header.requiredLength, sizeof(header.required));
+  if (header.requiredLength == 0)
+    EXPECT_EQ(0u, header.requiredRareIndex);
+  else
+    EXPECT_LT(header.requiredRareIndex, header.requiredLength);
+  for (size_t i = header.requiredLength; i < sizeof(header.required); ++i)
+    EXPECT_EQ(0, header.required[i]) << printable(pattern);
+  return header;
+}
+
+/// \return the required literal of the regex \p pattern with \p flags, empty
+/// if it has none.
+std::string requiredLiteralOf(
+    const std::u16string &pattern,
+    const char16_t *flags = u"") {
+  RegexBytecodeHeader header = requiredHeaderOf(pattern, flags);
+  return std::string(header.required, header.requiredLength);
+}
+
+TEST(Regex, RequiredLiteralHeader) {
+  // re17 of Octane RegExp: the run "\/Qngr( is the longest; the group
+  // before it and the one after it end the runs, and )\/" has 4 units.
+  EXPECT_EQ(
+      "\"\\/Qngr(",
+      requiredLiteralOf(
+          uR"re((^|[^\\])\"\\\/Qngr\((-?[0-9]+)\)\\\/\")re", u"g"));
+
+  // A capture group whose contents are all Exact extends the run.
+  EXPECT_EQ("abcd", requiredLiteralOf(u"a(bc)d"));
+
+  // A loop with min >= 1 contributes its body's literal, and ends the run.
+  EXPECT_EQ("abc", requiredLiteralOf(u"x(?:abc)+y"));
+  // A loop with min == 0 contributes nothing.
+  EXPECT_EQ("c", requiredLiteralOf(u"(?:ab)*c"));
+  EXPECT_EQ("", requiredLiteralOf(u"x*"));
+
+  // An alternation contributes only a literal common to every alternative.
+  EXPECT_EQ("", requiredLiteralOf(u"abc|abd"));
+  EXPECT_EQ("foo", requiredLiteralOf(u"(?:foo|foo)xy"));
+
+  // Case-insensitive: the global flag, a node-local flag, and a global flag
+  // with a case-sensitive group.
+  EXPECT_EQ("", requiredLiteralOf(u"abc", u"i"));
+  EXPECT_EQ("", requiredLiteralOf(u"(?i:abc)"));
+  EXPECT_EQ("", requiredLiteralOf(u"(?-i:abc)", u"i"));
+
+  // Lookarounds are zero-width and are not descended into.
+  EXPECT_EQ("x", requiredLiteralOf(u"(?<=abcd)x"));
+  EXPECT_EQ("x", requiredLiteralOf(u"(?=abcd)x"));
+
+  // A back-reference ends the run.
+  EXPECT_EQ("bcd", requiredLiteralOf(u"(a)\\1bcd"));
+  // A zero-width assertion neither ends nor extends the run.
+  EXPECT_EQ("abc", requiredLiteralOf(u"a\\bbc"));
+  // A non-ASCII character ends the run: runs abc and de.
+  EXPECT_EQ("abc", requiredLiteralOf(u"abc\\u00e9de"));
+
+  // A single-unit bracket extends the run; a wider one ends it.
+  EXPECT_EQ("abc", requiredLiteralOf(u"[a]bc"));
+  EXPECT_EQ("cd", requiredLiteralOf(u"[ab]cd"));
+  // Each guard of the single-unit rule: negated, a class, a non-ASCII
+  // member (the pattern holds U+00E9 itself), case-insensitive.
+  EXPECT_EQ("bc", requiredLiteralOf(u"[^a]bc"));
+  EXPECT_EQ("bc", requiredLiteralOf(u"[\\da]bc"));
+  EXPECT_EQ("bc", requiredLiteralOf(u"[\u00e9]bc"));
+  EXPECT_EQ("bc", requiredLiteralOf(u"(?i:[a])bc"));
+
+  // /v class strings: a class with strings and single characters is an
+  // alternation of a StringSetNode and a bracket, whose best literals ("" and
+  // "d") differ; a class with one string is a StringSetNode. Neither yields
+  // a literal, so the run after them is the literal.
+  EXPECT_EQ("xy", requiredLiteralOf(u"[\\q{abc}d]xy", u"v"));
+  EXPECT_EQ("x", requiredLiteralOf(u"[\\q{abcd}]x", u"v"));
+
+  // Equal lengths: the rarer rarest unit wins (uppercase is rarer than
+  // lowercase).
+  EXPECT_EQ("XY", requiredLiteralOf(u"ab.XY"));
+
+  // A 20-unit literal keeps the 16-unit window that puts its rarest unit,
+  // K at index 10, at index 8: units [2, 18).
+  RegexBytecodeHeader header = requiredHeaderOf(u"abcdefghijKlmnopqrst");
+  EXPECT_EQ(
+      "cdefghijKlmnopqr", std::string(header.required, header.requiredLength));
+  EXPECT_EQ(8u, header.requiredRareIndex);
+  // The window stops at the ends of the literal.
+  header = requiredHeaderOf(u"Kabcdefghijklmnopqrs");
+  EXPECT_EQ(
+      "Kabcdefghijklmno", std::string(header.required, header.requiredLength));
+  EXPECT_EQ(0u, header.requiredRareIndex);
+  header = requiredHeaderOf(u"abcdefghijklmnopqrsK");
+  EXPECT_EQ(
+      "efghijklmnopqrsK", std::string(header.required, header.requiredLength));
+  EXPECT_EQ(15u, header.requiredRareIndex);
+
+  // The depth cap: the innermost list of N nested groups is at depth N.
+  EXPECT_EQ("a", requiredLiteralOf(nestedGroups(63)));
+  EXPECT_EQ("", requiredLiteralOf(nestedGroups(64)));
+}
+
+/// Check that the required-literal prefilter of \p pattern with \p flags
+/// never changes a search result: over UTF-16, ASCII and other byte inputs,
+/// at every start index, with and without matchOnlyAtStart (sticky), the
+/// search with the prefilter and the one without (matchNoRequiredLiteral)
+/// give the same outcome, unless the one without overflows: a search the
+/// prefilter rejects never runs the matcher.
+void expectRequiredLiteralTransparent(
+    const std::u16string &pattern,
+    const std::u16string &flags) {
+  // The literals of the corpus below at the very start, in the middle, only
+  // at the very end, only in part, inside a match and overlapping a failed
+  // attempt; every start index also puts them before the start. \x escapes
+  // are split so no hex digit follows them.
+  static const std::u16string utf16Inputs[] = {
+      u"",
+      u"abc",
+      u"zzabc",
+      u"abcd",
+      u"aabcabd",
+      u"xabcabcy",
+      u"abcxabcy",
+      u"cabc",
+      u"abbbc",
+      u"xabcd",
+      u"yabcd",
+      u"abc\nabc",
+      u"\"abc\"",
+      u"q\"abc\"",
+      u"abcde",
+      u"abcéde",
+      u"éabcédeé",
+      u"xfooxyfoo",
+      u"fooxy",
+      u"abcdx",
+      u"abcxy",
+      u"zdxy xy",
+      u"(a)abcd aabcd",
+      u"a bc abc",
+      u"ABCx abcx",
+      u"\xD83D\xDE00"
+      u"abc"
+      u"\xD83D\xDE00",
+      u"x\"\\/Qngr(12)\\/\"",
+      u"\"\\/Qngr(12)\\/\"",
+      u"\\\"\\/Qngr(12)\\/\"",
+      u"\"\\/Qngr(",
+      u"\"\\/Qngr(\"\\/Qngr(7)\\/\"",
+      u"\"\\/Qngr(é",
+      u"zabcdefghijKlmnopqrstz",
+      u"cdefghijKlmnopqr",
+      u"abcdefghijKlmnopqrs",
+  };
+  // Units >= 0x80 on the char path, searched without matchInputAllAscii,
+  // like the UTF-8 text the dependency extractor passes.
+  static const std::string byteInputs[] = {
+      "\xe9"
+      "abc\xff",
+      "x\"\\/Qngr(1)\\/\"\x80",
+      "ab\xc3\xa9"
+      "de abc",
+      "\xc3\xa9"
+      "abc\xc3\xa9"
+      "de",
+  };
+  cregex re(pattern.c_str(), flags.c_str());
+  ASSERT_TRUE(re.valid()) << printable(pattern);
+  const std::vector<uint8_t> bytecode = re.compile();
+  // Compare the search of text[0, len) from start with and without the
+  // prefilter, under mode; desc describes the input.
+  auto check = [&](const auto *text,
+                   uint32_t len,
+                   constants::MatchFlagType mode,
+                   const std::string &desc) {
+    for (uint32_t start = 0; start <= len; ++start) {
+      std::string baseline = searchOutcome(
+          bytecode, text, len, start, mode | constants::matchNoRequiredLiteral);
+      if (baseline == "overflow")
+        continue;
+      EXPECT_EQ(baseline, searchOutcome(bytecode, text, len, start, mode))
+          << "/" << printable(pattern) << "/" << printable(flags) << " on "
+          << desc << " from " << start
+          << ((mode & constants::matchOnlyAtStart) ? " sticky" : "");
+    }
+  };
+  for (constants::MatchFlagType mode :
+       {constants::matchDefault, constants::matchOnlyAtStart}) {
+    for (const std::u16string &in : utf16Inputs) {
+      check(in.data(), in.size(), mode, "\"" + printable(in) + "\"");
+      // The all-ASCII inputs again on the char path.
+      if (std::all_of(
+              in.begin(), in.end(), [](char16_t c) { return c < 0x80; })) {
+        const std::string ascii(in.begin(), in.end());
+        check(
+            ascii.data(),
+            ascii.size(),
+            mode | constants::matchInputAllAscii,
+            "ascii \"" + ascii + "\"");
+      }
+    }
+    for (const std::string &in : byteInputs)
+      check(
+          in.data(),
+          in.size(),
+          mode,
+          "bytes of \"" + printableBytes(in) + "\"");
+  }
+}
+
+TEST(Regex, RequiredLiteralTransparent) {
+  const std::pair<std::u16string, std::u16string> corpus[] = {
+      {uR"re((^|[^\\])\"\\\/Qngr\((-?[0-9]+)\)\\\/\")re", u"g"},
+      {u"abc", u""},
+      {u"a(bc)d", u""},
+      {u"x(?:abc)+y", u""},
+      {u"(?:ab)*c", u""},
+      {u"(?:foo|foo)xy", u""},
+      {u"(?<=abcd)x", u""},
+      {u"(?=abcd)x", u""},
+      {u"(a)\\1bcd", u""},
+      {u"a\\bbc", u""},
+      {u"abc\\u00e9de", u""},
+      {u"abc\\u00e9de", u"u"},
+      {u"abcdefghijKlmnopqrst", u""},
+      {u"[a]bc", u""},
+      {u"[ab]cd", u""},
+      {u"ab.XY", u""},
+      {u"ab+c", u""},
+      {u"(?:x|y)abc", u""},
+      {u"abc$", u""},
+      {u"abc$", u"m"},
+      {u"^abc", u""},
+      {u"^abc", u"m"},
+      {u"(?<=a)bc", u""},
+      {u"bc(?=d)", u""},
+      {u"[^\"]*\"abc\"", u""},
+      {u"(?i:abc)x", u""},
+      {u"(?-i:abc)", u"iu"},
+      {u"abc", u"u"},
+      {u"\\u{1F600}abc", u"u"},
+      {u"[\\q{abc}d]xy", u"v"},
+      {u"[\\q{abcd}]x", u"v"},
+  };
+  for (const auto &entry : corpus)
+    expectRequiredLiteralTransparent(entry.first, entry.second);
 }
 
 TEST(Regex, DuplicateNamedGroups) {

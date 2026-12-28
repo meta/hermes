@@ -28,6 +28,7 @@
 #include "llvh/ADT/SmallVector.h"
 
 #include <algorithm>
+#include <array>
 #include <cstring>
 #include <map>
 #include <string>
@@ -56,9 +57,10 @@ enum class StartSetResult : uint8_t {
   Unknown,
 };
 
-/// The nesting depth of node lists at which the start-set analysis gives
-/// up. The node tree has no depth limit (test/hermes/regexp.js:94 nests
-/// 50000 groups), so the recursive analysis is bounded instead.
+/// The nesting depth of node lists at which the start-set and
+/// required-literal analyses give up. The node tree has no depth limit
+/// (test/hermes/regexp.js:94 nests 50000 groups), so the recursive analyses
+/// are bounded instead.
 constexpr unsigned kMaxStartSetDepth = 64;
 
 /// A superset of the code units that can begin a match: exact for ASCII
@@ -125,6 +127,161 @@ void StartSet::writeTo(RegexBytecodeHeader &header) const {
   std::memcpy(header.startASCII, ascii_, sizeof(ascii_));
 }
 
+/// \return the rarity ranks of the ASCII code units in typical regex
+/// subjects (source code, markup and prose), indexed by code unit; lower is
+/// rarer. From rarest to most common:
+///   0      control units other than \t, \n and \r, and DEL;
+///   1      rare punctuation: ! # $ % & * + ; < = > ? @ [ \ ] ^ ` { | } ~
+///   2      uppercase letters;
+///   3      digits;
+///   4      \t, \n, \r and common punctuation: " ' ( ) , - . / : _
+///   5-30   lowercase letters, rarest first by English letter frequency:
+///          z q x j k v b p y g f w m u c l d r h s n i o a t e;
+///   31     space.
+constexpr std::array<uint8_t, 128> makeRequiredLiteralRanks() {
+  constexpr const char rarePunctuation[] = "!#$%&*+;<=>?@[\\]^`{|}~";
+  constexpr const char commonPunctuation[] = "\t\n\r\"'(),-./:_";
+  constexpr const char lowercase[] = "zqxjkvbpygfwmucldrhsnioate";
+  static_assert(sizeof(lowercase) == 27, "every lowercase letter once");
+  std::array<uint8_t, 128> ranks{};
+  for (const char *p = rarePunctuation; *p; ++p)
+    ranks[static_cast<uint8_t>(*p)] = 1;
+  for (unsigned u = 'A'; u <= 'Z'; ++u)
+    ranks[u] = 2;
+  for (unsigned u = '0'; u <= '9'; ++u)
+    ranks[u] = 3;
+  for (const char *p = commonPunctuation; *p; ++p)
+    ranks[static_cast<uint8_t>(*p)] = 4;
+  for (unsigned i = 0; lowercase[i]; ++i)
+    ranks[static_cast<uint8_t>(lowercase[i])] = 5 + i;
+  ranks[' '] = 31;
+  return ranks;
+}
+
+/// The rank table of makeRequiredLiteralRanks().
+inline constexpr std::array<uint8_t, 128> kRequiredLiteralRanks =
+    makeRequiredLiteralRanks();
+
+/// \return the index of the rarest unit of the nonempty ASCII string \p s by
+/// kRequiredLiteralRanks, the first one if several are equally rare.
+inline size_t rarestUnitIndex(const std::string &s) {
+  assert(!s.empty() && "no unit in an empty string");
+  size_t rarest = 0;
+  for (size_t i = 1; i < s.size(); ++i) {
+    if (kRequiredLiteralRanks[static_cast<uint8_t>(s[i])] <
+        kRequiredLiteralRanks[static_cast<uint8_t>(s[rarest])])
+      rarest = i;
+  }
+  return rarest;
+}
+
+/// The required-literal analysis of one node list, which the nodes of the
+/// list update left to right (Node::scanRequiredLiteral). Every node is one
+/// of:
+///   - Exact: every match consumes exactly a known ASCII string, which
+///     extends the current run (extendRun);
+///   - zero-width: it consumes nothing and leaves the run alone;
+///   - anything else: it ends the run (endRun), and may offer a literal that
+///     every match of it consumes (addCandidate).
+/// The best candidate among the runs and the offered literals is the
+/// longest; between equal lengths, the one whose rarest unit is rarer, then
+/// the earlier one.
+class RequiredLiteralScan {
+ public:
+  /// Append the ASCII code unit \p c to the current run.
+  void extendRun(char c) {
+    run_ += c;
+  }
+
+  /// Append the ASCII string \p s to the current run.
+  void extendRun(const std::string &s) {
+    run_ += s;
+  }
+
+  /// End the current run, making it a candidate: a node that is not Exact.
+  inline void endRun();
+
+  /// Offer \p literal, which every match consumes, as a candidate. An empty
+  /// \p literal is no candidate.
+  inline void addCandidate(const std::string &literal);
+
+  /// \return whether no node of the list ended the run, so that every match
+  /// of the list consumes exactly run().
+  bool exact() const {
+    return exact_;
+  }
+
+  /// \return the current run.
+  const std::string &run() const {
+    return run_;
+  }
+
+  /// \return the best candidate, counting the current run; empty if there is
+  /// none.
+  inline std::string best() const;
+
+ private:
+  /// \return whether the candidate \p a is better than the candidate \p b.
+  inline static bool isBetter(const std::string &a, const std::string &b);
+
+  /// The run of Exact nodes since the last node that ended it.
+  std::string run_;
+
+  /// The best candidate offered so far, not counting run_.
+  std::string best_;
+
+  /// Whether no node has ended the run.
+  bool exact_ = true;
+};
+
+void RequiredLiteralScan::endRun() {
+  addCandidate(run_);
+  run_.clear();
+  exact_ = false;
+}
+
+void RequiredLiteralScan::addCandidate(const std::string &literal) {
+  if (isBetter(literal, best_))
+    best_ = literal;
+}
+
+std::string RequiredLiteralScan::best() const {
+  return isBetter(run_, best_) ? run_ : best_;
+}
+
+bool RequiredLiteralScan::isBetter(const std::string &a, const std::string &b) {
+  if (a.size() != b.size())
+    return a.size() > b.size();
+  return !a.empty() &&
+      kRequiredLiteralRanks[static_cast<uint8_t>(a[rarestUnitIndex(a)])] <
+      kRequiredLiteralRanks[static_cast<uint8_t>(b[rarestUnitIndex(b)])];
+}
+
+/// Store \p literal, an ASCII string that every match consumes, as the
+/// required literal of \p header; an empty \p literal stores nothing. A
+/// literal longer than kMaxRequiredLength is cut to the window of that many
+/// units that places its rarest unit at index kMaxRequiredLength / 2, or as
+/// close to it as the ends of the literal allow; every match consumes any
+/// substring of \p literal.
+inline void writeRequiredLiteral(
+    const std::string &literal,
+    RegexBytecodeHeader &header) {
+  if (literal.empty())
+    return;
+  const size_t rarest = rarestUnitIndex(literal);
+  size_t start = 0;
+  if (literal.size() > kMaxRequiredLength) {
+    start = std::min(
+        rarest - std::min<size_t>(rarest, kMaxRequiredLength / 2),
+        literal.size() - kMaxRequiredLength);
+  }
+  const size_t length =
+      std::min<size_t>(literal.size() - start, kMaxRequiredLength);
+  header.requiredLength = static_cast<uint8_t>(length);
+  header.requiredRareIndex = static_cast<uint8_t>(rarest - start);
+  std::memcpy(header.required, literal.data() + start, length);
+}
+
 /// Base class representing some part of a compiled regular expression.
 /// A Node is part of an expression that knows how to match against a State.
 /// There are nodes for Alternations, Literals, etc.
@@ -184,6 +341,14 @@ class Node {
   inline static StartSetResult
   addStartSetForList(const NodeList &nodes, StartSet &set, unsigned depth);
 
+  /// \return the required-literal analysis of the nodes of \p nodes, whose
+  /// nesting depth is \p depth: 0 for the root list. A list nested
+  /// kMaxStartSetDepth deep or deeper is not analysed: it ends the run and
+  /// offers nothing.
+  inline static RequiredLiteralScan scanRequiredLiteralForList(
+      const NodeList &nodes,
+      unsigned depth);
+
   /// \return whether the node always matches exactly one character.
   virtual bool matchesExactlyOneCharacter() const {
     return false;
@@ -214,6 +379,16 @@ class Node {
   /// this disables the filter rather than producing a wrong one.
   virtual StartSetResult addStartSet(StartSet &set, unsigned depth) const {
     return StartSetResult::Unknown;
+  }
+
+  /// Add this node to \p scan, the required-literal analysis of the list
+  /// holding it, as described at RequiredLiteralScan. \p depth is the
+  /// nesting depth of that list; a node that analyses a child list passes
+  /// depth + 1. The default ends the run, so that a node kind that does not
+  /// override this loses the literal rather than producing a wrong one.
+  virtual void scanRequiredLiteral(RequiredLiteralScan &scan, unsigned depth)
+      const {
+    scan.endRun();
   }
 
   /// \return the match constraints for this node.
@@ -260,6 +435,9 @@ class EmptyNode final : public Node {
   StartSetResult addStartSet(StartSet &, unsigned) const override {
     return StartSetResult::Nullable;
   }
+
+  /// Zero-width: the run is unchanged.
+  void scanRequiredLiteral(RequiredLiteralScan &, unsigned) const override {}
 };
 
 /// GoalNode is the terminal Node that represents successful execution.
@@ -275,6 +453,9 @@ class GoalNode final : public Node {
   StartSetResult addStartSet(StartSet &, unsigned) const override {
     return StartSetResult::Nullable;
   }
+
+  /// Zero-width: the run is unchanged.
+  void scanRequiredLiteral(RequiredLiteralScan &, unsigned) const override {}
 
   bool isGoal() const override {
     return true;
@@ -361,6 +542,16 @@ class LoopNode final : public Node {
     if (result == StartSetResult::Unknown)
       return result;
     return min_ == 0 ? StartSetResult::Nullable : result;
+  }
+
+  /// A loop ends the run. One that runs at least once offers its loopee's
+  /// best literal; one that may run zero times offers nothing.
+  void scanRequiredLiteral(RequiredLiteralScan &scan, unsigned depth)
+      const override {
+    scan.endRun();
+    if (min_ == 0)
+      return;
+    scan.addCandidate(scanRequiredLiteralForList(loopee_, depth + 1).best());
   }
 
   void reverseChildren() override {
@@ -519,6 +710,21 @@ class AlternationNode final : public Node {
     return result;
   }
 
+  /// An alternation ends the run, and offers a literal only when every
+  /// alternative's best literal is that same string.
+  void scanRequiredLiteral(RequiredLiteralScan &scan, unsigned depth)
+      const override {
+    scan.endRun();
+    const std::string common =
+        scanRequiredLiteralForList(alternatives_.front(), depth + 1).best();
+    for (size_t i = 1; i < alternatives_.size(); ++i) {
+      if (scanRequiredLiteralForList(alternatives_[i], depth + 1).best() !=
+          common)
+        return;
+    }
+    scan.addCandidate(common);
+  }
+
  private:
   virtual NodeList *emitStep(RegexBytecodeStream &bcs) override {
     // Instruction stream looks like:
@@ -603,6 +809,21 @@ class MarkedSubexpressionNode final : public Node {
   /// A capture group matches what its contents match.
   StartSetResult addStartSet(StartSet &set, unsigned depth) const override {
     return addStartSetForList(contents_, set, depth + 1);
+  }
+
+  /// A group whose contents are all Exact or zero-width is Exact: it extends
+  /// the run with what its contents consume. Otherwise it ends the run and
+  /// offers its contents' best literal.
+  void scanRequiredLiteral(RequiredLiteralScan &scan, unsigned depth)
+      const override {
+    RequiredLiteralScan contents =
+        scanRequiredLiteralForList(contents_, depth + 1);
+    if (contents.exact()) {
+      scan.extendRun(contents.run());
+    } else {
+      scan.endRun();
+      scan.addCandidate(contents.best());
+    }
   }
 
  private:
@@ -691,6 +912,9 @@ class WordBoundaryNode final : public Node {
     return StartSetResult::Nullable;
   }
 
+  /// Zero-width: the run is unchanged.
+  void scanRequiredLiteral(RequiredLiteralScan &, unsigned) const override {}
+
  private:
   virtual NodeList *emitStep(RegexBytecodeStream &bcs) override {
     if (icase_)
@@ -726,6 +950,9 @@ class LeftAnchorNode final : public Node {
     return StartSetResult::Nullable;
   }
 
+  /// Zero-width: the run is unchanged.
+  void scanRequiredLiteral(RequiredLiteralScan &, unsigned) const override {}
+
  private:
   virtual NodeList *emitStep(RegexBytecodeStream &bcs) override {
     if (multiline_)
@@ -750,6 +977,9 @@ class RightAnchorNode : public Node {
   StartSetResult addStartSet(StartSet &, unsigned) const override {
     return StartSetResult::Nullable;
   }
+
+  /// Zero-width: the run is unchanged.
+  void scanRequiredLiteral(RequiredLiteralScan &, unsigned) const override {}
 
  private:
   virtual NodeList *emitStep(RegexBytecodeStream &bcs) override {
@@ -914,6 +1144,18 @@ class MatchCharNode final : public Node {
     assert(!chars_.empty() && "MatchCharNode without characters");
     addCharToStartSet(chars_.front(), icase_, unicode_, set);
     return StartSetResult::Consumes;
+  }
+
+  /// Each character in turn: a case-sensitive ASCII character extends the
+  /// run (the executor compares it with one code unit for equality); any
+  /// other character ends it.
+  void scanRequiredLiteral(RequiredLiteralScan &scan, unsigned) const override {
+    for (CodePoint c : chars_) {
+      if (!icase_ && isASCII(c))
+        scan.extendRun(static_cast<char>(c));
+      else
+        scan.endRun();
+    }
   }
 
   virtual bool matchesExactlyOneCharacter() const override {
@@ -1173,6 +1415,18 @@ class BracketNode : public Node {
         (!cps.ranges().empty() && cps.end() > 0x80))
       set.addNonASCII();
     return StartSetResult::Consumes;
+  }
+
+  /// A case-sensitive, non-negated bracket without classes whose only member
+  /// is an ASCII code unit is Exact: it extends the run with that unit. Any
+  /// other bracket ends the run.
+  void scanRequiredLiteral(RequiredLiteralScan &scan, unsigned) const override {
+    const auto ranges = codePointSet_.ranges();
+    if (!icase_ && !negate_ && classes_.empty() && ranges.size() == 1 &&
+        ranges.front().length == 1 && isASCII(ranges.front().first))
+      scan.extendRun(static_cast<char>(ranges.front().first));
+    else
+      scan.endRun();
   }
 
  private:
@@ -1541,6 +1795,11 @@ class LookaroundNode : public Node {
     return StartSetResult::Nullable;
   }
 
+  /// Zero-width: the run is unchanged. The body is not analysed: a
+  /// lookbehind may read before the search start, and a lookahead consumes
+  /// nothing.
+  void scanRequiredLiteral(RequiredLiteralScan &, unsigned) const override {}
+
  private:
   // Override emitStep() to compile our lookahead expression.
   virtual NodeList *emitStep(RegexBytecodeStream &bcs) override {
@@ -1582,6 +1841,19 @@ void Node::reverseNodeList(NodeList &nodes) {
   for (auto &node : nodes) {
     node->reverseChildren();
   }
+}
+
+RequiredLiteralScan Node::scanRequiredLiteralForList(
+    const NodeList &nodes,
+    unsigned depth) {
+  RequiredLiteralScan scan;
+  if (depth >= kMaxStartSetDepth) {
+    scan.endRun();
+    return scan;
+  }
+  for (const Node *node : nodes)
+    node->scanRequiredLiteral(scan, depth);
+  return scan;
 }
 
 StartSetResult

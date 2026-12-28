@@ -79,6 +79,10 @@ class Regex {
   /// filter: the regex can match the empty string, or the analysis gave up.
   llvh::Optional<StartSet> startSet_;
 
+  /// An ASCII string that every match consumes, before compile() cuts it to
+  /// the header's size (writeRequiredLiteral); empty if there is none.
+  std::string requiredLiteral_;
+
   // This holds the named capture groups in the order they were defined. Each
   // distinct name appears exactly once, even if it is used by several capture
   // groups.
@@ -176,6 +180,7 @@ class Regex {
     header.constraints = matchConstraints_;
     if (startSet_)
       startSet_->writeTo(header);
+    writeRequiredLiteral(requiredLiteral_, header);
     RegexBytecodeStream bcs(header);
     Node::compile(nodes_, bcs);
     return bcs.acquireBytecode();
@@ -385,6 +390,7 @@ constants::ErrorType Regex<Traits>::parseWithBackRefLimit(
   // Initialize our node list with a single no-op node (it must never be empty.)
   nodes_.clear();
   startSet_ = llvh::None;
+  requiredLiteral_.clear();
   appendNode<EmptyNode>();
   auto result = parseRegex(
       first,
@@ -414,6 +420,12 @@ constants::ErrorType Regex<Traits>::parseWithBackRefLimit(
     if (Node::addStartSetForList(nodes_, set, 0) == StartSetResult::Consumes)
       startSet_ = set;
   }
+
+  // Compute the required literal. A case-insensitive regex has none: under
+  // /iu, U+017F and U+212A match 's' and 'k', which an ASCII search would
+  // miss.
+  if (result == constants::ErrorType::None && !globalFlags_.ignoreCase)
+    requiredLiteral_ = Node::scanRequiredLiteralForList(nodes_, 0).best();
 
   return result;
 }

@@ -49,6 +49,10 @@ enum MatchFlagType {
   /// Do not use the start-position filter. Only tests use it, to compare
   /// filtered and unfiltered searches.
   matchNoStartFilter = 1 << 4,
+
+  /// Do not use the required-literal prefilter. Only tests use it, to
+  /// compare searches with and without it.
+  matchNoRequiredLiteral = 1 << 5,
 };
 
 inline constexpr MatchFlagType operator~(MatchFlagType x) {
