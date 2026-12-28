@@ -1008,14 +1008,139 @@ class JSParserImpl {
   Optional<ESTree::Node *> parseBinaryExpression(Param param);
 
   /// Whether to allow parsing typed arrow functions (with a return type or
-  /// predicate). `Speculative` is used for Pass 1 of a conditional consequent
-  /// (and propagated into unparenthesized concise arrow bodies) so an errored
-  /// parameter list on a return-typed/predicate arrow fails cleanly instead of
-  /// committing a broken arrow over the conditional's `: alternate`. Delimited
-  /// subexpressions (e.g. `(...)`) reset to `Yes`, preserving normal non-fatal
-  /// parameter error recovery and linear parsing time for parameter errors
-  /// inside delimited subexpressions.
-  enum class AllowTypedArrowFunction { No, Yes, Speculative };
+  /// predicate). `Speculative` is used on Pass 1 of a conditional consequent or
+  /// switch `case` so an invalid parameter list on a return-typed/predicate
+  /// arrow fails cleanly instead of committing a broken arrow over the
+  /// enclosing `:`. `AsyncOnly` is used before Pass 2 (`No`) when Pass 1's
+  /// first speculative return-type `:` belonged to a Flow `async` arrow — it
+  /// allows return-type `:` on Flow `async` arrows while disallowing it on
+  /// non-async arrows. Delimited subexpressions (e.g. `(...)`) reset to `Yes`.
+  enum class AllowTypedArrowFunction { No, Yes, Speculative, AsyncOnly };
+
+#if HERMES_PARSE_FLOW || HERMES_PARSE_TS
+  /// Monotonic count of speculative return-typed/predicate arrow parameter
+  /// failures in parseArrowFunctionExpression().
+  uint64_t speculativeParamErrorCount_{0};
+
+  /// Monotonic count of any reparseArrowParameters() errors inside
+  /// parseArrowFunctionExpression(). Distinguishes non-fatal parameter errors
+  /// from unrelated body errors during Pass 2 recovery.
+  uint64_t arrowParamErrorCount_{0};
+
+  /// Tracks speculative return-type/predicate `:` annotations consumed during a
+  /// Speculative probe so the enclosing conditional or `case` can either try
+  /// AsyncOnly (when the first speculative `:` belonged to a Flow async arrow)
+  /// or walk candidate `:` positions right-to-left via `noTypedArrowAtColon_`
+  /// when both Pass 1 and Pass 2 fail.
+  struct SpeculativeColonTracker {
+    bool seenAny = false;
+    bool firstWasAsync = false;
+    bool sawAsyncColon = false;
+    llvh::SmallVector<const char *, 8> colons{};
+  };
+
+  /// Active tracker for the current Speculative probe, if any.
+  SpeculativeColonTracker *speculativeColonTracker_{nullptr};
+
+  /// When non-null, forbids consuming this specific `:` token as an arrow
+  /// return-type/predicate annotation so earlier required annotations in a
+  /// chain (`x ? (a): T[] => (b): U[] => (c) : d => 2` or
+  /// `x ? (a): T[] => (b) : c => (d): U[] => d`) can survive while an
+  /// ambiguous `:` is reserved for an enclosing conditional or `case`.
+  const char *noTypedArrowAtColon_{nullptr};
+
+  /// Return true if \p node is (or wraps in a trailing expression slot) an
+  /// unresolved arrow-parameter cover node (e.g. `()`, `(...a)`, `(a,)`, or a
+  /// TS parameter annotation) that cannot validly appear in expression
+  /// position.
+  static bool isCoverOnlyExpression(ESTree::Node *root) {
+    if (!root)
+      return false;
+    llvh::SmallVector<ESTree::Node *, 8> worklist;
+    worklist.push_back(root);
+    while (!worklist.empty()) {
+      ESTree::Node *node = worklist.pop_back_val();
+      if (!node)
+        continue;
+      if (llvh::isa<ESTree::CoverEmptyArgsNode>(node) ||
+          llvh::isa<ESTree::CoverRestElementNode>(node) ||
+          llvh::isa<ESTree::CoverTrailingCommaNode>(node) ||
+          llvh::isa<ESTree::CoverTypedIdentifierNode>(node)) {
+        return true;
+      }
+      if (auto *seq = llvh::dyn_cast<ESTree::SequenceExpressionNode>(node)) {
+        for (auto &elem : seq->_expressions)
+          worklist.push_back(&elem);
+      } else if (
+          auto *assign =
+              llvh::dyn_cast<ESTree::AssignmentExpressionNode>(node)) {
+        worklist.push_back(assign->_right);
+      } else if (
+          auto *yieldExpr = llvh::dyn_cast<ESTree::YieldExpressionNode>(node)) {
+        worklist.push_back(yieldExpr->_argument);
+      } else if (
+          auto *arrow =
+              llvh::dyn_cast<ESTree::ArrowFunctionExpressionNode>(node)) {
+        worklist.push_back(arrow->_body);
+      } else if (
+          auto *cond =
+              llvh::dyn_cast<ESTree::ConditionalExpressionNode>(node)) {
+        worklist.push_back(cond->_consequent);
+        worklist.push_back(cond->_alternate);
+      }
+    }
+    return false;
+  }
+
+  /// Return true if the current `:` token may start an arrow return-type or
+  /// predicate annotation under \p allow and \p isAsync.
+  bool canParseTypedArrowColon(AllowTypedArrowFunction allow, bool isAsync)
+      const {
+    if (allow == AllowTypedArrowFunction::No)
+      return false;
+    if (allow == AllowTypedArrowFunction::AsyncOnly && !isAsync)
+      return false;
+    if (noTypedArrowAtColon_ &&
+        tok_->getStartLoc().getPointer() == noTypedArrowAtColon_)
+      return false;
+    return true;
+  }
+
+  /// Record a committed speculative return-type/predicate `:` into the active
+  /// SpeculativeColonTracker, if any.
+  void recordSpeculativeColon(const char *colonPtr, bool isAsync) {
+    if (!speculativeColonTracker_)
+      return;
+    if (!speculativeColonTracker_->seenAny) {
+      speculativeColonTracker_->seenAny = true;
+      speculativeColonTracker_->firstWasAsync = isAsync;
+    }
+    if (isAsync)
+      speculativeColonTracker_->sawAsyncColon = true;
+    if (speculativeColonTracker_->colons.empty() ||
+        speculativeColonTracker_->colons.back() != colonPtr) {
+      speculativeColonTracker_->colons.push_back(colonPtr);
+    }
+  }
+
+  /// Merge candidate `:` positions from a child tracker into \p dst.
+  static void appendSpeculativeColons(
+      SpeculativeColonTracker *dst,
+      const SpeculativeColonTracker &src) {
+    if (!dst || !src.seenAny)
+      return;
+    if (!dst->seenAny) {
+      dst->seenAny = true;
+      dst->firstWasAsync = src.firstWasAsync;
+    }
+    if (src.sawAsyncColon)
+      dst->sawAsyncColon = true;
+    for (const char *c : src.colons) {
+      if (dst->colons.empty() || dst->colons.back() != c)
+        dst->colons.push_back(c);
+    }
+  }
+#endif
 
   /// Whether to parse CoverTypedIdentifier nodes when seeing a `:`.
   /// These can only be used as typed parameters in certain contexts.
@@ -1023,9 +1148,13 @@ class JSParserImpl {
 
   Optional<ESTree::Node *> parseConditionalExpression(
       Param param = ParamIn,
-      CoverTypedParameters coverTypedParameters = CoverTypedParameters::Yes);
+      CoverTypedParameters coverTypedParameters = CoverTypedParameters::Yes,
+      AllowTypedArrowFunction allowTypedArrowFunction =
+          AllowTypedArrowFunction::Yes);
   Optional<ESTree::YieldExpressionNode *> parseYieldExpression(
-      Param param = ParamIn);
+      Param param = ParamIn,
+      AllowTypedArrowFunction allowTypedArrowFunction =
+          AllowTypedArrowFunction::Yes);
 
   bool parseDecoratorList(ESTree::NodeList &list);
   Optional<ESTree::DecoratorNode *> parseDecorator();
@@ -1105,11 +1234,9 @@ class JSParserImpl {
 #if HERMES_PARSE_FLOW
   /// Try to parse a Flow typed async arrow function starting at `async`,
   /// forwarding \p forceEagerly and \p allowTypedArrowFunction to
-  /// parseArrowFunctionExpression(). When \p allowTypedArrowFunction is No and
-  /// a return-type/predicate `:` was consumed, the arrow is committed only if
-  /// `:` still follows the parsed arrow (so conditionals like
-  /// `0 ? async(a) : c => 2` fall back to `CallExpression`, while
-  /// `1 ? async (x): T => (x) : c => 2` keeps its return type).
+  /// parseArrowFunctionExpression(). Return-type/predicate `:` annotations are
+  /// parsed only when \p allowTypedArrowFunction != No; generic `<T>` headers
+  /// remain enabled so Pass 2 preserves type parameters.
   /// Sets \p matched to true once committed to the arrow parse, so a None
   /// return is a real parse error rather than a failed probe.
   Optional<ESTree::Node *> tryParseTypedAsyncArrowFunction(
@@ -1151,14 +1278,19 @@ class JSParserImpl {
       bool inDecl);
 
   /// \param forceEagerly force any arrow functions to be eagerly parsed.
+  /// \param allowGenericArrow false only during the Flow JSX probe on `<` so
+  ///   it does not re-enter the generic-arrow branch while preserving \p
+  ///   allowTypedArrowFunction for the rest of the expression.
   Optional<ESTree::Node *> parseAssignmentExpression(
       Param param = ParamIn,
       bool forceEagerly = false,
       AllowTypedArrowFunction allowTypedArrowFunction =
           AllowTypedArrowFunction::Yes,
       CoverTypedParameters coverTypedParameters = CoverTypedParameters::Yes,
-      ESTree::Node *typeParams = nullptr);
+      ESTree::Node *typeParams = nullptr,
+      bool allowGenericArrow = true);
 
+  /// Parse a comma-separated Expression.
   Optional<ESTree::Node *> parseExpression(
       Param param = ParamIn,
       CoverTypedParameters coverTypedParameters = CoverTypedParameters::Yes);

@@ -532,6 +532,10 @@ class JSLexer {
     strictMode_ = strictMode;
   }
 
+  bool getStoreComments() const {
+    return storeComments_;
+  }
+
   void setStoreComments(bool storeComments) {
     storeComments_ = storeComments;
   }
@@ -746,12 +750,12 @@ class JSLexer {
   }
 
   /// Store state of the lexer and allow rescanning from that point.
-  /// Can only save state when the current token is a punctuator or
-  /// TokenKind::identifier.
+  /// Can only save state when the current token is a punctuator,
+  /// TokenKind::identifier, TokenKind::rw_extends, or TokenKind::rw_case.
   class SavePoint {
     JSLexer *const lexer_;
 
-    /// Saved token kind, must be a punctuator.
+    /// Saved token kind (punctuator, identifier, rw_extends, or rw_case).
     TokenKind kind_;
 
     /// Saved identifier, nullptr if kind_ != identifier.
@@ -765,6 +769,9 @@ class JSLexer {
 
     // Saved previous token end location from the lexer.
     SMLoc prevTokenEndLoc_;
+
+    /// Saved newLineBeforeCurrentToken_ flag from the lexer.
+    bool newLineBeforeCurrentToken_;
 
     /// Saved size of comment storage within the lexer. If we restore this save
     /// point, comments past this index should be removed from the lexer.
@@ -785,25 +792,28 @@ class JSLexer {
           loc_(lexer_->getCurLoc()),
           range_(lexer_->getCurToken()->getSourceRange()),
           prevTokenEndLoc_(lexer->getPrevTokenEndLoc()),
+          newLineBeforeCurrentToken_(lexer->isNewLineBeforeCurrentToken()),
           commentStorageSize_(lexer->getStoredComments().size()),
           tokenStorageSize_(lexer_->getStoredTokens().size()) {
       assert(
           (isPunctuatorDbg(kind_) || kind_ == TokenKind::identifier ||
-           kind_ == TokenKind::rw_extends) &&
-          "SavePoint can only be used for punctuators, identifier or `extends` keyword");
+           kind_ == TokenKind::rw_extends || kind_ == TokenKind::rw_case) &&
+          "SavePoint can only be used for punctuators, identifier, `extends`, or `case`");
     }
 
     /// Restore the state of the lexer to the originally saved state.
     void restore() {
       if (kind_ == TokenKind::identifier) {
         lexer_->unsafeSetIdentifier(ident_, loc_, range_);
-      } else if (kind_ == TokenKind::rw_extends) {
+      } else if (
+          kind_ == TokenKind::rw_extends || kind_ == TokenKind::rw_case) {
         lexer_->unsafeSetReservedWord(kind_, loc_, range_);
       } else {
         lexer_->unsafeSetPunctuator(kind_, loc_, range_);
       }
 
       lexer_->prevTokenEndLoc_ = prevTokenEndLoc_;
+      lexer_->newLineBeforeCurrentToken_ = newLineBeforeCurrentToken_;
 
       if (lexer_->storeComments_ &&
           commentStorageSize_ < lexer_->commentStorage_.size()) {
@@ -812,7 +822,8 @@ class JSLexer {
             lexer_->commentStorage_.end());
       }
 
-      if (LLVM_UNLIKELY(lexer_->getStoreTokens())) {
+      if (LLVM_UNLIKELY(lexer_->getStoreTokens()) &&
+          tokenStorageSize_ < lexer_->tokenStorage_.size()) {
         lexer_->tokenStorage_.erase(
             lexer_->tokenStorage_.begin() + tokenStorageSize_,
             lexer_->tokenStorage_.end());

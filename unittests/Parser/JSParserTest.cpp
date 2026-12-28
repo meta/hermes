@@ -300,4 +300,39 @@ TEST(JSParserTest, TestStoredTokens) {
 #endif
 }
 
+#if HERMES_PARSE_FLOW
+TEST(JSParserTest, TestStoredCommentsAndTokensInSwitchCaseExclusion) {
+  {
+    Context context;
+    context.setParseFlow(ParseFlowSetting::ALL);
+    JSParser parser(
+        context,
+        "switch(q){case (a): T[] => 1/*keep*/, (b): U[] => (d) : c => 1;}");
+    parser.setStoreComments(true);
+    auto parsed = parser.parse();
+    ASSERT_TRUE(parsed.hasValue());
+    auto comments = parser.getStoredComments();
+    ASSERT_EQ(1u, comments.size());
+    EXPECT_EQ("keep", comments[0].getString());
+  }
+  {
+    Context context;
+    context.setParseFlow(ParseFlowSetting::ALL);
+    JSParser parser(
+        context,
+        "switch(q){case (a): T[] => 1/*keep*/, (b): U[] => (d) : c => 1;}");
+    parser.setStoreTokens(true);
+    auto parsed = parser.parse();
+    ASSERT_TRUE(parsed.hasValue());
+    auto toks = parser.getStoredTokens();
+    ASSERT_EQ(34u, toks.size());
+    EXPECT_EQ(TokenKind::rw_switch, toks.front().getKind());
+    EXPECT_EQ(TokenKind::rw_case, toks[5].getKind());
+    EXPECT_EQ(TokenKind::comma, toks[15].getKind());
+    EXPECT_EQ(TokenKind::colon, toks[27].getKind());
+    EXPECT_EQ(TokenKind::eof, toks.back().getKind());
+  }
+}
+#endif
+
 }; // anonymous namespace
