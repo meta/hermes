@@ -35,6 +35,26 @@
 // RUN: (! printf '1 ? [new x?.b(), new y?.b()] : 0;\n' | %hermesc -parse-flow -ferror-limit=1 -dump-ast - 2>&1) | %FileCheck --check-prefix=LIMIT-1 %s
 // RUN: (! printf '1 ? [new x?.b(), new y?.b(), new z?.b()] : 0;\n' | %hermesc -parse-ts -ferror-limit=2 -dump-ast - 2>&1) | %FileCheck --check-prefix=LIMIT-2 %s
 
+// First-token lexer errors after '?' (and after 'async') must be emitted only
+// once even when Pass 1 rolls back to Pass 2.
+// RUN: (! printf '1 ? 1.a + : 2;\n' | %hermesc -parse-flow -dump-ast - 2>&1) | %FileCheck --check-prefix=LEX-Q %s
+// RUN: (! printf '1 ? 1.a + : 2;\n' | %hermesc -parse-ts -dump-ast - 2>&1) | %FileCheck --check-prefix=LEX-Q %s
+// RUN: (! printf '1 ? 1.a + : 2;\n' | %hermesc -parse-flow -ferror-limit=2 -dump-ast - 2>&1) | %FileCheck --check-prefix=LEX-Q-LIM %s
+// RUN: (! printf '1 ? 1.a + : 2;\n' | %hermesc -parse-ts -ferror-limit=2 -dump-ast - 2>&1) | %FileCheck --check-prefix=LEX-Q-LIM %s
+// RUN: (! printf '1 ? 1.a : 2;\n' | %hermesc -parse-flow -dump-ast - 2>&1) | %FileCheck --check-prefix=LEX-Q-OK %s
+// RUN: (! printf '1 ? 1.a : 2;\n' | %hermesc -parse-ts -dump-ast - 2>&1) | %FileCheck --check-prefix=LEX-Q-OK %s
+// RUN: (! printf 'async \001(a);\n' | %hermesc -parse-flow -dump-ast - 2>&1) | %FileCheck --check-prefix=LEX-ASYNC %s
+// RUN: (! printf 'async \001(a) => 1;\n' | %hermesc -parse-flow -dump-ast - 2>&1) | %FileCheck --check-prefix=LEX-ASYNC-ARROW %s
+
+// Optional-parameter early returns under CoverTypedParameters::Yes must keep
+// diagnostics pending in the collector.
+// RUN: (! printf '(a? \001) => 1;\n' | %hermesc -parse-flow -dump-ast - 2>&1) | %FileCheck --check-prefix=OPT-PARAM-LEX %s
+// RUN: (! printf '(a? \001) => 1;\n' | %hermesc -parse-ts -dump-ast - 2>&1) | %FileCheck --check-prefix=OPT-PARAM-LEX %s
+// RUN: (! printf '(a?: \001T) => 1;\n' | %hermesc -parse-flow -dump-ast - 2>&1) | %FileCheck --check-prefix=OPT-PARAM-TYPE-LEX %s
+// RUN: (! printf '(a?: \001T) => 1;\n' | %hermesc -parse-ts -dump-ast - 2>&1) | %FileCheck --check-prefix=OPT-PARAM-TYPE-LEX %s
+// RUN: (! printf '(a?: +) => 1;\n' | %hermesc -parse-flow -dump-ast - 2>&1) | %FileCheck --check-prefix=OPT-PARAM-TYPE-ERR %s
+// RUN: (! printf '(a?: +) => 1;\n' | %hermesc -parse-ts -dump-ast - 2>&1) | %FileCheck --check-prefix=OPT-PARAM-TYPE-ERR %s
+
 // Deeply nested conditionals with a non-fatal error must remain linear (not
 // exponentially reparse Pass 1/Pass 2 at each level).
 // RUN: (! printf 'x ? (x ? (x ? (x ? (x ? (x ? (x ? (x ? (x ? (x ? (x ? (x ? (x ? (x ? (x ? (x ? (x ? (x ? (x ? (x ? (new a?.b()) : 2) : 2) : 2) : 2) : 2) : 2) : 2) : 2) : 2) : 2) : 2) : 2) : 2) : 2) : 2) : 2) : 2) : 2) : 2) : 2;\n' | %hermesc -parse-flow -dump-ast - 2>&1) | %FileCheck --check-prefix=NESTED-20 %s
@@ -96,6 +116,32 @@
 // LIMIT-2: error: too many errors emitted
 // LIMIT-2-NOT: Constructor calls may not contain an optional chain
 // LIMIT-2: Emitted 2 errors. exiting.
+// LEX-Q: <stdin>:1:5: error: invalid numeric literal
+// LEX-Q-NOT: invalid numeric literal
+// LEX-Q: <stdin>:1:11: error: invalid expression
+// LEX-Q: Emitted 2 errors. exiting.
+// LEX-Q-LIM: <stdin>:1:5: error: invalid numeric literal
+// LEX-Q-LIM-NOT: invalid numeric literal
+// LEX-Q-LIM: <stdin>:1:11: error: invalid expression
+// LEX-Q-LIM: error: too many errors emitted
+// LEX-Q-LIM: Emitted 2 errors. exiting.
+// LEX-Q-OK: <stdin>:1:5: error: invalid numeric literal
+// LEX-Q-OK-NOT: invalid numeric literal
+// LEX-Q-OK: Emitted 1 errors. exiting.
+// LEX-ASYNC: <stdin>:1:7: error: unrecognized Unicode character \u1
+// LEX-ASYNC-NOT: unrecognized Unicode character
+// LEX-ASYNC: Emitted 1 errors. exiting.
+// LEX-ASYNC-ARROW: <stdin>:1:7: error: unrecognized Unicode character \u1
+// LEX-ASYNC-ARROW-NOT: unrecognized Unicode character
+// LEX-ASYNC-ARROW: Emitted 1 errors. exiting.
+// OPT-PARAM-LEX: <stdin>:1:5: error: unrecognized Unicode character \u1
+// OPT-PARAM-LEX-NOT: unrecognized Unicode character
+// OPT-PARAM-LEX: Emitted 1 errors. exiting.
+// OPT-PARAM-TYPE-LEX: <stdin>:1:6: error: unrecognized Unicode character \u1
+// OPT-PARAM-TYPE-LEX-NOT: unrecognized Unicode character
+// OPT-PARAM-TYPE-LEX: Emitted 1 errors. exiting.
+// OPT-PARAM-TYPE-ERR: <stdin>:1:6: error:
+// OPT-PARAM-TYPE-ERR: Emitted 1 errors. exiting.
 // NESTED-20: error: Constructor calls may not contain an optional chain
 // NESTED-20: Emitted 1 errors. exiting.
 // NESTED-PARAM-20: error: identifier or pattern expected

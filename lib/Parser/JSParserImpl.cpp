@@ -4535,9 +4535,13 @@ Optional<ESTree::Node *> JSParserImpl::parseConditionalExpression(
   const char *pass1FailLoc = nullptr;
   if (context_.getParseTypes()) {
     // Save here to save the question mark (we can only save on punctuators).
-    // Early returns will happen if we find anything that leads to
-    // short-circuiting out of the traditional conditional expression.
+    // Check recursion before creating the discarding collector so a
+    // recursion-limit diagnostic is never dropped, and construct the collector
+    // before advancing past '?' so any lexer error on the first token of the
+    // consequent is not emitted twice if Pass 1 rolls back to Pass 2.
+    CHECK_RECURSION;
     JSLexer::SavePoint savePoint{&lexer_};
+    CollectMessagesRAII collect{&sm_, /* discardMessages */ true};
     advance();
 
     // If CoverTypedParameters::Yes, we still need to account for this
@@ -4546,10 +4550,14 @@ Optional<ESTree::Node *> JSParserImpl::parseConditionalExpression(
     // conditional expression.
     if (coverTypedParameters == CoverTypedParameters::Yes) {
       auto optCover = tryParseCoverTypedIdentifierNode(test, true);
-      if (!optCover)
+      if (!optCover) {
+        collect.setDiscardMessages(false);
         return None;
-      if (*optCover)
+      }
+      if (*optCover) {
+        collect.setDiscardMessages(false);
         return *optCover;
+      }
     }
 
     // It is also possible to have a '?' without ':' but not be a conditional
@@ -4560,6 +4568,7 @@ Optional<ESTree::Node *> JSParserImpl::parseConditionalExpression(
     // The tokens which can come here are limited to ',', '=', and ')'.
     if (coverTypedParameters == CoverTypedParameters::Yes &&
         checkN(TokenKind::comma, TokenKind::r_paren, TokenKind::equal)) {
+      collect.setDiscardMessages(false);
       return setLocation(
           startLoc,
           questionRange,
@@ -4582,8 +4591,6 @@ Optional<ESTree::Node *> JSParserImpl::parseConditionalExpression(
     // Collect messages rather than suppressing them so non-fatal diagnostics
     // (e.g. `1 ? new x?.b() : 2`) are kept when the speculative parse succeeds,
     // and Pass 1 errors can be replayed if Pass 2 fails earlier.
-    CHECK_RECURSION;
-    CollectMessagesRAII collect{&sm_, /* discardMessages */ true};
     auto optConsequent = parseAssignmentExpression(
         ParamIn,
         /* eagerly */ false,
@@ -6250,7 +6257,7 @@ Optional<ESTree::Node *> JSParserImpl::tryParseTypedAsyncArrowFunction(
   assert(context_.getParseFlow());
   assert(checkUnescaped(asyncIdent_));
   JSLexer::SavePoint savePoint{&lexer_};
-  SMLoc start = advance().Start;
+  SMLoc start;
 
   ESTree::Node *leftExpr = nullptr;
   bool hasNewLine = false;
@@ -6258,7 +6265,10 @@ Optional<ESTree::Node *> JSParserImpl::tryParseTypedAsyncArrowFunction(
   ESTree::Node *returnType = nullptr;
   ESTree::Node *predicate = nullptr;
   {
+    // Construct the collector before advancing past 'async' so a lexer error on
+    // the next token is not emitted twice if the probe rolls back.
     CollectMessagesRAII collect{&sm_, /* discardMessages */ true};
+    start = advance().Start;
     if (check(TokenKind::less)) {
       auto optTypeParams = parseTypeParamsFlow();
       if (!optTypeParams) {
