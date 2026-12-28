@@ -63,6 +63,48 @@
 // RUN: (! %python -c 's="new a?.b()"; exec("for _ in range(20): s=\"x ? ((a): T => \" + s + \") : 2\""); print(s + ";")' | %hermesc -parse-ts -ferror-limit=1 -dump-ast - 2>&1) | %FileCheck --check-prefix=NESTED-20 %s
 // RUN: (! %python -c 's="(a.b): T => 1"; exec("for _ in range(20): s=\"x ? (\" + s + \") : 2\""); print(s + ";")' | %hermesc -parse-flow -ferror-limit=1 -dump-ast - 2>&1) | %FileCheck --check-prefix=NESTED-PARAM-20 %s
 // RUN: (! %python -c 's="(a.b): T => 1"; exec("for _ in range(20): s=\"x ? (\" + s + \") : 2\""); print(s + ";")' | %hermesc -parse-ts -ferror-limit=1 -dump-ast - 2>&1) | %FileCheck --check-prefix=NESTED-PARAM-20 %s
+// RUN: printf 'x ? (q): T[] => (h) : g => y ? (e) : f => p ? (a): T[] => (b.m) : c => 2 : z;\n' | %hermesc -parse-flow -dump-ast -pretty-json - | %FileCheck --check-prefix=CACHE-EXCL-GATE %s
+// RUN: printf 'x ? (q): T[] => (h) : g => y ? (e) : f => p ? (a): T[] => (b.m) : c => 2 : z;\n' | %hermesc -parse-ts -dump-ast -pretty-json - | %FileCheck --check-prefix=CACHE-EXCL-GATE %s
+// RUN: printf '1 ? (a) : c => (1 ? (a) : c => 1);\n' | %hermesc -parse-flow -dump-ast -pretty-json - | %FileCheck --check-prefix=CACHE-PASS2-AST %s
+// RUN: printf '1 ? (a) : c => (1 ? (a) : c => 1);\n' | %hermesc -parse-ts -dump-ast -pretty-json - | %FileCheck --check-prefix=CACHE-PASS2-AST %s
+// RUN: printf '1 ? async (x): T => (x) : c => (1 ? async (x): T => (x) : c => 1);\n' | %hermesc -parse-flow -dump-ast -pretty-json - | %FileCheck --check-prefix=CACHE-ASYNC-AST %s
+// RUN: printf 'x ? (a): T[] => (x ? (a): T[] => (b) : c => 2) : c => 2;\n' | %hermesc -parse-flow -dump-ast -pretty-json - | %FileCheck --check-prefix=CACHE-EXCL-AST %s
+// RUN: printf 'x ? (a): T[] => (x ? (a): T[] => (b) : c => 2) : c => 2;\n' | %hermesc -parse-ts -dump-ast -pretty-json - | %FileCheck --check-prefix=CACHE-EXCL-AST %s
+// RUN: %python -c 's="1"; exec("for _ in range(25): s=\"1 ? async(a) : c => (\" + s + \")\""); print(s + ";")' | %hermesc -parse-flow -dump-ast - >/dev/null
+// RUN: %python -c 's="1"; exec("for _ in range(25): s=\"1 ? (a) : c => (\" + s + \")\""); print(s + ";")' | %hermesc -parse-flow -dump-ast - >/dev/null
+// RUN: %python -c 's="1"; exec("for _ in range(25): s=\"1 ? (a) : c => (\" + s + \")\""); print(s + ";")' | %hermesc -parse-ts -dump-ast - >/dev/null
+// RUN: %python -c 's="1"; exec("for _ in range(25): s=\"x ? async(a): T => (a) : c => (\" + s + \")\""); print(s + ";")' | %hermesc -parse-flow -dump-ast - >/dev/null
+// RUN: %python -c 's="1"; exec("for _ in range(25): s=\"x ? (a): T[] => (\" + s + \") : c => 2\""); print(s + ";")' | %hermesc -parse-flow -dump-ast - >/dev/null
+// RUN: %python -c 's="1"; exec("for _ in range(25): s=\"x ? (a): T[] => (\" + s + \") : c => 2\""); print(s + ";")' | %hermesc -parse-ts -dump-ast - >/dev/null
+// RUN: %python -c 's="1"; exec("for _ in range(25): s=\"c ? async (x): T => async (y): U => (\" + s + \") : z => 2\""); print(s + ";")' | %hermesc -parse-flow -dump-ast - >/dev/null
+// RUN: %python -c 's="1"; exec("for _ in range(25): s=\"c ? x => async (y): T => (\" + s + \") : z => 2\""); print(s + ";")' | %hermesc -parse-flow -dump-ast - >/dev/null
+// RUN: %python -c 's="x"; exec("for _ in range(25): s=\"async(\" + s + \")\""); print(s + ";")' | %hermesc -parse-flow -dump-ast - >/dev/null
+// RUN: %python -c 's=""; exec("for _ in range(25): s=\"switch(q){case (a): c => {\" + s + \"};}\""); print(s)' | %hermesc -parse-flow -dump-ast - >/dev/null
+// RUN: %python -c 's=""; exec("for _ in range(25): s=\"switch(q){case (a): c => {\" + s + \"};}\""); print(s)' | %hermesc -parse-ts -dump-ast - >/dev/null
+// RUN: %python -c 's="1;"; exec("for _ in range(25): s=\"switch(q){case (a): T[] => (b) : c => { \" + s + \" };}\""); print(s)' | %hermesc -parse-flow -dump-ast - >/dev/null
+// RUN: %python -c 's="1;"; exec("for _ in range(25): s=\"switch(q){case (a): T[] => (b) : c => { \" + s + \" };}\""); print(s)' | %hermesc -parse-ts -dump-ast - >/dev/null
+// RUN: %python -c 's=""; exec("for _ in range(25): s=\"switch(q){case 0,(a): c => {\" + s + \"};}\""); print(s)' | %hermesc -parse-flow -dump-ast - >/dev/null
+// RUN: %python -c 's=""; exec("for _ in range(25): s=\"switch(q){case 0,(a): c => {\" + s + \"};}\""); print(s)' | %hermesc -parse-ts -dump-ast - >/dev/null
+// RUN: %python -c 's="1"; exec("for _ in range(25): s=\"(()=>{ switch(q){ case (a): T => 1, (\" + s + \"): c => 1; } })\""); print(s + ";")' | %hermesc -parse-flow -dump-ast - >/dev/null
+// RUN: %python -c 's="1"; exec("for _ in range(25): s=\"(()=>{ switch(q){ case (a): T => 1, (\" + s + \"): c => 1; } })\""); print(s + ";")' | %hermesc -parse-ts -dump-ast - >/dev/null
+// RUN: (! %python -c 's="1 +;"; exec("for _ in range(25): s=\"switch(q){case (a): T[] => 1, (b): c => {\" + s + \"};}\""); print(s)' | %hermesc -parse-flow -ferror-limit=1 -dump-ast - 2>&1) | %FileCheck --check-prefix=NESTED-SYNTAX-ERR %s
+// RUN: (! %python -c 's="1 +;"; exec("for _ in range(25): s=\"switch(q){case (a): T[] => 1, (b): c => {\" + s + \"};}\""); print(s)' | %hermesc -parse-ts -ferror-limit=1 -dump-ast - 2>&1) | %FileCheck --check-prefix=NESTED-SYNTAX-ERR %s
+// RUN: (! %python -c 's="1 +"; exec("for _ in range(25): s=\"()=>{switch(q){case async (a): T[] => (b): c => (\" + s + \");}}\""); print(s + ";")' | %hermesc -parse-flow -ferror-limit=1 -dump-ast - 2>&1) | %FileCheck --check-prefix=NESTED-SYNTAX-ERR %s
+// RUN: (! %python -c 's="1 +"; exec("for _ in range(25): s=\"()=>{switch(q){case (a): T[] => 1,(\" + s + \"): c => 1;}}\""); print(s + ";")' | %hermesc -parse-flow -ferror-limit=1 -dump-ast - 2>&1) | %FileCheck --check-prefix=NESTED-SYNTAX-ERR %s
+// RUN: (! %python -c 's="1 +"; exec("for _ in range(25): s=\"()=>{switch(q){case (a): T[] => 1,(\" + s + \"): c => 1;}}\""); print(s + ";")' | %hermesc -parse-ts -ferror-limit=1 -dump-ast - 2>&1) | %FileCheck --check-prefix=NESTED-SYNTAX-ERR %s
+// RUN: (! %python -c 's="a b"; exec("for _ in range(22): s=\"x ? async (a: T): Promise<void> => { await (\" + s + \") } : null\""); print(s + ";")' | %hermesc -parse-flow -ferror-limit=1 -dump-ast - 2>&1) | %FileCheck --check-prefix=NESTED-BACKTRACK-TS %s
+// RUN: (! %python -c 's="new x?.b()"; exec("for _ in range(25): s=\"x ? (a.b) : c => (\" + s + \")\""); print(s + ";")' | %hermesc -parse-flow -ferror-limit=1 -dump-ast - 2>&1) | %FileCheck --check-prefix=NESTED-20 %s
+// RUN: (! %python -c 's="new x?.b()"; exec("for _ in range(25): s=\"x ? (a.b) : c => (\" + s + \")\""); print(s + ";")' | %hermesc -parse-ts -ferror-limit=1 -dump-ast - 2>&1) | %FileCheck --check-prefix=NESTED-20 %s
+// RUN: (! %python -c 's="new a?.b()"; exec("for _ in range(25): s=\"(q ? y = z = (\" + s + \") : c => 2)\""); print(s + ";")' | %hermesc -parse-flow -ferror-limit=1 -dump-ast - 2>&1) | %FileCheck --check-prefix=NESTED-20 %s
+// RUN: (! %python -c 's="new a?.b()"; exec("for _ in range(25): s=\"(q ? y = z = (\" + s + \") : c => 2)\""); print(s + ";")' | %hermesc -parse-ts -ferror-limit=1 -dump-ast - 2>&1) | %FileCheck --check-prefix=NESTED-20 %s
+// RUN: (! %python -c 's="1"; exec("for _ in range(300): s=\"(1 ? (a.b) : c => (\" + s + \"))\""); print(s + ";")' | %hermesc -parse-flow -dump-ast - 2>&1) | %FileCheck --check-prefix=REC-LIMIT %s
+// RUN: (! %python -c 's="1"; exec("for _ in range(300): s=\"(1 ? (a.b) : c => (\" + s + \"))\""); print(s + ";")' | %hermesc -parse-ts -dump-ast - 2>&1) | %FileCheck --check-prefix=REC-LIMIT %s
+// RUN: (! %python -c 's="1"; exec("for _ in range(300): s=\"(function(){ switch(q){ case (\" + s + \"): 1; } })\""); print(s + ";")' | %hermesc -parse-flow -dump-ast - 2>&1) | %FileCheck --check-prefix=REC-LIMIT %s
+// RUN: (! %python -c 's="1 +"; exec("for _ in range(25): s=\"x ? (a): T[] => (\" + s + \") : 2\""); print(s + ";")' | %hermesc -parse-flow -ferror-limit=1 -dump-ast - 2>&1) | %FileCheck --check-prefix=NESTED-SYNTAX-ERR %s
+// RUN: (! %python -c 's="1 +"; exec("for _ in range(25): s=\"x ? (a): T[] => (\" + s + \") : 2\""); print(s + ";")' | %hermesc -parse-ts -ferror-limit=1 -dump-ast - 2>&1) | %FileCheck --check-prefix=NESTED-SYNTAX-ERR %s
+// RUN: (! %python -c 's="@"; exec("for _ in range(25): s=\"(1 ? <T>(x): U => (\" + s + \") : c => 2)\""); print(s + ";")' | %hermesc -parse-flow -ferror-limit=1 -dump-ast - 2>&1) | %FileCheck --check-prefix=NESTED-GENERIC-ERR %s
+// RUN: (! %python -c 's="a.b"; exec("for _ in range(25): s=\"x ? (\" + s + \") : T => 1 : 2\""); print(s + ";")' | %hermesc -parse-flow -ferror-limit=1 -dump-ast - 2>&1) | %FileCheck --check-prefix=NESTED-BACKTRACK-FLOW %s
+// RUN: (! %python -c 's="a.b"; exec("for _ in range(25): s=\"x ? (\" + s + \") : T => 1 : 2\""); print(s + ";")' | %hermesc -parse-ts -ferror-limit=1 -dump-ast - 2>&1) | %FileCheck --check-prefix=NESTED-BACKTRACK-TS %s
 
 // Recursion-limit error inside parseConditionalExpression must not be discarded.
 // RUN: (! %python -c 'print("function f(){" + "!"*1020 + "(new.target ? 1 : 2);}")' | %hermesc -parse-flow -dump-ast - 2>&1) | %FileCheck --check-prefix=REC-LIMIT %s
@@ -146,6 +188,51 @@
 // NESTED-20: Emitted 1 errors. exiting.
 // NESTED-PARAM-20: error: identifier or pattern expected
 // NESTED-PARAM-20: Emitted 1 errors. exiting.
+// CACHE-EXCL-GATE: "type": "ConditionalExpression",
+// CACHE-EXCL-GATE:   "alternate": {
+// CACHE-EXCL-GATE-NEXT:     "type": "ArrowFunctionExpression",
+// CACHE-EXCL-GATE:     "name": "g"
+// CACHE-EXCL-GATE:     "name": "y"
+// CACHE-EXCL-GATE:     "name": "z"
+// CACHE-EXCL-GATE:   "consequent": {
+// CACHE-EXCL-GATE-NEXT:     "type": "ArrowFunctionExpression",
+// CACHE-EXCL-GATE:     "name": "q"
+// CACHE-EXCL-GATE:     "body": {
+// CACHE-EXCL-GATE-NEXT:       "type": "Identifier",
+// CACHE-EXCL-GATE-NEXT:       "name": "h"
+// CACHE-PASS2-AST: "type": "ConditionalExpression",
+// CACHE-PASS2-AST:   "alternate": {
+// CACHE-PASS2-AST-NEXT:     "type": "ArrowFunctionExpression",
+// CACHE-PASS2-AST:     "body": {
+// CACHE-PASS2-AST-NEXT:       "type": "ConditionalExpression",
+// CACHE-PASS2-AST:       "consequent": {
+// CACHE-PASS2-AST-NEXT:         "type": "Identifier",
+// CACHE-PASS2-AST-NEXT:         "name": "a"
+// CACHE-ASYNC-AST: "type": "ConditionalExpression",
+// CACHE-ASYNC-AST:   "alternate": {
+// CACHE-ASYNC-AST-NEXT:     "type": "ArrowFunctionExpression",
+// CACHE-ASYNC-AST:     "body": {
+// CACHE-ASYNC-AST-NEXT:       "type": "ConditionalExpression",
+// CACHE-ASYNC-AST:       "consequent": {
+// CACHE-ASYNC-AST-NEXT:         "type": "ArrowFunctionExpression",
+// CACHE-ASYNC-AST:         "async": true
+// CACHE-EXCL-AST: "type": "ConditionalExpression",
+// CACHE-EXCL-AST:   "alternate": {
+// CACHE-EXCL-AST-NEXT:     "type": "ArrowFunctionExpression",
+// CACHE-EXCL-AST:   "consequent": {
+// CACHE-EXCL-AST-NEXT:     "type": "ArrowFunctionExpression",
+// CACHE-EXCL-AST:     "body": {
+// CACHE-EXCL-AST-NEXT:       "type": "ConditionalExpression",
+// CACHE-EXCL-AST:       "consequent": {
+// CACHE-EXCL-AST-NEXT:         "type": "ArrowFunctionExpression",
+// NESTED-SYNTAX-ERR: error: invalid expression
+// NESTED-SYNTAX-ERR: Emitted 1 errors. exiting.
+// NESTED-GENERIC-ERR: error: 'identifier' expected in decorator
+// NESTED-GENERIC-ERR: Emitted 1 errors. exiting.
+// NESTED-BACKTRACK-FLOW: error: ';' expected
+// NESTED-BACKTRACK-FLOW: Emitted 1 errors. exiting.
+// NESTED-BACKTRACK-TS: error: ')' expected
+// NESTED-BACKTRACK-TS: Emitted 1 errors. exiting.
 // REC-LIMIT: error: Too many nested expressions/statements/declarations
 // REC-LIMIT: Emitted 1 errors. exiting.
 

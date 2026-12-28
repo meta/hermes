@@ -17,6 +17,8 @@
 #include "hermes/Support/Compiler.h"
 
 #include "llvh/ADT/ArrayRef.h"
+#include "llvh/ADT/DenseMap.h"
+#include "llvh/ADT/DenseSet.h"
 #include "llvh/ADT/Optional.h"
 #include "llvh/ADT/SmallVector.h"
 #include "llvh/ADT/StringRef.h"
@@ -1003,6 +1005,81 @@ class JSParserImpl {
   /// operators into their corresponding IDENT_OP tokens.
   inline void convertIdentOpIfPossible();
 
+#if HERMES_PARSE_FLOW || HERMES_PARSE_TS
+  /// Monotonic count of recursionDepthExceeded() hits. Speculative failure
+  /// memoization never caches a decision if this count changed during the
+  /// probe, and any speculative/retry pass that hits the recursion limit stops
+  /// immediately with its diagnostic so deep nesting never hangs.
+  uint64_t recursionLimitHitCount_{0};
+
+  /// Depth of active speculative parses (`parseConditionalExpression`,
+  /// `parseSwitchStatement` `case`, and `parseAssignmentExpression`'s Flow
+  /// `async(...)` header probe + fallback call parse). When this returns to 0,
+  /// all speculative caches are cleared so entries never outlive a single
+  /// top-level speculative construct.
+  unsigned speculativeDepth_{0};
+
+  /// Discriminator for failedSpeculativeProbes_ keys (3 bits: values 0..6).
+  enum class SpeculativeProbeKind : unsigned {
+    ConditionalUsePass2 = 0,
+    ConditionalUseAsyncOnly = 1,
+    SwitchCasePass1 = 2,
+    SwitchCaseCommaNo = 3,
+    AsyncArrowHeader = 4,
+    SwitchCaseFailFast = 5,
+    ConditionalFailFast = 6,
+  };
+
+  /// Keys `(locPtr, kindAndContextFlags)` for speculative probes whose outcome
+  /// is already known during the active speculative parse (without hitting
+  /// recursion limits).
+  llvh::DenseSet<std::pair<const char *, unsigned>> failedSpeculativeProbes_{};
+
+  /// Maps a conditional `(questionLocPtr, contextFlags)` key to the `:`
+  /// pointer excluded when candidate-colon exclusion won (either succeeded or
+  /// produced the deepest failure diagnostic).
+  llvh::DenseMap<std::pair<const char *, unsigned>, const char *>
+      conditionalExcludeColon_{};
+
+  /// Maps a switch-case `(caseLocPtr, contextFlags)` key to `{colonPtr,
+  /// elemIdx}` when candidate-colon exclusion won (either succeeded or produced
+  /// the deepest failure diagnostic).
+  llvh::DenseMap<
+      std::pair<const char *, unsigned>,
+      std::pair<const char *, size_t>>
+      switchCaseExcludeColon_{};
+
+  /// RAII guard for speculativeDepth_ that clears speculative caches when the
+  /// outermost speculative parse finishes.
+  class SpeculativeScope {
+    JSParserImpl *const parser_;
+    bool const active_;
+
+   public:
+    explicit SpeculativeScope(JSParserImpl *parser, bool active)
+        : parser_(parser), active_(active) {
+      if (active_)
+        ++parser_->speculativeDepth_;
+    }
+    ~SpeculativeScope() {
+      if (active_ && --parser_->speculativeDepth_ == 0) {
+        parser_->failedSpeculativeProbes_.clear();
+        parser_->conditionalExcludeColon_.clear();
+        parser_->switchCaseExcludeColon_.clear();
+      }
+    }
+  };
+
+  /// Return true if a probe starting at \p locPtr can safely read/write the
+  /// speculative memoization caches (i.e. no active `noTypedArrowAtColon_`
+  /// lies at or after \p locPtr; whether an earlier exclusion is active is also
+  /// encoded in `makeSpeculativeProbeKey` so excluded and unexcluded contexts
+  /// never share outcomes).
+  bool canUseSpeculativeCache(const char *locPtr) const {
+    return !noTypedArrowAtColon_ || locPtr > noTypedArrowAtColon_;
+  }
+#endif
+
   /// Parse a binary expression using a precedence table, in order to decrease
   /// recursion depth.
   Optional<ESTree::Node *> parseBinaryExpression(Param param);
@@ -1145,6 +1222,26 @@ class JSParserImpl {
   /// Whether to parse CoverTypedIdentifier nodes when seeing a `:`.
   /// These can only be used as typed parameters in certain contexts.
   enum class CoverTypedParameters { No, Yes };
+
+#if HERMES_PARSE_FLOW || HERMES_PARSE_TS
+  /// Pack a speculative probe key from its kind (bits 0..2), lexer buffer
+  /// pointer, and all parser context flags that can affect the probe's result
+  /// (bits 3..10, zero overlap).
+  std::pair<const char *, unsigned> makeSpeculativeProbeKey(
+      SpeculativeProbeKind kind,
+      const char *locPtr,
+      Param param,
+      CoverTypedParameters cover,
+      AllowTypedArrowFunction allow) const {
+    unsigned flags = static_cast<unsigned>(kind) |
+        (param.has(ParamIn) ? (1u << 3) : 0u) | (paramYield_ ? (1u << 4) : 0u) |
+        (paramAwait_ ? (1u << 5) : 0u) | (static_cast<unsigned>(cover) << 6) |
+        (static_cast<unsigned>(allow) << 7) |
+        (isStrictMode() ? (1u << 9) : 0u) |
+        (noTypedArrowAtColon_ ? (1u << 10) : 0u);
+    return {locPtr, flags};
+  }
+#endif
 
   Optional<ESTree::Node *> parseConditionalExpression(
       Param param = ParamIn,

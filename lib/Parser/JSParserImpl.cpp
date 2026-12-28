@@ -346,6 +346,9 @@ void JSParserImpl::processDirective(UniqueString *directive) {
 }
 
 bool JSParserImpl::recursionDepthExceeded() {
+#if HERMES_PARSE_FLOW || HERMES_PARSE_TS
+  ++recursionLimitHitCount_;
+#endif
   error(
       tok_->getStartLoc(),
       "Too many nested expressions/statements/declarations");
@@ -2287,6 +2290,7 @@ Optional<ESTree::SwitchStatementNode *> JSParserImpl::parseSwitchStatement(
 #if HERMES_PARSE_FLOW || HERMES_PARSE_TS
     struct CaseCommaPoint {
       JSLexer::SavePoint savePoint;
+      const char *commaLocPtr;
       size_t prefixCount;
     };
     CollectMessagesRAII::CollectedMessages casePass1Errors;
@@ -2301,6 +2305,17 @@ Optional<ESTree::SwitchStatementNode *> JSParserImpl::parseSwitchStatement(
     bool caseNeedPass2 = false;
     bool caseBodyParsed = false;
     llvh::Optional<JSLexer::SavePoint> caseSavePoint;
+    // Keep the speculative cache alive through parseStatementList so an
+    // enclosing `case` retry re-entering a nested `switch` inside the case body
+    // reuses its memoized Pass 1, Pass 2, or exclusion outcome.
+    SpeculativeScope caseSpecScope{this, context_.getParseTypes()};
+    bool caseTriedPass1 = false;
+    std::pair<const char *, unsigned> casePass1Key{nullptr, 0};
+    std::pair<const char *, unsigned> caseFailFastKey{nullptr, 0};
+    uint64_t caseSavedRecHits = recursionLimitHitCount_;
+    const char *cachedCaseExcludeColon = nullptr;
+    size_t cachedCaseExcludeElemIdx = 0;
+    bool cachedCaseFailFast = false;
 #endif
     auto parseColonAndBody = [&]() -> bool {
       colonLoc = tok_->getEndLoc(); // save in case the clause is empty
@@ -2340,115 +2355,212 @@ Optional<ESTree::SwitchStatementNode *> JSParserImpl::parseSwitchStatement(
         // c => 1;` falls through to candidate-colon exclusion instead of
         // committing at `: T[]`.
         caseSavePoint.emplace(&lexer_);
-        SMLoc pass1ExprEndLoc;
-        bool pass1Ok = false;
-        uint64_t savedCaseParamErrs = speculativeParamErrorCount_;
-        {
-          llvh::SaveAndRestore<SpeculativeColonTracker *> saveTracker(
-              speculativeColonTracker_, &caseColonTracker);
-          for (;;) {
-            size_t curElemIdx = elemMessages.size();
-            size_t colonsBefore = caseColonTracker.colons.size();
-            CollectMessagesRAII elemCollect{&sm_, /* discardMessages */ true};
-            advance(); // consume 'case' or ','
-            if (elemMessages.empty())
-              pass1ExprStartLoc = tok_->getStartLoc();
-            auto optElem = parseAssignmentExpression(
-                ParamIn,
-                /* eagerly */ false,
-                AllowTypedArrowFunction::Speculative,
-                CoverTypedParameters::No);
-            for (size_t c = colonsBefore; c < caseColonTracker.colons.size();
-                 ++c) {
-              caseColonElemIdx.push_back(curElemIdx);
+        casePass1Key = makeSpeculativeProbeKey(
+            SpeculativeProbeKind::SwitchCasePass1,
+            caseLoc.getPointer(),
+            ParamIn,
+            CoverTypedParameters::No,
+            AllowTypedArrowFunction::Speculative);
+        caseFailFastKey = makeSpeculativeProbeKey(
+            SpeculativeProbeKind::SwitchCaseFailFast,
+            caseLoc.getPointer(),
+            ParamIn,
+            CoverTypedParameters::No,
+            AllowTypedArrowFunction::Speculative);
+        if (canUseSpeculativeCache(caseLoc.getPointer())) {
+          if (failedSpeculativeProbes_.count(caseFailFastKey)) {
+            cachedCaseFailFast = true;
+          } else if (failedSpeculativeProbes_.count(casePass1Key)) {
+            caseNeedPass2 = true;
+          } else {
+            auto it = switchCaseExcludeColon_.find(casePass1Key);
+            if (it != switchCaseExcludeColon_.end()) {
+              cachedCaseExcludeColon = it->second.first;
+              cachedCaseExcludeElemIdx = it->second.second;
+              caseNeedPass2 = true;
             }
-            if (optElem && check(TokenKind::colon)) {
-              pass1ExprEndLoc = getPrevTokenEndLoc();
-              elemMessages.push_back(elemCollect.takeMessages());
-              pass1ExprList.push_back(**optElem);
-              pass1Ok = true;
-              break;
-            }
-            if (optElem && check(TokenKind::comma)) {
-              elemMessages.push_back(elemCollect.takeMessages());
-              pass1ExprList.push_back(**optElem);
-              commaPoints.push_back(
-                  {JSLexer::SavePoint{&lexer_}, elemMessages.size()});
-              continue;
-            }
-            casePass1HitParamError =
-                speculativeParamErrorCount_ != savedCaseParamErrs;
-            if (!optElem && elemCollect.hasErrors()) {
-              // Copy prefix messages + failing element messages for deeper
-              // Pass 1 error replay if comma retry and Pass 2 both fail.
-              casePass1FailLoc = tok_->getStartLoc().getPointer();
-              for (const auto &msg : elemMessages) {
-                for (const auto &entry : msg.messages)
-                  casePass1Errors.messages.push_back(entry);
-              }
-              auto tailMsgs = elemCollect.takeMessages();
-              for (auto &entry : tailMsgs.messages)
-                casePass1Errors.messages.push_back(std::move(entry));
-              casePass1Errors.lastMessageSuppressed =
-                  tailMsgs.lastMessageSuppressed;
-            }
-            break;
           }
         }
-        // If Pass 1 did not end at `:` and we saw earlier comma-separated
-        // elements, walk saved `,` positions right-to-left trying No on the
-        // element after `,`, committing only if both `:` follows (with a real
-        // expression) and parseColonAndBody() succeeds without parameter error.
-        if (!pass1Ok && !commaPoints.empty()) {
-          for (size_t i = commaPoints.size(); i-- > 0;) {
-            commaPoints[i].savePoint.restore();
-            stmtList.clear();
-            uint64_t savedTailParamErrs = arrowParamErrorCount_;
-            CollectMessagesRAII tailCollect{&sm_, /* discardMessages */ true};
-            advance(); // consume ','
-            auto optTail = parseAssignmentExpression(
-                ParamIn,
-                /* eagerly */ false,
-                AllowTypedArrowFunction::No,
-                CoverTypedParameters::No);
-            if (optTail && check(TokenKind::colon) &&
-                !isCoverOnlyExpression(*optTail)) {
-              SMLoc tailEndLoc = getPrevTokenEndLoc();
-              if (parseColonAndBody() &&
-                  arrowParamErrorCount_ == savedTailParamErrs) {
-                size_t keep = commaPoints[i].prefixCount;
-                while (elemMessages.size() > keep) {
-                  pass1ExprList.pop_back();
-                  elemMessages.pop_back();
-                }
-                elemMessages.push_back(tailCollect.takeMessages());
-                pass1ExprList.push_back(**optTail);
-                pass1ExprEndLoc = tailEndLoc;
-                casePass1Errors.messages.clear();
+        if (!caseNeedPass2) {
+          caseTriedPass1 = !cachedCaseFailFast;
+          caseSavedRecHits = recursionLimitHitCount_;
+          SMLoc pass1ExprEndLoc;
+          bool pass1Ok = false;
+          bool hitRecursionLimit = false;
+          CollectMessagesRAII::CollectedMessages recursionTailMsgs;
+          uint64_t savedCaseParamErrs = speculativeParamErrorCount_;
+          {
+            llvh::SaveAndRestore<SpeculativeColonTracker *> saveTracker(
+                speculativeColonTracker_, &caseColonTracker);
+            for (;;) {
+              const char *delimLocPtr = tok_->getStartLoc().getPointer();
+              bool elemUseNo = false;
+              if (!elemMessages.empty() && !cachedCaseFailFast &&
+                  canUseSpeculativeCache(delimLocPtr)) {
+                auto commaNoKey = makeSpeculativeProbeKey(
+                    SpeculativeProbeKind::SwitchCaseCommaNo,
+                    delimLocPtr,
+                    ParamIn,
+                    CoverTypedParameters::No,
+                    AllowTypedArrowFunction::No);
+                elemUseNo = failedSpeculativeProbes_.count(commaNoKey) != 0;
+              }
+              size_t curElemIdx = elemMessages.size();
+              size_t colonsBefore = caseColonTracker.colons.size();
+              CollectMessagesRAII elemCollect{&sm_, /* discardMessages */ true};
+              advance(); // consume 'case' or ','
+              if (elemMessages.empty())
+                pass1ExprStartLoc = tok_->getStartLoc();
+              auto optElem = parseAssignmentExpression(
+                  ParamIn,
+                  /* eagerly */ false,
+                  elemUseNo ? AllowTypedArrowFunction::No
+                            : AllowTypedArrowFunction::Speculative,
+                  CoverTypedParameters::No);
+              for (size_t c = colonsBefore; c < caseColonTracker.colons.size();
+                   ++c) {
+                caseColonElemIdx.push_back(curElemIdx);
+              }
+              if (optElem && check(TokenKind::colon)) {
+                pass1ExprEndLoc = getPrevTokenEndLoc();
+                elemMessages.push_back(elemCollect.takeMessages());
+                pass1ExprList.push_back(**optElem);
                 pass1Ok = true;
-                caseBodyParsed = true;
                 break;
               }
+              if (optElem && check(TokenKind::comma)) {
+                elemMessages.push_back(elemCollect.takeMessages());
+                pass1ExprList.push_back(**optElem);
+                commaPoints.push_back(
+                    {JSLexer::SavePoint{&lexer_},
+                     tok_->getStartLoc().getPointer(),
+                     elemMessages.size()});
+                continue;
+              }
+              if (!optElem && recursionLimitHitCount_ != caseSavedRecHits) {
+                hitRecursionLimit = true;
+                recursionTailMsgs = elemCollect.takeMessages();
+                break;
+              }
+              casePass1HitParamError =
+                  speculativeParamErrorCount_ != savedCaseParamErrs;
+              if (!optElem && elemCollect.hasErrors()) {
+                // Copy prefix messages + failing element messages for deeper
+                // Pass 1 error replay if comma retry and Pass 2 both fail.
+                casePass1FailLoc = tok_->getStartLoc().getPointer();
+                for (const auto &msg : elemMessages) {
+                  for (const auto &entry : msg.messages)
+                    casePass1Errors.messages.push_back(entry);
+                }
+                auto tailMsgs = elemCollect.takeMessages();
+                for (auto &entry : tailMsgs.messages)
+                  casePass1Errors.messages.push_back(std::move(entry));
+                casePass1Errors.lastMessageSuppressed =
+                    tailMsgs.lastMessageSuppressed;
+              }
+              break;
             }
-            stmtList.clear();
           }
-        }
-        if (pass1Ok) {
-          size_t elemCount = elemMessages.size();
-          for (auto &msgs : elemMessages)
-            CollectMessagesRAII::replayMessages(sm_, std::move(msgs));
-          if (elemCount == 1) {
-            testExpr = &pass1ExprList.front();
+          if (hitRecursionLimit) {
+            // Replay prefix + tail in exact source order after elemCollect
+            // has exited so error-limit priority is preserved.
+            for (auto &msgs : elemMessages)
+              CollectMessagesRAII::replayMessages(sm_, std::move(msgs));
+            CollectMessagesRAII::replayMessages(
+                sm_, std::move(recursionTailMsgs));
+            return None;
+          }
+          if (cachedCaseFailFast && !pass1Ok) {
+            CollectMessagesRAII::replayMessages(
+                sm_, std::move(casePass1Errors));
+            return None;
+          }
+          // If Pass 1 did not end at `:` and we saw earlier comma-separated
+          // elements, walk saved `,` positions right-to-left trying No on the
+          // element after `,`, committing only if both `:` follows (with a real
+          // expression) and parseColonAndBody() succeeds without parameter
+          // error.
+          if (!pass1Ok && !commaPoints.empty()) {
+            for (size_t i = commaPoints.size(); i-- > 0;) {
+              commaPoints[i].savePoint.restore();
+              stmtList.clear();
+              uint64_t savedTailParamErrs = arrowParamErrorCount_;
+              uint64_t savedTailRecHits = recursionLimitHitCount_;
+              bool tailHitRec = false;
+              CollectMessagesRAII::CollectedMessages tailRecMsgs;
+              {
+                CollectMessagesRAII tailCollect{
+                    &sm_, /* discardMessages */ true};
+                advance(); // consume ','
+                auto optTail = parseAssignmentExpression(
+                    ParamIn,
+                    /* eagerly */ false,
+                    AllowTypedArrowFunction::No,
+                    CoverTypedParameters::No);
+                if (optTail && check(TokenKind::colon) &&
+                    !isCoverOnlyExpression(*optTail)) {
+                  SMLoc tailEndLoc = getPrevTokenEndLoc();
+                  if (parseColonAndBody() &&
+                      arrowParamErrorCount_ == savedTailParamErrs) {
+                    size_t keep = commaPoints[i].prefixCount;
+                    while (elemMessages.size() > keep) {
+                      pass1ExprList.pop_back();
+                      elemMessages.pop_back();
+                    }
+                    elemMessages.push_back(tailCollect.takeMessages());
+                    pass1ExprList.push_back(**optTail);
+                    pass1ExprEndLoc = tailEndLoc;
+                    if (speculativeDepth_ > 1 &&
+                        recursionLimitHitCount_ == caseSavedRecHits &&
+                        canUseSpeculativeCache(commaPoints[i].commaLocPtr)) {
+                      auto commaNoKey = makeSpeculativeProbeKey(
+                          SpeculativeProbeKind::SwitchCaseCommaNo,
+                          commaPoints[i].commaLocPtr,
+                          ParamIn,
+                          CoverTypedParameters::No,
+                          AllowTypedArrowFunction::No);
+                      failedSpeculativeProbes_.insert(commaNoKey);
+                    }
+                    casePass1Errors.messages.clear();
+                    pass1Ok = true;
+                    caseBodyParsed = true;
+                    break;
+                  }
+                }
+                if (recursionLimitHitCount_ != savedTailRecHits) {
+                  tailHitRec = true;
+                  tailRecMsgs = tailCollect.takeMessages();
+                }
+              }
+              if (tailHitRec) {
+                size_t keep = commaPoints[i].prefixCount;
+                for (size_t k = 0; k < keep; ++k)
+                  CollectMessagesRAII::replayMessages(
+                      sm_, std::move(elemMessages[k]));
+                CollectMessagesRAII::replayMessages(
+                    sm_, std::move(tailRecMsgs));
+                return None;
+              }
+              stmtList.clear();
+            }
+          }
+          if (pass1Ok) {
+            size_t elemCount = elemMessages.size();
+            for (auto &msgs : elemMessages)
+              CollectMessagesRAII::replayMessages(sm_, std::move(msgs));
+            if (elemCount == 1) {
+              testExpr = &pass1ExprList.front();
+            } else {
+              testExpr = setLocation(
+                  pass1ExprStartLoc,
+                  pass1ExprEndLoc,
+                  new (context_)
+                      ESTree::SequenceExpressionNode(std::move(pass1ExprList)));
+            }
           } else {
-            testExpr = setLocation(
-                pass1ExprStartLoc,
-                pass1ExprEndLoc,
-                new (context_)
-                    ESTree::SequenceExpressionNode(std::move(pass1ExprList)));
+            caseSavePoint->restore();
+            caseNeedPass2 = true;
           }
-        } else {
-          caseSavePoint->restore();
-          caseNeedPass2 = true;
         }
       } else
 #endif
@@ -2522,165 +2634,246 @@ Optional<ESTree::SwitchStatementNode *> JSParserImpl::parseSwitchStatement(
         }
         return parseColonAndBody();
       };
-      bool canTryCaseExclude =
-          (casePass1Errors.messages.empty() || casePass1HitParamError ||
-           caseColonTracker.sawAsyncColon) &&
-          !noTypedArrowAtColon_ && !caseColonTracker.colons.empty();
-      CollectMessagesRAII::CollectedMessages pass2Errors;
-      const char *pass2FailLoc = nullptr;
-      bool pass2Failed = false;
-      bool pass2Provisional = false;
-      {
-        // Wrap BOTH Pass 2 test parsing and parseColonAndBody in one collector
-        // so non-fatal test errors are never emitted twice if Pass 1's deeper
-        // diagnostic or candidate exclusion wins.
-        uint64_t savedPass2ParamErrs = arrowParamErrorCount_;
-        CollectMessagesRAII pass2Collect{&sm_, /* discardMessages */ true};
-        if (!parseCaseExprList(AllowTypedArrowFunction::No)) {
-          pass2Failed = true;
-          pass2FailLoc = tok_->getStartLoc().getPointer();
-          pass2Errors = pass2Collect.takeMessages();
-        } else {
-          bool pass2HitParamErr = arrowParamErrorCount_ != savedPass2ParamErrs;
-          bool pass2CoverOnly = isCoverOnlyExpression(testExpr);
-          if ((pass2HitParamErr || pass2CoverOnly) && canTryCaseExclude) {
-            pass2Provisional = true;
+      if (cachedCaseExcludeColon != nullptr) {
+        llvh::SaveAndRestore<SpeculativeColonTracker *> isolateTracker(
+            speculativeColonTracker_, nullptr);
+        if (!parseCaseExprList(
+                AllowTypedArrowFunction::Speculative,
+                cachedCaseExcludeColon,
+                cachedCaseExcludeElemIdx))
+          return None;
+      } else {
+        bool canTryCaseExclude =
+            (casePass1Errors.messages.empty() || casePass1HitParamError ||
+             caseColonTracker.sawAsyncColon) &&
+            !noTypedArrowAtColon_ && !caseColonTracker.colons.empty();
+        CollectMessagesRAII::CollectedMessages pass2Errors;
+        const char *pass2FailLoc = nullptr;
+        bool pass2Failed = false;
+        bool pass2Provisional = false;
+        uint64_t savedPass2RecHits = recursionLimitHitCount_;
+        {
+          // Wrap BOTH Pass 2 test parsing and parseColonAndBody in one
+          // collector so non-fatal test errors are never emitted twice if Pass
+          // 1's deeper diagnostic or candidate exclusion wins.
+          uint64_t savedPass2ParamErrs = arrowParamErrorCount_;
+          CollectMessagesRAII pass2Collect{&sm_, /* discardMessages */ true};
+          if (!parseCaseExprList(AllowTypedArrowFunction::No)) {
+            if (recursionLimitHitCount_ != savedPass2RecHits) {
+              pass2Collect.setDiscardMessages(false);
+              return None;
+            }
+            pass2Failed = true;
             pass2FailLoc = tok_->getStartLoc().getPointer();
             pass2Errors = pass2Collect.takeMessages();
           } else {
-            pass2Collect.setDiscardMessages(false);
+            bool pass2HitParamErr =
+                arrowParamErrorCount_ != savedPass2ParamErrs;
+            bool pass2CoverOnly = isCoverOnlyExpression(testExpr);
+            if ((pass2HitParamErr || pass2CoverOnly) && canTryCaseExclude) {
+              pass2Provisional = true;
+              pass2FailLoc = tok_->getStartLoc().getPointer();
+              pass2Errors = pass2Collect.takeMessages();
+            } else {
+              pass2Collect.setDiscardMessages(false);
+              if (caseTriedPass1 && speculativeDepth_ > 1 &&
+                  recursionLimitHitCount_ == caseSavedRecHits &&
+                  canUseSpeculativeCache(caseLoc.getPointer())) {
+                failedSpeculativeProbes_.insert(casePass1Key);
+              }
+            }
           }
         }
-      }
-      if (pass2Failed || pass2Provisional) {
-        bool excludeSucceeded = false;
-        const char *winningSuffixColon = nullptr;
-        size_t winningSuffixElemIdx = 0;
-        CollectMessagesRAII::CollectedMessages bestFailErrors;
-        const char *bestFailLoc = nullptr;
-        size_t bestFailPrefixCount = 0;
-        if (canTryCaseExclude) {
-          // Both Pass 1 (Speculative) and Pass 2 (No) failed (or Pass 2 had a
-          // provisional parameter/cover-only issue). Walk candidate `:`
-          // positions right-to-left. For colons inside later comma elements,
-          // probe only the suffix starting at that comma (keeping wide comma
-          // lists O(N)) and, once a winning suffix candidate is found, replay
-          // only that single winner from `caseSavePoint` so stored comments,
-          // stored tokens, and prefix diagnostics stay exact.
-          llvh::SaveAndRestore<SpeculativeColonTracker *> isolateTracker(
-              speculativeColonTracker_, nullptr);
-          for (size_t i = caseColonTracker.colons.size(); i-- > 0;) {
-            size_t elemIdx = caseColonElemIdx[i];
-            testExpr = nullptr;
-            stmtList.clear();
-            uint64_t savedExclParamErrs = arrowParamErrorCount_;
-            CollectMessagesRAII excludeCollect{
-                &sm_, /* discardMessages */ true};
-            if (elemIdx > 0 && elemIdx <= commaPoints.size()) {
-              if (lexer_.getStoreComments() || lexer_.getStoreTokens())
-                caseSavePoint->restore();
-              commaPoints[elemIdx - 1].savePoint.restore();
-              bool tailOk = true;
-              bool tailCoverOnly = false;
+        if (pass2Failed || pass2Provisional) {
+          bool excludeSucceeded = false;
+          const char *winningSuffixColon = nullptr;
+          size_t winningSuffixElemIdx = 0;
+          CollectMessagesRAII::CollectedMessages bestFailErrors;
+          const char *bestFailLoc = nullptr;
+          const char *bestFailColon = nullptr;
+          size_t bestFailElemIdx = 0;
+          size_t bestFailPrefixCount = 0;
+          if (canTryCaseExclude) {
+            // Both Pass 1 (Speculative) and Pass 2 (No) failed (or Pass 2 had a
+            // provisional parameter/cover-only issue). Walk candidate `:`
+            // positions right-to-left. For colons inside later comma elements,
+            // probe only the suffix starting at that comma (keeping wide comma
+            // lists O(N)) and, once a winning suffix candidate is found, replay
+            // only that single winner from `caseSavePoint` so stored comments,
+            // stored tokens, and prefix diagnostics stay exact.
+            llvh::SaveAndRestore<SpeculativeColonTracker *> isolateTracker(
+                speculativeColonTracker_, nullptr);
+            for (size_t i = caseColonTracker.colons.size(); i-- > 0;) {
+              size_t elemIdx = caseColonElemIdx[i];
+              testExpr = nullptr;
+              stmtList.clear();
+              uint64_t savedExclParamErrs = arrowParamErrorCount_;
+              uint64_t savedExclRecHits = recursionLimitHitCount_;
+              bool exclHitRec = false;
+              size_t exclRecPrefixCount = 0;
+              CollectMessagesRAII::CollectedMessages exclRecMsgs;
               {
-                llvh::SaveAndRestore<const char *> saveNoColon(
-                    noTypedArrowAtColon_, caseColonTracker.colons[i]);
-                advance(); // consume ','
-                for (;;) {
-                  auto optElem = parseAssignmentExpression(
-                      ParamIn,
-                      /* eagerly */ false,
-                      AllowTypedArrowFunction::Speculative,
-                      CoverTypedParameters::No);
-                  if (!optElem) {
-                    tailOk = false;
+                CollectMessagesRAII excludeCollect{
+                    &sm_, /* discardMessages */ true};
+                if (elemIdx > 0 && elemIdx <= commaPoints.size()) {
+                  if (lexer_.getStoreComments() || lexer_.getStoreTokens())
+                    caseSavePoint->restore();
+                  commaPoints[elemIdx - 1].savePoint.restore();
+                  bool tailOk = true;
+                  bool tailCoverOnly = false;
+                  {
+                    llvh::SaveAndRestore<const char *> saveNoColon(
+                        noTypedArrowAtColon_, caseColonTracker.colons[i]);
+                    advance(); // consume ','
+                    for (;;) {
+                      auto optElem = parseAssignmentExpression(
+                          ParamIn,
+                          /* eagerly */ false,
+                          AllowTypedArrowFunction::Speculative,
+                          CoverTypedParameters::No);
+                      if (!optElem) {
+                        tailOk = false;
+                        break;
+                      }
+                      if (isCoverOnlyExpression(*optElem))
+                        tailCoverOnly = true;
+                      if (!check(TokenKind::comma))
+                        break;
+                      advance();
+                    }
+                    if (tailOk)
+                      tailOk = parseColonAndBody();
+                  }
+                  if (tailOk && !tailCoverOnly &&
+                      (pass2Failed ||
+                       arrowParamErrorCount_ == savedExclParamErrs)) {
+                    winningSuffixColon = caseColonTracker.colons[i];
+                    winningSuffixElemIdx = elemIdx;
+                    excludeSucceeded = true;
                     break;
                   }
-                  if (isCoverOnlyExpression(*optElem))
-                    tailCoverOnly = true;
-                  if (!check(TokenKind::comma))
+                  if (recursionLimitHitCount_ != savedExclRecHits) {
+                    exclHitRec = true;
+                    exclRecPrefixCount = commaPoints[elemIdx - 1].prefixCount;
+                    exclRecMsgs = excludeCollect.takeMessages();
+                  } else if (excludeCollect.hasErrors()) {
+                    const char *failLoc = tok_->getStartLoc().getPointer();
+                    if (!bestFailLoc || failLoc > bestFailLoc) {
+                      bestFailLoc = failLoc;
+                      bestFailColon = caseColonTracker.colons[i];
+                      bestFailElemIdx = elemIdx;
+                      bestFailPrefixCount =
+                          commaPoints[elemIdx - 1].prefixCount;
+                      bestFailErrors = excludeCollect.takeMessages();
+                    }
+                  }
+                } else {
+                  caseSavePoint->restore();
+                  bool exclParsed = parseCaseExprList(
+                      AllowTypedArrowFunction::Speculative,
+                      caseColonTracker.colons[i],
+                      0);
+                  if (exclParsed && !isCoverOnlyExpression(testExpr) &&
+                      (pass2Failed ||
+                       arrowParamErrorCount_ == savedExclParamErrs)) {
+                    excludeCollect.setDiscardMessages(false);
+                    if (caseTriedPass1 && speculativeDepth_ > 1 &&
+                        recursionLimitHitCount_ == caseSavedRecHits &&
+                        canUseSpeculativeCache(caseLoc.getPointer())) {
+                      switchCaseExcludeColon_[casePass1Key] = {
+                          caseColonTracker.colons[i], 0};
+                    }
+                    excludeSucceeded = true;
                     break;
-                  advance();
-                }
-                if (tailOk)
-                  tailOk = parseColonAndBody();
-              }
-              if (tailOk && !tailCoverOnly &&
-                  (pass2Failed ||
-                   arrowParamErrorCount_ == savedExclParamErrs)) {
-                winningSuffixColon = caseColonTracker.colons[i];
-                winningSuffixElemIdx = elemIdx;
-                excludeSucceeded = true;
-                break;
-              }
-              if (excludeCollect.hasErrors()) {
-                const char *failLoc = tok_->getStartLoc().getPointer();
-                if (!bestFailLoc || failLoc > bestFailLoc) {
-                  bestFailLoc = failLoc;
-                  bestFailPrefixCount = commaPoints[elemIdx - 1].prefixCount;
-                  bestFailErrors = excludeCollect.takeMessages();
+                  }
+                  if (recursionLimitHitCount_ != savedExclRecHits) {
+                    exclHitRec = true;
+                    exclRecMsgs = excludeCollect.takeMessages();
+                  } else if (excludeCollect.hasErrors()) {
+                    const char *failLoc = tok_->getStartLoc().getPointer();
+                    if (!bestFailLoc || failLoc > bestFailLoc) {
+                      bestFailLoc = failLoc;
+                      bestFailColon = caseColonTracker.colons[i];
+                      bestFailElemIdx = 0;
+                      bestFailPrefixCount = 0;
+                      bestFailErrors = excludeCollect.takeMessages();
+                    }
+                  }
                 }
               }
-            } else {
+              if (exclHitRec) {
+                for (size_t k = 0; k < exclRecPrefixCount; ++k)
+                  CollectMessagesRAII::replayMessages(
+                      sm_, std::move(elemMessages[k]));
+                CollectMessagesRAII::replayMessages(
+                    sm_, std::move(exclRecMsgs));
+                return None;
+              }
+            }
+            if (winningSuffixColon != nullptr) {
               caseSavePoint->restore();
-              bool exclParsed = parseCaseExprList(
-                  AllowTypedArrowFunction::Speculative,
-                  caseColonTracker.colons[i],
-                  0);
-              if (exclParsed && !isCoverOnlyExpression(testExpr) &&
-                  (pass2Failed ||
-                   arrowParamErrorCount_ == savedExclParamErrs)) {
-                excludeCollect.setDiscardMessages(false);
-                excludeSucceeded = true;
-                break;
+              testExpr = nullptr;
+              stmtList.clear();
+              if (!parseCaseExprList(
+                      AllowTypedArrowFunction::Speculative,
+                      winningSuffixColon,
+                      winningSuffixElemIdx))
+                return None;
+              if (caseTriedPass1 && speculativeDepth_ > 1 &&
+                  recursionLimitHitCount_ == caseSavedRecHits &&
+                  canUseSpeculativeCache(caseLoc.getPointer())) {
+                switchCaseExcludeColon_[casePass1Key] = {
+                    winningSuffixColon, winningSuffixElemIdx};
               }
-              if (excludeCollect.hasErrors()) {
-                const char *failLoc = tok_->getStartLoc().getPointer();
-                if (!bestFailLoc || failLoc > bestFailLoc) {
-                  bestFailLoc = failLoc;
-                  bestFailPrefixCount = 0;
-                  bestFailErrors = excludeCollect.takeMessages();
+            }
+          }
+          if (!excludeSucceeded) {
+            if (pass2Provisional) {
+              if (caseTriedPass1 && speculativeDepth_ > 1 &&
+                  recursionLimitHitCount_ == caseSavedRecHits &&
+                  canUseSpeculativeCache(caseLoc.getPointer())) {
+                failedSpeculativeProbes_.insert(casePass1Key);
+              }
+              caseSavePoint->restore();
+              testExpr = nullptr;
+              stmtList.clear();
+              if (!parseCaseExprList(AllowTypedArrowFunction::No))
+                return None;
+            } else {
+              const char *winLoc = pass2FailLoc;
+              CollectMessagesRAII::CollectedMessages *winErrors = &pass2Errors;
+              size_t winPrefixCount = 0;
+              enum { WinPass2, WinPass1, WinExcl } winner = WinPass2;
+              if (!casePass1Errors.messages.empty() && casePass1FailLoc &&
+                  (!winLoc || casePass1FailLoc > winLoc)) {
+                winLoc = casePass1FailLoc;
+                winErrors = &casePass1Errors;
+                winner = WinPass1;
+              }
+              if (!bestFailErrors.messages.empty() && bestFailLoc &&
+                  (!winLoc || bestFailLoc > winLoc)) {
+                winErrors = &bestFailErrors;
+                winPrefixCount = bestFailPrefixCount;
+                winner = WinExcl;
+              }
+              if (caseTriedPass1 && speculativeDepth_ > 1 &&
+                  recursionLimitHitCount_ == caseSavedRecHits &&
+                  canUseSpeculativeCache(caseLoc.getPointer())) {
+                if (winner == WinPass2) {
+                  failedSpeculativeProbes_.insert(casePass1Key);
+                } else if (winner == WinPass1) {
+                  failedSpeculativeProbes_.insert(caseFailFastKey);
+                } else if (bestFailColon != nullptr) {
+                  switchCaseExcludeColon_[casePass1Key] = {
+                      bestFailColon, bestFailElemIdx};
                 }
               }
-            }
-          }
-          if (winningSuffixColon != nullptr) {
-            caseSavePoint->restore();
-            testExpr = nullptr;
-            stmtList.clear();
-            if (!parseCaseExprList(
-                    AllowTypedArrowFunction::Speculative,
-                    winningSuffixColon,
-                    winningSuffixElemIdx))
+              for (size_t k = 0; k < winPrefixCount; ++k)
+                CollectMessagesRAII::replayMessages(
+                    sm_, std::move(elemMessages[k]));
+              CollectMessagesRAII::replayMessages(sm_, std::move(*winErrors));
               return None;
-          }
-        }
-        if (!excludeSucceeded) {
-          if (pass2Provisional) {
-            caseSavePoint->restore();
-            testExpr = nullptr;
-            stmtList.clear();
-            if (!parseCaseExprList(AllowTypedArrowFunction::No))
-              return None;
-          } else {
-            const char *winLoc = pass2FailLoc;
-            CollectMessagesRAII::CollectedMessages *winErrors = &pass2Errors;
-            size_t winPrefixCount = 0;
-            if (!casePass1Errors.messages.empty() && casePass1FailLoc &&
-                (!winLoc || casePass1FailLoc > winLoc)) {
-              winLoc = casePass1FailLoc;
-              winErrors = &casePass1Errors;
             }
-            if (!bestFailErrors.messages.empty() && bestFailLoc &&
-                (!winLoc || bestFailLoc > winLoc)) {
-              winErrors = &bestFailErrors;
-              winPrefixCount = bestFailPrefixCount;
-            }
-            for (size_t k = 0; k < winPrefixCount; ++k)
-              CollectMessagesRAII::replayMessages(
-                  sm_, std::move(elemMessages[k]));
-            CollectMessagesRAII::replayMessages(sm_, std::move(*winErrors));
-            return None;
           }
         }
       }
@@ -4952,12 +5145,56 @@ Optional<ESTree::Node *> JSParserImpl::parseConditionalExpression(
   const char *pass1FailLoc = nullptr;
   bool pass1HitParamError = false;
   SpeculativeColonTracker pass1Tracker{};
+  SpeculativeScope specScope{this, context_.getParseTypes()};
+  bool triedPass1 = false;
+  const char *questionLocPtr = questionRange.Start.getPointer();
+  std::pair<const char *, unsigned> usePass2Key{nullptr, 0};
+  std::pair<const char *, unsigned> useAsyncKey{nullptr, 0};
+  std::pair<const char *, unsigned> condFailFastKey{nullptr, 0};
+  uint64_t savedRecHits = recursionLimitHitCount_;
+  bool cachedUsePass2 = false;
+  bool cachedUseAsync = false;
+  bool cachedFailFast = false;
+  const char *cachedExcludeColon = nullptr;
   llvh::Optional<JSLexer::SavePoint> questionSavePoint;
   bool allowConditionalSpeculative =
       allowTypedArrowFunction != AllowTypedArrowFunction::No &&
       allowTypedArrowFunction != AllowTypedArrowFunction::AsyncOnly;
+  if (context_.getParseTypes() && allowConditionalSpeculative &&
+      canUseSpeculativeCache(questionLocPtr)) {
+    usePass2Key = makeSpeculativeProbeKey(
+        SpeculativeProbeKind::ConditionalUsePass2,
+        questionLocPtr,
+        param,
+        coverTypedParameters,
+        allowTypedArrowFunction);
+    useAsyncKey = makeSpeculativeProbeKey(
+        SpeculativeProbeKind::ConditionalUseAsyncOnly,
+        questionLocPtr,
+        param,
+        coverTypedParameters,
+        allowTypedArrowFunction);
+    condFailFastKey = makeSpeculativeProbeKey(
+        SpeculativeProbeKind::ConditionalFailFast,
+        questionLocPtr,
+        param,
+        coverTypedParameters,
+        allowTypedArrowFunction);
+    cachedFailFast = failedSpeculativeProbes_.count(condFailFastKey) != 0;
+    cachedUsePass2 =
+        !cachedFailFast && failedSpeculativeProbes_.count(usePass2Key) != 0;
+    cachedUseAsync = !cachedFailFast && !cachedUsePass2 &&
+        failedSpeculativeProbes_.count(useAsyncKey) != 0;
+    if (!cachedFailFast && !cachedUsePass2 && !cachedUseAsync) {
+      auto it = conditionalExcludeColon_.find(usePass2Key);
+      if (it != conditionalExcludeColon_.end())
+        cachedExcludeColon = it->second;
+    }
+  }
+  bool skipPass1FromCache =
+      cachedUsePass2 || cachedUseAsync || cachedExcludeColon != nullptr;
   if (context_.getParseTypes() &&
-      (allowConditionalSpeculative ||
+      ((allowConditionalSpeculative && !skipPass1FromCache) ||
        coverTypedParameters == CoverTypedParameters::Yes)) {
     // Save here to save the question mark (we can only save on punctuators).
     // Check recursion before creating the discarding collector so a
@@ -5002,8 +5239,12 @@ Optional<ESTree::Node *> JSParserImpl::parseConditionalExpression(
 
     // Now we're in the real backtracking stage.
     // Skip Pass 1 if an enclosing conditional or switch `case` is already
-    // retrying with AllowTypedArrowFunction::No or AsyncOnly.
-    if (allowConditionalSpeculative) {
+    // retrying with AllowTypedArrowFunction::No or AsyncOnly, or if this
+    // location's outcome was already memoized during the active speculative
+    // parse.
+    if (allowConditionalSpeculative && !skipPass1FromCache) {
+      triedPass1 = !cachedFailFast;
+      savedRecHits = recursionLimitHitCount_;
       uint64_t savedParamErrs = speculativeParamErrorCount_;
       Optional<ESTree::Node *> optConsequent;
       {
@@ -5023,6 +5264,11 @@ Optional<ESTree::Node *> JSParserImpl::parseConditionalExpression(
         // can exclude the colon that shifted the enclosing boundary.
         appendSpeculativeColons(speculativeColonTracker_, pass1Tracker);
       } else {
+        if ((!optConsequent && recursionLimitHitCount_ != savedRecHits) ||
+            cachedFailFast) {
+          collect.setDiscardMessages(false);
+          return None;
+        }
         pass1HitParamError = speculativeParamErrorCount_ != savedParamErrs;
         if (!optConsequent && collect.hasErrors()) {
           pass1Errors = collect.takeMessages();
@@ -5042,11 +5288,45 @@ Optional<ESTree::Node *> JSParserImpl::parseConditionalExpression(
   // parseConditionalExpression.
   CHECK_RECURSION;
 
-  // Only try AsyncOnly, Pass 2 (No), and rightmost-colon exclusion when Pass 1
+  // Only try AsyncOnly, Pass 2 (No), and candidate-colon exclusion when Pass 1
   // did not already succeed.
 #if HERMES_PARSE_FLOW || HERMES_PARSE_TS
-  if (!consequent && context_.getParseTypes() && allowConditionalSpeculative &&
-      questionSavePoint.hasValue()) {
+  if (!consequent && context_.getParseTypes() && cachedUseAsync) {
+    advance(); // consume '?'
+    auto optAsync = parseAssignmentExpression(
+        ParamIn,
+        /* eagerly */ false,
+        AllowTypedArrowFunction::AsyncOnly,
+        CoverTypedParameters::No);
+    if (!optAsync)
+      return None;
+    consequent = *optAsync;
+    if (!parseColonAndAlternate())
+      return None;
+  } else if (
+      !consequent && context_.getParseTypes() &&
+      cachedExcludeColon != nullptr) {
+    llvh::SaveAndRestore<SpeculativeColonTracker *> isolateTracker(
+        speculativeColonTracker_, nullptr);
+    advance(); // consume '?'
+    Optional<ESTree::Node *> optExcl;
+    {
+      llvh::SaveAndRestore<const char *> saveNoColon(
+          noTypedArrowAtColon_, cachedExcludeColon);
+      optExcl = parseAssignmentExpression(
+          ParamIn,
+          /* eagerly */ false,
+          AllowTypedArrowFunction::Speculative,
+          CoverTypedParameters::No);
+    }
+    if (!optExcl)
+      return None;
+    consequent = *optExcl;
+    if (!parseColonAndAlternate())
+      return None;
+  } else if (
+      !consequent && context_.getParseTypes() && !cachedUsePass2 &&
+      allowConditionalSpeculative && questionSavePoint.hasValue()) {
     bool canTryAlternative = pass1Errors.messages.empty() ||
         pass1HitParamError || pass1Tracker.sawAsyncColon;
     // When Pass 1's first speculative return-type `:` belonged to a Flow async
@@ -5058,6 +5338,7 @@ Optional<ESTree::Node *> JSParserImpl::parseConditionalExpression(
     bool asyncMatched = false;
     if (canTryAlternative && pass1Tracker.seenAny &&
         pass1Tracker.firstWasAsync) {
+      uint64_t savedAsyncRecHits = recursionLimitHitCount_;
       CollectMessagesRAII asyncCollect{&sm_, /* discardMessages */ true};
       advance(); // consume '?'
       auto optAsync = parseAssignmentExpression(
@@ -5070,10 +5351,19 @@ Optional<ESTree::Node *> JSParserImpl::parseConditionalExpression(
         consequent = *optAsync;
         if (parseColonAndAlternate()) {
           asyncCollect.setDiscardMessages(false);
+          if (triedPass1 && speculativeDepth_ > 1 &&
+              recursionLimitHitCount_ == savedRecHits &&
+              canUseSpeculativeCache(questionLocPtr)) {
+            failedSpeculativeProbes_.insert(useAsyncKey);
+          }
           asyncMatched = true;
         }
       }
       if (!asyncMatched) {
+        if (recursionLimitHitCount_ != savedAsyncRecHits) {
+          asyncCollect.setDiscardMessages(false);
+          return None;
+        }
         consequent = nullptr;
         alternate = nullptr;
         questionSavePoint->restore();
@@ -5084,6 +5374,7 @@ Optional<ESTree::Node *> JSParserImpl::parseConditionalExpression(
       const char *pass2FailLoc = nullptr;
       bool pass2Failed = false;
       bool pass2Provisional = false;
+      uint64_t savedPass2RecHits = recursionLimitHitCount_;
       {
         uint64_t savedPass2ParamErrs = arrowParamErrorCount_;
         CollectMessagesRAII pass2Collect{&sm_, /* discardMessages */ true};
@@ -5101,11 +5392,20 @@ Optional<ESTree::Node *> JSParserImpl::parseConditionalExpression(
             pass2Failed = true;
           }
         }
+        if (pass2Failed && recursionLimitHitCount_ != savedPass2RecHits) {
+          pass2Collect.setDiscardMessages(false);
+          return None;
+        }
         bool pass2HitParamErr = arrowParamErrorCount_ != savedPass2ParamErrs;
         bool pass2CoverOnly = !pass2Failed && isCoverOnlyExpression(consequent);
         if (!pass2Failed &&
             !((pass2HitParamErr && pass1HitParamError) || pass2CoverOnly)) {
           pass2Collect.setDiscardMessages(false);
+          if (triedPass1 && speculativeDepth_ > 1 &&
+              recursionLimitHitCount_ == savedRecHits &&
+              canUseSpeculativeCache(questionLocPtr)) {
+            failedSpeculativeProbes_.insert(usePass2Key);
+          }
         } else {
           pass2Provisional =
               !pass2Failed && (pass2HitParamErr || pass2CoverOnly);
@@ -5118,6 +5418,7 @@ Optional<ESTree::Node *> JSParserImpl::parseConditionalExpression(
         bool excludeSucceeded = false;
         CollectMessagesRAII::CollectedMessages bestFailErrors;
         const char *bestFailLoc = nullptr;
+        const char *bestFailColon = nullptr;
         if (canTryAlternative && !noTypedArrowAtColon_ &&
             !pass1Tracker.colons.empty()) {
           // Both Pass 1 (Speculative) and Pass 2 (No) failed (or Pass 2 had a
@@ -5131,6 +5432,7 @@ Optional<ESTree::Node *> JSParserImpl::parseConditionalExpression(
             consequent = nullptr;
             alternate = nullptr;
             uint64_t savedExclParamErrs = arrowParamErrorCount_;
+            uint64_t savedExclRecHits = recursionLimitHitCount_;
             CollectMessagesRAII excludeCollect{
                 &sm_, /* discardMessages */ true};
             advance(); // consume '?'
@@ -5151,14 +5453,25 @@ Optional<ESTree::Node *> JSParserImpl::parseConditionalExpression(
                   (pass2Failed ||
                    arrowParamErrorCount_ == savedExclParamErrs)) {
                 excludeCollect.setDiscardMessages(false);
+                if (triedPass1 && speculativeDepth_ > 1 &&
+                    recursionLimitHitCount_ == savedRecHits &&
+                    canUseSpeculativeCache(questionLocPtr)) {
+                  conditionalExcludeColon_[usePass2Key] =
+                      pass1Tracker.colons[i];
+                }
                 excludeSucceeded = true;
                 break;
               }
+            }
+            if (recursionLimitHitCount_ != savedExclRecHits) {
+              excludeCollect.setDiscardMessages(false);
+              return None;
             }
             if (excludeCollect.hasErrors()) {
               const char *failLoc = tok_->getStartLoc().getPointer();
               if (!bestFailLoc || failLoc > bestFailLoc) {
                 bestFailLoc = failLoc;
+                bestFailColon = pass1Tracker.colons[i];
                 bestFailErrors = excludeCollect.takeMessages();
               }
             }
@@ -5166,6 +5479,11 @@ Optional<ESTree::Node *> JSParserImpl::parseConditionalExpression(
         }
         if (!excludeSucceeded) {
           if (pass2Provisional) {
+            if (triedPass1 && speculativeDepth_ > 1 &&
+                recursionLimitHitCount_ == savedRecHits &&
+                canUseSpeculativeCache(questionLocPtr)) {
+              failedSpeculativeProbes_.insert(usePass2Key);
+            }
             questionSavePoint->restore();
             consequent = nullptr;
             alternate = nullptr;
@@ -5183,14 +5501,28 @@ Optional<ESTree::Node *> JSParserImpl::parseConditionalExpression(
           } else {
             const char *winLoc = pass2FailLoc;
             CollectMessagesRAII::CollectedMessages *winErrors = &pass2Errors;
+            enum { WinPass2, WinPass1, WinExcl } winner = WinPass2;
             if (!pass1Errors.messages.empty() && pass1FailLoc &&
                 (!winLoc || pass1FailLoc > winLoc)) {
               winLoc = pass1FailLoc;
               winErrors = &pass1Errors;
+              winner = WinPass1;
             }
             if (!bestFailErrors.messages.empty() && bestFailLoc &&
                 (!winLoc || bestFailLoc > winLoc)) {
               winErrors = &bestFailErrors;
+              winner = WinExcl;
+            }
+            if (triedPass1 && speculativeDepth_ > 1 &&
+                recursionLimitHitCount_ == savedRecHits &&
+                canUseSpeculativeCache(questionLocPtr)) {
+              if (winner == WinPass2) {
+                failedSpeculativeProbes_.insert(usePass2Key);
+              } else if (winner == WinPass1) {
+                failedSpeculativeProbes_.insert(condFailFastKey);
+              } else if (bestFailColon != nullptr) {
+                conditionalExcludeColon_[usePass2Key] = bestFailColon;
+              }
             }
             CollectMessagesRAII::replayMessages(sm_, std::move(*winErrors));
             return None;
@@ -6808,6 +7140,7 @@ Optional<ESTree::Node *> JSParserImpl::tryParseTypedAsyncArrowFunction(
   {
     // Construct the collector before advancing past 'async' so a lexer error on
     // the next token is not emitted twice if the probe rolls back.
+    uint64_t headerSavedRecHits = recursionLimitHitCount_;
     CollectMessagesRAII collect{&sm_, /* discardMessages */ true};
     start = advance().Start;
     if (check(TokenKind::less)) {
@@ -6828,6 +7161,11 @@ Optional<ESTree::Node *> JSParserImpl::tryParseTypedAsyncArrowFunction(
     auto optLeftExpr =
         parseConditionalExpression(param, CoverTypedParameters::Yes);
     if (!optLeftExpr) {
+      if (recursionLimitHitCount_ != headerSavedRecHits) {
+        collect.setDiscardMessages(false);
+        matched = true;
+        return None;
+      }
       savePoint.restore();
       return None;
     }
@@ -6949,23 +7287,48 @@ Optional<ESTree::Node *> JSParserImpl::parseAssignmentExpression(
 
     SMLoc startLoc = tok_->getStartLoc();
     bool forceAsync = false;
+#if HERMES_PARSE_FLOW
+    // Keep the speculative cache alive across both the async-arrow header probe
+    // and the fallback CallExpression parse when `async(...)` is not an arrow,
+    // avoiding exponential reparsing on nested `async(async(...))`.
+    bool mayProbeAsyncArrow = false;
+#endif
     if (checkUnescaped(asyncIdent_)) {
       OptValue<TokenKind> optNext = lexer_.lookahead1(TokenKind::identifier);
       if (optNext.hasValue() && *optNext == TokenKind::identifier) {
         forceAsync = true;
       }
 #if HERMES_PARSE_FLOW
-      if (context_.getParseFlow() && optNext.hasValue() &&
-          (*optNext == TokenKind::less || *optNext == TokenKind::l_paren)) {
+      mayProbeAsyncArrow = context_.getParseFlow() && optNext.hasValue() &&
+          (*optNext == TokenKind::less || *optNext == TokenKind::l_paren);
+#endif
+    }
+#if HERMES_PARSE_FLOW
+    SpeculativeScope asyncSpecScope{this, mayProbeAsyncArrow};
+    if (mayProbeAsyncArrow) {
+      auto asyncProbeKey = makeSpeculativeProbeKey(
+          SpeculativeProbeKind::AsyncArrowHeader,
+          startLoc.getPointer(),
+          param,
+          CoverTypedParameters::Yes,
+          allowTypedArrowFunction);
+      if (!(canUseSpeculativeCache(startLoc.getPointer()) &&
+            failedSpeculativeProbes_.count(asyncProbeKey))) {
+        uint64_t asyncSavedRecHits = recursionLimitHitCount_;
         bool matched = false;
         auto optAsyncArrow = tryParseTypedAsyncArrowFunction(
             param, forceEagerly, allowTypedArrowFunction, matched);
         if (matched) {
           return optAsyncArrow;
         }
+        if (speculativeDepth_ > 1 &&
+            recursionLimitHitCount_ == asyncSavedRecHits &&
+            canUseSpeculativeCache(startLoc.getPointer())) {
+          failedSpeculativeProbes_.insert(asyncProbeKey);
+        }
       }
-#endif
     }
+#endif
 
 #if HERMES_PARSE_FLOW
     if (context_.getParseFlow() && allowGenericArrow && !typeParams &&
