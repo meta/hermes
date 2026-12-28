@@ -12,6 +12,7 @@
 
 #include "hermes/VM/Callable.h"
 #include "hermes/VM/HandleRootOwner.h"
+#include "hermes/VM/JSObject.h"
 #include "hermes/VM/StringPrimitive.h"
 
 #include <cstddef>
@@ -142,6 +143,18 @@ napi_status createNapiNativeFunction(
     hermes::vm::SymbolID name,
     unsigned paramCount,
     hermes::vm::PseudoHandle<hermes::vm::NativeFunction> &out);
+
+/// Helper: define the own property \p name of \p obj, a string or a symbol, as
+/// JSObject::defineOwnProperty does. The name can also be an array index. Used
+/// by napi_define_properties and napi_define_class. Defined in
+/// hermes_napi_object.cpp.
+/// \return an exception if the definition fails.
+hermes::vm::CallResult<bool> defineOwnNamedOrIndexed(
+    hermes::vm::Handle<hermes::vm::JSObject> obj,
+    hermes::vm::Runtime &runtime,
+    hermes::vm::SymbolID name,
+    hermes::vm::DefinePropertyFlags dpFlags,
+    hermes::vm::Handle<> valueOrAccessor);
 
 /// Check if a HermesValue is a NAPI external (DecoratedObject, not
 /// HostObject). Defined in hermes_napi_external.cpp.

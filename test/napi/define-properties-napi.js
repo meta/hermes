@@ -11,8 +11,8 @@
 // RUN: sed 's|ADDON_PATH|%napi_addon_dir/napi_define_properties_addon.node|' %s > %t.js && %hermes -Xhermes-internal-test-methods %t.js | %FileCheck --match-full-lines %s
 
 // napi_define_properties() with a name that is an array index, on an array and
-// on an arguments object, which hold it as an element, and on other objects with
-// elements.
+// on an arguments object, which hold it as an element, and on other objects. The
+// same for napi_define_class().
 
 "use strict";
 
@@ -114,9 +114,10 @@ print(Object.getOwnPropertySymbols(array)[0] === symbol, array[symbol]);
 print(Object.getOwnPropertyNames(array).join(" "));
 // CHECK-NEXT: length
 
-// A typed array and a String object refuse to change an element in another way
-// than an assignment can. A typed array refuses every other numeric name too.
-for (var obj of [new Uint8Array(2), new String("ab")]) {
+// An ordinary object gets a property with this name. A typed array and a String
+// object refuse to change an element in another way than an assignment can. A
+// typed array refuses every other numeric name too.
+for (var obj of [{}, new Uint8Array(2), new String("ab")]) {
   for (var name of ["1", "5", "-0", "foo"]) {
     try {
       addon.defineNormal(obj, name);
@@ -128,6 +129,11 @@ for (var obj of [new Uint8Array(2), new String("ab")]) {
   print(Object.getOwnPropertyNames(obj).join(" "));
 }
 // CHECK-NEXT: 1 7
+// CHECK-NEXT: 5 7
+// CHECK-NEXT: -0 7
+// CHECK-NEXT: foo 7
+// CHECK-NEXT: 1 5 -0 foo
+// CHECK-NEXT: 1 7
 // CHECK-NEXT: 5 TypeError
 // CHECK-NEXT: -0 TypeError
 // CHECK-NEXT: foo 7
@@ -137,3 +143,25 @@ for (var obj of [new Uint8Array(2), new String("ab")]) {
 // CHECK-NEXT: -0 7
 // CHECK-NEXT: foo 7
 // CHECK-NEXT: 0 1 5 length -0 foo
+
+// The target of a Proxy gets the element.
+array = [];
+addon.defineNormal(new Proxy(array, {}), "1");
+show("proxy", array, 1);
+// CHECK-NEXT: proxy dense length:2 value:7 writable:true enumerable:true configurable:true
+
+// A trap gets the name as a string.
+addon.defineNormal(new Proxy({}, {
+  defineProperty(target, key, desc) {
+    print(typeof key, key, desc.value);
+    return Reflect.defineProperty(target, key, desc);
+  }
+}), "1");
+// CHECK-NEXT: string 1 7
+
+var Indexed = addon.makeClass();
+var instance = new Indexed();
+print(instance[0](), instance[1], instance["2"], Indexed[3]);
+// CHECK-NEXT: 8 9 7 7
+print(Object.getOwnPropertyNames(Indexed.prototype).join(" "));
+// CHECK-NEXT: 0 1 2 constructor

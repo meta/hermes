@@ -702,13 +702,8 @@ napi_status NAPI_CDECL napi_define_class(
       dpf.setGetter = 1;
       dpf.setSetter = 1;
 
-      auto propRes = JSObject::defineOwnProperty(
-          lv.proto,
-          runtime,
-          *lv.propSym,
-          dpf,
-          lv.accessor,
-          PropOpFlags().plusThrowOnError());
+      auto propRes = defineOwnNamedOrIndexed(
+          lv.proto, runtime, *lv.propSym, dpf, lv.accessor);
       if (LLVM_UNLIKELY(propRes == ExecutionStatus::EXCEPTION)) {
         return captureRuntimeException(env, napi_pending_exception);
       }
@@ -729,13 +724,8 @@ napi_status NAPI_CDECL napi_define_class(
       dpf.configurable = (p->attributes & napi_configurable) ? 1 : 0;
       dpf.setValue = 1;
 
-      auto propRes = JSObject::defineOwnProperty(
-          lv.proto,
-          runtime,
-          *lv.propSym,
-          dpf,
-          lv.method,
-          PropOpFlags().plusThrowOnError());
+      auto propRes = defineOwnNamedOrIndexed(
+          lv.proto, runtime, *lv.propSym, dpf, lv.method);
       if (LLVM_UNLIKELY(propRes == ExecutionStatus::EXCEPTION)) {
         return captureRuntimeException(env, napi_pending_exception);
       }
@@ -754,13 +744,8 @@ napi_status NAPI_CDECL napi_define_class(
       dpf.configurable = (p->attributes & napi_configurable) ? 1 : 0;
       dpf.setValue = 1;
 
-      auto propRes = JSObject::defineOwnProperty(
-          lv.proto,
-          runtime,
-          *lv.propSym,
-          dpf,
-          valHandle,
-          PropOpFlags().plusThrowOnError());
+      auto propRes = defineOwnNamedOrIndexed(
+          lv.proto, runtime, *lv.propSym, dpf, valHandle);
       if (LLVM_UNLIKELY(propRes == ExecutionStatus::EXCEPTION)) {
         return captureRuntimeException(env, napi_pending_exception);
       }

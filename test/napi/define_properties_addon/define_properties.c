@@ -7,7 +7,8 @@
 
 /**
  * A NAPI addon for test/napi/define-properties-napi.js. Each export calls
- * napi_define_properties() with one property. Except for defineNormal(), it has
+ * napi_define_properties() with one property, except for makeClass(), which
+ * calls napi_define_class(). Except for defineNormal(), the property has
  * the attributes napi_default: it is not writable, enumerable or configurable.
  * If the call fails, the export throws its exception.
  *
@@ -19,6 +20,10 @@
  *                               value 7
  *   defineNormal(object, name) -- the same, but the property is writable,
  *                               enumerable and configurable
+ *   makeClass()              -- returns a class whose prototype has the method
+ *                               "0", which returns 8, the getter "1", which
+ *                               returns 9, and the value "2", which is 7. The
+ *                               class has the static property "3", also 7.
  */
 
 #include "hermes/napi/js_native_api.h"
@@ -114,6 +119,32 @@ static napi_value defineNormal(napi_env env, napi_callback_info info) {
                                  napi_configurable));
 }
 
+/// The constructor of the class that makeClass() returns.
+static napi_value construct(napi_env env, napi_callback_info info) {
+  napi_value self;
+  napi_get_cb_info(env, info, NULL, NULL, &self, NULL);
+  return self;
+}
+
+/// makeClass()
+static napi_value makeClass(napi_env env, napi_callback_info info) {
+  (void)info;
+  napi_property_descriptor props[4] = {{0}, {0}, {0}, {0}};
+  props[0].utf8name = "0";
+  props[0].method = method;
+  props[1].utf8name = "1";
+  props[1].getter = getter;
+  props[2].utf8name = "2";
+  props[2].value = makeNumber(env, 7);
+  props[3].utf8name = "3";
+  props[3].value = makeNumber(env, 7);
+  props[3].attributes = napi_static;
+  napi_value result = NULL;
+  napi_define_class(
+      env, "Indexed", NAPI_AUTO_LENGTH, construct, NULL, 4, props, &result);
+  return result;
+}
+
 /// Set the property \p name of \p exports to a new function that calls \p cb.
 static void exportFunction(
     napi_env env,
@@ -131,5 +162,6 @@ NAPI_MODULE_INIT() {
   exportFunction(env, exports, "defineGetter", defineGetter);
   exportFunction(env, exports, "defineName", defineName);
   exportFunction(env, exports, "defineNormal", defineNormal);
+  exportFunction(env, exports, "makeClass", makeClass);
   return exports;
 }

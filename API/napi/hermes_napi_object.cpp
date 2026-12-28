@@ -781,11 +781,7 @@ napi_status createNapiNativeFunction(
   return napi_ok;
 }
 
-/// Helper: define the own property \p name of \p obj, a string or a symbol, as
-/// JSObject::defineOwnProperty does. On an object with elements, a name that is
-/// an array index defines the element with that index.
-/// \return an exception if the definition fails.
-static hermes::vm::CallResult<bool> defineOwnNamedOrIndexed(
+hermes::vm::CallResult<bool> defineOwnNamedOrIndexed(
     hermes::vm::Handle<hermes::vm::JSObject> obj,
     hermes::vm::Runtime &runtime,
     hermes::vm::SymbolID name,
@@ -793,21 +789,19 @@ static hermes::vm::CallResult<bool> defineOwnNamedOrIndexed(
     hermes::vm::Handle<> valueOrAccessor) {
   using namespace hermes::vm;
 
-  if (obj->hasIndexedStorage(runtime)) {
-    if (auto index = runtime.getIdentifierTable().symbolToArrayIndex(name)) {
-      struct : public Locals {
-        PinnedValue<> index;
-      } lv;
-      LocalsRAII lraii(runtime, &lv);
-      lv.index = HermesValue::encodeTrustedNumberValue(*index);
-      return JSObject::defineOwnComputedPrimitive(
-          obj,
-          runtime,
-          lv.index,
-          dpFlags,
-          valueOrAccessor,
-          PropOpFlags().plusThrowOnError());
-    }
+  if (auto index = runtime.getIdentifierTable().symbolToArrayIndex(name)) {
+    struct : public Locals {
+      PinnedValue<> index;
+    } lv;
+    LocalsRAII lraii(runtime, &lv);
+    lv.index = HermesValue::encodeTrustedNumberValue(*index);
+    return JSObject::defineOwnComputedPrimitive(
+        obj,
+        runtime,
+        lv.index,
+        dpFlags,
+        valueOrAccessor,
+        PropOpFlags().plusThrowOnError());
   }
   return JSObject::defineOwnProperty(
       obj,
