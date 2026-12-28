@@ -1443,16 +1443,14 @@ class ESTreeIRGen {
 
   /// \return the information about the typed class \p classType, valid until
   ///   the next typed class is compiled, or null after reporting an error at
-  ///   \p node, if the class was not compiled yet or, if \p checkScope is set
-  ///   or the class is an expression, if its variables are out of reach. They
-  ///   can be, because type inference can carry the type of a class out of the
-  ///   function that defines it.
+  ///   \p node, if the class was not compiled yet or if its variables are out
+  ///   of reach. They can be, because type inference can carry the type of a
+  ///   class out of the scope that defines it.
   /// \param what what \p node does with the class, for the error.
   const ClassConstructorInfo *findClassConstructor(
       flow::ClassType *classType,
       ESTree::Node *node,
-      llvh::StringRef what,
-      bool checkScope);
+      llvh::StringRef what);
 
   /// Load the closure of the constructor of the superclass of the current typed
   /// class context, for a super() call.

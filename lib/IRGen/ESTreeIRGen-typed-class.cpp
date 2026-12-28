@@ -122,10 +122,7 @@ Value *ESTreeIRGen::genTypedClassLike(
   if (superClassNode) {
     superClass = genExpression(superClassNode);
     const ClassConstructorInfo *superInfo = findClassConstructor(
-        classType->getSuperClassInfo(),
-        superClassNode,
-        "extend",
-        /* checkScope */ isExpression);
+        classType->getSuperClassInfo(), superClassNode, "extend");
     if (!superInfo)
       return Builder.getLiteralUndefined();
     if (isExpression || superInfo->isExpression) {

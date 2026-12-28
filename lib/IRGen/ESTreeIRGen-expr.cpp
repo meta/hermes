@@ -1690,8 +1690,7 @@ Value *ESTreeIRGen::emitLoadClassMemberVar(sema::Decl *decl) {
 const ESTreeIRGen::ClassConstructorInfo *ESTreeIRGen::findClassConstructor(
     flow::ClassType *classType,
     ESTree::Node *node,
-    llvh::StringRef what,
-    bool checkScope) {
+    llvh::StringRef what) {
   SourceErrorManager &sm = Mod->getContext().getSourceErrorManager();
   auto it = classConstructors_.find(classType);
   if (it == classConstructors_.end()) {
@@ -1700,9 +1699,6 @@ const ESTreeIRGen::ClassConstructorInfo *ESTreeIRGen::findClassConstructor(
         llvh::Twine("Cannot ") + what + " class before its definition.");
     return nullptr;
   }
-  // TODO: Always check it.
-  if (!checkScope && !it->second.isExpression)
-    return &it->second;
   VariableScope *scope = curFunction()->curScope()->getVariableScope();
   while (scope && scope != it->second.homeObjectVar->getParent())
     scope = scope->getParentScope();
@@ -1710,7 +1706,7 @@ const ESTreeIRGen::ClassConstructorInfo *ESTreeIRGen::findClassConstructor(
     sm.error(
         node->getSourceRange(),
         llvh::Twine("Cannot ") + what +
-            " class outside of the function that defines it.");
+            " class outside of the scope that defines it.");
     return nullptr;
   }
   return &it->second;
@@ -3529,16 +3525,15 @@ Value *ESTreeIRGen::genNewExpr(ESTree::NewExpressionNode *N) {
         canEmitTypedArgs &&
         "unexpandable spread should have been rejected by the typechecker");
 
-    // If we know the ClassType but it hasn't been populated in
-    // classConstructors_ yet, then it must occur later in the same function.
-    // If it was created in a surrounding function and captured, the function
-    // queueing mechanism would result in compiling this CallInst after
-    // it anyway.
-    // This is an error, since we can statically determine that the constructor
-    // will not have been populated.
+    // If we know the ClassType but it isn't in classConstructors_, then the
+    // class occurs later in the same function, so the constructor will not have
+    // been populated, or it is defined in a function that is not compiled yet,
+    // so it is out of reach, or an error was reported for it. If it was created
+    // in a surrounding function and captured, the function queueing mechanism
+    // would result in compiling this CallInst after it.
     // TODO: This error should be raised earlier, when the callee is loaded.
-    const ClassConstructorInfo *found = findClassConstructor(
-        classType, N->_callee, "construct", /* checkScope */ false);
+    const ClassConstructorInfo *found =
+        findClassConstructor(classType, N->_callee, "construct");
     if (!found)
       return Builder.getLiteralUndefined();
 
