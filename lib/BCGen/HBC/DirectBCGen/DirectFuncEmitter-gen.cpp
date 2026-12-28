@@ -75,6 +75,7 @@ void DirectFuncEmitter::resetGenState() {
     gen_->transferTargets.clear();
     gen_->genTransferDispatchLabel = nullptr;
     gen_->cleanupCursor = 0;
+    gen_->cleanupSlotMap.clear();
   }
 }
 
@@ -275,7 +276,8 @@ bool DirectFuncEmitter::buildGeneratorLayout(GeneratorLayout &outLayout) {
   // active (all user decls -> EnvSlot, ForBodyEnv outer header env materialized
   // when allocatable decls exist, root ScopeEntry created with $this/$arguments
   // slots for non-arrow functions).
-  prepassEnvScopes();
+  if (!prepassEnvScopes())
+    return false;
 
   assert(
       materializeRoot_ && rootDirectScopeID_ != kInvalidDirectScopeID &&
@@ -373,8 +375,16 @@ bool DirectFuncEmitter::buildGeneratorLayout(GeneratorLayout &outLayout) {
     outLayout.cleanupSlots.emplace_back(node, pair);
   };
 
+  bool prepassFailed = false;
+  auto onDepthExceeded = [&](ESTree::Node *n) {
+    if (!prepassFailed) {
+      prepassFailed = true;
+      reportPrepassDepthError(n);
+    }
+  };
+
   auto walkInnerAst = [&](ESTree::Node *root) {
-    if (!root)
+    if (!root || prepassFailed)
       return;
     // walkDirectExecutableAST stops at nested FunctionLikeNode, StaticBlock,
     // ClassPrivateProperty, and walks only computed keys of ClassProperty and
@@ -411,7 +421,8 @@ bool DirectFuncEmitter::buildGeneratorLayout(GeneratorLayout &outLayout) {
           }
         },
         /* onLeave */ {},
-        /* onDepthExceeded */ {});
+        onDepthExceeded,
+        &prepassFailed);
   };
 
   // Walk ONLY the AST executed inside GeneratorInner:
@@ -431,6 +442,9 @@ bool DirectFuncEmitter::buildGeneratorLayout(GeneratorLayout &outLayout) {
           llvh::dyn_cast<ESTree::ArrowFunctionExpressionNode>(funcNode_)) {
     walkInnerAst(af->_body);
   }
+
+  if (prepassFailed)
+    return false;
 
   // Validate every pre-passed loop environment size against the 65,536-slot HBC
   // limit before emitting inner bytecode so an oversized loop env reports a
@@ -855,12 +869,34 @@ void DirectFuncEmitter::enterGenCleanupTry(
   CleanupSlotPair pair{};
   const auto &slots = genLayout_->cleanupSlots;
   const size_t n = slots.size();
-  for (size_t off = 0; off < n; ++off) {
-    const size_t idx = (gen_->cleanupCursor + off) % n;
-    if (slots[idx].first == astNode) {
-      pair = slots[idx].second;
-      gen_->cleanupCursor = (idx + 1) % n;
-      break;
+  if (n > 0) {
+    const size_t cur = gen_->cleanupCursor % n;
+    const size_t prev = (cur + n - 1) % n;
+    if (slots[cur].first == astNode) {
+      pair = slots[cur].second;
+      gen_->cleanupCursor = (cur + 1) % n;
+    } else if (slots[prev].first == astNode) {
+      pair = slots[prev].second;
+      gen_->cleanupCursor = prev;
+    } else if (n <= 16) {
+      for (size_t i = 0; i < n; ++i) {
+        if (slots[i].first == astNode) {
+          pair = slots[i].second;
+          gen_->cleanupCursor = (i + 1) % n;
+          break;
+        }
+      }
+    } else {
+      if (gen_->cleanupSlotMap.empty()) {
+        gen_->cleanupSlotMap.reserve(n);
+        for (const auto &entry : slots) {
+          gen_->cleanupSlotMap[entry.first] = entry.second;
+        }
+      }
+      auto it = gen_->cleanupSlotMap.find(astNode);
+      if (it != gen_->cleanupSlotMap.end()) {
+        pair = it->second;
+      }
     }
   }
   assert(

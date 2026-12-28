@@ -1092,6 +1092,15 @@ class DirectFuncEmitter {
   /// addressable range (`slot > UINT16_MAX` / `size > UINT16_MAX + 1`).
   bool encodingOverflow_{false};
 
+  /// Cumulative recursive `genAssignmentExpr` depth across nested `=` chains,
+  /// bounding native C++ stack depth while preserving the 64-link fast path.
+  uint32_t assignRecursionDepth_{0};
+
+  /// True while emitting a provably unreachable constant-condition `if` arm
+  /// (so nested `try/finally` blocks emit their finalizer once instead of
+  /// duplicating exponentially while still preserving every diagnostic).
+  bool inDeadBranch_{false};
+
   /// Pre-passed scope-to-capturing-loop/class ownership (computed once per
   /// function before normal/wide attempts so DirectScopeTable never duplicates
   /// rows).
@@ -1126,7 +1135,7 @@ class DirectFuncEmitter {
 
   /// Pre-passed hidden homeObject EnvSlotRef for ObjectExpressionNodes with
   /// ES6 methods or accessors needing a homeObject (`usesSuper`, arrows, lazy
-  /// or fallback methods, or DebugInfoSetting::ALL).
+  /// methods, or DebugInfoSetting::ALL).
   llvh::DenseMap<const ESTree::ObjectExpressionNode *, EnvSlotRef>
       objHomeObjectSlots_{};
 
@@ -1307,6 +1316,9 @@ class DirectFuncEmitter {
     llvh::SmallVector<TransferTargetEntry, 4> transferTargets{};
     DirectLabel *genTransferDispatchLabel{nullptr};
     size_t cleanupCursor{0};
+    /// Lazily populated O(1) lookup table for large out-of-order cleanup sets
+    /// (e.g. 30,000-link reverse-stored `[x] = ...` chains in generators).
+    llvh::DenseMap<const ESTree::Node *, CleanupSlotPair> cleanupSlotMap{};
   };
 
   /// Generator/async state-machine scalars (reset per attempt in
@@ -1694,10 +1706,15 @@ class DirectFuncEmitter {
   /// SourceErrorManager and clear stagedDiags_.
   void flushStagedDiagnostics();
 
+  /// Emit a fatal AST recursion-depth diagnostic directly to SourceErrorManager
+  /// (used by prerequisite prepasses before retryable emission).
+  void reportPrepassDepthError(ESTree::Node *node);
+
   /// One-time O(|decls|) pre-pass over semInfo_->getScopes() deciding root and
   /// per-iteration loop environment materialization and creating ScopeEntry
   /// rows in DirectScopeTable once (never duplicated on wide-mode retry).
-  void prepassEnvScopes();
+  /// \return false if a fatal prepass error occurred.
+  bool prepassEnvScopes();
 
   /// Discard function-local emission buffers and reset mutable state for a
   /// normal-mode or wide-mode emission attempt while preserving
@@ -2746,9 +2763,28 @@ class DirectFuncEmitter {
       uint32_t targetDepth,
       bool &outIsTemp);
 
+  /// Populate the non-emitting parent-environment metadata tuple
+  /// `(incomingEnvDepth, parentDirectScopeID, parentScopeTable)` for a nested
+  /// child at the current PC without emitting instructions or allocating temps.
+  void getClosureParentEnvMetadata(
+      uint32_t &outIncomingEnvDepth,
+      DirectScopeID &outParentDirectScopeID,
+      const DirectScopeTable *&outParentScopeTable) const;
+
   /// Return the coherent `(envReg, incomingEnvDepth, parentDirectScopeID,
   /// parentScopeTable)` tuple for creating a nested closure at the current PC.
   ClosureParentEnv getClosureParentEnv();
+
+  /// Reserve or reuse the child function ID for \p fn keyed by
+  /// `compiledChildIDs_` without emitting `CreateClosure`.
+  uint32_t reserveChildForNode(
+      ESTree::FunctionLikeNode *fn,
+      Identifier nameHint,
+      EnvSlotRef homeObjectSlot,
+      ESTree::Node *parentNode,
+      uint32_t childIncomingDepth,
+      DirectScopeID childParentScopeID,
+      const DirectScopeTable *childParentTable);
 
   /// Emit LoadFromEnvironment or LoadFromEnvironmentL.
   void emitLoadFromEnv(uint32_t dst, uint32_t envReg, uint32_t slot);
@@ -2887,10 +2923,6 @@ class DirectFuncEmitter {
   /// \return true if \p node is a numeric constant equal to 0 (for `| 0` /
   /// `>>> 0` peepholes).
   bool isConstZeroNumber(ESTree::Node *node);
-
-  /// \return true if \p node or any descendant (stopping at nested functions)
-  /// contains a FunctionDeclarationNode or Annex B promoted declaration.
-  bool subtreeHasFunctionDeclOrPromoted(ESTree::Node *node) const;
 
   /// Convert a non-computed ObjectExpression / ObjectPattern property key to
   /// its string representation (matching ESTreeIRGen::propertyKeyAsString).
@@ -3065,6 +3097,11 @@ class DirectFuncEmitter {
       ESTree::AssignmentExpressionNode *ae,
       uint32_t dstReg);
 
+  /// Emit a long right-associative `=` chain iteratively (O(1) stack frames).
+  ExprVal genLongAssignmentChain(
+      ESTree::AssignmentExpressionNode *ae,
+      uint32_t dstReg);
+
   /// Emit an update expression (`++` / `--`, prefix or postfix). When \p
   /// resultUnused is true, postfix updates behave identically to prefix updates
   /// and skip saving the old numeric value.
@@ -3073,10 +3110,17 @@ class DirectFuncEmitter {
       uint32_t dstReg,
       bool resultUnused = false);
 
-  /// Emit a call expression (including direct `eval(...)`, spread calls, and
-  /// syntactic `.call`, `.apply(thisVal, arguments)`, and `Math.imul` fast
-  /// paths).
+  /// Emit a call expression (including direct `eval(...)`, `$SHBuiltin.*`,
+  /// spread calls, and syntactic `.call`, `.apply(thisVal, arguments)`, and
+  /// `Math.imul` fast paths).
   ExprVal genCallExpr(ESTree::CallExpressionNode *call, uint32_t dstReg);
+
+  /// Emit an untyped `$SHBuiltin.<builtin>(...)` call (matching IRGen for
+  /// untyped-safe builtins and safely rejecting typed-only intrinsics).
+  ExprVal genSHBuiltin(
+      ESTree::CallExpressionNode *call,
+      ESTree::IdentifierNode *builtin,
+      uint32_t dstReg);
 
   /// Attempt to lower a non-spread `Math.imul(...)` call under `staticBuiltins`
   /// directly to `Imul` (or `0` for 0 arguments). Returns true and sets

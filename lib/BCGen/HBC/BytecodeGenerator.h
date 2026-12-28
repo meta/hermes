@@ -36,9 +36,6 @@ const char *const kStrippedFunctionName = "function-name-stripped";
 
 class BytecodeFunctionGenerator;
 class HVMRegisterAllocator;
-#ifdef HERMES_ENABLE_DIRECT_BCGEN
-struct DirectBatchTransaction;
-#endif
 
 /// This class is used by the hermes backend.
 /// It wraps all data required to generate the module.
@@ -139,28 +136,6 @@ class BytecodeModuleGenerator {
   /// \param entryPoint the entry point function.
   /// \return true on success, false on failure (will report errors).
   bool generateForEval(Function *entryPoint) &&;
-
-#ifdef HERMES_ENABLE_DIRECT_BCGEN
-  /// Compile ONLY the IR fallback functions in \p batchFallbackIRFuncs (plus
-  /// any additional IR functions added to M_ during lowering, enrolled into
-  /// \p batchFallbackIRFuncs with fresh IDs) into staged buffers in \p tx
-  /// without publishing to bm_, FunctionSourceTable, or DebugInfoGenerator
-  /// before commit.
-  /// \param reservedFallbackFuncIDs maps fallback root Function* ->
-  ///   pre-reserved funcID in bm_.
-  /// \param batchFallbackIRFuncs [in/out] IR Function*s created in M_ by this
-  ///   batch; any lowering-added IR functions are appended here.
-  /// \param tx active DirectBatchTransaction receiving staged
-  ///   BytecodeFunctions, FunctionSourceTable entries, and raw debug records.
-  /// \param lazyRootFuncID optional lazy root funcID placed into
-  ///   tx.lazyRootReplacement instead of tx.stagedFunctions.
-  /// \return true on success, false on failure (will report errors).
-  bool generateFallbackFunctions(
-      const llvh::DenseMap<Function *, uint32_t> &reservedFallbackFuncIDs,
-      llvh::SmallVectorImpl<Function *> &batchFallbackIRFuncs,
-      DirectBatchTransaction &tx,
-      OptValue<uint32_t> lazyRootFuncID = llvh::None) &&;
-#endif
 
   /// Add a function to request generating bytecode for it if it doesn't
   /// already exist.
@@ -371,12 +346,7 @@ class BytecodeFunctionGenerator : public BytecodeInstructionGenerator {
       HVMRegisterAllocator &RA,
       BytecodeGenerationOptions options,
       FileAndSourceMapIdCache &debugCache,
-      DebugInfoGenerator &debugInfoGenerator
-#ifdef HERMES_ENABLE_DIRECT_BCGEN
-      ,
-      DirectBatchTransaction *tx = nullptr
-#endif
-  );
+      DebugInfoGenerator &debugInfoGenerator);
 
   /// \return the generator for the current BytecodeModule.
   BytecodeModuleGenerator &getBytecodeModuleGenerator() {

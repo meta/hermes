@@ -15,9 +15,6 @@
 
 #include "hermes/AST/Context.h"
 #include "hermes/IR/IR.h"
-#ifdef HERMES_ENABLE_DIRECT_BCGEN
-#include "hermes/IR/IRBuilder.h"
-#endif
 #include "hermes/IR/Instrs.h"
 #include "hermes/Utils/Dumper.h"
 
@@ -762,31 +759,6 @@ void VariableScope::assignIndexToVariables() {
     variables_[i]->setIndexInVariableList(i);
 }
 
-#ifdef HERMES_ENABLE_DIRECT_BCGEN
-void VariableScope::assignFixedSlotIndices(uint32_t numVisible) {
-  assert(
-      numVisibleVariables_ == UINT32_MAX &&
-      "numVisibleVariables_ must only be set once");
-  assert(
-      numVisible <= variables_.size() &&
-      "numVisible exceeds number of variables in scope");
-  for (uint32_t i = 0; i < numVisible; ++i) {
-    assert(
-        !variables_[i]->getHidden() &&
-        "visible variables must precede hidden variables");
-  }
-  for (uint32_t i = numVisible, e = variables_.size(); i < e; ++i) {
-    assert(
-        variables_[i]->getHidden() &&
-        "hidden variables must follow visible variables");
-  }
-  numVisibleVariables_ = numVisible;
-  for (uint32_t i = 0, e = variables_.size(); i < e; ++i) {
-    variables_[i]->setIndexInVariableList(i);
-  }
-}
-#endif
-
 void BasicBlock::push_back(Instruction *I) {
   InstList.push_back(I);
 }
@@ -867,138 +839,11 @@ void Module::insert(iterator position, Function *F) {
   FunctionList.insert(position, F);
 }
 
-#ifdef HERMES_ENABLE_DIRECT_BCGEN
-Function *Module::getOrCreateDirectDummyTopLevel() {
-  if (topLevelFunction_) {
-    return topLevelFunction_;
-  }
-  IRBuilder builder(this);
-  Function *F = builder.createTopLevelFunction(
-      "global", /* strictMode */ false, CustomDirectives{}, SMRange{});
-  builder.createJSThisParam(F);
-  BasicBlock *bb = builder.createBasicBlock(F);
-  builder.setInsertionBlock(bb);
-  builder.createUnreachableInst();
-  // Keep in compiledFunctions_ so lowerModuleIR and FunctionList iteration
-  // skip it while getTopLevelFunction() always returns it.
-  F->moveToCompiledFunctionList();
-  return F;
-}
-
-void DirectBridgeCache::eraseBridgedScope(
-    const void *scopeTable,
-    uint32_t scopeID,
-    VariableScope *vs) {
-  assert(vs && "VariableScope cannot be null");
-  bridgeScopes.erase({scopeTable, scopeID});
-  declMaps.erase(vs);
-  scopeMaps.erase(vs);
-  privateEntries.erase(vs);
-}
-#endif
-
 void Module::destroyVariableScope(VariableScope *varScope) {
   assert(!varScope->hasUsers() && "cannot destroy a varScope with users");
   maybeDeadVariableScopes_.erase(varScope);
   variableScopes_.erase(*varScope);
 }
-
-#ifdef HERMES_ENABLE_DIRECT_BCGEN
-void Module::assignFixedSlotIndices(VariableScope *vs, uint32_t numVisible) {
-  assert(vs && "VariableScope cannot be null");
-  vs->assignFixedSlotIndices(numVisible);
-  // Preserve the [assigned..., unassigned...] prefix invariant on
-  // variableScopes_ so assignIndexToVariables()'s reverse scan does not stop
-  // before visiting older unassigned scopes.
-  variableScopes_.splice(variableScopes_.begin(), variableScopes_, *vs);
-}
-
-void Module::unpinAndDestroyScopeIfUnused(VariableScope *vs) {
-  assert(vs && "VariableScope cannot be null");
-  vs->setPinned(false);
-  if (!vs->hasUsers()) {
-    vs->removeFromScopeChain();
-    destroyVariableScope(vs);
-  } else {
-    maybeDeadVariableScopes_.insert(vs);
-  }
-}
-
-void Module::eraseFunctionFromAnyList(Function *F) {
-  assert(F && F->getParent() == this && "Function not owned by this Module");
-  assert(F != topLevelFunction_ && "Cannot erase top-level function");
-  F->replaceAllUsesWith(nullptr);
-  if (F->isInCompiledFunctions()) {
-    F->eraseFromCompiledFunctionsNoDestroy();
-  } else {
-    F->eraseFromParentNoDestroy();
-  }
-  Function::destroy(F);
-}
-
-Value *Module::lookupBridgedDecl(
-    VariableScope *parentScope,
-    const sema::Decl *decl) const {
-  if (!directBridgeCache_ || !decl)
-    return nullptr;
-  for (VariableScope *vs = parentScope; vs; vs = vs->getParentScope()) {
-    if (!vs->isBridgedFromDirect())
-      continue;
-    auto mapIt = directBridgeCache_->declMaps.find(vs);
-    if (mapIt == directBridgeCache_->declMaps.end())
-      continue;
-    auto declIt = mapIt->second.find(decl);
-    if (declIt != mapIt->second.end())
-      return declIt->second;
-  }
-  auto globIt = directBridgeCache_->globalProps.find(decl);
-  if (globIt != directBridgeCache_->globalProps.end())
-    return globIt->second;
-  return nullptr;
-}
-
-VariableScope *Module::lookupBridgedScope(
-    VariableScope *parentScope,
-    const sema::LexicalScope *scope) const {
-  if (!directBridgeCache_ || !scope)
-    return nullptr;
-  for (VariableScope *vs = parentScope; vs; vs = vs->getParentScope()) {
-    if (!vs->isBridgedFromDirect())
-      continue;
-    auto scopeIt = directBridgeCache_->scopeMaps.find(vs);
-    if (scopeIt != directBridgeCache_->scopeMaps.end() &&
-        scopeIt->second.count(scope)) {
-      return vs;
-    }
-    auto declMapIt = directBridgeCache_->declMaps.find(vs);
-    if (declMapIt != directBridgeCache_->declMaps.end()) {
-      for (const auto &entry : declMapIt->second) {
-        if (entry.first && entry.first->scope == scope)
-          return vs;
-      }
-    }
-  }
-  return nullptr;
-}
-
-const DirectBridgeCache::BridgedPrivateEntry *Module::lookupBridgedPrivate(
-    VariableScope *fromScope,
-    const sema::Decl *decl) const {
-  if (!directBridgeCache_ || !decl)
-    return nullptr;
-  for (VariableScope *vs = fromScope; vs; vs = vs->getParentScope()) {
-    if (!vs->isBridgedFromDirect())
-      continue;
-    auto mapIt = directBridgeCache_->privateEntries.find(vs);
-    if (mapIt == directBridgeCache_->privateEntries.end())
-      continue;
-    auto declIt = mapIt->second.find(decl);
-    if (declIt != mapIt->second.end())
-      return &declIt->second;
-  }
-  return nullptr;
-}
-#endif
 
 void Module::populateCJSModuleUseGraph() {
   if (!cjsModuleUseGraph_.empty()) {
@@ -1193,11 +1038,7 @@ void Module::resetForMoreCompilation() {
   // We do iterate the SmallPtrSet here but the order doesn't matter.
   llvh::SmallVector<VariableScope *, 16> deadVariableScopes{};
   for (VariableScope *varScope : maybeDeadVariableScopes_) {
-#ifdef HERMES_ENABLE_DIRECT_BCGEN
-    if (!varScope->hasUsers() && !varScope->isPinned())
-#else
     if (!varScope->hasUsers())
-#endif
       deadVariableScopes.push_back(varScope);
   }
   maybeDeadVariableScopes_.clear();

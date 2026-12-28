@@ -69,7 +69,7 @@ function mutateDuringSpread() {
 print("mutate:", mutateDuringSpread());
 // CHECK-NEXT: mutate: old:x,y
 
-// 8. Generator (IR fallback under DirectBCGen) supports direct eval with spread.
+// 8. Generator supports direct eval with spread.
 function* genEval() {
   "use strict";
   yield eval(...["40 + 2"]);

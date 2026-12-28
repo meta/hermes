@@ -154,15 +154,6 @@ list<std::string> InputFilenames(desc("<file1> <file2>..."), Positional);
 static opt<bool> PrintStats("print-stats", desc("Print statistics"));
 #endif
 
-#ifdef HERMES_ENABLE_DIRECT_BCGEN
-static cl::opt<bool> ForceDirectFallbackGenerators(
-    "Xdirect-force-fallback-generators",
-    cl::init(false),
-    cl::Hidden,
-    cl::desc(
-        "Force generator and async functions in -Od mode to fall back to IR"));
-#endif
-
 enum class OptLevel {
   O0,
   Od,
@@ -2150,15 +2141,21 @@ CompileResult processSourceFiles(
       return Success;
     }
 #ifdef HERMES_ENABLE_DIRECT_BCGEN
-    if (cl::ForceDirectFallbackGenerators) {
-      hbc::setDirectGeneratorModeForTest(
-          hbc::DirectGeneratorMode::ForceFallback);
-    }
     globalSourceRange = ast->getSourceRange();
     auto *program = llvh::cast<ESTree::ProgramNode>(ast);
+    bool hasNonJSSyntaxFlags = false;
+#if HERMES_PARSE_FLOW
+    hasNonJSSyntaxFlags |= context->getParseFlow();
+#endif
+#if HERMES_PARSE_JSX
+    hasNonJSSyntaxFlags |= context->getParseJSX();
+#endif
+#if HERMES_PARSE_TS
+    hasNonJSSyntaxFlags |=
+        (context->getParseTS() && !context->getTransformTS());
+#endif
     const bool tryDirect = shouldUseDirectBCGen() &&
-        !context->getUseCJSModules() &&
-        hbc::isDirectBCFunctionSupported(program);
+        !context->getUseCJSModules() && !hasNonJSSyntaxFlags;
 
     if (tryDirect) {
       BytecodeGenerationOptions genOptions{cl::DumpTarget};
@@ -2175,68 +2172,56 @@ CompileResult processSourceFiles(
       genOptions.reorderRegisters = cl::ReorderRegisters;
 
       hbc::FileAndSourceMapIdCache debugIdCache{};
-      std::shared_ptr<Module> fallbackMod{};
       std::unique_ptr<hbc::BytecodeModule> bm =
           hbc::generateBytecodeModuleDirect(
-              context,
-              *semCtx,
-              program,
-              "global",
-              genOptions,
-              debugIdCache,
-              &fallbackMod);
-      if (auto N = context->getSourceErrorManager().getErrorCount()) {
-        llvh::errs() << "Emitted " << N << " errors. exiting.\n";
+              context, *semCtx, program, "global", genOptions, debugIdCache);
+      if (!bm || context->getSourceErrorManager().getErrorCount() > 0) {
+        if (auto N = context->getSourceErrorManager().getErrorCount()) {
+          llvh::errs() << "Emitted " << N << " errors. exiting.\n";
+        }
         return ParsingFailed;
       }
-      if (bm) {
-        if (cl::DumpTarget == Execute) {
-          CompileResult result{Success};
-          auto provider = hbc::BCProviderFromSrc::createFromBytecodeModule(
-              std::move(bm),
-              hbc::BCProviderFromSrc::CompilationData{
-                  genOptions, fallbackMod, semCtx, context, globalSourceRange});
-          provider->getFileAndSourceMapIdCache() = std::move(debugIdCache);
-          result.bytecodeProvider = std::move(provider);
-          return result;
-        }
-        if (cl::DumpTarget == DumpBytecode) {
-          std::unique_ptr<hbc::BCProviderFromSrc> provider =
-              hbc::BCProviderFromSrc::createFromBytecodeModule(
-                  std::move(bm),
-                  hbc::BCProviderFromSrc::CompilationData{
-                      genOptions,
-                      fallbackMod,
-                      semCtx,
-                      context,
-                      globalSourceRange});
-          provider->setSourceHash(sourceHash);
-          return disassembleBytecode(std::move(provider));
-        }
-        llvh::StringRef base = cl::BytecodeOutputFilename;
-        OutputStream fileOS{llvh::outs()};
-        if (!base.empty() && !fileOS.open(base, F_None)) {
-          return OutputFileError;
-        }
-        if (genOptions.format == OutputFormatKind::EmitBundle) {
-          hbc::serializeBytecodeModule(
-              *bm, sourceHash, fileOS.os(), genOptions);
-        }
-        if (sourceMapGen) {
-          bm->populateSourceMap(&*sourceMapGen);
-        }
-        if (!fileOS.close())
-          return OutputFileError;
-        if (cl::OutputSourceMap) {
-          OutputStream OS;
-          if (!OS.open(base.str() + ".map", F_Text))
-            return OutputFileError;
-          sourceMapGen->outputAsJSON(OS.os());
-          if (!OS.close())
-            return OutputFileError;
-        }
-        return Success;
+      if (cl::DumpTarget == Execute) {
+        CompileResult result{Success};
+        auto provider = hbc::BCProviderFromSrc::createFromBytecodeModule(
+            std::move(bm),
+            hbc::BCProviderFromSrc::CompilationData{
+                genOptions, nullptr, semCtx, context, globalSourceRange});
+        provider->getFileAndSourceMapIdCache() = std::move(debugIdCache);
+        result.bytecodeProvider = std::move(provider);
+        return result;
       }
+      if (cl::DumpTarget == DumpBytecode) {
+        std::unique_ptr<hbc::BCProviderFromSrc> provider =
+            hbc::BCProviderFromSrc::createFromBytecodeModule(
+                std::move(bm),
+                hbc::BCProviderFromSrc::CompilationData{
+                    genOptions, nullptr, semCtx, context, globalSourceRange});
+        provider->setSourceHash(sourceHash);
+        return disassembleBytecode(std::move(provider));
+      }
+      llvh::StringRef base = cl::BytecodeOutputFilename;
+      OutputStream fileOS{llvh::outs()};
+      if (!base.empty() && !fileOS.open(base, F_None)) {
+        return OutputFileError;
+      }
+      if (genOptions.format == OutputFormatKind::EmitBundle) {
+        hbc::serializeBytecodeModule(*bm, sourceHash, fileOS.os(), genOptions);
+      }
+      if (sourceMapGen) {
+        bm->populateSourceMap(&*sourceMapGen);
+      }
+      if (!fileOS.close())
+        return OutputFileError;
+      if (cl::OutputSourceMap) {
+        OutputStream OS;
+        if (!OS.open(base.str() + ".map", F_Text))
+          return OutputFileError;
+        sourceMapGen->outputAsJSON(OS.os());
+        if (!OS.close())
+          return OutputFileError;
+      }
+      return Success;
     }
 #endif
 

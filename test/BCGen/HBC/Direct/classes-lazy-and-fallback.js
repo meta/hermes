@@ -9,8 +9,6 @@
 // RUN: %hermes -Od -lazy -Xes6-block-scoping -Xenable-tdz -test262 %s | %FileCheck %s
 // RUN: %hermes -Od -eager -Xg3 -Xes6-block-scoping -Xenable-tdz -test262 %s | %FileCheck %s
 // RUN: %hermes -Od -lazy -Xg3 -Xes6-block-scoping -Xenable-tdz -test262 %s | %FileCheck %s
-// RUN: %hermes -Od -Xdirect-force-fallback-generators -eager -Xes6-block-scoping -Xenable-tdz -test262 %s | %FileCheck %s
-// RUN: %hermes -Od -Xdirect-force-fallback-generators -lazy -Xes6-block-scoping -Xenable-tdz -test262 %s | %FileCheck %s
 
 // 1. Lazy class constructors & methods (bodies > 200 B so isLazyFunctionBody
 //    is true under -lazy), including lazy MethodDefinition re-parsing.
@@ -131,7 +129,7 @@ class BridgeSub extends BridgeBase {
     this.#gsVal = v;
   }
 
-  // Eager async method hitting all bridged private slots & super.prop.
+  // Eager async method hitting all private slots & super.prop.
   async asyncExercise(k) {
     await Promise.resolve();
     this.#val += 3; // 8
@@ -162,10 +160,10 @@ class BridgeSub extends BridgeBase {
     ].join(",");
   }
 
-  // Lazy generator method (> 200B) hitting bridged private slots & super.prop.
+  // Lazy generator method (> 200B) hitting private slots & super.prop.
   *genExercise(step) {
     const p0 = "padding inside lazy generator method to exceed 200 bytes";
-    const p1 = "more padding inside lazy generator method for lazy IR fallback";
+    const p1 = "more padding inside lazy generator method for lazy execution";
     const p2 = "even more padding inside lazy generator method body";
     if (p0.length + p1.length + p2.length === 0) return;
     this.#setOnly = this.#sink + step;
@@ -422,7 +420,7 @@ function testWideClassesAndOpcodes() {
 print("wide-classes:", testWideClassesAndOpcodes());
 // CHECK: wide-classes: 260:259:5:11/0:20|260:259:6:12/1:21|399
 
-// Run async & generator bridged tests last so microtask output is deterministic.
+// Run async & generator class tests last so microtask output is deterministic.
 const bInst = new BridgeSub(50, false);
 const bDeferred = new BridgeSub(80, true);
 bInst.asyncExercise(4).then(function (asyncOut) {

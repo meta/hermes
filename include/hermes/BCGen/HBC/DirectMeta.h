@@ -12,7 +12,6 @@
 #include "hermes/AST/ESTree.h"
 #include "hermes/BCGen/HBC/Bytecode.h"
 #include "hermes/BCGen/HBC/DebugInfo.h"
-#include "hermes/IR/IR.h"
 #include "hermes/Sema/SemContext.h"
 
 #include "llvh/ADT/DenseMap.h"
@@ -69,8 +68,7 @@ struct DirectPrivateSlotInfo {
 struct DirectScopeTable {
   /// One entry per materialized physical Environment.
   /// Visible user Decls occupy slots [0 .. numVisibleSlots - 1]; hidden /
-  /// synthetic slots occupy [numVisibleSlots .. envSize - 1], matching
-  /// VariableScope::assignIndexToVariables()'s partition invariant.
+  /// synthetic slots occupy [numVisibleSlots .. envSize - 1].
   struct ScopeEntry {
     /// 1-based physical scope ID within the owning DirectScopeTable.
     DirectScopeID id = kInvalidDirectScopeID;
@@ -95,10 +93,6 @@ struct DirectScopeTable {
     /// hidden `arguments` / `FunctionExprName`, nullptr for other hidden
     /// synthetic slots (`this`, `new.target`, `homeObject`, etc.).
     llvh::SmallVector<const sema::Decl *, 8> slotDecls{};
-
-    /// LexicalScopes mapped to this physical ScopeEntry (populated during
-    /// prepassEnvScopes so buildDirectIRBridge populates scopeMaps in O(1)).
-    llvh::SmallVector<const sema::LexicalScope *, 4> lexScopes{};
   };
 
   /// Per-DirectScopeID entries (1-based index: scopes[id - 1]).
@@ -121,34 +115,10 @@ struct DirectScopeTable {
   /// scopes (and for `for (let)` outer scope; body scope uses its own ID).
   llvh::DenseMap<const sema::LexicalScope *, DirectScopeID> primaryScopeID{};
 
-  /// Record of one bridged VariableScope created inside an owning fallback
-  /// Module, keyed in DirectBridgeCache::bridgeScopes by {keyTable, scopeID}.
-  struct OwnedBridgeScope {
-    Module *ownerMod = nullptr;
-    const DirectScopeTable *keyTable = nullptr;
-    DirectScopeID scopeID = kInvalidDirectScopeID;
-    VariableScope *vs = nullptr;
-  };
-
-  /// Lazily created fallback IR Module owned by this DirectScopeTable.
-  /// MUST be declared BEFORE ownedBridgeScopes so C++ destroys
-  /// ownedBridgeScopes (unpinning & erasing entries) while fallbackModule is
-  /// still alive.
-  std::shared_ptr<Module> fallbackModule{};
-
-  /// Bridged VariableScopes created for this DirectScopeTable inside
-  /// fallbackModule in creation order (including bridged ancestor entries).
-  /// ~DirectScopeTable() erases each entry's {keyTable, scopeID} from
-  /// ownerMod's DirectBridgeCache and destroys unused ones in strict reverse
-  /// creation order via Module::unpinAndDestroyScopeIfUnused().
-  std::vector<OwnedBridgeScope> ownedBridgeScopes{};
-
   DirectScopeTable() = default;
   DirectScopeTable(const DirectScopeTable &) = delete;
   DirectScopeTable &operator=(const DirectScopeTable &) = delete;
-
-  /// Unpins and tears down ownedBridgeScopes in strict reverse creation order.
-  ~DirectScopeTable();
+  ~DirectScopeTable() = default;
 
   /// \return the ScopeEntry for 1-based \p id, or nullptr if invalid.
   const ScopeEntry *getScopeEntry(DirectScopeID id) const {
@@ -233,18 +203,14 @@ struct DirectFunctionMeta {
   bool hasSuperBinding = false;
 };
 
-/// Staging transaction for eager and lazy DirectBCGen batches (including mixed
-/// per-function IR fallback). Nothing is published into BytecodeModule's
-/// function slots, function source table, or DebugInfoGenerator until every
-/// function in the batch succeeds.
+/// Staging transaction for eager and lazy DirectBCGen batches. Nothing is
+/// published into BytecodeModule's function slots, function source table, or
+/// DebugInfoGenerator until every function in the batch succeeds.
 struct DirectBatchTransaction {
-  /// Staged BytecodeFunction with optional retained IR Function* whose
-  /// ownership transfers to bcFunc only at commit (bcFunc->getFunctionIR()
-  /// remains nullptr while staged so rollback never double-destroys IR).
+  /// Staged BytecodeFunction awaiting batch commit.
   struct StagedFunction {
     uint32_t funcID = 0;
     std::unique_ptr<BytecodeFunction> bcFunc{};
-    Function *retainedIR = nullptr;
   };
 
   /// Raw debug location staged prior to DebugInfoGenerator publication.
@@ -260,43 +226,6 @@ struct DirectBatchTransaction {
     uint32_t funcID = 0;
     SMLoc startLoc{};
     std::vector<StagedDebugLocation> locations{};
-  };
-
-  /// Deferred per-function IR fallback request queued during a DirectBCGen
-  /// batch so all Direct functions finish first, followed by one single-pass
-  /// lowerModuleIR + generateFallbackFunctions pass over all fallback roots.
-  struct DirectPendingFallback {
-    /// Pre-reserved function ID in BytecodeModule (or lazyFuncID for a lazy
-    /// root).
-    uint32_t funcID = 0;
-
-    /// AST node for the fallback function.
-    ESTree::FunctionLikeNode *funcNode = nullptr;
-
-    /// Optional enclosing PropertyNode / MethodDefinitionNode whose sourceRange
-    /// covers this method or accessor.
-    ESTree::Node *parentNode = nullptr;
-
-    /// Optional explicit sourceRange override (used when compiling a Direct
-    /// lazy stub whose reparsed AST no longer includes the enclosing Property /
-    /// MethodDefinition node).
-    SMRange overrideSourceRange{};
-
-    /// Original or inferred function name.
-    Identifier originalName{};
-
-    /// Enclosing materialized DirectScopeID visible on entry, if any.
-    DirectScopeID parentDirectScopeID = kInvalidDirectScopeID;
-
-    /// Owning DirectScopeTable for parentDirectScopeID, if any.
-    const DirectScopeTable *parentScopeTable = nullptr;
-
-    /// Synthetic captured state inherited from the enclosing Direct function.
-    DirectCapturedState incomingCapturedState{};
-
-    /// True when replacing lazyFuncID directly (a lazy stub whose reparsed body
-    /// requires IR fallback).
-    bool isLazyRoot = false;
   };
 
   /// Number of functions in BytecodeModule before the batch started, used to
@@ -325,17 +254,6 @@ struct DirectBatchTransaction {
 
   /// Staged raw debug location records per function.
   std::vector<StagedFunctionDebugData> stagedDebugData{};
-
-  /// Deferred per-function IR fallback roots queued during this batch.
-  std::vector<DirectPendingFallback> pendingFallbacks{};
-
-  /// Mapping from IR fallback root Function* to its pre-reserved funcID in
-  /// BytecodeModule.
-  llvh::DenseMap<Function *, uint32_t> reservedFallbackFuncIDs{};
-
-  /// Sole cleanup owner of every unpublished IR Function* created in
-  /// fallbackModule by this batch until commit transfers retained ones.
-  llvh::SmallVector<Function *, 8> batchFallbackIRFuncs{};
 
   DirectBatchTransaction() = default;
   DirectBatchTransaction(DirectBatchTransaction &&) = default;

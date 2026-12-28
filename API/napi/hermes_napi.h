@@ -194,9 +194,8 @@ typedef enum hermes_compiler_mode {
   /// Follow the runtime's default (DirectBCGen when compiled in and
   /// RuntimeConfig::DirectEval is enabled, else IR).
   hermes_compiler_default = 0,
-  /// Request the Direct AST-to-HBC baseline compiler (falls back to IR if
-  /// HERMES_ENABLE_DIRECT_BCGEN is disabled or the script uses unsupported
-  /// constructs).
+  /// Request the Direct AST-to-HBC baseline compiler (uses IR only if
+  /// HERMES_ENABLE_DIRECT_BCGEN is disabled at build time).
   hermes_compiler_direct = 1,
   /// Force the IR compiler pipeline (opt out of DirectBCGen).
   hermes_compiler_ir = 2,

@@ -169,13 +169,6 @@ class BytecodeFunction {
     return functionIR_;
   }
 #ifdef HERMES_ENABLE_DIRECT_BCGEN
-  /// Detach and return the owned IR Function* without destroying it.
-  Function *releaseFunctionIR() {
-    Function *ir = functionIR_;
-    functionIR_ = nullptr;
-    return ir;
-  }
-
   /// \return the DirectFunctionMeta attached to this function, or nullptr.
   DirectFunctionMeta *getDirectMeta() {
     return directMeta_.get();
@@ -348,8 +341,7 @@ class BytecodeModule {
   BytecodeOptions options_{};
 
 #ifdef HERMES_ENABLE_DIRECT_BCGEN
-  /// Whether this BytecodeModule was compiled in DirectBCGen mode (possibly
-  /// with mixed per-function IR fallback).
+  /// Whether this BytecodeModule was compiled natively in DirectBCGen mode.
   bool isDirectMode_{false};
 
   /// Per-call-site template object IDs allocated by DirectBCGen, keyed by the
@@ -358,8 +350,8 @@ class BytecodeModule {
   llvh::DenseMap<const char *, uint32_t> directTemplateSiteIDs_{};
 #endif
 
-  /// Monotonic template object ID counter shared between DirectBCGen and IR
-  /// compilation (eager, lazy, and fallback) targeting this BytecodeModule.
+  /// Monotonic template object ID counter for this BytecodeModule (used across
+  /// eager and lazy compilations).
   uint32_t nextTemplateObjectID_{0};
 
 #ifdef HERMES_ENABLE_DIRECT_BCGEN

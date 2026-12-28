@@ -22,7 +22,8 @@ namespace sema {
 #ifdef HERMES_ENABLE_DIRECT_BCGEN
 /// Maximum loop depth representable in HBC's 2-bit FunctionHeader::loopDepth
 /// bitfield. Verified against FUNC_HEADER_FIELDS via static_assert in
-/// lib/BCGen/HBC/BytecodeGenerator.cpp so SemContext has no HBC dependency.
+/// lib/BCGen/HBC/DirectBCGen/DirectFuncEmitter.cpp so SemContext has no HBC
+/// dependency.
 static constexpr uint8_t kMaxFunctionLoopDepth = 3;
 #endif
 

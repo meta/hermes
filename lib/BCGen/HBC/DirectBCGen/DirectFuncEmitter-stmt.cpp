@@ -82,7 +82,8 @@ void DirectFuncEmitter::genStatement(ESTree::Node *stmt) {
       genContinueStatement(llvh::cast<ESTree::ContinueStatementNode>(stmt));
       return;
     default:
-      llvm_unreachable("Unsupported statement node in DirectBCGen");
+      stageError(stmt->getSourceRange(), "invalid statement encountered.");
+      return;
   }
 }
 
@@ -254,23 +255,10 @@ void DirectFuncEmitter::genReturnStatement(ESTree::ReturnStatementNode *ret) {
 }
 
 void DirectFuncEmitter::genIfStatement(ESTree::IfStatementNode *ifStmt) {
-  // Annex-B-safe constant-condition branch elimination.
-  ExprVal cv;
-  if (tryEvalConstExpr(ifStmt->_test, cv)) {
-    if (isConstTruthy(cv)) {
-      if (!subtreeHasFunctionDeclOrPromoted(ifStmt->_alternate)) {
-        genStatement(ifStmt->_consequent);
-        return;
-      }
-    } else {
-      if (!subtreeHasFunctionDeclOrPromoted(ifStmt->_consequent)) {
-        if (ifStmt->_alternate) {
-          genStatement(ifStmt->_alternate);
-        }
-        return;
-      }
-    }
-  }
+  ExprVal condConst;
+  const bool hasConstCond = tryEvalConstExpr(ifStmt->_test, condConst);
+  const bool constTruthy = hasConstCond && isConstTruthy(condConst);
+  const bool prevDeadBranch = inDeadBranch_;
 
   if (ifStmt->_alternate) {
     DirectLabel thenLabel;
@@ -282,6 +270,7 @@ void DirectFuncEmitter::genIfStatement(ESTree::IfStatementNode *ifStmt) {
     TdzStateMap preIfTdz = curTdzState_;
 
     bindLabel(thenLabel);
+    inDeadBranch_ = prevDeadBranch || (hasConstCond && !constTruthy);
     genStatement(ifStmt->_consequent);
     bool thenTerminated = blockTerminated_;
     TdzStateMap thenTdz = curTdzState_;
@@ -291,7 +280,9 @@ void DirectFuncEmitter::genIfStatement(ESTree::IfStatementNode *ifStmt) {
 
     curTdzState_ = std::move(preIfTdz);
     bindLabel(elseLabel);
+    inDeadBranch_ = prevDeadBranch || (hasConstCond && constTruthy);
     genStatement(ifStmt->_alternate);
+    inDeadBranch_ = prevDeadBranch;
     bool elseTerminated = blockTerminated_;
 
     if (thenTerminated && !elseTerminated) {
@@ -315,7 +306,9 @@ void DirectFuncEmitter::genIfStatement(ESTree::IfStatementNode *ifStmt) {
   TdzStateMap preIfTdz = curTdzState_;
 
   bindLabel(thenLabel);
+  inDeadBranch_ = prevDeadBranch || (hasConstCond && !constTruthy);
   genStatement(ifStmt->_consequent);
+  inDeadBranch_ = prevDeadBranch;
   if (blockTerminated_) {
     curTdzState_ = std::move(preIfTdz);
   } else {
@@ -325,14 +318,6 @@ void DirectFuncEmitter::genIfStatement(ESTree::IfStatementNode *ifStmt) {
 }
 
 void DirectFuncEmitter::genWhileStatement(ESTree::WhileStatementNode *loop) {
-  // Annex-B-safe constant-false loop elimination (`while (0) { ... }`).
-  ExprVal cv;
-  if (tryEvalConstExpr(loop->_test, cv) && !isConstTruthy(cv) &&
-      !loop->isLabelIndexSet() &&
-      !subtreeHasFunctionDeclOrPromoted(loop->_body)) {
-    return;
-  }
-
   DirectLabel testLabel;
   DirectLabel bodyLabel;
   DirectLabel exitLabel;
@@ -1235,6 +1220,23 @@ void DirectFuncEmitter::genTryStatement(ESTree::TryStatementNode *tryStmt) {
     } else {
       blockTerminated_ = finTerminated;
     }
+    return;
+  }
+
+  // Inside a provably unreachable constant-condition `if` arm, emit the try
+  // body and finalizer ONCE instead of duplicating the finalizer across normal,
+  // throw, and break/return exits (avoiding 2^N blowup and multiplied
+  // diagnostics on nested dead `try/finally` while validating every AST node).
+  if (inDeadBranch_) {
+    TdzStateMap preTryTdz = curTdzState_;
+    genStatement(tryStmt->_block);
+    if (blockTerminated_) {
+      curTdzState_ = std::move(preTryTdz);
+      blockTerminated_ = false;
+    } else {
+      joinTdzState(curTdzState_, preTryTdz);
+    }
+    genStatement(tryStmt->_finalizer);
     return;
   }
 

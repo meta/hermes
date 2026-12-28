@@ -1435,30 +1435,6 @@ class VariableScope
   /// Defaulted to UINT32_MAX to indicate that it hasn't been assigned yet.
   uint32_t numVisibleVariables_ = UINT32_MAX;
 
-#ifdef HERMES_ENABLE_DIRECT_BCGEN
-  /// If true, resetForMoreCompilation() skips reclaiming this scope even when
-  /// it has no IR users (used for Direct-to-IR bridged scopes).
-  bool pinned_{false};
-
-  /// If true, this scope was synthesized by the Direct-to-IR captured-scope
-  /// bridge to mirror a materialized Direct environment.
-  bool isBridgedFromDirect_{false};
-
-  /// Opaque pointer to the owning DirectScopeTable for a bridged scope.
-  const void *bridgeScopeTable_{nullptr};
-
-  /// DirectScopeID within bridgeScopeTable_ for a bridged scope.
-  uint32_t bridgeScopeID_{0};
-
-  /// Assign fixed slot indices [0..variables_.size()) directly without
-  /// reordering, asserting that [0..numVisible) are visible and
-  /// [numVisible..size) are hidden. Subsequent calls to
-  /// assignIndexToVariables() become no-ops. Private to Module so callers go
-  /// through Module::assignFixedSlotIndices(), preserving the
-  /// [assigned..., unassigned...] invariant on Module::variableScopes_.
-  void assignFixedSlotIndices(uint32_t numVisible);
-#endif
-
  public:
   VariableScope(VariableScope *parentScope);
 
@@ -1511,37 +1487,6 @@ class VariableScope
   /// allocated, so the layout of environments corresponding to this
   /// VariableScope must no longer change (no Variables added or removed).
   void assignIndexToVariables();
-
-#ifdef HERMES_ENABLE_DIRECT_BCGEN
-  /// Pin or unpin this scope against reclamation in
-  /// Module::resetForMoreCompilation().
-  void setPinned(bool pinned = true) {
-    pinned_ = pinned;
-  }
-  /// \return true if this scope is pinned against reclamation.
-  bool isPinned() const {
-    return pinned_;
-  }
-
-  /// Mark this scope as bridged from a Direct-compiled ancestor scope.
-  void setBridgedFromDirect(const void *scopeTable, uint32_t scopeID) {
-    isBridgedFromDirect_ = true;
-    bridgeScopeTable_ = scopeTable;
-    bridgeScopeID_ = scopeID;
-  }
-  /// \return true if this scope was bridged from DirectBCGen.
-  bool isBridgedFromDirect() const {
-    return isBridgedFromDirect_;
-  }
-  /// \return the opaque DirectScopeTable pointer for a bridged scope.
-  const void *getBridgeScopeTable() const {
-    return bridgeScopeTable_;
-  }
-  /// \return the DirectScopeID for a bridged scope.
-  uint32_t getBridgeScopeID() const {
-    return bridgeScopeID_;
-  }
-#endif
 
   ~VariableScope() {
     // Free all variables.
@@ -2231,56 +2176,6 @@ class OptimizationContext {
   std::shared_ptr<LowerBuiltinCallsContext> lowerBuiltinCallsContext = nullptr;
 };
 
-#ifdef HERMES_ENABLE_DIRECT_BCGEN
-/// Destination-module cache holding bridged VariableScopes, Variables, and
-/// GlobalObjectProperties synthesized from a Direct-compiled ancestor scope
-/// chain when a nested function falls back to IR.
-struct DirectBridgeCache {
-  /// Bridged IR Variables for a private method/accessor owned by a
-  /// Direct-compiled class scope.
-  /// Standalone PrivateMethod, PrivateGetter, and PrivateSetter store their
-  /// closure in `funcOrGetter`; PrivateGetterSetter populates both
-  /// `funcOrGetter` (getter) and `setter`.
-  struct BridgedPrivateEntry {
-    Variable *classBrand{nullptr};
-    Variable *funcOrGetter{nullptr};
-    Variable *setter{nullptr};
-  };
-
-  /// Map from (const DirectScopeTable *, DirectScopeID) to bridged
-  /// VariableScope*.
-  llvh::DenseMap<std::pair<const void *, uint32_t>, VariableScope *>
-      bridgeScopes{};
-  /// Per-bridged-VariableScope mapping from sema::Decl* to Variable*.
-  llvh::
-      DenseMap<VariableScope *, llvh::DenseMap<const sema::Decl *, Variable *>>
-          declMaps{};
-  /// Per-bridged-VariableScope set of sema::LexicalScope*s mapped to that
-  /// bridged VariableScope.
-  llvh::DenseMap<
-      VariableScope *,
-      llvh::SmallPtrSet<const sema::LexicalScope *, 4>>
-      scopeMaps{};
-  /// Per-bridged-VariableScope mapping from private method/accessor Decl* to
-  /// its bridged brand & closure Variables.
-  llvh::DenseMap<
-      VariableScope *,
-      llvh::DenseMap<const sema::Decl *, BridgedPrivateEntry>>
-      privateEntries{};
-  /// Declared global properties bridged into this Module without mutating
-  /// shared sema::Decl::customData.
-  llvh::DenseMap<const sema::Decl *, GlobalObjectProperty *> globalProps{};
-
-  /// Atomically erase all cache entries for bridged scope \p vs (keyed by
-  /// {\p scopeTable, \p scopeID}) from bridgeScopes, declMaps, scopeMaps, and
-  /// privateEntries.
-  void eraseBridgedScope(
-      const void *scopeTable,
-      uint32_t scopeID,
-      VariableScope *vs);
-};
-#endif
-
 class Module : public Value {
   Module(const Module &) = delete;
   void operator=(const Module &) = delete;
@@ -2434,14 +2329,8 @@ class Module : public Value {
   uint32_t nextTemplateObjectID_{0};
 
   /// Optional external counter shared with a destination BytecodeModule so
-  /// DirectBCGen and IR (including lazy and fallback) allocate disjoint
-  /// per-site template object IDs.
+  /// lazy compilations allocate disjoint per-site template object IDs.
   uint32_t *externalTemplateIDCounter_{nullptr};
-
-#ifdef HERMES_ENABLE_DIRECT_BCGEN
-  /// Optional destination-owned cache for Direct-to-IR captured-scope bridging.
-  std::unique_ptr<DirectBridgeCache> directBridgeCache_{};
-#endif
 
   /// Set to true when lowerIR has been called on this Module.
   bool isLowered_{false};
@@ -2518,13 +2407,6 @@ class Module : public Value {
     return topLevelFunction_;
   }
 
-#ifdef HERMES_ENABLE_DIRECT_BCGEN
-  /// Lazily create and cache a persistent dummy top-level IR Function for
-  /// DirectBCGen per-function IR fallback and eval-root IR fallback. Owned for
-  /// the Module's lifetime (never enrolled in batchFallbackIRFuncs).
-  Function *getOrCreateDirectDummyTopLevel();
-#endif
-
   /// \return the list of variable scopes owned by this module.
   /// NOTE: DO NOT append or remove from the returned list.
   /// ONLY use addVariableScope and destroyVariableScope for that.
@@ -2547,51 +2429,6 @@ class Module : public Value {
   /// Remove and destroy a VariableScope owned by this Module.
   /// \pre \p variableScope has no users.
   void destroyVariableScope(VariableScope *varScope);
-
-#ifdef HERMES_ENABLE_DIRECT_BCGEN
-  /// Unpin \p vs; if it currently has no users, immediately unlink it from its
-  /// scope chain and destroy it, otherwise insert it into
-  /// maybeDeadVariableScopes_ for later reclamation.
-  void unpinAndDestroyScopeIfUnused(VariableScope *vs);
-
-  /// Clear uses of \p F, unlink it from whichever intrusive list (FunctionList
-  /// or compiledFunctions_) it resides in, and destroy it.
-  void eraseFunctionFromAnyList(Function *F);
-
-  /// \return this Module's DirectBridgeCache, creating it lazily if needed.
-  DirectBridgeCache &getOrCreateDirectBridgeCache() {
-    if (!directBridgeCache_) {
-      directBridgeCache_ = std::make_unique<DirectBridgeCache>();
-    }
-    return *directBridgeCache_;
-  }
-
-  /// \return this Module's DirectBridgeCache, or nullptr if none exists.
-  DirectBridgeCache *getDirectBridgeCache() {
-    return directBridgeCache_.get();
-  }
-  const DirectBridgeCache *getDirectBridgeCache() const {
-    return directBridgeCache_.get();
-  }
-
-  /// Look up a bridged IR Value (Variable* or GlobalObjectProperty*) for
-  /// \p decl by walking \p parentScope's ancestor chain against
-  /// directBridgeCache_, then checking bridged globalProps.
-  Value *lookupBridgedDecl(VariableScope *parentScope, const sema::Decl *decl)
-      const;
-
-  /// Look up the bridged VariableScope* for \p scope by walking
-  /// \p parentScope's ancestor chain against directBridgeCache_.
-  VariableScope *lookupBridgedScope(
-      VariableScope *parentScope,
-      const sema::LexicalScope *scope) const;
-
-  /// Look up a bridged private method/accessor entry for \p decl by walking
-  /// \p fromScope's ancestor chain against directBridgeCache_->privateEntries.
-  const DirectBridgeCache::BridgedPrivateEntry *lookupBridgedPrivate(
-      VariableScope *fromScope,
-      const sema::Decl *decl) const;
-#endif
 
   /// Remember that a VariableScope lost its last user.
   void markVariableScopeAsMaybeDead(VariableScope *varScope) {
@@ -2619,14 +2456,6 @@ class Module : public Value {
       varScope->assignIndexToVariables();
     }
   }
-
-#ifdef HERMES_ENABLE_DIRECT_BCGEN
-  /// Assign fixed slot indices [0..vs->getVariables().size()) directly on
-  /// \p vs without reordering, asserting that [0..numVisible) are visible and
-  /// [numVisible..size) are hidden, and splice \p vs to the front of
-  /// variableScopes_ to preserve its [assigned..., unassigned...] invariant.
-  void assignFixedSlotIndices(VariableScope *vs, uint32_t numVisible);
-#endif
 
   /// Create the specified global property if it doesn't exist. If it does
   /// exist, its declared property is updated by a logical OR.

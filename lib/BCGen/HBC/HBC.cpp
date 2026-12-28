@@ -13,7 +13,6 @@
 #ifdef HERMES_ENABLE_DIRECT_BCGEN
 #include "hermes/BCGen/HBC/DirectBCGen.h"
 #include "hermes/BCGen/HBC/DirectMeta.h"
-#include "hermes/IR/IRBuilder.h"
 #endif
 #include "hermes/IRGen/IRGen.h"
 #include "hermes/Optimizer/PassManager/Pipeline.h"
@@ -183,17 +182,17 @@ static void compileLazyFunctionWorker(void *argPtr) {
       return;
     }
 
-    optParsed = hermes::transformASTForCompilation(
+    ESTree::Node *transformed = hermes::transformASTForCompilation(
         context, /* typed */ false, *optParsed);
 
-    if (!optParsed) {
+    if (!transformed) {
       semCtx->clearPromotedDecls();
       data->success = false;
       data->error = outputManager.getErrorString();
       return;
     }
 
-    auto *funcNode = llvh::cast<ESTree::FunctionLikeNode>(*optParsed);
+    auto *funcNode = llvh::cast<ESTree::FunctionLikeNode>(transformed);
     if (!sema::resolveASTLazy(
             context,
             *semCtx,
@@ -206,13 +205,6 @@ static void compileLazyFunctionWorker(void *argPtr) {
       return;
     }
 
-    auto *scopeTable =
-        static_cast<DirectScopeTable *>(semCtx->getDirectScopeTable().get());
-    std::shared_ptr<Module> fallbackMod = provider->shareModule();
-    if (!fallbackMod && scopeTable && scopeTable->fallbackModule) {
-      fallbackMod = scopeTable->fallbackModule;
-    }
-
     bool ok = hbc::generateBytecodeFunctionLazyDirect(
         *bcModule,
         provider->shareASTContext(),
@@ -220,24 +212,22 @@ static void compileLazyFunctionWorker(void *argPtr) {
         funcNode,
         funcID,
         provider->getFileAndSourceMapIdCache(),
-        provider->getBytecodeGenerationOptions(),
-        &fallbackMod);
+        provider->getBytecodeGenerationOptions());
     semCtx->clearPromotedDecls();
     if (!ok) {
       data->success = false;
-      data->error = outputManager.getErrorString();
-      if (data->error.empty()) {
-        data->error = "Direct lazy bytecode generation failed";
-      }
+      data->error = outputManager.haveErrors()
+          ? outputManager.getErrorString()
+          : "Direct lazy bytecode generation failed";
       return;
-    }
-    if (fallbackMod && !provider->getModule()) {
-      provider->setModule(fallbackMod);
     }
 
     data->success = true;
     return;
   }
+  assert(
+      !bcModule->isDirectMode() &&
+      "Direct BytecodeModule cannot contain IR lazy functions");
 #endif
 
   Function *F = lazyFunc.getFunctionIR();
@@ -285,18 +275,18 @@ static void compileLazyFunctionWorker(void *argPtr) {
     return;
   }
 
-  optParsed = hermes::transformASTForCompilation(
+  ESTree::Node *transformed = hermes::transformASTForCompilation(
       context, /* typed */ false, *optParsed);
 
   // A non-null home object means the parent function context could reference
   // super.
   bool parentHadSuperBinding = lazyDataInst->getHomeObject();
   // If parsing or resolution fails, report the error and return.
-  if (!optParsed ||
+  if (!transformed ||
       !sema::resolveASTLazy(
           context,
           *semCtx,
-          llvh::cast<ESTree::FunctionLikeNode>(*optParsed),
+          llvh::cast<ESTree::FunctionLikeNode>(transformed),
           lazyData.semInfo,
           parentHadSuperBinding)) {
     semCtx->clearPromotedDecls();
@@ -307,70 +297,11 @@ static void compileLazyFunctionWorker(void *argPtr) {
 
   assert(F && "no IR to compileLazyFunction");
 
-#ifdef HERMES_ENABLE_DIRECT_BCGEN
-  if (bcModule->isDirectMode()) {
-    // Mixed Direct+IR BytecodeModule: enter ScopedTemplateObjectIDCounter and
-    // DirectBatchTransaction BEFORE generateLazyFunctionIR so template IDs,
-    // created IR functions, string IDs, staged debug/source tables, and
-    // rollback remain uniform across the entire module.
-    DirectBatchTransaction tx = hbc::beginDirectBatchTransaction(*bcModule);
-
-    ScopedTemplateObjectIDCounter templateIDCounter(*lazyModule, *bcModule);
-    Function *func = hermes::generateLazyFunctionIR(
-        F,
-        llvh::cast<ESTree::FunctionLikeNode>(*optParsed),
-        *semCtx,
-        &tx.batchFallbackIRFuncs);
-    semCtx->clearPromotedDecls();
-    if (outputManager.haveErrors() || !func) {
-      hbc::rollbackDirectBatchTransaction(*bcModule, lazyModule, tx);
-      data->success = false;
-      data->error = outputManager.getErrorString();
-      return;
-    }
-
-    tx.reservedFallbackFuncIDs[func] = funcID;
-    BytecodeGenerationOptions fallbackOpts =
-        provider->getBytecodeGenerationOptions();
-    fallbackOpts.preserveStringIDs = true;
-    fallbackOpts.optimizationEnabled = false;
-
-    bool ok =
-        BytecodeModuleGenerator{
-            *bcModule,
-            lazyModule,
-            provider->getFileAndSourceMapIdCache(),
-            fallbackOpts,
-            nullptr}
-            .generateFallbackFunctions(
-                tx.reservedFallbackFuncIDs,
-                tx.batchFallbackIRFuncs,
-                tx,
-                funcID);
-    if (!ok || outputManager.haveErrors()) {
-      hbc::rollbackDirectBatchTransaction(*bcModule, lazyModule, tx);
-      data->success = false;
-      data->error = outputManager.getErrorString();
-      return;
-    }
-
-    hbc::commitDirectBatchTransaction(
-        *bcModule,
-        context,
-        fallbackOpts,
-        provider->getFileAndSourceMapIdCache(),
-        lazyModule,
-        tx);
-    data->success = true;
-    return;
-  }
-#endif
-
   Function *func = nullptr;
   {
     ScopedTemplateObjectIDCounter templateIDCounter(*lazyModule, *bcModule);
     func = hermes::generateLazyFunctionIR(
-        F, llvh::cast<ESTree::FunctionLikeNode>(*optParsed), *semCtx);
+        F, llvh::cast<ESTree::FunctionLikeNode>(transformed), *semCtx);
   }
   if (outputManager.haveErrors()) {
     data->success = false;
@@ -500,15 +431,15 @@ static void compileEvalWorker(void *argPtr) {
         std::make_shared<sema::SemContext>(
             context, provider->shareSemCtx(), lexScope);
 
-    optParsed = llvh::cast_or_null<ESTree::ProgramNode>(
+    ESTree::ProgramNode *program = llvh::cast_or_null<ESTree::ProgramNode>(
         hermes::transformASTForCompilation(
             context, /* typed */ false, *optParsed));
 
-    if (!optParsed ||
+    if (!program ||
         !sema::resolveASTInScope(
             context,
             *semCtx,
-            llvh::cast<ESTree::ProgramNode>(*optParsed),
+            program,
             directMeta->semInfo,
             directMeta->hasSuperBinding)) {
       semCtx->clearPromotedDecls();
@@ -517,103 +448,13 @@ static void compileEvalWorker(void *argPtr) {
       return;
     }
 
-    auto *program = llvh::cast<ESTree::ProgramNode>(*optParsed);
     BytecodeGenerationOptions bcGenOpts =
         provider->getBytecodeGenerationOptions();
     bcGenOpts.verifyIR = data->compileFlags.verifyIR;
 
-    if (!hbc::isDirectBCFunctionSupported(program)) {
-      // Standalone eval-root IR fallback: build a fresh evalMod owned by the
-      // eval BCProviderFromSrc::compilationData_.M, bridge the enclosing Direct
-      // scope chain directly inside evalMod (isSharedFallbackMod = false), and
-      // compile via generateEvalIR + generateBytecodeModuleForEval.
-      const DirectScopeTable *enclosingTable = nullptr;
-      if (sema::SemContext *parentSemCtx = semCtx->getParent()) {
-        enclosingTable = static_cast<const DirectScopeTable *>(
-            parentSemCtx->getDirectScopeTable().get());
-      }
-      const DirectScopeTable::ScopeEntry *stoppedEntry = enclosingTable
-          ? enclosingTable->getScopeEntry(data->directScopeID)
-          : nullptr;
-      if (!stoppedEntry && directMeta->parentScopeTable) {
-        enclosingTable = directMeta->parentScopeTable;
-        stoppedEntry = enclosingTable->getScopeEntry(data->directScopeID);
-      }
-      if (!stoppedEntry) {
-        semCtx->clearPromotedDecls();
-        data->success = false;
-        data->error = "Unable to find scope data for function in eval";
-        return;
-      }
-
-      auto evalMod = std::make_shared<Module>(provider->shareASTContext());
-      Function *dummyTopLevel = evalMod->getOrCreateDirectDummyTopLevel();
-
-      DirectFallbackCapturedState bridgedCaptured{};
-      VariableScope *bridgedStoppedVarScope = hbc::buildDirectIRBridge(
-          *evalMod,
-          *semCtx,
-          enclosingTable,
-          stoppedEntry->id,
-          directMeta->capturedState,
-          /* ownerScopeTable */ nullptr,
-          bridgedCaptured);
-
-      IRBuilder evalBuilder(evalMod.get());
-      evalBuilder.setInsertionPoint(&*dummyTopLevel->front().begin());
-      llvh::SmallVector<VariableScope *, 1> varScopes;
-      if (bridgedStoppedVarScope) {
-        varScopes.push_back(bridgedStoppedVarScope);
-      }
-      EvalCompilationDataInst *stubEvalInst =
-          evalBuilder.createEvalCompilationDataInst(
-              EvalCompilationData{directMeta->semInfo},
-              bridgedCaptured.thisVal,
-              bridgedCaptured.newTarget,
-              bridgedCaptured.arguments,
-              bridgedCaptured.homeObject,
-              bridgedCaptured.clsConstructor,
-              bridgedCaptured.clsInstElemInitFunc,
-              varScopes);
-      stubEvalInst->setLocation({});
-
-      Function *newFunc = hermes::generateEvalIR(
-          evalMod.get(),
-          stubEvalInst,
-          program,
-          *semCtx,
-          bridgedStoppedVarScope);
-      semCtx->clearPromotedDecls();
-      if (outputManager.haveErrors()) {
-        data->success = false;
-        data->error = outputManager.getErrorString();
-        return;
-      }
-
-      auto bm =
-          hbc::generateBytecodeModuleForEval(evalMod.get(), newFunc, bcGenOpts);
-      if (!bm) {
-        data->success = false;
-        data->error = outputManager.getErrorString();
-        return;
-      }
-
-      data->success = true;
-      data->result = BCProviderFromSrc::createFromBytecodeModule(
-          std::move(bm),
-          BCProviderFromSrc::CompilationData{
-              provider->getBytecodeGenerationOptions(),
-              evalMod,
-              semCtx,
-              provider->shareASTContext(),
-              program->getSourceRange()});
-      return;
-    }
-
-    // Direct-root eval gets its own standalone fallback Module (if needed) and
-    // its own FileAndSourceMapIdCache, never reusing the parent provider's.
+    // Direct eval gets its own FileAndSourceMapIdCache, never reusing the
+    // parent provider's.
     FileAndSourceMapIdCache evalDebugIdCache{};
-    std::shared_ptr<Module> evalFallbackMod{};
     auto bm = hbc::generateBytecodeModuleForEvalDirect(
         provider->shareASTContext(),
         *semCtx,
@@ -622,15 +463,13 @@ static void compileEvalWorker(void *argPtr) {
         data->lexicalScopeIdxInParentFunction,
         data->directScopeID,
         bcGenOpts,
-        evalDebugIdCache,
-        &evalFallbackMod);
+        evalDebugIdCache);
     semCtx->clearPromotedDecls();
     if (!bm) {
       data->success = false;
-      data->error = outputManager.getErrorString();
-      if (data->error.empty()) {
-        data->error = "Direct eval bytecode generation failed";
-      }
+      data->error = outputManager.haveErrors()
+          ? outputManager.getErrorString()
+          : "Direct eval bytecode generation failed";
       return;
     }
 
@@ -638,7 +477,7 @@ static void compileEvalWorker(void *argPtr) {
         std::move(bm),
         BCProviderFromSrc::CompilationData{
             provider->getBytecodeGenerationOptions(),
-            evalFallbackMod,
+            nullptr,
             semCtx,
             provider->shareASTContext(),
             program->getSourceRange()});
@@ -729,7 +568,7 @@ static void compileEvalWorker(void *argPtr) {
   std::shared_ptr<sema::SemContext> semCtx = std::make_shared<sema::SemContext>(
       context, provider->shareSemCtx(), lexScope);
 
-  optParsed = llvh::cast_or_null<ESTree::ProgramNode>(
+  ESTree::ProgramNode *program = llvh::cast_or_null<ESTree::ProgramNode>(
       hermes::transformASTForCompilation(
           context, /* typed */ false, *optParsed));
 
@@ -737,23 +576,16 @@ static void compileEvalWorker(void *argPtr) {
   // super.
   bool parentHadSuperBinding = evalDataInst->getHomeObject() != nullptr;
   // If parsing or resolution fails, report the error and return.
-  if (!optParsed ||
+  if (!program ||
       !sema::resolveASTInScope(
-          context,
-          *semCtx,
-          llvh::cast<ESTree::ProgramNode>(*optParsed),
-          evalData.semInfo,
-          parentHadSuperBinding)) {
+          context, *semCtx, program, evalData.semInfo, parentHadSuperBinding)) {
     data->success = false;
     data->error = outputManager.getErrorString();
     return;
   }
 
-  Function *newFunc = hermes::generateEvalIR(
-      F->getParent(),
-      evalDataInst,
-      llvh::cast<ESTree::FunctionLikeNode>(*optParsed),
-      *semCtx);
+  Function *newFunc =
+      hermes::generateEvalIR(F->getParent(), evalDataInst, program, *semCtx);
   if (outputManager.haveErrors()) {
     data->success = false;
     data->error = outputManager.getErrorString();
@@ -1197,8 +1029,7 @@ VariableInfoAtDepth getVariableInfoAtDepth(
   hbc::BytecodeFunction &bcFunc = bcModule->getFunction(funcID);
 
   // Physical slot lookup second: Direct functions walk DirectScopeTable via
-  // directScopeID; IR functions walk VariableScope chains (including bridged
-  // Direct ancestor VariableScopes).
+  // directScopeID; IR functions walk VariableScope chains.
   if (const DirectFunctionMeta *meta = bcFunc.getDirectMeta()) {
     const auto *beginTable = static_cast<const DirectScopeTable *>(
         semCtx->getDirectScopeTable().get());
@@ -1231,64 +1062,9 @@ VariableInfoAtDepth getVariableInfoAtDepth(
     }
     return {};
   }
-
-  // Calculate how many steps are required to get to the target physical scope.
-  VariableScope *curVS = getLexicalScopeCustomData(beginLexScope);
-  VariableScope *targetVS = getLexicalScopeCustomData(lexScope);
-  assert(curVS && "VariableScope must be set for beginning lexical scope");
-  uint32_t varScopeDepth = 0;
-  for (; curVS; curVS = curVS->getParentScope(), ++varScopeDepth) {
-    if (curVS->isBridgedFromDirect()) {
-      const auto *bridgeTable =
-          static_cast<const DirectScopeTable *>(curVS->getBridgeScopeTable());
-      DirectScopeID bridgeScopeID = curVS->getBridgeScopeID();
-      if (bridgeTable) {
-        auto it = bridgeTable->declSlots.find({bridgeScopeID, decl});
-        if (it != bridgeTable->declSlots.end()) {
-          cache->lexScope = lexScope;
-          cache->variableIndex = variableIndex;
-          cache->declIdx = declIdx;
-          return {decl->name.str(), varScopeDepth, it->second};
-        }
-        // If this bridged scope terminates the IR VariableScope chain, continue
-        // walking any remaining DirectScopeTable ancestor entries.
-        if (!curVS->getParentScope()) {
-          const DirectScopeTable::ScopeEntry *entry =
-              bridgeTable->getScopeEntry(bridgeScopeID);
-          uint32_t walkDepth = varScopeDepth;
-          const DirectScopeTable *walkTable = bridgeTable;
-          while (entry && entry->parentID != kInvalidDirectScopeID &&
-                 entry->parentTable) {
-            walkTable = entry->parentTable;
-            entry = walkTable->getScopeEntry(entry->parentID);
-            if (!entry)
-              break;
-            ++walkDepth;
-            auto parentIt = walkTable->declSlots.find({entry->id, decl});
-            if (parentIt != walkTable->declSlots.end()) {
-              cache->lexScope = lexScope;
-              cache->variableIndex = variableIndex;
-              cache->declIdx = declIdx;
-              return {decl->name.str(), walkDepth, parentIt->second};
-            }
-          }
-        }
-      }
-    } else if (curVS == targetVS) {
-      auto *varForDecl = static_cast<Variable *>(getDeclCustomData(decl));
-      assert(varForDecl && "Variable must be set for IR decl");
-      cache->lexScope = lexScope;
-      cache->variableIndex = variableIndex;
-      cache->declIdx = declIdx;
-      return {
-          decl->name.str(),
-          varScopeDepth,
-          varForDecl->getIndexInVariableList()};
-    }
-  }
-  llvm_unreachable("target VariableScope could not be reached");
 #else
   (void)directScopeID;
+#endif
   auto *varForDecl = static_cast<Variable *>(getDeclCustomData(decl));
 
   // Calculate how many steps is required to get to the target VariableScope.
@@ -1309,7 +1085,6 @@ VariableInfoAtDepth getVariableInfoAtDepth(
   cache->declIdx = declIdx;
   return {
       decl->name.str(), varScopeDepth, varForDecl->getIndexInVariableList()};
-#endif
 }
 
 } // namespace hbc

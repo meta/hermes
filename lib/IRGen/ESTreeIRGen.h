@@ -674,21 +674,6 @@ class ESTreeIRGen {
   /// Identifier representing the string "?default".
   const Identifier identDefaultExport_;
 
-#ifdef HERMES_ENABLE_DIRECT_BCGEN
-  /// Optional parent VariableScope chain used to consult
-  /// Mod->directBridgeCache_ when resolving Direct-compiled ancestor scopes
-  /// and declarations during per-function IR fallback, mixed lazy compilation,
-  /// and debugger eval.
-  VariableScope *curBridgeParentVarScope_{nullptr};
-
-  /// Ephemeral per-ESTreeIRGen table and lookup cache materializing bridged
-  /// PrivateNameFunctionTable entries from Mod->directBridgeCache_ without
-  /// mutating shared SemContext::customData1 or sema::Decl::customData.
-  PrivateNameFunctionTable bridgedPrivateTable_{};
-  llvh::DenseMap<const sema::Decl *, PrivateNameFunctionTable::BaseEntry *>
-      bridgedPrivateLookup_{};
-#endif
-
   /// Generate a unique string that represents a temporary value. The string \p
   /// hint appears in the name.
   Identifier genAnonymousLabelName(const llvh::Twine &hint) {
@@ -724,15 +709,8 @@ class ESTreeIRGen {
 
   /// Perform IRGeneration for the whole module.
   /// \param evalDataInst must not contain a null varScope.
-  /// \param bridgedStoppedVarScope optional bridged VariableScope for
-  ///   standalone eval-root IR fallback (skips getLexicalScopeData).
-  Function *doItInScope(
-      EvalCompilationDataInst *evalDataInst
-#ifdef HERMES_ENABLE_DIRECT_BCGEN
-      ,
-      VariableScope *bridgedStoppedVarScope = nullptr
-#endif
-  );
+  /// \return the newly generated function.
+  Function *doItInScope(EvalCompilationDataInst *evalDataInst);
 
   /// \return the PrivateNameFunctionTable which is stored in SemContext. Lazily
   /// initialize the table.
@@ -753,30 +731,8 @@ class ESTreeIRGen {
   /// Perform IR generation for a single lazy function, potentially adding more
   /// Functions to the Module.
   /// \param lazyFunc the lazy function for which to generate new IR.
-  /// \param outCreatedFuncs optional sink enrolled with every newly created IR
-  ///   Function* (root + eager/lazy nested children) before returning.
   /// \return a newly created IR Function to replace the lazy function.
-  Function *doLazyFunction(
-      Function *lazyFunc
-#ifdef HERMES_ENABLE_DIRECT_BCGEN
-      ,
-      llvh::SmallVectorImpl<Function *> *outCreatedFuncs = nullptr
-#endif
-  );
-
-#ifdef HERMES_ENABLE_DIRECT_BCGEN
-  /// Perform IR generation for a single nested fallback function from
-  /// DirectBCGen, seeding its bridged parent VariableScope and captured state.
-  /// Enrolls every newly created IR Function* (root + eager/lazy nested
-  /// children) into \p outCreatedFuncs before returning.
-  Function *doDirectFallbackFunction(
-      Identifier originalName,
-      VariableScope *bridgedParentVarScope,
-      const DirectFallbackCapturedState &capturedState,
-      llvh::SmallVectorImpl<Function *> *outCreatedFuncs = nullptr,
-      ESTree::Node *parentNode = nullptr,
-      SMRange overrideSourceRange = SMRange{});
-#endif
+  Function *doLazyFunction(Function *lazyFunc);
 
   /// Generate a function which immediately throws the specified SyntaxError
   /// message.
@@ -2160,18 +2116,8 @@ class ESTreeIRGen {
   /// Run all tasks in the compilation queue until it is empty.
   void drainCompilationQueue();
 
-  /// \return the bridged VariableScope for \p lexScope if present in
-  /// Mod->directBridgeCache_, otherwise the customData field of \p lexScope.
-  /// May be null.
+  /// \return the customData field of \p lexScope. May be null.
   VariableScope *getLexicalScopeData(sema::LexicalScope *lexScope) {
-#ifdef HERMES_ENABLE_DIRECT_BCGEN
-    if (Mod->getDirectBridgeCache()) {
-      if (VariableScope *bridged =
-              Mod->lookupBridgedScope(curBridgeParentVarScope_, lexScope)) {
-        return bridged;
-      }
-    }
-#endif
     return getLexicalScopeCustomData(lexScope);
   }
 
@@ -2221,19 +2167,9 @@ class ESTreeIRGen {
     decl->customData = entry;
   }
 
-  /// Extract the bridged IR Value for \p decl from Mod->directBridgeCache_
-  /// (consulting both curBridgeParentVarScope_'s ancestor chain and
-  /// globalProps), falling back to decl->customData.
+  /// Extract the customData field of \p decl.
   Value *getDeclData(sema::Decl *decl) {
     assert(decl);
-#ifdef HERMES_ENABLE_DIRECT_BCGEN
-    if (Mod->getDirectBridgeCache()) {
-      if (Value *bridged =
-              Mod->lookupBridgedDecl(curBridgeParentVarScope_, decl)) {
-        return bridged;
-      }
-    }
-#endif
     assert(decl->customData);
     return getDeclCustomData(decl);
   }
@@ -2268,29 +2204,6 @@ class ESTreeIRGen {
                       PrivateNameFunctionTable::GetterSetterEntry>) {
       assert(decl->kind == sema::Decl::Kind::PrivateGetterSetter);
     }
-#ifdef HERMES_ENABLE_DIRECT_BCGEN
-    if (Mod->getDirectBridgeCache()) {
-      auto it = bridgedPrivateLookup_.find(decl);
-      if (it != bridgedPrivateLookup_.end()) {
-        return static_cast<T *>(it->second);
-      }
-      if (const DirectBridgeCache::BridgedPrivateEntry *entry =
-              Mod->lookupBridgedPrivate(curBridgeParentVarScope_, decl)) {
-        PrivateNameFunctionTable::BaseEntry *ptr = nullptr;
-        if (decl->kind == sema::Decl::Kind::PrivateGetterSetter) {
-          bridgedPrivateTable_.accessors.emplace_back(
-              entry->classBrand, entry->funcOrGetter, entry->setter);
-          ptr = &bridgedPrivateTable_.accessors.back();
-        } else {
-          bridgedPrivateTable_.singleFunctions.emplace_back(
-              entry->classBrand, entry->funcOrGetter);
-          ptr = &bridgedPrivateTable_.singleFunctions.back();
-        }
-        bridgedPrivateLookup_[decl] = ptr;
-        return static_cast<T *>(ptr);
-      }
-    }
-#endif
     assert(decl->customData);
     return static_cast<T *>(decl->customData);
   }

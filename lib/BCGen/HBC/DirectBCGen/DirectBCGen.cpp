@@ -7,17 +7,11 @@
 
 #include "hermes/BCGen/HBC/DirectBCGen.h"
 
-#include "../BytecodeGenerator.h"
 #include "DirectFuncEmitter.h"
 
 #include "hermes/AST/RecursiveVisitor.h"
 #include "hermes/BCGen/HBC/BCProviderFromSrc.h"
-#include "hermes/IR/IR.h"
-#include "hermes/IR/IRBuilder.h"
-#include "hermes/IRGen/IRGen.h"
 #include "hermes/Support/UTF8.h"
-
-#include "llvh/ADT/SmallPtrSet.h"
 
 #include <atomic>
 
@@ -26,15 +20,9 @@ namespace hbc {
 
 namespace {
 
-std::atomic<uint8_t> sDirectGeneratorModeForTest{
-    static_cast<uint8_t>(DirectGeneratorMode::Default)};
-std::atomic<uint64_t> sFallbackReservationsForTest{0};
+std::atomic<uint64_t> sOrdinaryWideRetriesForTest{0};
 std::atomic<uint64_t> sOuterWideRetriesForTest{0};
 std::atomic<uint64_t> sInnerWideRetriesForTest{0};
-
-#ifndef NDEBUG
-llvh::Optional<uint32_t> sFailOnFallbackRootIndexForTest{llvh::None};
-#endif
 
 /// Encode a Unicode codepoint into a UTF-8 sequence and append it to \p
 /// storage. Code points above 0xFFFF are encoded into UTF-16, and the
@@ -150,11 +138,98 @@ class DirectTreeWalker
     return false;
   }
 
+  static bool isLinearizablePlusMinus(const ESTree::Node *n) {
+    auto *bin = llvh::dyn_cast_or_null<ESTree::BinaryExpressionNode>(n);
+    if (!bin || !bin->_operator)
+      return false;
+    llvh::StringRef op = bin->_operator->str();
+    return op == "+" || op == "-";
+  }
+
+  static bool isLinearizableAssign(const ESTree::Node *n) {
+    auto *ae = llvh::dyn_cast_or_null<ESTree::AssignmentExpressionNode>(n);
+    return ae && ae->_operator && ae->_operator->str() == "=";
+  }
+
   void visit(ESTree::Node *node) {
     if (LLVM_UNLIKELY(*stopFlag_))
       return;
     const uint32_t k = static_cast<uint32_t>(node->getKind());
     assert(k < DirectNodeKindMask::kNumKinds && "invalid ESTree::NodeKind");
+
+    // Handle left-nested `+`/`-` chains iteratively (matching SemanticResolver
+    // up to MAX_NESTED_BINARY = 30,000) before the cold-node early return so
+    // every Direct prepass stays O(1) stack depth on long binary chains.
+    if (k == static_cast<uint32_t>(ESTree::NodeKind::BinaryExpression)) {
+      auto *bin = llvh::cast<ESTree::BinaryExpressionNode>(node);
+      if (isLinearizablePlusMinus(bin) && isLinearizablePlusMinus(bin->_left)) {
+        llvh::SmallVector<ESTree::BinaryExpressionNode *, 32> spine;
+        for (ESTree::BinaryExpressionNode *cur = bin;
+             isLinearizablePlusMinus(cur);
+             cur = llvh::dyn_cast_or_null<ESTree::BinaryExpressionNode>(
+                 cur->_left)) {
+          spine.push_back(cur);
+        }
+        const bool isHot = hotMask_.test(k);
+        size_t enteredCount = spine.size();
+        if (isHot) {
+          enteredCount = 0;
+          for (ESTree::BinaryExpressionNode *cur : spine) {
+            if (LLVM_UNLIKELY(*stopFlag_) || !onEnter(cur))
+              break;
+            ++enteredCount;
+          }
+        }
+        if (enteredCount == spine.size() && LLVM_LIKELY(!*stopFlag_)) {
+          ESTree::visitESTreeNodeNoReplace(*this, spine.back()->_left);
+        }
+        for (size_t i = enteredCount; i > 0; --i) {
+          ESTree::BinaryExpressionNode *cur = spine[i - 1];
+          if (LLVM_LIKELY(!*stopFlag_)) {
+            ESTree::visitESTreeNodeNoReplace(*this, cur->_right);
+          }
+          if (isHot && onLeave) {
+            onLeave(cur);
+          }
+        }
+        return;
+      }
+    }
+
+    // Handle right-nested `=` assignment chains iteratively (matching
+    // SemanticResolver up to MAX_NESTED_ASSIGNMENTS = 30,000).
+    if (k == static_cast<uint32_t>(ESTree::NodeKind::AssignmentExpression)) {
+      auto *ae = llvh::cast<ESTree::AssignmentExpressionNode>(node);
+      if (isLinearizableAssign(ae) && isLinearizableAssign(ae->_right)) {
+        llvh::SmallVector<ESTree::AssignmentExpressionNode *, 32> spine;
+        for (ESTree::AssignmentExpressionNode *cur = ae;
+             isLinearizableAssign(cur);
+             cur = llvh::dyn_cast_or_null<ESTree::AssignmentExpressionNode>(
+                 cur->_right)) {
+          spine.push_back(cur);
+        }
+        const bool isHot = hotMask_.test(k);
+        size_t enteredCount = 0;
+        for (ESTree::AssignmentExpressionNode *cur : spine) {
+          if (LLVM_UNLIKELY(*stopFlag_))
+            break;
+          if (isHot && !onEnter(cur))
+            break;
+          ++enteredCount;
+          ESTree::visitESTreeNodeNoReplace(*this, cur->_left);
+        }
+        if (enteredCount == spine.size() && LLVM_LIKELY(!*stopFlag_)) {
+          ESTree::visitESTreeNodeNoReplace(*this, spine.back()->_right);
+        }
+        if (isHot && onLeave) {
+          for (size_t i = enteredCount; i > 0; --i) {
+            onLeave(spine[i - 1]);
+          }
+        }
+        return;
+      }
+    }
+
     if (!hotMask_.test(k)) {
       if (!hasNoChildrenToVisit(node, k)) {
         ESTree::visitESTreeChildren(*this, node);
@@ -283,7 +358,6 @@ bool drainDirectWorklist(DirectModuleContext &modCtx) {
     DirectBatchTransaction::StagedFunction staged{};
     staged.funcID = pending.funcID;
     staged.bcFunc = std::move(bcFunc);
-    staged.retainedIR = nullptr;
     if (pending.isLazyRoot) {
       modCtx.tx.lazyRootReplacement = std::move(staged);
     } else {
@@ -291,164 +365,6 @@ bool drainDirectWorklist(DirectModuleContext &modCtx) {
     }
   }
   return true;
-}
-
-/// \return true if \p decl obeys TDZ checks in IR under \p enableTDZ.
-bool bridgedDeclObeysTDZ(const sema::Decl *decl, bool enableTDZ) {
-  if (!enableTDZ || !decl)
-    return false;
-  switch (decl->kind) {
-    case sema::Decl::Kind::Let:
-    case sema::Decl::Kind::Const:
-    case sema::Decl::Kind::Class:
-    case sema::Decl::Kind::TypedBuiltin:
-    case sema::Decl::Kind::Catch:
-    case sema::Decl::Kind::ClassExprName:
-      return true;
-    case sema::Decl::Kind::Parameter:
-      return decl->scope && decl->scope->parentFunction &&
-          !decl->scope->parentFunction->simpleParameterList;
-    default:
-      return false;
-  }
-}
-
-/// Resolve an EnvSlotRef relative to \p leafVS (at materialized depth
-/// \p leafDepth) into its bridged Variable*, or nullptr if invalid.
-Variable *resolveBridgedSlotRef(
-    VariableScope *leafVS,
-    uint32_t leafDepth,
-    EnvSlotRef ref) {
-  if (!ref.isValid() || !leafVS)
-    return nullptr;
-  assert(
-      ref.envDepth <= leafDepth &&
-      "Captured slot envDepth cannot exceed leaf scope envDepth");
-  VariableScope *cur = leafVS;
-  for (uint32_t d = leafDepth; d > ref.envDepth && cur; --d) {
-    cur = cur->getParentScope();
-  }
-  assert(cur && "Bridged VariableScope ancestor chain too short");
-  assert(
-      ref.slot < cur->getVariables().size() &&
-      "Captured slot index out of bounds in bridged VariableScope");
-  return cur->getVariables()[ref.slot];
-}
-
-/// Obtain or lazily create the fallback IR Module owned by \p scopeTable
-/// (never borrowing an ancestor SemContext's fallbackModule so standalone eval
-/// modules remain completely isolated from parent lifetime).
-std::shared_ptr<Module> getOrCreateFallbackModule(
-    const std::shared_ptr<Context> &context,
-    DirectScopeTable &scopeTable,
-    std::shared_ptr<Module> *inOutFallbackModule) {
-  if (inOutFallbackModule && *inOutFallbackModule) {
-    if (!scopeTable.fallbackModule) {
-      scopeTable.fallbackModule = *inOutFallbackModule;
-    }
-    return *inOutFallbackModule;
-  }
-  if (scopeTable.fallbackModule) {
-    if (inOutFallbackModule) {
-      *inOutFallbackModule = scopeTable.fallbackModule;
-    }
-    return scopeTable.fallbackModule;
-  }
-  auto mod = std::make_shared<Module>(context);
-  scopeTable.fallbackModule = mod;
-  if (inOutFallbackModule) {
-    *inOutFallbackModule = mod;
-  }
-  return mod;
-}
-
-/// Compile all pending per-function IR fallback roots queued in \p tx via ONE
-/// single-pass lowerModuleIR + generateFallbackFunctions pass inside a
-/// ScopedTemplateObjectIDCounter guard.
-bool compilePendingFallbacks(
-    BytecodeModule &bm,
-    const std::shared_ptr<Context> &context,
-    sema::SemContext &semCtx,
-    DirectScopeTable &scopeTable,
-    const BytecodeGenerationOptions &options,
-    FileAndSourceMapIdCache &debugIdCache,
-    DirectBatchTransaction &tx,
-    unsigned errorsBefore,
-    std::shared_ptr<Module> *inOutFallbackModule,
-    std::shared_ptr<Module> &outUsedFallbackMod,
-    OptValue<uint32_t> lazyRootFuncID = llvh::None) {
-  if (tx.pendingFallbacks.empty())
-    return true;
-
-  outUsedFallbackMod =
-      getOrCreateFallbackModule(context, scopeTable, inOutFallbackModule);
-  Module &fallbackMod = *outUsedFallbackMod;
-  fallbackMod.getOrCreateDirectDummyTopLevel();
-
-  ScopedTemplateObjectIDCounter templateIDCounter(fallbackMod, bm);
-
-  for (const DirectBatchTransaction::DirectPendingFallback &fb :
-       tx.pendingFallbacks) {
-    DirectFallbackCapturedState bridgedCaptured{};
-    VariableScope *bridgedParent = buildDirectIRBridge(
-        fallbackMod,
-        semCtx,
-        fb.parentScopeTable,
-        fb.parentDirectScopeID,
-        fb.incomingCapturedState,
-        /* ownerScopeTable */ &scopeTable,
-        bridgedCaptured);
-
-    Function *rootIR = generateDirectFallbackFunctionIR(
-        &fallbackMod,
-        fb.funcNode,
-        semCtx,
-        fb.originalName,
-        bridgedParent,
-        bridgedCaptured,
-        &tx.batchFallbackIRFuncs,
-        fb.parentNode,
-        fb.overrideSourceRange);
-    if (!rootIR ||
-        context->getSourceErrorManager().getErrorCount() > errorsBefore) {
-      return false;
-    }
-    tx.reservedFallbackFuncIDs[rootIR] = fb.funcID;
-  }
-
-  BytecodeGenerationOptions fallbackOpts = options;
-  fallbackOpts.preserveStringIDs = true;
-  fallbackOpts.optimizationEnabled = false;
-
-  bool ok =
-      BytecodeModuleGenerator{
-          bm, &fallbackMod, debugIdCache, fallbackOpts, nullptr}
-          .generateFallbackFunctions(
-              tx.reservedFallbackFuncIDs,
-              tx.batchFallbackIRFuncs,
-              tx,
-              lazyRootFuncID);
-  return ok && context->getSourceErrorManager().getErrorCount() == errorsBefore;
-}
-
-/// Unwind newly appended DirectScopeTable::ownedBridgeScopes back to
-/// \p ownedBridgesBefore in strict reverse order, erasing each entry's
-/// {keyTable, scopeID} from its owning Module's DirectBridgeCache and
-/// destroying it if unused.
-void unwindOwnedBridgeScopes(
-    DirectScopeTable &scopeTable,
-    size_t ownedBridgesBefore) {
-  while (scopeTable.ownedBridgeScopes.size() > ownedBridgesBefore) {
-    DirectScopeTable::OwnedBridgeScope entry =
-        scopeTable.ownedBridgeScopes.back();
-    scopeTable.ownedBridgeScopes.pop_back();
-    if (!entry.ownerMod || !entry.vs)
-      continue;
-    if (DirectBridgeCache *cache = entry.ownerMod->getDirectBridgeCache()) {
-      cache->eraseBridgedScope(entry.keyTable, entry.scopeID, entry.vs);
-    }
-    entry.ownerMod->unpinAndDestroyScopeIfUnused(entry.vs);
-  }
 }
 
 /// Populate pending string storage metadata on \p bm and refresh its
@@ -474,56 +390,21 @@ std::unique_ptr<BytecodeModule> createDirectBytecodeModule(
   return bm;
 }
 
-/// Drain \p modCtx.worklist, compile any queued per-function IR fallbacks, and
-/// either commit or roll back \p modCtx.tx atomically.
+/// Drain \p modCtx.worklist and either commit or roll back \p modCtx.tx
+/// atomically.
 bool executeDirectBatch(
     DirectModuleContext &modCtx,
     const std::shared_ptr<Context> &context,
-    unsigned errorsBefore,
-    std::shared_ptr<Module> *inOutFallbackModule,
-    OptValue<uint32_t> lazyRootFuncID = llvh::None) {
-  std::shared_ptr<Module> usedFallbackMod{};
+    unsigned errorsBefore) {
   if (!drainDirectWorklist(modCtx) ||
-      context->getSourceErrorManager().getErrorCount() > errorsBefore ||
-      !compilePendingFallbacks(
-          modCtx.bm,
-          context,
-          modCtx.semCtx,
-          modCtx.scopeTable,
-          modCtx.options,
-          modCtx.debugIdCache,
-          modCtx.tx,
-          errorsBefore,
-          inOutFallbackModule,
-          usedFallbackMod,
-          lazyRootFuncID)) {
-    rollbackDirectBatchTransaction(modCtx.bm, usedFallbackMod.get(), modCtx.tx);
+      context->getSourceErrorManager().getErrorCount() > errorsBefore) {
+    rollbackDirectBatchTransaction(modCtx.bm, modCtx.tx);
     return false;
   }
 
   commitDirectBatchTransaction(
-      modCtx.bm,
-      *context,
-      modCtx.options,
-      modCtx.debugIdCache,
-      usedFallbackMod.get(),
-      modCtx.tx);
+      modCtx.bm, *context, modCtx.options, modCtx.debugIdCache, modCtx.tx);
   return true;
-}
-
-/// \return true if \p entry owns any LexicalScope whose parentFunction is a
-/// derived class constructor.
-bool isDerivedConstructorScopeEntry(const DirectScopeTable::ScopeEntry *entry) {
-  if (!entry)
-    return false;
-  for (const sema::LexicalScope *lexScope : entry->lexScopes) {
-    if (lexScope && lexScope->parentFunction &&
-        lexScope->parentFunction->constructorKind ==
-            sema::FunctionInfo::ConstructorKind::Derived) {
-      return true;
-    }
-  }
-  return false;
 }
 
 } // namespace
@@ -561,26 +442,16 @@ void rollbackScopeTableEntries(
   scopeTable.scopes.resize(scopesBefore);
 }
 
-void setDirectGeneratorModeForTest(DirectGeneratorMode mode) {
-  sDirectGeneratorModeForTest.store(
-      static_cast<uint8_t>(mode), std::memory_order_relaxed);
-}
-
-DirectGeneratorMode getDirectGeneratorModeForTest() {
-  return static_cast<DirectGeneratorMode>(
-      sDirectGeneratorModeForTest.load(std::memory_order_relaxed));
-}
-
 void resetDirectBatchStatsForTest() {
-  sFallbackReservationsForTest.store(0, std::memory_order_relaxed);
+  sOrdinaryWideRetriesForTest.store(0, std::memory_order_relaxed);
   sOuterWideRetriesForTest.store(0, std::memory_order_relaxed);
   sInnerWideRetriesForTest.store(0, std::memory_order_relaxed);
 }
 
 DirectBatchStats getDirectBatchStatsForTest() {
   DirectBatchStats stats{};
-  stats.fallbackReservations =
-      sFallbackReservationsForTest.load(std::memory_order_relaxed);
+  stats.ordinaryWideRetries =
+      sOrdinaryWideRetriesForTest.load(std::memory_order_relaxed);
   stats.outerWideRetries =
       sOuterWideRetriesForTest.load(std::memory_order_relaxed);
   stats.innerWideRetries =
@@ -588,8 +459,8 @@ DirectBatchStats getDirectBatchStatsForTest() {
   return stats;
 }
 
-void recordDirectFallbackReservation() {
-  sFallbackReservationsForTest.fetch_add(1, std::memory_order_relaxed);
+void recordDirectOrdinaryWideRetry() {
+  sOrdinaryWideRetriesForTest.fetch_add(1, std::memory_order_relaxed);
 }
 
 void recordDirectOuterWideRetry() {
@@ -600,22 +471,11 @@ void recordDirectInnerWideRetry() {
   sInnerWideRetriesForTest.fetch_add(1, std::memory_order_relaxed);
 }
 
-#ifndef NDEBUG
-void setFailOnFallbackRootIndexForTest(llvh::Optional<uint32_t> rootIdx) {
-  sFailOnFallbackRootIndexForTest = rootIdx;
-}
-
-llvh::Optional<uint32_t> getFailOnFallbackRootIndexForTest() {
-  return sFailOnFallbackRootIndexForTest;
-}
-#endif
-
 void commitDirectBatchTransaction(
     BytecodeModule &bm,
     Context &context,
     const BytecodeGenerationOptions &options,
     FileAndSourceMapIdCache &debugIdCache,
-    Module *fallbackMod,
     DirectBatchTransaction &tx) {
   // Publish staged debug info ONLY at commit, patching each staged
   // BytecodeFunction's DebugOffsets before installing it into bm.
@@ -710,18 +570,12 @@ void commitDirectBatchTransaction(
   }
 
   for (DirectBatchTransaction::StagedFunction &sf : tx.stagedFunctions) {
-    if (sf.retainedIR) {
-      sf.bcFunc->setFunctionIR(sf.retainedIR);
-    }
     bm.setFunction(sf.funcID, std::move(sf.bcFunc));
   }
   tx.stagedFunctions.clear();
 
   if (tx.lazyRootReplacement) {
     auto &root = *tx.lazyRootReplacement;
-    if (root.retainedIR) {
-      root.bcFunc->setFunctionIR(root.retainedIR);
-    }
     bm.setFunction(root.funcID, std::move(root.bcFunc));
     tx.lazyRootReplacement.reset();
   }
@@ -732,14 +586,6 @@ void commitDirectBatchTransaction(
   }
 
   finalizeModuleStringsAndProvider(bm);
-
-  tx.pendingFallbacks.clear();
-  tx.reservedFallbackFuncIDs.clear();
-  tx.batchFallbackIRFuncs.clear();
-
-  if (fallbackMod) {
-    fallbackMod->resetForMoreCompilation();
-  }
 }
 
 DirectBatchTransaction beginDirectBatchTransaction(const BytecodeModule &bm) {
@@ -756,7 +602,6 @@ DirectBatchTransaction beginDirectBatchTransaction(const BytecodeModule &bm) {
 
 void rollbackDirectBatchTransaction(
     BytecodeModule &bm,
-    Module *fallbackMod,
     DirectBatchTransaction &tx) {
   assert(
       tx.hasSnapshot &&
@@ -765,8 +610,6 @@ void rollbackDirectBatchTransaction(
   tx.lazyRootReplacement.reset();
   tx.stagedFunctionSources.clear();
   tx.stagedDebugData.clear();
-  tx.pendingFallbacks.clear();
-  tx.reservedFallbackFuncIDs.clear();
 
   bm.truncateFunctions(tx.numFuncsBefore);
   bm.restoreLiteralBuffers(
@@ -774,212 +617,7 @@ void rollbackDirectBatchTransaction(
           tx.literalValSizeBefore, tx.objKeySizeBefore, tx.objShapeSizeBefore});
   bm.truncateStringSwitchImm(tx.numStringSwitchImmBefore);
 
-  if (fallbackMod && !tx.batchFallbackIRFuncs.empty()) {
-    llvh::SmallPtrSet<Function *, 16> erased;
-    for (Function *F : tx.batchFallbackIRFuncs) {
-      if (!F || !erased.insert(F).second)
-        continue;
-      fallbackMod->eraseFunctionFromAnyList(F);
-    }
-  }
-  tx.batchFallbackIRFuncs.clear();
-
-  if (fallbackMod) {
-    fallbackMod->resetForMoreCompilation();
-  }
-
   finalizeModuleStringsAndProvider(bm);
-}
-
-VariableScope *buildDirectIRBridge(
-    Module &destMod,
-    sema::SemContext &semCtx,
-    const DirectScopeTable *table,
-    DirectScopeID scopeID,
-    const DirectCapturedState &capturedState,
-    DirectScopeTable *ownerScopeTable,
-    DirectFallbackCapturedState &outCaptured) {
-  outCaptured = DirectFallbackCapturedState{};
-
-  DirectBridgeCache &cache = destMod.getOrCreateDirectBridgeCache();
-  IRBuilder builder(&destMod);
-
-  // Bridge declared and undeclared global properties into destMod's cache
-  // without mutating shared sema::Decl::customData (prefix-closed reverse walk
-  // matching ESTreeIRGen::emitLazyGlobalDeclarations).
-  if (sema::LexicalScope *globalScope = semCtx.getGlobalScope()) {
-    for (sema::Decl *decl : llvh::reverse(globalScope->decls)) {
-      if (cache.globalProps.count(decl))
-        break;
-      bool declared = (decl->kind == sema::Decl::Kind::GlobalProperty);
-      cache.globalProps[decl] =
-          builder.createGlobalObjectProperty(decl->name, declared);
-    }
-  }
-
-  if (!table || scopeID == kInvalidDirectScopeID) {
-    return nullptr;
-  }
-
-  // Walk ScopeEntry::parentID across parentTable links to build ancestor chain
-  // [rootAncestor, ..., leaf].
-  llvh::SmallVector<
-      std::pair<const DirectScopeTable *, const DirectScopeTable::ScopeEntry *>,
-      8>
-      chain;
-  const DirectScopeTable *curTable = table;
-  DirectScopeID curID = scopeID;
-  while (curTable && curID != kInvalidDirectScopeID) {
-    const DirectScopeTable::ScopeEntry *entry = curTable->getScopeEntry(curID);
-    assert(entry && "DirectScopeID must resolve to valid ScopeEntry");
-    chain.emplace_back(curTable, entry);
-    curTable = entry->parentTable;
-    curID = entry->parentID;
-  }
-
-  const bool enableTDZ =
-      destMod.getContext().getCodeGenerationSettings().enableTDZ;
-  VariableScope *parentVS = nullptr;
-  for (auto it = chain.rbegin(), e = chain.rend(); it != e; ++it) {
-    const DirectScopeTable *entryTable = it->first;
-    const DirectScopeTable::ScopeEntry *entry = it->second;
-
-    auto existingIt = cache.bridgeScopes.find({entryTable, entry->id});
-    if (existingIt != cache.bridgeScopes.end()) {
-      parentVS = existingIt->second;
-      continue;
-    }
-
-    VariableScope *vs = builder.createVariableScope(parentVS);
-    vs->setBridgedFromDirect(entryTable, entry->id);
-
-    assert(
-        entry->slotDecls.size() == entry->envSize &&
-        "ScopeEntry::slotDecls size must match envSize");
-    auto &declMap = cache.declMaps[vs];
-    auto &scopeSet = cache.scopeMaps[vs];
-
-    for (uint32_t i = 0; i < entry->envSize; ++i) {
-      const bool isHidden = (i >= entry->numVisibleSlots);
-      const sema::Decl *decl = entry->slotDecls[i];
-      if (decl) {
-        const bool isArguments =
-            (decl->special == sema::Decl::Special::Arguments);
-        const bool isPrivateName = sema::Decl::isKindPrivateName(decl->kind);
-        const bool tdz = !isArguments && !isPrivateName &&
-            bridgedDeclObeysTDZ(decl, enableTDZ);
-        Type varType = isPrivateName
-            ? Type::createPrivateName()
-            : (isArguments
-                   ? Type::createObject()
-                   : (tdz ? destMod.getTypeContext().unionTy(
-                                Type::createAnyType(), Type::createEmpty())
-                          : Type::createAnyType()));
-        Variable *var =
-            builder.createVariable(vs, decl->name, varType, isHidden);
-        var->setObeysTDZ(tdz);
-        var->setConstness(sema::Decl::getKindConstness(decl->kind));
-        declMap[decl] = var;
-        if (decl->scope) {
-          scopeSet.insert(decl->scope);
-        }
-      } else {
-        assert(isHidden && "synthetic null slot must be in hidden suffix");
-        builder.createVariable(
-            vs,
-            builder.createIdentifier("?direct_synth"),
-            Type::createAnyType(),
-            /* hidden */ true);
-      }
-    }
-
-    for (const sema::LexicalScope *lexScope : entry->lexScopes) {
-      if (lexScope) {
-        scopeSet.insert(lexScope);
-      }
-    }
-
-    destMod.assignFixedSlotIndices(vs, entry->numVisibleSlots);
-    cache.bridgeScopes[{entryTable, entry->id}] = vs;
-
-    if (ownerScopeTable) {
-      vs->setPinned(true);
-      ownerScopeTable->ownedBridgeScopes.push_back(
-          DirectScopeTable::OwnedBridgeScope{
-              &destMod, entryTable, entry->id, vs});
-    }
-
-    for (const auto &[key, info] : entryTable->privateDecls) {
-      if (key.first != entry->id)
-        continue;
-      DirectBridgeCache::BridgedPrivateEntry bridged{};
-      bridged.classBrand =
-          resolveBridgedSlotRef(vs, entry->envDepth, info.brandSlot);
-      bridged.funcOrGetter =
-          resolveBridgedSlotRef(vs, entry->envDepth, info.funcOrGetterSlot);
-      bridged.setter =
-          resolveBridgedSlotRef(vs, entry->envDepth, info.setterSlot);
-      if (bridged.classBrand) {
-        bridged.classBrand->setType(Type::createPrivateName());
-      }
-      if (bridged.funcOrGetter) {
-        bridged.funcOrGetter->setType(Type::createObject());
-      }
-      if (bridged.setter) {
-        bridged.setter->setType(Type::createObject());
-      }
-      cache.privateEntries[vs][key.second] = bridged;
-    }
-
-    parentVS = vs;
-  }
-
-  const uint32_t leafDepth = chain.front().second->envDepth;
-  outCaptured.thisVal =
-      resolveBridgedSlotRef(parentVS, leafDepth, capturedState.thisSlot);
-  if (outCaptured.thisVal) {
-    for (const auto &[_, entry] : chain) {
-      if (entry->envDepth == capturedState.thisSlot.envDepth) {
-        if (isDerivedConstructorScopeEntry(entry)) {
-          outCaptured.thisVal->setType(destMod.getTypeContext().unionTy(
-              Type::createObject(), Type::createEmpty()));
-        }
-        break;
-      }
-    }
-  }
-  outCaptured.newTarget =
-      resolveBridgedSlotRef(parentVS, leafDepth, capturedState.newTargetSlot);
-  outCaptured.arguments =
-      resolveBridgedSlotRef(parentVS, leafDepth, capturedState.argumentsSlot);
-  outCaptured.homeObject =
-      resolveBridgedSlotRef(parentVS, leafDepth, capturedState.homeObjectSlot);
-  outCaptured.clsConstructor = resolveBridgedSlotRef(
-      parentVS, leafDepth, capturedState.clsConstructorSlot);
-  outCaptured.clsInstElemInitFunc = resolveBridgedSlotRef(
-      parentVS, leafDepth, capturedState.clsInstElemInitSlot);
-
-  if (outCaptured.arguments) {
-    outCaptured.arguments->setType(Type::createObject());
-  }
-  if (outCaptured.homeObject) {
-    outCaptured.homeObject->setType(Type::createObject());
-  }
-  if (outCaptured.clsConstructor) {
-    outCaptured.clsConstructor->setType(Type::createObject());
-  }
-  if (outCaptured.clsInstElemInitFunc) {
-    outCaptured.clsInstElemInitFunc->setType(Type::createObject());
-  }
-
-  return parentVS;
-}
-
-DirectScopeTable::~DirectScopeTable() {
-  // Erase bridged scopes from each owning Module's DirectBridgeCache using
-  // {keyTable, scopeID} and unpin / destroy them in strict reverse creation
-  // order (children before parents) while fallbackModule is still alive.
-  unwindOwnedBridgeScopes(*this, 0);
 }
 
 void DirectModuleContext::initCachedIdents() {
@@ -1113,161 +751,13 @@ void walkDirectExecutableAST(
   ESTree::visitESTreeNodeNoReplace(walker, root);
 }
 
-bool isDirectBCFunctionSupported(ESTree::FunctionLikeNode *funcNode) {
-  if (!funcNode)
-    return false;
-  static constexpr DirectNodeKindMask kUnconditionallySupportedMask{
-      ESTree::NodeKind::Empty,
-      ESTree::NodeKind::EmptyStatement,
-      ESTree::NodeKind::DebuggerStatement,
-      ESTree::NodeKind::BlockStatement,
-      ESTree::NodeKind::ExpressionStatement,
-      ESTree::NodeKind::VariableDeclarator,
-      ESTree::NodeKind::ReturnStatement,
-      ESTree::NodeKind::IfStatement,
-      ESTree::NodeKind::WhileStatement,
-      ESTree::NodeKind::DoWhileStatement,
-      ESTree::NodeKind::ForStatement,
-      ESTree::NodeKind::ForInStatement,
-      ESTree::NodeKind::ForOfStatement,
-      ESTree::NodeKind::YieldExpression,
-      ESTree::NodeKind::AwaitExpression,
-      ESTree::NodeKind::SwitchStatement,
-      ESTree::NodeKind::SwitchCase,
-      ESTree::NodeKind::LabeledStatement,
-      ESTree::NodeKind::BreakStatement,
-      ESTree::NodeKind::ContinueStatement,
-      ESTree::NodeKind::TryStatement,
-      ESTree::NodeKind::CatchClause,
-      ESTree::NodeKind::ThrowStatement,
-      ESTree::NodeKind::NullLiteral,
-      ESTree::NodeKind::BooleanLiteral,
-      ESTree::NodeKind::NumericLiteral,
-      ESTree::NodeKind::StringLiteral,
-      ESTree::NodeKind::RegExpLiteral,
-      ESTree::NodeKind::BigIntLiteral,
-      ESTree::NodeKind::Identifier,
-      ESTree::NodeKind::ThisExpression,
-      ESTree::NodeKind::UnaryExpression,
-      ESTree::NodeKind::BinaryExpression,
-      ESTree::NodeKind::LogicalExpression,
-      ESTree::NodeKind::ConditionalExpression,
-      ESTree::NodeKind::SequenceExpression,
-      ESTree::NodeKind::MemberExpression,
-      ESTree::NodeKind::OptionalMemberExpression,
-      ESTree::NodeKind::OptionalCallExpression,
-      ESTree::NodeKind::AssignmentExpression,
-      ESTree::NodeKind::CallExpression,
-      ESTree::NodeKind::NewExpression,
-      ESTree::NodeKind::ArrayExpression,
-      ESTree::NodeKind::ObjectExpression,
-      ESTree::NodeKind::Property,
-      ESTree::NodeKind::SpreadElement,
-      ESTree::NodeKind::TemplateLiteral,
-      ESTree::NodeKind::TaggedTemplateExpression,
-      ESTree::NodeKind::TemplateElement,
-      ESTree::NodeKind::ArrayPattern,
-      ESTree::NodeKind::ObjectPattern,
-      ESTree::NodeKind::RestElement,
-      ESTree::NodeKind::AssignmentPattern,
-      ESTree::NodeKind::Directive,
-      ESTree::NodeKind::DirectiveLiteral,
-      ESTree::NodeKind::ClassDeclaration,
-      ESTree::NodeKind::ClassExpression,
-      ESTree::NodeKind::ClassBody,
-      ESTree::NodeKind::ClassProperty,
-      ESTree::NodeKind::ClassPrivateProperty,
-      ESTree::NodeKind::MethodDefinition,
-      ESTree::NodeKind::StaticBlock,
-      ESTree::NodeKind::PrivateName,
-      ESTree::NodeKind::Super,
-  };
-  static constexpr DirectNodeKindMask kInterestMask =
-      ~kUnconditionallySupportedMask;
-
-  const DirectGeneratorMode genMode = getDirectGeneratorModeForTest();
-  const bool forceFallbackGenerators =
-      genMode == DirectGeneratorMode::ForceFallback;
-
-  bool unsupported = false;
-  walkDirectESTree(
-      funcNode,
-      kInterestMask,
-      [&](ESTree::Node *node) -> bool {
-        if (unsupported)
-          return false;
-        switch (node->getKind()) {
-          case ESTree::NodeKind::Program:
-          case ESTree::NodeKind::FunctionDeclaration:
-          case ESTree::NodeKind::FunctionExpression:
-          case ESTree::NodeKind::ArrowFunctionExpression: {
-            auto *fn = llvh::cast<ESTree::FunctionLikeNode>(node);
-            // Stop at nested FunctionLikeNode boundaries: each nested function
-            // decides independently whether to emit Direct, build a lazy stub,
-            // or fall back to IR.
-            if (fn != funcNode)
-              return false;
-            sema::FunctionInfo *info = fn->getSemInfo();
-            const bool isGenOrAsync =
-                ESTree::isGenerator(fn) || ESTree::isAsync(fn);
-            if (!info || (forceFallbackGenerators && isGenOrAsync)) {
-              unsupported = true;
-              return false;
-            }
-            if (auto *block = ESTree::getBlockStatement(fn);
-                block && block->isLazyFunctionBody) {
-              return false;
-            }
-            return true;
-          }
-          case ESTree::NodeKind::VariableDeclaration: {
-            llvh::StringRef kind =
-                llvh::cast<ESTree::VariableDeclarationNode>(node)->_kind->str();
-            if (kind != "var" && kind != "let" && kind != "const") {
-              unsupported = true;
-              return false;
-            }
-            return true;
-          }
-          case ESTree::NodeKind::UpdateExpression: {
-            ESTree::Node *arg =
-                llvh::cast<ESTree::UpdateExpressionNode>(node)->_argument;
-            if (!llvh::isa<ESTree::IdentifierNode>(arg) &&
-                !llvh::isa<ESTree::MemberExpressionNode>(arg)) {
-              unsupported = true;
-              return false;
-            }
-            return true;
-          }
-          case ESTree::NodeKind::MetaProperty: {
-            auto *n = llvh::cast<ESTree::MetaPropertyNode>(node);
-            auto *meta = llvh::dyn_cast<ESTree::IdentifierNode>(n->_meta);
-            auto *prop = llvh::dyn_cast<ESTree::IdentifierNode>(n->_property);
-            if (!meta || !prop || meta->_name->str() != "new" ||
-                prop->_name->str() != "target") {
-              unsupported = true;
-            }
-            return false;
-          }
-          default:
-            unsupported = true;
-            return false;
-        }
-      },
-      /* onLeave */ {},
-      /* onDepthExceeded */ [&](ESTree::Node *) { unsupported = true; },
-      &unsupported);
-  return !unsupported;
-}
-
 std::unique_ptr<BytecodeModule> generateBytecodeModuleDirect(
     const std::shared_ptr<Context> &context,
     sema::SemContext &semCtx,
     ESTree::ProgramNode *program,
     llvh::StringRef topLevelFunctionName,
     const BytecodeGenerationOptions &options,
-    FileAndSourceMapIdCache &debugIdCache,
-    std::shared_ptr<Module> *outFallbackModule) {
+    FileAndSourceMapIdCache &debugIdCache) {
   assert(context && "Context must not be null");
   assert(program && "ProgramNode must not be null");
 
@@ -1296,7 +786,7 @@ std::unique_ptr<BytecodeModule> generateBytecodeModuleDirect(
   uint32_t globalFuncID = modCtx.reserveChildFunction(std::move(root));
   bm->setGlobalFunctionIndex(globalFuncID);
 
-  if (!executeDirectBatch(modCtx, context, errorsBefore, outFallbackModule)) {
+  if (!executeDirectBatch(modCtx, context, errorsBefore)) {
     return nullptr;
   }
 
@@ -1311,8 +801,7 @@ bool generateBytecodeFunctionLazyDirect(
     ESTree::FunctionLikeNode *funcNode,
     uint32_t lazyFuncID,
     FileAndSourceMapIdCache &debugIdCache,
-    const BytecodeGenerationOptions &options,
-    std::shared_ptr<Module> *inOutFallbackModule) {
+    const BytecodeGenerationOptions &options) {
   assert(context && "Context must not be null");
   assert(funcNode && "Lazy FunctionLikeNode must not be null");
 
@@ -1326,7 +815,6 @@ bool generateBytecodeFunctionLazyDirect(
       static_cast<DirectScopeTable *>(semCtx.getDirectScopeTable().get());
   assert(scopeTable && "DirectScopeTable must exist on SemContext");
   const size_t scopesBefore = scopeTable->scopes.size();
-  const size_t ownedBridgesBefore = scopeTable->ownedBridgeScopes.size();
   const unsigned errorsBefore =
       context->getSourceErrorManager().getErrorCount();
 
@@ -1336,42 +824,23 @@ bool generateBytecodeFunctionLazyDirect(
       *context, semCtx, bm, *scopeTable, options, debugIdCache, tx};
   modCtx.initCachedIdents();
 
-  if (!isDirectBCFunctionSupported(funcNode)) {
-    // Reparsed lazy body requires IR fallback (e.g. test-forced generator
-    // fallback): route directly into per-function IR fallback replacing
-    // lazyFuncID.
-    DirectBatchTransaction::DirectPendingFallback fb{};
-    fb.funcID = lazyFuncID;
-    fb.funcNode = funcNode;
-    fb.overrideSourceRange = lazyMeta->sourceRange;
-    fb.originalName = lazyMeta->originalName;
-    fb.parentDirectScopeID = lazyMeta->parentDirectScopeID;
-    fb.parentScopeTable = lazyMeta->parentScopeTable;
-    fb.incomingCapturedState = lazyMeta->capturedState;
-    fb.isLazyRoot = true;
-    recordDirectFallbackReservation();
-    tx.pendingFallbacks.push_back(std::move(fb));
-  } else {
-    DirectPendingFunc root{};
-    root.funcID = lazyFuncID;
-    root.genRole = ESTree::isAsync(funcNode) ? DirectGenRole::AsyncOuter
-        : ESTree::isGenerator(funcNode)      ? DirectGenRole::GeneratorOuter
-                                             : DirectGenRole::None;
-    root.funcNode = funcNode;
-    root.overrideSourceRange = lazyMeta->sourceRange;
-    root.originalName = lazyMeta->originalName;
-    root.incomingEnvDepth = lazyMeta->incomingEnvDepth;
-    root.parentDirectScopeID = lazyMeta->parentDirectScopeID;
-    root.parentScopeTable = lazyMeta->parentScopeTable;
-    root.incomingCapturedState = lazyMeta->capturedState;
-    root.isGlobalProgram = false;
-    root.isLazyRoot = true;
-    modCtx.worklist.push_back(std::move(root));
-  }
+  DirectPendingFunc root{};
+  root.funcID = lazyFuncID;
+  root.genRole = ESTree::isAsync(funcNode) ? DirectGenRole::AsyncOuter
+      : ESTree::isGenerator(funcNode)      ? DirectGenRole::GeneratorOuter
+                                           : DirectGenRole::None;
+  root.funcNode = funcNode;
+  root.overrideSourceRange = lazyMeta->sourceRange;
+  root.originalName = lazyMeta->originalName;
+  root.incomingEnvDepth = lazyMeta->incomingEnvDepth;
+  root.parentDirectScopeID = lazyMeta->parentDirectScopeID;
+  root.parentScopeTable = lazyMeta->parentScopeTable;
+  root.incomingCapturedState = lazyMeta->capturedState;
+  root.isGlobalProgram = false;
+  root.isLazyRoot = true;
+  modCtx.worklist.push_back(std::move(root));
 
-  if (!executeDirectBatch(
-          modCtx, context, errorsBefore, inOutFallbackModule, lazyFuncID)) {
-    unwindOwnedBridgeScopes(*scopeTable, ownedBridgesBefore);
+  if (!executeDirectBatch(modCtx, context, errorsBefore)) {
     rollbackScopeTableEntries(*scopeTable, scopesBefore);
     return false;
   }
@@ -1387,8 +856,7 @@ std::unique_ptr<BytecodeModule> generateBytecodeModuleForEvalDirect(
     uint32_t lexicalScopeIdxInParentFunction,
     DirectScopeID stoppedDirectScopeID,
     const BytecodeGenerationOptions &options,
-    FileAndSourceMapIdCache &debugIdCache,
-    std::shared_ptr<Module> *outFallbackModule) {
+    FileAndSourceMapIdCache &debugIdCache) {
   (void)lexicalScopeIdxInParentFunction;
   assert(context && "Context must not be null");
   assert(program && "Eval ProgramNode must not be null");
@@ -1406,6 +874,9 @@ std::unique_ptr<BytecodeModule> generateBytecodeModuleForEvalDirect(
     stoppedEntry = enclosingTable->getScopeEntry(stoppedDirectScopeID);
   }
   if (!stoppedEntry) {
+    context->getSourceErrorManager().error(
+        program->getStartLoc(),
+        "Unable to find scope data for function in eval");
     return nullptr;
   }
 
@@ -1434,16 +905,10 @@ std::unique_ptr<BytecodeModule> generateBytecodeModuleForEvalDirect(
   uint32_t evalFuncID = modCtx.reserveChildFunction(std::move(root));
   bm->setGlobalFunctionIndex(evalFuncID);
 
-  // Always allocate a standalone evalMod owned solely by evalScopeTable and
-  // the eval BCProviderFromSrc (never reusing an ancestor Module).
-  std::shared_ptr<Module> evalStandaloneMod{};
-  if (!executeDirectBatch(modCtx, context, errorsBefore, &evalStandaloneMod)) {
+  if (!executeDirectBatch(modCtx, context, errorsBefore)) {
     return nullptr;
   }
 
-  if (outFallbackModule) {
-    *outFallbackModule = std::move(evalStandaloneMod);
-  }
   evalSemCtx.setDirectScopeTable(std::move(evalScopeTable));
   return bm;
 }

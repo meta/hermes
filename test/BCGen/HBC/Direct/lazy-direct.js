@@ -6,7 +6,6 @@
  */
 
 // RUN: %hermes -Od -lazy %s | %FileCheck %s
-// RUN: %hermes -Od -Xdirect-force-fallback-generators -lazy %s | %FileCheck %s
 
 // 1. Direct lazy function + captured closures across lazy boundaries.
 function makeCounter(seed) {
@@ -32,7 +31,7 @@ var ctr = makeCounter(10);
 print("lazy-counter:", ctr.inc(5), ctr.inc(7), ctr.read());
 // CHECK: lazy-counter: 15 22 22
 
-// 2. Lazy function whose reparsed body triggers IR fallback: generator.
+// 2. Lazy generator function compiled natively in DirectBCGen.
 function makeGenOuter(base) {
   var x = base;
   var pad = "padding for outer function enclosing lazy generator";
@@ -56,7 +55,7 @@ var r3 = it.next();
 print("lazy-gen:", r1.value, r2.value, r3.value, r3.done, go.getX());
 // CHECK: lazy-gen: 7 14 15 true 14
 
-// 3. Lazy function whose reparsed body triggers IR fallback: async function.
+// 3. Lazy async function compiled natively in DirectBCGen.
 function makeAsyncOuter(start) {
   var total = start;
   var pad = "padding for outer function enclosing lazy async function";

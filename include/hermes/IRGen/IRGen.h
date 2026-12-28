@@ -60,72 +60,36 @@ void generateIRForCJSModule(
     llvh::StringRef filename,
     Module *M);
 
-#ifdef HERMES_ENABLE_DIRECT_BCGEN
-/// Bridged captured state supplied by DirectBCGen when compiling a nested
-/// fallback function into a destination IR Module.
-struct DirectFallbackCapturedState {
-  Variable *thisVal = nullptr;
-  Value *newTarget = nullptr;
-  Variable *arguments = nullptr;
-  Variable *homeObject = nullptr;
-  Variable *clsConstructor = nullptr;
-  Variable *clsInstElemInitFunc = nullptr;
-};
-
-/// Generate IR for a single nested fallback function from DirectBCGen into
-/// \p M, seeding its enclosing bridged VariableScope and captured state.
-/// Enrolls every newly created IR Function* (root + all eager/lazy nested
-/// children) into \p outCreatedFuncs as IRGen creates them.
-/// \return the newly generated root IR Function.
-Function *generateDirectFallbackFunctionIR(
-    Module *M,
-    ESTree::FunctionLikeNode *node,
-    sema::SemContext &semCtx,
-    Identifier originalName,
-    VariableScope *bridgedParentVarScope,
-    const DirectFallbackCapturedState &capturedState,
-    llvh::SmallVectorImpl<Function *> *outCreatedFuncs = nullptr,
-    ESTree::Node *parentNode = nullptr,
-    SMRange overrideSourceRange = SMRange{});
-#endif
-
 /// Generate IR for a lazy function.
 /// Populates the module with any new Functions created as a result.
 /// \param F the lazy function to lower, with a LazyCompilationDataInst as the
 /// body.
 /// \param node the AST node associated with the lazy function.
 /// \param semCtx the semantic context for resolution.
-/// \param outCreatedFuncs optional sink enrolled with every newly created IR
-///   Function* (root + eager/lazy nested children) before returning.
 /// \return the newly generated function for lazyData.
 Function *generateLazyFunctionIR(
     Function *F,
     ESTree::FunctionLikeNode *node,
-    sema::SemContext &semCtx
-#ifdef HERMES_ENABLE_DIRECT_BCGEN
-    ,
-    llvh::SmallVectorImpl<Function *> *outCreatedFuncs = nullptr
-#endif
-);
+    sema::SemContext &semCtx);
 
 /// Generate IR for strict-mode local eval, in a new function.
 /// Populates the module with any new Functions created as a result.
 /// \param M the module to add the new Functions to.
 /// \param evalDataInst contains needed information to seed irgen.
 /// \param semCtx the semantic context for resolution.
-/// \param bridgedStoppedVarScope optional bridged VariableScope for standalone
-///   eval-root IR fallback (bypasses getLexicalScopeData on parent scope).
 /// \return the newly generated function.
 Function *generateEvalIR(
     Module *M,
     EvalCompilationDataInst *evalDataInst,
     ESTree::FunctionLikeNode *node,
-    sema::SemContext &semCtx
-#ifdef HERMES_ENABLE_DIRECT_BCGEN
-    ,
-    VariableScope *bridgedStoppedVarScope = nullptr
+    sema::SemContext &semCtx);
+
+#ifndef NDEBUG
+/// Reset the debug-only atomic counter tracking ESTreeIRGen constructions.
+void resetIRGenEntryCountForTest();
+/// \return the number of ESTreeIRGen constructions since the last reset.
+uint64_t getIRGenEntryCountForTest();
 #endif
-);
 
 } // namespace hermes
 

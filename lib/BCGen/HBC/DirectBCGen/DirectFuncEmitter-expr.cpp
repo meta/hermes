@@ -558,7 +558,8 @@ ExprVal DirectFuncEmitter::genExpr(
       return genAwaitExpr(
           llvh::cast<ESTree::AwaitExpressionNode>(node), dstReg);
     default:
-      llvm_unreachable("Unsupported expression node in DirectBCGen");
+      stageError(node->getSourceRange(), "Invalid expression encountered");
+      return ExprVal::makeUndefined();
   }
 }
 
@@ -1442,8 +1443,9 @@ ExprVal DirectFuncEmitter::genMemberExpr(
       if (!useCapturedArguments(decl)) {
         assert(argsReg_ != kInvalidReg && "argsReg_ must be allocated");
         if (!mem->_computed) {
-          auto *propId = llvh::cast<ESTree::IdentifierNode>(mem->_property);
-          if (propId->_name == kw_.identLength) {
+          if (auto *propId =
+                  llvh::dyn_cast<ESTree::IdentifierNode>(mem->_property);
+              propId && propId->_name == kw_.identLength) {
             bool dstIsTemp = false;
             uint32_t dst =
                 chooseDst(dstReg == argsReg_ ? kNoReg : dstReg, dstIsTemp);
@@ -2022,6 +2024,87 @@ uint32_t DirectFuncEmitter::directStoreLocalReg(const sema::Decl *decl) {
   return it->second.index;
 }
 
+ExprVal DirectFuncEmitter::genLongAssignmentChain(
+    ESTree::AssignmentExpressionNode *ae,
+    uint32_t dstReg) {
+  auto chain = ESTree::linearizeRight(ae, {"="});
+  bool hasNonIdentTarget = false;
+  bool hasPatternTarget = false;
+  for (ESTree::AssignmentExpressionNode *e : chain) {
+    if (llvh::isa<ESTree::PatternNode>(e->_left)) {
+      hasNonIdentTarget = true;
+      hasPatternTarget = true;
+      break;
+    }
+    if (!llvh::isa<ESTree::IdentifierNode>(e->_left)) {
+      hasNonIdentTarget = true;
+    }
+  }
+
+  LocalMutationSet chainMut;
+  if (hasPatternTarget) {
+    chainMut = LocalMutationSet::all();
+  } else if (hasNonIdentTarget) {
+    chainMut = collectLocalMutations(ae);
+  }
+
+  struct ChainTarget {
+    ESTree::Node *pattern{nullptr};
+    DirectLRef lref{};
+  };
+  llvh::SmallVector<ChainTarget, 16> targets;
+  targets.reserve(chain.size());
+  for (ESTree::AssignmentExpressionNode *e : chain) {
+    ScopedLocChange slc(curLoc_, e->getDebugLoc());
+    if (llvh::isa<ESTree::PatternNode>(e->_left)) {
+      targets.push_back(ChainTarget{e->_left, {}});
+    } else {
+      targets.push_back(
+          ChainTarget{
+              nullptr,
+              createLRef(
+                  e->_left,
+                  llvh::isa<ESTree::IdentifierNode>(e->_left)
+                      ? LocalMutationSet{}
+                      : chainMut)});
+    }
+  }
+
+  // Preserve function-name inference from the innermost target (matching
+  // ESTreeIRGen-expr.cpp:3174-3175).
+  Identifier nameHint{};
+  if (auto *innerId =
+          llvh::dyn_cast<ESTree::IdentifierNode>(chain.back()->_left)) {
+    nameHint = Identifier::getFromPointer(innerId->_name);
+  }
+
+  ExprVal rhsVal = genExpr(chain.back()->_right, kNoReg, nameHint);
+  if (rhsVal.isMutableLocal()) {
+    rhsVal = copyToTemp(rhsVal);
+  }
+  bool rhsIsTemp = false;
+  uint32_t rhsReg = materializeToReg(rhsVal, rhsIsTemp);
+
+  for (size_t i = chain.size(); i > 0; --i) {
+    ScopedLocChange slc(curLoc_, chain[i - 1]->getDebugLoc());
+    const ChainTarget &t = targets[i - 1];
+    if (t.pattern) {
+      emitDestructuringStore(t.pattern, rhsReg, /* isDeclInit */ false);
+    } else {
+      storeLRef(t.lref, rhsReg, /* isDeclInit */ false);
+      releaseLRef(t.lref);
+    }
+  }
+
+  if (dstReg != kNoReg && rhsReg != dstReg) {
+    emitMov(dstReg, rhsReg);
+    if (rhsIsTemp)
+      freeTemp(rhsReg);
+    return ExprVal::makeReg(dstReg, /* isTemp */ false);
+  }
+  return ExprVal::makeReg(rhsReg, rhsIsTemp);
+}
+
 ExprVal DirectFuncEmitter::genAssignmentExpr(
     ESTree::AssignmentExpressionNode *ae,
     uint32_t dstReg) {
@@ -2033,6 +2116,38 @@ ExprVal DirectFuncEmitter::genAssignmentExpr(
   };
 
   if (opStr == "=") {
+    // Keep the destination-driven fast path for short chains within a
+    // cumulative 64-frame budget; switch to iterative lowering for deeper or
+    // nested chains so 30,000-link `=` chains stay O(1) C++ stack depth.
+    constexpr uint32_t kMaxRecursiveAssignBudget = 64;
+    if (auto *rhsAssign =
+            llvh::dyn_cast<ESTree::AssignmentExpressionNode>(ae->_right);
+        rhsAssign && rhsAssign->_operator == kw_.identAssign) {
+      uint32_t probeLen = 2;
+      for (ESTree::Node *cur = rhsAssign->_right;
+           assignRecursionDepth_ + probeLen <= kMaxRecursiveAssignBudget;
+           ++probeLen) {
+        auto *nextAssign =
+            llvh::dyn_cast_or_null<ESTree::AssignmentExpressionNode>(cur);
+        if (!nextAssign || nextAssign->_operator != kw_.identAssign)
+          break;
+        cur = nextAssign->_right;
+      }
+      if (assignRecursionDepth_ + probeLen > kMaxRecursiveAssignBudget) {
+        return genLongAssignmentChain(ae, dstReg);
+      }
+    }
+
+    struct AssignDepthGuard {
+      uint32_t &depth;
+      explicit AssignDepthGuard(uint32_t &d) : depth(d) {
+        ++depth;
+      }
+      ~AssignDepthGuard() {
+        --depth;
+      }
+    } assignDepthGuard{assignRecursionDepth_};
+
     // Destructuring assignment: `[a, b] = rhs` or `({a, b} = rhs)`.
     if (llvh::isa<ESTree::PatternNode>(ae->_left)) {
       // Hold RHS in a dedicated temp so destructuring stores cannot overwrite
@@ -2522,11 +2637,153 @@ bool DirectFuncEmitter::tryGenStaticMathImul(
   return true;
 }
 
+ExprVal DirectFuncEmitter::genSHBuiltin(
+    ESTree::CallExpressionNode *call,
+    ESTree::IdentifierNode *builtin,
+    uint32_t dstReg) {
+  if (builtin->_name == kw_.identCall) {
+    if (call->_arguments.size() < 2) {
+      stageError(
+          call->getSourceRange(),
+          "SH builtin 'call' requires at least 2 arguments");
+      return ExprVal::makeUndefined();
+    }
+    llvh::SmallVector<ESTree::Node *, 4> argNodes;
+    argNodes.reserve(call->_arguments.size());
+    for (ESTree::Node &arg : call->_arguments) {
+      if (llvh::isa<ESTree::SpreadElementNode>(&arg)) {
+        stageError(
+            call->getSourceRange(),
+            "unsupported spread argument in $SHBuiltin.call");
+        return ExprVal::makeUndefined();
+      }
+      argNodes.push_back(&arg);
+    }
+
+    llvh::SmallVector<LocalMutationSet, 4> suffixMutations;
+    collectSuffixMutations(argNodes, suffixMutations);
+
+    ExprVal calleeVal = genExpr(argNodes[0]);
+    if (suffixMutations[1].mayClobber(calleeVal)) {
+      calleeVal = copyToTemp(calleeVal);
+    }
+    bool calleeIsTemp = false;
+    uint32_t calleeReg = materializeToReg(calleeVal, calleeIsTemp);
+
+    ExprVal thisVal = genExpr(argNodes[1]);
+    if (suffixMutations[2].mayClobber(thisVal)) {
+      thisVal = copyToTemp(thisVal);
+    }
+    bool thisIsTemp = false;
+    uint32_t thisReg = materializeToReg(thisVal, thisIsTemp);
+
+    llvh::SmallVector<ExprVal, 4> callArgs;
+    callArgs.reserve(argNodes.size() - 2);
+    for (size_t i = 2; i < argNodes.size(); ++i) {
+      ExprVal av = genExpr(argNodes[i]);
+      if (suffixMutations[i + 1].mayClobber(av)) {
+        av = copyToTemp(av);
+      }
+      callArgs.push_back(av);
+    }
+
+    // Allocate dst strictly after evaluating all operands so an unwritten temp
+    // never spans a yield/await suspension point inside arguments.
+    bool dstIsTemp = false;
+    uint32_t dst = chooseDst(dstReg, dstIsTemp);
+    emitCallSequenceVals(dst, calleeReg, thisReg, callArgs);
+    for (size_t i = callArgs.size(); i > 0; --i) {
+      releaseVal(callArgs[i - 1]);
+    }
+    if (thisIsTemp)
+      freeTemp(thisReg);
+    if (calleeIsTemp)
+      freeTemp(calleeReg);
+    return ExprVal::makeReg(dst, dstIsTemp);
+  }
+  if (builtin->_name == kw_.identCNull) {
+    ExprVal v = ExprVal::makeNumber(0.0);
+    if (dstReg != kNoReg) {
+      emitMaterializeInto(v, dstReg);
+      return ExprVal::makeReg(dstReg, /* isTemp */ false);
+    }
+    return v;
+  }
+  if (builtin->_name == kw_.identExternC) {
+    stageError(
+        call->getSourceRange(), "extern_c cannot be used in legacy mode");
+    return ExprVal::makeUndefined();
+  }
+  if (builtin->_name == kw_.identModuleFactory) {
+    assert(
+        call->_arguments.size() == 2 &&
+        "Ensured by checks in SemanticResolver.");
+    auto it = call->_arguments.begin();
+    ++it;
+    return genExpr(&*it, dstReg);
+  }
+  if (builtin->_name == kw_.identExport) {
+    return ExprVal::makeUndefined();
+  }
+  if (builtin->_name == kw_.identImport) {
+    if (call->_arguments.size() != 3) {
+      stageError(
+          call->getSourceRange(),
+          "$SHBuiltin.import with two arguments is only allowed inside "
+          "$SHBuiltin.export");
+      return ExprVal::makeUndefined();
+    }
+    auto it = call->_arguments.begin();
+    ++it;
+    ++it;
+    return genExpr(&*it, dstReg);
+  }
+  if (builtin->_name == kw_.identFastArrayPop) {
+    if (call->_arguments.size() != 2) {
+      stageError(
+          call->getSourceRange(),
+          "fastArrayPop requires exactly two arguments");
+    } else {
+      stageError(
+          call->getSourceRange(),
+          "fastArrayPop cannot be used in untyped mode");
+    }
+    return ExprVal::makeUndefined();
+  }
+  if (builtin->_name == kw_.identFastArrayLength ||
+      builtin->_name == kw_.identObjectKeys ||
+      builtin->_name == kw_.identObjectValues ||
+      builtin->_name == kw_.identObjectEntries) {
+    llvh::StringRef name = builtin->_name->str();
+    if (call->_arguments.size() != 1) {
+      stageError(
+          call->getSourceRange(),
+          llvh::Twine(name) + " requires exactly one argument");
+    } else {
+      stageError(
+          call->getSourceRange(),
+          llvh::Twine(name) + " cannot be used in untyped mode");
+    }
+    return ExprVal::makeUndefined();
+  }
+
+  stageError(call->getSourceRange(), "unknown SH builtin call");
+  return ExprVal::makeUndefined();
+}
+
 ExprVal DirectFuncEmitter::genCallExpr(
     ESTree::CallExpressionNode *call,
     uint32_t dstReg) {
   if (llvh::isa<ESTree::SuperNode>(call->_callee)) {
     return genSuperCallExpr(call, dstReg);
+  }
+
+  // Check for $SHBuiltin.<name>(...) rewritten by SemanticResolver.
+  if (auto *mem = llvh::dyn_cast<ESTree::MemberExpressionNode>(call->_callee);
+      mem && !mem->_computed &&
+      llvh::isa<ESTree::SHBuiltinNode>(mem->_object)) {
+    return genSHBuiltin(
+        call, llvh::cast<ESTree::IdentifierNode>(mem->_property), dstReg);
   }
 
   // Check for direct eval(...) call.
@@ -3210,7 +3467,35 @@ ExprVal DirectFuncEmitter::genObjectExpr(
     ESTree::PropertyNode *setterProp{nullptr};
     uint32_t occurrences{0};
 
-    void setValue(ESTree::Node *val) {
+    struct DiscardedAccessor {
+      ESTree::FunctionExpressionNode *fn;
+      ESTree::PropertyNode *prop;
+      std::string keyStr;
+      bool isGetter;
+    };
+
+    static void recordIfEager(
+        ESTree::FunctionExpressionNode *fn,
+        ESTree::PropertyNode *prop,
+        llvh::StringRef keyStr,
+        bool isGetter,
+        llvh::SmallVectorImpl<DiscardedAccessor> &discarded) {
+      if (!fn)
+        return;
+      auto *blk = ESTree::getBlockStatement(fn);
+      if (blk && blk->isLazyFunctionBody)
+        return;
+      discarded.push_back(DiscardedAccessor{fn, prop, keyStr.str(), isGetter});
+    }
+
+    void setValue(
+        ESTree::Node *val,
+        llvh::StringRef keyStr,
+        llvh::SmallVectorImpl<DiscardedAccessor> &discarded) {
+      if (isAccessor) {
+        recordIfEager(getterNode, getterProp, keyStr, true, discarded);
+        recordIfEager(setterNode, setterProp, keyStr, false, discarded);
+      }
       isAccessor = false;
       valueNode = val;
       getterNode = setterNode = nullptr;
@@ -3219,12 +3504,16 @@ ExprVal DirectFuncEmitter::genObjectExpr(
     }
     void setGetter(
         ESTree::FunctionExpressionNode *get,
-        ESTree::PropertyNode *prop) {
+        ESTree::PropertyNode *prop,
+        llvh::StringRef keyStr,
+        llvh::SmallVectorImpl<DiscardedAccessor> &discarded) {
       if (!isAccessor) {
         valueNode = nullptr;
         setterNode = nullptr;
         setterProp = nullptr;
         isAccessor = true;
+      } else {
+        recordIfEager(getterNode, getterProp, keyStr, true, discarded);
       }
       getterNode = get;
       getterProp = prop;
@@ -3232,12 +3521,16 @@ ExprVal DirectFuncEmitter::genObjectExpr(
     }
     void setSetter(
         ESTree::FunctionExpressionNode *set,
-        ESTree::PropertyNode *prop) {
+        ESTree::PropertyNode *prop,
+        llvh::StringRef keyStr,
+        llvh::SmallVectorImpl<DiscardedAccessor> &discarded) {
       if (!isAccessor) {
         valueNode = nullptr;
         getterNode = nullptr;
         getterProp = nullptr;
         isAccessor = true;
+      } else {
+        recordIfEager(setterNode, setterProp, keyStr, false, discarded);
       }
       setterNode = set;
       setterProp = prop;
@@ -3250,6 +3543,7 @@ ExprVal DirectFuncEmitter::genObjectExpr(
   // properties never coalesce across a barrier that may overwrite them.
   llvh::SmallVector<llvh::StringMap<PropInfo>, 2> segmentMaps;
   segmentMaps.emplace_back();
+  llvh::SmallVector<PropInfo::DiscardedAccessor, 4> discardedAccessors;
   llvh::StringMap<SMRange> firstLocMap;
   llvh::SmallVector<char, 32> stringStorage;
   ESTree::PropertyNode *protoProperty = nullptr;
@@ -3288,12 +3582,18 @@ ExprVal DirectFuncEmitter::genObjectExpr(
     PropInfo &info = segmentMaps.back()[propName];
     if (prop->_kind == kw_.identGet) {
       info.setGetter(
-          llvh::cast<ESTree::FunctionExpressionNode>(prop->_value), prop);
+          llvh::cast<ESTree::FunctionExpressionNode>(prop->_value),
+          prop,
+          propName,
+          discardedAccessors);
     } else if (prop->_kind == kw_.identSet) {
       info.setSetter(
-          llvh::cast<ESTree::FunctionExpressionNode>(prop->_value), prop);
+          llvh::cast<ESTree::FunctionExpressionNode>(prop->_value),
+          prop,
+          propName,
+          discardedAccessors);
     } else {
-      info.setValue(prop->_value);
+      info.setValue(prop->_value, propName, discardedAccessors);
     }
 
     std::string dupKey = (prop->_kind->str() + propName).str();
@@ -3412,7 +3712,7 @@ ExprVal DirectFuncEmitter::genObjectExpr(
 
   // Store the newly constructed object literal into its pre-reserved hidden
   // homeObject slot whenever any ES6 method/accessor needs it (Debug ALL,
-  // lazy methods, or fallback methods using `super`).
+  // lazy methods, or methods/arrows using `super`).
   EnvSlotRef homeObjectSlot{};
   {
     auto hoIt = objHomeObjectSlots_.find(obj);
@@ -3425,6 +3725,31 @@ ExprVal DirectFuncEmitter::genObjectExpr(
       if (hoEnvIsTemp) {
         freeTemp(hoEnvReg);
       }
+    }
+  }
+
+  // Matching ESTreeIRGen (hasComputedOrSpread), when the object contains any
+  // computed key or spread (`segmentMaps.size() > 1`), compile overwritten
+  // eager accessors so their bodies undergo full validation without emitting a
+  // dead CreateClosure instruction. Plain objects (`segmentMaps.size() == 1`)
+  // continue skipping overwritten accessors.
+  if (segmentMaps.size() > 1 && !discardedAccessors.empty()) {
+    uint32_t childIncomingDepth = 0;
+    DirectScopeID childParentScopeID = kInvalidDirectScopeID;
+    const DirectScopeTable *childParentTable = nullptr;
+    getClosureParentEnvMetadata(
+        childIncomingDepth, childParentScopeID, childParentTable);
+    for (const PropInfo::DiscardedAccessor &da : discardedAccessors) {
+      Identifier accName =
+          context_.getIdentifier((da.isGetter ? "get " : "set ") + da.keyStr);
+      reserveChildForNode(
+          da.fn,
+          accName,
+          homeObjectSlot,
+          da.prop,
+          childIncomingDepth,
+          childParentScopeID,
+          childParentTable);
     }
   }
 

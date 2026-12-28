@@ -27,8 +27,8 @@ struct hermes_compile_flags {
   /// Enable TypeScript support.
   bool enable_ts;
   /// Use the Direct AST-to-HBC baseline compiler (-Od). Mutually exclusive
-  /// with optimize (returns napi_invalid_arg if both are true); falls back to
-  /// IR if HERMES_ENABLE_DIRECT_BCGEN is off or unsupported constructs appear.
+  /// with optimize (returns napi_invalid_arg if both are true); uses IR only if
+  /// HERMES_ENABLE_DIRECT_BCGEN is disabled at build time.
   /// Aligned to size_t so it begins past the legacy struct's tail padding on
   /// both 32-bit and 64-bit ABIs.
   alignas(size_t) bool direct_bcgen;

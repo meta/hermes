@@ -221,11 +221,11 @@ BCProviderFromSrc::create(
   if (!parsed)
     return {nullptr, getErrorString()};
 
-  parsed = llvh::cast_or_null<ESTree::ProgramNode>(
+  ESTree::ProgramNode *program = llvh::cast_or_null<ESTree::ProgramNode>(
       hermes::transformASTForCompilation(*context, /* typed */ false, *parsed));
 
-  if (!parsed ||
-      !hermes::sema::resolveAST(*context, *semCtx, *parsed, declFileList)) {
+  if (!program ||
+      !hermes::sema::resolveAST(*context, *semCtx, program, declFileList)) {
     return {nullptr, getErrorString()};
   }
   // The compiler flag is not set, automatically detect 'use static builtin'
@@ -241,47 +241,39 @@ BCProviderFromSrc::create(
       context->getOptimizationSettings().staticBuiltins;
   opts.verifyIR = compileFlags.verifyIR;
 
-  ESTree::ProgramNode *program = parsed.getValue();
   if (compileFlags.requireSingleFunction &&
       !isSingleFunctionExpression(program)) {
     return {nullptr, "Invalid function expression"};
   }
 
 #ifdef HERMES_ENABLE_DIRECT_BCGEN
-  const bool tryDirect = compileFlags.directBCGen && !runOptimizationPasses &&
-      isDirectBCFunctionSupported(program);
+  const bool tryDirect = compileFlags.directBCGen && !runOptimizationPasses;
 
   if (tryDirect) {
     FileAndSourceMapIdCache debugIdCache{};
-    std::shared_ptr<Module> fallbackMod{};
     auto BM = generateBytecodeModuleDirect(
-        context,
-        *semCtx,
-        program,
-        topLevelFunctionName,
-        opts,
-        debugIdCache,
-        &fallbackMod);
-    if (context->getSourceErrorManager().getErrorCount() > 0) {
-      return {nullptr, getErrorString()};
+        context, *semCtx, program, topLevelFunctionName, opts, debugIdCache);
+    if (!BM || context->getSourceErrorManager().getErrorCount() > 0) {
+      std::string err = context->getSourceErrorManager().getErrorCount() > 0
+          ? getErrorString()
+          : "Direct bytecode generation failed";
+      return {nullptr, std::move(err)};
     }
-    if (BM) {
-      bool keepCompilationData =
-          context->getDebugInfoSetting() == DebugInfoSetting::ALL ||
-          context->isLazyCompilation();
-      auto result = createFromBytecodeModule(
-          std::move(BM),
-          CompilationData{
-              opts,
-              keepCompilationData ? fallbackMod : nullptr,
-              keepCompilationData ? semCtx : nullptr,
-              keepCompilationData ? context : nullptr,
-              keepCompilationData ? program->getSourceRange() : SMRange{}});
-      if (keepCompilationData) {
-        result->getFileAndSourceMapIdCache() = std::move(debugIdCache);
-      }
-      return {std::move(result), std::string{}};
+    bool keepCompilationData =
+        context->getDebugInfoSetting() == DebugInfoSetting::ALL ||
+        context->isLazyCompilation();
+    auto result = createFromBytecodeModule(
+        std::move(BM),
+        CompilationData{
+            opts,
+            nullptr,
+            keepCompilationData ? semCtx : nullptr,
+            keepCompilationData ? context : nullptr,
+            keepCompilationData ? program->getSourceRange() : SMRange{}});
+    if (keepCompilationData) {
+      result->getFileAndSourceMapIdCache() = std::move(debugIdCache);
     }
+    return {std::move(result), std::string{}};
   }
 #endif
 

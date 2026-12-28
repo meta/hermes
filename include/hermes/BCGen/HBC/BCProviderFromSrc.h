@@ -218,15 +218,6 @@ class BCProviderFromSrc final : public BCProviderBase {
     return compilationData_.M.get();
   }
 
-#ifdef HERMES_ENABLE_DIRECT_BCGEN
-  /// Attach a lazily created fallback IR Module to this provider's
-  /// CompilationData (used when a Direct lazy batch first introduces IR
-  /// fallback functions).
-  void setModule(std::shared_ptr<Module> M) {
-    compilationData_.M = std::move(M);
-  }
-#endif
-
   /// \return the shared_ptr for the Module so it can be copied.
   const std::shared_ptr<Module> &shareModule() const {
     return compilationData_.M;

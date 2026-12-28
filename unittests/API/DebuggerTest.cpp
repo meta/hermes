@@ -18,6 +18,7 @@
 #ifdef HERMES_ENABLE_DIRECT_BCGEN
 #include "hermes/BCGen/HBC/DirectBCGen.h"
 #include "hermes/BCGen/HBC/DirectMeta.h"
+#include "hermes/IRGen/IRGen.h"
 #endif
 #include "hermes/BCGen/HBC/HBC.h"
 #include "hermes/BCGen/HBC/SimpleBytecodeBuilder.h"
@@ -1852,16 +1853,13 @@ TEST(DirectDebuggerTest, ObjectMethodHomeObjectAndHasSuperBinding) {
       << evalResults[1].second;
 }
 
-#ifndef NDEBUG
-TEST(DirectDebuggerTest, SmartCompilationFallbackRollbackAndReuse) {
-  auto resetGenMode = llvh::make_scope_exit([]() {
-    hermes::hbc::setDirectGeneratorModeForTest(
-        hermes::hbc::DirectGeneratorMode::Default);
-    hermes::hbc::resetDirectBatchStatsForTest();
-  });
+TEST(DirectDebuggerTest, SmartCompilationNativeRollbackAndReuse) {
+  auto resetStats = llvh::make_scope_exit(
+      []() { hermes::hbc::resetDirectBatchStatsForTest(); });
   hermes::hbc::resetDirectBatchStatsForTest();
-  hermes::hbc::setDirectGeneratorModeForTest(
-      hermes::hbc::DirectGeneratorMode::ForceFallback);
+#ifndef NDEBUG
+  hermes::resetIRGenEntryCountForTest();
+#endif
 
   auto rt = makeHermesRuntime(
       hermes::vm::RuntimeConfig::Builder()
@@ -1872,14 +1870,15 @@ TEST(DirectDebuggerTest, SmartCompilationFallbackRollbackAndReuse) {
           .build());
 
   // Pad overall script > 64 KiB for SmartCompilation, pad P & P2 > 160 B
-  // (lazy), keep C1/C2/C3 < 160 B (eager inside their parents' lazy batches).
+  // (lazy), keep C1/C2/C3 strictly < 160 B (eager inside their parents' lazy
+  // batches). C1 allocates object literal + source + debug before C2 hits TDZ.
   std::string src =
       "function P(a) {\n" // line 1
       "  let x = a + 1;\n" // line 2
       "  const p1 = 'padding to make lazy parent P exceed 160 bytes cleanly';\n"
       "  const p2 = 'more padding so P is lazy while C1 and C2 stay eager';\n"
-      "  async function C1() { 'show source'; return x + 10; }\n" // line 5
-      "  async function C2() { return x + 20; }\n" // line 6
+      "  function C1() { 'show source'; return {a: x, b: 10}.a; }\n" // line 5
+      "  function C2() { return bad; let bad = 1; }\n" // line 6
       "  return [C1, C2, p1, p2];\n" // line 7
       "}\n" // line 8
       "function P2(b) {\n" // line 9
@@ -1905,11 +1904,8 @@ TEST(DirectDebuggerTest, SmartCompilationFallbackRollbackAndReuse) {
   rt->getDebugger().setEventObserver(&obs);
   rt->debugJavaScript(src, "smart_rollback.js", {});
 
-  auto resetHook = llvh::make_scope_exit(
-      []() { hermes::hbc::setFailOnFallbackRootIndexForTest(llvh::None); });
-  hermes::hbc::setFailOnFallbackRootIndexForTest(1);
-
-  // Calling P() triggers injected failure on C2 -> rollback + cached error.
+  // Calling P() compiles eager C1 then fails natively on C2 -> rollback +
+  // cached error.
   bool pThrewFirst = false;
   try {
     rt->global().getPropertyAsFunction(*rt, "P").call(*rt, 5);
@@ -1918,8 +1914,7 @@ TEST(DirectDebuggerTest, SmartCompilationFallbackRollbackAndReuse) {
   }
   EXPECT_TRUE(pThrewFirst);
 
-  // Clear hook: calling P() again must still throw the cached error.
-  hermes::hbc::setFailOnFallbackRootIndexForTest(llvh::None);
+  // Calling P() again must still throw the cached error.
   bool pThrewCached = false;
   try {
     rt->global().getPropertyAsFunction(*rt, "P").call(*rt, 5);
@@ -1936,8 +1931,12 @@ TEST(DirectDebuggerTest, SmartCompilationFallbackRollbackAndReuse) {
                           .callWithThis(*rt, c3Fn)
                           .asString(*rt)
                           .utf8(*rt);
-  EXPECT_NE(c3Src.find("function C3"), std::string::npos) << c3Src;
-  EXPECT_EQ(c3Src.find("C1"), std::string::npos) << c3Src;
+  EXPECT_EQ(
+      c3Src,
+      "function C3() {\n"
+      "    'show source';\n"
+      "    return y + 30;\n"
+      "  }");
 
   // Set breakpoint on C3's return line (line 15) and verify it resolves & hits.
   SourceLocation bpLoc{};
@@ -1953,21 +1952,17 @@ TEST(DirectDebuggerTest, SmartCompilationFallbackRollbackAndReuse) {
   EXPECT_EQ(c3Res.asNumber(), 42.0);
   ASSERT_EQ(bpHitLines.size(), 1u);
   EXPECT_EQ(bpHitLines[0], 15u);
-  EXPECT_GT(hermes::hbc::getDirectBatchStatsForTest().fallbackReservations, 0u);
-}
+#ifndef NDEBUG
+  EXPECT_EQ(hermes::getIRGenEntryCountForTest(), 0u);
 #endif
+}
 
 TEST(
     DirectDebuggerTest,
-    IRFallbackAsyncGeneratorInspectionAndEvalUnderDirectAncestors) {
-  auto resetGenMode = llvh::make_scope_exit([]() {
-    hermes::hbc::setDirectGeneratorModeForTest(
-        hermes::hbc::DirectGeneratorMode::Default);
-    hermes::hbc::resetDirectBatchStatsForTest();
-  });
+    NativeAsyncGeneratorInspectionAndEvalUnderDirectAncestors) {
+  auto resetGenMode = llvh::make_scope_exit(
+      []() { hermes::hbc::resetDirectBatchStatsForTest(); });
   hermes::hbc::resetDirectBatchStatsForTest();
-  hermes::hbc::setDirectGeneratorModeForTest(
-      hermes::hbc::DirectGeneratorMode::ForceFallback);
 
   auto rt = makeDirectDebugRuntime(
       /* enableTDZ */ true, /* enableES6BlockScoping */ true);
@@ -2055,7 +2050,6 @@ TEST(
   EXPECT_EQ(records[1].evalMutated, 120.0);
   EXPECT_EQ(rt->global().getProperty(*rt, "asyncRes").asNumber(), 125.0);
   EXPECT_EQ(rt->global().getProperty(*rt, "finalOuterX").asNumber(), 120.0);
-  EXPECT_GT(hermes::hbc::getDirectBatchStatsForTest().fallbackReservations, 0u);
 }
 
 TEST(
@@ -2178,249 +2172,16 @@ TEST(
   EXPECT_EQ(checksRan, 7u);
 }
 
-TEST(DirectDebuggerTest, StandaloneEvalRootIRFallbackWithLazyMethod) {
-  auto resetGenMode = llvh::make_scope_exit([]() {
-    hermes::hbc::setDirectGeneratorModeForTest(
-        hermes::hbc::DirectGeneratorMode::Default);
-    hermes::hbc::resetDirectBatchStatsForTest();
-  });
+TEST(DirectDebuggerTest, DirectRootEvalWithNestedGeneratorStandaloneTeardown) {
+  auto resetGenMode = llvh::make_scope_exit(
+      []() { hermes::hbc::resetDirectBatchStatsForTest(); });
   hermes::hbc::resetDirectBatchStatsForTest();
-  hermes::hbc::setDirectGeneratorModeForTest(
-      hermes::hbc::DirectGeneratorMode::ForceFallback);
-
-  auto config =
-      hermes::vm::RuntimeConfig::Builder()
-          .withDirectBCGen(true)
-          .withEnableTDZ(true)
-          .withES6BlockScoping(true)
-          .withCompilationMode(hermes::vm::CompilationMode::SmartCompilation)
-          .build();
-  std::shared_ptr<hermes::vm::Runtime> runtime =
-      hermes::vm::Runtime::create(config);
-
-  // Parent Direct script padded > 64 KiB so SmartCompilation enables lazy mode
-  // on the parent Context (context.isLazyCompilation() == true).
-  std::string parentSrc =
-      "function directPause() {\n"
-      "  let x = 41;\n"
-      "  debugger;\n"
-      "  return x;\n"
-      "}\n"
-      "directPause();\n"
-      "// " +
-      std::string(66 * 1024, 'p') + "\n";
-
-  // With Phase 2a native classes, the eval root itself compiles via DirectBCGen
-  // while `evalMod` is materialized via nested IR fallback for the generator
-  // functions/methods (`eagerFallback`, `*lazyGen`) inside the eval. Padded
-  // > 64 KiB so SmartCompilation keeps >200B methods lazy.
-  std::string evalSrc =
-      "function* eagerFallback() { yield x; }\n"
-      "class C {\n"
-      "  m() { return x; }\n"
-      "  lazyMethod() {\n"
-      "    const p0 = 'padding to make lazyMethod exceed 200 bytes for lazy';\n"
-      "    const p1 = 'more padding so lazyMethod stays a lazy CodeBlock';\n"
-      "    const p2 = 'even more padding inside lazyMethod body';\n"
-      "    return p0.length > 0 && p1.length > 0 && p2.length > 0\n"
-      "        ? x + 1 : 0;\n"
-      "  }\n"
-      "  *lazyGen() {\n"
-      "    const p0 = 'padding to make lazyGen exceed 200 bytes for lazy IR';\n"
-      "    const p1 = 'more padding so lazyGen stays a lazy IR CodeBlock';\n"
-      "    const p2 = 'even more padding inside lazyGen generator body';\n"
-      "    yield p0.length > 0 && p1.length > 0 && p2.length > 0\n"
-      "        ? x + 1 : 0;\n"
-      "  }\n"
-      "}\n"
-      "new C();\n"
-      "// " +
-      std::string(66 * 1024, 'e') + "\n";
-
-  bool verifiedEval = false;
-  hermes::hbc::BCProviderFromSrc *parentProviderPtr = nullptr;
-  runtime->getDebugger().setDidPauseCallback(
-      [&](hermes::vm::InterpreterState state,
-          PauseReason pauseReason,
-          hermes::vm::HermesValue evalVal,
-          const hermes::vm::Debugger::EvalResultMetadata &evalMeta,
-          BreakpointID) {
-        if (pauseReason != PauseReason::EvalComplete) {
-          parentProviderPtr = llvh::cast<hermes::hbc::BCProviderFromSrc>(
-              state.codeBlock->getRuntimeModule()->getBytecode());
-          return hermes::vm::DebugCommand::makeEval(0, evalSrc);
-        }
-
-        EXPECT_NE(parentProviderPtr, nullptr);
-        EXPECT_FALSE(evalMeta.isException) << evalMeta.exceptionDetails.text;
-        EXPECT_TRUE(evalVal.isObject());
-        if (!parentProviderPtr || evalMeta.isException || !evalVal.isObject()) {
-          return hermes::vm::DebugCommand::makeContinue();
-        }
-
-        struct : hermes::vm::Locals {
-          hermes::vm::PinnedValue<hermes::vm::JSObject> inst;
-          hermes::vm::PinnedValue<hermes::vm::StringPrimitive> lazySym;
-          hermes::vm::PinnedValue<hermes::vm::Callable> lazyCallable;
-          hermes::vm::PinnedValue<hermes::vm::JSObject> genObj;
-          hermes::vm::PinnedValue<hermes::vm::JSObject> nextResObj;
-        } lv;
-        hermes::vm::LocalsRAII lraii(*runtime, &lv);
-
-        lv.inst.castAndSetHermesValue<hermes::vm::JSObject>(evalVal);
-        lv.lazySym =
-            hermes::vm::StringPrimitive::createNoThrow(*runtime, "lazyMethod");
-
-        auto lazyPropRes = hermes::vm::JSObject::getComputed_RJS(
-            lv.inst, *runtime, lv.lazySym);
-        EXPECT_NE(lazyPropRes, hermes::vm::ExecutionStatus::EXCEPTION);
-        if (lazyPropRes == hermes::vm::ExecutionStatus::EXCEPTION) {
-          return hermes::vm::DebugCommand::makeContinue();
-        }
-
-        auto *lazyFn =
-            hermes::vm::vmcast<hermes::vm::JSFunction>(lazyPropRes->get());
-        lv.lazyCallable = lazyFn;
-        hermes::vm::CodeBlock *lazyCB = lazyFn->getCodeBlock();
-        auto *evalProvider = llvh::cast<hermes::hbc::BCProviderFromSrc>(
-            lazyCB->getRuntimeModule()->getBytecode());
-        EXPECT_NE(evalProvider, nullptr);
-        if (!evalProvider) {
-          return hermes::vm::DebugCommand::makeContinue();
-        }
-
-        // Standalone evalMod must exist and be distinct from parent's Module!
-        EXPECT_NE(evalProvider->getModule(), nullptr);
-        EXPECT_NE(evalProvider->getModule(), parentProviderPtr->getModule());
-
-        // `lazyMethod` must initially be lazy before first call!
-        EXPECT_TRUE(lazyCB->isLazy());
-
-        // Invoke `inst.lazyMethod()` -> triggers Direct lazy compilation
-        // using bridged `x` and returns 42!
-        auto callRes = hermes::vm::Callable::executeCall0(
-            lv.lazyCallable, *runtime, lv.inst);
-        EXPECT_NE(callRes, hermes::vm::ExecutionStatus::EXCEPTION);
-        if (callRes != hermes::vm::ExecutionStatus::EXCEPTION) {
-          EXPECT_FALSE(lazyCB->isLazy());
-          EXPECT_EQ(callRes->get().getNumber(), 42.0);
-        }
-
-        // Also verify `inst.lazyGen()` is initially lazy, compiles via nested
-        // IR fallback inside standalone `evalMod`, and executing `.next()`
-        // yields `{value: 42, done: false}` using bridged `x`.
-        lv.lazySym =
-            hermes::vm::StringPrimitive::createNoThrow(*runtime, "lazyGen");
-        auto genPropRes = hermes::vm::JSObject::getComputed_RJS(
-            lv.inst, *runtime, lv.lazySym);
-        EXPECT_NE(genPropRes, hermes::vm::ExecutionStatus::EXCEPTION);
-        if (genPropRes != hermes::vm::ExecutionStatus::EXCEPTION) {
-          auto *genFn =
-              hermes::vm::vmcast<hermes::vm::JSFunction>(genPropRes->get());
-          lv.lazyCallable = genFn;
-          hermes::vm::CodeBlock *genCB = genFn->getCodeBlock();
-          EXPECT_TRUE(genCB->isLazy());
-          auto genCallRes = hermes::vm::Callable::executeCall0(
-              lv.lazyCallable, *runtime, lv.inst);
-          EXPECT_NE(genCallRes, hermes::vm::ExecutionStatus::EXCEPTION);
-          if (genCallRes != hermes::vm::ExecutionStatus::EXCEPTION) {
-            EXPECT_FALSE(genCB->isLazy());
-            EXPECT_TRUE(genCallRes->get().isObject());
-            if (genCallRes->get().isObject()) {
-              lv.genObj.castAndSetHermesValue<hermes::vm::JSObject>(
-                  genCallRes->get());
-              lv.lazySym =
-                  hermes::vm::StringPrimitive::createNoThrow(*runtime, "next");
-              auto nextPropRes = hermes::vm::JSObject::getComputed_RJS(
-                  lv.genObj, *runtime, lv.lazySym);
-              EXPECT_NE(nextPropRes, hermes::vm::ExecutionStatus::EXCEPTION);
-              if (nextPropRes != hermes::vm::ExecutionStatus::EXCEPTION) {
-                lv.lazyCallable.castAndSetHermesValue<hermes::vm::Callable>(
-                    nextPropRes->get());
-                auto nextCallRes = hermes::vm::Callable::executeCall0(
-                    lv.lazyCallable, *runtime, lv.genObj);
-                EXPECT_NE(nextCallRes, hermes::vm::ExecutionStatus::EXCEPTION);
-                if (nextCallRes != hermes::vm::ExecutionStatus::EXCEPTION) {
-                  EXPECT_TRUE(nextCallRes->get().isObject());
-                  if (nextCallRes->get().isObject()) {
-                    lv.nextResObj.castAndSetHermesValue<hermes::vm::JSObject>(
-                        nextCallRes->get());
-                    lv.lazySym = hermes::vm::StringPrimitive::createNoThrow(
-                        *runtime, "value");
-                    auto valRes = hermes::vm::JSObject::getComputed_RJS(
-                        lv.nextResObj, *runtime, lv.lazySym);
-                    EXPECT_NE(valRes, hermes::vm::ExecutionStatus::EXCEPTION);
-                    if (valRes != hermes::vm::ExecutionStatus::EXCEPTION) {
-                      EXPECT_TRUE(valRes->get().isNumber());
-                      if (valRes->get().isNumber()) {
-                        EXPECT_EQ(valRes->get().getNumber(), 42.0);
-                      }
-                    }
-                    lv.lazySym = hermes::vm::StringPrimitive::createNoThrow(
-                        *runtime, "done");
-                    auto doneRes = hermes::vm::JSObject::getComputed_RJS(
-                        lv.nextResObj, *runtime, lv.lazySym);
-                    EXPECT_NE(doneRes, hermes::vm::ExecutionStatus::EXCEPTION);
-                    if (doneRes != hermes::vm::ExecutionStatus::EXCEPTION) {
-                      EXPECT_TRUE(doneRes->get().isBool());
-                      if (doneRes->get().isBool()) {
-                        EXPECT_FALSE(doneRes->get().getBool());
-                      }
-                    }
-                  }
-                }
-              }
-            }
-          }
-        }
-
-        verifiedEval = true;
-        return hermes::vm::DebugCommand::makeContinue();
-      });
-
-  hermes::hbc::CompileFlags parentFlags{};
-  parentFlags.debug = true;
-  parentFlags.lazy = true;
-  parentFlags.directBCGen = true;
-  parentFlags.enableTDZ = true;
-  parentFlags.enableES6BlockScoping = true;
-
-  auto [parentProvider, compileErr] = hermes::hbc::createBCProviderFromSrc(
-      std::make_unique<hermes::OwnedMemoryBuffer>(
-          llvh::MemoryBuffer::getMemBufferCopy(
-              parentSrc, "eval_root_parent.js")),
-      "eval_root_parent.js",
-      {},
-      parentFlags);
-  ASSERT_NE(parentProvider, nullptr) << compileErr;
-
-  auto runRes = runtime->runBytecode(
-      std::move(parentProvider),
-      hermes::vm::RuntimeModuleFlags{},
-      "eval_root_parent.js",
-      hermes::vm::Runtime::makeNullHandle<hermes::vm::Environment>());
-  EXPECT_NE(runRes, hermes::vm::ExecutionStatus::EXCEPTION);
-  EXPECT_TRUE(verifiedEval);
-  EXPECT_GT(hermes::hbc::getDirectBatchStatsForTest().fallbackReservations, 0u);
-}
-
-TEST(DirectDebuggerTest, DirectRootEvalWithNestedIRFallbackStandaloneTeardown) {
-  auto resetGenMode = llvh::make_scope_exit([]() {
-    hermes::hbc::setDirectGeneratorModeForTest(
-        hermes::hbc::DirectGeneratorMode::Default);
-    hermes::hbc::resetDirectBatchStatsForTest();
-  });
-  hermes::hbc::resetDirectBatchStatsForTest();
-  hermes::hbc::setDirectGeneratorModeForTest(
-      hermes::hbc::DirectGeneratorMode::ForceFallback);
 
   auto rt = makeDirectDebugRuntime(
       /* enableTDZ */ true, /* enableES6BlockScoping */ true);
 
-  // Pure Direct module with NO prior fallback Module: pausing inside `f` and
-  // running a Direct-root eval containing a nested async IR-fallback function
-  // must allocate a standalone evalMod and tear down cleanly under ASan
-  // without pushing raw evalMod* onto the parent's DirectScopeTable.
+  // Pure Direct module: pausing inside `f` and running a Direct-root eval
+  // containing a nested async function must tear down cleanly under ASan.
   const std::string src =
       "function f() {\n"
       "  let x = 41;\n"
@@ -2447,10 +2208,9 @@ TEST(DirectDebuggerTest, DirectRootEvalWithNestedIRFallbackStandaloneTeardown) {
   rt->getDebugger().setEventObserver(&obs);
   rt->debugJavaScript(src, "direct_eval_nested_fallback.js", {});
   EXPECT_TRUE(evaluated);
-  EXPECT_GT(hermes::hbc::getDirectBatchStatsForTest().fallbackReservations, 0u);
 }
 
-TEST(DirectDebuggerTest, EvalRootIRFallbackArrowArguments) {
+TEST(DirectDebuggerTest, EvalRootNativeArrowArguments) {
   auto rt = makeDirectDebugRuntime(
       /* enableTDZ */ true, /* enableES6BlockScoping */ true);
 
@@ -2494,7 +2254,7 @@ TEST(DirectDebuggerTest, EvalRootIRFallbackArrowArguments) {
   // crashing in ESTreeIRGen::getDeclData.
   EXPECT_TRUE(evalIsUndef[0]);
   EXPECT_TRUE(evalIsUndef[1]);
-  // Pause 2 (arrow `inner` inside `outer(10, 20)`): reads bridged captured
+  // Pause 2 (arrow `inner` inside `outer(10, 20)`): reads captured
   // `arguments[0] === 10`.
   EXPECT_FALSE(evalIsUndef[2]);
   EXPECT_EQ(evalNums[2], 10.0);
@@ -2756,14 +2516,9 @@ TEST(DirectDebuggerTest, DirectClassBreakpointsSteppingAndStaticBlockDebug) {
 }
 
 TEST(DirectDebuggerTest, DirectClassBaseAndDerivedConstructorEvalInFrame) {
-  auto resetGenMode = llvh::make_scope_exit([]() {
-    hermes::hbc::setDirectGeneratorModeForTest(
-        hermes::hbc::DirectGeneratorMode::Default);
-    hermes::hbc::resetDirectBatchStatsForTest();
-  });
+  auto resetGenMode = llvh::make_scope_exit(
+      []() { hermes::hbc::resetDirectBatchStatsForTest(); });
   hermes::hbc::resetDirectBatchStatsForTest();
-  hermes::hbc::setDirectGeneratorModeForTest(
-      hermes::hbc::DirectGeneratorMode::ForceFallback);
 
   auto rt = makeDirectDebugRuntime(
       /* enableTDZ */ true, /* enableES6BlockScoping */ true);
@@ -2802,7 +2557,7 @@ TEST(DirectDebuggerTest, DirectClassBaseAndDerivedConstructorEvalInFrame) {
   std::vector<std::vector<EvalStep>> plans;
 
   // Pause 0: inside Base constructor (new Base(7)) — Direct eval AND
-  // IR-fallback async arrow eval reading `this` & `new.target` (P1!).
+  // nested async arrow eval reading `this` & `new.target`.
   plans.push_back({
       {"this.tag + ':' + this.v",
        [&rt](const EvalResult &r) {
@@ -2903,7 +2658,6 @@ TEST(DirectDebuggerTest, DirectClassBaseAndDerivedConstructorEvalInFrame) {
           .asNumber(),
       10.0);
   EXPECT_EQ(rt->global().getProperty(*rt, "subAsyncEval").asNumber(), 34.0);
-  EXPECT_GT(hermes::hbc::getDirectBatchStatsForTest().fallbackReservations, 0u);
 }
 
 TEST(DirectDebuggerTest, DirectClassHeritageComputedKeyAndPostClassScopeEval) {
@@ -3029,15 +2783,10 @@ TEST(DirectDebuggerTest, DirectClassHeritageComputedKeyAndPostClassScopeEval) {
   EXPECT_EQ(rt->global().getProperty(*rt, "outVal").asNumber(), 122.0);
 }
 
-TEST(DirectDebuggerTest, DirectClassPrivateEvalDirectAndIRFallback) {
-  auto resetGenMode = llvh::make_scope_exit([]() {
-    hermes::hbc::setDirectGeneratorModeForTest(
-        hermes::hbc::DirectGeneratorMode::Default);
-    hermes::hbc::resetDirectBatchStatsForTest();
-  });
+TEST(DirectDebuggerTest, DirectClassPrivateEvalInFrame) {
+  auto resetGenMode = llvh::make_scope_exit(
+      []() { hermes::hbc::resetDirectBatchStatsForTest(); });
   hermes::hbc::resetDirectBatchStatsForTest();
-  hermes::hbc::setDirectGeneratorModeForTest(
-      hermes::hbc::DirectGeneratorMode::ForceFallback);
 
   auto rt = makeDirectDebugRuntime(
       /* enableTDZ */ true, /* enableES6BlockScoping */ true);
@@ -3086,9 +2835,9 @@ TEST(DirectDebuggerTest, DirectClassPrivateEvalDirectAndIRFallback) {
          EXPECT_FALSE(r.isException) << r.exceptionDetails.text;
          EXPECT_TRUE(r.value.isBool() && r.value.getBool());
        }},
-      // IR-fallback eval via nested async arrow exercising bridged private
-      // field, private method, standalone private getter, standalone private
-      // setter (P2), getter/setter pair, and `#x in this`:
+      // Nested async arrow eval exercising private field, private method,
+      // standalone private getter, standalone private setter, getter/setter
+      // pair, and `#x in this`:
       {"(async () => {\n"
        "  this.#setOnly = 5;\n"
        "  this.#gs = this.#gs + 10;\n"
@@ -3126,7 +2875,6 @@ TEST(DirectDebuggerTest, DirectClassPrivateEvalDirectAndIRFallback) {
   EXPECT_EQ(rt->global().getProperty(*rt, "asyncPrivRes").asNumber(), 82.0);
   // inspect() returns this.#sink + this.#gsVal = 5 + 35 = 40.
   EXPECT_EQ(rt->global().getProperty(*rt, "finalVal").asNumber(), 40.0);
-  EXPECT_GT(hermes::hbc::getDirectBatchStatsForTest().fallbackReservations, 0u);
 }
 
 TEST(DirectDebuggerTest, StepOverJmpTypeOfIs) {
@@ -3518,14 +3266,9 @@ TEST(DebuggerTest, PauseInParameterExpressionOfGenerator) {
 
 #ifdef HERMES_ENABLE_DIRECT_BCGEN
 TEST(DirectDebuggerTest, NativeGeneratorAndAsyncTask2Execution) {
-  auto resetMode = llvh::make_scope_exit([]() {
-    hermes::hbc::setDirectGeneratorModeForTest(
-        hermes::hbc::DirectGeneratorMode::Default);
-    hermes::hbc::resetDirectBatchStatsForTest();
-  });
+  auto resetMode = llvh::make_scope_exit(
+      []() { hermes::hbc::resetDirectBatchStatsForTest(); });
   hermes::hbc::resetDirectBatchStatsForTest();
-  hermes::hbc::setDirectGeneratorModeForTest(
-      hermes::hbc::DirectGeneratorMode::Default);
 
   auto rt = makeHermesRuntime(
       hermes::vm::RuntimeConfig::Builder()
@@ -3661,7 +3404,6 @@ TEST(DirectDebuggerTest, NativeGeneratorAndAsyncTask2Execution) {
       std::make_shared<facebook::jsi::StringBuffer>(src), "task2_native.js");
   rt->drainMicrotasks();
 
-  EXPECT_EQ(hermes::hbc::getDirectBatchStatsForTest().fallbackReservations, 0u);
   EXPECT_EQ(
       rt->global().getProperty(*rt, "syncResult").asString(*rt).utf8(*rt),
       "1,2,3,456,true,true,9,7,42,11,12,true,ok,10,51,99,1,77,77,5,2,4,7,TypeError,260");
@@ -3675,14 +3417,9 @@ TEST(DirectDebuggerTest, NativeGeneratorAndAsyncTask2Execution) {
 }
 
 TEST(DirectDebuggerTest, NativeGeneratorCleanupTask3Execution) {
-  auto resetMode = llvh::make_scope_exit([]() {
-    hermes::hbc::setDirectGeneratorModeForTest(
-        hermes::hbc::DirectGeneratorMode::Default);
-    hermes::hbc::resetDirectBatchStatsForTest();
-  });
+  auto resetMode = llvh::make_scope_exit(
+      []() { hermes::hbc::resetDirectBatchStatsForTest(); });
   hermes::hbc::resetDirectBatchStatsForTest();
-  hermes::hbc::setDirectGeneratorModeForTest(
-      hermes::hbc::DirectGeneratorMode::Default);
 
   auto rt = makeHermesRuntime(
       hermes::vm::RuntimeConfig::Builder()
@@ -3862,21 +3599,15 @@ TEST(DirectDebuggerTest, NativeGeneratorCleanupTask3Execution) {
       std::make_shared<facebook::jsi::StringBuffer>(src), "task3_cleanup.js");
   rt->drainMicrotasks();
 
-  EXPECT_EQ(hermes::hbc::getDirectBatchStatsForTest().fallbackReservations, 0u);
   EXPECT_EQ(
       rt->global().getProperty(*rt, "cleanupResult").asString(*rt).utf8(*rt),
       "0,1,f1,f2,b-f1-f2,swFin,afterSw,10,20,done,0,bodyErr,1,closeErr,1,1,nextErr,0,77,1,wait,done,0,1:true,0:1");
 }
 
 TEST(DirectDebuggerTest, NativeYieldStarAwaitForAwaitTask4Execution) {
-  auto resetMode = llvh::make_scope_exit([]() {
-    hermes::hbc::setDirectGeneratorModeForTest(
-        hermes::hbc::DirectGeneratorMode::Default);
-    hermes::hbc::resetDirectBatchStatsForTest();
-  });
+  auto resetMode = llvh::make_scope_exit(
+      []() { hermes::hbc::resetDirectBatchStatsForTest(); });
   hermes::hbc::resetDirectBatchStatsForTest();
-  hermes::hbc::setDirectGeneratorModeForTest(
-      hermes::hbc::DirectGeneratorMode::Default);
 
   auto rt = makeHermesRuntime(
       hermes::vm::RuntimeConfig::Builder()
@@ -4060,7 +3791,6 @@ TEST(DirectDebuggerTest, NativeYieldStarAwaitForAwaitTask4Execution) {
       std::make_shared<facebook::jsi::StringBuffer>(src), "task4_async.js");
   rt->drainMicrotasks();
 
-  EXPECT_EQ(hermes::hbc::getDirectBatchStatsForTest().fallbackReservations, 0u);
   EXPECT_EQ(
       rt->global().getProperty(*rt, "syncOut").asString(*rt).utf8(*rt),
       "true,fin:hi,1:undefined|1:hi,true,1,n1,hold,final:B,r:A|r:B|fin,7,8");
@@ -4074,16 +3804,9 @@ TEST(DirectDebuggerTest, NativeYieldStarAwaitForAwaitTask4Execution) {
 }
 
 TEST(DirectDebuggerTest, ZeroFallbackEagerAndLazyExecutionProof) {
-  auto guard = llvh::make_scope_exit([]() {
-#ifndef NDEBUG
-    hermes::hbc::setFailOnFallbackRootIndexForTest(llvh::None);
-#endif
-    hermes::hbc::resetDirectBatchStatsForTest();
-  });
+  auto guard = llvh::make_scope_exit(
+      []() { hermes::hbc::resetDirectBatchStatsForTest(); });
   hermes::hbc::resetDirectBatchStatsForTest();
-#ifndef NDEBUG
-  hermes::hbc::setFailOnFallbackRootIndexForTest(0);
-#endif
 
   const std::string src = R"JS(
     function* g(a) {
@@ -4123,9 +3846,13 @@ TEST(DirectDebuggerTest, ZeroFallbackEagerAndLazyExecutionProof) {
        {hermes::vm::CompilationMode::ForceEagerCompilation,
         hermes::vm::CompilationMode::ForceLazyCompilation}) {
     hermes::hbc::resetDirectBatchStatsForTest();
+#ifndef NDEBUG
+    hermes::resetIRGenEntryCountForTest();
+#endif
     auto rt = makeHermesRuntime(
         hermes::vm::RuntimeConfig::Builder()
             .withDirectBCGen(true)
+            .withDirectEval(true)
             .withEnableAsyncGenerators(true)
             .withEnableTDZ(true)
             .withES6BlockScoping(true)
@@ -4135,8 +3862,9 @@ TEST(DirectDebuggerTest, ZeroFallbackEagerAndLazyExecutionProof) {
     rt->evaluateJavaScript(
         std::make_shared<facebook::jsi::StringBuffer>(src), "zero_fb_exec.js");
     rt->drainMicrotasks();
-    EXPECT_EQ(
-        hermes::hbc::getDirectBatchStatsForTest().fallbackReservations, 0u);
+#ifndef NDEBUG
+    EXPECT_EQ(hermes::getIRGenEntryCountForTest(), 0u);
+#endif
     EXPECT_EQ(
         rt->global().getProperty(*rt, "syncAns").asString(*rt).utf8(*rt),
         "11,12,13");
@@ -4354,9 +4082,13 @@ TEST(DirectDebuggerTest, GeneratorHeaderAndBodyBreakpointsAndEvalInFrame) {
 
 TEST(DirectDebuggerTest, StandaloneEvalRootNativeWithLazyMethod) {
   hermes::hbc::resetDirectBatchStatsForTest();
+#ifndef NDEBUG
+  hermes::resetIRGenEntryCountForTest();
+#endif
   auto config =
       hermes::vm::RuntimeConfig::Builder()
           .withDirectBCGen(true)
+          .withDirectEval(true)
           .withEnableTDZ(true)
           .withES6BlockScoping(true)
           .withCompilationMode(hermes::vm::CompilationMode::SmartCompilation)
@@ -4377,6 +4109,12 @@ TEST(DirectDebuggerTest, StandaloneEvalRootNativeWithLazyMethod) {
   std::string evalSrc =
       "function* eagerNative() { yield x; }\n"
       "class C {\n"
+      "  lazyMethod() {\n"
+      "    const p0 = 'padding to make lazyMethod exceed 200 bytes for lazy';\n"
+      "    const p1 = 'more padding so lazyMethod stays a lazy CodeBlock';\n"
+      "    const p2 = 'even more padding inside lazyMethod body';\n"
+      "    return p0.length > 0 && p1.length > 0 && p2.length > 0 ? x + 1 : 0;\n"
+      "  }\n"
       "  *lazyGen() {\n"
       "    const p0 = 'padding to make lazyGen exceed 200 bytes for lazy';\n"
       "    const p1 = 'more padding so lazyGen stays a lazy CodeBlock';\n"
@@ -4388,7 +4126,8 @@ TEST(DirectDebuggerTest, StandaloneEvalRootNativeWithLazyMethod) {
       "// " +
       std::string(66 * 1024, 'e') + "\n";
 
-  bool verified = false;
+  bool verifiedMethod = false;
+  bool verifiedGen = false;
   runtime->getDebugger().setDidPauseCallback(
       [&](hermes::vm::InterpreterState state,
           PauseReason pauseReason,
@@ -4412,9 +4151,41 @@ TEST(DirectDebuggerTest, StandaloneEvalRootNativeWithLazyMethod) {
           hermes::vm::PinnedValue<hermes::vm::Callable> nextFn;
           hermes::vm::PinnedValue<hermes::vm::JSObject> nextRes;
           hermes::vm::PinnedValue<hermes::vm::StringPrimitive> valSym;
+          hermes::vm::PinnedValue<hermes::vm::StringPrimitive> doneSym;
         } lv;
         hermes::vm::LocalsRAII lraii(*runtime, &lv);
         lv.inst.castAndSetHermesValue<hermes::vm::JSObject>(evalVal);
+
+        // 1. Non-generator lazyMethod() compiles lazily with zero IR Module.
+        lv.sym =
+            hermes::vm::StringPrimitive::createNoThrow(*runtime, "lazyMethod");
+        auto mProp =
+            hermes::vm::JSObject::getComputed_RJS(lv.inst, *runtime, lv.sym);
+        EXPECT_NE(mProp, hermes::vm::ExecutionStatus::EXCEPTION);
+        if (mProp != hermes::vm::ExecutionStatus::EXCEPTION) {
+          auto *mFn = hermes::vm::vmcast<hermes::vm::JSFunction>(mProp->get());
+          lv.fn = mFn;
+          hermes::vm::CodeBlock *mCB = mFn->getCodeBlock();
+          auto *evalProvider = llvh::cast<hermes::hbc::BCProviderFromSrc>(
+              mCB->getRuntimeModule()->getBytecode());
+          EXPECT_NE(evalProvider, nullptr);
+          if (!evalProvider)
+            return hermes::vm::DebugCommand::makeContinue();
+          EXPECT_EQ(evalProvider->getModule(), nullptr);
+          EXPECT_TRUE(mCB->isLazy());
+          auto mCall =
+              hermes::vm::Callable::executeCall0(lv.fn, *runtime, lv.inst);
+          EXPECT_NE(mCall, hermes::vm::ExecutionStatus::EXCEPTION);
+          if (mCall != hermes::vm::ExecutionStatus::EXCEPTION) {
+            EXPECT_FALSE(mCB->isLazy());
+            EXPECT_EQ(evalProvider->getModule(), nullptr);
+            EXPECT_EQ(mCall->get().getNumber(), 42.0);
+            verifiedMethod = true;
+          }
+        }
+
+        // 2. Generator *lazyGen() compiles lazily with zero IR Module and
+        //    yields {value: 42, done: false}.
         lv.sym =
             hermes::vm::StringPrimitive::createNoThrow(*runtime, "lazyGen");
         auto propRes =
@@ -4431,7 +4202,6 @@ TEST(DirectDebuggerTest, StandaloneEvalRootNativeWithLazyMethod) {
         EXPECT_NE(evalProvider, nullptr);
         if (!evalProvider)
           return hermes::vm::DebugCommand::makeContinue();
-        // Native DirectBCGen compiles the generator eval with ZERO IR Module!
         EXPECT_EQ(evalProvider->getModule(), nullptr);
         EXPECT_TRUE(cb->isLazy());
         auto callRes =
@@ -4457,9 +4227,16 @@ TEST(DirectDebuggerTest, StandaloneEvalRootNativeWithLazyMethod) {
                   hermes::vm::StringPrimitive::createNoThrow(*runtime, "value");
               auto valProp = hermes::vm::JSObject::getComputed_RJS(
                   lv.nextRes, *runtime, lv.valSym);
-              if (valProp != hermes::vm::ExecutionStatus::EXCEPTION) {
+              lv.doneSym =
+                  hermes::vm::StringPrimitive::createNoThrow(*runtime, "done");
+              auto doneProp = hermes::vm::JSObject::getComputed_RJS(
+                  lv.nextRes, *runtime, lv.doneSym);
+              if (valProp != hermes::vm::ExecutionStatus::EXCEPTION &&
+                  doneProp != hermes::vm::ExecutionStatus::EXCEPTION) {
                 EXPECT_EQ(valProp->get().getNumber(), 42.0);
-                verified = true;
+                EXPECT_TRUE(doneProp->get().isBool());
+                EXPECT_FALSE(doneProp->get().getBool());
+                verifiedGen = true;
               }
             }
           }
@@ -4487,8 +4264,11 @@ TEST(DirectDebuggerTest, StandaloneEvalRootNativeWithLazyMethod) {
       "native_eval_parent.js",
       hermes::vm::Runtime::makeNullHandle<hermes::vm::Environment>());
   EXPECT_NE(runRes, hermes::vm::ExecutionStatus::EXCEPTION);
-  EXPECT_TRUE(verified);
-  EXPECT_EQ(hermes::hbc::getDirectBatchStatsForTest().fallbackReservations, 0u);
+  EXPECT_TRUE(verifiedMethod);
+  EXPECT_TRUE(verifiedGen);
+#ifndef NDEBUG
+  EXPECT_EQ(hermes::getIRGenEntryCountForTest(), 0u);
+#endif
 }
 
 TEST(DirectDebuggerTest, GeneratorDetailedStepColumnBraceArrowAndAsyncBreak) {
@@ -4816,7 +4596,6 @@ TEST(DirectDebuggerTest, GeneratorDetailedStepColumnBraceArrowAndAsyncBreak) {
         std::make_shared<facebook::jsi::StringBuffer>(wideOuterSrc),
         "wide_outer_exec.js");
     auto stats = hermes::hbc::getDirectBatchStatsForTest();
-    EXPECT_EQ(stats.fallbackReservations, 0u);
     EXPECT_EQ(stats.outerWideRetries, 1u);
     EXPECT_EQ(stats.innerWideRetries, 0u);
     EXPECT_EQ(
@@ -4824,18 +4603,16 @@ TEST(DirectDebuggerTest, GeneratorDetailedStepColumnBraceArrowAndAsyncBreak) {
         "1:false:260:true");
   }
 
-  // Part 4: Rollback of a lazy function compiled via HBC.cpp (IR fallback
-  // inside a Direct-mode BytecodeModule) preserves existing live module literal
-  // buffers and shape table entries.
+  // Part 4: Rollback of a failed native Direct lazy compilation inside a
+  // generator parent preserves existing live module literal buffers and shape
+  // table entries.
   {
-    auto resetGenMode = llvh::make_scope_exit([]() {
-      hermes::hbc::setDirectGeneratorModeForTest(
-          hermes::hbc::DirectGeneratorMode::Default);
-      hermes::hbc::resetDirectBatchStatsForTest();
-    });
+    auto resetStats = llvh::make_scope_exit(
+        []() { hermes::hbc::resetDirectBatchStatsForTest(); });
     hermes::hbc::resetDirectBatchStatsForTest();
-    hermes::hbc::setDirectGeneratorModeForTest(
-        hermes::hbc::DirectGeneratorMode::ForceFallback);
+#ifndef NDEBUG
+    hermes::resetIRGenEntryCountForTest();
+#endif
 
     auto rt = makeHermesRuntime(
         hermes::vm::RuntimeConfig::Builder()
@@ -4849,13 +4626,13 @@ TEST(DirectDebuggerTest, GeneratorDetailedStepColumnBraceArrowAndAsyncBreak) {
       function liveLiterals() {
         return { alpha: 10, beta: 20 };
       }
-      function* irFallbackParent() {
-        const pad0 = "padding so irFallbackParent stays lazy under ForceLazy";
-        const pad1 = "more padding so innerBad is a lazy IR function too";
+      function* nativeParent() {
+        const pad0 = "padding so nativeParent stays lazy under ForceLazy";
+        const pad1 = "more padding so innerBad is a lazy function too";
         void (pad0 + pad1);
         function innerBad() {
           const pad2 = "padding so innerBad stays lazy until invoked directly";
-          const pad3 = "more padding so HBC.cpp:300 handles innerBad rollback";
+          const pad3 = "more padding so native Direct lazy rollback runs";
           void (pad2 + pad3);
           return tdzVar;
           let tdzVar = 1;
@@ -4863,7 +4640,7 @@ TEST(DirectDebuggerTest, GeneratorDetailedStepColumnBraceArrowAndAsyncBreak) {
         yield innerBad;
       }
       globalThis.beforeLit = liveLiterals();
-      var badFn = irFallbackParent().next().value;
+      var badFn = nativeParent().next().value;
       globalThis.rollbackThrew = false;
       try { badFn(); } catch (e) {
         globalThis.rollbackThrew = (e instanceof SyntaxError);
@@ -4873,12 +4650,195 @@ TEST(DirectDebuggerTest, GeneratorDetailedStepColumnBraceArrowAndAsyncBreak) {
     )JS";
     rt->evaluateJavaScript(
         std::make_shared<facebook::jsi::StringBuffer>(src),
-        "ir_fallback_lazy_rollback.js");
+        "native_lazy_rollback.js");
     EXPECT_TRUE(rt->global().getProperty(*rt, "rollbackThrew").getBool());
     EXPECT_EQ(rt->global().getProperty(*rt, "afterSum").asNumber(), 30.0);
-    EXPECT_GT(
-        hermes::hbc::getDirectBatchStatsForTest().fallbackReservations, 0u);
+#ifndef NDEBUG
+    EXPECT_EQ(hermes::getIRGenEntryCountForTest(), 0u);
+#endif
   }
+}
+
+TEST(DirectDebuggerTest, ZeroIREntryRuntimeEvalAndLazyClassRollback) {
+#ifndef NDEBUG
+  // 1. Positive control: IR runtime increments ESTreeIRGen entry counter.
+  hermes::resetIRGenEntryCountForTest();
+  {
+    auto irRt = makeHermesRuntime(
+        hermes::vm::RuntimeConfig::Builder()
+            .withDirectBCGen(false)
+            .withDirectEval(false)
+            .build());
+    irRt->evaluateJavaScript(
+        std::make_shared<facebook::jsi::StringBuffer>("eval('1 + 2');"),
+        "ir_rt_ctrl.js");
+    EXPECT_GT(hermes::getIRGenEntryCountForTest(), 0u);
+  }
+  hermes::resetIRGenEntryCountForTest();
+#endif
+
+  // 2. Runtime eval(), new Function(), debugger evalInFrame() (positive and
+  //    negative import("x")), and failed lazy class rollback followed by
+  //    sibling class execution all complete with zero IRGen entry.
+  {
+    auto rt = makeHermesRuntime(
+        hermes::vm::RuntimeConfig::Builder()
+            .withDirectBCGen(true)
+            .withDirectEval(true)
+            .withEnableTDZ(true)
+            .withES6BlockScoping(true)
+            .withMicrotaskQueue(true)
+            .withCompilationMode(hermes::vm::CompilationMode::SmartCompilation)
+            .build());
+
+    std::vector<std::string> dbgEvalResults;
+    int dbgEvalIdx = 0;
+    CallbackEventObserver obs([&](Debugger &dbg) {
+      const auto &state = dbg.getProgramState();
+      if (state.getPauseReason() == PauseReason::EvalComplete) {
+        const auto &res = state.getEvalResult();
+        if (res.isException) {
+          dbgEvalResults.push_back("ERR:" + res.exceptionDetails.text);
+        } else {
+          dbgEvalResults.push_back(
+              "OK:" + std::to_string(static_cast<int>(res.value.asNumber())));
+        }
+        ++dbgEvalIdx;
+      }
+      if (dbgEvalIdx == 0) {
+        return Command::eval("x + 1", 0);
+      }
+      if (dbgEvalIdx == 1) {
+        return Command::eval("import('x')", 0);
+      }
+      return Command::continueExecution();
+    });
+    rt->getDebugger().setEventObserver(&obs);
+
+    std::string src = R"JS(
+      function liveObj() { return {k: 10, v: 32}; }
+      function badClassParent() {
+        const p0 = "padding so badClassParent stays a lazy function cleanly";
+        const p1 = "more padding inside badClassParent over 160 byte cap";
+        class Bad {
+          #x = 1;
+          #m() { return this.#x; }
+          bad() { return import('x'); }
+        }
+        return [Bad, p0, p1];
+      }
+      function goodClassParent() {
+        const p0 = "padding so goodClassParent stays a lazy function cleanly";
+        const p1 = "more padding inside goodClassParent over 160 byte cap";
+        class Good {
+          #y = 42;
+          #read() { return this.#y; }
+          val() { return this.#read(); }
+        }
+        return [Good, p0, p1];
+      }
+      function pauseFrame() {
+        let x = 41;
+        debugger;
+        return x;
+      }
+      globalThis.evalOk = eval("$SHBuiltin.call(function(a){ return this.n + a; }, {n: 40}, 2)");
+      globalThis.evalNeg = false;
+      try { eval("import('x')"); } catch (e) { globalThis.evalNeg = (e instanceof SyntaxError); }
+      globalThis.fnOk = new Function("a", "return a + 1;")(41);
+      globalThis.fnNeg = false;
+      try { new Function("return import('x');")(); } catch (e) { globalThis.fnNeg = (e instanceof SyntaxError); }
+      globalThis.beforeLive = liveObj();
+      globalThis.badClassThrew = false;
+      try { badClassParent(); } catch (e) { globalThis.badClassThrew = (e instanceof SyntaxError); }
+      var Good = goodClassParent()[0];
+      globalThis.goodVal = new Good().val();
+      var afterLive = liveObj();
+      globalThis.liveSum = afterLive.k + afterLive.v;
+      pauseFrame();
+    )JS";
+    src += "\n// " + std::string(66 * 1024, 'z') + "\n";
+    rt->debugJavaScript(src, "zero_ir_runtime.js", {});
+    rt->drainMicrotasks();
+
+    EXPECT_EQ(rt->global().getProperty(*rt, "evalOk").asNumber(), 42.0);
+    EXPECT_TRUE(rt->global().getProperty(*rt, "evalNeg").getBool());
+    EXPECT_EQ(rt->global().getProperty(*rt, "fnOk").asNumber(), 42.0);
+    EXPECT_TRUE(rt->global().getProperty(*rt, "fnNeg").getBool());
+    EXPECT_TRUE(rt->global().getProperty(*rt, "badClassThrew").getBool());
+    EXPECT_EQ(rt->global().getProperty(*rt, "goodVal").asNumber(), 42.0);
+    EXPECT_EQ(rt->global().getProperty(*rt, "liveSum").asNumber(), 42.0);
+    ASSERT_EQ(dbgEvalResults.size(), 2u);
+    EXPECT_EQ(dbgEvalResults[0], "OK:42");
+    EXPECT_EQ(dbgEvalResults[1].rfind("ERR:", 0), 0u) << dbgEvalResults[1];
+#ifndef NDEBUG
+    EXPECT_EQ(hermes::getIRGenEntryCountForTest(), 0u);
+#endif
+  }
+
+#if HERMES_PARSE_TS
+  // 3. Debugger eval with non-erasable TypeScript on a retained enableTS=true
+  //    Direct parent provider reports a clean error (no null-AST crash) with
+  //    zero IRGen entry.
+  {
+#ifndef NDEBUG
+    hermes::resetIRGenEntryCountForTest();
+#endif
+    auto config = hermes::vm::RuntimeConfig::Builder()
+                      .withDirectBCGen(true)
+                      .withDirectEval(true)
+                      .build();
+    std::shared_ptr<hermes::vm::Runtime> runtime =
+        hermes::vm::Runtime::create(config);
+
+    bool sawTSError = false;
+    runtime->getDebugger().setDidPauseCallback(
+        [&](hermes::vm::InterpreterState,
+            PauseReason pauseReason,
+            hermes::vm::HermesValue,
+            const hermes::vm::Debugger::EvalResultMetadata &evalMeta,
+            BreakpointID) {
+          if (pauseReason != PauseReason::EvalComplete) {
+            return hermes::vm::DebugCommand::makeEval(0, "enum E { A }");
+          }
+          EXPECT_TRUE(evalMeta.isException);
+          EXPECT_NE(
+              evalMeta.exceptionDetails.text.find(
+                  "TypeScript enums are not supported"),
+              std::string::npos)
+              << evalMeta.exceptionDetails.text;
+          sawTSError = evalMeta.isException &&
+              evalMeta.exceptionDetails.text.find(
+                  "TypeScript enums are not supported") != std::string::npos;
+          return hermes::vm::DebugCommand::makeContinue();
+        });
+
+    hermes::hbc::CompileFlags cflags{};
+    cflags.directBCGen = true;
+    cflags.debug = true;
+    cflags.enableTS = true;
+    const std::string tsParent =
+        "function tsPause(x: number): number { debugger; return x; }\n"
+        "tsPause(42);\n";
+    auto [parentProv, perr] = hermes::hbc::BCProviderFromSrc::create(
+        std::make_unique<hermes::OwnedMemoryBuffer>(
+            llvh::MemoryBuffer::getMemBufferCopy(tsParent, "ts_parent.ts")),
+        "ts_parent.ts",
+        {},
+        cflags);
+    ASSERT_NE(parentProv, nullptr) << perr;
+    auto runRes = runtime->runBytecode(
+        std::move(parentProv),
+        hermes::vm::RuntimeModuleFlags{},
+        "ts_parent.ts",
+        hermes::vm::Runtime::makeNullHandle<hermes::vm::Environment>());
+    EXPECT_NE(runRes, hermes::vm::ExecutionStatus::EXCEPTION);
+    EXPECT_TRUE(sawTSError);
+#ifndef NDEBUG
+    EXPECT_EQ(hermes::getIRGenEntryCountForTest(), 0u);
+#endif
+  }
+#endif
 }
 #endif // HERMES_ENABLE_DIRECT_BCGEN
 

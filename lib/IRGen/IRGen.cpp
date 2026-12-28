@@ -52,66 +52,22 @@ void generateIRForCJSModule(
   return generator.doCJSModule(semContext, segmentID, id, filename);
 }
 
-#ifdef HERMES_ENABLE_DIRECT_BCGEN
-Function *generateDirectFallbackFunctionIR(
-    Module *M,
-    ESTree::FunctionLikeNode *node,
-    sema::SemContext &semCtx,
-    Identifier originalName,
-    VariableScope *bridgedParentVarScope,
-    const DirectFallbackCapturedState &capturedState,
-    llvh::SmallVectorImpl<Function *> *outCreatedFuncs,
-    ESTree::Node *parentNode,
-    SMRange overrideSourceRange) {
-  flow::FlowContext flowContext{};
-  return ESTreeIRGen{M, semCtx, flowContext, node}.doDirectFallbackFunction(
-      originalName,
-      bridgedParentVarScope,
-      capturedState,
-      outCreatedFuncs,
-      parentNode,
-      overrideSourceRange);
-}
-#endif
-
 Function *generateLazyFunctionIR(
     Function *F,
     ESTree::FunctionLikeNode *node,
-    sema::SemContext &semCtx
-#ifdef HERMES_ENABLE_DIRECT_BCGEN
-    ,
-    llvh::SmallVectorImpl<Function *> *outCreatedFuncs
-#endif
-) {
+    sema::SemContext &semCtx) {
   Module *M = F->getParent();
   flow::FlowContext flowContext{};
-  return ESTreeIRGen{M, semCtx, flowContext, node}.doLazyFunction(
-      F
-#ifdef HERMES_ENABLE_DIRECT_BCGEN
-      ,
-      outCreatedFuncs
-#endif
-  );
+  return ESTreeIRGen{M, semCtx, flowContext, node}.doLazyFunction(F);
 }
 
 Function *generateEvalIR(
     Module *M,
     EvalCompilationDataInst *evalDataInst,
     ESTree::FunctionLikeNode *node,
-    sema::SemContext &semCtx
-#ifdef HERMES_ENABLE_DIRECT_BCGEN
-    ,
-    VariableScope *bridgedStoppedVarScope
-#endif
-) {
+    sema::SemContext &semCtx) {
   flow::FlowContext flowContext{};
-  return ESTreeIRGen{M, semCtx, flowContext, node}.doItInScope(
-      evalDataInst
-#ifdef HERMES_ENABLE_DIRECT_BCGEN
-      ,
-      bridgedStoppedVarScope
-#endif
-  );
+  return ESTreeIRGen{M, semCtx, flowContext, node}.doItInScope(evalDataInst);
 }
 
 } // namespace hermes

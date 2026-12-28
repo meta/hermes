@@ -7,8 +7,6 @@
 
 // RUN: %hermes -Od -eager -Xes6-block-scoping -Xenable-tdz %s | %FileCheck %s
 // RUN: %hermes -Od -lazy -Xes6-block-scoping -Xenable-tdz %s | %FileCheck %s
-// RUN: %hermes -Od -Xdirect-force-fallback-generators -eager -Xes6-block-scoping -Xenable-tdz %s | %FileCheck %s
-// RUN: %hermes -Od -Xdirect-force-fallback-generators -lazy -Xes6-block-scoping -Xenable-tdz %s | %FileCheck %s
 
 // 1. Direct outer A (synthetic `this`, captured `let x`, `const y` TDZ,
 //    `for (let i)` captured binding, uncaptured `z`) enclosing generator,
@@ -17,7 +15,7 @@ function outerA(init) {
   let x = init;
   let z = 999; // uncaptured local in Direct A
 
-  // Read `const y` before initialization from fallback generator -> TDZ error.
+  // Read `const y` before initialization from nested generator -> TDZ error.
   function* readYBeforeInit() {
     yield y;
   }
@@ -30,7 +28,7 @@ function outerA(init) {
 
   const y = 7;
 
-  // Fallback generator reading & mutating captured `x` and reading `const y`.
+  // Nested generator reading & mutating captured `x` and reading `const y`.
   function* genFn(step) {
     yield x + y;
     x += step;
@@ -38,7 +36,7 @@ function outerA(init) {
     return x + y;
   }
 
-  // Fallback async arrow capturing synthetic `this` + `x` + `y` across `await`.
+  // Nested async arrow capturing synthetic `this` + `x` + `y` across `await`.
   const asyncArrow = async (inc) => {
     const tag = this.tag;
     const before = x;
@@ -47,8 +45,8 @@ function outerA(init) {
     return tag + ":" + before + "->" + x + ":" + y;
   };
 
-  // Direct `for (let i)` capturing per-iteration `i` inside fallback generator
-  // and fallback async closures.
+  // Direct `for (let i)` capturing per-iteration `i` inside nested generator
+  // and async closures.
   const genLoops = [];
   const asyncLoops = [];
   for (let i = 0; i < 3; ++i) {
@@ -113,9 +111,8 @@ print("for-let-gen:", resA.loopVals);
 print("class-fallback:", resA.boxVal, resA.xNow, resA.zVal);
 // CHECK: class-fallback: 124 17 999
 
-// 2. Mixed Direct + IR-fallback tagged templates in the SAME BytecodeModule.
-//    Direct site `tag\`a\`` and IR-fallback site `tag\`b\`` must receive
-//    distinct template object IDs (shared externalTemplateIDCounter_).
+// 2. Tagged templates across regular functions, generators, and async functions
+//    in the SAME BytecodeModule must receive distinct template object IDs.
 function tag(strings) {
   return strings;
 }
@@ -184,7 +181,7 @@ function makeLoopSuperObjs() {
 print("loop-super:", makeLoopSuperObjs());
 // CHECK: loop-super: 0,10,20
 
-// 6. Arrows (async arrow fallback and arrow containing class) referencing
+// 6. Arrows (async arrow and arrow containing class) referencing
 //    enclosing Direct function's `arguments`.
 function outerSyncArrowArgs(a, b) {
   const f = () => {

@@ -25,6 +25,16 @@ namespace hbc {
 
 namespace {
 
+// Ensure sema::kMaxFunctionLoopDepth matches FunctionHeader's loopDepth field.
+#define DECLARE_BITFIELD(_, storage, api_type, name, bits) \
+  [[maybe_unused]] constexpr uint32_t f##name##Width = bits;
+FUNC_HEADER_FIELDS(DECLARE_BITFIELD, DECLARE_BITFIELD)
+#undef DECLARE_BITFIELD
+static_assert(
+    fLoopDepthWidth < 32 &&
+        sema::kMaxFunctionLoopDepth == ((uint32_t{1} << fLoopDepthWidth) - 1),
+    "sema::kMaxFunctionLoopDepth must match FunctionHeader loopDepth width");
+
 /// Stripped function name constant matching BytecodeGenerator.h.
 const char *const kDirectStrippedFunctionName = "function-name-stripped";
 
@@ -120,7 +130,9 @@ bool treeDoesNotCapture(ESTree::Node *tree) {
 /// outer name scope).
 void collectSubtreeScopes(
     ESTree::Node *tree,
-    llvh::SmallVectorImpl<sema::LexicalScope *> &out) {
+    llvh::SmallVectorImpl<sema::LexicalScope *> &out,
+    llvh::function_ref<void(ESTree::Node *)> onDepthExceeded = {},
+    const bool *stopFlag = nullptr) {
   if (!tree)
     return;
   static constexpr DirectNodeKindMask kSubtreeScopesMask{
@@ -137,7 +149,9 @@ void collectSubtreeScopes(
       out.push_back(s);
   };
   walkDirectExecutableAST(
-      tree, kSubtreeScopesMask, [&](ESTree::Node *n) -> bool {
+      tree,
+      kSubtreeScopesMask,
+      [&](ESTree::Node *n) -> bool {
         switch (n->getKind()) {
           case ESTree::NodeKind::FunctionExpression:
             record(llvh::cast<ESTree::FunctionExpressionNode>(n)->getScope());
@@ -163,7 +177,10 @@ void collectSubtreeScopes(
           default:
             return true;
         }
-      });
+      },
+      /* onLeave */ {},
+      onDepthExceeded,
+      stopFlag);
 }
 
 /// \return true if \p obj has any ES6 method or accessor requiring a
@@ -184,7 +201,6 @@ bool objectNeedsHomeObject(
           auto *blk = ESTree::getBlockStatement(fn);
           const sema::FunctionInfo *fnInfo = fn->getSemInfo();
           if ((blk && blk->isLazyFunctionBody) ||
-              !isDirectBCFunctionSupported(fn) ||
               (fnInfo &&
                (fnInfo->containsArrowFunctions || fnInfo->hasLazyChildren ||
                 fnInfo->usesSuper))) {
@@ -203,17 +219,25 @@ void collectSubtreeHomeObjs(
     ESTree::Node *tree,
     const Keywords &kw,
     bool debugMode,
-    llvh::SmallVectorImpl<const ESTree::ObjectExpressionNode *> &out) {
+    llvh::SmallVectorImpl<const ESTree::ObjectExpressionNode *> &out,
+    llvh::function_ref<void(ESTree::Node *)> onDepthExceeded = {},
+    const bool *stopFlag = nullptr) {
   if (!tree)
     return;
-  walkDirectExecutableAST(tree, kObjectExprMask, [&](ESTree::Node *n) -> bool {
-    if (auto *obj = llvh::dyn_cast<ESTree::ObjectExpressionNode>(n)) {
-      if (objectNeedsHomeObject(obj, kw, debugMode)) {
-        out.push_back(obj);
-      }
-    }
-    return true;
-  });
+  walkDirectExecutableAST(
+      tree,
+      kObjectExprMask,
+      [&](ESTree::Node *n) -> bool {
+        if (auto *obj = llvh::dyn_cast<ESTree::ObjectExpressionNode>(n)) {
+          if (objectNeedsHomeObject(obj, kw, debugMode)) {
+            out.push_back(obj);
+          }
+        }
+        return true;
+      },
+      /* onLeave */ {},
+      onDepthExceeded,
+      stopFlag);
 }
 
 /// \return the ProhibitInvoke flag matching IR Function::getProhibitInvoke().
@@ -497,7 +521,8 @@ std::unique_ptr<BytecodeFunction> DirectFuncEmitter::emit() {
     rootEnvSize_ = genLayout_->fixedEnvSize;
     ownsArgumentsSlot_ = false;
   } else {
-    prepassEnvScopes();
+    if (!prepassEnvScopes())
+      return nullptr;
   }
 
   // Attempt normal mode first unless fixed locals already exceed the upfront
@@ -524,6 +549,8 @@ std::unique_ptr<BytecodeFunction> DirectFuncEmitter::emit() {
       recordDirectOuterWideRetry();
     } else if (isGeneratorInner()) {
       recordDirectInnerWideRetry();
+    } else {
+      recordDirectOrdinaryWideRetry();
     }
     modCtx_.bm.restoreLiteralBuffers(litSnap);
     resetForAttempt(/* wide */ true);
@@ -904,6 +931,8 @@ void DirectFuncEmitter::resetForAttempt(bool wide) {
   lastLocWasValid_ = false;
   hasRootEnvPublished_ = false;
   stagedDiags_.clear();
+  assignRecursionDepth_ = 0;
+  inDeadBranch_ = false;
 
   actionReg_ = kInvalidReg;
   valueReg_ = kInvalidReg;
@@ -1005,23 +1034,43 @@ void DirectFuncEmitter::walkCurrentFuncExecutableAST(
   llvm_unreachable("invalid DirectFuncKind");
 }
 
-void DirectFuncEmitter::prepassEnvScopes() {
+void DirectFuncEmitter::reportPrepassDepthError(ESTree::Node *node) {
+  SMLoc loc = node ? node->getStartLoc() : getFuncSourceRange().Start;
+  context_.getSourceErrorManager().error(
+      loc, "Too many nested expressions/statements/declarations");
+}
+
+bool DirectFuncEmitter::prepassEnvScopes() {
   const auto &scopes = semInfo_->getScopes();
+  bool prepassFailed = false;
+  auto onDepthExceeded = [&](ESTree::Node *n) {
+    if (!prepassFailed) {
+      prepassFailed = true;
+      reportPrepassDepthError(n);
+    }
+  };
 
   // Discover all ClassLikeNodes in this function's executable AST BEFORE
   // loop/root allocation and assignFixedRegisters() so every class scope is
   // claimed in `scopeOwner_` (never duplicated into
   // S_root, a loop env, or fixed local registers).
   bool hasClasses = false;
-  walkCurrentFuncExecutableAST(kClassLikeMask, [&](ESTree::Node *n) -> bool {
-    if (auto *cls = llvh::dyn_cast<ESTree::ClassLikeNode>(n)) {
-      hasClasses = true;
-      if (sema::LexicalScope *cs = cls->getScope()) {
-        scopeOwner_[cs] = cls;
-      }
-    }
-    return true;
-  });
+  walkCurrentFuncExecutableAST(
+      kClassLikeMask,
+      [&](ESTree::Node *n) -> bool {
+        if (auto *cls = llvh::dyn_cast<ESTree::ClassLikeNode>(n)) {
+          hasClasses = true;
+          if (sema::LexicalScope *cs = cls->getScope()) {
+            scopeOwner_[cs] = cls;
+          }
+        }
+        return true;
+      },
+      /* onLeave */ {},
+      onDepthExceeded,
+      &prepassFailed);
+  if (prepassFailed)
+    return false;
 
   // Discover loops needing per-iteration Environments: capturing ES6
   // block-scoped loops and loops containing ObjectExpressionNodes that require
@@ -1050,7 +1099,8 @@ void DirectFuncEmitter::prepassEnvScopes() {
         [&](ESTree::Node *tree,
             llvh::SmallVectorImpl<const ESTree::ObjectExpressionNode *> &out) {
           llvh::SmallVector<const ESTree::ObjectExpressionNode *, 4> objs;
-          collectSubtreeHomeObjs(tree, kw_, debugMode_, objs);
+          collectSubtreeHomeObjs(
+              tree, kw_, debugMode_, objs, onDepthExceeded, &prepassFailed);
           bool found = false;
           for (const ESTree::ObjectExpressionNode *obj : objs) {
             if (claimedHomeObjs.count(obj))
@@ -1065,7 +1115,8 @@ void DirectFuncEmitter::prepassEnvScopes() {
         [&](ESTree::Node *tree,
             llvh::SmallVectorImpl<sema::LexicalScope *> &out) {
           llvh::SmallVector<sema::LexicalScope *, 4> subScopes;
-          collectSubtreeScopes(tree, subScopes);
+          collectSubtreeScopes(
+              tree, subScopes, onDepthExceeded, &prepassFailed);
           bool needsEnv = false;
           for (sema::LexicalScope *s : subScopes) {
             if (scopeOwner_.count(s))
@@ -1286,7 +1337,11 @@ void DirectFuncEmitter::prepassEnvScopes() {
             default:
               break;
           }
-        });
+        },
+        onDepthExceeded,
+        &prepassFailed);
+    if (prepassFailed)
+      return false;
 
     if (!loopKinds.empty()) {
       llvh::SmallVector<const ESTree::Node *, 4> stack;
@@ -1304,7 +1359,11 @@ void DirectFuncEmitter::prepassEnvScopes() {
             if (!stack.empty() && stack.back() == n) {
               stack.pop_back();
             }
-          });
+          },
+          onDepthExceeded,
+          &prepassFailed);
+      if (prepassFailed)
+        return false;
     }
   }
 
@@ -1327,16 +1386,20 @@ void DirectFuncEmitter::prepassEnvScopes() {
           llvh::function_ref<void()> popLoop;
           llvh::function_ref<bool(ESTree::Node *)> onEnter;
           llvh::function_ref<void(ESTree::Node *)> onLeave;
+          llvh::function_ref<void(ESTree::Node *)> onDepthExceeded;
+          const bool *stopFlag;
           llvh::SmallVector<const ESTree::Node *, 4> pushedLoops{};
 
           void walkSubtree(ESTree::Node *root) {
-            if (!root)
+            if (!root || *stopFlag)
               return;
             walkDirectExecutableAST(
                 root,
                 effectiveMask,
                 [this](ESTree::Node *n) { return handleEnter(n); },
-                [this](ESTree::Node *n) { handleLeave(n); });
+                [this](ESTree::Node *n) { handleLeave(n); },
+                onDepthExceeded,
+                stopFlag);
           }
 
           bool handleEnter(ESTree::Node *n) {
@@ -1411,15 +1474,19 @@ void DirectFuncEmitter::prepassEnvScopes() {
             pushLoop,
             popLoop,
             onEnter,
-            onLeave};
+            onLeave,
+            onDepthExceeded,
+            &prepassFailed};
         walkCurrentFuncExecutableAST(
             effectiveMask,
             [&w](ESTree::Node *n) { return w.handleEnter(n); },
-            [&w](ESTree::Node *n) { w.handleLeave(n); });
+            [&w](ESTree::Node *n) { w.handleLeave(n); },
+            onDepthExceeded,
+            &prepassFailed);
       };
 
   // Discover ObjectExpressionNodes with ES6 methods or accessors needing a
-  // hidden `homeObject` slot (`usesSuper`, arrows, lazy/fallback methods, or
+  // hidden `homeObject` slot (`usesSuper`, arrows, lazy methods, or
   // DebugInfoSetting::ALL) in their enclosing materialized Environment.
   llvh::SmallVector<const ESTree::ObjectExpressionNode *, 4> rootHomeObjNodes;
   llvh::DenseMap<
@@ -1462,6 +1529,8 @@ void DirectFuncEmitter::prepassEnvScopes() {
           return true;
         },
         /* onLeave */ {});
+    if (prepassFailed)
+      return false;
   }
 
   // Decide root environment materialization considering only root-owned scopes.
@@ -1584,9 +1653,8 @@ void DirectFuncEmitter::prepassEnvScopes() {
       curCapturedState_.newTargetSlot = EnvSlotRef{};
       curCapturedState_.argumentsSlot = EnvSlotRef{};
 
-      // Base and Derived class constructors ALWAYS allocate hidden `thisSlot`
-      // in S_root (for Derived, `entry.lexScopes` marks it as Derived so
-      // `buildDirectIRBridge` preserves `unionTy(Object, Empty)`!).
+      // Base and Derived class constructors always allocate hidden `thisSlot`
+      // in S_root.
       uint32_t thisSlot = static_cast<uint32_t>(entry.slotDecls.size());
       entry.slotDecls.push_back(nullptr);
       curCapturedState_.thisSlot = EnvSlotRef{entry.envDepth, thisSlot};
@@ -1646,7 +1714,7 @@ void DirectFuncEmitter::prepassEnvScopes() {
     }
 
     // Hidden homeObject slots for object literals with methods/accessors in
-    // S_root (`usesSuper`, arrows, lazy/fallback methods, or Debug ALL).
+    // S_root (`usesSuper`, arrows, lazy methods, or Debug ALL).
     for (const ESTree::ObjectExpressionNode *obj : rootHomeObjNodes) {
       uint32_t slot = static_cast<uint32_t>(entry.slotDecls.size());
       entry.slotDecls.push_back(nullptr);
@@ -1660,7 +1728,6 @@ void DirectFuncEmitter::prepassEnvScopes() {
     for (sema::LexicalScope *scope : scopes) {
       if (!scopeOwner_.count(scope)) {
         modCtx_.scopeTable.primaryScopeID[scope] = rootDirectScopeID_;
-        entry.lexScopes.push_back(scope);
       }
     }
     modCtx_.scopeTable.scopes.push_back(std::move(entry));
@@ -1774,7 +1841,6 @@ void DirectFuncEmitter::prepassEnvScopes() {
       desc.outerEnvDepth = outerEntry.envDepth;
       desc.outerEnvSize = outerEntry.envSize;
       modCtx_.scopeTable.primaryScopeID[forBodyHeadScope] = outerEntry.id;
-      outerEntry.lexScopes.push_back(forBodyHeadScope);
       modCtx_.scopeTable.scopes.push_back(std::move(outerEntry));
     }
 
@@ -1854,7 +1920,6 @@ void DirectFuncEmitter::prepassEnvScopes() {
         continue;
       }
       modCtx_.scopeTable.primaryScopeID[scope] = entry.id;
-      entry.lexScopes.push_back(scope);
     }
     modCtx_.scopeTable.scopes.push_back(std::move(entry));
     loopEnvInfo_[loopNode] = std::move(desc);
@@ -2013,7 +2078,6 @@ void DirectFuncEmitter::prepassEnvScopes() {
           entry.envSize = static_cast<uint32_t>(entry.slotDecls.size());
           meta.envSize = entry.envSize;
           modCtx_.scopeTable.primaryScopeID[classScope] = entry.id;
-          entry.lexScopes.push_back(classScope);
           modCtx_.scopeTable.scopes.push_back(std::move(entry));
           classMetaMap_[classNode] = &meta;
 
@@ -2030,6 +2094,7 @@ void DirectFuncEmitter::prepassEnvScopes() {
           }
         });
   }
+  return !prepassFailed;
 }
 
 void DirectFuncEmitter::assignFixedRegisters() {
@@ -3557,28 +3622,40 @@ uint32_t DirectFuncEmitter::loadEnvRegForScope(
   return loadEnvRegForDepth(targetDepth, outIsTemp);
 }
 
+void DirectFuncEmitter::getClosureParentEnvMetadata(
+    uint32_t &outIncomingEnvDepth,
+    DirectScopeID &outParentDirectScopeID,
+    const DirectScopeTable *&outParentScopeTable) const {
+  if (curEnvReg_ != kInvalidReg) {
+    outIncomingEnvDepth = curEnvDepth_;
+    outParentDirectScopeID = curDirectScopeID_;
+    outParentScopeTable = &modCtx_.scopeTable;
+  } else if (incomingEnvDepth_ > 0) {
+    outIncomingEnvDepth = incomingEnvDepth_;
+    outParentDirectScopeID = parentDirectScopeID_;
+    outParentScopeTable = parentScopeTable_;
+  } else {
+    outIncomingEnvDepth = 0;
+    outParentDirectScopeID = kInvalidDirectScopeID;
+    outParentScopeTable = nullptr;
+  }
+}
+
 DirectFuncEmitter::ClosureParentEnv DirectFuncEmitter::getClosureParentEnv() {
   ClosureParentEnv res{};
+  getClosureParentEnvMetadata(
+      res.incomingEnvDepth, res.parentDirectScopeID, res.parentScopeTable);
   if (curEnvReg_ != kInvalidReg) {
     // Current function materialized an environment.
     res.envReg = curEnvReg_;
     res.envIsTemp = false;
-    res.incomingEnvDepth = curEnvDepth_;
-    res.parentDirectScopeID = curDirectScopeID_;
-    res.parentScopeTable = &modCtx_.scopeTable;
   } else if (incomingEnvDepth_ > 0) {
     // Intermediate non-materializing function: forward parent environment via
     // GetParentEnvironment 0.
     res.envReg = getParentEnvReg(0, res.envIsTemp);
-    res.incomingEnvDepth = incomingEnvDepth_;
-    res.parentDirectScopeID = parentDirectScopeID_;
-    res.parentScopeTable = parentScopeTable_;
   } else {
     // No enclosing environment at all: pass undefined to CreateClosure.
     res.envReg = getConstReg(ExprVal::makeUndefined(), res.envIsTemp);
-    res.incomingEnvDepth = 0;
-    res.parentDirectScopeID = kInvalidDirectScopeID;
-    res.parentScopeTable = nullptr;
   }
   return res;
 }
@@ -3920,6 +3997,56 @@ void DirectFuncEmitter::emitPropDefineOwnById(
   }
 }
 
+uint32_t DirectFuncEmitter::reserveChildForNode(
+    ESTree::FunctionLikeNode *fn,
+    Identifier nameHint,
+    EnvSlotRef homeObjectSlot,
+    ESTree::Node *parentNode,
+    uint32_t childIncomingDepth,
+    DirectScopeID childParentScopeID,
+    const DirectScopeTable *childParentTable) {
+  const std::pair<const void *, uint8_t> childKey{
+      fn, static_cast<uint8_t>(DirectFuncKind::Regular)};
+  auto it = compiledChildIDs_.find(childKey);
+  if (it != compiledChildIDs_.end()) {
+    return it->second;
+  }
+
+  DirectCapturedState childCaptured{};
+  if (fn->getSemInfo()->arrow) {
+    childCaptured = curCapturedState_;
+  } else {
+    childCaptured.homeObjectSlot = homeObjectSlot;
+    childCaptured.clsConstructorSlot = curCapturedState_.clsConstructorSlot;
+    childCaptured.clsInstElemInitSlot = curCapturedState_.clsInstElemInitSlot;
+  }
+
+  auto *bodyBlock = ESTree::getBlockStatement(fn);
+  const bool isLazyStub = (bodyBlock && bodyBlock->isLazyFunctionBody);
+
+  DirectPendingFunc pending{};
+  pending.kind = DirectFuncKind::Regular;
+  if (!isLazyStub) {
+    if (ESTree::isAsync(fn)) {
+      pending.genRole = DirectGenRole::AsyncOuter;
+    } else if (ESTree::isGenerator(fn)) {
+      pending.genRole = DirectGenRole::GeneratorOuter;
+    }
+  }
+  pending.funcNode = fn;
+  pending.parentNode = parentNode;
+  pending.originalName = nameHint;
+  pending.incomingEnvDepth = childIncomingDepth;
+  pending.parentDirectScopeID = childParentScopeID;
+  pending.parentScopeTable = childParentTable;
+  pending.incomingCapturedState = childCaptured;
+  pending.isGlobalProgram = false;
+  pending.isLazyStub = isLazyStub;
+  uint32_t childFuncID = modCtx_.reserveChildFunction(std::move(pending));
+  compiledChildIDs_[childKey] = childFuncID;
+  return childFuncID;
+}
+
 void DirectFuncEmitter::emitClosureForNode(
     uint32_t dst,
     ESTree::FunctionLikeNode *fn,
@@ -3927,81 +4054,23 @@ void DirectFuncEmitter::emitClosureForNode(
     EnvSlotRef homeObjectSlot,
     ESTree::Node *parentNode) {
   ClosureParentEnv parentEnv = getClosureParentEnv();
-  uint32_t envReg = parentEnv.envReg;
-  bool envIsTemp = parentEnv.envIsTemp;
-  uint32_t childIncomingDepth = parentEnv.incomingEnvDepth;
-  DirectScopeID childParentScopeID = parentEnv.parentDirectScopeID;
-  const DirectScopeTable *childParentTable = parentEnv.parentScopeTable;
-
-  uint32_t childFuncID = 0;
-  const std::pair<const void *, uint8_t> childKey{
-      fn, static_cast<uint8_t>(DirectFuncKind::Regular)};
-  auto it = compiledChildIDs_.find(childKey);
-  if (it != compiledChildIDs_.end()) {
-    childFuncID = it->second;
-  } else {
-    DirectCapturedState childCaptured{};
-    if (fn->getSemInfo()->arrow) {
-      childCaptured = curCapturedState_;
-    } else {
-      childCaptured.homeObjectSlot = homeObjectSlot;
-      childCaptured.clsConstructorSlot = curCapturedState_.clsConstructorSlot;
-      childCaptured.clsInstElemInitSlot = curCapturedState_.clsInstElemInitSlot;
-    }
-
-    auto *bodyBlock = ESTree::getBlockStatement(fn);
-    const bool isLazyStub = (bodyBlock && bodyBlock->isLazyFunctionBody);
-
-    if (!isLazyStub && !isDirectBCFunctionSupported(fn)) {
-      // Queue nested unsupported function (e.g. test-forced generator fallback)
-      // for single-pass per-function IR fallback after all Direct functions in
-      // this batch complete.
-      childFuncID = modCtx_.bm.getNumFunctions();
-      modCtx_.bm.addFunction();
-      DirectBatchTransaction::DirectPendingFallback fb{};
-      fb.funcID = childFuncID;
-      fb.funcNode = fn;
-      fb.parentNode = parentNode;
-      fb.originalName = nameHint;
-      fb.parentDirectScopeID = childParentScopeID;
-      fb.parentScopeTable = childParentTable;
-      fb.incomingCapturedState = childCaptured;
-      fb.isLazyRoot = false;
-      recordDirectFallbackReservation();
-      modCtx_.tx.pendingFallbacks.push_back(std::move(fb));
-      compiledChildIDs_[childKey] = childFuncID;
-    } else {
-      DirectPendingFunc pending{};
-      pending.kind = DirectFuncKind::Regular;
-      if (!isLazyStub) {
-        if (ESTree::isAsync(fn)) {
-          pending.genRole = DirectGenRole::AsyncOuter;
-        } else if (ESTree::isGenerator(fn)) {
-          pending.genRole = DirectGenRole::GeneratorOuter;
-        }
-      }
-      pending.funcNode = fn;
-      pending.parentNode = parentNode;
-      pending.originalName = nameHint;
-      pending.incomingEnvDepth = childIncomingDepth;
-      pending.parentDirectScopeID = childParentScopeID;
-      pending.parentScopeTable = childParentTable;
-      pending.incomingCapturedState = childCaptured;
-      pending.isGlobalProgram = false;
-      pending.isLazyStub = isLazyStub;
-      childFuncID = modCtx_.reserveChildFunction(std::move(pending));
-      compiledChildIDs_[childKey] = childFuncID;
-    }
-  }
+  uint32_t childFuncID = reserveChildForNode(
+      fn,
+      nameHint,
+      homeObjectSlot,
+      parentNode,
+      parentEnv.incomingEnvDepth,
+      parentEnv.parentDirectScopeID,
+      parentEnv.parentScopeTable);
 
   if (childFuncID <= UINT16_MAX) {
-    emitCreateClosure(dst, envReg, childFuncID);
+    emitCreateClosure(dst, parentEnv.envReg, childFuncID);
   } else {
-    emitCreateClosureLongIndex(dst, envReg, childFuncID);
+    emitCreateClosureLongIndex(dst, parentEnv.envReg, childFuncID);
   }
 
-  if (envIsTemp) {
-    freeTemp(envReg);
+  if (parentEnv.envIsTemp) {
+    freeTemp(parentEnv.envReg);
   }
 }
 
@@ -5256,6 +5325,55 @@ bool DirectFuncEmitter::tryEvalConstExpr(ESTree::Node *node, ExprVal &out) {
     }
     case ESTree::NodeKind::BinaryExpression: {
       auto *bin = llvh::cast<ESTree::BinaryExpressionNode>(node);
+      auto isPlusMinus = [this](const ESTree::BinaryExpressionNode *b) {
+        return b &&
+            (b->_operator == kw_.identPlus || b->_operator == kw_.identMinus);
+      };
+      // Linearize left-nested `+`/`-` chains iteratively so 30,000-link chains
+      // (e.g. `x + 1 + 2 + ...`) never overflow the C++ stack before
+      // genBinaryExpr runs linearizeLeft.
+      if (isPlusMinus(bin) &&
+          isPlusMinus(
+              llvh::dyn_cast_or_null<ESTree::BinaryExpressionNode>(
+                  bin->_left))) {
+        auto list = ESTree::linearizeLeft(bin, {"+", "-"});
+        ExprVal acc;
+        if (!tryEvalConstExpr(list[0]->_left, acc)) {
+          return false;
+        }
+        for (ESTree::BinaryExpressionNode *cur : list) {
+          ExprVal rhs;
+          if (!tryEvalConstExpr(cur->_right, rhs)) {
+            return false;
+          }
+          if (cur->_operator == kw_.identPlus &&
+              acc.constKind == ExprVal::ConstKind::String &&
+              rhs.constKind == ExprVal::ConstKind::String) {
+            llvh::StringRef ls = acc.strVal->str();
+            llvh::StringRef rs = rhs.strVal->str();
+            if (ls.size() + rs.size() > 1024) {
+              return false;
+            }
+            std::string concat;
+            concat.reserve(ls.size() + rs.size());
+            concat.append(ls.data(), ls.size());
+            concat.append(rs.data(), rs.size());
+            acc = ExprVal::makeString(
+                context_.getIdentifier(concat).getUnderlyingPointer());
+          } else if (
+              acc.constKind == ExprVal::ConstKind::Number &&
+              rhs.constKind == ExprVal::ConstKind::Number) {
+            acc = ExprVal::makeNumber(
+                cur->_operator == kw_.identPlus ? (acc.numVal + rhs.numVal)
+                                                : (acc.numVal - rhs.numVal));
+          } else {
+            return false;
+          }
+        }
+        out = acc;
+        return true;
+      }
+
       ExprVal lhs;
       ExprVal rhs;
       if (!tryEvalConstExpr(bin->_left, lhs) ||
@@ -5388,48 +5506,6 @@ bool DirectFuncEmitter::isConstZeroNumber(ESTree::Node *node) {
   ExprVal cv;
   return tryEvalConstExpr(node, cv) &&
       cv.constKind == ExprVal::ConstKind::Number && cv.numVal == 0.0;
-}
-
-bool DirectFuncEmitter::subtreeHasFunctionDeclOrPromoted(
-    ESTree::Node *node) const {
-  if (!node)
-    return false;
-  static constexpr DirectNodeKindMask kFnDeclOrPromotedMask{
-      ESTree::NodeKind::FunctionDeclaration,
-      ESTree::NodeKind::FunctionExpression,
-      ESTree::NodeKind::ArrowFunctionExpression,
-      ESTree::NodeKind::StaticBlock,
-      ESTree::NodeKind::Identifier,
-  };
-  bool found = false;
-  walkDirectESTree(
-      node,
-      kFnDeclOrPromotedMask,
-      [&](ESTree::Node *n) -> bool {
-        if (found)
-          return false;
-        switch (n->getKind()) {
-          case ESTree::NodeKind::FunctionDeclaration:
-            found = true;
-            return false;
-          case ESTree::NodeKind::FunctionExpression:
-          case ESTree::NodeKind::ArrowFunctionExpression:
-          case ESTree::NodeKind::StaticBlock:
-            return false;
-          case ESTree::NodeKind::Identifier:
-            if (semCtx_.getPromotedDecl(
-                    llvh::cast<ESTree::IdentifierNode>(n))) {
-              found = true;
-            }
-            return false;
-          default:
-            return true;
-        }
-      },
-      /* onLeave */ {},
-      /* onDepthExceeded */ [&](ESTree::Node *) { found = true; },
-      &found);
-  return found;
 }
 
 llvh::StringRef DirectFuncEmitter::propertyKeyAsString(

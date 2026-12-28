@@ -261,36 +261,19 @@ ExprVal DirectFuncEmitter::genClassLike(
     } else {
       auto *bodyBlock = ESTree::getBlockStatement(ctorFn);
       const bool isLazyStub = (bodyBlock && bodyBlock->isLazyFunctionBody);
-      if (!isLazyStub && !isDirectBCFunctionSupported(ctorFn)) {
-        ctorFuncID = modCtx_.bm.getNumFunctions();
-        modCtx_.bm.addFunction();
-        DirectBatchTransaction::DirectPendingFallback fb{};
-        fb.funcID = ctorFuncID;
-        fb.funcNode = ctorFn;
-        fb.parentNode = consMethodNode;
-        fb.originalName = className;
-        fb.parentDirectScopeID = meta->classScopeID;
-        fb.parentScopeTable = &modCtx_.scopeTable;
-        fb.incomingCapturedState = ctorCaptured;
-        fb.isLazyRoot = false;
-        recordDirectFallbackReservation();
-        modCtx_.tx.pendingFallbacks.push_back(std::move(fb));
-        compiledChildIDs_[ctorKey] = ctorFuncID;
-      } else {
-        DirectPendingFunc pending{};
-        pending.kind = DirectFuncKind::Regular;
-        pending.funcNode = ctorFn;
-        pending.parentNode = consMethodNode;
-        pending.originalName = className;
-        pending.incomingEnvDepth = curEnvDepth_;
-        pending.parentDirectScopeID = meta->classScopeID;
-        pending.parentScopeTable = &modCtx_.scopeTable;
-        pending.incomingCapturedState = ctorCaptured;
-        pending.isGlobalProgram = false;
-        pending.isLazyStub = isLazyStub;
-        ctorFuncID = modCtx_.reserveChildFunction(std::move(pending));
-        compiledChildIDs_[ctorKey] = ctorFuncID;
-      }
+      DirectPendingFunc pending{};
+      pending.kind = DirectFuncKind::Regular;
+      pending.funcNode = ctorFn;
+      pending.parentNode = consMethodNode;
+      pending.originalName = className;
+      pending.incomingEnvDepth = curEnvDepth_;
+      pending.parentDirectScopeID = meta->classScopeID;
+      pending.parentScopeTable = &modCtx_.scopeTable;
+      pending.incomingCapturedState = ctorCaptured;
+      pending.isGlobalProgram = false;
+      pending.isLazyStub = isLazyStub;
+      ctorFuncID = modCtx_.reserveChildFunction(std::move(pending));
+      compiledChildIDs_[ctorKey] = ctorFuncID;
     }
   }
 
