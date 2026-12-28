@@ -3012,27 +3012,10 @@ ExecutionStatus setTemplateObjectProps(
     Runtime &runtime,
     Handle<JSObject> templateObj,
     Handle<JSObject> rawObj) {
-  // Make 'length' property on the raw object read-only.
-  DefinePropertyFlags readOnlyDPF{};
-  readOnlyDPF.setWritable = 1;
-  readOnlyDPF.setConfigurable = 1;
-  readOnlyDPF.writable = 0;
-  readOnlyDPF.configurable = 0;
-  auto readOnlyRes = JSObject::defineOwnProperty(
-      rawObj,
-      runtime,
-      Predefined::getSymbolID(Predefined::length),
-      readOnlyDPF,
-      Runtime::getUndefinedValue(),
-      PropOpFlags().plusThrowOnError());
-  if (LLVM_UNLIKELY(readOnlyRes == ExecutionStatus::EXCEPTION)) {
+  if (LLVM_UNLIKELY(
+          JSObject::freeze(rawObj, runtime) == ExecutionStatus::EXCEPTION)) {
     return ExecutionStatus::EXCEPTION;
   }
-  if (LLVM_UNLIKELY(!*readOnlyRes)) {
-    return runtime.raiseTypeError(
-        "Failed to set 'length' property on the raw object read-only.");
-  }
-  JSObject::preventExtensionsNonProxy(rawObj, runtime);
 
   // Set raw object as a read-only non-enumerable property of the template
   // object.
@@ -3049,24 +3032,7 @@ ExecutionStatus setTemplateObjectProps(
   if (LLVM_UNLIKELY(putNewRes == ExecutionStatus::EXCEPTION)) {
     return ExecutionStatus::EXCEPTION;
   }
-  // Make 'length' property on the template object read-only.
-  readOnlyRes = JSObject::defineOwnProperty(
-      templateObj,
-      runtime,
-      Predefined::getSymbolID(Predefined::length),
-      readOnlyDPF,
-      Runtime::getUndefinedValue(),
-      PropOpFlags().plusThrowOnError());
-  if (LLVM_UNLIKELY(readOnlyRes == ExecutionStatus::EXCEPTION)) {
-    return ExecutionStatus::EXCEPTION;
-  }
-  if (LLVM_UNLIKELY(!*readOnlyRes)) {
-    return runtime.raiseTypeError(
-        "Failed to set 'length' property on the raw object read-only.");
-  }
-  JSObject::preventExtensionsNonProxy(templateObj, runtime);
-
-  return ExecutionStatus::RETURNED;
+  return JSObject::freeze(templateObj, runtime);
 }
 
 ExecutionStatus getSetRecord(

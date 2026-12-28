@@ -365,10 +365,10 @@ extern "C" SHLegacyValue _sh_get_template_object(
     lv.templateObj = std::move(*arrRes2);
 
     // Set cooked and raw strings as elements in template object and raw object,
-    // respectively.
-    DefinePropertyFlags dpf = DefinePropertyFlags::getDefaultNewPropertyFlags();
-    dpf.writable = 0;
-    dpf.configurable = 0;
+    // respectively. They become read-only when setTemplateObjectProps() freezes
+    // the arrays. Defining them as read-only here would make the arrays sparse.
+    const DefinePropertyFlags dpf =
+        DefinePropertyFlags::getDefaultNewPropertyFlags();
     for (uint32_t i = 0; i < count; ++i) {
       lv.idx = HermesValue::encodeTrustedNumberValue(i);
 
