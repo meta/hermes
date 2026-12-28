@@ -1017,14 +1017,14 @@ tailCall:
 /// \param suffix  Optional suffix to be added to the end (e.g. Long)
 /// \param trueDest  ip value if the conditional evaluates to true
 /// \param falseDest  ip value if the conditional evaluates to false
-#define JCOND_STRICT_EQ_IMPL(name, suffix, trueDest, falseDest)         \
-  CASE(name##suffix) {                                                  \
-    if (strictEqualityTest(O2REG(name##suffix), O3REG(name##suffix))) { \
-      ip = trueDest;                                                    \
-      DISPATCH;                                                         \
-    }                                                                   \
-    ip = falseDest;                                                     \
-    DISPATCH;                                                           \
+#define JCOND_STRICT_EQ_IMPL(name, suffix, trueDest, falseDest)               \
+  CASE(name##suffix) {                                                        \
+    if (strictEqualityTestInline(O2REG(name##suffix), O3REG(name##suffix))) { \
+      ip = trueDest;                                                          \
+      DISPATCH;                                                               \
+    }                                                                         \
+    ip = falseDest;                                                           \
+    DISPATCH;                                                                 \
   }
 
 /// Implement an equality conditional jump
@@ -2407,28 +2407,28 @@ tailCall:
         DISPATCH;
       }
       CASE(JmpTrue) {
-        if (toBoolean(O2REG(JmpTrue)))
+        if (toBooleanInline(O2REG(JmpTrue)))
           ip = IPADD(ip->iJmpTrue.op1);
         else
           ip = NEXTINST(JmpTrue);
         DISPATCH;
       }
       CASE(JmpTrueLong) {
-        if (toBoolean(O2REG(JmpTrueLong)))
+        if (toBooleanInline(O2REG(JmpTrueLong)))
           ip = IPADD(ip->iJmpTrueLong.op1);
         else
           ip = NEXTINST(JmpTrueLong);
         DISPATCH;
       }
       CASE(JmpFalse) {
-        if (!toBoolean(O2REG(JmpFalse)))
+        if (!toBooleanInline(O2REG(JmpFalse)))
           ip = IPADD(ip->iJmpFalse.op1);
         else
           ip = NEXTINST(JmpFalse);
         DISPATCH;
       }
       CASE(JmpFalseLong) {
-        if (!toBoolean(O2REG(JmpFalseLong)))
+        if (!toBooleanInline(O2REG(JmpFalseLong)))
           ip = IPADD(ip->iJmpFalseLong.op1);
         else
           ip = NEXTINST(JmpFalseLong);
@@ -2915,18 +2915,18 @@ tailCall:
       }
       CASE(StrictEq) {
         O1REG(StrictEq) = HermesValue::encodeBoolValue(
-            strictEqualityTest(O2REG(StrictEq), O3REG(StrictEq)));
+            strictEqualityTestInline(O2REG(StrictEq), O3REG(StrictEq)));
         ip = NEXTINST(StrictEq);
         DISPATCH;
       }
       CASE(StrictNeq) {
         O1REG(StrictNeq) = HermesValue::encodeBoolValue(
-            !strictEqualityTest(O2REG(StrictNeq), O3REG(StrictNeq)));
+            !strictEqualityTestInline(O2REG(StrictNeq), O3REG(StrictNeq)));
         ip = NEXTINST(StrictNeq);
         DISPATCH;
       }
       CASE(Not) {
-        O1REG(Not) = HermesValue::encodeBoolValue(!toBoolean(O2REG(Not)));
+        O1REG(Not) = HermesValue::encodeBoolValue(!toBooleanInline(O2REG(Not)));
         ip = NEXTINST(Not);
         DISPATCH;
       }

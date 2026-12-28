@@ -909,8 +909,12 @@ class InstrGen {
         break;
       }
       case ValueKind::UnaryBangInstKind: { // !
-        os_ << "_sh_ljs_bool(!_sh_ljs_to_boolean(";
-        generateRegister(*inst.getSingleOperand());
+        Value *operand = inst.getSingleOperand();
+        const char *toBool = operand->getType().isBooleanType()
+            ? "_sh_ljs_get_bool"
+            : "_sh_ljs_to_boolean";
+        os_ << "_sh_ljs_bool(!" << toBool << "(";
+        generateRegister(*operand);
         os_ << "));\n";
         break;
       }

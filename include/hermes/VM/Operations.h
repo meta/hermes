@@ -19,6 +19,8 @@
 
 #include "llvh/ADT/SmallVector.h"
 
+#include <cmath>
+
 namespace hermes {
 namespace vm {
 
@@ -47,6 +49,34 @@ CallResult<HermesValue> ordinaryToPrimitive(
 
 /// ES5.1 9.2
 bool toBoolean(HermesValue value);
+
+/// ES5.1 9.2, deciding inline the values whose truthiness is in their tag
+/// bits, and calling toBoolean() for the rest:
+/// - a double: false for +0, -0 and NaN, true otherwise;
+/// - by extended tag: undefined and null are false, a bool is its value, a
+///   symbol and an object are true (bool and symbol share a tag, so the
+///   payload is read as a bool only after the extended tag says it is one);
+/// - anything else (strings, BigInts, and Empty, Invalid and RawHV32, which
+///   are not JS values) goes to toBoolean().
+inline bool toBooleanInline(HermesValue v) {
+  if (v.isDouble()) {
+    double m = v.getDouble();
+    return m != 0 && m == m;
+  }
+  switch (v.getETag()) {
+    case HermesValue::ETag::Undefined:
+    case HermesValue::ETag::Null:
+      return false;
+    case HermesValue::ETag::Bool:
+      return v.getBool();
+    case HermesValue::ETag::Symbol:
+    case HermesValue::ETag::Object1:
+    case HermesValue::ETag::Object2:
+      return true;
+    default:
+      return toBoolean(v);
+  }
+}
 
 /// ES5.1 9.3
 CallResult<HermesValue> toNumber_RJS(Runtime &runtime, Handle<> valueHandle);
@@ -218,6 +248,27 @@ abstractEqualityTest_RJS(Runtime &runtime, Handle<> xHandle, Handle<> yHandle);
 
 /// ES5.1 11.9.6
 bool strictEqualityTest(HermesValue x, HermesValue y);
+
+/// ES5.1 11.9.6, deciding inline everything but two strings or two BigInts
+/// in different cells, which go to strictEqualityTest(). In order:
+/// 1. identical bits: equal unless the value is a NaN (of any sign or
+///    payload);
+/// 2. two doubles: compared by value, so +0 equals -0;
+/// 3. different tags, or a tag other than string and BigInt: not equal,
+///    since the bits differ and only strings and BigInts compare by content;
+/// 4. two strings or two BigInts: strictEqualityTest().
+/// These are the same decisions as _sh_ljs_strict_equal_inline().
+inline bool strictEqualityTestInline(HermesValue x, HermesValue y) {
+  if (x.getRaw() == y.getRaw())
+    return !x.isDouble() || !std::isnan(x.getDouble());
+  if (x.isDouble() && y.isDouble())
+    return x.getDouble() == y.getDouble();
+  HermesValue::Tag tag = x.getTag();
+  if (tag != y.getTag() ||
+      (tag != HermesValue::Tag::Str && tag != HermesValue::Tag::BigInt))
+    return false;
+  return strictEqualityTest(x, y);
+}
 
 /// Convert a string to a uniqued property name, stored in \p out (which must
 /// be a rooted slot, e.g. a PinnedValue<SymbolID> in the caller's Locals).

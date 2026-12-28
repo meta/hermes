@@ -40,6 +40,7 @@ set(RTSources
   HermesValueTest.cpp
   HiddenClassTest.cpp
   IdentifierTableTest.cpp
+  InlineEqualityTest.cpp
   InstrumentationAPITest.cpp
   InternalPropertiesTest.cpp
   InterpreterTest.cpp

@@ -328,6 +328,8 @@ toPrimitive_RJS(Runtime &runtime, Handle<> valueHandle, PreferredType hint) {
       hint == PreferredType::NONE ? PreferredType::NUMBER : hint);
 }
 
+/// toBooleanInline() (Operations.h) decides the same cases inline; keep the
+/// two in sync.
 bool toBoolean(HermesValue value) {
   switch (value.getETag()) {
 #ifdef HERMES_SLOW_DEBUG
