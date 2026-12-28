@@ -14,14 +14,6 @@ else()
   set(hermesc_EXE ${HERMES_TOOLS_OUTPUT_DIR}/hermesc${CMAKE_EXECUTABLE_SUFFIX})
 endif()
 
-# Concatenate all JS files into one source file for compilation.
-# This way there is only one RuntimeModule made for them.
-if(NOT CMAKE_HOST_WIN32)
-  set(concatenate "cat")
-else()
-  set(concatenate "type")
-endif()
-
 # Header and footer are handled explicitly to ensure correct ordering.
 # Extension JS files are globbed and sorted between them.
 set(header_js "${CMAKE_CURRENT_SOURCE_DIR}/00-header.js")
@@ -47,16 +39,13 @@ list(SORT core_extensions_js)
 # Build final list: header + sorted extensions + footer
 set(extensions_js_sources ${header_js} ${core_extensions_js} ${footer_js})
 
-# Convert path from cmake style (`/`) to native style (`\` on Win and `/` elsewhere) for Win.
-set(extensions_js_sources_native_path "")
-foreach(cmake_path IN LISTS extensions_js_sources)
-  file(TO_NATIVE_PATH ${cmake_path} native_path)
-  list(APPEND extensions_js_sources_native_path ${native_path})
-endforeach()
-
+# Concatenate all JS files into one source file for compilation.
+# This way there is only one RuntimeModule made for them.
+# `cmake -E cat` is portable, so the paths stay in CMake form and VERBATIM
+# quotes them, which keeps directories that contain spaces working.
 add_custom_command(
   OUTPUT ExtensionsBytecode.js
-  COMMAND ${concatenate} ${extensions_js_sources_native_path} > ${CMAKE_CURRENT_BINARY_DIR}/ExtensionsBytecode.js
+  COMMAND ${CMAKE_COMMAND} -E cat ${extensions_js_sources} > ${CMAKE_CURRENT_BINARY_DIR}/ExtensionsBytecode.js
   DEPENDS ${extensions_js_sources}
   WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
   VERBATIM
