@@ -73,6 +73,26 @@ class StringBuilder {
     return strPrim_->getStringLength();
   }
 
+  /// Whether the underlying StringPrimitive is currently ASCII.
+  bool isASCII() const {
+    return strPrim_->isASCII();
+  }
+
+  /// Return a raw writable ASCII pointer at the current index.
+  /// Caller must ensure isASCII() is true, write at most maxLength() -
+  /// currentLength() bytes, and call advance() with the number of bytes
+  /// written.
+  inline char *getASCIIPointerForWrite();
+
+  /// Return a raw writable UTF-16 pointer at the current index.
+  /// Caller must ensure !isASCII(), write at most maxLength() - currentLength()
+  /// code units, and call advance() with the number of code units written.
+  inline char16_t *getUTF16PointerForWrite();
+
+  /// Advance the current index after writing directly via
+  /// getASCIIPointerForWrite() or getUTF16PointerForWrite().
+  inline void advance(uint32_t count);
+
   /// Append an UTF16Ref \p str. Note that str should not point to a GC-managed
   /// memory, as this function in theory can allocate.
   void appendUTF16Ref(UTF16Ref str) {
@@ -184,6 +204,23 @@ class StringBuilder {
     strPrim_ = strPrim;
   }
 };
+
+inline char *StringBuilder::getASCIIPointerForWrite() {
+  assert(strPrim_->isASCII() && "StringBuilder is not ASCII");
+  return strPrim_->castToASCIIPointerForWrite() + index_;
+}
+
+inline char16_t *StringBuilder::getUTF16PointerForWrite() {
+  assert(!strPrim_->isASCII() && "StringBuilder is not UTF16");
+  return strPrim_->castToUTF16PointerForWrite() + index_;
+}
+
+inline void StringBuilder::advance(uint32_t count) {
+  assert(
+      index_ + count <= strPrim_->getStringLength() &&
+      "StringBuilder advance out of bound");
+  index_ += count;
+}
 
 } // namespace vm
 } // namespace hermes
