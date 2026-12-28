@@ -193,7 +193,102 @@ print(JSON.stringify(new Intl.DateTimeFormat('en-US', {weekday: 'long',
   hour12: true,
   timeZone: 'UTC'
 }).formatToParts(new Date(Date.UTC(2020, 0, 2, 3, 45, 00, 30)))));
-// CHECK-NEXT: [{"value":"Thursday","type":"weekday"},{"value":",","type":"literal"},{"value":" ","type":"literal"},{"value":"1","type":"month"},{"value":"/","type":"literal"},{"value":"2","type":"day"},{"value":"/","type":"literal"},{"value":"2020","type":"year"},{"value":",","type":"literal"},{"value":" ","type":"literal"},{"value":"3","type":"hour"},{"value":":","type":"literal"},{"value":"45","type":"minute"},{"value":":","type":"literal"},{"value":"00","type":"second"},{"value":".","type":"literal"},{"value":"030","type":"fractionalSecond"},{"value":" ","type":"literal"},{"value":"AM","type":"dayPeriod"}]
+// CHECK-NEXT: [{"value":"Thursday","type":"weekday"},{"value":", ","type":"literal"},{"value":"1","type":"month"},{"value":"/","type":"literal"},{"value":"2","type":"day"},{"value":"/","type":"literal"},{"value":"2020","type":"year"},{"value":", ","type":"literal"},{"value":"3","type":"hour"},{"value":":","type":"literal"},{"value":"45","type":"minute"},{"value":":","type":"literal"},{"value":"00","type":"second"},{"value":".","type":"literal"},{"value":"030","type":"fractionalSecond"},{"value":" ","type":"literal"},{"value":"AM","type":"dayPeriod"}]
+
+// A field's value can contain punctuation, and literal text between two
+// fields is one part.
+print(JSON.stringify(new Intl.DateTimeFormat('en-US', {
+  timeZone: 'Asia/Tokyo',
+  hour12: false,
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+  timeZoneName: 'short'
+}).formatToParts(date)));
+// CHECK-NEXT: [{"value":"01","type":"month"},{"value":"/","type":"literal"},{"value":"02","type":"day"},{"value":"/","type":"literal"},{"value":"2020","type":"year"},{"value":", ","type":"literal"},{"value":"12","type":"hour"},{"value":":","type":"literal"},{"value":"45","type":"minute"},{"value":":","type":"literal"},{"value":"00","type":"second"},{"value":" ","type":"literal"},{"value":"GMT+9","type":"timeZoneName"}]
+print(JSON.stringify(new Intl.DateTimeFormat('en-US', {
+  timeZone: 'America/St_Johns',
+  hour: 'numeric',
+  timeZoneName: 'short'
+}).formatToParts(date)));
+// CHECK-NEXT: [{"value":"12","type":"hour"},{"value":" ","type":"literal"},{"value":"AM","type":"dayPeriod"},{"value":" ","type":"literal"},{"value":"GMT-3:30","type":"timeZoneName"}]
+print(JSON.stringify(new Intl.DateTimeFormat('en-US', {
+  timeZone: 'UTC',
+  dateStyle: 'full',
+  timeStyle: 'short'
+}).formatToParts(date)));
+// CHECK-NEXT: [{"value":"Thursday","type":"weekday"},{"value":", ","type":"literal"},{"value":"January","type":"month"},{"value":" ","type":"literal"},{"value":"2","type":"day"},{"value":", ","type":"literal"},{"value":"2020","type":"year"},{"value":" at ","type":"literal"},{"value":"3","type":"hour"},{"value":":","type":"literal"},{"value":"45","type":"minute"},{"value":" ","type":"literal"},{"value":"AM","type":"dayPeriod"}]
+print(JSON.stringify(new Intl.DateTimeFormat('es', {
+  timeZone: 'UTC',
+  hour: 'numeric',
+  minute: 'numeric',
+  hour12: true
+}).formatToParts(date)));
+// CHECK-NEXT: [{"value":"3","type":"hour"},{"value":":","type":"literal"},{"value":"45","type":"minute"},{"value":" ","type":"literal"},{"value":"a. m.","type":"dayPeriod"}]
+
+// Fields with no literal text between them are told apart, and the Chinese
+// calendar's related year and year name have their own types.
+const date2030 = new Date(Date.UTC(2030, 0, 2, 11, 5));
+print(JSON.stringify(new Intl.DateTimeFormat('ja-JP', {
+  timeZone: 'UTC',
+  hour: 'numeric',
+  minute: '2-digit',
+  hour12: true
+}).formatToParts(date2030)));
+// CHECK-NEXT: [{"value":"午前","type":"dayPeriod"},{"value":"11","type":"hour"},{"value":":","type":"literal"},{"value":"05","type":"minute"}]
+print(JSON.stringify(new Intl.DateTimeFormat('ja-JP-u-ca-japanese', {
+  timeZone: 'UTC',
+  era: 'long',
+  year: 'numeric'
+}).formatToParts(date2030)));
+// CHECK-NEXT: [{"value":"令和","type":"era"},{"value":"12","type":"year"},{"value":"年","type":"literal"}]
+print(JSON.stringify(new Intl.DateTimeFormat('en-u-ca-chinese', {
+  timeZone: 'UTC',
+  year: 'numeric',
+  month: 'long',
+  day: 'numeric'
+}).formatToParts(date2030)));
+// CHECK-NEXT: [{"value":"Eleventh Month","type":"month"},{"value":" ","type":"literal"},{"value":"29","type":"day"},{"value":", ","type":"literal"},{"value":"2029","type":"relatedYear"},{"value":"(","type":"literal"},{"value":"ji-you","type":"yearName"},{"value":")","type":"literal"}]
+
+// A field's value can contain the text that separates fields, and a number
+// can be written without decimal digits.
+print(JSON.stringify(new Intl.DateTimeFormat('en-US', {
+  timeZone: 'America/St_Johns',
+  hour: 'numeric',
+  timeZoneName: 'long'
+}).formatToParts(date)));
+// CHECK-NEXT: [{"value":"12","type":"hour"},{"value":" ","type":"literal"},{"value":"AM","type":"dayPeriod"},{"value":" ","type":"literal"},{"value":"Newfoundland Standard Time","type":"timeZoneName"}]
+print(JSON.stringify(new Intl.DateTimeFormat('en-US', {
+  timeZone: 'UTC',
+  timeStyle: 'full'
+}).formatToParts(date)));
+// CHECK-NEXT: [{"value":"3","type":"hour"},{"value":":","type":"literal"},{"value":"45","type":"minute"},{"value":":","type":"literal"},{"value":"00","type":"second"},{"value":" ","type":"literal"},{"value":"AM","type":"dayPeriod"},{"value":" ","type":"literal"},{"value":"Greenwich Mean Time","type":"timeZoneName"}]
+print(JSON.stringify(new Intl.DateTimeFormat('en', {
+  timeZone: 'UTC',
+  era: 'long',
+  year: 'numeric',
+  month: 'long'
+}).formatToParts(date)));
+// CHECK-NEXT: [{"value":"January","type":"month"},{"value":" ","type":"literal"},{"value":"2020","type":"year"},{"value":" ","type":"literal"},{"value":"Anno Domini","type":"era"}]
+print(JSON.stringify(new Intl.DateTimeFormat('zh-u-ca-chinese', {
+  timeZone: 'UTC',
+  year: 'numeric',
+  month: 'long',
+  day: 'numeric'
+}).formatToParts(date2030)));
+// CHECK-NEXT: [{"value":"2029","type":"relatedYear"},{"value":"己酉","type":"yearName"},{"value":"年","type":"literal"},{"value":"冬月","type":"month"},{"value":"廿九","type":"day"}]
+
+// The first year of a Japanese era is written 元 inside the full pattern but
+// 1 alone, so the year is found without its own text.
+print(JSON.stringify(new Intl.DateTimeFormat('ja-JP-u-ca-japanese', {
+  timeZone: 'UTC',
+  era: 'long',
+  year: 'numeric'
+}).formatToParts(new Date(Date.UTC(2019, 6, 1)))));
+// CHECK-NEXT: [{"value":"令和","type":"era"},{"value":"元","type":"year"},{"value":"年","type":"literal"}]
 
 print(new Date(Date.UTC(2020, 0, 2)).toLocaleString("en-US", {weekday: "short", timeZone: "UTC"}))
 // CHECK-NEXT: Thu

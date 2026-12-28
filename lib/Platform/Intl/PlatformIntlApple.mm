@@ -1346,6 +1346,9 @@ class DateTimeFormatApple : public DateTimeFormat {
   // NOTE: Pattern and RangePatterns are not implemented. BoundFormat is
   // implemented in Intl.cpp.
   NSDateFormatter *nsDateFormatter_;
+  /// Formatters for single fields of the pattern of nsDateFormatter_, keyed
+  /// by the field (e.g. @"zzzz"). Created by formatToParts as needed.
+  NSMutableDictionary<NSString *, NSDateFormatter *> *fieldFormatters_ = nil;
 };
 } // namespace
 
@@ -2035,17 +2038,22 @@ std::u16string DateTimeFormat::format(double jsTimeValue) noexcept {
 }
 
 static std::u16string returnTypeOfDate(const char16_t &c16) {
-  if (c16 == u'a')
+  if (c16 == u'a' || c16 == u'b' || c16 == u'B')
     return u"dayPeriod";
-  if (c16 == u'z' || c16 == u'v' || c16 == u'O')
+  if (c16 == u'z' || c16 == u'v' || c16 == u'O' || c16 == u'Z' || c16 == u'V' ||
+      c16 == u'X' || c16 == u'x')
     return u"timeZoneName";
   if (c16 == u'G')
     return u"era";
   if (c16 == u'y')
     return u"year";
-  if (c16 == u'M')
+  if (c16 == u'r')
+    return u"relatedYear";
+  if (c16 == u'U')
+    return u"yearName";
+  if (c16 == u'M' || c16 == u'L')
     return u"month";
-  if (c16 == u'E')
+  if (c16 == u'E' || c16 == u'c' || c16 == u'e')
     return u"weekday";
   if (c16 == u'd')
     return u"day";
@@ -2060,17 +2068,198 @@ static std::u16string returnTypeOfDate(const char16_t &c16) {
   return u"literal";
 }
 
+namespace {
+/// A field of a date pattern, or the literal text between two fields.
+struct DatePatternPiece {
+  /// The pattern letter of a field, or 0 for literal text.
+  char16_t letter;
+  /// The number of pattern letters of a field.
+  unsigned count;
+  /// The literal text, without quotes. Empty for a field.
+  std::u16string literal;
+};
+} // namespace
+
+/// Split the Unicode TR35 date pattern \p pattern into its fields (runs of
+/// one pattern letter) and the literal text between them.
+static std::vector<DatePatternPiece> splitDatePattern(
+    const std::u16string &pattern) {
+  std::vector<DatePatternPiece> pieces;
+  auto addLiteral = [&pieces](char16_t c) {
+    if (pieces.empty() || pieces.back().letter != 0)
+      pieces.push_back({0, 0, {}});
+    pieces.back().literal += c;
+  };
+  bool quoted = false;
+  for (size_t i = 0, e = pattern.size(); i < e; ++i) {
+    char16_t c = pattern[i];
+    if (c == u'\'') {
+      // Two quotes stand for one, inside or outside quoted text.
+      if (i + 1 < e && pattern[i + 1] == u'\'') {
+        addLiteral(c);
+        ++i;
+      } else {
+        quoted = !quoted;
+      }
+    } else if (
+        !quoted && ((c >= u'a' && c <= u'z') || (c >= u'A' && c <= u'Z'))) {
+      unsigned count = 1;
+      for (; i + 1 < e && pattern[i + 1] == c; ++i)
+        ++count;
+      pieces.push_back({c, count, {}});
+    } else {
+      addLiteral(c);
+    }
+  }
+  return pieces;
+}
+
+/// \return whether the field \p piece is formatted as a number.
+static bool isNumericDateField(const DatePatternPiece &piece) {
+  switch (piece.letter) {
+    case u'M':
+    case u'L':
+    case u'e':
+    case u'c':
+    case u'Q':
+    case u'q':
+      return piece.count <= 2;
+    case u'y':
+    case u'Y':
+    case u'u':
+    case u'r':
+    case u'd':
+    case u'D':
+    case u'F':
+    case u'g':
+    case u'w':
+    case u'W':
+    case u'h':
+    case u'H':
+    case u'k':
+    case u'K':
+    case u'm':
+    case u's':
+    case u'S':
+    case u'A':
+      return true;
+    default:
+      return false;
+  }
+}
+
+/// \return whether \p c is a decimal digit, in any script.
+static bool isDecimalDigit(char16_t c) {
+  static auto digits = NSCharacterSet.decimalDigitCharacterSet;
+  return [digits characterIsMember:c];
+}
+
+/// Match \p pieces from index \p idx on against \p str from \p pos on, storing
+/// the end of each piece in \p ends. A field first tries its own text, the
+/// field formatted alone (\p hints, empty for a literal), which tells apart
+/// values that contain the text separating them ("AM" and "Newfoundland
+/// Standard Time"). Otherwise it takes at least one character and, when
+/// several lengths fit, the longest, so that a value containing punctuation
+/// ("GMT+9", "p. m.") stays whole. A numeric field first tries only the
+/// lengths that are all decimal digits, and does not start right after a
+/// digit taken by a text field: in "午前12:05" ("ah:mm") the day period is
+/// "午前", not "午前1". \p failed records the (piece, position) pairs already
+/// known not to match.
+/// \return whether the pieces match all of the rest of \p str.
+static bool matchDatePattern(
+    const std::vector<DatePatternPiece> &pieces,
+    const std::vector<std::u16string> &hints,
+    const std::u16string &str,
+    size_t idx,
+    size_t pos,
+    std::vector<size_t> &ends,
+    std::vector<bool> &failed) {
+  if (idx == pieces.size())
+    return pos == str.size();
+  size_t key = idx * (str.size() + 1) + pos;
+  if (failed[key])
+    return false;
+  const DatePatternPiece &piece = pieces[idx];
+  if (piece.letter == 0) {
+    if (str.compare(pos, piece.literal.size(), piece.literal) == 0) {
+      ends[idx] = pos + piece.literal.size();
+      if (matchDatePattern(
+              pieces, hints, str, idx + 1, ends[idx], ends, failed))
+        return true;
+    }
+  } else {
+    bool numeric = isNumericDateField(piece);
+    if (numeric && pos > 0 && pieces[idx - 1].letter != 0 &&
+        !isNumericDateField(pieces[idx - 1]) && isDecimalDigit(str[pos - 1])) {
+      failed[key] = true;
+      return false;
+    }
+    const std::u16string &hint = hints[idx];
+    if (!hint.empty() && str.compare(pos, hint.size(), hint) == 0) {
+      ends[idx] = pos + hint.size();
+      if (matchDatePattern(
+              pieces, hints, str, idx + 1, ends[idx], ends, failed))
+        return true;
+    }
+    size_t digitsEnd = pos;
+    if (numeric) {
+      while (digitsEnd < str.size() && isDecimalDigit(str[digitsEnd]))
+        ++digitsEnd;
+      for (size_t end = digitsEnd; end > pos; --end) {
+        ends[idx] = end;
+        if (matchDatePattern(pieces, hints, str, idx + 1, end, ends, failed))
+          return true;
+      }
+    }
+    for (size_t end = str.size(); end > digitsEnd; --end) {
+      ends[idx] = end;
+      if (matchDatePattern(pieces, hints, str, idx + 1, end, ends, failed))
+        return true;
+    }
+  }
+  failed[key] = true;
+  return false;
+}
+
 // Implementer note: This method corresponds roughly to
 // https://402.ecma-international.org/8.0/#sec-formatdatetimetoparts
 std::vector<Part> DateTimeFormatApple::formatToParts(double x) noexcept {
   // NOTE: We dont have access to localeData.patterns. Instead we use
-  // NSDateFormatter's format string, and break it into components.
+  // NSDateFormatter's format string, and find its fields in the formatted
+  // string.
   // 1. Let parts be ? PartitionDateTimePattern(dateTimeFormat, x).
-  auto fmt = nsStringToU16String(nsDateFormatter_.dateFormat);
-  (void)std::unique(fmt.begin(), fmt.end());
+  auto pieces =
+      splitDatePattern(nsStringToU16String(nsDateFormatter_.dateFormat));
   auto formattedDate = format(x);
+  NSDate *date = [NSDate dateWithTimeIntervalSince1970:x / 1000];
+  std::vector<std::u16string> hints(pieces.size());
+  for (size_t i = 0; i < pieces.size(); ++i) {
+    if (pieces[i].letter == 0)
+      continue;
+    NSString *field =
+        u16StringToNSString(std::u16string(pieces[i].count, pieces[i].letter));
+    if (!fieldFormatters_)
+      fieldFormatters_ = [[NSMutableDictionary alloc] init];
+    NSDateFormatter *fieldFormatter = fieldFormatters_[field];
+    if (!fieldFormatter) {
+      fieldFormatter = [[NSDateFormatter alloc] init];
+      fieldFormatter.locale = nsDateFormatter_.locale;
+      fieldFormatter.timeZone = nsDateFormatter_.timeZone;
+      fieldFormatter.dateFormat = field;
+      fieldFormatters_[field] = fieldFormatter;
+    }
+    hints[i] = nsStringToU16String([fieldFormatter stringFromDate:date]);
+  }
+  std::vector<size_t> ends(pieces.size());
+  std::vector<bool> failed(pieces.size() * (formattedDate.size() + 1));
   // 2. Let result be ArrayCreate(0).
   std::vector<Part> result;
+  if (!matchDatePattern(pieces, hints, formattedDate, 0, 0, ends, failed)) {
+    // The formatted string does not follow the pattern. Return it whole
+    // rather than guess where the fields are.
+    result.push_back({{u"type", u"literal"}, {u"value", formattedDate}});
+    return result;
+  }
   // 3. Let n be 0.
   // 4. For each Record { [[Type]], [[Value]] } part in parts, do
   // a. Let O be OrdinaryObjectCreate(%Object.prototype%).
@@ -2078,26 +2267,13 @@ std::vector<Part> DateTimeFormatApple::formatToParts(double x) noexcept {
   // c. Perform ! CreateDataPropertyOrThrow(O, "value", part.[[Value]]).
   // d. Perform ! CreateDataProperty(result, ! ToString(n), O).
   // e. Increment n by 1.
-  std::u16string currentPart;
-  unsigned n = 0;
-  static auto alphanumerics = NSCharacterSet.alphanumericCharacterSet;
-  for (char16_t c16 : formattedDate) {
-    if ([alphanumerics characterIsMember:c16]) {
-      currentPart += c16;
-      continue;
-    }
-    if (currentPart != u"") {
-      result.push_back(
-          {{u"type", returnTypeOfDate(fmt[n])}, {u"value", currentPart}});
-      currentPart = u"";
-      n++;
-    }
-    result.push_back({{u"type", u"literal"}, {u"value", {c16}}});
-    n++;
+  size_t start = 0;
+  for (size_t i = 0; i < pieces.size(); ++i) {
+    result.push_back(
+        {{u"type", returnTypeOfDate(pieces[i].letter)},
+         {u"value", formattedDate.substr(start, ends[i] - start)}});
+    start = ends[i];
   }
-  // Last format string component.
-  result.push_back(
-      {{u"type", returnTypeOfDate(fmt[n])}, {u"value", currentPart}});
   // 5. Return result.
   return result;
 }
