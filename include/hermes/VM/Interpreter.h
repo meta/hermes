@@ -12,6 +12,14 @@
 #include "hermes/VM/ObjectAllocKind.h"
 #include "hermes/VM/Runtime.h"
 
+/// Alignment of the interpreter's function, see
+/// Interpreter::interpretFunction().
+#if defined(__GNUC__) || defined(__clang__)
+#define HERMES_INTERPRETER_ALIGNED __attribute__((aligned(64)))
+#else
+#define HERMES_INTERPRETER_ALIGNED
+#endif
+
 namespace hermes {
 namespace vm {
 
@@ -148,10 +156,16 @@ class Interpreter {
   /// Inlining this function is forbidden because it stores label values in a
   /// local static variable. Due to a bug in LLVM, it may sometimes be inlined
   /// anyway, so explicitly mark it as noinline.
+  /// With GCC and clang the function starts on a 64-byte boundary, so that
+  /// its handlers keep their position modulo 64 bytes when code placed
+  /// before it changes size; on x86-64 (Zen 4) a shift of 16 bytes changed
+  /// the speed of some benchmarks by up to 5%. The attribute is on this
+  /// declaration because the function is called before its definition, and
+  /// GCC and clang then ignore the attribute if it is only on the definition.
   template <bool SingleStep, bool EnableCrashTrace>
-  LLVM_ATTRIBUTE_NOINLINE static CallResult<HermesValue> interpretFunction(
-      Runtime &runtime,
-      InterpreterState &state);
+  HERMES_INTERPRETER_ALIGNED
+      LLVM_ATTRIBUTE_NOINLINE static CallResult<HermesValue>
+      interpretFunction(Runtime &runtime, InterpreterState &state);
 
   /// \return the HiddenClass for a new object created from the \p
   ///   shapeTableIndex.
