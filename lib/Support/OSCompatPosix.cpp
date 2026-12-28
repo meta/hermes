@@ -12,6 +12,8 @@
 #include "hermes/Support/OSCompat.h"
 
 #include <cassert>
+#include <cerrno>
+#include <cstdlib>
 #include <fstream>
 #include <vector>
 
@@ -671,6 +673,25 @@ std::pair<const void *, size_t> thread_stack_bounds_impl() {
 }
 
 #endif
+
+ssize_t random_read(void *buf, size_t size) {
+#if defined(__APPLE__)
+  arc4random_buf(buf, size);
+  return (ssize_t)size;
+#elif defined(SYS_getrandom)
+  // The raw system call needs neither glibc 2.25 nor Android API 28 (the
+  // getrandom() wrapper does). GRND_NONBLOCK: never block on an entropy pool
+  // that is not yet initialised; the EAGAIN that results sends fill_random()
+  // to its fallback, std::random_device, which did not block before either.
+  constexpr unsigned kGrndNonblock = 1;
+  return syscall(SYS_getrandom, buf, size, kGrndNonblock);
+#else
+  (void)buf;
+  (void)size;
+  errno = ENOSYS;
+  return -1;
+#endif
+}
 
 } // namespace detail
 

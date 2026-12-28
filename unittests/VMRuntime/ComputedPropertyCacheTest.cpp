@@ -13,9 +13,11 @@
 #include "hermes/VM/HostModel.h"
 #include "hermes/VM/JSObject.h"
 
+#include <atomic>
 #include <functional>
 #include <initializer_list>
 #include <memory>
+#include <thread>
 #include <vector>
 
 using namespace hermes::vm;
@@ -1695,6 +1697,186 @@ TEST_F(ComputedPropertyCacheTest, CollectRefills) {
     EXPECT_EQ(e->getKind(), ComputedPropertyCache::Kind::Add);
     EXPECT_TRUE(e->resultClazz == lv.objs[i]->getClassGCPtr());
   }
+}
+
+// A cache has no table of its own until its first insert: its lookups miss
+// against the shared empty table, and every writer allocates the table
+// before writing, so the shared table stays all zero.
+TEST_F(ComputedPropertyCacheTest, TableOnFirstInsert) {
+  struct : public Locals {
+    PinnedValue<SymbolID> a;
+    PinnedValue<SymbolID> b;
+    PinnedValue<SymbolID> x;
+    PinnedValue<SymbolID> y;
+    PinnedValue<JSObject> objC;
+    PinnedValue<JSObject> objR;
+    PinnedValue<HiddenClass> C;
+    PinnedValue<HiddenClass> R;
+  } lv;
+  LocalsRAII lraii{runtime, &lv};
+  SymbolID a = sym(runtime, "a", lv.a);
+  SymbolID b = sym(runtime, "b", lv.b);
+  SymbolID x = sym(runtime, "x", lv.x);
+  SymbolID y = sym(runtime, "y", lv.y);
+  Handle<> undef = Runtime::getUndefinedValue();
+  lv.C = makeObject(runtime, objProto(runtime), {x}, undef, lv.objC)
+             ->getClass(runtime);
+  lv.R = makeObject(runtime, objProto(runtime), {x, y}, undef, lv.objR)
+             ->getClass(runtime);
+  Handle<HiddenClass> C = lv.C;
+  Handle<HiddenClass> R = lv.R;
+
+  // No allocation from here on.
+  const CompressedPointer cpC = CompressedPointer::encode(*C, runtime);
+  EXPECT_TRUE(ComputedPropertyCache::emptyTableIsPristine());
+  {
+    SCOPED_TRACE("insertSlot");
+    ComputedPropertyCache cache;
+    EXPECT_FALSE(cache.hasTable());
+    EXPECT_EQ(cache.lookup(cpC, a), nullptr);
+    EXPECT_EQ(cache.lookup(cpC, b), nullptr);
+    EXPECT_EQ(cache.numEntries(), 0u);
+    cache.insertSlot(runtime, *C, a, 3, true);
+    EXPECT_TRUE(cache.hasTable());
+    EXPECT_TRUE(ComputedPropertyCache::emptyTableIsPristine());
+    const ComputedPropertyCache::Entry *e = cache.lookup(cpC, a);
+    ASSERT_NE(e, nullptr);
+    EXPECT_EQ(e->getKind(), ComputedPropertyCache::Kind::Slot);
+    EXPECT_EQ(e->slot, 3u);
+    EXPECT_EQ(cache.lookup(cpC, b), nullptr);
+    EXPECT_EQ(cache.numEntries(), 1u);
+  }
+  {
+    SCOPED_TRACE("insertAdd");
+    ComputedPropertyCache cache;
+    EXPECT_FALSE(cache.hasTable());
+    cache.insertAdd(runtime, *C, b, *R, 1, 77);
+    EXPECT_TRUE(cache.hasTable());
+    EXPECT_TRUE(ComputedPropertyCache::emptyTableIsPristine());
+    const ComputedPropertyCache::Entry *e = cache.lookup(cpC, b);
+    ASSERT_NE(e, nullptr);
+    EXPECT_EQ(e->getKind(), ComputedPropertyCache::Kind::Add);
+    EXPECT_EQ(e->parentEpoch, 77u);
+    EXPECT_EQ(cache.numEntries(), 1u);
+  }
+  {
+    SCOPED_TRACE("recordSlot");
+    ComputedPropertyCache cache;
+    EXPECT_FALSE(cache.hasTable());
+    PropertyFlags flags = PropertyFlags::defaultNewNamedPropertyFlags();
+    cache.recordSlot(runtime, *C, a, flags, 0);
+    EXPECT_TRUE(cache.hasTable());
+    EXPECT_TRUE(ComputedPropertyCache::emptyTableIsPristine());
+    const ComputedPropertyCache::Entry *e = cache.lookup(cpC, a);
+    ASSERT_NE(e, nullptr);
+    EXPECT_EQ(e->slot, 0u);
+  }
+  EXPECT_TRUE(ComputedPropertyCache::emptyTableIsPristine());
+}
+
+// markWeakRoots and clear on a cache without a table write nothing and
+// leave it without one.
+TEST_F(ComputedPropertyCacheTest, TablelessMarkAndClear) {
+  ComputedPropertyCache cache;
+  unsigned accepted = 0;
+  TestWeakAcceptor acceptor{[&](WeakRootBase &) { ++accepted; }};
+  cache.markWeakRoots(acceptor);
+  EXPECT_EQ(accepted, 0u);
+  EXPECT_FALSE(cache.hasTable());
+  EXPECT_TRUE(ComputedPropertyCache::emptyTableIsPristine());
+  cache.clear();
+  EXPECT_FALSE(cache.hasTable());
+  EXPECT_TRUE(ComputedPropertyCache::emptyTableIsPristine());
+  EXPECT_EQ(cache.numEntries(), 0u);
+}
+
+/// The number of names each thread of TwoRuntimesTwoThreads inserts.
+constexpr unsigned kNumThreadNames = 64;
+/// The number of fresh caches each thread of TwoRuntimesTwoThreads fills.
+constexpr unsigned kNumThreadRounds = 50;
+
+/// Create a runtime and, kNumThreadRounds times, fill a fresh cache with
+/// kNumThreadNames keys of one class, each in its own set, with slot
+/// 1000 * \p id + i, checking each lookup. \p ready counts the threads
+/// that have started their rounds and \p done the threads that have
+/// finished them; each waits for \p numThreads at both points. \return
+/// true if every check passed, the last cache included, after all threads
+/// finished.
+bool fillCachesOnThread(
+    unsigned id,
+    unsigned numThreads,
+    std::atomic<unsigned> &ready,
+    std::atomic<unsigned> &done) {
+  std::shared_ptr<Runtime> rt = Runtime::create(kTestRTConfig);
+  Runtime &runtime = *rt;
+  bool ok = true;
+  {
+    struct : public Locals {
+      PinnedValue<JSObject> obj;
+      PinnedValue<HiddenClass> C;
+    } lv;
+    LocalsRAII lraii{runtime, &lv};
+    lv.obj = JSObject::create(runtime);
+    lv.C = lv.obj->getClass(runtime);
+    Handle<HiddenClass> C = lv.C;
+
+    // No allocation from here on; the names are fabricated, as in TwoWays.
+    const CompressedPointer cpC = CompressedPointer::encode(*C, runtime);
+    std::vector<bool> usedSets(ComputedPropertyCache::kNumSets);
+    std::vector<SymbolID> names;
+    for (uint32_t i = 1; names.size() < kNumThreadNames; ++i) {
+      SymbolID name = SymbolID::unsafeCreate(i);
+      unsigned set = ComputedPropertyCache::setIndex(cpC, name);
+      if (!usedSets[set]) {
+        usedSets[set] = true;
+        names.push_back(name);
+      }
+    }
+    auto waitFor = [numThreads](std::atomic<unsigned> &counter) {
+      counter.fetch_add(1);
+      while (counter.load() < numThreads)
+        std::this_thread::yield();
+    };
+
+    waitFor(ready);
+    std::unique_ptr<ComputedPropertyCache> cache;
+    for (unsigned round = 0; round < kNumThreadRounds; ++round) {
+      cache = std::make_unique<ComputedPropertyCache>();
+      for (unsigned i = 0; i < kNumThreadNames; ++i)
+        ok &= cache->lookup(cpC, names[i]) == nullptr;
+      for (unsigned i = 0; i < kNumThreadNames; ++i) {
+        cache->insertSlot(runtime, *C, names[i], 1000 * id + i, true);
+        const ComputedPropertyCache::Entry *e = cache->lookup(cpC, names[i]);
+        ok &= e && e->slot == 1000 * id + i;
+      }
+    }
+    waitFor(done);
+    ok &= cache->hasTable();
+    for (unsigned i = 0; i < kNumThreadNames; ++i) {
+      const ComputedPropertyCache::Entry *e = cache->lookup(cpC, names[i]);
+      ok &= e && e->slot == 1000 * id + i;
+    }
+  }
+  return ok;
+}
+
+// Two runtimes on two threads fill caches at the same time: each finds its
+// own entries, and the shared empty table stays all zero.
+TEST(ComputedPropertyCacheThreadsTest, TwoRuntimesTwoThreads) {
+  constexpr unsigned kNumThreads = 2;
+  std::atomic<unsigned> ready{0};
+  std::atomic<unsigned> done{0};
+  bool ok[kNumThreads] = {};
+  std::vector<std::thread> threads;
+  for (unsigned id = 0; id < kNumThreads; ++id)
+    threads.emplace_back([&, id]() {
+      ok[id] = fillCachesOnThread(id, kNumThreads, ready, done);
+    });
+  for (std::thread &t : threads)
+    t.join();
+  for (unsigned id = 0; id < kNumThreads; ++id)
+    EXPECT_TRUE(ok[id]) << "thread " << id;
+  EXPECT_TRUE(ComputedPropertyCache::emptyTableIsPristine());
 }
 
 } // namespace

@@ -12,6 +12,7 @@
 #include "hermes/Support/OSCompat.h"
 
 #include <cassert>
+#include <cerrno>
 #include <tuple>
 
 // Include windows.h first because other includes from windows API need it.
@@ -497,6 +498,12 @@ std::pair<const void *, size_t> thread_stack_bounds_impl() {
   sz -= pageSz;
 
   return {stackHigh, sz};
+}
+
+ssize_t random_read(void *, size_t) {
+  // No OS source here: fill_random() uses its fallback.
+  errno = ENOSYS;
+  return -1;
 }
 
 } // namespace detail

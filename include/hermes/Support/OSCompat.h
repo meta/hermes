@@ -13,6 +13,9 @@
 #include "llvh/Support/ErrorOr.h"
 
 #ifdef _WINDOWS
+// Defines ssize_t for MSVC.
+#include "llvh-c/DataTypes.h"
+
 #include <io.h>
 // Expose alloca to whoever includes OSCompat.h
 // On Windows, malloc.h defines alloca (alloca is used in Runtime.cpp
@@ -211,6 +214,36 @@ namespace detail {
 ///   Will return (nullptr, 0) if the platform doesn't support checking the
 ///   stack bounds.
 std::pair<const void *, size_t> thread_stack_bounds_impl();
+} // namespace detail
+
+/// Fill all \p size bytes at \p buf with random bytes: from the OS where
+/// available (the getrandom system call on Linux and Android, arc4random_buf
+/// on Apple platforms), otherwise from std::random_device, whose quality
+/// depends on the C++ library. Whatever bytes the OS source does not provide
+/// (it is missing, as on Windows and Emscripten, or fails) are filled by
+/// fill_random_fallback(). errno is preserved. Fatal if no source works.
+void fill_random(void *buf, size_t size);
+
+/// Fill all \p size bytes at \p buf from one std::random_device. This is the
+/// fallback of fill_random(), exposed for tests. Fatal if std::random_device
+/// fails.
+void fill_random_fallback(void *buf, size_t size);
+
+#ifndef NDEBUG
+/// For tests: make fill_random() call \p read in place of the OS source, on
+/// every platform. \p read follows the getrandom contract: it returns the
+/// number of bytes written at the start of the buffer, at most the size
+/// requested, or -1 and sets errno. A null \p read restores the OS source.
+/// Not thread-safe: set it only while no other thread calls fill_random().
+void set_test_random_source(ssize_t (*read)(void *, size_t));
+#endif // !NDEBUG
+
+namespace detail {
+/// Platform-specific OS random source of fill_random(), with the getrandom
+/// contract: \return the number of bytes written at the start of \p buf, at
+/// most \p size, or -1 with errno set (ENOSYS where the platform has no
+/// source). This is an internal implementation detail.
+ssize_t random_read(void *buf, size_t size);
 } // namespace detail
 
 /// Set the thread name for the current thread. This can be viewed in various

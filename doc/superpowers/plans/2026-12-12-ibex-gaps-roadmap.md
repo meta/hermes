@@ -152,7 +152,7 @@ argues from its issue and must re-read the code it cites.
 | 14 | JSON.parse key prediction (done) | 4935 | measured: json-parse -32%, j3 parse -31% instrs |
 | 15 | JSON.stringify narrow output and key cache | 4935 | stringify -25..35% |
 | 16 | String.prototype.replace fast path (unmodified RegExp, string replacement) | 4981 | Octane RegExp groups B+C: at most -7.2 of 56.1 Mcyc; j6 3.38x |
-| 17 | boot trims, runtime side | 495c | -0.2..0.3 ms on x86 |
+| 17 | boot trims, runtime side (done; init-lock item dropped) | 495c | measured: boot -15.6% instrs, -31 faults, -0.14..0.36 ms |
 | 18 | boot trims, Hades side | 495c | -50 faults, -190 KB dirty |
 | 19 | required-literal prefilter in lib/Regex (done) | 4981 | measured: Octane RegExp +62% interp, +76% JIT; group-A micro -96% instrs |
 
@@ -161,7 +161,7 @@ independent of the others; with Task 16 it covers groups A-C of dz
 01a26bb9-4981's per-statement table. Tasks 14-19 change runtime code
 that native code reaches through
 the same functions, so their native part is a `%shermes -exec` run of
-their tests. Tasks 0-4, 7, 10, 14 and 19 are done (measurements on the tracker and on dz 48d9, 48ff and 4935); 10's register-allocator changes
+their tests. Tasks 0-4, 7, 10, 14, 17 and 19 are done (measurements on the tracker and on dz 48d9, 48ff and 4935); 10's register-allocator changes
 were also ported to SH upstream (9bd48fc8c, ff61baab9). Tasks 2-4 are independent and small. Task 6
 builds on Task 5's side structure. Task 9's compiler step waits for its
 runtime step. Tasks 12, 13 and 19 each change the bytecode format (Task
@@ -1016,7 +1016,7 @@ regress. The bound: if Hermes reached Ibex's per-match and per-call
 costs, groups B and C would save 4.60 + 2.62 = 7.2 Mcyc of the 56.1;
 the spec sets the target from Step A's profile.
 
-### Task 17: Boot trims, runtime side
+### Task 17: Boot trims, runtime side (done)
 
 **Files:** `lib/InternalJavaScript/05-IteratorHelperDependencies.js`,
 `lib/VM/GCBase.cpp:66-73` (two `std::random_device` calls per key on

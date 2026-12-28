@@ -10,8 +10,49 @@
 #include "hermes/VM/PropertyDescriptor.h"
 #include "hermes/VM/RootAcceptor.h"
 
+#include <array>
+#include <utility>
+
+#if defined(__has_cpp_attribute)
+#if __has_cpp_attribute(clang::require_constant_initialization)
+/// Reject, at compile time, a global that would need a static constructor.
+#define HERMES_REQUIRE_CONSTANT_INIT [[clang::require_constant_initialization]]
+#endif
+#endif
+#ifndef HERMES_REQUIRE_CONSTANT_INIT
+#define HERMES_REQUIRE_CONSTANT_INIT
+#endif
+
 namespace hermes {
 namespace vm {
+
+namespace {
+
+/// The number of entries in a table.
+constexpr size_t kNumEntries =
+    ComputedPropertyCache::kNumSets * ComputedPropertyCache::kNumWays;
+
+/// A whole table, the type of the shared empty table.
+using EmptyTable = std::array<ComputedPropertyCache::Entry, kNumEntries>;
+
+/// \return a table of all-zero entries; \p I runs over every index.
+template <size_t... I>
+constexpr EmptyTable makeEmptyTable(std::index_sequence<I...>) {
+  static_assert(sizeof...(I) == kNumEntries, "one index per entry");
+  using Entry = ComputedPropertyCache::Entry;
+  return {{((void)I, Entry(Entry::ZeroBits{}))...}};
+}
+
+/// The table every cache reads until its first insert. Every lookup misses
+/// in it, because its classes are null and a looked-up class never is.
+/// It is constant-initialised, so it needs no static constructor. It must
+/// not be const: const would move the whole table into .rodata, whereas
+/// in .bss its zeros take no space in the binary. It is shared by every
+/// runtime on every thread and is never written.
+HERMES_REQUIRE_CONSTANT_INIT EmptyTable sharedEmptyTable =
+    makeEmptyTable(std::make_index_sequence<kNumEntries>{});
+
+} // namespace
 
 void ComputedPropertyCache::Entry::copyFrom(const Entry &other) {
   clazz = other.clazz.getNoBarrierUnsafe();
@@ -34,12 +75,37 @@ void ComputedPropertyCache::Entry::reset() {
 }
 
 ComputedPropertyCache::ComputedPropertyCache()
-    : table_(new Entry[kNumSets * kNumWays]()) {}
+    : table_(sharedEmptyTable.data()) {}
+
+ComputedPropertyCache::~ComputedPropertyCache() {
+  if (hasTable())
+    delete[] table_;
+}
+
+bool ComputedPropertyCache::hasTable() const {
+  return table_ != sharedEmptyTable.data();
+}
+
+bool ComputedPropertyCache::emptyTableIsPristine() {
+  const auto *bytes =
+      reinterpret_cast<const unsigned char *>(sharedEmptyTable.data());
+  for (size_t i = 0; i < sizeof(sharedEmptyTable); ++i) {
+    if (bytes[i])
+      return false;
+  }
+  return true;
+}
+
+void ComputedPropertyCache::ensureTable() {
+  if (LLVM_UNLIKELY(!hasTable()))
+    table_ = new Entry[kNumEntries]();
+}
 
 ComputedPropertyCache::Entry &ComputedPropertyCache::prepareWay0(
     CompressedPointer clazz,
     SymbolID name) {
   static_assert(kNumWays == 2, "insertion moves way 0 to way 1");
+  ensureTable();
   Entry *set = &table_[setIndex(clazz, name) * kNumWays];
   // Way 0 holds the key: overwrite it.
   if (set[0].clazz == clazz && set[0].name == name)
@@ -111,7 +177,10 @@ void ComputedPropertyCache::recordSlot(
 }
 
 void ComputedPropertyCache::markWeakRoots(WeakRootAcceptor &acceptor) {
-  for (unsigned i = 0; i < kNumSets * kNumWays; ++i) {
+  // The shared table has no entries.
+  if (!hasTable())
+    return;
+  for (unsigned i = 0; i < kNumEntries; ++i) {
     Entry &e = table_[i];
     if (!e.clazz)
       continue;
@@ -127,13 +196,17 @@ void ComputedPropertyCache::markWeakRoots(WeakRootAcceptor &acceptor) {
 
 unsigned ComputedPropertyCache::numEntries() const {
   unsigned count = 0;
-  for (unsigned i = 0; i < kNumSets * kNumWays; ++i)
+  for (unsigned i = 0; i < kNumEntries; ++i)
     count += (bool)table_[i].clazz;
   return count;
 }
 
 void ComputedPropertyCache::clear() {
-  for (unsigned i = 0; i < kNumSets * kNumWays; ++i)
+  // The shared table is already empty and must not be written: reset()
+  // stores SymbolID{}, which is not zero.
+  if (!hasTable())
+    return;
+  for (unsigned i = 0; i < kNumEntries; ++i)
     table_[i].reset();
 }
 

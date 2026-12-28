@@ -1328,6 +1328,11 @@ class GCBase {
   /// NOTE: This is not the same ID as is used for stable lifetime tracking, use
   /// \p getObjectID for that.
   uint64_t nextObjectID();
+
+  /// \return the pointer-encryption key \p k. For tests only.
+  uintptr_t getPointerEncryptionKeyForTests(XorPtrKeyID k) const {
+    return pointerEncryptionKey_[k];
+  }
 #endif
 
 // Mangling scheme used by MSVC encode public/private into the name.

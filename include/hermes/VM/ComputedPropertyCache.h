@@ -14,8 +14,6 @@
 #include "hermes/VM/WeakRoot.h"
 #include "hermes/VM/sh_mirror.h"
 
-#include <memory>
-
 namespace hermes {
 
 template <typename T>
@@ -50,6 +48,9 @@ class ComputedPropertyCache {
   /// One entry of the table. It has no usable copy assignment, because the
   /// weak roots delete it; use copyFrom() and reset().
   struct Entry {
+    /// Selects the constructor that yields an all-zero entry.
+    struct ZeroBits {};
+
     /// The class of the object. Null: the entry is empty.
     WeakRoot<HiddenClass> clazz{nullptr};
     /// The name of the property.
@@ -67,6 +68,19 @@ class ComputedPropertyCache {
 
     /// Create an empty entry.
     Entry() : slot(0), kind(0), writable(0) {}
+
+    /// Create an empty entry whose bits are all zero: both classes null,
+    /// the name raw 0 (not SymbolID{}), every other field zero. Only the
+    /// shared empty table uses it, so that it is constant-initialised
+    /// into zero-filled memory.
+    constexpr explicit Entry(ZeroBits)
+        : clazz(nullptr),
+          name(SymbolID::unsafeCreate(0)),
+          slot(0),
+          kind(0),
+          writable(0),
+          resultClazz(nullptr),
+          parentEpoch(0) {}
 
     /// \return the kind of the entry.
     Kind getKind() const {
@@ -88,8 +102,20 @@ class ComputedPropertyCache {
   /// The largest slot index an entry can hold.
   static constexpr SlotIndex kMaxSlot = (1u << 30) - 1;
 
-  /// Allocate the table, every entry empty.
+  /// Start without a table of its own: until the first insert, lookups
+  /// read a shared, constant-initialised table of empty entries, which is
+  /// never written.
   ComputedPropertyCache();
+
+  /// Free the table, unless it is the shared one.
+  ~ComputedPropertyCache();
+
+  /// Not copyable or movable: the cache owns its table, and a copy would
+  /// free it twice.
+  ComputedPropertyCache(const ComputedPropertyCache &) = delete;
+  ComputedPropertyCache(ComputedPropertyCache &&) = delete;
+  ComputedPropertyCache &operator=(const ComputedPropertyCache &) = delete;
+  ComputedPropertyCache &operator=(ComputedPropertyCache &&) = delete;
 
   /// \return the index of the set of the key (\p clazz, \p name).
   static unsigned setIndex(CompressedPointer clazz, SymbolID name) {
@@ -143,7 +169,7 @@ class ComputedPropertyCache {
   /// Record that objects with class \p clazz have the property \p name,
   /// with \p flags, in \p slot, if the class is cacheable, the property is
   /// a named data property and the slot fits. Otherwise do nothing. Does
-  /// not allocate.
+  /// not allocate on the GC heap.
   void recordSlot(
       Runtime &runtime,
       HiddenClass *clazz,
@@ -154,7 +180,7 @@ class ComputedPropertyCache {
   /// The fill after a put to an existing property: if \p clazz is cacheable
   /// and \p key has a name, recordSlot() under that name. The class is
   /// tested first and inline, so that an excluded class costs neither a
-  /// call nor the key's name. Does not allocate.
+  /// call nor the key's name. Does not allocate on the GC heap.
   inline void fillSlot(
       Runtime &runtime,
       HiddenClass *clazz,
@@ -173,6 +199,13 @@ class ComputedPropertyCache {
   /// Empty every entry.
   void clear();
 
+  /// \return true if the cache has allocated its own table.
+  bool hasTable() const;
+
+  /// \return true if every byte of the shared empty table is zero, as
+  /// constant initialisation left it. For tests.
+  static bool emptyTableIsPristine();
+
   /// \return true if entries may be recorded for objects of \p clazz: it
   /// is not a dictionary, has no index-like named property and is not a
   /// host object, lazy object, proxy or object with indexed storage.
@@ -183,13 +216,19 @@ class ComputedPropertyCache {
   static inline OptValue<SymbolID> nameOfKey(Runtime &runtime, HermesValue key);
 
  private:
+  /// Allocate the table, every entry empty, if the cache still reads the
+  /// shared one. Every write to the table comes after a call to this.
+  void ensureTable();
+
   /// \return way 0 of the set of (\p clazz, \p name), ready to be
-  /// written: if it holds a different key, that entry moves to way 1; if
-  /// it is empty, way 1 is emptied only when it holds this key.
+  /// written, after ensureTable(): if it holds a different key, that entry
+  /// moves to way 1; if it is empty, way 1 is emptied only when it holds
+  /// this key.
   Entry &prepareWay0(CompressedPointer clazz, SymbolID name);
 
-  /// The table: kNumSets sets of kNumWays consecutive entries.
-  std::unique_ptr<Entry[]> table_;
+  /// The table: kNumSets sets of kNumWays consecutive entries. Before the
+  /// first insert, the shared empty table, which is never written.
+  Entry *table_;
 };
 
 static_assert(

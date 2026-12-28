@@ -63,14 +63,9 @@ GCBase::GCBase(
 #endif
       tripwireCallback_(gcConfig.getTripwireConfig().getCallback()),
       tripwireLimit_(gcConfig.getTripwireConfig().getLimit()) {
-  for (unsigned i = 0; i < (unsigned)XorPtrKeyID::_NumKeys; ++i) {
-    pointerEncryptionKey_[i] = std::random_device()();
-    if constexpr (sizeof(uintptr_t) >= 8) {
-      // std::random_device() yields an unsigned int, so combine two.
-      pointerEncryptionKey_[i] =
-          (pointerEncryptionKey_[i] << 32) | std::random_device()();
-    }
-  }
+  // One OS random fill for all the keys. Each std::random_device was costly
+  // (an rdseed loop or a device read), and a 64-bit key needed two.
+  oscompat::fill_random(pointerEncryptionKey_, sizeof(pointerEncryptionKey_));
   buildMetadataTable();
 #ifdef HERMESVM_PLATFORM_LOGGING
   hermesLog(

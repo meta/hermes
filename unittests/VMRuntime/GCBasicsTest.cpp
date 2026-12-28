@@ -21,6 +21,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstring>
 #include <functional>
 #include <new>
 #include <thread>
@@ -1397,5 +1398,77 @@ TEST(GCCompactionTest, CompacteePointersSurviveCardClearing) {
   }
 }
 #endif
+
+/// \return the pointer-encryption key \p K of \p gc, observed without a
+/// test accessor: an XorPtr holding null stores the key itself.
+template <XorPtrKeyID K>
+static uintptr_t observeKey(GC &gc) {
+  XorPtr<void, K> p;
+  p.set(gc, nullptr);
+  static_assert(sizeof(p) == sizeof(uintptr_t), "XorPtr is one word");
+  uintptr_t bits;
+  memcpy(&bits, &p, sizeof(bits));
+  return bits;
+}
+
+/// \return all pointer-encryption keys of \p gc.
+static std::vector<uintptr_t> observeKeys(GC &gc) {
+  static_assert(XorPtrKeyID::_NumKeys == 3, "update observeKeys");
+  return {
+      observeKey<XorPtrKeyID::ArrayBufferData>(gc),
+      observeKey<XorPtrKeyID::JSFunctionCodeBlock>(gc),
+      observeKey<XorPtrKeyID::DummyObjectFinalizerCallback>(gc)};
+}
+
+// Release-safe: two runtimes get different key sets, neither all zero. A
+// false failure needs two 3-word random sets to match, or one to be zero.
+TEST(GCPointerEncryptionKeyTest, KeysRandomPerRuntime) {
+  auto rt1 = DummyRuntime::create(kTestGCConfigSmall);
+  auto rt2 = DummyRuntime::create(kTestGCConfigSmall);
+  std::vector<uintptr_t> keys1 = observeKeys(rt1->getHeap());
+  std::vector<uintptr_t> keys2 = observeKeys(rt2->getHeap());
+  const std::vector<uintptr_t> zero(XorPtrKeyID::_NumKeys, 0);
+  EXPECT_NE(keys1, keys2);
+  EXPECT_NE(zero, keys1);
+  EXPECT_NE(zero, keys2);
+}
+
+#ifndef NDEBUG
+/// Position in the known sequence of the next byte that keySource returns.
+static size_t keySeqPos;
+
+/// The byte at position \p i of the known sequence.
+static uint8_t keySeqByte(size_t i) {
+  return (uint8_t)(i * 37 + 11);
+}
+
+/// A random source that returns the known sequence, all bytes at once.
+static ssize_t keySource(void *buf, size_t size) {
+  for (size_t i = 0; i < size; ++i)
+    static_cast<uint8_t *>(buf)[i] = keySeqByte(keySeqPos++);
+  return (ssize_t)size;
+}
+
+// Every pointer-encryption key of a new runtime comes from the random source,
+// in key order.
+TEST(GCPointerEncryptionKeyTest, KeysFromRandomSource) {
+  keySeqPos = 0;
+  hermes::oscompat::set_test_random_source(keySource);
+  auto runtime = DummyRuntime::create(kTestGCConfigSmall);
+  hermes::oscompat::set_test_random_source(nullptr);
+
+  uintptr_t expected[XorPtrKeyID::_NumKeys];
+  uint8_t bytes[sizeof(expected)];
+  for (size_t i = 0; i < sizeof(bytes); ++i)
+    bytes[i] = keySeqByte(i);
+  memcpy(expected, bytes, sizeof(expected));
+  for (unsigned k = 0; k < XorPtrKeyID::_NumKeys; ++k) {
+    EXPECT_EQ(
+        expected[k],
+        runtime->getHeap().getPointerEncryptionKeyForTests((XorPtrKeyID)k))
+        << "key " << k;
+  }
+}
+#endif // !NDEBUG
 
 } // namespace

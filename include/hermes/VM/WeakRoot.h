@@ -23,7 +23,8 @@ namespace vm {
 class WeakRootBase : protected CompressedPointer {
  protected:
   explicit WeakRootBase() : CompressedPointer(nullptr) {}
-  explicit WeakRootBase(std::nullptr_t) : CompressedPointer(nullptr) {}
+  constexpr explicit WeakRootBase(std::nullptr_t)
+      : CompressedPointer(nullptr) {}
   explicit WeakRootBase(GCCell *ptr, PointerBase &base)
       : CompressedPointer(CompressedPointer::encode(ptr, base)) {}
 
@@ -76,7 +77,7 @@ template <typename T>
 class WeakRoot final : public WeakRootBase {
  public:
   explicit WeakRoot() : WeakRootBase() {}
-  explicit WeakRoot(std::nullptr_t) : WeakRootBase(nullptr) {}
+  constexpr explicit WeakRoot(std::nullptr_t) : WeakRootBase(nullptr) {}
   explicit WeakRoot(T *ptr, PointerBase &base) : WeakRootBase(ptr, base) {}
 
   inline T *get(PointerBase &base, GC &gc) const;
