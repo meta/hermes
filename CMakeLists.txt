@@ -100,6 +100,9 @@ set(HERMES_ENABLE_NAPI ON CACHE BOOL
 set(HERMES_IS_ANDROID OFF CACHE BOOL
   "Building for Android")
 
+set(HERMES_IS_HARMONY OFF CACHE BOOL
+  "Building for HarmonyOS (OpenHarmony)")
+
 set(HERMES_HAS_FBJNI OFF CACHE BOOL
   "Build with fbjni (always ON when HERMES_IS_ANDROID is ON)")
 
@@ -110,7 +113,7 @@ if(HERMES_IS_ANDROID)
   set(HERMES_HAS_FBJNI ON)
 endif()
 
-if(HERMES_IS_ANDROID OR HERMES_APPLE_TARGET_PLATFORM MATCHES "iphone|appletv")
+if(HERMES_IS_ANDROID OR HERMES_IS_HARMONY OR HERMES_APPLE_TARGET_PLATFORM MATCHES "iphone|appletv")
   set(_HERMES_IS_MOBILE_BUILD_DEFAULT ON)
 else()
   set(_HERMES_IS_MOBILE_BUILD_DEFAULT OFF)
@@ -299,6 +302,12 @@ set(HERMES_MSVC_MP ON CACHE STRING
 
 set(HERMES_ENABLE_INTL OFF CACHE BOOL
   "Enable JS Intl support (WIP)")
+
+# Automatically enable Intl for HarmonyOS builds
+if(HERMES_IS_HARMONY)
+  set(HERMES_ENABLE_INTL ON CACHE BOOL "Enable JS Intl support" FORCE)
+  message(STATUS "HarmonyOS build detected: Intl support enabled")
+endif()
 
 set(HERMES_ENABLE_UNICODE_REGEXP_PROPERTY_ESCAPES ON CACHE BOOL
   "Enable RegExp Unicode Property Escapes support")
