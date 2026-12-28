@@ -106,8 +106,8 @@ print(loadTA(ti8, 1), loadTA(ti8, 4), loadTAF(tf64, 1), loadTAF(tf64, 4));
 // ... of cell kind JSArray exactly. Unlike putbyval-inline-emitted.js's
 // pin at this same point, no fastIndexProperties/frozen flags check
 // follows: the read side needs none (see
-// Emitter::emitGetByValFastArrayTier()'s doc comment for why the empty
-// check below subsumes it).
+// Emitter::emitGetByValFastArrayTier()'s doc comment for why the range
+// test below subsumes it).
 // SPEC: cmp byte ptr {{.*}}, {{0x[0-9A-F]+}}
 // SPEC: jne [[SLOW]]
 // ... a key that converts to a uint32 and back unchanged ...

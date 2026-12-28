@@ -41,6 +41,13 @@ show("array", arr);
 // CHECK-NEXT: array 0:7 length:1
 print(Object.entries(Object.getOwnPropertyDescriptor(arr, 0)).join(" "));
 // CHECK-NEXT: value,7 writable,true enumerable,true configurable,true
+print(HermesInternal.isSparseArray(arr));
+// CHECK-NEXT: false
+arr = copy([1], {"2000000": 7});
+show("array", arr);
+// CHECK-NEXT: array 0:1 2000000:7 length:2000001
+print(HermesInternal.isSparseArray(arr));
+// CHECK-NEXT: true
 
 show("array", copy([1, 2], {"1": 7, "3": 8, name: 9}));
 // CHECK-NEXT: array 0:1 1:7 3:8 length:4 name:9

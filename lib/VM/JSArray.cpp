@@ -15,6 +15,9 @@
 #include "hermes/VM/Operations.h"
 #include "hermes/VM/PropertyAccessor.h"
 #include "hermes/VM/Runtime-inline.h"
+#include "hermes/VM/SparseArrayStorage.h"
+
+#include <limits>
 
 namespace hermes {
 namespace vm {
@@ -37,9 +40,11 @@ void ArrayImpl::_snapshotAddEdgesImpl(
     GC &gc,
     HeapSnapshot &snap) {
   auto *const self = vmcast<ArrayImpl>(cell);
+  PointerBase &base = gc.getPointerBase();
   // Add the super type's edges too.
   JSObject::_snapshotAddEdgesImpl(self, gc, snap);
-  if (!self->getIndexedStorageNullable(gc.getPointerBase())) {
+  auto *const storageCell = self->indexedStorage_.get(base);
+  if (!storageCell) {
     return;
   }
 
@@ -48,22 +53,53 @@ void ArrayImpl::_snapshotAddEdgesImpl(
   snap.addNamedEdge(
       HeapSnapshot::EdgeType::Internal,
       "elements",
-      gc.getObjectID(self->getIndexedStorageUnsafe(gc.getPointerBase())));
-  auto *const indexedStorage =
-      self->getIndexedStorageUnsafe(gc.getPointerBase());
+      gc.getObjectID(storageCell));
+
+  // Add the edge for the element \p elem at \p index.
+  auto addElement = [&](uint32_t index, SmallHermesValue elem) {
+    if (const llvh::Optional<HeapSnapshot::NodeID> elemID =
+            gc.getSnapshotID(elem.toHV(base))) {
+      snap.addIndexedEdge(
+          HeapSnapshot::EdgeType::Element, index, elemID.getValue());
+    }
+  };
+  if (self->isSparse(base)) {
+    auto *const storage = self->getSparseStorageUnsafe(base);
+    for (uint32_t pos = 0, size = storage->size(); pos < size; ++pos)
+      addElement(storage->key(pos), storage->value(pos));
+    return;
+  }
+  auto *const indexedStorage = self->getIndexedStorageUnsafe(base);
   const auto beginIndex = self->beginIndex_;
   const auto endIndex = self->getEndIndex();
-  for (uint32_t i = beginIndex; i < endIndex; i++) {
-    const auto &elem = indexedStorage->at(i - beginIndex);
-    const llvh::Optional<HeapSnapshot::NodeID> elemID =
-        gc.getSnapshotID(elem.toHV(gc.getPointerBase()));
-    if (!elemID) {
-      continue;
-    }
-    snap.addIndexedEdge(HeapSnapshot::EdgeType::Element, i, elemID.getValue());
-  }
+  for (uint32_t i = beginIndex; i < endIndex; i++)
+    addElement(i, indexedStorage->at(i - beginIndex));
 }
 #endif
+
+/// \return the attributes that the element at \p pos in \p storage has in an
+///   array with the class \p clazz. Sealing and freezing an array
+///   change its class but not its entries.
+static SparseEntryFlags effectiveEntryFlags(
+    const SparseArrayStorage *storage,
+    SparseArrayStorage::size_type pos,
+    const HiddenClass *clazz) {
+  SparseEntryFlags flags = storage->flags(pos);
+  if (clazz->isSealed())
+    flags.configurable = 0;
+  if (clazz->isFrozen() && !flags.accessor)
+    flags.writable = 0;
+  return flags;
+}
+
+/// The part of \c ArrayImpl::_haveOwnIndexedImpl for a sparse array. As the
+/// other functions like it, this is out of line to keep it out of the way of
+/// the code for a dense array.
+LLVM_ATTRIBUTE_NOINLINE
+static bool
+haveOwnIndexedSparse(const ArrayImpl *self, Runtime &runtime, uint32_t index) {
+  return self->getSparseStorageUnsafe(runtime)->find(index).hasValue();
+}
 
 bool ArrayImpl::_haveOwnIndexedImpl(
     JSObject *selfObj,
@@ -77,7 +113,25 @@ bool ArrayImpl::_haveOwnIndexedImpl(
                 ->at(index - self->beginIndex_)
                 .isEmpty();
 
+  if (LLVM_UNLIKELY(self->isSparseByClass(runtime)))
+    return haveOwnIndexedSparse(self, runtime, index);
+
   return false;
+}
+
+/// The part of \c ArrayImpl::_getOwnIndexedPropertyFlagsImpl for a sparse
+/// array.
+LLVM_ATTRIBUTE_NOINLINE
+static OptValue<PropertyFlags> getOwnIndexedPropertyFlagsSparse(
+    const ArrayImpl *self,
+    Runtime &runtime,
+    uint32_t index) {
+  const auto *storage = self->getSparseStorageUnsafe(runtime);
+  auto pos = storage->find(index);
+  if (!pos)
+    return llvh::None;
+  return effectiveEntryFlags(storage, *pos, self->getClass(runtime))
+      .toPropertyFlags();
 }
 
 OptValue<PropertyFlags> ArrayImpl::_getOwnIndexedPropertyFlagsImpl(
@@ -86,7 +140,8 @@ OptValue<PropertyFlags> ArrayImpl::_getOwnIndexedPropertyFlagsImpl(
     uint32_t index) {
   auto *self = vmcast<ArrayImpl>(selfObj);
 
-  // Check whether the index is within the storage.
+  // Check whether the index is within the storage. The subtraction does not
+  // change the index if the array is sparse.
   index -= self->beginIndex_;
   if (index < self->elemCount_ &&
       !self->getIndexedStorageUnsafe(runtime)->at(index).isEmpty()) {
@@ -104,14 +159,63 @@ OptValue<PropertyFlags> ArrayImpl::_getOwnIndexedPropertyFlagsImpl(
     return indexedElementFlags;
   }
 
+  if (LLVM_UNLIKELY(self->isSparseByClass(runtime)))
+    return getOwnIndexedPropertyFlagsSparse(self, runtime, index);
+
   return llvh::None;
+}
+
+/// The part of \c ArrayImpl::_getOwnIndexedRangeImpl for a sparse array.
+LLVM_ATTRIBUTE_NOINLINE
+static std::pair<uint32_t, uint32_t> getOwnIndexedRangeSparse(
+    const ArrayImpl *self,
+    PointerBase &base) {
+  // The callers only need to know if there are elements. Finding the first and
+  // the last one would take a search.
+  if (self->getSparseStorageUnsafe(base)->numElements() == 0)
+    return {0, 0};
+  return {0, std::numeric_limits<uint32_t>::max()};
 }
 
 std::pair<uint32_t, uint32_t> ArrayImpl::_getOwnIndexedRangeImpl(
     JSObject *selfObj,
-    PointerBase &) {
+    PointerBase &base) {
   auto *self = vmcast<ArrayImpl>(selfObj);
+  if (self->elemCount_ == 0 && LLVM_UNLIKELY(self->isSparseByClass(base)))
+    return getOwnIndexedRangeSparse(self, base);
   return {self->beginIndex_, self->getEndIndex()};
+}
+
+/// The part of \c ArrayImpl::_getOwnIndexedImpl for a sparse array.
+LLVM_ATTRIBUTE_NOINLINE
+static HermesValue
+getOwnIndexedSparse(const ArrayImpl *self, Runtime &runtime, uint32_t index) {
+  return self->getSparseStorageUnsafe(runtime)->getData(index).unboxToHV(
+      runtime);
+}
+
+CallResult<PseudoHandle<>> ArrayImpl::getSparseElement_RJS(
+    Handle<JSObject> selfHandle,
+    Runtime &runtime,
+    uint32_t index,
+    Handle<> key,
+    Handle<> receiver) {
+  const HermesValue value =
+      getOwnIndexedSparse(vmcast<ArrayImpl>(*selfHandle), runtime, index);
+  if (LLVM_LIKELY(!value.isEmpty()))
+    return createPseudoHandle(value);
+  return JSObject::getIndexWithoutValue_RJS(selfHandle, runtime, key, receiver);
+}
+
+HermesValue
+getOwnIndexedAccessor(JSObject *self, Runtime &runtime, uint32_t index) {
+  const auto *storage =
+      vmcast<ArrayImpl>(self)->getSparseStorageUnsafe(runtime);
+  const auto pos = storage->find(index);
+  assert(
+      pos && storage->flags(*pos).accessor &&
+      "the element must be an accessor");
+  return storage->value(*pos).unboxToHV(runtime);
 }
 
 HermesValue ArrayImpl::_getOwnIndexedImpl(
@@ -119,10 +223,172 @@ HermesValue ArrayImpl::_getOwnIndexedImpl(
     Runtime &runtime,
     uint32_t index) {
   NoAllocScope noAllocs{runtime};
+  auto *self = vmcast<ArrayImpl>(selfObj.get());
 
-  return vmcast<ArrayImpl>(selfObj.get())
-      ->at(runtime, index)
-      .unboxToHV(runtime);
+  // This is getOwnDataElement(), but one instruction shorter if the array is
+  // dense: the subtraction does not change the index if the array is sparse, so
+  // the original one need not be kept.
+  index -= self->beginIndex_;
+  if (LLVM_LIKELY(index < self->elemCount_))
+    return self->getIndexedStorageUnsafe(runtime)->at(index).unboxToHV(runtime);
+
+  if (LLVM_UNLIKELY(self->isSparseByClass(runtime)))
+    return getOwnIndexedSparse(self, runtime, index);
+
+  return HermesValue::encodeEmptyValue();
+}
+
+std::vector<uint32_t>
+sparseArrayIndices(JSObject *self, PointerBase &base, bool onlyEnumerable) {
+  return vmcast<ArrayImpl>(self)->getSparseStorageUnsafe(base)->sortedKeys(
+      onlyEnumerable);
+}
+
+ExecutionStatus ArrayImpl::convertToSparse(
+    Handle<ArrayImpl> self,
+    Runtime &runtime,
+    uint32_t extra) {
+  assert(!self->isSparse(runtime) && "the array is already sparse");
+  assert(
+      !self->getClass(runtime)->getHasIndexLikeProperties() &&
+      "an index-like named property cannot become an entry");
+
+  struct : public Locals {
+    PinnedValue<SparseArrayStorage> storage;
+    PinnedValue<HiddenClass> clazz;
+  } lv;
+  LocalsRAII lraii{runtime, &lv};
+
+  uint32_t count = 0;
+  {
+    NoAllocScope noAlloc{runtime};
+    // This is null only if there are no elements.
+    auto *dense = self->getIndexedStorageNullable(runtime);
+    for (uint32_t i = 0, e = self->elemCount_; i != e; ++i)
+      count += !dense->at(i).isEmpty();
+  }
+  assert(
+      extra <= std::numeric_limits<uint32_t>::max() - count &&
+      "the capacity must not overflow");
+  auto storageRes = SparseArrayStorage::create(runtime, count + extra);
+  if (LLVM_UNLIKELY(storageRes == ExecutionStatus::EXCEPTION))
+    return ExecutionStatus::EXCEPTION;
+  lv.storage = std::move(*storageRes);
+
+  // The class and the storage must change together, because the class has to
+  // agree with the storage whenever the GC may run. So a new class is only
+  // stored in the array below, and a class that changes in place, which needs
+  // no allocation, only changes there.
+  lv.clazz = self->getClass(runtime);
+  ClassFlags sparseFlags = lv.clazz->getFlags();
+  sparseFlags.sparseIndexed = 1;
+  const bool changesInPlace = lv.clazz->isDictionaryNoCache();
+  if (!changesInPlace)
+    lv.clazz = HiddenClass::updateClassFlags(lv.clazz, runtime, sparseFlags);
+
+  NoAllocScope noAlloc{runtime};
+  auto *dense = self->getIndexedStorageNullable(runtime);
+  for (uint32_t i = 0, e = self->elemCount_; i != e; ++i) {
+    SmallHermesValue elem = dense->at(i);
+    if (elem.isEmpty())
+      continue;
+    lv.storage->insertWithinCapacity(
+        self->beginIndex_ + i,
+        SparseEntryFlags::defaults(),
+        elem,
+        runtime.getHeap());
+  }
+  if (changesInPlace)
+    lv.clazz = HiddenClass::updateClassFlags(lv.clazz, runtime, sparseFlags);
+  self->setIndexedStorage(runtime, *lv.storage, runtime.getHeap());
+  self->beginIndex_ = 0;
+  self->elemCount_ = 0;
+  self->updateClass(runtime, *lv.clazz);
+  return ExecutionStatus::RETURNED;
+}
+
+void ArrayImpl::ensureMayHaveAccessor(
+    Handle<ArrayImpl> self,
+    Runtime &runtime) {
+  if (self->getClass(runtime)->getMayHaveAccessor())
+    return;
+  struct : public Locals {
+    PinnedValue<HiddenClass> clazz;
+  } lv;
+  LocalsRAII lraii{runtime, &lv};
+  lv.clazz = self->getClass(runtime);
+  ClassFlags flags = lv.clazz->getFlags();
+  flags.mayHaveAccessor = 1;
+  lv.clazz = HiddenClass::updateClassFlags(lv.clazz, runtime, flags);
+  self->updateClass(runtime, *lv.clazz);
+}
+
+ExecutionStatus ArrayImpl::reserveSparseEntry(
+    Handle<ArrayImpl> self,
+    Runtime &runtime,
+    uint32_t index) {
+  struct : public Locals {
+    PinnedValue<SparseArrayStorage> storage;
+  } lv;
+  LocalsRAII lraii{runtime, &lv};
+  lv.storage = self->getSparseStorageUnsafe(runtime);
+  MutableHandle<SparseArrayStorage> storageHandle{lv.storage};
+  return SparseArrayStorage::reserve(storageHandle, runtime, self, index);
+}
+
+ExecutionStatus ArrayImpl::insertSparseEntry(
+    Handle<ArrayImpl> self,
+    Runtime &runtime,
+    uint32_t index,
+    SparseEntryFlags flags,
+    Handle<> value) {
+  if (LLVM_UNLIKELY(
+          reserveSparseEntry(self, runtime, index) ==
+          ExecutionStatus::EXCEPTION))
+    return ExecutionStatus::EXCEPTION;
+
+  // Encoding may allocate, so encode before NoAllocScope.
+  const auto shv = SmallHermesValue::encodeHermesValue(*value, runtime);
+  NoAllocScope noAlloc{runtime};
+  self->getSparseStorageUnsafe(runtime)->insertWithinCapacity(
+      index, flags, shv, runtime.getHeap());
+  return ExecutionStatus::RETURNED;
+}
+
+ExecutionStatus ArrayImpl::putOwnIndexedEntry(
+    Handle<ArrayImpl> self,
+    Runtime &runtime,
+    uint32_t index,
+    PropertyFlags flags,
+    Handle<> value) {
+  assert(
+      flags.accessor == vmisa<PropertyAccessor>(*value) &&
+      "the value of an accessor must be a PropertyAccessor");
+  assert(
+      !(flags.accessor && flags.writable) &&
+      "writable must not be set with accessors");
+
+  // Every allocation that can fail comes before any change that JS can observe.
+  if (!self->isSparse(runtime) &&
+      LLVM_UNLIKELY(
+          convertToSparse(self, runtime, 1) == ExecutionStatus::EXCEPTION))
+    return ExecutionStatus::EXCEPTION;
+  if (flags.accessor)
+    ensureMayHaveAccessor(self, runtime);
+
+  const auto entryFlags = SparseEntryFlags::fromPropertyFlags(flags);
+  const auto pos = self->getSparseStorageUnsafe(runtime)->find(index);
+  if (!pos)
+    return insertSparseEntry(self, runtime, index, entryFlags, value);
+
+  // Encoding may allocate, so encode before NoAllocScope, and read the storage
+  // after it. The position stays valid, because the storage is not replaced.
+  const auto shv = SmallHermesValue::encodeHermesValue(*value, runtime);
+  NoAllocScope noAlloc{runtime};
+  auto *storage = self->getSparseStorageUnsafe(runtime);
+  storage->setValue(*pos, shv, runtime.getHeap());
+  storage->setFlags(*pos, entryFlags);
+  return ExecutionStatus::RETURNED;
 }
 
 ExecutionStatus ArrayImpl::setStorageEndIndex(
@@ -184,6 +450,28 @@ ExecutionStatus ArrayImpl::setStorageEndIndex(
   return ExecutionStatus::RETURNED;
 }
 
+/// The part of \c ArrayImpl::_setExistingOwnIndexedImpl for a sparse array.
+LLVM_ATTRIBUTE_NOINLINE
+static SetExistingResult setExistingOwnIndexedSparse(
+    Handle<ArrayImpl> self,
+    Runtime &runtime,
+    uint32_t index,
+    Handle<> value) {
+  const auto *storage = self->getSparseStorageUnsafe(runtime);
+  const auto pos = storage->find(index);
+  if (!pos)
+    return SetExistingResult::Absent;
+  const SparseEntryFlags flags =
+      effectiveEntryFlags(storage, *pos, self->getClass(runtime));
+  if (LLVM_UNLIKELY(flags.accessor || !flags.writable))
+    return SetExistingResult::Restricted;
+  // Encoding may allocate, so read the storage again after it. The position
+  // stays valid, because the storage is not replaced.
+  const auto shv = SmallHermesValue::encodeHermesValue(*value, runtime);
+  self->getSparseStorageUnsafe(runtime)->setValue(*pos, shv, runtime.getHeap());
+  return SetExistingResult::Done;
+}
+
 CallResult<SetExistingResult> ArrayImpl::_setExistingOwnIndexedImpl(
     Handle<JSObject> selfHandle,
     Runtime &runtime,
@@ -204,7 +492,27 @@ CallResult<SetExistingResult> ArrayImpl::_setExistingOwnIndexedImpl(
         ->set(rel, shv, runtime.getHeap());
     return SetExistingResult::Done;
   }
+  if (LLVM_UNLIKELY(self->isSparseByClass(runtime))) {
+    return setExistingOwnIndexedSparse(
+        Handle<ArrayImpl>::vmcast(selfHandle), runtime, index, value);
+  }
   return SetExistingResult::Absent;
+}
+
+CallResult<bool> ArrayImpl::setOwnIndexedSparse(
+    Handle<ArrayImpl> self,
+    Runtime &runtime,
+    uint32_t index,
+    Handle<> value) {
+  assert(!self->getClass(runtime)->isFrozen() && "a frozen array is read-only");
+  const auto res = setExistingOwnIndexedSparse(self, runtime, index, value);
+  if (res != SetExistingResult::Absent)
+    return res == SetExistingResult::Done;
+  if (LLVM_UNLIKELY(
+          addSparseElement(self, runtime, index, value) ==
+          ExecutionStatus::EXCEPTION))
+    return ExecutionStatus::EXCEPTION;
+  return true;
 }
 
 CallResult<bool> ArrayImpl::_setOwnIndexedImpl(
@@ -218,7 +526,8 @@ CallResult<bool> ArrayImpl::_setOwnIndexedImpl(
   if (LLVM_UNLIKELY(self->getClass(runtime)->isFrozen()))
     return false;
 
-  // Check whether the index is within the storage.
+  // Check whether the index is within the storage. It never is if the array is
+  // sparse.
   if (uint32_t rel = index - beginIndex; LLVM_LIKELY(rel < self->elemCount_)) {
     const auto shv = SmallHermesValue::encodeHermesValue(*value, runtime);
     Handle<ArrayImpl>::vmcast(selfHandle)
@@ -229,10 +538,15 @@ CallResult<bool> ArrayImpl::_setOwnIndexedImpl(
 
   struct : Locals {
     PinnedValue<StorageType> storage;
-    PinnedValue<> nameVal;
-    PinnedValue<SymbolID> sym;
   } lv;
   LocalsRAII lraii{runtime, &lv};
+
+  // This tests the storage, which the next test needs anyway. It must stay
+  // after the test of the range, so that a dense store does not pay for it.
+  if (LLVM_UNLIKELY(self->isSparse(runtime))) {
+    return setOwnIndexedSparse(
+        Handle<ArrayImpl>::vmcast(selfHandle), runtime, index, value);
+  }
 
   // If indexedStorage hasn't even been allocated.
   if (LLVM_UNLIKELY(!self->getIndexedStorageNullable(runtime))) {
@@ -272,8 +586,6 @@ CallResult<bool> ArrayImpl::_setOwnIndexedImpl(
 
   lv.storage = self->getIndexedStorageUnsafe(runtime);
   MutableHandle<StorageType> indexedStorageHandle{lv.storage};
-  // We only shift an array if the shift amount is within the limit.
-  constexpr uint32_t shiftLimit = (1 << 20);
 
   // Is the array empty?
   if (LLVM_UNLIKELY(endIndex == beginIndex)) {
@@ -287,30 +599,22 @@ CallResult<bool> ArrayImpl::_setOwnIndexedImpl(
     self->beginIndex_ = index;
     self->elemCount_ = 1;
   } else if (LLVM_UNLIKELY(
-                 (index > endIndex && index - endIndex > shiftLimit) ||
-                 (index < beginIndex && beginIndex - index > shiftLimit))) {
+                 (index > endIndex && index - endIndex > kShiftLimit) ||
+                 (index < beginIndex && beginIndex - index > kShiftLimit))) {
     // The new index is too far away from the current index range.
     // Shifting will lead to a very large allocation.
     // This is likely a misuse of the array (e.g. use array as an object).
-    // In this case, we should just treat the index access as
-    // a property access.
-    lv.nameVal = HermesValue::encodeTrustedNumberValue(index);
-    auto vr = valueToSymbolID(runtime, lv.nameVal, lv.sym);
-    assert(
-        vr != ExecutionStatus::EXCEPTION &&
-        "valueToIdentifier() failed for uint32_t value");
-    (void)vr;
-
+    // In this case, the array becomes sparse.
     if (LLVM_UNLIKELY(
-            JSObject::defineNewOwnProperty(
-                selfHandle,
+            putOwnIndexedEntry(
+                Handle<ArrayImpl>::vmcast(selfHandle),
                 runtime,
-                *lv.sym,
+                index,
                 PropertyFlags::defaultNewNamedPropertyFlags(),
                 value) == ExecutionStatus::EXCEPTION)) {
       return ExecutionStatus::EXCEPTION;
     }
-    // self->indexedStorage_ is unmodified, we should return directly.
+    // indexedStorageHandle is not the storage any more, so return directly.
     return true;
   } else if (index >= endIndex) {
     // Extending to the right.
@@ -347,12 +651,86 @@ CallResult<bool> ArrayImpl::_setOwnIndexedImpl(
   return true;
 }
 
+CallResult<bool> ArrayImpl::reserveIndex(
+    Handle<ArrayImpl> selfHandle,
+    Runtime &runtime,
+    uint32_t index,
+    PropertyFlags flags) {
+  auto *self = selfHandle.get();
+  if (LLVM_UNLIKELY(self->isSparseByClass(runtime))) {
+    if (flags.accessor)
+      ensureMayHaveAccessor(selfHandle, runtime);
+    if (LLVM_UNLIKELY(
+            reserveSparseEntry(selfHandle, runtime, index) ==
+            ExecutionStatus::EXCEPTION))
+      return ExecutionStatus::EXCEPTION;
+    return true;
+  }
+
+  if (LLVM_UNLIKELY(flags != PropertyFlags::defaultNewNamedPropertyFlags()))
+    return false;
+
+  // From here on, this makes the decisions of _setOwnIndexedImpl(), in the same
+  // order.
+  if (index - self->beginIndex_ < self->elemCount_)
+    return true;
+
+  if (LLVM_UNLIKELY(!self->indexedStorage_)) {
+    // The storage can begin at any index.
+    auto arrRes = StorageType::create(runtime, 4, 1);
+    if (LLVM_UNLIKELY(arrRes == ExecutionStatus::EXCEPTION))
+      return ExecutionStatus::EXCEPTION;
+    self = selfHandle.get();
+    self->setIndexedStorage(
+        runtime, vmcast<StorageType>(*arrRes), runtime.getHeap());
+    self->beginIndex_ = index;
+    self->elemCount_ = 1;
+    return true;
+  }
+
+  assert(index >= self->beginIndex_ && "the storage must not begin above it");
+  const uint32_t newCount = index - self->beginIndex_ + 1;
+  auto *storage = self->getIndexedStorageUnsafe(runtime);
+  if (LLVM_LIKELY(newCount <= storage->capacity())) {
+    self->elemCount_ = newCount;
+    StorageType::resizeWithinCapacity(storage, runtime, newCount);
+    return true;
+  }
+
+  if (self->elemCount_ == 0) {
+    // The range is empty, so it can begin at any index.
+    self->beginIndex_ = index;
+  } else if (index - self->getEndIndex() > kShiftLimit) {
+    return false;
+  }
+  if (LLVM_UNLIKELY(
+          setStorageEndIndex(selfHandle, runtime, index + 1) ==
+          ExecutionStatus::EXCEPTION))
+    return ExecutionStatus::EXCEPTION;
+  return true;
+}
+
+/// The part of \c ArrayImpl::_deleteOwnIndexedImpl for a sparse array.
+LLVM_ATTRIBUTE_NOINLINE
+static bool
+deleteOwnIndexedSparse(ArrayImpl *self, Runtime &runtime, uint32_t index) {
+  auto *storage = self->getSparseStorageUnsafe(runtime);
+  auto pos = storage->find(index);
+  if (!pos)
+    return true;
+  if (!effectiveEntryFlags(storage, *pos, self->getClass(runtime)).configurable)
+    return false;
+  storage->erase(*pos, runtime.getHeap());
+  return true;
+}
+
 bool ArrayImpl::_deleteOwnIndexedImpl(
     Handle<JSObject> selfHandle,
     Runtime &runtime,
     uint32_t index) {
   auto *self = vmcast<ArrayImpl>(selfHandle.get());
   NoAllocScope noAlloc{runtime};
+  // This does not change the index if the array is sparse.
   index -= self->beginIndex_;
   if (index < self->elemCount_) {
     auto *indexedStorage = self->getIndexedStorageUnsafe(runtime);
@@ -365,39 +743,74 @@ bool ArrayImpl::_deleteOwnIndexedImpl(
 
     indexedStorage->setNonPtr(
         index, SmallHermesValue::encodeEmptyValue(), runtime.getHeap());
+    return true;
   }
+
+  if (LLVM_UNLIKELY(self->isSparseByClass(runtime)))
+    return deleteOwnIndexedSparse(self, runtime, index);
 
   return true;
 }
 
-void ArrayImpl::clearElementIgnoringSeal(
-    ArrayImpl *self,
+uint32_t ArrayImpl::truncateSparse(
+    Handle<ArrayImpl> self,
     Runtime &runtime,
-    uint32_t index) {
-  NoAllocScope noAlloc{runtime};
-  index -= self->beginIndex_;
-  if (index < self->elemCount_) {
-    self->getIndexedStorageUnsafe(runtime)->setNonPtr(
-        index, SmallHermesValue::encodeEmptyValue(), runtime.getHeap());
+    uint32_t newLength,
+    uint32_t currentLength) {
+  struct : public Locals {
+    PinnedValue<SparseArrayStorage> storage;
+  } lv;
+  LocalsRAII lraii{runtime, &lv};
+  lv.storage = self->getSparseStorageUnsafe(runtime);
+  MutableHandle<SparseArrayStorage> storage{lv.storage};
+  return SparseArrayStorage::truncate(
+      storage,
+      runtime,
+      self,
+      newLength,
+      currentLength,
+      self->getClass(runtime)->isSealed());
+}
+
+/// The part of \c ArrayImpl::_checkAllOwnIndexedImpl for a sparse array.
+LLVM_ATTRIBUTE_NOINLINE
+static bool checkAllOwnIndexedSparse(
+    const ArrayImpl *self,
+    Runtime &runtime,
+    ObjectVTable::CheckAllOwnIndexedMode mode) {
+  const bool readOnly = mode == ObjectVTable::CheckAllOwnIndexedMode::ReadOnly;
+  const auto *storage = self->getSparseStorageUnsafe(runtime);
+  const HiddenClass *clazz = self->getClass(runtime);
+  // A deleted entry has no flag set, so it satisfies both requirements.
+  for (uint32_t pos = 0, size = storage->size(); pos != size; ++pos) {
+    const SparseEntryFlags flags = effectiveEntryFlags(storage, pos, clazz);
+    if (flags.configurable || (readOnly && !flags.accessor && flags.writable))
+      return false;
   }
+  return true;
 }
 
 bool ArrayImpl::_checkAllOwnIndexedImpl(
     JSObject *selfObj,
     Runtime &runtime,
-    ObjectVTable::CheckAllOwnIndexedMode /*mode*/
-) {
+    ObjectVTable::CheckAllOwnIndexedMode mode) {
   NoAllocScope noAlloc{runtime};
   auto *self = vmcast<ArrayImpl>(selfObj);
 
-  // If we have any indexed properties at all, they don't satisfy the
+  // If a dense array has any indexed properties at all, they don't satisfy the
   // requirements.
-  auto *indexedStorage = self->getIndexedStorageNullable(runtime);
-  for (uint32_t i = 0, e = self->elemCount_; i != e; ++i) {
-    assert(indexedStorage);
-    if (!indexedStorage->at(i).isEmpty())
-      return false;
+  if (uint32_t e = self->elemCount_) {
+    auto *indexedStorage = self->getIndexedStorageUnsafe(runtime);
+    for (uint32_t i = 0; i != e; ++i) {
+      if (!indexedStorage->at(i).isEmpty())
+        return false;
+    }
+    return true;
   }
+
+  if (LLVM_UNLIKELY(self->isSparseByClass(runtime)))
+    return checkAllOwnIndexedSparse(self, runtime, mode);
+
   return true;
 }
 
@@ -609,6 +1022,7 @@ CallResult<PseudoHandle<JSArray>> JSArray::createNoAllocPropStorage(
       classHandle &&
       classHandle->getNumProperties() >= jsArrayPropertyCount() &&
       "invalid number of properties in JSArray hidden class");
+  assert(!classHandle->isSparseIndexed() && "an array must start dense");
 
   struct : Locals {
     PinnedValue<JSArray> self;
@@ -675,6 +1089,8 @@ CallResult<PseudoHandle<JSArray>> JSArray::createAndAllocPropStorage(
     Handle<HiddenClass> classHandle,
     size_type capacity,
     size_type length) {
+  assert(!classHandle->isSparseIndexed() && "an array must start dense");
+
   struct : Locals {
     PinnedValue<JSArray> arr;
   } lv;
@@ -859,89 +1275,117 @@ CallResult<bool> JSArray::setLength(
     putLengthUnsafe(*selfHandle, runtime, shv);
     return true;
   }
+  return shrink(selfHandle, runtime, newLength, currentLength, opFlags);
+}
 
-  struct : public Locals {
-    PinnedValue<HiddenClass> clazz;
-  } lv;
-  LocalsRAII lraii(runtime, &lv);
+CallResult<bool> JSArray::putNewElementAndLength(
+    Handle<JSArray> self,
+    Runtime &runtime,
+    uint32_t index,
+    PropertyFlags flags,
+    Handle<> value) {
+  assert(self->isExtensible(runtime) && "the array must be extensible");
+  assert(
+      index >= getLength(*self, runtime) &&
+      "the index must not be below length");
+  assert(
+      index != std::numeric_limits<uint32_t>::max() &&
+      "the index must be an array index");
+  assert(
+      flags.accessor == vmisa<PropertyAccessor>(*value) &&
+      "the value of an accessor must be a PropertyAccessor");
+
+  auto reserved = reserveIndex(self, runtime, index, flags);
+  if (LLVM_UNLIKELY(reserved == ExecutionStatus::EXCEPTION))
+    return ExecutionStatus::EXCEPTION;
+  if (LLVM_UNLIKELY(!*reserved)) {
+    // The dense storage does not take the element. The storage of the sparse
+    // array has room for it.
+    if (LLVM_UNLIKELY(
+            convertToSparse(self, runtime, 1) == ExecutionStatus::EXCEPTION))
+      return ExecutionStatus::EXCEPTION;
+    reserved = reserveIndex(self, runtime, index, flags);
+    assert(
+        reserved != ExecutionStatus::EXCEPTION && *reserved &&
+        "the converted storage must have room for the element");
+  }
+
+  // An exception can be pending already, if the debugger evaluates code when it
+  // is thrown.
+  [[maybe_unused]] const bool nothingThrown =
+      runtime.getThrownValue().isEmpty();
+
+  // Nothing can fail from here on, but each encoding may allocate. So the
+  // length is stored before the value is encoded, and the storage is read after
+  // that. In between, the element does not exist yet, so every element is below
+  // the length whenever the GC may run.
+  const auto lengthShv =
+      SmallHermesValue::encodeNumberValue(index + 1, runtime);
+  putLengthUnsafe(*self, runtime, lengthShv);
+
+  const auto shv = SmallHermesValue::encodeHermesValue(*value, runtime);
+  NoAllocScope noAlloc{runtime};
+  if (LLVM_UNLIKELY(self->isSparseByClass(runtime))) {
+    self->getSparseStorageUnsafe(runtime)->insertWithinCapacity(
+        index,
+        SparseEntryFlags::fromPropertyFlags(flags),
+        shv,
+        runtime.getHeap());
+  } else {
+    self->getIndexedStorageUnsafe(runtime)->set(
+        index - self->getBeginIndex(), shv, runtime.getHeap());
+  }
+  assert(
+      runtime.getThrownValue().isEmpty() == nothingThrown &&
+      "nothing may fail after the length has changed");
+  return true;
+}
+
+CallResult<bool> JSArray::shrink(
+    Handle<JSArray> selfHandle,
+    Runtime &runtime,
+    uint32_t newLength,
+    uint32_t currentLength,
+    PropOpFlags opFlags) {
+  assert(
+      !selfHandle->getClass(runtime)->getHasIndexLikeProperties() &&
+      "an element must not be a named property");
 
   // Length adjusted to the index of the highest non-deletable property + 1.
   // Nothing smaller than it can be deleted.
   uint32_t adjustedLength = newLength;
 
-  // If we are sealed, we can't shrink past non-empty properties.
-  if (LLVM_UNLIKELY(selfHandle->getClass(runtime)->isSealed())) {
-    // We must scan backwards looking for a non-empty property. We only have
-    // to scan in the intersection between the range of present values and
-    // the range between the current length and the new length.
-    //              newLength         currentLength
-    //                 |                    |
-    //                 +--------------------+
-    //       begin                end
-    //         |                   |
-    //         +-------------------+
-    //                 +-----------+
-    //                 |           |
-    //          lowestScanLen  highestLen
-    //
+  // One mask test for both.
+  if (LLVM_UNLIKELY(selfHandle->getClass(runtime)->isSealedOrSparseIndexed())) {
+    if (selfHandle->isSparse(runtime)) {
+      adjustedLength =
+          truncateSparse(selfHandle, runtime, newLength, currentLength);
+    } else {
+      // We are sealed, so we can't shrink past non-empty properties.
+      // We must scan backwards looking for a non-empty property. We only have
+      // to scan in the intersection between the range of present values and
+      // the range between the current length and the new length.
+      //              newLength         currentLength
+      //                 |                    |
+      //                 +--------------------+
+      //       begin                end
+      //         |                   |
+      //         +-------------------+
+      //                 +-----------+
+      //                 |           |
+      //          lowestScanLen  highestLen
+      //
 
-    auto *self = selfHandle.get();
-    auto range = _getOwnIndexedRangeImpl(self, runtime);
-    uint32_t lowestScanLen = std::max(range.first, newLength);
-    uint32_t highestLen = std::min(range.second, currentLength);
+      auto *self = selfHandle.get();
+      auto range = _getOwnIndexedRangeImpl(self, runtime);
+      uint32_t lowestScanLen = std::max(range.first, newLength);
+      uint32_t highestLen = std::min(range.second, currentLength);
 
-    for (; highestLen > lowestScanLen; --highestLen) {
-      if (!self->unsafeAt(runtime, highestLen - 1).isEmpty()) {
-        adjustedLength = highestLen;
-        break;
-      }
-    }
-  }
-
-  if (LLVM_UNLIKELY(
-          selfHandle->getClass(runtime)->getHasIndexLikeProperties())) {
-    // Uh-oh. We are making the array smaller and we have index-like named
-    // properties, so we may have to delete some of them: the ones greater or
-    // equal to 'newLength'.
-
-    // We iterate all named properties to find all index-like ones that need to
-    // be deleted. At the same time we keep track of the highest index of a non-
-    // deletable property - nothing smaller than that can be deleted because the
-    // highest non-deletable would have terminated the deletion process.
-
-    using IndexProp = std::pair<uint32_t, SymbolID>;
-    llvh::SmallVector<IndexProp, 8> toBeDeleted;
-
-    lv.clazz = selfHandle->getClass(runtime);
-    HiddenClass::forEachProperty(
-        lv.clazz,
-        runtime,
-        [&runtime, &adjustedLength, &toBeDeleted](
-            SymbolID id, NamedPropertyDescriptor desc) {
-          // If this property is not an integer index, or it doesn't need to be
-          // deleted (it is less than 'adjustedLength'), ignore it.
-          auto propNameAsIndex =
-              runtime.getIdentifierTable().symbolToArrayIndex(id);
-          if (!propNameAsIndex || *propNameAsIndex < adjustedLength)
-            return;
-
-          if (!desc.flags.configurable) {
-            adjustedLength = *propNameAsIndex + 1;
-          } else {
-            toBeDeleted.push_back({*propNameAsIndex, id});
-          }
-        });
-
-    // Scan the properties to be deleted in reverse order (to make deletion more
-    // efficient) and delete those >= adjustedLength.
-    for (auto it = toBeDeleted.rbegin(), e = toBeDeleted.rend(); it != e;
-         ++it) {
-      if (it->first >= adjustedLength) {
-        auto cr = JSObject::deleteNamed(selfHandle, runtime, it->second);
-        assert(
-            cr != ExecutionStatus::EXCEPTION && *cr &&
-            "Failed to delete a configurable property");
-        (void)cr;
+      for (; highestLen > lowestScanLen; --highestLen) {
+        if (!self->unsafeAt(runtime, highestLen - 1).isEmpty()) {
+          adjustedLength = highestLen;
+          break;
+        }
       }
     }
   }

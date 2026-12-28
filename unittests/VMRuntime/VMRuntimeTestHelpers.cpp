@@ -9,6 +9,7 @@
 
 #include "hermes/Support/Compiler.h"
 #include "hermes/VM/HeapRuntime.h"
+#include "hermes/VM/JSError.h"
 
 namespace hermes {
 namespace vm {
@@ -29,6 +30,20 @@ namespace vm {
     return ::testing::AssertionSuccess() << "An exception occurred: " << s;
   }
   return ::testing::AssertionFailure();
+}
+
+std::string takeThrownMessage(Runtime &runtime) {
+  struct : public Locals {
+    PinnedValue<JSError> error;
+  } lv;
+  LocalsRAII lraii(runtime, &lv);
+  lv.error.castAndSetHermesValue<JSError>(runtime.getThrownValue());
+  runtime.clearThrownValue();
+  auto res = JSObject::getNamed_RJS(
+      lv.error, runtime, Predefined::getSymbolID(Predefined::message));
+  EXPECT_EQ(ExecutionStatus::RETURNED, res.getStatus());
+  auto message = vmcast<StringPrimitive>(res->get())->getStringRef<char>();
+  return std::string(message.data(), message.size());
 }
 
 DummyRuntime::DummyRuntime(

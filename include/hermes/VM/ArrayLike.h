@@ -50,10 +50,10 @@ ExecutionStatus createListFromArrayLike_RJS(
   if (LLVM_LIKELY(elemArray)) {
     for (uint64_t elemIdx = 0; elemIdx < length; ++elemIdx) {
       // Fast path: we already have an array, so try and bypass the getComputed
-      // checks and the handle loads & stores. Directly call ArrayImpl::at,
-      // and only call getComputed if the element is empty.
+      // checks and the handle loads & stores. Directly read the element, and
+      // only call getComputed if it is empty.
       PseudoHandle<> elem = createPseudoHandle(
-          elemArray->at(runtime, elemIdx).unboxToHV(runtime));
+          elemArray->getOwnDataElement(runtime, elemIdx).unboxToHV(runtime));
       if (LLVM_LIKELY(!elem->isEmpty())) {
         if (LLVM_UNLIKELY(
                 elementCB(runtime, elemIdx, std::move(elem)) ==

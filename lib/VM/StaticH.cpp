@@ -212,26 +212,22 @@ extern "C" void _sh_ljs_reify_arguments_strict(
   reifyArguments(shr, frame, lazyReg, true);
 }
 
-/// The part of _sh_ljs_get_by_val_with_receiver_rjs() for an element that an
-/// array does not have in its indexed storage. This is a tail call there, so
+/// The part of _sh_ljs_get_by_val_with_receiver_rjs() for an element \p index
+/// of an array that is not in its dense storage. This is a tail call there, so
 /// that reading an element that is in the storage needs no larger stack frame.
 LLVM_ATTRIBUTE_NOINLINE
-static SHLegacyValue getByValAbsent(
+static SHLegacyValue getByValNonDense(
     SHRuntime *shr,
     SHLegacyValue *source,
     SHLegacyValue *key,
-    SHLegacyValue *receiver) {
-  Runtime &runtime = getRuntime(shr);
-  auto objHandle = Handle<JSObject>::vmcast(toPHV(source));
-  // A named property may have the index.
-  auto res = LLVM_LIKELY(objHandle->hasFastIndexProperties(runtime))
-      ? JSObject::getIndexWithoutValue_RJS(
-            objHandle, runtime, Handle<>{toPHV(key)}, Handle<>{toPHV(receiver)})
-      : JSObject::getComputedWithReceiver_RJS(
-            objHandle,
-            runtime,
-            Handle<>{toPHV(key)},
-            Handle<>{toPHV(receiver)});
+    SHLegacyValue *receiver,
+    uint32_t index) {
+  auto res = ArrayImpl::getNonDenseElement_RJS(
+      Handle<JSObject>::vmcast(toPHV(source)),
+      getRuntime(shr),
+      index,
+      Handle<>{toPHV(key)},
+      Handle<>{toPHV(receiver)});
   if (LLVM_UNLIKELY(res == ExecutionStatus::EXCEPTION))
     _sh_throw_current(shr);
   return res->getHermesValue();
@@ -272,7 +268,7 @@ extern "C" SHLegacyValue _sh_ljs_get_by_val_with_receiver_rjs(
         SmallHermesValue shv = vmcast<ArrayImpl>(obj)->at(runtime, index);
         if (LLVM_LIKELY(!shv.isEmpty()))
           return shv.unboxToHV(runtime);
-        return getByValAbsent(shr, source, key, receiver);
+        return getByValNonDense(shr, source, key, receiver, index);
       }
     } else if (
         auto optRes = tryFastGetComputedNotArrayMayAlloc(runtime, obj, index)) {
@@ -993,7 +989,7 @@ static inline void putByValWithReceiver_RJS(
         targetHandle.getHermesValue().getRaw() ==
             receiverHandle.getHermesValue().getRaw()) {
       auto objHandle = Handle<JSObject>::vmcast(targetHandle);
-      if (objHandle->hasFastIndexProperties(runtime)) {
+      if (objHandle->indexedStorageIsAuthoritative(runtime)) {
         auto result = JSObject::setExistingOwnIndexed(
             objHandle, runtime, index, valueHandle);
         if (LLVM_UNLIKELY(result == ExecutionStatus::EXCEPTION))
@@ -1086,7 +1082,8 @@ static inline void putByIndex_RJS(
     // bypassing the full putComputed property resolution.
     auto objHandle = Handle<JSObject>::vmcast(targetHandle);
     bool absent = false;
-    if (objHandle->hasFastIndexProperties(runtime) && index != 0xFFFFFFFFu) {
+    if (objHandle->indexedStorageIsAuthoritative(runtime) &&
+        index != 0xFFFFFFFFu) {
       auto result = JSObject::setExistingOwnIndexed(
           objHandle, runtime, index, valueHandle);
       if (LLVM_UNLIKELY(result == ExecutionStatus::EXCEPTION)) {

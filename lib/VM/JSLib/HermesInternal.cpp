@@ -440,6 +440,14 @@ CallResult<HermesValue> hermesInternalIsProxy(void *, Runtime &runtime) {
   return HermesValue::encodeBoolValue(obj && obj->isProxyObject(runtime));
 }
 
+/// \return true if the argument is an array, or an arguments object, whose
+/// elements are in the sparse representation.
+CallResult<HermesValue> hermesInternalIsSparseArray(void *, Runtime &runtime) {
+  NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
+  Handle<ArrayImpl> array = args.dyncastArg<ArrayImpl>(0);
+  return HermesValue::encodeBoolValue(array && array->isSparse(runtime));
+}
+
 CallResult<HermesValue> hermesInternalHasPromise(void *, Runtime &runtime) {
   return HermesValue::encodeBoolValue(true);
 }
@@ -904,6 +912,7 @@ HermesValue createHermesInternalObject(
         P::copyDataProperties, hermesBuiltinCopyDataProperties, 3);
     defineInternMethodAndSymbol("isProxy", hermesInternalIsProxy);
     defineInternMethodAndSymbol("isLazy", hermesInternalIsLazy);
+    defineInternMethodAndSymbol("isSparseArray", hermesInternalIsSparseArray);
     defineInternMethod(P::drainJobs, hermesInternalDrainJobs);
     defineInternMethodAndSymbol("getCallStack", hermesInternalGetCallStack, 0);
   }

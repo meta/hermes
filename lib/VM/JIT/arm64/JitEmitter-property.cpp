@@ -115,14 +115,15 @@ void Emitter::emitPutByValFastArrayTier(
   a.cmp(xTemp1.w(), (uint32_t)CellKind::JSArrayKind);
   a.b_ne(helperLab);
 
-  // Fast index properties (indexedStorage set, hasIndexLikeProperties clear)
-  // and frozen clear, in one masked compare of the hidden class's flags.
+  // Fast index properties (indexedStorage set, hasIndexLikeProperties and
+  // sparseIndexed clear) and frozen clear, in one masked compare of the hidden
+  // class's flags.
   //
-  // arm64: the mask is three non-adjacent bits, which is not a run of ones
-  // and therefore not an AArch64 logical immediate, so it has to be
-  // materialized in a register first. It goes in xScratch, the backend's
-  // non-allocated scratch, so this sequence needs no temporary of its own.
-  // The value it is compared against is a single bit and encodes directly.
+  // arm64: the mask's four bits are not one run of ones and therefore not an
+  // AArch64 logical immediate, so it has to be materialized in a register
+  // first. It goes in xScratch, the backend's non-allocated scratch, so this
+  // sequence needs no temporary of its own. The value it is compared against is
+  // a single bit and encodes directly.
   static_assert(
       RuntimeOffsets::hiddenClassFlags % 4 == 0 &&
           RuntimeOffsets::hiddenClassFlags < maxNaturalBaseOffset(4),
@@ -130,7 +131,7 @@ void Emitter::emitPutByValFastArrayTier(
   const uint32_t flagsMask = RuntimeOffsets::classFlagsFastArrayMask();
   const uint32_t flagsValue = RuntimeOffsets::classFlagsFastArrayValue();
   assert(
-      flagsMask == 0x884 && flagsValue == 0x800 &&
+      flagsMask == 0x10C4 && flagsValue == 0x1000 &&
       "unexpected ClassFlags bit layout");
   assert(
       a64::Utils::isAddSubImm(flagsValue) &&
@@ -372,15 +373,15 @@ void Emitter::emitPutByValTypedArrayTier(
   a.b_ne(kindMissLab);
 
   // Class flags: fast index properties (indexedStorage set,
-  // hasIndexLikeProperties clear), frozen clear -- the same masked compare
-  // the fast array tier emits, and for the same reason. An out-of-range
-  // defineProperty() gives the class index-like properties, and a frozen
-  // typed array must throw on a strict store rather than be written.
+  // hasIndexLikeProperties and sparseIndexed clear), frozen clear -- the same
+  // masked compare the fast array tier emits, and for the same reason. An
+  // out-of-range defineProperty() gives the class index-like properties, and a
+  // frozen typed array must throw on a strict store rather than be written.
   //
-  // arm64: the mask is three non-adjacent bits, which is not an AArch64
-  // logical immediate, so it has to be materialized in a register first.
-  // xScratch is the right place for it: nothing in this tier holds a value
-  // there, and nothing else is live in it across these instructions.
+  // arm64: the mask's four bits are not one run of ones and therefore not an
+  // AArch64 logical immediate, so it has to be materialized in a register
+  // first. xScratch is the right place for it: nothing in this tier holds a
+  // value there, and nothing else is live in it across these instructions.
   static_assert(
       RuntimeOffsets::hiddenClassFlags % 4 == 0 &&
           RuntimeOffsets::hiddenClassFlags < maxNaturalBaseOffset(4),
@@ -388,7 +389,7 @@ void Emitter::emitPutByValTypedArrayTier(
   const uint32_t flagsMask = RuntimeOffsets::classFlagsFastArrayMask();
   const uint32_t flagsValue = RuntimeOffsets::classFlagsFastArrayValue();
   assert(
-      flagsMask == 0x884 && flagsValue == 0x800 &&
+      flagsMask == 0x10C4 && flagsValue == 0x1000 &&
       "unexpected ClassFlags bit layout");
   assert(
       a64::Utils::isAddSubImm(flagsValue) &&
@@ -1727,10 +1728,9 @@ void Emitter::emitGetByValFastArrayTier(
 
   // Unlike emitPutByValFastArrayTier(), no fastIndexProperties/frozen check
   // here: tryFastGetComputedNoAlloc()'s own comment (JSObject-inline.h)
-  // explains why one is not needed on the read side at all -- "We don't
-  // need to check for fast index properties here, because if there are
-  // non-fast ones, the corresponding slot will be empty" -- so the empty
-  // check below already subsumes it.
+  // explains why one is not needed on the read side at all: only a sparse
+  // array has other than fast index properties, and its dense range is empty,
+  // so the range test below already subsumes it.
 
   // toArrayIndexFastPath(): the key must be a double that survives a round
   // trip through uint32, and must not be 0xFFFFFFFF, which JS arrays do not

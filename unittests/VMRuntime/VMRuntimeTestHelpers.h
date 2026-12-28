@@ -95,6 +95,10 @@ template <typename T>
     Runtime &runtime,
     ExecutionStatus status);
 
+/// Clear the thrown value, which must be an Error object.
+/// \return its message, which must be ASCII.
+std::string takeThrownMessage(Runtime &runtime);
+
 /// A RuntimeTestFixture should be used by any test that requires a Runtime.
 /// For different heap sizes, use the different subclasses.
 ///

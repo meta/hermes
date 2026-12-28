@@ -17,7 +17,8 @@
 
 var addon = loadNativeModule("ADDON_PATH");
 
-// Print the length of obj and the descriptor of its own property key.
+// Print the representation and the length of obj, and the descriptor of its own
+// property key.
 function show(label, obj, key) {
   var desc = Object.getOwnPropertyDescriptor(obj, key);
   var fields = ["none"];
@@ -26,7 +27,8 @@ function show(label, obj, key) {
       name + ":" + (typeof value === "function" ? "function" : value)
     );
   }
-  print(label, "length:" + obj.length, ...fields);
+  var kind = HermesInternal.isSparseArray(obj) ? "sparse" : "dense";
+  print(label, kind, "length:" + obj.length, ...fields);
 }
 
 print("START");
@@ -35,21 +37,21 @@ print("START");
 var array = [];
 addon.defineValue(array);
 show("value", array, 0);
-// CHECK-NEXT: value length:1 value:7 writable:false enumerable:false configurable:false
+// CHECK-NEXT: value sparse length:1 value:7 writable:false enumerable:false configurable:false
 print(array[0], Object.getOwnPropertyNames(array).join(" "));
 // CHECK-NEXT: 7 0 length
 
 array = [];
 addon.defineMethod(array);
 show("method", array, 0);
-// CHECK-NEXT: method length:1 value:function writable:false enumerable:false configurable:false
+// CHECK-NEXT: method sparse length:1 value:function writable:false enumerable:false configurable:false
 print(array[0]());
 // CHECK-NEXT: 8
 
 array = [];
 addon.defineGetter(array);
 show("getter", array, 0);
-// CHECK-NEXT: getter length:1 get:function set:undefined enumerable:false configurable:false
+// CHECK-NEXT: getter sparse length:1 get:function set:undefined enumerable:false configurable:false
 print(array[0]);
 // CHECK-NEXT: 9
 
@@ -57,7 +59,7 @@ print(array[0]);
 array = [1, 2];
 addon.defineValue(array);
 show("redefine", array, 0);
-// CHECK-NEXT: redefine length:2 value:7 writable:false enumerable:false configurable:false
+// CHECK-NEXT: redefine sparse length:2 value:7 writable:false enumerable:false configurable:false
 print(array.join(" "));
 // CHECK-NEXT: 7 2
 
@@ -65,16 +67,16 @@ print(array.join(" "));
 array = [];
 addon.defineName(array, "2");
 show("name", array, 2);
-// CHECK-NEXT: name length:3 value:7 writable:false enumerable:false configurable:false
+// CHECK-NEXT: name sparse length:3 value:7 writable:false enumerable:false configurable:false
 
 // The last index, and the first integer that is not an index.
 addon.defineName(array, "4294967294");
 show("name", array, "4294967294");
-// CHECK-NEXT: name length:4294967295 value:7 writable:false enumerable:false configurable:false
+// CHECK-NEXT: name sparse length:4294967295 value:7 writable:false enumerable:false configurable:false
 array = [];
 addon.defineName(array, "4294967295");
 show("name", array, "4294967295");
-// CHECK-NEXT: name length:0 value:7 writable:false enumerable:false configurable:false
+// CHECK-NEXT: name dense length:0 value:7 writable:false enumerable:false configurable:false
 
 // The array refuses a new element and a new named property.
 for (var name of ["0", "foo"]) {
@@ -94,7 +96,7 @@ var args = (function () {
 })();
 addon.defineValue(args);
 show("arguments", args, 0);
-// CHECK-NEXT: arguments length:0 value:7 writable:false enumerable:false configurable:false
+// CHECK-NEXT: arguments sparse length:0 value:7 writable:false enumerable:false configurable:false
 print(args[0]);
 // CHECK-NEXT: 7
 
@@ -103,9 +105,9 @@ array = [];
 var symbol = Symbol("0");
 addon.defineName(array, symbol);
 show("symbol", array, symbol);
-// CHECK-NEXT: symbol length:0 value:7 writable:false enumerable:false configurable:false
+// CHECK-NEXT: symbol dense length:0 value:7 writable:false enumerable:false configurable:false
 show("symbol", array, 0);
-// CHECK-NEXT: symbol length:0 none
+// CHECK-NEXT: symbol dense length:0 none
 print(Object.getOwnPropertySymbols(array)[0] === symbol, array[symbol]);
 // CHECK-NEXT: true 7
 print(Object.getOwnPropertyNames(array).join(" "));

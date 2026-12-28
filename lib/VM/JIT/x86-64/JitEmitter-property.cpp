@@ -115,12 +115,13 @@ void Emitter::emitPutByValFastArrayTier(
       asmjit::Imm((uint8_t)CellKind::JSArrayKind));
   a.jne(helperLab);
 
-  // Fast index properties (indexedStorage set, hasIndexLikeProperties clear)
-  // and frozen clear, in one masked compare of the hidden class's flags.
+  // Fast index properties (indexedStorage set, hasIndexLikeProperties and
+  // sparseIndexed clear) and frozen clear, in one masked compare of the hidden
+  // class's flags.
   const uint32_t flagsMask = RuntimeOffsets::classFlagsFastArrayMask();
   const uint32_t flagsValue = RuntimeOffsets::classFlagsFastArrayValue();
   assert(
-      flagsMask == 0x884 && flagsValue == 0x800 &&
+      flagsMask == 0x10C4 && flagsValue == 0x1000 &&
       "unexpected ClassFlags bit layout");
   emit_load_cp(a, temp1, x86::ptr(loc, offsetof(SHJSObject, clazz)));
   emit_sh_cp_decode_non_null(a, temp1);
@@ -308,14 +309,14 @@ void Emitter::emitPutByValTypedArrayTier(
   a.jne(kindMissLab);
 
   // Class flags: fast index properties (indexedStorage set,
-  // hasIndexLikeProperties clear), frozen clear -- the same masked compare
-  // the fast array tier emits, and for the same reason. An out-of-range
-  // defineProperty() gives the class index-like properties, and a frozen
-  // typed array must throw on a strict store rather than be written.
+  // hasIndexLikeProperties and sparseIndexed clear), frozen clear -- the same
+  // masked compare the fast array tier emits, and for the same reason. An
+  // out-of-range defineProperty() gives the class index-like properties, and a
+  // frozen typed array must throw on a strict store rather than be written.
   const uint32_t flagsMask = RuntimeOffsets::classFlagsFastArrayMask();
   const uint32_t flagsValue = RuntimeOffsets::classFlagsFastArrayValue();
   assert(
-      flagsMask == 0x884 && flagsValue == 0x800 &&
+      flagsMask == 0x10C4 && flagsValue == 0x1000 &&
       "unexpected ClassFlags bit layout");
   emit_load_cp(a, temp1, x86::ptr(loc, offsetof(SHJSObject, clazz)));
   emit_sh_cp_decode_non_null(a, temp1);
@@ -1639,10 +1640,9 @@ void Emitter::emitGetByValFastArrayTier(
 
   // Unlike emitPutByValFastArrayTier(), no fastIndexProperties/frozen check
   // here: tryFastGetComputedNoAlloc()'s own comment (JSObject-inline.h)
-  // explains why one is not needed on the read side at all -- "We don't
-  // need to check for fast index properties here, because if there are
-  // non-fast ones, the corresponding slot will be empty" -- so the empty
-  // check below already subsumes it.
+  // explains why one is not needed on the read side at all: only a sparse
+  // array has other than fast index properties, and its dense range is empty,
+  // so the range test below already subsumes it.
 
   // toArrayIndexFastPath(): the key must be a double that survives a round
   // trip through uint32, and must not be 0xFFFFFFFF, which JS arrays do not

@@ -1910,7 +1910,9 @@ class Emitter {
   ///     have the default);
   ///   - hasFastIndexProperties() holds and the class is not frozen, the
   ///     latter because ArrayImpl::_setExistingOwnIndexedImpl() refuses a
-  ///     frozen array and freezing does not make the index properties slow;
+  ///     frozen array and freezing does not make the index properties slow.
+  ///     The runtime also handles a sparse array there, but in a storage of
+  ///     another kind;
   ///   - the key is a double that converts to a uint32 and back unchanged
   ///     and is not 0xFFFFFFFF -- exactly toArrayIndexFastPath();
   ///   - `index - beginIndex_ < elemCount_` unsigned, the storage range test
@@ -2047,9 +2049,8 @@ class Emitter {
   ///     declines here instead of being read inline;
   ///   - NO flags_.fastIndexProperties/frozen check: unlike the store side,
   ///     the read side needs none. tryFastGetComputedNoAlloc()'s own
-  ///     comment explains why -- "We don't need to check for fast index
-  ///     properties here, because if there are non-fast ones, the
-  ///     corresponding slot will be empty" -- so the empty check below
+  ///     comment explains why: only a sparse array has other than fast index
+  ///     properties, and its dense range is empty, so the range test below
   ///     already subsumes it;
   ///   - the key is a double that converts to a uint32 and back unchanged
   ///     and is not 0xFFFFFFFF -- exactly toArrayIndexFastPath(), the put

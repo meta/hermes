@@ -91,14 +91,14 @@ print(load(a, 1));
 // ... and NOTHING about the object's flags. This is the one guard
 // putbyval-inline-emitted-arm64.js pins at exactly this point that the
 // load side must not have: the read path needs no
-// fastIndexProperties/frozen check at all, because a non-fast indexed
-// property leaves its slot EMPTY and the hole test below already
-// declines on that (tryFastGetComputedNoAlloc(), JSObject-inline.h). The
-// store tier's masked compare is two instructions no other guard in this
-// tier emits -- a w16 mask materialization and an `and` against it --
-// so their absence between the kind guard and the key conversion is
-// checkable directly.
-// SPEC-NOT: mov w16, 0x14
+// fastIndexProperties/frozen check at all, because only a sparse array has
+// non-fast indexed properties, and its dense range is EMPTY, so the range
+// test below already declines (tryFastGetComputedNoAlloc(),
+// JSObject-inline.h). The store tier's masked compare is two instructions
+// no other guard in this tier emits -- a w16 mask materialization and an
+// `and` against it -- so their absence between the kind guard and the key
+// conversion is checkable directly.
+// SPEC-NOT: mov w16, 0x10C4
 // SPEC-NOT: and {{w[0-9]+}}, {{w[0-9]+}}, w16
 // ... a key that converts to a uint32 and back unchanged. There is no
 // second exit for a NaN key, unlike x86-64's parity check: an unordered

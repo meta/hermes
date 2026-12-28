@@ -823,6 +823,29 @@ TEST_F(
   EXPECT_EQ(eval("a.length").getNumber(), 1);
 }
 
+/// An index name reaches an element of a sparse array.
+TEST_F(HermesRuntimeTestMethodsTest, PropNameIDSeesSparseArrayElement) {
+  eval(
+      "var a = [10];"
+      "Object.defineProperty(a, 5, {value: 50, configurable: true});"
+      "Object.defineProperty(a, 6, {value: 60});");
+  EXPECT_TRUE(eval("HermesInternal.isSparseArray(a)").getBool());
+  auto a = rt->global().getPropertyAsObject(*rt, "a");
+  auto has = [&](const char *name) {
+    return a.hasProperty(*rt, PropNameID::forAscii(*rt, name));
+  };
+  EXPECT_TRUE(has("5"));
+  EXPECT_FALSE(has("4"));
+  a.deleteProperty(*rt, PropNameID::forAscii(*rt, "5"));
+  EXPECT_FALSE(has("5"));
+  EXPECT_FALSE(eval("5 in a").getBool());
+
+  // An element that is not configurable stays.
+  EXPECT_THROW(a.deleteProperty(*rt, PropNameID::forAscii(*rt, "6")), JSError);
+  EXPECT_TRUE(has("6"));
+  EXPECT_TRUE(has("0"));
+}
+
 TEST(HermesRuntimeDecoratorTest, CreateArrayBufferCallsWith) {
   // Counts calls into a WithRuntimeDecorator.
   struct Count {
@@ -4267,27 +4290,30 @@ arr;
   EXPECT_EQ(arrLen, 2);
 }
 
-TEST_P(HermesSerializationTest, SerializeArrayNamedProperty) {
-  // Array with named property key "1"
+/// Arrays whose elements do not all have the default attributes, which makes
+/// them sparse, and an array with a named property.
+TEST_P(HermesSerializationTest, SerializeArrayOtherAttributes) {
+  // Element 1 is not configurable
   auto code = R"(
 var arr = [100, 200];
 Object.defineProperty(arr, 1, {
   value: 300,
   configurable: false,
   enumerable: true,
-  writeable: true,
+  writable: true,
 });
 arr;
 )";
   auto serialized = evalAndSerialize(code);
+  EXPECT_TRUE(eval("HermesInternal.isSparseArray(arr)").getBool());
   auto deserializedArr = deserializeAsObject(serialized).getArray(*rt);
   auto result = deserializedArr.getValueAtIndex(*rt, 1);
   auto arrLen = deserializedArr.length(*rt);
   EXPECT_EQ(arrLen, 2);
-  // We should be getting the named property "1" which has the value 300, and
-  // not the value originally in the JSArray indexed storage
+  // The new value and not the original one
   EXPECT_EQ(result.getNumber(), 300);
 
+  // An array with a named property
   code = R"(
 var arr = [100, 200];
 arr.foo = "bar";
@@ -4320,7 +4346,7 @@ arr;
   EXPECT_EQ(arrLen, 3);
   result = deserializedArr.getValueAtIndex(*rt, 0);
   EXPECT_EQ(result.getNumber(), 1);
-  // Getter returns 100, even if the array storage originally had stored 2
+  // Getter returns 100, even if the element originally was 2
   result = deserializedArr.getValueAtIndex(*rt, 1);
   EXPECT_EQ(result.getNumber(), 100);
   // Getter effected element at index 2
@@ -4796,6 +4822,33 @@ TEST_P(HermesSerializationTest, SerializeWithTransferThrows) {
   auto val = Value::undefined();
   EXPECT_THROW(
       serializationInterface->serializeWithTransfer(val, transferArr), JSError);
+}
+
+/// The elements of a sparse transfer list are transferred.
+TEST_P(HermesSerializationTest, SerializeWithSparseTransferList) {
+  eval(
+      "var buffer = new ArrayBuffer(8);"
+      "new Uint8Array(buffer)[3] = 42;"
+      "var transferArr = [buffer];"
+      "Object.defineProperty(transferArr, 1, {value: 5, configurable: true});"
+      "transferArr.length = 1;");
+  EXPECT_TRUE(eval("HermesInternal.isSparseArray(transferArr)").getBool());
+  auto transferArr =
+      rt->global().getProperty(*rt, "transferArr").getObject(*rt).getArray(*rt);
+
+  auto val = Value::undefined();
+  auto serialized =
+      serializationInterface->serializeWithTransfer(val, transferArr);
+  auto deserialized =
+      serializationInterface2->deserializeWithTransfer(serialized);
+  // The serialized value is followed by the transferred buffer.
+  ASSERT_EQ(deserialized.length(*rt2), 2);
+  auto buffer =
+      deserialized.getValueAtIndex(*rt2, 1).getObject(*rt2).getArrayBuffer(
+          *rt2);
+  ASSERT_EQ(buffer.size(*rt2), 8);
+  EXPECT_EQ(buffer.data(*rt2)[3], 42);
+  EXPECT_TRUE(eval("buffer.detached").getBool());
 }
 
 TEST_P(HermesSerializationTest, SerializeManyExternalBuffersWithTransfer) {

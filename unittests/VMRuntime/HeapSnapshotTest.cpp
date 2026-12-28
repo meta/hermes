@@ -26,8 +26,10 @@
 #include "hermes/VM/HermesValue.h"
 #include "hermes/VM/JSRegExp.h"
 #include "hermes/VM/JSWeakMapImpl.h"
+#include "hermes/VM/PropertyAccessor.h"
 #include "hermes/VM/RegExpBytecode.h"
 #include "hermes/VM/RuntimeModule.h"
+#include "hermes/VM/SparseArrayStorage.h"
 #include "hermes/VM/SymbolID.h"
 
 #include "llvh/ADT/StringRef.h"
@@ -1325,14 +1327,17 @@ TEST_F(HeapSnapshotRuntimeTest, ArrayElementsCaptureNumeric) {
   JSONFactory::Allocator alloc;
   JSONFactory jsonFactory{alloc};
   hbc::CompileFlags flags;
-  // Build an array that doesn't start at index 0.
+  // Build an array that doesn't start at index 0. The last element makes it
+  // sparse.
   std::string source =
       "var a = []; a[10] = {}; a[15] = 222; a[(1 << 20) + 1000] = 333; a";
   CallResult<HermesValue> res = runtime.run(source, "file:///fake.js", flags);
   ASSERT_FALSE(isException(res));
   lv.array.castAndSetHermesValue<JSArray>(*res);
   Handle<JSArray> array = lv.array;
-  lv.firstElement = vmcast<JSObject>(array->at(runtime, 10).getObject(runtime));
+  ASSERT_TRUE(array->isSparse(runtime));
+  lv.firstElement = vmcast<JSObject>(
+      array->getOwnDataElement(runtime, 10).getObject(runtime));
   Handle<JSObject> firstElement = lv.firstElement;
   const auto arrayID = runtime.getHeap().getObjectID(array.get());
 
@@ -1354,10 +1359,10 @@ TEST_F(HeapSnapshotRuntimeTest, ArrayElementsCaptureNumeric) {
   // name=directProp4
   // 0. name=__proto__
   // 1. name=length
-  // 2. index=1049576
-  // 3. name=elements
-  // 4. index=10
-  // 5. index=15
+  // 2. name=elements
+  // 3. index=10
+  // 4. index=15
+  // 5. index=1049576
   EXPECT_EQ(
       nodeAndEdges.first,
       Node(
@@ -1366,18 +1371,8 @@ TEST_F(HeapSnapshotRuntimeTest, ArrayElementsCaptureNumeric) {
           arrayID,
           array->getAllocatedSize(),
           FIRST_NAMED_PROPERTY_EDGE + 6));
-// When Handle-SAN is enabled, we put all numbers on the heap, which changes
-// what the snapshot ID is.
-#if HERMESVM_SANITIZE_HANDLES == 0
   EXPECT_EQ(
-      nodeAndEdges.second[FIRST_NAMED_PROPERTY_EDGE + 2],
-      Edge(
-          HeapSnapshot::EdgeType::Element,
-          (1 << 20) + 1000,
-          runtime.getHeap().getIDTracker().getNumberID(333)));
-#endif
-  EXPECT_EQ(
-      nodeAndEdges.second[FIRST_NAMED_PROPERTY_EDGE + 4],
+      nodeAndEdges.second[FIRST_NAMED_PROPERTY_EDGE + 3],
       Edge(
           HeapSnapshot::EdgeType::Element,
           10,
@@ -1386,11 +1381,17 @@ TEST_F(HeapSnapshotRuntimeTest, ArrayElementsCaptureNumeric) {
 // what the snapshot ID is.
 #if HERMESVM_SANITIZE_HANDLES == 0
   EXPECT_EQ(
-      nodeAndEdges.second[FIRST_NAMED_PROPERTY_EDGE + 5],
+      nodeAndEdges.second[FIRST_NAMED_PROPERTY_EDGE + 4],
       Edge(
           HeapSnapshot::EdgeType::Element,
           15,
           runtime.getHeap().getIDTracker().getNumberID(222)));
+  EXPECT_EQ(
+      nodeAndEdges.second[FIRST_NAMED_PROPERTY_EDGE + 5],
+      Edge(
+          HeapSnapshot::EdgeType::Element,
+          (1 << 20) + 1000,
+          runtime.getHeap().getIDTracker().getNumberID(333)));
 #endif
 
   // Verify there are numeric nodes
@@ -1417,14 +1418,17 @@ TEST_F(HeapSnapshotRuntimeTest, ArrayElementsNoNumeric) {
   JSONFactory::Allocator alloc;
   JSONFactory jsonFactory{alloc};
   hbc::CompileFlags flags;
-  // Build an array that doesn't start at index 0.
+  // Build an array that doesn't start at index 0. The last element makes it
+  // sparse.
   std::string source =
       "var a = []; a[10] = {}; a[15] = 222; a[(1 << 20) + 1000] = 333; a";
   CallResult<HermesValue> res = runtime.run(source, "file:///fake.js", flags);
   ASSERT_FALSE(isException(res));
   lv.array.castAndSetHermesValue<JSArray>(*res);
   Handle<JSArray> array = lv.array;
-  lv.firstElement = vmcast<JSObject>(array->at(runtime, 10).getObject(runtime));
+  ASSERT_TRUE(array->isSparse(runtime));
+  lv.firstElement = vmcast<JSObject>(
+      array->getOwnDataElement(runtime, 10).getObject(runtime));
   Handle<JSObject> firstElement = lv.firstElement;
   lv.num = HermesValue::encodeTrustedNumberValue((1 << 20) + 1000);
   auto cr = JSObject::getComputed_RJS(array, runtime, lv.num);
@@ -1449,10 +1453,10 @@ TEST_F(HeapSnapshotRuntimeTest, ArrayElementsNoNumeric) {
   // name=directProp4
   // 0. name=__proto__
   // 1. name=length
-  // 2. index=1049576
-  // 3. name=elements
-  // 4. index=10
-  // 5. index=15
+  // 2. name=elements
+  // 3. index=10
+  // 4. index=15
+  // 5. index=1049576
   EXPECT_EQ(
       nodeAndEdges.first,
       Node(
@@ -1462,19 +1466,8 @@ TEST_F(HeapSnapshotRuntimeTest, ArrayElementsNoNumeric) {
           array->getAllocatedSize(),
           FIRST_NAMED_PROPERTY_EDGE + 6));
 
-// When Handle-SAN is enabled, we put all numbers on the heap, which changes
-// what the snapshot ID is.
-#if HERMESVM_SANITIZE_HANDLES == 0
   EXPECT_EQ(
-      nodeAndEdges.second[FIRST_NAMED_PROPERTY_EDGE + 2],
-      Edge(
-          HeapSnapshot::EdgeType::Element,
-          (1 << 20) + 1000,
-          GCBase::IDTracker::reserved(
-              GCBase::IDTracker::ReservedObjectID::Number)));
-#endif
-  EXPECT_EQ(
-      nodeAndEdges.second[FIRST_NAMED_PROPERTY_EDGE + 4],
+      nodeAndEdges.second[FIRST_NAMED_PROPERTY_EDGE + 3],
       Edge(
           HeapSnapshot::EdgeType::Element,
           10,
@@ -1483,10 +1476,17 @@ TEST_F(HeapSnapshotRuntimeTest, ArrayElementsNoNumeric) {
 // what the snapshot ID is.
 #if HERMESVM_SANITIZE_HANDLES == 0
   EXPECT_EQ(
-      nodeAndEdges.second[FIRST_NAMED_PROPERTY_EDGE + 5],
+      nodeAndEdges.second[FIRST_NAMED_PROPERTY_EDGE + 4],
       Edge(
           HeapSnapshot::EdgeType::Element,
           15,
+          GCBase::IDTracker::reserved(
+              GCBase::IDTracker::ReservedObjectID::Number)));
+  EXPECT_EQ(
+      nodeAndEdges.second[FIRST_NAMED_PROPERTY_EDGE + 5],
+      Edge(
+          HeapSnapshot::EdgeType::Element,
+          (1 << 20) + 1000,
           GCBase::IDTracker::reserved(
               GCBase::IDTracker::ReservedObjectID::Number)));
 #endif
@@ -1501,6 +1501,74 @@ TEST_F(HeapSnapshotRuntimeTest, ArrayElementsNoNumeric) {
   }
 }
 
+/// The snapshot of an array in sparse mode has an `Element` edge for each
+/// element, named by its index.
+TEST_F(HeapSnapshotRuntimeTest, SparseArrayElements) {
+  struct : public Locals {
+    PinnedValue<JSArray> array;
+    PinnedValue<JSObject> element;
+    PinnedValue<PropertyAccessor> accessor;
+  } lv;
+  LocalsRAII lraii_lv(runtime, &lv);
+  JSONFactory::Allocator alloc;
+  JSONFactory jsonFactory{alloc};
+  hbc::CompileFlags flags;
+  std::string source = "var a = []; a[10] = {}; a[15] = 222; a";
+  CallResult<HermesValue> res = runtime.run(source, "file:///fake.js", flags);
+  ASSERT_FALSE(isException(res));
+  lv.array.castAndSetHermesValue<JSArray>(*res);
+  lv.element = vmcast<JSObject>(lv.array->at(runtime, 10).getObject(runtime));
+  ASSERT_RETURNED(ArrayImpl::convertToSparse(lv.array, runtime, 0));
+  lv.accessor = PropertyAccessor::create(
+      runtime,
+      Runtime::makeNullHandle<Callable>(),
+      Runtime::makeNullHandle<Callable>());
+  PropertyFlags accessorFlags{};
+  accessorFlags.accessor = 1;
+  ASSERT_RETURNED(
+      ArrayImpl::putOwnIndexedEntry(
+          lv.array, runtime, 2000000000, accessorFlags, lv.accessor));
+  GC &gc = runtime.getHeap();
+  const auto arrayID = gc.getObjectID(*lv.array);
+
+  JSONObject *root = TAKE_SNAPSHOT(gc, jsonFactory, true);
+  ASSERT_TRUE(root != nullptr);
+  const JSONArray &nodes = *llvh::cast<JSONArray>(root->at("nodes"));
+  const JSONArray &edges = *llvh::cast<JSONArray>(root->at("edges"));
+  const JSONArray &strings = *llvh::cast<JSONArray>(root->at("strings"));
+
+  // The edges are those of ArrayElementsCaptureNumeric.
+  const auto FIRST_NAMED_PROPERTY_EDGE = firstNamedPropertyEdge<JSArray>();
+  auto nodeAndEdges =
+      FIND_NODE_AND_EDGES_FOR_ID(arrayID, nodes, edges, strings);
+  ASSERT_EQ(FIRST_NAMED_PROPERTY_EDGE + 6, nodeAndEdges.second.size());
+  EXPECT_EQ(
+      nodeAndEdges.second[FIRST_NAMED_PROPERTY_EDGE + 2],
+      Edge(
+          HeapSnapshot::EdgeType::Internal,
+          "elements",
+          gc.getObjectID(lv.array->getSparseStorageUnsafe(runtime))));
+  EXPECT_EQ(
+      nodeAndEdges.second[FIRST_NAMED_PROPERTY_EDGE + 3],
+      Edge(HeapSnapshot::EdgeType::Element, 10, gc.getObjectID(*lv.element)));
+// When Handle-SAN is enabled, we put all numbers on the heap, which changes
+// what the snapshot ID is.
+#if HERMESVM_SANITIZE_HANDLES == 0
+  EXPECT_EQ(
+      nodeAndEdges.second[FIRST_NAMED_PROPERTY_EDGE + 4],
+      Edge(
+          HeapSnapshot::EdgeType::Element,
+          15,
+          gc.getIDTracker().getNumberID(222)));
+#endif
+  EXPECT_EQ(
+      nodeAndEdges.second[FIRST_NAMED_PROPERTY_EDGE + 5],
+      Edge(
+          HeapSnapshot::EdgeType::Element,
+          2000000000,
+          gc.getObjectID(*lv.accessor)));
+}
+
 TEST_F(HeapSnapshotRuntimeTest, GetSnapshotIDThenCaptureNumeric) {
   struct : public Locals {
     PinnedValue<> secondElement;
@@ -1511,14 +1579,16 @@ TEST_F(HeapSnapshotRuntimeTest, GetSnapshotIDThenCaptureNumeric) {
   JSONFactory::Allocator alloc;
   JSONFactory jsonFactory{alloc};
   hbc::CompileFlags flags;
-  // Build an array that doesn't start at index 0.
+  // Build an array that doesn't start at index 0. The last element makes it
+  // sparse.
   std::string source =
       "var a = []; a[10] = {}; a[15] = 222; a[(1 << 20) + 1000] = 333; a";
   CallResult<HermesValue> res = runtime.run(source, "file:///fake.js", flags);
   ASSERT_FALSE(isException(res));
   lv.array.castAndSetHermesValue<JSArray>(*res);
   Handle<JSArray> array = lv.array;
-  lv.secondElement = array->at(runtime, 15).unboxToHV(runtime);
+  ASSERT_TRUE(array->isSparse(runtime));
+  lv.secondElement = array->getOwnDataElement(runtime, 15).unboxToHV(runtime);
   Handle<> secondElement = lv.secondElement;
   lv.num = HermesValue::encodeTrustedNumberValue((1 << 20) + 1000);
   auto cr = JSObject::getComputed_RJS(array, runtime, lv.num);

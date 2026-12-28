@@ -66,14 +66,14 @@ print(a[1]);
 // ... of cell kind JSArray exactly ...
 // SPEC: cmp byte ptr {{.*}}, {{0x[0-9A-F]+}}
 // SPEC: jne [[SLOW]]
-// ... whose hidden class has indexedStorage set and hasIndexLikeProperties
-// and frozen clear ...
+// ... whose hidden class has indexedStorage set and hasIndexLikeProperties,
+// sparseIndexed and frozen clear ...
 // Under HV32, the load of the class pointer is as wide as that of the flags, so
 // match it first.
 // SPEC-HV32: mov {{.*}}, dword ptr {{.*}}
 // SPEC: mov {{.*}}, dword ptr {{.*}}
-// SPEC-NEXT: and {{.*}}, 0x884
-// SPEC: cmp {{.*}}, 0x800
+// SPEC-NEXT: and {{.*}}, 0x10C4
+// SPEC: cmp {{.*}}, 0x1000
 // SPEC: jne [[SLOW]]
 // ... a key that converts to a uint32 and back unchanged ...
 // SPEC: vcvttsd2si

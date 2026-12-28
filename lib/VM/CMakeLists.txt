@@ -67,6 +67,7 @@ set(source_files
   Profiler/SamplingProfilerSampler.cpp
   SerializedValue.cpp
   SingleObject.cpp
+  SparseArrayStorage.cpp
   StackFrame.cpp
   StackTracesTree.cpp
   StorageProvider.cpp

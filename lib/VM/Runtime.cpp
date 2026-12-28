@@ -963,6 +963,9 @@ void Runtime::printArrayCensus(llvh::raw_ostream &os) {
   // Arrays includes ArrayStorage.
   std::map<std::pair<size_t, size_t>, std::pair<size_t, size_t>>
       arraySizeToCountAndWastedSlots;
+  // The same for the JSArrays in sparse mode, whose capacity is a number of
+  // entries.
+  decltype(arraySizeToCountAndWastedSlots) sparseSizeToCountAndWastedSlots;
   auto printTable = [&os](
                         const std::map<
                             std::pair<size_t, size_t>,
@@ -1027,10 +1030,21 @@ void Runtime::printArrayCensus(llvh::raw_ostream &os) {
     printTable(arraySizeToCountAndWastedSlots);
   }
 
-  os << "Array Census for JSArray:\n";
+  os << "Array Census for dense JSArray:\n";
   arraySizeToCountAndWastedSlots.clear();
-  getHeap().forAllObjs([&arraySizeToCountAndWastedSlots, this](GCCell *cell) {
+  getHeap().forAllObjs([&arraySizeToCountAndWastedSlots,
+                        &sparseSizeToCountAndWastedSlots,
+                        this](GCCell *cell) {
     if (JSArray *arr = dyn_vmcast<JSArray>(cell)) {
+      if (arr->isSparse(*this)) {
+        auto *storage = arr->getSparseStorageUnsafe(*this);
+        auto &countAndWastedSlots = sparseSizeToCountAndWastedSlots[{
+            storage->capacity(), arr->getAllocatedSizeSlow()}];
+        countAndWastedSlots.first++;
+        countAndWastedSlots.second +=
+            storage->capacity() - storage->numElements();
+        return;
+      }
       JSArray::StorageType *storage = arr->getIndexedStorageNullable(*this);
       const auto capacity = storage ? storage->capacity() : 0;
       const auto sz = storage ? storage->size() : 0;
@@ -1040,9 +1054,16 @@ void Runtime::printArrayCensus(llvh::raw_ostream &os) {
     }
   });
   if (arraySizeToCountAndWastedSlots.empty()) {
-    os << "\tNo JSArrays\n\n";
+    os << "\tNo dense JSArrays\n\n";
   } else {
     printTable(arraySizeToCountAndWastedSlots);
+  }
+
+  os << "Array Census for sparse JSArray:\n";
+  if (sparseSizeToCountAndWastedSlots.empty()) {
+    os << "\tNo sparse JSArrays\n\n";
+  } else {
+    printTable(sparseSizeToCountAndWastedSlots);
   }
 
   os << "\n";

@@ -61,10 +61,11 @@
 // is itself JSObject::putComputedWithReceiver_RJS's first branch: the target
 // is an object; the key is a double that is an exact uint32 other than
 // 0xFFFFFFFF; target == receiver (always true for PutByVal); the target
-// hasFastIndexProperties() (its hidden class has indexedStorage and no
-// index-like properties); haveOwnIndexed, which is BOTH "the index is in the
-// storage range" AND "the element is not a hole"; and, inside
-// _setOwnIndexedImpl, a hidden class that is not frozen. Each has a case
+// indexedStorageIsAuthoritative() (its hidden class has indexedStorage and no
+// index-like properties); and, inside ArrayImpl::_setExistingOwnIndexedImpl,
+// the index is in the storage range, the element is not a hole, and the hidden
+// class is not frozen. A sparse array has no storage range, so only the helper
+// can write to its elements. Each has a case
 // below, and each of the hole check, the frozen check and the storage-size
 // gate has been confirmed to make this file fail when removed.
 //

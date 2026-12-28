@@ -366,13 +366,13 @@ ExecutionStatus Interpreter::caseIteratorNext(
     }
     Handle<JSArray> arr = Handle<JSArray>::vmcast(&O3REG(IteratorNext));
     {
-      // Fast path: look up the property in indexed storage.
+      // Fast path: look up the property in the dense storage.
       // Runs when there is no hole and a regular non-accessor property exists
       // at the current index, because those are the only properties stored
-      // in indexed storage.
-      // If there is another kind of property we have to call getComputed_RJS.
-      // No need to check the fastIndexProperties flag because the indexed
-      // storage would be deleted and at() would return empty in that case.
+      // in the dense storage.
+      // Another kind of property takes ArrayImpl::getNonDenseElement_RJS.
+      // No need to check for a sparse array, which can have such properties,
+      // because its dense range is empty, so at() returns empty for it.
       NoAllocScope noAlloc{runtime};
       SmallHermesValue value = arr->at(runtime, i);
       if (LLVM_LIKELY(!value.isEmpty())) {
@@ -382,10 +382,10 @@ ExecutionStatus Interpreter::caseIteratorNext(
         return ExecutionStatus::RETURNED;
       }
     }
-    // Slow path, just run the full getComputedPropertyValue_RJS path.
+    // Slow path for a hole or a sparse array.
     Handle<> idxHandle{&O2REG(IteratorNext)};
     CallResult<PseudoHandle<>> valueRes =
-        JSObject::getComputed_RJS(arr, runtime, idxHandle);
+        ArrayImpl::getNonDenseElement_RJS(arr, runtime, i, idxHandle, arr);
     if (LLVM_UNLIKELY(valueRes == ExecutionStatus::EXCEPTION)) {
       return ExecutionStatus::EXCEPTION;
     }
@@ -738,16 +738,15 @@ CallResult<PseudoHandle<>> Interpreter::getByValTransientWithReceiver_RJS(
   return JSObject::getComputedWithReceiver_RJS(lv.obj, runtime, name, receiver);
 }
 
-ExecutionStatus Interpreter::caseGetByValAbsent(
+ExecutionStatus Interpreter::caseGetByValNonDense(
     Runtime &runtime,
     PinnedHermesValue *frameRegs,
-    const Inst *ip) {
-  // A named property may have the index.
-  if (!vmcast<JSObject>(O2REG(GetByVal))->hasFastIndexProperties(runtime))
-    return caseGetByVal(runtime, frameRegs, ip);
-  auto res = JSObject::getIndexWithoutValue_RJS(
+    const Inst *ip,
+    uint32_t index) {
+  auto res = ArrayImpl::getNonDenseElement_RJS(
       Handle<JSObject>::vmcast(&O2REG(GetByVal)),
       runtime,
+      index,
       Handle<>(&O3REG(GetByVal)),
       Handle<>(&O2REG(GetByVal)));
   if (LLVM_UNLIKELY(res == ExecutionStatus::EXCEPTION))

@@ -70,6 +70,7 @@ set(RTSources
   SamplingProfilerTest.cpp
   SmallHermesValueTest.cpp
   SmallXStringTest.cpp
+  SparseArrayStorageTest.cpp
   StaticBuiltinsTest.cpp
   StackTracesTreeTest.cpp
   StorageProviderTest.cpp

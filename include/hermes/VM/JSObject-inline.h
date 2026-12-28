@@ -74,8 +74,8 @@ LLVM_ATTRIBUTE_ALWAYS_INLINE
 
   // Make sure it is a valid array index (< 0xFFFF'FFFFu).
   if (index < 0xFFFF'FFFFu) {
-    // We don't need to check for fast index properties here, because if there
-    // are non-fast ones, the corresponding slot will be empty.
+    // We don't need to check for fast index properties here, because only a
+    // sparse array has others, and at() returns empty for every index of it.
     auto *jsArray = vmcast<ArrayImpl>(obj);
     SmallHermesValue shv = jsArray->at(runtime, index);
     if (LLVM_LIKELY(!shv.isEmpty()))
@@ -102,8 +102,8 @@ LLVM_ATTRIBUTE_ALWAYS_INLINE
   if (vmisa<ArrayImpl>(obj)) {
     // Make sure it is a valid array index (< 0xFFFF'FFFFu).
     if (index < 0xFFFF'FFFFu) {
-      // We don't need to check for fast index properties here, because if there
-      // are non-fast ones, the corresponding slot will be empty.
+      // We don't need to check for fast index properties here, because only a
+      // sparse array has others, and at() returns empty for every index of it.
       auto *jsArray = vmcast<ArrayImpl>(obj);
       SmallHermesValue shv = jsArray->at(runtime, index);
       if (LLVM_LIKELY(!shv.isEmpty()))

@@ -64,6 +64,7 @@ CELL_KIND(Domain)
 CELL_KIND(HiddenClass)
 CELL_KIND(ArrayStorage)
 CELL_KIND(ArrayStorageSmall)
+CELL_KIND(SparseArrayStorage)
 CELL_KIND(PropertyAccessor)
 CELL_KIND(Environment)
 CELL_KIND(BoxedDouble)
@@ -80,7 +81,6 @@ CELL_CLASS(DecoratedObject, "DecoratedObject")
 CELL_KIND_JSOBJECT(HostObject)
 
 CELL_CLASS(JSError, "Error")
-CELL_CLASS(JSCallSite, "CallSite")
 CELL_CLASS(Arguments, "Arguments")
 CELL_CLASS(JSArray, "Array")
 CELL_CLASS(JSArrayBuffer, "ArrayBuffer")
@@ -111,6 +111,112 @@ CELL_CLASS(JSGeneratorObject, "GeneratorObject")
 CELL_CLASS(JSProxy, "Proxy")
 CELL_CLASS(JSBigInt, "BigInt")
 CELL_CLASS(FastArray, "FastArray")
+// JSCallSite is in no range other than Object and AllCells, so its place among
+// the objects before the callables is free. It is here, and not before
+// Arguments, so that ArrayImpl (Arguments, JSArray) begins with an odd number.
+// If it began with an even number, each test for ArrayImpl before an element is
+// read would take one more instruction. There are two such tests in
+// Interpreter::interpretFunction, and one each in _sh_ljs_get_by_index_rjs and
+// _sh_ljs_get_by_val_with_receiver_rjs. The comment on the placeholders below
+// explains why.
+//
+// If a change before Arguments makes that number even, the simplest fix is to
+// move JSCallSite to just before Arguments. The number of placeholders may have
+// to change too.
+CELL_CLASS(JSCallSite, "CallSite")
+
+// Placeholders: kinds that no cell ever has. Each one only takes up a number,
+// so that the callables after it get numbers for which clang generates the
+// shorter range tests.
+//
+// What follows was observed in Release builds with clang 21 for x86-64. It is
+// not something that clang documents, and other compilers and targets can
+// differ. To test if a kind is in a range of two or four kinds, clang generates
+// one of two sequences. Which one depends on the number that the range begins
+// with. With the kind in %edx:
+//
+//   a multiple of the range's size     any other number
+//     mov %edx, %esi                     lea -FIRST(%rdx), %esi
+//     and $-SIZE, %sil                   cmp $SIZE-1, %sil
+//     cmp $FIRST, %sil                   ja  notInRange
+//     jne notInRange
+//
+// `and` overwrites its operand. So if the kind is still needed after the test,
+// usually for the next test, it has to be copied first, which takes one more
+// instruction. For the callables that costs:
+//
+// - If CodeBlockFunction (JSClass, JSFunction) begins with an even number: one
+//   more instruction in _sh_ljs_call, 62 instead of 61. It runs for each call
+//   from Static Hermes code to a builtin, a bound function or an interpreted
+//   function. A loop of calls to a builtin executes 0.46% more instructions,
+//   and one of calls to a bound function 0.29% more. Also one more in
+//   Callable::isAsyncFunction, Callable::isGeneratorFunction,
+//   Callable::defineNameLengthAndPrototype and
+//   JSError::popFramesUntilInclusive, and three more in
+//   Callable::defineLazyProperties.
+// - If NativeFunction (four kinds) begins with a multiple of four: one more
+//   instruction in isConstructor and in SamplingProfiler::walkRuntimeStack.
+//
+// Neither is the case if the number of BoundFunction is 1 modulo 4. Then these
+// are the numbers, modulo 4, that the callables' ranges of two and four kinds
+// begin with:
+//
+//   CallableUnknownMakesThis   1
+//   NativeFunction             2
+//   CodeBlockFunction          3
+//   CallableExpectsThis        0
+//
+// CallableExpectsThis is even, and has to be, because it begins with the last
+// kind of CodeBlockFunction. That costs nothing: it is the last range, so a
+// test for it can be a single comparison.
+//
+// These numbers are the same on every target, but they are not the best on
+// every target. On arm64 with 32-bit heap values, Android's default, some
+// functions are shorter with the other alignment, and some are longer. What the
+// placeholders do on every target is to give the callables' ranges the
+// alignment, modulo 4, that they would have without SparseArrayStorage and the
+// placeholders.
+//
+// Of the other ranges of two kinds, ArrayImpl is explained at JSCallSite.
+// DecoratedObject and WeakMapImplBase begin with even numbers. That costs
+// nothing, because Release builds never test for them: only vmcast uses them,
+// which checks the kind only in debug builds.
+//
+// The rule: if you add or remove a kind anywhere before BoundFunction, add or
+// remove placeholders until the number of BoundFunction is 1 modulo 4 again.
+// That never takes more than three. The places to edit are:
+//
+// - In this file, the CELL_KIND entries of the placeholders, and
+//   CELL_RANGE(CallableAlignPlaceholder), which must end with the last of them.
+// - In FillerCell.cpp, a ...BuildMeta function for each placeholder.
+// - If no placeholder is left, remove everything that refers to them: the
+//   CELL_RANGE, the ...BuildMeta functions and placeholderBuildMeta in
+//   FillerCell.cpp, isPlaceholderCellKind in CellKind.h, and the static_assert
+//   in GCBase::constructCell that calls it. Keep the static_asserts on the
+//   ranges in CellKind.h, and the explanation in this comment.
+//
+// If you add, remove or reorder callables, placeholders may not be enough. They
+// move all callables by the same amount, so if the callables' ranges change
+// relative to each other, there may be no number of placeholders that satisfies
+// all static_asserts. For example, one more kind between JSCallableProxy and
+// JSClass makes CodeBlockFunction even whenever NativeFunction is 2 modulo 4.
+// Then work out again what each range has to begin with, and whether the
+// callables need another order.
+//
+// static_asserts in CellKind.h check the size and the first number of each
+// range that this depends on.
+//
+// The placeholders are in the Object range, because they are between JSObject
+// and the callables, which have to be the last kinds. So vmisa<JSObject> would
+// accept a cell with such a kind, and there must never be one. A cell gets its
+// kind from the getCellKind() of its class. No class returns a placeholder, and
+// GCBase::constructCell does not compile for a class that does. That is also
+// why they are not a CELL_CLASS or a CELL_KIND_JSOBJECT: those need a class.
+// Like every kind, they need metadata, which costs about 1500 instructions at
+// startup for the three together.
+CELL_KIND(CallableAlignPlaceholder1)
+CELL_KIND(CallableAlignPlaceholder2)
+CELL_KIND(CallableAlignPlaceholder3)
 
 // The ordering of Callables is set up carefully. We want to be able to
 // express overlapping regions: all Native functions, and functions
@@ -150,6 +256,13 @@ CELL_RANGE(SharedCell, SharedArray, SharedArray)
 CELL_RANGE(Object, JSObject, NativeJSFunction)
 CELL_RANGE(DecoratedObject, DecoratedObject, HostObject)
 CELL_RANGE(ArrayImpl, Arguments, JSArray)
+
+// The placeholders, which no cell may have. isPlaceholderCellKind tests for
+// this range, so it must contain all of them and nothing else.
+CELL_RANGE(
+    CallableAlignPlaceholder,
+    CallableAlignPlaceholder1,
+    CallableAlignPlaceholder3)
 
 CELL_RANGE(Callable, BoundFunction, NativeJSFunction)
 // The following ranges describe the behavior of Callables when they are

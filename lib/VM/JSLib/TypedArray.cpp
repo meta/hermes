@@ -73,9 +73,9 @@ CallResult<HermesValue> iterableToArrayLikeFastPath(
   // getter may have changed it.
   uint32_t k = 0;
   while (k < JSArray::getLength(*sourceArray, runtime)) {
-    // Get(array, k). Use the value in indexed storage if there is one. Holes,
-    // accessors and elements stored as named properties need the full Get,
-    // which may run a getter.
+    // Get(array, k). Use the value in the dense storage if there is one. Holes
+    // and the elements of a sparse array need the full Get, which may run a
+    // getter.
     lv.nextValue = sourceArray->at(runtime, k).unboxToHV(runtime);
     if (LLVM_UNLIKELY(lv.nextValue->isEmpty())) {
       auto valueRes = getIndexed_RJS(runtime, sourceArray, k);

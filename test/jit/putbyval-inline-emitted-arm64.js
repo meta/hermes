@@ -110,17 +110,17 @@ print(f32[1]);
 // SPEC: ldrb {{w[0-9]+}}, [{{x[0-9]+}}, {{[0-9]+}}]
 // SPEC: cmp {{w[0-9]+}}, {{(0x[0-9A-F]+|[0-9]+)}}
 // SPEC: b.ne [[SLOW]]
-// ... whose hidden class has indexedStorage set and hasIndexLikeProperties
-// and frozen clear. The mask is three non-adjacent bits, which is not an
-// AArch64 logical immediate, so unlike x86-64 it has to be materialized
-// first -- in x16, the backend's non-allocated scratch.
+// ... whose hidden class has indexedStorage set and hasIndexLikeProperties,
+// sparseIndexed and frozen clear. The mask's four bits are not one run of
+// ones and therefore not an AArch64 logical immediate, so unlike x86-64 it
+// has to be materialized first -- in x16, the backend's non-allocated scratch.
 // Under HV32, the load of the class pointer is as wide as that of the flags, so
 // match it first.
 // SPEC-HV32: ldr {{w[0-9]+}}, [{{x[0-9]+}}, {{[0-9]+}}]
 // SPEC: ldr {{w[0-9]+}}, [{{x[0-9]+}}, {{[0-9]+}}]
-// SPEC-NEXT: mov w16, 0x884
+// SPEC-NEXT: mov w16, 0x10C4
 // SPEC: and {{w[0-9]+}}, {{w[0-9]+}}, w16
-// SPEC: cmp {{w[0-9]+}}, 0x800
+// SPEC: cmp {{w[0-9]+}}, 0x1000
 // SPEC: b.ne [[SLOW]]
 // ... a key that converts to a uint32 and back unchanged. There is no second
 // exit for a NaN key, unlike x86-64's parity check: an unordered fcmp leaves
@@ -292,9 +292,9 @@ print(f32[1]);
 // match it first.
 // SPEC-HV32: ldr {{w[0-9]+}}, [{{x[0-9]+}}, {{[0-9]+}}]
 // SPEC: ldr {{w[0-9]+}}, [{{x[0-9]+}}, {{[0-9]+}}]
-// SPEC-NEXT: mov w16, 0x884
+// SPEC-NEXT: mov w16, 0x10C4
 // SPEC-NEXT: and {{w[0-9]+}}, {{w[0-9]+}}, w16
-// SPEC-NEXT: cmp {{w[0-9]+}}, 0x800
+// SPEC-NEXT: cmp {{w[0-9]+}}, 0x1000
 // SPEC-NEXT: b.ne [[TASLOW]]
 // The value conversion, which is also the "is this a number this element type
 // can hold" guard. An unordered self-compare declines every NaN, which is

@@ -764,12 +764,12 @@ instead of silently miscompiling:
 
 One item is deliberately *not* on that list: the `ClassFlags` bit mask
 and value the PutByVal tier tests on the target's hidden class
-(`indexedStorage` set, `hasIndexLikeProperties` and `frozen` clear) are
-computed at runtime by writing the bitfields and reading back the union's
-`_flags` member (`RuntimeOffsets::classFlagsFastArrayMask/Value`), not
-`static_assert`ed, because reading a union through a member
-other than the one just written is not a constant expression in C++17. An
-assert at the emission site pins the values instead.
+(`indexedStorage` set, `hasIndexLikeProperties`, `sparseIndexed` and `frozen`
+clear) are computed at runtime by writing the bitfields and reading back the
+union's `_flags` member (`RuntimeOffsets::classFlagsFastArrayMask/Value`), not
+`static_assert`ed, because reading a union through a member other than the one
+just written is not a constant expression in C++17. An assert at the emission
+site pins the values instead.
 
 **A slot holds a SmallHermesValue, not a HermesValue,** and the two differ
 in every mode that defines `HERMESVM_BOXED_DOUBLES` (both `HEAP_HV_PREFER32`

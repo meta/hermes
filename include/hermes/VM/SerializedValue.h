@@ -117,7 +117,8 @@ CallResult<HermesValue> deserialize(
 
 /// Serializes a HermesValue \p value. Given the length property of \p
 /// transferList, it will transfer everything at index [0, length - 1] out of
-/// the current runtime.
+/// the current runtime. Each of these must be an own data property, since this
+/// does not call getters.
 ///  Follows StructuredSerializeWithTransfer.
 /// https://html.spec.whatwg.org/multipage/structured-data.html#structuredserializewithtransfer
 CallResult<SerializedValue> serializeWithTransfer_RJS(

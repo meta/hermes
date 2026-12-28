@@ -15,9 +15,8 @@ var r = Symbol.for("4");
 var a = [1, 2, 3, 4, 5, 6];
 a[s] = "sym";
 a[r] = "reg";
-// An index-like named property: the class has index-like properties
-// whether or not symbols count as such, so truncation walks the named
-// properties and must skip the symbols.
+// This makes the array sparse. Truncation deletes the element, and must leave
+// the symbols.
 Object.defineProperty(a, "3", {writable: false});
 print(JSON.stringify(Object.getOwnPropertyDescriptor(a, "3")));
 // CHECK: {"value":4,"writable":false,"enumerable":true,"configurable":true}
@@ -31,7 +30,7 @@ print(a.length, String(a[s]), String(a[r]), s in a, r in a,
 var t = Symbol("5");
 var b = [1, 2, 3, 4, 5, 6];
 Object.defineProperty(b, t, {value: "t"});
-// Here too, truncation must walk the named properties to meet the symbol.
+// This array is sparse too.
 Object.defineProperty(b, "3", {writable: false});
 print(Reflect.set(b, "length", 2), b.length, b[t]);
 // CHECK-NEXT: true 2 t

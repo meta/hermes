@@ -1013,11 +1013,17 @@ HiddenClass *HiddenClass::updateClassFlags(
     assert(
         selfHandle->propertyMap_ &&
         "propertyMap must exist in dictionary mode");
-    selfHandle->flags_ = newFlags;
-    // If it's still cacheable, make it non-cacheable.
-    if (!selfHandle->isDictionaryNoCache())
-      return copyToNewDictionary(selfHandle, runtime, /*noCache*/ true).get();
-    return *selfHandle;
+    if (selfHandle->isDictionaryNoCache()) {
+      selfHandle->flags_ = newFlags;
+      return *selfHandle;
+    }
+    // It's still cacheable, so make a non-cacheable copy. This allocates while
+    // the object still has the old class, so only the copy gets the new flags.
+    HiddenClass *copy =
+        copyToNewDictionary(selfHandle, runtime, /*noCache*/ true).get();
+    newFlags.dictionaryNoCacheMode = 1;
+    copy->flags_ = newFlags;
+    return copy;
   }
 
   if (LLVM_UNLIKELY(selfHandle->isSingleOwner())) {

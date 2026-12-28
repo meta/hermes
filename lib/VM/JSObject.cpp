@@ -647,6 +647,28 @@ CallResult<PseudoHandle<>> JSObject::getComputedPropertyValue_RJS(
   return JSProxy::getComputed(propObj, runtime, lv.key, selfHandle);
 }
 
+CallResult<uint32_t> JSObject::appendSparseArrayIndices(
+    Handle<JSObject> selfHandle,
+    Runtime &runtime,
+    bool includeNonEnumerable,
+    Handle<JSArray> keys) {
+  struct : public Locals {
+    PinnedValue<> index;
+  } lv;
+  LocalsRAII lraii(runtime, &lv);
+
+  uint32_t count = 0;
+  for (const uint32_t i :
+       sparseArrayIndices(*selfHandle, runtime, !includeNonEnumerable)) {
+    lv.index = HermesValue::encodeTrustedNumberValue(i);
+    if (LLVM_UNLIKELY(
+            JSArray::setElementAt(keys, runtime, count++, lv.index) ==
+            ExecutionStatus::EXCEPTION))
+      return ExecutionStatus::EXCEPTION;
+  }
+  return count;
+}
+
 CallResult<PseudoHandle<JSArray>> JSObject::getOwnPropertyKeys(
     Handle<JSObject> selfHandle,
     Runtime &runtime,
@@ -718,11 +740,21 @@ CallResult<PseudoHandle<JSArray>> JSObject::getOwnPropertyKeys(
     return createPseudoHandle(*lv.array);
   }
 
+  // The range of a sparse array with elements is that of all indices, so it
+  // does not limit the number of elements.
+  const bool isSparse =
+      LLVM_UNLIKELY(range.second == std::numeric_limits<uint32_t>::max()) &&
+      selfHandle->getClass(runtime)->isSparseIndexed();
+  const uint32_t maxElements = LLVM_UNLIKELY(isSparse)
+      ? vmcast<ArrayImpl>(*selfHandle)
+            ->getSparseStorageUnsafe(runtime)
+            ->numElements()
+      : range.second - range.first;
+
   // Estimate the capacity of the output array.  This estimate is only
   // reasonable for the non-symbol case.
   const uint32_t capacity = okFlags.getIncludeNonSymbols()
-      ? (selfHandle->getClass(runtime)->getNumProperties() + range.second -
-         range.first)
+      ? (selfHandle->getClass(runtime)->getNumProperties() + maxElements)
       : 0;
 
   auto arrayRes = JSArray::create(runtime, capacity, 0);
@@ -763,20 +795,28 @@ CallResult<PseudoHandle<JSArray>> JSObject::getOwnPropertyKeys(
   // Iterate the named properties excluding those which use Symbols.
   if (okFlags.getIncludeNonSymbols()) {
     // Iterate the indexed properties.
-    for (auto i = range.first; i != range.second; ++i) {
-      auto res = getOwnIndexedPropertyFlags(selfHandle.get(), runtime, i);
-      if (!res)
-        continue;
-
-      // If specified, check whether it is enumerable.
-      if (!okFlags.getIncludeNonEnumerable() && !res->enumerable)
-        continue;
-
-      lv.tmp = HermesValue::encodeTrustedNumberValue(i);
-      if (LLVM_UNLIKELY(
-              JSArray::setElementAt(lv.array, runtime, index++, lv.tmp) ==
-              ExecutionStatus::EXCEPTION))
+    if (LLVM_UNLIKELY(isSparse)) {
+      auto indicesRes = appendSparseArrayIndices(
+          selfHandle, runtime, okFlags.getIncludeNonEnumerable(), lv.array);
+      if (LLVM_UNLIKELY(indicesRes == ExecutionStatus::EXCEPTION))
         return ExecutionStatus::EXCEPTION;
+      index = *indicesRes;
+    } else {
+      for (auto i = range.first; i != range.second; ++i) {
+        auto res = getOwnIndexedPropertyFlags(selfHandle.get(), runtime, i);
+        if (!res)
+          continue;
+
+        // If specified, check whether it is enumerable.
+        if (!okFlags.getIncludeNonEnumerable() && !res->enumerable)
+          continue;
+
+        lv.tmp = HermesValue::encodeTrustedNumberValue(i);
+        if (LLVM_UNLIKELY(
+                JSArray::setElementAt(lv.array, runtime, index++, lv.tmp) ==
+                ExecutionStatus::EXCEPTION))
+          return ExecutionStatus::EXCEPTION;
+      }
     }
 
     numIndexed = index;
@@ -1042,6 +1082,35 @@ static bool canNewPropertyBeIndexed(DefinePropertyFlags dpf) {
       !dpf.setSetter && !dpf.setGetter;
 }
 
+/// \return the attributes that \p dpFlags gives a value for: enumerable,
+/// writable and configurable are set if they are given.
+static inline PropertyFlags givenAttributes(DefinePropertyFlags dpFlags) {
+  PropertyFlags given{};
+  given.enumerable = dpFlags.setEnumerable;
+  given.writable = dpFlags.setWritable;
+  given.configurable = dpFlags.setConfigurable;
+  return given;
+}
+
+/// \return the values of the attributes that \p dpFlags gives. The attributes
+/// it does not give are clear.
+static inline PropertyFlags givenAttributeValues(DefinePropertyFlags dpFlags) {
+  PropertyFlags values{};
+  values.enumerable = dpFlags.enumerable;
+  values.writable = dpFlags.writable;
+  values.configurable = dpFlags.configurable;
+  values._flags &= givenAttributes(dpFlags)._flags;
+  return values;
+}
+
+/// \return the attributes of a new element that \p dpFlags defines. One that is
+/// not given is false.
+static inline PropertyFlags newElementFlags(DefinePropertyFlags dpFlags) {
+  PropertyFlags flags = givenAttributeValues(dpFlags);
+  flags.accessor = dpFlags.isAccessor();
+  return flags;
+}
+
 struct JSObject::Helper {
  public:
   LLVM_ATTRIBUTE_ALWAYS_INLINE
@@ -1077,7 +1146,7 @@ inline OptValue<bool> getOwnComputedPrimitiveDescriptorFastIndex(
   if (!arrayIndex)
     return llvh::None;
 
-  if (selfHandle->hasFastIndexProperties(runtime)) {
+  if (selfHandle->indexedStorageIsAuthoritative(runtime)) {
     auto res = JSObject::Helper::getOwnIndexedPropertyFlags(
         selfHandle.get(), runtime, *arrayIndex);
     if (res) {
@@ -1548,8 +1617,8 @@ CallResult<PseudoHandle<>> JSObject::getNamedOrIndexed(
 
 /// The part of \c JSObject::getComputedWithReceiver_RJS after its fast paths:
 /// search the prototype chain.
-/// \param skipSelf a constant. True if \p selfHandle is known not to have the
-///   property, so that the search starts with its prototype.
+/// \param skipSelf true if \p selfHandle is known not to have the property, so
+///   that the search starts with its prototype.
 LLVM_ATTRIBUTE_ALWAYS_INLINE
 inline static CallResult<PseudoHandle<>> getComputedFromChain_RJS(
     Handle<JSObject> selfHandle,
@@ -1636,10 +1705,13 @@ CallResult<PseudoHandle<>> JSObject::getIndexWithoutValue_RJS(
     Handle<> nameValHandle,
     Handle<> receiver) {
   assert(
-      selfHandle->hasFastIndexProperties(runtime) &&
+      selfHandle->indexedStorageIsAuthoritative(runtime) &&
       "a named property may have the index");
+  const HiddenClass *clazz = selfHandle->getClass(runtime);
+  const bool mayBeAccessor =
+      LLVM_UNLIKELY(clazz->isSparseIndexed()) && clazz->getMayHaveAccessor();
   return getComputedFromChain_RJS(
-      selfHandle, runtime, nameValHandle, receiver, true);
+      selfHandle, runtime, nameValHandle, receiver, !mayBeAccessor);
 }
 
 CallResult<PseudoHandle<>> JSObject::getComputedWithReceiver_RJS(
@@ -1665,7 +1737,7 @@ CallResult<PseudoHandle<>> JSObject::getComputedWithReceiver_RJS(
 
   // Then try the numeric fast path: no "index-like" properties and the
   // "name" already is a valid integer index.
-  if (selfHandle->hasFastIndexProperties(runtime)) {
+  if (selfHandle->indexedStorageIsAuthoritative(runtime)) {
     if (auto arrayIndex = toArrayIndexFastPath(*nameValHandle)) {
       // Do we have this value present in our array storage? If so, return it.
       PseudoHandle<> ourValue =
@@ -1717,9 +1789,12 @@ static CallResult<bool> hasIndexAfterOwnMiss(
   LocalsRAII lraii(runtime, &lv);
   const uint32_t index = *runtime.getIdentifierTable().symbolToArrayIndex(name);
   lv.obj = *selfHandle;
-  // Here, obj does not have the element. If it is an array in which only an
-  // element can have this name, continue with the prototype.
-  while (vmisa<ArrayImpl>(*lv.obj) && lv.obj->hasFastIndexProperties(runtime)) {
+  // Here, obj does not have the element. In an array, only an element can have
+  // this name, so continue with the prototype.
+  while (vmisa<ArrayImpl>(*lv.obj)) {
+    assert(
+        lv.obj->indexedStorageIsAuthoritative(runtime) &&
+        "an element must not be a named property");
     lv.obj = lv.obj->getParent(runtime);
     if (!*lv.obj)
       return false;
@@ -1928,7 +2003,7 @@ static CallResult<bool> prototypeHasIndex(
     Runtime &runtime,
     Handle<> nameValHandle) {
   assert(
-      selfHandle->hasFastIndexProperties(runtime) &&
+      selfHandle->indexedStorageIsAuthoritative(runtime) &&
       "a named property may have the index");
   return hasComputedInChain(selfHandle, runtime, nameValHandle, true);
 }
@@ -1939,7 +2014,7 @@ CallResult<bool> JSObject::hasComputed(
     Handle<> nameValHandle) {
   // Try the fast-path first: no "index-like" properties and the "name" already
   // is a valid integer index.
-  if (selfHandle->hasFastIndexProperties(runtime)) {
+  if (selfHandle->indexedStorageIsAuthoritative(runtime)) {
     if (auto arrayIndex = toArrayIndexFastPath(*nameValHandle)) {
       // Do we have this value present in our array storage? If so, return true.
       if (haveOwnIndexed(selfHandle.get(), runtime, *arrayIndex)) {
@@ -2254,6 +2329,16 @@ CallResult<bool> JSObject::putNamedOrIndexed(
   return putNamed_RJS(selfHandle, runtime, name, valueHandle, opFlags);
 }
 
+/// \return true if the `length` of \p array is writable.
+static bool isLengthWritable(Handle<JSArray> array, Runtime &runtime) {
+  NamedPropertyDescriptor desc;
+  bool present = JSObject::getOwnNamedDescriptor(
+      array, runtime, Predefined::getSymbolID(Predefined::length), desc);
+  (void)present;
+  assert(present && ".length must be present in JSArray");
+  return desc.flags.writable;
+}
+
 CallResult<SetExistingResult> defaultSetExistingOwnIndexed(
     Handle<JSObject> selfHandle,
     Runtime &runtime,
@@ -2273,28 +2358,37 @@ CallResult<bool> JSObject::putNewElement(
     uint32_t arrayIndex,
     Handle<> value,
     PropOpFlags opFlags) {
-  // Check whether we need to update array's ".length" property.
-  if (auto *array = dyn_vmcast<JSArray>(*selfHandle)) {
-    if (LLVM_UNLIKELY(arrayIndex >= JSArray::getLength(array, runtime))) {
-      struct : public Locals {
-        PinnedValue<> newLength;
-      } lv;
-      LocalsRAII lraii(runtime, &lv);
-      lv.newLength = HermesValue::encodeTrustedNumberValue(arrayIndex + 1);
-      auto cr = putNamed_RJS(
-          selfHandle,
-          runtime,
-          Predefined::getSymbolID(Predefined::length),
-          lv.newLength,
-          opFlags);
-      if (LLVM_UNLIKELY(cr == ExecutionStatus::EXCEPTION))
-        return ExecutionStatus::EXCEPTION;
-      if (LLVM_UNLIKELY(!*cr))
-        return false;
+  CallResult<bool> result{false};
+  auto arrayHandle = Handle<JSArray>::dyn_vmcast(selfHandle);
+  if (arrayHandle && arrayIndex >= JSArray::getLength(*arrayHandle, runtime)) {
+    // We need to update the array's ".length" property too.
+    if (LLVM_UNLIKELY(!isLengthWritable(arrayHandle, runtime))) {
+      if (opFlags.getThrowOnError()) {
+        return runtime.raiseTypeError(
+            "Cannot assign to read-only property 'length'");
+      }
+      return false;
     }
-  }
 
-  auto result = setOwnIndexed(selfHandle, runtime, arrayIndex, value);
+    result = JSArray::putNewElementAndLength(
+        arrayHandle,
+        runtime,
+        arrayIndex,
+        PropertyFlags::defaultNewNamedPropertyFlags(),
+        value);
+  } else if (selfHandle->getClass(runtime)->isSparseIndexed()) {
+    // setOwnIndexed() would look for the element first.
+    if (LLVM_UNLIKELY(
+            ArrayImpl::addSparseElement(
+                Handle<ArrayImpl>::vmcast(selfHandle),
+                runtime,
+                arrayIndex,
+                value) == ExecutionStatus::EXCEPTION))
+      return ExecutionStatus::EXCEPTION;
+    return true;
+  } else {
+    result = setOwnIndexed(selfHandle, runtime, arrayIndex, value);
+  }
   if (LLVM_UNLIKELY(result == ExecutionStatus::EXCEPTION))
     return ExecutionStatus::EXCEPTION;
   if (LLVM_LIKELY(*result))
@@ -2611,7 +2705,7 @@ CallResult<bool> JSObject::putAbsentElement_RJS(
     Handle<> valueHandle,
     PropOpFlags opFlags) {
   assert(
-      selfHandle->hasFastIndexProperties(runtime) &&
+      selfHandle->indexedStorageIsAuthoritative(runtime) &&
       "a named property may have the index");
   return putComputedFromChain_RJS(
       selfHandle,
@@ -2694,7 +2788,7 @@ CallResult<bool> JSObject::putComputedWithReceiver_RJS(
   // Then try the numeric fast path: no "index-like" properties, the "name"
   // already is a valid integer index, and selfHandle and receiver are the
   // same.
-  if (selfHandle->hasFastIndexProperties(runtime)) {
+  if (selfHandle->indexedStorageIsAuthoritative(runtime)) {
     if (auto arrayIndex = toArrayIndexFastPath(*nameValHandle)) {
       if (selfHandle.getHermesValue().getRaw() == receiver->getRaw()) {
         auto result = setExistingOwnIndexed(
@@ -2712,11 +2806,15 @@ CallResult<bool> JSObject::putComputedWithReceiver_RJS(
               valueHandle,
               opFlags);
         }
-        if (opFlags.getThrowOnError()) {
-          // TODO: better message.
-          return runtime.raiseTypeError("Cannot assign to read-only property");
+        if (*result == SetExistingResult::ReadOnly) {
+          if (opFlags.getThrowOnError()) {
+            // TODO: better message.
+            return runtime.raiseTypeError(
+                "Cannot assign to read-only property");
+          }
+          return false;
         }
-        return false;
+        // The element decides what happens. Look it up again below.
       }
     }
   }
@@ -2843,7 +2941,7 @@ CallResult<bool> JSObject::deleteComputed(
 
   // Try the fast-path first: the "name" is a valid array index and we don't
   // have "index-like" named properties.
-  if (arrayIndex && selfHandle->hasFastIndexProperties(runtime)) {
+  if (arrayIndex && selfHandle->indexedStorageIsAuthoritative(runtime)) {
     // Delete the indexed property.
     if (deleteOwnIndexed(selfHandle, runtime, *arrayIndex))
       return true;
@@ -2885,8 +2983,9 @@ CallResult<bool> JSObject::deleteComputed(
   // At this point we know that the named property either doesn't exist, or
   // is configurable and so can be deleted, or the object is a Proxy.
 
-  // If it is an "index-like" property, we must also delete the "shadow" indexed
-  // property in order to keep Array.length correct.
+  // An index gets here if the object has "index-like" named properties besides
+  // its indexed storage, so it is not an array. Delete the element with that
+  // index too, or fail if it cannot be deleted.
   if (arrayIndex) {
     if (!deleteOwnIndexed(selfHandle, runtime, *arrayIndex)) {
       // Cannot delete property (for example this may be a typed array).
@@ -3026,6 +3125,29 @@ ExecutionStatus JSObject::defineNewOwnProperty(
       /* cacheEntry */ nullptr);
 }
 
+/// Store the element \p index of the array \p selfHandle with
+/// ArrayImpl::putOwnIndexedEntry(), which makes a dense array sparse. This is
+/// out of line to keep it out of the way of the code for an array that stays
+/// dense.
+/// \return true, or an exception if there is no memory for the element.
+LLVM_ATTRIBUTE_NOINLINE
+static CallResult<bool> putSparseElement(
+    Handle<JSObject> selfHandle,
+    Runtime &runtime,
+    uint32_t index,
+    PropertyFlags flags,
+    Handle<> valueOrAccessor) {
+  if (LLVM_UNLIKELY(
+          ArrayImpl::putOwnIndexedEntry(
+              Handle<ArrayImpl>::vmcast(selfHandle),
+              runtime,
+              index,
+              flags,
+              valueOrAccessor) == ExecutionStatus::EXCEPTION))
+    return ExecutionStatus::EXCEPTION;
+  return true;
+}
+
 CallResult<bool> JSObject::defineOwnComputedPrimitive(
     Handle<JSObject> selfHandle,
     Runtime &runtime,
@@ -3063,7 +3185,6 @@ CallResult<bool> JSObject::defineOwnComputedPrimitive(
   struct : public Locals {
     PinnedValue<SymbolID> id;
     PinnedValue<> curValueOrAccessor;
-    PinnedValue<> value;
   } lv;
   LocalsRAII lraii(runtime, &lv);
 
@@ -3088,6 +3209,10 @@ CallResult<bool> JSObject::defineOwnComputedPrimitive(
 
   // At this point we know that we have indexed storage and that the property
   // has an index-like name.
+
+  assert(
+      !(opFlags.getInternalForce() && vmisa<ArrayImpl>(selfHandle.get())) &&
+      "an element is not an internal property");
 
   // First check if a named property with the same name exists.
   if (selfHandle->getClass(runtime)->getHasIndexLikeProperties()) {
@@ -3114,7 +3239,9 @@ CallResult<bool> JSObject::defineOwnComputedPrimitive(
       getOwnIndexedPropertyFlags(selfHandle.get(), runtime, *arrayIndex);
   if (indexedPropPresent) {
     // The current value of the property.
-    lv.curValueOrAccessor = getOwnIndexed(selfHandle, runtime, *arrayIndex);
+    lv.curValueOrAccessor = LLVM_UNLIKELY(indexedPropPresent->accessor)
+        ? getOwnIndexedAccessor(*selfHandle, runtime, *arrayIndex)
+        : getOwnIndexed(selfHandle, runtime, *arrayIndex);
 
     auto updateStatus = checkPropertyUpdate(
         runtime,
@@ -3128,9 +3255,8 @@ CallResult<bool> JSObject::defineOwnComputedPrimitive(
     if (updateStatus->first == PropertyUpdateStatus::failed)
       return false;
 
-    // The property update is valid, but can the property remain an "indexed"
-    // property, or do we need to convert it to a named property?
-    // If the property flags didn't change, the property remains indexed.
+    // The property update is valid, but can the object hold the property with
+    // the new flags? It can if they didn't change.
     if (updateStatus->second == *indexedPropPresent) {
       // If the value doesn't change, we are done.
       if (updateStatus->first == PropertyUpdateStatus::done)
@@ -3144,6 +3270,23 @@ CallResult<bool> JSObject::defineOwnComputedPrimitive(
       if (*result)
         return true;
 
+      // A sparse array refuses what an assignment cannot do: a new value for an
+      // element that is not writable, and a new accessor. checkPropertyUpdate()
+      // has allowed it, so the element is configurable. This does not share the
+      // call below, because a dense array would then spill the new flags before
+      // setOwnIndexed().
+      if (selfHandle->getClass(runtime)->isSparseIndexed()) {
+        assert(
+            indexedPropPresent->configurable &&
+            "the update of an element that is not configurable must fail");
+        return putSparseElement(
+            selfHandle,
+            runtime,
+            *arrayIndex,
+            *indexedPropPresent,
+            valueOrAccessor);
+      }
+
       if (opFlags.getThrowOnError()) {
         // TODO: better error message.
         return runtime.raiseTypeError("cannot change read-only property value");
@@ -3152,43 +3295,29 @@ CallResult<bool> JSObject::defineOwnComputedPrimitive(
       return false;
     }
 
-    // OK, we need to convert an indexed property to a named one.
-
-    // Check whether to use the supplied value, or to reuse the old one, as we
-    // are simply reconfiguring it.
-    if (dpFlags.setValue || dpFlags.isAccessor()) {
-      lv.value = valueOrAccessor.get();
-    } else {
-      lv.value = *lv.curValueOrAccessor;
+    // The element of an array remains one, but only a sparse array can hold it
+    // with these flags.
+    if (vmisa<ArrayImpl>(selfHandle.get())) {
+      // `done` means that only the flags change. Otherwise valueOrAccessor is
+      // the new value, the new accessor, which checkPropertyUpdate() has merged
+      // with the current one, or undefined, if an accessor becomes a data
+      // element without a value.
+      return putSparseElement(
+          selfHandle,
+          runtime,
+          *arrayIndex,
+          updateStatus->second,
+          updateStatus->first == PropertyUpdateStatus::done
+              ? Handle<>(lv.curValueOrAccessor)
+              : valueOrAccessor);
     }
 
-    // Delete the existing indexed property. checkPropertyUpdate() has allowed
-    // the redefinition, so a sealed array must not refuse it as a deletion.
-    if (auto *arr = dyn_vmcast<ArrayImpl>(selfHandle.get())) {
-      ArrayImpl::clearElementIgnoringSeal(arr, runtime, *arrayIndex);
-    } else if (!deleteOwnIndexed(selfHandle, runtime, *arrayIndex)) {
-      if (opFlags.getThrowOnError()) {
-        // TODO: better error message.
-        return runtime.raiseTypeError("Cannot define property");
-      }
-      return false;
+    // The elements of other objects have the flags that their kind gives them.
+    if (opFlags.getThrowOnError()) {
+      // TODO: better error message.
+      return runtime.raiseTypeError("Cannot define property");
     }
-
-    // Add the new named property. Call addOwnPropertyImpl directly, since the
-    // property must be added.
-    LAZY_TO_IDENTIFIER(runtime, nameValHandle, lv.id);
-    if (LLVM_UNLIKELY(
-            addOwnPropertyImpl(
-                selfHandle,
-                runtime,
-                *lv.id,
-                updateStatus->second,
-                lv.value,
-                /* runtimeModule */ nullptr,
-                /* unit */ nullptr,
-                /* cacheEntry */ nullptr) == ExecutionStatus::EXCEPTION))
-      return ExecutionStatus::EXCEPTION;
-    return true;
+    return false;
   }
 
   /// Can we add new properties?
@@ -3201,69 +3330,58 @@ CallResult<bool> JSObject::defineOwnComputedPrimitive(
   }
 
   // This is a new property with an index-like name.
-  // Check whether we need to update array's ".length" property.
-  bool updateLength = false;
-  if (auto arrayHandle = Handle<JSArray>::dyn_vmcast(selfHandle)) {
-    if (LLVM_UNLIKELY(
-            *arrayIndex >= JSArray::getLength(*arrayHandle, runtime))) {
-      NamedPropertyDescriptor lengthDesc;
-      bool lengthPresent = getOwnNamedDescriptor(
-          arrayHandle,
-          runtime,
-          Predefined::getSymbolID(Predefined::length),
-          lengthDesc);
-      (void)lengthPresent;
-      assert(lengthPresent && ".length must be present in JSArray");
-
-      if (!lengthDesc.flags.writable) {
-        if (opFlags.getThrowOnError()) {
-          return runtime.raiseTypeError(
-              "Cannot assign to read-only 'length' property of array");
-        }
-        return false;
+  // The two stores that set result share the code after them, which keeps the
+  // code for the other paths short.
+  CallResult<bool> result{false};
+  auto arrayHandle = Handle<JSArray>::dyn_vmcast(selfHandle);
+  if (arrayHandle &&
+      LLVM_UNLIKELY(*arrayIndex >= JSArray::getLength(*arrayHandle, runtime))) {
+    // We need to update the array's ".length" property too.
+    if (LLVM_UNLIKELY(!isLengthWritable(arrayHandle, runtime))) {
+      if (opFlags.getThrowOnError()) {
+        return runtime.raiseTypeError(
+            "Cannot assign to read-only 'length' property of array");
       }
-
-      updateLength = true;
+      return false;
     }
-  }
-
-  bool newIsIndexed = canNewPropertyBeIndexed(dpFlags);
-  if (newIsIndexed) {
-    auto result = setOwnIndexed(
+    result = JSArray::putNewElementAndLength(
+        arrayHandle,
+        runtime,
+        *arrayIndex,
+        newElementFlags(dpFlags),
+        valueOrAccessor);
+  } else if (canNewPropertyBeIndexed(dpFlags)) {
+    result = setOwnIndexed(
         selfHandle,
         runtime,
         *arrayIndex,
         dpFlags.setValue ? valueOrAccessor : Runtime::getUndefinedValue());
-    if (LLVM_UNLIKELY(result == ExecutionStatus::EXCEPTION))
-      return ExecutionStatus::EXCEPTION;
-    if (!*result) {
-      if (opFlags.getThrowOnError()) {
-        // TODO: better error message.
-        return runtime.raiseTypeError("Cannot define property");
-      }
-      return false;
+  } else if (vmisa<ArrayImpl>(selfHandle.get())) {
+    // Only a sparse array can hold an element with these flags.
+    return putSparseElement(
+        selfHandle,
+        runtime,
+        *arrayIndex,
+        newElementFlags(dpFlags),
+        valueOrAccessor);
+  } else {
+    // We are adding a new named property with an index-like name.
+    // TODO(T125334872): properly handle the case when self is a TypedArray.
+    LAZY_TO_IDENTIFIER(runtime, nameValHandle, lv.id);
+    return addOwnProperty(
+        selfHandle, runtime, *lv.id, dpFlags, valueOrAccessor, opFlags);
+  }
+
+  if (LLVM_UNLIKELY(result == ExecutionStatus::EXCEPTION))
+    return ExecutionStatus::EXCEPTION;
+  if (!*result) {
+    if (opFlags.getThrowOnError()) {
+      // TODO: better error message.
+      return runtime.raiseTypeError("Cannot define property");
     }
+    return false;
   }
-
-  // If this is an array and we need to update ".length", do so.
-  if (updateLength) {
-    // This should always succeed since we are simply enlarging the length.
-    auto res = JSArray::setLength(
-        Handle<JSArray>::vmcast(selfHandle), runtime, *arrayIndex + 1, opFlags);
-    (void)res;
-    assert(
-        res != ExecutionStatus::EXCEPTION && *res &&
-        "JSArray::setLength() failed unexpectedly");
-  }
-
-  if (newIsIndexed)
-    return true;
-
-  // We are adding a new property with an index-like name.
-  // TODO(T125334872): properly handle the case when self is a TypedArray.
-  LAZY_TO_IDENTIFIER(runtime, nameValHandle, lv.id);
-  return addOwnProperty(
-      selfHandle, runtime, *lv.id, dpFlags, valueOrAccessor, opFlags);
+  return true;
 }
 
 CallResult<bool> JSObject::defineOwnComputed(
@@ -4170,6 +4288,10 @@ ExecutionStatus JSObject::addOwnPropertyImpl(
   assert(
       !(cacheEntry && cacheComputedAdd) &&
       "an add is cached by at most one cache");
+  assert(
+      !(vmisa<ArrayImpl>(selfHandle.get()) &&
+        runtime.getIdentifierTable().symbolToArrayIndex(name)) &&
+      "an element must not be a named property");
 
   struct : public Locals {
     PinnedValue<HiddenClass> startClazz;
@@ -4360,27 +4482,6 @@ CallResult<bool> JSObject::updateOwnProperty(
     runtime.incParentCacheEpoch();
 
   return true;
-}
-
-/// \return the attributes that \p dpFlags gives a value for: enumerable,
-/// writable and configurable are set if they are given.
-static inline PropertyFlags givenAttributes(DefinePropertyFlags dpFlags) {
-  PropertyFlags given{};
-  given.enumerable = dpFlags.setEnumerable;
-  given.writable = dpFlags.setWritable;
-  given.configurable = dpFlags.setConfigurable;
-  return given;
-}
-
-/// \return the values of the attributes that \p dpFlags gives. The attributes
-/// it does not give are clear.
-static inline PropertyFlags givenAttributeValues(DefinePropertyFlags dpFlags) {
-  PropertyFlags values{};
-  values.enumerable = dpFlags.enumerable;
-  values.writable = dpFlags.writable;
-  values.configurable = dpFlags.configurable;
-  values._flags &= givenAttributes(dpFlags)._flags;
-  return values;
 }
 
 CallResult<bool> JSObject::arraySetLength(
@@ -4988,8 +5089,20 @@ CallResult<PseudoHandle<>> getIndexedWithReceiver_RJS(
     Handle<JSObject> srcHandle,
     uint64_t index,
     Handle<> receiver) {
-  if (auto optRes = tryFastGetComputedMayAlloc(runtime, *srcHandle, index))
+  JSObject *src = *srcHandle;
+  if (auto *arr = dyn_vmcast<ArrayImpl>(src)) {
+    const SmallHermesValue elem = arr->getOwnDataElement64(runtime, index);
+    if (LLVM_LIKELY(!elem.isEmpty()))
+      return createPseudoHandle(elem.unboxToHV(runtime));
+    if (LLVM_LIKELY(index < 0xFFFF'FFFFu)) {
+      PinnedValue<> key = PinnedHermesValue::encodeTrustedNumberValue(index);
+      return JSObject::getIndexWithoutValue_RJS(
+          srcHandle, runtime, key, receiver);
+    }
+  } else if (
+      auto optRes = tryFastGetComputedNotArrayMayAlloc(runtime, src, index)) {
     return createPseudoHandle(*optRes);
+  }
 
   PinnedValue<> hvIndex = PinnedHermesValue::encodeTrustedNumberValue(index);
   // TODO: call a less general function?

@@ -11,27 +11,45 @@
 #include "hermes/Support/sh_tryfast_fp_cvt.h"
 #include "hermes/VM/IterationKind.h"
 #include "hermes/VM/JSObject.h"
+#include "hermes/VM/SparseArrayStorage.h"
 
 namespace hermes {
 namespace vm {
 
 /// A common implementation of "Array-like" objects.
+///
+/// The elements are in one of two representations:
+/// * Dense: a range of consecutive indices, which may have holes, in a
+///   StorageType. Every element is a data element with all attributes set,
+///   except those that sealing or freezing the array clears. An array starts
+///   dense.
+/// * Sparse: a hash map from an index to a value with its own attributes, in a
+///   SparseArrayStorage. The class of the array says that it is sparse, for
+///   code outside this class (\c ClassFlags::sparseIndexed). The dense range of
+///   a sparse array is empty, so code that tests an index against the range
+///   before it reads the storage needs no other test.
+/// An array becomes sparse, and stays sparse, when it must store an element
+/// that a dense one cannot hold: one whose index is too far away from the
+/// storage range, or one with other attributes. So an element is never a named
+/// property, and the class of an array never has index-like properties.
 class ArrayImpl : public JSObject {
   using Super = JSObject;
 
  public:
   using size_type = uint32_t;
   /// StorageType is the underlying storage that JSArray uses to put the values
-  /// into.
+  /// into, when it is dense.
   using StorageType = ArrayStorageSmall;
 
  private:
-  /// The first index contained in the storage.
+  /// The first index contained in the storage. 0 if the array is sparse.
   uint32_t beginIndex_{0};
-  /// Number of elements in the storage starting from \p beginIndex_.
+  /// Number of elements in the storage starting from \p beginIndex_. 0 if the
+  /// array is sparse.
   uint32_t elemCount_{0};
-  /// The indexed storage for this array.
-  GCPointer<StorageType> indexedStorage_;
+  /// The indexed storage for this array: a StorageType, which may be null, if
+  /// the array is dense, or a SparseArrayStorage if it is sparse.
+  GCPointer<GCCell> indexedStorage_;
 
   friend void ArrayImplBuildMeta(const GCCell *cell, Metadata::Builder &mb);
   /// The x86-64 JIT emits an inline fast array element store that reads the
@@ -52,6 +70,7 @@ class ArrayImpl : public JSObject {
 
   /// Resize the internal storage. The ".length" property is not affected. It
   /// does \b NOT check for read-only properties.
+  /// \pre the array is dense.
   static ExecutionStatus setStorageEndIndex(
       Handle<ArrayImpl> selfHandle,
       Runtime &runtime,
@@ -60,6 +79,7 @@ class ArrayImpl : public JSObject {
   /// Set the size of the storage to be \p newLength which must >= the current
   /// size. The ".length" property is not affected. It does \b NOT check for
   /// read-only properties.
+  /// \pre the array is dense.
   static ExecutionStatus increaseStorageEndIndex(
       Handle<ArrayImpl> selfHandle,
       Runtime &runtime,
@@ -115,21 +135,38 @@ class ArrayImpl : public JSObject {
         index - self->beginIndex_, value, runtime.getHeap());
   }
 
-  /// Set the element at index \p index to empty. This does not affect the
-  /// storage size or array length.
-  /// \return true if the operation succeeded (which is always in this class).
-  static bool deleteElementAt(
-      Handle<ArrayImpl> selfHandle,
-      Runtime &runtime,
-      size_type index) {
-    return _deleteOwnIndexedImpl(selfHandle, runtime, index);
-  }
+  /// Convert the elements to the sparse representation, with room for
+  /// \p extra more entries.
+  /// If this fails, it throws a RangeError and the array stays as it was.
+  /// \pre the array is dense.
+  static ExecutionStatus
+  convertToSparse(Handle<ArrayImpl> self, Runtime &runtime, uint32_t extra);
 
-  /// Set the element at index \p index to empty even if the array is sealed.
-  /// This is for redefining a sealed element as a named property, which is
-  /// valid although deleting it is not.
-  static void
-  clearElementIgnoringSeal(ArrayImpl *self, Runtime &runtime, uint32_t index);
+  /// Convert to sparse if dense, then insert or update the entry for
+  /// \p index with \p flags and \p value, setting mayHaveAccessor first if
+  /// \p flags.accessor. Does not consult writable: the caller validated.
+  /// If this fails, it throws a RangeError and changes nothing that JS can
+  /// observe.
+  /// \param value the value, or the PropertyAccessor if \p flags.accessor.
+  static ExecutionStatus putOwnIndexedEntry(
+      Handle<ArrayImpl> self,
+      Runtime &runtime,
+      uint32_t index,
+      PropertyFlags flags,
+      Handle<> value);
+
+  /// \return true if the array is in the sparse representation.
+  bool isSparse(PointerBase &base) const {
+    auto *storage = indexedStorage_.get(base);
+    const bool res = storage && vmisa<SparseArrayStorage>(storage);
+    assert(
+        res == getClass(base)->isSparseIndexed() &&
+        "the class and the storage must agree");
+    assert(
+        (!res || (beginIndex_ == 0 && elemCount_ == 0)) &&
+        "the dense range of a sparse array must be empty");
+    return res;
+  }
 
   /// \return the first index of the array.
   size_type getBeginIndex() const {
@@ -166,20 +203,84 @@ class ArrayImpl : public JSObject {
                               : SmallHermesValue::encodeEmptyValue();
   }
 
-  /// Get a pointer to the indexed storage for this array. The returned value
-  /// may be null if there is no indexed storage.
-  StorageType *getIndexedStorageNullable(PointerBase &base) const {
-    return indexedStorage_.get(base);
-  }
-  /// Get a pointer to the indexed storage for this array. The indexed storage
-  /// must not be null.
-  StorageType *getIndexedStorageUnsafe(PointerBase &base) const {
-    return indexedStorage_.getNonNull(base);
+  /// \return the value of the own data element at \p index in either
+  ///   representation, or \c empty if there is none or if it is an accessor.
+  ///   This does not allocate.
+  SmallHermesValue getOwnDataElement(PointerBase &base, uint32_t index) const {
+    if (uint32_t rel = index - beginIndex_; LLVM_LIKELY(rel < elemCount_))
+      return getIndexedStorageUnsafe(base)->at(rel);
+    if (LLVM_UNLIKELY(isSparseByClass(base)))
+      return getSparseStorageUnsafe(base)->getData(index);
+    return SmallHermesValue::encodeEmptyValue();
   }
 
-  /// Set the indexed storage of this array to be \p p. The pointer is allowed
-  /// to be null.
-  void setIndexedStorage(PointerBase &base, StorageType *p, GC &gc) {
+  /// Like \c getOwnDataElement(), for a number that may be too large for an
+  /// array index. There is no element then.
+  SmallHermesValue getOwnDataElement64(PointerBase &base, uint64_t index)
+      const {
+    // With 64 bits, no number that is too large gets into the range.
+    if (uint64_t rel = index - beginIndex_; LLVM_LIKELY(rel < elemCount_))
+      return getIndexedStorageUnsafe(base)->at(rel);
+    if (LLVM_UNLIKELY(isSparseByClass(base)) && index < 0xFFFF'FFFFu)
+      return getSparseStorageUnsafe(base)->getData(index);
+    return SmallHermesValue::encodeEmptyValue();
+  }
+
+  /// Add an element with the default attributes to the sparse array \p self.
+  /// The length does not change. If this fails, it throws a RangeError and
+  /// changes nothing.
+  /// \pre there is no element at \p index.
+  static ExecutionStatus addSparseElement(
+      Handle<ArrayImpl> self,
+      Runtime &runtime,
+      uint32_t index,
+      Handle<> value) {
+    return insertSparseEntry(
+        self, runtime, index, SparseEntryFlags::defaults(), value);
+  }
+
+  /// Read an element that the inline path for a dense array has not found. This
+  /// takes the index as a number, so a data element of a sparse array takes one
+  /// lookup and no conversion.
+  /// \pre \p selfHandle is an ArrayImpl, and \c at() is empty for \p index,
+  ///   which is an array index.
+  /// \param key the index as a number value.
+  static CallResult<PseudoHandle<>> getNonDenseElement_RJS(
+      Handle<JSObject> selfHandle,
+      Runtime &runtime,
+      uint32_t index,
+      Handle<> key,
+      Handle<> receiver) {
+    auto *self = vmcast<ArrayImpl>(*selfHandle);
+    assert(
+        self->at(runtime, index).isEmpty() && "the element must not be dense");
+    if (LLVM_UNLIKELY(self->isSparseByClass(runtime)))
+      return getSparseElement_RJS(selfHandle, runtime, index, key, receiver);
+    return getIndexWithoutValue_RJS(selfHandle, runtime, key, receiver);
+  }
+
+  /// Get a pointer to the indexed storage for this array, which must be dense.
+  /// The returned value may be null if there is no indexed storage.
+  StorageType *getIndexedStorageNullable(PointerBase &base) const {
+    assert(!isSparse(base) && "the array must be dense");
+    return vmcast_or_null<StorageType>(indexedStorage_.get(base));
+  }
+  /// Get a pointer to the indexed storage for this array, which must be dense.
+  /// The indexed storage must not be null.
+  StorageType *getIndexedStorageUnsafe(PointerBase &base) const {
+    assert(!isSparse(base) && "the array must be dense");
+    return vmcast<StorageType>(indexedStorage_.getNonNull(base));
+  }
+  /// Get a pointer to the storage of this array, which must be sparse.
+  SparseArrayStorage *getSparseStorageUnsafe(PointerBase &base) const {
+    assert(isSparse(base) && "the array must be sparse");
+    return vmcast<SparseArrayStorage>(indexedStorage_.getNonNull(base));
+  }
+
+  /// Set the indexed storage of this array to be \p p: a StorageType, which is
+  /// allowed to be null, if the array is dense, or a SparseArrayStorage if it
+  /// is sparse.
+  void setIndexedStorage(PointerBase &base, GCCell *p, GC &gc) {
     indexedStorage_.set(base, p, gc);
   }
 
@@ -203,6 +304,7 @@ class ArrayImpl : public JSObject {
       NeedsBarriers needsBarriers)
       : JSObject(runtime, parent, clazz, needsBarriers) {
     assert(hasIndexedStorage(runtime) && "must have indexed storage");
+    assert(!clazz->isSparseIndexed() && "an array must start dense");
     assert(
         hasFastIndexProperties(runtime) && "must have fast index properties");
   }
@@ -231,14 +333,18 @@ class ArrayImpl : public JSObject {
       Runtime &runtime,
       uint32_t index);
 
-  /// \return the range of indexes (end-exclusive) in the array.
+  /// \return the range of indexes (end-exclusive) of the dense storage. For a
+  ///   sparse array with elements, this is the range of all indexes, see
+  ///   \c ObjectVTable::getOwnIndexedRange.
   static std::pair<uint32_t, uint32_t> _getOwnIndexedRangeImpl(
       JSObject *selfObj,
       PointerBase &runtime);
 
   /// Obtain an element from the "indexed storage" of this object. The storage
   /// itself is implementation dependent.
-  /// \return the value of the element or "empty" if there is no such element.
+  /// \return the value of the element, or "empty" if there is no such element
+  ///   or if it is an accessor, which only a sparse array can have (see
+  ///   \c ObjectVTable::getOwnIndexed).
   static HermesValue _getOwnIndexedImpl(
       PseudoHandle<JSObject> self,
       Runtime &runtime,
@@ -284,6 +390,91 @@ class ArrayImpl : public JSObject {
   const SmallHermesValue unsafeAt(Runtime &runtime, size_type index) const {
     return getIndexedStorageUnsafe(runtime)->at(index - beginIndex_);
   }
+
+  /// \return the same as \c isSparse, from the class. That takes a single test,
+  ///   and it does not read the storage, so this is for the paths on which a
+  ///   dense array pays for the test.
+  bool isSparseByClass(PointerBase &base) const {
+    const bool res = getClass(base)->isSparseIndexed();
+    assert(res == isSparse(base) && "the class and the storage must agree");
+    return res;
+  }
+
+  /// Make every allocation that can fail for storing a new element \p index
+  /// with \p flags, without changing anything that JS can observe. The storage
+  /// range of a dense array then includes \p index, which is a hole. A sparse
+  /// array has room for the element, and its class has mayHaveAccessor if
+  /// \p flags.accessor.
+  /// If this fails, it throws a RangeError, and every element stays as it was.
+  /// \return true on success. False if the array is dense but the element needs
+  ///   the sparse representation, because of its attributes or because its
+  ///   index is too far above the storage; then nothing has changed.
+  /// \pre there is no element \p index, and if the array is dense, the storage
+  ///   does not begin above \p index.
+  static CallResult<bool> reserveIndex(
+      Handle<ArrayImpl> selfHandle,
+      Runtime &runtime,
+      uint32_t index,
+      PropertyFlags flags);
+
+  /// Delete the elements of the sparse array \p self with an index that is at
+  /// least \p newLength, from the last one down, until one that is not
+  /// configurable.
+  /// \pre every element is below \p currentLength, which is greater than
+  ///   \p newLength.
+  /// \return \p newLength, or 1 + the index of the element that is not
+  ///   configurable.
+  static uint32_t truncateSparse(
+      Handle<ArrayImpl> self,
+      Runtime &runtime,
+      uint32_t newLength,
+      uint32_t currentLength);
+
+ private:
+  /// The storage of a dense array grows to take an index at most this far from
+  /// its range. One further away is likely a misuse of the array (as an object,
+  /// for example), and would need a very large allocation.
+  static constexpr uint32_t kShiftLimit = 1 << 20;
+
+  /// The part of \c _setOwnIndexedImpl for a sparse array, which must not be
+  /// frozen.
+  LLVM_ATTRIBUTE_NOINLINE static CallResult<bool> setOwnIndexedSparse(
+      Handle<ArrayImpl> self,
+      Runtime &runtime,
+      uint32_t index,
+      Handle<> value);
+
+  /// Set the mayHaveAccessor flag of the class of \p self, if it is not set.
+  /// This must be done before an accessor is stored as an element, because
+  /// generic code trusts the flag to tell it that every property holds a value.
+  /// The flag is pessimistic, so it does no harm if the store then fails.
+  static void ensureMayHaveAccessor(Handle<ArrayImpl> self, Runtime &runtime);
+
+  /// Make room for an element at \p index in the storage of the sparse array
+  /// \p self, growing it if needed. This is out of line to keep it out of the
+  /// way of the code for a dense array.
+  /// If this fails, it throws a RangeError and changes nothing.
+  LLVM_ATTRIBUTE_NOINLINE static ExecutionStatus
+  reserveSparseEntry(Handle<ArrayImpl> self, Runtime &runtime, uint32_t index);
+
+  /// The part of \c getNonDenseElement_RJS for a sparse array.
+  static CallResult<PseudoHandle<>> getSparseElement_RJS(
+      Handle<JSObject> selfHandle,
+      Runtime &runtime,
+      uint32_t index,
+      Handle<> key,
+      Handle<> receiver);
+
+  /// Add an element at \p index to the storage of the sparse array \p self,
+  /// growing it if needed.
+  /// If this fails, it throws a RangeError and changes nothing.
+  /// \pre there is no element at \p index.
+  static ExecutionStatus insertSparseEntry(
+      Handle<ArrayImpl> self,
+      Runtime &runtime,
+      uint32_t index,
+      SparseEntryFlags flags,
+      Handle<> value);
 };
 
 class Arguments final : public ArrayImpl {
@@ -420,8 +611,8 @@ class JSArray final : public ArrayImpl {
 
   /// A convenience method for setting the \c .length property of the array.
   /// It performs the necessary checks and updates the property. It could fail
-  /// if the property is not writable or if there are read-only index-like
-  /// properties which cannot be deleted (see the spec for details).
+  /// if the property is not writable or if there are elements which are not
+  /// configurable and so cannot be deleted (see the spec for details).
   static CallResult<bool> setLengthProperty(
       Handle<JSArray> selfHandle,
       Runtime &runtime,
@@ -508,6 +699,32 @@ class JSArray final : public ArrayImpl {
       Handle<JSArray> selfHandle,
       Runtime &runtime,
       uint32_t newLength,
+      PropOpFlags opFlags);
+
+  /// Add the element \p index, at or above the length, with \p flags and
+  /// \p value, and set the length to \p index + 1. This makes a dense array
+  /// sparse if its storage cannot hold the element.
+  /// If this fails, it throws a RangeError and changes nothing that JS can
+  /// observe.
+  /// \param value the value, or the PropertyAccessor if \p flags.accessor.
+  /// \return true, or an exception.
+  /// \pre the array is extensible, its length is writable, and \p index is an
+  ///   array index that is not below the length.
+  static CallResult<bool> putNewElementAndLength(
+      Handle<JSArray> self,
+      Runtime &runtime,
+      uint32_t index,
+      PropertyFlags flags,
+      Handle<> value);
+
+  /// The part of \c setLength for a \p newLength that is less than
+  /// \p currentLength, the current length. It is out of line so that setting
+  /// any other length does not save the registers that this needs.
+  LLVM_ATTRIBUTE_NOINLINE static CallResult<bool> shrink(
+      Handle<JSArray> selfHandle,
+      Runtime &runtime,
+      uint32_t newLength,
+      uint32_t currentLength,
       PropOpFlags opFlags);
 };
 

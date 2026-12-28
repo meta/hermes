@@ -76,10 +76,8 @@ tryGetFastArrayElement(Runtime &runtime, JSObject *O, uint64_t k) {
   if (LLVM_UNLIKELY(!arr))
     return HermesValue::encodeEmptyValue();
   assert(k < UINT32_MAX && "k must be below the length of a JSArray");
-  // An empty slot (a hole) unboxes to empty. If the element is a named
-  // property, because it is an accessor, has other attributes or is far from
-  // the others, it has no slot or an empty one, so no test for fast index
-  // properties is needed.
+  // An empty slot (a hole) unboxes to empty. at() returns empty for a sparse
+  // array too, whose elements can be accessors, so no test for one is needed.
   return arr->at(runtime, static_cast<uint32_t>(k)).unboxToHV(runtime);
 }
 
@@ -437,22 +435,27 @@ static constexpr void setArrayFastPathClassFlags(ClassFlags &res) {
   res.parentChangeCounter = 0;
   res.singleOwner = 0;
   res.watchedByRuntime = 0;
+  res.sparseIndexed = 0;
   res.unusedPadding = 0;
 }
 
 /// Check that the prototype chain of arrays starting at Array.prototype does
-/// not contain any index-like properties. If it does not, update the epoch in
-/// the runtime so that calling this function can be skipped when the epoch
-/// matches. This is deliberately defined out-of-line because it is a slow path
-/// and we don't want it to affect inlining of arrayFastPathCheck.
-/// \return true if the prototype chain does not contain any index-like
-/// properties, false otherwise.
+/// not contain any index-like properties, and that Array.prototype is not in
+/// sparse mode. If so, update the epoch in the runtime so that calling this
+/// function can be skipped when the epoch matches. This is deliberately defined
+/// out-of-line because it is a slow path and we don't want it to affect
+/// inlining of arrayFastPathCheck.
+/// \return true if the check passed, false otherwise.
 static bool checkAndCacheProtoForFastPath(Runtime &runtime) {
   Handle<JSObject> arrParent = runtime.arrayPrototype;
   JSObject::setCachedUsingEpoch(arrParent, runtime);
 
-  // If the parent has any index-like properties, bail.
-  if (LLVM_UNLIKELY(arrParent->getClass(runtime)->getHasIndexLikeProperties()))
+  // If the parent has any index-like properties, bail. Also bail if it is
+  // sparse: its getElemCount() is 0 even when it has elements, so the test in
+  // our caller does not see them.
+  if (LLVM_UNLIKELY(
+          arrParent->getClass(runtime)->getHasIndexLikeProperties() ||
+          arrParent->getClass(runtime)->isSparseIndexed()))
     return false;
 
   struct : public Locals {
@@ -940,18 +943,76 @@ CallResult<HermesValue> arrayPrototypeAt(void *, Runtime &runtime) {
   return propRes->getHermesValue();
 }
 
+/// The part of Array.prototype.concat that copies the element \p k of the
+/// spreadable object \p obj to the element \p n of \p A for any kind of object,
+/// if the property exists. It is out of line to keep the loop over the dense
+/// elements small.
+/// \param isOwnElement true if \c getOwnDataElement() has found the element.
+LLVM_ATTRIBUTE_NOINLINE
+static ExecutionStatus concatGenericElement(
+    Runtime &runtime,
+    Handle<JSArray> A,
+    uint64_t n,
+    Handle<JSObject> obj,
+    uint64_t k,
+    bool isOwnElement) {
+  struct : Locals {
+    PinnedValue<> k;
+    PinnedValue<> n;
+    PinnedValue<> value;
+    PinnedValue<JSObject> propObj;
+    PinnedValue<SymbolID> tmpPropNameStorage;
+  } lv;
+  LocalsRAII lraii{runtime, &lv};
+
+  // An array has no other property with an index, so the search for a hole
+  // starts with its prototype. An element of a sparse array that has not been
+  // found can be an accessor.
+  const auto *arr = dyn_vmcast<JSArray>(*obj);
+  lv.propObj = arr && !isOwnElement && !arr->isSparse(runtime)
+      ? obj->getParent(runtime)
+      : *obj;
+  if (!*lv.propObj)
+    return ExecutionStatus::RETURNED;
+
+  // We have to use getComputedPrimitiveDescriptor because the property
+  // may exist anywhere in the prototype chain.
+  ComputedPropertyDescWithSymStorage desc{lv.tmpPropNameStorage};
+  lv.k = HermesValue::encodeTrustedNumberValue(k);
+  if (LLVM_UNLIKELY(
+          JSObject::getComputedPrimitiveDescriptor(
+              Handle<JSObject>(lv.propObj), runtime, lv.k, lv.propObj, desc) ==
+          ExecutionStatus::EXCEPTION))
+    return ExecutionStatus::EXCEPTION;
+  if (!*lv.propObj)
+    return ExecutionStatus::RETURNED;
+  CallResult<PseudoHandle<>> propRes = JSObject::getComputedPropertyValue_RJS(
+      obj, runtime, lv.propObj, desc.get(), lv.k);
+  if (LLVM_UNLIKELY(propRes == ExecutionStatus::EXCEPTION))
+    return ExecutionStatus::EXCEPTION;
+  // A Proxy may not have it.
+  if ((*propRes)->isEmpty())
+    return ExecutionStatus::RETURNED;
+  lv.value = std::move(*propRes);
+  lv.n = HermesValue::encodeTrustedNumberValue(n);
+  return JSArray::defineOwnComputedPrimitive(
+             A,
+             runtime,
+             lv.n,
+             DefinePropertyFlags::getDefaultNewPropertyFlags(),
+             lv.value)
+      .getStatus();
+}
+
 CallResult<HermesValue> arrayPrototypeConcat(void *, Runtime &runtime) {
   NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
   struct : Locals {
     PinnedValue<JSObject> O;
     PinnedValue<JSArray> A;
-    PinnedValue<> k;
     PinnedValue<> n;
     PinnedValue<SymbolID> sym;
     PinnedValue<> tmp;
     PinnedValue<JSObject> obj;
-    PinnedValue<JSObject> prop;
-    PinnedValue<SymbolID> tmpPropNameStorage;
   } lv;
   LocalsRAII lraii{runtime, &lv};
 
@@ -995,7 +1056,6 @@ CallResult<HermesValue> arrayPrototypeConcat(void *, Runtime &runtime) {
 
   // Index to insert into A.
   uint64_t n = 0;
-  ComputedPropertyDescWithSymStorage desc{lv.tmpPropNameStorage};
 
   // Loop first through the "this" value and then through the arguments.
   // If i == -1, use the "this" value, else use the ith argument.
@@ -1009,11 +1069,15 @@ CallResult<HermesValue> arrayPrototypeConcat(void *, Runtime &runtime) {
       // 7.d. If spreadable is true, then
       lv.obj.castAndSetHermesValue<JSObject>(*lv.tmp);
       bool isArray = vmisa<JSArray>(*lv.obj);
+      // A sparse array stays one. One that becomes sparse during the loop takes
+      // the slow path below.
+      bool isSparse = false;
       uint64_t len;
       if (LLVM_LIKELY(isArray)) {
         auto *arr = vmcast<JSArray>(*lv.obj);
         // Fast path: E is an array.
         len = JSArray::getLength(arr, runtime);
+        isSparse = arr->isSparse(runtime);
       } else {
         CallResult<PseudoHandle<>> propRes = JSObject::getNamed_RJS(
             lv.obj, runtime, Predefined::getSymbolID(Predefined::length));
@@ -1052,7 +1116,9 @@ CallResult<HermesValue> arrayPrototypeConcat(void *, Runtime &runtime) {
       // 5.c.iv. Repeat, while k < len
       for (uint64_t k = 0; k < len; ++k, ++n) {
         SmallHermesValue subElement = LLVM_LIKELY(isArray)
-            ? vmcast<JSArray>(*lv.obj)->at(runtime, k)
+            ? LLVM_UNLIKELY(isSparse)
+                ? vmcast<JSArray>(*lv.obj)->getOwnDataElement(runtime, k)
+                : vmcast<JSArray>(*lv.obj)->at(runtime, k)
             : SmallHermesValue::encodeEmptyValue();
         if (LLVM_LIKELY(!subElement.isEmpty()) &&
             LLVM_LIKELY(n < lv.A->getEndIndex())) {
@@ -1062,30 +1128,11 @@ CallResult<HermesValue> arrayPrototypeConcat(void *, Runtime &runtime) {
               lv.A.get(), runtime, static_cast<uint32_t>(n), subElement);
         } else {
           // Slow path fallback if there's an empty slot in arr.
-          // We have to use getComputedPrimitiveDescriptor because the property
-          // may exist anywhere in the prototype chain.
-          lv.k = HermesValue::encodeTrustedNumberValue(k);
-          JSObject::getComputedPrimitiveDescriptor(
-              lv.obj, runtime, lv.k, lv.prop, desc);
-          CallResult<PseudoHandle<>> propRes =
-              JSObject::getComputedPropertyValue_RJS(
-                  lv.obj, runtime, lv.prop, desc.get(), lv.k);
-          if (LLVM_UNLIKELY(propRes == ExecutionStatus::EXCEPTION)) {
+          if (LLVM_UNLIKELY(
+                  concatGenericElement(
+                      runtime, lv.A, n, lv.obj, k, !subElement.isEmpty()) ==
+                  ExecutionStatus::EXCEPTION))
             return ExecutionStatus::EXCEPTION;
-          }
-          if (LLVM_LIKELY(!(*propRes)->isEmpty())) {
-            lv.tmp = std::move(*propRes);
-            lv.n = HermesValue::encodeTrustedNumberValue(n);
-            if (LLVM_UNLIKELY(
-                    JSArray::defineOwnComputedPrimitive(
-                        lv.A,
-                        runtime,
-                        lv.n,
-                        DefinePropertyFlags::getDefaultNewPropertyFlags(),
-                        lv.tmp) == ExecutionStatus::EXCEPTION)) {
-              return ExecutionStatus::EXCEPTION;
-            }
-          }
         }
       }
     } else {
@@ -4894,7 +4941,7 @@ CallResult<HermesValue> arrayPrototypeToReversed(void *, Runtime &runtime) {
       [&runtime, &jsArr, &lv](uint32_t from) -> CallResult<SmallHermesValue> {
     // 5c. Let fromValue be ? Get(O, from).
     if (LLVM_LIKELY(jsArr)) {
-      auto elm = jsArr->at(runtime, from);
+      auto elm = jsArr->getOwnDataElement(runtime, from);
       // If the element is not empty, we can return it directly here.
       // Otherwise, we must proceed to the slow path.
       if (!elm.isEmpty())
@@ -4902,11 +4949,8 @@ CallResult<HermesValue> arrayPrototypeToReversed(void *, Runtime &runtime) {
     }
 
     // Slow path
-    // It is OK to have a PinnedValue here, because we are only storing a number
-    // in it.
-    PinnedValue<> fromV = HermesValue::encodeTrustedNumberValue(from);
     CallResult<PseudoHandle<>> propRes =
-        JSObject::getComputed_RJS(lv.O, runtime, fromV);
+        getIndexed_RJS(runtime, lv.O, uint64_t{from});
     if (LLVM_UNLIKELY(propRes == ExecutionStatus::EXCEPTION)) {
       return ExecutionStatus::EXCEPTION;
     }

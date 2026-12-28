@@ -2174,7 +2174,7 @@ tailCall:
           if (vmisa<ArrayImpl>(O2REG(GetByVal)) && index < 0xFFFF'FFFFu) {
             CAPTURE_IP_ASSIGN(
                 ExecutionStatus res,
-                caseGetByValAbsent(runtime, frameRegs, ip));
+                caseGetByValNonDense(runtime, frameRegs, ip, index));
             if (LLVM_UNLIKELY(res == ExecutionStatus::EXCEPTION))
               goto exception;
             ip = NEXTINST(GetByVal);

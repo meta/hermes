@@ -646,11 +646,11 @@ CallResult<HermesValue> hermesBuiltinArraySpread(void *, Runtime &runtime) {
           // Fast path: look up the property in indexed storage.
           lv.nextValue = arr->at(runtime, i).unboxToHV(runtime);
           if (LLVM_UNLIKELY(lv.nextValue->isEmpty())) {
-            // Slow path, just run the full getComputed_RJS path.
-            // Runs when there is a hole, accessor, non-regular property, etc.
+            // Slow path for a hole or a sparse array.
             lv.idxHandle = HermesValue::encodeTrustedNumberValue(i);
             CallResult<PseudoHandle<>> valueRes =
-                JSObject::getComputed_RJS(arr, runtime, lv.idxHandle);
+                ArrayImpl::getNonDenseElement_RJS(
+                    arr, runtime, i, lv.idxHandle, arr);
             if (LLVM_UNLIKELY(valueRes == ExecutionStatus::EXCEPTION)) {
               return ExecutionStatus::EXCEPTION;
             }

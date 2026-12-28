@@ -374,11 +374,11 @@ struct RuntimeOffsets {
   /// Offset of the 32-bit ClassFlags word in a HiddenClass.
   static constexpr uint32_t hiddenClassFlags = offsetof(HiddenClass, flags_);
 
-  /// Bit mask, within a HiddenClass's 32-bit ClassFlags word, of the three
+  /// Bit mask, within a HiddenClass's 32-bit ClassFlags word, of the four
   /// class flags the inline fast array store depends on, and the value that
   /// word must have under that mask: indexedStorage set,
-  /// hasIndexLikeProperties clear and frozen clear. The first two together
-  /// are JSObject::hasFastIndexProperties().
+  /// hasIndexLikeProperties, sparseIndexed and frozen clear. The first three
+  /// together are JSObject::hasFastIndexProperties().
   ///
   /// Both are derived from the bitfield declaration rather than hardcoded, so
   /// reordering ClassFlags cannot silently change the emitted immediates.
@@ -388,13 +388,14 @@ struct RuntimeOffsets {
   /// assert at the emission site.
   ///
   /// frozen has to be tested even though the indexed properties are fast:
-  /// Object.freeze() changes neither indexedStorage nor
-  /// hasIndexLikeProperties, and ArrayImpl::_setExistingOwnIndexedImpl()
-  /// refuses the write when the class is frozen.
+  /// Object.freeze() changes none of the other three, and
+  /// ArrayImpl::_setExistingOwnIndexedImpl() refuses the write when the class
+  /// is frozen.
   static uint32_t classFlagsFastArrayMask() {
     ClassFlags f;
     f.indexedStorage = 1;
     f.hasIndexLikeProperties = 1;
+    f.sparseIndexed = 1;
     f.frozen = 1;
     return f._flags;
   }

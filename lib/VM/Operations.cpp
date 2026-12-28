@@ -4092,22 +4092,22 @@ extern "C" SHLegacyValue _sh_ljs_iterator_next_rjs(
           *iteratorOrIdx = HermesValue::encodeUndefinedValue();
           return HermesValue::encodeUndefinedValue();
         }
-        // Fast path: look up the property in indexed storage.
+        // Fast path: look up the property in the dense storage.
         // Runs when there is no hole and a regular non-accessor property exists
         // at the current index, because those are the only properties stored
-        // in indexed storage.
-        // If there is another kind of property we have to call getComputed_RJS.
-        // No need to check the fastIndexProperties flag because the indexed
-        // storage would be deleted and at() would return empty in that case.
+        // in the dense storage.
+        // Another kind of property takes ArrayImpl::getNonDenseElement_RJS.
+        // No need to check for a sparse array, which can have such properties,
+        // because its dense range is empty, so at() returns empty for it.
         SmallHermesValue value = arr->at(runtime, i);
         if (LLVM_LIKELY(!value.isEmpty())) {
           *iteratorOrIdx = HermesValue::encodeTrustedNumberValue(i + 1);
           return value.unboxToHV(runtime);
         }
       }
-      // Slow path, just run the full getComputedPropertyValue_RJS path.
-      CallResult<PseudoHandle<>> valueRes =
-          JSObject::getComputed_RJS(arr, runtime, iteratorOrIdxHandle);
+      // Slow path for a hole or a sparse array.
+      CallResult<PseudoHandle<>> valueRes = ArrayImpl::getNonDenseElement_RJS(
+          arr, runtime, i, iteratorOrIdxHandle, arr);
       if (LLVM_UNLIKELY(valueRes == ExecutionStatus::EXCEPTION))
         return ExecutionStatus::EXCEPTION;
       *iteratorOrIdx = HermesValue::encodeTrustedNumberValue(i + 1);

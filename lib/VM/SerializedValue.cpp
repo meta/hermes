@@ -1978,7 +1978,8 @@ CallResult<PseudoHandle<ArrayStorage>> prepareTransferListForSerialization(
 
   // 2. For each transferable of transferList:
   for (JSArray::size_type i = 0, e = transferListLen; i < e; i++) {
-    auto transferableHv = transferList->at(runtime, i).unboxToHV(runtime);
+    auto transferableHv =
+        transferList->getOwnDataElement(runtime, i).unboxToHV(runtime);
     auto *transferableArrayBuffer = dyn_vmcast<JSArrayBuffer>(transferableHv);
     // 1.If transferable has neither an [[ArrayBufferData]] internal slot nor a
     //   [[Detached]] internal slot, then throw a "DataCloneError" DOMException.

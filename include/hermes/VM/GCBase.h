@@ -1461,6 +1461,8 @@ class GCBase {
   static T *constructCell(void *ptr, uint32_t size, Args &&...args) {
     auto *cell = new (ptr) T(std::forward<Args>(args)...);
     constexpr auto kind = T::getCellKind();
+    static_assert(
+        !isPlaceholderCellKind(kind), "a cell may not have a placeholder kind");
     cell->setKindAndSize({kind, size});
     return cell;
   }

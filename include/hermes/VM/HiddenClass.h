@@ -20,6 +20,7 @@
 #include <functional>
 #include <memory>
 #include "llvh/ADT/ArrayRef.h"
+#include "llvh/Support/MathExtras.h"
 
 namespace hermes {
 namespace vm {
@@ -54,7 +55,8 @@ struct ClassFlags {
       /// defined using defineOwnProperty. Array accesses will have to check the
       /// named properties first. The absence of this flag is important as it
       /// indicates that named properties whose name is an integer index don't
-      /// need to be searched for - they don't exist.
+      /// need to be searched for - they don't exist. Never set for an
+      /// ArrayImpl, which holds every element in its indexed storage.
       uint32_t hasIndexLikeProperties : 1;
 
       /// There may be a accessor property somewhere in the entire chain of
@@ -68,9 +70,6 @@ struct ClassFlags {
       /// for a typed object, which means it doesn't have any transitions and
       /// the property map must never be null.
       uint32_t typed : 1;
-
-      /// New properties cannot be added.
-      uint32_t noExtend : 1;
 
       /// \c Object.seal() has been invoked on this object, marking all
       /// properties as non-configurable. When \c Sealed is set, \c NoExtend is
@@ -91,6 +90,17 @@ struct ClassFlags {
       /// lazily in cases like preventExtensions. If JSObject::isFrozen() is
       /// called and returns true, this flag will be set by that call.
       uint32_t frozen : 1;
+
+      /// The object is an ArrayImpl in sparse mode; set by
+      /// ArrayImpl::convertToSparse, never cleared.
+      /// This flag, sealed and frozen must be adjacent and in the same byte.
+      /// Shrinking a dense array tests the three together. As a run of bits,
+      /// the mask is a logical immediate on AArch64. In one byte, it is a
+      /// single test of memory on x86-64, as for one flag.
+      uint32_t sparseIndexed : 1;
+
+      /// New properties cannot be added.
+      uint32_t noExtend : 1;
 
       /// This flag indicates this is a special object whose properties are
       /// managed by C++ code, and not via the standard property storage
@@ -137,7 +147,7 @@ struct ClassFlags {
       uint32_t watchedByRuntime : 1;
 
       /// Unused bits, tracked explicitly for convenience.
-      uint32_t unusedPadding : 15;
+      uint32_t unusedPadding : 14;
     };
 
     uint32_t _flags;
@@ -152,6 +162,15 @@ struct ClassFlags {
   }
   bool operator!=(ClassFlags f) const {
     return _flags != f._flags;
+  }
+
+  /// \return true if the flags that are set are adjacent bits of one byte, so
+  ///   that testing a class for any of them takes a single instruction (see
+  ///   sparseIndexed). Not constexpr, because a constant expression cannot read
+  ///   a union through another member than the one written.
+  bool isSingleInstructionMask() const {
+    return llvh::isShiftedMask_32(_flags) &&
+        llvh::countTrailingZeros(_flags) / 8 == llvh::Log2_32(_flags) / 8;
   }
 };
 
@@ -542,6 +561,24 @@ class HiddenClass final : public GCCell {
     return flags_.frozen;
   }
 
+  /// \return true if the class is for an ArrayImpl in sparse mode.
+  bool isSparseIndexed() const {
+    return flags_.sparseIndexed;
+  }
+
+  /// \return true if the class is sealed, or is for an ArrayImpl in sparse
+  ///   mode. This is a single mask test. The mask includes frozen, which
+  ///   implies sealed, because that makes it a run of adjacent bits.
+  bool isSealedOrSparseIndexed() const {
+    ClassFlags mask{};
+    mask.sealed = 1;
+    mask.frozen = 1;
+    mask.sparseIndexed = 1;
+    assert(
+        mask.isSingleInstructionMask() && "shrinking an array does this test");
+    return flags_._flags & mask._flags;
+  }
+
   /// \return true if the class is for a lazy object.
   bool isLazyObject() const {
     return flags_.lazyObject;
@@ -841,6 +878,14 @@ class HiddenClass final : public GCCell {
 
   /// Update the ClassFlags and return the new HiddenClass.
   /// Updates the transition table to cache the new HiddenClass.
+  /// Dictionaries and single-owner classes have no transitions:
+  /// * A dictionary that is not cacheable is updated in place, without
+  ///   allocating.
+  /// * A dictionary that is cacheable is replaced with a copy that is not, and
+  ///   a single-owner class with another one. The flags of \p selfHandle do not
+  ///   change, but its property map moves to the copy, after the last
+  ///   allocation. So the caller must store the copy in the object before it
+  ///   allocates.
   static HiddenClass *updateClassFlags(
       Handle<HiddenClass> selfHandle,
       Runtime &runtime,
