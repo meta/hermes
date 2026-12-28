@@ -10,6 +10,7 @@
 
 #include "hermes/Support/UTF16Stream.h"
 #include "hermes/VM/IdentifierTable.h"
+#include "hermes/VM/JSLib/JSONKeyPredictor.h"
 #include "hermes/VM/Runtime.h"
 #include "hermes/VM/StringPrimitive.h"
 #include "hermes/VM/TwineChar16.h"
@@ -164,18 +165,47 @@ class JSONLexer {
   using StrAsSymbol = std::true_type;
   using StrAsValue = std::false_type;
 
+  /// The key prediction state of a lexer that reads through raw pointers.
+  class KeyPrediction {
+   public:
+    /// Set up for an input of \p inputLength code units. Allocates nothing.
+    explicit KeyPrediction(size_t inputLength)
+        : longInput(inputLength >= JSONKeyPredictor<CharT>::kMinInputLength) {}
+
+    /// Predicts each key from the previous key at the same slot.
+    JSONKeyPredictor<CharT> predictor;
+    /// Whether the input is long enough for prediction to run; if not,
+    /// prediction is never enabled.
+    bool longInput;
+    /// Set by scanString<StrAsSymbol> when the string it scanned had an
+    /// escape; advancePredictedKey clears it before the scan.
+    bool keyHadEscape = false;
+  };
+
+  /// Stands in for KeyPrediction in a lexer that does not predict keys.
+  class NoKeyPrediction {
+   public:
+    /// Nothing to set up.
+    NoKeyPrediction() = default;
+  };
+
   /// It's important to keep the iterator fields at the very beginning of the
   /// layout. There was a consistent, measureable perf regression when the
   /// cursor pointer was not located at offset 0.
   typename EncodingTraits<Kind>::Iterator iter_;
   Runtime &runtime_;
   JSONToken token_;
+  /// Key prediction, for lexers over raw pointers only.
+  std::conditional_t<Traits::UsesRawPtr, KeyPrediction, NoKeyPrediction> keys_;
 
  public:
   /// Constructor for when we can work directly with raw pointers.
   template <typename U = Traits, typename = std::enable_if_t<U::UsesRawPtr>>
   JSONLexer(Runtime &runtime, llvh::ArrayRef<CharT> str)
-      : iter_{str.begin(), str.end()}, runtime_(runtime), token_(runtime) {}
+      : iter_{str.begin(), str.end()},
+        runtime_(runtime),
+        token_(runtime),
+        keys_(str.size()) {}
 
   /// Constructor for when we *cannot* work directly with raw pointers.
   template <typename U = Traits, typename = std::enable_if_t<!U::UsesRawPtr>>
@@ -198,6 +228,45 @@ class JSONLexer {
   /// Same as advance, except if a string is encountered, it will parse it into
   /// the current token's symbol field.
   LLVM_NODISCARD ExecutionStatus advanceStrAsSymbol();
+
+  /// Same as advanceStrAsSymbol, for a token where the parser expects an
+  /// object key, at slot (\p depth, \p pos) as JSONKeyPredictor defines it.
+  /// Once prediction is enabled, a key at an in-bounds slot is looked up in
+  /// the predictor first; a key that misses is scanned as by
+  /// advanceStrAsSymbol and, if it has no escape, recorded in the slot. The
+  /// UTF-8 lexer does not predict. The test that skips prediction is inline;
+  /// the rest is in advancePredictedKey.
+  LLVM_NODISCARD ExecutionStatus advanceKey(uint32_t depth, uint32_t pos) {
+    if constexpr (Traits::UsesRawPtr) {
+      // Unlikely only for layout: the depth and position computations then
+      // stay off the path of a parse that never predicts.
+      if (LLVM_UNLIKELY(keys_.predictor.isEnabled()) &&
+          JSONKeyPredictor<CharT>::inBounds(depth, pos))
+        return advancePredictedKey(depth, pos);
+    }
+    return advanceStrAsSymbol();
+  }
+
+  /// Make key prediction eligible for the rest of the parse, if the input is
+  /// long enough, keeping the predicted keys' SymbolIDs in \p symbols (see
+  /// JSONKeyPredictor::enable). The parser calls it whenever an object closes
+  /// through its hidden-class cache. Does nothing in the UTF-8 lexer.
+  void enableKeyPrediction(MutableHandle<ArrayStorage> symbols) {
+    if constexpr (Traits::UsesRawPtr) {
+      if (keys_.longInput)
+        keys_.predictor.enable(symbols);
+    } else {
+      (void)symbols;
+    }
+  }
+
+  /// \return the key prediction counters, or null in the UTF-8 lexer.
+  const JSONKeyPredictionStats *keyPredictionStats() const {
+    if constexpr (Traits::UsesRawPtr)
+      return &keys_.predictor.stats();
+    else
+      return nullptr;
+  }
 
   /// Raise a JSON parse exception with message \p msg.
   /// token_ will also be invalidated.
@@ -233,6 +302,11 @@ class JSONLexer {
     }
   }
 
+  /// The part of advanceKey that predicts: requires a lexer over raw
+  /// pointers, prediction enabled and an in-bounds slot (\p depth, \p pos).
+  LLVM_NODISCARD ExecutionStatus
+  advancePredictedKey(uint32_t depth, uint32_t pos);
+
   /// Advance the lexer by a single token. The parameter forKey determines how
   /// strings are stored in the lexer.
   template <typename ForKey>
@@ -243,7 +317,8 @@ class JSONLexer {
 
   /// Parse a JSONString. If ForKey is std::true_type, then the string will be
   /// parsed into a symbol. If ForKey is std::false_type, the scanned string
-  /// will be turned into a new StringPrimitive.
+  /// will be turned into a new StringPrimitive. In a lexer over raw pointers,
+  /// a symbol scan that meets an escape sets keys_.keyHadEscape.
   template <typename ForKey>
   LLVM_NODISCARD ExecutionStatus scanString();
 

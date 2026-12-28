@@ -46,7 +46,8 @@ class RuntimeJSONParser {
   /// The VM runtime.
   Runtime &runtime_;
 
-  /// The lexer.
+  /// The lexer. Its key prediction storage handle, given by parseValue, is
+  /// valid only during parseValue.
   JSONLexer<Kind> lexer_;
 
   /// Stores the optional reviver parameter.
@@ -77,6 +78,12 @@ class RuntimeJSONParser {
   /// If errors occur, this function will return undefined, and the error
   /// should be kept inside SourceErrorManager.
   CallResult<HermesValue> parse();
+
+  /// \return the lexer's key prediction counters, or null if it does not
+  /// predict keys.
+  const JSONKeyPredictionStats *keyPredictionStats() const {
+    return lexer_.keyPredictionStats();
+  }
 
  private:
   /// Parse the top-level JSON value. When this function is finished, the lexer
@@ -186,6 +193,10 @@ CallResult<HermesValue> RuntimeJSONParser<Kind>::parseValue() {
     PinnedValue<ArrayStorage> hcCache;
     /// Current cache entry being tested.
     PinnedValue<HiddenClass> cacheEntry;
+    /// The SymbolIDs of the lexer's key prediction slots, from the time
+    /// prediction becomes eligible. It outlives every key the lexer reads:
+    /// all of them are read in this function.
+    PinnedValue<ArrayStorage> keySymbols;
   } lv;
   LocalsRAII lraii(runtime_, &lv);
 
@@ -290,8 +301,12 @@ CallResult<HermesValue> RuntimeJSONParser<Kind>::parseValue() {
           }
           break;
         case JSONTokenKind::LBrace: {
+          // The first key's slot: the object's context is not pushed yet, so
+          // its depth is one more than contexts.size(). contexts.size() is
+          // less than the input's length, which fits in uint32_t.
           if (LLVM_UNLIKELY(
-                  lexer_.advanceStrAsSymbol() == ExecutionStatus::EXCEPTION)) {
+                  lexer_.advanceKey((uint32_t)contexts.size() + 1, 0) ==
+                  ExecutionStatus::EXCEPTION)) {
             return ExecutionStatus::EXCEPTION;
           }
           if (lexer_.getCurToken()->getKind() == JSONTokenKind::RBrace) {
@@ -374,9 +389,13 @@ CallResult<HermesValue> RuntimeJSONParser<Kind>::parseValue() {
                 lexer_.getCurToken()->getKind() == JSONTokenKind::Comma)) {
           // A comma means there is another property for this object. Let's
           // parse the property and leave the parser ready to continue
-          // parsing the property value.
+          // parsing the property value. The key's slot: the object's depth
+          // (as at its close, below) and the number of its values so far.
           if (LLVM_UNLIKELY(
-                  lexer_.advanceStrAsSymbol() == ExecutionStatus::EXCEPTION)) {
+                  lexer_.advanceKey(
+                      (uint32_t)contexts.size(),
+                      (uint32_t)(lv.values->size() - objCtx->valuesIdx)) ==
+                  ExecutionStatus::EXCEPTION)) {
             return ExecutionStatus::EXCEPTION;
           }
           if (LLVM_UNLIKELY(
@@ -423,7 +442,9 @@ CallResult<HermesValue> RuntimeJSONParser<Kind>::parseValue() {
                 numElements,
                 lv.cacheEntry)) {
           // Fast path, we know the end HiddenClass and it's been written to
-          // lv.cacheEntry.
+          // lv.cacheEntry. The input repeats a shape: make key prediction
+          // eligible.
+          lexer_.enableKeyPrediction(lv.keySymbols);
           lv.newObject = JSObject::create(
               runtime_,
               Handle<JSObject>::vmcast(&runtime_.objectPrototype),
@@ -687,10 +708,15 @@ ExecutionStatus RuntimeJSONParser<Kind>::filter(
   return ExecutionStatus::RETURNED;
 }
 
-CallResult<HermesValue> runtimeJSONParse(
+/// Parse \p jsonString with \p reviver, as runtimeJSONParse does. If \p stats
+/// is not null, copy the key prediction counters into it. Both entry points
+/// share this one copy of the parser; the parser stays inlined into it
+/// (measured cheaper than a separate, fully inlined copy per entry point).
+static CallResult<HermesValue> parseJSONString(
     Runtime &runtime,
     Handle<StringPrimitive> jsonString,
-    Handle<Callable> reviver) {
+    Handle<Callable> reviver,
+    JSONKeyPredictionStats *stats) {
   // Our parser requires strings that do not move during GCs, so
   // in most cases we'll need to copy, except for external strings.
   if (jsonString->isASCII()) {
@@ -705,7 +731,10 @@ CallResult<HermesValue> runtimeJSONParse(
       ref = storage;
     }
     RuntimeJSONParser<EncodingKind::ASCII> parser{runtime, ref, reviver};
-    return parser.parse();
+    auto res = parser.parse();
+    if (stats)
+      *stats = *parser.keyPredictionStats();
+    return res;
   }
   UTF16Ref ref;
   SmallU16String<32> storage;
@@ -717,7 +746,25 @@ CallResult<HermesValue> runtimeJSONParse(
     ref = storage;
   }
   RuntimeJSONParser<EncodingKind::UTF16> parser{runtime, ref, reviver};
-  return parser.parse();
+  auto res = parser.parse();
+  if (stats)
+    *stats = *parser.keyPredictionStats();
+  return res;
+}
+
+CallResult<HermesValue> runtimeJSONParse(
+    Runtime &runtime,
+    Handle<StringPrimitive> jsonString,
+    Handle<Callable> reviver) {
+  return parseJSONString(runtime, jsonString, reviver, nullptr);
+}
+
+CallResult<HermesValue> runtimeJSONParseForTest(
+    Runtime &runtime,
+    Handle<StringPrimitive> jsonString,
+    JSONKeyPredictionStats *stats) {
+  return parseJSONString(
+      runtime, jsonString, Runtime::makeNullHandle<Callable>(), stats);
 }
 
 CallResult<HermesValue> runtimeJSONParseRef(

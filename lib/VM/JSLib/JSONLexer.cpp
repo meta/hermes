@@ -89,6 +89,74 @@ ExecutionStatus JSONLexer<Kind>::advanceStrAsSymbol() {
   return res;
 }
 
+/// \return whether \p ch is whitespace as TOKEN_TABLE classifies it. Code
+/// units outside the table are not.
+template <typename CharT>
+static inline bool isJSONWhitespace(CharT ch) {
+  if constexpr (sizeof(CharT) > 1) {
+    if (ch >= 0xFF)
+      return false;
+  }
+  return TOKEN_TABLE[(uint8_t)ch] == JSONTokenKind::Whitespace;
+}
+
+template <EncodingKind Kind>
+ExecutionStatus JSONLexer<Kind>::advancePredictedKey(
+    uint32_t depth,
+    uint32_t pos) {
+  if constexpr (!Traits::UsesRawPtr) {
+    llvm_unreachable("only lexers over raw pointers predict keys");
+  } else {
+    assert(
+        keys_.predictor.isEnabled() &&
+        JSONKeyPredictor<CharT>::inBounds(depth, pos) &&
+        "prediction does not apply");
+
+    // Skip whitespace as advanceHelper does. Anything but a key (end of input,
+    // `}`, an invalid character) is left to advanceStrAsSymbol, which finds it
+    // at the same place.
+    while (hasChar() && isJSONWhitespace(*iter_.cur))
+      ++iter_.cur;
+    if (!hasChar() || *iter_.cur != '"')
+      return advanceStrAsSymbol();
+
+    // Create the depth's row before the lookup and the scan, while no symbol
+    // is in flight.
+    if (LLVM_UNLIKELY(
+            keys_.predictor.ensureRow(runtime_, depth) ==
+            ExecutionStatus::EXCEPTION))
+      return ExecutionStatus::EXCEPTION;
+    token_.setFirstChar('"');
+    SymbolID sym;
+    if (uint32_t consumed =
+            keys_.predictor.lookup(depth, pos, iter_.cur, iter_.end, &sym)) {
+      iter_.cur += consumed;
+      token_.setSymbol(sym);
+      return ExecutionStatus::RETURNED;
+    }
+
+    // A miss: scan the key as advanceStrAsSymbol does.
+    const CharT *openQuote = iter_.cur;
+    token_.setPunctuator(JSONTokenKind::String);
+    keys_.keyHadEscape = false;
+    if (LLVM_UNLIKELY(scanString<StrAsSymbol>() == ExecutionStatus::EXCEPTION))
+      return ExecutionStatus::EXCEPTION;
+    // Without an escape, the scan stopped right after the closing quote, and
+    // the key's value is the raw code units between the quotes. The input
+    // string's length fits in uint32_t.
+    if (!keys_.keyHadEscape) {
+      keys_.predictor.record(
+          runtime_,
+          depth,
+          pos,
+          openQuote + 1,
+          (uint32_t)(iter_.cur - openQuote - 2),
+          *token_.getStrAsSymbol());
+    }
+    return ExecutionStatus::RETURNED;
+  }
+}
+
 template <EncodingKind Kind>
 template <typename ForKey>
 ExecutionStatus JSONLexer<Kind>::advanceHelper() {
@@ -336,6 +404,8 @@ ExecutionStatus JSONLexer<Kind>::scanString() {
     // escape found, break out.
     break;
   }
+  if constexpr (Traits::UsesRawPtr && ForKey::value)
+    keys_.keyHadEscape = true;
 
   // We reach this point after an escape has occured. This means that the
   // contents of the string we are parsing don't actually exist byte for byte in

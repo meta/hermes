@@ -48,6 +48,12 @@ guard.
 | gen-forof | one value of an 8-value generator consumed by `for...of` (P = 8) | generator resume through the iterator protocol | 01a26bb9-4923 | 12 |
 | json-parse | `JSON.parse` of a 64-record array (about 9 KB) | key interning and parse | 01a26bb9-4935 | 14 |
 | json-parse-reviver | same, with an identity reviver | parse plus reviver walk | 01a26bb9-4935 | 14 |
+| json-parse-small | `JSON.parse` of a single 4-key object (no nested objects) | JSON.parse key prediction: below the size threshold | 01a26bb9-4935 | 14 |
+| json-parse-unique | `JSON.parse` of a 64-record array whose keys differ at every slot from the previous record's | JSON.parse key prediction: never eligible (no repeated shape), no rows | 01a26bb9-4935 | 14 |
+| json-parse-2rec | `JSON.parse` of `[{"a":1,"b":2},{"a":3,"b":4}]` | JSON.parse key prediction: below the size threshold | 01a26bb9-4935 | 14 |
+| json-parse-nested-small | `JSON.parse` of `{"type":"evt","payload":{"id":1},"seq":3}` | JSON.parse key prediction: below the size threshold | 01a26bb9-4935 | 14 |
+| json-parse-2rec-long | `JSON.parse` of two records with long string values (about 300 code units) | JSON.parse key prediction: eligible only after the last record closes, no rows | 01a26bb9-4935 | 14 |
+| json-parse-sparse | `JSON.parse` of one object of about 400 code units, nested objects at three depths, no repeated key | JSON.parse key prediction: never eligible (no repeated shape), no rows | 01a26bb9-4935 | 14 |
 | json-stringify | `JSON.stringify` of a 64-record array; checksum is the result length | stringify, output buffer | 01a26bb9-4935 | 15 |
 | json-stringify-replacer | same, with an identity replacer function | stringify plus replacer calls | 01a26bb9-4935 | 15 |
 | json-stringify-space | same, with space 2 | stringify with indentation | 01a26bb9-4935 | 15 |

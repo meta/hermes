@@ -148,7 +148,7 @@ argues from its issue and must re-read the code it cites.
 | 11 | hoist loop-invariant frame loads | 4949 | call loops -8..-10% (measured by patching) |
 | 12 | generators: state order + direct `next` | 4923 | ~150 cycles per round trip |
 | 13 | fused increment-compare-branch | 4949 | ~4.5 cycles per counted-loop iteration |
-| 14 | JSON.parse key prediction | 4935 | parse -30% |
+| 14 | JSON.parse key prediction (done) | 4935 | measured: json-parse -32%, j3 parse -31% instrs |
 | 15 | JSON.stringify narrow output and key cache | 4935 | stringify -25..35% |
 | 16 | String.prototype.replace fast path (unmodified RegExp, string replacement) | 4981 | Octane RegExp groups B+C: at most -7.2 of 56.1 Mcyc; j6 3.38x |
 | 17 | boot trims, runtime side | 495c | -0.2..0.3 ms on x86 |
@@ -160,7 +160,7 @@ independent of the others; with Task 16 it covers groups A-C of dz
 01a26bb9-4981's per-statement table. Tasks 14-19 change runtime code
 that native code reaches through
 the same functions, so their native part is a `%shermes -exec` run of
-their tests. Tasks 0-4, 7 and 10 are done (measurements on the tracker and on dz 48d9, 48ff and 4935); 10's register-allocator changes
+their tests. Tasks 0-4, 7, 10 and 14 are done (measurements on the tracker and on dz 48d9, 48ff and 4935); 10's register-allocator changes
 were also ported to SH upstream (9bd48fc8c, ff61baab9). Tasks 2-4 are independent and small. Task 6
 builds on Task 5's side structure. Task 9's compiler step waits for its
 runtime step. Tasks 12, 13 and 19 each change the bytecode format (Task
@@ -866,7 +866,7 @@ parameter and an `a.length` bound; execution tests with NaN, Infinity,
 fractional, string and object (`valueOf`, called once per comparison)
 bounds, and a bound that changes inside the loop.
 
-### Task 14: JSON.parse key prediction
+### Task 14: JSON.parse key prediction (done)
 
 **Files:** `lib/VM/JSLib/JSONLexer.cpp:283-330` (`scanString` :263, its
 scan, hash and `getSymbolID` for keys),
