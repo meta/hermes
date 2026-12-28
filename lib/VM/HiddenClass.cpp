@@ -374,6 +374,22 @@ OptValue<HiddenClass::PropertyPos> HiddenClass::findPropertyNoMap(
   }
 }
 
+bool HiddenClass::findOwnPropertyNoAlloc(
+    HiddenClass *clazz,
+    PointerBase &base,
+    SymbolID name,
+    NamedPropertyDescriptor &desc) {
+  OptValue<bool> fast = tryFindPropertyFast(clazz, base, name, desc);
+  if (fast.hasValue())
+    return *fast;
+  llvh::Optional<NamedPropertyDescriptor> slow =
+      findPropertyNoAlloc(clazz, base, name);
+  if (!slow)
+    return false;
+  desc = *slow;
+  return true;
+}
+
 llvh::Optional<NamedPropertyDescriptor> HiddenClass::findPropertyNoAlloc(
     HiddenClass *self,
     PointerBase &base,

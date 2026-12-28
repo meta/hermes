@@ -25,6 +25,7 @@ set(source_files
   HermesValue.cpp
   HiddenClass.cpp
   IdentifierTable.cpp
+  IntrinsicGetters.cpp
   Interpreter.cpp InstLayout.inc Interpreter-slowpaths.cpp
   JSArray.cpp
   JSArrayBuffer.cpp

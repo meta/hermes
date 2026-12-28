@@ -841,6 +841,39 @@ static inline SHLegacyValue _sh_ljs_get_by_id_rjs_inline(
   return _sh_ljs_get_by_id_rjs(shr, source, symID, propCacheEntry);
 }
 
+/// \return the length of the string \p v in 16-bit characters, masking off
+/// the uniqued and hash flags stored in the same word.
+/// \pre \p v is a string.
+static inline uint32_t _sh_ljs_string_length(SHLegacyValue v) {
+  assert(_sh_ljs_is_string(v) && "v must be a string");
+  return ((SHStringPrimitive *)_sh_ljs_get_pointer(v))->lengthAndFlags &
+      SH_STRING_LENGTH_MASK;
+}
+
+/// Inline fast path for a `length` read by ID (\p symID is `length`): the
+/// cache check of _sh_ljs_get_by_id_rjs_inline for an object, the string's
+/// length for a string, and the out-of-line implementation otherwise. An
+/// object receiver pays no string test.
+/// \pre propCacheEntry is not null.
+static inline SHLegacyValue _sh_ljs_get_length_rjs_inline(
+    SHRuntime *shr,
+    const SHLegacyValue *source,
+    SHSymbolID symID,
+    SHReadPropertyCacheEntry *propCacheEntry) {
+  assert(propCacheEntry && "propCacheEntry must not be null");
+  if (SH_LIKELY(_sh_ljs_is_object(*source))) {
+    SHJSObject *sourceCell = (SHJSObject *)_sh_ljs_get_pointer(*source);
+    SHCompressedPointer clazzPtr = {.raw = sourceCell->clazz};
+    if (SH_LIKELY(propCacheEntry->clazz == clazzPtr.raw)) {
+      uint16_t slot = propCacheEntry->_slot16 & 0xffff;
+      return _sh_prload_inline(shr, *source, slot);
+    }
+  } else if (_sh_ljs_is_string(*source)) {
+    return _sh_ljs_double(_sh_ljs_string_length(*source));
+  }
+  return _sh_ljs_get_by_id_rjs(shr, source, symID, propCacheEntry);
+}
+
 SHERMES_EXPORT SHLegacyValue _sh_ljs_get_by_id_with_receiver_rjs(
     SHRuntime *shr,
     const SHLegacyValue *source,

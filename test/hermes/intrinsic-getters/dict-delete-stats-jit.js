@@ -1,0 +1,17 @@
+/**
+ * Copyright (c) Meta Platforms, Inc. and affiliates.
+ *
+ * This source code is licensed under the MIT license found in the
+ * LICENSE file in the root directory of this source tree.
+ */
+
+// REQUIRES: slow_debug, jit
+// RUN: %hermes -Xes6-block-scoping -O -Xjit=force -stats %S/dict-delete.js 2>&1 | %FileCheck --match-full-lines --check-prefix=STAT %s
+
+// Counts the reads of dict-delete.js under -Xjit=force. JIT code's GetById
+// misses call _sh_ljs_get_by_id_rjs, whose native hook serves the fast reads,
+// so the count is that of dict-delete-stats.js.
+// NumGetByIdIntrinsic, the fast reads: 10 in the loop + 1 for s.size (Set group
+// still valid) = 11.
+
+// STAT: 11 vm - NumGetByIdIntrinsic: {{.*}}

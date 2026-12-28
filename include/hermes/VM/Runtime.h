@@ -30,6 +30,7 @@
 #include "hermes/VM/IdentifierTable.h"
 #include "hermes/VM/InternalProperty.h"
 #include "hermes/VM/InterpreterState.h"
+#include "hermes/VM/IntrinsicGetters.h"
 #include "hermes/VM/JIT/JIT.h"
 #include "hermes/VM/Predefined.h"
 #include "hermes/VM/Profiler.h"
@@ -766,6 +767,21 @@ class Runtime : public RuntimeBase, public HandleRootOwner {
   /// Iterate all AddPropertyCacheEntry in all RuntimeModules,
   /// and set their startClazz to nullptr, invalidating them.
   void invalidateAllAddCacheEntries();
+
+  /// Per IntrinsicGetterGroup: the full parent cache epoch at which the
+  /// group was last found valid, or 0. The group is valid while this
+  /// equals getFullParentCacheEpoch(), which starts at 1, so 0 never
+  /// matches. A plain array so that emitted code can read it.
+  uint64_t intrinsicGetterValidEpoch_[(size_t)IntrinsicGetterGroup::_count]{};
+
+  /// Per IntrinsicGetterGroup: the full parent cache epoch at which the
+  /// group was last revalidated, or 0. A group invalid at the epoch it was
+  /// checked is not revalidated again until the epoch moves.
+  uint64_t intrinsicGetterCheckedEpoch_[(size_t)IntrinsicGetterGroup::_count]{};
+
+  /// The number of intrinsic getter group revalidations so far; tests use
+  /// it to show that an invalid group is not revalidated on every read.
+  uint64_t intrinsicGetterRevalidations_ = 0;
 
   void printHeapStats(llvh::raw_ostream &os);
 

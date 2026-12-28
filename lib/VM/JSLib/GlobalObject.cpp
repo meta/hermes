@@ -999,6 +999,20 @@ void initGlobalObject(Runtime &runtime, const JSLibFlags &jsLibFlags) {
   }
 #endif
 
+  // Mark the holders of the intrinsic getters, and the per-kind typed array
+  // prototypes that must not shadow them, so that every change to them
+  // bumps the parent cache epoch (intrinsicGetterGroupValid). Last, after
+  // all the accessors are installed, so that installing them bumps no
+  // epoch: each prototype takes one flags transition here.
+  JSObject::setCachedUsingEpoch(runtime.typedArrayBasePrototype, runtime);
+#define TYPED_ARRAY(name, type) \
+  JSObject::setCachedUsingEpoch(runtime.name##ArrayPrototype, runtime);
+#include "hermes/VM/TypedArrays.def"
+  JSObject::setCachedUsingEpoch(runtime.arrayBufferPrototype, runtime);
+  JSObject::setCachedUsingEpoch(runtime.dataViewPrototype, runtime);
+  JSObject::setCachedUsingEpoch(runtime.mapPrototype, runtime);
+  JSObject::setCachedUsingEpoch(runtime.setPrototype, runtime);
+
 #ifndef NDEBUG
   // Check that all the classes are HiddenClass type.
 #define CELL_JSOBJECT_NAME(name, vmClassName) \

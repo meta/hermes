@@ -15,6 +15,7 @@
 #include "hermes/VM/GCBase.h"
 #include "hermes/VM/Runtime.h"
 #include "hermes/VM/StringRefUtils.h"
+#include "hermes/VM/sh_mirror.h"
 
 #include "llvh/Support/TrailingObjects.h"
 
@@ -430,6 +431,11 @@ class StringPrimitive : public VariableSizeRuntimeCell {
   void clearUniquedBit() {
     lengthAndFlags_ &= ~LENGTH_FLAG_UNIQUED;
   }
+
+  /// Check that SHStringPrimitive and SH_STRING_LENGTH_MASK (sh_mirror.h),
+  /// which native code reads the length through, match this class.
+  /// Never called.
+  static inline void staticAsserts();
 
 #ifdef HERMES_MEMORY_INSTRUMENTATION
   static std::string _snapshotNameImpl(GCCell *cell, GC &gc);
@@ -1174,6 +1180,18 @@ inline bool StringPrimitive::isExternal() const {
           CellKind::ExternalASCIIStringPrimitiveKind),
       "Cell kinds in unexpected order");
   return getKind() >= CellKind::ExternalUTF16StringPrimitiveKind;
+}
+
+inline void StringPrimitive::staticAsserts() {
+  static_assert(sizeof(StringPrimitive) == sizeof(SHStringPrimitive));
+  static_assert(
+      offsetof(StringPrimitive, lengthAndFlags_) ==
+      offsetof(SHStringPrimitive, lengthAndFlags));
+  static_assert(
+      sizeof(StringPrimitive::lengthAndFlags_) ==
+      sizeof(SHStringPrimitive::lengthAndFlags));
+  static_assert(LENGTH_MASK == SH_STRING_LENGTH_MASK);
+  llvm_unreachable("staticAsserts must never be called.");
 }
 
 } // namespace vm

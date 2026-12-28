@@ -12,6 +12,7 @@
 #include "hermes/VM/FastArray.h"
 #include "hermes/VM/HiddenClass-inline.h"
 #include "hermes/VM/Interpreter.h"
+#include "hermes/VM/IntrinsicGetters-inline.h"
 #include "hermes/VM/JIT/Config.h"
 #include "hermes/VM/JSArray.h"
 #include "hermes/VM/JSCallableProxy.h"
@@ -1203,6 +1204,16 @@ static inline CallResult<HermesValue> getByIdWithReceiverCore_RJS(
           "tryGetOwnNamedDescriptorFast returned true on Proxy");
       return JSObject::getNamedSlotValueUnsafe(obj, runtime, desc)
           .unboxToHV(runtime);
+    }
+
+    // An intrinsic getter (typed array length and the like) whose value can
+    // be read without the call. Only when the getter would run on \p source
+    // itself: `super.x` passes another receiver. Neither allocates nor
+    // throws.
+    if (receiver->isObject() && vmcast<JSObject>(*receiver) == obj) {
+      if (OptValue<HermesValue> intrinsicValue =
+              tryGetIntrinsicGetter(runtime, obj, symID))
+        return *intrinsicValue;
     }
 
 #ifdef HERMES_SLOW_DEBUG

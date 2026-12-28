@@ -13,6 +13,7 @@
 #include "hermes/VM/Callable.h"
 #include "hermes/VM/Casting.h"
 #include "hermes/VM/Interpreter.h"
+#include "hermes/VM/IntrinsicGetters-inline.h"
 #include "hermes/VM/JSCallableProxy.h"
 #include "hermes/VM/PropertyAccessor.h"
 #include "hermes/VM/Runtime-inline.h"
@@ -1563,6 +1564,14 @@ ExecutionStatus doGetByIdSlowPath_RJS(
         "tryGetOwnNamedDescriptorFast returned true on Proxy");
     O1REG(GetById) = JSObject::getNamedSlotValueUnsafe(obj, runtime, desc)
                          .unboxToHV(runtime);
+    return ExecutionStatus::RETURNED;
+  }
+
+  // An intrinsic getter (typed array length and the like) whose value can
+  // be read without the call. Neither allocates nor throws.
+  if (OptValue<HermesValue> intrinsicValue =
+          tryGetIntrinsicGetter(runtime, obj, id)) {
+    O1REG(GetById) = *intrinsicValue;
     return ExecutionStatus::RETURNED;
   }
 

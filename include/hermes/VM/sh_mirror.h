@@ -150,6 +150,20 @@ typedef struct SHBoxedDouble {
   double value_;
 } SHBoxedDouble;
 
+/// Struct mirroring the layout of StringPrimitive.
+typedef struct SHStringPrimitive {
+  SHGCCell base;
+  /// The length in 16-bit characters, plus the uniqued and hash flags in
+  /// bits 31 and 30. Mask with SH_STRING_LENGTH_MASK to get the length.
+  uint32_t lengthAndFlags;
+  /// The cached hash, valid only when the hash flag is set.
+  uint32_t hash;
+} SHStringPrimitive;
+
+/// The bits of SHStringPrimitive::lengthAndFlags holding the length
+/// (StringPrimitive::LENGTH_MASK).
+#define SH_STRING_LENGTH_MASK 0x3fffffffu
+
 /// Struct mirroring the layout of detail::Transition.
 typedef struct SHHiddenClassTransition {
   uint32_t symbolID;

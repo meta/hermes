@@ -1890,7 +1890,7 @@ tailCall:
 #define INC_NUMGETBYIDDICT (void)NumGetByIdDict;
 #endif
 
-#define GET_BY_ID_IMPL(name)                                                  \
+#define GET_BY_ID_IMPL(name, stringLength)                                    \
   ++NumGetById;                                                               \
   if (LLVM_LIKELY(O2REG(name).isObject())) {                                  \
     auto *obj = vmcast<JSObject>(O2REG(name));                                \
@@ -1928,6 +1928,14 @@ tailCall:
         }                                                                     \
       }                                                                       \
     }                                                                         \
+  } else if (                                                                 \
+      stringLength && O2REG(name).isString() &&                               \
+      ID(idVal) == Predefined::getSymbolID(Predefined::length)) {             \
+    /* A string's length, without the out-of-line call. */                    \
+    O1REG(name) = HermesValue::encodeTrustedNumberValue(                      \
+        O2REG(name).getString()->getStringLength());                          \
+    ip = NEXTINST(name);                                                      \
+    DISPATCH;                                                                 \
   }                                                                           \
   CAPTURE_IP_ASSIGN(                                                          \
       ExecutionStatus res,                                                    \
@@ -1941,27 +1949,27 @@ tailCall:
       CASE(TryGetByIdLong) {
         tryProp = true;
         idVal = ip->iTryGetByIdLong.op4;
-        GET_BY_ID_IMPL(TryGetByIdLong);
+        GET_BY_ID_IMPL(TryGetByIdLong, false);
       }
       CASE(GetByIdLong) {
         tryProp = false;
         idVal = ip->iGetByIdLong.op4;
-        GET_BY_ID_IMPL(GetByIdLong);
+        GET_BY_ID_IMPL(GetByIdLong, true);
       }
       CASE(GetByIdShort) {
         tryProp = false;
         idVal = ip->iGetByIdShort.op4;
-        GET_BY_ID_IMPL(GetByIdShort);
+        GET_BY_ID_IMPL(GetByIdShort, true);
       }
       CASE(TryGetById) {
         tryProp = true;
         idVal = ip->iTryGetById.op4;
-        GET_BY_ID_IMPL(TryGetById);
+        GET_BY_ID_IMPL(TryGetById, false);
       }
       CASE(GetById) {
         tryProp = false;
         idVal = ip->iGetById.op4;
-        GET_BY_ID_IMPL(GetById);
+        GET_BY_ID_IMPL(GetById, true);
       }
 
 #undef INC_NUMGETBYIDDICT

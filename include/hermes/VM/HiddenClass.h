@@ -645,6 +645,16 @@ class HiddenClass final : public GCCell {
   static llvh::Optional<NamedPropertyDescriptor>
   findPropertyNoAlloc(HiddenClass *self, PointerBase &base, SymbolID name);
 
+  /// Look \p name up among the own properties of \p clazz without
+  /// allocating: in the property map if the class has one, else by
+  /// findPropertyNoAlloc's walk of the transition chain.
+  /// \return true and fill \p desc if found.
+  static bool findOwnPropertyNoAlloc(
+      HiddenClass *clazz,
+      PointerBase &base,
+      SymbolID name,
+      NamedPropertyDescriptor &desc);
+
   /// An optimistic fast path for \c findProperty(). If there is an allocated
   /// property map, this will return an OptValue containing either true or
   /// false. If there was no allocated property map, this returns llvh::None. If

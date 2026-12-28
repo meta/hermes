@@ -1517,9 +1517,24 @@ class InstrGen {
     generateValue(inst);
     os_ << " = ";
     if (auto *LS = llvh::dyn_cast<LiteralString>(inst.getProperty())) {
-      os_ << (options_.smallC ? "_sh_ljs_get_by_id_rjs"
-                              : "_sh_ljs_get_by_id_rjs_inline")
-          << "(shr,&";
+      const char *helper = options_.smallC ? "_sh_ljs_get_by_id_rjs"
+                                           : "_sh_ljs_get_by_id_rjs_inline";
+      // A string's `length` is read inline, skipping the out-of-line call:
+      // alone for a string receiver, not at all for one that cannot be a
+      // string, and otherwise after the object cache check, so an object
+      // receiver pays no string test.
+      if (!options_.smallC && LS->getValue().str() == "length") {
+        Type objType = inst.getObject()->getType();
+        if (objType.isStringType()) {
+          os_ << "_sh_ljs_double(_sh_ljs_string_length(";
+          generateRegister(*inst.getObject());
+          os_ << "));\n";
+          return;
+        }
+        if (typeCtx_.canBeString(objType))
+          helper = "_sh_ljs_get_length_rjs_inline";
+      }
+      os_ << helper << "(shr,&";
       generateRegister(*inst.getObject());
       os_ << ",";
       genStringConstReadIC(LS) << ");\n";

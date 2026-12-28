@@ -4001,6 +4001,14 @@ CallResult<bool> JSObject::updateOwnProperty(
       "the value must be undefined if there is none");
   auto shv = SmallHermesValue::encodeHermesValue(*valueOrAccessor, runtime);
   setNamedSlotValueUnsafe(selfHandle.get(), runtime, desc, shv);
+  // Storing a new accessor does not change the class. With unchanged
+  // flags nothing has bumped the epoch; after a flags change,
+  // replaceClass above already has, and this second bump is harmless.
+  // Caches that depend on the accessors of an epoch-cached object
+  // (intrinsicGetterGroupValid) must see the change.
+  if (dpFlags.isAccessor() &&
+      LLVM_UNLIKELY(selfHandle->isCachedUsingEpoch(runtime)))
+    runtime.incParentCacheEpoch();
 
   return true;
 }

@@ -690,26 +690,6 @@ static bool isChainExcluded(const HiddenClass *clazz) {
       clazz->isHostObject() || clazz->isProxyObject();
 }
 
-/// Look \p name up in \p clazz without allocating: in the property map if
-/// the class has one, else by findPropertyNoAlloc's walk of the
-/// transition chain. \return true and fill \p desc if found.
-static bool chainClassLookup(
-    Runtime &runtime,
-    HiddenClass *clazz,
-    SymbolID name,
-    NamedPropertyDescriptor &desc) {
-  OptValue<bool> fast =
-      HiddenClass::tryFindPropertyFast(clazz, runtime, name, desc);
-  if (fast.hasValue())
-    return *fast;
-  llvh::Optional<NamedPropertyDescriptor> slow =
-      HiddenClass::findPropertyNoAlloc(clazz, runtime, name);
-  if (!slow)
-    return false;
-  desc = *slow;
-  return true;
-}
-
 JitChainWalk jitWalkChain(Runtime &runtime, JSObject *obj, SymbolID name) {
   NoAllocScope noAlloc(runtime);
   JitChainWalk res{JitChainWalk::Status::Rejected, nullptr, 0, 0, false};
@@ -719,7 +699,7 @@ JitChainWalk jitWalkChain(Runtime &runtime, JSObject *obj, SymbolID name) {
   // property without a class change.
   if (isChainExcluded(clazz))
     return res;
-  if (chainClassLookup(runtime, clazz, name, desc)) {
+  if (HiddenClass::findOwnPropertyNoAlloc(clazz, runtime, name, desc)) {
     // An own property: the receiver's class alone decides, and entries
     // are keyed on it.
     res.allFlagged = true;
@@ -741,7 +721,7 @@ JitChainWalk jitWalkChain(Runtime &runtime, JSObject *obj, SymbolID name) {
     // flagged (setCachedUsingEpoch skips them).
     if (!clazz->getIsCachedUsingEpoch() && !clazz->isTyped())
       allFlagged = false;
-    if (!chainClassLookup(runtime, clazz, name, desc))
+    if (!HiddenClass::findOwnPropertyNoAlloc(clazz, runtime, name, desc))
       continue;
     // Found here; depth 1 is the prototype entry's job.
     if (depth >= 2 && !desc.flags.accessor && !desc.flags.hostObject &&
@@ -789,7 +769,7 @@ JitByIdStringTier prepareByIdString(
   NamedPropertyDescriptor desc;
   if (id == 0 || !isEligibleByIdShape(clazz, nullptr)) {
     site.stringTier = JitByIdStringTier::Ineligible;
-  } else if (!chainClassLookup(runtime, clazz, name, desc)) {
+  } else if (!HiddenClass::findOwnPropertyNoAlloc(clazz, runtime, name, desc)) {
     site.stringTier = JitByIdStringTier::Absent;
     site.stringProtoCount = clazz->getNumProperties();
   } else if (desc.flags.accessor) {
