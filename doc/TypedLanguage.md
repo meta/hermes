@@ -90,6 +90,8 @@ They must have exactly the set of properties listed in their type (no extra prop
 
 Object literals with exact types are frozen to untyped code, even when assigned to `any`: untyped code cannot add, delete or write their properties. The empty literal `{}` is an ordinary extensible object. Use an indexer type, e.g. `({a: 1}: {[string]: number})`, for an object that untyped code may modify.
 
+An object literal with a method, an accessor or a `__proto__: value` property has type `any`. Its properties are type-checked all the same, and a method is checked like a function expression, so it cannot have type parameters. `super` has type `any` in such a method.
+
 #### Variance
 
 Object properties (and indexers, below) may carry a variance sigil:

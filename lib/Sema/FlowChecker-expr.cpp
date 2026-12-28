@@ -1755,12 +1755,19 @@ class FlowChecker::ExprVisitor {
       auto *prop = llvh::dyn_cast<ESTree::PropertyNode>(&node);
       // prop->_kind being "init" makes sure this isn't a getter/setter.
       if (!prop || prop->_kind != outer_.kw_.identInit || prop->_method) {
-        // Exact object type doesn't support getters/setters/methods, so bail.
+        // Exact object type doesn't support getters/setters/methods, but they
+        // and the other properties must still be checked.
         outer_.sm_.warning(
             node.getSourceRange(),
             "ft: unsupported property for typed object, assuming 'any'");
         assumeAny = true;
-        break;
+        if (prop) {
+          visitESTreeNode(*this, prop->_key, prop, nullptr);
+          outer_.visit(
+              llvh::cast<ESTree::FunctionExpressionNode>(prop->_value),
+              /* superType */ outer_.flowContext_.getAny());
+        }
+        continue;
       }
 
       if (prop->_computed) {
@@ -1812,7 +1819,8 @@ class FlowChecker::ExprVisitor {
             prop->_key->getSourceRange(),
             "ft: unsupported key for typed object, assuming 'any'");
         assumeAny = true;
-        break;
+        visitESTreeNode(*this, prop->_value, prop, nullptr);
+        continue;
       }
 
       Type *constraintValueType = nullptr;
@@ -4109,6 +4117,13 @@ class FlowChecker::ExprVisitor {
   }
 
   void visit(ESTree::SuperNode *node, ESTree::Node *parent, Type *constraint) {
+    Type *superType = outer_.curFunctionContext_->superType;
+    // In a method of an object literal, which can also be in a class.
+    if (superType && llvh::isa<AnyType>(superType->info)) {
+      outer_.setNodeType(node, superType);
+      return;
+    }
+
     if (!outer_.curClassContext_) {
       outer_.sm_.error(
           node->getSourceRange(), "ft: super only supported in class");
@@ -4133,7 +4148,6 @@ class FlowChecker::ExprVisitor {
       // function context records which of the two applies.
       // A context that doesn't thread superType through can't resolve the
       // lookup, so reject instead of producing a null type.
-      Type *superType = outer_.curFunctionContext_->superType;
       if (!superType) {
         outer_.sm_.error(node->getSourceRange(), "ft: invalid usage of super");
         outer_.flowContext_.setNodeType(node, outer_.flowContext_.getAny());

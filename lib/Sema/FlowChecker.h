@@ -492,7 +492,9 @@ class FlowChecker : public ESTree::RecursionDepthTracker<FlowChecker> {
       sema::Decl *decl);
 
   void visit(ESTree::FunctionDeclarationNode *node);
-  void visit(ESTree::FunctionExpressionNode *node);
+  /// \param superType the type that "super" refers to in a member access. Null
+  ///   if the function cannot use it.
+  void visit(ESTree::FunctionExpressionNode *node, Type *superType = nullptr);
   void visit(ESTree::ArrowFunctionExpressionNode *node);
 
   /// Typecheck an arrow function. Shared by the plain and the
@@ -1310,7 +1312,8 @@ class FlowChecker::FunctionContext {
   Type *const newTargetType;
 
   /// The type "super" refers to in a member access: the superclass instance,
-  /// or the superclass constructor in a static context. Null when there is no
+  /// the superclass constructor in a static context, or 'any' in a method of an
+  /// object literal, whose prototype is not known. Null when there is no
   /// superclass, and also whenever the enclosing context doesn't thread it
   /// through, so a member access on "super" must reject a null instead of
   /// assuming one. Stored rather than derived, like \c thisParamType, because

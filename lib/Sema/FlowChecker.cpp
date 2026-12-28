@@ -378,7 +378,7 @@ void FlowChecker::visit(ESTree::FunctionDeclarationNode *node) {
   visitNonGenericFunctionDeclaration(node, decl);
 }
 
-void FlowChecker::visit(ESTree::FunctionExpressionNode *node) {
+void FlowChecker::visit(ESTree::FunctionExpressionNode *node, Type *superType) {
   if (node->_typeParameters) {
     sm_.error(
         node->_typeParameters->getStartLoc(),
@@ -405,7 +405,7 @@ void FlowChecker::visit(ESTree::FunctionExpressionNode *node) {
     thisType = typed->getThisParam();
 
   FunctionContext functionContext(
-      *this, node, ftype, thisType, flowContext_.getVoid());
+      *this, node, ftype, thisType, flowContext_.getVoid(), superType);
   visitFunctionLike(node, node->_body, node->_params);
 }
 
