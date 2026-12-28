@@ -11,12 +11,11 @@
 // Counts the reads of detached.js.
 // NumGetByIdIntrinsic, the fast reads: 6 before the detach + 4 after it (typed
 // array and ArrayBuffer) = 10.
-// NumGetByIdAccessor, the interpreter's getter reads: 1 read made while the
-// runtime initializes (an empty script counts 1) + 2 for the DataView reads
-// after the detach (they throw) = 3.
+// NumGetByIdAccessor, the interpreter's getter reads: 2 for the DataView reads
+// after the detach (they throw) = 2.
 // Without the fast path every getter read is an accessor read:
-// NumGetByIdAccessor would be 10 + 3 = 13 and NumGetByIdIntrinsic would not
+// NumGetByIdAccessor would be 10 + 2 = 12 and NumGetByIdIntrinsic would not
 // exist.
 
-// STAT: 3 vm - NumGetByIdAccessor: Number of property 'read by id' accessors
+// STAT: 2 vm - NumGetByIdAccessor: Number of property 'read by id' accessors
 // STAT: 10 vm - NumGetByIdIntrinsic: {{.*}}

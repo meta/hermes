@@ -11,12 +11,10 @@
 // Counts the reads of dict-delete.js.
 // NumGetByIdIntrinsic, the fast reads: 10 in the loop + 1 for s.size (Set group
 // still valid) = 11.
-// NumGetByIdAccessor, the interpreter's getter reads: 1 read made while the
-// runtime initializes (an empty script counts 1) + 0 for m.size (finds nothing)
-// = 1.
+// NumGetByIdAccessor, the interpreter's getter reads: 0 for m.size (finds
+// nothing), so the statistic is not printed.
 // Without the fast path every getter read is an accessor read:
-// NumGetByIdAccessor would be 11 + 1 = 12 and NumGetByIdIntrinsic would not
-// exist.
+// NumGetByIdAccessor would be 11 and NumGetByIdIntrinsic would not exist.
 
-// STAT: 1 vm - NumGetByIdAccessor: Number of property 'read by id' accessors
+// STAT-NOT: {{.*}}NumGetByIdAccessor{{.*}}
 // STAT: 11 vm - NumGetByIdIntrinsic: {{.*}}

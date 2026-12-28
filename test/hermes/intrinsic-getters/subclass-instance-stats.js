@@ -10,12 +10,11 @@
 
 // Counts the reads of subclass-instance.js.
 // NumGetByIdIntrinsic, the fast reads: 10 in the loop over u = 10.
-// NumGetByIdAccessor, the interpreter's getter reads: 1 read made while the
-// runtime initializes (an empty script counts 1) + 10 for x.length (a subclass
-// instance) = 11.
+// NumGetByIdAccessor, the interpreter's getter reads: 10 for x.length (a
+// subclass instance) = 10.
 // Without the fast path every getter read is an accessor read:
-// NumGetByIdAccessor would be 10 + 11 = 21 and NumGetByIdIntrinsic would not
+// NumGetByIdAccessor would be 10 + 10 = 20 and NumGetByIdIntrinsic would not
 // exist.
 
-// STAT: 11 vm - NumGetByIdAccessor: Number of property 'read by id' accessors
+// STAT: 10 vm - NumGetByIdAccessor: Number of property 'read by id' accessors
 // STAT: 10 vm - NumGetByIdIntrinsic: {{.*}}

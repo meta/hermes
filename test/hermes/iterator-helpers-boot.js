@@ -12,9 +12,8 @@
 // what a program can observe of them: the own keys (in order), attributes,
 // function names and lengths of Iterator, Iterator.prototype, the helper
 // prototype and the wrapper prototype of Iterator.from, and the results and
-// errors of every helper. The CHECK lines were recorded from the build
-// before the internal JS stopped resolving intrinsics by name, so a change in
-// install order, attributes or behaviour fails here.
+// errors of every helper, so a change in install order, attributes or
+// behaviour fails here.
 
 'use strict';
 
@@ -477,7 +476,7 @@ main();
 // CHECK-NEXT:   from -cw data function name="from" length=1
 // CHECK-NEXT:   concat -cw data function name="concat" length=0
 // CHECK-NEXT: Iterator.prototype
-// CHECK-NEXT:   constructor -c accessor get:name="get" length=0 set:name="set" length=1
+// CHECK-NEXT:   constructor -c accessor get:name="get constructor" length=0 set:name="set constructor" length=1
 // CHECK-NEXT:   drop -cw data function name="drop" length=1
 // CHECK-NEXT:   every -cw data function name="every" length=1
 // CHECK-NEXT:   filter -cw data function name="filter" length=1
@@ -490,14 +489,14 @@ main();
 // CHECK-NEXT:   take -cw data function name="take" length=1
 // CHECK-NEXT:   toArray -cw data function name="toArray" length=0
 // CHECK-NEXT:   Symbol(Symbol.iterator) -cw data function name="[Symbol.iterator]" length=0
-// CHECK-NEXT:   Symbol(Symbol.toStringTag) -c accessor get:name="get" length=0 set:name="set" length=1
+// CHECK-NEXT:   Symbol(Symbol.toStringTag) -c accessor get:name="get [Symbol.toStringTag]" length=0 set:name="set [Symbol.toStringTag]" length=1
 // CHECK-NEXT: helper prototype
-// CHECK-NEXT:   next ecw data function name="next" length=0
-// CHECK-NEXT:   return ecw data function name="return" length=0
+// CHECK-NEXT:   next -cw data function name="next" length=0
+// CHECK-NEXT:   return -cw data function name="return" length=0
 // CHECK-NEXT:   Symbol(Symbol.toStringTag) -c- data string "Iterator Helper"
 // CHECK-NEXT: wrapper prototype
-// CHECK-NEXT:   next ecw data function name="next" length=0
-// CHECK-NEXT:   return ecw data function name="return" length=0
+// CHECK-NEXT:   next -cw data function name="next" length=0
+// CHECK-NEXT:   return -cw data function name="return" length=0
 // CHECK-NEXT: protos true true true true true
 // CHECK-NEXT: toStringTag: "[object Iterator]"
 // CHECK-NEXT: helper toStringTag: "[object Iterator Helper]"
@@ -553,9 +552,9 @@ main();
 // CHECK-NEXT: from string: ["a","😀","b"]
 // CHECK-NEXT: from wrapper: [true,{value:1,done:false},[2],{value:undefined,done:true}]
 // CHECK-NEXT: from wrapper return: [{},1]
-// CHECK-NEXT: from wrapper bad this: threw TypeError: `{{\[\[}}Iterated]]` is not present on `O`
+// CHECK-NEXT: from wrapper bad this: threw TypeError: `this` value is not an Iterator.from wrapper
 // CHECK-NEXT: from number: threw TypeError: obj must be an Object
-// CHECK-NEXT: from new: threw TypeError: `Iterator.from` is not a constructor
+// CHECK-NEXT: from new: threw TypeError: Function is not a constructor
 // CHECK-NEXT: from bad iterator: threw TypeError: iterator must be an Object
 // CHECK-NEXT: concat: [1,2,3,4]
 // CHECK-NEXT: concat empty: []

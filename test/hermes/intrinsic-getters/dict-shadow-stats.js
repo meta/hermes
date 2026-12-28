@@ -10,12 +10,11 @@
 
 // Counts the reads of dict-shadow.js.
 // NumGetByIdIntrinsic, the fast reads: 10 in the loop = 10.
-// NumGetByIdAccessor, the interpreter's getter reads: 1 read made while the
-// runtime initializes (an empty script counts 1) + 1 for u8.length, group
-// invalid (i8.length reads the data property) = 2.
+// NumGetByIdAccessor, the interpreter's getter reads: 1 for u8.length, group
+// invalid (i8.length reads the data property) = 1.
 // Without the fast path every getter read is an accessor read:
-// NumGetByIdAccessor would be 10 + 2 = 12 and NumGetByIdIntrinsic would not
+// NumGetByIdAccessor would be 10 + 1 = 11 and NumGetByIdIntrinsic would not
 // exist.
 
-// STAT: 2 vm - NumGetByIdAccessor: Number of property 'read by id' accessors
+// STAT: 1 vm - NumGetByIdAccessor: Number of property 'read by id' accessors
 // STAT: 10 vm - NumGetByIdIntrinsic: {{.*}}

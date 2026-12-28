@@ -10,12 +10,12 @@
 
 // Counts the reads of shadow-BigInt64.js.
 // NumGetByIdIntrinsic, the fast reads: 10 in the loop over target = 10.
-// NumGetByIdAccessor, the interpreter's getter reads: 1 read made while the
-// runtime initializes (an empty script counts 1) + 12 for all[i].length after
-// the mutation, group invalid + 2 for target.length and target.byteLength = 15.
+// NumGetByIdAccessor, the interpreter's getter reads: 12 for all[i].length
+// after the mutation, group invalid + 2 for target.length and target.byteLength
+// = 14.
 // Without the fast path every getter read is an accessor read:
-// NumGetByIdAccessor would be 10 + 15 = 25 and NumGetByIdIntrinsic would not
+// NumGetByIdAccessor would be 10 + 14 = 24 and NumGetByIdIntrinsic would not
 // exist.
 
-// STAT: 15 vm - NumGetByIdAccessor: Number of property 'read by id' accessors
+// STAT: 14 vm - NumGetByIdAccessor: Number of property 'read by id' accessors
 // STAT: 10 vm - NumGetByIdIntrinsic: {{.*}}

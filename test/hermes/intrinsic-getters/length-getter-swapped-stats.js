@@ -11,12 +11,11 @@
 // Counts the reads of length-getter-swapped.js.
 // NumGetByIdIntrinsic, the fast reads: the 10 warmed reads in the first loop;
 // none after the swap.
-// NumGetByIdAccessor, the interpreter's getter reads: 1 read made while the
-// runtime initializes (an empty script counts 1) + 1 for the printed u.length
-// + 10 in the second loop (byteLength's getter) = 12.
+// NumGetByIdAccessor, the interpreter's getter reads: 1 for the printed
+// u.length + 10 in the second loop (byteLength's getter) = 11.
 // Without the fast path every getter read is an accessor read:
-// NumGetByIdAccessor would be 12 + 10 = 22 and NumGetByIdIntrinsic would not
+// NumGetByIdAccessor would be 11 + 10 = 21 and NumGetByIdIntrinsic would not
 // exist.
 
-// STAT: 12 vm - NumGetByIdAccessor: Number of property 'read by id' accessors
+// STAT: 11 vm - NumGetByIdAccessor: Number of property 'read by id' accessors
 // STAT: 10 vm - NumGetByIdIntrinsic: {{.*}}

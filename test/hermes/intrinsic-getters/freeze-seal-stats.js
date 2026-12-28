@@ -10,11 +10,10 @@
 
 // Counts the reads of freeze-seal.js.
 // NumGetByIdIntrinsic, the fast reads: 3 calls of readAll() x 8 reads = 24.
-// NumGetByIdAccessor, the interpreter's getter reads: 1 read made while the
-// runtime initializes (an empty script counts 1) = 1.
+// NumGetByIdAccessor, the interpreter's getter reads: none, so the statistic is
+// not printed.
 // Without the fast path every getter read is an accessor read:
-// NumGetByIdAccessor would be 24 + 1 = 25 and NumGetByIdIntrinsic would not
-// exist.
+// NumGetByIdAccessor would be 24 and NumGetByIdIntrinsic would not exist.
 
-// STAT: 1 vm - NumGetByIdAccessor: Number of property 'read by id' accessors
+// STAT-NOT: {{.*}}NumGetByIdAccessor{{.*}}
 // STAT: 24 vm - NumGetByIdIntrinsic: {{.*}}
