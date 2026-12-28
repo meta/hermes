@@ -76,7 +76,7 @@ var obj = {
 // CHECK-NEXT:  %7 = CallInst (:any) %6: any, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined
 // CHECK-NEXT:  %8 = LoadFrameInst (:object) %2: environment, [%VS0.?obj]: object
 // CHECK-NEXT:  %9 = LoadParentNoTrapsInst (:null|object) %8: object
-// CHECK-NEXT:  %10 = LoadPropertyInst (:any) %9: null|object, %7: any
+// CHECK-NEXT:  %10 = LoadPropertyWithReceiverInst (:any) %9: null|object, %7: any, %1: object
 // CHECK-NEXT:  %11 = BinaryAddInst (:any) %10: any, 1: number
 // CHECK-NEXT:        StorePropertyWithReceiverInst %11: any, %9: null|object, %7: any, %1: object, false: boolean
 // CHECK-NEXT:        ReturnInst undefined: undefined

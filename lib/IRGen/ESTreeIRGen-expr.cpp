@@ -1214,9 +1214,7 @@ ESTreeIRGen::MemberExpressionResult ESTreeIRGen::genMemberExpression(
     Value *homeObjectVal = Builder.createLoadFrameInst(RSI, homeObjectVar);
     // We know that home objects are always ordinary objects.
     Value *superObj = Builder.createLoadParentNoTrapsInst(homeObjectVal);
-    Value *propVal = Builder.createLoadPropertyWithReceiverInst(
-        superObj, propName, thisValue);
-    return MemberExpressionResult{propVal, nullptr, thisValue};
+    return emitMemberLoad(mem, superObj, propName, thisValue);
   }
 
   Value *baseValue = genExpression(mem->_object);
@@ -1352,7 +1350,8 @@ void ESTreeIRGen::emitTypedClassMethodClosureStore(
 ESTreeIRGen::MemberExpressionResult ESTreeIRGen::emitMemberLoad(
     ESTree::MemberExpressionNode *mem,
     Value *baseValue,
-    Value *propValue) {
+    Value *propValue,
+    Value *thisValue) {
   // Final methods and static fields/methods are lowered to scope variables.
   // Getters never have their Decl propagated to the call-site, so they
   // won't be caught here — they are handled below.
@@ -1494,6 +1493,15 @@ ESTreeIRGen::MemberExpressionResult ESTreeIRGen::emitMemberLoad(
           nonOverriddenMethods_.lookup(field),
           baseValue};
     }
+  }
+
+  // If \p thisValue is set, this is a load from an untyped `super`.
+  if (thisValue) {
+    return MemberExpressionResult{
+        Builder.createLoadPropertyWithReceiverInst(
+            baseValue, propValue, thisValue),
+        nullptr,
+        thisValue};
   }
 
   if (auto *objType = llvh::dyn_cast<flow::ExactObjectType>(

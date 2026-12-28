@@ -69,7 +69,10 @@ Value *LReference::emitLoad() {
     case Kind::Member:
       return irgen_
           ->emitMemberLoad(
-              llvh::cast<ESTree::MemberExpressionNode>(ast_), base_, property_)
+              llvh::cast<ESTree::MemberExpressionNode>(ast_),
+              base_,
+              property_,
+              thisValue_)
           .result;
     case Kind::VarOrGlobal:
       return irgen_->emitLoad(base_, false);

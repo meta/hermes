@@ -1199,10 +1199,16 @@ class ESTreeIRGen {
       ESTree::MemberExpressionNode *mem);
 
   /// Try to perform a typed member access, if the information is available.
+  /// \param thisValue is the value of `this` when the member expression was
+  /// first evaluated. This is only populated in `super` references and selects
+  /// `LoadPropertyWithReceiverInst` for untyped `super` loads (for typed
+  /// `super` references it equals `baseValue` and is handled by the typed
+  /// member paths above).
   MemberExpressionResult emitMemberLoad(
       ESTree::MemberExpressionNode *mem,
       Value *baseValue,
-      Value *propValue);
+      Value *propValue,
+      Value *thisValue = nullptr);
   /// \param thisValue is the value of `this` when the member expression was
   /// first evaluated. This is only populated in `super` references.
   /// \param srcFlowType is as in narrowToFlowType.
