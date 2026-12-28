@@ -1489,13 +1489,19 @@ class FlowContext {
     return t && isArrayClassType(t->info);
   }
 
+  /// \return the element type if \p classType is a specialization of the
+  /// builtin Array<T> class or derives from one, or nullptr otherwise.
+  Type *findArrayElementType(const ClassType *classType) const {
+    for (const ClassType *cur = classType; cur; cur = cur->getSuperClassInfo())
+      if (isArrayClassType(cur))
+        return getArrayElementType(cur);
+    return nullptr;
+  }
+
   /// \return true if \p classType is a specialization of the builtin Array<T>
   /// class or derives from one. Instances of such classes are fast arrays.
   bool derivesFromArrayClass(const ClassType *classType) const {
-    for (const ClassType *cur = classType; cur; cur = cur->getSuperClassInfo())
-      if (isArrayClassType(cur))
-        return true;
-    return false;
+    return findArrayElementType(classType) != nullptr;
   }
 
   /// \return the element type of an Array<T> specialization.

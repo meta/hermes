@@ -454,4 +454,11 @@ Loose equality (`==` and `!=`) is generally disallowed. To compare two values of
 * `async` methods and generator methods.
 * Computed property names in class definitions.
 * Optional call expressions (`f?.()`).
+* Type-checking of optional member expressions (`o?.x`). They read the property
+  dynamically, and the result has the type `any`. Members that are not
+  properties of the object are an error, anywhere in the chain: final methods,
+  accessors, static members, methods of `Array<T>`, and the length of a tuple.
+  There is no error if the key is not known at compile time, or if they are read
+  from the result, as in `(o?.x).y`. Such a read does not find the member, and
+  usually gives `undefined`.
 * Type parameters on function expressions and arrow functions.

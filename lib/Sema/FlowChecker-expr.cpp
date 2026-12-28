@@ -32,6 +32,8 @@
 
 #include "FlowChecker.h"
 
+#include "hermes/Support/Conversions.h"
+
 #if HERMES_PARSE_FLOW
 #define DEBUG_TYPE "FlowChecker"
 
@@ -785,9 +787,7 @@ class FlowChecker::ExprVisitor {
   /// \return true if \p node is the operand of `delete`. Deleting a class
   /// member is always rejected by the `delete` visitor, so variance checks
   /// skip it to avoid a second diagnostic.
-  bool isDeleteOperand(
-      ESTree::MemberExpressionNode *node,
-      ESTree::Node *parent) {
+  bool isDeleteOperand(ESTree::Node *node, ESTree::Node *parent) {
     auto *un = llvh::dyn_cast<ESTree::UnaryExpressionNode>(parent);
     return un && un->_argument == node &&
         un->_operator == outer_.kw_.identDelete;
@@ -1271,23 +1271,173 @@ class FlowChecker::ExprVisitor {
 
     outer_.setNodeType(node, resType);
   }
+
+  /// The key of a property that an optional member expression reads.
+  struct OptionalMemberKey {
+    /// The name of the property, invalid if it is not known statically.
+    Identifier name{};
+    /// Whether the key is a number that is not known statically.
+    bool isUnknownNumber = false;
+  };
+
+  /// \return the key of \p node, whose property was already visited if it is
+  ///   computed, and is not a private name.
+  OptionalMemberKey getOptionalMemberKey(
+      ESTree::OptionalMemberExpressionNode *node) {
+    if (!node->_computed) {
+      return {Identifier::getFromPointer(
+          llvh::cast<ESTree::IdentifierNode>(node->_property)->_name)};
+    }
+    // A type with a single value determines the name.
+    Context &astContext = outer_.astContext_;
+    Type *keyType = outer_.getNodeTypeOrAny(node->_property);
+    if (auto *str = llvh::dyn_cast<StringLiteralType>(keyType->info))
+      return {Identifier::getFromPointer(str->getValue())};
+    if (auto *num = llvh::dyn_cast<NumberLiteralType>(keyType->info)) {
+      char buf[NUMBER_TO_STRING_BUF_SIZE];
+      return {astContext.getIdentifier(
+          numberToString(num->getValue(), buf, sizeof(buf)))};
+    }
+    if (auto *boolean = llvh::dyn_cast<BooleanLiteralType>(keyType->info))
+      return {astContext.getIdentifier(boolean->getValue() ? "true" : "false")};
+    if (llvh::isa<NullType>(keyType->info))
+      return {astContext.getIdentifier("null")};
+    if (llvh::isa<VoidType>(keyType->info))
+      return {astContext.getIdentifier("undefined")};
+    // The number may also be a union of literals.
+    return {
+        Identifier{},
+        llvh::isa<NumberType>(outer_.widenLiteralType(keyType)->info)};
+  }
+
+  /// Look up the property \p key of an object of type \p objType, without
+  /// reporting errors.
+  /// \return the type of the property, or 'any' if it is not known. Null if
+  ///   \p key names a member that typed code can access, but which is not a
+  ///   property of the object, so it can't be read dynamically.
+  Type *lookupOptionalMember(Type *objType, const OptionalMemberKey &key) {
+    Type *any = outer_.flowContext_.getAny();
+
+    if (auto *unionType = llvh::dyn_cast<UnionType>(objType->info)) {
+      llvh::SmallVector<Type *, 4> types{};
+      for (Type *arm : unionType->getTypes()) {
+        // Nothing is read from null and undefined.
+        if (llvh::isa<VoidType>(arm->info) || llvh::isa<NullType>(arm->info))
+          continue;
+        Type *type = lookupOptionalMember(arm, key);
+        if (!type)
+          return nullptr;
+        types.push_back(type);
+      }
+      return types.empty() ? any
+                           : outer_.flowContext_.createType(
+                                 outer_.flowContext_.maybeCreateUnion(types));
+    }
+
+    if (auto *exactObjType = llvh::dyn_cast<ExactObjectType>(objType->info)) {
+      if (const auto &indexer = exactObjType->getIndexer())
+        return indexer->valueType;
+      if (!key.name.isValid())
+        return any;
+      auto optFieldIdx = exactObjType->findField(key.name);
+      return optFieldIdx ? exactObjType->getFields()[*optFieldIdx].type : any;
+    }
+
+    // The array index that the key names, if it does.
+    OptValue<uint32_t> index{};
+    if (key.name.isValid())
+      index = toArrayIndex(key.name.str());
+
+    // The element type if the object is an array.
+    Type *arrayElementType = nullptr;
+    if (auto *classType = llvh::dyn_cast<ClassType>(objType->info))
+      arrayElementType = outer_.flowContext_.findArrayElementType(classType);
+    if (arrayElementType && (key.isUnknownNumber || index))
+      return arrayElementType;
+
+    if (!key.name.isValid())
+      return any;
+    UniqueString *name = key.name.getUnderlyingPointer();
+
+    if (auto *tupleType = llvh::dyn_cast<TupleType>(objType->info)) {
+      if (name == outer_.kw_.identLength)
+        return nullptr;
+      return index && *index < tupleType->getTypes().size()
+          ? tupleType->getTypes()[*index]
+          : any;
+    }
+
+    OptValue<ClassType::FieldLookupEntry> optField{};
+    if (auto *consType = llvh::dyn_cast<ClassConstructorType>(objType->info)) {
+      ClassType *classType = consType->getClassTypeInfo();
+      // The constructor has the home object as a property, but no statics.
+      if (name == outer_.kw_.identPrototype)
+        return classType->getHomeObjectType();
+      if (ClassType *staticInfo = classType->getStaticObjectTypeInfo())
+        optField = staticInfo->findPublicField(key.name);
+    } else if (auto *classType = llvh::dyn_cast<ClassType>(objType->info)) {
+      // Array<T> declares a getter, but the length is also a property.
+      if (arrayElementType && name == outer_.kw_.identLength)
+        return outer_.flowContext_.getNumber();
+      optField = classType->findPublicField(key.name);
+      if (!optField && !classType->isHomeObject())
+        optField =
+            classType->getHomeObjectTypeInfo()->findPublicField(key.name);
+      // This is not a real method, see visitMemberClass.
+      if (!optField && arrayElementType && name == outer_.kw_.identPush)
+        return nullptr;
+    }
+    if (!optField)
+      return any;
+    const ClassType::Field *field = optField->getField();
+    return field->isStoredOnObject() ? field->type : nullptr;
+  }
+
   void visit(
       ESTree::OptionalMemberExpressionNode *node,
       ESTree::Node *parent,
       Type *constraint) {
     // TODO: types
-    outer_.sm_.warning(
-        node->getSourceRange(),
-        "ft: optional member expression not implemented");
-    visitESTreeNode(*this, node->_object, node, nullptr);
-    if (node->_computed)
-      visitESTreeNode(*this, node->_property, node, nullptr);
-    // Untyped optional access has no class to resolve a private name against.
-    if (llvh::isa<ESTree::PrivateNameNode>(node->_property))
-      outer_.sm_.error(
-          node->_property->getSourceRange(),
-          "ft: private name access not supported in optional member "
-          "expressions");
+    // An optional member expression has the type 'any', but the rest of the
+    // chain is checked against the type of the member, so visit all of the
+    // optional member expressions in the chain here.
+    llvh::SmallVector<ESTree::OptionalMemberExpressionNode *, 4> chain{};
+    for (auto *cur = node; cur;
+         cur = llvh::dyn_cast<ESTree::OptionalMemberExpressionNode>(
+             cur->_object)) {
+      outer_.sm_.warning(
+          cur->getSourceRange(),
+          "ft: optional member expression not implemented");
+      chain.push_back(cur);
+    }
+    visitESTreeNode(*this, chain.back()->_object, chain.back(), nullptr);
+
+    Type *objType = outer_.getNodeTypeOrAny(chain.back()->_object);
+    for (auto *cur : llvh::reverse(chain)) {
+      if (cur->_computed)
+        visitESTreeNode(*this, cur->_property, cur, nullptr);
+      // Untyped optional access has no class to resolve a private name against.
+      if (llvh::isa<ESTree::PrivateNameNode>(cur->_property)) {
+        outer_.sm_.error(
+            cur->_property->getSourceRange(),
+            "ft: private name access not supported in optional member "
+            "expressions");
+        objType = outer_.flowContext_.getAny();
+        continue;
+      }
+      if (cur == node && isDeleteOperand(node, parent))
+        continue;
+      OptionalMemberKey key = getOptionalMemberKey(cur);
+      objType = lookupOptionalMember(objType, key);
+      if (!objType) {
+        // IRGen would read a property that doesn't exist or is unrelated.
+        outer_.sm_.error(
+            cur->_property->getSourceRange(),
+            "ft: property " + key.name.str() +
+                " is not stored on the object, optional access not supported");
+        objType = outer_.flowContext_.getAny();
+      }
+    }
   }
 
   void visitExplicitCast(
