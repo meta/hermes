@@ -1597,7 +1597,7 @@ CallResult<PseudoHandle<>> JSObject::getNamedOrIndexed(
     Runtime &runtime,
     SymbolID name,
     PropOpFlags opFlags) {
-  if (LLVM_UNLIKELY(selfHandle->hasIndexedStorage(runtime))) {
+  if (LLVM_UNLIKELY(selfHandle->hasIndexedStorageOrIsProxy(runtime))) {
     // Note that symbolToArrayIndex can be satisfied without materializing the
     // Identifier.
     if (auto nameAsIndex =
@@ -1609,7 +1609,7 @@ CallResult<PseudoHandle<>> JSObject::getNamedOrIndexed(
       lv.index = HermesValue::encodeTrustedNumberValue(*nameAsIndex);
       return getComputed_RJS(selfHandle, runtime, lv.index);
     }
-    // Here we have indexed properties but the symbol was not index-like.
+    // The object may have indexed properties, but the symbol is not index-like.
     // Fall through to getNamed().
   }
   return getNamed_RJS(selfHandle, runtime, name, opFlags);
@@ -1809,11 +1809,12 @@ CallResult<bool> JSObject::hasNamedOrIndexed(
     Handle<JSObject> selfHandle,
     Runtime &runtime,
     SymbolID name) {
-  if (LLVM_UNLIKELY(selfHandle->hasIndexedStorage(runtime))) {
+  if (LLVM_UNLIKELY(selfHandle->hasIndexedStorageOrIsProxy(runtime))) {
     // Note that symbolToArrayIndex can be satisfied without materializing the
     // Identifier.
     if (auto nameAsIndex =
             runtime.getIdentifierTable().symbolToArrayIndex(name)) {
+      // A Proxy never has an element of its own.
       if (haveOwnIndexed(selfHandle.get(), runtime, *nameAsIndex))
         return true;
       // Returning this result directly adds an instruction to every other path:
@@ -1823,7 +1824,7 @@ CallResult<bool> JSObject::hasNamedOrIndexed(
         return ExecutionStatus::EXCEPTION;
       return *res;
     }
-    // Here we have indexed properties but the symbol was not index-like.
+    // The object may have indexed properties, but the symbol is not index-like.
     // Fall through to hasNamed().
   }
   return hasNamed(selfHandle, runtime, name);
@@ -2310,7 +2311,7 @@ CallResult<bool> JSObject::putNamedOrIndexed(
     SymbolID name,
     Handle<> valueHandle,
     PropOpFlags opFlags) {
-  if (LLVM_UNLIKELY(selfHandle->hasIndexedStorage(runtime))) {
+  if (LLVM_UNLIKELY(selfHandle->hasIndexedStorageOrIsProxy(runtime))) {
     // Note that symbolToArrayIndex can be satisfied without materializing the
     // Identifier.
     if (auto nameAsIndex =
@@ -2323,7 +2324,7 @@ CallResult<bool> JSObject::putNamedOrIndexed(
       return putComputed_RJS(
           selfHandle, runtime, lv.index, valueHandle, opFlags);
     }
-    // Here we have indexed properties but the symbol was not index-like.
+    // The object may have indexed properties, but the symbol is not index-like.
     // Fall through to putNamed().
   }
   return putNamed_RJS(selfHandle, runtime, name, valueHandle, opFlags);
@@ -2889,7 +2890,7 @@ CallResult<bool> JSObject::deleteNamedOrIndexed(
     Runtime &runtime,
     SymbolID name,
     PropOpFlags opFlags) {
-  if (LLVM_UNLIKELY(selfHandle->hasIndexedStorage(runtime))) {
+  if (LLVM_UNLIKELY(selfHandle->hasIndexedStorageOrIsProxy(runtime))) {
     // Note that symbolToArrayIndex can be satisfied without materializing the
     // Identifier.
     if (auto nameAsIndex =
@@ -2901,7 +2902,7 @@ CallResult<bool> JSObject::deleteNamedOrIndexed(
       lv.index = HermesValue::encodeTrustedNumberValue(*nameAsIndex);
       return deleteComputed(selfHandle, runtime, lv.index, opFlags);
     }
-    // Here we have indexed properties but the symbol was not index-like.
+    // The object may have indexed properties, but the symbol is not index-like.
     // Fall through to deleteNamed().
   }
   return deleteNamed(selfHandle, runtime, name, opFlags);

@@ -846,6 +846,123 @@ TEST_F(HermesRuntimeTestMethodsTest, PropNameIDSeesSparseArrayElement) {
   EXPECT_TRUE(has("0"));
 }
 
+/// A Proxy without traps sends an index name to the elements of its target.
+TEST_F(HermesRuntimeTestMethodsTest, ProxyPropNameIDReachesArrayElement) {
+  eval("var a = [0, 10, 20, 30]; var p = new Proxy(a, {});");
+  auto p = rt->global().getPropertyAsObject(*rt, "p");
+  auto name = PropNameID::forAscii(*rt, "3");
+  auto isValue = [&](const PropNameID &key, double value) {
+    return Value::strictEquals(*rt, p.getProperty(*rt, key), Value(value));
+  };
+  EXPECT_TRUE(p.hasProperty(*rt, name));
+  EXPECT_TRUE(isValue(name, 30));
+  p.setProperty(*rt, name, 31);
+  EXPECT_EQ(eval("a.join()").getString(*rt).utf8(*rt), "0,10,20,31");
+  p.deleteProperty(*rt, name);
+  EXPECT_FALSE(eval("3 in a").getBool());
+  EXPECT_FALSE(p.hasProperty(*rt, name));
+
+  // The prototype chain of the target has the element now.
+  eval("Object.setPrototypeOf(a, [, , , 40]);");
+  EXPECT_TRUE(p.hasProperty(*rt, name));
+  EXPECT_TRUE(isValue(name, 40));
+
+  // A name that is not an index.
+  auto foo = PropNameID::forAscii(*rt, "foo");
+  EXPECT_FALSE(p.hasProperty(*rt, foo));
+  p.setProperty(*rt, foo, 50);
+  EXPECT_EQ(eval("a.foo").getNumber(), 50);
+  EXPECT_TRUE(p.hasProperty(*rt, foo));
+  EXPECT_TRUE(isValue(foo, 50));
+  p.deleteProperty(*rt, foo);
+  EXPECT_FALSE(eval("'foo' in a").getBool());
+
+  // The description of a symbol is not an index.
+  auto symbol = PropNameID::forSymbol(*rt, eval("Symbol('3')").getSymbol(*rt));
+  EXPECT_FALSE(p.hasProperty(*rt, symbol));
+  p.setProperty(*rt, symbol, 60);
+  EXPECT_TRUE(isValue(symbol, 60));
+  EXPECT_TRUE(isValue(name, 40));
+
+  // An element that the target cannot delete.
+  eval("Object.freeze(a);");
+  auto first = PropNameID::forAscii(*rt, "0");
+  EXPECT_THROW(p.deleteProperty(*rt, first), JSError);
+  EXPECT_TRUE(isValue(first, 0));
+}
+
+/// A Proxy without traps sends an index name to an accessor element of its
+/// target, which is a sparse array. The receiver of the calls is the Proxy.
+TEST_F(HermesRuntimeTestMethodsTest, ProxyPropNameIDReachesSparseAccessor) {
+  eval(
+      "var a = [0], log = [];"
+      "Object.defineProperty(a, 3, {"
+      "  get() { log.push('get', this === p); return 30; },"
+      "  set(v) { log.push('set', this === p, v); },"
+      "  configurable: true"
+      "});"
+      "var p = new Proxy(new Proxy(a, {}), {});");
+  EXPECT_TRUE(eval("HermesInternal.isSparseArray(a)").getBool());
+  auto p = rt->global().getPropertyAsObject(*rt, "p");
+  auto name = PropNameID::forAscii(*rt, "3");
+  auto isValue = [&](const PropNameID &key, double value) {
+    return Value::strictEquals(*rt, p.getProperty(*rt, key), Value(value));
+  };
+  auto log = [&] {
+    return eval("log.splice(0).join()").getString(*rt).utf8(*rt);
+  };
+  EXPECT_TRUE(p.hasProperty(*rt, name));
+  EXPECT_EQ(log(), "");
+  EXPECT_TRUE(isValue(name, 30));
+  EXPECT_EQ(log(), "get,true");
+  p.setProperty(*rt, name, 31);
+  EXPECT_EQ(log(), "set,true,31");
+  p.deleteProperty(*rt, name);
+  EXPECT_FALSE(eval("3 in a").getBool());
+  EXPECT_FALSE(p.hasProperty(*rt, name));
+}
+
+/// The traps of a Proxy get an index name as a string. Without a trap for it, a
+/// set of a value calls those that get and define the property.
+TEST_F(HermesRuntimeTestMethodsTest, ProxyPropNameIDPassesIndexAsString) {
+  eval(
+      "var a = [0, 10], log = [];"
+      "var handler = {};"
+      "['get', 'has', 'deleteProperty', 'getOwnPropertyDescriptor',"
+      "    'defineProperty'].forEach(trap => {"
+      "  handler[trap] = function (target, key, arg) {"
+      "    log.push(trap, typeof key, key);"
+      "    return Reflect[trap](target, key, arg);"
+      "  };"
+      "});"
+      "var p = new Proxy(a, handler);");
+  auto p = rt->global().getPropertyAsObject(*rt, "p");
+  auto name = PropNameID::forAscii(*rt, "1");
+  auto log = [&] {
+    return eval("log.splice(0).join()").getString(*rt).utf8(*rt);
+  };
+  p.setProperty(*rt, name, 11);
+  EXPECT_EQ(log(), "getOwnPropertyDescriptor,string,1,defineProperty,string,1");
+  EXPECT_EQ(eval("a.join()").getString(*rt).utf8(*rt), "0,11");
+  EXPECT_TRUE(p.hasProperty(*rt, name));
+  EXPECT_EQ(log(), "has,string,1");
+  EXPECT_TRUE(Value::strictEquals(*rt, p.getProperty(*rt, name), Value(11)));
+  EXPECT_EQ(log(), "get,string,1");
+  p.deleteProperty(*rt, name);
+  EXPECT_EQ(log(), "deleteProperty,string,1");
+  EXPECT_FALSE(eval("1 in a").getBool());
+
+  // A set trap comes before the other two traps of a set.
+  eval(
+      "handler.set = function (target, key, value) {"
+      "  log.push('set', typeof key, key);"
+      "  return Reflect.set(target, key, value);"
+      "};");
+  p.setProperty(*rt, name, 12);
+  EXPECT_EQ(log(), "set,string,1");
+  EXPECT_EQ(eval("a.join()").getString(*rt).utf8(*rt), "0,12");
+}
+
 TEST(HermesRuntimeDecoratorTest, CreateArrayBufferCallsWith) {
   // Counts calls into a WithRuntimeDecorator.
   struct Count {

@@ -1049,8 +1049,12 @@ class JSObject : public GCCell {
       PropOpFlags opFlags = PropOpFlags(),
       ReadPropertyCacheEntry *cacheEntry = nullptr);
 
-  // getNamedOrIndexed accesses a property with a SymbolIDs which may be
-  // index-like.
+  /// getNamedOrIndexed accesses a property with a SymbolID which may be
+  /// index-like. On an object with indexed storage or a Proxy, an index-like
+  /// \p name is looked up as \c getComputed_RJS looks up the number.
+  /// On any other object, this does not find the elements of the arrays on its
+  /// prototype chain. The same goes for \c hasNamedOrIndexed and
+  /// \c putNamedOrIndexed, which does not call the setter of such an element.
   static CallResult<PseudoHandle<>> getNamedOrIndexed(
       Handle<JSObject> selfHandle,
       Runtime &runtime,
@@ -1093,8 +1097,8 @@ class JSObject : public GCCell {
   hasNamed(Handle<JSObject> selfHandle, Runtime &runtime, SymbolID name);
 
   /// hasNamedOrIndexed checks existence of a property for a SymbolID which may
-  /// be index-like. On an object with indexed storage, an index-like \p name is
-  /// looked up as \c hasComputed looks up the number.
+  /// be index-like. On an object with indexed storage or a Proxy, an index-like
+  /// \p name is looked up as \c hasComputed looks up the number.
   static CallResult<bool> hasNamedOrIndexed(
       Handle<JSObject> selfHandle,
       Runtime &runtime,
@@ -1132,6 +1136,8 @@ class JSObject : public GCCell {
       WritePropertyCacheEntry *cacheEntry = nullptr);
 
   /// putNamedOrIndexed sets a property with a SymbolID which may be index-like.
+  /// On an object with indexed storage or a Proxy, a property with an
+  /// index-like \p name is set as \c putComputed_RJS sets the number.
   static CallResult<bool> putNamedOrIndexed(
       Handle<JSObject> selfHandle,
       Runtime &runtime,
@@ -1180,8 +1186,8 @@ class JSObject : public GCCell {
       SymbolID name,
       PropOpFlags opFlags = PropOpFlags());
   /// deleteNamedOrIndexed deletes a property for a SymbolID which may be
-  /// index-like. On an object with indexed storage, an index-like \p name is
-  /// deleted as \c deleteComputed deletes the number.
+  /// index-like. On an object with indexed storage or a Proxy, an index-like
+  /// \p name is deleted as \c deleteComputed deletes the number.
   static CallResult<bool> deleteNamedOrIndexed(
       Handle<JSObject> selfHandle,
       Runtime &runtime,
@@ -1616,6 +1622,17 @@ class JSObject : public GCCell {
     expected.indexedStorage = 1;
     const uint32_t mask = excluded._flags | expected._flags;
     return (getClass(pb)->getFlags()._flags & mask) == expected._flags;
+  }
+
+  /// \return true if the named operations of this object may miss a property
+  ///   whose name is an array index, so that it needs the computed ones: the
+  ///   object has indexed storage, or it is a Proxy, whose target may have it.
+  ///   This is a single mask test.
+  bool hasIndexedStorageOrIsProxy(PointerBase &pb) const {
+    ClassFlags mask{};
+    mask.indexedStorage = 1;
+    mask.proxyObject = 1;
+    return getClass(pb)->getFlags()._flags & mask._flags;
   }
 
  protected:
