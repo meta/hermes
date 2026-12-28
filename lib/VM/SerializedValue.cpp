@@ -181,7 +181,7 @@ inline double deserializeDouble(const uint8_t *&content) {
 
 /// Serialize \p bigInt at the end of \p serialize with the format (size, data)
 void serializeBigInt(SerializedValue &serialized, BigIntPrimitive *bigInt) {
-  const ArrayRef<uint8_t> data = bigInt->getRawDataFull();
+  const llvh::ArrayRef<uint8_t> data = bigInt->getRawDataFull();
   appendValueToBuffer<uint32_t>(serialized.content, data.size());
   serialized.content.insert(serialized.content.end(), data.begin(), data.end());
 }

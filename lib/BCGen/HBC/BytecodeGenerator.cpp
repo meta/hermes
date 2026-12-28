@@ -9,6 +9,7 @@
 
 #include "LoweringPipelines.h"
 #include "hermes/ADT/ScopedHashTable.h"
+#include "hermes/BCGen/FunctionInfoIR.h"
 #include "hermes/BCGen/HBC/BCProvider.h"
 #include "hermes/BCGen/HBC/BCProviderFromSrc.h"
 #ifdef HERMES_ENABLE_DIRECT_BCGEN

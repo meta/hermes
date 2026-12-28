@@ -8,7 +8,6 @@
 #ifndef HERMES_BCGEN_FUNCTIONINFO_H
 #define HERMES_BCGEN_FUNCTIONINFO_H
 
-#include "hermes/IR/IR.h"
 namespace hermes {
 
 /// Represents which kinds of calls on a function are prohibited.
@@ -28,33 +27,6 @@ enum FuncKind {
   Generator = 1,
   Async = 2,
 };
-
-/// \return the ProhibitInvoke value corresponding to the function's \p defKind
-/// and \p valKind.
-constexpr ProhibitInvoke computeProhibitInvoke(
-    Function::ProhibitInvoke defKind) {
-  switch (defKind) {
-    case Function::ProhibitInvoke::ProhibitNone:
-      return ProhibitInvoke::None;
-    case Function::ProhibitInvoke::ProhibitConstruct:
-      return ProhibitInvoke::Construct;
-    case Function::ProhibitInvoke::ProhibitCall:
-      return ProhibitInvoke::Call;
-  }
-  llvm_unreachable("all cases handled");
-}
-
-/// \return the FuncKind value corresponding to the function's \p valKind.
-constexpr FuncKind computeFuncKind(ValueKind valKind) {
-  switch (valKind) {
-    case ValueKind::GeneratorFunctionKind:
-      return FuncKind::Generator;
-    case ValueKind::AsyncFunctionKind:
-      return FuncKind::Async;
-    default:
-      return FuncKind::Normal;
-  }
-}
 
 } // namespace hermes
 

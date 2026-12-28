@@ -17,6 +17,7 @@
 
 #include "JitHandlers.h"
 
+#include "hermes/FrontEndDefs/Typeof.h"
 #include "hermes/Inst/InstDecode.h"
 #include "hermes/VM/JIT/DiscoverBB.h"
 #include "hermes/VM/JIT/JitFunctionData.h"

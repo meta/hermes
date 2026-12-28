@@ -13,6 +13,7 @@
 
 #include "hermes/ADT/DenseUInt64.h"
 #include "hermes/ADT/SimpleLRU.h"
+#include "hermes/FrontEndDefs/Typeof.h"
 #include "hermes/Support/OptValue.h"
 #include "hermes/VM/CellKind.h"
 #include "hermes/VM/CodeBlock.h"

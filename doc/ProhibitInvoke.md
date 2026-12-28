@@ -53,8 +53,8 @@ enum ProhibitInvoke {
 
 > **Gotcha:** in the backend enum the names denote *which kind of invocation is
 > prohibited*, and the numeric values are inverted relative to the IR enum.
-> Always convert via `computeProhibitInvoke()` (`FunctionInfo.h`); never assume
-> the numeric values of the two enums line up.
+> Always convert via `computeProhibitInvoke()` (`FunctionInfoIR.h`); never
+> assume the numeric values of the two enums line up.
 
 ### How the restriction is decided
 

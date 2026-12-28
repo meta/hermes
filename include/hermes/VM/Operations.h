@@ -8,6 +8,7 @@
 #ifndef HERMES_VM_OPERATIONS_H
 #define HERMES_VM_OPERATIONS_H
 
+#include "hermes/FrontEndDefs/Typeof.h"
 #include "hermes/VM/BigIntPrimitive.h"
 #include "hermes/VM/CallResult.h"
 #include "hermes/VM/InternalProperty.h"

@@ -3058,7 +3058,7 @@ CallResult<HermesValue> stringPrototypeToWellFormed(void *, Runtime &runtime) {
     return HermesValue::encodeStringValue(*lv.S);
   }
 
-  ArrayRef<char16_t> strRef = lv.S->getStringRef<char16_t>();
+  llvh::ArrayRef<char16_t> strRef = lv.S->getStringRef<char16_t>();
   // 3. Let strLen be the length of S.
   size_t strLen = strRef.size();
   // 4. Let k be 0.

@@ -12,6 +12,8 @@
 #include "hermes/AST/ESTree.h"
 #include "hermes/BCGen/HBC/Bytecode.h"
 #include "hermes/BCGen/HBC/DebugInfo.h"
+#include "hermes/IR/IR.h"
+#include "hermes/Sema/SemContext.h"
 
 #include "llvh/ADT/DenseMap.h"
 #include "llvh/ADT/Optional.h"
@@ -24,16 +26,6 @@
 #include <vector>
 
 namespace hermes {
-class Function;
-class Module;
-class VariableScope;
-
-namespace sema {
-class Decl;
-class FunctionInfo;
-class LexicalScope;
-} // namespace sema
-
 namespace hbc {
 
 /// Opaque ID for a distinct physical Direct Environment layout within a

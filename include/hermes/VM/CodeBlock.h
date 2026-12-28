@@ -11,7 +11,6 @@
 #include "JIT/Config.h"
 #include "hermes/BCGen/HBC/BCProvider.h"
 #include "hermes/BCGen/HBC/BytecodeFileFormat.h"
-#include "hermes/BCGen/HBC/HBC.h"
 #include "hermes/Inst/Inst.h"
 #include "hermes/Support/SourceErrorManager.h"
 #include "hermes/VM/HermesValue.h"
@@ -26,6 +25,10 @@
 #include <vector>
 
 namespace hermes {
+namespace hbc {
+struct VariableInfoAtDepth;
+} // namespace hbc
+
 namespace vm {
 
 class RuntimeModule;

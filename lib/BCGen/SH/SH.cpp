@@ -11,7 +11,7 @@
 #include "LoweringPasses.h"
 #include "SHRegAlloc.h"
 #include "hermes/AST/NativeContext.h"
-#include "hermes/BCGen/FunctionInfo.h"
+#include "hermes/BCGen/FunctionInfoIR.h"
 #include "hermes/BCGen/HBC/Passes.h"
 #include "hermes/BCGen/LiteralBufferBuilder.h"
 #include "hermes/BCGen/LowerScopes.h"

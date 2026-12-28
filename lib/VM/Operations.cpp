@@ -465,7 +465,7 @@ bool isStringWellFormedUnicode(StringPrimitive *string) {
     return true;
   }
 
-  ArrayRef<char16_t> strRef = string->getStringRef<char16_t>();
+  llvh::ArrayRef<char16_t> strRef = string->getStringRef<char16_t>();
   // Check for lone surrogates by iterating through the string
   for (size_t i = 0, len = strRef.size(); i < len; ++i) {
     char16_t ch = strRef[i];
