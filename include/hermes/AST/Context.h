@@ -17,6 +17,7 @@
 #include "hermes/Support/StringTable.h"
 
 #include "llvh/ADT/StringRef.h"
+#include "llvh/Support/SaveAndRestore.h"
 
 namespace hermes {
 
@@ -476,6 +477,21 @@ class Context {
   bool getParseTS() const {
     return parseTS_;
   }
+
+  /// Parse embedded Flow sources such as TypedLib independently of the input
+  /// dialect. Restore both parser settings on scope exit.
+  class ScopedParseFlow {
+    ScopedParseFlow(const ScopedParseFlow &) = delete;
+    void operator=(const ScopedParseFlow &) = delete;
+
+    llvh::SaveAndRestore<ParseFlowSetting> parseFlow_;
+    llvh::SaveAndRestore<bool> parseTS_;
+
+   public:
+    explicit ScopedParseFlow(Context &context)
+        : parseFlow_(context.parseFlow_, ParseFlowSetting::ALL),
+          parseTS_(context.parseTS_, false) {}
+  };
 
   void setTransformTS(bool transformTS) {
     transformTS_ = transformTS;
