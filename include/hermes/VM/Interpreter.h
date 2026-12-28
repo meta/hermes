@@ -308,6 +308,13 @@ class Interpreter {
       PinnedHermesValue *frameRegs,
       const inst::Inst *ip);
 
+  /// The part of GetByVal for an element that an array does not have in its
+  /// indexed storage.
+  static ExecutionStatus caseGetByValAbsent(
+      Runtime &runtime,
+      PinnedHermesValue *frameRegs,
+      const inst::Inst *ip);
+
   static ExecutionStatus caseGetByVal(
       Runtime &runtime,
       PinnedHermesValue *frameRegs,

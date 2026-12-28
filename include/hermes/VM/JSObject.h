@@ -157,6 +157,26 @@ HERMES_VM__DECLARE_FLAGS_CLASS(PropOpFlags, HERMES_VM__LIST_PropOpFlags);
 
 HERMES_VM__DECLARE_FLAGS_CLASS(OwnKeysFlags, HERMES_VM__LIST_OwnKeysFlags);
 
+/// What ObjectVTable::setExistingOwnIndexed() did.
+enum class SetExistingResult : uint8_t {
+  /// Nothing: there is no such element.
+  Absent,
+  /// Nothing: all elements are read-only, as those of a frozen array or a
+  /// String.
+  ReadOnly,
+  /// The assignment is complete. The element has the new value, unless the
+  /// conversion of the value detached the buffer of a typed array.
+  Done,
+};
+
+/// The default of ObjectVTable::setExistingOwnIndexed(), which uses
+/// haveOwnIndexed() and setOwnIndexed().
+CallResult<SetExistingResult> defaultSetExistingOwnIndexed(
+    Handle<JSObject> selfHandle,
+    Runtime &runtime,
+    uint32_t index,
+    Handle<> value);
+
 // Any method that could potentially invoke the garbage collector, directly or
 // in-directly, cannot use a direct 'self' pointer and must instead use
 // Handle<JSObject>.
@@ -233,6 +253,15 @@ struct ObjectVTable : public VTable {
       JSObject *self,
       Runtime &runtime,
       CheckAllOwnIndexedMode mode);
+
+  /// Assign to an element in the "indexed storage" of this object if it exists.
+  /// This is for the kinds of objects that can do that in fewer steps than with
+  /// haveOwnIndexed() and setOwnIndexed(), which the default calls.
+  CallResult<SetExistingResult> (*setExistingOwnIndexed)(
+      Handle<JSObject> selfHandle,
+      Runtime &runtime,
+      uint32_t index,
+      Handle<> value) = defaultSetExistingOwnIndexed;
 };
 
 /// This is the basic JavaScript Object class. All programmer-visible classes in
@@ -1009,6 +1038,19 @@ class JSObject : public GCCell {
       Runtime &runtime,
       Handle<> nameValHandle);
 
+  /// Read an element that \c getOwnIndexed() has not found: continue with the
+  /// prototype. No named property can have the index. This is a part of
+  /// \c getComputedWithReceiver_RJS, out of line so that other keys and objects
+  /// do not pay for it.
+  /// \pre \c hasFastIndexProperties().
+  /// \param nameValHandle the array index, as a number value.
+  LLVM_ATTRIBUTE_NOINLINE
+  static CallResult<PseudoHandle<>> getIndexWithoutValue_RJS(
+      Handle<JSObject> selfHandle,
+      Runtime &runtime,
+      Handle<> nameValHandle,
+      Handle<> receiver);
+
   /// getComputed accesses a property with an arbitrary object key and
   /// receiver value.
   static CallResult<PseudoHandle<>> getComputedWithReceiver_RJS(
@@ -1089,6 +1131,22 @@ class JSObject : public GCCell {
       Handle<> receiver,
       PropOpFlags opFlags = PropOpFlags());
 
+  /// The part of \c putComputedWithReceiver_RJS for an element \p arrayIndex
+  /// that \p selfHandle, which is the receiver too, does not have. No named
+  /// property can have the index either, so the search starts with the
+  /// prototype. This is out of line so that other keys and objects do not pay
+  /// for it.
+  /// \pre \c hasFastIndexProperties().
+  /// \param nameValHandle \p arrayIndex as a number value.
+  LLVM_ATTRIBUTE_NOINLINE
+  static CallResult<bool> putAbsentElement_RJS(
+      Handle<JSObject> selfHandle,
+      Runtime &runtime,
+      uint32_t arrayIndex,
+      Handle<> nameValHandle,
+      Handle<> valueHandle,
+      PropOpFlags opFlags);
+
   /// ES5.1 8.12.7.
   static CallResult<bool> deleteNamed(
       Handle<JSObject> selfHandle,
@@ -1129,6 +1187,16 @@ class JSObject : public GCCell {
       uint32_t index,
       Handle<> value) {
     return selfHandle->getVT()->setOwnIndexed(
+        selfHandle, runtime, index, value);
+  }
+
+  /// Calls ObjectVTable::setExistingOwnIndexed.
+  static CallResult<SetExistingResult> setExistingOwnIndexed(
+      Handle<JSObject> selfHandle,
+      Runtime &runtime,
+      uint32_t index,
+      Handle<> value) {
+    return selfHandle->getVT()->setExistingOwnIndexed(
         selfHandle, runtime, index, value);
   }
 
@@ -1766,6 +1834,31 @@ class JSObject : public GCCell {
       DefinePropertyFlags dpFlags,
       HermesValue curValueOrAccessor,
       Handle<> valueOrAccessor,
+      PropOpFlags opFlags);
+
+  /// The part of \c putComputedWithReceiver_RJS after its fast paths: search
+  /// the prototype chain, and call the setter that it finds, or assign to the
+  /// property of the receiver or add it.
+  /// \param absentIndex a constant None, or \p nameValHandle as an array index,
+  ///   if \p selfHandle is the receiver and is known not to have the element.
+  ///   The search then starts with its prototype.
+  static CallResult<bool> putComputedFromChain_RJS(
+      Handle<JSObject> selfHandle,
+      Runtime &runtime,
+      Handle<> nameValHandle,
+      Handle<> valueHandle,
+      Handle<> receiver,
+      PropOpFlags opFlags,
+      OptValue<uint32_t> absentIndex);
+
+  /// Assign \p value to the element \p arrayIndex, which \p selfHandle does not
+  /// have. It has indexed storage and is extensible. For a typed array this
+  /// only converts \p value, which can run JS.
+  static CallResult<bool> putNewElement(
+      Handle<JSObject> selfHandle,
+      Runtime &runtime,
+      uint32_t arrayIndex,
+      Handle<> value,
       PropOpFlags opFlags);
 
   /// Calls ObjectVTable::haveOwnIndexed.
@@ -2478,6 +2571,14 @@ inline bool JSObject::shouldCacheForIn(Runtime &runtime) const {
 template <typename IndexType>
 inline OptValue<HermesValue>
 tryFastGetComputedMayAlloc(Runtime &runtime, JSObject *obj, IndexType index);
+
+/// The part of tryFastGetComputedMayAlloc() for an object that is not an
+/// ArrayImpl, for a caller that has tested that.
+template <typename IndexType>
+inline OptValue<HermesValue> tryFastGetComputedNotArrayMayAlloc(
+    Runtime &runtime,
+    JSObject *obj,
+    IndexType index);
 
 /// Attempt to get the value of an indexed property from an object cheaply,
 /// if the object is a JSArray, typed array, or a JSObject with indexed storage.

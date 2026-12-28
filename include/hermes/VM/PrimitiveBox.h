@@ -102,6 +102,14 @@ class JSString final : public JSObject {
       Runtime &runtime,
       uint32_t index);
 
+  /// Refuse to assign to a character of the string, see
+  /// ObjectVTable::setExistingOwnIndexed.
+  static CallResult<SetExistingResult> _setExistingOwnIndexedImpl(
+      Handle<JSObject> selfHandle,
+      Runtime &runtime,
+      uint32_t index,
+      Handle<> value);
+
   /// Set an element in the "indexed storage" of this object. Depending on the
   /// semantics of the "indexed storage" the storage capacity may need to be
   /// expanded (e.g. affecting Array.length), or the write may simply be ignored

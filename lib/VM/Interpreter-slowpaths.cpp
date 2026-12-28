@@ -738,6 +738,24 @@ CallResult<PseudoHandle<>> Interpreter::getByValTransientWithReceiver_RJS(
   return JSObject::getComputedWithReceiver_RJS(lv.obj, runtime, name, receiver);
 }
 
+ExecutionStatus Interpreter::caseGetByValAbsent(
+    Runtime &runtime,
+    PinnedHermesValue *frameRegs,
+    const Inst *ip) {
+  // A named property may have the index.
+  if (!vmcast<JSObject>(O2REG(GetByVal))->hasFastIndexProperties(runtime))
+    return caseGetByVal(runtime, frameRegs, ip);
+  auto res = JSObject::getIndexWithoutValue_RJS(
+      Handle<JSObject>::vmcast(&O2REG(GetByVal)),
+      runtime,
+      Handle<>(&O3REG(GetByVal)),
+      Handle<>(&O2REG(GetByVal)));
+  if (LLVM_UNLIKELY(res == ExecutionStatus::EXCEPTION))
+    return ExecutionStatus::EXCEPTION;
+  O1REG(GetByVal) = res->get();
+  return ExecutionStatus::RETURNED;
+}
+
 ExecutionStatus Interpreter::caseGetByVal(
     Runtime &runtime,
     PinnedHermesValue *frameRegs,

@@ -23,30 +23,19 @@ template <typename IndexType>
 #ifdef NDEBUG
 LLVM_ATTRIBUTE_ALWAYS_INLINE
 #endif
-    inline OptValue<HermesValue> tryFastGetComputedMayAlloc(
+    inline OptValue<HermesValue> tryFastGetComputedNotArrayMayAlloc(
         Runtime &runtime,
         JSObject *obj,
         IndexType index) {
   static_assert(
       std::is_unsigned<IndexType>::value,
       "IndexType must be an unsigned integer type");
+  assert(!vmisa<ArrayImpl>(obj) && "the caller must handle arrays");
   // Note that we need to watch out for the case where index is more than
   // 32-bit.
 
-  // Fast path for JSArray
-  if (vmisa<ArrayImpl>(obj)) {
-    // Make sure it is a valid array index (< 0xFFFF'FFFFu).
-    if (index < 0xFFFF'FFFFu) {
-      // We don't need to check for fast index properties here, because if there
-      // are non-fast ones, the corresponding slot will be empty.
-      auto *jsArray = vmcast<ArrayImpl>(obj);
-      SmallHermesValue shv = jsArray->at(runtime, index);
-      if (LLVM_LIKELY(!shv.isEmpty()))
-        return shv.unboxToHV(runtime);
-    }
-  }
   // Fast path for JSTypedArray
-  else if (LLVM_LIKELY(vmisa<JSTypedArrayBase>(obj))) {
+  if (LLVM_LIKELY(vmisa<JSTypedArrayBase>(obj))) {
     auto *jsTypedArray = vmcast<JSTypedArrayBase>(obj);
 
     // No need to check whether it is a valid index, since we are already
@@ -69,6 +58,29 @@ LLVM_ATTRIBUTE_ALWAYS_INLINE
       return hv;
   }
 
+  return llvh::None;
+}
+
+template <typename IndexType>
+#ifdef NDEBUG
+LLVM_ATTRIBUTE_ALWAYS_INLINE
+#endif
+    inline OptValue<HermesValue> tryFastGetComputedMayAlloc(
+        Runtime &runtime,
+        JSObject *obj,
+        IndexType index) {
+  if (!vmisa<ArrayImpl>(obj))
+    return tryFastGetComputedNotArrayMayAlloc(runtime, obj, index);
+
+  // Make sure it is a valid array index (< 0xFFFF'FFFFu).
+  if (index < 0xFFFF'FFFFu) {
+    // We don't need to check for fast index properties here, because if there
+    // are non-fast ones, the corresponding slot will be empty.
+    auto *jsArray = vmcast<ArrayImpl>(obj);
+    SmallHermesValue shv = jsArray->at(runtime, index);
+    if (LLVM_LIKELY(!shv.isEmpty()))
+      return shv.unboxToHV(runtime);
+  }
   return llvh::None;
 }
 

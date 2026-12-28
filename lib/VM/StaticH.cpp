@@ -212,6 +212,31 @@ extern "C" void _sh_ljs_reify_arguments_strict(
   reifyArguments(shr, frame, lazyReg, true);
 }
 
+/// The part of _sh_ljs_get_by_val_with_receiver_rjs() for an element that an
+/// array does not have in its indexed storage. This is a tail call there, so
+/// that reading an element that is in the storage needs no larger stack frame.
+LLVM_ATTRIBUTE_NOINLINE
+static SHLegacyValue getByValAbsent(
+    SHRuntime *shr,
+    SHLegacyValue *source,
+    SHLegacyValue *key,
+    SHLegacyValue *receiver) {
+  Runtime &runtime = getRuntime(shr);
+  auto objHandle = Handle<JSObject>::vmcast(toPHV(source));
+  // A named property may have the index.
+  auto res = LLVM_LIKELY(objHandle->hasFastIndexProperties(runtime))
+      ? JSObject::getIndexWithoutValue_RJS(
+            objHandle, runtime, Handle<>{toPHV(key)}, Handle<>{toPHV(receiver)})
+      : JSObject::getComputedWithReceiver_RJS(
+            objHandle,
+            runtime,
+            Handle<>{toPHV(key)},
+            Handle<>{toPHV(receiver)});
+  if (LLVM_UNLIKELY(res == ExecutionStatus::EXCEPTION))
+    _sh_throw_current(shr);
+  return res->getHermesValue();
+}
+
 LLVM_ATTRIBUTE_NOINLINE
 extern "C" SHLegacyValue _sh_ljs_get_by_val_with_receiver_rjs(
     SHRuntime *shr,
@@ -241,9 +266,18 @@ extern "C" SHLegacyValue _sh_ljs_get_by_val_with_receiver_rjs(
       "HermesValue must use NaN-encoding for non-numbers");
   uint32_t index;
   if (sh_tryfast_f64_to_u32(key->f64, index)) {
-    if (auto optRes = tryFastGetComputedMayAlloc(
-            runtime, vmcast<JSObject>(*toPHV(source)), index))
+    auto *obj = vmcast<JSObject>(*sourceHandle);
+    if (vmisa<ArrayImpl>(obj)) {
+      if (LLVM_LIKELY(index < 0xFFFF'FFFFu)) {
+        SmallHermesValue shv = vmcast<ArrayImpl>(obj)->at(runtime, index);
+        if (LLVM_LIKELY(!shv.isEmpty()))
+          return shv.unboxToHV(runtime);
+        return getByValAbsent(shr, source, key, receiver);
+      }
+    } else if (
+        auto optRes = tryFastGetComputedNotArrayMayAlloc(runtime, obj, index)) {
       return *optRes;
+    }
   }
 
   // Slow path for regular objects.
@@ -949,10 +983,8 @@ static inline void putByValWithReceiver_RJS(
   Runtime &runtime = getRuntime(shr);
   if (LLVM_LIKELY(targetHandle->isObject())) {
     // Fast path for array writes with numeric index when self == receiver.
-    // Uses hasFastIndexProperties + haveOwnIndexed + setOwnIndexed, matching
-    // the canonical write fast path in JSObject::putComputedWithReceiver_RJS.
-    // `haveOwnIndexed` checks whether an indexed element exists without
-    // relying on read-side value semantics like `undefined` vs `empty`.
+    // This matches the canonical write fast path in
+    // JSObject::putComputedWithReceiver_RJS.
     static_assert(
         HERMESVALUE_VERSION == 2,
         "HermesValue must use NaN-encoding for non-numbers");
@@ -962,15 +994,28 @@ static inline void putByValWithReceiver_RJS(
             receiverHandle.getHermesValue().getRaw()) {
       auto objHandle = Handle<JSObject>::vmcast(targetHandle);
       if (objHandle->hasFastIndexProperties(runtime)) {
-        if (LLVM_LIKELY(JSObject::haveOwnIndexed(objHandle, runtime, index))) {
-          auto result =
-              JSObject::setOwnIndexed(objHandle, runtime, index, valueHandle);
-          if (LLVM_UNLIKELY(result == ExecutionStatus::EXCEPTION))
+        auto result = JSObject::setExistingOwnIndexed(
+            objHandle, runtime, index, valueHandle);
+        if (LLVM_UNLIKELY(result == ExecutionStatus::EXCEPTION))
+          _sh_throw_current(shr);
+        if (LLVM_LIKELY(*result == SetExistingResult::Done))
+          return;
+        if (*result == SetExistingResult::Absent) {
+          if (LLVM_UNLIKELY(
+                  JSObject::putAbsentElement_RJS(
+                      objHandle,
+                      runtime,
+                      index,
+                      keyHandle,
+                      valueHandle,
+                      DEFAULT_PROP_OP_FLAGS(strictMode)) ==
+                  ExecutionStatus::EXCEPTION))
             _sh_throw_current(shr);
-          if (LLVM_LIKELY(*result))
-            return;
-          // Read-only property, fall through to generic path.
+          return;
         }
+        if (*result == SetExistingResult::ReadOnly && !strictMode)
+          return;
+        // Fall through to the generic path.
       }
     }
 
@@ -1037,23 +1082,21 @@ static inline void putByIndex_RJS(
   Handle<> valueHandle{toPHV(value)};
 
   if (LLVM_LIKELY(targetHandle->isObject())) {
-    // Fast path: if the object has fast indexed properties and the element
-    // exists in own indexed storage, write directly via setOwnIndexed,
-    // bypassing the full putComputed property resolution. Uses haveOwnIndexed
-    // (not getOwnIndexed) so the existence check does not depend on read-side
-    // value semantics like `undefined` vs `empty`.
+    // Fast path: if the element exists in own indexed storage, write directly,
+    // bypassing the full putComputed property resolution.
     auto objHandle = Handle<JSObject>::vmcast(targetHandle);
+    bool absent = false;
     if (objHandle->hasFastIndexProperties(runtime) && index != 0xFFFFFFFFu) {
-      if (LLVM_LIKELY(JSObject::haveOwnIndexed(objHandle, runtime, index))) {
-        auto result =
-            JSObject::setOwnIndexed(objHandle, runtime, index, valueHandle);
-        if (LLVM_UNLIKELY(result == ExecutionStatus::EXCEPTION)) {
-          _sh_throw_current(shr);
-        }
-        if (LLVM_LIKELY(*result))
-          return;
-        // Read-only property, fall through to generic path.
+      auto result = JSObject::setExistingOwnIndexed(
+          objHandle, runtime, index, valueHandle);
+      if (LLVM_UNLIKELY(result == ExecutionStatus::EXCEPTION)) {
+        _sh_throw_current(shr);
       }
+      if (LLVM_LIKELY(*result == SetExistingResult::Done))
+        return;
+      if (*result == SetExistingResult::ReadOnly && !strictMode)
+        return;
+      absent = *result == SetExistingResult::Absent;
     }
     // Generic path.
     // The throw must happen after the Locals scope ends: longjmp skips
@@ -1066,8 +1109,19 @@ static inline void putByIndex_RJS(
       LocalsRAII lraii{runtime, &lv};
       lv.indexValue = HermesValue::encodeTrustedNumberValue(index);
       const PropOpFlags defaultPropOpFlags = DEFAULT_PROP_OP_FLAGS(strictMode);
-      auto putRes = JSObject::putComputed_RJS(
-          objHandle, runtime, lv.indexValue, valueHandle, defaultPropOpFlags);
+      auto putRes = absent ? JSObject::putAbsentElement_RJS(
+                                 objHandle,
+                                 runtime,
+                                 index,
+                                 lv.indexValue,
+                                 valueHandle,
+                                 defaultPropOpFlags)
+                           : JSObject::putComputed_RJS(
+                                 objHandle,
+                                 runtime,
+                                 lv.indexValue,
+                                 valueHandle,
+                                 defaultPropOpFlags);
       failed = putRes == ExecutionStatus::EXCEPTION;
     }
     if (LLVM_UNLIKELY(failed))

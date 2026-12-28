@@ -1479,6 +1479,27 @@ TEST_P(HermesRuntimeTest, HostObjectAsParentTest) {
       eval("var subClass = {__proto__: ho}; subClass.prop1 == 10;").getBool());
 }
 
+/// An array that does not have an element looks for it in its prototype.
+TEST_P(HermesRuntimeTest, HostObjectAsParentOfArrayTest) {
+  class HostObjectWithIndex : public HostObject {
+    Value get(Runtime &runtime, const PropNameID &name) override {
+      return String::createFromUtf8(runtime, "get " + name.utf8(runtime));
+    }
+  };
+
+  Object ho = Object::createFromHostObject(
+      *rt, std::make_shared<HostObjectWithIndex>());
+  rt->global().setProperty(*rt, "ho", ho);
+
+  EXPECT_EQ(
+      "1,get 1,get 7,true",
+      eval(
+          "var arr = [1, , 3]; Object.setPrototypeOf(arr, ho);"
+          "[arr[0], arr[1], arr[7], 7 in arr].join()")
+          .getString(*rt)
+          .utf8(*rt));
+}
+
 TEST_P(HermesRuntimeTest, NativeStateTest) {
   class C : public facebook::jsi::NativeState {
    public:

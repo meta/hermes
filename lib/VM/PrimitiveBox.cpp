@@ -27,6 +27,7 @@ const ObjectVTable JSString::vt{
     JSString::_setOwnIndexedImpl,
     JSString::_deleteOwnIndexedImpl,
     JSString::_checkAllOwnIndexedImpl,
+    JSString::_setExistingOwnIndexedImpl,
 };
 
 void JSStringBuildMeta(const GCCell *cell, Metadata::Builder &mb) {
@@ -172,6 +173,16 @@ HermesValue JSString::_getOwnIndexedImpl(
   }
 
   return HermesValue::encodeEmptyValue();
+}
+
+CallResult<SetExistingResult> JSString::_setExistingOwnIndexedImpl(
+    Handle<JSObject> selfHandle,
+    Runtime &runtime,
+    uint32_t index,
+    Handle<>) {
+  return _haveOwnIndexedImpl(*selfHandle, runtime, index)
+      ? SetExistingResult::ReadOnly
+      : SetExistingResult::Absent;
 }
 
 CallResult<bool> JSString::_setOwnIndexedImpl(

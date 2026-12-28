@@ -389,8 +389,8 @@ struct RuntimeOffsets {
   ///
   /// frozen has to be tested even though the indexed properties are fast:
   /// Object.freeze() changes neither indexedStorage nor
-  /// hasIndexLikeProperties, and ArrayImpl::_setOwnIndexedImpl() refuses the
-  /// write when the class is frozen.
+  /// hasIndexLikeProperties, and ArrayImpl::_setExistingOwnIndexedImpl()
+  /// refuses the write when the class is frozen.
   static uint32_t classFlagsFastArrayMask() {
     ClassFlags f;
     f.indexedStorage = 1;

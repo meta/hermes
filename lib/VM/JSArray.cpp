@@ -184,6 +184,29 @@ ExecutionStatus ArrayImpl::setStorageEndIndex(
   return ExecutionStatus::RETURNED;
 }
 
+CallResult<SetExistingResult> ArrayImpl::_setExistingOwnIndexedImpl(
+    Handle<JSObject> selfHandle,
+    Runtime &runtime,
+    uint32_t index,
+    Handle<> value) {
+  auto *self = vmcast<ArrayImpl>(*selfHandle);
+  if (uint32_t rel = index - self->beginIndex_;
+      LLVM_LIKELY(rel < self->elemCount_)) {
+    if (LLVM_UNLIKELY(
+            self->getIndexedStorageUnsafe(runtime)->at(rel).isEmpty()))
+      return SetExistingResult::Absent;
+    if (LLVM_UNLIKELY(self->getClass(runtime)->isFrozen()))
+      return SetExistingResult::ReadOnly;
+    // Encoding may allocate, so read the storage again after it.
+    const auto shv = SmallHermesValue::encodeHermesValue(*value, runtime);
+    vmcast<ArrayImpl>(*selfHandle)
+        ->getIndexedStorageUnsafe(runtime)
+        ->set(rel, shv, runtime.getHeap());
+    return SetExistingResult::Done;
+  }
+  return SetExistingResult::Absent;
+}
+
 CallResult<bool> ArrayImpl::_setOwnIndexedImpl(
     Handle<JSObject> selfHandle,
     Runtime &runtime,
@@ -406,6 +429,7 @@ const ObjectVTable Arguments::vt{
     Arguments::_setOwnIndexedImpl,
     Arguments::_deleteOwnIndexedImpl,
     Arguments::_checkAllOwnIndexedImpl,
+    Arguments::_setExistingOwnIndexedImpl,
 };
 
 void ArgumentsBuildMeta(const GCCell *cell, Metadata::Builder &mb) {
@@ -527,6 +551,7 @@ const ObjectVTable JSArray::vt{
     JSArray::_setOwnIndexedImpl,
     JSArray::_deleteOwnIndexedImpl,
     JSArray::_checkAllOwnIndexedImpl,
+    JSArray::_setExistingOwnIndexedImpl,
 };
 
 void JSArrayBuildMeta(const GCCell *cell, Metadata::Builder &mb) {

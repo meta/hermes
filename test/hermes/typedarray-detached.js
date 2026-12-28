@@ -128,5 +128,32 @@ HermesInternal.detachArrayBuffer(buf2);
 print("after:", empty.buffer === buf2, empty.byteLength, empty.length);
 // CHECK-NEXT: after: true 0 0
 
+// Test assignments to elements. The index is not a constant, so that this takes
+// the path for numeric keys.
+print("assignment after detach");
+// CHECK-LABEL: assignment after detach
+var results = constructors.concat(BigInt64Array, BigUint64Array).map(function(C) {
+  var one = C.name.startsWith("Big") ? 1n : 1;
+  var ta = new C(2);
+  HermesInternal.detachArrayBuffer(ta.buffer);
+  for (var i = 0; i < 3; ++i)
+    ta[i] = one;
+  // The conversion of the value detaches the buffer.
+  var ta2 = new C(2);
+  var converted = 0;
+  var value = {
+    valueOf: function() {
+      ++converted;
+      HermesInternal.detachArrayBuffer(ta2.buffer);
+      return one;
+    }
+  };
+  for (var i = 1; i < 2; ++i)
+    ta2[i] = value;
+  return [ta[0], 0 in ta, ta2[1], 1 in ta2, converted].join();
+});
+print(results.length, Array.from(new Set(results)).join(" | "));
+// CHECK-NEXT: 11 ,false,,false,1
+
 print("DONE");
 // CHECK-LABEL: DONE

@@ -478,6 +478,24 @@ class JSTypedArray final : public JSTypedArrayBase {
       PseudoHandle<JSObject> self,
       Runtime &runtime,
       uint32_t index);
+
+  /// Assign to an element if it exists, see
+  /// ObjectVTable::setExistingOwnIndexed.
+  static CallResult<SetExistingResult> _setExistingOwnIndexedImpl(
+      Handle<JSObject> selfHandle,
+      Runtime &runtime,
+      uint32_t index,
+      Handle<> value);
+
+  /// The part of \c _setExistingOwnIndexedImpl for a value that has to be
+  /// converted, out of line to keep it out of the way of the others.
+  LLVM_ATTRIBUTE_NOINLINE static CallResult<SetExistingResult>
+  convertAndSetExisting(
+      Handle<JSObject> selfHandle,
+      Runtime &runtime,
+      uint32_t index,
+      Handle<> value);
+
   static CallResult<bool> _setOwnIndexedImpl(
       Handle<JSObject> selfHandle,
       Runtime &runtime,

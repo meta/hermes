@@ -1546,6 +1546,102 @@ CallResult<PseudoHandle<>> JSObject::getNamedOrIndexed(
   return getNamed_RJS(selfHandle, runtime, name, opFlags);
 }
 
+/// The part of \c JSObject::getComputedWithReceiver_RJS after its fast paths:
+/// search the prototype chain.
+/// \param skipSelf a constant. True if \p selfHandle is known not to have the
+///   property, so that the search starts with its prototype.
+LLVM_ATTRIBUTE_ALWAYS_INLINE
+inline static CallResult<PseudoHandle<>> getComputedFromChain_RJS(
+    Handle<JSObject> selfHandle,
+    Runtime &runtime,
+    Handle<> nameValHandle,
+    Handle<> receiver,
+    bool skipSelf) {
+  // If nameValHandle is an object, we should convert it to string now,
+  // because toString may have side-effect, and we want to do this only
+  // once.
+  struct : public Locals {
+    PinnedValue<> key;
+    PinnedValue<SymbolID> id;
+    PinnedValue<SymbolID> descSym;
+    PinnedValue<JSObject> propObj;
+    PinnedValue<Callable> getter;
+  } lv;
+  LocalsRAII lraii(runtime, &lv);
+  auto converted = toPropertyKeyIfObject(runtime, nameValHandle);
+  if (LLVM_UNLIKELY(converted == ExecutionStatus::EXCEPTION)) {
+    return ExecutionStatus::EXCEPTION;
+  }
+  lv.key = std::move(*converted);
+  ComputedPropertyDescWithSymStorage desc{lv.descSym};
+
+  // Locate the descriptor. propObj contains the object which may be anywhere
+  // along the prototype chain.
+  MutableHandle<JSObject> propObj{lv.propObj};
+  if (skipSelf) {
+    lv.propObj = selfHandle->getParent(runtime);
+    if (!*lv.propObj)
+      return createPseudoHandle(HermesValue::encodeUndefinedValue());
+  }
+  if (LLVM_UNLIKELY(
+          JSObject::getComputedPrimitiveDescriptor(
+              skipSelf ? Handle<JSObject>(lv.propObj) : selfHandle,
+              runtime,
+              lv.key,
+              propObj,
+              desc) == ExecutionStatus::EXCEPTION)) {
+    return ExecutionStatus::EXCEPTION;
+  }
+
+  if (!propObj)
+    return createPseudoHandle(HermesValue::encodeUndefinedValue());
+
+  if (LLVM_LIKELY(
+          !desc.flags.accessor && !desc.flags.hostObject &&
+          !desc.flags.proxyObject)) {
+    return createPseudoHandle(
+        JSObject::getComputedSlotValueUnsafe(
+            createPseudoHandle(propObj.get()), runtime, desc));
+  }
+
+  if (desc.flags.accessor) {
+    auto *accessor =
+        vmcast<PropertyAccessor>(JSObject::getComputedSlotValueUnsafe(
+            createPseudoHandle(propObj.get()), runtime, desc));
+    if (!accessor->getter)
+      return createPseudoHandle(HermesValue::encodeUndefinedValue());
+
+    // Execute the accessor on this object.
+    lv.getter = accessor->getter.getNonNull(runtime);
+    return Callable::executeCall0(lv.getter, runtime, receiver);
+  } else if (desc.flags.hostObject) {
+    LAZY_TO_IDENTIFIER(runtime, lv.key, lv.id);
+    auto propRes = vmcast<HostObject>(propObj.get())->get(*lv.id);
+    if (propRes == ExecutionStatus::EXCEPTION)
+      return ExecutionStatus::EXCEPTION;
+    return createPseudoHandle(*propRes);
+  } else {
+    assert(desc.flags.proxyObject && "descriptor flags are impossible");
+    CallResult<PseudoHandle<>> key = toPropertyKey(runtime, lv.key);
+    if (key == ExecutionStatus::EXCEPTION)
+      return ExecutionStatus::EXCEPTION;
+    lv.key = std::move(*key);
+    return JSProxy::getComputed(propObj, runtime, lv.key, receiver);
+  }
+}
+
+CallResult<PseudoHandle<>> JSObject::getIndexWithoutValue_RJS(
+    Handle<JSObject> selfHandle,
+    Runtime &runtime,
+    Handle<> nameValHandle,
+    Handle<> receiver) {
+  assert(
+      selfHandle->hasFastIndexProperties(runtime) &&
+      "a named property may have the index");
+  return getComputedFromChain_RJS(
+      selfHandle, runtime, nameValHandle, receiver, true);
+}
+
 CallResult<PseudoHandle<>> JSObject::getComputedWithReceiver_RJS(
     Handle<JSObject> selfHandle,
     Runtime &runtime,
@@ -1576,70 +1672,13 @@ CallResult<PseudoHandle<>> JSObject::getComputedWithReceiver_RJS(
           createPseudoHandle(getOwnIndexed(selfHandle, runtime, *arrayIndex));
       if (LLVM_LIKELY(!ourValue->isEmpty()))
         return ourValue;
+      return getIndexWithoutValue_RJS(
+          selfHandle, runtime, nameValHandle, receiver);
     }
   }
 
-  // If nameValHandle is an object, we should convert it to string now,
-  // because toString may have side-effect, and we want to do this only
-  // once.
-  struct : public Locals {
-    PinnedValue<> key;
-    PinnedValue<SymbolID> id;
-    PinnedValue<SymbolID> descSym;
-    PinnedValue<JSObject> propObj;
-    PinnedValue<Callable> getter;
-  } lv;
-  LocalsRAII lraii(runtime, &lv);
-  auto converted = toPropertyKeyIfObject(runtime, nameValHandle);
-  if (LLVM_UNLIKELY(converted == ExecutionStatus::EXCEPTION)) {
-    return ExecutionStatus::EXCEPTION;
-  }
-  lv.key = std::move(*converted);
-  ComputedPropertyDescWithSymStorage desc{lv.descSym};
-
-  // Locate the descriptor. propObj contains the object which may be anywhere
-  // along the prototype chain.
-  MutableHandle<JSObject> propObj{lv.propObj};
-  if (LLVM_UNLIKELY(
-          getComputedPrimitiveDescriptor(
-              selfHandle, runtime, lv.key, propObj, desc) ==
-          ExecutionStatus::EXCEPTION)) {
-    return ExecutionStatus::EXCEPTION;
-  }
-
-  if (!propObj)
-    return createPseudoHandle(HermesValue::encodeUndefinedValue());
-
-  if (LLVM_LIKELY(
-          !desc.flags.accessor && !desc.flags.hostObject &&
-          !desc.flags.proxyObject)) {
-    return createPseudoHandle(getComputedSlotValueUnsafe(
-        createPseudoHandle(propObj.get()), runtime, desc));
-  }
-
-  if (desc.flags.accessor) {
-    auto *accessor = vmcast<PropertyAccessor>(getComputedSlotValueUnsafe(
-        createPseudoHandle(propObj.get()), runtime, desc));
-    if (!accessor->getter)
-      return createPseudoHandle(HermesValue::encodeUndefinedValue());
-
-    // Execute the accessor on this object.
-    lv.getter = accessor->getter.getNonNull(runtime);
-    return Callable::executeCall0(lv.getter, runtime, receiver);
-  } else if (desc.flags.hostObject) {
-    LAZY_TO_IDENTIFIER(runtime, lv.key, lv.id);
-    auto propRes = vmcast<HostObject>(propObj.get())->get(*lv.id);
-    if (propRes == ExecutionStatus::EXCEPTION)
-      return ExecutionStatus::EXCEPTION;
-    return createPseudoHandle(*propRes);
-  } else {
-    assert(desc.flags.proxyObject && "descriptor flags are impossible");
-    CallResult<PseudoHandle<>> key = toPropertyKey(runtime, lv.key);
-    if (key == ExecutionStatus::EXCEPTION)
-      return ExecutionStatus::EXCEPTION;
-    lv.key = std::move(*key);
-    return JSProxy::getComputed(propObj, runtime, lv.key, receiver);
-  }
+  return getComputedFromChain_RJS(
+      selfHandle, runtime, nameValHandle, receiver, false);
 }
 
 CallResult<bool> JSObject::hasNamed(
@@ -1775,21 +1814,37 @@ isValidIntegerIndex(JSTypedArrayBase *ta, Runtime &runtime, double index) {
   return index >= 0 && index < ta->getLength();
 }
 
-CallResult<bool> JSObject::hasComputed(
+/// The [[HasProperty]] of the TypedArray \p ta for \p key, which is a
+/// primitive. Out of line, so that \c hasComputedInChain, which rarely needs
+/// it, does not reserve stack for its Locals.
+/// \return None if \p key is not a canonical numeric string: then \p ta behaves
+///   like an ordinary object.
+LLVM_ATTRIBUTE_NOINLINE
+static CallResult<OptValue<bool>>
+typedArrayHasNumericKey(JSTypedArrayBase *ta, Runtime &runtime, Handle<> key) {
+  struct : public Locals {
+    PinnedValue<JSTypedArrayBase> typedArray;
+  } lv;
+  LocalsRAII lraii(runtime, &lv);
+  lv.typedArray = ta;
+  CallResult<OptValue<double>> indexRes = canonicalNumericIndex(runtime, key);
+  if (LLVM_UNLIKELY(indexRes == ExecutionStatus::EXCEPTION))
+    return ExecutionStatus::EXCEPTION;
+  if (!indexRes->hasValue())
+    return OptValue<bool>(llvh::None);
+  return OptValue<bool>(
+      isValidIntegerIndex(*lv.typedArray, runtime, **indexRes));
+}
+
+/// The part of \c JSObject::hasComputed after its fast path: search the
+/// prototype chain.
+/// \param skipSelf as for \c getComputedFromChain_RJS.
+LLVM_ATTRIBUTE_ALWAYS_INLINE
+inline static CallResult<bool> hasComputedInChain(
     Handle<JSObject> selfHandle,
     Runtime &runtime,
-    Handle<> nameValHandle) {
-  // Try the fast-path first: no "index-like" properties and the "name" already
-  // is a valid integer index.
-  if (selfHandle->hasFastIndexProperties(runtime)) {
-    if (auto arrayIndex = toArrayIndexFastPath(*nameValHandle)) {
-      // Do we have this value present in our array storage? If so, return true.
-      if (haveOwnIndexed(selfHandle.get(), runtime, *arrayIndex)) {
-        return true;
-      }
-    }
-  }
-
+    Handle<> nameValHandle,
+    bool skipSelf) {
   // If nameValHandle is an object, we should convert it to string now,
   // because toString may have side-effect, and we want to do this only
   // once.
@@ -1797,7 +1852,6 @@ CallResult<bool> JSObject::hasComputed(
     PinnedValue<> key;
     PinnedValue<SymbolID> descSym;
     PinnedValue<JSObject> propObj;
-    PinnedValue<JSTypedArrayBase> typedArray;
   } lv;
   LocalsRAII lraii(runtime, &lv);
   auto converted = toPropertyKeyIfObject(runtime, nameValHandle);
@@ -1807,9 +1861,21 @@ CallResult<bool> JSObject::hasComputed(
   lv.key = std::move(*converted);
   ComputedPropertyDescWithSymStorage desc{lv.descSym};
   MutableHandle<JSObject> propObj{lv.propObj};
-  if (getComputedPrimitiveDescriptor(
-          selfHandle, runtime, lv.key, propObj, desc) ==
-      ExecutionStatus::EXCEPTION) {
+  if (skipSelf) {
+    // A TypedArray does not have an index out of its range, whatever its
+    // prototypes have.
+    if (vmisa<JSTypedArrayBase>(*selfHandle))
+      return false;
+    lv.propObj = selfHandle->getParent(runtime);
+    if (!*lv.propObj)
+      return false;
+  }
+  if (JSObject::getComputedPrimitiveDescriptor(
+          skipSelf ? Handle<JSObject>(lv.propObj) : selfHandle,
+          runtime,
+          lv.key,
+          propObj,
+          desc) == ExecutionStatus::EXCEPTION) {
     return ExecutionStatus::EXCEPTION;
   }
   // A valid index of a TypedArray would have been found as its own property,
@@ -1822,13 +1888,12 @@ CallResult<bool> JSObject::hasComputed(
   // one up to the object the lookup found the property on.
   for (JSObject *obj = *selfHandle;; obj = obj->getParent(runtime)) {
     if (auto *ta = dyn_vmcast<JSTypedArrayBase>(obj)) {
-      lv.typedArray = ta;
-      CallResult<OptValue<double>> indexRes =
-          canonicalNumericIndex(runtime, lv.key);
-      if (LLVM_UNLIKELY(indexRes == ExecutionStatus::EXCEPTION))
+      CallResult<OptValue<bool>> hasRes =
+          typedArrayHasNumericKey(ta, runtime, lv.key);
+      if (LLVM_UNLIKELY(hasRes == ExecutionStatus::EXCEPTION))
         return ExecutionStatus::EXCEPTION;
-      if (indexRes->hasValue())
-        return isValidIntegerIndex(*lv.typedArray, runtime, **indexRes);
+      if (hasRes->hasValue())
+        return **hasRes;
       break;
     }
     if (obj == *propObj || obj->isProxyObject(runtime))
@@ -1851,6 +1916,45 @@ CallResult<bool> JSObject::hasComputed(
   //        ...
   //    }
   return true;
+}
+
+/// The part of \c JSObject::hasComputed for an array index that \p selfHandle
+/// does not have in its indexed storage. No named property can have it either,
+/// so continue with the prototype. This is out of line so that other keys and
+/// objects do not pay for it.
+LLVM_ATTRIBUTE_NOINLINE
+static CallResult<bool> prototypeHasIndex(
+    Handle<JSObject> selfHandle,
+    Runtime &runtime,
+    Handle<> nameValHandle) {
+  assert(
+      selfHandle->hasFastIndexProperties(runtime) &&
+      "a named property may have the index");
+  return hasComputedInChain(selfHandle, runtime, nameValHandle, true);
+}
+
+CallResult<bool> JSObject::hasComputed(
+    Handle<JSObject> selfHandle,
+    Runtime &runtime,
+    Handle<> nameValHandle) {
+  // Try the fast-path first: no "index-like" properties and the "name" already
+  // is a valid integer index.
+  if (selfHandle->hasFastIndexProperties(runtime)) {
+    if (auto arrayIndex = toArrayIndexFastPath(*nameValHandle)) {
+      // Do we have this value present in our array storage? If so, return true.
+      if (haveOwnIndexed(selfHandle.get(), runtime, *arrayIndex)) {
+        return true;
+      }
+      // Returning this result directly adds an instruction to every other path:
+      // clang then merges it with the one of JSProxy::hasComputed().
+      auto res = prototypeHasIndex(selfHandle, runtime, nameValHandle);
+      if (LLVM_UNLIKELY(res == ExecutionStatus::EXCEPTION))
+        return ExecutionStatus::EXCEPTION;
+      return *res;
+    }
+  }
+
+  return hasComputedInChain(selfHandle, runtime, nameValHandle, false);
 }
 
 static ExecutionStatus raiseErrorForOverridingStaticBuiltin(
@@ -2150,98 +2254,72 @@ CallResult<bool> JSObject::putNamedOrIndexed(
   return putNamed_RJS(selfHandle, runtime, name, valueHandle, opFlags);
 }
 
-CallResult<bool> JSObject::putComputedWithReceiver_RJS(
+CallResult<SetExistingResult> defaultSetExistingOwnIndexed(
+    Handle<JSObject> selfHandle,
+    Runtime &runtime,
+    uint32_t index,
+    Handle<> value) {
+  if (!JSObject::haveOwnIndexed(selfHandle, runtime, index))
+    return SetExistingResult::Absent;
+  auto res = JSObject::setOwnIndexed(selfHandle, runtime, index, value);
+  if (LLVM_UNLIKELY(res == ExecutionStatus::EXCEPTION))
+    return ExecutionStatus::EXCEPTION;
+  return *res ? SetExistingResult::Done : SetExistingResult::ReadOnly;
+}
+
+CallResult<bool> JSObject::putNewElement(
+    Handle<JSObject> selfHandle,
+    Runtime &runtime,
+    uint32_t arrayIndex,
+    Handle<> value,
+    PropOpFlags opFlags) {
+  // Check whether we need to update array's ".length" property.
+  if (auto *array = dyn_vmcast<JSArray>(*selfHandle)) {
+    if (LLVM_UNLIKELY(arrayIndex >= JSArray::getLength(array, runtime))) {
+      struct : public Locals {
+        PinnedValue<> newLength;
+      } lv;
+      LocalsRAII lraii(runtime, &lv);
+      lv.newLength = HermesValue::encodeTrustedNumberValue(arrayIndex + 1);
+      auto cr = putNamed_RJS(
+          selfHandle,
+          runtime,
+          Predefined::getSymbolID(Predefined::length),
+          lv.newLength,
+          opFlags);
+      if (LLVM_UNLIKELY(cr == ExecutionStatus::EXCEPTION))
+        return ExecutionStatus::EXCEPTION;
+      if (LLVM_UNLIKELY(!*cr))
+        return false;
+    }
+  }
+
+  auto result = setOwnIndexed(selfHandle, runtime, arrayIndex, value);
+  if (LLVM_UNLIKELY(result == ExecutionStatus::EXCEPTION))
+    return ExecutionStatus::EXCEPTION;
+  if (LLVM_LIKELY(*result))
+    return true;
+
+  if (opFlags.getThrowOnError()) {
+    // TODO: better message.
+    return runtime.raiseTypeError("Cannot assign to read-only property");
+  }
+  return false;
+}
+
+LLVM_ATTRIBUTE_ALWAYS_INLINE
+inline CallResult<bool> JSObject::putComputedFromChain_RJS(
     Handle<JSObject> selfHandle,
     Runtime &runtime,
     Handle<> nameValHandle,
     Handle<> valueHandle,
     Handle<> receiver,
-    PropOpFlags opFlags) {
+    PropOpFlags opFlags,
+    OptValue<uint32_t> absentIndex) {
   assert(
-      !opFlags.getMustExist() &&
-      "mustExist flag cannot be used with computed properties");
-
-  // Try the computed property cache first: a string key and the object as
-  // its own receiver. The probe comes before the value is encoded, so that
-  // a put the cache does not serve pays no encode. A value that encodes
-  // without allocating is stored through the entry found. A value
-  // encodeHermesValue would box (a double that does not fit in HV32, or any
-  // number under Handle-SAN) is encoded with an allocation, and a
-  // collection there can empty the entry (its class moved or died, or an
-  // Add entry's result class died). If that result class was the last
-  // holder of the key's name, the collection also frees the key's SymbolID
-  // and clears its uniqued bit. So the probe, which tests the bit, takes the
-  // name and reads the object's class, is repeated after the encode, and
-  // its entry tested again. Nothing allocates between the last probe and
-  // the store.
-  if (nameValHandle->isString() &&
-      selfHandle.getHermesValue().getRaw() == receiver->getRaw()) {
-    using CPCEntry = ComputedPropertyCache::Entry;
-    ComputedPropertyCache &cache = runtime.getComputedPropertyCache();
-    // \return true if the entry \p e can serve the put.
-    auto usable = [&runtime](const CPCEntry *e) {
-      if (!e)
-        return false;
-      if (e->getKind() == ComputedPropertyCache::Kind::Slot)
-        return (bool)e->writable;
-      // No object on the prototype chain has changed since the add was
-      // recorded.
-      return e->parentEpoch == runtime.getFullParentCacheEpoch();
-    };
-    const CPCEntry *entry = cache.probe(runtime, *selfHandle, *nameValHandle);
-    if (usable(entry)) {
-      OptValue<SmallHermesValue> tried =
-          SmallHermesValue::tryEncodeHermesValueNoAlloc(*valueHandle, runtime);
-      // A single store for both encodes: with two, clang outlines the store
-      // and the served put pays a call. The encode that may allocate and
-      // the second probe run only when tryEncodeHermesValueNoAlloc failed.
-      SmallHermesValue shv = LLVM_LIKELY(tried)
-          ? *tried
-          : SmallHermesValue::encodeHermesValue(*valueHandle, runtime);
-      if (LLVM_UNLIKELY(!tried))
-        entry = cache.probe(runtime, *selfHandle, *nameValHandle);
-      if (LLVM_LIKELY(tried) || usable(entry)) {
-        if (entry->getKind() == ComputedPropertyCache::Kind::Slot) {
-          setNamedSlotValueUnsafe(*selfHandle, runtime, entry->slot, shv);
-        } else {
-          // addNewOwnPropertyInSlot installs the class before it
-          // allocates, and roots the value itself.
-          addNewOwnPropertyInSlot(
-              *selfHandle,
-              runtime,
-              entry->resultClazz.getNonNull(runtime, runtime.getHeap()),
-              entry->slot,
-              shv);
-        }
-        return true;
-      }
-    }
-  }
-
-  // Then try the numeric fast path: has "index-like" properties, the "name"
-  // already is a valid integer index, selfHandle and receiver are the
-  // same, and it is present in storage.
-  if (selfHandle->hasFastIndexProperties(runtime)) {
-    if (auto arrayIndex = toArrayIndexFastPath(*nameValHandle)) {
-      if (selfHandle.getHermesValue().getRaw() == receiver->getRaw()) {
-        if (haveOwnIndexed(selfHandle.get(), runtime, *arrayIndex)) {
-          auto result =
-              setOwnIndexed(selfHandle, runtime, *arrayIndex, valueHandle);
-          if (LLVM_UNLIKELY(result == ExecutionStatus::EXCEPTION))
-            return ExecutionStatus::EXCEPTION;
-          if (LLVM_LIKELY(*result))
-            return true;
-          if (opFlags.getThrowOnError()) {
-            // TODO: better message.
-            return runtime.raiseTypeError(
-                "Cannot assign to read-only property");
-          }
-          return false;
-        }
-      }
-    }
-  }
-
+      (!absentIndex ||
+       selfHandle.getHermesValue().getRaw() == receiver->getRaw()) &&
+      "the object must be the receiver");
   // If nameValHandle is an object, we should convert it to string now,
   // because toString may have side-effect, and we want to do this only
   // once.
@@ -2252,22 +2330,31 @@ CallResult<bool> JSObject::putComputedWithReceiver_RJS(
     PinnedValue<JSObject> propObj;
     PinnedValue<Callable> setter;
     PinnedValue<JSObject> receiver;
-    PinnedValue<> newLength;
   } lv;
   LocalsRAII lraii(runtime, &lv);
-  auto converted = toPropertyKeyIfObject(runtime, nameValHandle);
-  if (LLVM_UNLIKELY(converted == ExecutionStatus::EXCEPTION)) {
-    return ExecutionStatus::EXCEPTION;
+  if (absentIndex) {
+    lv.key = *nameValHandle;
+  } else {
+    auto converted = toPropertyKeyIfObject(runtime, nameValHandle);
+    if (LLVM_UNLIKELY(converted == ExecutionStatus::EXCEPTION)) {
+      return ExecutionStatus::EXCEPTION;
+    }
+    lv.key = std::move(*converted);
   }
-  lv.key = std::move(*converted);
   ComputedPropertyDescWithSymStorage desc{lv.descSym};
 
   // Look for the property in this object or along the prototype chain.
   MutableHandle<JSObject> propObj{lv.propObj};
-  if (LLVM_UNLIKELY(
+  if (absentIndex)
+    lv.propObj = selfHandle->getParent(runtime);
+  if ((!absentIndex || *lv.propObj) &&
+      LLVM_UNLIKELY(
           getComputedPrimitiveDescriptor(
-              selfHandle, runtime, lv.key, propObj, desc) ==
-          ExecutionStatus::EXCEPTION)) {
+              absentIndex ? Handle<JSObject>(lv.propObj) : selfHandle,
+              runtime,
+              lv.key,
+              propObj,
+              desc) == ExecutionStatus::EXCEPTION)) {
     return ExecutionStatus::EXCEPTION;
   }
 
@@ -2376,9 +2463,10 @@ CallResult<bool> JSObject::putComputedWithReceiver_RJS(
 
   lv.receiver = *selfHandle;
   MutableHandle<JSObject> receiverHandle{lv.receiver};
-  if (selfHandle.getHermesValue().getRaw() != receiver->getRaw() ||
-      receiverHandle->isHostObject(runtime) ||
-      receiverHandle->isProxyObject(runtime)) {
+  if (!absentIndex &&
+      (selfHandle.getHermesValue().getRaw() != receiver->getRaw() ||
+       receiverHandle->isHostObject(runtime) ||
+       receiverHandle->isProxyObject(runtime))) {
     if (selfHandle.getHermesValue().getRaw() != receiver->getRaw()) {
       receiverHandle = dyn_vmcast<JSObject>(*receiver);
     }
@@ -2468,6 +2556,10 @@ CallResult<bool> JSObject::putComputedWithReceiver_RJS(
     return false;
   }
 
+  if (absentIndex)
+    return putNewElement(
+        selfHandle, runtime, *absentIndex, valueHandle, opFlags);
+
   // If we have indexed storage we must check whether the property is an index,
   // and if it is, store it in indexed storage.
   if (receiverHandle->hasIndexedStorage(runtime)) {
@@ -2475,35 +2567,8 @@ CallResult<bool> JSObject::putComputedWithReceiver_RJS(
     StringPrimitive *strPrim = nullptr;
     TO_ARRAY_INDEX(runtime, lv.key, strPrim, arrayIndex);
     if (arrayIndex) {
-      // Check whether we need to update array's ".length" property.
-      if (auto *array = dyn_vmcast<JSArray>(receiverHandle.get())) {
-        if (LLVM_UNLIKELY(*arrayIndex >= JSArray::getLength(array, runtime))) {
-          lv.newLength = HermesValue::encodeTrustedNumberValue(*arrayIndex + 1);
-          auto cr = putNamed_RJS(
-              receiverHandle,
-              runtime,
-              Predefined::getSymbolID(Predefined::length),
-              lv.newLength,
-              opFlags);
-          if (LLVM_UNLIKELY(cr == ExecutionStatus::EXCEPTION))
-            return ExecutionStatus::EXCEPTION;
-          if (LLVM_UNLIKELY(!*cr))
-            return false;
-        }
-      }
-
-      auto result =
-          setOwnIndexed(receiverHandle, runtime, *arrayIndex, valueHandle);
-      if (LLVM_UNLIKELY(result == ExecutionStatus::EXCEPTION))
-        return ExecutionStatus::EXCEPTION;
-      if (LLVM_LIKELY(*result))
-        return true;
-
-      if (opFlags.getThrowOnError()) {
-        // TODO: better message.
-        return runtime.raiseTypeError("Cannot assign to read-only property");
-      }
-      return false;
+      return putNewElement(
+          receiverHandle, runtime, *arrayIndex, valueHandle, opFlags);
     }
   }
 
@@ -2536,6 +2601,134 @@ CallResult<bool> JSObject::putComputedWithReceiver_RJS(
     return ExecutionStatus::EXCEPTION;
   }
   return true;
+}
+
+CallResult<bool> JSObject::putAbsentElement_RJS(
+    Handle<JSObject> selfHandle,
+    Runtime &runtime,
+    uint32_t arrayIndex,
+    Handle<> nameValHandle,
+    Handle<> valueHandle,
+    PropOpFlags opFlags) {
+  assert(
+      selfHandle->hasFastIndexProperties(runtime) &&
+      "a named property may have the index");
+  return putComputedFromChain_RJS(
+      selfHandle,
+      runtime,
+      nameValHandle,
+      valueHandle,
+      selfHandle,
+      opFlags,
+      arrayIndex);
+}
+
+CallResult<bool> JSObject::putComputedWithReceiver_RJS(
+    Handle<JSObject> selfHandle,
+    Runtime &runtime,
+    Handle<> nameValHandle,
+    Handle<> valueHandle,
+    Handle<> receiver,
+    PropOpFlags opFlags) {
+  assert(
+      !opFlags.getMustExist() &&
+      "mustExist flag cannot be used with computed properties");
+
+  // Try the computed property cache first: a string key and the object as
+  // its own receiver. The probe comes before the value is encoded, so that
+  // a put the cache does not serve pays no encode. A value that encodes
+  // without allocating is stored through the entry found. A value
+  // encodeHermesValue would box (a double that does not fit in HV32, or any
+  // number under Handle-SAN) is encoded with an allocation, and a
+  // collection there can empty the entry (its class moved or died, or an
+  // Add entry's result class died). If that result class was the last
+  // holder of the key's name, the collection also frees the key's SymbolID
+  // and clears its uniqued bit. So the probe, which tests the bit, takes the
+  // name and reads the object's class, is repeated after the encode, and
+  // its entry tested again. Nothing allocates between the last probe and
+  // the store.
+  if (nameValHandle->isString() &&
+      selfHandle.getHermesValue().getRaw() == receiver->getRaw()) {
+    using CPCEntry = ComputedPropertyCache::Entry;
+    ComputedPropertyCache &cache = runtime.getComputedPropertyCache();
+    // \return true if the entry \p e can serve the put.
+    auto usable = [&runtime](const CPCEntry *e) {
+      if (!e)
+        return false;
+      if (e->getKind() == ComputedPropertyCache::Kind::Slot)
+        return (bool)e->writable;
+      // No object on the prototype chain has changed since the add was
+      // recorded.
+      return e->parentEpoch == runtime.getFullParentCacheEpoch();
+    };
+    const CPCEntry *entry = cache.probe(runtime, *selfHandle, *nameValHandle);
+    if (usable(entry)) {
+      OptValue<SmallHermesValue> tried =
+          SmallHermesValue::tryEncodeHermesValueNoAlloc(*valueHandle, runtime);
+      // A single store for both encodes: with two, clang outlines the store
+      // and the served put pays a call. The encode that may allocate and
+      // the second probe run only when tryEncodeHermesValueNoAlloc failed.
+      SmallHermesValue shv = LLVM_LIKELY(tried)
+          ? *tried
+          : SmallHermesValue::encodeHermesValue(*valueHandle, runtime);
+      if (LLVM_UNLIKELY(!tried))
+        entry = cache.probe(runtime, *selfHandle, *nameValHandle);
+      if (LLVM_LIKELY(tried) || usable(entry)) {
+        if (entry->getKind() == ComputedPropertyCache::Kind::Slot) {
+          setNamedSlotValueUnsafe(*selfHandle, runtime, entry->slot, shv);
+        } else {
+          // addNewOwnPropertyInSlot installs the class before it
+          // allocates, and roots the value itself.
+          addNewOwnPropertyInSlot(
+              *selfHandle,
+              runtime,
+              entry->resultClazz.getNonNull(runtime, runtime.getHeap()),
+              entry->slot,
+              shv);
+        }
+        return true;
+      }
+    }
+  }
+
+  // Then try the numeric fast path: no "index-like" properties, the "name"
+  // already is a valid integer index, and selfHandle and receiver are the
+  // same.
+  if (selfHandle->hasFastIndexProperties(runtime)) {
+    if (auto arrayIndex = toArrayIndexFastPath(*nameValHandle)) {
+      if (selfHandle.getHermesValue().getRaw() == receiver->getRaw()) {
+        auto result = setExistingOwnIndexed(
+            selfHandle, runtime, *arrayIndex, valueHandle);
+        if (LLVM_UNLIKELY(result == ExecutionStatus::EXCEPTION))
+          return ExecutionStatus::EXCEPTION;
+        if (LLVM_LIKELY(*result == SetExistingResult::Done))
+          return true;
+        if (LLVM_LIKELY(*result == SetExistingResult::Absent)) {
+          return putAbsentElement_RJS(
+              selfHandle,
+              runtime,
+              *arrayIndex,
+              nameValHandle,
+              valueHandle,
+              opFlags);
+        }
+        if (opFlags.getThrowOnError()) {
+          // TODO: better message.
+          return runtime.raiseTypeError("Cannot assign to read-only property");
+        }
+        return false;
+      }
+    }
+  }
+
+  return putComputedFromChain_RJS(
+      selfHandle,
+      runtime,
+      nameValHandle,
+      valueHandle,
+      receiver,
+      opFlags,
+      llvh::None);
 }
 
 CallResult<bool> JSObject::deleteNamed(

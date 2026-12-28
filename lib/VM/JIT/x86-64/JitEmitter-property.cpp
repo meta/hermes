@@ -102,7 +102,7 @@ void Emitter::emitPutByValFastArrayTier(
   emit_sh_ljs_get_pointer(a, loc, target);
 
   // Is it a JSArray, and nothing else? The runtime reaches ArrayImpl's
-  // haveOwnIndexed/setOwnIndexed through the object's ObjectVTable; the
+  // setExistingOwnIndexed through the object's ObjectVTable; the
   // exact kind is what lets this code skip that dispatch. ArrayImplKind
   // would be the wrong test: Arguments is in that range and shares the
   // storage layout, but restricting to JSArray is what the rest of this
@@ -141,7 +141,7 @@ void Emitter::emitPutByValFastArrayTier(
   a.cmp(idx.r32(), asmjit::Imm(0xFFFFFFFF));
   a.je(helperLab);
 
-  // _haveOwnIndexedImpl()'s and _setOwnIndexedImpl()'s range test:
+  // _setExistingOwnIndexedImpl()'s range test:
   // `index - beginIndex_ < elemCount_`, unsigned, which is one comparison
   // for both ends. idx becomes the index into the storage. The 32-bit
   // subtract zeroes the upper half of idx, which is what makes the scaled
@@ -152,7 +152,7 @@ void Emitter::emitPutByValFastArrayTier(
 
   // The storage. It cannot be null here: elemCount_ is 0 whenever
   // indexedStorage_ is, which the comparison above has already ruled out --
-  // the same reasoning that lets _setOwnIndexedImpl() call
+  // the same reasoning that lets _setExistingOwnIndexedImpl() call
   // getIndexedStorageUnsafe() on this path.
   emit_load_cp(a, loc, x86::ptr(loc, RuntimeOffsets::arrayImplIndexedStorage));
   emit_sh_cp_decode_non_null(a, loc);
@@ -191,8 +191,8 @@ void Emitter::emitPutByValFastArrayTier(
           RuntimeOffsets::kLogSmallHermesValueSize,
           (int32_t)offsetof(SHArrayStorageSmall, storage)));
 
-  // _haveOwnIndexedImpl() reports false for an `empty` element, so a write
-  // over a hole is not a fast-path write at all: the runtime resolves the
+  // _setExistingOwnIndexedImpl() reports an `empty` element as absent, so a
+  // write over a hole is not a fast-path write at all: the runtime resolves the
   // property normally, and may find an accessor on the prototype chain.
   // Decline, and let the helper do that.
   emit_shv_load_is_empty(a, temp1, x86::ptr(loc));
@@ -1658,7 +1658,7 @@ void Emitter::emitGetByValFastArrayTier(
 
   // ArrayImpl::at()'s range test: `index - beginIndex_ < elemCount_`,
   // unsigned, one comparison for both ends -- identical to
-  // _haveOwnIndexedImpl()'s/_setOwnIndexedImpl()'s, which the put tier also
+  // _setExistingOwnIndexedImpl()'s, which the put tier also
   // relies on. idx becomes the index into the storage. Out of range is a
   // DECLINE, not `undefined`: the prototype chain may carry an indexed
   // property at that index, so only the full path can answer.

@@ -1958,21 +1958,21 @@ class Emitter {
   /// JSObject::putComputedWithReceiver_RJS()'s first branch. Anything the
   /// runtime would not have handled there is declined:
   ///   - the target is an object;
-  ///   - of CellKind JSArray exactly, which is what pins haveOwnIndexed()
-  ///     and setOwnIndexed() to ArrayImpl's implementations (Arguments,
-  ///     FastArray, JSTypedArray and friends have their own);
+  ///   - of CellKind JSArray exactly, which is what pins
+  ///     setExistingOwnIndexed() to ArrayImpl's implementation (Arguments
+  ///     shares it, JSTypedArray and JSString have their own, and the others
+  ///     have the default);
   ///   - hasFastIndexProperties() holds and the class is not frozen, the
-  ///     latter because ArrayImpl::_setOwnIndexedImpl() refuses a frozen
-  ///     array and freezing does not make the index properties slow;
+  ///     latter because ArrayImpl::_setExistingOwnIndexedImpl() refuses a
+  ///     frozen array and freezing does not make the index properties slow;
   ///   - the key is a double that converts to a uint32 and back unchanged
   ///     and is not 0xFFFFFFFF -- exactly toArrayIndexFastPath();
   ///   - `index - beginIndex_ < elemCount_` unsigned, the storage range test
-  ///     of _haveOwnIndexedImpl() and of _setOwnIndexedImpl()'s in-range
-  ///     branch;
-  ///   - the element is not a hole. _haveOwnIndexedImpl() reports false for
-  ///     an `empty` element, so a write to a hole is NOT a fast-path write:
-  ///     the runtime resolves the property normally and may find a setter on
-  ///     the prototype chain.
+  ///     of _setExistingOwnIndexedImpl();
+  ///   - the element is not a hole. _setExistingOwnIndexedImpl() reports an
+  ///     `empty` element as absent, so a write to a hole is NOT a fast-path
+  ///     write: the runtime resolves the property normally and may find a
+  ///     setter on the prototype chain.
   /// The receiver-equals-target test of putByValWithReceiver_RJS() needs no
   /// code: PutByVal passes the target as the receiver.
   ///

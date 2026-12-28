@@ -103,7 +103,7 @@ void Emitter::emitPutByValFastArrayTier(
   emit_sh_ljs_get_pointer(a, xLoc, xTarget);
 
   // Is it a JSArray, and nothing else? The runtime reaches ArrayImpl's
-  // haveOwnIndexed/setOwnIndexed through the object's ObjectVTable; the
+  // setExistingOwnIndexed through the object's ObjectVTable; the
   // exact kind is what lets this code skip that dispatch. ArrayImplKind
   // would be the wrong test: Arguments is in that range and shares the
   // storage layout, but restricting to JSArray is what the rest of this
@@ -158,7 +158,7 @@ void Emitter::emitPutByValFastArrayTier(
   a.cmn(xIdx.w(), 1);
   a.b_eq(helperLab);
 
-  // _haveOwnIndexedImpl()'s and _setOwnIndexedImpl()'s range test:
+  // _setExistingOwnIndexedImpl()'s range test:
   // `index - beginIndex_ < elemCount_`, unsigned, which is one comparison
   // for both ends. xIdx becomes the index into the storage. The 32-bit
   // subtract zeroes the upper half of xIdx, which is what makes the scaled
@@ -177,7 +177,7 @@ void Emitter::emitPutByValFastArrayTier(
 
   // The storage. It cannot be null here: elemCount_ is 0 whenever
   // indexedStorage_ is, which the comparison above has already ruled out --
-  // the same reasoning that lets _setOwnIndexedImpl() call
+  // the same reasoning that lets _setExistingOwnIndexedImpl() call
   // getIndexedStorageUnsafe() on this path.
   static_assert(
       RuntimeOffsets::arrayImplIndexedStorage % sizeof(CompressedPointer) ==
@@ -230,8 +230,8 @@ void Emitter::emitPutByValFastArrayTier(
       "the element base offset must fit emit_add_imm_u24()");
   emit_add_imm_u24(a, xLoc, offsetof(SHArrayStorageSmall, storage));
 
-  // _haveOwnIndexedImpl() reports false for an `empty` element, so a write
-  // over a hole is not a fast-path write at all: the runtime resolves the
+  // _setExistingOwnIndexedImpl() reports an `empty` element as absent, so a
+  // write over a hole is not a fast-path write at all: the runtime resolves the
   // property normally, and may find an accessor on the prototype chain.
   // Decline, and let the helper do that.
   //
@@ -1746,7 +1746,7 @@ void Emitter::emitGetByValFastArrayTier(
 
   // ArrayImpl::at()'s range test: `index - beginIndex_ < elemCount_`,
   // unsigned, one comparison for both ends -- identical to
-  // _haveOwnIndexedImpl()'s/_setOwnIndexedImpl()'s, which the put tier also
+  // _setExistingOwnIndexedImpl()'s, which the put tier also
   // relies on. xIdx becomes the index into the storage, and the 32-bit
   // subtract zeroes its upper half, which is what makes the scaled 64-bit
   // index below the uint32 one. Out of range is a DECLINE, not `undefined`:

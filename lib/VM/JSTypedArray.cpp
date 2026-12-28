@@ -359,6 +359,7 @@ const ObjectVTable JSTypedArray<T, C>::vt{
     _setOwnIndexedImpl,
     _deleteOwnIndexedImpl,
     _checkAllOwnIndexedImpl,
+    _setExistingOwnIndexedImpl,
 };
 
 #define TYPED_ARRAY(name, type)                                          \
@@ -642,6 +643,43 @@ struct _setOwnValueEncoder<CellKind::BigUint64ArrayKind> {
     return prim;
   }
 };
+
+template <typename T, CellKind C>
+CallResult<SetExistingResult> JSTypedArray<T, C>::convertAndSetExisting(
+    Handle<JSObject> selfHandle,
+    Runtime &runtime,
+    uint32_t index,
+    Handle<> value) {
+  CallResult<HermesValue> res = _setOwnValueEncoder<C>::encode(runtime, value);
+  if (LLVM_UNLIKELY(res == ExecutionStatus::EXCEPTION))
+    return ExecutionStatus::EXCEPTION;
+  // The conversion may have detached the buffer. Then the value is dropped
+  // (ES15 10.4.5.5 [[Set]]).
+  if (LLVM_LIKELY(_haveOwnIndexedImpl(*selfHandle, runtime, index))) {
+    vmcast<JSTypedArray>(*selfHandle)->monoAt(runtime, index) =
+        toDestType(*res);
+  }
+  return SetExistingResult::Done;
+}
+
+template <typename T, CellKind C>
+CallResult<SetExistingResult> JSTypedArray<T, C>::_setExistingOwnIndexedImpl(
+    Handle<JSObject> selfHandle,
+    Runtime &runtime,
+    uint32_t index,
+    Handle<> value) {
+  if (!_haveOwnIndexedImpl(*selfHandle, runtime, index))
+    return SetExistingResult::Absent;
+  constexpr bool hasBigInts =
+      C == CellKind::BigInt64ArrayKind || C == CellKind::BigUint64ArrayKind;
+  // A conversion could detach the buffer, but such a value needs none.
+  if (LLVM_LIKELY(hasBigInts ? value->isBigInt() : value->isNumber())) {
+    vmcast<JSTypedArray>(*selfHandle)->monoAt(runtime, index) =
+        toDestType(*value);
+    return SetExistingResult::Done;
+  }
+  return convertAndSetExisting(selfHandle, runtime, index, value);
+}
 
 template <typename T, CellKind C>
 CallResult<bool> JSTypedArray<T, C>::_setOwnIndexedImpl(
