@@ -668,6 +668,115 @@ TEST(APIDirectTest, CompileJSDirectAndEarlyRejectionPrecedence) {
       EXPECT_EQ(cap.entries[0].first, llvh::SourceMgr::DK_Error);
       EXPECT_EQ(cap.entries[0].second, kIRUnavailableMsg);
     }
+
+    // 3d. Engaged empty source maps ("", "\0") and malformed JSON in compileJS:
+    //     - optimize=true rejects BEFORE source map parsing with exact 0:0
+    //       Direct-only diagnostic (no UB on empty string_view::back()).
+    //     - optimize=false rejects in SourceMapParser and delivers diagnostics
+    //       to DiagnosticHandler.
+    {
+      struct CaptureDiagHandler : public ::hermes::DiagnosticHandler {
+        std::vector<Diagnostic> diags;
+        void handle(const Diagnostic &d) override {
+          diags.push_back(d);
+        }
+      };
+      const std::pair<std::string_view, const char *> cases[] = {
+          {std::string_view(""),
+           "Error parsing source map: 1:1:JSON object or array expected"},
+          {std::string_view("\0", 1),
+           "Error parsing source map: 1:1:JSON object or array expected"},
+          {std::string_view("{bad"),
+           "Error parsing source map: 1:2:expected a string"},
+      };
+      for (const auto &[sm, expectedUnoptMsg] : cases) {
+        CaptureDiagHandler optHandler;
+        std::string bytecode;
+        EXPECT_FALSE(
+            ::hermes::compileJS(
+                "1 + 2",
+                "sm_opt.js",
+                bytecode,
+                /* optimize */ true,
+                /* emitAsyncBreakCheck */ false,
+                &optHandler,
+                sm));
+        ASSERT_EQ(optHandler.diags.size(), 1u);
+        EXPECT_EQ(optHandler.diags[0].kind, ::hermes::DiagnosticHandler::Error);
+        EXPECT_EQ(optHandler.diags[0].line, 0);
+        EXPECT_EQ(optHandler.diags[0].column, 0);
+        EXPECT_EQ(optHandler.diags[0].message, kOptUnavailableMsg);
+
+        CaptureDiagHandler unoptHandler;
+        EXPECT_FALSE(
+            ::hermes::compileJS(
+                "1 + 2",
+                "sm_unopt.js",
+                bytecode,
+                /* optimize */ false,
+                /* emitAsyncBreakCheck */ false,
+                &unoptHandler,
+                sm));
+        ASSERT_EQ(unoptHandler.diags.size(), 1u);
+        EXPECT_EQ(
+            unoptHandler.diags[0].kind, ::hermes::DiagnosticHandler::Error);
+        EXPECT_EQ(unoptHandler.diags[0].line, 0);
+        EXPECT_EQ(unoptHandler.diags[0].column, 0);
+        EXPECT_EQ(unoptHandler.diags[0].message, expectedUnoptMsg);
+      }
+    }
+
+    // 3e. Raw createBCProviderFromSrc with requireSingleFunction and malformed
+    //     source map delivers diagnostics to diagHandler + returns "error",
+    //     while preserving full messages when diagHandler is null.
+    {
+      ::hermes::hbc::CompileFlags flags{};
+      flags.requireSingleFunction = true;
+      auto [p1, err1] = ::hermes::hbc::createBCProviderFromSrc(
+          makeOwnedBuffer("1 + 2"), "single_direct.js", "", flags);
+      EXPECT_EQ(p1, nullptr);
+      EXPECT_EQ(err1, "Invalid function expression");
+
+      RawDiagCapture cap;
+      auto [p2, err2] = ::hermes::hbc::createBCProviderFromSrc(
+          makeOwnedBuffer("1 + 2"),
+          "single_direct.js",
+          "",
+          flags,
+          "global",
+          RawDiagCapture::cb,
+          &cap);
+      EXPECT_EQ(p2, nullptr);
+      EXPECT_EQ(err2, "error");
+      ASSERT_EQ(cap.entries.size(), 1u);
+      EXPECT_EQ(cap.entries[0].first, llvh::SourceMgr::DK_Error);
+      EXPECT_EQ(cap.entries[0].second, "Invalid function expression");
+
+      const char badSm[] = "{bad";
+      llvh::StringRef badSmRef(badSm, sizeof(badSm));
+      ::hermes::hbc::CompileFlags smFlags{};
+      auto [p3, err3] = ::hermes::hbc::createBCProviderFromSrc(
+          makeOwnedBuffer("1 + 2"), "sm_direct.js", badSmRef, smFlags);
+      EXPECT_EQ(p3, nullptr);
+      EXPECT_EQ(err3, "Error parsing source map: 1:2:expected a string");
+
+      RawDiagCapture smCap;
+      auto [p4, err4] = ::hermes::hbc::createBCProviderFromSrc(
+          makeOwnedBuffer("1 + 2"),
+          "sm_direct.js",
+          badSmRef,
+          smFlags,
+          "global",
+          RawDiagCapture::cb,
+          &smCap);
+      EXPECT_EQ(p4, nullptr);
+      EXPECT_EQ(err4, "error");
+      ASSERT_EQ(smCap.entries.size(), 1u);
+      EXPECT_EQ(smCap.entries[0].first, llvh::SourceMgr::DK_Error);
+      EXPECT_EQ(
+          smCap.entries[0].second,
+          "Error parsing source map: 1:2:expected a string");
+    }
   }
 }
 

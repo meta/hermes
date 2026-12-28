@@ -2117,6 +2117,48 @@ TEST_P(HermesRuntimeTest, DiagnosticHandlerTestWarning) {
   EXPECT_EQ(5, diagHandler.ds[1].ranges[0].second);
 }
 
+TEST_P(HermesRuntimeTest, CompileJSEmptyAndInvalidSourceMapDiagnostics) {
+  using DiagnosticHandler = hermes::DiagnosticHandler;
+  struct BufferingDiagnosticHandler : DiagnosticHandler {
+    void handle(const DiagnosticHandler::Diagnostic &d) override {
+      ds.push_back(d);
+    }
+    std::vector<DiagnosticHandler::Diagnostic> ds;
+  };
+
+  // Engaged empty source maps (both non-NUL-terminated "" and NUL-terminated
+  // "\0") and malformed JSON must not invoke UB and must deliver diagnostics
+  // to diagHandler for both optimize=false and optimize=true.
+  const std::pair<std::string_view, const char *> cases[] = {
+      {std::string_view(""),
+       "Error parsing source map: 1:1:JSON object or array expected"},
+      {std::string_view("\0", 1),
+       "Error parsing source map: 1:1:JSON object or array expected"},
+      {std::string_view("{not json"),
+       "Error parsing source map: 1:2:expected a string"},
+  };
+  for (bool optimize : {false, true}) {
+    for (const auto &[sm, expectedMsg] : cases) {
+      BufferingDiagnosticHandler diagHandler;
+      std::string bytecode;
+      EXPECT_FALSE(
+          hermes::compileJS(
+              "1 + 2",
+              "test.js",
+              bytecode,
+              optimize,
+              /* emitAsyncBreakCheck */ false,
+              &diagHandler,
+              sm));
+      ASSERT_EQ(diagHandler.ds.size(), 1u);
+      EXPECT_EQ(diagHandler.ds[0].kind, DiagnosticHandler::Error);
+      EXPECT_EQ(diagHandler.ds[0].line, 0);
+      EXPECT_EQ(diagHandler.ds[0].column, 0);
+      EXPECT_EQ(diagHandler.ds[0].message, expectedMsg);
+    }
+  }
+}
+
 TEST_P(HermesRuntimeTest, BigIntJSI) {
   Function bigintCtor = rt->global().getPropertyAsFunction(*rt, "BigInt");
   auto BigInt = [&](const char *v) { return bigintCtor.call(*rt, eval(v)); };

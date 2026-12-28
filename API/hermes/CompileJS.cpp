@@ -62,7 +62,7 @@ bool compileJS(
   std::string smCopy;
   llvh::StringRef smRef;
   if (sourceMapBuf.has_value()) {
-    if (sourceMapBuf->back() != '\0') {
+    if (sourceMapBuf->empty() || sourceMapBuf->back() != '\0') {
       smCopy = *sourceMapBuf;
       smRef = {smCopy.data(), smCopy.size() + 1};
     } else {

@@ -237,14 +237,21 @@ BCProviderFromSrc::create(
     // buffer has the null terminator embedded at the end, whereas for the
     // MemoryBuffer we want it past-the-end, so we shrink it by one.
     llvh::MemoryBufferRef mbref(
-        llvh::StringRef{sourceMap.data(), sourceMap.size() - 1}, "");
+        llvh::StringRef{sourceMap.data(), sourceMap.size() - 1},
+        "<source map>");
     SimpleDiagHandler diag;
     SourceErrorManager sm;
     diag.installInto(sm);
     std::unique_ptr<SourceMap> parsedSM = SourceMapParser::parse(mbref, {}, sm);
     if (!parsedSM) {
-      auto errorStr = diag.getErrorString();
-      return std::make_pair(nullptr, "Error parsing source map: " + errorStr);
+      std::string msg = diag.haveErrors()
+          ? "Error parsing source map: " + diag.getErrorString()
+          : "Error parsing source map";
+      if (diagHandler) {
+        context->getSourceErrorManager().error(SMLoc{}, msg);
+        return {nullptr, "error"};
+      }
+      return {nullptr, std::move(msg)};
     }
     auto sourceMapTranslator =
         std::make_shared<SourceMapTranslator>(context->getSourceErrorManager());
@@ -299,6 +306,11 @@ BCProviderFromSrc::create(
 
   if (compileFlags.requireSingleFunction &&
       !isSingleFunctionExpression(program)) {
+    if (diagHandler) {
+      context->getSourceErrorManager().error(
+          SMLoc{}, "Invalid function expression");
+      return {nullptr, "error"};
+    }
     return {nullptr, "Invalid function expression"};
   }
 
@@ -311,10 +323,15 @@ BCProviderFromSrc::create(
     auto BM = generateBytecodeModuleDirect(
         context, *semCtx, program, topLevelFunctionName, opts, debugIdCache);
     if (!BM || context->getSourceErrorManager().getErrorCount() > 0) {
-      std::string err = context->getSourceErrorManager().getErrorCount() > 0
-          ? getErrorString()
-          : "Direct bytecode generation failed";
-      return {nullptr, std::move(err)};
+      if (context->getSourceErrorManager().getErrorCount() > 0) {
+        return {nullptr, getErrorString()};
+      }
+      if (diagHandler) {
+        context->getSourceErrorManager().error(
+            SMLoc{}, "Direct bytecode generation failed");
+        return {nullptr, "error"};
+      }
+      return {nullptr, "Direct bytecode generation failed"};
     }
     bool keepCompilationData =
         context->getDebugInfoSetting() == DebugInfoSetting::ALL ||

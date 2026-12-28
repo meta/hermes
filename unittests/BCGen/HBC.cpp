@@ -354,5 +354,76 @@ TEST(HBCBytecodeGen, HasIRCompilerTrue) {
   EXPECT_TRUE(hbc::hasIRCompiler());
 }
 
+TEST(HBCBytecodeGen, SourceMapAndSingleFunctionDiagHandlerContract) {
+  struct RawDiagCapture {
+    std::vector<std::pair<llvh::SourceMgr::DiagKind, std::string>> entries;
+    static void cb(const llvh::SMDiagnostic &d, void *ctx) {
+      static_cast<RawDiagCapture *>(ctx)->entries.emplace_back(
+          d.getKind(), d.getMessage().str());
+    }
+  };
+
+  // Malformed source map: full message when diagHandler is null, diagnostic
+  // delivered + "error" returned when diagHandler is supplied.
+  {
+    const char badSm[] = "{bad";
+    llvh::StringRef badSmRef(badSm, sizeof(badSm));
+    hbc::CompileFlags flags{};
+    auto [p1, err1] = hbc::createBCProviderFromSrc(
+        std::make_unique<StdStringBuffer>(std::string("1 + 2")),
+        "sm.js",
+        badSmRef,
+        flags);
+    EXPECT_EQ(p1, nullptr);
+    EXPECT_EQ(err1, "Error parsing source map: 1:2:expected a string");
+
+    RawDiagCapture cap;
+    auto [p2, err2] = hbc::createBCProviderFromSrc(
+        std::make_unique<StdStringBuffer>(std::string("1 + 2")),
+        "sm.js",
+        badSmRef,
+        flags,
+        "global",
+        RawDiagCapture::cb,
+        &cap);
+    EXPECT_EQ(p2, nullptr);
+    EXPECT_EQ(err2, "error");
+    ASSERT_EQ(cap.entries.size(), 1u);
+    EXPECT_EQ(cap.entries[0].first, llvh::SourceMgr::DK_Error);
+    EXPECT_EQ(
+        cap.entries[0].second,
+        "Error parsing source map: 1:2:expected a string");
+  }
+
+  // requireSingleFunction: full message when diagHandler is null, diagnostic
+  // delivered + "error" returned when diagHandler is supplied.
+  {
+    hbc::CompileFlags flags{};
+    flags.requireSingleFunction = true;
+    auto [p1, err1] = hbc::createBCProviderFromSrc(
+        std::make_unique<StdStringBuffer>(std::string("1 + 2")),
+        "single.js",
+        "",
+        flags);
+    EXPECT_EQ(p1, nullptr);
+    EXPECT_EQ(err1, "Invalid function expression");
+
+    RawDiagCapture cap;
+    auto [p2, err2] = hbc::createBCProviderFromSrc(
+        std::make_unique<StdStringBuffer>(std::string("1 + 2")),
+        "single.js",
+        "",
+        flags,
+        "global",
+        RawDiagCapture::cb,
+        &cap);
+    EXPECT_EQ(p2, nullptr);
+    EXPECT_EQ(err2, "error");
+    ASSERT_EQ(cap.entries.size(), 1u);
+    EXPECT_EQ(cap.entries[0].first, llvh::SourceMgr::DK_Error);
+    EXPECT_EQ(cap.entries[0].second, "Invalid function expression");
+  }
+}
+
 } // end anonymous namespace
 #undef DEBUG_TYPE
