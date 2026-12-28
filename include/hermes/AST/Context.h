@@ -306,7 +306,9 @@ class Context {
   /// The separate native context. It is automatically created on construction.
   std::unique_ptr<NativeContext> nativeContext_;
 
-  std::unique_ptr<irdumper::Namer> persistentIRNamer_;
+  /// Optional persistent namer for IR dumps. Uses shared_ptr so ~Context() and
+  /// clearPersistentIRNamer() do not require the complete irdumper::Namer type.
+  std::shared_ptr<irdumper::Namer> persistentIRNamer_;
 
  public:
   explicit Context(
@@ -615,7 +617,9 @@ class Context {
   /// Create and install a new persistent namer for IR dumps.
   void createPersistentIRNamer();
   /// Clear and destroy the persistent namer for IR dumps.
-  void clearPersistentIRNamer();
+  void clearPersistentIRNamer() {
+    persistentIRNamer_.reset();
+  }
 
   /// Return the optional persistent namer used for IR dumps, or nullptr.
   irdumper::Namer *getPersistentIRNamer() {

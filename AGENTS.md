@@ -138,7 +138,7 @@ utils/dump-cpp-funcs.sh file.cpp
 
 ## Code Architecture
 
-The build produces two VM variants: "regular" (full VM with compiler) and "lean" (excludes parser and compiler for smaller binary size).
+The build produces three VM variants: "regular" (full VM with IR and DirectBCGen compilers), "direct" (`hermesvmdirect`, DirectBCGen runtime compiler without the IR/Optimizer/FlowChecker pipeline), and "lean" (`hermesvmlean`, excludes parser and compiler for smallest binary size).
 
 ### Core Components
 

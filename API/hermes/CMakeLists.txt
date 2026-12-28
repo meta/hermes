@@ -143,3 +143,6 @@ add_hermes_library(synthTraceParser SynthTraceParser.cpp LINK_OBJLIBS hermesSupp
 
 # compileJS uses neither exceptions nor RTTI
 add_hermes_library(compileJS CompileJS.cpp LINK_OBJLIBS hermesPublic hermesHBCBackend)
+if(HERMES_ENABLE_DIRECT_BCGEN)
+  add_hermes_library(compileJSDirect CompileJS.cpp LINK_OBJLIBS hermesPublic hermesHBCBackendDirect)
+endif()

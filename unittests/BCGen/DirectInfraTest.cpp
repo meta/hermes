@@ -2589,6 +2589,79 @@ TEST(DirectInfraTest, DirectModeZeroIRCompileAndRollback) {
   }
 }
 
+TEST(DirectInfraTest, FullBackendRequireIRRouting) {
+  EXPECT_TRUE(hasIRCompiler());
+  const std::string src = "function f(x) { return x + 1; } f(41);";
+
+  // 1. debug=true, requireIR=true, directBCGen=true -> routes to IR and
+  //    retains IR Module.
+  {
+#ifndef NDEBUG
+    resetIRGenEntryCountForTest();
+#endif
+    CompileFlags flags{};
+    flags.debug = true;
+    flags.requireIR = true;
+    flags.directBCGen = true;
+    auto [prov, err] = BCProviderFromSrc::create(
+        std::make_unique<StdStringBuffer>(std::string(src)),
+        "reqir_dbg.js",
+        "",
+        flags);
+    ASSERT_NE(prov, nullptr) << err;
+    EXPECT_NE(prov->getModule(), nullptr);
+    EXPECT_FALSE(prov->getBytecodeModule()->isDirectMode());
+#ifndef NDEBUG
+    EXPECT_GT(getIRGenEntryCountForTest(), 0u);
+#endif
+  }
+
+  // 2. Default eager (debug=false), requireIR=true, directBCGen=true -> routes
+  //    to IR (non-Direct BytecodeModule).
+  {
+#ifndef NDEBUG
+    resetIRGenEntryCountForTest();
+#endif
+    CompileFlags flags{};
+    flags.debug = false;
+    flags.requireIR = true;
+    flags.directBCGen = true;
+    auto [prov, err] = BCProviderFromSrc::create(
+        std::make_unique<StdStringBuffer>(std::string(src)),
+        "reqir_eager.js",
+        "",
+        flags);
+    ASSERT_NE(prov, nullptr) << err;
+    EXPECT_FALSE(prov->getBytecodeModule()->isDirectMode());
+#ifndef NDEBUG
+    EXPECT_GT(getIRGenEntryCountForTest(), 0u);
+#endif
+  }
+
+  // 3. Complementary control: debug=true, requireIR=false, directBCGen=true ->
+  //    routes to DirectBCGen with null Module and zero IRGen entries.
+  {
+#ifndef NDEBUG
+    resetIRGenEntryCountForTest();
+#endif
+    CompileFlags flags{};
+    flags.debug = true;
+    flags.requireIR = false;
+    flags.directBCGen = true;
+    auto [prov, err] = BCProviderFromSrc::create(
+        std::make_unique<StdStringBuffer>(std::string(src)),
+        "direct_ctrl.js",
+        "",
+        flags);
+    ASSERT_NE(prov, nullptr) << err;
+    EXPECT_EQ(prov->getModule(), nullptr);
+    EXPECT_TRUE(prov->getBytecodeModule()->isDirectMode());
+#ifndef NDEBUG
+    EXPECT_EQ(getIRGenEntryCountForTest(), 0u);
+#endif
+  }
+}
+
 } // namespace
 
 #endif // HERMES_ENABLE_DIRECT_BCGEN

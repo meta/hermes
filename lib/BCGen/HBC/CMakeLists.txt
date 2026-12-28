@@ -3,6 +3,21 @@
 # This source code is licensed under the MIT license found in the
 # LICENSE file in the root directory of this source tree.
 
+set(hbc_core_sources
+  HBC.cpp
+  Bytecode.cpp
+  BytecodeStream.cpp
+  BCProvider.cpp
+  BCProviderFromSrc.cpp
+  ConsecutiveStringStorage.cpp
+  DebugInfo.cpp
+  DebugInfoNonLean.cpp
+  SimpleBytecodeBuilder.cpp
+  StringKind.cpp
+  UniquingFilenameTable.cpp
+  UniquingStringLiteralTable.cpp
+)
+
 set(direct_bcgen_sources)
 if(HERMES_ENABLE_DIRECT_BCGEN)
   set(direct_bcgen_sources
@@ -16,24 +31,14 @@ if(HERMES_ENABLE_DIRECT_BCGEN)
 endif()
 
 add_hermes_library(hermesHBCBackend
-  HBC.cpp
+  ${hbc_core_sources}
+  HBCIR.cpp
   ISel.cpp ISel.h
-  Bytecode.cpp
-  BytecodeStream.cpp
   BytecodeGenerator.cpp BytecodeGenerator.h
-  BCProvider.cpp
-  BCProviderFromSrc.cpp
   BytecodeDisassembler.cpp
   BytecodeFormConverter.cpp
-  ConsecutiveStringStorage.cpp
-  DebugInfo.cpp
-  DebugInfoNonLean.cpp
   ${direct_bcgen_sources}
   Passes.cpp
-  SimpleBytecodeBuilder.cpp
-  StringKind.cpp
-  UniquingFilenameTable.cpp
-  UniquingStringLiteralTable.cpp
   LoweringPipelines.cpp LoweringPipelines.h
   Passes/InsertProfilePoint.cpp
   Passes/OptParentEnvironment.cpp
@@ -52,6 +57,23 @@ hermes_precompile_headers(hermesHBCBackend_obj
   <hermes/IR/IRBuilder.h>
 )
 
+if(HERMES_ENABLE_DIRECT_BCGEN)
+  add_hermes_library(hermesHBCBackendDirect
+    ${hbc_core_sources}
+    HBCDirectOnly.cpp
+    ${direct_bcgen_sources}
+    LINK_OBJLIBS
+    hermesSemaUntyped
+    hermesParser
+    hermesAST
+    hermesFrontEndDefs
+    hermesInst
+    hermesRegex
+    hermesSourceMap
+    hermesSupport
+  )
+endif()
+
 add_hermes_library(hermesHBCBackendLean
   HBCStub.cpp
   BCProvider.cpp
@@ -65,5 +87,6 @@ add_hermes_library(hermesHBCBackendLean
 
 if(HERMES_ENABLE_DIRECT_BCGEN)
   target_compile_definitions(hermesHBCBackend_obj PUBLIC HERMES_ENABLE_DIRECT_BCGEN)
+  target_compile_definitions(hermesHBCBackendDirect_obj PUBLIC HERMES_ENABLE_DIRECT_BCGEN)
   target_compile_definitions(hermesHBCBackendLean_obj PUBLIC HERMES_ENABLE_DIRECT_BCGEN)
 endif()

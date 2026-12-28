@@ -315,10 +315,16 @@ class DebugInfo {
   std::vector<DebugScopingInfo> &getScopingInfoTable() {
     return scopingInfoTable_;
   }
+  /// \return whether the scoping info side table contains an entry for the
+  /// 1-based \p envIdx (false for buffer-loaded bytecode whose side table was
+  /// not serialized).
+  bool hasScopingInfoAt(uint32_t envIdx) const {
+    return envIdx != 0 && envIdx <= scopingInfoTable_.size();
+  }
   /// \return the element in the scoping info side table for \p envIdx, which is
   /// 1-based.
   DebugScopingInfo getScopingInfoAt(uint32_t envIdx) const {
-    assert(envIdx > 0 && "envIdx of 0 does not represent an element");
+    assert(hasScopingInfoAt(envIdx) && "envIdx out of bounds");
     return scopingInfoTable_[envIdx - 1];
   }
 

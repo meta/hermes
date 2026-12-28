@@ -16,6 +16,10 @@
 namespace hermes {
 namespace hbc {
 
+bool hasIRCompiler() {
+  return false;
+}
+
 void fullOptimizationPipeline(Module &M) {
   // No optimizer.
 }

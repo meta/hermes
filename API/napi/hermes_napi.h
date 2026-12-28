@@ -192,12 +192,14 @@ hermes_napi_load_module(napi_env env, const char *path, napi_value *result);
 /// Bytecode compiler backend selection for hermes_run_script().
 typedef enum hermes_compiler_mode {
   /// Follow the runtime's default (DirectBCGen when compiled in and
-  /// RuntimeConfig::DirectEval is enabled, else IR).
+  /// RuntimeConfig::DirectEval is enabled, else IR; Direct-only builds always
+  /// use DirectBCGen).
   hermes_compiler_default = 0,
   /// Request the Direct AST-to-HBC baseline compiler (uses IR only if
   /// HERMES_ENABLE_DIRECT_BCGEN is disabled at build time).
   hermes_compiler_direct = 1,
-  /// Force the IR compiler pipeline (opt out of DirectBCGen).
+  /// Force the IR compiler pipeline (opt out of DirectBCGen; fails with
+  /// SyntaxError in Direct-only builds where no IR compiler is linked).
   hermes_compiler_ir = 2,
 } hermes_compiler_mode;
 

@@ -350,5 +350,9 @@ TEST(HBCBytecodeGen, SerializeBytecodeOptions) {
   EXPECT_TRUE(bytecodeStaticBuiltins->getBytecodeOptions().getStaticBuiltins());
 }
 
+TEST(HBCBytecodeGen, HasIRCompilerTrue) {
+  EXPECT_TRUE(hbc::hasIRCompiler());
+}
+
 } // end anonymous namespace
 #undef DEBUG_TYPE

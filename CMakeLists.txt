@@ -789,6 +789,14 @@ if(HERMES_ENABLE_TEST_SUITE)
     hermes-jsi-lean-shared
     )
 
+  if(HERMES_ENABLE_DIRECT_BCGEN)
+    list(APPEND HERMES_TEST_DEPS
+      compileJSDirect
+      hermes-jsi-direct
+      hermes-jsi-direct-shared
+    )
+  endif()
+
   if(HERMES_ENABLE_NAPI)
     list(APPEND HERMES_TEST_DEPS
       napi-runner

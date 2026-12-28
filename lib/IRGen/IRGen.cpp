@@ -10,6 +10,7 @@
 #include "ESTreeIRGen.h"
 
 #include "hermes/Parser/JSParser.h"
+#include "hermes/Sema/FlowContext.h"
 #include "hermes/Sema/SemResolve.h"
 #include "hermes/Support/SimpleDiagHandler.h"
 

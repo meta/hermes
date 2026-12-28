@@ -7,13 +7,12 @@
 
 #include "hermes/BCGen/HBC/BCProviderFromSrc.h"
 
+#include "HBCIRHooks.h"
 #include "hermes/AST/TransformAST.h"
 #ifdef HERMES_ENABLE_DIRECT_BCGEN
 #include "hermes/BCGen/HBC/DirectBCGen.h"
 #endif
 #include "hermes/BCGen/HBC/HBC.h"
-#include "hermes/IR/IR.h"
-#include "hermes/IRGen/IRGen.h"
 #include "hermes/Parser/JSParser.h"
 #include "hermes/Runtime/Libhermes.h"
 #include "hermes/Sema/SemContext.h"
@@ -47,6 +46,45 @@ bool isSingleFunctionExpression(ESTree::NodePtr ast) {
              exprStatement->_expression);
 }
 } // namespace
+
+BCProviderFromSrc::CompilationData::CompilationData(
+    const BytecodeGenerationOptions &genOptions,
+    const std::shared_ptr<Module> &M,
+    const std::shared_ptr<sema::SemContext> &semCtx
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
+    ,
+    const std::shared_ptr<Context> &astContext,
+    SMRange globalSourceRange
+#endif
+    )
+    : genOptions(genOptions),
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
+      astContext(
+          astContext ? astContext
+                     : (M ? detail::shareModuleContext(M.get()) : nullptr)),
+#endif
+      M(M),
+      semCtx(semCtx)
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
+      ,
+      globalSourceRange(globalSourceRange)
+#endif
+{
+}
+
+bool BCProviderFromSrc::allowPersistent() const {
+  // Persistent RuntimeModules are only supported when there is no lazy
+  // compilation that could create new functions.
+  if (compilationData_.M &&
+      detail::isModuleLazyCompilation(compilationData_.M.get()))
+    return false;
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
+  if (compilationData_.astContext &&
+      compilationData_.astContext->isLazyCompilation())
+    return false;
+#endif
+  return true;
+}
 
 BCProviderFromSrc::BCProviderFromSrc(
     std::unique_ptr<hbc::BytecodeModule> &&module,
@@ -104,6 +142,24 @@ BCProviderFromSrc::create(
   assert(
       buffer->data()[buffer->size()] == 0 &&
       "The input buffer must be null terminated");
+
+  if (!hasIRCompiler()) {
+    const char *msg = nullptr;
+    if (runOptimizationPasses) {
+      msg = "IR optimization pipeline is not available in Direct-only build";
+    } else if (compileFlags.requireIR) {
+      msg = "IR compiler is not available in Direct-only build";
+    }
+    if (msg) {
+      if (diagHandler) {
+        SourceErrorManager sm;
+        sm.setDiagHandler(diagHandler, diagContext);
+        sm.error(SMLoc{}, msg);
+        return {nullptr, "error"};
+      }
+      return {nullptr, msg};
+    }
+  }
 
   CodeGenerationSettings codeGenOpts{};
   codeGenOpts.test262 = compileFlags.test262;
@@ -247,7 +303,8 @@ BCProviderFromSrc::create(
   }
 
 #ifdef HERMES_ENABLE_DIRECT_BCGEN
-  const bool tryDirect = compileFlags.directBCGen && !runOptimizationPasses;
+  const bool tryDirect = !runOptimizationPasses && !compileFlags.requireIR &&
+      (compileFlags.directBCGen || !hasIRCompiler());
 
   if (tryDirect) {
     FileAndSourceMapIdCache debugIdCache{};
@@ -277,37 +334,17 @@ BCProviderFromSrc::create(
   }
 #endif
 
-  auto M = std::make_shared<Module>(context);
-  hermes::generateIRFromESTree(M.get(), *semCtx, program, topLevelFunctionName);
-  if (context->getSourceErrorManager().getErrorCount() > 0) {
-    return {nullptr, getErrorString()};
-  }
-
-  if (runOptimizationPasses)
-    runOptimizationPasses(*M);
-
-  auto BM =
-      hbc::generateBytecodeModule(M.get(), M->getTopLevelFunction(), opts);
-  if (context->getSourceErrorManager().getErrorCount() > 0) {
-    return {nullptr, getErrorString()};
-  }
-  bool keepCompilationData =
-      context->getDebugInfoSetting() == DebugInfoSetting::ALL ||
-      context->isLazyCompilation();
-  auto result = createFromBytecodeModule(
-      std::move(BM),
-      CompilationData{
-          opts,
-          keepCompilationData ? M : nullptr,
-          keepCompilationData ? semCtx : nullptr
-#ifdef HERMES_ENABLE_DIRECT_BCGEN
-          ,
-          keepCompilationData ? (M ? M->shareContext() : context) : nullptr,
-          keepCompilationData ? parsed.getValue()->getSourceRange() : SMRange{}
-#endif
-      });
-
-  return {std::move(result), std::string{}};
+  // Pass context by const ref so it stays alive until outputManager
+  // (SimpleDiagHandlerRAII) is destroyed on return from create().
+  return detail::createBCProviderFromSrcIR(
+      context,
+      semCtx,
+      program,
+      parsed.getValue()->getSourceRange(),
+      topLevelFunctionName,
+      opts,
+      runOptimizationPasses,
+      getErrorString);
 }
 
 } // namespace hbc

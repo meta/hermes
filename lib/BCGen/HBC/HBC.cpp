@@ -7,32 +7,21 @@
 
 #include "hermes/BCGen/HBC/HBC.h"
 
-#include "BytecodeGenerator.h"
+#include "HBCIRHooks.h"
 #include "hermes/AST/TransformAST.h"
 #include "hermes/BCGen/HBC/BCProviderFromSrc.h"
 #ifdef HERMES_ENABLE_DIRECT_BCGEN
 #include "hermes/BCGen/HBC/DirectBCGen.h"
 #include "hermes/BCGen/HBC/DirectMeta.h"
 #endif
-#include "hermes/IRGen/IRGen.h"
-#include "hermes/Optimizer/PassManager/Pipeline.h"
 #include "hermes/Parser/JSParser.h"
 #include "hermes/Sema/SemContext.h"
 #include "hermes/Sema/SemResolve.h"
 #include "hermes/Support/MemoryBuffer.h"
-#include "hermes/Support/PerfSection.h"
 #include "hermes/Support/SimpleDiagHandler.h"
-
-#include "llvh/Support/raw_ostream.h"
-
-#define DEBUG_TYPE "hbc-backend"
 
 namespace hermes {
 namespace hbc {
-
-void fullOptimizationPipeline(Module &M) {
-  hermes::runFullOptimizationPasses(M);
-}
 
 std::pair<std::unique_ptr<BCProvider>, std::string> createBCProviderFromSrc(
     std::unique_ptr<Buffer> buffer,
@@ -54,71 +43,6 @@ std::pair<std::unique_ptr<BCProvider>, std::string> createBCProviderFromSrc(
       diagContext,
       runOptimizationPasses,
       defaultBytecodeGenerationOptions);
-}
-
-/// Bytecode cannot call native functions. Report an error for every function
-/// that the program of \p M declares with extern_c, also if it is not used, so
-/// that the result does not depend on the optimization level.
-/// \return true if there is none.
-static bool checkNoNativeExterns(Module *M) {
-  auto externs = M->getContext().getNativeContext().getAllExterns();
-  for (NativeExtern *ne : externs) {
-    M->getContext().getSourceErrorManager().error(
-        ne->loc(), "extern_c is not supported in bytecode");
-  }
-  return externs.empty();
-}
-
-std::unique_ptr<BytecodeModule> generateBytecodeModule(
-    Module *M,
-    Function *entryPoint,
-    const BytecodeGenerationOptions &options,
-    hermes::OptValue<uint32_t> segment,
-    std::unique_ptr<BCProviderBase> baseBCProvider) {
-  if (!checkNoNativeExterns(M))
-    return nullptr;
-
-  PerfSection perf("Bytecode Generation");
-  auto bm = std::make_unique<BytecodeModule>();
-  FileAndSourceMapIdCache debugIdCache{};
-
-  bool success =
-      BytecodeModuleGenerator{
-          *bm, M, debugIdCache, options, std::move(baseBCProvider)}
-          .generate(entryPoint, segment);
-  if (success) {
-    bm->nextTemplateObjectIDMut() = M->getNextTemplateObjectID();
-  }
-
-  return success ? std::move(bm) : nullptr;
-}
-
-bool generateBytecodeFunctionLazy(
-    BytecodeModule &bm,
-    Module *M,
-    Function *lazyFunc,
-    uint32_t lazyFuncID,
-    FileAndSourceMapIdCache &debugIdCache,
-    const BytecodeGenerationOptions &options) {
-  return BytecodeModuleGenerator{bm, M, debugIdCache, options, nullptr}
-      .generateLazyFunctions(lazyFunc, lazyFuncID);
-}
-
-std::unique_ptr<BytecodeModule> generateBytecodeModuleForEval(
-    Module *M,
-    Function *entryPoint,
-    const BytecodeGenerationOptions &options) {
-  PerfSection perf("Bytecode Generation");
-  auto bm = std::make_unique<BytecodeModule>();
-  FileAndSourceMapIdCache debugIdCache{};
-
-  bool success = BytecodeModuleGenerator{*bm, M, debugIdCache, options, nullptr}
-                     .generateForEval(entryPoint);
-  if (success) {
-    bm->nextTemplateObjectIDMut() = M->getNextTemplateObjectID();
-  }
-
-  return success ? std::move(bm) : nullptr;
 }
 
 namespace {
@@ -151,9 +75,9 @@ static void compileLazyFunctionWorker(void *argPtr) {
   hbc::BCProviderFromSrc *provider = data->provider;
   uint32_t funcID = data->funcID;
 
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
   hbc::BytecodeModule *bcModule = provider->getBytecodeModule();
   hbc::BytecodeFunction &lazyFunc = bcModule->getFunction(funcID);
-#ifdef HERMES_ENABLE_DIRECT_BCGEN
   if (const DirectFunctionMeta *directMeta = lazyFunc.getDirectMeta()) {
     Context *contextPtr = provider->getASTContext();
     assert(contextPtr && "missing AST context for direct lazy function");
@@ -230,100 +154,7 @@ static void compileLazyFunctionWorker(void *argPtr) {
       "Direct BytecodeModule cannot contain IR lazy functions");
 #endif
 
-  Function *F = lazyFunc.getFunctionIR();
-  assert(F && "no lazy IR for lazy function");
-
-  Module *lazyModule = F->getParent();
-
-  SourceErrorManager &manager =
-      lazyModule->getContext().getSourceErrorManager();
-  SimpleDiagHandlerRAII outputManager{manager};
-  Context &context = lazyModule->getContext();
-
-  const LazyCompilationDataInst *lazyDataInst = F->getLazyCompilationDataInst();
-  assert(lazyDataInst && "function must be lazy");
-  const LazyCompilationData &lazyData = lazyDataInst->getData();
-
-  LLVM_DEBUG(
-      llvh::dbgs() << "Compiling lazy " << F->getDescriptiveDefinitionKindStr()
-                   << ": " << F->getOriginalOrInferredName() << " @ ";
-      manager.dumpCoords(llvh::dbgs(), F->getSourceRange().Start);
-      llvh::dbgs() << "\n");
-
-  // Free the AST once we're done compiling this function.
-  AllocationScope alloc(context.getAllocator());
-
-  parser::JSParser parser(context, lazyData.bufferId, parser::LazyParse);
-
-  // Note: we don't know the parent's strictness, which we need to pass, but
-  // we can just use the child's strictness, which is always stricter or equal
-  // to the parent's.
-  parser.setStrictMode(lazyData.strictMode);
-
-  auto optParsed = parser.parseLazyFunction(
-      lazyData.nodeKind,
-      lazyData.paramYield,
-      lazyData.paramAwait,
-      F->getSourceRange().Start);
-
-  sema::SemContext *semCtx = provider->getSemCtx();
-  assert(semCtx && "missing semantic data to compile");
-
-  if (!optParsed) {
-    data->success = false;
-    data->error = outputManager.getErrorString();
-    return;
-  }
-
-  ESTree::Node *transformed = hermes::transformASTForCompilation(
-      context, /* typed */ false, *optParsed);
-
-  // A non-null home object means the parent function context could reference
-  // super.
-  bool parentHadSuperBinding = lazyDataInst->getHomeObject();
-  // If parsing or resolution fails, report the error and return.
-  if (!transformed ||
-      !sema::resolveASTLazy(
-          context,
-          *semCtx,
-          llvh::cast<ESTree::FunctionLikeNode>(transformed),
-          lazyData.semInfo,
-          parentHadSuperBinding)) {
-    semCtx->clearPromotedDecls();
-    data->success = false;
-    data->error = outputManager.getErrorString();
-    return;
-  }
-
-  assert(F && "no IR to compileLazyFunction");
-
-  Function *func = nullptr;
-  {
-    ScopedTemplateObjectIDCounter templateIDCounter(*lazyModule, *bcModule);
-    func = hermes::generateLazyFunctionIR(
-        F, llvh::cast<ESTree::FunctionLikeNode>(transformed), *semCtx);
-  }
-  if (outputManager.haveErrors()) {
-    data->success = false;
-    data->error = outputManager.getErrorString();
-    return;
-  }
-
-  Module *M = provider->getModule();
-  assert(M && "missing IR data to compile");
-  if (!hbc::generateBytecodeFunctionLazy(
-          *provider->getBytecodeModule(),
-          M,
-          func,
-          funcID,
-          provider->getFileAndSourceMapIdCache(),
-          provider->getBytecodeGenerationOptions())) {
-    data->success = false;
-    data->error = outputManager.getErrorString();
-    return;
-  }
-
-  data->success = true;
+  detail::compileLazyFunctionIR(provider, funcID, data->success, data->error);
 }
 
 /// Data for the compileEvalWorker.
@@ -489,7 +320,6 @@ static void compileEvalWorker(void *argPtr) {
 #endif
 
   Function *F = enclosingFunc.getFunctionIR();
-
   if (!F) {
     data->success = false;
     data->error =
@@ -497,128 +327,15 @@ static void compileEvalWorker(void *argPtr) {
     return;
   }
 
-  Module *evalModule = F->getParent();
-
-  SourceErrorManager &manager =
-      evalModule->getContext().getSourceErrorManager();
-  SimpleDiagHandlerRAII outputManager{manager};
-  Context &context = evalModule->getContext();
-
-  context.setEmitAsyncBreakCheck(data->compileFlags.emitAsyncBreakCheck);
-  context.setEnableES6BlockScoping(data->compileFlags.enableES6BlockScoping);
-  context.setEnableAsyncGenerators(data->compileFlags.enableAsyncGenerators);
-  context.setDebugInfoSetting(
-      data->compileFlags.debug ? DebugInfoSetting::ALL
-                               : DebugInfoSetting::THROWING);
-
-  EvalCompilationDataInst *evalDataInst = F->getEvalCompilationDataInst();
-  if (!evalDataInst) {
-    data->success = false;
-    data->error = "Unable to find scope data for function in eval";
-    return;
-  }
-  const EvalCompilationData &evalData = evalDataInst->getData();
-  auto *funcInfo = evalData.semInfo;
-  sema::LexicalScope *lexScope =
-      funcInfo->getScopes()[data->lexicalScopeIdxInParentFunction];
-
-  // Free the AST once we're done compiling this function.
-  AllocationScope alloc(context.getAllocator());
-
-  int fileBufId = context.getSourceErrorManager().addNewSourceBuffer(
-      std::make_unique<HermesLLVMMemoryBuffer>(std::move(data->src), "eval"));
-
-  auto parserMode = parser::FullParse;
-
-  // NOTE: We don't use lazy compilation if eval requests it but the AST Context
-  // doesn't allow it.
-  // Eager compilation is really just a version of lazy compilation with very
-  // small functions, so it won't violate invariants on what the caller is
-  // expecting. e.g. when 'eval' calls this function with lazy compilation
-  // enabled, it copies the source into the MemoryBuffer.
-  if (context.isLazyCompilation() && data->compileFlags.lazy) {
-    auto preParser = parser::JSParser::preParseBuffer(
-        context, fileBufId, data->compileFlags.strict);
-    if (!preParser) {
-      data->success = false;
-      data->error = outputManager.getErrorString();
-      return;
-    }
-    preParser->registerMagicURLs();
-    parserMode = parser::LazyParse;
-  }
-
-  parser::JSParser parser(context, fileBufId, parserMode);
-  parser.setStrictMode(data->compileFlags.strict);
-
-  auto optParsed = parser.parse();
-  if (!optParsed) {
-    data->success = false;
-    data->error = outputManager.getErrorString();
-    return;
-  }
-
-  if (optParsed && parserMode != parser::LazyParse) {
-    parser.registerMagicURLs();
-  }
-
-  // Make a new SemContext which is a child of the SemContext we're referring
-  // to, allowing it to be freed when the eval is complete and the
-  // BCProviderFromSrc is destroyed.
-  std::shared_ptr<sema::SemContext> semCtx = std::make_shared<sema::SemContext>(
-      context, provider->shareSemCtx(), lexScope);
-
-  ESTree::ProgramNode *program = llvh::cast_or_null<ESTree::ProgramNode>(
-      hermes::transformASTForCompilation(
-          context, /* typed */ false, *optParsed));
-
-  // A non-null home object means the parent function context could reference
-  // super.
-  bool parentHadSuperBinding = evalDataInst->getHomeObject() != nullptr;
-  // If parsing or resolution fails, report the error and return.
-  if (!program ||
-      !sema::resolveASTInScope(
-          context, *semCtx, program, evalData.semInfo, parentHadSuperBinding)) {
-    data->success = false;
-    data->error = outputManager.getErrorString();
-    return;
-  }
-
-  Function *newFunc =
-      hermes::generateEvalIR(F->getParent(), evalDataInst, program, *semCtx);
-  if (outputManager.haveErrors()) {
-    data->success = false;
-    data->error = outputManager.getErrorString();
-    return;
-  }
-
-  BytecodeGenerationOptions bcGenOpts =
-      provider->getBytecodeGenerationOptions();
-  bcGenOpts.verifyIR = data->compileFlags.verifyIR;
-
-  Module *M = provider->getModule();
-  assert(M && "missing IR data to compile");
-  auto bm = hbc::generateBytecodeModuleForEval(M, newFunc, bcGenOpts);
-  if (!bm) {
-    data->success = false;
-    data->error = outputManager.getErrorString();
-    return;
-  }
-
-  data->success = true;
-  data->result = BCProviderFromSrc::createFromBytecodeModule(
-      std::move(bm),
-      BCProviderFromSrc::CompilationData{
-          provider->getBytecodeGenerationOptions(),
-          provider->shareModule(),
-          semCtx
-#ifdef HERMES_ENABLE_DIRECT_BCGEN
-          ,
-          provider->shareASTContext() ? provider->shareASTContext()
-                                      : M->shareContext(),
-          llvh::cast<ESTree::ProgramNode>(*optParsed)->getSourceRange()
-#endif
-      });
+  detail::compileEvalIR(
+      std::move(data->src),
+      provider,
+      F,
+      data->compileFlags,
+      data->lexicalScopeIdxInParentFunction,
+      data->success,
+      data->result,
+      data->error);
 }
 
 } // namespace
@@ -659,7 +376,7 @@ SMLoc findSMLocFromCoords(
 #ifdef HERMES_ENABLE_DIRECT_BCGEN
   Context *ctx = provider->getASTContext();
   if (!ctx && provider->getModule()) {
-    ctx = &provider->getModule()->getContext();
+    ctx = detail::getModuleContext(provider->getModule());
   }
   if (!ctx)
     return SMLoc{};
@@ -673,7 +390,7 @@ SMLoc findSMLocFromCoords(
     if (const DirectFunctionMeta *meta = globalFunc.getDirectMeta()) {
       globalRange = meta->sourceRange;
     } else if (Function *F = globalFunc.getFunctionIR()) {
-      globalRange = F->getSourceRange();
+      globalRange = detail::getFunctionIRSourceRange(F);
     }
   }
   if (!globalRange.isValid())
@@ -695,13 +412,15 @@ SMLoc findSMLocFromCoords(
   assert(F && "no IR for global function while debugging");
 
   SourceErrorManager &manager =
-      provider->getModule()->getContext().getSourceErrorManager();
+      detail::getModuleContext(provider->getModule())->getSourceErrorManager();
 
   // Convert the coords to SMLoc to check for membership, because that's simpler
   // than converting the exclusive end SMLoc of the function to coords,
   // plus it only requires one conversion.
   SourceErrorManager::SourceCoords coords{
-      manager.findBufferIdForLoc(F->getSourceRange().Start), line, col};
+      manager.findBufferIdForLoc(detail::getFunctionIRSourceRange(F).Start),
+      line,
+      col};
 #endif
   return manager.findSMLocFromCoords(coords);
 }
@@ -714,7 +433,7 @@ SMRange findSMRangeForLine(hbc::BCProvider *baseProvider, uint32_t line) {
 #ifdef HERMES_ENABLE_DIRECT_BCGEN
   Context *ctx = provider->getASTContext();
   if (!ctx && provider->getModule()) {
-    ctx = &provider->getModule()->getContext();
+    ctx = detail::getModuleContext(provider->getModule());
   }
   if (!ctx)
     return SMRange{};
@@ -728,7 +447,7 @@ SMRange findSMRangeForLine(hbc::BCProvider *baseProvider, uint32_t line) {
     if (const DirectFunctionMeta *meta = globalFunc.getDirectMeta()) {
       globalRange = meta->sourceRange;
     } else if (Function *F = globalFunc.getFunctionIR()) {
-      globalRange = F->getSourceRange();
+      globalRange = detail::getFunctionIRSourceRange(F);
     }
   }
   if (!globalRange.isValid())
@@ -750,13 +469,14 @@ SMRange findSMRangeForLine(hbc::BCProvider *baseProvider, uint32_t line) {
   assert(F && "no IR for global function while debugging");
 
   SourceErrorManager &manager =
-      provider->getModule()->getContext().getSourceErrorManager();
+      detail::getModuleContext(provider->getModule())->getSourceErrorManager();
 
   // Convert the coords to SMLoc to check for membership, because that's simpler
   // than converting the exclusive end SMLoc of the function to coords,
   // plus it only requires one conversion.
   return manager.findSMRangeForLine(
-      manager.findBufferIdForLoc(F->getSourceRange().Start), line);
+      manager.findBufferIdForLoc(detail::getFunctionIRSourceRange(F).Start),
+      line);
 #endif
 }
 
@@ -768,7 +488,7 @@ llvh::Optional<llvh::StringRef> findSourceText(hbc::BCProvider *baseProvider) {
 
   Context *ctx = provider->getASTContext();
   if (!ctx && provider->getModule()) {
-    ctx = &provider->getModule()->getContext();
+    ctx = detail::getModuleContext(provider->getModule());
   }
   if (!ctx)
     return llvh::None;
@@ -781,7 +501,7 @@ llvh::Optional<llvh::StringRef> findSourceText(hbc::BCProvider *baseProvider) {
     if (const DirectFunctionMeta *meta = globalFunc.getDirectMeta()) {
       globalRange = meta->sourceRange;
     } else if (Function *F = globalFunc.getFunctionIR()) {
-      globalRange = F->getSourceRange();
+      globalRange = detail::getFunctionIRSourceRange(F);
     }
   }
   if (!globalRange.isValid())
@@ -805,10 +525,9 @@ llvh::Optional<llvh::StringRef> findSourceText(hbc::BCProvider *baseProvider) {
   // A local eval compiles into its caller's Context, which then holds more
   // than one buffer; the global function's location picks this module's.
   const llvh::MemoryBuffer *buffer =
-      provider->getModule()
-          ->getContext()
-          .getSourceErrorManager()
-          .findBufferForLoc(F->getSourceRange().Start);
+      detail::getModuleContext(provider->getModule())
+          ->getSourceErrorManager()
+          .findBufferForLoc(detail::getFunctionIRSourceRange(F).Start);
 #endif
   if (!buffer)
     return llvh::None;
@@ -833,7 +552,7 @@ bool coordsInLazyFunction(
   {
     Function *F = lazyFunc.getFunctionIR();
     assert(F && "no lazy IR for lazy function");
-    sourceRange = F->getSourceRange();
+    sourceRange = detail::getFunctionIRSourceRange(F);
   }
 
   if (!loc.isValid())
@@ -922,11 +641,7 @@ static const sema::FunctionInfo *getFunctionInfo(
   if (!F) {
     return nullptr;
   }
-  auto *evalInst = F->getEvalCompilationDataInst();
-  if (!evalInst) {
-    return nullptr;
-  }
-  return evalInst->getData().semInfo;
+  return detail::getFunctionIRSemInfo(F);
 }
 
 std::vector<uint32_t> getVariableCounts(
@@ -1065,29 +780,14 @@ VariableInfoAtDepth getVariableInfoAtDepth(
 #else
   (void)directScopeID;
 #endif
-  auto *varForDecl = static_cast<Variable *>(getDeclCustomData(decl));
 
-  // Calculate how many steps is required to get to the target VariableScope.
-  VariableScope *curVS = getLexicalScopeCustomData(beginLexScope);
-  VariableScope *targetVS = getLexicalScopeCustomData(lexScope);
-  assert(curVS && targetVS && "VariableScope must be set for lexical scopes");
-  uint32_t varScopeDepth = 0;
-  for (; curVS; curVS = curVS->getParentScope()) {
-    if (curVS == targetVS) {
-      break;
-    }
-    ++varScopeDepth;
-  }
-  assert(curVS && "target VariableScope could not be reached");
-
+  auto [varScopeDepth, slotInEnv] =
+      detail::getVariableInfoAtDepthIR(decl, beginLexScope, lexScope);
   cache->lexScope = lexScope;
   cache->variableIndex = variableIndex;
   cache->declIdx = declIdx;
-  return {
-      decl->name.str(), varScopeDepth, varForDecl->getIndexInVariableList()};
+  return {decl->name.str(), varScopeDepth, slotInEnv};
 }
 
 } // namespace hbc
 } // namespace hermes
-
-#undef DEBUG_TYPE

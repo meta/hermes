@@ -67,7 +67,9 @@ JitFunctionData *CodeBlock::ensureJitData(uint8_t budget) {
 
 #ifdef HERMES_SLOW_DEBUG
 
-static void validateInstructions(ArrayRef<uint8_t> list, unsigned frameSize) {
+static void validateInstructions(
+    llvh::ArrayRef<uint8_t> list,
+    unsigned frameSize) {
   const OperandAddr32 listSize = (OperandAddr32)list.size();
   assert((size_t)listSize == list.size() && "more than 2GB instructions!");
 

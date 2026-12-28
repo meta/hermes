@@ -172,7 +172,8 @@ using ThreadRunner = std::function<void(std::function<void()>)>;
   F(constexpr, bool, EnableTDZ, false)                                 \
                                                                        \
   /* Whether eval(), Function(), and default N-API run_script use */   \
-  /* Direct AST-to-HBC when HERMES_ENABLE_DIRECT_BCGEN is enabled. */  \
+  /* Direct AST-to-HBC when HERMES_ENABLE_DIRECT_BCGEN is enabled */   \
+  /* (Direct-only builds always use DirectBCGen). */                   \
   F(constexpr, bool, DirectEval, true)                                 \
   /* RUNTIME_FIELDS END */
 

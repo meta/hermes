@@ -12,6 +12,7 @@
 #include "FlowTypesDumper.h"
 #include "SemanticResolver.h"
 #include "hermes/AST/ESTree.h"
+#include "hermes/Sema/FlowContext.h"
 #include "hermes/Support/PerfSection.h"
 
 namespace hermes {
@@ -194,40 +195,6 @@ bool resolveAST(
   return true;
 }
 
-bool resolveASTLazy(
-    Context &astContext,
-    SemContext &semCtx,
-    ESTree::FunctionLikeNode *root,
-    FunctionInfo *semInfo,
-    bool parentHadSuperBinding) {
-  PerfSection validation("Resolving JavaScript lazy AST");
-  // Resolve the entire AST.
-  SemanticResolver resolver{
-      astContext,
-      semCtx,
-      /* ambientDecls */ nullptr,
-      /* saveDecls */ nullptr,
-      /* compile */ true};
-  return resolver.runLazy(root, semInfo, parentHadSuperBinding);
-}
-
-bool resolveASTInScope(
-    Context &astContext,
-    SemContext &semCtx,
-    ESTree::ProgramNode *root,
-    FunctionInfo *semInfo,
-    bool parentHadSuperBinding) {
-  PerfSection validation("Resolving JavaScript AST");
-  // Resolve the entire AST.
-  SemanticResolver resolver{
-      astContext,
-      semCtx,
-      /* ambientDecls */ nullptr,
-      /* saveDecls */ nullptr,
-      /* compile */ true};
-  return resolver.runInScope(root, semInfo, parentHadSuperBinding);
-}
-
 bool resolveCommonJSAST(
     Context &astContext,
     SemContext &semCtx,
@@ -294,19 +261,6 @@ void semDump(
     ASTPrinter ap(os, semCtx, semDumper, &flowDumper, flowContext);
     ap.run(root);
   }
-}
-
-bool resolveASTForParser(
-    Context &astContext,
-    SemContext &semCtx,
-    ESTree::Node *root) {
-  SemanticResolver resolver{
-      astContext,
-      semCtx,
-      /* ambientDecls */ nullptr,
-      /* saveDecls */ nullptr,
-      /* compile */ false};
-  return resolver.run(llvh::cast<ESTree::ProgramNode>(root));
 }
 
 } // namespace sema

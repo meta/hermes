@@ -31,3 +31,17 @@ add_hermes_tool(hermes-jsi-lean-shared
   ${ALL_HEADER_FILES}
   )
 target_link_libraries(hermes-jsi-lean-shared PRIVATE hermesvmlean timerStats)
+
+if(HERMES_ENABLE_DIRECT_BCGEN)
+  add_hermes_tool(hermes-jsi-direct
+    jsi.cpp
+    ${ALL_HEADER_FILES}
+    LINK_OBJLIBS hermesvmdirect_a timerStats
+    )
+
+  add_hermes_tool(hermes-jsi-direct-shared
+    jsi.cpp
+    ${ALL_HEADER_FILES}
+    )
+  target_link_libraries(hermes-jsi-direct-shared PRIVATE hermesvmdirect timerStats)
+endif()

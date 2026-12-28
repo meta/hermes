@@ -127,6 +127,7 @@ target_link_libraries(hermescompiler PUBLIC
   hermesPlatform_obj
   hermesPublic_obj
   hermesRegex_obj
+  hermesSemaUntyped_obj
   hermesSema_obj
   hermesSHBackend_obj
   hermesSourceMap_obj
@@ -172,6 +173,7 @@ target_link_libraries(hermesvm_a PUBLIC
   hermesPlatform_obj
   hermesPublic_obj
   hermesRegex_obj
+  hermesSemaUntyped_obj
   hermesSema_obj
   hermesSHBackend_obj
   hermesSourceMap_obj
@@ -203,9 +205,40 @@ target_link_libraries(hermesvmlean_a PUBLIC
   zip_obj
   )
 
+if(HERMES_ENABLE_DIRECT_BCGEN)
+  add_library(hermesvmdirect_a STATIC)
+  target_include_directories(hermesvmdirect_a PUBLIC ${HERMESVM_PUBLIC_INCLUDE_DIRS})
+  target_link_libraries(hermesvmdirect_a PUBLIC
+    LLVHSupport_obj
+    ${BOOST_CONTEXT_LIB}
+    dtoa_obj
+    hermesapi_obj
+    hermesADT_obj
+    hermesAST_obj
+    hermesFrontEndDefs_obj
+    hermesHBCBackendDirect_obj
+    hermesInst_obj
+    hermesInstrumentation_obj
+    hermesInternalJavaScript_obj
+    hermesParser_obj
+    hermesPlatformUnicode_obj
+    hermesPlatform_obj
+    hermesPublic_obj
+    hermesRegex_obj
+    hermesSemaUntyped_obj
+    hermesSourceMap_obj
+    hermesSupport_obj
+    hermesVMRuntime_obj
+    zip_obj
+    )
+endif()
+
 # CMake requires at least one file for the target, so create an empty file.
 add_library(hermesvm SHARED dummy.cpp)
 add_library(hermesvmlean SHARED dummy.cpp)
+if(HERMES_ENABLE_DIRECT_BCGEN)
+  add_library(hermesvmdirect SHARED dummy.cpp)
+endif()
 
 if(APPLE AND HERMES_BUILD_APPLE_FRAMEWORK)
   set_target_properties(hermesvm PROPERTIES
@@ -255,11 +288,18 @@ endif()
 if(APPLE)
   target_link_libraries(hermesvm PRIVATE -force_load hermesvm_a)
   target_link_libraries(hermesvmlean PRIVATE -force_load hermesvmlean_a)
+  if(HERMES_ENABLE_DIRECT_BCGEN)
+    target_link_libraries(hermesvmdirect PRIVATE -force_load hermesvmdirect_a)
+  endif()
 elseif(MSVC)
   target_link_libraries(hermesvm PRIVATE hermesvm_a)
   target_link_options(hermesvm PRIVATE /WHOLEARCHIVE:hermesvm_a)
   target_link_libraries(hermesvmlean PRIVATE hermesvmlean_a)
   target_link_options(hermesvmlean PRIVATE /WHOLEARCHIVE:hermesvmlean_a)
+  if(HERMES_ENABLE_DIRECT_BCGEN)
+    target_link_libraries(hermesvmdirect PRIVATE hermesvmdirect_a)
+    target_link_options(hermesvmdirect PRIVATE /WHOLEARCHIVE:hermesvmdirect_a)
+  endif()
 else()
   target_link_libraries(hermesvm PRIVATE
     -Wl,--whole-archive
@@ -271,21 +311,39 @@ else()
     hermesvmlean_a
     -Wl,--no-whole-archive
   )
+  if(HERMES_ENABLE_DIRECT_BCGEN)
+    target_link_libraries(hermesvmdirect PRIVATE
+      -Wl,--whole-archive
+      hermesvmdirect_a
+      -Wl,--no-whole-archive
+    )
+  endif()
 endif()
 if(HERMES_ENABLE_NAPI)
   if(APPLE)
     target_link_libraries(hermesvm PRIVATE -force_load hermesNapi)
     target_link_libraries(hermesvmlean PRIVATE -force_load hermesNapi)
+    if(HERMES_ENABLE_DIRECT_BCGEN)
+      target_link_libraries(hermesvmdirect PRIVATE -force_load hermesNapi)
+    endif()
   elseif(MSVC)
     target_link_libraries(hermesvm PRIVATE hermesNapi)
     target_link_options(hermesvm PRIVATE /WHOLEARCHIVE:hermesNapi)
     target_link_libraries(hermesvmlean PRIVATE hermesNapi)
     target_link_options(hermesvmlean PRIVATE /WHOLEARCHIVE:hermesNapi)
+    if(HERMES_ENABLE_DIRECT_BCGEN)
+      target_link_libraries(hermesvmdirect PRIVATE hermesNapi)
+      target_link_options(hermesvmdirect PRIVATE /WHOLEARCHIVE:hermesNapi)
+    endif()
   else()
     target_link_libraries(hermesvm PRIVATE
       -Wl,--whole-archive hermesNapi -Wl,--no-whole-archive)
     target_link_libraries(hermesvmlean PRIVATE
       -Wl,--whole-archive hermesNapi -Wl,--no-whole-archive)
+    if(HERMES_ENABLE_DIRECT_BCGEN)
+      target_link_libraries(hermesvmdirect PRIVATE
+        -Wl,--whole-archive hermesNapi -Wl,--no-whole-archive)
+    endif()
   endif()
 endif()
 
@@ -294,13 +352,18 @@ endif()
 # the headers which produce visible symbols.
 target_include_directories(hermesvm PUBLIC ${HERMESVM_PUBLIC_INCLUDE_DIRS})
 target_include_directories(hermesvmlean PUBLIC ${HERMESVM_PUBLIC_INCLUDE_DIRS})
+if(HERMES_ENABLE_DIRECT_BCGEN)
+  target_include_directories(hermesvmdirect PUBLIC ${HERMESVM_PUBLIC_INCLUDE_DIRS})
+endif()
 
 if(HERMES_ENABLE_DIRECT_BCGEN)
   target_compile_definitions(hermescompiler PUBLIC HERMES_ENABLE_DIRECT_BCGEN)
   target_compile_definitions(hermesvm_a PUBLIC HERMES_ENABLE_DIRECT_BCGEN)
   target_compile_definitions(hermesvmlean_a PUBLIC HERMES_ENABLE_DIRECT_BCGEN)
+  target_compile_definitions(hermesvmdirect_a PUBLIC HERMES_ENABLE_DIRECT_BCGEN)
   target_compile_definitions(hermesvm PUBLIC HERMES_ENABLE_DIRECT_BCGEN)
   target_compile_definitions(hermesvmlean PUBLIC HERMES_ENABLE_DIRECT_BCGEN)
+  target_compile_definitions(hermesvmdirect PUBLIC HERMES_ENABLE_DIRECT_BCGEN)
 endif()
 
 # Private dependencies also mean that JSI will not get propagated to libraries
@@ -309,16 +372,25 @@ endif()
 # library, ensure it isn't since that would link in JSI twice.
 if (HERMES_BUILD_SHARED_JSI)
   target_link_libraries(hermesvm PUBLIC jsi)
+  if(HERMES_ENABLE_DIRECT_BCGEN)
+    target_link_libraries(hermesvmdirect PUBLIC jsi)
+  endif()
 endif()
 
 # Apply additional linker flags.
 target_link_options(hermesvm PRIVATE ${HERMES_EXTRA_LINKER_FLAGS})
 target_link_options(hermesvmlean PRIVATE ${HERMES_EXTRA_LINKER_FLAGS})
+if(HERMES_ENABLE_DIRECT_BCGEN)
+  target_link_options(hermesvmdirect PRIVATE ${HERMES_EXTRA_LINKER_FLAGS})
+endif()
 
 if(HERMES_ENABLE_INTL)
   set(INTL_OBJ_LIBS hermesPlatformIntl_obj hermesBCP47Parser_obj)
   target_link_libraries(hermesvm_a PUBLIC ${INTL_OBJ_LIBS})
   target_link_libraries(hermesvmlean_a PUBLIC ${INTL_OBJ_LIBS})
+  if(HERMES_ENABLE_DIRECT_BCGEN)
+    target_link_libraries(hermesvmdirect_a PUBLIC ${INTL_OBJ_LIBS})
+  endif()
 endif()
 
 # Construct the HermesVM model string

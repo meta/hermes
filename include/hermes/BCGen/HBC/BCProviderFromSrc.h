@@ -8,6 +8,7 @@
 #ifndef HERMES_BCGEN_HBC_BCPROVIDERFROMSRC_H
 #define HERMES_BCGEN_HBC_BCPROVIDERFROMSRC_H
 
+#include "hermes/AST/Context.h"
 #include "hermes/BCGen/HBC/BCProvider.h"
 #include "hermes/BCGen/HBC/Bytecode.h"
 #include "hermes/BCGen/HBC/FileAndSourceMapIdCache.h"
@@ -73,20 +74,7 @@ class BCProviderFromSrc final : public BCProviderBase {
         const std::shared_ptr<Context> &astContext = nullptr,
         SMRange globalSourceRange = SMRange{}
 #endif
-        )
-        : genOptions(genOptions),
-#ifdef HERMES_ENABLE_DIRECT_BCGEN
-          astContext(
-              astContext ? astContext : (M ? M->shareContext() : nullptr)),
-#endif
-          M(M),
-          semCtx(semCtx)
-#ifdef HERMES_ENABLE_DIRECT_BCGEN
-          ,
-          globalSourceRange(globalSourceRange)
-#endif
-    {
-    }
+    );
   };
 
  private:
@@ -192,19 +180,7 @@ class BCProviderFromSrc final : public BCProviderBase {
   /// \return whether the provider can be loaded as persistent,
   /// which is not possible if the underlying storage may be mutated,
   /// e.g. in the case of lazy compilation.
-  bool allowPersistent() const override {
-    // Persistent RuntimeModules are only supported when there is no lazy
-    // compilation that could create new functions.
-    if (compilationData_.M &&
-        compilationData_.M->getContext().isLazyCompilation())
-      return false;
-#ifdef HERMES_ENABLE_DIRECT_BCGEN
-    if (compilationData_.astContext &&
-        compilationData_.astContext->isLazyCompilation())
-      return false;
-#endif
-    return true;
-  }
+  bool allowPersistent() const override;
 
   hbc::BytecodeModule *getBytecodeModule() override {
     return module_.get();

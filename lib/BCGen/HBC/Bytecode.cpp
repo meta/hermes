@@ -7,12 +7,12 @@
 
 #include "hermes/BCGen/HBC/Bytecode.h"
 
+#include "HBCIRHooks.h"
 #include "hermes/BCGen/HBC/BCProviderFromSrc.h"
 #ifdef HERMES_ENABLE_DIRECT_BCGEN
 #include "hermes/BCGen/HBC/DirectMeta.h"
 #include "hermes/BCGen/SerializedLiteralGenerator.h"
 #endif
-#include "hermes/IR/IR.h"
 #include "hermes/SourceMap/SourceMapGenerator.h"
 
 #include "llvh/ADT/SmallVector.h"
@@ -175,7 +175,7 @@ BytecodeModule::~BytecodeModule() {
 
   // Clean up any other parts of the IR that are no longer used.
   if (bcProviderFromSrc_ && bcProviderFromSrc_->getModule()) {
-    bcProviderFromSrc_->getModule()->resetForMoreCompilation();
+    detail::resetModuleForMoreCompilation(bcProviderFromSrc_->getModule());
   }
 }
 
@@ -355,14 +355,7 @@ BytecodeFunction::BytecodeFunction(
 
 BytecodeFunction::~BytecodeFunction() {
   if (functionIR_) {
-    functionIR_->replaceAllUsesWith(nullptr);
-    // Eager functions retained for eval can still be in the main list.
-    if (functionIR_->isInCompiledFunctions()) {
-      functionIR_->eraseFromCompiledFunctionsNoDestroy();
-    } else {
-      functionIR_->eraseFromParentNoDestroy();
-    }
-    Value::destroy(functionIR_);
+    detail::destroyFunctionIR(functionIR_);
   }
 }
 
@@ -373,7 +366,7 @@ void BytecodeFunction::setDirectMeta(std::unique_ptr<DirectFunctionMeta> meta) {
 #endif
 
 bool BytecodeFunction::isLazy() const {
-  return (functionIR_ && functionIR_->isLazy())
+  return (functionIR_ && detail::isFunctionIRLazy(functionIR_))
 #ifdef HERMES_ENABLE_DIRECT_BCGEN
       || (directMeta_ && directMeta_->kind == DirectFunctionMeta::Kind::Lazy)
 #endif
@@ -397,17 +390,6 @@ llvh::ArrayRef<uint32_t> BytecodeFunction::getJumpTablesOnly() const {
       opcodesAndJumpTables_.data() + jumpTableStartIdx);
 
   return {jumpTableStart, jumpTableSize};
-}
-
-ScopedTemplateObjectIDCounter::ScopedTemplateObjectIDCounter(
-    Module &mod,
-    BytecodeModule &bm)
-    : mod_(mod),
-      prevCounter_(
-          mod_.setExternalTemplateIDCounter(&bm.nextTemplateObjectIDMut())) {}
-
-ScopedTemplateObjectIDCounter::~ScopedTemplateObjectIDCounter() {
-  mod_.setExternalTemplateIDCounter(prevCounter_);
 }
 
 } // namespace hbc

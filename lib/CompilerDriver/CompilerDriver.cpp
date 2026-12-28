@@ -32,6 +32,7 @@
 #include "hermes/Parser/JSONParser.h"
 #include "hermes/Parser/JSParser.h"
 #include "hermes/Runtime/Libhermes.h"
+#include "hermes/Sema/FlowContext.h"
 #include "hermes/Sema/SemContext.h"
 #include "hermes/Sema/SemResolve.h"
 #include "hermes/SourceMap/SourceMapGenerator.h"

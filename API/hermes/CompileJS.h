@@ -24,8 +24,8 @@ class DiagnosticHandler {
 
   struct Diagnostic {
     Kind kind;
-    int line; /// 1-based index
-    int column; /// 1-based index
+    int line; /// 1-based index (0 for locationless backend diagnostics)
+    int column; /// 1-based index (0 for locationless backend diagnostics)
     std::string message;
     /// 0-based char indices in half-open intervals
     std::vector<std::pair<unsigned, unsigned>> ranges;
@@ -40,7 +40,9 @@ class DiagnosticHandler {
 /// and outputs to \p bytecode otherwise returns false.
 /// \param sourceURL this will be used as the "file name" of the buffer for
 ///   errors, stack traces, etc.
-/// \param optimize this will enable optimizations.
+/// \param optimize this will enable optimizations (always fails in Direct-only
+///   builds where no IR optimization pipeline is linked; note that the short
+///   overloads below default optimize to true).
 /// \param emitAsyncBreakCheck this will make the bytecode interruptable.
 /// \param diagHandler if not null, receives any and all errors, warnings and
 ///   notes produced during compilation.
@@ -69,7 +71,8 @@ bool compileJS(
 
 /// Options for overload of compileJS that accepts CompileJSOptions.
 struct CompileJSOptions {
-  /// If true, the bytecode will be optimized.
+  /// If true, the bytecode will be optimized (always fails in Direct-only
+  /// builds where no IR optimization pipeline is linked).
   bool optimize{true};
   /// Maximum number of instructions (in addition to parameter handling)
   /// that is allowed for inlining of small functions.

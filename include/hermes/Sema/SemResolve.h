@@ -8,8 +8,6 @@
 #ifndef HERMES_SEMA_SEMRESOLVE_H
 #define HERMES_SEMA_SEMRESOLVE_H
 
-#include "hermes/Sema/FlowContext.h"
-
 #include <vector>
 
 namespace llvh {
@@ -23,13 +21,19 @@ class Context;
 namespace ESTree {
 class Node;
 class ProgramNode;
+class FunctionLikeNode;
 class FunctionExpressionNode;
 } // namespace ESTree
+
+namespace flow {
+class FlowContext;
+} // namespace flow
 
 using DeclarationFileListTy = std::vector<ESTree::ProgramNode *>;
 
 namespace sema {
 
+class FunctionInfo;
 class SemContext;
 
 /// Perform semantic resolution of the entire AST, starting from the specified
@@ -45,16 +49,14 @@ bool resolveAST(
     ESTree::ProgramNode *root,
     const DeclarationFileListTy &ambientDecls = {});
 
-/// Perform semantic resolution of the entire AST, starting from the specified
-/// root, which should be ProgramNode.
+/// Perform untyped semantic resolution of the entire AST, starting from the
+/// specified root, which should be ProgramNode.
 /// \return true on success, false if errors were reported.
-inline bool resolveAST(
+bool resolveAST(
     Context &astContext,
     SemContext &semCtx,
     ESTree::ProgramNode *root,
-    const DeclarationFileListTy &ambientDecls = {}) {
-  return resolveAST(astContext, semCtx, nullptr, root, ambientDecls);
-}
+    const DeclarationFileListTy &ambientDecls = {});
 
 /// Run semantic resolution for a lazy function and store the result in \c
 /// semCtx_.

@@ -6,6 +6,7 @@
  */
 
 #include <gtest/gtest.h>
+#include <hermes/BCGen/HBC/HBC.h>
 #include <hermes/hermes.h>
 #include <jsi/jsi.h>
 
@@ -37,6 +38,10 @@ TEST_F(HermesLeanRuntimeTest, ArrayTest) {
   array.getPropertyAsFunction(*rt, "sort").callWithThis(*rt, array);
   for (size_t i = 0; i < 6; ++i)
     EXPECT_EQ(array.getValueAtIndex(*rt, i).asNumber(), i);
+}
+
+TEST(HermesLeanRuntimeStaticTest, HasIRCompilerFalse) {
+  EXPECT_FALSE(::hermes::hbc::hasIRCompiler());
 }
 
 } // namespace

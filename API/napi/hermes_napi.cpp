@@ -716,6 +716,7 @@ napi_status hermes_run_script(
       break;
     case hermes_compiler_ir:
       compileFlags.directBCGen = false;
+      compileFlags.requireIR = true;
       break;
   }
 

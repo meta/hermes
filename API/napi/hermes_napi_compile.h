@@ -19,7 +19,8 @@ struct hermes_compile_flags {
   size_t struct_size;
   /// Parse in strict mode.
   bool strict;
-  /// Run the full optimization pipeline on the compiled IR.
+  /// Run the full optimization pipeline on the compiled IR (raises SyntaxError
+  /// in Direct-only builds where no IR optimization pipeline is linked).
   bool optimize;
   /// Emit async break check instructions, e.g. for enforcing execution
   /// time limits.
@@ -28,7 +29,8 @@ struct hermes_compile_flags {
   bool enable_ts;
   /// Use the Direct AST-to-HBC baseline compiler (-Od). Mutually exclusive
   /// with optimize (returns napi_invalid_arg if both are true); uses IR only if
-  /// HERMES_ENABLE_DIRECT_BCGEN is disabled at build time.
+  /// HERMES_ENABLE_DIRECT_BCGEN is disabled at build time. Direct-only builds
+  /// always compile with DirectBCGen even when direct_bcgen is false.
   /// Aligned to size_t so it begins past the legacy struct's tail padding on
   /// both 32-bit and 64-bit ABIs.
   alignas(size_t) bool direct_bcgen;

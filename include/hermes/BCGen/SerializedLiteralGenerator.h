@@ -11,6 +11,7 @@
 #include "llvh/ADT/ArrayRef.h"
 
 #include <cstdint>
+#include <functional>
 
 namespace hermes {
 class Literal;

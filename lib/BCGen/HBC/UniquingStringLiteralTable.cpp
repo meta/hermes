@@ -7,8 +7,6 @@
 
 #include "hermes/BCGen/HBC/UniquingStringLiteralTable.h"
 
-#include "BytecodeGenerator.h"
-
 #include "llvh/ADT/STLExtras.h"
 
 #include <cassert>

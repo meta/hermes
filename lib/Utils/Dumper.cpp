@@ -649,3 +649,11 @@ void viewGraph(Function *F) {
 }
 
 } // namespace hermes::irdumper
+
+namespace hermes {
+
+void Context::createPersistentIRNamer() {
+  persistentIRNamer_ = std::make_shared<irdumper::Namer>(true);
+}
+
+} // namespace hermes

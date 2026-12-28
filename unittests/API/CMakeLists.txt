@@ -72,3 +72,27 @@ target_link_libraries(APITests
 
 add_hermes_unittest(APILeanTests APILeanTest.cpp)
 target_link_libraries(APILeanTests hermesvmlean_a)
+
+if(HERMES_ENABLE_DIRECT_BCGEN)
+  add_hermes_unittest(APIDirectTests APIDirectTest.cpp)
+  if(HERMES_ENABLE_NAPI)
+    target_link_libraries(APIDirectTests
+      hermesNapi
+      hermesNapiCompile
+      compileJSDirect
+      hermesvmdirect_a
+    )
+    target_include_directories(APIDirectTests PRIVATE
+      ${PROJECT_SOURCE_DIR}/API/napi
+    )
+    target_compile_definitions(APIDirectTests PRIVATE
+      HERMES_TEST_DIRECT_NAPI=1
+      NAPI_VERSION=10
+    )
+  else()
+    target_link_libraries(APIDirectTests
+      compileJSDirect
+      hermesvmdirect_a
+    )
+  endif()
+endif()

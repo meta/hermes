@@ -1137,6 +1137,9 @@ getScopingInfo(const Runtime &runtime, const CodeBlock *cb, uint32_t frame) {
   }
   const hbc::DebugInfo *debugInfo =
       cb->getRuntimeModule()->getBytecode()->getDebugInfo();
+  if (!debugInfo->hasScopingInfoAt(srcLocOpt->envIdx)) {
+    return llvh::None;
+  }
   return debugInfo->getScopingInfoAt(srcLocOpt->envIdx);
 };
 

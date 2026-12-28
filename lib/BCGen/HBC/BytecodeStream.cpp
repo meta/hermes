@@ -7,7 +7,6 @@
 
 #include "hermes/BCGen/HBC/BytecodeStream.h"
 
-#include "hermes/BCGen/Exceptions.h"
 #include "hermes/BCGen/HBC/Bytecode.h"
 #include "hermes/BCGen/HBC/BytecodeFileFormat.h"
 #include "hermes/BCGen/HBC/DebugInfo.h"
