@@ -918,7 +918,9 @@ class FlowChecker::ExprVisitor {
   /// Numeric-literal indexed access or .length on a tuple type.
   Type *visitMemberTuple(
       ESTree::MemberExpressionNode *node,
-      TupleType *tupleType) {
+      ESTree::Node *parent,
+      TupleType *tupleType,
+      bool isWrite) {
     if (node->_computed) {
       auto *idx = llvh::dyn_cast<ESTree::NumericLiteralNode>(node->_property);
       if (!idx) {
@@ -949,7 +951,13 @@ class FlowChecker::ExprVisitor {
     // (providing the union of all elements as the generic type of the
     // array), but that's not supported yet.
     if (id->_name == outer_.kw_.identLength) {
-      // Tuple .length is a number.
+      // Tuple .length is a constant number, not a property of the object.
+      if (!isDeleteOperand(node, parent) &&
+          classifyMemberAccess(node, parent, isWrite).write) {
+        outer_.sm_.error(
+            node->_property->getSourceRange(),
+            "ft: cannot assign to the length of a tuple");
+      }
       return outer_.flowContext_.getNumber();
     }
     outer_.sm_.error(
@@ -1231,7 +1239,7 @@ class FlowChecker::ExprVisitor {
         auto *exactObjType = llvh::dyn_cast<ExactObjectType>(objType->info)) {
       resType = visitMemberExactObject(node, parent, exactObjType, isWrite);
     } else if (auto *tupleType = llvh::dyn_cast<TupleType>(objType->info)) {
-      resType = visitMemberTuple(node, tupleType);
+      resType = visitMemberTuple(node, parent, tupleType, isWrite);
     } else if (
         llvh::isa<StringType>(objType->info) ||
         llvh::isa<StringLiteralType>(objType->info)) {
@@ -2867,7 +2875,8 @@ class FlowChecker::ExprVisitor {
       // Visit the object early to determine the class type, unless the
       // callee has already been visited above (in which case its object
       // has been too).
-      if (shouldVisitCallee)
+      bool calleeResolved = !shouldVisitCallee;
+      if (!calleeResolved)
         visitESTreeNode(*this, memCallee->_object, memCallee, nullptr);
       shouldVisitCallee = false;
       Type *objType = outer_.getNodeTypeOrAny(memCallee->_object);
@@ -2918,8 +2927,12 @@ class FlowChecker::ExprVisitor {
               "ft: type arguments provided for non-generic method");
           return;
         }
-      } else if (llvh::isa<ClassType>(objType->info)) {
-        // Nothing to specialize: handle unique cases like C.prototype.
+      } else if (
+          !calleeResolved &&
+          (llvh::isa<ClassType>(objType->info) ||
+           llvh::isa<TupleType>(objType->info))) {
+        // Nothing to specialize: handle unique cases like C.prototype and the
+        // length of a tuple.
         resolveMemberExpressionType(memCallee, node, /*isWrite*/ false);
       }
     } else if (node->_typeArguments) {

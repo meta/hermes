@@ -51,13 +51,13 @@ A.prototype.generic<number>(1);
 A.prototype.over(1);
 // CHECK: {{.*}}class-prototype-error.js:51:13: error: ft: property over is not stored on the prototype
 
-// Unknown property. The second form is reported twice, because the `.call`
-// path and the type argument path each resolve the callee.
+// Unknown property. The second form is reported once, because the `.call`
+// path already resolves the callee before the type argument path runs.
 A.prototype.nonexistent;
 // CHECK: {{.*}}class-prototype-error.js:56:13: error: ft: property nonexistent not defined on the prototype object
 A.prototype.call<number>(new A());
 // CHECK: {{.*}}class-prototype-error.js:58:13: error: ft: property call not defined on the prototype object
-
+// CHECK-NOT: property call not defined
 // The prototype itself is read-only.
 A.prototype = A.prototype;
 // CHECK: {{.*}}class-prototype-error.js:62:3: error: ft: cannot assign to prototype

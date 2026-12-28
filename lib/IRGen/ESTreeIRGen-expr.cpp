@@ -1589,7 +1589,8 @@ ESTreeIRGen::MemberExpressionResult ESTreeIRGen::emitMemberLoad(
     }
   }
 
-  // Check if we are loading a tuple element, and generate the typed IR.
+  // Check if we are loading a tuple element or the length of a tuple, and
+  // generate the typed IR.
   if (auto *tupleType = llvh::dyn_cast<flow::TupleType>(
           flowContext_.getNodeTypeOrAny(mem->_object)->info)) {
     if (auto *idx = llvh::dyn_cast<ESTree::NumericLiteralNode>(mem->_property);
@@ -1603,6 +1604,15 @@ ESTreeIRGen::MemberExpressionResult ESTreeIRGen::emitMemberLoad(
               ulen,
               Builder.getLiteralString(llvh::Twine(ulen)),
               flowTypeToIRType(tupleType->getTypes()[ulen])),
+          nullptr,
+          baseValue};
+    }
+    // The length is part of the type, and not a property of the object.
+    if (!mem->_computed &&
+        llvh::cast<ESTree::IdentifierNode>(mem->_property)->_name ==
+            kw_.identLength) {
+      return MemberExpressionResult{
+          Builder.getLiteralNumber(tupleType->getTypes().size()),
           nullptr,
           baseValue};
     }

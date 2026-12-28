@@ -75,6 +75,10 @@ Tuples are objects with properties `"0"`, `"1"`, ..., not arrays, so
 untyped code that expects an iterable (e.g. `new Map(Object.entries(o))`)
 does not accept them. Like object literals, they are frozen to untyped code.
 
+The length of a tuple is a constant that is part of its type. `t.length` can be
+read in typed code, but not written. The object has no `"length"` property, so
+untyped code reads `undefined`.
+
 ### Objects
 
 All object types in the typed language are _exact_ objects.
