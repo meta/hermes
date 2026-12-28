@@ -1035,18 +1035,36 @@ class JSParserImpl {
   /// recursion limits).
   llvh::DenseSet<std::pair<const char *, unsigned>> failedSpeculativeProbes_{};
 
+  /// Cached candidate-colon exclusion outcome for a conditional expression.
+  struct CachedConditionalExclude {
+    /// Excluded `:` token location in the lexer buffer.
+    const char *colon;
+    /// True when the winning candidate failed (deepest diagnostic) and replay
+    /// must still return `None`.
+    bool expectFail;
+  };
+
+  /// Cached candidate-colon exclusion outcome for a switch `case` clause.
+  struct CachedCaseExclude {
+    /// Excluded `:` token location in the lexer buffer.
+    const char *colon;
+    /// First comma element index to which `colon` exclusion applies.
+    size_t elemIdx;
+    /// True when the winning candidate failed (deepest diagnostic) and replay
+    /// must still return `None`.
+    bool expectFail;
+  };
+
   /// Maps a conditional `(questionLocPtr, contextFlags)` key to the `:`
   /// pointer excluded when candidate-colon exclusion won (either succeeded or
   /// produced the deepest failure diagnostic).
-  llvh::DenseMap<std::pair<const char *, unsigned>, const char *>
+  llvh::DenseMap<std::pair<const char *, unsigned>, CachedConditionalExclude>
       conditionalExcludeColon_{};
 
   /// Maps a switch-case `(caseLocPtr, contextFlags)` key to `{colonPtr,
-  /// elemIdx}` when candidate-colon exclusion won (either succeeded or produced
-  /// the deepest failure diagnostic).
-  llvh::DenseMap<
-      std::pair<const char *, unsigned>,
-      std::pair<const char *, size_t>>
+  /// elemIdx, expectFail}` when candidate-colon exclusion won (either succeeded
+  /// or produced the deepest failure diagnostic).
+  llvh::DenseMap<std::pair<const char *, unsigned>, CachedCaseExclude>
       switchCaseExcludeColon_{};
 
   /// RAII guard for speculativeDepth_ that clears speculative caches when the

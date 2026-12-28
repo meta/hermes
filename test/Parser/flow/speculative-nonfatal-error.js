@@ -70,6 +70,17 @@
 // RUN: printf '1 ? async (x): T => (x) : c => (1 ? async (x): T => (x) : c => 1);\n' | %hermesc -parse-flow -dump-ast -pretty-json - | %FileCheck --check-prefix=CACHE-ASYNC-AST %s
 // RUN: printf 'x ? (a): T[] => (x ? (a): T[] => (b) : c => 2) : c => 2;\n' | %hermesc -parse-flow -dump-ast -pretty-json - | %FileCheck --check-prefix=CACHE-EXCL-AST %s
 // RUN: printf 'x ? (a): T[] => (x ? (a): T[] => (b) : c => 2) : c => 2;\n' | %hermesc -parse-ts -dump-ast -pretty-json - | %FileCheck --check-prefix=CACHE-EXCL-AST %s
+// Cached candidate-colon exclusion failures must still fail on re-entry rather
+// than bypassing cover-only gating and continuing past the failed construct.
+// RUN: (! printf 'w ? (x) : y => { switch (q) { case (a = 1.a): T[] => () : c => 1; case 2: new super(); } };\n' | %hermesc -parse-flow -dump-ast - 2>&1) | %FileCheck --check-prefix=CACHE-WINEXCL-FAIL %s
+// RUN: (! printf 'w ? (x) : y => { switch (q) { case (a = 1.a): T[] => () : c => 1; case 2: new super(); } };\n' | %hermesc -parse-ts -dump-ast - 2>&1) | %FileCheck --check-prefix=CACHE-WINEXCL-FAIL %s
+// RUN: (! printf 'w ? (x) : y => { q ? (a = 1.a): T[] => () : c => 1; new super(); };\n' | %hermesc -parse-flow -dump-ast - 2>&1) | %FileCheck --check-prefix=CACHE-WINEXCL-FAIL %s
+// RUN: (! printf 'w ? (x) : y => { q ? (a = 1.a): T[] => () : c => 1; new super(); };\n' | %hermesc -parse-ts -dump-ast - 2>&1) | %FileCheck --check-prefix=CACHE-WINEXCL-FAIL %s
+// Cached successful switch suffix exclusion with a cover-only prefix element
+// must preserve the AST so Sema reports the prefix error instead of exiting
+// silently with no diagnostic.
+// RUN: (! printf 'w ? (x) : y => { switch (q) { case (), (a): T[] => (b) : c => 1; } };\n' | %hermesc -parse-flow -dump-ir - 2>&1) | %FileCheck --check-prefix=CACHE-SUFFIX-PREFIX-COVER %s
+// RUN: (! printf 'w ? (x) : y => { switch (q) { case (), (a): T[] => (b) : c => 1; } };\n' | %hermesc -parse-ts -dump-ir - 2>&1) | %FileCheck --check-prefix=CACHE-SUFFIX-PREFIX-COVER %s
 // RUN: %python -c 's="1"; exec("for _ in range(25): s=\"1 ? async(a) : c => (\" + s + \")\""); print(s + ";")' | %hermesc -parse-flow -dump-ast - >/dev/null
 // RUN: %python -c 's="1"; exec("for _ in range(25): s=\"1 ? (a) : c => (\" + s + \")\""); print(s + ";")' | %hermesc -parse-flow -dump-ast - >/dev/null
 // RUN: %python -c 's="1"; exec("for _ in range(25): s=\"1 ? (a) : c => (\" + s + \")\""); print(s + ";")' | %hermesc -parse-ts -dump-ast - >/dev/null
@@ -225,6 +236,10 @@
 // CACHE-EXCL-AST-NEXT:       "type": "ConditionalExpression",
 // CACHE-EXCL-AST:       "consequent": {
 // CACHE-EXCL-AST-NEXT:         "type": "ArrowFunctionExpression",
+// CACHE-WINEXCL-FAIL: error: invalid numeric literal
+// CACHE-WINEXCL-FAIL-NOT: cannot use 'new' with 'super()'
+// CACHE-WINEXCL-FAIL: Emitted 1 errors. exiting.
+// CACHE-SUFFIX-PREFIX-COVER: error: invalid empty parentheses '( )'
 // NESTED-SYNTAX-ERR: error: invalid expression
 // NESTED-SYNTAX-ERR: Emitted 1 errors. exiting.
 // NESTED-GENERIC-ERR: error: 'identifier' expected in decorator

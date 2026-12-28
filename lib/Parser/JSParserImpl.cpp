@@ -2315,6 +2315,7 @@ Optional<ESTree::SwitchStatementNode *> JSParserImpl::parseSwitchStatement(
     uint64_t caseSavedRecHits = recursionLimitHitCount_;
     const char *cachedCaseExcludeColon = nullptr;
     size_t cachedCaseExcludeElemIdx = 0;
+    bool cachedCaseExcludeFail = false;
     bool cachedCaseFailFast = false;
 #endif
     auto parseColonAndBody = [&]() -> bool {
@@ -2375,8 +2376,9 @@ Optional<ESTree::SwitchStatementNode *> JSParserImpl::parseSwitchStatement(
           } else {
             auto it = switchCaseExcludeColon_.find(casePass1Key);
             if (it != switchCaseExcludeColon_.end()) {
-              cachedCaseExcludeColon = it->second.first;
-              cachedCaseExcludeElemIdx = it->second.second;
+              cachedCaseExcludeColon = it->second.colon;
+              cachedCaseExcludeElemIdx = it->second.elemIdx;
+              cachedCaseExcludeFail = it->second.expectFail;
               caseNeedPass2 = true;
             }
           }
@@ -2640,7 +2642,8 @@ Optional<ESTree::SwitchStatementNode *> JSParserImpl::parseSwitchStatement(
         if (!parseCaseExprList(
                 AllowTypedArrowFunction::Speculative,
                 cachedCaseExcludeColon,
-                cachedCaseExcludeElemIdx))
+                cachedCaseExcludeElemIdx) ||
+            cachedCaseExcludeFail)
           return None;
       } else {
         bool canTryCaseExclude =
@@ -2781,7 +2784,7 @@ Optional<ESTree::SwitchStatementNode *> JSParserImpl::parseSwitchStatement(
                         recursionLimitHitCount_ == caseSavedRecHits &&
                         canUseSpeculativeCache(caseLoc.getPointer())) {
                       switchCaseExcludeColon_[casePass1Key] = {
-                          caseColonTracker.colons[i], 0};
+                          caseColonTracker.colons[i], 0, false};
                     }
                     excludeSucceeded = true;
                     break;
@@ -2823,7 +2826,7 @@ Optional<ESTree::SwitchStatementNode *> JSParserImpl::parseSwitchStatement(
                   recursionLimitHitCount_ == caseSavedRecHits &&
                   canUseSpeculativeCache(caseLoc.getPointer())) {
                 switchCaseExcludeColon_[casePass1Key] = {
-                    winningSuffixColon, winningSuffixElemIdx};
+                    winningSuffixColon, winningSuffixElemIdx, false};
               }
             }
           }
@@ -2865,7 +2868,7 @@ Optional<ESTree::SwitchStatementNode *> JSParserImpl::parseSwitchStatement(
                   failedSpeculativeProbes_.insert(caseFailFastKey);
                 } else if (bestFailColon != nullptr) {
                   switchCaseExcludeColon_[casePass1Key] = {
-                      bestFailColon, bestFailElemIdx};
+                      bestFailColon, bestFailElemIdx, true};
                 }
               }
               for (size_t k = 0; k < winPrefixCount; ++k)
@@ -5156,6 +5159,7 @@ Optional<ESTree::Node *> JSParserImpl::parseConditionalExpression(
   bool cachedUseAsync = false;
   bool cachedFailFast = false;
   const char *cachedExcludeColon = nullptr;
+  bool cachedExcludeFail = false;
   llvh::Optional<JSLexer::SavePoint> questionSavePoint;
   bool allowConditionalSpeculative =
       allowTypedArrowFunction != AllowTypedArrowFunction::No &&
@@ -5187,8 +5191,10 @@ Optional<ESTree::Node *> JSParserImpl::parseConditionalExpression(
         failedSpeculativeProbes_.count(useAsyncKey) != 0;
     if (!cachedFailFast && !cachedUsePass2 && !cachedUseAsync) {
       auto it = conditionalExcludeColon_.find(usePass2Key);
-      if (it != conditionalExcludeColon_.end())
-        cachedExcludeColon = it->second;
+      if (it != conditionalExcludeColon_.end()) {
+        cachedExcludeColon = it->second.colon;
+        cachedExcludeFail = it->second.expectFail;
+      }
     }
   }
   bool skipPass1FromCache =
@@ -5319,10 +5325,12 @@ Optional<ESTree::Node *> JSParserImpl::parseConditionalExpression(
           AllowTypedArrowFunction::Speculative,
           CoverTypedParameters::No);
     }
-    if (!optExcl)
+    if (!optExcl || !check(TokenKind::colon) || isCoverOnlyExpression(*optExcl))
       return None;
     consequent = *optExcl;
-    if (!parseColonAndAlternate())
+    // Checking cachedExcludeFail is defensive here (the gates above already
+    // reproduce cached failures) and mirrors the switch-case replay path.
+    if (!parseColonAndAlternate() || cachedExcludeFail)
       return None;
   } else if (
       !consequent && context_.getParseTypes() && !cachedUsePass2 &&
@@ -5456,8 +5464,8 @@ Optional<ESTree::Node *> JSParserImpl::parseConditionalExpression(
                 if (triedPass1 && speculativeDepth_ > 1 &&
                     recursionLimitHitCount_ == savedRecHits &&
                     canUseSpeculativeCache(questionLocPtr)) {
-                  conditionalExcludeColon_[usePass2Key] =
-                      pass1Tracker.colons[i];
+                  conditionalExcludeColon_[usePass2Key] = {
+                      pass1Tracker.colons[i], false};
                 }
                 excludeSucceeded = true;
                 break;
@@ -5521,7 +5529,7 @@ Optional<ESTree::Node *> JSParserImpl::parseConditionalExpression(
               } else if (winner == WinPass1) {
                 failedSpeculativeProbes_.insert(condFailFastKey);
               } else if (bestFailColon != nullptr) {
-                conditionalExcludeColon_[usePass2Key] = bestFailColon;
+                conditionalExcludeColon_[usePass2Key] = {bestFailColon, true};
               }
             }
             CollectMessagesRAII::replayMessages(sm_, std::move(*winErrors));
