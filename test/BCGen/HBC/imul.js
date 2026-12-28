@@ -128,12 +128,12 @@ function foo() { return; }
 // CHECK-NEXT:    bc 46: line 32 col 1
 // CHECK-NEXT:  0x0017  function idx 1, starts at line 32 col 1
 // CHECK-NEXT:    bc 2: line 33 col 11
-// CHECK-NEXT:    bc 9: line 33 col 14
+// CHECK-NEXT:    bc 9: line 33 col 11
 // CHECK-NEXT:    bc 13: line 33 col 22
-// CHECK-NEXT:    bc 18: line 33 col 25
-// CHECK-NEXT:    bc 22: line 34 col 19
+// CHECK-NEXT:    bc 18: line 33 col 22
+// CHECK-NEXT:    bc 22: line 34 col 15
 // CHECK-NEXT:  0x002b  function idx 2, starts at line 37 col 1
 // CHECK-NEXT:    bc 2: line 38 col 11
-// CHECK-NEXT:    bc 9: line 38 col 14
-// CHECK-NEXT:    bc 15: line 39 col 19
+// CHECK-NEXT:    bc 9: line 38 col 11
+// CHECK-NEXT:    bc 15: line 39 col 15
 // CHECK-NEXT:  0x0039  end of debug source table

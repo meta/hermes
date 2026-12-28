@@ -224,13 +224,13 @@ function foo5(f) { f(1, 2, 3, 4); }
 // BCGEN-NEXT:    bc 67: line 13 col 1
 // BCGEN-NEXT:    bc 78: line 13 col 1
 // BCGEN-NEXT:  0x0023  function idx 1, starts at line 13 col 1
-// BCGEN-NEXT:    bc 5: line 13 col 21
+// BCGEN-NEXT:    bc 5: line 13 col 20
 // BCGEN-NEXT:  0x002b  function idx 2, starts at line 15 col 1
-// BCGEN-NEXT:    bc 8: line 15 col 21
+// BCGEN-NEXT:    bc 8: line 15 col 20
 // BCGEN-NEXT:  0x0033  function idx 3, starts at line 17 col 1
-// BCGEN-NEXT:    bc 11: line 17 col 21
+// BCGEN-NEXT:    bc 11: line 17 col 20
 // BCGEN-NEXT:  0x003b  function idx 4, starts at line 19 col 1
-// BCGEN-NEXT:    bc 14: line 19 col 21
+// BCGEN-NEXT:    bc 14: line 19 col 20
 // BCGEN-NEXT:  0x0043  function idx 5, starts at line 23 col 1
-// BCGEN-NEXT:    bc 19: line 23 col 21
+// BCGEN-NEXT:    bc 19: line 23 col 20
 // BCGEN-NEXT:  0x004b  end of debug source table

@@ -124,9 +124,9 @@ function foo() { return; }
 // CHECK-NEXT:    bc 30: line 10 col 1
 // CHECK-NEXT:  0x0011  function idx 1, starts at line 10 col 1
 // CHECK-NEXT:    bc 2: line 11 col 11
-// CHECK-NEXT:    bc 9: line 11 col 14
+// CHECK-NEXT:    bc 9: line 11 col 11
 // CHECK-NEXT:    bc 13: line 11 col 22
-// CHECK-NEXT:    bc 18: line 11 col 25
+// CHECK-NEXT:    bc 18: line 11 col 22
 // CHECK-NEXT:    bc 22: line 12 col 7
 // CHECK-NEXT:    bc 26: line 13 col 7
 // CHECK-NEXT:    bc 30: line 15 col 7

@@ -22,8 +22,8 @@ print("BaseError()");
 print((new BaseError()).stack);
 // CHECK-LABEL: BaseError()
 // CHECK-NEXT: Error
-// CHECK-NEXT:     at BaseError ({{.*}}.js:14:28)
-// CHECK-NEXT:     at global ({{.*}}.js:22:21)
+// CHECK-NEXT:     at BaseError ({{.*}}.js:14:11)
+// CHECK-NEXT:     at global ({{.*}}.js:22:8)
 
 print("BaseError(Error)");
 print((new BaseError(Error)).stack);
@@ -39,7 +39,7 @@ print("BaseError(BaseError)");
 print((new BaseError(BaseError)).stack);
 // CHECK-LABEL: BaseError(BaseError)
 // CHECK-NEXT: Error
-// CHECK-NEXT:     at global ({{.*}}.js:39:21)
+// CHECK-NEXT:     at global ({{.*}}.js:39:8)
 
 print("BaseError(BaseError.constructor)");
 print((new BaseError(BaseError.constructor)).stack);
@@ -50,10 +50,10 @@ print("DerivedError()");
 print((new DerivedError()).stack);
 // CHECK-LABEL: DerivedError()
 // CHECK-NEXT: Error
-// CHECK-NEXT:     at BaseError ({{.*}}.js:14:28)
+// CHECK-NEXT:     at BaseError ({{.*}}.js:14:11)
 // CHECK-NEXT:     at apply (native)
-// CHECK-NEXT:     at DerivedError ({{.*}}.js:18:20)
-// CHECK-NEXT:     at global ({{.*}}.js:50:24)
+// CHECK-NEXT:     at DerivedError ({{.*}}.js:18:15)
+// CHECK-NEXT:     at global ({{.*}}.js:50:8)
 
 print("DerivedError(Error)");
 print((new DerivedError(Error)).stack);
@@ -70,8 +70,8 @@ print((new DerivedError(BaseError)).stack);
 // CHECK-LABEL: DerivedError(BaseError)
 // CHECK-NEXT: Error
 // CHECK-NEXT:     at apply (native)
-// CHECK-NEXT:     at DerivedError ({{.*}}.js:18:20)
-// CHECK-NEXT:     at global ({{.*}}.js:69:24)
+// CHECK-NEXT:     at DerivedError ({{.*}}.js:18:15)
+// CHECK-NEXT:     at global ({{.*}}.js:69:8)
 
 print("DerivedError(BaseError.constructor)");
 print((new DerivedError(BaseError.constructor)).stack);
@@ -82,7 +82,7 @@ print("DerivedError(DerivedError)");
 print((new DerivedError(DerivedError)).stack);
 // CHECK-LABEL: DerivedError(DerivedError)
 // CHECK-NEXT: Error
-// CHECK-NEXT:     at global ({{.*}}.js:82:24)
+// CHECK-NEXT:     at global ({{.*}}.js:82:8)
 
 print("DerivedError(DerivedError.constructor)");
 print((new DerivedError(DerivedError.constructor)).stack);

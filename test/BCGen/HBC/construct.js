@@ -94,6 +94,6 @@ function bar() {
 // CHECK-NEXT:    bc 5: line 11 col 10
 // CHECK-NEXT:  0x0019  function idx 2, starts at line 14 col 1
 // CHECK-NEXT:    bc 2: line 15 col 14
-// CHECK-NEXT:    bc 7: line 15 col 17
-// CHECK-NEXT:    bc 19: line 15 col 17
+// CHECK-NEXT:    bc 7: line 15 col 10
+// CHECK-NEXT:    bc 19: line 15 col 10
 // CHECK-NEXT:  0x0027  end of debug source table

@@ -145,13 +145,13 @@ function test1() {
 // CHECK-NEXT:    bc 18: line 11 col 13
 // CHECK-NEXT:    bc 24: line 12 col 16
 // CHECK-NEXT:    bc 31: line 13 col 9
-// CHECK-NEXT:    bc 37: line 13 col 20
-// CHECK-NEXT:    bc 42: line 13 col 20
+// CHECK-NEXT:    bc 37: line 13 col 14
+// CHECK-NEXT:    bc 42: line 13 col 14
 // CHECK-NEXT:    bc 49: line 13 col 9
 // CHECK-NEXT:    bc 54: line 13 col 5
 // CHECK-NEXT:    bc 59: line 15 col 9
-// CHECK-NEXT:    bc 65: line 15 col 20
-// CHECK-NEXT:    bc 70: line 15 col 20
+// CHECK-NEXT:    bc 65: line 15 col 14
+// CHECK-NEXT:    bc 70: line 15 col 14
 // CHECK-NEXT:    bc 77: line 15 col 9
 // CHECK-NEXT:    bc 81: line 15 col 5
 // CHECK-NEXT:    bc 84: line 12 col 22
@@ -173,6 +173,6 @@ function test1() {
 // CHECK-NEXT:    bc 143: line 18 col 3
 // CHECK-NEXT:    bc 148: line 20 col 3
 // CHECK-NEXT:    bc 154: line 20 col 9
-// CHECK-NEXT:    bc 160: line 20 col 8
+// CHECK-NEXT:    bc 160: line 20 col 3
 // CHECK-NEXT:    bc 167: line 21 col 1
 // CHECK-NEXT:  0x00a5  end of debug source table

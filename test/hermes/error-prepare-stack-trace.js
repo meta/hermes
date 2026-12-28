@@ -17,7 +17,7 @@ print((new Error).stack);
 Error.prepareStackTrace = (e, callSites) => callSites;
 
 printCallSites(new Error().stack);
-//CHECK-NEXT: global @ {{.*/error-prepare-stack-trace\.js}}:19:25
+//CHECK-NEXT: global @ {{.*/error-prepare-stack-trace\.js}}:19:16
 //CHECK-NEXT:   getEvalOrigin(): null
 //CHECK-NEXT:   getFunction(): undefined
 //CHECK-NEXT:   getMethodName(): null
@@ -33,7 +33,7 @@ printCallSites(new Error().stack);
 //CHECK-NEXT:   getBytecodeAddress(): {{[0-9]+}}
 
 printCallSites([1].map(_ => Error().stack)[0]);
-//CHECK-NEXT: null @ {{.*/error-prepare-stack-trace\.js}}:35:34
+//CHECK-NEXT: null @ {{.*/error-prepare-stack-trace\.js}}:35:29
 //CHECK-NEXT:   getEvalOrigin(): null
 //CHECK-NEXT:   getFunction(): undefined
 //CHECK-NEXT:   getMethodName(): null
@@ -61,7 +61,7 @@ printCallSites([1].map(_ => Error().stack)[0]);
 //CHECK-NEXT:   isPromiseAll(): false
 //CHECK-NEXT:   isToplevel(): null
 //CHECK-NEXT:   getBytecodeAddress(): null
-//CHECK-NEXT: global @ {{.*/error-prepare-stack-trace\.js}}:35:23
+//CHECK-NEXT: global @ {{.*/error-prepare-stack-trace\.js}}:35:20
 //CHECK-NEXT:   getEvalOrigin(): null
 //CHECK-NEXT:   getFunction(): undefined
 //CHECK-NEXT:   getMethodName(): null

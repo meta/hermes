@@ -86,5 +86,5 @@ function foo (a) {
 // CHECK-NEXT:    bc 3: line 12 col 12
 // CHECK-NEXT:    bc 11: line 13 col 13
 // CHECK-NEXT:    bc 23: line 14 col 5
-// CHECK-NEXT:    bc 35: line 14 col 10
+// CHECK-NEXT:    bc 35: line 14 col 5
 // CHECK-NEXT:  0x001c  end of debug source table

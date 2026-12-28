@@ -2278,11 +2278,11 @@
 // CHECK:Debug source table:
 // CHECK-NEXT:  0x0000  function idx 0, starts at line 10 col 1
 // CHECK-NEXT:    bc 2606: line 11 col 3
-// CHECK-NEXT:    bc 2615: line 132 col 38
+// CHECK-NEXT:    bc 2615: line 132 col 13
 // CHECK-NEXT:    bc 2621: line 133 col 3
-// CHECK-NEXT:    bc 2627: line 133 col 16
-// CHECK-NEXT:    bc 2632: line 133 col 16
-// CHECK-NEXT:    bc 2636: line 133 col 8
+// CHECK-NEXT:    bc 2627: line 133 col 13
+// CHECK-NEXT:    bc 2632: line 133 col 13
+// CHECK-NEXT:    bc 2636: line 133 col 3
 // CHECK-NEXT:  0x0019  function idx 1, starts at line 11 col 3
 // CHECK-NEXT:    bc 5: line 11 col 3
 // CHECK-NEXT:  0x0021  function idx 2, starts at line 70 col 5

@@ -83,9 +83,9 @@ function fibonacci(num) {
 // CHECK-NEXT:    bc 6: line 11 col 3
 // CHECK-NEXT:    bc 12: line 13 col 10
 // CHECK-NEXT:    bc 17: line 13 col 20
-// CHECK-NEXT:    bc 23: line 13 col 19
+// CHECK-NEXT:    bc 23: line 13 col 10
 // CHECK-NEXT:    bc 28: line 13 col 31
 // CHECK-NEXT:    bc 36: line 13 col 41
-// CHECK-NEXT:    bc 40: line 13 col 40
+// CHECK-NEXT:    bc 40: line 13 col 31
 // CHECK-NEXT:    bc 45: line 13 col 10
 // CHECK-NEXT:  0x0028  end of debug source table

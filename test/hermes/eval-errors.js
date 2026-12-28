@@ -24,7 +24,7 @@ try{ global.eval("throw new Error()\n//# sourceURL=foo"); } catch (e) {
     print(e.stack);
 }
 //CHECK-NEXT: Error
-//CHECK-NEXT:   at eval (foo:1:16)
+//CHECK-NEXT:   at eval (foo:1:7)
 
 try {
     var f = new Function(" 'use strict'; var o = {}; with (o) {}; ");
@@ -33,4 +33,4 @@ try {
 }
 //CHECK: SyntaxError: 1:41:with statement is not supported
 //CHECK-NEXT:     at Function (native)
-//CHECK-NEXT:     at global ({{.*}}eval-errors.js:{{.*}}:25)
+//CHECK-NEXT:     at global ({{.*}}eval-errors.js:{{.*}}:13)

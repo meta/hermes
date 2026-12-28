@@ -48,24 +48,24 @@ function bar(f) {
 // CHECK-NEXT:  %1 = LoadParamInst (:any) %a: any
 // CHECK-NEXT:; {{.*}}call-fastpath-location.js:13:1
 // CHECK-NEXT:  %2 = LoadParamInst (:any) %b: any
-// CHECK-NEXT:; {{.*}}call-fastpath-location.js:14:16
+// CHECK-NEXT:; {{.*}}call-fastpath-location.js:14:12
 // CHECK-NEXT:  %3 = LoadPropertyInst (:any) %0: any, "call": string
-// CHECK-NEXT:; {{.*}}call-fastpath-location.js:14:16
+// CHECK-NEXT:; {{.*}}call-fastpath-location.js:14:12
 // CHECK-NEXT:       BranchIfBuiltinInst [HermesBuiltin.functionPrototypeCall]: number, %3: any, %BB2, %BB3
 // CHECK-NEXT:%BB1:
-// CHECK-NEXT:; {{.*}}call-fastpath-location.js:14:16
+// CHECK-NEXT:; {{.*}}call-fastpath-location.js:14:12
 // CHECK-NEXT:  %5 = PhiInst (:any) %7: any, %BB2, %9: any, %BB3
 // CHECK-NEXT:; {{.*}}call-fastpath-location.js:14:3
 // CHECK-NEXT:       ReturnInst %5: any
 // CHECK-NEXT:%BB2:
-// CHECK-NEXT:; {{.*}}call-fastpath-location.js:14:16
+// CHECK-NEXT:; {{.*}}call-fastpath-location.js:14:12
 // CHECK-NEXT:  %7 = CallInst (:any) %0: any, empty: any, false: boolean, empty: any, undefined: undefined, %1: any, %2: any
-// CHECK-NEXT:; {{.*}}call-fastpath-location.js:14:16
+// CHECK-NEXT:; {{.*}}call-fastpath-location.js:14:12
 // CHECK-NEXT:       BranchInst %BB1
 // CHECK-NEXT:%BB3:
-// CHECK-NEXT:; {{.*}}call-fastpath-location.js:14:16
+// CHECK-NEXT:; {{.*}}call-fastpath-location.js:14:12
 // CHECK-NEXT:  %9 = CallInst (:any) %3: any, empty: any, false: boolean, empty: any, undefined: undefined, %0: any, %1: any, %2: any
-// CHECK-NEXT:; {{.*}}call-fastpath-location.js:14:16
+// CHECK-NEXT:; {{.*}}call-fastpath-location.js:14:12
 // CHECK-NEXT:        BranchInst %BB1
 // CHECK-NEXT:function_end
 
@@ -80,23 +80,23 @@ function bar(f) {
 // CHECK-NEXT:  %2 = CoerceThisNSInst (:object) %1: any
 // CHECK-NEXT:; {{.*}}call-fastpath-location.js:17:1
 // CHECK-NEXT:  %3 = LoadParamInst (:any) %f: any
-// CHECK-NEXT:; {{.*}}call-fastpath-location.js:18:17
+// CHECK-NEXT:; {{.*}}call-fastpath-location.js:18:12
 // CHECK-NEXT:  %4 = LoadPropertyInst (:any) %3: any, "apply": string
-// CHECK-NEXT:; {{.*}}call-fastpath-location.js:18:17
+// CHECK-NEXT:; {{.*}}call-fastpath-location.js:18:12
 // CHECK-NEXT:       BranchIfBuiltinInst [HermesBuiltin.functionPrototypeApply]: number, %4: any, %BB3, %BB2
 // CHECK-NEXT:%BB1:
-// CHECK-NEXT:; {{.*}}call-fastpath-location.js:18:17
+// CHECK-NEXT:; {{.*}}call-fastpath-location.js:18:12
 // CHECK-NEXT:  %6 = PhiInst (:any) %10: any, %BB3, %8: any, %BB2
 // CHECK-NEXT:; {{.*}}call-fastpath-location.js:18:3
 // CHECK-NEXT:       ReturnInst %6: any
 // CHECK-NEXT:%BB2:
-// CHECK-NEXT:; {{.*}}call-fastpath-location.js:18:17
+// CHECK-NEXT:; {{.*}}call-fastpath-location.js:18:12
 // CHECK-NEXT:  %8 = CallInst (:any) %4: any, empty: any, false: boolean, empty: any, undefined: undefined, %3: any, %2: object, %0: object
-// CHECK-NEXT:; {{.*}}call-fastpath-location.js:18:17
+// CHECK-NEXT:; {{.*}}call-fastpath-location.js:18:12
 // CHECK-NEXT:       BranchInst %BB1
 // CHECK-NEXT:%BB3:
-// CHECK-NEXT:; {{.*}}call-fastpath-location.js:18:17
+// CHECK-NEXT:; {{.*}}call-fastpath-location.js:18:12
 // CHECK-NEXT:  %10 = CallBuiltinInst (:any) [HermesBuiltin.applyArguments]: number, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, %3: any, %2: object
-// CHECK-NEXT:; {{.*}}call-fastpath-location.js:18:17
+// CHECK-NEXT:; {{.*}}call-fastpath-location.js:18:12
 // CHECK-NEXT:        BranchInst %BB1
 // CHECK-NEXT:function_end

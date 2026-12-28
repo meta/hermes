@@ -130,12 +130,12 @@ print(a.join(','));
 // CHECK-NEXT:    bc 33: line 25 col 7
 // CHECK-NEXT:    bc 39: line 26 col 1
 // CHECK-NEXT:    bc 44: line 26 col 9
-// CHECK-NEXT:    bc 52: line 26 col 8
+// CHECK-NEXT:    bc 52: line 26 col 1
 // CHECK-NEXT:    bc 58: line 27 col 1
 // CHECK-NEXT:    bc 64: line 27 col 7
-// CHECK-NEXT:    bc 69: line 27 col 13
-// CHECK-NEXT:    bc 78: line 27 col 13
-// CHECK-NEXT:    bc 83: line 27 col 6
+// CHECK-NEXT:    bc 69: line 27 col 9
+// CHECK-NEXT:    bc 78: line 27 col 9
+// CHECK-NEXT:    bc 83: line 27 col 1
 // CHECK-NEXT:  0x0029  function idx 1, starts at line 18 col 1
 // CHECK-NEXT:    bc 6: line 19 col 32
 // CHECK-NEXT:    bc 12: line 20 col 19

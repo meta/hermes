@@ -69,7 +69,7 @@ y = x;
 // STRICT-NEXT:    bc 10: line 11 col 7
 // STRICT-NEXT:    bc 16: line 12 col 1
 // STRICT-NEXT:    bc 22: line 12 col 5
-// STRICT-NEXT:    bc 29: line 12 col 4
+// STRICT-NEXT:    bc 29: line 12 col 1
 // STRICT-NEXT:    bc 34: line 13 col 5
 // STRICT-NEXT:    bc 39: line 13 col 3
 // STRICT-NEXT:  0x001a  end of debug source table
@@ -129,7 +129,7 @@ y = x;
 // NONSTRICT-NEXT:    bc 10: line 11 col 7
 // NONSTRICT-NEXT:    bc 16: line 12 col 1
 // NONSTRICT-NEXT:    bc 22: line 12 col 5
-// NONSTRICT-NEXT:    bc 29: line 12 col 4
+// NONSTRICT-NEXT:    bc 29: line 12 col 1
 // NONSTRICT-NEXT:    bc 34: line 13 col 5
 // NONSTRICT-NEXT:    bc 39: line 13 col 3
 // NONSTRICT-NEXT:  0x001a  end of debug source table
