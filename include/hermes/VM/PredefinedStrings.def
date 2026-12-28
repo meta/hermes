@@ -13,6 +13,13 @@
 /// Use STR(name, string) to define new ones.
 /// Access is done via Predefined::name after instantiation.
 
+// The canonical numeric strings come first: see Predefined::isNotNumericString().
+STR(NaN, "NaN")
+STR(zero, "0")
+STR(one, "1")
+STR(Infinity, "Infinity")
+STR(NegativeInfinity, "-Infinity")
+
 STR(emptyString, "")
 STR(comma, ",")
 STR(space, " ")
@@ -39,12 +46,7 @@ STR(propertyIsEnumerable, "propertyIsEnumerable")
 STR(valueOf, "valueOf")
 STR(trueStr, "true")
 STR(falseStr, "false")
-STR(NaN, "NaN")
-STR(zero, "0")
-STR(one, "1")
-STR(Infinity, "Infinity")
 STR(PositiveInfinity, "+Infinity")
-STR(NegativeInfinity, "-Infinity")
 STR(print, "print")
 STR(eval, "eval")
 STR(quit, "quit")

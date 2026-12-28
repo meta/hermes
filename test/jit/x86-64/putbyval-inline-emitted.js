@@ -72,8 +72,8 @@ print(a[1]);
 // match it first.
 // SPEC-HV32: mov {{.*}}, dword ptr {{.*}}
 // SPEC: mov {{.*}}, dword ptr {{.*}}
-// SPEC-NEXT: and {{.*}}, 0x10C4
-// SPEC: cmp {{.*}}, 0x1000
+// SPEC-NEXT: and {{.*}}, 0x20C4
+// SPEC: cmp {{.*}}, 0x2000
 // SPEC: jne [[SLOW]]
 // ... a key that converts to a uint32 and back unchanged ...
 // SPEC: vcvttsd2si

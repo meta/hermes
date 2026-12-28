@@ -33,8 +33,8 @@
 // hasIndexLikeProperties, sparseIndexed and frozen clear.
 // SPEC: // putByValLoose r
 // SPEC: // Inline fast array store
-// SPEC: and {{.*}}, 0x10C4
-// SPEC-NEXT: cmp {{.*}}, 0x1000
+// SPEC: and {{.*}}, 0x20C4
+// SPEC-NEXT: cmp {{.*}}, 0x2000
 // SPEC-NEXT: jne [[STORE:L[0-9]+]]
 // SPEC: sub {{.*}}, dword ptr {{.*}}
 // SPEC-NEXT: cmp {{.*}}, dword ptr {{.*}}

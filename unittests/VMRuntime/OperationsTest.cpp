@@ -1596,6 +1596,94 @@ TEST_F(OperationsTest, IterResultObjectClassTest) {
   EXPECT_TRUE(doneRes->get().getBool());
 }
 
+TEST_F(OperationsTest, IsCanonicalNumericStringTest) {
+  // "-0" and every string that Number::toString produces.
+  for (const char *str :
+       {"0",
+        "-0",
+        "1",
+        "-1",
+        "1.5",
+        "-1.5",
+        "0.1",
+        "4294967295",
+        "4294967296",
+        "123456789012345680000",
+        "1e+21",
+        "1.5e-7",
+        "-1e-7",
+        "1.7976931348623157e+308",
+        "5e-324",
+        "NaN",
+        "Infinity",
+        "-Infinity"}) {
+    EXPECT_TRUE(isCanonicalNumericString(str)) << str;
+  }
+  // Strings that ToNumber may accept, but that Number::toString never
+  // produces.
+  for (const char *str :
+       {"",
+        "00",
+        "01",
+        "+1",
+        "1.",
+        ".5",
+        "1.50",
+        "1e3",
+        "1e21",
+        "1E+21",
+        "0x10",
+        " 1",
+        "1 ",
+        "-",
+        "+Infinity",
+        "infinity",
+        "nan",
+        "-NaN",
+        "123456789012345678901",
+        "length"}) {
+    EXPECT_FALSE(isCanonicalNumericString(str)) << str;
+  }
+  // Only ASCII digits can be canonical: "1" followed by ARABIC-INDIC DIGIT
+  // ONE is not.
+  struct : public Locals {
+    PinnedValue<StringPrimitive> str;
+  } lv;
+  LocalsRAII lraii(runtime, &lv);
+  auto strRes = StringPrimitive::create(runtime, createUTF16Ref(u"1\u0661"));
+  ASSERT_NE(ExecutionStatus::EXCEPTION, strRes);
+  lv.str.castAndSetHermesValue<StringPrimitive>(*strRes);
+  EXPECT_FALSE(isCanonicalNumericString(
+      StringPrimitive::createStringView(runtime, lv.str)));
+}
+
+/// Predefined::isNotNumericString() assumes that the canonical numeric strings
+/// come before the other predefined strings.
+TEST_F(OperationsTest, PredefinedNumericStringsTest) {
+  struct : public Locals {
+    PinnedValue<StringPrimitive> storage;
+  } lv;
+  LocalsRAII lraii(runtime, &lv);
+  auto &table = runtime.getIdentifierTable();
+  for (uint32_t i = Predefined::_STRING_BEFORE_FIRST + 1;
+       i < Predefined::_STRING_AFTER_LAST;
+       ++i) {
+    const SymbolID name =
+        Predefined::getSymbolID(static_cast<Predefined::Str>(i));
+    const bool isNumeric =
+        isCanonicalNumericString(table.getStringView(name, lv.storage));
+    EXPECT_EQ(isNumeric, table.symbolIsNumericString(name));
+    EXPECT_EQ(!isNumeric, Predefined::isNotNumericString(name))
+        << table.convertSymbolToUTF8(name);
+  }
+  // It says nothing about other symbols.
+  EXPECT_FALSE(
+      Predefined::isNotNumericString(
+          Predefined::getSymbolID(Predefined::SymbolIterator)));
+  EXPECT_FALSE(table.symbolIsNumericString(
+      Predefined::getSymbolID(Predefined::SymbolIterator)));
+}
+
 /// Tests of the checks that allow iterating an array by index. What a script
 /// prints does not depend on whether it is iterated by index, so check the
 /// decisions directly.

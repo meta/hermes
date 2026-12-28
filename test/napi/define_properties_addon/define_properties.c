@@ -7,9 +7,9 @@
 
 /**
  * A NAPI addon for test/napi/define-properties-napi.js. Each export calls
- * napi_define_properties() with one property, which has the attributes
- * napi_default: it is not writable, enumerable or configurable. If the call
- * fails, the export throws its exception.
+ * napi_define_properties() with one property. Except for defineNormal(), it has
+ * the attributes napi_default: it is not writable, enumerable or configurable.
+ * If the call fails, the export throws its exception.
  *
  * Exports:
  *   defineValue(object)      -- defines "0", given as utf8name, as the value 7
@@ -17,6 +17,8 @@
  *   defineGetter(object)     -- defines "0" with a getter that returns 9
  *   defineName(object, name) -- defines name, a string or a symbol, as the
  *                               value 7
+ *   defineNormal(object, name) -- the same, but the property is writable,
+ *                               enumerable and configurable
  */
 
 #include "hermes/napi/js_native_api.h"
@@ -83,16 +85,33 @@ static napi_value defineGetter(napi_env env, napi_callback_info info) {
   return defineOnFirstArg(env, info, prop);
 }
 
-/// defineName(object, name)
-static napi_value defineName(napi_env env, napi_callback_info info) {
+/// Define the second argument of the call \p info as the value 7.
+static napi_value defineNameWithAttributes(
+    napi_env env,
+    napi_callback_info info,
+    napi_property_attributes attributes) {
   size_t argc = 2;
   napi_value argv[2];
   napi_get_cb_info(env, info, &argc, argv, NULL, NULL);
   napi_property_descriptor prop = {0};
   prop.name = argv[1];
   prop.value = makeNumber(env, 7);
-  prop.attributes = napi_default;
+  prop.attributes = attributes;
   return defineOnFirstArg(env, info, prop);
+}
+
+/// defineName(object, name)
+static napi_value defineName(napi_env env, napi_callback_info info) {
+  return defineNameWithAttributes(env, info, napi_default);
+}
+
+/// defineNormal(object, name)
+static napi_value defineNormal(napi_env env, napi_callback_info info) {
+  return defineNameWithAttributes(
+      env,
+      info,
+      (napi_property_attributes)(napi_writable | napi_enumerable |
+                                 napi_configurable));
 }
 
 /// Set the property \p name of \p exports to a new function that calls \p cb.
@@ -111,5 +130,6 @@ NAPI_MODULE_INIT() {
   exportFunction(env, exports, "defineMethod", defineMethod);
   exportFunction(env, exports, "defineGetter", defineGetter);
   exportFunction(env, exports, "defineName", defineName);
+  exportFunction(env, exports, "defineNormal", defineNormal);
   return exports;
 }

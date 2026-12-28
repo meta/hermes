@@ -1791,10 +1791,19 @@ ExecutionStatus Interpreter::putByIdTransient_RJS(
   // transient object, which is prohibited.
   if (!propObj ||
       (propObj != *lv.O && (!desc.flags.accessor && !desc.flags.proxyObject))) {
-    if (strictMode) {
-      return transientObjectPutErrorMessage(runtime, base, id);
+    if (!strictMode)
+      return ExecutionStatus::RETURNED;
+    if (LLVM_UNLIKELY(desc.flags.endsAtTypedArray)) {
+      // A typed array in the prototype chain accepts any assignment to a
+      // numeric index that is not valid, unless it is a character of the
+      // string, which the search by name does not find.
+      const OptValue<uint32_t> index =
+          runtime.getIdentifierTable().symbolToArrayIndex(id);
+      if (!base->isString() || !index ||
+          *index >= base->getString()->getStringLength())
+        return ExecutionStatus::RETURNED;
     }
-    return ExecutionStatus::RETURNED;
+    return transientObjectPutErrorMessage(runtime, base, id);
   }
 
   // Modifying an own data property in a transient object is prohibited.

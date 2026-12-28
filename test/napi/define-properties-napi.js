@@ -11,7 +11,8 @@
 // RUN: sed 's|ADDON_PATH|%napi_addon_dir/napi_define_properties_addon.node|' %s > %t.js && %hermes -Xhermes-internal-test-methods %t.js | %FileCheck --match-full-lines %s
 
 // napi_define_properties() with a name that is an array index, on an array and
-// on an arguments object, which hold it as an element.
+// on an arguments object, which hold it as an element, and on other objects with
+// elements.
 
 "use strict";
 
@@ -112,3 +113,27 @@ print(Object.getOwnPropertySymbols(array)[0] === symbol, array[symbol]);
 // CHECK-NEXT: true 7
 print(Object.getOwnPropertyNames(array).join(" "));
 // CHECK-NEXT: length
+
+// A typed array and a String object refuse to change an element in another way
+// than an assignment can. A typed array refuses every other numeric name too.
+for (var obj of [new Uint8Array(2), new String("ab")]) {
+  for (var name of ["1", "5", "-0", "foo"]) {
+    try {
+      addon.defineNormal(obj, name);
+      print(name, obj[name]);
+    } catch (e) {
+      print(name, e.name);
+    }
+  }
+  print(Object.getOwnPropertyNames(obj).join(" "));
+}
+// CHECK-NEXT: 1 7
+// CHECK-NEXT: 5 TypeError
+// CHECK-NEXT: -0 TypeError
+// CHECK-NEXT: foo 7
+// CHECK-NEXT: 0 1 foo
+// CHECK-NEXT: 1 TypeError
+// CHECK-NEXT: 5 7
+// CHECK-NEXT: -0 7
+// CHECK-NEXT: foo 7
+// CHECK-NEXT: 0 1 5 length -0 foo

@@ -146,6 +146,23 @@ OptValue<uint32_t> IdentifierTable::symbolToArrayIndex(SymbolID id) const {
   return lazyEntryToArrayIndex(entry);
 }
 
+bool IdentifierTable::symbolIsNumericString(SymbolID id) const {
+  if (LLVM_UNLIKELY(id.isNotUniqued()))
+    return false;
+  // The slot of a live symbol is never free.
+  auto &entry = getLookupTableEntry(id);
+  if (entry.isLiveStringPrim()) {
+    // Identifier strings are always flat.
+    const StringPrimitive *str = entry.getStringPrim();
+    return str->isASCII()
+        ? isCanonicalNumericString(StringView(str->castToASCIIRef()))
+        : isCanonicalNumericString(StringView(str->castToUTF16Ref()));
+  }
+  return entry.isLiveLazyUTF16()
+      ? isCanonicalNumericString(StringView(entry.getLazyUTF16Ref()))
+      : isCanonicalNumericString(StringView(entry.getLazyASCIIRef()));
+}
+
 OptValue<uint32_t> IdentifierTable::lazyEntryToArrayIndex(
     const LookupEntry &entry) {
   if (entry.isLiveLazyUTF16()) {

@@ -307,6 +307,25 @@ HermesValue typeOf(Runtime &runtime, Handle<> valueHandle);
 /// \return true if the type of \p arg corresponds to the flag in \p types.
 bool matchTypeOfIs(HermesValue arg, TypeOfIsTypes types);
 
+/// The part of isCanonicalNumericString() for a string whose first character
+/// does not rule it out.
+bool isCanonicalNumericStringSlowPath(StringView str);
+
+/// \return true if CanonicalNumericIndexString (ES2026 7.1.21) returns a number
+///   for \p str: it is "-0", or a string that converting a number to a string
+///   gives. Does not allocate.
+inline bool isCanonicalNumericString(StringView str) {
+  if (LLVM_UNLIKELY(str.length() == 0))
+    return false;
+  // The first character rules out nearly every property name: it can only be
+  // that of a number, "NaN" or "Infinity".
+  const char16_t first = str[0];
+  return LLVM_UNLIKELY(
+             (first >= u'0' && first <= u'9') || first == u'-' ||
+             first == u'I' || first == u'N') &&
+      isCanonicalNumericStringSlowPath(str);
+}
+
 /// toArrayIndex where we have the StringView.
 /// Useful if we don't want to materialize a StringPrimitive for a lazy
 /// identifier.

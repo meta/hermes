@@ -426,6 +426,7 @@ static constexpr void setArrayFastPathClassFlags(ClassFlags &res) {
   res.indexedStorage = 1;
   res.mayHaveAccessor = 0;
   res.noExtend = 0;
+  res.isTypedArray = 0;
   res.sealed = 0;
   res.frozen = 0;
   res.hostObject = 0;

@@ -701,6 +701,9 @@ JitChainWalk jitWalkChain(Runtime &runtime, JSObject *obj, SymbolID name) {
   // property without a class change.
   if (isChainExcluded(clazz))
     return res;
+  if (LLVM_UNLIKELY(clazz->isTypedArray()) &&
+      runtime.getIdentifierTable().symbolIsNumericString(name))
+    return res;
   if (HiddenClass::findOwnPropertyNoAlloc(clazz, runtime, name, desc)) {
     // An own property: the receiver's class alone decides, and entries
     // are keyed on it.
@@ -723,8 +726,15 @@ JitChainWalk jitWalkChain(Runtime &runtime, JSObject *obj, SymbolID name) {
     // flagged (setCachedUsingEpoch skips them).
     if (!clazz->getIsCachedUsingEpoch() && !clazz->isTyped())
       allFlagged = false;
-    if (!HiddenClass::findOwnPropertyNoAlloc(clazz, runtime, name, desc))
+    if (!HiddenClass::findOwnPropertyNoAlloc(clazz, runtime, name, desc)) {
+      // A typed array ends the search for a numeric index.
+      if (LLVM_UNLIKELY(clazz->isTypedArray()) &&
+          runtime.getIdentifierTable().symbolIsNumericString(name)) {
+        allFlagged = false;
+        break;
+      }
       continue;
+    }
     // Found here; depth 1 is the prototype entry's job.
     if (depth >= 2 && !desc.flags.accessor && !desc.flags.hostObject &&
         !desc.flags.proxyObject &&

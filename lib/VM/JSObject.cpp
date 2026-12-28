@@ -1129,6 +1129,13 @@ struct JSObject::Helper {
       ComputedPropertyDescriptor &desc) {
     return desc.castToNamedPropertyDescriptorRef();
   }
+
+  static JSObject *searchFromSpecial(
+      Handle<JSObject> selfHandle,
+      Runtime &runtime,
+      SymbolID name,
+      NamedPropertyDescriptor &desc,
+      bool isReceiver);
 };
 
 namespace {
@@ -1352,6 +1359,135 @@ CallResult<bool> JSObject::getOwnComputedDescriptor(
   return false;
 }
 
+/// \return true if \p name is a numeric index, that is, a canonical numeric
+///   string (ES2026 7.1.21). A typed array handles these names itself: each is
+///   an element or absent, whatever its prototypes have.
+/// This and other functions after it are out of line, so that what only typed
+/// arrays need does not take registers from the searches.
+LLVM_ATTRIBUTE_NOINLINE
+static bool isNumericIndex(Runtime &runtime, SymbolID name) {
+  return !Predefined::isNotNumericString(name) &&
+      runtime.getIdentifierTable().symbolIsNumericString(name);
+}
+
+/// The part of endsAtTypedArray() for a numeric index \p name.
+LLVM_ATTRIBUTE_NOINLINE
+static void endAtTypedArray(
+    JSObject *typedArray,
+    Runtime &runtime,
+    SymbolID name,
+    NamedPropertyDescriptor &desc) {
+  // The callers that search for an element by its name are native code and
+  // assignments to a primitive. An element is writable, so an assignment to an
+  // object that inherits it adds a property, as if it was not there.
+  const OptValue<uint32_t> index =
+      runtime.getIdentifierTable().symbolToArrayIndex(name);
+  desc.flags.endsAtTypedArray = !index ||
+      !JSObject::Helper::getOwnIndexedPropertyFlags(
+          typedArray, runtime, *index);
+}
+
+/// Check if the search for \p name ends at the typed array \p typedArray, which
+/// has no named property with this name. If it does, and \p name is not a valid
+/// index of the typed array, set the marker in \p desc.
+/// The test of the name is inline, because nearly all names fail it.
+/// \return true if the search ends there, because \p name is a numeric index.
+LLVM_ATTRIBUTE_ALWAYS_INLINE
+static inline bool endsAtTypedArray(
+    JSObject *typedArray,
+    Runtime &runtime,
+    SymbolID name,
+    NamedPropertyDescriptor &desc) {
+  if (LLVM_LIKELY(
+          Predefined::isNotNumericString(name) ||
+          !runtime.getIdentifierTable().symbolIsNumericString(name)))
+    return false;
+  endAtTypedArray(typedArray, runtime, name, desc);
+  return true;
+}
+
+/// Assign \p value to a numeric index, where the search in \p self ended at a
+/// typed array, because the index is not a valid one ([[Set]], ES2026 10.4.5).
+/// If the typed array is \p receiver, this converts \p value. It stores
+/// nothing.
+/// \return true, or an exception from the conversion.
+LLVM_ATTRIBUTE_NOINLINE
+static CallResult<bool> putInvalidIndex_RJS(
+    Handle<JSObject> self,
+    Runtime &runtime,
+    Handle<> receiver,
+    Handle<> value) {
+  JSObject *typedArray = *self;
+  while (!vmisa<JSTypedArrayBase>(typedArray))
+    typedArray = typedArray->getParentNonNull(runtime);
+  if (receiver->isObject() && receiver->getObject() == typedArray &&
+      LLVM_UNLIKELY(
+          JSTypedArrayBase::putInvalidIndex_RJS(
+              runtime, Handle<JSTypedArrayBase>::vmcast(receiver), value) ==
+          ExecutionStatus::EXCEPTION))
+    return ExecutionStatus::EXCEPTION;
+  return true;
+}
+
+/// Go on with the search of getNamedDescriptorUnsafe() at \p selfHandle, whose
+/// class isSpecialInSearch(), to the end of the prototype chain.
+/// This is a function of its own, because code for these objects in the search
+/// in ordinary objects would take registers there and make it slower, even when
+/// it does not run.
+/// \param isReceiver true if \p selfHandle is the first object of the search.
+///   The caller has searched its named properties already. This means that
+///   "normal" own properties win over host-defined properties, but there's no
+///   cost imposed on own property lookups. This should do what we need in
+///   practice, and we can define host vs js property disambiguation however we
+///   want.
+LLVM_ATTRIBUTE_NOINLINE
+JSObject *JSObject::Helper::searchFromSpecial(
+    Handle<JSObject> selfHandle,
+    Runtime &runtime,
+    SymbolID name,
+    NamedPropertyDescriptor &desc,
+    bool isReceiver) {
+  struct : public Locals {
+    PinnedValue<JSObject> cur;
+  } lv;
+  LocalsRAII lraii(runtime, &lv);
+  lv.cur = *selfHandle;
+
+  // True if the named properties of lv.cur have been searched.
+  bool searched = isReceiver;
+  do {
+    if (LLVM_LIKELY(!lv.cur->getClass(runtime)->isSpecialInSearch())) {
+      if (findProperty(lv.cur, runtime, name, desc))
+        return *lv.cur;
+    } else if (lv.cur->getClass(runtime)->isTypedArray()) {
+      if (!searched && findProperty(lv.cur, runtime, name, desc))
+        return *lv.cur;
+      if (endsAtTypedArray(*lv.cur, runtime, name, desc))
+        return nullptr;
+    } else if (lv.cur->isLazy(runtime)) {
+      // Initialize the object and perform the lookup again.
+      initializeLazyObject(runtime, lv.cur);
+      if (findProperty(lv.cur, runtime, name, desc))
+        return *lv.cur;
+    } else {
+      if (lv.cur->isHostObject(runtime)) {
+        desc.flags.hostObject = true;
+        desc.flags.writable = true;
+      } else {
+        assert(
+            lv.cur->isProxyObject(runtime) &&
+            "descriptor flags are impossible");
+        desc.flags.proxyObject = true;
+      }
+      desc.slot = name.unsafeGetRaw();
+      return *lv.cur;
+    }
+    searched = false;
+    lv.cur = lv.cur->getParent(runtime);
+  } while (*lv.cur);
+  return nullptr;
+}
+
 JSObject *JSObject::getNamedDescriptorUnsafe(
     Handle<JSObject> selfHandle,
     Runtime &runtime,
@@ -1360,35 +1496,16 @@ JSObject *JSObject::getNamedDescriptorUnsafe(
   if (findProperty(selfHandle, runtime, name, desc))
     return *selfHandle;
 
-  // Check here for host object flag.  This means that "normal" own
-  // properties above win over host-defined properties, but there's no
-  // cost imposed on own property lookups.  This should do what we
-  // need in practice, and we can define host vs js property
-  // disambiguation however we want.  This is here in order to avoid
-  // impacting perf for the common case where an own property exists
-  // in normal storage.
-  if (LLVM_UNLIKELY(selfHandle->isHostObject(runtime))) {
-    desc.flags.hostObject = true;
-    desc.flags.writable = true;
-    desc.slot = name.unsafeGetRaw();
-    return *selfHandle;
-  }
-
-  if (LLVM_UNLIKELY(selfHandle->isLazy(runtime))) {
-    assert(
-        !selfHandle->isProxyObject(runtime) &&
-        "Proxy objects should never be lazy");
-    // Initialize the object and perform the lookup again.
-    JSObject::initializeLazyObject(runtime, selfHandle);
-
-    if (findProperty(selfHandle, runtime, name, desc))
+  if (LLVM_UNLIKELY(selfHandle->getClass(runtime)->isSpecialInSearch())) {
+    // Handle a Proxy here, because that is short and costs the other objects at
+    // most one instruction.
+    if (selfHandle->isProxyObject(runtime)) {
+      desc.flags.proxyObject = true;
+      desc.slot = name.unsafeGetRaw();
       return *selfHandle;
-  }
-
-  if (LLVM_UNLIKELY(selfHandle->isProxyObject(runtime))) {
-    desc.flags.proxyObject = true;
-    desc.slot = name.unsafeGetRaw();
-    return *selfHandle;
+    }
+    return Helper::searchFromSpecial(
+        selfHandle, runtime, name, desc, /* isReceiver */ true);
   }
 
   if (selfHandle->getParentGCPtr(runtime)) {
@@ -1400,38 +1517,37 @@ JSObject *JSObject::getNamedDescriptorUnsafe(
     MutableHandle<JSObject> mutableSelfHandle{lv.head};
 
     do {
-      // Check the most common case first, at the cost of some code duplication.
-      if (LLVM_LIKELY(
-              !mutableSelfHandle->isLazy(runtime) &&
-              !mutableSelfHandle->isHostObject(runtime) &&
-              !mutableSelfHandle->isProxyObject(runtime))) {
-      findProp:
-        if (findProperty(mutableSelfHandle, runtime, name, desc)) {
-          assert(
-              !selfHandle->isProxyObject(runtime) &&
-              "Proxy object parents should never have own properties");
+      if (LLVM_UNLIKELY(
+              mutableSelfHandle->getClass(runtime)->isSpecialInSearch())) {
+        if (mutableSelfHandle->isProxyObject(runtime)) {
+          desc.flags.proxyObject = true;
+          desc.slot = name.unsafeGetRaw();
           return *mutableSelfHandle;
         }
-      } else if (LLVM_UNLIKELY(mutableSelfHandle->isLazy(runtime))) {
-        JSObject::initializeLazyObject(runtime, mutableSelfHandle);
-        goto findProp;
-      } else if (LLVM_UNLIKELY(mutableSelfHandle->isHostObject(runtime))) {
-        desc.flags.hostObject = true;
-        desc.flags.writable = true;
-        desc.slot = name.unsafeGetRaw();
-        return *mutableSelfHandle;
-      } else {
-        assert(
-            mutableSelfHandle->isProxyObject(runtime) &&
-            "descriptor flags are impossible");
-        desc.flags.proxyObject = true;
-        desc.slot = name.unsafeGetRaw();
-        return *mutableSelfHandle;
+        return Helper::searchFromSpecial(
+            mutableSelfHandle, runtime, name, desc, /* isReceiver */ false);
       }
+      if (findProperty(mutableSelfHandle, runtime, name, desc))
+        return *mutableSelfHandle;
     } while ((mutableSelfHandle = mutableSelfHandle->getParent(runtime)));
   }
 
   return nullptr;
+}
+
+/// Refuse to add the property \p key, a numeric index that is not valid, to a
+/// typed array.
+/// \return false, or an exception if \p opFlags ask for one.
+LLVM_ATTRIBUTE_NOINLINE
+static CallResult<bool>
+refuseInvalidIndex(Runtime &runtime, Handle<> key, PropOpFlags opFlags) {
+  if (opFlags.getThrowOnError()) {
+    return runtime.raiseTypeErrorForValue(
+        "Cannot define property ",
+        key,
+        ", which is not a valid index of the typed array");
+  }
+  return false;
 }
 
 ExecutionStatus JSObject::getComputedPrimitiveDescriptor(
@@ -1470,16 +1586,27 @@ ExecutionStatus JSObject::getComputedPrimitiveDescriptor(
     // caller's storage.
     desc._tmpSymbolStorage.set(*lv.id);
 
-    if (LLVM_UNLIKELY(propObj->isHostObject(runtime))) {
-      desc.flags.hostObject = true;
-      desc.flags.writable = true;
-      desc.slot = (*lv.id).unsafeGetRaw();
-      return ExecutionStatus::RETURNED;
-    }
-    if (LLVM_UNLIKELY(propObj->isProxyObject(runtime))) {
-      desc.flags.proxyObject = true;
-      desc.slot = (*lv.id).unsafeGetRaw();
-      return ExecutionStatus::RETURNED;
+    if (LLVM_UNLIKELY(propObj->getClass(runtime)->isSpecialInSearch())) {
+      if (propObj->isHostObject(runtime)) {
+        desc.flags.hostObject = true;
+        desc.flags.writable = true;
+        desc.slot = (*lv.id).unsafeGetRaw();
+        return ExecutionStatus::RETURNED;
+      }
+      if (propObj->isProxyObject(runtime)) {
+        desc.flags.proxyObject = true;
+        desc.slot = (*lv.id).unsafeGetRaw();
+        return ExecutionStatus::RETURNED;
+      }
+      // A typed array does not go on with its prototype for a numeric index. It
+      // does not have this one, so it is not valid. If the key has not been
+      // converted, it is an array index.
+      if (propObj->getClass(runtime)->isTypedArray() &&
+          (!(*lv.id).isValid() || isNumericIndex(runtime, *lv.id))) {
+        desc.flags.endsAtTypedArray = 1;
+        propObj.set(nullptr);
+        return ExecutionStatus::RETURNED;
+      }
     }
     // This isn't a proxy, so use the faster getParent() instead of
     // getPrototypeOf.
@@ -1830,88 +1957,6 @@ CallResult<bool> JSObject::hasNamedOrIndexed(
   return hasNamed(selfHandle, runtime, name);
 }
 
-/// CanonicalNumericIndexString (ES2026 7.1.21), applied to the property key
-/// \p key, which is a primitive.
-/// \return the numeric index, or None if \p key is not a canonical numeric
-///   string.
-static CallResult<OptValue<double>> canonicalNumericIndex(
-    Runtime &runtime,
-    Handle<> key) {
-  // ToPropertyKey turns a number into its canonical string, whose numeric
-  // index is the number itself, except that -0 becomes "0".
-  if (key->isNumber())
-    return OptValue<double>(key->getNumber() + 0.0);
-  if (key->isBigInt()) {
-    struct : public Locals {
-      PinnedValue<> str;
-    } lv;
-    LocalsRAII lraii(runtime, &lv);
-    CallResult<PseudoHandle<StringPrimitive>> strRes =
-        toString_RJS(runtime, key);
-    if (LLVM_UNLIKELY(strRes == ExecutionStatus::EXCEPTION))
-      return ExecutionStatus::EXCEPTION;
-    lv.str = HermesValue::encodeStringValue(strRes->get());
-    return canonicalNumericIndex(runtime, lv.str);
-  }
-  if (!key->isString())
-    return OptValue<double>(llvh::None);
-  StringPrimitive *str = key->getString();
-  // A canonical numeric string is the output of Number::toString.
-  if (str->getStringLength() >= NUMBER_TO_STRING_BUF_SIZE)
-    return OptValue<double>(llvh::None);
-  char ascii[NUMBER_TO_STRING_BUF_SIZE];
-  uint32_t len = str->getStringLength();
-  for (uint32_t i = 0; i < len; ++i) {
-    char16_t ch = str->at(i);
-    if (ch > 127)
-      return OptValue<double>(llvh::None);
-    ascii[i] = (char)ch;
-  }
-  llvh::StringRef ref(ascii, len);
-  if (ref == "-0")
-    return OptValue<double>(-0.0);
-  CallResult<HermesValue> numRes = toNumber_RJS(runtime, key);
-  if (LLVM_UNLIKELY(numRes == ExecutionStatus::EXCEPTION))
-    return ExecutionStatus::EXCEPTION;
-  double num = numRes->getNumber();
-  char buf[NUMBER_TO_STRING_BUF_SIZE];
-  if (numberToString(num, buf, sizeof(buf)) != ref)
-    return OptValue<double>(llvh::None);
-  return OptValue<double>(num);
-}
-
-/// The spec's IsValidIntegerIndex for TypedArrays.
-static bool
-isValidIntegerIndex(JSTypedArrayBase *ta, Runtime &runtime, double index) {
-  if (!ta->attached(runtime))
-    return false;
-  if (std::trunc(index) != index || (index == 0 && std::signbit(index)))
-    return false;
-  return index >= 0 && index < ta->getLength();
-}
-
-/// The [[HasProperty]] of the TypedArray \p ta for \p key, which is a
-/// primitive. Out of line, so that \c hasComputedInChain, which rarely needs
-/// it, does not reserve stack for its Locals.
-/// \return None if \p key is not a canonical numeric string: then \p ta behaves
-///   like an ordinary object.
-LLVM_ATTRIBUTE_NOINLINE
-static CallResult<OptValue<bool>>
-typedArrayHasNumericKey(JSTypedArrayBase *ta, Runtime &runtime, Handle<> key) {
-  struct : public Locals {
-    PinnedValue<JSTypedArrayBase> typedArray;
-  } lv;
-  LocalsRAII lraii(runtime, &lv);
-  lv.typedArray = ta;
-  CallResult<OptValue<double>> indexRes = canonicalNumericIndex(runtime, key);
-  if (LLVM_UNLIKELY(indexRes == ExecutionStatus::EXCEPTION))
-    return ExecutionStatus::EXCEPTION;
-  if (!indexRes->hasValue())
-    return OptValue<bool>(llvh::None);
-  return OptValue<bool>(
-      isValidIntegerIndex(*lv.typedArray, runtime, **indexRes));
-}
-
 /// The part of \c JSObject::hasComputed after its fast path: search the
 /// prototype chain.
 /// \param skipSelf as for \c getComputedFromChain_RJS.
@@ -1954,26 +1999,10 @@ inline static CallResult<bool> hasComputedInChain(
           desc) == ExecutionStatus::EXCEPTION) {
     return ExecutionStatus::EXCEPTION;
   }
-  // A valid index of a TypedArray would have been found as its own property,
-  // so a miss is the right answer even for a canonical numeric key.
+  // This also covers a numeric key that a typed array in the chain does not
+  // have.
   if (!propObj) {
     return false;
-  }
-  // A TypedArray's [[HasProperty]] answers for a canonical numeric key
-  // itself, without consulting its own properties or its prototype. Look for
-  // one up to the object the lookup found the property on.
-  for (JSObject *obj = *selfHandle;; obj = obj->getParent(runtime)) {
-    if (auto *ta = dyn_vmcast<JSTypedArrayBase>(obj)) {
-      CallResult<OptValue<bool>> hasRes =
-          typedArrayHasNumericKey(ta, runtime, lv.key);
-      if (LLVM_UNLIKELY(hasRes == ExecutionStatus::EXCEPTION))
-        return ExecutionStatus::EXCEPTION;
-      if (hasRes->hasValue())
-        return **hasRes;
-      break;
-    }
-    if (obj == *propObj || obj->isProxyObject(runtime))
-      break;
   }
   if (LLVM_UNLIKELY(desc.flags.proxyObject)) {
     CallResult<PseudoHandle<>> key = toPropertyKey(runtime, lv.key);
@@ -2188,6 +2217,9 @@ CallResult<bool> JSObject::putNamedWithReceiver_RJS(
     }
   }
 
+  if (LLVM_UNLIKELY(desc.flags.endsAtTypedArray))
+    return putInvalidIndex_RJS(selfHandle, runtime, receiver, valueHandle);
+
   // The property does not exist as an conventional own property on
   // this object.
 
@@ -2235,6 +2267,20 @@ CallResult<bool> JSObject::putNamedWithReceiver_RJS(
       auto shv = SmallHermesValue::encodeHermesValue(*valueHandle, runtime);
       setNamedSlotValueUnsafe(*receiverHandle, runtime, desc, shv);
       return true;
+    }
+
+    // A typed array as the receiver cannot get a property with this name.
+    if (LLVM_UNLIKELY(receiverHandle->getClass(runtime)->isTypedArray()) &&
+        isNumericIndex(runtime, name)) {
+      if (opFlags.getThrowOnError()) {
+        return raiseErrorForSymbolName(
+            runtime,
+            false,
+            "Cannot assign to '",
+            name,
+            "', which is not a valid index of the typed array");
+      }
+      return false;
     }
 
     // Now deal with host and proxy object cases.  We need to call
@@ -2553,6 +2599,9 @@ inline CallResult<bool> JSObject::putComputedFromChain_RJS(
     }
   }
 
+  if (LLVM_UNLIKELY(desc.flags.endsAtTypedArray))
+    return putInvalidIndex_RJS(selfHandle, runtime, receiver, valueHandle);
+
   // The property does not exist as an conventional own property on
   // this object.
 
@@ -2643,12 +2692,18 @@ inline CallResult<bool> JSObject::putComputedFromChain_RJS(
   }
 
   /// Can we add more properties?
-  if (LLVM_UNLIKELY(!receiverHandle->isExtensible(runtime))) {
-    if (opFlags.getThrowOnError()) {
-      return runtime.raiseTypeError(
-          "cannot add a new property"); // TODO: better message.
+  if (LLVM_UNLIKELY(receiverHandle->getClass(runtime)->mayRefuseProperties())) {
+    if (!receiverHandle->isExtensible(runtime)) {
+      if (opFlags.getThrowOnError()) {
+        return runtime.raiseTypeError(
+            "cannot add a new property"); // TODO: better message.
+      }
+      return false;
     }
-    return false;
+    // This is a typed array.
+    LAZY_TO_IDENTIFIER(runtime, lv.key, lv.id);
+    if (isNumericIndex(runtime, *lv.id))
+      return refuseInvalidIndex(runtime, lv.key, opFlags);
   }
 
   if (absentIndex)
@@ -3064,8 +3119,7 @@ CallResult<bool> JSObject::defineOwnPropertyInternal(
         opFlags);
   }
 
-  if (LLVM_UNLIKELY(
-          selfHandle->isLazy(runtime) || selfHandle->isProxyObject(runtime))) {
+  if (LLVM_UNLIKELY(selfHandle->getClass(runtime)->isSpecialInSearch())) {
     if (selfHandle->isProxyObject(runtime)) {
       struct : public Locals {
         PinnedValue<> nameVal;
@@ -3080,11 +3134,26 @@ CallResult<bool> JSObject::defineOwnPropertyInternal(
       return JSProxy::defineOwnProperty(
           selfHandle, runtime, lv.nameVal, dpFlags, valueOrAccessor, opFlags);
     }
-    assert(selfHandle->isLazy(runtime) && "descriptor flags are impossible");
-    // if the property was not found and the object is lazy we need to
-    // initialize it and try again.
-    JSObject::initializeLazyObject(runtime, selfHandle);
-    return defineOwnPropertyInternal(
+    if (selfHandle->isLazy(runtime)) {
+      // if the property was not found and the object is lazy we need to
+      // initialize it and try again.
+      JSObject::initializeLazyObject(runtime, selfHandle);
+      return defineOwnPropertyInternal(
+          selfHandle, runtime, name, dpFlags, valueOrAccessor, opFlags);
+    }
+    if (selfHandle->getClass(runtime)->isTypedArray() &&
+        isNumericIndex(runtime, name)) {
+      struct : public Locals {
+        PinnedValue<> nameVal;
+      } lv;
+      LocalsRAII lraii(runtime, &lv);
+      lv.nameVal = HermesValue::encodeStringValue(
+          runtime.getStringPrimFromSymbolID(name));
+      return refuseInvalidIndex(runtime, lv.nameVal, opFlags);
+    }
+    // Return here too, because if this path joined the other one, the class
+    // flags would have to be loaded again after that.
+    return addOwnProperty(
         selfHandle, runtime, name, dpFlags, valueOrAccessor, opFlags);
   }
 
@@ -3202,7 +3271,6 @@ CallResult<bool> JSObject::defineOwnComputedPrimitive(
   // If not storing a property with an array index name, or if we don't have
   // indexed storage, just pass to the named routine.
   if (!arrayIndex) {
-    // TODO(T125334872): properly handle the case when self is a TypedArray.
     LAZY_TO_IDENTIFIER(runtime, nameValHandle, lv.id);
     return defineOwnPropertyInternal(
         selfHandle, runtime, *lv.id, dpFlags, valueOrAccessor, opFlags);
@@ -3322,7 +3390,10 @@ CallResult<bool> JSObject::defineOwnComputedPrimitive(
   }
 
   /// Can we add new properties?
-  if (!selfHandle->isExtensible(runtime)) {
+  if (LLVM_UNLIKELY(selfHandle->getClass(runtime)->mayRefuseProperties())) {
+    // A typed array has no other properties with an index than its elements.
+    if (selfHandle->getClass(runtime)->isTypedArray())
+      return refuseInvalidIndex(runtime, nameValHandle, opFlags);
     if (opFlags.getThrowOnError()) {
       return runtime.raiseTypeError(
           "cannot add a new property"); // TODO: better message.
@@ -3366,8 +3437,8 @@ CallResult<bool> JSObject::defineOwnComputedPrimitive(
         newElementFlags(dpFlags),
         valueOrAccessor);
   } else {
-    // We are adding a new named property with an index-like name.
-    // TODO(T125334872): properly handle the case when self is a TypedArray.
+    // We are adding a new named property with an index-like name to a String
+    // object.
     LAZY_TO_IDENTIFIER(runtime, nameValHandle, lv.id);
     return addOwnProperty(
         selfHandle, runtime, *lv.id, dpFlags, valueOrAccessor, opFlags);

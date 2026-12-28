@@ -756,10 +756,46 @@ TEST_F(HermesRuntimeTestMethodsTest, HasPropertyPropNameIDStopsAtTypedArray) {
   EXPECT_TRUE(has("array", "5"));
   EXPECT_TRUE(has("string", "5"));
 
-  // A typed array cannot have such a property. defineProperty adds one, but
-  // that is a bug, and `in` does not see it either.
-  eval("Object.defineProperty(typed, 6, {value: 1});");
-  EXPECT_FALSE(has("typed", "6"));
+  // The same holds for other numeric indices, but not for other names.
+  eval(
+      "Object.prototype['-0'] = Object.prototype.NaN = Object.prototype.x = 1;");
+  for (const char *object : {"typed", "behind"}) {
+    EXPECT_FALSE(has(object, "-0"));
+    EXPECT_FALSE(has(object, "NaN"));
+    EXPECT_TRUE(has(object, "x"));
+  }
+  EXPECT_TRUE(has("array", "-0"));
+}
+
+/// Assigning by an index name that is not a valid index of a typed array stores
+/// nothing, and converts the value only if the typed array is the object
+/// itself.
+TEST_F(HermesRuntimeTestMethodsTest, SetPropertyPropNameIDStopsAtTypedArray) {
+  eval(
+      "var setters = 0, conversions = 0;"
+      "for (var k of ['5', '-0', 'NaN'])"
+      "  Object.defineProperty(Object.prototype, k, {set() { ++setters; }});"
+      "var typed = new Uint8Array(2);"
+      "var behind = Object.create(typed);"
+      "var value = {valueOf() { ++conversions; return 1; }};");
+  Object typed = rt->global().getPropertyAsObject(*rt, "typed");
+  Object behind = rt->global().getPropertyAsObject(*rt, "behind");
+  const Value value = rt->global().getProperty(*rt, "value");
+  for (const char *name : {"5", "-0", "NaN"}) {
+    const auto id = PropNameID::forAscii(*rt, name);
+    typed.setProperty(*rt, id, value);
+    behind.setProperty(*rt, id, value);
+    EXPECT_TRUE(typed.getProperty(*rt, id).isUndefined());
+    EXPECT_TRUE(behind.getProperty(*rt, id).isUndefined());
+  }
+  EXPECT_EQ(3, eval("conversions").getNumber());
+  EXPECT_EQ(0, eval("setters").getNumber());
+  EXPECT_EQ(0, eval("Object.getOwnPropertyNames(behind).length").getNumber());
+
+  // An element that is inherited does not prevent a new property.
+  behind.setProperty(*rt, PropNameID::forAscii(*rt, "1"), 7);
+  EXPECT_EQ(7, eval("behind[1]").getNumber());
+  EXPECT_EQ(0, eval("typed[1]").getNumber());
 }
 
 /// An exception while searching the prototypes reaches the caller.

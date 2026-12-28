@@ -166,8 +166,9 @@ enum class SetExistingResult : uint8_t {
   /// Nothing: all elements are read-only, as those of a frozen array or a
   /// String.
   ReadOnly,
-  /// Nothing: this element of a sparse array is read-only or an accessor. The
-  /// caller has to look at its flags.
+  /// Nothing: the caller has to do a full assignment. This element of a sparse
+  /// array is read-only or an accessor, or a typed array has no such element,
+  /// in which case its prototypes must not see the assignment.
   Restricted,
   /// The assignment is complete. The element has the new value, unless the
   /// conversion of the value detached the buffer of a typed array.
@@ -288,12 +289,13 @@ struct ObjectVTable : public VTable {
 /// possible.
 ///
 /// If indexed storage is available, but cannot hold a new numeric property,
-/// because its index is outside of a String or a typed array, then it becomes a
-/// named property. If at least one such property exists, all indexed accesses
-/// must first check for a named property with the same name. It comes with a
-/// significant cost, but fortunately such accesses should be extremely rare.
-/// Arrays and Arguments objects never do this: their indexed storage holds
-/// elements with any index and any flags (see ArrayImpl).
+/// because its index is outside of a String, then it becomes a named property.
+/// If at least one such property exists, all indexed accesses must first check
+/// for a named property with the same name. It comes with a significant cost,
+/// but fortunately such accesses should be extremely rare. Arrays and Arguments
+/// objects never do this: their indexed storage holds elements with any index
+/// and any flags (see ArrayImpl). Neither do typed arrays, which refuse all
+/// other numeric indices.
 ///
 /// All methods for accessing and manipulating properties are split into two
 /// symmetrical groups: "named" and "computed".
@@ -982,6 +984,8 @@ class JSObject : public GCCell {
   /// IMPORTANT: This is unsafe because the caller must ensure \p name will NOT
   /// be freed within the lifetime of \p desc - typically by ensuring \p name
   /// is stored in the string table of the bytecode.
+  /// The search ends at a typed array if \p name is a numeric index, and sets
+  /// \c desc.flags.endsAtTypedArray if it is not a valid one.
   /// \return the object instance containing the property, or nullptr.
   static JSObject *getNamedDescriptorUnsafe(
       Handle<JSObject> selfHandle,
@@ -996,7 +1000,9 @@ class JSObject : public GCCell {
   /// \param[out] propObj it is set to the object in the prototype chain
   ///   containing the property, or \c null if we didn't find the property.
   /// \param[out] desc if the property was found, set to the property
-  ///   descriptor.
+  ///   descriptor. If the search ended at a typed array because the name is a
+  ///   numeric index, but not a valid one, only \c flags.endsAtTypedArray is
+  ///   set.
   static ExecutionStatus getComputedPrimitiveDescriptor(
       Handle<JSObject> selfHandle,
       Runtime &runtime,
@@ -1908,8 +1914,7 @@ class JSObject : public GCCell {
       OptValue<uint32_t> absentIndex);
 
   /// Assign \p value to the element \p arrayIndex, which \p selfHandle does not
-  /// have. It has indexed storage and is extensible. For a typed array this
-  /// only converts \p value, which can run JS.
+  /// have. It has indexed storage, is extensible and is not a typed array.
   static CallResult<bool> putNewElement(
       Handle<JSObject> selfHandle,
       Runtime &runtime,

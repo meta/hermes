@@ -55,6 +55,17 @@ constexpr bool isPredefined(SymbolID sym) {
   return sym.unsafeGetIndex() < _SYMBOL_AFTER_LAST;
 }
 
+/// \return true if \p sym is a predefined string, such as "length", that is not
+///   a canonical numeric string (CanonicalNumericIndexString, ES2026 7.1.21).
+///   This is a single comparison. For any other symbol, it returns false.
+inline bool isNotNumericString(SymbolID sym) {
+  static_assert(
+      NaN == _STRING_BEFORE_FIRST + 1 && emptyString == NaN + 5,
+      "the canonical numeric strings must come first");
+  return sym.unsafeGetRaw() - emptyString <
+      uint32_t{_STRING_AFTER_LAST} - emptyString;
+}
+
 } // namespace Predefined
 
 } // namespace vm

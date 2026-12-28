@@ -38,9 +38,9 @@
 // hasIndexLikeProperties, sparseIndexed and frozen clear.
 // SPEC: // putByValLoose r
 // SPEC: // Inline fast array store
-// SPEC: mov w16, 0x10C4
+// SPEC: mov w16, 0x20C4
 // SPEC-NEXT: and {{w[0-9]+}}, {{w[0-9]+}}, w16
-// SPEC-NEXT: cmp {{w[0-9]+}}, 0x1000
+// SPEC-NEXT: cmp {{w[0-9]+}}, 0x2000
 // SPEC-NEXT: b.ne [[STORE:L[0-9]+]]
 // SPEC: ldr {{w[0-9]+}}, [{{x[0-9]+}}, {{[0-9]+}}]
 // SPEC-NEXT: sub {{w[0-9]+}}, {{w[0-9]+}}, {{w[0-9]+}}

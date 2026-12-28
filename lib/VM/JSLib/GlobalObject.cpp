@@ -357,6 +357,9 @@ void initGlobalObject(Runtime &runtime, const JSLibFlags &jsLibFlags) {
   fastArrayFlags.indexedStorage = 1;
   ClassFlags indexedStorageFlags{};
   indexedStorageFlags.indexedStorage = 1;
+  ClassFlags typedArrayFlags{};
+  typedArrayFlags.indexedStorage = 1;
+  typedArrayFlags.isTypedArray = 1;
 
   // Define a function on the global object with name \p name.
   // Allocates a NativeObject and puts it in the global object.
@@ -664,7 +667,7 @@ void initGlobalObject(Runtime &runtime, const JSLibFlags &jsLibFlags) {
   CREATE_CLASS_FOR_PARENT(JSDataView, runtime.dataViewPrototype)
 #define TYPED_ARRAY(name, type)  \
   CREATE_CLASS_FOR_PARENT_FLAGS( \
-      name##Array, runtime.name##ArrayPrototype, indexedStorageFlags)
+      name##Array, runtime.name##ArrayPrototype, typedArrayFlags)
 #include "hermes/VM/TypedArrays.def"
   CREATE_CLASS_FOR_PARENT(JSArrayIterator, runtime.arrayIteratorPrototype)
   CREATE_CLASS_FOR_PARENT(JSSet, runtime.setPrototype)

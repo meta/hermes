@@ -45,14 +45,13 @@ for (var i = 0; i < 70; ++i)
   f(warm, 0, i);
 print("warm", warm[0]);
 
-// flags-guard regression -- the spec's P1 counterexample. Defining an
-// out-of-range own property gives the class index-like properties, and
-// freezing a typed array with elements makes it non-extensible before it
-// throws, so the tier's masked flags compare no longer matches
-// "extensible fast array": the store must decline to the helper, and its
-// result must match the interpreter's.
+// An own property and a failed freeze, which only makes the array
+// non-extensible, change the class but not the elements, so the store must
+// still work. A typed array that is frozen has no elements, so a store to it
+// must be a no-op, whether it is the flags check or the bounds check that
+// declines.
 var b = new Int32Array(1);
-Object.defineProperty(b, "2", { value: 0 });
+Object.defineProperty(b, "x", { value: 0 });
 try {
   Object.freeze(b);
 } catch (e) {
@@ -65,12 +64,14 @@ try {
   print("caught", e.name);
 }
 print("b state", b.length, b[0]);
+var e = Object.freeze(new Int32Array(0));
+f(e, 0, 7);
+print("e state", e.length, e[0], Object.isFrozen(e));
 
-// observable fallback: preventExtensions() alone (no defineProperty, no
-// freeze), then an out-of-bounds store. This also throws in the
-// interpreter -- read off the diff, not assumed in advance -- so the
+// preventExtensions() alone (no defineProperty, no freeze), then an
+// out-of-bounds store. It adds no property, so it does not throw. The
 // tier's decline here (whether through the flags check or the bounds
-// check) has to reach the exact same strict-mode throw.
+// check) has to reach the same no-op.
 var c = new Int32Array(4);
 Object.preventExtensions(c);
 try {
@@ -98,10 +99,8 @@ print("g state", g.length, g[0]);
 // detached: a SEPARATE, still-extensible Int32Array (unlike c, this one
 // was never made non-extensible, so any throw below cannot be blamed on
 // that) whose buffer is detached, then an in-bounds store through the
-// same warmed, specialized site. A detached typed array has no indexed
-// properties at all, so the store falls through to a generic property
-// assignment; whatever the interpreter does with that -- throw or not --
-// is pinned by the diff below, not assumed here.
+// same warmed, specialized site. A detached typed array has no elements,
+// so the store must be a no-op, as in the interpreter.
 var d = new Int32Array(4);
 HermesInternal.detachArrayBuffer(d.buffer);
 try {

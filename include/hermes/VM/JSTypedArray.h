@@ -55,6 +55,14 @@ class JSTypedArrayBase : public JSObject {
       Runtime &runtime,
       Handle<> thisArg,
       bool checkAttached = true);
+
+  /// TypedArraySetElement (ES2026 10.4.5) for a numeric index that is not
+  /// valid: convert \p value, which can run JS, and store nothing.
+  static ExecutionStatus putInvalidIndex_RJS(
+      Runtime &runtime,
+      Handle<JSTypedArrayBase> self,
+      Handle<> value);
+
   static bool classof(const GCCell *cell) {
     return kindInRange(
         cell->getKind(),

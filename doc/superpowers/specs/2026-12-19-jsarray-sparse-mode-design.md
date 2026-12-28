@@ -81,11 +81,12 @@ Not in scope:
   (dz 01a2917d-97c9).
 - **Switching back.** Sparse is one-way, like `hasIndexLikeProperties`
   today (dz 01a2917d-9aeb).
-- **Other indexed kinds.** String objects and typed arrays keep the
-  named fallback for a new element with other attributes; the shadowing
-  logic in `JSObject` stays for them and for plain objects (dz
-  01a2917d-9e17). Only the conversion of an element that exists to a named
-  property goes away for every kind ("Define").
+- **Other indexed kinds.** String objects keep the named fallback for an
+  index past the end of the string; the shadowing logic in `JSObject` stays
+  for them and for plain objects (dz 01a2917d-9e17). Typed arrays had it too,
+  until a later change made them refuse such an index. Only the conversion of
+  an element that exists to a named property goes away for every kind
+  ("Define").
 - **Native named access to elements of a prototype.** The native APIs
   that take a property name (JSI `PropNameID`, Node-API named properties,
   the Hermes ABI) reach elements only through an object that has indexed
@@ -145,10 +146,9 @@ delete:
   an array can have the name (INV-3). Then it calls `hasComputed` with the index
   as a number, so native `has` agrees with `in`. For a typed array without the
   index, both are `false`, whatever its prototypes have (ES2026;
-  D139984452 corrected `hasComputed`). But a canonical numeric name that is not
-  an array index, such as `"-0"` or `"1.5"`, is looked up as a named property, as
-  today, so for native `has` a prototype of a typed array can still have it (dz
-  01a2a363).
+  D139984452 corrected `hasComputed`). The same holds for a canonical
+  numeric name that is not an array index, such as `"-0"` or `"1.5"`, since the
+  search of the prototype chain ends at a typed array for these.
   Callers: JSI `hasProperty(PropNameID)` (`API/hermes/hermes.cpp:2972`),
   `napi_has_named_property` (`API/napi/hermes_napi_object.cpp:246`) and
   the ABI (`API/hermes_abi/hermes_vtable.cpp:554`).
@@ -869,7 +869,8 @@ calls, so only `ArrayImpl` and the typed arrays mention it. `ReadOnly` means tha
 no element can be written, as in a frozen array; the caller fails at once, as
 today. `Restricted` is for an element of a sparse array with its own flags; the
 caller continues with the generic code, which calls a setter or fails with a
-message that names the property.
+message that names the property. It is also for an index out of the range of a
+typed array, which must not go on with the prototype.
 
 **The element does not exist.** If the indexed storage of such an object does not
 have the element, the object has no property with that index, because no named
@@ -879,8 +880,7 @@ write and `in` continue with the prototype, in out-of-line functions
 share the search of the prototype chain with the generic code
 (`getComputedFromChain_RJS`, `putComputedFromChain_RJS`, `hasComputedInChain`),
 with an argument that says to skip the object itself. The receiver stays the
-same. This is not a call of the public function for the prototype, whose fast
-path would give a typed array in the chain another meaning (dz 01a2a5fd). It
+same. It
 relies on `getOwnIndexed`, `haveOwnIndexed` and `getOwnIndexedPropertyFlags`
 agreeing on which elements exist. They do, with two exceptions. `getOwnIndexed`
 of a typed array returns `undefined`, not `empty`, for an index out of range; the

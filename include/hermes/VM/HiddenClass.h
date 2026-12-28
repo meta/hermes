@@ -56,7 +56,8 @@ struct ClassFlags {
       /// named properties first. The absence of this flag is important as it
       /// indicates that named properties whose name is an integer index don't
       /// need to be searched for - they don't exist. Never set for an
-      /// ArrayImpl, which holds every element in its indexed storage.
+      /// ArrayImpl, which holds every element in its indexed storage, nor for a
+      /// typed array, which has no other elements.
       uint32_t hasIndexLikeProperties : 1;
 
       /// There may be a accessor property somewhere in the entire chain of
@@ -101,6 +102,15 @@ struct ClassFlags {
 
       /// New properties cannot be added.
       uint32_t noExtend : 1;
+
+      /// The object is a typed array, which handles every property key that is
+      /// a canonical numeric string itself (ES2026 10.4.5): such a key is never
+      /// a named property of it, and looking for one ends there. This flag will
+      /// not change at runtime.
+      /// It is next to noExtend, and followed by the flags that a search of the
+      /// prototype chain tests, so that each test takes one mask of adjacent
+      /// bits, which is a logical immediate on AArch64.
+      uint32_t isTypedArray : 1;
 
       /// This flag indicates this is a special object whose properties are
       /// managed by C++ code, and not via the standard property storage
@@ -147,7 +157,7 @@ struct ClassFlags {
       uint32_t watchedByRuntime : 1;
 
       /// Unused bits, tracked explicitly for convenience.
-      uint32_t unusedPadding : 14;
+      uint32_t unusedPadding : 13;
     };
 
     uint32_t _flags;
@@ -592,6 +602,32 @@ class HiddenClass final : public GCCell {
   /// \return true if the class is for a JS Proxy.
   bool isProxyObject() const {
     return flags_.proxyObject;
+  }
+
+  /// \return true if the class is for a typed array.
+  bool isTypedArray() const {
+    return flags_.isTypedArray;
+  }
+
+  /// \return true if a named property that this class does not have may need
+  ///   more than going on with the prototype: the object is lazy, a HostObject,
+  ///   a Proxy or a typed array. This is a single mask test.
+  bool isSpecialInSearch() const {
+    ClassFlags mask{};
+    mask.isTypedArray = 1;
+    mask.hostObject = 1;
+    mask.lazyObject = 1;
+    mask.proxyObject = 1;
+    return flags_._flags & mask._flags;
+  }
+
+  /// \return true if the object is not extensible, or is a typed array, which
+  ///   cannot have every property. This is a single mask test.
+  bool mayRefuseProperties() const {
+    ClassFlags mask{};
+    mask.noExtend = 1;
+    mask.isTypedArray = 1;
+    return flags_._flags & mask._flags;
   }
 
   /// \return true if the class is frozen.

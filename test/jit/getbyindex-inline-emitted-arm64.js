@@ -99,7 +99,7 @@ print(load(a));
 // only a sparse array has non-fast indexed properties, and its dense range
 // is EMPTY, so the range test below already declines. The store tier's
 // masked compare is two instructions no other guard here emits.
-// SPEC-NOT: mov w16, 0x10C4
+// SPEC-NOT: mov w16, 0x20C4
 // SPEC-NOT: and {{w[0-9]+}}, {{w[0-9]+}}, w16
 // ... and K lies in [beginIndex_, beginIndex_ + elemCount_). The
 // begin-relative form with K an IMMEDIATE, which is the whole shape this

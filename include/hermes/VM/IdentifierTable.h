@@ -153,6 +153,10 @@ class IdentifierTable {
   /// never does. Does not allocate or materialize lazy identifiers.
   OptValue<uint32_t> symbolToArrayIndex(SymbolID id) const;
 
+  /// \return true if the string of \p id is a canonical numeric string (as in
+  /// \c isCanonicalNumericString). The rest is as for \c symbolToArrayIndex.
+  bool symbolIsNumericString(SymbolID id) const;
+
   /// \return true if \p strPrim has the same contents as the string of \p id.
   /// Does not allocate or materialize lazy identifiers.
   bool symbolEqualsToStringPrim(SymbolID id, const StringPrimitive *strPrim)

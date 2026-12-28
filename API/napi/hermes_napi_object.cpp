@@ -782,8 +782,8 @@ napi_status createNapiNativeFunction(
 }
 
 /// Helper: define the own property \p name of \p obj, a string or a symbol, as
-/// JSObject::defineOwnProperty does. On an array or an arguments object, a name
-/// that is an array index defines the element with that index.
+/// JSObject::defineOwnProperty does. On an object with elements, a name that is
+/// an array index defines the element with that index.
 /// \return an exception if the definition fails.
 static hermes::vm::CallResult<bool> defineOwnNamedOrIndexed(
     hermes::vm::Handle<hermes::vm::JSObject> obj,
@@ -793,7 +793,7 @@ static hermes::vm::CallResult<bool> defineOwnNamedOrIndexed(
     hermes::vm::Handle<> valueOrAccessor) {
   using namespace hermes::vm;
 
-  if (vmisa<ArrayImpl>(*obj)) {
+  if (obj->hasIndexedStorage(runtime)) {
     if (auto index = runtime.getIdentifierTable().symbolToArrayIndex(name)) {
       struct : public Locals {
         PinnedValue<> index;

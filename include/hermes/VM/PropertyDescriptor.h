@@ -63,6 +63,12 @@ struct PropertyFlags {
       uint16_t proxyObject : 1;
       /// The property is a private name.
       uint16_t privateName : 1;
+      /// This flag indicates that a search of the prototype chain ended at a
+      /// typed array without finding a property, because the key is a numeric
+      /// index, but not a valid one. This flag should only be used as a marker
+      /// for certain temporary descriptors synthesized by get*Descriptor
+      /// methods, and never set in descriptors stored persistently.
+      uint16_t endsAtTypedArray : 1;
     };
 
     uint16_t _flags;

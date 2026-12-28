@@ -98,7 +98,7 @@ print(load(a, 1));
 // no other guard in this tier emits -- a w16 mask materialization and an
 // `and` against it -- so their absence between the kind guard and the key
 // conversion is checkable directly.
-// SPEC-NOT: mov w16, 0x10C4
+// SPEC-NOT: mov w16, 0x20C4
 // SPEC-NOT: and {{w[0-9]+}}, {{w[0-9]+}}, w16
 // ... a key that converts to a uint32 and back unchanged. There is no
 // second exit for a NaN key, unlike x86-64's parity check: an unordered

@@ -118,9 +118,9 @@ print(f32[1]);
 // match it first.
 // SPEC-HV32: ldr {{w[0-9]+}}, [{{x[0-9]+}}, {{[0-9]+}}]
 // SPEC: ldr {{w[0-9]+}}, [{{x[0-9]+}}, {{[0-9]+}}]
-// SPEC-NEXT: mov w16, 0x10C4
+// SPEC-NEXT: mov w16, 0x20C4
 // SPEC: and {{w[0-9]+}}, {{w[0-9]+}}, w16
-// SPEC: cmp {{w[0-9]+}}, 0x1000
+// SPEC: cmp {{w[0-9]+}}, 0x2000
 // SPEC: b.ne [[SLOW]]
 // ... a key that converts to a uint32 and back unchanged. There is no second
 // exit for a NaN key, unlike x86-64's parity check: an unordered fcmp leaves
@@ -292,9 +292,9 @@ print(f32[1]);
 // match it first.
 // SPEC-HV32: ldr {{w[0-9]+}}, [{{x[0-9]+}}, {{[0-9]+}}]
 // SPEC: ldr {{w[0-9]+}}, [{{x[0-9]+}}, {{[0-9]+}}]
-// SPEC-NEXT: mov w16, 0x10C4
+// SPEC-NEXT: mov w16, 0x20C4
 // SPEC-NEXT: and {{w[0-9]+}}, {{w[0-9]+}}, w16
-// SPEC-NEXT: cmp {{w[0-9]+}}, 0x1000
+// SPEC-NEXT: cmp {{w[0-9]+}}, 0x2000
 // SPEC-NEXT: b.ne [[TASLOW]]
 // The value conversion, which is also the "is this a number this element type
 // can hold" guard. An unordered self-compare declines every NaN, which is

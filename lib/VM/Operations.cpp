@@ -645,6 +645,30 @@ static inline CallResult<HermesValue> nonStringPrimitiveToNumber(
   }
 }
 
+bool isCanonicalNumericStringSlowPath(StringView str) {
+  const size_t len = str.length();
+  if (len >= NUMBER_TO_STRING_BUF_SIZE)
+    return false;
+  char ascii[NUMBER_TO_STRING_BUF_SIZE];
+  for (size_t i = 0; i != len; ++i) {
+    const char16_t ch = str[i];
+    if (ch > 127)
+      return false;
+    ascii[i] = (char)ch;
+  }
+  const llvh::StringRef ref{ascii, len};
+  if (ref == "-0" || ref == "NaN" || ref == "Infinity" || ref == "-Infinity")
+    return true;
+  // It does not matter if this accepts strings that ToNumber() does not: they
+  // are not what the number converts to.
+  const Char8StrToDoubleParseResult parsed =
+      fastStrToDouble(llvh::ArrayRef<char>{ascii, len});
+  if (!parsed || parsed.ptr != ascii + len)
+    return false;
+  char buf[NUMBER_TO_STRING_BUF_SIZE];
+  return numberToString(parsed.value, buf, sizeof(buf)) == ref;
+}
+
 CallResult<HermesValue> toNumber_RJS(Runtime &runtime, Handle<> valueHandle) {
   HermesValue value = *valueHandle;
   double result;

@@ -26,6 +26,7 @@ JSTypedArrayBase::JSTypedArrayBase(
       offset_(0) {
   assert(hasIndexedStorage(runtime) && "must have indexed storage");
   assert(hasFastIndexProperties(runtime) && "must have fast index properties");
+  assert(clazz->isTypedArray() && "the class must tell that it is one");
 }
 
 void TypedArrayBaseBuildMeta(const GCCell *cell, Metadata::Builder &mb) {
@@ -644,6 +645,21 @@ struct _setOwnValueEncoder<CellKind::BigUint64ArrayKind> {
   }
 };
 
+ExecutionStatus JSTypedArrayBase::putInvalidIndex_RJS(
+    Runtime &runtime,
+    Handle<JSTypedArrayBase> self,
+    Handle<> value) {
+  // The conversion depends only on whether the elements are BigInts.
+  const CellKind kind = self->getKind();
+  return (kind == CellKind::BigInt64ArrayKind ||
+                  kind == CellKind::BigUint64ArrayKind
+              ? _setOwnValueEncoder<CellKind::BigInt64ArrayKind>::encode(
+                    runtime, value)
+              : _setOwnValueEncoder<CellKind::Float64ArrayKind>::encode(
+                    runtime, value))
+      .getStatus();
+}
+
 template <typename T, CellKind C>
 CallResult<SetExistingResult> JSTypedArray<T, C>::convertAndSetExisting(
     Handle<JSObject> selfHandle,
@@ -668,8 +684,9 @@ CallResult<SetExistingResult> JSTypedArray<T, C>::_setExistingOwnIndexedImpl(
     Runtime &runtime,
     uint32_t index,
     Handle<> value) {
+  // Not Absent, because the prototypes must not see this index.
   if (!_haveOwnIndexedImpl(*selfHandle, runtime, index))
-    return SetExistingResult::Absent;
+    return SetExistingResult::Restricted;
   constexpr bool hasBigInts =
       C == CellKind::BigInt64ArrayKind || C == CellKind::BigUint64ArrayKind;
   // A conversion could detach the buffer, but such a value needs none.

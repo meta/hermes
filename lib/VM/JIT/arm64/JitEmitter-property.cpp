@@ -131,7 +131,7 @@ void Emitter::emitPutByValFastArrayTier(
   const uint32_t flagsMask = RuntimeOffsets::classFlagsFastArrayMask();
   const uint32_t flagsValue = RuntimeOffsets::classFlagsFastArrayValue();
   assert(
-      flagsMask == 0x10C4 && flagsValue == 0x1000 &&
+      flagsMask == 0x20C4 && flagsValue == 0x2000 &&
       "unexpected ClassFlags bit layout");
   assert(
       a64::Utils::isAddSubImm(flagsValue) &&
@@ -374,9 +374,8 @@ void Emitter::emitPutByValTypedArrayTier(
 
   // Class flags: fast index properties (indexedStorage set,
   // hasIndexLikeProperties and sparseIndexed clear), frozen clear -- the same
-  // masked compare the fast array tier emits, and for the same reason. An
-  // out-of-range defineProperty() gives the class index-like properties, and a
-  // frozen typed array must throw on a strict store rather than be written.
+  // masked compare the fast array tier emits. A typed array with elements
+  // always passes it: it has no index-like properties, and cannot be frozen.
   //
   // arm64: the mask's four bits are not one run of ones and therefore not an
   // AArch64 logical immediate, so it has to be materialized in a register
@@ -389,7 +388,7 @@ void Emitter::emitPutByValTypedArrayTier(
   const uint32_t flagsMask = RuntimeOffsets::classFlagsFastArrayMask();
   const uint32_t flagsValue = RuntimeOffsets::classFlagsFastArrayValue();
   assert(
-      flagsMask == 0x10C4 && flagsValue == 0x1000 &&
+      flagsMask == 0x20C4 && flagsValue == 0x2000 &&
       "unexpected ClassFlags bit layout");
   assert(
       a64::Utils::isAddSubImm(flagsValue) &&
