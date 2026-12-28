@@ -95,4 +95,12 @@ if(HERMES_ENABLE_DIRECT_BCGEN)
       hermesvmdirect_a
     )
   endif()
+
+  # The VM comes in through hermesabidirect only, so that the test fails if that
+  # library links the wrong one.
+  add_hermes_unittest(HermesABIDirectTests HermesABIDirectTest.cpp)
+  target_link_libraries(HermesABIDirectTests
+    hermesABIRuntimeWrapper
+    hermesabidirect
+  )
 endif()
