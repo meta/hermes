@@ -289,6 +289,8 @@ Limitations:
 * First-write wins: `[T, T]` against `[number, string]` fixes `T = number`, and the second slot then fails the regular flow check.
 * Single forward pass: fixpoint iteration.
 
+Calling a method that is not generic with type arguments is an error. Type arguments are ignored when the method's type is `any` (including `Array.push()`, which is currently typed `any`).
+
 ### Type Refinement
 
 Typed language doesn't have full proper type refinement support yet but it supports a partial implementation that allows for certain use cases by implicitly checking `null` or `void` at usage time.

@@ -2987,9 +2987,6 @@ class FlowChecker::ExprVisitor {
     // Whether we need to visit the callee. Set to false when the callee has
     // already been visited above.
     bool shouldVisitCallee = true;
-    // Whether overload resolution was already performed (e.g. via explicit
-    // type arguments). Skip the later overloaded method check if true.
-    bool overloadResolved = false;
 
     // Check for fn.call(thisArg, args...) on a function-typed receiver.
     if (auto *methodCallee =
@@ -3057,78 +3054,16 @@ class FlowChecker::ExprVisitor {
               node, identCallee, typeArgs, decl);
         }
       }
-    } else if (auto *memCallee =
-                   llvh::dyn_cast<ESTree::MemberExpressionNode>(node->_callee);
-               memCallee && node->_typeArguments && !memCallee->_computed) {
-      // Handle explicit type arguments on generic method calls.
-      // Visit the object early to determine the class type, unless the
-      // callee has already been visited above (in which case its object
-      // has been too).
-      bool calleeResolved = !shouldVisitCallee;
-      if (!calleeResolved)
-        visitESTreeNode(*this, memCallee->_object, memCallee, nullptr);
-      shouldVisitCallee = false;
-      Type *objType = outer_.getNodeTypeOrAny(memCallee->_object);
-      const ClassType::Field *field = lookupCallMemberField(memCallee, objType);
-
-      if (field) {
-        if (field->isOverloaded()) {
-          auto *typeArgsNode =
-              llvh::cast<ESTree::TypeParameterInstantiationNode>(
-                  node->_typeArguments);
-          if (!resolveOverloadedMethodCall(
-                  node, memCallee, field, typeArgsNode))
-            return;
-          shouldVisitArguments = false;
-          overloadResolved = true;
-        } else if (llvh::isa<GenericType>(field->type->info)) {
-          size_t numProvided =
-              llvh::cast<ESTree::TypeParameterInstantiationNode>(
-                  node->_typeArguments)
-                  ->_params.size();
-          if (numProvided >= outer_.getGenericMethodInfoMustExist(field->method)
-                                 .numTypeParams) {
-            // All type arguments provided (or too many, which errors during
-            // specialization): specialize directly.
-            outer_.resolveCallToGenericMethodSpecialization(
-                node, memCallee, field->method);
-          } else {
-            // Partial type arguments: infer the missing trailing ones.
-            auto [didVisitArgs, typeArgs] =
-                outer_.inferTypeArgumentsForGenericMethodCall(
-                    node, memCallee, field->method);
-            if (didVisitArgs)
-              shouldVisitArguments = false;
-            if (typeArgs.empty()) {
-              // The missing type argument was already reported.
-              if (!didVisitArgs)
-                outer_.sm_.error(
-                    node->getStartLoc(),
-                    "ft: could not infer type arguments for generic method");
-              return;
-            }
-            outer_.resolveCallToGenericMethodSpecializationWithParsedTypes(
-                node, memCallee, typeArgs, field->method);
-          }
-        } else {
-          outer_.sm_.error(
-              node->_typeArguments->getSourceRange(),
-              "ft: type arguments provided for non-generic method");
-          return;
-        }
-      } else if (
-          !calleeResolved &&
-          (llvh::isa<ClassType>(objType->info) ||
-           llvh::isa<TupleType>(objType->info))) {
-        // Nothing to specialize: handle unique cases like C.prototype and the
-        // length of a tuple.
-        resolveMemberExpressionType(memCallee, node, /*isWrite*/ false);
-      }
     } else if (node->_typeArguments) {
-      // Generics handled above.
-      outer_.sm_.error(
-          node->_callee->getSourceRange(), "ft: invalid generic function call");
-      return;
+      // Calls of named members are handled after visiting the callee.
+      auto *memCallee =
+          llvh::dyn_cast<ESTree::MemberExpressionNode>(node->_callee);
+      if (!memCallee || memCallee->_computed) {
+        outer_.sm_.error(
+            node->_callee->getSourceRange(),
+            "ft: invalid generic function call");
+        return;
+      }
     }
 
     // Don't visit the arguments yet, since we may be able to constrain their
@@ -3138,50 +3073,62 @@ class FlowChecker::ExprVisitor {
     }
     Type *calleeType = outer_.getNodeTypeOrAny(node->_callee);
 
-    // Handle overloaded method calls if they haven't been resolved based on
-    // explicit type arguments.
-    // Check before generic inference since some overloads may be generic.
-    if (auto *methodCallee =
+    if (auto *memCallee =
             llvh::dyn_cast<ESTree::MemberExpressionNode>(node->_callee);
-        !overloadResolved && methodCallee && !methodCallee->_computed) {
-      Type *objType = outer_.getNodeTypeOrAny(methodCallee->_object);
-      const ClassType::Field *field =
-          lookupCallMemberField(methodCallee, objType);
+        memCallee && !memCallee->_computed) {
+      auto *typeArgsNode =
+          llvh::cast_or_null<ESTree::TypeParameterInstantiationNode>(
+              node->_typeArguments);
+      const ClassType::Field *field = lookupCallMemberField(
+          memCallee, outer_.getNodeTypeOrAny(memCallee->_object));
+
+      // Resolve overloaded methods before generic ones, since some overloads
+      // may be generic.
       if (field && field->isOverloaded()) {
-        if (!resolveOverloadedMethodCall(node, methodCallee, field))
+        if (!resolveOverloadedMethodCall(node, memCallee, field, typeArgsNode))
           return;
         shouldVisitArguments = false;
-        calleeType = outer_.getNodeTypeOrAny(node->_callee);
-      }
-    }
-
-    // Handle generic method inference (no explicit type arguments).
-    // After visiting the callee, if the type is GenericType, attempt to
-    // infer the type arguments from the call arguments.
-    if (llvh::isa<GenericType>(calleeType->info)) {
-      if (auto *memCallee =
-              llvh::dyn_cast<ESTree::MemberExpressionNode>(node->_callee);
-          memCallee && !memCallee->_computed) {
-        Type *objType = outer_.getNodeTypeOrAny(memCallee->_object);
-        const ClassType::Field *field =
-            lookupCallMemberField(memCallee, objType);
-        if (field && field->method) {
+      } else if (
+          field && field->method && llvh::isa<GenericType>(calleeType->info)) {
+        // If the specialization fails, it reports an error and the type stays
+        // 'any'.
+        outer_.setNodeType(memCallee, outer_.flowContext_.getAny());
+        if (typeArgsNode &&
+            typeArgsNode->_params.size() >=
+                outer_.getGenericMethodInfoMustExist(field->method)
+                    .numTypeParams) {
+          // All type arguments provided (or too many, which errors during
+          // specialization): specialize directly.
+          outer_.resolveCallToGenericMethodSpecialization(
+              node, memCallee, field->method);
+        } else {
+          // No or partial type arguments: infer the missing trailing ones.
           auto [didVisitArgs, typeArgs] =
               outer_.inferTypeArgumentsForGenericMethodCall(
                   node, memCallee, field->method);
           if (didVisitArgs)
             shouldVisitArguments = false;
           if (typeArgs.empty()) {
-            outer_.sm_.error(
-                node->getStartLoc(),
-                "ft: could not infer type arguments for generic method");
+            // Partial explicit type args already reported what's missing.
+            if (!didVisitArgs || !typeArgsNode)
+              outer_.sm_.error(
+                  node->getStartLoc(),
+                  "ft: could not infer type arguments for generic method");
             return;
           }
           outer_.resolveCallToGenericMethodSpecializationWithParsedTypes(
               node, memCallee, typeArgs, field->method);
-          calleeType = outer_.getNodeTypeOrAny(node->_callee);
         }
+      } else if (
+          typeArgsNode &&
+          (llvh::isa<BaseFunctionType>(calleeType->info) ||
+           outer_.getBuiltinMethodDecl(memCallee))) {
+        outer_.sm_.error(
+            typeArgsNode->getSourceRange(),
+            "ft: type arguments provided for non-generic method");
+        return;
       }
+      calleeType = outer_.getNodeTypeOrAny(node->_callee);
     }
 
     // Handle builtin method calls.
@@ -3198,7 +3145,8 @@ class FlowChecker::ExprVisitor {
 
     // If the callee has no type, we have nothing to do/check.
     if (llvh::isa<AnyType>(calleeType->info)) {
-      visitESTreeNodeList(*this, node->_arguments, node, nullptr);
+      if (shouldVisitArguments)
+        visitESTreeNodeList(*this, node->_arguments, node, nullptr);
       checkMixedSpreads(node->_arguments);
       return;
     }
