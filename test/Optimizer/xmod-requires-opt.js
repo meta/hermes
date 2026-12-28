@@ -54,7 +54,7 @@ function require(modIdx) {
 // CHECK:function require(modIdx: any): any
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = LoadParamInst (:any) %modIdx: any
-// CHECK-NEXT:       SwitchInst %0: any, %BB1, 0: number, %BB2, 1: number, %BB3
+// CHECK-NEXT:       SwitchInst %0: any, %BB1, 0: uint31, %BB2, 1: uint31, %BB3
 // CHECK-NEXT:%BB1:
 // CHECK-NEXT:       ReturnInst undefined: undefined
 // CHECK-NEXT:%BB2:
@@ -85,14 +85,14 @@ function require(modIdx) {
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = LoadParamInst (:any) %require: any
 // CHECK-NEXT:  %1 = LoadParamInst (:any) %exports: any
-// CHECK-NEXT:  %2 = CallInst [metro-require] (:any) %0: any, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, 0: number
+// CHECK-NEXT:  %2 = CallInst [metro-require] (:any) %0: any, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, 0: uint31
 // CHECK-NEXT:  %3 = LoadPropertyInst (:any) %2: any, "bar": string
 // CHECK-NEXT:  %4 = CallInst (:any) %3: any, empty: any, false: boolean, empty: any, undefined: undefined, %2: any
 // CHECK-NEXT:       StorePropertyLooseInst %4: any, %1: any, "x": string
 // CHECK-NEXT:       ReturnInst %1: any
 // CHECK-NEXT:function_end
 
-// CHECK:function bar(): number
+// CHECK:function bar(): uint31
 // CHECK-NEXT:%BB0:
-// CHECK-NEXT:       ReturnInst 17: number
+// CHECK-NEXT:       ReturnInst 17: uint31
 // CHECK-NEXT:function_end

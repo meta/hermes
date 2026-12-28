@@ -47,12 +47,12 @@ print($SHBuiltin.moduleFactory(
 // CHECK:function fakeRequire(n: any): null|object
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = LoadParamInst (:any) %n: any
-// CHECK-NEXT:       SwitchInst %0: any, %BB3, 7: number, %BB1, 8: number, %BB2
+// CHECK-NEXT:       SwitchInst %0: any, %BB3, 7: uint31, %BB1, 8: uint31, %BB2
 // CHECK-NEXT:%BB1:
-// CHECK-NEXT:  %2 = AllocObjectLiteralInst (:object) empty: any, "blah": string, 100: number, "bz": string, 200: number
+// CHECK-NEXT:  %2 = AllocObjectLiteralInst (:object) empty: any, "blah": string, 100: uint31, "bz": string, 200: uint31
 // CHECK-NEXT:       ReturnInst %2: object
 // CHECK-NEXT:%BB2:
-// CHECK-NEXT:  %4 = AllocObjectLiteralInst (:object) empty: any, "foo": string, 1000: number
+// CHECK-NEXT:  %4 = AllocObjectLiteralInst (:object) empty: any, "foo": string, 1000: uint31
 // CHECK-NEXT:       ReturnInst %4: object
 // CHECK-NEXT:%BB3:
 // CHECK-NEXT:       ReturnInst null: null
@@ -61,9 +61,9 @@ print($SHBuiltin.moduleFactory(
 // CHECK:function ""(glob: any, require: any): string|number|bigint [allCallsitesKnownInStrictMode]
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = LoadParamInst (:any) %require: any
-// CHECK-NEXT:  %1 = CallInst [metro-require] (:any) %0: any, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, 7: number
+// CHECK-NEXT:  %1 = CallInst [metro-require] (:any) %0: any, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, 7: uint31
 // CHECK-NEXT:  %2 = LoadPropertyInst (:any) %1: any, "blah": string
-// CHECK-NEXT:  %3 = CallInst [metro-require] (:any) %0: any, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, 8: number
+// CHECK-NEXT:  %3 = CallInst [metro-require] (:any) %0: any, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, 8: uint31
 // CHECK-NEXT:  %4 = LoadPropertyInst (:any) %3: any, "foo": string
 // CHECK-NEXT:  %5 = BinaryAddInst (:string|number|bigint) %2: any, %4: any
 // CHECK-NEXT:  %6 = LoadPropertyInst (:any) %1: any, "baz": string

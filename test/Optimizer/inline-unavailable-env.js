@@ -44,7 +44,7 @@ function foo(sink){
 // CHECK-NEXT:  %1 = LoadParamInst (:any) %sink: any
 // CHECK-NEXT:  %2 = CreateFunctionInst (:untypedFunction) %0: environment, %VS0: any, %bar(): functionCode(untyped)
 // CHECK-NEXT:       StoreFrameInst %0: environment, undefined: undefined, [%VS0.x]: undefined|untypedFunction
-// CHECK-NEXT:       StoreFrameInst %0: environment, 0: number, [%VS0.numBar]: number
+// CHECK-NEXT:       StoreFrameInst %0: environment, 0: uint31, [%VS0.numBar]: number
 // CHECK-NEXT:  %5 = CallInst (:any) %1: any, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, %2: untypedFunction
 // CHECK-NEXT:  %6 = LoadFrameInst (:undefined|untypedFunction) %0: environment, [%VS0.x]: undefined|untypedFunction
 // CHECK-NEXT:  %7 = TypeOfIsInst (:boolean) %6: undefined|untypedFunction, typeOfIs(Function)
@@ -54,7 +54,7 @@ function foo(sink){
 // CHECK-NEXT:%BB2:
 // CHECK-NEXT:  %10 = GetClosureScopeInst (:environment) %VS1: any, %x(): functionCode(untyped), %6: undefined|untypedFunction
 // CHECK-NEXT:  %11 = LoadFrameInst (:number) %10: environment, [%VS1.y]: number
-// CHECK-NEXT:  %12 = FAddInst (:number) %11: number, 1: number
+// CHECK-NEXT:  %12 = FAddInst (:number) %11: number, 1: uint31
 // CHECK-NEXT:        StoreFrameInst %10: environment, %12: number, [%VS1.y]: number
 // CHECK-NEXT:        ReturnInst %12: number
 // CHECK-NEXT:function_end
@@ -64,7 +64,7 @@ function foo(sink){
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
 // CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS1: any, empty: any
 // CHECK-NEXT:  %2 = LoadFrameInst (:number) %0: environment, [%VS0.numBar]: number
-// CHECK-NEXT:  %3 = FAddInst (:number) %2: number, 1: number
+// CHECK-NEXT:  %3 = FAddInst (:number) %2: number, 1: uint31
 // CHECK-NEXT:       StoreFrameInst %0: environment, %3: number, [%VS0.numBar]: number
 // CHECK-NEXT:       StoreFrameInst %1: environment, %3: number, [%VS1.y]: number
 // CHECK-NEXT:  %6 = CreateFunctionInst (:untypedFunction) %1: environment, %VS1: any, %x(): functionCode(untyped)

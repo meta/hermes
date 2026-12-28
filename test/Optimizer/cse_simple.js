@@ -88,7 +88,7 @@ function cse_unary(a) {
 // CHECK-NEXT:%BB1:
 // CHECK-NEXT:       BranchInst %BB2
 // CHECK-NEXT:%BB2:
-// CHECK-NEXT:  %6 = PhiInst (:number) %3: number, %BB1, 0: number, %BB0
+// CHECK-NEXT:  %6 = PhiInst (:number) %3: number, %BB1, 0: uint31, %BB0
 // CHECK-NEXT:  %7 = FMultiplyInst (:number) %3: number, %6: number
 // CHECK-NEXT:       ReturnInst %7: number
 // CHECK-NEXT:function_end
@@ -96,10 +96,10 @@ function cse_unary(a) {
 // CHECK:function check_operator_kind(i: any): number
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = LoadParamInst (:any) %i: any
-// CHECK-NEXT:  %1 = AsInt32Inst (:number) %0: any
-// CHECK-NEXT:  %2 = AsInt32Inst (:number) %0: any
-// CHECK-NEXT:  %3 = FSubtractInst (:number) %1: number, %2: number
-// CHECK-NEXT:  %4 = FAddInst (:number) %1: number, %2: number
+// CHECK-NEXT:  %1 = AsInt32Inst (:int32) %0: any
+// CHECK-NEXT:  %2 = AsInt32Inst (:int32) %0: any
+// CHECK-NEXT:  %3 = FSubtractInst (:number) %1: int32, %2: int32
+// CHECK-NEXT:  %4 = FAddInst (:number) %1: int32, %2: int32
 // CHECK-NEXT:  %5 = FMultiplyInst (:number) %3: number, %4: number
 // CHECK-NEXT:       ReturnInst %5: number
 // CHECK-NEXT:function_end

@@ -124,7 +124,7 @@ function outer2() {
 // CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS6: any, %0: environment
 // CHECK-NEXT:       StoreFrameInst %1: environment, undefined: undefined, [%VS6.nestedInnerArrow5]: any
 // CHECK-NEXT:  %3 = LoadFrameInst (:any) %0: environment, [%VS2.?anon_0_this]: any
-// CHECK-NEXT:       StorePropertyLooseInst 10: number, %3: any, "b": string
+// CHECK-NEXT:       StorePropertyLooseInst 10: uint31, %3: any, "b": string
 // CHECK-NEXT:  %5 = CreateFunctionInst (:untypedFunction) %1: environment, %VS6: any, %nestedInnerArrow5(): functionCode(untyped)
 // CHECK-NEXT:       StoreFrameInst %1: environment, %5: untypedFunction, [%VS6.nestedInnerArrow5]: any
 // CHECK-NEXT:       ReturnInst undefined: undefined

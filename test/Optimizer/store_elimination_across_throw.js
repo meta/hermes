@@ -32,12 +32,12 @@
 // CHECK-NEXT:       ReturnInst undefined: undefined
 // CHECK-NEXT:function_end
 
-// CHECK:scope %VS0 [x: undefined|number, tdz: empty|undefined]
+// CHECK:scope %VS0 [x: undefined|uint31, tdz: empty|undefined]
 
 // CHECK:function ""(): undefined [allCallsitesKnownInStrictMode]
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = CreateScopeInst (:environment) %VS0: any, empty: any
-// CHECK-NEXT:       StoreFrameInst %0: environment, undefined: undefined, [%VS0.x]: undefined|number
+// CHECK-NEXT:       StoreFrameInst %0: environment, undefined: undefined, [%VS0.x]: undefined|uint31
 // CHECK-NEXT:       StoreFrameInst %0: environment, empty: empty, [%VS0.tdz]: empty|undefined
 // CHECK-NEXT:  %3 = CreateFunctionInst (:untypedFunction) %0: environment, %VS0: any, %throwTDZ(): functionCode(untyped)
 // CHECK-NEXT:       TryStartInst %BB1, %BB3
@@ -46,8 +46,8 @@
 // CHECK-NEXT:       BranchInst %BB2
 // CHECK-NEXT:%BB2:
 // CHECK-NEXT:  %7 = TryLoadGlobalPropertyInst (:any) globalObject: object, "print": string
-// CHECK-NEXT:  %8 = LoadFrameInst (:undefined|number) %0: environment, [%VS0.x]: undefined|number
-// CHECK-NEXT:  %9 = CallInst (:any) %7: any, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, %8: undefined|number
+// CHECK-NEXT:  %8 = LoadFrameInst (:undefined|uint31) %0: environment, [%VS0.x]: undefined|uint31
+// CHECK-NEXT:  %9 = CallInst (:any) %7: any, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, %8: undefined|uint31
 // CHECK-NEXT:        StoreFrameInst %0: environment, undefined: undefined, [%VS0.tdz]: empty|undefined
 // CHECK-NEXT:        ReturnInst undefined: undefined
 // CHECK-NEXT:%BB3:
@@ -58,9 +58,9 @@
 // CHECK:function throwTDZ(): undefined [allCallsitesKnownInStrictMode]
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
-// CHECK-NEXT:       StoreFrameInst %0: environment, 0: number, [%VS0.x]: undefined|number
+// CHECK-NEXT:       StoreFrameInst %0: environment, 0: uint31, [%VS0.x]: undefined|uint31
 // CHECK-NEXT:  %2 = LoadFrameInst (:empty|undefined) %0: environment, [%VS0.tdz]: empty|undefined
 // CHECK-NEXT:  %3 = ThrowIfInst (:undefined) %2: empty|undefined, type(empty)
-// CHECK-NEXT:       StoreFrameInst %0: environment, 1: number, [%VS0.x]: undefined|number
+// CHECK-NEXT:       StoreFrameInst %0: environment, 1: uint31, [%VS0.x]: undefined|uint31
 // CHECK-NEXT:       ReturnInst undefined: undefined
 // CHECK-NEXT:function_end

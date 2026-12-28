@@ -54,13 +54,13 @@ const s: string = i2.val;
 // CHECK-NEXT:  %22 = LoadFrameInst (:any) %1: environment, [%VS1.ID]: any
 // CHECK-NEXT:  %23 = CheckedTypeCastInst (:classConstructor(ID)) %22: any, type(classConstructor(ID))
 // CHECK-NEXT:  %24 = LoadFrameInst (:classInstance()) %1: environment, [%VS1.?ID.prototype]: classInstance()
-// CHECK-NEXT:  %25 = AllocTypedObjectInst (:object) %24: classInstance(), "val": string, 0: number
+// CHECK-NEXT:  %25 = AllocTypedObjectInst (:object) %24: classInstance(), "val": string, 0: uint31
 // CHECK-NEXT:  %26 = UnionNarrowTrustedInst (:classInstance(ID)) %25: object
-// CHECK-NEXT:  %27 = CallInst (:any) %23: classConstructor(ID), %ID(): functionCode((this: classInstance(ID), number) => undefined), true: boolean, empty: any, %23: classConstructor(ID), %26: classInstance(ID), 1: number
+// CHECK-NEXT:  %27 = CallInst (:any) %23: classConstructor(ID), %ID(): functionCode((this: classInstance(ID), number) => undefined), true: boolean, empty: any, %23: classConstructor(ID), %26: classInstance(ID), 1: uint31
 // CHECK-NEXT:        StoreFrameInst %1: environment, %26: classInstance(ID), [%VS1.i1]: any
 // CHECK-NEXT:  %29 = LoadFrameInst (:any) %1: environment, [%VS1.i1]: any
 // CHECK-NEXT:  %30 = CheckedTypeCastInst (:classInstance(ID)) %29: any, type(classInstance(ID))
-// CHECK-NEXT:  %31 = PrLoadInst (:number) %30: classInstance(ID), 0: number, "val": string
+// CHECK-NEXT:  %31 = PrLoadInst (:number) %30: classInstance(ID), 0: uint31, "val": string
 // CHECK-NEXT:        StoreFrameInst %1: environment, %31: number, [%VS1.n]: any
 // CHECK-NEXT:  %33 = LoadFrameInst (:any) %1: environment, [%VS1.ID#1]: any
 // CHECK-NEXT:  %34 = CheckedTypeCastInst (:classConstructor(ID)) %33: any, type(classConstructor(ID))
@@ -71,7 +71,7 @@ const s: string = i2.val;
 // CHECK-NEXT:        StoreFrameInst %1: environment, %37: classInstance(ID), [%VS1.i2]: any
 // CHECK-NEXT:  %40 = LoadFrameInst (:any) %1: environment, [%VS1.i2]: any
 // CHECK-NEXT:  %41 = CheckedTypeCastInst (:classInstance(ID)) %40: any, type(classInstance(ID))
-// CHECK-NEXT:  %42 = PrLoadInst (:string) %41: classInstance(ID), 0: number, "val": string
+// CHECK-NEXT:  %42 = PrLoadInst (:string) %41: classInstance(ID), 0: uint31, "val": string
 // CHECK-NEXT:        StoreFrameInst %1: environment, %42: string, [%VS1.s]: any
 // CHECK-NEXT:        ReturnInst undefined: undefined
 // CHECK-NEXT:function_end
@@ -87,7 +87,7 @@ const s: string = i2.val;
 // CHECK-NEXT:       StoreFrameInst %2: environment, %3: number, [%VS2.val]: any
 // CHECK-NEXT:  %5 = LoadFrameInst (:any) %2: environment, [%VS2.val]: any
 // CHECK-NEXT:  %6 = CheckedTypeCastInst (:number) %5: any, type(number)
-// CHECK-NEXT:       PrStoreInst %6: number, %0: classInstance(ID), 0: number, "val": string, true: boolean
+// CHECK-NEXT:       PrStoreInst %6: number, %0: classInstance(ID), 0: uint31, "val": string, true: boolean
 // CHECK-NEXT:       ReturnInst undefined: undefined
 // CHECK-NEXT:function_end
 
@@ -102,6 +102,6 @@ const s: string = i2.val;
 // CHECK-NEXT:       StoreFrameInst %2: environment, %3: string, [%VS3.val]: any
 // CHECK-NEXT:  %5 = LoadFrameInst (:any) %2: environment, [%VS3.val]: any
 // CHECK-NEXT:  %6 = CheckedTypeCastInst (:string) %5: any, type(string)
-// CHECK-NEXT:       PrStoreInst %6: string, %0: classInstance(ID), 0: number, "val": string, false: boolean
+// CHECK-NEXT:       PrStoreInst %6: string, %0: classInstance(ID), 0: uint31, "val": string, false: boolean
 // CHECK-NEXT:       ReturnInst undefined: undefined
 // CHECK-NEXT:function_end

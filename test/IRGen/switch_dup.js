@@ -51,13 +51,13 @@ function foo2(x) {
 // CHECK-NEXT:  %2 = LoadParamInst (:any) %x: any
 // CHECK-NEXT:       StoreFrameInst %1: environment, %2: any, [%VS1.x]: any
 // CHECK-NEXT:  %4 = LoadFrameInst (:any) %1: environment, [%VS1.x]: any
-// CHECK-NEXT:       SwitchInst %4: any, %BB1, 10: number, %BB2, 11: number, %BB3
+// CHECK-NEXT:       SwitchInst %4: any, %BB1, 10: uint31, %BB2, 11: uint31, %BB3
 // CHECK-NEXT:%BB1:
 // CHECK-NEXT:       ReturnInst undefined: undefined
 // CHECK-NEXT:%BB2:
-// CHECK-NEXT:       ReturnInst 1: number
+// CHECK-NEXT:       ReturnInst 1: uint31
 // CHECK-NEXT:%BB3:
-// CHECK-NEXT:       ReturnInst 3: number
+// CHECK-NEXT:       ReturnInst 3: uint31
 // CHECK-NEXT:function_end
 
 // CHECK:scope %VS2 [x: any]
@@ -69,11 +69,11 @@ function foo2(x) {
 // CHECK-NEXT:  %2 = LoadParamInst (:any) %x: any
 // CHECK-NEXT:       StoreFrameInst %1: environment, %2: any, [%VS2.x]: any
 // CHECK-NEXT:  %4 = LoadFrameInst (:any) %1: environment, [%VS2.x]: any
-// CHECK-NEXT:       SwitchInst %4: any, %BB1, 10: number, %BB2, "10": string, %BB3
+// CHECK-NEXT:       SwitchInst %4: any, %BB1, 10: uint31, %BB2, "10": string, %BB3
 // CHECK-NEXT:%BB1:
 // CHECK-NEXT:       ReturnInst undefined: undefined
 // CHECK-NEXT:%BB2:
-// CHECK-NEXT:       ReturnInst 1: number
+// CHECK-NEXT:       ReturnInst 1: uint31
 // CHECK-NEXT:%BB3:
-// CHECK-NEXT:       ReturnInst 2: number
+// CHECK-NEXT:       ReturnInst 2: uint31
 // CHECK-NEXT:function_end

@@ -89,7 +89,7 @@ function loop_member_expr_lhs() {
 // CHECK-NEXT:  %2 = LoadParamInst (:any) %obj: any
 // CHECK-NEXT:       StoreFrameInst %1: environment, %2: any, [%VS2.obj]: any
 // CHECK-NEXT:       StoreFrameInst %1: environment, undefined: undefined, [%VS2.prop]: any
-// CHECK-NEXT:       StoreFrameInst %1: environment, 0: number, [%VS2.prop]: any
+// CHECK-NEXT:       StoreFrameInst %1: environment, 0: uint31, [%VS2.prop]: any
 // CHECK-NEXT:  %6 = AllocStackInst (:any) $?anon_0_iter: any
 // CHECK-NEXT:  %7 = AllocStackInst (:any) $?anon_1_base: any
 // CHECK-NEXT:  %8 = AllocStackInst (:number) $?anon_2_idx: any
@@ -120,7 +120,7 @@ function loop_member_expr_lhs() {
 // CHECK-NEXT:  %2 = LoadParamInst (:any) %obj: any
 // CHECK-NEXT:       StoreFrameInst %1: environment, %2: any, [%VS3.obj]: any
 // CHECK-NEXT:       StoreFrameInst %1: environment, undefined: undefined, [%VS3.prop]: any
-// CHECK-NEXT:       StoreFrameInst %1: environment, 0: number, [%VS3.prop]: any
+// CHECK-NEXT:       StoreFrameInst %1: environment, 0: uint31, [%VS3.prop]: any
 // CHECK-NEXT:  %6 = AllocStackInst (:any) $?anon_0_iter: any
 // CHECK-NEXT:  %7 = AllocStackInst (:any) $?anon_1_base: any
 // CHECK-NEXT:  %8 = AllocStackInst (:number) $?anon_2_idx: any
@@ -151,7 +151,7 @@ function loop_member_expr_lhs() {
 // CHECK-NEXT:  %2 = LoadParamInst (:any) %obj: any
 // CHECK-NEXT:       StoreFrameInst %1: environment, %2: any, [%VS4.obj]: any
 // CHECK-NEXT:       StoreFrameInst %1: environment, undefined: undefined, [%VS4.prop]: any
-// CHECK-NEXT:       StoreFrameInst %1: environment, 0: number, [%VS4.prop]: any
+// CHECK-NEXT:       StoreFrameInst %1: environment, 0: uint31, [%VS4.prop]: any
 // CHECK-NEXT:  %6 = AllocStackInst (:any) $?anon_0_iter: any
 // CHECK-NEXT:  %7 = AllocStackInst (:any) $?anon_1_base: any
 // CHECK-NEXT:  %8 = AllocStackInst (:number) $?anon_2_idx: any
@@ -218,7 +218,7 @@ function loop_member_expr_lhs() {
 // CHECK-NEXT:  %6 = AllocStackInst (:any) $?anon_1_base: any
 // CHECK-NEXT:  %7 = AllocStackInst (:number) $?anon_2_idx: any
 // CHECK-NEXT:  %8 = AllocStackInst (:number) $?anon_3_size: any
-// CHECK-NEXT:  %9 = AllocArrayInst (:object) 3: number, 1: number, 2: number, 3: number
+// CHECK-NEXT:  %9 = AllocArrayInst (:object) 3: uint31, 1: uint31, 2: uint31, 3: uint31
 // CHECK-NEXT:        StoreStackInst %9: object, %6: any
 // CHECK-NEXT:  %11 = AllocStackInst (:any) $?anon_4_prop: any
 // CHECK-NEXT:        GetPNamesInst %5: any, %6: any, %7: number, %8: number, %BB1, %BB2

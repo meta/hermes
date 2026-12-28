@@ -518,6 +518,48 @@ TEST(IRVerifierTest, ClassConstructorMarkIsClassConstructor) {
   EXPECT_FALSE(verifyModule(M, &llvh::nulls()));
 }
 
+/// Nothing at run time can tell an integer from another number, so a cast
+/// cannot ask for one.
+TEST(IRVerifierTest, CheckedTypeCastToInteger) {
+  auto Ctx = std::make_shared<Context>();
+  Module M{Ctx};
+  IRBuilder builder(&M);
+  auto *F = builder.createFunction(
+      "cast", Function::DefinitionKind::ES5Function, true);
+  auto *P = builder.createJSDynamicParam(F, "x");
+  builder.setInsertionBlock(builder.createBasicBlock(F));
+  auto *value = builder.createLoadParamInst(P);
+
+  // \return whether the verifier accepts a cast to \p specified whose own type
+  // has been inferred as \p result.
+  auto isValidCast = [&](Type specified, Type result) {
+    auto *cast = builder.createCheckedTypeCastInst(value, specified);
+    cast->setType(result);
+    auto *ret = builder.createReturnInst(cast);
+    bool isValid = verifyModule(M, &llvh::nulls());
+    ret->eraseFromParent();
+    cast->eraseFromParent();
+    return isValid;
+  };
+
+  TypeContext &tc = M.getTypeContext();
+  const Type number = Type::createNumber();
+  const Type int32 = Type::createInt32();
+  const Type undefined = Type::createUndefined();
+  const Type undefinedOrUint32 = tc.unionTy(undefined, Type::createUint32());
+  const Type undefinedOrNumber = tc.unionTy(undefined, number);
+
+  EXPECT_FALSE(isValidCast(int32, int32));
+  EXPECT_FALSE(isValidCast(undefinedOrUint32, undefinedOrUint32));
+  // Even if the result is known to be no number.
+  EXPECT_FALSE(isValidCast(undefinedOrUint32, undefined));
+
+  EXPECT_TRUE(isValidCast(undefinedOrNumber, undefinedOrNumber));
+  EXPECT_TRUE(isValidCast(Type::createString(), Type::createString()));
+  // The type of the input can narrow that of the result to an integer.
+  EXPECT_TRUE(isValidCast(number, Type::createUInt31()));
+}
+
 #endif // HERMES_SLOW_DEBUG
 
 } // end anonymous namespace

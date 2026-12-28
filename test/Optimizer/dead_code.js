@@ -44,7 +44,7 @@ function test_two(x,y,z) {
 // CHECK-NEXT:  %1 = LoadParamInst (:any) %y: any
 // CHECK-NEXT:  %2 = LoadParamInst (:any) %z: any
 // CHECK-NEXT:  %3 = BinaryAddInst (:string|number|bigint) %0: any, %1: any
-// CHECK-NEXT:  %4 = BinaryAddInst (:string|number) %0: any, 5: number
+// CHECK-NEXT:  %4 = BinaryAddInst (:string|number) %0: any, 5: uint31
 // CHECK-NEXT:  %5 = BinaryAddInst (:string|number) false: boolean, %1: any
 // CHECK-NEXT:  %6 = BinaryAddInst (:string) "hi": string, %2: any
 // CHECK-NEXT:       ReturnInst %6: string

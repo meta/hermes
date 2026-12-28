@@ -66,7 +66,7 @@ main();
 // CHECK-NEXT:        StoreFrameInst %1: environment, %7: untypedFunction, [%VS1.C5]: any
 // CHECK-NEXT:        ThrowInst %3: any
 // CHECK-NEXT:%BB2:
-// CHECK-NEXT:        ThrowInst 1: number, %BB1
+// CHECK-NEXT:        ThrowInst 1: uint31, %BB1
 // CHECK-NEXT:function_end
 
 // CHECK:scope %VS2 [this: object]

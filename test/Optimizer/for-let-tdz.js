@@ -88,7 +88,7 @@ function foo_var() {
 // CHECK-NEXT:        StorePropertyLooseInst %18: untypedFunction, globalObject: object, "foo_init_capture": string
 // CHECK-NEXT:  %20 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %foo_var(): functionCode(untyped)
 // CHECK-NEXT:        StorePropertyLooseInst %20: untypedFunction, globalObject: object, "foo_var": string
-// CHECK-NEXT:  %22 = AllocArrayInst (:object) 0: number
+// CHECK-NEXT:  %22 = AllocArrayInst (:object) 0: uint31
 // CHECK-NEXT:        StorePropertyLooseInst %22: object, globalObject: object, "arr": string
 // CHECK-NEXT:        ReturnInst undefined: undefined
 // CHECK-NEXT:function_end
@@ -100,7 +100,7 @@ function foo_var() {
 // CHECK-NEXT:       BranchInst %BB1
 // CHECK-NEXT:%BB1:
 // CHECK-NEXT:  %1 = PhiInst (:boolean) true: boolean, %BB0, false: boolean, %BB4
-// CHECK-NEXT:  %2 = PhiInst (:number) 0: number, %BB0, %11: number, %BB4
+// CHECK-NEXT:  %2 = PhiInst (:number) 0: uint31, %BB0, %11: number, %BB4
 // CHECK-NEXT:  %3 = CreateScopeInst (:environment) %VS0: any, empty: any
 // CHECK-NEXT:       StoreFrameInst %3: environment, %2: number, [%VS0.i]: number
 // CHECK-NEXT:       CondBranchInst %1: boolean, %BB2, %BB3
@@ -110,16 +110,16 @@ function foo_var() {
 // CHECK-NEXT:  %8 = LoadPropertyInst (:any) %7: any, "push": string
 // CHECK-NEXT:  %9 = CreateFunctionInst (:untypedFunction) %3: environment, %VS0: any, %" 1#"(): functionCode(untyped)
 // CHECK-NEXT:  %10 = CallInst (:any) %8: any, empty: any, false: boolean, empty: any, undefined: undefined, %7: any, %9: untypedFunction
-// CHECK-NEXT:  %11 = FAddInst (:number) %6: number, 1: number
+// CHECK-NEXT:  %11 = FAddInst (:number) %6: number, 1: uint31
 // CHECK-NEXT:        StoreFrameInst %3: environment, %11: number, [%VS0.i]: number
-// CHECK-NEXT:  %13 = FLessThanInst (:boolean) %11: number, 10: number
+// CHECK-NEXT:  %13 = FLessThanInst (:boolean) %11: number, 10: uint31
 // CHECK-NEXT:        CondBranchInst %13: boolean, %BB4, %BB5
 // CHECK-NEXT:%BB3:
 // CHECK-NEXT:  %15 = LoadPropertyInst (:any) globalObject: object, "arr": string
 // CHECK-NEXT:  %16 = LoadPropertyInst (:any) %15: any, "push": string
 // CHECK-NEXT:  %17 = CreateFunctionInst (:untypedFunction) %3: environment, %VS0: any, %""(): functionCode(untyped)
 // CHECK-NEXT:  %18 = CallInst (:any) %16: any, empty: any, false: boolean, empty: any, undefined: undefined, %15: any, %17: untypedFunction
-// CHECK-NEXT:  %19 = FAddInst (:number) %2: number, 2: number
+// CHECK-NEXT:  %19 = FAddInst (:number) %2: number, 2: uint31
 // CHECK-NEXT:        StoreFrameInst %3: environment, %19: number, [%VS0.i]: number
 // CHECK-NEXT:        BranchInst %BB2
 // CHECK-NEXT:%BB4:
@@ -141,22 +141,22 @@ function foo_var() {
 // CHECK-NEXT:       BranchInst %BB1
 // CHECK-NEXT:%BB1:
 // CHECK-NEXT:  %1 = PhiInst (:boolean) true: boolean, %BB0, false: boolean, %BB4
-// CHECK-NEXT:  %2 = PhiInst (:number) 0: number, %BB0, %7: number, %BB4
+// CHECK-NEXT:  %2 = PhiInst (:number) 0: uint31, %BB0, %7: number, %BB4
 // CHECK-NEXT:  %3 = CreateScopeInst (:environment) %VS1: any, empty: any
 // CHECK-NEXT:       StoreFrameInst %3: environment, %2: number, [%VS1.i]: number
 // CHECK-NEXT:       CondBranchInst %1: boolean, %BB2, %BB3
 // CHECK-NEXT:%BB2:
 // CHECK-NEXT:  %6 = PhiInst (:number) %2: number, %BB1, %15: number, %BB3
-// CHECK-NEXT:  %7 = FAddInst (:number) %6: number, 1: number
+// CHECK-NEXT:  %7 = FAddInst (:number) %6: number, 1: uint31
 // CHECK-NEXT:       StoreFrameInst %3: environment, %7: number, [%VS1.i]: number
-// CHECK-NEXT:  %9 = FLessThanInst (:boolean) %7: number, 10: number
+// CHECK-NEXT:  %9 = FLessThanInst (:boolean) %7: number, 10: uint31
 // CHECK-NEXT:        CondBranchInst %9: boolean, %BB4, %BB5
 // CHECK-NEXT:%BB3:
 // CHECK-NEXT:  %11 = LoadPropertyInst (:any) globalObject: object, "arr": string
 // CHECK-NEXT:  %12 = LoadPropertyInst (:any) %11: any, "push": string
 // CHECK-NEXT:  %13 = CreateFunctionInst (:untypedFunction) %3: environment, %VS1: any, %" 3#"(): functionCode(untyped)
 // CHECK-NEXT:  %14 = CallInst (:any) %12: any, empty: any, false: boolean, empty: any, undefined: undefined, %11: any, %13: untypedFunction
-// CHECK-NEXT:  %15 = FAddInst (:number) %2: number, 2: number
+// CHECK-NEXT:  %15 = FAddInst (:number) %2: number, 2: uint31
 // CHECK-NEXT:        StoreFrameInst %3: environment, %15: number, [%VS1.i]: number
 // CHECK-NEXT:        BranchInst %BB2
 // CHECK-NEXT:%BB4:
@@ -178,7 +178,7 @@ function foo_var() {
 // CHECK-NEXT:       BranchInst %BB1
 // CHECK-NEXT:%BB1:
 // CHECK-NEXT:  %1 = PhiInst (:boolean) true: boolean, %BB0, false: boolean, %BB4
-// CHECK-NEXT:  %2 = PhiInst (:number) 0: number, %BB0, %11: number, %BB4
+// CHECK-NEXT:  %2 = PhiInst (:number) 0: uint31, %BB0, %11: number, %BB4
 // CHECK-NEXT:  %3 = CreateScopeInst (:environment) %VS2: any, empty: any
 // CHECK-NEXT:       StoreFrameInst %3: environment, %2: number, [%VS2.i]: number
 // CHECK-NEXT:       CondBranchInst %1: boolean, %BB2, %BB3
@@ -188,12 +188,12 @@ function foo_var() {
 // CHECK-NEXT:  %8 = LoadPropertyInst (:any) %7: any, "push": string
 // CHECK-NEXT:  %9 = CreateFunctionInst (:untypedFunction) %3: environment, %VS2: any, %" 5#"(): functionCode(untyped)
 // CHECK-NEXT:  %10 = CallInst (:any) %8: any, empty: any, false: boolean, empty: any, undefined: undefined, %7: any, %9: untypedFunction
-// CHECK-NEXT:  %11 = FAddInst (:number) %6: number, 1: number
+// CHECK-NEXT:  %11 = FAddInst (:number) %6: number, 1: uint31
 // CHECK-NEXT:        StoreFrameInst %3: environment, %11: number, [%VS2.i]: number
-// CHECK-NEXT:  %13 = FLessThanInst (:boolean) %11: number, 10: number
+// CHECK-NEXT:  %13 = FLessThanInst (:boolean) %11: number, 10: uint31
 // CHECK-NEXT:        CondBranchInst %13: boolean, %BB4, %BB5
 // CHECK-NEXT:%BB3:
-// CHECK-NEXT:  %15 = FAddInst (:number) %2: number, 2: number
+// CHECK-NEXT:  %15 = FAddInst (:number) %2: number, 2: uint31
 // CHECK-NEXT:        StoreFrameInst %3: environment, %15: number, [%VS2.i]: number
 // CHECK-NEXT:        BranchInst %BB2
 // CHECK-NEXT:%BB4:
@@ -214,7 +214,7 @@ function foo_var() {
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:       BranchInst %BB1
 // CHECK-NEXT:%BB1:
-// CHECK-NEXT:  %1 = PhiInst (:number) 1: number, %BB0, %11: number, %BB1
+// CHECK-NEXT:  %1 = PhiInst (:number) 1: uint31, %BB0, %11: number, %BB1
 // CHECK-NEXT:  %2 = CreateScopeInst (:environment) %VS3: any, empty: any
 // CHECK-NEXT:       StoreFrameInst %2: environment, %1: number, [%VS3.i]: number
 // CHECK-NEXT:  %4 = LoadPropertyInst (:any) globalObject: object, "arr": string
@@ -223,9 +223,9 @@ function foo_var() {
 // CHECK-NEXT:  %7 = CallInst (:any) %5: any, empty: any, false: boolean, empty: any, undefined: undefined, %4: any, %6: untypedFunction
 // CHECK-NEXT:  %8 = TryLoadGlobalPropertyInst (:any) globalObject: object, "print": string
 // CHECK-NEXT:  %9 = CallInst (:any) %8: any, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, %1: number
-// CHECK-NEXT:  %10 = FAddInst (:number) %1: number, 2: number
-// CHECK-NEXT:  %11 = FAddInst (:number) %10: number, 1: number
-// CHECK-NEXT:  %12 = FLessThanInst (:boolean) %11: number, 10: number
+// CHECK-NEXT:  %10 = FAddInst (:number) %1: number, 2: uint31
+// CHECK-NEXT:  %11 = FAddInst (:number) %10: number, 1: uint31
+// CHECK-NEXT:  %12 = FLessThanInst (:boolean) %11: number, 10: uint31
 // CHECK-NEXT:        CondBranchInst %12: boolean, %BB1, %BB2
 // CHECK-NEXT:%BB2:
 // CHECK-NEXT:        ReturnInst undefined: undefined
@@ -235,12 +235,12 @@ function foo_var() {
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:       BranchInst %BB1
 // CHECK-NEXT:%BB1:
-// CHECK-NEXT:  %1 = PhiInst (:number) 1: number, %BB0, %5: number, %BB1
+// CHECK-NEXT:  %1 = PhiInst (:number) 1: uint31, %BB0, %5: number, %BB1
 // CHECK-NEXT:  %2 = TryLoadGlobalPropertyInst (:any) globalObject: object, "print": string
 // CHECK-NEXT:  %3 = CallInst (:any) %2: any, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, %1: number
-// CHECK-NEXT:  %4 = FAddInst (:number) %1: number, 2: number
-// CHECK-NEXT:  %5 = FAddInst (:number) %4: number, 1: number
-// CHECK-NEXT:  %6 = FLessThanInst (:boolean) %5: number, 10: number
+// CHECK-NEXT:  %4 = FAddInst (:number) %1: number, 2: uint31
+// CHECK-NEXT:  %5 = FAddInst (:number) %4: number, 1: uint31
+// CHECK-NEXT:  %6 = FLessThanInst (:boolean) %5: number, 10: uint31
 // CHECK-NEXT:       CondBranchInst %6: boolean, %BB1, %BB2
 // CHECK-NEXT:%BB2:
 // CHECK-NEXT:       ReturnInst undefined: undefined
@@ -251,18 +251,18 @@ function foo_var() {
 // CHECK-NEXT:       BranchInst %BB1
 // CHECK-NEXT:%BB1:
 // CHECK-NEXT:  %1 = PhiInst (:boolean) true: boolean, %BB0, false: boolean, %BB4
-// CHECK-NEXT:  %2 = PhiInst (:number) 0: number, %BB0, %4: number, %BB4
+// CHECK-NEXT:  %2 = PhiInst (:number) 0: uint31, %BB0, %4: number, %BB4
 // CHECK-NEXT:       CondBranchInst %1: boolean, %BB2, %BB3
 // CHECK-NEXT:%BB2:
 // CHECK-NEXT:  %4 = PhiInst (:number) %2: number, %BB1, %7: number, %BB3
-// CHECK-NEXT:  %5 = FLessThanInst (:boolean) %4: number, 3: number
+// CHECK-NEXT:  %5 = FLessThanInst (:boolean) %4: number, 3: uint31
 // CHECK-NEXT:       CondBranchInst %5: boolean, %BB4, %BB5
 // CHECK-NEXT:%BB3:
-// CHECK-NEXT:  %7 = FAddInst (:number) %2: number, 1: number
+// CHECK-NEXT:  %7 = FAddInst (:number) %2: number, 1: uint31
 // CHECK-NEXT:       BranchInst %BB2
 // CHECK-NEXT:%BB4:
 // CHECK-NEXT:  %9 = TryLoadGlobalPropertyInst (:any) globalObject: object, "print": string
-// CHECK-NEXT:  %10 = CallInst (:any) %9: any, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, 0: number
+// CHECK-NEXT:  %10 = CallInst (:any) %9: any, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, 0: uint31
 // CHECK-NEXT:        BranchInst %BB1
 // CHECK-NEXT:%BB5:
 // CHECK-NEXT:        ReturnInst undefined: undefined
@@ -272,12 +272,12 @@ function foo_var() {
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:       BranchInst %BB1
 // CHECK-NEXT:%BB1:
-// CHECK-NEXT:  %1 = PhiInst (:number) 1: number, %BB0, %5: number, %BB1
+// CHECK-NEXT:  %1 = PhiInst (:number) 1: uint31, %BB0, %5: number, %BB1
 // CHECK-NEXT:  %2 = TryLoadGlobalPropertyInst (:any) globalObject: object, "print": string
 // CHECK-NEXT:  %3 = CallInst (:any) %2: any, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, %1: number
-// CHECK-NEXT:  %4 = FAddInst (:number) %1: number, 2: number
-// CHECK-NEXT:  %5 = FAddInst (:number) %4: number, 1: number
-// CHECK-NEXT:  %6 = FLessThanInst (:boolean) %5: number, 10: number
+// CHECK-NEXT:  %4 = FAddInst (:number) %1: number, 2: uint31
+// CHECK-NEXT:  %5 = FAddInst (:number) %4: number, 1: uint31
+// CHECK-NEXT:  %6 = FLessThanInst (:boolean) %5: number, 10: uint31
 // CHECK-NEXT:       CondBranchInst %6: boolean, %BB1, %BB2
 // CHECK-NEXT:%BB2:
 // CHECK-NEXT:       ReturnInst undefined: undefined

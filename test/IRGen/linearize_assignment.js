@@ -19,9 +19,9 @@ a.x = a = 42;
 // CHECK-NEXT:  %1 = AllocStackInst (:any) $?anon_0_ret: any
 // CHECK-NEXT:       StoreStackInst undefined: undefined, %1: any
 // CHECK-NEXT:  %3 = TryLoadGlobalPropertyInst (:any) globalObject: object, "a": string
-// CHECK-NEXT:       StorePropertyLooseInst 42: number, globalObject: object, "a": string
-// CHECK-NEXT:       StorePropertyLooseInst 42: number, %3: any, "x": string
-// CHECK-NEXT:       StoreStackInst 42: number, %1: any
+// CHECK-NEXT:       StorePropertyLooseInst 42: uint31, globalObject: object, "a": string
+// CHECK-NEXT:       StorePropertyLooseInst 42: uint31, %3: any, "x": string
+// CHECK-NEXT:       StoreStackInst 42: uint31, %1: any
 // CHECK-NEXT:  %7 = LoadStackInst (:any) %1: any
 // CHECK-NEXT:       ReturnInst %7: any
 // CHECK-NEXT:function_end

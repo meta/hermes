@@ -26,9 +26,9 @@ function f(p: {x: O}, b: boolean): any {
 // CHECK-NEXT:  %1 = LoadParamInst (:boolean) %b: boolean
 // CHECK-NEXT:       CondBranchInst %1: boolean, %BB1, %BB2
 // CHECK-NEXT:%BB1:
-// CHECK-NEXT:  %3 = PrLoadInst (:number|classInstance(O)) %0: exactObject(x: classInstance(O)), 0: number, "x": string
+// CHECK-NEXT:  %3 = PrLoadInst (:number|classInstance(O)) %0: exactObject(x: classInstance(O)), 0: uint31, "x": string
 // CHECK-NEXT:       ReturnInst %3: number|classInstance(O)
 // CHECK-NEXT:%BB2:
-// CHECK-NEXT:  %5 = PrLoadInst (:undefined|classInstance(O)) %0: exactObject(x: classInstance(O)), 0: number, "x": string
+// CHECK-NEXT:  %5 = PrLoadInst (:undefined|classInstance(O)) %0: exactObject(x: classInstance(O)), 0: uint31, "x": string
 // CHECK-NEXT:       ReturnInst %5: undefined|classInstance(O)
 // CHECK-NEXT:function_end

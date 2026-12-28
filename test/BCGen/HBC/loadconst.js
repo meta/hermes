@@ -11,8 +11,8 @@
 
 // Auto-generated content below. Please do not modify manually.
 
-// CHECK:function global(): number
+// CHECK:function global(): uint31
 // CHECK-NEXT:%BB0:
-// CHECK-NEXT:  {n0}      %0 = LIRLoadConstInst (:number) 42: number
-// CHECK-NEXT:                 ReturnInst {n0} %0: number
+// CHECK-NEXT:  {n0}      %0 = LIRLoadConstInst (:uint31) 42: uint31
+// CHECK-NEXT:                 ReturnInst {n0} %0: uint31
 // CHECK-NEXT:function_end

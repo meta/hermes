@@ -179,7 +179,7 @@ bool CSEContext::processNode(StackNode *SN) {
         NumRequireCSE++;
       }
 
-      Inst.replaceAllUsesWith(V);
+      replaceWithIdentical(&Inst, cast<Instruction>(V));
       destroyer.add(&Inst);
       changed = true;
       ++NumCSE;

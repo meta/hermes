@@ -34,7 +34,7 @@ var {} = x;
 // CHECK-NEXT:  %10 = LoadPropertyInst (:any) %9: any, "a": string
 // CHECK-NEXT:        StorePropertyLooseInst %10: any, globalObject: object, "b": string
 // CHECK-NEXT:  %12 = AllocObjectLiteralInst (:object) null: null
-// CHECK-NEXT:        DefineOwnPropertyInst 0: number, %12: object, "a": string, true: boolean
+// CHECK-NEXT:        DefineOwnPropertyInst 0: uint31, %12: object, "a": string, true: boolean
 // CHECK-NEXT:  %14 = AllocObjectLiteralInst (:object) empty: any
 // CHECK-NEXT:  %15 = CallBuiltinInst (:any) [HermesBuiltin.copyDataProperties]: number, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, %14: object, %9: any, %12: object
 // CHECK-NEXT:        StorePropertyLooseInst %15: any, globalObject: object, "rest": string
@@ -51,8 +51,8 @@ var {} = x;
 // CHECK-NEXT:  %25 = LoadPropertyInst (:any) %17: any, "c": string
 // CHECK-NEXT:        StorePropertyLooseInst %25: any, globalObject: object, "d": string
 // CHECK-NEXT:  %27 = AllocObjectLiteralInst (:object) null: null
-// CHECK-NEXT:        DefineOwnPropertyInst 0: number, %27: object, "c": string, true: boolean
-// CHECK-NEXT:        StorePropertyLooseInst 0: number, %27: object, %22: any
+// CHECK-NEXT:        DefineOwnPropertyInst 0: uint31, %27: object, "c": string, true: boolean
+// CHECK-NEXT:        StorePropertyLooseInst 0: uint31, %27: object, %22: any
 // CHECK-NEXT:  %30 = AllocObjectLiteralInst (:object) empty: any
 // CHECK-NEXT:  %31 = CallBuiltinInst (:any) [HermesBuiltin.copyDataProperties]: number, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, %30: object, %17: any, %27: object
 // CHECK-NEXT:        StorePropertyLooseInst %31: any, globalObject: object, "rest": string

@@ -24,7 +24,7 @@ return function main() {
 // CHECK-NEXT:  %2 = TryLoadGlobalPropertyInst (:any) globalObject: object, "Math": string
 // CHECK-NEXT:  %3 = LoadPropertyInst (:any) %2: any, "PI": string
 // CHECK-NEXT:  %4 = CheckedTypeCastInst (:number) %3: any, type(number)
-// CHECK-NEXT:  %5 = BinaryMultiplyInst (:any) %4: number, 3: number
+// CHECK-NEXT:  %5 = BinaryMultiplyInst (:any) %4: number, 3: uint31
 // CHECK-NEXT:  %6 = CheckedTypeCastInst (:number) %5: any, type(number)
 // CHECK-NEXT:       ReturnInst %6: number
 // CHECK-NEXT:function_end

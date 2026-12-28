@@ -28,6 +28,6 @@ function g12(z) {
 // CHECK:function g12(z: any): undefined
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = LoadParamInst (:any) %z: any
-// CHECK-NEXT:  %1 = BinaryGreaterThanInst (:boolean) %0: any, 0: number
+// CHECK-NEXT:  %1 = BinaryGreaterThanInst (:boolean) %0: any, 0: uint31
 // CHECK-NEXT:       ReturnInst undefined: undefined
 // CHECK-NEXT:function_end

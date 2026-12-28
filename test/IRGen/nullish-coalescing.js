@@ -76,9 +76,9 @@ function f2(a, b) {
 // CHECK-NEXT:  %7 = BinaryEqualInst (:any) %6: any, null: null
 // CHECK-NEXT:       CondBranchInst %7: any, %BB3, %BB4
 // CHECK-NEXT:%BB1:
-// CHECK-NEXT:       ReturnInst 1: number
+// CHECK-NEXT:       ReturnInst 1: uint31
 // CHECK-NEXT:%BB2:
-// CHECK-NEXT:        ReturnInst 2: number
+// CHECK-NEXT:        ReturnInst 2: uint31
 // CHECK-NEXT:%BB3:
 // CHECK-NEXT:  %11 = LoadFrameInst (:any) %1: environment, [%VS2.b]: any
 // CHECK-NEXT:        CondBranchInst %11: any, %BB1, %BB2

@@ -86,6 +86,6 @@ for (const g: (x: number) => number of rs) print(g(1));
 // IR: [[NESTED:%[0-9]+]] = CheckedTypeCastInst (:function((number, number) => number)) %{{[0-9]+}}: function((number) => number), type(function((number, number) => number))
 // IR-NEXT: StoreFrameInst %{{[0-9]+}}: environment, [[NESTED]]: function((number, number) => number), [%VS{{[0-9]+}}.h]: any
 // IR: [[MEMBER:%[0-9]+]] = CheckedTypeCastInst (:function((number, number) => number)) %{{[0-9]+}}: function((number) => number), type(function((number, number) => number))
-// IR-NEXT: PrStoreInst [[MEMBER]]: function((number, number) => number), %{{[0-9]+}}: classInstance(C), 0: number, "h": string, false: boolean
+// IR-NEXT: PrStoreInst [[MEMBER]]: function((number, number) => number), %{{[0-9]+}}: classInstance(C), 0: uint31, "h": string, false: boolean
 // IR: [[REST:%[0-9]+]] = CheckedTypeCastInst (:function((number) => number)) %{{[0-9]+}}: function((...array(number)) => number), type(function((number) => number))
 // IR-NEXT: StoreFrameInst %{{[0-9]+}}: environment, [[REST]]: function((number) => number), [%VS{{[0-9]+}}.g#1]: any

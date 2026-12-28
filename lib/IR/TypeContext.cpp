@@ -1767,6 +1767,10 @@ Type TypeContext::lookupPrimMask(uint16_t m) {
   return t;
 }
 
+Type TypeContext::widenToNumber(Type t) {
+  return canBeNumber(t) ? unionTy(t, Type::createNumber()) : t;
+}
+
 Type TypeContext::intersectTy(Type a, Type b) {
   if (a.id_ == b.id_)
     return a;
@@ -2071,6 +2075,14 @@ TypeContext::TypeContext() {
     uint32_t id = addUnionEntry(arms, false);
     (void)id;
     assert(id == kObjectOrUndefId);
+  }
+
+  // 26: Int32OrUint32 — Int32 | Uint32.
+  {
+    uint32_t arms[] = {kInt32Id, kUint32Id};
+    uint32_t id = addUnionEntry(arms, false);
+    (void)id;
+    assert(id == kInt32OrUint32Id);
   }
 
   // Pre-populate intern table with well-known unions.

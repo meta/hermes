@@ -206,92 +206,92 @@ print(ordinary, wrap, minInt32, bothHighBits, beyondDoublePrecision, fraction,
 // CHECK-NEXT:        ReturnInst %69: any
 // CHECK-NEXT:function_end
 
-// CHECK:function ordinary(): number
+// CHECK:function ordinary(): uint31
 // CHECK-NEXT:%BB0:
-// CHECK-NEXT:       ReturnInst 12: number
+// CHECK-NEXT:       ReturnInst 12: uint31
 // CHECK-NEXT:function_end
 
-// CHECK:function wrap(): number
+// CHECK:function wrap(): int32
 // CHECK-NEXT:%BB0:
-// CHECK-NEXT:       ReturnInst -2: number
+// CHECK-NEXT:       ReturnInst -2: int32
 // CHECK-NEXT:function_end
 
-// CHECK:function minInt32(): number
+// CHECK:function minInt32(): int32
 // CHECK-NEXT:%BB0:
-// CHECK-NEXT:       ReturnInst -2147483648: number
+// CHECK-NEXT:       ReturnInst -2147483648: int32
 // CHECK-NEXT:function_end
 
-// CHECK:function bothHighBits(): number
+// CHECK:function bothHighBits(): uint31
 // CHECK-NEXT:%BB0:
-// CHECK-NEXT:       ReturnInst 0: number
+// CHECK-NEXT:       ReturnInst 0: uint31
 // CHECK-NEXT:function_end
 
-// CHECK:function beyondDoublePrecision(): number
+// CHECK:function beyondDoublePrecision(): int32
 // CHECK-NEXT:%BB0:
-// CHECK-NEXT:       ReturnInst -67153019: number
+// CHECK-NEXT:       ReturnInst -67153019: int32
 // CHECK-NEXT:function_end
 
-// CHECK:function fraction(): number
+// CHECK:function fraction(): uint31
 // CHECK-NEXT:%BB0:
-// CHECK-NEXT:       ReturnInst 6: number
+// CHECK-NEXT:       ReturnInst 6: uint31
 // CHECK-NEXT:function_end
 
-// CHECK:function outOfRange(): number
+// CHECK:function outOfRange(): uint31
 // CHECK-NEXT:%BB0:
-// CHECK-NEXT:       ReturnInst 375390208: number
+// CHECK-NEXT:       ReturnInst 375390208: uint31
 // CHECK-NEXT:function_end
 
-// CHECK:function notANumber(): number
+// CHECK:function notANumber(): uint31
 // CHECK-NEXT:%BB0:
-// CHECK-NEXT:       ReturnInst 0: number
+// CHECK-NEXT:       ReturnInst 0: uint31
 // CHECK-NEXT:function_end
 
-// CHECK:function infinite(): number
+// CHECK:function infinite(): uint31
 // CHECK-NEXT:%BB0:
-// CHECK-NEXT:       ReturnInst 0: number
+// CHECK-NEXT:       ReturnInst 0: uint31
 // CHECK-NEXT:function_end
 
-// CHECK:function booleans(): number
+// CHECK:function booleans(): uint31
 // CHECK-NEXT:%BB0:
-// CHECK-NEXT:       ReturnInst 7: number
+// CHECK-NEXT:       ReturnInst 7: uint31
 // CHECK-NEXT:function_end
 
-// CHECK:function nullOperand(): number
+// CHECK:function nullOperand(): uint31
 // CHECK-NEXT:%BB0:
-// CHECK-NEXT:       ReturnInst 0: number
+// CHECK-NEXT:       ReturnInst 0: uint31
 // CHECK-NEXT:function_end
 
-// CHECK:function undefinedOperand(): number
+// CHECK:function undefinedOperand(): uint31
 // CHECK-NEXT:%BB0:
-// CHECK-NEXT:       ReturnInst 0: number
+// CHECK-NEXT:       ReturnInst 0: uint31
 // CHECK-NEXT:function_end
 
-// CHECK:function noArgs(): number
+// CHECK:function noArgs(): uint31
 // CHECK-NEXT:%BB0:
-// CHECK-NEXT:       ReturnInst 0: number
+// CHECK-NEXT:       ReturnInst 0: uint31
 // CHECK-NEXT:function_end
 
-// CHECK:function oneArg(): number
+// CHECK:function oneArg(): uint31
 // CHECK-NEXT:%BB0:
-// CHECK-NEXT:       ReturnInst 0: number
+// CHECK-NEXT:       ReturnInst 0: uint31
 // CHECK-NEXT:function_end
 
-// CHECK:function bigintThrows(): number
+// CHECK:function bigintThrows(): int32
 // CHECK-NEXT:%BB0:
-// CHECK-NEXT:  %0 = ImulInst (:number) 1: bigint, 2: bigint
-// CHECK-NEXT:       ReturnInst %0: number
+// CHECK-NEXT:  %0 = ImulInst (:int32) 1: bigint, 2: bigint
+// CHECK-NEXT:       ReturnInst %0: int32
 // CHECK-NEXT:function_end
 
-// CHECK:function strings(): number
+// CHECK:function strings(): int32
 // CHECK-NEXT:%BB0:
-// CHECK-NEXT:  %0 = ImulInst (:number) "5": string, "3": string
-// CHECK-NEXT:       ReturnInst %0: number
+// CHECK-NEXT:  %0 = ImulInst (:int32) "5": string, "3": string
+// CHECK-NEXT:       ReturnInst %0: int32
 // CHECK-NEXT:function_end
 
-// CHECK:function unknown(a: any, b: any): number
+// CHECK:function unknown(a: any, b: any): int32
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = LoadParamInst (:any) %a: any
 // CHECK-NEXT:  %1 = LoadParamInst (:any) %b: any
-// CHECK-NEXT:  %2 = ImulInst (:number) %0: any, %1: any
-// CHECK-NEXT:       ReturnInst %2: number
+// CHECK-NEXT:  %2 = ImulInst (:int32) %0: any, %1: any
+// CHECK-NEXT:       ReturnInst %2: int32
 // CHECK-NEXT:function_end

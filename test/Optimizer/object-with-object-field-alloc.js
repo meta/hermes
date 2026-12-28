@@ -105,9 +105,9 @@ new Foo();
 
 // CHECK:base constructor O(): undefined [typed]
 // CHECK-NEXT:%BB0:
-// CHECK-NEXT:  %0 = LIRLoadConstInst (:number) 7: number
+// CHECK-NEXT:  %0 = LIRLoadConstInst (:uint31) 7: uint31
 // CHECK-NEXT:  %1 = LoadParamInst (:classInstance(O)) %<this>: classInstance(O)
-// CHECK-NEXT:       PrStoreInst %0: number, %1: classInstance(O), 0: number, "i": string, true: boolean
+// CHECK-NEXT:       PrStoreInst %0: uint31, %1: classInstance(O), 0: uint31, "i": string, true: boolean
 // CHECK-NEXT:  %3 = LIRLoadConstInst (:undefined) undefined: undefined
 // CHECK-NEXT:       ReturnInst %3: undefined
 // CHECK-NEXT:function_end
@@ -117,19 +117,19 @@ new Foo();
 // CHECK-NEXT:  %0 = LoadParamInst (:classInstance(Foo)) %<this>: classInstance(Foo)
 // CHECK-NEXT:  %1 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
 // CHECK-NEXT:  %2 = LoadFrameInst (:classInstance()) %1: environment, [%VS0.?O.prototype]: classInstance()
-// CHECK-NEXT:  %3 = LIRAllocTypedObjectFromBufferInst (:object) %2: classInstance(), "i": string, 0: number
+// CHECK-NEXT:  %3 = LIRAllocTypedObjectFromBufferInst (:object) %2: classInstance(), "i": string, 0: uint31
 // CHECK-NEXT:  %4 = UnionNarrowTrustedInst (:classInstance(O)) %3: object
-// CHECK-NEXT:  %5 = LIRLoadConstInst (:number) 7: number
-// CHECK-NEXT:       PrStoreInst %5: number, %4: classInstance(O), 0: number, "i": string, true: boolean
-// CHECK-NEXT:       PrStoreInst %4: classInstance(O), %0: classInstance(Foo), 0: number, "o0": string, false: boolean
-// CHECK-NEXT:  %8 = LIRAllocTypedObjectFromBufferInst (:object) %2: classInstance(), "i": string, 0: number
+// CHECK-NEXT:  %5 = LIRLoadConstInst (:uint31) 7: uint31
+// CHECK-NEXT:       PrStoreInst %5: uint31, %4: classInstance(O), 0: uint31, "i": string, true: boolean
+// CHECK-NEXT:       PrStoreInst %4: classInstance(O), %0: classInstance(Foo), 0: uint31, "o0": string, false: boolean
+// CHECK-NEXT:  %8 = LIRAllocTypedObjectFromBufferInst (:object) %2: classInstance(), "i": string, 0: uint31
 // CHECK-NEXT:  %9 = UnionNarrowTrustedInst (:classInstance(O)) %8: object
-// CHECK-NEXT:        PrStoreInst %5: number, %9: classInstance(O), 0: number, "i": string, true: boolean
-// CHECK-NEXT:        PrStoreInst %9: classInstance(O), %0: classInstance(Foo), 1: number, "o1": string, false: boolean
-// CHECK-NEXT:  %12 = LIRAllocTypedObjectFromBufferInst (:object) %2: classInstance(), "i": string, 0: number
+// CHECK-NEXT:        PrStoreInst %5: uint31, %9: classInstance(O), 0: uint31, "i": string, true: boolean
+// CHECK-NEXT:        PrStoreInst %9: classInstance(O), %0: classInstance(Foo), 1: uint31, "o1": string, false: boolean
+// CHECK-NEXT:  %12 = LIRAllocTypedObjectFromBufferInst (:object) %2: classInstance(), "i": string, 0: uint31
 // CHECK-NEXT:  %13 = UnionNarrowTrustedInst (:classInstance(O)) %12: object
-// CHECK-NEXT:        PrStoreInst %5: number, %13: classInstance(O), 0: number, "i": string, true: boolean
-// CHECK-NEXT:        PrStoreInst %13: classInstance(O), %0: classInstance(Foo), 2: number, "o2": string, false: boolean
+// CHECK-NEXT:        PrStoreInst %5: uint31, %13: classInstance(O), 0: uint31, "i": string, true: boolean
+// CHECK-NEXT:        PrStoreInst %13: classInstance(O), %0: classInstance(Foo), 2: uint31, "o2": string, false: boolean
 // CHECK-NEXT:  %16 = LIRLoadConstInst (:undefined) undefined: undefined
 // CHECK-NEXT:        ReturnInst %16: undefined
 // CHECK-NEXT:function_end

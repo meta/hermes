@@ -775,8 +775,12 @@ class LiteralNumber : public Literal, public llvh::FoldingSetNode {
 
   explicit LiteralNumber(double val)
       : Literal(ValueKind::LiteralNumberKind), value(val) {
+    // The smallest type that contains the value. An integer in [0, 2^31 - 1] is
+    // in both int32 and uint32, so its union with either of them is that type.
     if (isInt32Representible()) {
-      setType(Type::createInt32());
+      setType(value >= 0 ? Type::createUInt31() : Type::createInt32());
+    } else if (isUInt32Representible()) {
+      setType(Type::createUint32());
     } else {
       setType(Type::createNumber());
     }
@@ -1148,7 +1152,10 @@ class Instruction
   bool hasOutput() const;
 
   /// \return whether this instruction is a typed instruction and should not,
-  /// e.g. have its type inferred by TypeInference.
+  /// e.g. have its type inferred by TypeInference. An FModuloInst is not,
+  /// although all other FBinaryMathInsts are: its dividend can turn out to be
+  /// an integer long after the instruction was created, e.g. when it is
+  /// inlined.
   bool isTyped() const;
 
   /// Returns true if any of the operands can have an "empty" or "uninit" type.
@@ -1255,7 +1262,10 @@ class Instruction
   /// (The instruction cannot be a Phi, since that might have loops.)
   llvh::hash_code getSimpleHashCode() const;
 
-  /// Return true if \p RHS is equal to this instruction.
+  /// Return true if \p RHS is equal to this instruction. The types of the two
+  /// can still differ in the numbers they contain, e.g. number and uint31. Both
+  /// types are right for both instructions, so the one that is kept should get
+  /// the intersection (see replaceWithIdentical()).
   bool isIdenticalTo(const Instruction *RHS) const;
 };
 

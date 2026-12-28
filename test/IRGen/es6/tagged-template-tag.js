@@ -84,7 +84,7 @@ class PrivateNames {
 // CHECK-NEXT:%BB1:
 // CHECK-NEXT:  %7 = PhiInst (:any) undefined: undefined, %BB2, %13: any, %BB3
 // CHECK-NEXT:  %8 = PhiInst (:any) undefined: undefined, %BB2, %4: any, %BB3
-// CHECK-NEXT:  %9 = GetTemplateObjectInst (:any) 0: number, true: boolean, "hello": string
+// CHECK-NEXT:  %9 = GetTemplateObjectInst (:any) 0: uint31, true: boolean, "hello": string
 // CHECK-NEXT:  %10 = CallInst (:any) %7: any, empty: any, false: boolean, empty: any, undefined: undefined, %8: any, %9: any
 // CHECK-NEXT:        ReturnInst %10: any
 // CHECK-NEXT:%BB2:
@@ -107,7 +107,7 @@ class PrivateNames {
 // CHECK-NEXT:  %6 = LoadFrameInst (:object) %2: environment, [%VS0.?obj]: object
 // CHECK-NEXT:  %7 = LoadParentNoTrapsInst (:null|object) %6: object
 // CHECK-NEXT:  %8 = LoadPropertyWithReceiverInst (:any) %7: null|object, "func": string, %1: object
-// CHECK-NEXT:  %9 = GetTemplateObjectInst (:any) 1: number, true: boolean, "hello ": string, "": string
+// CHECK-NEXT:  %9 = GetTemplateObjectInst (:any) 1: uint31, true: boolean, "hello ": string, "": string
 // CHECK-NEXT:  %10 = LoadFrameInst (:any) %3: environment, [%VS2.x]: any
 // CHECK-NEXT:  %11 = CallInst (:any) %8: any, empty: any, false: boolean, empty: any, undefined: undefined, %1: object, %9: any, %10: any
 // CHECK-NEXT:        ReturnInst %11: any
@@ -129,7 +129,7 @@ class PrivateNames {
 // CHECK-NEXT:  %9 = LoadFrameInst (:object) %2: environment, [%VS0.?obj]: object
 // CHECK-NEXT:  %10 = LoadParentNoTrapsInst (:null|object) %9: object
 // CHECK-NEXT:  %11 = LoadPropertyWithReceiverInst (:any) %10: null|object, %8: any, %1: object
-// CHECK-NEXT:  %12 = GetTemplateObjectInst (:any) 2: number, true: boolean, "hello ": string, "": string
+// CHECK-NEXT:  %12 = GetTemplateObjectInst (:any) 2: uint31, true: boolean, "hello ": string, "": string
 // CHECK-NEXT:  %13 = LoadFrameInst (:any) %3: environment, [%VS3.y]: any
 // CHECK-NEXT:  %14 = CallInst (:any) %11: any, empty: any, false: boolean, empty: any, undefined: undefined, %1: object, %12: any, %13: any
 // CHECK-NEXT:        ReturnInst %14: any
@@ -188,7 +188,7 @@ class PrivateNames {
 // CHECK-NEXT:  %3 = LoadFrameInst (:privateName) %1: environment, [%VS0.?instance_brand_PrivateNames]: privateName
 // CHECK-NEXT:       PrivateBrandCheckInst %0: any, %3: privateName
 // CHECK-NEXT:  %5 = LoadFrameInst (:object) %1: environment, [%VS0.#func]: object
-// CHECK-NEXT:  %6 = GetTemplateObjectInst (:any) 3: number, true: boolean, "hello": string
+// CHECK-NEXT:  %6 = GetTemplateObjectInst (:any) 3: uint31, true: boolean, "hello": string
 // CHECK-NEXT:  %7 = CallInst (:any) %5: object, empty: any, false: boolean, empty: any, undefined: undefined, %0: any, %6: any
 // CHECK-NEXT:       ReturnInst %7: any
 // CHECK-NEXT:function_end

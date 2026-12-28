@@ -87,7 +87,7 @@ exports.next = next
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = LoadParamInst (:undefined|null|classInstance(Cls)) %ptr: undefined|null|classInstance(Cls)
 // CHECK-NEXT:  %1 = CheckedTypeCastInst (:classInstance(Cls)) %0: undefined|null|classInstance(Cls), type(classInstance(Cls))
-// CHECK-NEXT:  %2 = PrLoadInst (:undefined|null|classInstance(Cls)) %1: classInstance(Cls), 0: number, "next": string
+// CHECK-NEXT:  %2 = PrLoadInst (:undefined|null|classInstance(Cls)) %1: classInstance(Cls), 0: uint31, "next": string
 // CHECK-NEXT:  %3 = CheckedTypeCastInst (:classInstance(Cls)) %2: undefined|null|classInstance(Cls), type(classInstance(Cls))
 // CHECK-NEXT:       ReturnInst %3: classInstance(Cls)
 // CHECK-NEXT:function_end

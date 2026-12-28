@@ -68,9 +68,9 @@ new C(1, 2);
 // CHECK-NEXT:  %17 = LoadFrameInst (:any) %1: environment, [%VS1.C]: any
 // CHECK-NEXT:  %18 = CheckedTypeCastInst (:classConstructor(C)) %17: any, type(classConstructor(C))
 // CHECK-NEXT:  %19 = LoadFrameInst (:classInstance()) %1: environment, [%VS1.?C.prototype]: classInstance()
-// CHECK-NEXT:  %20 = AllocTypedObjectInst (:object) %19: classInstance(), private "#x": any, 0: number, "y": string, 0: number
+// CHECK-NEXT:  %20 = AllocTypedObjectInst (:object) %19: classInstance(), private "#x": any, 0: uint31, "y": string, 0: uint31
 // CHECK-NEXT:  %21 = UnionNarrowTrustedInst (:classInstance(C)) %20: object
-// CHECK-NEXT:  %22 = CallInst (:any) %18: classConstructor(C), %C(): functionCode((this: classInstance(C), any=, any=) => undefined), true: boolean, empty: any, %18: classConstructor(C), %21: classInstance(C), 1: number, 2: number
+// CHECK-NEXT:  %22 = CallInst (:any) %18: classConstructor(C), %C(): functionCode((this: classInstance(C), any=, any=) => undefined), true: boolean, empty: any, %18: classConstructor(C), %21: classInstance(C), 1: uint31, 2: uint31
 // CHECK-NEXT:        ReturnInst undefined: undefined
 // CHECK-NEXT:function_end
 
@@ -81,7 +81,7 @@ new C(1, 2);
 // CHECK-NEXT:  %0 = LoadParamInst (:classInstance(C)) %<this>: classInstance(C)
 // CHECK-NEXT:  %1 = GetParentScopeInst (:environment) %VS1: any, %parentScope: environment
 // CHECK-NEXT:  %2 = CreateScopeInst (:environment) %VS2: any, %1: environment
-// CHECK-NEXT:  %3 = PrLoadInst (:number) %0: classInstance(C), 0: number, private "#x": any
+// CHECK-NEXT:  %3 = PrLoadInst (:number) %0: classInstance(C), 0: uint31, private "#x": any
 // CHECK-NEXT:       ReturnInst %3: number
 // CHECK-NEXT:function_end
 
@@ -92,7 +92,7 @@ new C(1, 2);
 // CHECK-NEXT:  %0 = LoadParamInst (:classInstance(C)) %<this>: classInstance(C)
 // CHECK-NEXT:  %1 = GetParentScopeInst (:environment) %VS1: any, %parentScope: environment
 // CHECK-NEXT:  %2 = CreateScopeInst (:environment) %VS3: any, %1: environment
-// CHECK-NEXT:       PrStoreInst 1: number, %0: classInstance(C), 0: number, private "#x": any, true: boolean
+// CHECK-NEXT:       PrStoreInst 1: uint31, %0: classInstance(C), 0: uint31, private "#x": any, true: boolean
 // CHECK-NEXT:       ReturnInst undefined: undefined
 // CHECK-NEXT:function_end
 
@@ -111,10 +111,10 @@ new C(1, 2);
 // CHECK-NEXT:  %8 = CallInst (:undefined) %7: object, %<instance_members_initializer:C>(): functionCode((this: classInstance(C)) => undefined), true: boolean, empty: any, undefined: undefined, %0: classInstance(C)
 // CHECK-NEXT:  %9 = LoadFrameInst (:any) %2: environment, [%VS4.x]: any
 // CHECK-NEXT:  %10 = CheckedTypeCastInst (:number) %9: any, type(number)
-// CHECK-NEXT:        PrStoreInst %10: number, %0: classInstance(C), 0: number, private "#x": any, true: boolean
+// CHECK-NEXT:        PrStoreInst %10: number, %0: classInstance(C), 0: uint31, private "#x": any, true: boolean
 // CHECK-NEXT:  %12 = LoadFrameInst (:any) %2: environment, [%VS4.y]: any
 // CHECK-NEXT:  %13 = CheckedTypeCastInst (:number) %12: any, type(number)
-// CHECK-NEXT:        PrStoreInst %13: number, %0: classInstance(C), 1: number, "y": string, true: boolean
+// CHECK-NEXT:        PrStoreInst %13: number, %0: classInstance(C), 1: uint31, "y": string, true: boolean
 // CHECK-NEXT:        ReturnInst undefined: undefined
 // CHECK-NEXT:function_end
 

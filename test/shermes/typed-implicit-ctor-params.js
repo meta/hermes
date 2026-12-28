@@ -108,7 +108,7 @@ print(new Opt().v, new Opt(5).v);
 
 // OPT-LABEL: function global(): undefined
 // OPT: CallInst (:undefined) {{.*}}, %Opt(): functionCode((this: classInstance(Opt), number=) => undefined), {{.*}}: classInstance(Opt){{$}}
-// OPT: CallInst (:undefined) {{.*}}, %Opt(): functionCode((this: classInstance(Opt), number=) => undefined), {{.*}}: classInstance(Opt), 5: number{{$}}
+// OPT: CallInst (:undefined) {{.*}}, %Opt(): functionCode((this: classInstance(Opt), number=) => undefined), {{.*}}: classInstance(Opt), 5: uint31{{$}}
 // OPT-LABEL: derived constructor Opt(x: undefined|number)
 // OPT-NEXT: %BB0:
 // OPT: [[X:%[0-9]+]] = LoadParamInst (:undefined|number) %x: undefined|number

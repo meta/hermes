@@ -16,6 +16,6 @@ return function foo(a: number[]): number {
 // CHECK:function foo(a: array(number)): number [typed]
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = LoadParamInst (:array(number)) %a: array(number)
-// CHECK-NEXT:  %1 = FastArrayLoadInst (:number) %0: array(number), 0: number
+// CHECK-NEXT:  %1 = FastArrayLoadInst (:number) %0: array(number), 0: uint31
 // CHECK-NEXT:       ReturnInst %1: number
 // CHECK-NEXT:function_end

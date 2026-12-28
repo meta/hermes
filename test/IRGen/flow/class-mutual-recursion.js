@@ -52,7 +52,7 @@ function getA(b: B): A | null {
 // CHECK-NEXT:       StoreFrameInst %1: environment, %2: classInstance(A), [%VS1.a]: any
 // CHECK-NEXT:  %4 = LoadFrameInst (:any) %1: environment, [%VS1.a]: any
 // CHECK-NEXT:  %5 = CheckedTypeCastInst (:classInstance(A)) %4: any, type(classInstance(A))
-// CHECK-NEXT:  %6 = PrLoadInst (:null|classInstance(B)) %5: classInstance(A), 0: number, "b": string
+// CHECK-NEXT:  %6 = PrLoadInst (:null|classInstance(B)) %5: classInstance(A), 0: uint31, "b": string
 // CHECK-NEXT:       ReturnInst %6: null|classInstance(B)
 // CHECK-NEXT:function_end
 
@@ -66,6 +66,6 @@ function getA(b: B): A | null {
 // CHECK-NEXT:       StoreFrameInst %1: environment, %2: classInstance(B), [%VS2.b]: any
 // CHECK-NEXT:  %4 = LoadFrameInst (:any) %1: environment, [%VS2.b]: any
 // CHECK-NEXT:  %5 = CheckedTypeCastInst (:classInstance(B)) %4: any, type(classInstance(B))
-// CHECK-NEXT:  %6 = PrLoadInst (:null|classInstance(A)) %5: classInstance(B), 0: number, "a": string
+// CHECK-NEXT:  %6 = PrLoadInst (:null|classInstance(A)) %5: classInstance(B), 0: uint31, "a": string
 // CHECK-NEXT:       ReturnInst %6: null|classInstance(A)
 // CHECK-NEXT:function_end

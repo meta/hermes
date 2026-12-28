@@ -73,35 +73,35 @@ function accessorObjectLiteral(func) {
 
 // IRGEN:function emitAllocObjectLiteral(func: any): object
 // IRGEN-NEXT:%BB0:
-// IRGEN-NEXT:  %0 = LIRAllocObjectFromBufferInst (:object) empty: any, "a": string, 1: number, "b": string, 2: number, "c": string, 3: number, "d": string, 4: number, 5: number, 5: number, 6: number, 6: number
+// IRGEN-NEXT:  %0 = LIRAllocObjectFromBufferInst (:object) empty: any, "a": string, 1: uint31, "b": string, 2: uint31, "c": string, 3: uint31, "d": string, 4: uint31, 5: uint31, 5: uint31, 6: uint31, 6: uint31
 // IRGEN-NEXT:       ReturnInst %0: object
 // IRGEN-NEXT:function_end
 
 // IRGEN:function nestedAllocObjectLiteral(func: any): object
 // IRGEN-NEXT:%BB0:
-// IRGEN-NEXT:  %0 = LIRAllocObjectFromBufferInst (:object) empty: any, "a": string, 10: number, "b": string, null: null, "c": string, "hello": string, "d": string, null: null
-// IRGEN-NEXT:  %1 = LIRAllocObjectFromBufferInst (:object) empty: any, 1: number, 100: number, 2: number, 200: number
-// IRGEN-NEXT:       PrStoreInst %1: object, %0: object, 1: number, "b": string, false: boolean
+// IRGEN-NEXT:  %0 = LIRAllocObjectFromBufferInst (:object) empty: any, "a": string, 10: uint31, "b": string, null: null, "c": string, "hello": string, "d": string, null: null
+// IRGEN-NEXT:  %1 = LIRAllocObjectFromBufferInst (:object) empty: any, 1: uint31, 100: uint31, 2: uint31, 200: uint31
+// IRGEN-NEXT:       PrStoreInst %1: object, %0: object, 1: uint31, "b": string, false: boolean
 // IRGEN-NEXT:       ReturnInst %0: object
 // IRGEN-NEXT:function_end
 
 // IRGEN:function numericPlaceholder(func: any): object
 // IRGEN-NEXT:%BB0:
-// IRGEN-NEXT:  %0 = LIRAllocObjectFromBufferInst (:object) empty: any, "a": string, 10: number, 42: number, null: null, "c": string, "hello": string, "d": string, null: null
-// IRGEN-NEXT:  %1 = LIRAllocObjectFromBufferInst (:object) empty: any, 1: number, 100: number, 2: number, 200: number
-// IRGEN-NEXT:       DefineOwnPropertyInst %1: object, %0: object, 42: number, true: boolean
+// IRGEN-NEXT:  %0 = LIRAllocObjectFromBufferInst (:object) empty: any, "a": string, 10: uint31, 42: uint31, null: null, "c": string, "hello": string, "d": string, null: null
+// IRGEN-NEXT:  %1 = LIRAllocObjectFromBufferInst (:object) empty: any, 1: uint31, 100: uint31, 2: uint31, 200: uint31
+// IRGEN-NEXT:       DefineOwnPropertyInst %1: object, %0: object, 42: uint31, true: boolean
 // IRGEN-NEXT:       ReturnInst %0: object
 // IRGEN-NEXT:function_end
 
 // IRGEN:function estimateBestNumElement(func: any): object
 // IRGEN-NEXT:%BB0:
-// IRGEN-NEXT:  %0 = LIRAllocObjectFromBufferInst (:object) empty: any, "a": string, 1: number, "b": string, 1: number, "c": string, 1: number, "d": string, 1: number, "e": string, 1: number, "f": string, undefined: undefined, "g": string, undefined: undefined, "h": string, 1: number, "i": string, 1: number, "j": string, 1: number, "k": string, 1: number, "l": string, undefined: undefined, "m": string, undefined: undefined, "n": string, undefined: undefined, 1: number, 42: number, 2: number, 42: number
+// IRGEN-NEXT:  %0 = LIRAllocObjectFromBufferInst (:object) empty: any, "a": string, 1: uint31, "b": string, 1: uint31, "c": string, 1: uint31, "d": string, 1: uint31, "e": string, 1: uint31, "f": string, undefined: undefined, "g": string, undefined: undefined, "h": string, 1: uint31, "i": string, 1: uint31, "j": string, 1: uint31, "k": string, 1: uint31, "l": string, undefined: undefined, "m": string, undefined: undefined, "n": string, undefined: undefined, 1: uint31, 42: uint31, 2: uint31, 42: uint31
 // IRGEN-NEXT:       ReturnInst %0: object
 // IRGEN-NEXT:function_end
 
 // IRGEN:function accessorObjectLiteral(func: any): object
 // IRGEN-NEXT:%BB0:
-// IRGEN-NEXT:  %0 = LIRAllocObjectFromBufferInst (:object) empty: any, "a": string, 10: number, "b": string, "test-str": string
+// IRGEN-NEXT:  %0 = LIRAllocObjectFromBufferInst (:object) empty: any, "a": string, 10: uint31, "b": string, "test-str": string
 // IRGEN-NEXT:  %1 = LIRLoadConstInst (:string) "c": string
 // IRGEN-NEXT:  %2 = LIRLoadConstInst (:undefined) undefined: undefined
 // IRGEN-NEXT:  %3 = CreateFunctionInst (:untypedFunction) %2: undefined, empty: any, %"get c"(): functionCode(untyped)
@@ -111,8 +111,8 @@ function accessorObjectLiteral(func) {
 // IRGEN-NEXT:       ReturnInst %0: object
 // IRGEN-NEXT:function_end
 
-// IRGEN:method "get c"(): number
+// IRGEN:method "get c"(): uint31
 // IRGEN-NEXT:%BB0:
-// IRGEN-NEXT:  %0 = LIRLoadConstInst (:number) 42: number
-// IRGEN-NEXT:       ReturnInst %0: number
+// IRGEN-NEXT:  %0 = LIRLoadConstInst (:uint31) 42: uint31
+// IRGEN-NEXT:       ReturnInst %0: uint31
 // IRGEN-NEXT:function_end

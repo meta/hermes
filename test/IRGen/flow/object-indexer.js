@@ -38,7 +38,7 @@ return function main() {
 // CHECK-NEXT:       StoreFrameInst %1: environment, undefined: undefined, [%VS1.r]: any
 // CHECK-NEXT:       StoreFrameInst %1: environment, undefined: undefined, [%VS1.dn]: any
 // CHECK-NEXT:  %7 = AllocObjectLiteralInst (:object) empty: any
-// CHECK-NEXT:       DefineOwnPropertyInst 1: number, %7: object, "a": string, true: boolean
+// CHECK-NEXT:       DefineOwnPropertyInst 1: uint31, %7: object, "a": string, true: boolean
 // CHECK-NEXT:       StoreFrameInst %1: environment, %7: object, [%VS1.d]: any
 // CHECK-NEXT:  %10 = LoadFrameInst (:any) %1: environment, [%VS1.d]: any
 // CHECK-NEXT:  %11 = CheckedTypeCastInst (:object) %10: any, type(object)
@@ -47,7 +47,7 @@ return function main() {
 // CHECK-NEXT:        StoreFrameInst %1: environment, %13: number, [%VS1.n]: any
 // CHECK-NEXT:  %15 = LoadFrameInst (:any) %1: environment, [%VS1.d]: any
 // CHECK-NEXT:  %16 = CheckedTypeCastInst (:object) %15: any, type(object)
-// CHECK-NEXT:        StorePropertyStrictInst 3: number, %16: object, "y": string
+// CHECK-NEXT:        StorePropertyStrictInst 3: uint31, %16: object, "y": string
 // CHECK-NEXT:  %18 = AllocTypedObjectInst (:object) empty: any
 // CHECK-NEXT:  %19 = UnionNarrowTrustedInst (:exactObject()) %18: object
 // CHECK-NEXT:        StoreFrameInst %1: environment, %19: exactObject(), [%VS1.f]: any
@@ -64,6 +64,6 @@ return function main() {
 // CHECK-NEXT:        StoreFrameInst %1: environment, %30: number, [%VS1.dn]: any
 // CHECK-NEXT:  %32 = LoadFrameInst (:any) %1: environment, [%VS1.d]: any
 // CHECK-NEXT:  %33 = CheckedTypeCastInst (:object) %32: any, type(object)
-// CHECK-NEXT:        StorePropertyStrictInst 4: number, %33: object, "y": string
+// CHECK-NEXT:        StorePropertyStrictInst 4: uint31, %33: object, "y": string
 // CHECK-NEXT:        ReturnInst undefined: undefined
 // CHECK-NEXT:function_end

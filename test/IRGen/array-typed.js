@@ -72,7 +72,7 @@ return foo;
 // CHECK-NEXT:       ReturnInst undefined: undefined
 // CHECK-NEXT:function_end
 
-// CHECK:function "length 3#"(): number [allCallsitesKnownInStrictMode,typed,unreachable]
+// CHECK:function "length 3#"(): uint32 [allCallsitesKnownInStrictMode,typed,unreachable]
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:       UnreachableInst
 // CHECK-NEXT:function_end
@@ -101,23 +101,23 @@ return foo;
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
 // CHECK-NEXT:  %1 = LoadParamInst (:array(number)) %x: array(number)
 // CHECK-NEXT:  %2 = LoadParamInst (:any) %sink: any
-// CHECK-NEXT:  %3 = FastArrayLoadInst (:number) %1: array(number), 0: number
+// CHECK-NEXT:  %3 = FastArrayLoadInst (:number) %1: array(number), 0: uint31
 // CHECK-NEXT:  %4 = CallInst (:any) %2: any, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, %3: number
 // CHECK-NEXT:       FastArrayPushInst 3.14: number, %1: array(number)
-// CHECK-NEXT:  %6 = FastArrayLengthInst (:number) %1: array(number)
-// CHECK-NEXT:  %7 = CallInst (:any) %2: any, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, %6: number
-// CHECK-NEXT:       FastArrayStoreInst 42: number, %1: array(number), 3: number
+// CHECK-NEXT:  %6 = FastArrayLengthInst (:uint32) %1: array(number)
+// CHECK-NEXT:  %7 = CallInst (:any) %2: any, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, %6: uint32
+// CHECK-NEXT:       FastArrayStoreInst 42: uint31, %1: array(number), 3: uint31
 // CHECK-NEXT:  %9 = LoadFrameInst (:empty|function((this: array(number)) => number)) %0: environment, [%VS0.length]: empty|function((this: array(number)) => number)
 // CHECK-NEXT:  %10 = ThrowIfInst (:function((this: array(number)) => number)) %9: empty|function((this: array(number)) => number), type(empty)
-// CHECK-NEXT:  %11 = FastArrayLengthInst (:number) %1: array(number)
-// CHECK-NEXT:  %12 = FLessThanInst (:boolean) 0: number, %11: number
+// CHECK-NEXT:  %11 = FastArrayLengthInst (:uint32) %1: array(number)
+// CHECK-NEXT:  %12 = FLessThanInst (:boolean) 0: uint31, %11: uint32
 // CHECK-NEXT:        CondBranchInst %12: boolean, %BB1, %BB2
 // CHECK-NEXT:%BB1:
-// CHECK-NEXT:  %14 = PhiInst (:number) 0: number, %BB0, %17: number, %BB1
+// CHECK-NEXT:  %14 = PhiInst (:number) 0: uint31, %BB0, %17: number, %BB1
 // CHECK-NEXT:  %15 = FastArrayLoadInst (:number) %1: array(number), %14: number
 // CHECK-NEXT:  %16 = CallInst (:any) %2: any, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, %15: number
-// CHECK-NEXT:  %17 = FAddInst (:number) %14: number, 1: number
-// CHECK-NEXT:  %18 = FLessThanInst (:boolean) %17: number, %11: number
+// CHECK-NEXT:  %17 = FAddInst (:number) %14: number, 1: uint31
+// CHECK-NEXT:  %18 = FLessThanInst (:boolean) %17: number, %11: uint32
 // CHECK-NEXT:        CondBranchInst %18: boolean, %BB1, %BB2
 // CHECK-NEXT:%BB2:
 // CHECK-NEXT:        ReturnInst undefined: undefined

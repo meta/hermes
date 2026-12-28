@@ -41,10 +41,10 @@ function main() {
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = CreateScopeInst (:environment) %VS0: any, empty: any
 // CHECK-NEXT:  %1 = CreateFunctionInst (:untypedFunction) %0: environment, %VS0: any, %foo(): functionCode(untyped)
-// CHECK-NEXT:       StoreFrameInst %0: environment, 0: number, [%VS0.i]: number
+// CHECK-NEXT:       StoreFrameInst %0: environment, 0: uint31, [%VS0.i]: number
 // CHECK-NEXT:  %3 = CreateFunctionInst (:untypedFunction) %0: environment, %VS0: any, %x(): functionCode(untyped)
 // CHECK-NEXT:       StoreFrameInst %0: environment, %3: untypedFunction, [%VS0.x]: untypedFunction
-// CHECK-NEXT:  %5 = CallInst (:untypedFunction) %1: untypedFunction, %foo(): functionCode(untyped), true: boolean, %0: environment, undefined: undefined, 0: number
+// CHECK-NEXT:  %5 = CallInst (:untypedFunction) %1: untypedFunction, %foo(): functionCode(untyped), true: boolean, %0: environment, undefined: undefined, 0: uint31
 // CHECK-NEXT:       ReturnInst undefined: undefined
 // CHECK-NEXT:function_end
 
@@ -64,7 +64,7 @@ function main() {
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
 // CHECK-NEXT:  %1 = LoadFrameInst (:number) %0: environment, [%VS0.i]: number
-// CHECK-NEXT:  %2 = FAddInst (:number) %1: number, 1: number
+// CHECK-NEXT:  %2 = FAddInst (:number) %1: number, 1: uint31
 // CHECK-NEXT:       StoreFrameInst %0: environment, %2: number, [%VS0.i]: number
 // CHECK-NEXT:       ReturnInst %2: number
 // CHECK-NEXT:function_end
@@ -74,6 +74,6 @@ function main() {
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS1: any, %parentScope: environment
 // CHECK-NEXT:  %1 = LoadFrameInst (:untypedFunction) %0: environment, [%VS1.y]: untypedFunction
 // CHECK-NEXT:  %2 = ResolveScopeInst (:environment) %VS0: any, %VS1: any, %0: environment
-// CHECK-NEXT:  %3 = CallInst (:number) %1: untypedFunction, %x(): functionCode(untyped), true: boolean, %2: environment, undefined: undefined, 0: number
+// CHECK-NEXT:  %3 = CallInst (:number) %1: untypedFunction, %x(): functionCode(untyped), true: boolean, %2: environment, undefined: undefined, 0: uint31
 // CHECK-NEXT:       ReturnInst undefined: undefined
 // CHECK-NEXT:function_end

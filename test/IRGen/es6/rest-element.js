@@ -66,9 +66,9 @@ function f4(t) {
 // CHECK-NEXT:        StoreStackInst %9: any, %6: any
 // CHECK-NEXT:  %11 = AllocStackInst (:any) $?anon_2_iterValue: any
 // CHECK-NEXT:  %12 = AllocStackInst (:any) $?anon_3_exc: any
-// CHECK-NEXT:  %13 = AllocArrayInst (:object) 0: number
+// CHECK-NEXT:  %13 = AllocArrayInst (:object) 0: uint31
 // CHECK-NEXT:  %14 = AllocStackInst (:number) $?anon_4_n: any
-// CHECK-NEXT:        StoreStackInst 0: number, %14: number
+// CHECK-NEXT:        StoreStackInst 0: uint31, %14: number
 // CHECK-NEXT:        BranchInst %BB2
 // CHECK-NEXT:%BB1:
 // CHECK-NEXT:  %17 = LoadStackInst (:any) %6: any
@@ -93,7 +93,7 @@ function f4(t) {
 // CHECK-NEXT:        StoreStackInst %31: any, %12: any
 // CHECK-NEXT:        BranchInst %BB1
 // CHECK-NEXT:%BB6:
-// CHECK-NEXT:  %34 = BinaryAddInst (:number) %27: number, 1: number
+// CHECK-NEXT:  %34 = BinaryAddInst (:number) %27: number, 1: uint31
 // CHECK-NEXT:        StoreStackInst %34: number, %14: number
 // CHECK-NEXT:        BranchInst %BB2
 // CHECK-NEXT:%BB7:
@@ -144,9 +144,9 @@ function f4(t) {
 // CHECK-NEXT:        StoreStackInst %28: any, %13: any
 // CHECK-NEXT:        BranchInst %BB1
 // CHECK-NEXT:%BB6:
-// CHECK-NEXT:  %31 = AllocArrayInst (:object) 0: number
+// CHECK-NEXT:  %31 = AllocArrayInst (:object) 0: uint31
 // CHECK-NEXT:  %32 = AllocStackInst (:number) $?anon_4_n: any
-// CHECK-NEXT:        StoreStackInst 0: number, %32: number
+// CHECK-NEXT:        StoreStackInst 0: uint31, %32: number
 // CHECK-NEXT:        BranchInst %BB2
 // CHECK-NEXT:%BB7:
 // CHECK-NEXT:        TryEndInst %BB5, %BB8
@@ -157,7 +157,7 @@ function f4(t) {
 // CHECK-NEXT:        StoreStackInst %37: any, %13: any
 // CHECK-NEXT:        BranchInst %BB1
 // CHECK-NEXT:%BB10:
-// CHECK-NEXT:  %40 = BinaryAddInst (:number) %25: number, 1: number
+// CHECK-NEXT:  %40 = BinaryAddInst (:number) %25: number, 1: uint31
 // CHECK-NEXT:        StoreStackInst %40: number, %32: number
 // CHECK-NEXT:        BranchInst %BB2
 // CHECK-NEXT:%BB11:
@@ -226,9 +226,9 @@ function f4(t) {
 // CHECK-NEXT:        StoreStackInst %19: any, %16: any
 // CHECK-NEXT:  %21 = AllocStackInst (:any) $?anon_7_iterValue: any
 // CHECK-NEXT:  %22 = AllocStackInst (:any) $?anon_8_exc: any
-// CHECK-NEXT:  %23 = AllocArrayInst (:object) 0: number
+// CHECK-NEXT:  %23 = AllocArrayInst (:object) 0: uint31
 // CHECK-NEXT:  %24 = AllocStackInst (:number) $?anon_9_n: any
-// CHECK-NEXT:        StoreStackInst 0: number, %24: number
+// CHECK-NEXT:        StoreStackInst 0: uint31, %24: number
 // CHECK-NEXT:        BranchInst %BB5
 // CHECK-NEXT:%BB4:
 // CHECK-NEXT:  %27 = LoadStackInst (:any) %16: any
@@ -253,7 +253,7 @@ function f4(t) {
 // CHECK-NEXT:        StoreStackInst %41: any, %22: any
 // CHECK-NEXT:        BranchInst %BB4
 // CHECK-NEXT:%BB9:
-// CHECK-NEXT:  %44 = BinaryAddInst (:number) %37: number, 1: number
+// CHECK-NEXT:  %44 = BinaryAddInst (:number) %37: number, 1: uint31
 // CHECK-NEXT:        StoreStackInst %44: number, %24: number
 // CHECK-NEXT:        BranchInst %BB5
 // CHECK-NEXT:%BB10:
@@ -309,9 +309,9 @@ function f4(t) {
 // CHECK-NEXT:        StoreStackInst %33: any, %13: any
 // CHECK-NEXT:        BranchInst %BB1
 // CHECK-NEXT:%BB6:
-// CHECK-NEXT:  %36 = AllocArrayInst (:object) 0: number
+// CHECK-NEXT:  %36 = AllocArrayInst (:object) 0: uint31
 // CHECK-NEXT:  %37 = AllocStackInst (:number) $?anon_4_n: any
-// CHECK-NEXT:        StoreStackInst 0: number, %37: number
+// CHECK-NEXT:        StoreStackInst 0: uint31, %37: number
 // CHECK-NEXT:        BranchInst %BB2
 // CHECK-NEXT:%BB7:
 // CHECK-NEXT:        TryEndInst %BB5, %BB8
@@ -322,7 +322,7 @@ function f4(t) {
 // CHECK-NEXT:        StoreStackInst %42: any, %13: any
 // CHECK-NEXT:        BranchInst %BB1
 // CHECK-NEXT:%BB10:
-// CHECK-NEXT:  %45 = BinaryAddInst (:number) %30: number, 1: number
+// CHECK-NEXT:  %45 = BinaryAddInst (:number) %30: number, 1: uint31
 // CHECK-NEXT:        StoreStackInst %45: number, %37: number
 // CHECK-NEXT:        BranchInst %BB2
 // CHECK-NEXT:%BB11:
@@ -376,7 +376,7 @@ function f4(t) {
 // CHECK-NEXT:        TryEndInst %BB13, %BB25
 // CHECK-NEXT:%BB23:
 // CHECK-NEXT:  %85 = LoadStackInst (:any) %60: any
-// CHECK-NEXT:        StorePropertyLooseInst %85: any, %75: any, 0: number
+// CHECK-NEXT:        StorePropertyLooseInst %85: any, %75: any, 0: uint31
 // CHECK-NEXT:        TryEndInst %BB21, %BB24
 // CHECK-NEXT:%BB24:
 // CHECK-NEXT:        BranchInst %BB22

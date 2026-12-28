@@ -62,15 +62,15 @@ function foo4(a) {
 // CHECK-NEXT:        ReturnInst undefined: undefined
 // CHECK-NEXT:function_end
 
-// CHECK:function foo1(a: any): number
+// CHECK:function foo1(a: any): uint31
 // CHECK-NEXT:%BB0:
-// CHECK-NEXT:       ReturnInst 100: number
+// CHECK-NEXT:       ReturnInst 100: uint31
 // CHECK-NEXT:function_end
 
 // CHECK:function foo2(a: any): string|number
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = LoadParamInst (:any) %a: any
-// CHECK-NEXT:  %1 = BinaryAddInst (:string|number) %0: any, 10: number
+// CHECK-NEXT:  %1 = BinaryAddInst (:string|number) %0: any, 10: uint31
 // CHECK-NEXT:       ReturnInst %1: string|number
 // CHECK-NEXT:function_end
 
@@ -79,7 +79,7 @@ function foo4(a) {
 // CHECK-NEXT:  %0 = LoadParamInst (:any) %a: any
 // CHECK-NEXT:       CondBranchInst %0: any, %BB2, %BB1
 // CHECK-NEXT:%BB1:
-// CHECK-NEXT:  %2 = PhiInst (:any) %0: any, %BB2, 10: number, %BB0
+// CHECK-NEXT:  %2 = PhiInst (:any) %0: any, %BB2, 10: uint31, %BB0
 // CHECK-NEXT:       ReturnInst %2: any
 // CHECK-NEXT:%BB2:
 // CHECK-NEXT:       BranchInst %BB1
@@ -88,13 +88,13 @@ function foo4(a) {
 // CHECK:function foo4(a: any): any
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = LoadParamInst (:any) %a: any
-// CHECK-NEXT:  %1 = BinaryLessThanInst (:boolean) %0: any, 0: number
+// CHECK-NEXT:  %1 = BinaryLessThanInst (:boolean) %0: any, 0: uint31
 // CHECK-NEXT:       CondBranchInst %1: boolean, %BB1, %BB2
 // CHECK-NEXT:%BB1:
-// CHECK-NEXT:  %3 = PhiInst (:any) 10: number, %BB3, %0: any, %BB2, -1: number, %BB0
+// CHECK-NEXT:  %3 = PhiInst (:any) 10: uint31, %BB3, %0: any, %BB2, -1: int32, %BB0
 // CHECK-NEXT:       ReturnInst %3: any
 // CHECK-NEXT:%BB2:
-// CHECK-NEXT:  %5 = BinaryEqualInst (:boolean) %0: any, 0: number
+// CHECK-NEXT:  %5 = BinaryEqualInst (:boolean) %0: any, 0: uint31
 // CHECK-NEXT:       CondBranchInst %5: boolean, %BB3, %BB1
 // CHECK-NEXT:%BB3:
 // CHECK-NEXT:       BranchInst %BB1

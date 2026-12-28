@@ -120,7 +120,7 @@ function helloWorld() {
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
 // CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS2: any, %0: environment
 // CHECK-NEXT:  %2 = LoadPropertyInst (:any) globalObject: object, "dummy": string
-// CHECK-NEXT:  %3 = GetTemplateObjectInst (:any) 0: number, true: boolean, "": string
+// CHECK-NEXT:  %3 = GetTemplateObjectInst (:any) 0: uint31, true: boolean, "": string
 // CHECK-NEXT:  %4 = CallInst (:any) %2: any, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, %3: any
 // CHECK-NEXT:       ReturnInst %4: any
 // CHECK-NEXT:function_end
@@ -132,7 +132,7 @@ function helloWorld() {
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
 // CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS3: any, %0: environment
 // CHECK-NEXT:  %2 = LoadPropertyInst (:any) globalObject: object, "dummy": string
-// CHECK-NEXT:  %3 = GetTemplateObjectInst (:any) 1: number, true: boolean, "hello": string
+// CHECK-NEXT:  %3 = GetTemplateObjectInst (:any) 1: uint31, true: boolean, "hello": string
 // CHECK-NEXT:  %4 = CallInst (:any) %2: any, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, %3: any
 // CHECK-NEXT:       ReturnInst %4: any
 // CHECK-NEXT:function_end
@@ -144,8 +144,8 @@ function helloWorld() {
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
 // CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS4: any, %0: environment
 // CHECK-NEXT:  %2 = LoadPropertyInst (:any) globalObject: object, "dummy": string
-// CHECK-NEXT:  %3 = GetTemplateObjectInst (:any) 2: number, true: boolean, "": string, "": string
-// CHECK-NEXT:  %4 = CallInst (:any) %2: any, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, %3: any, 666: number
+// CHECK-NEXT:  %3 = GetTemplateObjectInst (:any) 2: uint31, true: boolean, "": string, "": string
+// CHECK-NEXT:  %4 = CallInst (:any) %2: any, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, %3: any, 666: uint31
 // CHECK-NEXT:       ReturnInst %4: any
 // CHECK-NEXT:function_end
 
@@ -158,9 +158,9 @@ function helloWorld() {
 // CHECK-NEXT:  %2 = LoadParamInst (:any) %x: any
 // CHECK-NEXT:       StoreFrameInst %1: environment, %2: any, [%VS5.x]: any
 // CHECK-NEXT:  %4 = LoadPropertyInst (:any) globalObject: object, "dummy": string
-// CHECK-NEXT:  %5 = GetTemplateObjectInst (:any) 3: number, true: boolean, "hello world": string, "!!!": string
+// CHECK-NEXT:  %5 = GetTemplateObjectInst (:any) 3: uint31, true: boolean, "hello world": string, "!!!": string
 // CHECK-NEXT:  %6 = LoadFrameInst (:any) %1: environment, [%VS5.x]: any
-// CHECK-NEXT:  %7 = BinaryAddInst (:any) 1: number, %6: any
+// CHECK-NEXT:  %7 = BinaryAddInst (:any) 1: uint31, %6: any
 // CHECK-NEXT:  %8 = CallInst (:any) %4: any, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, %5: any, %7: any
 // CHECK-NEXT:       ReturnInst %8: any
 // CHECK-NEXT:function_end
@@ -174,9 +174,9 @@ function helloWorld() {
 // CHECK-NEXT:  %2 = LoadParamInst (:any) %x: any
 // CHECK-NEXT:       StoreFrameInst %1: environment, %2: any, [%VS6.x]: any
 // CHECK-NEXT:  %4 = LoadPropertyInst (:any) globalObject: object, "dummy": string
-// CHECK-NEXT:  %5 = GetTemplateObjectInst (:any) 4: number, false: boolean, "hello\\\\nworld": string, "!!!": string, "hello\\nworld": string, "!!!": string
+// CHECK-NEXT:  %5 = GetTemplateObjectInst (:any) 4: uint31, false: boolean, "hello\\\\nworld": string, "!!!": string, "hello\\nworld": string, "!!!": string
 // CHECK-NEXT:  %6 = LoadFrameInst (:any) %1: environment, [%VS6.x]: any
-// CHECK-NEXT:  %7 = BinaryAddInst (:any) 1: number, %6: any
+// CHECK-NEXT:  %7 = BinaryAddInst (:any) 1: uint31, %6: any
 // CHECK-NEXT:  %8 = CallInst (:any) %4: any, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, %5: any, %7: any
 // CHECK-NEXT:       ReturnInst %8: any
 // CHECK-NEXT:function_end
@@ -194,7 +194,7 @@ function helloWorld() {
 // CHECK-NEXT:       StoreFrameInst %1: environment, %3: object, [%VS7.obj]: any
 // CHECK-NEXT:  %7 = LoadFrameInst (:any) %1: environment, [%VS7.obj]: any
 // CHECK-NEXT:  %8 = LoadPropertyInst (:any) %7: any, "func": string
-// CHECK-NEXT:  %9 = GetTemplateObjectInst (:any) 5: number, true: boolean, "hello world!": string
+// CHECK-NEXT:  %9 = GetTemplateObjectInst (:any) 5: uint31, true: boolean, "hello world!": string
 // CHECK-NEXT:  %10 = CallInst (:any) %8: any, empty: any, false: boolean, empty: any, undefined: undefined, %7: any, %9: any
 // CHECK-NEXT:        ReturnInst %10: any
 // CHECK-NEXT:function_end
@@ -209,7 +209,7 @@ function helloWorld() {
 // CHECK-NEXT:       StoreFrameInst %1: environment, %2: untypedFunction, [%VS8.func]: any
 // CHECK-NEXT:  %4 = LoadFrameInst (:any) %1: environment, [%VS8.func]: any
 // CHECK-NEXT:  %5 = CallInst (:any) %4: any, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined
-// CHECK-NEXT:  %6 = GetTemplateObjectInst (:any) 6: number, true: boolean, "hello world!": string
+// CHECK-NEXT:  %6 = GetTemplateObjectInst (:any) 6: uint31, true: boolean, "hello world!": string
 // CHECK-NEXT:  %7 = CallInst (:any) %5: any, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, %6: any
 // CHECK-NEXT:       ReturnInst %7: any
 // CHECK-NEXT:function_end
@@ -223,9 +223,9 @@ function helloWorld() {
 // CHECK-NEXT:  %2 = LoadParamInst (:any) %x: any
 // CHECK-NEXT:       StoreFrameInst %1: environment, %2: any, [%VS9.x]: any
 // CHECK-NEXT:  %4 = LoadPropertyInst (:any) globalObject: object, "dummy": string
-// CHECK-NEXT:  %5 = GetTemplateObjectInst (:any) 7: number, true: boolean, "hello world": string, "!!!": string
+// CHECK-NEXT:  %5 = GetTemplateObjectInst (:any) 7: uint31, true: boolean, "hello world": string, "!!!": string
 // CHECK-NEXT:  %6 = LoadFrameInst (:any) %1: environment, [%VS9.x]: any
-// CHECK-NEXT:  %7 = BinaryAddInst (:any) 1: number, %6: any
+// CHECK-NEXT:  %7 = BinaryAddInst (:any) 1: uint31, %6: any
 // CHECK-NEXT:  %8 = CallInst (:any) %4: any, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, %5: any, %7: any
 // CHECK-NEXT:       ReturnInst %8: any
 // CHECK-NEXT:function_end
@@ -237,8 +237,8 @@ function helloWorld() {
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
 // CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS10: any, %0: environment
 // CHECK-NEXT:  %2 = LoadPropertyInst (:any) globalObject: object, "dummy": string
-// CHECK-NEXT:  %3 = GetTemplateObjectInst (:any) 8: number, true: boolean, "hello world": string, "!!!": string
-// CHECK-NEXT:  %4 = CallInst (:any) %2: any, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, %3: any, 7: number
+// CHECK-NEXT:  %3 = GetTemplateObjectInst (:any) 8: uint31, true: boolean, "hello world": string, "!!!": string
+// CHECK-NEXT:  %4 = CallInst (:any) %2: any, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, %3: any, 7: uint31
 // CHECK-NEXT:       ReturnInst %4: any
 // CHECK-NEXT:function_end
 
@@ -249,8 +249,8 @@ function helloWorld() {
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
 // CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS11: any, %0: environment
 // CHECK-NEXT:  %2 = LoadPropertyInst (:any) globalObject: object, "dummy": string
-// CHECK-NEXT:  %3 = GetTemplateObjectInst (:any) 9: number, true: boolean, "hello": string, " world!!!": string
-// CHECK-NEXT:  %4 = CallInst (:any) %2: any, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, %3: any, 0: number
+// CHECK-NEXT:  %3 = GetTemplateObjectInst (:any) 9: uint31, true: boolean, "hello": string, " world!!!": string
+// CHECK-NEXT:  %4 = CallInst (:any) %2: any, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, %3: any, 0: uint31
 // CHECK-NEXT:       ReturnInst %4: any
 // CHECK-NEXT:function_end
 

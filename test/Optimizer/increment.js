@@ -32,7 +32,7 @@ foo()
 // CHECK-NEXT:       ReturnInst %4: any
 // CHECK-NEXT:function_end
 
-// CHECK:function foo(): number
+// CHECK:function foo(): uint31
 // CHECK-NEXT:%BB0:
-// CHECK-NEXT:       ReturnInst 10: number
+// CHECK-NEXT:       ReturnInst 10: uint31
 // CHECK-NEXT:function_end

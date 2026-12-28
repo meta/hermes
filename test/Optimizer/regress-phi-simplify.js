@@ -46,5 +46,5 @@
 
 // CHECK:function updateEventTarget(x: any, y: any): any [noReturn]
 // CHECK-NEXT:%BB0:
-// CHECK-NEXT:       ThrowInst 123: number
+// CHECK-NEXT:       ThrowInst 123: uint31
 // CHECK-NEXT:function_end

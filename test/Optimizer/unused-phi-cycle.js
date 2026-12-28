@@ -37,16 +37,16 @@ function foo(sink) {
 // CHECK:function foo(sink: any): undefined
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = LoadParamInst (:any) %sink: any
-// CHECK-NEXT:  %1 = BinaryLessThanInst (:boolean) 0: number, %0: any
+// CHECK-NEXT:  %1 = BinaryLessThanInst (:boolean) 0: uint31, %0: any
 // CHECK-NEXT:       CondBranchInst %1: boolean, %BB1, %BB2
 // CHECK-NEXT:%BB1:
-// CHECK-NEXT:  %3 = PhiInst (:number) 0: number, %BB0, %7: number, %BB3
+// CHECK-NEXT:  %3 = PhiInst (:number) 0: uint31, %BB0, %7: number, %BB3
 // CHECK-NEXT:  %4 = CallInst (:any) %0: any, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined
 // CHECK-NEXT:       CondBranchInst %0: any, %BB4, %BB3
 // CHECK-NEXT:%BB2:
 // CHECK-NEXT:       ReturnInst undefined: undefined
 // CHECK-NEXT:%BB3:
-// CHECK-NEXT:  %7 = FAddInst (:number) %3: number, 1: number
+// CHECK-NEXT:  %7 = FAddInst (:number) %3: number, 1: uint31
 // CHECK-NEXT:  %8 = BinaryLessThanInst (:boolean) %7: number, %0: any
 // CHECK-NEXT:       CondBranchInst %8: boolean, %BB1, %BB2
 // CHECK-NEXT:%BB4:

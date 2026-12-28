@@ -41,7 +41,7 @@ var func2 = () => { return 11; }
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
 // CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS1: any, %0: environment
-// CHECK-NEXT:       ReturnInst 10: number
+// CHECK-NEXT:       ReturnInst 10: uint31
 // CHECK-NEXT:function_end
 
 // CHECK:scope %VS2 []
@@ -50,5 +50,5 @@ var func2 = () => { return 11; }
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
 // CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS2: any, %0: environment
-// CHECK-NEXT:       ReturnInst 11: number
+// CHECK-NEXT:       ReturnInst 11: uint31
 // CHECK-NEXT:function_end

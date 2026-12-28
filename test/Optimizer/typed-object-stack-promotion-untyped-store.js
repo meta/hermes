@@ -49,7 +49,7 @@ writeTomyName(testObject, "Wolf Man");
 // CHECK-NEXT:        StorePropertyStrictInst %22: classInstance(), %20: classConstructor(TestClass), "prototype": string
 // CHECK-NEXT:  %24 = AllocTypedObjectInst (:object) %22: classInstance(), "myName": string, "": string
 // CHECK-NEXT:  %25 = UnionNarrowTrustedInst (:classInstance(TestClass)) %24: object
-// CHECK-NEXT:        PrStoreInst "Dracula ": string, %25: classInstance(TestClass), 0: number, "myName": string, false: boolean
+// CHECK-NEXT:        PrStoreInst "Dracula ": string, %25: classInstance(TestClass), 0: uint31, "myName": string, false: boolean
 // CHECK-NEXT:        StorePropertyStrictInst "Wolf Man": string, %25: classInstance(TestClass), "myName": string
 // CHECK-NEXT:        ReturnInst undefined: undefined
 // CHECK-NEXT:function_end
@@ -87,6 +87,6 @@ writeTomyName(testObject, "Wolf Man");
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = LoadParamInst (:classInstance(TestClass)) %<this>: classInstance(TestClass)
 // CHECK-NEXT:  %1 = LoadParamInst (:string) %name: string
-// CHECK-NEXT:       PrStoreInst %1: string, %0: classInstance(TestClass), 0: number, "myName": string, false: boolean
+// CHECK-NEXT:       PrStoreInst %1: string, %0: classInstance(TestClass), 0: uint31, "myName": string, false: boolean
 // CHECK-NEXT:       ReturnInst undefined: undefined
 // CHECK-NEXT:function_end

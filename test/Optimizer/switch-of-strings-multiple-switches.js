@@ -130,130 +130,130 @@ function stringSwitchSeveralSwitches(b, s, i) {
 
 // LIR:function stringSwitchSeveralSwitches(b: any, s: any, i: any): number
 // LIR-NEXT:%BB0:
-// LIR-NEXT:  %0 = LIRLoadConstInst (:number) 0: number
+// LIR-NEXT:  %0 = LIRLoadConstInst (:uint31) 0: uint31
 // LIR-NEXT:  %1 = LoadParamInst (:any) %i: any
-// LIR-NEXT:       UIntSwitchImmInst %1: any, %BB1, 10: number, 1: number, 1: number, %BB2, 2: number, %BB3, 3: number, %BB4, 4: number, %BB5, 5: number, %BB6, 6: number, %BB7, 7: number, %BB8, 8: number, %BB9, 9: number, %BB10, 10: number, %BB11
+// LIR-NEXT:       UIntSwitchImmInst %1: any, %BB1, 10: uint31, 1: uint31, 1: uint31, %BB2, 2: uint31, %BB3, 3: uint31, %BB4, 4: uint31, %BB5, 5: uint31, %BB6, 6: uint31, %BB7, 7: uint31, %BB8, 8: uint31, %BB9, 9: uint31, %BB10, 10: uint31, %BB11
 // LIR-NEXT:%BB1:
-// LIR-NEXT:  %3 = PhiInst (:number) %7: number, %BB2, %9: number, %BB3, %11: number, %BB4, %13: number, %BB5, %15: number, %BB6, %17: number, %BB7, %19: number, %BB8, %21: number, %BB9, %23: number, %BB10, %25: number, %BB11, %0: number, %BB0
+// LIR-NEXT:  %3 = PhiInst (:uint31) %7: uint31, %BB2, %9: uint31, %BB3, %11: uint31, %BB4, %13: uint31, %BB5, %15: uint31, %BB6, %17: uint31, %BB7, %19: uint31, %BB8, %21: uint31, %BB9, %23: uint31, %BB10, %25: uint31, %BB11, %0: uint31, %BB0
 // LIR-NEXT:  %4 = LoadParamInst (:any) %b: any
 // LIR-NEXT:  %5 = LoadParamInst (:any) %s: any
 // LIR-NEXT:       CondBranchInst %4: any, %BB12, %BB13
 // LIR-NEXT:%BB2:
-// LIR-NEXT:  %7 = LIRLoadConstInst (:number) 10000: number
+// LIR-NEXT:  %7 = LIRLoadConstInst (:uint31) 10000: uint31
 // LIR-NEXT:       BranchInst %BB1
 // LIR-NEXT:%BB3:
-// LIR-NEXT:  %9 = LIRLoadConstInst (:number) 20000: number
+// LIR-NEXT:  %9 = LIRLoadConstInst (:uint31) 20000: uint31
 // LIR-NEXT:        BranchInst %BB1
 // LIR-NEXT:%BB4:
-// LIR-NEXT:  %11 = LIRLoadConstInst (:number) 30000: number
+// LIR-NEXT:  %11 = LIRLoadConstInst (:uint31) 30000: uint31
 // LIR-NEXT:        BranchInst %BB1
 // LIR-NEXT:%BB5:
-// LIR-NEXT:  %13 = LIRLoadConstInst (:number) 50000: number
+// LIR-NEXT:  %13 = LIRLoadConstInst (:uint31) 50000: uint31
 // LIR-NEXT:        BranchInst %BB1
 // LIR-NEXT:%BB6:
-// LIR-NEXT:  %15 = LIRLoadConstInst (:number) 50000: number
+// LIR-NEXT:  %15 = LIRLoadConstInst (:uint31) 50000: uint31
 // LIR-NEXT:        BranchInst %BB1
 // LIR-NEXT:%BB7:
-// LIR-NEXT:  %17 = LIRLoadConstInst (:number) 60000: number
+// LIR-NEXT:  %17 = LIRLoadConstInst (:uint31) 60000: uint31
 // LIR-NEXT:        BranchInst %BB1
 // LIR-NEXT:%BB8:
-// LIR-NEXT:  %19 = LIRLoadConstInst (:number) 70000: number
+// LIR-NEXT:  %19 = LIRLoadConstInst (:uint31) 70000: uint31
 // LIR-NEXT:        BranchInst %BB1
 // LIR-NEXT:%BB9:
-// LIR-NEXT:  %21 = LIRLoadConstInst (:number) 80000: number
+// LIR-NEXT:  %21 = LIRLoadConstInst (:uint31) 80000: uint31
 // LIR-NEXT:        BranchInst %BB1
 // LIR-NEXT:%BB10:
-// LIR-NEXT:  %23 = LIRLoadConstInst (:number) 90000: number
+// LIR-NEXT:  %23 = LIRLoadConstInst (:uint31) 90000: uint31
 // LIR-NEXT:        BranchInst %BB1
 // LIR-NEXT:%BB11:
-// LIR-NEXT:  %25 = LIRLoadConstInst (:number) 100000: number
+// LIR-NEXT:  %25 = LIRLoadConstInst (:uint31) 100000: uint31
 // LIR-NEXT:        BranchInst %BB1
 // LIR-NEXT:%BB12:
-// LIR-NEXT:        StringSwitchImmInst %5: any, %BB14, 10: number, "l0": string, %BB15, "l1": string, %BB16, "l2": string, %BB17, "l3": string, %BB18, "l4": string, %BB19, "l5": string, %BB20, "l6": string, %BB21, "l7": string, %BB22, "l8": string, %BB23, "l9": string, %BB24
+// LIR-NEXT:        StringSwitchImmInst %5: any, %BB14, 10: uint31, "l0": string, %BB15, "l1": string, %BB16, "l2": string, %BB17, "l3": string, %BB18, "l4": string, %BB19, "l5": string, %BB20, "l6": string, %BB21, "l7": string, %BB22, "l8": string, %BB23, "l9": string, %BB24
 // LIR-NEXT:%BB13:
-// LIR-NEXT:        StringSwitchImmInst %5: any, %BB14, 10: number, "l1000": string, %BB25, "l1100": string, %BB26, "l1200": string, %BB27, "l1300": string, %BB28, "l1400": string, %BB29, "l1500": string, %BB30, "l1600": string, %BB31, "l1700": string, %BB32, "l1800": string, %BB33, "l1900": string, %BB34
+// LIR-NEXT:        StringSwitchImmInst %5: any, %BB14, 10: uint31, "l1000": string, %BB25, "l1100": string, %BB26, "l1200": string, %BB27, "l1300": string, %BB28, "l1400": string, %BB29, "l1500": string, %BB30, "l1600": string, %BB31, "l1700": string, %BB32, "l1800": string, %BB33, "l1900": string, %BB34
 // LIR-NEXT:%BB14:
-// LIR-NEXT:  %29 = PhiInst (:number) %62: number, %BB25, %65: number, %BB26, %3: number, %BB12, %59: number, %BB24, %56: number, %BB23, %53: number, %BB22, %50: number, %BB21, %47: number, %BB20, %44: number, %BB19, %41: number, %BB18, %38: number, %BB17, %35: number, %BB16, %32: number, %BB15, %3: number, %BB13, %89: number, %BB34, %86: number, %BB33, %83: number, %BB32, %80: number, %BB31, %77: number, %BB30, %74: number, %BB29, %71: number, %BB28, %68: number, %BB27
+// LIR-NEXT:  %29 = PhiInst (:number) %62: number, %BB25, %65: number, %BB26, %3: uint31, %BB12, %59: number, %BB24, %56: number, %BB23, %53: number, %BB22, %50: number, %BB21, %47: number, %BB20, %44: number, %BB19, %41: number, %BB18, %38: number, %BB17, %35: number, %BB16, %32: number, %BB15, %3: uint31, %BB13, %89: number, %BB34, %86: number, %BB33, %83: number, %BB32, %80: number, %BB31, %77: number, %BB30, %74: number, %BB29, %71: number, %BB28, %68: number, %BB27
 // LIR-NEXT:        ReturnInst %29: number
 // LIR-NEXT:%BB15:
-// LIR-NEXT:  %31 = LIRLoadConstInst (:number) 10: number
-// LIR-NEXT:  %32 = FAddInst (:number) %3: number, %31: number
+// LIR-NEXT:  %31 = LIRLoadConstInst (:uint31) 10: uint31
+// LIR-NEXT:  %32 = FAddInst (:number) %3: uint31, %31: uint31
 // LIR-NEXT:        BranchInst %BB14
 // LIR-NEXT:%BB16:
-// LIR-NEXT:  %34 = LIRLoadConstInst (:number) 11: number
-// LIR-NEXT:  %35 = FAddInst (:number) %3: number, %34: number
+// LIR-NEXT:  %34 = LIRLoadConstInst (:uint31) 11: uint31
+// LIR-NEXT:  %35 = FAddInst (:number) %3: uint31, %34: uint31
 // LIR-NEXT:        BranchInst %BB14
 // LIR-NEXT:%BB17:
-// LIR-NEXT:  %37 = LIRLoadConstInst (:number) 12: number
-// LIR-NEXT:  %38 = FAddInst (:number) %3: number, %37: number
+// LIR-NEXT:  %37 = LIRLoadConstInst (:uint31) 12: uint31
+// LIR-NEXT:  %38 = FAddInst (:number) %3: uint31, %37: uint31
 // LIR-NEXT:        BranchInst %BB14
 // LIR-NEXT:%BB18:
-// LIR-NEXT:  %40 = LIRLoadConstInst (:number) 13: number
-// LIR-NEXT:  %41 = FAddInst (:number) %3: number, %40: number
+// LIR-NEXT:  %40 = LIRLoadConstInst (:uint31) 13: uint31
+// LIR-NEXT:  %41 = FAddInst (:number) %3: uint31, %40: uint31
 // LIR-NEXT:        BranchInst %BB14
 // LIR-NEXT:%BB19:
-// LIR-NEXT:  %43 = LIRLoadConstInst (:number) 14: number
-// LIR-NEXT:  %44 = FAddInst (:number) %3: number, %43: number
+// LIR-NEXT:  %43 = LIRLoadConstInst (:uint31) 14: uint31
+// LIR-NEXT:  %44 = FAddInst (:number) %3: uint31, %43: uint31
 // LIR-NEXT:        BranchInst %BB14
 // LIR-NEXT:%BB20:
-// LIR-NEXT:  %46 = LIRLoadConstInst (:number) 15: number
-// LIR-NEXT:  %47 = FAddInst (:number) %3: number, %46: number
+// LIR-NEXT:  %46 = LIRLoadConstInst (:uint31) 15: uint31
+// LIR-NEXT:  %47 = FAddInst (:number) %3: uint31, %46: uint31
 // LIR-NEXT:        BranchInst %BB14
 // LIR-NEXT:%BB21:
-// LIR-NEXT:  %49 = LIRLoadConstInst (:number) 16: number
-// LIR-NEXT:  %50 = FAddInst (:number) %3: number, %49: number
+// LIR-NEXT:  %49 = LIRLoadConstInst (:uint31) 16: uint31
+// LIR-NEXT:  %50 = FAddInst (:number) %3: uint31, %49: uint31
 // LIR-NEXT:        BranchInst %BB14
 // LIR-NEXT:%BB22:
-// LIR-NEXT:  %52 = LIRLoadConstInst (:number) 17: number
-// LIR-NEXT:  %53 = FAddInst (:number) %3: number, %52: number
+// LIR-NEXT:  %52 = LIRLoadConstInst (:uint31) 17: uint31
+// LIR-NEXT:  %53 = FAddInst (:number) %3: uint31, %52: uint31
 // LIR-NEXT:        BranchInst %BB14
 // LIR-NEXT:%BB23:
-// LIR-NEXT:  %55 = LIRLoadConstInst (:number) 18: number
-// LIR-NEXT:  %56 = FAddInst (:number) %3: number, %55: number
+// LIR-NEXT:  %55 = LIRLoadConstInst (:uint31) 18: uint31
+// LIR-NEXT:  %56 = FAddInst (:number) %3: uint31, %55: uint31
 // LIR-NEXT:        BranchInst %BB14
 // LIR-NEXT:%BB24:
-// LIR-NEXT:  %58 = LIRLoadConstInst (:number) 19: number
-// LIR-NEXT:  %59 = FAddInst (:number) %3: number, %58: number
+// LIR-NEXT:  %58 = LIRLoadConstInst (:uint31) 19: uint31
+// LIR-NEXT:  %59 = FAddInst (:number) %3: uint31, %58: uint31
 // LIR-NEXT:        BranchInst %BB14
 // LIR-NEXT:%BB25:
-// LIR-NEXT:  %61 = LIRLoadConstInst (:number) 1000: number
-// LIR-NEXT:  %62 = FAddInst (:number) %3: number, %61: number
+// LIR-NEXT:  %61 = LIRLoadConstInst (:uint31) 1000: uint31
+// LIR-NEXT:  %62 = FAddInst (:number) %3: uint31, %61: uint31
 // LIR-NEXT:        BranchInst %BB14
 // LIR-NEXT:%BB26:
-// LIR-NEXT:  %64 = LIRLoadConstInst (:number) 1100: number
-// LIR-NEXT:  %65 = FAddInst (:number) %3: number, %64: number
+// LIR-NEXT:  %64 = LIRLoadConstInst (:uint31) 1100: uint31
+// LIR-NEXT:  %65 = FAddInst (:number) %3: uint31, %64: uint31
 // LIR-NEXT:        BranchInst %BB14
 // LIR-NEXT:%BB27:
-// LIR-NEXT:  %67 = LIRLoadConstInst (:number) 1200: number
-// LIR-NEXT:  %68 = FAddInst (:number) %3: number, %67: number
+// LIR-NEXT:  %67 = LIRLoadConstInst (:uint31) 1200: uint31
+// LIR-NEXT:  %68 = FAddInst (:number) %3: uint31, %67: uint31
 // LIR-NEXT:        BranchInst %BB14
 // LIR-NEXT:%BB28:
-// LIR-NEXT:  %70 = LIRLoadConstInst (:number) 1300: number
-// LIR-NEXT:  %71 = FAddInst (:number) %3: number, %70: number
+// LIR-NEXT:  %70 = LIRLoadConstInst (:uint31) 1300: uint31
+// LIR-NEXT:  %71 = FAddInst (:number) %3: uint31, %70: uint31
 // LIR-NEXT:        BranchInst %BB14
 // LIR-NEXT:%BB29:
-// LIR-NEXT:  %73 = LIRLoadConstInst (:number) 1400: number
-// LIR-NEXT:  %74 = FAddInst (:number) %3: number, %73: number
+// LIR-NEXT:  %73 = LIRLoadConstInst (:uint31) 1400: uint31
+// LIR-NEXT:  %74 = FAddInst (:number) %3: uint31, %73: uint31
 // LIR-NEXT:        BranchInst %BB14
 // LIR-NEXT:%BB30:
-// LIR-NEXT:  %76 = LIRLoadConstInst (:number) 1500: number
-// LIR-NEXT:  %77 = FAddInst (:number) %3: number, %76: number
+// LIR-NEXT:  %76 = LIRLoadConstInst (:uint31) 1500: uint31
+// LIR-NEXT:  %77 = FAddInst (:number) %3: uint31, %76: uint31
 // LIR-NEXT:        BranchInst %BB14
 // LIR-NEXT:%BB31:
-// LIR-NEXT:  %79 = LIRLoadConstInst (:number) 1600: number
-// LIR-NEXT:  %80 = FAddInst (:number) %3: number, %79: number
+// LIR-NEXT:  %79 = LIRLoadConstInst (:uint31) 1600: uint31
+// LIR-NEXT:  %80 = FAddInst (:number) %3: uint31, %79: uint31
 // LIR-NEXT:        BranchInst %BB14
 // LIR-NEXT:%BB32:
-// LIR-NEXT:  %82 = LIRLoadConstInst (:number) 1700: number
-// LIR-NEXT:  %83 = FAddInst (:number) %3: number, %82: number
+// LIR-NEXT:  %82 = LIRLoadConstInst (:uint31) 1700: uint31
+// LIR-NEXT:  %83 = FAddInst (:number) %3: uint31, %82: uint31
 // LIR-NEXT:        BranchInst %BB14
 // LIR-NEXT:%BB33:
-// LIR-NEXT:  %85 = LIRLoadConstInst (:number) 1800: number
-// LIR-NEXT:  %86 = FAddInst (:number) %3: number, %85: number
+// LIR-NEXT:  %85 = LIRLoadConstInst (:uint31) 1800: uint31
+// LIR-NEXT:  %86 = FAddInst (:number) %3: uint31, %85: uint31
 // LIR-NEXT:        BranchInst %BB14
 // LIR-NEXT:%BB34:
-// LIR-NEXT:  %88 = LIRLoadConstInst (:number) 1900: number
-// LIR-NEXT:  %89 = FAddInst (:number) %3: number, %88: number
+// LIR-NEXT:  %88 = LIRLoadConstInst (:uint31) 1900: uint31
+// LIR-NEXT:  %89 = FAddInst (:number) %3: uint31, %88: uint31
 // LIR-NEXT:        BranchInst %BB14
 // LIR-NEXT:function_end
 

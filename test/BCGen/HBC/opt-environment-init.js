@@ -36,18 +36,18 @@ function foo(o) {
 // CHECK-NEXT:       ReturnInst undefined: undefined
 // CHECK-NEXT:function_end
 
-// CHECK:scope %VS0 [cnt: number, flag: undefined|boolean, flag1: undefined|number, flag2: undefined|number]
+// CHECK:scope %VS0 [cnt: number, flag: undefined|boolean, flag1: undefined|uint31, flag2: undefined|uint31]
 
 // CHECK:function foo(o: any): untypedFunction
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = CreateScopeInst (:environment) %VS0: any, empty: any
 // CHECK-NEXT:  %1 = LoadParamInst (:any) %o: any
 // CHECK-NEXT:       StoreFrameInst %0: environment, undefined: undefined, [%VS0.flag]: undefined|boolean
-// CHECK-NEXT:       StoreFrameInst %0: environment, undefined: undefined, [%VS0.flag1]: undefined|number
-// CHECK-NEXT:       StoreFrameInst %0: environment, undefined: undefined, [%VS0.flag2]: undefined|number
-// CHECK-NEXT:       StoreFrameInst %0: environment, 0: number, [%VS0.cnt]: number
+// CHECK-NEXT:       StoreFrameInst %0: environment, undefined: undefined, [%VS0.flag1]: undefined|uint31
+// CHECK-NEXT:       StoreFrameInst %0: environment, undefined: undefined, [%VS0.flag2]: undefined|uint31
+// CHECK-NEXT:       StoreFrameInst %0: environment, 0: uint31, [%VS0.cnt]: number
 // CHECK-NEXT:  %6 = CallInst (:any) %1: any, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined
-// CHECK-NEXT:       StoreFrameInst %0: environment, undefined: undefined, [%VS0.flag2]: undefined|number
+// CHECK-NEXT:       StoreFrameInst %0: environment, undefined: undefined, [%VS0.flag2]: undefined|uint31
 // CHECK-NEXT:  %8 = CreateFunctionInst (:untypedFunction) %0: environment, %VS0: any, %""(): functionCode(untyped)
 // CHECK-NEXT:       ReturnInst %8: untypedFunction
 // CHECK-NEXT:function_end
@@ -62,22 +62,22 @@ function foo(o) {
 // CHECK-NEXT:%BB2:
 // CHECK-NEXT:  %4 = PhiInst (:undefined|boolean) %1: undefined|boolean, %BB0, true: boolean, %BB1
 // CHECK-NEXT:       StoreFrameInst %0: environment, %4: undefined|boolean, [%VS0.flag]: undefined|boolean
-// CHECK-NEXT:  %6 = LoadFrameInst (:undefined|number) %0: environment, [%VS0.flag1]: undefined|number
-// CHECK-NEXT:       CondBranchInst %6: undefined|number, %BB4, %BB3
+// CHECK-NEXT:  %6 = LoadFrameInst (:undefined|uint31) %0: environment, [%VS0.flag1]: undefined|uint31
+// CHECK-NEXT:       CondBranchInst %6: undefined|uint31, %BB4, %BB3
 // CHECK-NEXT:%BB3:
 // CHECK-NEXT:       BranchInst %BB4
 // CHECK-NEXT:%BB4:
-// CHECK-NEXT:  %9 = PhiInst (:undefined|number) %6: undefined|number, %BB2, 1: number, %BB3
-// CHECK-NEXT:        StoreFrameInst %0: environment, %9: undefined|number, [%VS0.flag1]: undefined|number
-// CHECK-NEXT:  %11 = LoadFrameInst (:undefined|number) %0: environment, [%VS0.flag2]: undefined|number
-// CHECK-NEXT:        CondBranchInst %11: undefined|number, %BB6, %BB5
+// CHECK-NEXT:  %9 = PhiInst (:undefined|uint31) %6: undefined|uint31, %BB2, 1: uint31, %BB3
+// CHECK-NEXT:        StoreFrameInst %0: environment, %9: undefined|uint31, [%VS0.flag1]: undefined|uint31
+// CHECK-NEXT:  %11 = LoadFrameInst (:undefined|uint31) %0: environment, [%VS0.flag2]: undefined|uint31
+// CHECK-NEXT:        CondBranchInst %11: undefined|uint31, %BB6, %BB5
 // CHECK-NEXT:%BB5:
 // CHECK-NEXT:        BranchInst %BB6
 // CHECK-NEXT:%BB6:
-// CHECK-NEXT:  %14 = PhiInst (:undefined|number) %11: undefined|number, %BB4, 2: number, %BB5
-// CHECK-NEXT:        StoreFrameInst %0: environment, %14: undefined|number, [%VS0.flag2]: undefined|number
+// CHECK-NEXT:  %14 = PhiInst (:undefined|uint31) %11: undefined|uint31, %BB4, 2: uint31, %BB5
+// CHECK-NEXT:        StoreFrameInst %0: environment, %14: undefined|uint31, [%VS0.flag2]: undefined|uint31
 // CHECK-NEXT:  %16 = LoadFrameInst (:number) %0: environment, [%VS0.cnt]: number
-// CHECK-NEXT:  %17 = FAddInst (:number) %16: number, 1: number
+// CHECK-NEXT:  %17 = FAddInst (:number) %16: number, 1: uint31
 // CHECK-NEXT:        StoreFrameInst %0: environment, %17: number, [%VS0.cnt]: number
 // CHECK-NEXT:        ReturnInst %17: number
 // CHECK-NEXT:function_end
@@ -92,17 +92,17 @@ function foo(o) {
 // CHKLIR-NEXT:       ReturnInst %2: undefined
 // CHKLIR-NEXT:function_end
 
-// CHKLIR:scope %VS0 [cnt: number, flag: undefined|boolean, flag1: undefined|number, flag2: undefined|number]
+// CHKLIR:scope %VS0 [cnt: number, flag: undefined|boolean, flag1: undefined|uint31, flag2: undefined|uint31]
 
 // CHKLIR:function foo(o: any): untypedFunction
 // CHKLIR-NEXT:%BB0:
 // CHKLIR-NEXT:  %0 = HBCCreateFunctionEnvironmentInst (:environment) %VS0: any, %parentScope: environment
-// CHKLIR-NEXT:  %1 = LIRLoadConstInst (:number) 0: number
-// CHKLIR-NEXT:       StoreFrameInst %0: environment, %1: number, [%VS0.cnt]: number
+// CHKLIR-NEXT:  %1 = LIRLoadConstInst (:uint31) 0: uint31
+// CHKLIR-NEXT:       StoreFrameInst %0: environment, %1: uint31, [%VS0.cnt]: number
 // CHKLIR-NEXT:  %3 = LIRLoadConstInst (:undefined) undefined: undefined
 // CHKLIR-NEXT:  %4 = LoadParamInst (:any) %o: any
 // CHKLIR-NEXT:  %5 = HBCCallNInst (:any) %4: any, empty: any, false: boolean, empty: any, undefined: undefined, %3: undefined
-// CHKLIR-NEXT:       StoreFrameInst %0: environment, %3: undefined, [%VS0.flag2]: undefined|number
+// CHKLIR-NEXT:       StoreFrameInst %0: environment, %3: undefined, [%VS0.flag2]: undefined|uint31
 // CHKLIR-NEXT:  %7 = CreateFunctionInst (:untypedFunction) %0: environment, %VS0: any, %""(): functionCode(untyped)
 // CHKLIR-NEXT:       ReturnInst %7: untypedFunction
 // CHKLIR-NEXT:function_end
@@ -118,25 +118,25 @@ function foo(o) {
 // CHKLIR-NEXT:%BB2:
 // CHKLIR-NEXT:  %5 = PhiInst (:undefined|boolean) %1: undefined|boolean, %BB0, %3: boolean, %BB1
 // CHKLIR-NEXT:       StoreFrameInst %0: environment, %5: undefined|boolean, [%VS0.flag]: undefined|boolean
-// CHKLIR-NEXT:  %7 = LoadFrameInst (:undefined|number) %0: environment, [%VS0.flag1]: undefined|number
-// CHKLIR-NEXT:       CondBranchInst %7: undefined|number, %BB4, %BB3
+// CHKLIR-NEXT:  %7 = LoadFrameInst (:undefined|uint31) %0: environment, [%VS0.flag1]: undefined|uint31
+// CHKLIR-NEXT:       CondBranchInst %7: undefined|uint31, %BB4, %BB3
 // CHKLIR-NEXT:%BB3:
-// CHKLIR-NEXT:  %9 = LIRLoadConstInst (:number) 1: number
+// CHKLIR-NEXT:  %9 = LIRLoadConstInst (:uint31) 1: uint31
 // CHKLIR-NEXT:        BranchInst %BB4
 // CHKLIR-NEXT:%BB4:
-// CHKLIR-NEXT:  %11 = PhiInst (:undefined|number) %7: undefined|number, %BB2, %9: number, %BB3
-// CHKLIR-NEXT:        StoreFrameInst %0: environment, %11: undefined|number, [%VS0.flag1]: undefined|number
-// CHKLIR-NEXT:  %13 = LoadFrameInst (:undefined|number) %0: environment, [%VS0.flag2]: undefined|number
-// CHKLIR-NEXT:        CondBranchInst %13: undefined|number, %BB6, %BB5
+// CHKLIR-NEXT:  %11 = PhiInst (:undefined|uint31) %7: undefined|uint31, %BB2, %9: uint31, %BB3
+// CHKLIR-NEXT:        StoreFrameInst %0: environment, %11: undefined|uint31, [%VS0.flag1]: undefined|uint31
+// CHKLIR-NEXT:  %13 = LoadFrameInst (:undefined|uint31) %0: environment, [%VS0.flag2]: undefined|uint31
+// CHKLIR-NEXT:        CondBranchInst %13: undefined|uint31, %BB6, %BB5
 // CHKLIR-NEXT:%BB5:
-// CHKLIR-NEXT:  %15 = LIRLoadConstInst (:number) 2: number
+// CHKLIR-NEXT:  %15 = LIRLoadConstInst (:uint31) 2: uint31
 // CHKLIR-NEXT:        BranchInst %BB6
 // CHKLIR-NEXT:%BB6:
-// CHKLIR-NEXT:  %17 = PhiInst (:undefined|number) %13: undefined|number, %BB4, %15: number, %BB5
-// CHKLIR-NEXT:        StoreFrameInst %0: environment, %17: undefined|number, [%VS0.flag2]: undefined|number
+// CHKLIR-NEXT:  %17 = PhiInst (:undefined|uint31) %13: undefined|uint31, %BB4, %15: uint31, %BB5
+// CHKLIR-NEXT:        StoreFrameInst %0: environment, %17: undefined|uint31, [%VS0.flag2]: undefined|uint31
 // CHKLIR-NEXT:  %19 = LoadFrameInst (:number) %0: environment, [%VS0.cnt]: number
-// CHKLIR-NEXT:  %20 = LIRLoadConstInst (:number) 1: number
-// CHKLIR-NEXT:  %21 = FAddInst (:number) %19: number, %20: number
+// CHKLIR-NEXT:  %20 = LIRLoadConstInst (:uint31) 1: uint31
+// CHKLIR-NEXT:  %21 = FAddInst (:number) %19: number, %20: uint31
 // CHKLIR-NEXT:        StoreFrameInst %0: environment, %21: number, [%VS0.cnt]: number
 // CHKLIR-NEXT:        ReturnInst %21: number
 // CHKLIR-NEXT:function_end

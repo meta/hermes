@@ -21,7 +21,7 @@
 
 // Auto-generated content below. Please do not modify manually.
 
-// CHECK:function global(): number
+// CHECK:function global(): uint31
 // CHECK-NEXT:%BB0:
-// CHECK-NEXT:       ReturnInst 10: number
+// CHECK-NEXT:       ReturnInst 10: uint31
 // CHECK-NEXT:function_end

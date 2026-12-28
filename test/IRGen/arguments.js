@@ -61,7 +61,7 @@ function shadow(arguments) {
 // CHECK-NEXT:  %1 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
 // CHECK-NEXT:  %2 = CreateScopeInst (:environment) %VS1: any, %1: environment
 // CHECK-NEXT:  %3 = LoadPropertyInst (:any) %0: object, "length": string
-// CHECK-NEXT:  %4 = LoadPropertyInst (:any) %0: object, 0: number
+// CHECK-NEXT:  %4 = LoadPropertyInst (:any) %0: object, 0: uint31
 // CHECK-NEXT:  %5 = BinaryAddInst (:any) %3: any, %4: any
 // CHECK-NEXT:       ReturnInst %5: any
 // CHECK-NEXT:function_end
@@ -77,7 +77,7 @@ function shadow(arguments) {
 // CHECK-NEXT:  %4 = LoadPropertyInst (:any) globalObject: object, "cheap": string
 // CHECK-NEXT:  %5 = CallInst (:any) %4: any, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, %0: object
 // CHECK-NEXT:  %6 = BinaryAddInst (:any) %3: any, %5: any
-// CHECK-NEXT:  %7 = LoadPropertyInst (:any) %0: object, 0: number
+// CHECK-NEXT:  %7 = LoadPropertyInst (:any) %0: object, 0: uint31
 // CHECK-NEXT:  %8 = BinaryAddInst (:any) %6: any, %7: any
 // CHECK-NEXT:       ReturnInst %8: any
 // CHECK-NEXT:function_end
@@ -92,7 +92,7 @@ function shadow(arguments) {
 // CHECK-NEXT:  %3 = LoadPropertyInst (:any) %0: object, "length": string
 // CHECK-NEXT:       CondBranchInst %3: any, %BB1, %BB2
 // CHECK-NEXT:%BB1:
-// CHECK-NEXT:  %5 = LoadPropertyInst (:any) %0: object, 1: number
+// CHECK-NEXT:  %5 = LoadPropertyInst (:any) %0: object, 1: uint31
 // CHECK-NEXT:       ReturnInst %5: any
 // CHECK-NEXT:%BB2:
 // CHECK-NEXT:       BranchInst %BB3

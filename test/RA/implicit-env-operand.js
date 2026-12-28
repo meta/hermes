@@ -55,8 +55,8 @@
 // CHECK-NEXT:  {r0}      %4 = StoreFrameInst {r2} %2: environment, {r1} %3: undefined, [%VS0.v1]: any
 // CHECK-NEXT:  {r1}      %5 = CreateFunctionInst (:untypedFunction) {r2} %2: environment, %VS0: any, %foo(): functionCode(untyped)
 // CHECK-NEXT:  {r0}      %6 = StoreFrameInst {r2} %2: environment, {r1} %5: untypedFunction, [%VS0.foo]: any
-// CHECK-NEXT:  {r1}      %7 = LIRLoadConstInst (:number) 0: number
-// CHECK-NEXT:  {r0}      %8 = StoreFrameInst {r2} %2: environment, {r1} %7: number, [%VS0.v1]: any
+// CHECK-NEXT:  {r1}      %7 = LIRLoadConstInst (:uint31) 0: uint31
+// CHECK-NEXT:  {r0}      %8 = StoreFrameInst {r2} %2: environment, {r1} %7: uint31, [%VS0.v1]: any
 // CHECK-NEXT:  {r1}      %9 = LoadFrameInst (:any) {r2} %2: environment, [%VS0.foo]: any
 // CHECK-NEXT:  {r3}     %10 = LIRLoadConstInst (:undefined) undefined: undefined
 // CHECK-NEXT:  {r4}     %11 = ImplicitMovInst (:undefined) {r3} %10: undefined
@@ -80,8 +80,8 @@
 // CHECK-NEXT:  {r2}      %2 = CreateScopeInst (:environment) %VS0: any, {r6} %1: environment
 // CHECK-NEXT:  {r5}      %3 = LIRLoadConstInst (:undefined) undefined: undefined
 // CHECK-NEXT:  {r0}      %4 = StoreFrameInst {r2} %2: environment, {r5} %3: undefined, [%VS0.v2]: any
-// CHECK-NEXT:  {r5}      %5 = LIRLoadConstInst (:number) 12: number
-// CHECK-NEXT:  {r0}      %6 = StoreFrameInst {r2} %2: environment, {r5} %5: number, [%VS0.v2]: any
+// CHECK-NEXT:  {r5}      %5 = LIRLoadConstInst (:uint31) 12: uint31
+// CHECK-NEXT:  {r0}      %6 = StoreFrameInst {r2} %2: environment, {r5} %5: uint31, [%VS0.v2]: any
 // CHECK-NEXT:  {r5}      %7 = LIRLoadConstInst (:boolean) true: boolean
 // CHECK-NEXT:  {r0}      %8 = CondBranchInst {r5} %7: boolean, %BB1, %BB2
 // CHECK-NEXT:%BB1:
@@ -99,8 +99,8 @@
 // CHECK-NEXT:  {r0}     %20 = StoreFrameInst {r5} %9: environment, {r1} %17: untypedFunction, [%VS3.?B]: object
 // CHECK-NEXT:  {r0}     %21 = StoreFrameInst {r5} %9: environment, {r4} %18: object, [%VS3.?B.prototype]: object
 // CHECK-NEXT:  {r0}     %22 = StoreFrameInst {r5} %9: environment, {r1} %17: untypedFunction, [%VS3.B]: any
-// CHECK-NEXT:  {r1}     %23 = LIRLoadConstInst (:number) 42: number
-// CHECK-NEXT:  {r0}     %24 = StoreFrameInst {r5} %9: environment, {r1} %23: number, [%VS3.v3]: any
+// CHECK-NEXT:  {r1}     %23 = LIRLoadConstInst (:uint31) 42: uint31
+// CHECK-NEXT:  {r0}     %24 = StoreFrameInst {r5} %9: environment, {r1} %23: uint31, [%VS3.v3]: any
 // CHECK-NEXT:  {r1}     %25 = LIRGetGlobalObjectInst (:object)
 // CHECK-NEXT:  {r1}     %26 = TryLoadGlobalPropertyInst (:any) {r1} %25: object, "print": string
 // CHECK-NEXT:  {r4}     %27 = LoadFrameInst (:any) {r5} %9: environment, [%VS3.v3]: any
@@ -111,8 +111,8 @@
 // CHECK-NEXT:  {r1}     %32 = LIRGetGlobalObjectInst (:object)
 // CHECK-NEXT:  {r1}     %33 = TryLoadGlobalPropertyInst (:any) {r1} %32: object, "print": string
 // CHECK-NEXT:  {r3}     %34 = LoadFrameInst (:any) {r2} %2: environment, [%VS0.v2]: any
-// CHECK-NEXT:  {r4}     %35 = LIRLoadConstInst (:number) 10: number
-// CHECK-NEXT:  {r3}     %36 = BinaryAddInst (:any) {r3} %34: any, {r4} %35: number
+// CHECK-NEXT:  {r4}     %35 = LIRLoadConstInst (:uint31) 10: uint31
+// CHECK-NEXT:  {r3}     %36 = BinaryAddInst (:any) {r3} %34: any, {r4} %35: uint31
 // CHECK-NEXT:  {r4}     %37 = LIRLoadConstInst (:undefined) undefined: undefined
 // CHECK-NEXT:  {r8}     %38 = ImplicitMovInst (:undefined) {r4} %37: undefined
 // CHECK-NEXT:  {r7}     %39 = ImplicitMovInst (:any) {r3} %36: any
@@ -120,8 +120,8 @@
 // CHECK-NEXT:  {r1}     %41 = LIRGetGlobalObjectInst (:object)
 // CHECK-NEXT:  {r1}     %42 = TryLoadGlobalPropertyInst (:any) {r1} %41: object, "print": string
 // CHECK-NEXT:  {r4}     %43 = LoadFrameInst (:any) {r6} %1: environment, [%VS1.v1]: any
-// CHECK-NEXT:  {r3}     %44 = LIRLoadConstInst (:number) 20: number
-// CHECK-NEXT:  {r4}     %45 = BinaryAddInst (:any) {r4} %43: any, {r3} %44: number
+// CHECK-NEXT:  {r3}     %44 = LIRLoadConstInst (:uint31) 20: uint31
+// CHECK-NEXT:  {r4}     %45 = BinaryAddInst (:any) {r4} %43: any, {r3} %44: uint31
 // CHECK-NEXT:  {r3}     %46 = LIRLoadConstInst (:undefined) undefined: undefined
 // CHECK-NEXT:  {r8}     %47 = ImplicitMovInst (:undefined) {r3} %46: undefined
 // CHECK-NEXT:  {r7}     %48 = ImplicitMovInst (:any) {r4} %45: any

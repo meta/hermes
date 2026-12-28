@@ -74,6 +74,6 @@ delete_test()
 // CHECK-NEXT:  %4 = LoadFrameInst (:any) %1: environment, [%VS2.o]: any
 // CHECK-NEXT:  %5 = DeletePropertyLooseInst (:any) %4: any, "f": string
 // CHECK-NEXT:  %6 = LoadFrameInst (:any) %1: environment, [%VS2.o]: any
-// CHECK-NEXT:  %7 = DeletePropertyLooseInst (:any) %6: any, 3: number
+// CHECK-NEXT:  %7 = DeletePropertyLooseInst (:any) %6: any, 3: uint31
 // CHECK-NEXT:       ReturnInst undefined: undefined
 // CHECK-NEXT:function_end

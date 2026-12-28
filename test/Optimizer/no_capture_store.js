@@ -99,12 +99,12 @@ function outer() {
 // CHECK-NEXT:  %3 = CreateFunctionInst (:untypedFunction) %0: environment, %VS1: any, %getValue(): functionCode(untyped)
 // CHECK-NEXT:  %4 = CreateFunctionInst (:untypedFunction) %0: environment, %VS1: any, %test1(): functionCode(untyped)
 // CHECK-NEXT:  %5 = CreateFunctionInst (:untypedFunction) %0: environment, %VS1: any, %test2(): functionCode(untyped)
-// CHECK-NEXT:  %6 = AllocArrayInst (:object) 5: number
-// CHECK-NEXT:       DefineOwnInDenseArrayInst %3: untypedFunction, %6: object, 0: number
-// CHECK-NEXT:       DefineOwnInDenseArrayInst %2: untypedFunction, %6: object, 1: number
-// CHECK-NEXT:       DefineOwnInDenseArrayInst %4: untypedFunction, %6: object, 2: number
-// CHECK-NEXT:        DefineOwnInDenseArrayInst %5: untypedFunction, %6: object, 3: number
-// CHECK-NEXT:        DefineOwnInDenseArrayInst undefined: undefined, %6: object, 4: number
+// CHECK-NEXT:  %6 = AllocArrayInst (:object) 5: uint31
+// CHECK-NEXT:       DefineOwnInDenseArrayInst %3: untypedFunction, %6: object, 0: uint31
+// CHECK-NEXT:       DefineOwnInDenseArrayInst %2: untypedFunction, %6: object, 1: uint31
+// CHECK-NEXT:       DefineOwnInDenseArrayInst %4: untypedFunction, %6: object, 2: uint31
+// CHECK-NEXT:        DefineOwnInDenseArrayInst %5: untypedFunction, %6: object, 3: uint31
+// CHECK-NEXT:        DefineOwnInDenseArrayInst undefined: undefined, %6: object, 4: uint31
 // CHECK-NEXT:        ReturnInst %6: object
 // CHECK-NEXT:function_end
 
@@ -137,7 +137,7 @@ function outer() {
 // CHECK:function test1(): undefined
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS1: any, %parentScope: environment
-// CHECK-NEXT:       StoreFrameInst %0: environment, 87: number, [%VS1.envVar]: any
+// CHECK-NEXT:       StoreFrameInst %0: environment, 87: uint31, [%VS1.envVar]: any
 // CHECK-NEXT:       ReturnInst undefined: undefined
 // CHECK-NEXT:function_end
 
@@ -145,8 +145,8 @@ function outer() {
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS1: any, %parentScope: environment
 // CHECK-NEXT:  %1 = LoadParamInst (:any) %o: any
-// CHECK-NEXT:       StoreFrameInst %0: environment, 42: number, [%VS1.envVar]: any
+// CHECK-NEXT:       StoreFrameInst %0: environment, 42: uint31, [%VS1.envVar]: any
 // CHECK-NEXT:  %3 = CallInst (:any) %1: any, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined
-// CHECK-NEXT:       StoreFrameInst %0: environment, 87: number, [%VS1.envVar]: any
+// CHECK-NEXT:       StoreFrameInst %0: environment, 87: uint31, [%VS1.envVar]: any
 // CHECK-NEXT:       ReturnInst undefined: undefined
 // CHECK-NEXT:function_end

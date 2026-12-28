@@ -190,8 +190,10 @@ static bool performFSO(Function *F, std::vector<Function *> &worklist) {
       toRedo.insert(arg.call->getParent()->getParent());
 
     arg.call->setArgument(zero, arg.idx);
+    // The parameter is not always 0: a call that omits the argument still
+    // passes undefined.
     if (arg.param)
-      arg.param->setType(Type::createUint32());
+      arg.param->setType(Type::createAnyType());
     NumArgsOpt++;
   }
 

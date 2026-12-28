@@ -46,4 +46,4 @@ print(depth(n1));
 // At -O the parameter keeps its one exact-object arm, and the read of arg
 // takes the narrowed parameter, typed with that arm.
 // OPT: function depth(e: null|exactObject(op: string, arg: null|^1|exactObject(op: string, arg: null|^2|^1, val: number), val: number)): number [{{.*}}]
-// OPT: %{{[0-9]+}} = PrLoadInst (:null|exactObject(op: string, arg: null|^1|exactObject(op: string, arg: null|^2|^1, val: number), val: number)) %{{[0-9]+}}: exactObject(op: string, arg: null|^1|exactObject(op: string, arg: null|^2|^1, val: number), val: number), 1: number, "arg": string
+// OPT: %{{[0-9]+}} = PrLoadInst (:null|exactObject(op: string, arg: null|^1|exactObject(op: string, arg: null|^2|^1, val: number), val: number)) %{{[0-9]+}}: exactObject(op: string, arg: null|^1|exactObject(op: string, arg: null|^2|^1, val: number), val: number), 1: uint31, "arg": string

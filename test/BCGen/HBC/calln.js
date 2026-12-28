@@ -57,53 +57,53 @@ function foo5(f) { f(1, 2, 3, 4); }
 
 // LRA:function foo2(f: any): undefined
 // LRA-NEXT:%BB0:
-// LRA-NEXT:  {n0}      %0 = LIRLoadConstInst (:number) 1: number
+// LRA-NEXT:  {n0}      %0 = LIRLoadConstInst (:uint31) 1: uint31
 // LRA-NEXT:  {np0}     %1 = LIRLoadConstInst (:undefined) undefined: undefined
 // LRA-NEXT:  {r0}      %2 = LoadParamInst (:any) %f: any
 // LRA-NEXT:  {r2}      %3 = ImplicitMovInst (:undefined) {np0} %1: undefined
-// LRA-NEXT:  {r1}      %4 = ImplicitMovInst (:number) {n0} %0: number
-// LRA-NEXT:  {r0}      %5 = HBCCallNInst (:any) {r0} %2: any, empty: any, false: boolean, empty: any, undefined: undefined, {np0} %1: undefined, {n0} %0: number
+// LRA-NEXT:  {r1}      %4 = ImplicitMovInst (:uint31) {n0} %0: uint31
+// LRA-NEXT:  {r0}      %5 = HBCCallNInst (:any) {r0} %2: any, empty: any, false: boolean, empty: any, undefined: undefined, {np0} %1: undefined, {n0} %0: uint31
 // LRA-NEXT:                 ReturnInst {np0} %1: undefined
 // LRA-NEXT:function_end
 
 // LRA:function foo3(f: any): undefined
 // LRA-NEXT:%BB0:
-// LRA-NEXT:  {n0}      %0 = LIRLoadConstInst (:number) 2: number
-// LRA-NEXT:  {n1}      %1 = LIRLoadConstInst (:number) 1: number
+// LRA-NEXT:  {n0}      %0 = LIRLoadConstInst (:uint31) 2: uint31
+// LRA-NEXT:  {n1}      %1 = LIRLoadConstInst (:uint31) 1: uint31
 // LRA-NEXT:  {np0}     %2 = LIRLoadConstInst (:undefined) undefined: undefined
 // LRA-NEXT:  {r0}      %3 = LoadParamInst (:any) %f: any
 // LRA-NEXT:  {r3}      %4 = ImplicitMovInst (:undefined) {np0} %2: undefined
-// LRA-NEXT:  {r2}      %5 = ImplicitMovInst (:number) {n1} %1: number
-// LRA-NEXT:  {r1}      %6 = ImplicitMovInst (:number) {n0} %0: number
-// LRA-NEXT:  {r0}      %7 = HBCCallNInst (:any) {r0} %3: any, empty: any, false: boolean, empty: any, undefined: undefined, {np0} %2: undefined, {n1} %1: number, {n0} %0: number
+// LRA-NEXT:  {r2}      %5 = ImplicitMovInst (:uint31) {n1} %1: uint31
+// LRA-NEXT:  {r1}      %6 = ImplicitMovInst (:uint31) {n0} %0: uint31
+// LRA-NEXT:  {r0}      %7 = HBCCallNInst (:any) {r0} %3: any, empty: any, false: boolean, empty: any, undefined: undefined, {np0} %2: undefined, {n1} %1: uint31, {n0} %0: uint31
 // LRA-NEXT:                 ReturnInst {np0} %2: undefined
 // LRA-NEXT:function_end
 
 // LRA:function foo4(f: any): undefined
 // LRA-NEXT:%BB0:
-// LRA-NEXT:  {n0}      %0 = LIRLoadConstInst (:number) 3: number
-// LRA-NEXT:  {n1}      %1 = LIRLoadConstInst (:number) 2: number
-// LRA-NEXT:  {n2}      %2 = LIRLoadConstInst (:number) 1: number
+// LRA-NEXT:  {n0}      %0 = LIRLoadConstInst (:uint31) 3: uint31
+// LRA-NEXT:  {n1}      %1 = LIRLoadConstInst (:uint31) 2: uint31
+// LRA-NEXT:  {n2}      %2 = LIRLoadConstInst (:uint31) 1: uint31
 // LRA-NEXT:  {np0}     %3 = LIRLoadConstInst (:undefined) undefined: undefined
 // LRA-NEXT:  {r0}      %4 = LoadParamInst (:any) %f: any
 // LRA-NEXT:  {r4}      %5 = ImplicitMovInst (:undefined) {np0} %3: undefined
-// LRA-NEXT:  {r3}      %6 = ImplicitMovInst (:number) {n2} %2: number
-// LRA-NEXT:  {r2}      %7 = ImplicitMovInst (:number) {n1} %1: number
-// LRA-NEXT:  {r1}      %8 = ImplicitMovInst (:number) {n0} %0: number
-// LRA-NEXT:  {r0}      %9 = HBCCallNInst (:any) {r0} %4: any, empty: any, false: boolean, empty: any, undefined: undefined, {np0} %3: undefined, {n2} %2: number, {n1} %1: number, {n0} %0: number
+// LRA-NEXT:  {r3}      %6 = ImplicitMovInst (:uint31) {n2} %2: uint31
+// LRA-NEXT:  {r2}      %7 = ImplicitMovInst (:uint31) {n1} %1: uint31
+// LRA-NEXT:  {r1}      %8 = ImplicitMovInst (:uint31) {n0} %0: uint31
+// LRA-NEXT:  {r0}      %9 = HBCCallNInst (:any) {r0} %4: any, empty: any, false: boolean, empty: any, undefined: undefined, {np0} %3: undefined, {n2} %2: uint31, {n1} %1: uint31, {n0} %0: uint31
 // LRA-NEXT:                 ReturnInst {np0} %3: undefined
 // LRA-NEXT:function_end
 
 // LRA:function foo5(f: any): undefined
 // LRA-NEXT:%BB0:
-// LRA-NEXT:  {r1}      %0 = LIRLoadConstInst (:number) 4: number
-// LRA-NEXT:  {r2}      %1 = LIRLoadConstInst (:number) 3: number
-// LRA-NEXT:  {r3}      %2 = LIRLoadConstInst (:number) 2: number
-// LRA-NEXT:  {r4}      %3 = LIRLoadConstInst (:number) 1: number
+// LRA-NEXT:  {r1}      %0 = LIRLoadConstInst (:uint31) 4: uint31
+// LRA-NEXT:  {r2}      %1 = LIRLoadConstInst (:uint31) 3: uint31
+// LRA-NEXT:  {r3}      %2 = LIRLoadConstInst (:uint31) 2: uint31
+// LRA-NEXT:  {r4}      %3 = LIRLoadConstInst (:uint31) 1: uint31
 // LRA-NEXT:  {np0}     %4 = LIRLoadConstInst (:undefined) undefined: undefined
 // LRA-NEXT:  {r0}      %5 = LoadParamInst (:any) %f: any
 // LRA-NEXT:  {r5}      %6 = LIRLoadConstInst (:undefined) undefined: undefined
-// LRA-NEXT:  {r0}      %7 = CallInst (:any) {r0} %5: any, empty: any, false: boolean, empty: any, undefined: undefined, {r5} %6: undefined, {r4} %3: number, {r3} %2: number, {r2} %1: number, {r1} %0: number
+// LRA-NEXT:  {r0}      %7 = CallInst (:any) {r0} %5: any, empty: any, false: boolean, empty: any, undefined: undefined, {r5} %6: undefined, {r4} %3: uint31, {r3} %2: uint31, {r2} %1: uint31, {r1} %0: uint31
 // LRA-NEXT:                 ReturnInst {np0} %4: undefined
 // LRA-NEXT:function_end
 

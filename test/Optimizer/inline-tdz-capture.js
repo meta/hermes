@@ -36,15 +36,15 @@
 // CHECK-NEXT:       ReturnInst undefined: undefined
 // CHECK-NEXT:function_end
 
-// CHECK:function foo(): number
+// CHECK:function foo(): uint31
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
 // CHECK-NEXT:  %1 = LoadFrameInst (:empty|untypedFunction) %0: environment, [%VS0.x]: empty|untypedFunction
 // CHECK-NEXT:  %2 = ThrowIfInst (:untypedFunction) %1: empty|untypedFunction, type(empty)
-// CHECK-NEXT:       ReturnInst 42: number
+// CHECK-NEXT:       ReturnInst 42: uint31
 // CHECK-NEXT:function_end
 
-// CHECK:arrow x(): number [allCallsitesKnownInStrictMode,unreachable]
+// CHECK:arrow x(): uint31 [allCallsitesKnownInStrictMode,unreachable]
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:       UnreachableInst
 // CHECK-NEXT:function_end

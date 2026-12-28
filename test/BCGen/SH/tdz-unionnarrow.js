@@ -37,7 +37,7 @@ function f2() {
 // CHKIR-NEXT:       StoreFrameInst %1: environment, empty: empty, [%VS1.x]: any|empty
 // CHKIR-NEXT:  %3 = ThrowIfInst (:any) empty: empty, type(empty)
 // CHKIR-NEXT:  %4 = UnionNarrowTrustedInst (:any) empty: empty
-// CHKIR-NEXT:  %5 = BinaryAddInst (:any) %4: any, 1: number
+// CHKIR-NEXT:  %5 = BinaryAddInst (:any) %4: any, 1: uint31
 // CHKIR-NEXT:       ReturnInst %5: any
 // CHKIR-NEXT:function_end
 
@@ -62,7 +62,7 @@ function f2() {
 // CHKIR-NEXT:  %1 = CreateScopeInst (:environment) %VS3: any, %0: environment
 // CHKIR-NEXT:  %2 = LoadFrameInst (:any|empty) %0: environment, [%VS2.x]: any|empty
 // CHKIR-NEXT:  %3 = ThrowIfInst (:any) %2: any|empty, type(empty)
-// CHKIR-NEXT:       StoreFrameInst %0: environment, 10: number, [%VS2.x]: any|empty
+// CHKIR-NEXT:       StoreFrameInst %0: environment, 10: uint31, [%VS2.x]: any|empty
 // CHKIR-NEXT:  %5 = LoadFrameInst (:any|empty) %0: environment, [%VS2.x]: any|empty
 // CHKIR-NEXT:  %6 = UnionNarrowTrustedInst (:any) %5: any|empty
 // CHKIR-NEXT:       ReturnInst %6: any
@@ -79,35 +79,35 @@ function f2() {
 // CHKLIR-NEXT:  %2 = CreateScopeInst (:environment) %VS1: any, %1: environment
 // CHKLIR-NEXT:       StoreFrameInst %2: environment, %0: empty, [%VS1.x]: empty
 // CHKLIR-NEXT:  %4 = ThrowIfInst (:any) %0: empty, type(empty)
-// CHKLIR-NEXT:  %5 = LIRLoadConstInst (:number) 1: number
+// CHKLIR-NEXT:  %5 = LIRLoadConstInst (:uint31) 1: uint31
 // CHKLIR-NEXT:  %6 = UnionNarrowTrustedInst (:any) %0: empty
-// CHKLIR-NEXT:  %7 = BinaryAddInst (:string|number) %6: any, %5: number
+// CHKLIR-NEXT:  %7 = BinaryAddInst (:string|number) %6: any, %5: uint31
 // CHKLIR-NEXT:       ReturnInst %7: string|number
 // CHKLIR-NEXT:function_end
 
-// CHKLIR:scope %VS2 [x: empty|undefined|number, inner: untypedFunction]
+// CHKLIR:scope %VS2 [x: empty|undefined|uint31, inner: untypedFunction]
 
 // CHKLIR:function f2(): undefined
 // CHKLIR-NEXT:%BB0:
 // CHKLIR-NEXT:  %0 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
 // CHKLIR-NEXT:  %1 = CreateScopeInst (:environment) %VS2: any, %0: environment
 // CHKLIR-NEXT:  %2 = LIRLoadConstInst (:empty) empty: empty
-// CHKLIR-NEXT:       StoreFrameInst %1: environment, %2: empty, [%VS2.x]: empty|undefined|number
+// CHKLIR-NEXT:       StoreFrameInst %1: environment, %2: empty, [%VS2.x]: empty|undefined|uint31
 // CHKLIR-NEXT:  %4 = CreateFunctionInst (:untypedFunction) %1: environment, %VS2: any, %inner(): functionCode(untyped)
 // CHKLIR-NEXT:       StoreFrameInst %1: environment, %4: untypedFunction, [%VS2.inner]: untypedFunction
 // CHKLIR-NEXT:  %6 = LIRLoadConstInst (:undefined) undefined: undefined
-// CHKLIR-NEXT:       StoreFrameInst %1: environment, %6: undefined, [%VS2.x]: empty|undefined|number
+// CHKLIR-NEXT:       StoreFrameInst %1: environment, %6: undefined, [%VS2.x]: empty|undefined|uint31
 // CHKLIR-NEXT:       ReturnInst %6: undefined
 // CHKLIR-NEXT:function_end
 
-// CHKLIR:function inner(): undefined|number
+// CHKLIR:function inner(): undefined|uint31
 // CHKLIR-NEXT:%BB0:
 // CHKLIR-NEXT:  %0 = GetParentScopeInst (:environment) %VS2: any, %parentScope: environment
-// CHKLIR-NEXT:  %1 = LoadFrameInst (:empty|undefined|number) %0: environment, [%VS2.x]: empty|undefined|number
-// CHKLIR-NEXT:  %2 = ThrowIfInst (:undefined|number) %1: empty|undefined|number, type(empty)
-// CHKLIR-NEXT:  %3 = LIRLoadConstInst (:number) 10: number
-// CHKLIR-NEXT:       StoreFrameInst %0: environment, %3: number, [%VS2.x]: empty|undefined|number
-// CHKLIR-NEXT:  %5 = LoadFrameInst (:empty|undefined|number) %0: environment, [%VS2.x]: empty|undefined|number
-// CHKLIR-NEXT:  %6 = UnionNarrowTrustedInst (:undefined|number) %5: empty|undefined|number
-// CHKLIR-NEXT:       ReturnInst %6: undefined|number
+// CHKLIR-NEXT:  %1 = LoadFrameInst (:empty|undefined|uint31) %0: environment, [%VS2.x]: empty|undefined|uint31
+// CHKLIR-NEXT:  %2 = ThrowIfInst (:undefined|uint31) %1: empty|undefined|uint31, type(empty)
+// CHKLIR-NEXT:  %3 = LIRLoadConstInst (:uint31) 10: uint31
+// CHKLIR-NEXT:       StoreFrameInst %0: environment, %3: uint31, [%VS2.x]: empty|undefined|uint31
+// CHKLIR-NEXT:  %5 = LoadFrameInst (:empty|undefined|uint31) %0: environment, [%VS2.x]: empty|undefined|uint31
+// CHKLIR-NEXT:  %6 = UnionNarrowTrustedInst (:undefined|uint31) %5: empty|undefined|uint31
+// CHKLIR-NEXT:       ReturnInst %6: undefined|uint31
 // CHKLIR-NEXT:function_end

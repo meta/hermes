@@ -38,11 +38,11 @@ noThis.call(undefined, 1, "hi");
 // CHECK-NEXT:       StoreFrameInst %1: environment, %6: function((number, string) => boolean), [%VS1.noThis]: any
 // CHECK-NEXT:  %8 = LoadFrameInst (:any) %1: environment, [%VS1.withThis]: any
 // CHECK-NEXT:  %9 = CheckedTypeCastInst (:function((this: number, number) => number)) %8: any, type(function((this: number, number) => number))
-// CHECK-NEXT:  %10 = CallInst (:any) %9: function((this: number, number) => number), empty: any, false: boolean, empty: any, undefined: undefined, 10: number, 5: number
+// CHECK-NEXT:  %10 = CallInst (:any) %9: function((this: number, number) => number), empty: any, false: boolean, empty: any, undefined: undefined, 10: uint31, 5: uint31
 // CHECK-NEXT:  %11 = CheckedTypeCastInst (:number) %10: any, type(number)
 // CHECK-NEXT:  %12 = LoadFrameInst (:any) %1: environment, [%VS1.noThis]: any
 // CHECK-NEXT:  %13 = CheckedTypeCastInst (:function((number, string) => boolean)) %12: any, type(function((number, string) => boolean))
-// CHECK-NEXT:  %14 = CallInst (:any) %13: function((number, string) => boolean), empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, 1: number, "hi": string
+// CHECK-NEXT:  %14 = CallInst (:any) %13: function((number, string) => boolean), empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, 1: uint31, "hi": string
 // CHECK-NEXT:  %15 = CheckedTypeCastInst (:boolean) %14: any, type(boolean)
 // CHECK-NEXT:        ReturnInst undefined: undefined
 // CHECK-NEXT:function_end

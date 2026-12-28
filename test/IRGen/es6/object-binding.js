@@ -102,7 +102,7 @@ var {a: [b = 1, e] = g} = x;
 // CHECK-NEXT:%BB13:
 // CHECK-NEXT:        BranchInst %BB11
 // CHECK-NEXT:%BB14:
-// CHECK-NEXT:        StoreStackInst 1: number, %40: any
+// CHECK-NEXT:        StoreStackInst 1: uint31, %40: any
 // CHECK-NEXT:        TryEndInst %BB12, %BB15
 // CHECK-NEXT:%BB15:
 // CHECK-NEXT:        BranchInst %BB13

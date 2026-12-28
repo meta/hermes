@@ -43,7 +43,7 @@ switch (0/0) {
 // CHKUNOPT-NEXT:  %0 = CreateScopeInst (:environment) %VS0: any, empty: any
 // CHKUNOPT-NEXT:  %1 = AllocStackInst (:any) $?anon_0_ret: any
 // CHKUNOPT-NEXT:       StoreStackInst undefined: undefined, %1: any
-// CHKUNOPT-NEXT:       SwitchInst -0: number, %BB3, 0: number, %BB2
+// CHKUNOPT-NEXT:       SwitchInst -0: number, %BB3, 0: uint31, %BB2
 // CHKUNOPT-NEXT:%BB1:
 // CHKUNOPT-NEXT:       SwitchInst NaN: number, %BB6, NaN: number, %BB5
 // CHKUNOPT-NEXT:%BB2:
@@ -57,7 +57,7 @@ switch (0/0) {
 // CHKUNOPT-NEXT:        StoreStackInst %10: any, %1: any
 // CHKUNOPT-NEXT:        BranchInst %BB1
 // CHKUNOPT-NEXT:%BB4:
-// CHKUNOPT-NEXT:        StoreStackInst 0: number, %1: any
+// CHKUNOPT-NEXT:        StoreStackInst 0: uint31, %1: any
 // CHKUNOPT-NEXT:  %14 = LoadStackInst (:any) %1: any
 // CHKUNOPT-NEXT:        ReturnInst %14: any
 // CHKUNOPT-NEXT:%BB5:
@@ -85,7 +85,7 @@ switch (0/0) {
 // CHECK-NEXT:  %6 = TryLoadGlobalPropertyInst (:any) globalObject: object, "print": string
 // CHECK-NEXT:  %7 = CallInst (:any) %6: any, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, "default": string
 // CHECK-NEXT:       StoreStackInst %7: any, %1: any
-// CHECK-NEXT:       StoreStackInst 0: number, %1: any
+// CHECK-NEXT:       StoreStackInst 0: uint31, %1: any
 // CHECK-NEXT:  %10 = LoadStackInst (:any) %1: any
 // CHECK-NEXT:        ReturnInst %10: any
 // CHECK-NEXT:function_end

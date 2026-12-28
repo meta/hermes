@@ -91,12 +91,12 @@ sink(main);
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
 // CHECK-NEXT:  %1 = LoadFrameInst (:classInstance()) %0: environment, [%VS0.?Array.prototype]: classInstance()
-// CHECK-NEXT:  %2 = AllocFastArrayInst (:object) 3: number, %1: classInstance()
+// CHECK-NEXT:  %2 = AllocFastArrayInst (:object) 3: uint31, %1: classInstance()
 // CHECK-NEXT:  %3 = UnionNarrowTrustedInst (:array(number)) %2: object
-// CHECK-NEXT:       FastArrayPushInst 1: number, %3: array(number)
-// CHECK-NEXT:       FastArrayPushInst 2: number, %3: array(number)
-// CHECK-NEXT:       FastArrayPushInst 3: number, %3: array(number)
-// CHECK-NEXT:  %7 = FastArrayLoadInst (:number) %3: array(number), 0: number
-// CHECK-NEXT:  %8 = FAddInst (:number) %7: number, 1: number
+// CHECK-NEXT:       FastArrayPushInst 1: uint31, %3: array(number)
+// CHECK-NEXT:       FastArrayPushInst 2: uint31, %3: array(number)
+// CHECK-NEXT:       FastArrayPushInst 3: uint31, %3: array(number)
+// CHECK-NEXT:  %7 = FastArrayLoadInst (:number) %3: array(number), 0: uint31
+// CHECK-NEXT:  %8 = FAddInst (:number) %7: number, 1: uint31
 // CHECK-NEXT:       ReturnInst %8: number
 // CHECK-NEXT:function_end

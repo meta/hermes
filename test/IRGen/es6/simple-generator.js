@@ -21,86 +21,86 @@ function* simple() {
 // CHECK-NEXT:       ReturnInst undefined: undefined
 // CHECK-NEXT:function_end
 
-// CHECK:scope %VS0 [generator_state: number, idx: number]
+// CHECK:scope %VS0 [generator_state: uint31, idx: uint31]
 
 // CHECK:function simple(): object
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = CreateScopeInst (:environment) %VS0: any, empty: any
-// CHECK-NEXT:       StoreFrameInst %0: environment, 0: number, [%VS0.idx]: number
-// CHECK-NEXT:       StoreFrameInst %0: environment, 0: number, [%VS0.generator_state]: number
+// CHECK-NEXT:       StoreFrameInst %0: environment, 0: uint31, [%VS0.idx]: uint31
+// CHECK-NEXT:       StoreFrameInst %0: environment, 0: uint31, [%VS0.generator_state]: uint31
 // CHECK-NEXT:  %3 = CreateGeneratorInst (:object) %0: environment, %VS0: any, %"simple 1#"(): functionCode(untyped)
 // CHECK-NEXT:       ReturnInst %3: object
 // CHECK-NEXT:function_end
 
-// CHECK:generator inner "simple 1#"(action: number, value: any): any
+// CHECK:generator inner "simple 1#"(action: uint32, value: any): any
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = LoadParamInst (:any) %value: any
-// CHECK-NEXT:  %1 = LoadParamInst (:number) %action: number
-// CHECK-NEXT:  %2 = AllocStackInst (:number) $generator_state: any
+// CHECK-NEXT:  %1 = LoadParamInst (:uint32) %action: uint32
+// CHECK-NEXT:  %2 = AllocStackInst (:uint31) $generator_state: any
 // CHECK-NEXT:  %3 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
-// CHECK-NEXT:  %4 = LoadFrameInst (:number) %3: environment, [%VS0.generator_state]: number
-// CHECK-NEXT:       StoreStackInst %4: number, %2: number
-// CHECK-NEXT:  %6 = FEqualInst (:boolean) %4: number, 2: number
+// CHECK-NEXT:  %4 = LoadFrameInst (:uint31) %3: environment, [%VS0.generator_state]: uint31
+// CHECK-NEXT:       StoreStackInst %4: uint31, %2: uint31
+// CHECK-NEXT:  %6 = FEqualInst (:boolean) %4: uint31, 2: uint31
 // CHECK-NEXT:       CondBranchInst %6: boolean, %BB13, %BB14
 // CHECK-NEXT:%BB1:
-// CHECK-NEXT:  %8 = FEqualInst (:boolean) %1: number, 1: number
+// CHECK-NEXT:  %8 = FEqualInst (:boolean) %1: uint32, 1: uint31
 // CHECK-NEXT:       CondBranchInst %8: boolean, %BB7, %BB8
 // CHECK-NEXT:%BB2:
-// CHECK-NEXT:        StoreFrameInst %3: environment, 1: number, [%VS0.idx]: number
-// CHECK-NEXT:        StoreStackInst 1: number, %2: number
-// CHECK-NEXT:        StoreFrameInst %3: environment, 1: number, [%VS0.generator_state]: number
+// CHECK-NEXT:        StoreFrameInst %3: environment, 1: uint31, [%VS0.idx]: uint31
+// CHECK-NEXT:        StoreStackInst 1: uint31, %2: uint31
+// CHECK-NEXT:        StoreFrameInst %3: environment, 1: uint31, [%VS0.generator_state]: uint31
 // CHECK-NEXT:        TryEndInst %BB20, %BB21
 // CHECK-NEXT:%BB3:
-// CHECK-NEXT:        StoreStackInst 3: number, %2: number
-// CHECK-NEXT:        StoreFrameInst %3: environment, 3: number, [%VS0.generator_state]: number
+// CHECK-NEXT:        StoreStackInst 3: uint31, %2: uint31
+// CHECK-NEXT:        StoreFrameInst %3: environment, 3: uint31, [%VS0.generator_state]: uint31
 // CHECK-NEXT:        TryEndInst %BB20, %BB22
 // CHECK-NEXT:%BB4:
-// CHECK-NEXT:  %17 = FEqualInst (:boolean) %1: number, 1: number
+// CHECK-NEXT:  %17 = FEqualInst (:boolean) %1: uint32, 1: uint31
 // CHECK-NEXT:        CondBranchInst %17: boolean, %BB9, %BB10
 // CHECK-NEXT:%BB5:
-// CHECK-NEXT:        StoreStackInst 3: number, %2: number
-// CHECK-NEXT:        StoreFrameInst %3: environment, 3: number, [%VS0.generator_state]: number
+// CHECK-NEXT:        StoreStackInst 3: uint31, %2: uint31
+// CHECK-NEXT:        StoreFrameInst %3: environment, 3: uint31, [%VS0.generator_state]: uint31
 // CHECK-NEXT:        TryEndInst %BB20, %BB23
 // CHECK-NEXT:%BB6:
-// CHECK-NEXT:        StoreStackInst 3: number, %2: number
-// CHECK-NEXT:        StoreFrameInst %3: environment, 3: number, [%VS0.generator_state]: number
+// CHECK-NEXT:        StoreStackInst 3: uint31, %2: uint31
+// CHECK-NEXT:        StoreFrameInst %3: environment, 3: uint31, [%VS0.generator_state]: uint31
 // CHECK-NEXT:        TryEndInst %BB20, %BB24
 // CHECK-NEXT:%BB7:
-// CHECK-NEXT:        StoreStackInst 3: number, %2: number
-// CHECK-NEXT:        StoreFrameInst %3: environment, 3: number, [%VS0.generator_state]: number
+// CHECK-NEXT:        StoreStackInst 3: uint31, %2: uint31
+// CHECK-NEXT:        StoreFrameInst %3: environment, 3: uint31, [%VS0.generator_state]: uint31
 // CHECK-NEXT:        ThrowInst %0: any, %BB20
 // CHECK-NEXT:%BB8:
-// CHECK-NEXT:  %28 = FEqualInst (:boolean) %1: number, 2: number
+// CHECK-NEXT:  %28 = FEqualInst (:boolean) %1: uint32, 2: uint31
 // CHECK-NEXT:        CondBranchInst %28: boolean, %BB3, %BB2
 // CHECK-NEXT:%BB9:
-// CHECK-NEXT:        StoreStackInst 3: number, %2: number
-// CHECK-NEXT:        StoreFrameInst %3: environment, 3: number, [%VS0.generator_state]: number
+// CHECK-NEXT:        StoreStackInst 3: uint31, %2: uint31
+// CHECK-NEXT:        StoreFrameInst %3: environment, 3: uint31, [%VS0.generator_state]: uint31
 // CHECK-NEXT:        ThrowInst %0: any, %BB20
 // CHECK-NEXT:%BB10:
-// CHECK-NEXT:  %33 = FEqualInst (:boolean) %1: number, 2: number
+// CHECK-NEXT:  %33 = FEqualInst (:boolean) %1: uint32, 2: uint31
 // CHECK-NEXT:        CondBranchInst %33: boolean, %BB6, %BB5
 // CHECK-NEXT:%BB11:
 // CHECK-NEXT:        TryStartInst %BB20, %BB12
 // CHECK-NEXT:%BB12:
-// CHECK-NEXT:        StoreStackInst 2: number, %2: number
-// CHECK-NEXT:        StoreFrameInst %3: environment, 2: number, [%VS0.generator_state]: number
-// CHECK-NEXT:  %38 = LoadFrameInst (:number) %3: environment, [%VS0.idx]: number
-// CHECK-NEXT:        SwitchInst %38: number, %BB4, 0: number, %BB1
+// CHECK-NEXT:        StoreStackInst 2: uint31, %2: uint31
+// CHECK-NEXT:        StoreFrameInst %3: environment, 2: uint31, [%VS0.generator_state]: uint31
+// CHECK-NEXT:  %38 = LoadFrameInst (:uint31) %3: environment, [%VS0.idx]: uint31
+// CHECK-NEXT:        SwitchInst %38: uint31, %BB4, 0: uint31, %BB1
 // CHECK-NEXT:%BB13:
-// CHECK-NEXT:        StoreStackInst 3: number, %2: number
-// CHECK-NEXT:        StoreFrameInst %3: environment, 3: number, [%VS0.generator_state]: number
+// CHECK-NEXT:        StoreStackInst 3: uint31, %2: uint31
+// CHECK-NEXT:        StoreFrameInst %3: environment, 3: uint31, [%VS0.generator_state]: uint31
 // CHECK-NEXT:        ThrowTypeErrorInst "Generator functions may not be called on executing generators": string
 // CHECK-NEXT:%BB14:
-// CHECK-NEXT:  %43 = LoadStackInst (:number) %2: number
-// CHECK-NEXT:  %44 = FEqualInst (:boolean) %43: number, 3: number
+// CHECK-NEXT:  %43 = LoadStackInst (:uint31) %2: uint31
+// CHECK-NEXT:  %44 = FEqualInst (:boolean) %43: uint31, 3: uint31
 // CHECK-NEXT:        CondBranchInst %44: boolean, %BB15, %BB11
 // CHECK-NEXT:%BB15:
-// CHECK-NEXT:  %46 = FEqualInst (:boolean) %1: number, 1: number
+// CHECK-NEXT:  %46 = FEqualInst (:boolean) %1: uint32, 1: uint31
 // CHECK-NEXT:        CondBranchInst %46: boolean, %BB16, %BB17
 // CHECK-NEXT:%BB16:
 // CHECK-NEXT:        ThrowInst %0: any
 // CHECK-NEXT:%BB17:
-// CHECK-NEXT:  %49 = FEqualInst (:boolean) %1: number, 2: number
+// CHECK-NEXT:  %49 = FEqualInst (:boolean) %1: uint32, 2: uint31
 // CHECK-NEXT:        CondBranchInst %49: boolean, %BB18, %BB19
 // CHECK-NEXT:%BB18:
 // CHECK-NEXT:  %51 = AllocObjectLiteralInst (:object) empty: any, "value": string, %0: any, "done": string, true: boolean
@@ -110,11 +110,11 @@ function* simple() {
 // CHECK-NEXT:        ReturnInst %53: object
 // CHECK-NEXT:%BB20:
 // CHECK-NEXT:  %55 = CatchInst (:any)
-// CHECK-NEXT:        StoreStackInst 3: number, %2: number
-// CHECK-NEXT:        StoreFrameInst %3: environment, 3: number, [%VS0.generator_state]: number
+// CHECK-NEXT:        StoreStackInst 3: uint31, %2: uint31
+// CHECK-NEXT:        StoreFrameInst %3: environment, 3: uint31, [%VS0.generator_state]: uint31
 // CHECK-NEXT:        ThrowInst %55: any
 // CHECK-NEXT:%BB21:
-// CHECK-NEXT:  %59 = AllocObjectLiteralInst (:object) empty: any, "value": string, 42: number, "done": string, false: boolean
+// CHECK-NEXT:  %59 = AllocObjectLiteralInst (:object) empty: any, "value": string, 42: uint31, "done": string, false: boolean
 // CHECK-NEXT:        ReturnInst %59: object
 // CHECK-NEXT:%BB22:
 // CHECK-NEXT:  %61 = AllocObjectLiteralInst (:object) empty: any, "value": string, %0: any, "done": string, true: boolean

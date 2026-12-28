@@ -47,5 +47,5 @@ function main() {
 
 // CHECK:function retval(): undefined [noReturn]
 // CHECK-NEXT:%BB0:
-// CHECK-NEXT:       ThrowInst 1: number
+// CHECK-NEXT:       ThrowInst 1: uint31
 // CHECK-NEXT:function_end

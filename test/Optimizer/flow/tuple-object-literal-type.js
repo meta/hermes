@@ -68,18 +68,18 @@ print(widen(5).x, Store.o.x);
 
 // Auto-generated content below. Please do not modify manually.
 
-// CHECK:function mkTuple(x: number): tuple(number, string) [allCallsitesKnownInStrictMode,typed]
+// CHECK:function mkTuple(x: uint31): tuple(number, string) [allCallsitesKnownInStrictMode,typed]
 // CHECK-NEXT:%BB0:
-// CHECK-NEXT:  %0 = LoadParamInst (:number) %x: number
-// CHECK-NEXT:  %1 = AllocTypedObjectInst (:object) empty: any, "0": string, %0: number, "1": string, "s": string
+// CHECK-NEXT:  %0 = LoadParamInst (:uint31) %x: uint31
+// CHECK-NEXT:  %1 = AllocTypedObjectInst (:object) empty: any, "0": string, %0: uint31, "1": string, "s": string
 // CHECK-NEXT:  %2 = UnionNarrowTrustedInst (:tuple(number, string)) %1: object
 // CHECK-NEXT:       ReturnInst %2: tuple(number, string)
 // CHECK-NEXT:function_end
 
-// CHECK:function mkObj(x: number): exactObject(x: number, y: string) [allCallsitesKnownInStrictMode,typed]
+// CHECK:function mkObj(x: uint31): exactObject(x: number, y: string) [allCallsitesKnownInStrictMode,typed]
 // CHECK-NEXT:%BB0:
-// CHECK-NEXT:  %0 = LoadParamInst (:number) %x: number
-// CHECK-NEXT:  %1 = AllocTypedObjectInst (:object) empty: any, "x": string, %0: number, "y": string, "s": string
+// CHECK-NEXT:  %0 = LoadParamInst (:uint31) %x: uint31
+// CHECK-NEXT:  %1 = AllocTypedObjectInst (:object) empty: any, "x": string, %0: uint31, "y": string, "s": string
 // CHECK-NEXT:  %2 = UnionNarrowTrustedInst (:exactObject(x: number, y: string)) %1: object
 // CHECK-NEXT:       ReturnInst %2: exactObject(x: number, y: string)
 // CHECK-NEXT:function_end
@@ -94,8 +94,8 @@ print(widen(5).x, Store.o.x);
 // CHECK:function rest(o: exactObject(a: number, b: string, c: number)): exactObject(b: string, c: number) [allCallsitesKnownInStrictMode,typed]
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = LoadParamInst (:exactObject(a: number, b: string, c: number)) %o: exactObject(a: number, b: string, c: number)
-// CHECK-NEXT:  %1 = PrLoadInst (:string) %0: exactObject(a: number, b: string, c: number), 1: number, "b": string
-// CHECK-NEXT:  %2 = PrLoadInst (:number) %0: exactObject(a: number, b: string, c: number), 2: number, "c": string
+// CHECK-NEXT:  %1 = PrLoadInst (:string) %0: exactObject(a: number, b: string, c: number), 1: uint31, "b": string
+// CHECK-NEXT:  %2 = PrLoadInst (:number) %0: exactObject(a: number, b: string, c: number), 2: uint31, "c": string
 // CHECK-NEXT:  %3 = AllocTypedObjectInst (:object) empty: any, "b": string, %1: string, "c": string, %2: number
 // CHECK-NEXT:  %4 = UnionNarrowTrustedInst (:exactObject(b: string, c: number)) %3: object
 // CHECK-NEXT:       ReturnInst %4: exactObject(b: string, c: number)
@@ -103,10 +103,10 @@ print(widen(5).x, Store.o.x);
 
 // CHECK:scope %VS0 [o: empty|exactObject(x: number)]
 
-// CHECK:function widen(n: number): exactObject(x: number) [allCallsitesKnownInStrictMode,typed]
+// CHECK:function widen(n: uint31): exactObject(x: number) [allCallsitesKnownInStrictMode,typed]
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
-// CHECK-NEXT:  %1 = AllocTypedObjectInst (:object) empty: any, "x": string, 5: number
+// CHECK-NEXT:  %1 = AllocTypedObjectInst (:object) empty: any, "x": string, 5: uint31
 // CHECK-NEXT:  %2 = UnionNarrowTrustedInst (:exactObject(x: number)) %1: object
 // CHECK-NEXT:       StoreFrameInst %0: environment, %2: exactObject(x: number), [%VS0.o]: empty|exactObject(x: number)
 // CHECK-NEXT:       ReturnInst %2: exactObject(x: number)

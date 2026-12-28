@@ -24,7 +24,7 @@ process = null;
 // CHECK-NEXT:       DeclareGlobalVarInst "a": string
 // CHECK-NEXT:  %2 = AllocStackInst (:any) $?anon_0_ret: any
 // CHECK-NEXT:       StoreStackInst undefined: undefined, %2: any
-// CHECK-NEXT:       StorePropertyStrictInst 10: number, globalObject: object, "a": string
+// CHECK-NEXT:       StorePropertyStrictInst 10: uint31, globalObject: object, "a": string
 // CHECK-NEXT:  %5 = TryLoadGlobalPropertyInst (:any) globalObject: object, "print": string
 // CHECK-NEXT:  %6 = LoadPropertyInst (:any) globalObject: object, "a": string
 // CHECK-NEXT:  %7 = TryLoadGlobalPropertyInst (:any) globalObject: object, "process": string
@@ -39,7 +39,7 @@ process = null;
 // OPT-CHECK:function global(): null
 // OPT-CHECK-NEXT:%BB0:
 // OPT-CHECK-NEXT:       DeclareGlobalVarInst "a": string
-// OPT-CHECK-NEXT:       StorePropertyStrictInst 10: number, globalObject: object, "a": string
+// OPT-CHECK-NEXT:       StorePropertyStrictInst 10: uint31, globalObject: object, "a": string
 // OPT-CHECK-NEXT:  %2 = TryLoadGlobalPropertyInst (:any) globalObject: object, "print": string
 // OPT-CHECK-NEXT:  %3 = LoadPropertyInst (:any) globalObject: object, "a": string
 // OPT-CHECK-NEXT:  %4 = TryLoadGlobalPropertyInst (:any) globalObject: object, "process": string
@@ -51,7 +51,7 @@ process = null;
 // OPT-NONSTRICT:function global(): null
 // OPT-NONSTRICT-NEXT:%BB0:
 // OPT-NONSTRICT-NEXT:       DeclareGlobalVarInst "a": string
-// OPT-NONSTRICT-NEXT:       StorePropertyLooseInst 10: number, globalObject: object, "a": string
+// OPT-NONSTRICT-NEXT:       StorePropertyLooseInst 10: uint31, globalObject: object, "a": string
 // OPT-NONSTRICT-NEXT:  %2 = TryLoadGlobalPropertyInst (:any) globalObject: object, "print": string
 // OPT-NONSTRICT-NEXT:  %3 = LoadPropertyInst (:any) globalObject: object, "a": string
 // OPT-NONSTRICT-NEXT:  %4 = TryLoadGlobalPropertyInst (:any) globalObject: object, "process": string

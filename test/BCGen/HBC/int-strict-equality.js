@@ -72,44 +72,44 @@ function test_could_be_int(func) {
 // CHKIR-NEXT:        ReturnInst undefined: undefined
 // CHKIR-NEXT:function_end
 
-// CHKIR:function test_int_int(x: any, y: any): undefined|number
+// CHKIR:function test_int_int(x: any, y: any): undefined|int32
 // CHKIR-NEXT:%BB0:
 // CHKIR-NEXT:  %0 = LoadParamInst (:any) %x: any
 // CHKIR-NEXT:  %1 = LoadParamInst (:any) %y: any
-// CHKIR-NEXT:  %2 = AsInt32Inst (:number) %0: any
-// CHKIR-NEXT:  %3 = AsInt32Inst (:number) %1: any
-// CHKIR-NEXT:  %4 = FEqualInst (:boolean) %2: number, %3: number
+// CHKIR-NEXT:  %2 = AsInt32Inst (:int32) %0: any
+// CHKIR-NEXT:  %3 = AsInt32Inst (:int32) %1: any
+// CHKIR-NEXT:  %4 = FEqualInst (:boolean) %2: int32, %3: int32
 // CHKIR-NEXT:       CondBranchInst %4: boolean, %BB1, %BB2
 // CHKIR-NEXT:%BB1:
-// CHKIR-NEXT:       ReturnInst %2: number
+// CHKIR-NEXT:       ReturnInst %2: int32
 // CHKIR-NEXT:%BB2:
 // CHKIR-NEXT:       ReturnInst undefined: undefined
 // CHKIR-NEXT:function_end
 
-// CHKIR:function test_int_uint(x: any, y: any): undefined|number
+// CHKIR:function test_int_uint(x: any, y: any): undefined|int32
 // CHKIR-NEXT:%BB0:
 // CHKIR-NEXT:  %0 = LoadParamInst (:any) %x: any
 // CHKIR-NEXT:  %1 = LoadParamInst (:any) %y: any
-// CHKIR-NEXT:  %2 = AsInt32Inst (:number) %0: any
-// CHKIR-NEXT:  %3 = AsUint32Inst (:number) %1: any
-// CHKIR-NEXT:  %4 = FEqualInst (:boolean) %2: number, %3: number
+// CHKIR-NEXT:  %2 = AsInt32Inst (:int32) %0: any
+// CHKIR-NEXT:  %3 = AsUint32Inst (:uint32) %1: any
+// CHKIR-NEXT:  %4 = FEqualInst (:boolean) %2: int32, %3: uint32
 // CHKIR-NEXT:       CondBranchInst %4: boolean, %BB1, %BB2
 // CHKIR-NEXT:%BB1:
-// CHKIR-NEXT:       ReturnInst %2: number
+// CHKIR-NEXT:       ReturnInst %2: int32
 // CHKIR-NEXT:%BB2:
 // CHKIR-NEXT:       ReturnInst undefined: undefined
 // CHKIR-NEXT:function_end
 
-// CHKIR:function test_uint_uint(x: any, y: any): undefined|number
+// CHKIR:function test_uint_uint(x: any, y: any): undefined|uint32
 // CHKIR-NEXT:%BB0:
 // CHKIR-NEXT:  %0 = LoadParamInst (:any) %x: any
 // CHKIR-NEXT:  %1 = LoadParamInst (:any) %y: any
-// CHKIR-NEXT:  %2 = AsUint32Inst (:number) %0: any
-// CHKIR-NEXT:  %3 = AsUint32Inst (:number) %1: any
-// CHKIR-NEXT:  %4 = FEqualInst (:boolean) %2: number, %3: number
+// CHKIR-NEXT:  %2 = AsUint32Inst (:uint32) %0: any
+// CHKIR-NEXT:  %3 = AsUint32Inst (:uint32) %1: any
+// CHKIR-NEXT:  %4 = FEqualInst (:boolean) %2: uint32, %3: uint32
 // CHKIR-NEXT:       CondBranchInst %4: boolean, %BB1, %BB2
 // CHKIR-NEXT:%BB1:
-// CHKIR-NEXT:       ReturnInst %2: number
+// CHKIR-NEXT:       ReturnInst %2: uint32
 // CHKIR-NEXT:%BB2:
 // CHKIR-NEXT:       ReturnInst undefined: undefined
 // CHKIR-NEXT:function_end
@@ -118,16 +118,16 @@ function test_could_be_int(func) {
 // CHKIR-NEXT:%BB0:
 // CHKIR-NEXT:  %0 = LoadParamInst (:any) %func: any
 // CHKIR-NEXT:  %1 = CallInst (:any) %0: any, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined
-// CHKIR-NEXT:  %2 = BinaryMultiplyInst (:number) %1: any, 100: number
+// CHKIR-NEXT:  %2 = BinaryMultiplyInst (:number) %1: any, 100: uint31
 // CHKIR-NEXT:  %3 = CallInst (:any) %0: any, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined
 // CHKIR-NEXT:       CondBranchInst %3: any, %BB1, %BB2
 // CHKIR-NEXT:%BB1:
-// CHKIR-NEXT:  %5 = AsInt32Inst (:number) %2: number
+// CHKIR-NEXT:  %5 = AsInt32Inst (:int32) %2: number
 // CHKIR-NEXT:       BranchInst %BB2
 // CHKIR-NEXT:%BB2:
-// CHKIR-NEXT:  %7 = PhiInst (:undefined|number) %5: number, %BB1, undefined: undefined, %BB0
-// CHKIR-NEXT:  %8 = AsUint32Inst (:number) %2: number
-// CHKIR-NEXT:  %9 = BinaryStrictlyEqualInst (:boolean) %7: undefined|number, %8: number
+// CHKIR-NEXT:  %7 = PhiInst (:undefined|int32) %5: int32, %BB1, undefined: undefined, %BB0
+// CHKIR-NEXT:  %8 = AsUint32Inst (:uint32) %2: number
+// CHKIR-NEXT:  %9 = BinaryStrictlyEqualInst (:boolean) %7: undefined|int32, %8: uint32
 // CHKIR-NEXT:        CondBranchInst %9: boolean, %BB3, %BB4
 // CHKIR-NEXT:%BB3:
 // CHKIR-NEXT:        ReturnInst %2: number

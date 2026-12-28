@@ -95,14 +95,14 @@ function make(): Dog {
 // CHECK:base constructor Animal(): undefined [typed]
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = LoadParamInst (:classInstance(Animal)) %<this>: classInstance(Animal)
-// CHECK-NEXT:       PrStoreInst 4: number, %0: classInstance(Animal), 0: number, "legs": string, true: boolean
+// CHECK-NEXT:       PrStoreInst 4: uint31, %0: classInstance(Animal), 0: uint31, "legs": string, true: boolean
 // CHECK-NEXT:       ReturnInst undefined: undefined
 // CHECK-NEXT:function_end
 
 // CHECK:derived constructor Dog(): undefined [typed]
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = LoadParamInst (:classInstance(Dog)) %<this>: classInstance(Dog)
-// CHECK-NEXT:       PrStoreInst 4: number, %0: classInstance(Dog), 0: number, "legs": string, true: boolean
-// CHECK-NEXT:       PrStoreInst "rex": string, %0: classInstance(Dog), 1: number, "name": string, false: boolean
+// CHECK-NEXT:       PrStoreInst 4: uint31, %0: classInstance(Dog), 0: uint31, "legs": string, true: boolean
+// CHECK-NEXT:       PrStoreInst "rex": string, %0: classInstance(Dog), 1: uint31, "name": string, false: boolean
 // CHECK-NEXT:       ReturnInst undefined: undefined
 // CHECK-NEXT:function_end

@@ -61,7 +61,7 @@ function foo(sink){
 // CHECK-NEXT:  %2 = CreateFunctionInst (:untypedFunction) %0: environment, %VS0: any, %bar(): functionCode(untyped)
 // CHECK-NEXT:       StoreFrameInst %0: environment, undefined: undefined, [%VS0.f1]: undefined|untypedFunction
 // CHECK-NEXT:       StoreFrameInst %0: environment, undefined: undefined, [%VS0.f2]: undefined|untypedFunction
-// CHECK-NEXT:       StoreFrameInst %0: environment, 0: number, [%VS0.numBar]: number
+// CHECK-NEXT:       StoreFrameInst %0: environment, 0: uint31, [%VS0.numBar]: number
 // CHECK-NEXT:  %6 = CallInst (:any) %1: any, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, %2: untypedFunction
 // CHECK-NEXT:  %7 = LoadFrameInst (:undefined|untypedFunction) %0: environment, [%VS0.f1]: undefined|untypedFunction
 // CHECK-NEXT:  %8 = TypeOfIsInst (:boolean) %7: undefined|untypedFunction, typeOfIs(Function)
@@ -80,7 +80,7 @@ function foo(sink){
 // CHECK-NEXT:%BB4:
 // CHECK-NEXT:  %18 = GetClosureScopeInst (:environment) %VS2: any, %f1(): functionCode(untyped), %7: undefined|untypedFunction
 // CHECK-NEXT:  %19 = LoadFrameInst (:number) %18: environment, [%VS2.numF1]: number
-// CHECK-NEXT:  %20 = FAddInst (:number) %19: number, 1: number
+// CHECK-NEXT:  %20 = FAddInst (:number) %19: number, 1: uint31
 // CHECK-NEXT:        StoreFrameInst %18: environment, %20: number, [%VS2.numF1]: number
 // CHECK-NEXT:  %22 = LoadFrameInst (:undefined|untypedFunction) %0: environment, [%VS0.f2]: undefined|untypedFunction
 // CHECK-NEXT:  %23 = TypeOfIsInst (:boolean) %22: undefined|untypedFunction, typeOfIs(Function)
@@ -93,7 +93,7 @@ function foo(sink){
 // CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS2: any, %0: environment
 // CHECK-NEXT:  %2 = CreateFunctionInst (:untypedFunction) %1: environment, %VS2: any, %baz(): functionCode(untyped)
 // CHECK-NEXT:  %3 = LoadFrameInst (:number) %0: environment, [%VS0.numBar]: number
-// CHECK-NEXT:  %4 = FAddInst (:number) %3: number, 1: number
+// CHECK-NEXT:  %4 = FAddInst (:number) %3: number, 1: uint31
 // CHECK-NEXT:       StoreFrameInst %0: environment, %4: number, [%VS0.numBar]: number
 // CHECK-NEXT:       StoreFrameInst %1: environment, %4: number, [%VS2.numF1]: number
 // CHECK-NEXT:       ReturnInst %2: untypedFunction

@@ -31,9 +31,9 @@ function foo(i) {
 // CHKIR:function foo(i: any): any
 // CHKIR-NEXT:%BB0:
 // CHKIR-NEXT:  %0 = LoadParamInst (:any) %i: any
-// CHKIR-NEXT:       SwitchInst %0: any, %BB1, 0: number, %BB2, 1: number, %BB1
+// CHKIR-NEXT:       SwitchInst %0: any, %BB1, 0: uint31, %BB2, 1: uint31, %BB1
 // CHKIR-NEXT:%BB1:
-// CHKIR-NEXT:  %2 = PhiInst (:any) 2: number, %BB2, %0: any, %BB0
+// CHKIR-NEXT:  %2 = PhiInst (:any) 2: uint31, %BB2, %0: any, %BB0
 // CHKIR-NEXT:       ReturnInst %2: any
 // CHKIR-NEXT:%BB2:
 // CHKIR-NEXT:       BranchInst %BB1
@@ -53,18 +53,18 @@ function foo(i) {
 // CHKLIR-NEXT:%BB0:
 // CHKLIR-NEXT:       BranchInst %BB4
 // CHKLIR-NEXT:%BB1:
-// CHKLIR-NEXT:  %1 = PhiInst (:any) %3: number, %BB2, %8: any, %BB3
+// CHKLIR-NEXT:  %1 = PhiInst (:any) %3: uint31, %BB2, %8: any, %BB3
 // CHKLIR-NEXT:       ReturnInst %1: any
 // CHKLIR-NEXT:%BB2:
-// CHKLIR-NEXT:  %3 = LIRLoadConstInst (:number) 2: number
+// CHKLIR-NEXT:  %3 = LIRLoadConstInst (:uint31) 2: uint31
 // CHKLIR-NEXT:       BranchInst %BB1
 // CHKLIR-NEXT:%BB3:
-// CHKLIR-NEXT:  %5 = LIRLoadConstInst (:number) 1: number
-// CHKLIR-NEXT:  %6 = BinaryStrictlyEqualInst (:boolean) %5: number, %8: any
+// CHKLIR-NEXT:  %5 = LIRLoadConstInst (:uint31) 1: uint31
+// CHKLIR-NEXT:  %6 = BinaryStrictlyEqualInst (:boolean) %5: uint31, %8: any
 // CHKLIR-NEXT:       CondBranchInst %6: boolean, %BB1, %BB1
 // CHKLIR-NEXT:%BB4:
 // CHKLIR-NEXT:  %8 = LoadParamInst (:any) %i: any
-// CHKLIR-NEXT:  %9 = LIRLoadConstInst (:number) 0: number
-// CHKLIR-NEXT:  %10 = BinaryStrictlyEqualInst (:boolean) %9: number, %8: any
+// CHKLIR-NEXT:  %9 = LIRLoadConstInst (:uint31) 0: uint31
+// CHKLIR-NEXT:  %10 = BinaryStrictlyEqualInst (:boolean) %9: uint31, %8: any
 // CHKLIR-NEXT:        CondBranchInst %10: boolean, %BB2, %BB3
 // CHKLIR-NEXT:function_end

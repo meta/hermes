@@ -117,8 +117,8 @@ function forof_continue(seq) {
 // CHECK-NEXT:       StoreFrameInst %1: environment, %2: any, [%VS2.seq]: any
 // CHECK-NEXT:       StoreFrameInst %1: environment, undefined: undefined, [%VS2.i]: any
 // CHECK-NEXT:       StoreFrameInst %1: environment, undefined: undefined, [%VS2.ar]: any
-// CHECK-NEXT:       StoreFrameInst %1: environment, 0: number, [%VS2.i]: any
-// CHECK-NEXT:  %7 = AllocArrayInst (:object) 0: number
+// CHECK-NEXT:       StoreFrameInst %1: environment, 0: uint31, [%VS2.i]: any
+// CHECK-NEXT:  %7 = AllocArrayInst (:object) 0: uint31
 // CHECK-NEXT:       StoreFrameInst %1: environment, %7: object, [%VS2.ar]: any
 // CHECK-NEXT:  %9 = LoadFrameInst (:any) %1: environment, [%VS2.seq]: any
 // CHECK-NEXT:  %10 = AllocStackInst (:any) $?anon_0_iter: any
@@ -166,7 +166,7 @@ function forof_continue(seq) {
 // CHECK-NEXT:       StoreFrameInst %1: environment, %2: any, [%VS3.seq]: any
 // CHECK-NEXT:       StoreFrameInst %1: environment, undefined: undefined, [%VS3.sum]: any
 // CHECK-NEXT:       StoreFrameInst %1: environment, undefined: undefined, [%VS3.i]: any
-// CHECK-NEXT:       StoreFrameInst %1: environment, 0: number, [%VS3.sum]: any
+// CHECK-NEXT:       StoreFrameInst %1: environment, 0: uint31, [%VS3.sum]: any
 // CHECK-NEXT:  %7 = LoadFrameInst (:any) %1: environment, [%VS3.seq]: any
 // CHECK-NEXT:  %8 = AllocStackInst (:any) $?anon_0_iter: any
 // CHECK-NEXT:  %9 = AllocStackInst (:any) $?anon_1_sourceOrNext: any
@@ -194,7 +194,7 @@ function forof_continue(seq) {
 // CHECK-NEXT:%BB5:
 // CHECK-NEXT:        StoreFrameInst %1: environment, %15: any, [%VS3.i]: any
 // CHECK-NEXT:  %28 = LoadFrameInst (:any) %1: environment, [%VS3.i]: any
-// CHECK-NEXT:  %29 = BinaryLessThanInst (:boolean) %28: any, 0: number
+// CHECK-NEXT:  %29 = BinaryLessThanInst (:boolean) %28: any, 0: uint31
 // CHECK-NEXT:        CondBranchInst %29: boolean, %BB6, %BB7
 // CHECK-NEXT:%BB6:
 // CHECK-NEXT:        TryEndInst %BB4, %BB9
@@ -225,7 +225,7 @@ function forof_continue(seq) {
 // CHECK-NEXT:       StoreFrameInst %1: environment, %2: any, [%VS4.seq]: any
 // CHECK-NEXT:       StoreFrameInst %1: environment, undefined: undefined, [%VS4.sum]: any
 // CHECK-NEXT:       StoreFrameInst %1: environment, undefined: undefined, [%VS4.i]: any
-// CHECK-NEXT:       StoreFrameInst %1: environment, 0: number, [%VS4.sum]: any
+// CHECK-NEXT:       StoreFrameInst %1: environment, 0: uint31, [%VS4.sum]: any
 // CHECK-NEXT:  %7 = LoadFrameInst (:any) %1: environment, [%VS4.seq]: any
 // CHECK-NEXT:  %8 = AllocStackInst (:any) $?anon_0_iter: any
 // CHECK-NEXT:  %9 = AllocStackInst (:any) $?anon_1_sourceOrNext: any
@@ -253,7 +253,7 @@ function forof_continue(seq) {
 // CHECK-NEXT:%BB5:
 // CHECK-NEXT:        StoreFrameInst %1: environment, %15: any, [%VS4.i]: any
 // CHECK-NEXT:  %28 = LoadFrameInst (:any) %1: environment, [%VS4.i]: any
-// CHECK-NEXT:  %29 = BinaryLessThanInst (:boolean) %28: any, 0: number
+// CHECK-NEXT:  %29 = BinaryLessThanInst (:boolean) %28: any, 0: uint31
 // CHECK-NEXT:        CondBranchInst %29: boolean, %BB6, %BB7
 // CHECK-NEXT:%BB6:
 // CHECK-NEXT:        TryEndInst %BB4, %BB9

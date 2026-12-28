@@ -51,6 +51,6 @@ print(S.slot[0], a.length);
 // and the cast of a's value to number[] is redundant only because Foo is a
 // subtype of array(number).
 // OPT: [[F:%[0-9]+]] = UnionNarrowTrustedInst (:classInstance(Foo)) %{{[0-9]+}}: object
-// OPT-NEXT: FastArrayPushInst 3: number, [[F]]: classInstance(Foo)
-// OPT: FastArrayLoadInst (:number) [[F]]: classInstance(Foo), 0: number
-// OPT-NEXT: FastArrayLengthInst (:number) [[F]]: classInstance(Foo)
+// OPT-NEXT: FastArrayPushInst 3: uint31, [[F]]: classInstance(Foo)
+// OPT: FastArrayLoadInst (:number) [[F]]: classInstance(Foo), 0: uint31
+// OPT-NEXT: FastArrayLengthInst (:uint32) [[F]]: classInstance(Foo)

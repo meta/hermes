@@ -28,20 +28,20 @@ return function main() {
 // CHECK-NEXT:       StoreFrameInst %1: environment, undefined: undefined, [%VS1.t]: any
 // CHECK-NEXT:       StoreFrameInst %1: environment, undefined: undefined, [%VS1.tx]: any
 // CHECK-NEXT:       StoreFrameInst %1: environment, undefined: undefined, [%VS1.t2]: any
-// CHECK-NEXT:  %5 = AllocTypedObjectInst (:object) empty: any, "x": string, 3: number
+// CHECK-NEXT:  %5 = AllocTypedObjectInst (:object) empty: any, "x": string, 3: uint31
 // CHECK-NEXT:  %6 = UnionNarrowTrustedInst (:exactObject(x: number)) %5: object
 // CHECK-NEXT:       StoreFrameInst %1: environment, %6: exactObject(x: number), [%VS1.t]: any
 // CHECK-NEXT:  %8 = LoadFrameInst (:any) %1: environment, [%VS1.t]: any
 // CHECK-NEXT:  %9 = CheckedTypeCastInst (:exactObject(x: number)) %8: any, type(exactObject(x: number))
-// CHECK-NEXT:  %10 = PrLoadInst (:number) %9: exactObject(x: number), 0: number, "x": string
+// CHECK-NEXT:  %10 = PrLoadInst (:number) %9: exactObject(x: number), 0: uint31, "x": string
 // CHECK-NEXT:        StoreFrameInst %1: environment, %10: number, [%VS1.tx]: any
 // CHECK-NEXT:  %12 = LoadFrameInst (:any) %1: environment, [%VS1.t]: any
 // CHECK-NEXT:  %13 = CheckedTypeCastInst (:exactObject(x: number)) %12: any, type(exactObject(x: number))
-// CHECK-NEXT:        PrStoreInst 5: number, %13: exactObject(x: number), 0: number, "x": string, true: boolean
+// CHECK-NEXT:        PrStoreInst 5: uint31, %13: exactObject(x: number), 0: uint31, "x": string, true: boolean
 // CHECK-NEXT:  %15 = LoadFrameInst (:any) %1: environment, [%VS1.t]: any
 // CHECK-NEXT:  %16 = CheckedTypeCastInst (:exactObject(x: number)) %15: any, type(exactObject(x: number))
-// CHECK-NEXT:  %17 = PrLoadInst (:number) %16: exactObject(x: number), 0: number, "x": string
-// CHECK-NEXT:  %18 = AllocTypedObjectInst (:object) empty: any, "x": string, 4: number, "y": string, %17: number
+// CHECK-NEXT:  %17 = PrLoadInst (:number) %16: exactObject(x: number), 0: uint31, "x": string
+// CHECK-NEXT:  %18 = AllocTypedObjectInst (:object) empty: any, "x": string, 4: uint31, "y": string, %17: number
 // CHECK-NEXT:  %19 = UnionNarrowTrustedInst (:exactObject(x: number, y: number)) %18: object
 // CHECK-NEXT:        StoreFrameInst %1: environment, %19: exactObject(x: number, y: number), [%VS1.t2]: any
 // CHECK-NEXT:        ReturnInst undefined: undefined

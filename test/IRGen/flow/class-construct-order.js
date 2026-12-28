@@ -34,7 +34,7 @@ class C {
 // CHECK-NEXT:  %4 = LoadFrameInst (:any) %0: environment, [%VS0.C]: any
 // CHECK-NEXT:  %5 = CheckedTypeCastInst (:classConstructor(C)) %4: any, type(classConstructor(C))
 // CHECK-NEXT:  %6 = LoadFrameInst (:classInstance()) %0: environment, [%VS0.?C.prototype]: classInstance()
-// CHECK-NEXT:  %7 = AllocTypedObjectInst (:object) %6: classInstance(), "x": string, 0: number
+// CHECK-NEXT:  %7 = AllocTypedObjectInst (:object) %6: classInstance(), "x": string, 0: uint31
 // CHECK-NEXT:  %8 = UnionNarrowTrustedInst (:classInstance(C)) %7: object
 // CHECK-NEXT:  %9 = LoadFrameInst (:any) %1: environment, [%VS1.x]: any
 // CHECK-NEXT:  %10 = CheckedTypeCastInst (:number) %9: any, type(number)

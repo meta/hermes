@@ -27,19 +27,19 @@ for (var i=0 ; i < 3; ++i) {
 // CHECK-NEXT:                 DeclareGlobalVarInst "y": string
 // CHECK-NEXT:                 DeclareGlobalVarInst "i": string
 // CHECK-NEXT:  {r2}      %4 = LIRGetGlobalObjectInst (:object)
-// CHECK-NEXT:  {r0}      %5 = AllocArrayInst (:object) 0: number
+// CHECK-NEXT:  {r0}      %5 = AllocArrayInst (:object) 0: uint31
 // CHECK-NEXT:                 StorePropertyLooseInst {r0} %5: object, {r2} %4: object, "a": string
 // CHECK-NEXT:  {r0}      %7 = AllocObjectLiteralInst (:object) empty: any
 // CHECK-NEXT:                 StorePropertyLooseInst {r0} %7: object, {r2} %4: object, "x": string
 // CHECK-NEXT:  {r0}      %9 = AllocObjectLiteralInst (:object) empty: any
 // CHECK-NEXT:                 StorePropertyLooseInst {r0} %9: object, {r2} %4: object, "y": string
-// CHECK-NEXT:  {n0}     %11 = LIRLoadConstInst (:number) 0: number
-// CHECK-NEXT:                 StorePropertyLooseInst {n0} %11: number, {r2} %4: object, "i": string
+// CHECK-NEXT:  {n0}     %11 = LIRLoadConstInst (:uint31) 0: uint31
+// CHECK-NEXT:                 StorePropertyLooseInst {n0} %11: uint31, {r2} %4: object, "i": string
 // CHECK-NEXT:  {r0}     %13 = LoadPropertyInst (:any) {r2} %4: object, "i": string
-// CHECK-NEXT:  {n1}     %14 = LIRLoadConstInst (:number) 3: number
-// CHECK-NEXT:  {np0}    %15 = BinaryLessThanInst (:boolean) {r0} %13: any, {n1} %14: number
+// CHECK-NEXT:  {n1}     %14 = LIRLoadConstInst (:uint31) 3: uint31
+// CHECK-NEXT:  {np0}    %15 = BinaryLessThanInst (:boolean) {r0} %13: any, {n1} %14: uint31
 // CHECK-NEXT:  {r0}     %16 = LIRLoadConstInst (:undefined) undefined: undefined
-// CHECK-NEXT:  {n0}     %17 = LIRLoadConstInst (:number) 2: number
+// CHECK-NEXT:  {n0}     %17 = LIRLoadConstInst (:uint31) 2: uint31
 // CHECK-NEXT:  {r0}     %18 = MovInst (:undefined) {r0} %16: undefined
 // CHECK-NEXT:                 CondBranchInst {np0} %15: boolean, %BB1, %BB2
 // CHECK-NEXT:%BB1:
@@ -62,12 +62,12 @@ for (var i=0 ; i < 3; ++i) {
 // CHECK-NEXT:                 StorePropertyLooseInst {r1} %33: number|bigint, {r2} %4: object, "i": string
 // CHECK-NEXT:  {r1}     %35 = LoadPropertyInst (:any) {r2} %4: object, "i": string
 // CHECK-NEXT:  {r0}     %36 = MovInst (:object) {r0} %20: object
-// CHECK-NEXT:                 CmpBrLessThanInst {r1} %35: any, {n1} %14: number, %BB1, %BB2
+// CHECK-NEXT:                 CmpBrLessThanInst {r1} %35: any, {n1} %14: uint31, %BB1, %BB2
 // CHECK-NEXT:%BB4:
 // CHECK-NEXT:                 GetNextPNameInst {r1} %28: any, {r3} %23: any, {n3} %24: number, {n2} %25: number, {r4} %22: any, %BB3, %BB5
 // CHECK-NEXT:%BB5:
 // CHECK-NEXT:  {r6}     %39 = LoadStackInst (:any) {r1} %28: any
 // CHECK-NEXT:  {r5}     %40 = LoadPropertyInst (:any) {r2} %4: object, "a": string
-// CHECK-NEXT:                 StorePropertyLooseInst {r6} %39: any, {r5} %40: any, {n0} %17: number
+// CHECK-NEXT:                 StorePropertyLooseInst {r6} %39: any, {r5} %40: any, {n0} %17: uint31
 // CHECK-NEXT:                 BranchInst %BB4
 // CHECK-NEXT:function_end

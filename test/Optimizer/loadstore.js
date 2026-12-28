@@ -57,12 +57,12 @@ function test2(p1, p2) {
 // OPT-CHECK-NEXT:  %1 = LoadParamInst (:any) %p2: any
 // OPT-CHECK-NEXT:  %2 = BinaryAddInst (:string|number|bigint) %0: any, %1: any
 // OPT-CHECK-NEXT:  %3 = TryLoadGlobalPropertyInst (:any) globalObject: object, "print": string
-// OPT-CHECK-NEXT:  %4 = BinaryAddInst (:string|number) %2: string|number|bigint, 1: number
-// OPT-CHECK-NEXT:  %5 = BinaryAddInst (:string|number) %2: string|number|bigint, 2: number
-// OPT-CHECK-NEXT:  %6 = BinaryAddInst (:string|number) %2: string|number|bigint, 3: number
-// OPT-CHECK-NEXT:  %7 = BinaryAddInst (:string|number) %2: string|number|bigint, 4: number
-// OPT-CHECK-NEXT:  %8 = BinaryAddInst (:string|number) %2: string|number|bigint, 5: number
-// OPT-CHECK-NEXT:  %9 = BinaryAddInst (:string|number) %2: string|number|bigint, 6: number
+// OPT-CHECK-NEXT:  %4 = BinaryAddInst (:string|number) %2: string|number|bigint, 1: uint31
+// OPT-CHECK-NEXT:  %5 = BinaryAddInst (:string|number) %2: string|number|bigint, 2: uint31
+// OPT-CHECK-NEXT:  %6 = BinaryAddInst (:string|number) %2: string|number|bigint, 3: uint31
+// OPT-CHECK-NEXT:  %7 = BinaryAddInst (:string|number) %2: string|number|bigint, 4: uint31
+// OPT-CHECK-NEXT:  %8 = BinaryAddInst (:string|number) %2: string|number|bigint, 5: uint31
+// OPT-CHECK-NEXT:  %9 = BinaryAddInst (:string|number) %2: string|number|bigint, 6: uint31
 // OPT-CHECK-NEXT:  %10 = CallInst (:any) %3: any, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, %4: string|number, %5: string|number, %6: string|number, %7: string|number, %8: string|number, %9: string|number
 // OPT-CHECK-NEXT:        ReturnInst undefined: undefined
 // OPT-CHECK-NEXT:function_end
@@ -128,17 +128,17 @@ function test2(p1, p2) {
 // CHECK-NEXT:        StoreFrameInst %1: environment, %9: any, [%VS2.x]: any
 // CHECK-NEXT:  %11 = TryLoadGlobalPropertyInst (:any) globalObject: object, "print": string
 // CHECK-NEXT:  %12 = LoadFrameInst (:any) %1: environment, [%VS2.x]: any
-// CHECK-NEXT:  %13 = BinaryAddInst (:any) %12: any, 1: number
+// CHECK-NEXT:  %13 = BinaryAddInst (:any) %12: any, 1: uint31
 // CHECK-NEXT:  %14 = LoadFrameInst (:any) %1: environment, [%VS2.x]: any
-// CHECK-NEXT:  %15 = BinaryAddInst (:any) %14: any, 2: number
+// CHECK-NEXT:  %15 = BinaryAddInst (:any) %14: any, 2: uint31
 // CHECK-NEXT:  %16 = LoadFrameInst (:any) %1: environment, [%VS2.x]: any
-// CHECK-NEXT:  %17 = BinaryAddInst (:any) %16: any, 3: number
+// CHECK-NEXT:  %17 = BinaryAddInst (:any) %16: any, 3: uint31
 // CHECK-NEXT:  %18 = LoadFrameInst (:any) %1: environment, [%VS2.x]: any
-// CHECK-NEXT:  %19 = BinaryAddInst (:any) %18: any, 4: number
+// CHECK-NEXT:  %19 = BinaryAddInst (:any) %18: any, 4: uint31
 // CHECK-NEXT:  %20 = LoadFrameInst (:any) %1: environment, [%VS2.x]: any
-// CHECK-NEXT:  %21 = BinaryAddInst (:any) %20: any, 5: number
+// CHECK-NEXT:  %21 = BinaryAddInst (:any) %20: any, 5: uint31
 // CHECK-NEXT:  %22 = LoadFrameInst (:any) %1: environment, [%VS2.x]: any
-// CHECK-NEXT:  %23 = BinaryAddInst (:any) %22: any, 6: number
+// CHECK-NEXT:  %23 = BinaryAddInst (:any) %22: any, 6: uint31
 // CHECK-NEXT:  %24 = CallInst (:any) %11: any, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, %13: any, %15: any, %17: any, %19: any, %21: any, %23: any
 // CHECK-NEXT:        ReturnInst undefined: undefined
 // CHECK-NEXT:function_end

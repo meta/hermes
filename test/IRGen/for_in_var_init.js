@@ -44,7 +44,7 @@ function foo(obj) {
 // CHECK-NEXT:  %6 = AllocStackInst (:any) $?anon_1_base: any
 // CHECK-NEXT:  %7 = AllocStackInst (:number) $?anon_2_idx: any
 // CHECK-NEXT:  %8 = AllocStackInst (:number) $?anon_3_size: any
-// CHECK-NEXT:       StoreFrameInst %1: environment, 10: number, [%VS1.x]: any
+// CHECK-NEXT:       StoreFrameInst %1: environment, 10: uint31, [%VS1.x]: any
 // CHECK-NEXT:  %10 = LoadFrameInst (:any) %1: environment, [%VS1.obj]: any
 // CHECK-NEXT:        StoreStackInst %10: any, %6: any
 // CHECK-NEXT:  %12 = AllocStackInst (:any) $?anon_4_prop: any

@@ -43,19 +43,19 @@ function load_dedup(foo){
 // CHECK-NEXT:  %0 = CreateScopeInst (:environment) %VS0: any, empty: any
 // CHECK-NEXT:  %1 = LoadParamInst (:any) %leak: any
 // CHECK-NEXT:  %2 = LoadParamInst (:any) %n: any
-// CHECK-NEXT:       StoreFrameInst %0: environment, 0: number, [%VS0.i]: number
-// CHECK-NEXT:  %4 = BinaryLessThanInst (:boolean) 0: number, %2: any
+// CHECK-NEXT:       StoreFrameInst %0: environment, 0: uint31, [%VS0.i]: number
+// CHECK-NEXT:  %4 = BinaryLessThanInst (:boolean) 0: uint31, %2: any
 // CHECK-NEXT:       CondBranchInst %4: boolean, %BB1, %BB2
 // CHECK-NEXT:%BB1:
-// CHECK-NEXT:  %6 = PhiInst (:number) 0: number, %BB0, %9: number, %BB1
+// CHECK-NEXT:  %6 = PhiInst (:number) 0: uint31, %BB0, %9: number, %BB1
 // CHECK-NEXT:  %7 = CreateFunctionInst (:untypedFunction) %0: environment, %VS0: any, %""(): functionCode(untyped)
 // CHECK-NEXT:       StorePropertyLooseInst %7: untypedFunction, %1: any, "k": string
-// CHECK-NEXT:  %9 = FAddInst (:number) %6: number, 1: number
+// CHECK-NEXT:  %9 = FAddInst (:number) %6: number, 1: uint31
 // CHECK-NEXT:        StoreFrameInst %0: environment, %9: number, [%VS0.i]: number
 // CHECK-NEXT:  %11 = BinaryLessThanInst (:boolean) %9: number, %2: any
 // CHECK-NEXT:        CondBranchInst %11: boolean, %BB1, %BB2
 // CHECK-NEXT:%BB2:
-// CHECK-NEXT:  %13 = PhiInst (:number) 0: number, %BB0, %9: number, %BB1
+// CHECK-NEXT:  %13 = PhiInst (:number) 0: uint31, %BB0, %9: number, %BB1
 // CHECK-NEXT:        ReturnInst %13: number
 // CHECK-NEXT:function_end
 

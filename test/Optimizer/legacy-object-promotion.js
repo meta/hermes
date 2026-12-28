@@ -92,17 +92,17 @@ function escapingFuncCall() {
 // CHECK-NEXT:       ReturnInst %0: any
 // CHECK-NEXT:function_end
 
-// CHECK:function simple(): number
+// CHECK:function simple(): uint31
 // CHECK-NEXT:%BB0:
-// CHECK-NEXT:       ReturnInst 1: number
+// CHECK-NEXT:       ReturnInst 1: uint31
 // CHECK-NEXT:function_end
 
 // CHECK:function loadsAndStores(): string|number
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = LoadPropertyInst (:any) globalObject: object, "sink": string
-// CHECK-NEXT:  %1 = CallInst (:any) %0: any, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, 4: number
-// CHECK-NEXT:  %2 = BinaryAddInst (:string|number) %1: any, 1: number
-// CHECK-NEXT:  %3 = BinaryAddInst (:string|number) 9: number, %2: string|number
+// CHECK-NEXT:  %1 = CallInst (:any) %0: any, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, 4: uint31
+// CHECK-NEXT:  %2 = BinaryAddInst (:string|number) %1: any, 1: uint31
+// CHECK-NEXT:  %3 = BinaryAddInst (:string|number) 9: uint31, %2: string|number
 // CHECK-NEXT:       ReturnInst %3: string|number
 // CHECK-NEXT:function_end
 
@@ -113,13 +113,13 @@ function escapingFuncCall() {
 
 // CHECK:function escapingRet(): object
 // CHECK-NEXT:%BB0:
-// CHECK-NEXT:  %0 = AllocObjectLiteralInst (:object) empty: any, "a": string, 1: number
+// CHECK-NEXT:  %0 = AllocObjectLiteralInst (:object) empty: any, "a": string, 1: uint31
 // CHECK-NEXT:       ReturnInst %0: object
 // CHECK-NEXT:function_end
 
 // CHECK:function escapingFuncCall(): any
 // CHECK-NEXT:%BB0:
-// CHECK-NEXT:  %0 = AllocObjectLiteralInst (:object) empty: any, "a": string, 1: number
+// CHECK-NEXT:  %0 = AllocObjectLiteralInst (:object) empty: any, "a": string, 1: uint31
 // CHECK-NEXT:  %1 = LoadPropertyInst (:any) globalObject: object, "sink": string
 // CHECK-NEXT:  %2 = CallInst (:any) %1: any, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, %0: object
 // CHECK-NEXT:  %3 = LoadPropertyInst (:any) %0: object, "a": string

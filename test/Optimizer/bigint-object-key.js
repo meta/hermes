@@ -13,6 +13,6 @@
 
 // CHECK:function global(): object
 // CHECK-NEXT:%BB0:
-// CHECK-NEXT:  %0 = AllocObjectLiteralInst (:object) empty: any, 12: number, null: null
+// CHECK-NEXT:  %0 = AllocObjectLiteralInst (:object) empty: any, 12: uint31, null: null
 // CHECK-NEXT:       ReturnInst %0: object
 // CHECK-NEXT:function_end

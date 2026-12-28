@@ -20,7 +20,7 @@ for (const [] = []; ; class C {}) {
 // CHECK-NEXT:  %0 = CreateScopeInst (:environment) %VS0: any, empty: any
 // CHECK-NEXT:  %1 = AllocStackInst (:any) $?anon_0_ret: any
 // CHECK-NEXT:       StoreStackInst undefined: undefined, %1: any
-// CHECK-NEXT:  %3 = AllocArrayInst (:object) 0: number
+// CHECK-NEXT:  %3 = AllocArrayInst (:object) 0: uint31
 // CHECK-NEXT:  %4 = AllocStackInst (:any) $?anon_1_iter: any
 // CHECK-NEXT:  %5 = AllocStackInst (:any) $?anon_2_sourceOrNext: any
 // CHECK-NEXT:       StoreStackInst %3: object, %5: any

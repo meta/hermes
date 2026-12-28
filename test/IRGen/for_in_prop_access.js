@@ -101,7 +101,7 @@ function expression_prop(obj) {
 // CHECK-NEXT:       StoreFrameInst %1: environment, %2: any, [%VS1.obj]: any
 // CHECK-NEXT:       StoreFrameInst %1: environment, undefined: undefined, [%VS1.ret]: any
 // CHECK-NEXT:       StoreFrameInst %1: environment, undefined: undefined, [%VS1.x]: any
-// CHECK-NEXT:       StoreFrameInst %1: environment, 0: number, [%VS1.ret]: any
+// CHECK-NEXT:       StoreFrameInst %1: environment, 0: uint31, [%VS1.ret]: any
 // CHECK-NEXT:  %7 = AllocStackInst (:any) $?anon_0_iter: any
 // CHECK-NEXT:  %8 = AllocStackInst (:any) $?anon_1_base: any
 // CHECK-NEXT:  %9 = AllocStackInst (:number) $?anon_2_idx: any
@@ -138,7 +138,7 @@ function expression_prop(obj) {
 // CHECK-NEXT:       StoreFrameInst %1: environment, undefined: undefined, [%VS2.ret]: any
 // CHECK-NEXT:       StoreFrameInst %1: environment, undefined: undefined, [%VS2.x]: any
 // CHECK-NEXT:       StoreFrameInst %1: environment, undefined: undefined, [%VS2.y]: any
-// CHECK-NEXT:       StoreFrameInst %1: environment, 0: number, [%VS2.ret]: any
+// CHECK-NEXT:       StoreFrameInst %1: environment, 0: uint31, [%VS2.ret]: any
 // CHECK-NEXT:  %8 = AllocStackInst (:any) $?anon_0_iter: any
 // CHECK-NEXT:  %9 = AllocStackInst (:any) $?anon_1_base: any
 // CHECK-NEXT:  %10 = AllocStackInst (:number) $?anon_2_idx: any
@@ -177,7 +177,7 @@ function expression_prop(obj) {
 // CHECK-NEXT:       StoreFrameInst %1: environment, undefined: undefined, [%VS3.ret]: any
 // CHECK-NEXT:       StoreFrameInst %1: environment, undefined: undefined, [%VS3.obj1]: any
 // CHECK-NEXT:       StoreFrameInst %1: environment, undefined: undefined, [%VS3.x]: any
-// CHECK-NEXT:       StoreFrameInst %1: environment, 0: number, [%VS3.ret]: any
+// CHECK-NEXT:       StoreFrameInst %1: environment, 0: uint31, [%VS3.ret]: any
 // CHECK-NEXT:  %8 = LoadFrameInst (:any) %1: environment, [%VS3.obj]: any
 // CHECK-NEXT:       StoreFrameInst %1: environment, %8: any, [%VS3.obj1]: any
 // CHECK-NEXT:  %10 = AllocStackInst (:any) $?anon_0_iter: any
@@ -215,7 +215,7 @@ function expression_prop(obj) {
 // CHECK-NEXT:       StoreFrameInst %1: environment, %2: any, [%VS4.obj]: any
 // CHECK-NEXT:       StoreFrameInst %1: environment, undefined: undefined, [%VS4.ret]: any
 // CHECK-NEXT:       StoreFrameInst %1: environment, undefined: undefined, [%VS4.x]: any
-// CHECK-NEXT:       StoreFrameInst %1: environment, 0: number, [%VS4.ret]: any
+// CHECK-NEXT:       StoreFrameInst %1: environment, 0: uint31, [%VS4.ret]: any
 // CHECK-NEXT:  %7 = AllocStackInst (:any) $?anon_0_iter: any
 // CHECK-NEXT:  %8 = AllocStackInst (:any) $?anon_1_base: any
 // CHECK-NEXT:  %9 = AllocStackInst (:number) $?anon_2_idx: any
@@ -252,7 +252,7 @@ function expression_prop(obj) {
 // CHECK-NEXT:       StoreFrameInst %1: environment, %2: any, [%VS5.obj]: any
 // CHECK-NEXT:       StoreFrameInst %1: environment, undefined: undefined, [%VS5.ret]: any
 // CHECK-NEXT:       StoreFrameInst %1: environment, undefined: undefined, [%VS5.x]: any
-// CHECK-NEXT:       StoreFrameInst %1: environment, 0: number, [%VS5.ret]: any
+// CHECK-NEXT:       StoreFrameInst %1: environment, 0: uint31, [%VS5.ret]: any
 // CHECK-NEXT:  %7 = AllocStackInst (:any) $?anon_0_iter: any
 // CHECK-NEXT:  %8 = AllocStackInst (:any) $?anon_1_base: any
 // CHECK-NEXT:  %9 = AllocStackInst (:number) $?anon_2_idx: any
@@ -294,7 +294,7 @@ function expression_prop(obj) {
 // CHECK-NEXT:       StoreFrameInst %1: environment, %2: any, [%VS6.obj]: any
 // CHECK-NEXT:       StoreFrameInst %1: environment, undefined: undefined, [%VS6.ret]: any
 // CHECK-NEXT:       StoreFrameInst %1: environment, undefined: undefined, [%VS6.x]: any
-// CHECK-NEXT:       StoreFrameInst %1: environment, 0: number, [%VS6.ret]: any
+// CHECK-NEXT:       StoreFrameInst %1: environment, 0: uint31, [%VS6.ret]: any
 // CHECK-NEXT:  %7 = AllocStackInst (:any) $?anon_0_iter: any
 // CHECK-NEXT:  %8 = AllocStackInst (:any) $?anon_1_base: any
 // CHECK-NEXT:  %9 = AllocStackInst (:number) $?anon_2_idx: any

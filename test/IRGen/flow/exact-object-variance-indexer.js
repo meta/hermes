@@ -62,7 +62,7 @@ function storeThrough(s: {x: number | string}, n: {x: number}): void {
   n.x = 8;
 }
 // CHECK-LABEL: function storeThrough(s: exactObject(x: string|number), n: exactObject(x: number)): undefined [typed]
-// CHECK:  PrStoreInst 7: number, %{{[0-9]+}}: exactObject(-x: number), 0: number, "x": string, false: boolean
-// CHECK:  PrStoreInst 8: number, %{{[0-9]+}}: exactObject(x: number), 0: number, "x": string, true: boolean
+// CHECK:  PrStoreInst 7: uint31, %{{[0-9]+}}: exactObject(-x: number), 0: uint31, "x": string, false: boolean
+// CHECK:  PrStoreInst 8: uint31, %{{[0-9]+}}: exactObject(x: number), 0: uint31, "x": string, true: boolean
 
 })();

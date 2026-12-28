@@ -111,7 +111,7 @@ function test_hoisting_of_func_expr() {
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS1: any, %parentScope: environment
 // CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS5: any, %0: environment
-// CHECK-NEXT:       ReturnInst 1: number
+// CHECK-NEXT:       ReturnInst 1: uint31
 // CHECK-NEXT:function_end
 
 // CHECK:scope %VS6 []
@@ -151,5 +151,5 @@ function test_hoisting_of_func_expr() {
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS7: any, %parentScope: environment
 // CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS9: any, %0: environment
-// CHECK-NEXT:       ReturnInst 2: number
+// CHECK-NEXT:       ReturnInst 2: uint31
 // CHECK-NEXT:function_end

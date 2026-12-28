@@ -97,7 +97,7 @@ function foo_var() {
 // CHECK-NEXT:        StorePropertyLooseInst %21: untypedFunction, globalObject: object, "foo_var": string
 // CHECK-NEXT:  %23 = AllocStackInst (:any) $?anon_0_ret: any
 // CHECK-NEXT:        StoreStackInst undefined: undefined, %23: any
-// CHECK-NEXT:  %25 = AllocArrayInst (:object) 0: number
+// CHECK-NEXT:  %25 = AllocArrayInst (:object) 0: uint31
 // CHECK-NEXT:        StorePropertyLooseInst %25: object, globalObject: object, "arr": string
 // CHECK-NEXT:  %27 = LoadStackInst (:any) %23: any
 // CHECK-NEXT:        ReturnInst %27: any
@@ -118,7 +118,7 @@ function foo_var() {
 // CHECK-NEXT:       StoreFrameInst %3: environment, %5: undefined|object, [%VS1.?anon_1_new.target]: undefined|object
 // CHECK-NEXT:  %7 = CreateScopeInst (:environment) %VS2: any, %3: environment
 // CHECK-NEXT:       StoreFrameInst %7: environment, empty: empty, [%VS2.i]: any|empty
-// CHECK-NEXT:       StoreFrameInst %7: environment, 0: number, [%VS2.i]: any|empty
+// CHECK-NEXT:       StoreFrameInst %7: environment, 0: uint31, [%VS2.i]: any|empty
 // CHECK-NEXT:  %10 = AllocStackInst (:any|empty) $i: any
 // CHECK-NEXT:  %11 = LoadFrameInst (:any|empty) %7: environment, [%VS2.i]: any|empty
 // CHECK-NEXT:        StoreStackInst %11: any|empty, %10: any|empty
@@ -140,7 +140,7 @@ function foo_var() {
 // CHECK-NEXT:  %26 = UnionNarrowTrustedInst (:any) %25: any|empty
 // CHECK-NEXT:  %27 = UnaryIncInst (:number|bigint) %26: any
 // CHECK-NEXT:        StoreFrameInst %16: environment, %27: number|bigint, [%VS2.i]: any|empty
-// CHECK-NEXT:  %29 = BinaryLessThanInst (:boolean) %27: number|bigint, 10: number
+// CHECK-NEXT:  %29 = BinaryLessThanInst (:boolean) %27: number|bigint, 10: uint31
 // CHECK-NEXT:        CondBranchInst %29: boolean, %BB4, %BB6
 // CHECK-NEXT:%BB3:
 // CHECK-NEXT:  %31 = LoadPropertyInst (:any) globalObject: object, "arr": string
@@ -149,7 +149,7 @@ function foo_var() {
 // CHECK-NEXT:  %34 = CallInst (:any) %32: any, empty: any, false: boolean, empty: any, undefined: undefined, %31: any, %33: untypedFunction
 // CHECK-NEXT:  %35 = LoadFrameInst (:any|empty) %16: environment, [%VS2.i]: any|empty
 // CHECK-NEXT:  %36 = UnionNarrowTrustedInst (:any) %35: any|empty
-// CHECK-NEXT:  %37 = BinaryAddInst (:any) %36: any, 2: number
+// CHECK-NEXT:  %37 = BinaryAddInst (:any) %36: any, 2: uint31
 // CHECK-NEXT:        StoreFrameInst %16: environment, %37: any, [%VS2.i]: any|empty
 // CHECK-NEXT:        BranchInst %BB2
 // CHECK-NEXT:%BB4:
@@ -186,7 +186,7 @@ function foo_var() {
 // CHECK-NEXT:       StoreFrameInst %3: environment, %5: undefined|object, [%VS3.?anon_1_new.target]: undefined|object
 // CHECK-NEXT:  %7 = CreateScopeInst (:environment) %VS4: any, %3: environment
 // CHECK-NEXT:       StoreFrameInst %7: environment, empty: empty, [%VS4.i]: any|empty
-// CHECK-NEXT:       StoreFrameInst %7: environment, 0: number, [%VS4.i]: any|empty
+// CHECK-NEXT:       StoreFrameInst %7: environment, 0: uint31, [%VS4.i]: any|empty
 // CHECK-NEXT:  %10 = AllocStackInst (:any|empty) $i: any
 // CHECK-NEXT:  %11 = LoadFrameInst (:any|empty) %7: environment, [%VS4.i]: any|empty
 // CHECK-NEXT:        StoreStackInst %11: any|empty, %10: any|empty
@@ -204,7 +204,7 @@ function foo_var() {
 // CHECK-NEXT:  %22 = UnionNarrowTrustedInst (:any) %21: any|empty
 // CHECK-NEXT:  %23 = UnaryIncInst (:number|bigint) %22: any
 // CHECK-NEXT:        StoreFrameInst %16: environment, %23: number|bigint, [%VS4.i]: any|empty
-// CHECK-NEXT:  %25 = BinaryLessThanInst (:boolean) %23: number|bigint, 10: number
+// CHECK-NEXT:  %25 = BinaryLessThanInst (:boolean) %23: number|bigint, 10: uint31
 // CHECK-NEXT:        CondBranchInst %25: boolean, %BB4, %BB6
 // CHECK-NEXT:%BB3:
 // CHECK-NEXT:  %27 = LoadPropertyInst (:any) globalObject: object, "arr": string
@@ -213,7 +213,7 @@ function foo_var() {
 // CHECK-NEXT:  %30 = CallInst (:any) %28: any, empty: any, false: boolean, empty: any, undefined: undefined, %27: any, %29: untypedFunction
 // CHECK-NEXT:  %31 = LoadFrameInst (:any|empty) %16: environment, [%VS4.i]: any|empty
 // CHECK-NEXT:  %32 = UnionNarrowTrustedInst (:any) %31: any|empty
-// CHECK-NEXT:  %33 = BinaryAddInst (:any) %32: any, 2: number
+// CHECK-NEXT:  %33 = BinaryAddInst (:any) %32: any, 2: uint31
 // CHECK-NEXT:        StoreFrameInst %16: environment, %33: any, [%VS4.i]: any|empty
 // CHECK-NEXT:        BranchInst %BB2
 // CHECK-NEXT:%BB4:
@@ -250,7 +250,7 @@ function foo_var() {
 // CHECK-NEXT:       StoreFrameInst %3: environment, %5: undefined|object, [%VS5.?anon_1_new.target]: undefined|object
 // CHECK-NEXT:  %7 = CreateScopeInst (:environment) %VS6: any, %3: environment
 // CHECK-NEXT:       StoreFrameInst %7: environment, empty: empty, [%VS6.i]: any|empty
-// CHECK-NEXT:       StoreFrameInst %7: environment, 0: number, [%VS6.i]: any|empty
+// CHECK-NEXT:       StoreFrameInst %7: environment, 0: uint31, [%VS6.i]: any|empty
 // CHECK-NEXT:  %10 = AllocStackInst (:any|empty) $i: any
 // CHECK-NEXT:  %11 = LoadFrameInst (:any|empty) %7: environment, [%VS6.i]: any|empty
 // CHECK-NEXT:        StoreStackInst %11: any|empty, %10: any|empty
@@ -272,12 +272,12 @@ function foo_var() {
 // CHECK-NEXT:  %26 = UnionNarrowTrustedInst (:any) %25: any|empty
 // CHECK-NEXT:  %27 = UnaryIncInst (:number|bigint) %26: any
 // CHECK-NEXT:        StoreFrameInst %16: environment, %27: number|bigint, [%VS6.i]: any|empty
-// CHECK-NEXT:  %29 = BinaryLessThanInst (:boolean) %27: number|bigint, 10: number
+// CHECK-NEXT:  %29 = BinaryLessThanInst (:boolean) %27: number|bigint, 10: uint31
 // CHECK-NEXT:        CondBranchInst %29: boolean, %BB4, %BB6
 // CHECK-NEXT:%BB3:
 // CHECK-NEXT:  %31 = LoadFrameInst (:any|empty) %16: environment, [%VS6.i]: any|empty
 // CHECK-NEXT:  %32 = UnionNarrowTrustedInst (:any) %31: any|empty
-// CHECK-NEXT:  %33 = BinaryAddInst (:any) %32: any, 2: number
+// CHECK-NEXT:  %33 = BinaryAddInst (:any) %32: any, 2: uint31
 // CHECK-NEXT:        StoreFrameInst %16: environment, %33: any, [%VS6.i]: any|empty
 // CHECK-NEXT:        BranchInst %BB2
 // CHECK-NEXT:%BB4:
@@ -313,12 +313,12 @@ function foo_var() {
 // CHECK-NEXT:  %5 = GetNewTargetInst (:undefined|object) %new.target: undefined|object
 // CHECK-NEXT:       StoreFrameInst %3: environment, %5: undefined|object, [%VS7.?anon_1_new.target]: undefined|object
 // CHECK-NEXT:       StoreFrameInst %3: environment, empty: empty, [%VS7.i]: any|empty
-// CHECK-NEXT:       StoreFrameInst %3: environment, 0: number, [%VS7.i]: any|empty
+// CHECK-NEXT:       StoreFrameInst %3: environment, 0: uint31, [%VS7.i]: any|empty
 // CHECK-NEXT:  %9 = LoadFrameInst (:any|empty) %3: environment, [%VS7.i]: any|empty
 // CHECK-NEXT:  %10 = UnionNarrowTrustedInst (:any) %9: any|empty
 // CHECK-NEXT:  %11 = UnaryIncInst (:number|bigint) %10: any
 // CHECK-NEXT:        StoreFrameInst %3: environment, %11: number|bigint, [%VS7.i]: any|empty
-// CHECK-NEXT:  %13 = BinaryLessThanInst (:boolean) %11: number|bigint, 10: number
+// CHECK-NEXT:  %13 = BinaryLessThanInst (:boolean) %11: number|bigint, 10: uint31
 // CHECK-NEXT:        CondBranchInst %13: boolean, %BB1, %BB2
 // CHECK-NEXT:%BB1:
 // CHECK-NEXT:  %15 = CreateScopeInst (:environment) %VS8: any, %3: environment
@@ -341,14 +341,14 @@ function foo_var() {
 // CHECK-NEXT:  %30 = UnionNarrowTrustedInst (:any) %29: any|empty
 // CHECK-NEXT:  %31 = UnaryIncInst (:number|bigint) %30: any
 // CHECK-NEXT:        StoreFrameInst %3: environment, %31: number|bigint, [%VS7.i]: any|empty
-// CHECK-NEXT:  %33 = BinaryLessThanInst (:boolean) %31: number|bigint, 10: number
+// CHECK-NEXT:  %33 = BinaryLessThanInst (:boolean) %31: number|bigint, 10: uint31
 // CHECK-NEXT:        CondBranchInst %33: boolean, %BB1, %BB2
 // CHECK-NEXT:%BB4:
 // CHECK-NEXT:  %35 = LoadFrameInst (:any|empty) %15: environment, [%VS8.i]: any|empty
 // CHECK-NEXT:        StoreFrameInst %3: environment, %35: any|empty, [%VS7.i]: any|empty
 // CHECK-NEXT:  %37 = LoadFrameInst (:any|empty) %3: environment, [%VS7.i]: any|empty
 // CHECK-NEXT:  %38 = UnionNarrowTrustedInst (:any) %37: any|empty
-// CHECK-NEXT:  %39 = BinaryAddInst (:any) %38: any, 2: number
+// CHECK-NEXT:  %39 = BinaryAddInst (:any) %38: any, 2: uint31
 // CHECK-NEXT:        StoreFrameInst %3: environment, %39: any, [%VS7.i]: any|empty
 // CHECK-NEXT:        BranchInst %BB3
 // CHECK-NEXT:function_end
@@ -360,12 +360,12 @@ function foo_var() {
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
 // CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS9: any, %0: environment
 // CHECK-NEXT:       StoreFrameInst %1: environment, empty: empty, [%VS9.i]: any|empty
-// CHECK-NEXT:       StoreFrameInst %1: environment, 0: number, [%VS9.i]: any|empty
+// CHECK-NEXT:       StoreFrameInst %1: environment, 0: uint31, [%VS9.i]: any|empty
 // CHECK-NEXT:  %4 = LoadFrameInst (:any|empty) %1: environment, [%VS9.i]: any|empty
 // CHECK-NEXT:  %5 = UnionNarrowTrustedInst (:any) %4: any|empty
 // CHECK-NEXT:  %6 = UnaryIncInst (:number|bigint) %5: any
 // CHECK-NEXT:       StoreFrameInst %1: environment, %6: number|bigint, [%VS9.i]: any|empty
-// CHECK-NEXT:  %8 = BinaryLessThanInst (:boolean) %6: number|bigint, 10: number
+// CHECK-NEXT:  %8 = BinaryLessThanInst (:boolean) %6: number|bigint, 10: uint31
 // CHECK-NEXT:       CondBranchInst %8: boolean, %BB1, %BB2
 // CHECK-NEXT:%BB1:
 // CHECK-NEXT:  %10 = TryLoadGlobalPropertyInst (:any) globalObject: object, "print": string
@@ -380,12 +380,12 @@ function foo_var() {
 // CHECK-NEXT:  %17 = UnionNarrowTrustedInst (:any) %16: any|empty
 // CHECK-NEXT:  %18 = UnaryIncInst (:number|bigint) %17: any
 // CHECK-NEXT:        StoreFrameInst %1: environment, %18: number|bigint, [%VS9.i]: any|empty
-// CHECK-NEXT:  %20 = BinaryLessThanInst (:boolean) %18: number|bigint, 10: number
+// CHECK-NEXT:  %20 = BinaryLessThanInst (:boolean) %18: number|bigint, 10: uint31
 // CHECK-NEXT:        CondBranchInst %20: boolean, %BB1, %BB2
 // CHECK-NEXT:%BB4:
 // CHECK-NEXT:  %22 = LoadFrameInst (:any|empty) %1: environment, [%VS9.i]: any|empty
 // CHECK-NEXT:  %23 = UnionNarrowTrustedInst (:any) %22: any|empty
-// CHECK-NEXT:  %24 = BinaryAddInst (:any) %23: any, 2: number
+// CHECK-NEXT:  %24 = BinaryAddInst (:any) %23: any, 2: uint31
 // CHECK-NEXT:        StoreFrameInst %1: environment, %24: any, [%VS9.i]: any|empty
 // CHECK-NEXT:        BranchInst %BB3
 // CHECK-NEXT:function_end
@@ -406,7 +406,7 @@ function foo_var() {
 // CHECK-NEXT:  %7 = CreateScopeInst (:environment) %VS11: any, %3: environment
 // CHECK-NEXT:       StoreFrameInst %7: environment, empty: empty, [%VS11.i]: any|empty
 // CHECK-NEXT:       StoreFrameInst %7: environment, empty: empty, [%VS11.x]: any|empty
-// CHECK-NEXT:        StoreFrameInst %7: environment, 0: number, [%VS11.i]: any|empty
+// CHECK-NEXT:        StoreFrameInst %7: environment, 0: uint31, [%VS11.i]: any|empty
 // CHECK-NEXT:  %11 = CreateFunctionInst (:untypedFunction) %7: environment, %VS11: any, %x(): functionCode(untyped)
 // CHECK-NEXT:        StoreFrameInst %7: environment, %11: untypedFunction, [%VS11.x]: any|empty
 // CHECK-NEXT:  %13 = AllocStackInst (:any|empty) $i: any
@@ -429,7 +429,7 @@ function foo_var() {
 // CHECK-NEXT:%BB2:
 // CHECK-NEXT:  %29 = LoadFrameInst (:any|empty) %22: environment, [%VS11.i]: any|empty
 // CHECK-NEXT:  %30 = UnionNarrowTrustedInst (:any) %29: any|empty
-// CHECK-NEXT:  %31 = BinaryLessThanInst (:boolean) %30: any, 3: number
+// CHECK-NEXT:  %31 = BinaryLessThanInst (:boolean) %30: any, 3: uint31
 // CHECK-NEXT:        CondBranchInst %31: boolean, %BB4, %BB6
 // CHECK-NEXT:%BB3:
 // CHECK-NEXT:  %33 = LoadFrameInst (:any|empty) %22: environment, [%VS11.i]: any|empty
@@ -462,11 +462,11 @@ function foo_var() {
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
 // CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS12: any, %0: environment
 // CHECK-NEXT:       StoreFrameInst %1: environment, undefined: undefined, [%VS12.i]: any
-// CHECK-NEXT:       StoreFrameInst %1: environment, 0: number, [%VS12.i]: any
+// CHECK-NEXT:       StoreFrameInst %1: environment, 0: uint31, [%VS12.i]: any
 // CHECK-NEXT:  %4 = LoadFrameInst (:any) %1: environment, [%VS12.i]: any
 // CHECK-NEXT:  %5 = UnaryIncInst (:number|bigint) %4: any
 // CHECK-NEXT:       StoreFrameInst %1: environment, %5: number|bigint, [%VS12.i]: any
-// CHECK-NEXT:  %7 = BinaryLessThanInst (:boolean) %5: number|bigint, 10: number
+// CHECK-NEXT:  %7 = BinaryLessThanInst (:boolean) %5: number|bigint, 10: uint31
 // CHECK-NEXT:       CondBranchInst %7: boolean, %BB1, %BB2
 // CHECK-NEXT:%BB1:
 // CHECK-NEXT:  %9 = TryLoadGlobalPropertyInst (:any) globalObject: object, "print": string
@@ -479,11 +479,11 @@ function foo_var() {
 // CHECK-NEXT:  %14 = LoadFrameInst (:any) %1: environment, [%VS12.i]: any
 // CHECK-NEXT:  %15 = UnaryIncInst (:number|bigint) %14: any
 // CHECK-NEXT:        StoreFrameInst %1: environment, %15: number|bigint, [%VS12.i]: any
-// CHECK-NEXT:  %17 = BinaryLessThanInst (:boolean) %15: number|bigint, 10: number
+// CHECK-NEXT:  %17 = BinaryLessThanInst (:boolean) %15: number|bigint, 10: uint31
 // CHECK-NEXT:        CondBranchInst %17: boolean, %BB1, %BB2
 // CHECK-NEXT:%BB4:
 // CHECK-NEXT:  %19 = LoadFrameInst (:any) %1: environment, [%VS12.i]: any
-// CHECK-NEXT:  %20 = BinaryAddInst (:any) %19: any, 2: number
+// CHECK-NEXT:  %20 = BinaryAddInst (:any) %19: any, 2: uint31
 // CHECK-NEXT:        StoreFrameInst %1: environment, %20: any, [%VS12.i]: any
 // CHECK-NEXT:        BranchInst %BB3
 // CHECK-NEXT:function_end

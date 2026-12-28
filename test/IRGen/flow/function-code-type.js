@@ -95,13 +95,13 @@ function main(): void {
 // CHECK-NEXT:        StoreFrameInst %2: environment, %17: function(async () => object), [%VS2.aa]: any
 // CHECK-NEXT:  %19 = LoadFrameInst (:any) %2: environment, [%VS2.f]: any
 // CHECK-NEXT:  %20 = CheckedTypeCastInst (:function((number, string=) => number)) %19: any, type(function((number, string=) => number))
-// CHECK-NEXT:  %21 = CallInst [njsf] (:number) %20: function((number, string=) => number), empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, 1: number
+// CHECK-NEXT:  %21 = CallInst [njsf] (:number) %20: function((number, string=) => number), empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, 1: uint31
 // CHECK-NEXT:  %22 = LoadFrameInst (:any) %2: environment, [%VS2.af]: any
 // CHECK-NEXT:  %23 = CheckedTypeCastInst (:function(async () => object)) %22: any, type(function(async () => object))
 // CHECK-NEXT:  %24 = CallInst [njsf] (:object) %23: function(async () => object), empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined
 // CHECK-NEXT:  %25 = LoadFrameInst (:any) %2: environment, [%VS2.u]: any
 // CHECK-NEXT:  %26 = CheckedTypeCastInst (:untypedFunction) %25: any, type(untypedFunction)
-// CHECK-NEXT:  %27 = CallInst [njsf] (:any) %26: untypedFunction, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, 1: number
+// CHECK-NEXT:  %27 = CallInst [njsf] (:any) %26: untypedFunction, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, 1: uint31
 // CHECK-NEXT:        ReturnInst undefined: undefined
 // CHECK-NEXT:function_end
 
@@ -181,7 +181,7 @@ function main(): void {
 // CHECK-NEXT:%BB1:
 // CHECK-NEXT:  %4 = GetParentScopeInst (:environment) %VS2: any, %parentScope: environment
 // CHECK-NEXT:  %5 = CreateScopeInst (:environment) %VS5: any, %4: environment
-// CHECK-NEXT:       ReturnInst 1: number
+// CHECK-NEXT:       ReturnInst 1: uint31
 // CHECK-NEXT:%BB2:
 // CHECK-NEXT:       ReturnInst %1: any
 // CHECK-NEXT:function_end
@@ -226,7 +226,7 @@ function main(): void {
 // CHECK-NEXT:  %14 = LoadStackInst (:boolean) %10: boolean
 // CHECK-NEXT:        CondBranchInst %14: boolean, %BB5, %BB4
 // CHECK-NEXT:%BB4:
-// CHECK-NEXT:        ReturnInst 2: number
+// CHECK-NEXT:        ReturnInst 2: uint31
 // CHECK-NEXT:%BB5:
 // CHECK-NEXT:        ReturnInst %13: any
 // CHECK-NEXT:function_end
@@ -237,5 +237,5 @@ function main(): void {
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS2: any, %parentScope: environment
 // CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS8: any, %0: environment
-// CHECK-NEXT:       ReturnInst 1: number
+// CHECK-NEXT:       ReturnInst 1: uint31
 // CHECK-NEXT:function_end

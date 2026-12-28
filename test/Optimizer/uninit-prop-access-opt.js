@@ -42,7 +42,7 @@ print(f());
 // CHECK:function global(): undefined
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %""(): functionCode(untyped)
-// CHECK-NEXT:  %1 = CallInst [njsf] (:undefined) %0: untypedFunction, %""(): functionCode(untyped), true: boolean, empty: any, undefined: undefined, 0: number
+// CHECK-NEXT:  %1 = CallInst [njsf] (:undefined) %0: untypedFunction, %""(): functionCode(untyped), true: boolean, empty: any, undefined: undefined, 0: uint31
 // CHECK-NEXT:       ReturnInst undefined: undefined
 // CHECK-NEXT:function_end
 
@@ -69,7 +69,7 @@ print(f());
 // CHECK-NEXT:  %18 = UnionNarrowTrustedInst (:classInstance()) %17: object
 // CHECK-NEXT:        StorePropertyStrictInst %18: classInstance(), %16: classConstructor(Object), "prototype": string
 // CHECK-NEXT:  %20 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %" 1#"(): functionCode(untyped)
-// CHECK-NEXT:  %21 = CallInst [njsf] (:undefined) %20: untypedFunction, %" 1#"(): functionCode(untyped), true: boolean, empty: any, undefined: undefined, 0: number, 0: number
+// CHECK-NEXT:  %21 = CallInst [njsf] (:undefined) %20: untypedFunction, %" 1#"(): functionCode(untyped), true: boolean, empty: any, undefined: undefined, 0: uint31, 0: uint31
 // CHECK-NEXT:        ReturnInst undefined: undefined
 // CHECK-NEXT:function_end
 
@@ -104,7 +104,7 @@ print(f());
 
 // CHECK:scope %VS0 [O: classConstructor(O), Foo: undefined|classConstructor(Foo), ?O.prototype: classInstance(), ?Foo.prototype: classInstance()]
 
-// CHECK:function " 1#"(exports: number): undefined [allCallsitesKnownInStrictMode]
+// CHECK:function " 1#"(exports: uint31): undefined [allCallsitesKnownInStrictMode]
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = CreateScopeInst (:environment) %VS0: any, empty: any
 // CHECK-NEXT:       StoreFrameInst %0: environment, undefined: undefined, [%VS0.Foo]: undefined|classConstructor(Foo)
@@ -122,7 +122,7 @@ print(f());
 // CHECK-NEXT:        StoreFrameInst %0: environment, %12: classInstance(), [%VS0.?Foo.prototype]: classInstance()
 // CHECK-NEXT:        StorePropertyStrictInst %12: classInstance(), %9: classConstructor(Foo), "prototype": string
 // CHECK-NEXT:  %15 = TryLoadGlobalPropertyInst (:any) globalObject: object, "print": string
-// CHECK-NEXT:  %16 = CallInst [njsf] (:undefined) %2: function(() => undefined), %f(): functionCode(() => undefined), true: boolean, %0: environment, undefined: undefined, 0: number
+// CHECK-NEXT:  %16 = CallInst [njsf] (:undefined) %2: function(() => undefined), %f(): functionCode(() => undefined), true: boolean, %0: environment, undefined: undefined, 0: uint31
 // CHECK-NEXT:  %17 = CallInst (:any) %15: any, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, undefined: undefined
 // CHECK-NEXT:        ReturnInst undefined: undefined
 // CHECK-NEXT:function_end
@@ -133,12 +133,12 @@ print(f());
 // CHECK-NEXT:  %1 = LoadFrameInst (:undefined|classConstructor(Foo)) %0: environment, [%VS0.Foo]: undefined|classConstructor(Foo)
 // CHECK-NEXT:  %2 = CheckedTypeCastInst (:classConstructor(Foo)) %1: undefined|classConstructor(Foo), type(classConstructor(Foo))
 // CHECK-NEXT:  %3 = LoadFrameInst (:classInstance()) %0: environment, [%VS0.?Foo.prototype]: classInstance()
-// CHECK-NEXT:  %4 = AllocTypedObjectInst (:object) %3: classInstance(), "o": string, uninit: uninit, "y": string, 0: number
+// CHECK-NEXT:  %4 = AllocTypedObjectInst (:object) %3: classInstance(), "o": string, uninit: uninit, "y": string, 0: uint31
 // CHECK-NEXT:  %5 = UnionNarrowTrustedInst (:classInstance(Foo)) %4: object
 // CHECK-NEXT:  %6 = CallInst (:undefined) %2: classConstructor(Foo), %Foo(): functionCode((this: classInstance(Foo)) => undefined), true: boolean, %0: environment, %2: classConstructor(Foo), %5: classInstance(Foo)
-// CHECK-NEXT:  %7 = PrLoadInst (:uninit|classInstance(O)) %5: classInstance(Foo), 0: number, "o": string
+// CHECK-NEXT:  %7 = PrLoadInst (:uninit|classInstance(O)) %5: classInstance(Foo), 0: uint31, "o": string
 // CHECK-NEXT:  %8 = ThrowIfInst (:classInstance(O)) %7: uninit|classInstance(O), type(uninit)
-// CHECK-NEXT:  %9 = PrLoadInst (:uninit|classInstance(O)) %5: classInstance(Foo), 0: number, "o": string
+// CHECK-NEXT:  %9 = PrLoadInst (:uninit|classInstance(O)) %5: classInstance(Foo), 0: uint31, "o": string
 // CHECK-NEXT:  %10 = ThrowIfInst (:classInstance(O)) %9: uninit|classInstance(O), type(uninit)
 // CHECK-NEXT:        ReturnInst undefined: undefined
 // CHECK-NEXT:function_end
@@ -146,7 +146,7 @@ print(f());
 // CHECK:base constructor O(): undefined [typed]
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = LoadParamInst (:classInstance(O)) %<this>: classInstance(O)
-// CHECK-NEXT:       PrStoreInst 7: number, %0: classInstance(O), 0: number, "i": string, true: boolean
+// CHECK-NEXT:       PrStoreInst 7: uint31, %0: classInstance(O), 0: uint31, "i": string, true: boolean
 // CHECK-NEXT:       ReturnInst undefined: undefined
 // CHECK-NEXT:function_end
 
@@ -154,15 +154,15 @@ print(f());
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = LoadParamInst (:classInstance(Foo)) %<this>: classInstance(Foo)
 // CHECK-NEXT:  %1 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
-// CHECK-NEXT:  %2 = PrLoadInst (:uninit|classInstance(O)) %0: classInstance(Foo), 0: number, "o": string
+// CHECK-NEXT:  %2 = PrLoadInst (:uninit|classInstance(O)) %0: classInstance(Foo), 0: uint31, "o": string
 // CHECK-NEXT:  %3 = ThrowIfInst (:classInstance(O)) %2: uninit|classInstance(O), type(uninit)
-// CHECK-NEXT:  %4 = PrLoadInst (:number) %3: classInstance(O), 0: number, "i": string
-// CHECK-NEXT:       PrStoreInst %4: number, %0: classInstance(Foo), 1: number, "y": string, true: boolean
+// CHECK-NEXT:  %4 = PrLoadInst (:number) %3: classInstance(O), 0: uint31, "i": string
+// CHECK-NEXT:       PrStoreInst %4: number, %0: classInstance(Foo), 1: uint31, "y": string, true: boolean
 // CHECK-NEXT:  %6 = LoadFrameInst (:classConstructor(O)) %1: environment, [%VS0.O]: classConstructor(O)
 // CHECK-NEXT:  %7 = LoadFrameInst (:classInstance()) %1: environment, [%VS0.?O.prototype]: classInstance()
-// CHECK-NEXT:  %8 = AllocTypedObjectInst (:object) %7: classInstance(), "i": string, 0: number
+// CHECK-NEXT:  %8 = AllocTypedObjectInst (:object) %7: classInstance(), "i": string, 0: uint31
 // CHECK-NEXT:  %9 = UnionNarrowTrustedInst (:classInstance(O)) %8: object
 // CHECK-NEXT:  %10 = CallInst (:undefined) %6: classConstructor(O), %O(): functionCode((this: classInstance(O)) => undefined), true: boolean, empty: any, %6: classConstructor(O), %9: classInstance(O)
-// CHECK-NEXT:        PrStoreInst %9: classInstance(O), %0: classInstance(Foo), 0: number, "o": string, false: boolean
+// CHECK-NEXT:        PrStoreInst %9: classInstance(O), %0: classInstance(Foo), 0: uint31, "o": string, false: boolean
 // CHECK-NEXT:        ReturnInst undefined: undefined
 // CHECK-NEXT:function_end

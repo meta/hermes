@@ -28,7 +28,7 @@ function main(x) {
 // CHECK:function main(x: any): undefined
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %f(): functionCode(untyped)
-// CHECK-NEXT:  %1 = CallInst (:undefined) %0: untypedFunction, %f(): functionCode(untyped), true: boolean, empty: any, undefined: undefined, 0: number
+// CHECK-NEXT:  %1 = CallInst (:undefined) %0: untypedFunction, %f(): functionCode(untyped), true: boolean, empty: any, undefined: undefined, 0: uint31
 // CHECK-NEXT:       ReturnInst undefined: undefined
 // CHECK-NEXT:function_end
 

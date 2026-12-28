@@ -36,19 +36,19 @@
 // CHECK-NEXT:       ReturnInst undefined: undefined
 // CHECK-NEXT:function_end
 
-// CHECK:function foo(): number
+// CHECK:function foo(): uint31
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
 // CHECK-NEXT:  %1 = LoadFrameInst (:undefined|untypedFunction) %0: environment, [%VS0.x]: undefined|untypedFunction
 // CHECK-NEXT:  %2 = TypeOfIsInst (:boolean) %1: undefined|untypedFunction, typeOfIs(Function)
 // CHECK-NEXT:       CondBranchInst %2: boolean, %BB1, %BB2
 // CHECK-NEXT:%BB1:
-// CHECK-NEXT:       ReturnInst 42: number
+// CHECK-NEXT:       ReturnInst 42: uint31
 // CHECK-NEXT:%BB2:
 // CHECK-NEXT:       ThrowTypeErrorInst "Trying to call a non-function": string
 // CHECK-NEXT:function_end
 
-// CHECK:arrow x(): number [allCallsitesKnownInStrictMode,unreachable]
+// CHECK:arrow x(): uint31 [allCallsitesKnownInStrictMode,unreachable]
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:       UnreachableInst
 // CHECK-NEXT:function_end

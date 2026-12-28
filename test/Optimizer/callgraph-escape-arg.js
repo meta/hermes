@@ -36,7 +36,7 @@ function foo() {
 // CHECK-NEXT:       ReturnInst %0: untypedFunction
 // CHECK-NEXT:function_end
 
-// CHECK:function bar2(): number
+// CHECK:function bar2(): uint31
 // CHECK-NEXT:%BB0:
-// CHECK-NEXT:       ReturnInst 2: number
+// CHECK-NEXT:       ReturnInst 2: uint31
 // CHECK-NEXT:function_end

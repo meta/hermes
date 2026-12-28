@@ -83,18 +83,18 @@ print(getT(d)[0] === b, useD2(d2), getT2(d2)[0] === d2);
 // D2 has a single IR type: the declared type of `same` is the type of `d`.
 // CHECK-LABEL: function useD2(d: classInstance(D2)): number [typed]
 // CHECK-NOT: {{.*}}UnionNarrowTrustedInst{{.*}}
-// CHECK: %{{[0-9]+}} = PrLoadInst (:number) %{{[0-9]+}}: classInstance(D2), 0: number, "n": string
+// CHECK: %{{[0-9]+}} = PrLoadInst (:number) %{{[0-9]+}}: classInstance(D2), 0: uint31, "n": string
 // CHECK-LABEL: function_end
 
 // CHECK-LABEL: function getT(d: classInstance(D)): tuple(classInstance(Base)) [typed]
-// CHECK: %{{[0-9]+}} = PrLoadInst (:uninit|tuple(classInstance(Base))) %{{[0-9]+}}: classInstance(D), 0: number, "t": string
+// CHECK: %{{[0-9]+}} = PrLoadInst (:uninit|tuple(classInstance(Base))) %{{[0-9]+}}: classInstance(D), 0: uint31, "t": string
 // CHECK-LABEL: function_end
 
 // CHECK-LABEL: function setCb(d: classInstance(D), f: function((classInstance(Base)) => undefined)): undefined [typed]
 // CHECK: [[F:%[0-9]+]] = CheckedTypeCastInst (:function((classInstance(Base)) => undefined)) %{{[0-9]+}}: any, type(function((classInstance(Base)) => undefined))
-// CHECK-NEXT: PrStoreInst [[F]]: function((classInstance(Base)) => undefined), %{{[0-9]+}}: classInstance(D), 1: number, "cb": string, false: boolean
+// CHECK-NEXT: PrStoreInst [[F]]: function((classInstance(Base)) => undefined), %{{[0-9]+}}: classInstance(D), 1: uint31, "cb": string, false: boolean
 // CHECK-LABEL: function_end
 
 // CHECK-LABEL: function getT2(b: classInstance(Base2)): tuple(classInstance(Base2)) [typed]
-// CHECK: %{{[0-9]+}} = PrLoadInst (:uninit|tuple(classInstance(Base2))) %{{[0-9]+}}: classInstance(Base2), 1: number, "t": string
+// CHECK: %{{[0-9]+}} = PrLoadInst (:uninit|tuple(classInstance(Base2))) %{{[0-9]+}}: classInstance(Base2), 1: uint31, "t": string
 // CHECK-LABEL: function_end

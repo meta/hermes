@@ -232,14 +232,20 @@ static Type inferBinaryInst(TypeContext &tc, BinaryOperatorInst *BOI) {
     case ValueKind::BinaryExponentiationInstKind:
     // https://tc39.es/ecma262/#sec-subtraction-operator-minus
     case ValueKind::BinarySubtractInstKind:
+      return inferBinaryArith(tc, BOI);
+
     // https://tc39.es/ecma262/#sec-left-shift-operator
     case ValueKind::BinaryLeftShiftInstKind:
     // https://tc39.es/ecma262/#sec-signed-right-shift-operator
     case ValueKind::BinaryRightShiftInstKind:
-      return inferBinaryArith(tc, BOI);
+      return inferBinaryArith(tc, BOI, Type::createInt32());
 
     case ValueKind::BinaryModuloInstKind:
-      return inferBinaryArith(tc, BOI, Type::createInt32());
+      return inferBinaryArith(
+          tc,
+          BOI,
+          getModuloResultType(
+              BOI->getLeftHandSide()->getType(), BOI->getRightHandSide()));
 
     // https://es5.github.io/#x11.7.3
     case ValueKind::BinaryUnsignedRightShiftInstKind:
@@ -1025,7 +1031,9 @@ class TypeInferenceImpl {
     hermes_fatal("typed instruction");
   }
   Type inferFBinaryMathInst(FBinaryMathInst *inst) {
-    hermes_fatal("typed instruction");
+    assert(
+        inst->getKind() == ValueKind::FModuloInstKind && "typed instruction");
+    return getModuloResultType(inst->getLeft()->getType(), inst->getRight());
   }
   Type inferFCompareInst(FCompareInst *inst) {
     hermes_fatal("typed instruction");

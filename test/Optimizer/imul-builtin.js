@@ -120,50 +120,50 @@ print(twoArgs, oneArg, noArgs, threeArgs, extraArgEffect, unusedResult,
 // CHECK-NEXT:        ReturnInst %29: any
 // CHECK-NEXT:function_end
 
-// CHECK:function twoArgs(a: any, b: any): number
+// CHECK:function twoArgs(a: any, b: any): int32
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = LoadParamInst (:any) %a: any
 // CHECK-NEXT:  %1 = LoadParamInst (:any) %b: any
-// CHECK-NEXT:  %2 = ImulInst (:number) %0: any, %1: any
-// CHECK-NEXT:       ReturnInst %2: number
+// CHECK-NEXT:  %2 = ImulInst (:int32) %0: any, %1: any
+// CHECK-NEXT:       ReturnInst %2: int32
 // CHECK-NEXT:function_end
 
-// CHECK:function oneArg(a: any): number
+// CHECK:function oneArg(a: any): int32
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = LoadParamInst (:any) %a: any
-// CHECK-NEXT:  %1 = ImulInst (:number) %0: any, 0: number
-// CHECK-NEXT:       ReturnInst %1: number
+// CHECK-NEXT:  %1 = ImulInst (:int32) %0: any, 0: uint31
+// CHECK-NEXT:       ReturnInst %1: int32
 // CHECK-NEXT:function_end
 
-// CHECK:function noArgs(): number
+// CHECK:function noArgs(): uint31
 // CHECK-NEXT:%BB0:
-// CHECK-NEXT:       ReturnInst 0: number
+// CHECK-NEXT:       ReturnInst 0: uint31
 // CHECK-NEXT:function_end
 
-// CHECK:function threeArgs(a: any, b: any, c: any): number
+// CHECK:function threeArgs(a: any, b: any, c: any): int32
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = LoadParamInst (:any) %a: any
 // CHECK-NEXT:  %1 = LoadParamInst (:any) %b: any
-// CHECK-NEXT:  %2 = ImulInst (:number) %0: any, %1: any
-// CHECK-NEXT:       ReturnInst %2: number
+// CHECK-NEXT:  %2 = ImulInst (:int32) %0: any, %1: any
+// CHECK-NEXT:       ReturnInst %2: int32
 // CHECK-NEXT:function_end
 
-// CHECK:function extraArgEffect(a: any, b: any): number
+// CHECK:function extraArgEffect(a: any, b: any): int32
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = LoadParamInst (:any) %a: any
 // CHECK-NEXT:  %1 = LoadParamInst (:any) %b: any
 // CHECK-NEXT:  %2 = TryLoadGlobalPropertyInst (:any) globalObject: object, "sideEffect": string
 // CHECK-NEXT:  %3 = CallInst (:any) %2: any, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined
-// CHECK-NEXT:  %4 = ImulInst (:number) %0: any, %1: any
-// CHECK-NEXT:       ReturnInst %4: number
+// CHECK-NEXT:  %4 = ImulInst (:int32) %0: any, %1: any
+// CHECK-NEXT:       ReturnInst %4: int32
 // CHECK-NEXT:function_end
 
-// CHECK:function unusedResult(a: any, b: any): number
+// CHECK:function unusedResult(a: any, b: any): uint31
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = LoadParamInst (:any) %a: any
 // CHECK-NEXT:  %1 = LoadParamInst (:any) %b: any
-// CHECK-NEXT:  %2 = ImulInst (:number) %0: any, %1: any
-// CHECK-NEXT:       ReturnInst 1: number
+// CHECK-NEXT:  %2 = ImulInst (:int32) %0: any, %1: any
+// CHECK-NEXT:       ReturnInst 1: uint31
 // CHECK-NEXT:function_end
 
 // CHECK:function shadowed(a: any, b: any): any
@@ -172,7 +172,7 @@ print(twoArgs, oneArg, noArgs, threeArgs, extraArgEffect, unusedResult,
 // CHECK-NEXT:  %1 = LoadParamInst (:any) %b: any
 // CHECK-NEXT:  %2 = AllocObjectLiteralInst (:object) empty: any, "imul": string, null: null
 // CHECK-NEXT:  %3 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %imul(): functionCode(untyped)
-// CHECK-NEXT:       PrStoreInst %3: untypedFunction, %2: object, 0: number, "imul": string, false: boolean
+// CHECK-NEXT:       PrStoreInst %3: untypedFunction, %2: object, 0: uint31, "imul": string, false: boolean
 // CHECK-NEXT:  %5 = LoadPropertyInst (:any) %2: object, "imul": string
 // CHECK-NEXT:  %6 = CallInst (:any) %5: any, empty: any, false: boolean, empty: any, undefined: undefined, %2: object, %0: any, %1: any
 // CHECK-NEXT:       ReturnInst %6: any

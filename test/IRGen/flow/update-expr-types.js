@@ -102,7 +102,7 @@ function f6(n: number, a: any): number {
 // CHECK-NEXT:       StoreFrameInst %1: environment, %2: number, [%VS5.n]: any
 // CHECK-NEXT:  %4 = LoadFrameInst (:any) %1: environment, [%VS5.n]: any
 // CHECK-NEXT:  %5 = CheckedTypeCastInst (:number) %4: any, type(number)
-// CHECK-NEXT:  %6 = BinaryAddInst (:any) %5: number, 10: number
+// CHECK-NEXT:  %6 = BinaryAddInst (:any) %5: number, 10: uint31
 // CHECK-NEXT:  %7 = CheckedTypeCastInst (:number) %6: any, type(number)
 // CHECK-NEXT:       StoreFrameInst %1: environment, %7: number, [%VS5.n]: any
 // CHECK-NEXT:       ReturnInst %7: number

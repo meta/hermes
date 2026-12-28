@@ -37,15 +37,15 @@ function outer(a, b) {
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = TryLoadGlobalPropertyInst (:any) globalObject: object, "globalThis": string
 // CHECK-NEXT:  %1 = LoadPropertyInst (:any) %0: any, "foo": string
-// CHECK-NEXT:  %2 = BinaryAddInst (:string|number) %1: any, 100: number
-// CHECK-NEXT:  %3 = BinaryAddInst (:string|number) %2: string|number, 100: number
-// CHECK-NEXT:  %4 = BinaryAddInst (:string|number) %3: string|number, 100: number
-// CHECK-NEXT:  %5 = BinaryAddInst (:string|number) 1734: number, %4: string|number
+// CHECK-NEXT:  %2 = BinaryAddInst (:string|number) %1: any, 100: uint31
+// CHECK-NEXT:  %3 = BinaryAddInst (:string|number) %2: string|number, 100: uint31
+// CHECK-NEXT:  %4 = BinaryAddInst (:string|number) %3: string|number, 100: uint31
+// CHECK-NEXT:  %5 = BinaryAddInst (:string|number) 1734: uint31, %4: string|number
 // CHECK-NEXT:  %6 = TryLoadGlobalPropertyInst (:any) globalObject: object, "globalThis": string
 // CHECK-NEXT:  %7 = LoadPropertyInst (:any) %6: any, "foo": string
-// CHECK-NEXT:  %8 = BinaryAddInst (:string|number) %7: any, 10000: number
-// CHECK-NEXT:  %9 = BinaryAddInst (:string|number) %8: string|number, 10000: number
-// CHECK-NEXT:  %10 = BinaryAddInst (:string|number) %9: string|number, 10000: number
+// CHECK-NEXT:  %8 = BinaryAddInst (:string|number) %7: any, 10000: uint31
+// CHECK-NEXT:  %9 = BinaryAddInst (:string|number) %8: string|number, 10000: uint31
+// CHECK-NEXT:  %10 = BinaryAddInst (:string|number) %9: string|number, 10000: uint31
 // CHECK-NEXT:  %11 = BinaryAddInst (:string|number) %5: string|number, %10: string|number
 // CHECK-NEXT:        ReturnInst %11: string|number
 // CHECK-NEXT:function_end

@@ -39,7 +39,7 @@ foo((fn) => fn());
 // CHECK-NEXT:       ReturnInst %7: any
 // CHECK-NEXT:function_end
 
-// CHECK:scope %VS0 [x: undefined|number]
+// CHECK:scope %VS0 [x: undefined|uint31]
 
 // CHECK:function foo(sink: any): undefined
 // CHECK-NEXT:%BB0:
@@ -48,8 +48,8 @@ foo((fn) => fn());
 // CHECK-NEXT:  %2 = CreateFunctionInst (:untypedFunction) %0: environment, %VS0: any, %bar(): functionCode(untyped)
 // CHECK-NEXT:  %3 = LoadParamInst (:any) %sink: any
 // CHECK-NEXT:  %4 = CallInst (:any) %3: any, empty: any, false: boolean, empty: any, %1: undefined, %1: undefined, %2: untypedFunction
-// CHECK-NEXT:  %5 = LIRLoadConstInst (:number) 0: number
-// CHECK-NEXT:       StoreFrameInst %0: environment, %5: number, [%VS0.x]: undefined|number
+// CHECK-NEXT:  %5 = LIRLoadConstInst (:uint31) 0: uint31
+// CHECK-NEXT:       StoreFrameInst %0: environment, %5: uint31, [%VS0.x]: undefined|uint31
 // CHECK-NEXT:       ReturnInst %1: undefined
 // CHECK-NEXT:function_end
 
@@ -66,10 +66,10 @@ foo((fn) => fn());
 // CHECK-NEXT:  %0 = LIRGetGlobalObjectInst (:object)
 // CHECK-NEXT:  %1 = TryLoadGlobalPropertyInst (:any) %0: object, "print": string
 // CHECK-NEXT:  %2 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
-// CHECK-NEXT:  %3 = LoadFrameInst (:undefined|number) %2: environment, [%VS0.x]: undefined|number
+// CHECK-NEXT:  %3 = LoadFrameInst (:undefined|uint31) %2: environment, [%VS0.x]: undefined|uint31
 // CHECK-NEXT:  %4 = LIRLoadConstInst (:undefined) undefined: undefined
-// CHECK-NEXT:  %5 = LIRLoadConstInst (:number) 1: number
-// CHECK-NEXT:  %6 = BinaryAddInst (:number) %3: undefined|number, %5: number
+// CHECK-NEXT:  %5 = LIRLoadConstInst (:uint31) 1: uint31
+// CHECK-NEXT:  %6 = BinaryAddInst (:number) %3: undefined|uint31, %5: uint31
 // CHECK-NEXT:  %7 = CallInst (:any) %1: any, empty: any, false: boolean, empty: any, %4: undefined, %4: undefined, %6: number
 // CHECK-NEXT:       ReturnInst %4: undefined
 // CHECK-NEXT:function_end

@@ -45,9 +45,9 @@ function foo (a, b, c) {
 // CHECK-NEXT:  %8 = LoadFrameInst (:any) %1: environment, [%VS1.a]: any
 // CHECK-NEXT:       CondBranchInst %8: any, %BB3, %BB4
 // CHECK-NEXT:%BB1:
-// CHECK-NEXT:        ReturnInst 1: number
+// CHECK-NEXT:        ReturnInst 1: uint31
 // CHECK-NEXT:%BB2:
-// CHECK-NEXT:        ReturnInst 2: number
+// CHECK-NEXT:        ReturnInst 2: uint31
 // CHECK-NEXT:%BB3:
 // CHECK-NEXT:  %12 = LoadFrameInst (:any) %1: environment, [%VS1.b]: any
 // CHECK-NEXT:        CondBranchInst %12: any, %BB5, %BB1

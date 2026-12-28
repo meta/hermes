@@ -28,7 +28,7 @@ class A {
 // CHECK-NEXT:  %0 = CreatePrivateNameInst (:privateName) "#f1": string
 // CHECK-NEXT:  %1 = AllocStackInst (:object) $?anon_1_clsPrototype: any
 // CHECK-NEXT:  %2 = CreateClassInst (:untypedFunction) empty: any, empty: any, %A(): functionCode(untyped), empty: any, %1: object
-// CHECK-NEXT:       AddOwnPrivateFieldInst 10: number, %2: untypedFunction, %0: privateName
+// CHECK-NEXT:       AddOwnPrivateFieldInst 10: uint31, %2: untypedFunction, %0: privateName
 // CHECK-NEXT:  %4 = LoadOwnPrivateFieldInst (:any) %2: untypedFunction, %0: privateName
 // CHECK-NEXT:  %5 = LoadOwnPrivateFieldInst (:any) %2: untypedFunction, %0: privateName
 // CHECK-NEXT:  %6 = LoadOwnPrivateFieldInst (:any) %2: untypedFunction, %0: privateName

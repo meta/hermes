@@ -45,7 +45,8 @@
     return a;
   }
 
-  // As castUnion, without a union that contains a second type of value.
+  // As castUnion. The type of the cast is `uint31` in the end, that of the
+  // literal, and must not be its declared type, `number`, before that.
   function castNumber(p: any): any {
     let a: any = undefined, b: any = undefined, c: any = undefined;
     while (p()) {
@@ -106,24 +107,24 @@
 // CHECK-NEXT:        CondBranchInst %12: any, %BB1, %BB2
 // CHECK-NEXT:function_end
 
-// CHECK:function castNumber(p: any): undefined|number [typed]
+// CHECK:function castNumber(p: any): undefined|uint31 [typed]
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = LoadParamInst (:any) %p: any
 // CHECK-NEXT:  %1 = CallInst (:any) %0: any, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined
 // CHECK-NEXT:       CondBranchInst %1: any, %BB1, %BB2
 // CHECK-NEXT:%BB1:
-// CHECK-NEXT:  %3 = PhiInst (:undefined|number) undefined: undefined, %BB0, %11: number, %BB4
-// CHECK-NEXT:  %4 = PhiInst (:undefined|number) undefined: undefined, %BB0, %3: undefined|number, %BB4
+// CHECK-NEXT:  %3 = PhiInst (:undefined|uint31) undefined: undefined, %BB0, %11: uint31, %BB4
+// CHECK-NEXT:  %4 = PhiInst (:undefined|uint31) undefined: undefined, %BB0, %3: undefined|uint31, %BB4
 // CHECK-NEXT:  %5 = CallInst (:any) %0: any, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined
 // CHECK-NEXT:       CondBranchInst %5: any, %BB3, %BB4
 // CHECK-NEXT:%BB2:
-// CHECK-NEXT:  %7 = PhiInst (:undefined|number) undefined: undefined, %BB0, %3: undefined|number, %BB4
-// CHECK-NEXT:       ReturnInst %7: undefined|number
+// CHECK-NEXT:  %7 = PhiInst (:undefined|uint31) undefined: undefined, %BB0, %3: undefined|uint31, %BB4
+// CHECK-NEXT:       ReturnInst %7: undefined|uint31
 // CHECK-NEXT:%BB3:
-// CHECK-NEXT:  %9 = CheckedTypeCastInst (:number) %4: undefined|number, type(number)
+// CHECK-NEXT:  %9 = CheckedTypeCastInst (:uint31) %4: undefined|uint31, type(number)
 // CHECK-NEXT:        BranchInst %BB4
 // CHECK-NEXT:%BB4:
-// CHECK-NEXT:  %11 = PhiInst (:number) %9: number, %BB3, 1: number, %BB1
+// CHECK-NEXT:  %11 = PhiInst (:uint31) %9: uint31, %BB3, 1: uint31, %BB1
 // CHECK-NEXT:  %12 = CallInst (:any) %0: any, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined
 // CHECK-NEXT:        CondBranchInst %12: any, %BB1, %BB2
 // CHECK-NEXT:function_end

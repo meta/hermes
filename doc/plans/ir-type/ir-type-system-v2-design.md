@@ -53,7 +53,8 @@ Type
  │    ├── Boolean
  │    ├── Number (fp64)
  │    │    ├── Int32                  -- fp64, value in int32 range
- │    │    └── Uint32                 -- fp64, value in uint32 range
+ │    │    ├── Uint32                 -- fp64, value in uint32 range
+ │    │    └── UInt31                 -- Int32 ∩ Uint32, a subtype of both
  │    ├── BigInt
  │    ├── String
  │    └── Symbol
@@ -95,8 +96,9 @@ refinements that enable integer-specific optimizations.
 
 - `Int32`: integer value in [-2³¹, 2³¹ - 1].
 - `Uint32`: integer value in [0, 2³² - 1].
+- -0 is in neither: a 32-bit integer cannot represent it, and it is observable.
 - `Int32` and `Uint32` overlap (both contain [0, 2³¹ - 1]) but neither is a
-  subtype of the other.
+  subtype of the other. The overlap is the kind `UInt31`.
 
 ### Object Types
 
@@ -183,6 +185,7 @@ type B (set inclusion).
 **Primitives:**
 - `Int32 <: Number`.
 - `Uint32 <: Number`.
+- `UInt31 <: Int32` and `UInt31 <: Uint32`.
 - All other primitive kinds are pairwise disjoint.
 
 **Objects:**
@@ -240,6 +243,7 @@ intersect(A, B):
 
 Key cases:
 - `intersect(Number, Int32)` = Int32.
+- `intersect(Int32, Uint32)` = UInt31.
 - `intersect(Object, ClassA)` = ClassA.
 - `intersect(ClassA, ClassB)` unrelated = NoType.
 - `intersect(Number, String)` = NoType.
@@ -638,7 +642,9 @@ duplicating complex cycle-handling logic.
 
 ### Phase 6: Number subtypes and bits32
 
-- Add `Int32`, `Uint32` subtypes of Number.
+- Add `Int32`, `Uint32` subtypes of Number. **Done**, with `UInt31`:
+  `doc/superpowers/specs/2026-12-23-ir-integer-types-design.md` defines them and
+  lists what produces them. No backend uses them yet.
 - Add `bits32` internal type.
 
 ### Phase 7: Runtime type descriptors
@@ -659,9 +665,10 @@ duplicating complex cycle-handling logic.
 
 ## Open Questions
 
-1. **Number subtype precision**: `Int32 ∩ Uint32` = non-negative int32 values.
-   This is not directly representable. Is conservative approximation sufficient,
-   or do we need finer number subtypes?
+1. **Number subtype precision** (answered): `Int32 ∩ Uint32` = non-negative int32
+   values is a kind of its own, `UInt31`. It is the type of a literal in that
+   range, so a phi of 0 and `x >>> 0` is `Uint32` and one of 0 and `x | 0` is
+   `Int32`.
 
 3. **Per-Module vs shared type context**: per-Module is simpler. Shared enables
    cross-module type identity but requires index translation.

@@ -50,8 +50,8 @@ function outer(a, b) {
 // CHECK-NEXT:%BB2:
 // CHECK-NEXT:       ReturnInst %9: string|number
 // CHECK-NEXT:%BB3:
-// CHECK-NEXT:  %7 = BinaryAddInst (:string|number) %0: any, 1: number
-// CHECK-NEXT:  %8 = CallInst (:number|bigint) %2: untypedFunction, %large(): functionCode(untyped), true: boolean, empty: any, undefined: undefined, 0: number, %1: any
+// CHECK-NEXT:  %7 = BinaryAddInst (:string|number) %0: any, 1: uint31
+// CHECK-NEXT:  %8 = CallInst (:number|bigint) %2: untypedFunction, %large(): functionCode(untyped), true: boolean, empty: any, undefined: undefined, 0: uint31, %1: any
 // CHECK-NEXT:  %9 = BinaryAddInst (:string|number) %7: string|number, %8: number|bigint
 // CHECK-NEXT:        TryEndInst %BB1, %BB2
 // CHECK-NEXT:function_end

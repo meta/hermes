@@ -1936,6 +1936,14 @@ bool Verifier::visitUnionNarrowTrustedInst(const UnionNarrowTrustedInst &Inst) {
   return true;
 }
 bool Verifier::visitCheckedTypeCastInst(const CheckedTypeCastInst &Inst) {
+  // The type of the cast itself can be an integer type, if that of its input
+  // is.
+  const Type specified = Inst.getSpecifiedType()->getData();
+  AssertIWithMsg(
+      Inst,
+      !typeCtx_.canBeNumber(specified) ||
+          typeCtx_.isSubsetOf(Type::createNumber(), specified),
+      "CheckedTypeCastInst to an integer type, which cannot be checked");
   return true;
 }
 bool Verifier::visitLIRDeadValueInst(const LIRDeadValueInst &Inst) {

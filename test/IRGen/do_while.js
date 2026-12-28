@@ -121,9 +121,9 @@ function for_while_do_mixed_test(cond) {
 // CHECK-NEXT:  %2 = LoadParamInst (:any) %cond: any
 // CHECK-NEXT:       StoreFrameInst %1: environment, %2: any, [%VS4.cond]: any
 // CHECK-NEXT:       StoreFrameInst %1: environment, undefined: undefined, [%VS4.i]: any
-// CHECK-NEXT:       StoreFrameInst %1: environment, 0: number, [%VS4.i]: any
+// CHECK-NEXT:       StoreFrameInst %1: environment, 0: uint31, [%VS4.i]: any
 // CHECK-NEXT:  %6 = LoadFrameInst (:any) %1: environment, [%VS4.i]: any
-// CHECK-NEXT:  %7 = BinaryLessThanInst (:boolean) %6: any, 10: number
+// CHECK-NEXT:  %7 = BinaryLessThanInst (:boolean) %6: any, 10: uint31
 // CHECK-NEXT:       CondBranchInst %7: boolean, %BB1, %BB2
 // CHECK-NEXT:%BB1:
 // CHECK-NEXT:  %9 = LoadFrameInst (:any) %1: environment, [%VS4.cond]: any
@@ -132,7 +132,7 @@ function for_while_do_mixed_test(cond) {
 // CHECK-NEXT:        ReturnInst undefined: undefined
 // CHECK-NEXT:%BB3:
 // CHECK-NEXT:  %12 = LoadFrameInst (:any) %1: environment, [%VS4.i]: any
-// CHECK-NEXT:  %13 = BinaryLessThanInst (:boolean) %12: any, 10: number
+// CHECK-NEXT:  %13 = BinaryLessThanInst (:boolean) %12: any, 10: uint31
 // CHECK-NEXT:        CondBranchInst %13: boolean, %BB1, %BB2
 // CHECK-NEXT:%BB4:
 // CHECK-NEXT:  %15 = LoadFrameInst (:any) %1: environment, [%VS4.i]: any

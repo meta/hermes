@@ -92,15 +92,15 @@ function badThrow() {
 // CHECK-NEXT:        ReturnInst undefined: undefined
 // CHECK-NEXT:function_end
 
-// CHECK:function simple(x: any, y: any): number
+// CHECK:function simple(x: any, y: any): uint31
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = LoadParamInst (:any) %x: any
 // CHECK-NEXT:       CondBranchInst %0: any, %BB1, %BB2
 // CHECK-NEXT:%BB1:
 // CHECK-NEXT:       BranchInst %BB2
 // CHECK-NEXT:%BB2:
-// CHECK-NEXT:  %3 = PhiInst (:number) 19: number, %BB1, 9: number, %BB0
-// CHECK-NEXT:       ReturnInst %3: number
+// CHECK-NEXT:  %3 = PhiInst (:uint31) 19: uint31, %BB1, 9: uint31, %BB0
+// CHECK-NEXT:       ReturnInst %3: uint31
 // CHECK-NEXT:function_end
 
 // CHECK:function control_flow(x: any, y: any): any
@@ -111,43 +111,43 @@ function badThrow() {
 // CHECK-NEXT:%BB1:
 // CHECK-NEXT:       CondBranchInst %1: any, %BB2, %BB3
 // CHECK-NEXT:%BB2:
-// CHECK-NEXT:  %4 = PhiInst (:number) 4: number, %BB3, 19: number, %BB0, 15: number, %BB1
-// CHECK-NEXT:  %5 = FAddInst (:number) %4: number, 1: number
-// CHECK-NEXT:  %6 = BinarySubtractInst (:number) %0: any, 1: number
+// CHECK-NEXT:  %4 = PhiInst (:uint31) 4: uint31, %BB3, 19: uint31, %BB0, 15: uint31, %BB1
+// CHECK-NEXT:  %5 = FAddInst (:number) %4: uint31, 1: uint31
+// CHECK-NEXT:  %6 = BinarySubtractInst (:number) %0: any, 1: uint31
 // CHECK-NEXT:       CondBranchInst %6: number, %BB5, %BB4
 // CHECK-NEXT:%BB3:
 // CHECK-NEXT:       BranchInst %BB2
 // CHECK-NEXT:%BB4:
 // CHECK-NEXT:       CondBranchInst %1: any, %BB6, %BB5
 // CHECK-NEXT:%BB5:
-// CHECK-NEXT:  %10 = PhiInst (:any) 15: number, %BB6, %5: number, %BB4, %1: any, %BB2
+// CHECK-NEXT:  %10 = PhiInst (:any) 15: uint31, %BB6, %5: number, %BB4, %1: any, %BB2
 // CHECK-NEXT:        ReturnInst %10: any
 // CHECK-NEXT:%BB6:
 // CHECK-NEXT:        BranchInst %BB5
 // CHECK-NEXT:function_end
 
-// CHECK:function control_catch(x: any, y: any): number
+// CHECK:function control_catch(x: any, y: any): uint31
 // CHECK-NEXT:%BB0:
-// CHECK-NEXT:  %0 = AllocStackInst (:number) $t: any
+// CHECK-NEXT:  %0 = AllocStackInst (:uint31) $t: any
 // CHECK-NEXT:  %1 = LoadParamInst (:any) %x: any
-// CHECK-NEXT:       StoreStackInst 9: number, %0: number
+// CHECK-NEXT:       StoreStackInst 9: uint31, %0: uint31
 // CHECK-NEXT:       CondBranchInst %1: any, %BB1, %BB2
 // CHECK-NEXT:%BB1:
 // CHECK-NEXT:       TryStartInst %BB3, %BB4
 // CHECK-NEXT:%BB2:
-// CHECK-NEXT:  %5 = LoadStackInst (:number) %0: number
-// CHECK-NEXT:       ReturnInst %5: number
+// CHECK-NEXT:  %5 = LoadStackInst (:uint31) %0: uint31
+// CHECK-NEXT:       ReturnInst %5: uint31
 // CHECK-NEXT:%BB3:
 // CHECK-NEXT:  %7 = CatchInst (:any)
-// CHECK-NEXT:  %8 = LoadStackInst (:number) %0: number
-// CHECK-NEXT:       ReturnInst %8: number
+// CHECK-NEXT:  %8 = LoadStackInst (:uint31) %0: uint31
+// CHECK-NEXT:       ReturnInst %8: uint31
 // CHECK-NEXT:%BB4:
 // CHECK-NEXT:  %10 = TryLoadGlobalPropertyInst (:any) globalObject: object, "j": string
 // CHECK-NEXT:        CondBranchInst %10: any, %BB5, %BB6
 // CHECK-NEXT:%BB5:
-// CHECK-NEXT:        ThrowInst 3: number, %BB3
+// CHECK-NEXT:        ThrowInst 3: uint31, %BB3
 // CHECK-NEXT:%BB6:
-// CHECK-NEXT:        StoreStackInst 19: number, %0: number
+// CHECK-NEXT:        StoreStackInst 19: uint31, %0: uint31
 // CHECK-NEXT:        TryEndInst %BB3, %BB2
 // CHECK-NEXT:function_end
 
@@ -158,22 +158,22 @@ function badThrow() {
 // CHECK-NEXT:%BB1:
 // CHECK-NEXT:       BranchInst %BB2
 // CHECK-NEXT:%BB2:
-// CHECK-NEXT:  %3 = PhiInst (:number) 19: number, %BB1, 9: number, %BB0
-// CHECK-NEXT:  %4 = PhiInst (:number) 19: number, %BB1, 9: number, %BB0
-// CHECK-NEXT:  %5 = FAddInst (:number) %4: number, %3: number
+// CHECK-NEXT:  %3 = PhiInst (:uint31) 19: uint31, %BB1, 9: uint31, %BB0
+// CHECK-NEXT:  %4 = PhiInst (:uint31) 19: uint31, %BB1, 9: uint31, %BB0
+// CHECK-NEXT:  %5 = FAddInst (:number) %4: uint31, %3: uint31
 // CHECK-NEXT:       ReturnInst %5: number
 // CHECK-NEXT:function_end
 
-// CHECK:function badThrow(): number
+// CHECK:function badThrow(): int32
 // CHECK-NEXT:%BB0:
-// CHECK-NEXT:  %0 = AllocStackInst (:number) $result: any
-// CHECK-NEXT:       StoreStackInst -1: number, %0: number
+// CHECK-NEXT:  %0 = AllocStackInst (:int32) $result: any
+// CHECK-NEXT:       StoreStackInst -1: int32, %0: int32
 // CHECK-NEXT:       TryStartInst %BB1, %BB2
 // CHECK-NEXT:%BB1:
 // CHECK-NEXT:  %3 = CatchInst (:any)
-// CHECK-NEXT:  %4 = LoadStackInst (:number) %0: number
-// CHECK-NEXT:       ReturnInst %4: number
+// CHECK-NEXT:  %4 = LoadStackInst (:int32) %0: int32
+// CHECK-NEXT:       ReturnInst %4: int32
 // CHECK-NEXT:%BB2:
-// CHECK-NEXT:       StoreStackInst 100: number, %0: number
+// CHECK-NEXT:       StoreStackInst 100: uint31, %0: int32
 // CHECK-NEXT:       ThrowInst "hello": string, %BB1
 // CHECK-NEXT:function_end

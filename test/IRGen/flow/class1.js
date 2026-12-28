@@ -58,7 +58,7 @@ return [dotProduct, Vec2D];
 // CHECK-NEXT:  %26 = AllocTypedNonEnumObjectInst (:object) null: null
 // CHECK-NEXT:  %27 = UnionNarrowTrustedInst (:classInstance()) %26: object
 // CHECK-NEXT:        StorePropertyStrictInst %27: classInstance(), %25: classConstructor(Vec2D), "prototype": string
-// CHECK-NEXT:  %29 = AllocFastArrayInst (:object) 2: number, %14: classInstance()
+// CHECK-NEXT:  %29 = AllocFastArrayInst (:object) 2: uint31, %14: classInstance()
 // CHECK-NEXT:  %30 = UnionNarrowTrustedInst (:array(function((classInstance(Vec2D), classInstance(Vec2D)) => any)|classConstructor(Vec2D))) %29: object
 // CHECK-NEXT:        FastArrayPushInst %24: function((classInstance(Vec2D), classInstance(Vec2D)) => any), %30: array(function((classInstance(Vec2D), classInstance(Vec2D)) => any)|classConstructor(Vec2D))
 // CHECK-NEXT:        FastArrayPushInst %25: classConstructor(Vec2D), %30: array(function((classInstance(Vec2D), classInstance(Vec2D)) => any)|classConstructor(Vec2D))
@@ -103,11 +103,11 @@ return [dotProduct, Vec2D];
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = LoadParamInst (:classInstance(Vec2D)) %a: classInstance(Vec2D)
 // CHECK-NEXT:  %1 = LoadParamInst (:classInstance(Vec2D)) %b: classInstance(Vec2D)
-// CHECK-NEXT:  %2 = PrLoadInst (:number) %0: classInstance(Vec2D), 0: number, "x": string
-// CHECK-NEXT:  %3 = PrLoadInst (:number) %1: classInstance(Vec2D), 0: number, "x": string
+// CHECK-NEXT:  %2 = PrLoadInst (:number) %0: classInstance(Vec2D), 0: uint31, "x": string
+// CHECK-NEXT:  %3 = PrLoadInst (:number) %1: classInstance(Vec2D), 0: uint31, "x": string
 // CHECK-NEXT:  %4 = FMultiplyInst (:number) %2: number, %3: number
-// CHECK-NEXT:  %5 = PrLoadInst (:number) %0: classInstance(Vec2D), 1: number, "y": string
-// CHECK-NEXT:  %6 = PrLoadInst (:number) %1: classInstance(Vec2D), 1: number, "y": string
+// CHECK-NEXT:  %5 = PrLoadInst (:number) %0: classInstance(Vec2D), 1: uint31, "y": string
+// CHECK-NEXT:  %6 = PrLoadInst (:number) %1: classInstance(Vec2D), 1: uint31, "y": string
 // CHECK-NEXT:  %7 = FMultiplyInst (:number) %5: number, %6: number
 // CHECK-NEXT:  %8 = FAddInst (:number) %4: number, %7: number
 // CHECK-NEXT:       ReturnInst %8: number
@@ -117,8 +117,8 @@ return [dotProduct, Vec2D];
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = LoadParamInst (:classInstance(Vec2D)) %<this>: classInstance(Vec2D)
 // CHECK-NEXT:  %1 = LoadParamInst (:number) %y: number
-// CHECK-NEXT:  %2 = CallBuiltinInst (:number) [Math.sqrt]: number, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, 10: number
-// CHECK-NEXT:       PrStoreInst %2: number, %0: classInstance(Vec2D), 0: number, "x": string, true: boolean
-// CHECK-NEXT:       PrStoreInst %1: number, %0: classInstance(Vec2D), 1: number, "y": string, true: boolean
+// CHECK-NEXT:  %2 = CallBuiltinInst (:number) [Math.sqrt]: number, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, 10: uint31
+// CHECK-NEXT:       PrStoreInst %2: number, %0: classInstance(Vec2D), 0: uint31, "x": string, true: boolean
+// CHECK-NEXT:       PrStoreInst %1: number, %0: classInstance(Vec2D), 1: uint31, "y": string, true: boolean
 // CHECK-NEXT:       ReturnInst undefined: undefined
 // CHECK-NEXT:function_end

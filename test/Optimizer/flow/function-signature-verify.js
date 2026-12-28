@@ -8,8 +8,9 @@
 // RUN: %shermes -fno-std-globals -typed -O -verify-ir -Xdump-functions=global,keep,opt -dump-ir %s | %FileCheck %s
 
 // -verify-ir verifies after every pass. FuncSigOpts passes 0 for the unused
-// `s` of `keep` and types it number, outside the signature, which an unused
-// parameter may be. TypeInference narrows the optional `x` of `opt`, never
+// `s` of `keep` and types it any, and TypeInference then types it uint31. Both
+// are outside the signature, which the type of an unused parameter may be.
+// TypeInference narrows the optional `x` of `opt`, never
 // passed, to undefined while `x` still has users; undefined is within the
 // signature only because the parameter is optional. Both functions are too
 // large to inline and have two call sites.
@@ -45,9 +46,9 @@ function opt(x?: number): number {
 let sink: number = keep(1, 'a') + keep(2, 'b') + opt() + opt();
 
 // CHECK-LABEL: function global(): undefined
-// CHECK: CallInst [njsf] (:number) %{{[0-9]+}}: function((number, string) => number), %keep(): functionCode((number, string) => number), true: boolean, empty: any, undefined: undefined, 0: number, 1: number, 0: number{{$}}
-// CHECK-NEXT: CallInst [njsf] (:number) %{{[0-9]+}}: function((number, string) => number), %keep(): functionCode((number, string) => number), true: boolean, empty: any, undefined: undefined, 0: number, 2: number, 0: number{{$}}
-// CHECK: CallInst [njsf] (:number) %{{[0-9]+}}: function((number=) => number), %opt(): functionCode((number=) => number), true: boolean, empty: any, undefined: undefined, 0: number{{$}}
-// CHECK-NEXT: CallInst [njsf] (:number) %{{[0-9]+}}: function((number=) => number), %opt(): functionCode((number=) => number), true: boolean, empty: any, undefined: undefined, 0: number{{$}}
-// CHECK-LABEL: function keep(x: number, s: number): number [allCallsitesKnownInStrictMode,typed]
+// CHECK: CallInst [njsf] (:number) %{{[0-9]+}}: function((number, string) => number), %keep(): functionCode((number, string) => number), true: boolean, empty: any, undefined: undefined, 0: uint31, 1: uint31, 0: uint31{{$}}
+// CHECK-NEXT: CallInst [njsf] (:number) %{{[0-9]+}}: function((number, string) => number), %keep(): functionCode((number, string) => number), true: boolean, empty: any, undefined: undefined, 0: uint31, 2: uint31, 0: uint31{{$}}
+// CHECK: CallInst [njsf] (:number) %{{[0-9]+}}: function((number=) => number), %opt(): functionCode((number=) => number), true: boolean, empty: any, undefined: undefined, 0: uint31{{$}}
+// CHECK-NEXT: CallInst [njsf] (:number) %{{[0-9]+}}: function((number=) => number), %opt(): functionCode((number=) => number), true: boolean, empty: any, undefined: undefined, 0: uint31{{$}}
+// CHECK-LABEL: function keep(x: uint31, s: uint31): number [allCallsitesKnownInStrictMode,typed]
 // CHECK-LABEL: function opt(x: undefined): number [allCallsitesKnownInStrictMode,typed]

@@ -34,18 +34,18 @@ function g14(z) {
 // CHECK-NEXT:  %2 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %w(): functionCode(untyped)
 // CHECK-NEXT:       StoreFrameInst %0: environment, %2: untypedFunction, [%VS0.w]: untypedFunction
 // CHECK-NEXT:  %4 = TryLoadGlobalPropertyInst (:any) globalObject: object, "k": string
-// CHECK-NEXT:  %5 = BinaryMultiplyInst (:number) %4: any, 1: number
+// CHECK-NEXT:  %5 = BinaryMultiplyInst (:number) %4: any, 1: uint31
 // CHECK-NEXT:  %6 = BinaryGreaterThanInst (:boolean) %1: any, %5: number
 // CHECK-NEXT:       CondBranchInst %6: boolean, %BB1, %BB2
 // CHECK-NEXT:%BB1:
 // CHECK-NEXT:  %8 = TryLoadGlobalPropertyInst (:any) globalObject: object, "print": string
 // CHECK-NEXT:  %9 = LoadFrameInst (:untypedFunction) %0: environment, [%VS0.w]: untypedFunction
 // CHECK-NEXT:  %10 = CallInst (:any) %9: untypedFunction, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined
-// CHECK-NEXT:  %11 = BinaryAddInst (:string|number) %10: any, 1: number
+// CHECK-NEXT:  %11 = BinaryAddInst (:string|number) %10: any, 1: uint31
 // CHECK-NEXT:  %12 = CallInst (:any) %8: any, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, %11: string|number
 // CHECK-NEXT:  %13 = AllocObjectLiteralInst (:object) empty: any, "m": string, null: null
 // CHECK-NEXT:  %14 = CreateFunctionInst (:untypedFunction) %0: environment, %VS0: any, %m(): functionCode(untyped)
-// CHECK-NEXT:        PrStoreInst %14: untypedFunction, %13: object, 0: number, "m": string, false: boolean
+// CHECK-NEXT:        PrStoreInst %14: untypedFunction, %13: object, 0: uint31, "m": string, false: boolean
 // CHECK-NEXT:        ReturnInst %13: object
 // CHECK-NEXT:%BB2:
 // CHECK-NEXT:        ReturnInst undefined: undefined
@@ -54,7 +54,7 @@ function g14(z) {
 // CHECK:function w(): number
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = TryLoadGlobalPropertyInst (:any) globalObject: object, "k": string
-// CHECK-NEXT:  %1 = BinaryMultiplyInst (:number) %0: any, 1: number
+// CHECK-NEXT:  %1 = BinaryMultiplyInst (:number) %0: any, 1: uint31
 // CHECK-NEXT:       ReturnInst %1: number
 // CHECK-NEXT:function_end
 

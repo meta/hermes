@@ -69,6 +69,17 @@ Value *narrowForUsers(IRBuilder &builder, Instruction *old, Value *value);
 /// \param builder used to insert an instruction if one is needed.
 Value *getValueWithoutStore(IRBuilder &builder, Type type);
 
+/// Replace all uses of \p inst with \p kept, an identical instruction
+/// (Instruction::isIdenticalTo()) that is executed whenever \p inst is.
+///
+/// The types of the two can differ in the numbers they contain, and \p kept
+/// gets the intersection, because users of \p inst can rely on its type. The
+/// intersection is right even where \p inst is not executed: what a type says
+/// about numbers follows from the operation and its operands, not from the
+/// place of the instruction, and the two compute the same value from the same
+/// operands.
+void replaceWithIdentical(Instruction *inst, Instruction *kept);
+
 /// Position a builder on the arrow between \p from and \p to.
 /// This can be used to insert instructions to be run on the transition from one
 /// block to another. After this call, the blocks may no longer be neighbors

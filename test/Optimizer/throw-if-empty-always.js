@@ -17,6 +17,6 @@ let x;
 // CHECK:function global(): string|number
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = ThrowIfInst (:any) empty: empty, type(empty)
-// CHECK-NEXT:  %1 = BinaryAddInst (:string|number) %0: any, 1: number
+// CHECK-NEXT:  %1 = BinaryAddInst (:string|number) %0: any, 1: uint31
 // CHECK-NEXT:       ReturnInst %1: string|number
 // CHECK-NEXT:function_end

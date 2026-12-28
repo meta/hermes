@@ -102,7 +102,7 @@
 // CHECK-NEXT:  %9 = PhiInst (:null|string) null: null, %BB0, %6: string, %BB1
 // CHECK-NEXT:  %10 = PhiInst (:undefined|number) undefined: undefined, %BB0, %5: number, %BB1
 // CHECK-NEXT:  %11 = LoadFrameInst (:classInstance()) %0: environment, [%VS0.?Array.prototype]: classInstance()
-// CHECK-NEXT:  %12 = AllocFastArrayInst (:object) 2: number, %11: classInstance()
+// CHECK-NEXT:  %12 = AllocFastArrayInst (:object) 2: uint31, %11: classInstance()
 // CHECK-NEXT:  %13 = UnionNarrowTrustedInst (:array(any)) %12: object
 // CHECK-NEXT:        FastArrayPushInst %10: undefined|number, %13: array(any)
 // CHECK-NEXT:        FastArrayPushInst %9: null|string, %13: array(any)
@@ -111,6 +111,6 @@
 
 // CHECK:function returnsCast(): string [typed]
 // CHECK-NEXT:%BB0:
-// CHECK-NEXT:  %0 = CheckedTypeCastInst (:string) 1: number, type(string)
+// CHECK-NEXT:  %0 = CheckedTypeCastInst (:string) 1: uint31, type(string)
 // CHECK-NEXT:       ReturnInst %0: string
 // CHECK-NEXT:function_end

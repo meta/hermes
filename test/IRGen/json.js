@@ -57,7 +57,7 @@ var json = {
 // CHECK-NEXT:        DefineOwnPropertyInst "ISO 8879:1986": string, %10: object, "Abbrev": string, true: boolean
 // CHECK-NEXT:  %16 = AllocObjectLiteralInst (:object) empty: any
 // CHECK-NEXT:        DefineOwnPropertyInst "A meta-markup language, used to create markup languages such as DocBook.": string, %16: object, "para": string, true: boolean
-// CHECK-NEXT:  %18 = AllocArrayInst (:object) 2: number, "GML": string, "XML": string
+// CHECK-NEXT:  %18 = AllocArrayInst (:object) 2: uint31, "GML": string, "XML": string
 // CHECK-NEXT:        DefineOwnPropertyInst %18: object, %16: object, "GlossSeeAlso": string, true: boolean
 // CHECK-NEXT:        DefineOwnPropertyInst %16: object, %10: object, "GlossDef": string, true: boolean
 // CHECK-NEXT:        DefineOwnPropertyInst "markup": string, %10: object, "GlossSee": string, true: boolean

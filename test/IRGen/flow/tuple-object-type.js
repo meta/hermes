@@ -107,7 +107,7 @@ function dict(d: D): D {
 // CHECK-NEXT:       StoreFrameInst %1: environment, %2: exactObject(y: string, x: number), [%VS3.o]: any
 // CHECK-NEXT:  %4 = LoadFrameInst (:any) %1: environment, [%VS3.o]: any
 // CHECK-NEXT:  %5 = CheckedTypeCastInst (:exactObject(y: string, x: number)) %4: any, type(exactObject(y: string, x: number))
-// CHECK-NEXT:  %6 = PrLoadInst (:number) %5: exactObject(y: string, x: number), 1: number, "x": string
+// CHECK-NEXT:  %6 = PrLoadInst (:number) %5: exactObject(y: string, x: number), 1: uint31, "x": string
 // CHECK-NEXT:       ReturnInst %6: number
 // CHECK-NEXT:function_end
 

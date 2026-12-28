@@ -36,15 +36,15 @@ function foo() {
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
 // CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS1: any, %0: environment
 // CHECK-NEXT:  %2 = AllocObjectLiteralInst (:object) empty: any
-// CHECK-NEXT:  %3 = LIRLoadConstInst (:number) 1: number
-// CHECK-NEXT:       DefineOwnPropertyInst %3: number, %2: object, "a": string, true: boolean
-// CHECK-NEXT:  %5 = LIRLoadConstInst (:number) 2: number
-// CHECK-NEXT:       DefineOwnPropertyInst %5: number, %2: object, 10: number, true: boolean
-// CHECK-NEXT:  %7 = LIRLoadConstInst (:number) 3: number
-// CHECK-NEXT:       DefineOwnPropertyInst %7: number, %2: object, 11: number, true: boolean
-// CHECK-NEXT:  %9 = LIRLoadConstInst (:number) 4: number
-// CHECK-NEXT:        DefineOwnPropertyInst %9: number, %2: object, "999999999999999999999999": string, true: boolean
-// CHECK-NEXT:  %11 = LIRLoadConstInst (:number) 5: number
-// CHECK-NEXT:        DefineOwnPropertyInst %11: number, %2: object, 42: number, true: boolean
+// CHECK-NEXT:  %3 = LIRLoadConstInst (:uint31) 1: uint31
+// CHECK-NEXT:       DefineOwnPropertyInst %3: uint31, %2: object, "a": string, true: boolean
+// CHECK-NEXT:  %5 = LIRLoadConstInst (:uint31) 2: uint31
+// CHECK-NEXT:       DefineOwnPropertyInst %5: uint31, %2: object, 10: uint31, true: boolean
+// CHECK-NEXT:  %7 = LIRLoadConstInst (:uint31) 3: uint31
+// CHECK-NEXT:       DefineOwnPropertyInst %7: uint31, %2: object, 11: uint31, true: boolean
+// CHECK-NEXT:  %9 = LIRLoadConstInst (:uint31) 4: uint31
+// CHECK-NEXT:        DefineOwnPropertyInst %9: uint31, %2: object, "999999999999999999999999": string, true: boolean
+// CHECK-NEXT:  %11 = LIRLoadConstInst (:uint31) 5: uint31
+// CHECK-NEXT:        DefineOwnPropertyInst %11: uint31, %2: object, 42: uint31, true: boolean
 // CHECK-NEXT:        ReturnInst %2: object
 // CHECK-NEXT:function_end

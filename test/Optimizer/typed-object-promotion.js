@@ -52,7 +52,7 @@ print(foo.x, foo.y);
 // CHECK-NEXT:  %22 = UnionNarrowTrustedInst (:classInstance()) %21: object
 // CHECK-NEXT:        StorePropertyStrictInst %22: classInstance(), %20: classConstructor(Foo), "prototype": string
 // CHECK-NEXT:  %24 = TryLoadGlobalPropertyInst (:any) globalObject: object, "print": string
-// CHECK-NEXT:  %25 = CallInst (:any) %24: any, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, 1: number, 2: number
+// CHECK-NEXT:  %25 = CallInst (:any) %24: any, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, 1: uint31, 2: uint31
 // CHECK-NEXT:        ReturnInst undefined: undefined
 // CHECK-NEXT:function_end
 
@@ -90,7 +90,7 @@ print(foo.x, foo.y);
 // CHECK-NEXT:  %0 = LoadParamInst (:classInstance(Foo)) %<this>: classInstance(Foo)
 // CHECK-NEXT:  %1 = LoadParamInst (:number) %x: number
 // CHECK-NEXT:  %2 = LoadParamInst (:number) %y: number
-// CHECK-NEXT:       PrStoreInst %1: number, %0: classInstance(Foo), 0: number, "x": string, true: boolean
-// CHECK-NEXT:       PrStoreInst %2: number, %0: classInstance(Foo), 1: number, "y": string, true: boolean
+// CHECK-NEXT:       PrStoreInst %1: number, %0: classInstance(Foo), 0: uint31, "x": string, true: boolean
+// CHECK-NEXT:       PrStoreInst %2: number, %0: classInstance(Foo), 1: uint31, "y": string, true: boolean
 // CHECK-NEXT:       ReturnInst undefined: undefined
 // CHECK-NEXT:function_end

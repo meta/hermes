@@ -102,12 +102,12 @@ function foo(c: C, d: D){
 // CHECK-NEXT:  %6 = LoadFrameInst (:any) %1: environment, [%VS2.c]: any
 // CHECK-NEXT:  %7 = CheckedTypeCastInst (:classInstance(C)) %6: any, type(classInstance(C))
 // CHECK-NEXT:  %8 = TypedLoadParentInst (:object) %7: classInstance(C)
-// CHECK-NEXT:  %9 = PrLoadInst (:function((this: classInstance(C)) => number)) %8: object, 0: number, "override": string
+// CHECK-NEXT:  %9 = PrLoadInst (:function((this: classInstance(C)) => number)) %8: object, 0: uint31, "override": string
 // CHECK-NEXT:  %10 = CallInst [njsf] (:number) %9: function((this: classInstance(C)) => number), empty: any, false: boolean, empty: any, undefined: undefined, %7: classInstance(C)
 // CHECK-NEXT:  %11 = LoadFrameInst (:any) %1: environment, [%VS2.d]: any
 // CHECK-NEXT:  %12 = CheckedTypeCastInst (:classInstance(D)) %11: any, type(classInstance(D))
 // CHECK-NEXT:  %13 = TypedLoadParentInst (:object) %12: classInstance(D)
-// CHECK-NEXT:  %14 = PrLoadInst (:function((this: classInstance(D)) => number)) %13: object, 0: number, "override": string
+// CHECK-NEXT:  %14 = PrLoadInst (:function((this: classInstance(D)) => number)) %13: object, 0: uint31, "override": string
 // CHECK-NEXT:  %15 = CallInst [njsf] (:number) %14: function((this: classInstance(D)) => number), %"override 1#"(): functionCode((this: classInstance(D)) => number), true: boolean, empty: any, undefined: undefined, %12: classInstance(D)
 // CHECK-NEXT:        ReturnInst undefined: undefined
 // CHECK-NEXT:function_end
@@ -127,7 +127,7 @@ function foo(c: C, d: D){
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS1: any, %parentScope: environment
 // CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS4: any, %0: environment
-// CHECK-NEXT:       ReturnInst 1: number
+// CHECK-NEXT:       ReturnInst 1: uint31
 // CHECK-NEXT:function_end
 
 // CHECK:scope %VS5 [x: any]
@@ -138,7 +138,7 @@ function foo(c: C, d: D){
 // CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS5: any, %0: environment
 // CHECK-NEXT:  %2 = LoadParamInst (:number) %x: number
 // CHECK-NEXT:       StoreFrameInst %1: environment, %2: number, [%VS5.x]: any
-// CHECK-NEXT:       ReturnInst 1: number
+// CHECK-NEXT:       ReturnInst 1: uint31
 // CHECK-NEXT:function_end
 
 // CHECK:scope %VS6 []
@@ -161,7 +161,7 @@ function foo(c: C, d: D){
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS1: any, %parentScope: environment
 // CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS7: any, %0: environment
-// CHECK-NEXT:       ReturnInst 2: number
+// CHECK-NEXT:       ReturnInst 2: uint31
 // CHECK-NEXT:function_end
 
 // CHECK:scope %VS8 [x: any]
@@ -172,5 +172,5 @@ function foo(c: C, d: D){
 // CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS8: any, %0: environment
 // CHECK-NEXT:  %2 = LoadParamInst (:string|number) %x: string|number
 // CHECK-NEXT:       StoreFrameInst %1: environment, %2: string|number, [%VS8.x]: any
-// CHECK-NEXT:       ReturnInst 2: number
+// CHECK-NEXT:       ReturnInst 2: uint31
 // CHECK-NEXT:function_end

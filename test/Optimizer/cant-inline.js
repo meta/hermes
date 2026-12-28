@@ -28,12 +28,12 @@ function outer1() {
 // CHECK:function outer1(): any
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %dontInline(): functionCode(untyped)
-// CHECK-NEXT:  %1 = CallInst (:any) %0: untypedFunction, %dontInline(): functionCode(untyped), true: boolean, empty: any, undefined: undefined, undefined: undefined, 1: number
+// CHECK-NEXT:  %1 = CallInst (:any) %0: untypedFunction, %dontInline(): functionCode(untyped), true: boolean, empty: any, undefined: undefined, undefined: undefined, 1: uint31
 // CHECK-NEXT:       ReturnInst %1: any
 // CHECK-NEXT:function_end
 
 // CHECK:function dontInline(): any [allCallsitesKnownInStrictMode]
 // CHECK-NEXT:%BB0:
-// CHECK-NEXT:  %0 = CallBuiltinInst (:any) [HermesBuiltin.copyRestArgs]: number, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, 0: number
+// CHECK-NEXT:  %0 = CallBuiltinInst (:any) [HermesBuiltin.copyRestArgs]: number, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, 0: uint31
 // CHECK-NEXT:       ReturnInst %0: any
 // CHECK-NEXT:function_end

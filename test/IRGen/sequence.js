@@ -76,7 +76,7 @@ function test2(x,y) {
 // CHECK-NEXT:       StoreFrameInst %1: environment, %2: any, [%VS3.x]: any
 // CHECK-NEXT:  %4 = LoadParamInst (:any) %y: any
 // CHECK-NEXT:       StoreFrameInst %1: environment, %4: any, [%VS3.y]: any
-// CHECK-NEXT:       ReturnInst 3: number
+// CHECK-NEXT:       ReturnInst 3: uint31
 // CHECK-NEXT:function_end
 
 // CHECK:scope %VS4 [x: any, y: any]

@@ -86,7 +86,7 @@ class B extends A {
 // CHECK-NEXT:       StoreFrameInst %2: environment, %3: number, [%VS2.x]: any
 // CHECK-NEXT:  %5 = LoadFrameInst (:any) %2: environment, [%VS2.x]: any
 // CHECK-NEXT:  %6 = CheckedTypeCastInst (:number) %5: any, type(number)
-// CHECK-NEXT:       PrStoreInst %6: number, %0: classInstance(A), 0: number, "x": string, true: boolean
+// CHECK-NEXT:       PrStoreInst %6: number, %0: classInstance(A), 0: uint31, "x": string, true: boolean
 // CHECK-NEXT:       ReturnInst undefined: undefined
 // CHECK-NEXT:function_end
 
@@ -115,6 +115,6 @@ class B extends A {
 // CHECK-NEXT:  %0 = LoadParamInst (:classInstance(B)) %<this>: classInstance(B)
 // CHECK-NEXT:  %1 = GetParentScopeInst (:environment) %VS1: any, %parentScope: environment
 // CHECK-NEXT:  %2 = CreateScopeInst (:environment) %VS4: any, %1: environment
-// CHECK-NEXT:  %3 = PrLoadInst (:number) %0: classInstance(B), 0: number, "x": string
+// CHECK-NEXT:  %3 = PrLoadInst (:number) %0: classInstance(B), 0: uint31, "x": string
 // CHECK-NEXT:       ReturnInst %3: number
 // CHECK-NEXT:function_end

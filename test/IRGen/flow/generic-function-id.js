@@ -49,7 +49,7 @@ id<string>('a');
 // CHECK-NEXT:       StoreFrameInst %1: environment, %6: function((string) => string), [%VS1.id#1]: any
 // CHECK-NEXT:  %8 = LoadFrameInst (:any) %1: environment, [%VS1.id]: any
 // CHECK-NEXT:  %9 = CheckedTypeCastInst (:function((number) => number)) %8: any, type(function((number) => number))
-// CHECK-NEXT:  %10 = CallInst [njsf] (:number) %9: function((number) => number), empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, 1: number
+// CHECK-NEXT:  %10 = CallInst [njsf] (:number) %9: function((number) => number), empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, 1: uint31
 // CHECK-NEXT:  %11 = LoadFrameInst (:any) %1: environment, [%VS1.id#1]: any
 // CHECK-NEXT:  %12 = CheckedTypeCastInst (:function((string) => string)) %11: any, type(function((string) => string))
 // CHECK-NEXT:  %13 = CallInst [njsf] (:string) %12: function((string) => string), empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, "a": string

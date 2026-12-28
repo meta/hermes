@@ -105,9 +105,9 @@ function test_init_update_exprs(param1) {
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
 // CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS2: any, %0: environment
 // CHECK-NEXT:       StoreFrameInst %1: environment, undefined: undefined, [%VS2.i]: any
-// CHECK-NEXT:       StoreFrameInst %1: environment, 0: number, [%VS2.i]: any
+// CHECK-NEXT:       StoreFrameInst %1: environment, 0: uint31, [%VS2.i]: any
 // CHECK-NEXT:  %4 = LoadFrameInst (:any) %1: environment, [%VS2.i]: any
-// CHECK-NEXT:  %5 = BinaryLessThanInst (:boolean) %4: any, 10: number
+// CHECK-NEXT:  %5 = BinaryLessThanInst (:boolean) %4: any, 10: uint31
 // CHECK-NEXT:       CondBranchInst %5: boolean, %BB1, %BB2
 // CHECK-NEXT:%BB1:
 // CHECK-NEXT:  %7 = LoadPropertyInst (:any) globalObject: object, "sink": string
@@ -118,11 +118,11 @@ function test_init_update_exprs(param1) {
 // CHECK-NEXT:        ReturnInst undefined: undefined
 // CHECK-NEXT:%BB3:
 // CHECK-NEXT:  %12 = LoadFrameInst (:any) %1: environment, [%VS2.i]: any
-// CHECK-NEXT:  %13 = BinaryLessThanInst (:boolean) %12: any, 10: number
+// CHECK-NEXT:  %13 = BinaryLessThanInst (:boolean) %12: any, 10: uint31
 // CHECK-NEXT:        CondBranchInst %13: boolean, %BB1, %BB2
 // CHECK-NEXT:%BB4:
 // CHECK-NEXT:  %15 = LoadFrameInst (:any) %1: environment, [%VS2.i]: any
-// CHECK-NEXT:  %16 = BinaryAddInst (:any) %15: any, 1: number
+// CHECK-NEXT:  %16 = BinaryAddInst (:any) %15: any, 1: uint31
 // CHECK-NEXT:        StoreFrameInst %1: environment, %16: any, [%VS2.i]: any
 // CHECK-NEXT:        BranchInst %BB3
 // CHECK-NEXT:function_end
@@ -134,9 +134,9 @@ function test_init_update_exprs(param1) {
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
 // CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS3: any, %0: environment
 // CHECK-NEXT:       StoreFrameInst %1: environment, undefined: undefined, [%VS3.i]: any
-// CHECK-NEXT:       StoreFrameInst %1: environment, 0: number, [%VS3.i]: any
+// CHECK-NEXT:       StoreFrameInst %1: environment, 0: uint31, [%VS3.i]: any
 // CHECK-NEXT:  %4 = LoadFrameInst (:any) %1: environment, [%VS3.i]: any
-// CHECK-NEXT:  %5 = BinaryLessThanInst (:boolean) %4: any, 10: number
+// CHECK-NEXT:  %5 = BinaryLessThanInst (:boolean) %4: any, 10: uint31
 // CHECK-NEXT:       CondBranchInst %5: boolean, %BB1, %BB2
 // CHECK-NEXT:%BB1:
 // CHECK-NEXT:       BranchInst %BB2
@@ -151,9 +151,9 @@ function test_init_update_exprs(param1) {
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
 // CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS4: any, %0: environment
 // CHECK-NEXT:       StoreFrameInst %1: environment, undefined: undefined, [%VS4.i]: any
-// CHECK-NEXT:       StoreFrameInst %1: environment, 0: number, [%VS4.i]: any
+// CHECK-NEXT:       StoreFrameInst %1: environment, 0: uint31, [%VS4.i]: any
 // CHECK-NEXT:  %4 = LoadFrameInst (:any) %1: environment, [%VS4.i]: any
-// CHECK-NEXT:  %5 = BinaryLessThanInst (:boolean) %4: any, 10: number
+// CHECK-NEXT:  %5 = BinaryLessThanInst (:boolean) %4: any, 10: uint31
 // CHECK-NEXT:       CondBranchInst %5: boolean, %BB2, %BB3
 // CHECK-NEXT:%BB1:
 // CHECK-NEXT:       ReturnInst undefined: undefined
@@ -170,9 +170,9 @@ function test_init_update_exprs(param1) {
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
 // CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS5: any, %0: environment
 // CHECK-NEXT:       StoreFrameInst %1: environment, undefined: undefined, [%VS5.i]: any
-// CHECK-NEXT:       StoreFrameInst %1: environment, 0: number, [%VS5.i]: any
+// CHECK-NEXT:       StoreFrameInst %1: environment, 0: uint31, [%VS5.i]: any
 // CHECK-NEXT:  %4 = LoadFrameInst (:any) %1: environment, [%VS5.i]: any
-// CHECK-NEXT:  %5 = BinaryLessThanInst (:boolean) %4: any, 10: number
+// CHECK-NEXT:  %5 = BinaryLessThanInst (:boolean) %4: any, 10: uint31
 // CHECK-NEXT:       CondBranchInst %5: boolean, %BB1, %BB2
 // CHECK-NEXT:%BB1:
 // CHECK-NEXT:       BranchInst %BB4
@@ -180,11 +180,11 @@ function test_init_update_exprs(param1) {
 // CHECK-NEXT:       ReturnInst undefined: undefined
 // CHECK-NEXT:%BB3:
 // CHECK-NEXT:  %9 = LoadFrameInst (:any) %1: environment, [%VS5.i]: any
-// CHECK-NEXT:  %10 = BinaryLessThanInst (:boolean) %9: any, 10: number
+// CHECK-NEXT:  %10 = BinaryLessThanInst (:boolean) %9: any, 10: uint31
 // CHECK-NEXT:        CondBranchInst %10: boolean, %BB1, %BB2
 // CHECK-NEXT:%BB4:
 // CHECK-NEXT:  %12 = LoadFrameInst (:any) %1: environment, [%VS5.i]: any
-// CHECK-NEXT:  %13 = BinaryAddInst (:any) %12: any, 1: number
+// CHECK-NEXT:  %13 = BinaryAddInst (:any) %12: any, 1: uint31
 // CHECK-NEXT:        StoreFrameInst %1: environment, %13: any, [%VS5.i]: any
 // CHECK-NEXT:        BranchInst %BB3
 // CHECK-NEXT:function_end
@@ -196,9 +196,9 @@ function test_init_update_exprs(param1) {
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
 // CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS6: any, %0: environment
 // CHECK-NEXT:       StoreFrameInst %1: environment, undefined: undefined, [%VS6.i]: any
-// CHECK-NEXT:       StoreFrameInst %1: environment, 0: number, [%VS6.i]: any
+// CHECK-NEXT:       StoreFrameInst %1: environment, 0: uint31, [%VS6.i]: any
 // CHECK-NEXT:  %4 = LoadFrameInst (:any) %1: environment, [%VS6.i]: any
-// CHECK-NEXT:  %5 = BinaryLessThanInst (:boolean) %4: any, 10: number
+// CHECK-NEXT:  %5 = BinaryLessThanInst (:boolean) %4: any, 10: uint31
 // CHECK-NEXT:       CondBranchInst %5: boolean, %BB2, %BB3
 // CHECK-NEXT:%BB1:
 // CHECK-NEXT:       ReturnInst undefined: undefined
@@ -208,11 +208,11 @@ function test_init_update_exprs(param1) {
 // CHECK-NEXT:       BranchInst %BB1
 // CHECK-NEXT:%BB4:
 // CHECK-NEXT:  %10 = LoadFrameInst (:any) %1: environment, [%VS6.i]: any
-// CHECK-NEXT:  %11 = BinaryLessThanInst (:boolean) %10: any, 10: number
+// CHECK-NEXT:  %11 = BinaryLessThanInst (:boolean) %10: any, 10: uint31
 // CHECK-NEXT:        CondBranchInst %11: boolean, %BB2, %BB3
 // CHECK-NEXT:%BB5:
 // CHECK-NEXT:  %13 = LoadFrameInst (:any) %1: environment, [%VS6.i]: any
-// CHECK-NEXT:  %14 = BinaryAddInst (:any) %13: any, 1: number
+// CHECK-NEXT:  %14 = BinaryAddInst (:any) %13: any, 1: uint31
 // CHECK-NEXT:        StoreFrameInst %1: environment, %14: any, [%VS6.i]: any
 // CHECK-NEXT:        BranchInst %BB4
 // CHECK-NEXT:function_end
@@ -272,7 +272,7 @@ function test_init_update_exprs(param1) {
 // CHECK-NEXT:  %2 = LoadParamInst (:any) %param1: any
 // CHECK-NEXT:       StoreFrameInst %1: environment, %2: any, [%VS9.param1]: any
 // CHECK-NEXT:       StoreFrameInst %1: environment, undefined: undefined, [%VS9.i]: any
-// CHECK-NEXT:       StoreFrameInst %1: environment, 0: number, [%VS9.i]: any
+// CHECK-NEXT:       StoreFrameInst %1: environment, 0: uint31, [%VS9.i]: any
 // CHECK-NEXT:       CondBranchInst false: boolean, %BB1, %BB2
 // CHECK-NEXT:%BB1:
 // CHECK-NEXT:       BranchInst %BB4

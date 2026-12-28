@@ -29,18 +29,18 @@
 // CHECK-NEXT:       StoreStackInst undefined: undefined, %1: any
 // CHECK-NEXT:  %3 = AllocObjectLiteralInst (:object) empty: any
 // CHECK-NEXT:       StoreFrameInst %0: environment, %3: object, [%VS0.?obj]: object
-// CHECK-NEXT:       DefineOwnPropertyInst 3: number, %3: object, "x": string, true: boolean
+// CHECK-NEXT:       DefineOwnPropertyInst 3: uint31, %3: object, "x": string, true: boolean
 // CHECK-NEXT:  %6 = ToPropertyKeyInst (:string|symbol) "y": string
 // CHECK-NEXT:  %7 = CreateFunctionInst (:untypedFunction) %0: environment, %VS0: any, %""(): functionCode(untyped)
-// CHECK-NEXT:  %8 = CallBuiltinInst (:any) [HermesBuiltin.setFunctionName]: number, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, %7: untypedFunction, %6: string|symbol, 1: number
+// CHECK-NEXT:  %8 = CallBuiltinInst (:any) [HermesBuiltin.setFunctionName]: number, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, %7: untypedFunction, %6: string|symbol, 1: uint31
 // CHECK-NEXT:       DefineOwnGetterSetterInst %7: untypedFunction, undefined: undefined, %3: object, %6: string|symbol, true: boolean
 // CHECK-NEXT:  %10 = ToPropertyKeyInst (:string|symbol) "y": string
 // CHECK-NEXT:  %11 = CreateFunctionInst (:untypedFunction) %0: environment, %VS0: any, %" 1#"(): functionCode(untyped)
-// CHECK-NEXT:  %12 = CallBuiltinInst (:any) [HermesBuiltin.setFunctionName]: number, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, %11: untypedFunction, %10: string|symbol, 2: number
+// CHECK-NEXT:  %12 = CallBuiltinInst (:any) [HermesBuiltin.setFunctionName]: number, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, %11: untypedFunction, %10: string|symbol, 2: uint31
 // CHECK-NEXT:        DefineOwnGetterSetterInst undefined: undefined, %11: untypedFunction, %3: object, %10: string|symbol, true: boolean
 // CHECK-NEXT:  %14 = ToPropertyKeyInst (:string|symbol) "z": string
 // CHECK-NEXT:  %15 = CreateFunctionInst (:untypedFunction) %0: environment, %VS0: any, %" 2#"(): functionCode(untyped)
-// CHECK-NEXT:  %16 = CallBuiltinInst (:any) [HermesBuiltin.setFunctionName]: number, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, %15: untypedFunction, %14: string|symbol, 0: number
+// CHECK-NEXT:  %16 = CallBuiltinInst (:any) [HermesBuiltin.setFunctionName]: number, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, %15: untypedFunction, %14: string|symbol, 0: uint31
 // CHECK-NEXT:        DefineOwnPropertyInst %15: untypedFunction, %3: object, %14: string|symbol, true: boolean
 // CHECK-NEXT:        StoreStackInst %3: object, %1: any
 // CHECK-NEXT:  %19 = LoadStackInst (:any) %1: any
@@ -53,7 +53,7 @@
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
 // CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS1: any, %0: environment
-// CHECK-NEXT:       ReturnInst 42: number
+// CHECK-NEXT:       ReturnInst 42: uint31
 // CHECK-NEXT:function_end
 
 // CHECK:scope %VS2 [val: any]
@@ -73,5 +73,5 @@
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
 // CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS3: any, %0: environment
-// CHECK-NEXT:       ReturnInst 100: number
+// CHECK-NEXT:       ReturnInst 100: uint31
 // CHECK-NEXT:function_end

@@ -15,6 +15,8 @@
 #include "hermes/IR/IRVisitor.h"
 #include "hermes/IR/Instrs.h"
 
+#include <cmath>
+
 using namespace hermes;
 
 unsigned TerminatorInst::getNumSuccessors() const {
@@ -454,12 +456,32 @@ void BaseSwitchImmInst::setSuccessorImpl(unsigned idx, BasicBlock *B) {
   setOperand(B, getFirstCaseIdx() + (idx - 1) * 2 + 1);
 }
 
+Type hermes::getModuloResultType(Type dividendTy, const Value *divisor) {
+  if (dividendTy != Type::createUInt31() && dividendTy != Type::createUint32())
+    return Type::createNumber();
+  auto *literal = llvh::dyn_cast<LiteralNumber>(divisor);
+  if (!literal)
+    return Type::createNumber();
+  double d = std::fabs(literal->getValue());
+  if (d == 0 || !std::isfinite(d) || std::trunc(d) != d)
+    return Type::createNumber();
+  // The result is less than d.
+  return d <= 0x1p31 ? Type::createUInt31() : dividendTy;
+}
+
 bool Instruction::isIdenticalTo(const Instruction *RHS) const {
   // Check if both instructions have the same kind, type and number of
   // operands. This should filter out most cases.
-  if (getKind() != RHS->getKind() || getType() != RHS->getType() ||
-      getNumOperands() != RHS->getNumOperands())
+  if (getKind() != RHS->getKind() || getNumOperands() != RHS->getNumOperands())
     return false;
+  if (getType() != RHS->getType()) {
+    // Which numbers two identical instructions are known to return can depend
+    // on when their types were computed.
+    TypeContext &typeCtx = getModule()->getTypeContext();
+    if (typeCtx.widenToNumber(getType()) !=
+        typeCtx.widenToNumber(RHS->getType()))
+      return false;
+  }
 
   // Check operands.
   for (unsigned i = 0, e = getNumOperands(); i != e; ++i)

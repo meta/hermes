@@ -37,7 +37,7 @@ var x = {
 // CHECK-NEXT:  %10 = CreateFunctionInst (:untypedFunction) %0: environment, %VS0: any, %"set 1"(): functionCode(untyped)
 // CHECK-NEXT:        DefineOwnGetterSetterInst %9: untypedFunction, %10: untypedFunction, %4: object, "1": string, true: boolean
 // CHECK-NEXT:        DefineOwnPropertyInst null: null, %4: object, "b": string, true: boolean
-// CHECK-NEXT:        DefineOwnPropertyInst 12: number, %4: object, "b": string, true: boolean
+// CHECK-NEXT:        DefineOwnPropertyInst 12: uint31, %4: object, "b": string, true: boolean
 // CHECK-NEXT:        StorePropertyLooseInst %4: object, globalObject: object, "x": string
 // CHECK-NEXT:  %15 = LoadStackInst (:any) %2: any
 // CHECK-NEXT:        ReturnInst %15: any
@@ -58,7 +58,7 @@ var x = {
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
 // CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS2: any, %0: environment
-// CHECK-NEXT:       ReturnInst 21: number
+// CHECK-NEXT:       ReturnInst 21: uint31
 // CHECK-NEXT:function_end
 
 // CHECK:scope %VS3 [x: any]

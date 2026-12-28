@@ -215,6 +215,13 @@ Value *getValueWithoutStore(IRBuilder &builder, Type type) {
   return builder.createUnionNarrowTrustedInst(undefined, type);
 }
 
+void replaceWithIdentical(Instruction *inst, Instruction *kept) {
+  assert(kept->isIdenticalTo(inst) && "instructions are not identical");
+  kept->setType(inst->getModule()->getTypeContext().intersectTy(
+      kept->getType(), inst->getType()));
+  inst->replaceAllUsesWith(kept);
+}
+
 void splitCriticalEdge(IRBuilder *builder, BasicBlock *from, BasicBlock *to) {
   // Special case: If the target block is Catch block, there's only one
   // possible arrow and we can't insert anything between them. Just

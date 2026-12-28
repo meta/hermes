@@ -89,19 +89,19 @@ globalThis.MyClass = MyClass;
 
 // CHECK:function foo(p: any): object
 // CHECK-NEXT:%BB0:
-// CHECK-NEXT:  %0 = AllocObjectLiteralInst (:object) empty: any, "a": string, 0: number, "b": string, 1: number
+// CHECK-NEXT:  %0 = AllocObjectLiteralInst (:object) empty: any, "a": string, 0: uint31, "b": string, 1: uint31
 // CHECK-NEXT:       ReturnInst %0: object
 // CHECK-NEXT:function_end
 
 // CHECK:function inlineComputedKeys(): object
 // CHECK-NEXT:%BB0:
-// CHECK-NEXT:  %0 = AllocObjectLiteralInst (:object) empty: any, "foo": string, 0: number, "bar": string, 1: number, "baz": string, 3: number
+// CHECK-NEXT:  %0 = AllocObjectLiteralInst (:object) empty: any, "foo": string, 0: uint31, "bar": string, 1: uint31, "baz": string, 3: uint31
 // CHECK-NEXT:       ReturnInst %0: object
 // CHECK-NEXT:function_end
 
 // CHECK:function repeatProperty(): object
 // CHECK-NEXT:%BB0:
-// CHECK-NEXT:  %0 = AllocObjectLiteralInst (:object) empty: any, "a": string, "hello": string, "b": string, 5: number, "c": string, null: null
+// CHECK-NEXT:  %0 = AllocObjectLiteralInst (:object) empty: any, "a": string, "hello": string, "b": string, 5: uint31, "c": string, null: null
 // CHECK-NEXT:       ReturnInst %0: object
 // CHECK-NEXT:function_end
 
@@ -113,7 +113,7 @@ globalThis.MyClass = MyClass;
 // CHECK-NEXT:%BB1:
 // CHECK-NEXT:  %3 = PhiInst (:undefined|object) undefined: undefined, %BB0, %5: object, %BB1
 // CHECK-NEXT:  %4 = CallInst (:any) %0: any, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, %3: undefined|object
-// CHECK-NEXT:  %5 = AllocObjectLiteralInst (:object) empty: any, "a": string, 1: number, "b": string, 2: number, "c": string, 3: number
+// CHECK-NEXT:  %5 = AllocObjectLiteralInst (:object) empty: any, "a": string, 1: uint31, "b": string, 2: uint31, "c": string, 3: uint31
 // CHECK-NEXT:  %6 = CallInst (:any) %0: any, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined
 // CHECK-NEXT:       CondBranchInst %6: any, %BB1, %BB2
 // CHECK-NEXT:%BB2:
@@ -124,8 +124,8 @@ globalThis.MyClass = MyClass;
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = LoadParamInst (:any) %<this>: any
 // CHECK-NEXT:  %1 = CoerceThisNSInst (:object) %0: any
-// CHECK-NEXT:  %2 = AllocObjectLiteralInst (:object) empty: any, "foo": string, "fail": string, "hello": string, null: null, "x": string, 5: number
-// CHECK-NEXT:       PrStoreInst %1: object, %2: object, 1: number, "hello": string, false: boolean
+// CHECK-NEXT:  %2 = AllocObjectLiteralInst (:object) empty: any, "foo": string, "fail": string, "hello": string, null: null, "x": string, 5: uint31
+// CHECK-NEXT:       PrStoreInst %1: object, %2: object, 1: uint31, "hello": string, false: boolean
 // CHECK-NEXT:       ReturnInst %2: object
 // CHECK-NEXT:function_end
 
@@ -133,7 +133,7 @@ globalThis.MyClass = MyClass;
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = GetNewTargetInst (:object) %new.target: object
 // CHECK-NEXT:  %1 = LoadPropertyInst (:any) %0: object, "prototype": string
-// CHECK-NEXT:  %2 = AllocObjectLiteralInst (:object) %1: any, "a": string, 1: number, "b": string, "I am a string": string, "c": string, null: null
+// CHECK-NEXT:  %2 = AllocObjectLiteralInst (:object) %1: any, "a": string, 1: uint31, "b": string, "I am a string": string, "c": string, null: null
 // CHECK-NEXT:  %3 = LoadPropertyInst (:any) %2: object, "myMethod": string
 // CHECK-NEXT:  %4 = CallInst (:any) %3: any, empty: any, false: boolean, empty: any, undefined: undefined, %2: object
 // CHECK-NEXT:       DefineOwnPropertyInst %4: any, %2: object, "d": string, true: boolean
@@ -141,7 +141,7 @@ globalThis.MyClass = MyClass;
 // CHECK-NEXT:       ReturnInst %2: object
 // CHECK-NEXT:function_end
 
-// CHECK:method myMethod(): number
+// CHECK:method myMethod(): uint31
 // CHECK-NEXT:%BB0:
-// CHECK-NEXT:       ReturnInst 42: number
+// CHECK-NEXT:       ReturnInst 42: uint31
 // CHECK-NEXT:function_end

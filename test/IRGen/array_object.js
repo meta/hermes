@@ -45,17 +45,17 @@ function foo(param) {
 // CHECK-NEXT:       StoreFrameInst %1: environment, undefined: undefined, [%VS1.obj]: any
 // CHECK-NEXT:       StoreFrameInst %1: environment, undefined: undefined, [%VS1.foo]: any
 // CHECK-NEXT:  %6 = AllocObjectLiteralInst (:object) empty: any
-// CHECK-NEXT:       DefineOwnPropertyInst 2: number, %6: object, "1": string, true: boolean
+// CHECK-NEXT:       DefineOwnPropertyInst 2: uint31, %6: object, "1": string, true: boolean
 // CHECK-NEXT:  %8 = LoadFrameInst (:any) %1: environment, [%VS1.param]: any
 // CHECK-NEXT:       DefineOwnPropertyInst %8: any, %6: object, "key": string, true: boolean
 // CHECK-NEXT:        StoreFrameInst %1: environment, %6: object, [%VS1.obj]: any
-// CHECK-NEXT:  %11 = AllocArrayInst (:object) 4: number, 1: number, 2: number, 3: number, 4: number
+// CHECK-NEXT:  %11 = AllocArrayInst (:object) 4: uint31, 1: uint31, 2: uint31, 3: uint31, 4: uint31
 // CHECK-NEXT:        StoreFrameInst %1: environment, %11: object, [%VS1.foo]: any
 // CHECK-NEXT:  %13 = LoadFrameInst (:any) %1: environment, [%VS1.obj]: any
 // CHECK-NEXT:  %14 = LoadFrameInst (:any) %1: environment, [%VS1.foo]: any
 // CHECK-NEXT:        StorePropertyLooseInst %14: any, %13: any, "field": string
 // CHECK-NEXT:  %16 = LoadFrameInst (:any) %1: environment, [%VS1.foo]: any
 // CHECK-NEXT:  %17 = LoadFrameInst (:any) %1: environment, [%VS1.obj]: any
-// CHECK-NEXT:        StorePropertyLooseInst %17: any, %16: any, 5: number
+// CHECK-NEXT:        StorePropertyLooseInst %17: any, %16: any, 5: uint31
 // CHECK-NEXT:        ReturnInst undefined: undefined
 // CHECK-NEXT:function_end

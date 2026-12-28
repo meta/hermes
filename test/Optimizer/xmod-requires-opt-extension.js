@@ -75,9 +75,9 @@ $SHBuiltin.moduleFactory(10, function(global, require) {
 // CHECK-NEXT:  %5 = CreateFunctionInst (:untypedFunction) %0: environment, %VS0: any, %testStack(): functionCode(untyped)
 // CHECK-NEXT:       StoreFrameInst %0: environment, %1: any, [%VS0.reqAlias]: any
 // CHECK-NEXT:  %7 = AllocObjectLiteralInst (:object) empty: any, "simple": string, null: null, "testPhi": string, null: null, "testStack": string, null: null
-// CHECK-NEXT:       PrStoreInst %3: untypedFunction, %7: object, 0: number, "simple": string, false: boolean
-// CHECK-NEXT:       PrStoreInst %4: untypedFunction, %7: object, 1: number, "testPhi": string, false: boolean
-// CHECK-NEXT:        PrStoreInst %5: untypedFunction, %7: object, 2: number, "testStack": string, false: boolean
+// CHECK-NEXT:       PrStoreInst %3: untypedFunction, %7: object, 0: uint31, "simple": string, false: boolean
+// CHECK-NEXT:       PrStoreInst %4: untypedFunction, %7: object, 1: uint31, "testPhi": string, false: boolean
+// CHECK-NEXT:        PrStoreInst %5: untypedFunction, %7: object, 2: uint31, "testStack": string, false: boolean
 // CHECK-NEXT:        ReturnInst %7: object
 // CHECK-NEXT:function_end
 
@@ -85,7 +85,7 @@ $SHBuiltin.moduleFactory(10, function(global, require) {
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
 // CHECK-NEXT:  %1 = LoadFrameInst (:any) %0: environment, [%VS0.require]: any
-// CHECK-NEXT:  %2 = CallInst [metro-require] (:any) %1: any, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, 17: number
+// CHECK-NEXT:  %2 = CallInst [metro-require] (:any) %1: any, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, 17: uint31
 // CHECK-NEXT:  %3 = LoadPropertyInst (:any) %2: any, "x": string
 // CHECK-NEXT:       ReturnInst %3: any
 // CHECK-NEXT:function_end
@@ -103,7 +103,7 @@ $SHBuiltin.moduleFactory(10, function(global, require) {
 // CHECK-NEXT:       BranchInst %BB3
 // CHECK-NEXT:%BB3:
 // CHECK-NEXT:  %7 = PhiInst (:any) %3: any, %BB1, %5: any, %BB2
-// CHECK-NEXT:  %8 = CallInst [metro-require] (:any) %7: any, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, 17: number
+// CHECK-NEXT:  %8 = CallInst [metro-require] (:any) %7: any, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, 17: uint31
 // CHECK-NEXT:  %9 = LoadPropertyInst (:any) %8: any, "x": string
 // CHECK-NEXT:        ReturnInst %9: any
 // CHECK-NEXT:function_end
@@ -119,7 +119,7 @@ $SHBuiltin.moduleFactory(10, function(global, require) {
 // CHECK-NEXT:%BB1:
 // CHECK-NEXT:  %6 = CatchInst (:any)
 // CHECK-NEXT:  %7 = LoadStackInst (:any) %1: any
-// CHECK-NEXT:  %8 = CallInst [metro-require] (:any) %7: any, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, 17: number
+// CHECK-NEXT:  %8 = CallInst [metro-require] (:any) %7: any, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, 17: uint31
 // CHECK-NEXT:  %9 = LoadPropertyInst (:any) %8: any, "x": string
 // CHECK-NEXT:        ReturnInst %9: any
 // CHECK-NEXT:%BB2:
@@ -127,10 +127,10 @@ $SHBuiltin.moduleFactory(10, function(global, require) {
 // CHECK-NEXT:%BB3:
 // CHECK-NEXT:  %12 = LoadFrameInst (:any) %0: environment, [%VS0.require]: any
 // CHECK-NEXT:        StoreStackInst %12: any, %1: any
-// CHECK-NEXT:        ThrowInst 3: number, %BB1
+// CHECK-NEXT:        ThrowInst 3: uint31, %BB1
 // CHECK-NEXT:%BB4:
 // CHECK-NEXT:  %15 = LoadStackInst (:any) %1: any
-// CHECK-NEXT:  %16 = CallInst [metro-require] (:any) %15: any, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, 17: number
+// CHECK-NEXT:  %16 = CallInst [metro-require] (:any) %15: any, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, 17: uint31
 // CHECK-NEXT:  %17 = LoadPropertyInst (:any) %16: any, "x": string
 // CHECK-NEXT:        TryEndInst %BB1, %BB5
 // CHECK-NEXT:%BB5:

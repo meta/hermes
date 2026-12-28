@@ -34,13 +34,13 @@ function negzero(f) {
 
 // CHECK:function poszero(f: any): any
 // CHECK-NEXT:%BB0:
-// CHECK-NEXT:  {n0}      %0 = LIRLoadConstInst (:number) 0: number
+// CHECK-NEXT:  {n0}      %0 = LIRLoadConstInst (:uint31) 0: uint31
 // CHECK-NEXT:  {np0}     %1 = LIRLoadConstInst (:undefined) undefined: undefined
 // CHECK-NEXT:  {r0}      %2 = LoadParamInst (:any) %f: any
 // CHECK-NEXT:  {r3}      %3 = ImplicitMovInst (:undefined) {np0} %1: undefined
-// CHECK-NEXT:  {r2}      %4 = ImplicitMovInst (:number) {n0} %0: number
-// CHECK-NEXT:  {r1}      %5 = ImplicitMovInst (:number) {n0} %0: number
-// CHECK-NEXT:  {r0}      %6 = HBCCallNInst (:any) {r0} %2: any, empty: any, false: boolean, empty: any, undefined: undefined, {np0} %1: undefined, {n0} %0: number, {n0} %0: number
+// CHECK-NEXT:  {r2}      %4 = ImplicitMovInst (:uint31) {n0} %0: uint31
+// CHECK-NEXT:  {r1}      %5 = ImplicitMovInst (:uint31) {n0} %0: uint31
+// CHECK-NEXT:  {r0}      %6 = HBCCallNInst (:any) {r0} %2: any, empty: any, false: boolean, empty: any, undefined: undefined, {np0} %1: undefined, {n0} %0: uint31, {n0} %0: uint31
 // CHECK-NEXT:                 ReturnInst {r0} %6: any
 // CHECK-NEXT:function_end
 

@@ -27,14 +27,14 @@ return function main(x: number[]): string {
 // CHECK-NEXT:  %3 = ThrowIfInst (:function((this: array(number), string=) => string)) %2: empty|function((this: array(number), string=) => string), type(empty)
 // CHECK-NEXT:  %4 = LoadFrameInst (:empty|function((this: array(number)) => number)) %0: environment, [%VS0.length]: empty|function((this: array(number)) => number)
 // CHECK-NEXT:  %5 = ThrowIfInst (:function((this: array(number)) => number)) %4: empty|function((this: array(number)) => number), type(empty)
-// CHECK-NEXT:  %6 = FastArrayLengthInst (:number) %1: array(number)
-// CHECK-NEXT:  %7 = FEqualInst (:boolean) %6: number, 0: number
+// CHECK-NEXT:  %6 = FastArrayLengthInst (:uint32) %1: array(number)
+// CHECK-NEXT:  %7 = FEqualInst (:boolean) %6: uint32, 0: uint31
 // CHECK-NEXT:       CondBranchInst %7: boolean, %BB1, %BB2
 // CHECK-NEXT:%BB1:
 // CHECK-NEXT:  %9 = PhiInst (:string) %21: string, %BB6, "": string, %BB0
 // CHECK-NEXT:        ReturnInst %9: string
 // CHECK-NEXT:%BB2:
-// CHECK-NEXT:  %11 = FastArrayLoadInst (:number) %1: array(number), 0: number
+// CHECK-NEXT:  %11 = FastArrayLoadInst (:number) %1: array(number), 0: uint31
 // CHECK-NEXT:  %12 = TypeOfIsInst (:boolean) %11: number, typeOfIs(Object,Null)
 // CHECK-NEXT:        CondBranchInst %12: boolean, %BB12, %BB3
 // CHECK-NEXT:%BB3:
@@ -45,13 +45,13 @@ return function main(x: number[]): string {
 // CHECK-NEXT:        BranchInst %BB5
 // CHECK-NEXT:%BB5:
 // CHECK-NEXT:  %18 = PhiInst (:string) %16: string, %BB4, %43: string, %BB12
-// CHECK-NEXT:  %19 = FLessThanInst (:boolean) 1: number, %6: number
+// CHECK-NEXT:  %19 = FLessThanInst (:boolean) 1: uint31, %6: uint32
 // CHECK-NEXT:        CondBranchInst %19: boolean, %BB7, %BB6
 // CHECK-NEXT:%BB6:
 // CHECK-NEXT:  %21 = PhiInst (:string) %18: string, %BB5, %33: string, %BB10
 // CHECK-NEXT:        BranchInst %BB1
 // CHECK-NEXT:%BB7:
-// CHECK-NEXT:  %23 = PhiInst (:number) 1: number, %BB5, %34: number, %BB10
+// CHECK-NEXT:  %23 = PhiInst (:number) 1: uint31, %BB5, %34: number, %BB10
 // CHECK-NEXT:  %24 = PhiInst (:string) %18: string, %BB5, %33: string, %BB10
 // CHECK-NEXT:  %25 = FastArrayLoadInst (:number) %1: array(number), %23: number
 // CHECK-NEXT:  %26 = TypeOfIsInst (:boolean) %25: number, typeOfIs(Object,Null)
@@ -65,8 +65,8 @@ return function main(x: number[]): string {
 // CHECK-NEXT:%BB10:
 // CHECK-NEXT:  %32 = PhiInst (:string) %30: string, %BB9, %39: string, %BB11
 // CHECK-NEXT:  %33 = StringConcatInst (:string) %24: string, "-": string, %32: string
-// CHECK-NEXT:  %34 = FAddInst (:number) %23: number, 1: number
-// CHECK-NEXT:  %35 = FLessThanInst (:boolean) %34: number, %6: number
+// CHECK-NEXT:  %34 = FAddInst (:number) %23: number, 1: uint31
+// CHECK-NEXT:  %35 = FLessThanInst (:boolean) %34: number, %6: uint32
 // CHECK-NEXT:        CondBranchInst %35: boolean, %BB7, %BB6
 // CHECK-NEXT:%BB11:
 // CHECK-NEXT:  %37 = TryLoadGlobalPropertyInst (:any) globalObject: object, "String": string

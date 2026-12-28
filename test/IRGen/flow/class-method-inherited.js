@@ -64,7 +64,7 @@ new D().inherited();
 // CHECK-NEXT:        StoreFrameInst %1: environment, %15: classConstructor(D), [%VS1.D]: any
 // CHECK-NEXT:  %17 = LoadFrameInst (:classInstance()) %1: environment, [%VS1.?C.prototype]: classInstance()
 // CHECK-NEXT:  %18 = UnionNarrowTrustedInst (:object) %17: classInstance()
-// CHECK-NEXT:  %19 = PrLoadInst (:function((this: classInstance(C)) => number)) %18: object, 0: number, "inherited": string
+// CHECK-NEXT:  %19 = PrLoadInst (:function((this: classInstance(C)) => number)) %18: object, 0: uint31, "inherited": string
 // CHECK-NEXT:  %20 = AllocTypedNonEnumObjectInst (:object) %18: object, "inherited": string, %19: function((this: classInstance(C)) => number)
 // CHECK-NEXT:  %21 = UnionNarrowTrustedInst (:classInstance()) %20: object
 // CHECK-NEXT:        StoreFrameInst %1: environment, %21: classInstance(), [%VS1.?D.prototype]: classInstance()
@@ -76,7 +76,7 @@ new D().inherited();
 // CHECK-NEXT:  %28 = UnionNarrowTrustedInst (:classInstance(D)) %27: object
 // CHECK-NEXT:  %29 = CallInst (:any) %25: classConstructor(D), %D(): functionCode((this: classInstance(D)) => undefined), true: boolean, empty: any, %25: classConstructor(D), %28: classInstance(D)
 // CHECK-NEXT:  %30 = TypedLoadParentInst (:object) %28: classInstance(D)
-// CHECK-NEXT:  %31 = PrLoadInst (:function((this: classInstance(C)) => number)) %30: object, 0: number, "inherited": string
+// CHECK-NEXT:  %31 = PrLoadInst (:function((this: classInstance(C)) => number)) %30: object, 0: uint31, "inherited": string
 // CHECK-NEXT:  %32 = CallInst [njsf] (:number) %31: function((this: classInstance(C)) => number), %inherited(): functionCode((this: classInstance(C)) => number), true: boolean, empty: any, undefined: undefined, %28: classInstance(D)
 // CHECK-NEXT:        ReturnInst undefined: undefined
 // CHECK-NEXT:function_end
@@ -96,7 +96,7 @@ new D().inherited();
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS1: any, %parentScope: environment
 // CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS3: any, %0: environment
-// CHECK-NEXT:       ReturnInst 1: number
+// CHECK-NEXT:       ReturnInst 1: uint31
 // CHECK-NEXT:function_end
 
 // CHECK:scope %VS4 []

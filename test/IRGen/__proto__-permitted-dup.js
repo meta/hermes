@@ -82,7 +82,7 @@ function protoDupAccessor3(func) {
 // CHECK-NEXT:  %5 = CallInst (:any) %4: any, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined
 // CHECK-NEXT:  %6 = AllocObjectLiteralInst (:object) %5: any
 // CHECK-NEXT:       DefineOwnPropertyInst null: null, %6: object, "__proto__": string, true: boolean
-// CHECK-NEXT:       DefineOwnPropertyInst 42: number, %6: object, "a": string, true: boolean
+// CHECK-NEXT:       DefineOwnPropertyInst 42: uint31, %6: object, "a": string, true: boolean
 // CHECK-NEXT:       ReturnInst %6: object
 // CHECK-NEXT:function_end
 
@@ -100,7 +100,7 @@ function protoDupAccessor3(func) {
 // CHECK-NEXT:       StoreFrameInst %1: environment, %6: object, [%VS2.?obj]: object
 // CHECK-NEXT:  %8 = CreateFunctionInst (:untypedFunction) %1: environment, %VS2: any, %__proto__(): functionCode(untyped)
 // CHECK-NEXT:       DefineOwnPropertyInst %8: untypedFunction, %6: object, "__proto__": string, true: boolean
-// CHECK-NEXT:        DefineOwnPropertyInst 42: number, %6: object, "a": string, true: boolean
+// CHECK-NEXT:        DefineOwnPropertyInst 42: uint31, %6: object, "a": string, true: boolean
 // CHECK-NEXT:        ReturnInst %6: object
 // CHECK-NEXT:function_end
 
@@ -119,7 +119,7 @@ function protoDupAccessor3(func) {
 // CHECK-NEXT:  %8 = LoadFrameInst (:any) %1: environment, [%VS3.func]: any
 // CHECK-NEXT:  %9 = CallInst (:any) %8: any, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined
 // CHECK-NEXT:  %10 = CallBuiltinInst (:any) [HermesBuiltin.silentSetPrototypeOf]: number, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, %4: object, %9: any
-// CHECK-NEXT:        DefineOwnPropertyInst 42: number, %4: object, "a": string, true: boolean
+// CHECK-NEXT:        DefineOwnPropertyInst 42: uint31, %4: object, "a": string, true: boolean
 // CHECK-NEXT:        ReturnInst %4: object
 // CHECK-NEXT:function_end
 
@@ -214,7 +214,7 @@ function protoDupAccessor3(func) {
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS4: any, %parentScope: environment
 // CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS9: any, %0: environment
-// CHECK-NEXT:       ReturnInst 33: number
+// CHECK-NEXT:       ReturnInst 33: uint31
 // CHECK-NEXT:function_end
 
 // CHECK:scope %VS10 [_: any]
@@ -225,7 +225,7 @@ function protoDupAccessor3(func) {
 // CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS10: any, %0: environment
 // CHECK-NEXT:  %2 = LoadParamInst (:any) %_: any
 // CHECK-NEXT:       StoreFrameInst %1: environment, %2: any, [%VS10._]: any
-// CHECK-NEXT:       ReturnInst 44: number
+// CHECK-NEXT:       ReturnInst 44: uint31
 // CHECK-NEXT:function_end
 
 // CHECK:scope %VS11 []
@@ -234,7 +234,7 @@ function protoDupAccessor3(func) {
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS6: any, %parentScope: environment
 // CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS11: any, %0: environment
-// CHECK-NEXT:       ReturnInst 33: number
+// CHECK-NEXT:       ReturnInst 33: uint31
 // CHECK-NEXT:function_end
 
 // CHECK:scope %VS12 [_: any]
@@ -245,5 +245,5 @@ function protoDupAccessor3(func) {
 // CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS12: any, %0: environment
 // CHECK-NEXT:  %2 = LoadParamInst (:any) %_: any
 // CHECK-NEXT:       StoreFrameInst %1: environment, %2: any, [%VS12._]: any
-// CHECK-NEXT:       ReturnInst 44: number
+// CHECK-NEXT:       ReturnInst 44: uint31
 // CHECK-NEXT:function_end

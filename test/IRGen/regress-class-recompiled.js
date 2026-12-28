@@ -95,7 +95,7 @@
 // CHECK-NEXT:  %0 = LoadParamInst (:any) %<this>: any
 // CHECK-NEXT:  %1 = GetParentScopeInst (:environment) %VS1: any, %parentScope: environment
 // CHECK-NEXT:  %2 = CreateScopeInst (:environment) %VS2: any, %1: environment
-// CHECK-NEXT:       DefineOwnPropertyInst 10: number, %0: any, "f1": string, true: boolean
+// CHECK-NEXT:       DefineOwnPropertyInst 10: uint31, %0: any, "f1": string, true: boolean
 // CHECK-NEXT:       ReturnInst undefined: undefined
 // CHECK-NEXT:function_end
 
@@ -123,6 +123,6 @@
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS1: any, %parentScope: environment
 // CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS4: any, %0: environment
 // CHECK-NEXT:  %2 = LoadFrameInst (:object) %0: environment, [%VS1.?C1]: object
-// CHECK-NEXT:       DefineOwnPropertyInst 10: number, %2: object, "f1": string, true: boolean
+// CHECK-NEXT:       DefineOwnPropertyInst 10: uint31, %2: object, "f1": string, true: boolean
 // CHECK-NEXT:       ReturnInst undefined: undefined
 // CHECK-NEXT:function_end

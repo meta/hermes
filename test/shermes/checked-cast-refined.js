@@ -35,7 +35,7 @@ function rejectClass(sel: number): A | number | string {
   return v;
 }
 // IR-LABEL: function rejectClass(
-// IR: CheckedTypeCastInst (:string|number|classInstance(A)) %{{.*}}: string|number|classInstance(A)|classInstance(B),
+// IR: CheckedTypeCastInst (:string|uint31|classInstance(A)) %{{.*}}: string|uint31|classInstance(A)|classInstance(B),
 
 // The rejected arm is the plain object that absorbs A. An object type with an
 // indexer lowers to plain object (D7), while the literal `{}` has type
@@ -54,7 +54,7 @@ function rejectObject(sel: number): A | number | string {
   return v;
 }
 // IR-LABEL: function rejectObject(
-// IR: CheckedTypeCastInst (:string|number|classInstance(A)) %{{.*}}: string|number|object,
+// IR: CheckedTypeCastInst (:string|uint31|classInstance(A)) %{{.*}}: string|object|uint31,
 
 function run(f: (sel: number) => A | number | string): void {
   for (let i of [0, 2, 3]) {

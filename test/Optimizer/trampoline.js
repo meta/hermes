@@ -64,7 +64,7 @@ function test_merge_blocks(x, y) {
 // CHECK-NEXT:%BB1:
 // CHECK-NEXT:       ReturnInst %0: any
 // CHECK-NEXT:%BB2:
-// CHECK-NEXT:  %5 = BinaryGreaterThanInst (:boolean) %1: any, 0: number
+// CHECK-NEXT:  %5 = BinaryGreaterThanInst (:boolean) %1: any, 0: uint31
 // CHECK-NEXT:       ReturnInst undefined: undefined
 // CHECK-NEXT:function_end
 

@@ -34,12 +34,12 @@ function foo(sink){
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = CreateScopeInst (:environment) %VS0: any, empty: any
 // CHECK-NEXT:  %1 = LoadParamInst (:any) %sink: any
-// CHECK-NEXT:       StoreFrameInst %0: environment, 0: number, [%VS0.x]: number
+// CHECK-NEXT:       StoreFrameInst %0: environment, 0: uint31, [%VS0.x]: number
 // CHECK-NEXT:  %3 = TryLoadGlobalPropertyInst (:any) globalObject: object, "a": string
 // CHECK-NEXT:       CondBranchInst %3: any, %BB1, %BB2
 // CHECK-NEXT:%BB1:
 // CHECK-NEXT:  %5 = LoadFrameInst (:number) %0: environment, [%VS0.x]: number
-// CHECK-NEXT:  %6 = FAddInst (:number) %5: number, 1: number
+// CHECK-NEXT:  %6 = FAddInst (:number) %5: number, 1: uint31
 // CHECK-NEXT:       StoreFrameInst %0: environment, %6: number, [%VS0.x]: number
 // CHECK-NEXT:  %8 = CallInst (:any) %1: any, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, %5: number
 // CHECK-NEXT:       BranchInst %BB2
@@ -48,7 +48,7 @@ function foo(sink){
 // CHECK-NEXT:        CondBranchInst %10: any, %BB3, %BB4
 // CHECK-NEXT:%BB3:
 // CHECK-NEXT:  %12 = LoadFrameInst (:number) %0: environment, [%VS0.x]: number
-// CHECK-NEXT:  %13 = FAddInst (:number) %12: number, 1: number
+// CHECK-NEXT:  %13 = FAddInst (:number) %12: number, 1: uint31
 // CHECK-NEXT:        StoreFrameInst %0: environment, %13: number, [%VS0.x]: number
 // CHECK-NEXT:  %15 = CallInst (:any) %1: any, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, %12: number
 // CHECK-NEXT:        BranchInst %BB4
@@ -57,7 +57,7 @@ function foo(sink){
 // CHECK-NEXT:        CondBranchInst %17: any, %BB5, %BB6
 // CHECK-NEXT:%BB5:
 // CHECK-NEXT:  %19 = LoadFrameInst (:number) %0: environment, [%VS0.x]: number
-// CHECK-NEXT:  %20 = FAddInst (:number) %19: number, 1: number
+// CHECK-NEXT:  %20 = FAddInst (:number) %19: number, 1: uint31
 // CHECK-NEXT:        StoreFrameInst %0: environment, %20: number, [%VS0.x]: number
 // CHECK-NEXT:  %22 = CallInst (:any) %1: any, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, %19: number
 // CHECK-NEXT:        BranchInst %BB6
@@ -70,7 +70,7 @@ function foo(sink){
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
 // CHECK-NEXT:  %1 = LoadFrameInst (:number) %0: environment, [%VS0.x]: number
-// CHECK-NEXT:  %2 = FAddInst (:number) %1: number, 1: number
+// CHECK-NEXT:  %2 = FAddInst (:number) %1: number, 1: uint31
 // CHECK-NEXT:       StoreFrameInst %0: environment, %2: number, [%VS0.x]: number
 // CHECK-NEXT:       ReturnInst %1: number
 // CHECK-NEXT:function_end

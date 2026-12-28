@@ -116,7 +116,7 @@ function firstK(k: K): () => K {
 // CHECK-NEXT:       StoreFrameInst %1: environment, %2: number, [%VS4.x]: any
 // CHECK-NEXT:  %4 = LoadFrameInst (:any) %1: environment, [%VS4.x]: any
 // CHECK-NEXT:  %5 = CheckedTypeCastInst (:number) %4: any, type(number)
-// CHECK-NEXT:  %6 = BinaryGreaterThanInst (:boolean) %5: number, 0: number
+// CHECK-NEXT:  %6 = BinaryGreaterThanInst (:boolean) %5: number, 0: uint31
 // CHECK-NEXT:       CondBranchInst %6: boolean, %BB2, %BB1
 // CHECK-NEXT:%BB1:
 // CHECK-NEXT:       BranchInst %BB3
@@ -139,7 +139,7 @@ function firstK(k: K): () => K {
 // CHECK-NEXT:       StoreFrameInst %1: environment, %2: array(function((^2) => number)), [%VS5.xs]: any
 // CHECK-NEXT:  %4 = LoadFrameInst (:any) %1: environment, [%VS5.xs]: any
 // CHECK-NEXT:  %5 = CheckedTypeCastInst (:array(function((^2) => number))) %4: any, type(array(function((^2) => number)))
-// CHECK-NEXT:  %6 = FastArrayLoadInst (:function((array(^2)) => number)) %5: array(function((^2) => number)), 0: number
+// CHECK-NEXT:  %6 = FastArrayLoadInst (:function((array(^2)) => number)) %5: array(function((^2) => number)), 0: uint31
 // CHECK-NEXT:       ReturnInst %6: function((array(^2)) => number)
 // CHECK-NEXT:function_end
 
@@ -166,7 +166,7 @@ function firstK(k: K): () => K {
 // CHECK-NEXT:       StoreFrameInst %1: environment, %2: array(function((^2) => ^1)), [%VS7.a]: any
 // CHECK-NEXT:  %4 = LoadFrameInst (:any) %1: environment, [%VS7.a]: any
 // CHECK-NEXT:  %5 = CheckedTypeCastInst (:array(function((^2) => ^1))) %4: any, type(array(function((^2) => ^1)))
-// CHECK-NEXT:  %6 = FastArrayLoadInst (:function((array(^2)) => ^1)) %5: array(function((^2) => ^1)), 0: number
+// CHECK-NEXT:  %6 = FastArrayLoadInst (:function((array(^2)) => ^1)) %5: array(function((^2) => ^1)), 0: uint31
 // CHECK-NEXT:       ReturnInst %6: function((array(^2)) => ^1)
 // CHECK-NEXT:function_end
 
@@ -180,8 +180,8 @@ function firstK(k: K): () => K {
 // CHECK-NEXT:       StoreFrameInst %1: environment, %2: classInstance(K), [%VS8.k]: any
 // CHECK-NEXT:  %4 = LoadFrameInst (:any) %1: environment, [%VS8.k]: any
 // CHECK-NEXT:  %5 = CheckedTypeCastInst (:classInstance(K)) %4: any, type(classInstance(K))
-// CHECK-NEXT:  %6 = PrLoadInst (:uninit|array(function(() => classInstance(K)))) %5: classInstance(K), 0: number, "fs": string
+// CHECK-NEXT:  %6 = PrLoadInst (:uninit|array(function(() => classInstance(K)))) %5: classInstance(K), 0: uint31, "fs": string
 // CHECK-NEXT:  %7 = ThrowIfInst (:array(function(() => classInstance(K)))) %6: uninit|array(function(() => classInstance(K))), type(uninit)
-// CHECK-NEXT:  %8 = FastArrayLoadInst (:function(() => classInstance(K))) %7: array(function(() => classInstance(K))), 0: number
+// CHECK-NEXT:  %8 = FastArrayLoadInst (:function(() => classInstance(K))) %7: array(function(() => classInstance(K))), 0: uint31
 // CHECK-NEXT:       ReturnInst %8: function(() => classInstance(K))
 // CHECK-NEXT:function_end

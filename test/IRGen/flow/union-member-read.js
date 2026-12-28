@@ -40,7 +40,7 @@ function slotOf(p: {tag: string, x: number} | {x: number, tag: string}): string 
 // CHECK-NEXT:       StoreFrameInst %1: environment, %2: exactObject(tag: string, radius: number)|exactObject(tag: string, side: number), [%VS1.s]: any
 // CHECK-NEXT:  %4 = LoadFrameInst (:any) %1: environment, [%VS1.s]: any
 // CHECK-NEXT:  %5 = CheckedTypeCastInst (:exactObject(tag: string, radius: number)|exactObject(tag: string, side: number)) %4: any, type(exactObject(tag: string, radius: number)|exactObject(tag: string, side: number))
-// CHECK-NEXT:  %6 = PrLoadInst (:string) %5: exactObject(tag: string, radius: number)|exactObject(tag: string, side: number), 0: number, "tag": string
+// CHECK-NEXT:  %6 = PrLoadInst (:string) %5: exactObject(tag: string, radius: number)|exactObject(tag: string, side: number), 0: uint31, "tag": string
 // CHECK-NEXT:       ReturnInst %6: string
 // CHECK-NEXT:function_end
 
@@ -54,7 +54,7 @@ function slotOf(p: {tag: string, x: number} | {x: number, tag: string}): string 
 // CHECK-NEXT:       StoreFrameInst %1: environment, %2: exactObject(k: string)|exactObject(k: number), [%VS2.p]: any
 // CHECK-NEXT:  %4 = LoadFrameInst (:any) %1: environment, [%VS2.p]: any
 // CHECK-NEXT:  %5 = CheckedTypeCastInst (:exactObject(k: string)|exactObject(k: number)) %4: any, type(exactObject(k: string)|exactObject(k: number))
-// CHECK-NEXT:  %6 = PrLoadInst (:string|number) %5: exactObject(k: string)|exactObject(k: number), 0: number, "k": string
+// CHECK-NEXT:  %6 = PrLoadInst (:string|number) %5: exactObject(k: string)|exactObject(k: number), 0: uint31, "k": string
 // CHECK-NEXT:       ReturnInst %6: string|number
 // CHECK-NEXT:function_end
 

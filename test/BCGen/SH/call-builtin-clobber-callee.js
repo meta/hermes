@@ -30,13 +30,13 @@ function test_call_after_builtin() {
 // CHECK-NEXT:  {loc0}    %1 = TryLoadGlobalPropertyInst (:any) {loc0} %0: object, "print": string
 // CHECK-NEXT:  {loc1}    %2 = LIRAllocObjectFromBufferInst (:object) empty: any, "valueOf": string, null: null
 // CHECK-NEXT:  {loc2}    %3 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %valueOf(): functionCode(untyped)
-// CHECK-NEXT:                 PrStoreInst {loc2} %3: untypedFunction, {loc1} %2: object, 0: number, "valueOf": string, false: boolean
-// CHECK-NEXT:  {stack[0]}  %5 = LIRLoadConstInst (:number) 3: number
+// CHECK-NEXT:                 PrStoreInst {loc2} %3: untypedFunction, {loc1} %2: object, 0: uint31, "valueOf": string, false: boolean
+// CHECK-NEXT:  {stack[0]}  %5 = LIRLoadConstInst (:uint31) 3: uint31
 // CHECK-NEXT:  {stack[4]}  %6 = ImplicitMovInst (:undefined) undefined: undefined
 // CHECK-NEXT:  {stack[3]}  %7 = ImplicitMovInst (:empty) empty: empty
 // CHECK-NEXT:  {stack[2]}  %8 = ImplicitMovInst (:undefined) undefined: undefined
 // CHECK-NEXT:  {stack[1]}  %9 = MovInst (:object) {loc1} %2: object
-// CHECK-NEXT:  {stack[1]} %10 = CallBuiltinInst (:number) [HermesBuiltin.exponentiationOperator]: number, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, {stack[1]} %9: object, {stack[0]} %5: number
+// CHECK-NEXT:  {stack[1]} %10 = CallBuiltinInst (:number) [HermesBuiltin.exponentiationOperator]: number, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, {stack[1]} %9: object, {stack[0]} %5: uint31
 // CHECK-NEXT:  {np0}    %11 = LIRLoadConstInst (:undefined) undefined: undefined
 // CHECK-NEXT:  {stack[4]} %12 = LIRLoadConstInst (:undefined) undefined: undefined
 // CHECK-NEXT:  {stack[3]} %13 = MovInst (:any) {loc0} %1: any
@@ -45,8 +45,8 @@ function test_call_after_builtin() {
 // CHECK-NEXT:                 ReturnInst {np0} %11: undefined
 // CHECK-NEXT:function_end
 
-// CHECK:arrow valueOf(): number
+// CHECK:arrow valueOf(): uint31
 // CHECK-NEXT:%BB0:
-// CHECK-NEXT:  {np0}     %0 = LIRLoadConstInst (:number) 2: number
-// CHECK-NEXT:                 ReturnInst {np0} %0: number
+// CHECK-NEXT:  {np0}     %0 = LIRLoadConstInst (:uint31) 2: uint31
+// CHECK-NEXT:                 ReturnInst {np0} %0: uint31
 // CHECK-NEXT:function_end

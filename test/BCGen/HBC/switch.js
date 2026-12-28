@@ -160,53 +160,53 @@ function switch_neg(x) {
 // CHECK-NEXT:                 ReturnInst {r0} %12: string
 // CHECK-NEXT:%BB6:
 // CHECK-NEXT:  {r1}     %14 = LIRLoadConstInst (:string) "": string
-// CHECK-NEXT:  {n0}     %15 = LIRLoadConstInst (:number) 4: number
+// CHECK-NEXT:  {n0}     %15 = LIRLoadConstInst (:uint31) 4: uint31
 // CHECK-NEXT:  {r1}     %16 = MovInst (:string) {r1} %14: string
-// CHECK-NEXT:                 CmpBrStrictlyEqualInst {n0} %15: number, {r0} %24: any, %BB4, %BB5
+// CHECK-NEXT:                 CmpBrStrictlyEqualInst {n0} %15: uint31, {r0} %24: any, %BB4, %BB5
 // CHECK-NEXT:%BB7:
-// CHECK-NEXT:  {n0}     %18 = LIRLoadConstInst (:number) 3: number
-// CHECK-NEXT:                 CmpBrStrictlyEqualInst {n0} %18: number, {r0} %24: any, %BB3, %BB6
+// CHECK-NEXT:  {n0}     %18 = LIRLoadConstInst (:uint31) 3: uint31
+// CHECK-NEXT:                 CmpBrStrictlyEqualInst {n0} %18: uint31, {r0} %24: any, %BB3, %BB6
 // CHECK-NEXT:%BB8:
-// CHECK-NEXT:  {n0}     %20 = LIRLoadConstInst (:number) 2: number
-// CHECK-NEXT:                 CmpBrStrictlyEqualInst {n0} %20: number, {r0} %24: any, %BB2, %BB7
+// CHECK-NEXT:  {n0}     %20 = LIRLoadConstInst (:uint31) 2: uint31
+// CHECK-NEXT:                 CmpBrStrictlyEqualInst {n0} %20: uint31, {r0} %24: any, %BB2, %BB7
 // CHECK-NEXT:%BB9:
-// CHECK-NEXT:  {n0}     %22 = LIRLoadConstInst (:number) 1: number
-// CHECK-NEXT:                 CmpBrStrictlyEqualInst {n0} %22: number, {r0} %24: any, %BB2, %BB8
+// CHECK-NEXT:  {n0}     %22 = LIRLoadConstInst (:uint31) 1: uint31
+// CHECK-NEXT:                 CmpBrStrictlyEqualInst {n0} %22: uint31, {r0} %24: any, %BB2, %BB8
 // CHECK-NEXT:%BB10:
 // CHECK-NEXT:  {r0}     %24 = LoadParamInst (:any) %x: any
-// CHECK-NEXT:  {n0}     %25 = LIRLoadConstInst (:number) 0: number
-// CHECK-NEXT:                 CmpBrStrictlyEqualInst {n0} %25: number, {r0} %24: any, %BB1, %BB9
+// CHECK-NEXT:  {n0}     %25 = LIRLoadConstInst (:uint31) 0: uint31
+// CHECK-NEXT:                 CmpBrStrictlyEqualInst {n0} %25: uint31, {r0} %24: any, %BB1, %BB9
 // CHECK-NEXT:function_end
 
 // CHECK:function regress1(w: any): any [noReturn]
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  {r1}      %0 = LoadParamInst (:any) %w: any
-// CHECK-NEXT:  {n3}      %1 = LIRLoadConstInst (:number) 0: number
-// CHECK-NEXT:  {n2}      %2 = LIRLoadConstInst (:number) 2: number
-// CHECK-NEXT:  {n1}      %3 = LIRLoadConstInst (:number) 1: number
+// CHECK-NEXT:  {n3}      %1 = LIRLoadConstInst (:uint31) 0: uint31
+// CHECK-NEXT:  {n2}      %2 = LIRLoadConstInst (:uint31) 2: uint31
+// CHECK-NEXT:  {n1}      %3 = LIRLoadConstInst (:uint31) 1: uint31
 // CHECK-NEXT:  {r0}      %4 = LIRGetGlobalObjectInst (:object)
 // CHECK-NEXT:  {np0}     %5 = LIRLoadConstInst (:undefined) undefined: undefined
-// CHECK-NEXT:  {n0}      %6 = MovInst (:number) {n3} %1: number
+// CHECK-NEXT:  {n0}      %6 = MovInst (:uint31) {n3} %1: uint31
 // CHECK-NEXT:                 BranchInst %BB1
 // CHECK-NEXT:%BB1:
-// CHECK-NEXT:  {n0}      %8 = PhiInst (:number) {n0} %6: number, %BB0, {n0} %12: number, %BB2, {n0} %14: number, %BB3
+// CHECK-NEXT:  {n0}      %8 = PhiInst (:uint31) {n0} %6: uint31, %BB0, {n0} %12: uint31, %BB2, {n0} %14: uint31, %BB3
 // CHECK-NEXT:  {r2}      %9 = TryLoadGlobalPropertyInst (:any) {r0} %4: object, "print": string
-// CHECK-NEXT:  {r2}     %10 = HBCCallNInst (:any) {r2} %9: any, empty: any, false: boolean, empty: any, undefined: undefined, {np0} %5: undefined, {n0} %8: number
+// CHECK-NEXT:  {r2}     %10 = HBCCallNInst (:any) {r2} %9: any, empty: any, false: boolean, empty: any, undefined: undefined, {np0} %5: undefined, {n0} %8: uint31
 // CHECK-NEXT:                 BranchInst %BB4
 // CHECK-NEXT:%BB2:
-// CHECK-NEXT:  {n0}     %12 = MovInst (:number) {n2} %2: number
+// CHECK-NEXT:  {n0}     %12 = MovInst (:uint31) {n2} %2: uint31
 // CHECK-NEXT:                 BranchInst %BB1
 // CHECK-NEXT:%BB3:
-// CHECK-NEXT:  {n0}     %14 = MovInst (:number) {n0} %8: number
-// CHECK-NEXT:                 CmpBrStrictlyEqualInst {n3} %1: number, {r1} %0: any, %BB2, %BB1
+// CHECK-NEXT:  {n0}     %14 = MovInst (:uint31) {n0} %8: uint31
+// CHECK-NEXT:                 CmpBrStrictlyEqualInst {n3} %1: uint31, {r1} %0: any, %BB2, %BB1
 // CHECK-NEXT:%BB4:
-// CHECK-NEXT:                 CmpBrStrictlyEqualInst {n1} %3: number, {r1} %0: any, %BB2, %BB3
+// CHECK-NEXT:                 CmpBrStrictlyEqualInst {n1} %3: uint31, {r1} %0: any, %BB2, %BB3
 // CHECK-NEXT:function_end
 
 // CHECK:function jump_table(x: any): undefined|string
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  {r0}      %0 = LoadParamInst (:any) %x: any
-// CHECK-NEXT:                 UIntSwitchImmInst {r0} %0: any, %BB1, 11: number, 0: number, 0: number, %BB2, 1: number, %BB3, 2: number, %BB4, 3: number, %BB5, 4: number, %BB6, 5: number, %BB7, 6: number, %BB8, 8: number, %BB9, 9: number, %BB10, 10: number, %BB11
+// CHECK-NEXT:                 UIntSwitchImmInst {r0} %0: any, %BB1, 11: uint31, 0: uint31, 0: uint31, %BB2, 1: uint31, %BB3, 2: uint31, %BB4, 3: uint31, %BB5, 4: uint31, %BB6, 5: uint31, %BB7, 6: uint31, %BB8, 8: uint31, %BB9, 9: uint31, %BB10, 10: uint31, %BB11
 // CHECK-NEXT:%BB1:
 // CHECK-NEXT:  {np0}     %2 = LIRLoadConstInst (:undefined) undefined: undefined
 // CHECK-NEXT:                 ReturnInst {np0} %2: undefined
@@ -242,21 +242,21 @@ function switch_neg(x) {
 // CHECK-NEXT:                 ReturnInst {r0} %22: string
 // CHECK-NEXT:function_end
 
-// CHECK:function string_switch(x: any): undefined|number
+// CHECK:function string_switch(x: any): undefined|uint31
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:                 BranchInst %BB7
 // CHECK-NEXT:%BB1:
 // CHECK-NEXT:  {np0}     %1 = LIRLoadConstInst (:undefined) undefined: undefined
 // CHECK-NEXT:                 ReturnInst {np0} %1: undefined
 // CHECK-NEXT:%BB2:
-// CHECK-NEXT:  {n0}      %3 = LIRLoadConstInst (:number) 1: number
-// CHECK-NEXT:                 ReturnInst {n0} %3: number
+// CHECK-NEXT:  {n0}      %3 = LIRLoadConstInst (:uint31) 1: uint31
+// CHECK-NEXT:                 ReturnInst {n0} %3: uint31
 // CHECK-NEXT:%BB3:
-// CHECK-NEXT:  {n0}      %5 = LIRLoadConstInst (:number) 2: number
-// CHECK-NEXT:                 ReturnInst {n0} %5: number
+// CHECK-NEXT:  {n0}      %5 = LIRLoadConstInst (:uint31) 2: uint31
+// CHECK-NEXT:                 ReturnInst {n0} %5: uint31
 // CHECK-NEXT:%BB4:
-// CHECK-NEXT:  {n0}      %7 = LIRLoadConstInst (:number) 3: number
-// CHECK-NEXT:                 ReturnInst {n0} %7: number
+// CHECK-NEXT:  {n0}      %7 = LIRLoadConstInst (:uint31) 3: uint31
+// CHECK-NEXT:                 ReturnInst {n0} %7: uint31
 // CHECK-NEXT:%BB5:
 // CHECK-NEXT:  {r0}      %9 = LIRLoadConstInst (:string) "c": string
 // CHECK-NEXT:                 CmpBrStrictlyEqualInst {r0} %9: string, {r1} %13: any, %BB4, %BB1
@@ -269,53 +269,53 @@ function switch_neg(x) {
 // CHECK-NEXT:                 CmpBrStrictlyEqualInst {r0} %14: string, {r1} %13: any, %BB2, %BB6
 // CHECK-NEXT:function_end
 
-// CHECK:function switch_uint32(x: any): number
+// CHECK:function switch_uint32(x: any): uint31
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  {r0}      %0 = LoadParamInst (:any) %x: any
-// CHECK-NEXT:                 UIntSwitchImmInst {r0} %0: any, %BB1, 10: number, 2147483648: number, 2147483648: number, %BB2, 2147483649: number, %BB2, 2147483650: number, %BB2, 2147483651: number, %BB2, 2147483652: number, %BB2, 2147483653: number, %BB2, 2147483654: number, %BB2, 2147483655: number, %BB2, 2147483656: number, %BB2, 2147483657: number, %BB2
+// CHECK-NEXT:                 UIntSwitchImmInst {r0} %0: any, %BB1, 10: uint31, 2147483648: uint32, 2147483648: uint32, %BB2, 2147483649: uint32, %BB2, 2147483650: uint32, %BB2, 2147483651: uint32, %BB2, 2147483652: uint32, %BB2, 2147483653: uint32, %BB2, 2147483654: uint32, %BB2, 2147483655: uint32, %BB2, 2147483656: uint32, %BB2, 2147483657: uint32, %BB2
 // CHECK-NEXT:%BB1:
-// CHECK-NEXT:  {n0}      %2 = LIRLoadConstInst (:number) 1: number
-// CHECK-NEXT:                 ReturnInst {n0} %2: number
+// CHECK-NEXT:  {n0}      %2 = LIRLoadConstInst (:uint31) 1: uint31
+// CHECK-NEXT:                 ReturnInst {n0} %2: uint31
 // CHECK-NEXT:%BB2:
-// CHECK-NEXT:  {n0}      %4 = LIRLoadConstInst (:number) 0: number
-// CHECK-NEXT:                 ReturnInst {n0} %4: number
+// CHECK-NEXT:  {n0}      %4 = LIRLoadConstInst (:uint31) 0: uint31
+// CHECK-NEXT:                 ReturnInst {n0} %4: uint31
 // CHECK-NEXT:function_end
 
-// CHECK:function switch_neg(x: any): number
+// CHECK:function switch_neg(x: any): uint31
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:                 BranchInst %BB11
 // CHECK-NEXT:%BB1:
-// CHECK-NEXT:  {n0}      %1 = LIRLoadConstInst (:number) 1: number
-// CHECK-NEXT:                 ReturnInst {n0} %1: number
+// CHECK-NEXT:  {n0}      %1 = LIRLoadConstInst (:uint31) 1: uint31
+// CHECK-NEXT:                 ReturnInst {n0} %1: uint31
 // CHECK-NEXT:%BB2:
-// CHECK-NEXT:  {n0}      %3 = LIRLoadConstInst (:number) 0: number
-// CHECK-NEXT:                 ReturnInst {n0} %3: number
+// CHECK-NEXT:  {n0}      %3 = LIRLoadConstInst (:uint31) 0: uint31
+// CHECK-NEXT:                 ReturnInst {n0} %3: uint31
 // CHECK-NEXT:%BB3:
-// CHECK-NEXT:  {n0}      %5 = LIRLoadConstInst (:number) -9: number
-// CHECK-NEXT:                 CmpBrStrictlyEqualInst {n0} %5: number, {r0} %21: any, %BB2, %BB1
+// CHECK-NEXT:  {n0}      %5 = LIRLoadConstInst (:int32) -9: int32
+// CHECK-NEXT:                 CmpBrStrictlyEqualInst {n0} %5: int32, {r0} %21: any, %BB2, %BB1
 // CHECK-NEXT:%BB4:
-// CHECK-NEXT:  {n0}      %7 = LIRLoadConstInst (:number) -8: number
-// CHECK-NEXT:                 CmpBrStrictlyEqualInst {n0} %7: number, {r0} %21: any, %BB2, %BB3
+// CHECK-NEXT:  {n0}      %7 = LIRLoadConstInst (:int32) -8: int32
+// CHECK-NEXT:                 CmpBrStrictlyEqualInst {n0} %7: int32, {r0} %21: any, %BB2, %BB3
 // CHECK-NEXT:%BB5:
-// CHECK-NEXT:  {n0}      %9 = LIRLoadConstInst (:number) -7: number
-// CHECK-NEXT:                 CmpBrStrictlyEqualInst {n0} %9: number, {r0} %21: any, %BB2, %BB4
+// CHECK-NEXT:  {n0}      %9 = LIRLoadConstInst (:int32) -7: int32
+// CHECK-NEXT:                 CmpBrStrictlyEqualInst {n0} %9: int32, {r0} %21: any, %BB2, %BB4
 // CHECK-NEXT:%BB6:
-// CHECK-NEXT:  {n0}     %11 = LIRLoadConstInst (:number) -6: number
-// CHECK-NEXT:                 CmpBrStrictlyEqualInst {n0} %11: number, {r0} %21: any, %BB2, %BB5
+// CHECK-NEXT:  {n0}     %11 = LIRLoadConstInst (:int32) -6: int32
+// CHECK-NEXT:                 CmpBrStrictlyEqualInst {n0} %11: int32, {r0} %21: any, %BB2, %BB5
 // CHECK-NEXT:%BB7:
-// CHECK-NEXT:  {n0}     %13 = LIRLoadConstInst (:number) -5: number
-// CHECK-NEXT:                 CmpBrStrictlyEqualInst {n0} %13: number, {r0} %21: any, %BB2, %BB6
+// CHECK-NEXT:  {n0}     %13 = LIRLoadConstInst (:int32) -5: int32
+// CHECK-NEXT:                 CmpBrStrictlyEqualInst {n0} %13: int32, {r0} %21: any, %BB2, %BB6
 // CHECK-NEXT:%BB8:
-// CHECK-NEXT:  {n0}     %15 = LIRLoadConstInst (:number) -4: number
-// CHECK-NEXT:                 CmpBrStrictlyEqualInst {n0} %15: number, {r0} %21: any, %BB2, %BB7
+// CHECK-NEXT:  {n0}     %15 = LIRLoadConstInst (:int32) -4: int32
+// CHECK-NEXT:                 CmpBrStrictlyEqualInst {n0} %15: int32, {r0} %21: any, %BB2, %BB7
 // CHECK-NEXT:%BB9:
-// CHECK-NEXT:  {n0}     %17 = LIRLoadConstInst (:number) -3: number
-// CHECK-NEXT:                 CmpBrStrictlyEqualInst {n0} %17: number, {r0} %21: any, %BB2, %BB8
+// CHECK-NEXT:  {n0}     %17 = LIRLoadConstInst (:int32) -3: int32
+// CHECK-NEXT:                 CmpBrStrictlyEqualInst {n0} %17: int32, {r0} %21: any, %BB2, %BB8
 // CHECK-NEXT:%BB10:
-// CHECK-NEXT:  {n0}     %19 = LIRLoadConstInst (:number) -2: number
-// CHECK-NEXT:                 CmpBrStrictlyEqualInst {n0} %19: number, {r0} %21: any, %BB2, %BB9
+// CHECK-NEXT:  {n0}     %19 = LIRLoadConstInst (:int32) -2: int32
+// CHECK-NEXT:                 CmpBrStrictlyEqualInst {n0} %19: int32, {r0} %21: any, %BB2, %BB9
 // CHECK-NEXT:%BB11:
 // CHECK-NEXT:  {r0}     %21 = LoadParamInst (:any) %x: any
-// CHECK-NEXT:  {n0}     %22 = LIRLoadConstInst (:number) -1: number
-// CHECK-NEXT:                 CmpBrStrictlyEqualInst {n0} %22: number, {r0} %21: any, %BB2, %BB10
+// CHECK-NEXT:  {n0}     %22 = LIRLoadConstInst (:int32) -1: int32
+// CHECK-NEXT:                 CmpBrStrictlyEqualInst {n0} %22: int32, {r0} %21: any, %BB2, %BB10
 // CHECK-NEXT:function_end

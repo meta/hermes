@@ -37,19 +37,19 @@ var x1 = $SHBuiltin.import(100, "x", x0);
 // CHECK-NEXT:  %3 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %foo(): functionCode(untyped)
 // CHECK-NEXT:       StorePropertyLooseInst %3: untypedFunction, globalObject: object, "foo": string
 // CHECK-NEXT:  %5 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %""(): functionCode(untyped)
-// CHECK-NEXT:  %6 = CallInst (:number) %5: untypedFunction, %""(): functionCode(untyped), true: boolean, empty: any, undefined: undefined, undefined: undefined, undefined: undefined, undefined: undefined
-// CHECK-NEXT:       StorePropertyLooseInst 7: number, globalObject: object, "x0": string
+// CHECK-NEXT:  %6 = CallInst (:uint31) %5: untypedFunction, %""(): functionCode(untyped), true: boolean, empty: any, undefined: undefined, undefined: undefined, undefined: undefined, undefined: undefined
+// CHECK-NEXT:       StorePropertyLooseInst 7: uint31, globalObject: object, "x0": string
 // CHECK-NEXT:  %8 = LoadPropertyInst (:any) globalObject: object, "x0": string
 // CHECK-NEXT:       StorePropertyLooseInst %8: any, globalObject: object, "x1": string
 // CHECK-NEXT:        ReturnInst undefined: undefined
 // CHECK-NEXT:function_end
 
-// CHECK:function foo(): number
+// CHECK:function foo(): uint31
 // CHECK-NEXT:%BB0:
-// CHECK-NEXT:       ReturnInst 7: number
+// CHECK-NEXT:       ReturnInst 7: uint31
 // CHECK-NEXT:function_end
 
-// CHECK:function ""(global: any, require: any): number [allCallsitesKnownInStrictMode]
+// CHECK:function ""(global: any, require: any): uint31 [allCallsitesKnownInStrictMode]
 // CHECK-NEXT:%BB0:
-// CHECK-NEXT:       ReturnInst 7: number
+// CHECK-NEXT:       ReturnInst 7: uint31
 // CHECK-NEXT:function_end

@@ -21,7 +21,7 @@ return function foo(x: string, y: string): string[] {
 // CHECK-NEXT:  %1 = LoadParamInst (:string) %x: string
 // CHECK-NEXT:  %2 = LoadParamInst (:string) %y: string
 // CHECK-NEXT:  %3 = LoadFrameInst (:classInstance()) %0: environment, [%VS0.?Array.prototype]: classInstance()
-// CHECK-NEXT:  %4 = AllocFastArrayInst (:object) 3: number, %3: classInstance()
+// CHECK-NEXT:  %4 = AllocFastArrayInst (:object) 3: uint31, %3: classInstance()
 // CHECK-NEXT:  %5 = UnionNarrowTrustedInst (:array(string)) %4: object
 // CHECK-NEXT:  %6 = StringConcatInst (:string) %1: string, %2: string
 // CHECK-NEXT:       FastArrayPushInst %6: string, %5: array(string)

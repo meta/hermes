@@ -32,10 +32,10 @@ return function main(x: number[]) {
 // CHECK-NEXT:  %5 = LoadFrameInst (:any) %1: environment, [%VS1.x]: any
 // CHECK-NEXT:  %6 = CheckedTypeCastInst (:array(number)) %5: any, type(array(number))
 // CHECK-NEXT:  %7 = AllocStackInst (:number) $?anon_0_forOfIndex: any
-// CHECK-NEXT:       StoreStackInst 0: number, %7: number
+// CHECK-NEXT:       StoreStackInst 0: uint31, %7: number
 // CHECK-NEXT:  %9 = LoadStackInst (:number) %7: number
-// CHECK-NEXT:  %10 = FastArrayLengthInst (:number) %6: array(number)
-// CHECK-NEXT:  %11 = FLessThanInst (:boolean) %9: number, %10: number
+// CHECK-NEXT:  %10 = FastArrayLengthInst (:uint32) %6: array(number)
+// CHECK-NEXT:  %11 = FLessThanInst (:boolean) %9: number, %10: uint32
 // CHECK-NEXT:        CondBranchInst %11: boolean, %BB1, %BB2
 // CHECK-NEXT:%BB1:
 // CHECK-NEXT:  %13 = LoadStackInst (:number) %7: number
@@ -43,18 +43,18 @@ return function main(x: number[]) {
 // CHECK-NEXT:        StoreFrameInst %1: environment, %14: number, [%VS1.i]: any
 // CHECK-NEXT:  %16 = LoadFrameInst (:any) %1: environment, [%VS1.i]: any
 // CHECK-NEXT:  %17 = CheckedTypeCastInst (:number) %16: any, type(number)
-// CHECK-NEXT:  %18 = BinaryStrictlyEqualInst (:boolean) %17: number, 0: number
+// CHECK-NEXT:  %18 = BinaryStrictlyEqualInst (:boolean) %17: number, 0: uint31
 // CHECK-NEXT:        CondBranchInst %18: boolean, %BB5, %BB6
 // CHECK-NEXT:%BB2:
 // CHECK-NEXT:        ReturnInst undefined: undefined
 // CHECK-NEXT:%BB3:
 // CHECK-NEXT:  %21 = LoadStackInst (:number) %7: number
-// CHECK-NEXT:  %22 = FastArrayLengthInst (:number) %6: array(number)
-// CHECK-NEXT:  %23 = FLessThanInst (:boolean) %21: number, %22: number
+// CHECK-NEXT:  %22 = FastArrayLengthInst (:uint32) %6: array(number)
+// CHECK-NEXT:  %23 = FLessThanInst (:boolean) %21: number, %22: uint32
 // CHECK-NEXT:        CondBranchInst %23: boolean, %BB1, %BB2
 // CHECK-NEXT:%BB4:
 // CHECK-NEXT:  %25 = LoadStackInst (:number) %7: number
-// CHECK-NEXT:  %26 = FAddInst (:number) %25: number, 1: number
+// CHECK-NEXT:  %26 = FAddInst (:number) %25: number, 1: uint31
 // CHECK-NEXT:        StoreStackInst %26: number, %7: number
 // CHECK-NEXT:        BranchInst %BB3
 // CHECK-NEXT:%BB5:
@@ -64,7 +64,7 @@ return function main(x: number[]) {
 // CHECK-NEXT:%BB7:
 // CHECK-NEXT:  %31 = LoadFrameInst (:any) %1: environment, [%VS1.i]: any
 // CHECK-NEXT:  %32 = CheckedTypeCastInst (:number) %31: any, type(number)
-// CHECK-NEXT:  %33 = BinaryStrictlyEqualInst (:boolean) %32: number, 1: number
+// CHECK-NEXT:  %33 = BinaryStrictlyEqualInst (:boolean) %32: number, 1: uint31
 // CHECK-NEXT:        CondBranchInst %33: boolean, %BB8, %BB9
 // CHECK-NEXT:%BB8:
 // CHECK-NEXT:        BranchInst %BB4

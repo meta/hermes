@@ -197,16 +197,16 @@ function testPrivateAccessors() {
 // CHECK-NEXT:       ThrowTypeErrorInst "Cannot initialize private field twice.": string
 // CHECK-NEXT:function_end
 
-// CHECK:method callThreeInst(o: any): number
+// CHECK:method callThreeInst(o: any): uint31
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
 // CHECK-NEXT:  %1 = LoadParamInst (:any) %o: any
 // CHECK-NEXT:  %2 = LoadFrameInst (:privateName) %0: environment, [%VS0.?instance_brand_A]: privateName
 // CHECK-NEXT:       PrivateBrandCheckInst %1: any, %2: privateName
-// CHECK-NEXT:       ReturnInst 3: number
+// CHECK-NEXT:       ReturnInst 3: uint31
 // CHECK-NEXT:function_end
 
-// CHECK:method callOnDifferentObjectsInst(o1: any, o2: any): number
+// CHECK:method callOnDifferentObjectsInst(o1: any, o2: any): uint31
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
 // CHECK-NEXT:  %1 = LoadParamInst (:any) %o1: any
@@ -214,10 +214,10 @@ function testPrivateAccessors() {
 // CHECK-NEXT:  %3 = LoadFrameInst (:privateName) %0: environment, [%VS0.?instance_brand_A]: privateName
 // CHECK-NEXT:       PrivateBrandCheckInst %1: any, %3: privateName
 // CHECK-NEXT:       PrivateBrandCheckInst %2: any, %3: privateName
-// CHECK-NEXT:       ReturnInst 2: number
+// CHECK-NEXT:       ReturnInst 2: uint31
 // CHECK-NEXT:function_end
 
-// CHECK:method callInBranchesInst(o: any, cond: any): number
+// CHECK:method callInBranchesInst(o: any, cond: any): uint31
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
 // CHECK-NEXT:  %1 = LoadParamInst (:any) %o: any
@@ -226,11 +226,11 @@ function testPrivateAccessors() {
 // CHECK-NEXT:%BB1:
 // CHECK-NEXT:  %4 = LoadFrameInst (:privateName) %0: environment, [%VS0.?instance_brand_A]: privateName
 // CHECK-NEXT:       PrivateBrandCheckInst %1: any, %4: privateName
-// CHECK-NEXT:       ReturnInst 1: number
+// CHECK-NEXT:       ReturnInst 1: uint31
 // CHECK-NEXT:%BB2:
 // CHECK-NEXT:  %7 = LoadFrameInst (:privateName) %0: environment, [%VS0.?instance_brand_A]: privateName
 // CHECK-NEXT:       PrivateBrandCheckInst %1: any, %7: privateName
-// CHECK-NEXT:       ReturnInst 1: number
+// CHECK-NEXT:       ReturnInst 1: uint31
 // CHECK-NEXT:function_end
 
 // CHECK:base constructor B(): object
@@ -241,16 +241,16 @@ function testPrivateAccessors() {
 // CHECK-NEXT:       ReturnInst %2: object
 // CHECK-NEXT:function_end
 
-// CHECK:method callThreeStatic(o: any): number
+// CHECK:method callThreeStatic(o: any): uint31
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS1: any, %parentScope: environment
 // CHECK-NEXT:  %1 = LoadParamInst (:any) %o: any
 // CHECK-NEXT:  %2 = LoadFrameInst (:privateName) %0: environment, [%VS1.?static_brand_B]: privateName
 // CHECK-NEXT:       PrivateBrandCheckInst %1: any, %2: privateName
-// CHECK-NEXT:       ReturnInst 6: number
+// CHECK-NEXT:       ReturnInst 6: uint31
 // CHECK-NEXT:function_end
 
-// CHECK:method callOnDifferentObjectsStatic(o1: any, o2: any): number
+// CHECK:method callOnDifferentObjectsStatic(o1: any, o2: any): uint31
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS1: any, %parentScope: environment
 // CHECK-NEXT:  %1 = LoadParamInst (:any) %o1: any
@@ -258,10 +258,10 @@ function testPrivateAccessors() {
 // CHECK-NEXT:  %3 = LoadFrameInst (:privateName) %0: environment, [%VS1.?static_brand_B]: privateName
 // CHECK-NEXT:       PrivateBrandCheckInst %1: any, %3: privateName
 // CHECK-NEXT:       PrivateBrandCheckInst %2: any, %3: privateName
-// CHECK-NEXT:       ReturnInst 4: number
+// CHECK-NEXT:       ReturnInst 4: uint31
 // CHECK-NEXT:function_end
 
-// CHECK:method callInBranchesStatic(o: any, cond: any): number
+// CHECK:method callInBranchesStatic(o: any, cond: any): uint31
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS1: any, %parentScope: environment
 // CHECK-NEXT:  %1 = LoadParamInst (:any) %o: any
@@ -270,11 +270,11 @@ function testPrivateAccessors() {
 // CHECK-NEXT:%BB1:
 // CHECK-NEXT:  %4 = LoadFrameInst (:privateName) %0: environment, [%VS1.?static_brand_B]: privateName
 // CHECK-NEXT:       PrivateBrandCheckInst %1: any, %4: privateName
-// CHECK-NEXT:       ReturnInst 2: number
+// CHECK-NEXT:       ReturnInst 2: uint31
 // CHECK-NEXT:%BB2:
 // CHECK-NEXT:  %7 = LoadFrameInst (:privateName) %0: environment, [%VS1.?static_brand_B]: privateName
 // CHECK-NEXT:       PrivateBrandCheckInst %1: any, %7: privateName
-// CHECK-NEXT:       ReturnInst 2: number
+// CHECK-NEXT:       ReturnInst 2: uint31
 // CHECK-NEXT:function_end
 
 // CHECK:base constructor C(): object
@@ -293,16 +293,16 @@ function testPrivateAccessors() {
 // CHECK-NEXT:       ThrowTypeErrorInst "Cannot initialize private field twice.": string
 // CHECK-NEXT:function_end
 
-// CHECK:method callThreeAccessor(o: any): number
+// CHECK:method callThreeAccessor(o: any): uint31
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS2: any, %parentScope: environment
 // CHECK-NEXT:  %1 = LoadParamInst (:any) %o: any
 // CHECK-NEXT:  %2 = LoadFrameInst (:privateName) %0: environment, [%VS2.?instance_brand_C]: privateName
 // CHECK-NEXT:       PrivateBrandCheckInst %1: any, %2: privateName
-// CHECK-NEXT:       ReturnInst 9: number
+// CHECK-NEXT:       ReturnInst 9: uint31
 // CHECK-NEXT:function_end
 
-// CHECK:method callOnDifferentObjectsAccessor(o1: any, o2: any): number
+// CHECK:method callOnDifferentObjectsAccessor(o1: any, o2: any): uint31
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS2: any, %parentScope: environment
 // CHECK-NEXT:  %1 = LoadParamInst (:any) %o1: any
@@ -310,10 +310,10 @@ function testPrivateAccessors() {
 // CHECK-NEXT:  %3 = LoadFrameInst (:privateName) %0: environment, [%VS2.?instance_brand_C]: privateName
 // CHECK-NEXT:       PrivateBrandCheckInst %1: any, %3: privateName
 // CHECK-NEXT:       PrivateBrandCheckInst %2: any, %3: privateName
-// CHECK-NEXT:       ReturnInst 6: number
+// CHECK-NEXT:       ReturnInst 6: uint31
 // CHECK-NEXT:function_end
 
-// CHECK:method callInBranchesAccessor(o: any, cond: any): number
+// CHECK:method callInBranchesAccessor(o: any, cond: any): uint31
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS2: any, %parentScope: environment
 // CHECK-NEXT:  %1 = LoadParamInst (:any) %o: any
@@ -322,9 +322,9 @@ function testPrivateAccessors() {
 // CHECK-NEXT:%BB1:
 // CHECK-NEXT:  %4 = LoadFrameInst (:privateName) %0: environment, [%VS2.?instance_brand_C]: privateName
 // CHECK-NEXT:       PrivateBrandCheckInst %1: any, %4: privateName
-// CHECK-NEXT:       ReturnInst 3: number
+// CHECK-NEXT:       ReturnInst 3: uint31
 // CHECK-NEXT:%BB2:
 // CHECK-NEXT:  %7 = LoadFrameInst (:privateName) %0: environment, [%VS2.?instance_brand_C]: privateName
 // CHECK-NEXT:       PrivateBrandCheckInst %1: any, %7: privateName
-// CHECK-NEXT:       ReturnInst 3: number
+// CHECK-NEXT:       ReturnInst 3: uint31
 // CHECK-NEXT:function_end

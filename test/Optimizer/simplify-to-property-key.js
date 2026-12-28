@@ -45,7 +45,7 @@ function toPropertyKeyAny(s) {
 // CHECK-NEXT:  %3 = CreateClassInst (:untypedFunction) empty: any, empty: any, %C(): functionCode(untyped), empty: any, %2: object
 // CHECK-NEXT:  %4 = LoadStackInst (:object) %2: object
 // CHECK-NEXT:  %5 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %""(): functionCode(untyped)
-// CHECK-NEXT:  %6 = CallBuiltinInst (:any) [HermesBuiltin.setFunctionName]: number, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, %5: untypedFunction, %1: string, 0: number
+// CHECK-NEXT:  %6 = CallBuiltinInst (:any) [HermesBuiltin.setFunctionName]: number, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, %5: untypedFunction, %1: string, 0: uint31
 // CHECK-NEXT:       DefineOwnPropertyInst %5: untypedFunction, %4: object, %1: string, false: boolean
 // CHECK-NEXT:       ReturnInst %3: untypedFunction
 // CHECK-NEXT:function_end
@@ -58,7 +58,7 @@ function toPropertyKeyAny(s) {
 // CHECK-NEXT:  %3 = LoadStackInst (:object) %1: object
 // CHECK-NEXT:  %4 = ToPropertyKeyInst (:string|symbol) %0: any
 // CHECK-NEXT:  %5 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %" 1#"(): functionCode(untyped)
-// CHECK-NEXT:  %6 = CallBuiltinInst (:any) [HermesBuiltin.setFunctionName]: number, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, %5: untypedFunction, %4: string|symbol, 0: number
+// CHECK-NEXT:  %6 = CallBuiltinInst (:any) [HermesBuiltin.setFunctionName]: number, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, %5: untypedFunction, %4: string|symbol, 0: uint31
 // CHECK-NEXT:       DefineOwnPropertyInst %5: untypedFunction, %3: object, %4: string|symbol, false: boolean
 // CHECK-NEXT:       ReturnInst %2: untypedFunction
 // CHECK-NEXT:function_end
@@ -71,9 +71,9 @@ function toPropertyKeyAny(s) {
 // CHECK-NEXT:       ReturnInst %2: object
 // CHECK-NEXT:function_end
 
-// CHECK:method ""(): number
+// CHECK:method ""(): uint31
 // CHECK-NEXT:%BB0:
-// CHECK-NEXT:       ReturnInst 1: number
+// CHECK-NEXT:       ReturnInst 1: uint31
 // CHECK-NEXT:function_end
 
 // CHECK:base constructor "C 1#"(): object
@@ -84,7 +84,7 @@ function toPropertyKeyAny(s) {
 // CHECK-NEXT:       ReturnInst %2: object
 // CHECK-NEXT:function_end
 
-// CHECK:method " 1#"(): number
+// CHECK:method " 1#"(): uint31
 // CHECK-NEXT:%BB0:
-// CHECK-NEXT:       ReturnInst 2: number
+// CHECK-NEXT:       ReturnInst 2: uint31
 // CHECK-NEXT:function_end

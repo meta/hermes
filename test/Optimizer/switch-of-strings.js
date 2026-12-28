@@ -44,52 +44,52 @@
 
 // Auto-generated content below. Please do not modify manually.
 
-// LIR:function global(): number
+// LIR:function global(): uint31
 // LIR-NEXT:%BB0:
 // LIR-NEXT:  %0 = LIRLoadConstInst (:string) "l1": string
 // LIR-NEXT:  %1 = LIRLoadConstInst (:undefined) undefined: undefined
 // LIR-NEXT:  %2 = CreateFunctionInst (:untypedFunction) %1: undefined, empty: any, %stringSwitch(): functionCode(untyped)
-// LIR-NEXT:  %3 = HBCCallNInst (:number) %2: untypedFunction, %stringSwitch(): functionCode(untyped), true: boolean, empty: any, undefined: undefined, %1: undefined, %0: string
-// LIR-NEXT:       ReturnInst %3: number
+// LIR-NEXT:  %3 = HBCCallNInst (:uint31) %2: untypedFunction, %stringSwitch(): functionCode(untyped), true: boolean, empty: any, undefined: undefined, %1: undefined, %0: string
+// LIR-NEXT:       ReturnInst %3: uint31
 // LIR-NEXT:function_end
 
-// LIR:function stringSwitch(s: any): number [allCallsitesKnownInStrictMode]
+// LIR:function stringSwitch(s: any): uint31 [allCallsitesKnownInStrictMode]
 // LIR-NEXT:%BB0:
 // LIR-NEXT:  %0 = LoadParamInst (:any) %s: any
-// LIR-NEXT:       StringSwitchImmInst %0: any, %BB1, 10: number, "l0": string, %BB2, "l1": string, %BB3, "l2": string, %BB4, "l3": string, %BB5, "l4": string, %BB6, "l5": string, %BB7, "l6": string, %BB8, "l7": string, %BB9, "l8": string, %BB10, "l9": string, %BB11
+// LIR-NEXT:       StringSwitchImmInst %0: any, %BB1, 10: uint31, "l0": string, %BB2, "l1": string, %BB3, "l2": string, %BB4, "l3": string, %BB5, "l4": string, %BB6, "l5": string, %BB7, "l6": string, %BB8, "l7": string, %BB9, "l8": string, %BB10, "l9": string, %BB11
 // LIR-NEXT:%BB1:
-// LIR-NEXT:  %2 = LIRLoadConstInst (:number) 1000: number
-// LIR-NEXT:       ReturnInst %2: number
+// LIR-NEXT:  %2 = LIRLoadConstInst (:uint31) 1000: uint31
+// LIR-NEXT:       ReturnInst %2: uint31
 // LIR-NEXT:%BB2:
-// LIR-NEXT:  %4 = LIRLoadConstInst (:number) 0: number
-// LIR-NEXT:       ReturnInst %4: number
+// LIR-NEXT:  %4 = LIRLoadConstInst (:uint31) 0: uint31
+// LIR-NEXT:       ReturnInst %4: uint31
 // LIR-NEXT:%BB3:
-// LIR-NEXT:  %6 = LIRLoadConstInst (:number) 1: number
-// LIR-NEXT:       ReturnInst %6: number
+// LIR-NEXT:  %6 = LIRLoadConstInst (:uint31) 1: uint31
+// LIR-NEXT:       ReturnInst %6: uint31
 // LIR-NEXT:%BB4:
-// LIR-NEXT:  %8 = LIRLoadConstInst (:number) 2: number
-// LIR-NEXT:       ReturnInst %8: number
+// LIR-NEXT:  %8 = LIRLoadConstInst (:uint31) 2: uint31
+// LIR-NEXT:       ReturnInst %8: uint31
 // LIR-NEXT:%BB5:
-// LIR-NEXT:  %10 = LIRLoadConstInst (:number) 3: number
-// LIR-NEXT:        ReturnInst %10: number
+// LIR-NEXT:  %10 = LIRLoadConstInst (:uint31) 3: uint31
+// LIR-NEXT:        ReturnInst %10: uint31
 // LIR-NEXT:%BB6:
-// LIR-NEXT:  %12 = LIRLoadConstInst (:number) 4: number
-// LIR-NEXT:        ReturnInst %12: number
+// LIR-NEXT:  %12 = LIRLoadConstInst (:uint31) 4: uint31
+// LIR-NEXT:        ReturnInst %12: uint31
 // LIR-NEXT:%BB7:
-// LIR-NEXT:  %14 = LIRLoadConstInst (:number) 5: number
-// LIR-NEXT:        ReturnInst %14: number
+// LIR-NEXT:  %14 = LIRLoadConstInst (:uint31) 5: uint31
+// LIR-NEXT:        ReturnInst %14: uint31
 // LIR-NEXT:%BB8:
-// LIR-NEXT:  %16 = LIRLoadConstInst (:number) 6: number
-// LIR-NEXT:        ReturnInst %16: number
+// LIR-NEXT:  %16 = LIRLoadConstInst (:uint31) 6: uint31
+// LIR-NEXT:        ReturnInst %16: uint31
 // LIR-NEXT:%BB9:
-// LIR-NEXT:  %18 = LIRLoadConstInst (:number) 7: number
-// LIR-NEXT:        ReturnInst %18: number
+// LIR-NEXT:  %18 = LIRLoadConstInst (:uint31) 7: uint31
+// LIR-NEXT:        ReturnInst %18: uint31
 // LIR-NEXT:%BB10:
-// LIR-NEXT:  %20 = LIRLoadConstInst (:number) 8: number
-// LIR-NEXT:        ReturnInst %20: number
+// LIR-NEXT:  %20 = LIRLoadConstInst (:uint31) 8: uint31
+// LIR-NEXT:        ReturnInst %20: uint31
 // LIR-NEXT:%BB11:
-// LIR-NEXT:  %22 = LIRLoadConstInst (:number) 9: number
-// LIR-NEXT:        ReturnInst %22: number
+// LIR-NEXT:  %22 = LIRLoadConstInst (:uint31) 9: uint31
+// LIR-NEXT:        ReturnInst %22: uint31
 // LIR-NEXT:function_end
 
 // HBC:Bytecode File Information:

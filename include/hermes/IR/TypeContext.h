@@ -329,7 +329,9 @@ enum : uint32_t {
   kObjectOrNullId,
   /// Object | Undefined (ES5 new.target).
   kObjectOrUndefId,
-  _kLastUnionId = kObjectOrUndefId,
+  /// Int32 | Uint32.
+  kInt32OrUint32Id,
+  _kLastUnionId = kInt32OrUint32Id,
 
   /// IDs below this are reserved for well-known types.
   kFirstDynamicId = 32,
@@ -559,13 +561,24 @@ class Type {
   static constexpr Type createNumber() {
     return Type(kNumberId);
   }
-  /// Alias for createNumber().
+  /// The integer types are subsets of number. -0, NaN and the infinities are in
+  /// none of them. They say what the value is, not how it is represented: an
+  /// integer is a double like every other number. An instruction must have an
+  /// integer type only because of its operation and operands, never because of
+  /// its place, e.g. after a branch that tests the value (see
+  /// replaceWithIdentical()).
+  /// \return the integers in [-2^31, 2^31 - 1].
   static constexpr Type createInt32() {
-    return createNumber();
+    return Type(kInt32Id);
   }
-  /// Alias for createNumber().
+  /// \return the integers in [0, 2^32 - 1]. See createInt32().
   static constexpr Type createUint32() {
-    return createNumber();
+    return Type(kUint32Id);
+  }
+  /// \return the integers in [0, 2^31 - 1], which are in both int32 and
+  ///   uint32. See createInt32().
+  static constexpr Type createUInt31() {
+    return Type(kUInt31Id);
   }
   static constexpr Type createBigInt() {
     return Type(kBigIntId);
@@ -634,8 +647,11 @@ class Type {
   constexpr bool isObjectType() const {
     return id_ == kObjectId;
   }
+  /// \return whether this is number or one of the other types that hold only
+  ///   numbers: int32, uint32, uint31 and int32|uint32.
   constexpr bool isNumberType() const {
-    return id_ == kNumberId;
+    return id_ == kNumberId || id_ == kInt32Id || id_ == kUint32Id ||
+        id_ == kUInt31Id || id_ == kInt32OrUint32Id;
   }
   constexpr bool isBigIntType() const {
     return id_ == kBigIntId;
@@ -1182,6 +1198,11 @@ class TypeContext {
   /// \return the TypeKind of the type. For unions, returns the kind of the
   /// first arm. For NoType, returns TypeKind::NoType.
   TypeKind getFirstKind(Type t) const;
+
+  /// \return \p t with its number part, if it has one, replaced by all of
+  ///   number, e.g. undefined|number for undefined|uint31. For code that must
+  ///   not depend on which numbers a value can be.
+  Type widenToNumber(Type t);
 
   /// Print the human-readable type name to \p OS. Leaf kinds print their name
   /// (e.g. "number"). Unions print pipe-separated arms (e.g. "number|string").

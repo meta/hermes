@@ -65,7 +65,7 @@ print(glob);
 // CHKRA-NEXT:%BB0:
 // CHKRA-NEXT:  {r2}      %0 = LoadParamInst (:any) %param1: any
 // CHKRA-NEXT:  {r0}      %1 = LoadParamInst (:any) %param2: any
-// CHKRA-NEXT:  {n0}      %2 = LIRLoadConstInst (:number) 0: number
+// CHKRA-NEXT:  {n0}      %2 = LIRLoadConstInst (:uint31) 0: uint31
 // CHKRA-NEXT:  {r2}      %3 = MovInst (:any) {r2} %0: any
 // CHKRA-NEXT:                 BranchInst %BB1
 // CHKRA-NEXT:%BB1:
@@ -73,7 +73,7 @@ print(glob);
 // CHKRA-NEXT:  {r1}      %6 = MovInst (:any) {r2} %5: any
 // CHKRA-NEXT:                 CondBranchInst {r0} %1: any, %BB2, %BB3
 // CHKRA-NEXT:%BB2:
-// CHKRA-NEXT:                 StorePropertyLooseInst {n0} %2: number, {r0} %1: any, "foo": string
+// CHKRA-NEXT:                 StorePropertyLooseInst {n0} %2: uint31, {r0} %1: any, "foo": string
 // CHKRA-NEXT:                 BranchInst %BB3
 // CHKRA-NEXT:%BB3:
 // CHKRA-NEXT:  {r2}     %10 = MovInst (:any) {r0} %1: any

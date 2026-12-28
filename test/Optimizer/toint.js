@@ -21,7 +21,7 @@ function foo (x) {
 // CHECK-NEXT:       ReturnInst undefined: undefined
 // CHECK-NEXT:function_end
 
-// CHECK:function foo(x: any): number
+// CHECK:function foo(x: any): uint31
 // CHECK-NEXT:%BB0:
-// CHECK-NEXT:       ReturnInst 1661992960: number
+// CHECK-NEXT:       ReturnInst 1661992960: uint31
 // CHECK-NEXT:function_end

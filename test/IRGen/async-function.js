@@ -107,7 +107,7 @@ var simpleAsyncFE = async function () {
 // CHECK-NEXT:%BB1:
 // CHECK-NEXT:  %4 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
 // CHECK-NEXT:  %5 = CreateScopeInst (:environment) %VS1: any, %4: environment
-// CHECK-NEXT:       ReturnInst 1: number
+// CHECK-NEXT:       ReturnInst 1: uint31
 // CHECK-NEXT:%BB2:
 // CHECK-NEXT:       ReturnInst %1: any
 // CHECK-NEXT:function_end
@@ -125,7 +125,7 @@ var simpleAsyncFE = async function () {
 // CHECK-NEXT:  %5 = CreateScopeInst (:environment) %VS2: any, %4: environment
 // CHECK-NEXT:       StoreFrameInst %5: environment, undefined: undefined, [%VS2.x]: any
 // CHECK-NEXT:  %7 = AllocStackInst (:boolean) $?anon_1_isReturn: any
-// CHECK-NEXT:       SaveAndYieldInst 2: number, false: boolean, %BB3
+// CHECK-NEXT:       SaveAndYieldInst 2: uint31, false: boolean, %BB3
 // CHECK-NEXT:%BB2:
 // CHECK-NEXT:       ReturnInst %1: any
 // CHECK-NEXT:%BB3:
@@ -197,7 +197,7 @@ var simpleAsyncFE = async function () {
 // CHECK-NEXT:  %5 = CreateScopeInst (:environment) %VS4: any, %4: environment
 // CHECK-NEXT:       StoreFrameInst %5: environment, undefined: undefined, [%VS4.x]: any
 // CHECK-NEXT:  %7 = AllocStackInst (:boolean) $?anon_1_isReturn: any
-// CHECK-NEXT:       SaveAndYieldInst 2: number, false: boolean, %BB3
+// CHECK-NEXT:       SaveAndYieldInst 2: uint31, false: boolean, %BB3
 // CHECK-NEXT:%BB2:
 // CHECK-NEXT:       ReturnInst %1: any
 // CHECK-NEXT:%BB3:

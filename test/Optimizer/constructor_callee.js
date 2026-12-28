@@ -48,7 +48,7 @@ function ctor_load_store_test() {
 // CHECK-NEXT:  %0 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %use_this(): functionCode(untyped)
 // CHECK-NEXT:  %1 = LoadPropertyInst (:any) %0: untypedFunction, "prototype": string
 // CHECK-NEXT:  %2 = AllocObjectLiteralInst (:object) %1: any
-// CHECK-NEXT:  %3 = CallInst (:any) %0: untypedFunction, %use_this(): functionCode(untyped), true: boolean, empty: any, undefined: undefined, %2: object, 12: number
+// CHECK-NEXT:  %3 = CallInst (:any) %0: untypedFunction, %use_this(): functionCode(untyped), true: boolean, empty: any, undefined: undefined, %2: object, 12: uint31
 // CHECK-NEXT:       ReturnInst %2: object
 // CHECK-NEXT:function_end
 
@@ -60,7 +60,7 @@ function ctor_load_store_test() {
 // CHECK-NEXT:  %1 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %"use_this 1#"(): functionCode(untyped)
 // CHECK-NEXT:       StoreFrameInst %0: environment, %1: untypedFunction, [%VS0.use_this]: untypedFunction
 // CHECK-NEXT:  %3 = CreateFunctionInst (:untypedFunction) %0: environment, %VS0: any, %construct_use_this(): functionCode(untyped)
-// CHECK-NEXT:  %4 = CallInst (:object) %3: untypedFunction, %construct_use_this(): functionCode(untyped), true: boolean, %0: environment, undefined: undefined, 0: number
+// CHECK-NEXT:  %4 = CallInst (:object) %3: untypedFunction, %construct_use_this(): functionCode(untyped), true: boolean, %0: environment, undefined: undefined, 0: uint31
 // CHECK-NEXT:       ReturnInst %4: object
 // CHECK-NEXT:function_end
 
@@ -86,6 +86,6 @@ function ctor_load_store_test() {
 // CHECK-NEXT:  %1 = LoadFrameInst (:untypedFunction) %0: environment, [%VS0.use_this]: untypedFunction
 // CHECK-NEXT:  %2 = LoadPropertyInst (:any) %1: untypedFunction, "prototype": string
 // CHECK-NEXT:  %3 = AllocObjectLiteralInst (:object) %2: any
-// CHECK-NEXT:  %4 = CallInst (:undefined) %1: untypedFunction, %"use_this 1#"(): functionCode(untyped), true: boolean, empty: any, undefined: undefined, %3: object, 12: number
+// CHECK-NEXT:  %4 = CallInst (:undefined) %1: untypedFunction, %"use_this 1#"(): functionCode(untyped), true: boolean, empty: any, undefined: undefined, %3: object, 12: uint31
 // CHECK-NEXT:       ReturnInst %3: object
 // CHECK-NEXT:function_end

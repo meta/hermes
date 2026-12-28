@@ -31,10 +31,10 @@ function sink(x, y) {
 // CHECK-NEXT:       StorePropertyLooseInst %3: untypedFunction, globalObject: object, "sink": string
 // CHECK-NEXT:  %5 = AllocStackInst (:any) $?anon_0_ret: any
 // CHECK-NEXT:       StoreStackInst undefined: undefined, %5: any
-// CHECK-NEXT:       StorePropertyLooseInst 2: number, globalObject: object, "y": string
+// CHECK-NEXT:       StorePropertyLooseInst 2: uint31, globalObject: object, "y": string
 // CHECK-NEXT:  %8 = LoadPropertyInst (:any) globalObject: object, "y": string
-// CHECK-NEXT:       StorePropertyLooseInst 3: number, %8: any, "bar": string
-// CHECK-NEXT:        StoreStackInst 3: number, %5: any
+// CHECK-NEXT:       StorePropertyLooseInst 3: uint31, %8: any, "bar": string
+// CHECK-NEXT:        StoreStackInst 3: uint31, %5: any
 // CHECK-NEXT:  %11 = LoadPropertyInst (:any) globalObject: object, "sink": string
 // CHECK-NEXT:  %12 = LoadPropertyInst (:any) globalObject: object, "y": string
 // CHECK-NEXT:  %13 = CallInst (:any) %11: any, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, %12: any

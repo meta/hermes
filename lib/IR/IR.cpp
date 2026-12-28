@@ -632,6 +632,8 @@ bool Instruction::hasOutput() const {
 }
 
 bool Instruction::isTyped() const {
+  // The only FBinaryMathInst whose type depends on those of its operands.
+  constexpr ValueKind kInferredKind = ValueKind::FModuloInstKind;
   switch (getKind()) {
     default:
       llvm_unreachable("Invalid kind");
@@ -640,7 +642,7 @@ bool Instruction::isTyped() const {
     return XX::isTyped();
 #define DEF_TAG(XX, PARENT) \
   case ValueKind::XX##Kind: \
-    return PARENT::isTyped();
+    return PARENT::isTyped() && ValueKind::XX##Kind != kInferredKind;
 #include "hermes/IR/Instrs.def"
   }
 }

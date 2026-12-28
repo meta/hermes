@@ -1,6 +1,6 @@
 # IR Type System v2 — Session Handoff
 
-Last updated: 2026-12-16. Purpose: let a fresh session continue the IR type
+Last updated: 2026-12-23. Purpose: let a fresh session continue the IR type
 work without context loss. Read this first, then the docs it points to.
 
 ## TL;DR
@@ -17,8 +17,13 @@ work without context loss. Read this first, then the docs it points to.
 - The work is a stack of nine local draft commits (see "Commit stack"),
   squashed from the development history on 2026-11-08 and not resubmitted;
   the owner reviews and submits.
-- **What remains**: runtime type descriptors, an `Intersection` kind, and
-  the open issues listed at the end of this file.
+- **Phase 6, first step, is done**: `int32`, `uint32` and `uint31` are live
+  (`doc/superpowers/specs/2026-12-23-ir-integer-types-design.md`). They change
+  no generated code yet.
+- **What remains**: the use of the integer types (integer operations and
+  unboxed `bits32` values in SH, a range analysis for loop counters, then HBC
+  and the JIT), runtime type descriptors, an `Intersection` kind, and the open
+  issues listed at the end of this file.
 - An external review (Codex) of every commit was addressed; the fixes are
   folded into the squashed commits. See "Codex review" below.
 - **Typed FunctionCode is done** (`typed-functioncode-design.md`, FC1–FC10;
@@ -491,6 +496,12 @@ Deep structural subtyping (function variance, exact-object depth subtyping
 with variance; deferred by D4) is done: see "Deep structural subtyping"
 above. The trusted narrow on store is deleted, D8 is reversed and D9
 applies to fewer pairs.
+
+**Use of the integer types** (Phase 6). Nothing reads `int32`, `uint32` and
+`uint31` yet. "What comes next" in
+`doc/superpowers/specs/2026-12-23-ir-integer-types-design.md` lists the steps:
+integer operations and unboxed `bits32` values in SH, a range analysis for loop
+counters, then HBC and the JIT.
 
 Out of scope (from `remaining-plan.md`):
 - **Runtime type descriptors**, so codegen can check refined kinds precisely

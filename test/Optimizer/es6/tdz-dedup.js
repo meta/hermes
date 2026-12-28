@@ -74,7 +74,7 @@ function check_after_check() {
 // CHECK-NEXT:       StoreFrameInst %1: environment, empty: empty, [%VS2.x]: any|empty
 // CHECK-NEXT:  %3 = CreateFunctionInst (:untypedFunction) %1: environment, %VS2: any, %inner2(): functionCode(untyped)
 // CHECK-NEXT:       StoreFrameInst %1: environment, %3: untypedFunction, [%VS2.inner2]: any
-// CHECK-NEXT:       StoreFrameInst %1: environment, 0: number, [%VS2.x]: any|empty
+// CHECK-NEXT:       StoreFrameInst %1: environment, 0: uint31, [%VS2.x]: any|empty
 // CHECK-NEXT:  %6 = TryLoadGlobalPropertyInst (:any) globalObject: object, "inner": string
 // CHECK-NEXT:       ReturnInst %6: any
 // CHECK-NEXT:function_end
@@ -87,7 +87,7 @@ function check_after_check() {
 // CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS3: any, %0: environment
 // CHECK-NEXT:  %2 = LoadFrameInst (:any|empty) %0: environment, [%VS1.x]: any|empty
 // CHECK-NEXT:  %3 = ThrowIfInst (:any) %2: any|empty, type(empty)
-// CHECK-NEXT:       StoreFrameInst %0: environment, 10: number, [%VS1.x]: any|empty
+// CHECK-NEXT:       StoreFrameInst %0: environment, 10: uint31, [%VS1.x]: any|empty
 // CHECK-NEXT:  %5 = LoadFrameInst (:any) %0: environment, [%VS1.p]: any
 // CHECK-NEXT:       CondBranchInst %5: any, %BB1, %BB2
 // CHECK-NEXT:%BB1:
@@ -97,7 +97,7 @@ function check_after_check() {
 // CHECK-NEXT:%BB2:
 // CHECK-NEXT:        BranchInst %BB3
 // CHECK-NEXT:%BB3:
-// CHECK-NEXT:        ReturnInst 0: number
+// CHECK-NEXT:        ReturnInst 0: uint31
 // CHECK-NEXT:function_end
 
 // CHECK:scope %VS4 [p: any]
@@ -149,7 +149,7 @@ function check_after_check() {
 // CHKOPT-NEXT:        ReturnInst %9: undefined
 // CHKOPT-NEXT:function_end
 
-// CHKOPT:scope %VS1 [p: any, inner1: untypedFunction, x: empty|undefined|number]
+// CHKOPT:scope %VS1 [p: any, inner1: untypedFunction, x: empty|undefined|uint31]
 
 // CHKOPT:function check_after_store(p: any): any
 // CHKOPT-NEXT:%BB0:
@@ -157,10 +157,10 @@ function check_after_check() {
 // CHKOPT-NEXT:  %1 = CreateScopeInst (:environment) %VS1: any, %0: environment
 // CHKOPT-NEXT:  %2 = LoadParamInst (:any) %p: any
 // CHKOPT-NEXT:       StoreFrameInst %1: environment, %2: any, [%VS1.p]: any
-// CHKOPT-NEXT:       StoreFrameInst %1: environment, empty: empty, [%VS1.x]: empty|undefined|number
+// CHKOPT-NEXT:       StoreFrameInst %1: environment, empty: empty, [%VS1.x]: empty|undefined|uint31
 // CHKOPT-NEXT:  %5 = CreateFunctionInst (:untypedFunction) %1: environment, %VS1: any, %inner1(): functionCode(untyped)
 // CHKOPT-NEXT:       StoreFrameInst %1: environment, %5: untypedFunction, [%VS1.inner1]: untypedFunction
-// CHKOPT-NEXT:       StoreFrameInst %1: environment, undefined: undefined, [%VS1.x]: empty|undefined|number
+// CHKOPT-NEXT:       StoreFrameInst %1: environment, undefined: undefined, [%VS1.x]: empty|undefined|uint31
 // CHKOPT-NEXT:  %8 = TryLoadGlobalPropertyInst (:any) globalObject: object, "inner": string
 // CHKOPT-NEXT:       ReturnInst %8: any
 // CHKOPT-NEXT:function_end
@@ -174,30 +174,30 @@ function check_after_check() {
 // CHKOPT-NEXT:       StoreFrameInst %1: environment, empty: empty, [%VS2.x]: empty|number
 // CHKOPT-NEXT:  %3 = CreateFunctionInst (:untypedFunction) %1: environment, %VS2: any, %inner2(): functionCode(untyped)
 // CHKOPT-NEXT:       StoreFrameInst %1: environment, %3: untypedFunction, [%VS2.inner2]: untypedFunction
-// CHKOPT-NEXT:       StoreFrameInst %1: environment, 0: number, [%VS2.x]: empty|number
+// CHKOPT-NEXT:       StoreFrameInst %1: environment, 0: uint31, [%VS2.x]: empty|number
 // CHKOPT-NEXT:  %6 = TryLoadGlobalPropertyInst (:any) globalObject: object, "inner": string
 // CHKOPT-NEXT:       ReturnInst %6: any
 // CHKOPT-NEXT:function_end
 
 // CHKOPT:scope %VS3 []
 
-// CHKOPT:function inner1(): undefined|number
+// CHKOPT:function inner1(): undefined|uint31
 // CHKOPT-NEXT:%BB0:
 // CHKOPT-NEXT:  %0 = GetParentScopeInst (:environment) %VS1: any, %parentScope: environment
 // CHKOPT-NEXT:  %1 = CreateScopeInst (:environment) %VS3: any, %0: environment
-// CHKOPT-NEXT:  %2 = LoadFrameInst (:empty|undefined|number) %0: environment, [%VS1.x]: empty|undefined|number
-// CHKOPT-NEXT:  %3 = ThrowIfInst (:undefined|number) %2: empty|undefined|number, type(empty)
-// CHKOPT-NEXT:       StoreFrameInst %0: environment, 10: number, [%VS1.x]: empty|undefined|number
+// CHKOPT-NEXT:  %2 = LoadFrameInst (:empty|undefined|uint31) %0: environment, [%VS1.x]: empty|undefined|uint31
+// CHKOPT-NEXT:  %3 = ThrowIfInst (:undefined|uint31) %2: empty|undefined|uint31, type(empty)
+// CHKOPT-NEXT:       StoreFrameInst %0: environment, 10: uint31, [%VS1.x]: empty|undefined|uint31
 // CHKOPT-NEXT:  %5 = LoadFrameInst (:any) %0: environment, [%VS1.p]: any
 // CHKOPT-NEXT:       CondBranchInst %5: any, %BB1, %BB2
 // CHKOPT-NEXT:%BB1:
-// CHKOPT-NEXT:  %7 = LoadFrameInst (:empty|undefined|number) %0: environment, [%VS1.x]: empty|undefined|number
-// CHKOPT-NEXT:  %8 = UnionNarrowTrustedInst (:undefined|number) %7: empty|undefined|number
-// CHKOPT-NEXT:       ReturnInst %8: undefined|number
+// CHKOPT-NEXT:  %7 = LoadFrameInst (:empty|undefined|uint31) %0: environment, [%VS1.x]: empty|undefined|uint31
+// CHKOPT-NEXT:  %8 = UnionNarrowTrustedInst (:undefined|uint31) %7: empty|undefined|uint31
+// CHKOPT-NEXT:       ReturnInst %8: undefined|uint31
 // CHKOPT-NEXT:%BB2:
 // CHKOPT-NEXT:        BranchInst %BB3
 // CHKOPT-NEXT:%BB3:
-// CHKOPT-NEXT:        ReturnInst 0: number
+// CHKOPT-NEXT:        ReturnInst 0: uint31
 // CHKOPT-NEXT:function_end
 
 // CHKOPT:scope %VS4 [p: any]

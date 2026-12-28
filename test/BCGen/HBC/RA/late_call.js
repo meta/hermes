@@ -37,10 +37,10 @@ function bar(a,b,c,d,e,f,g,h) {
 // CHECK-NEXT:                 ReturnInst {np0} %3: undefined
 // CHECK-NEXT:function_end
 
-// CHECK:function foo(): number
+// CHECK:function foo(): uint31
 // CHECK-NEXT:%BB0:
-// CHECK-NEXT:  {n0}      %0 = LIRLoadConstInst (:number) 0: number
-// CHECK-NEXT:                 ReturnInst {n0} %0: number
+// CHECK-NEXT:  {n0}      %0 = LIRLoadConstInst (:uint31) 0: uint31
+// CHECK-NEXT:                 ReturnInst {n0} %0: uint31
 // CHECK-NEXT:function_end
 
 // CHECK:function bar(a: any, b: any, c: any, d: any, e: any, f: any, g: any, h: any): undefined

@@ -44,7 +44,7 @@
 // CHECK-NEXT:  %2 = CreateFunctionInst (:untypedFunction) %1: environment, %VS1: any, %fact(): functionCode(untyped)
 // CHECK-NEXT:       StoreFrameInst %1: environment, %2: untypedFunction, [%VS1.fact]: untypedFunction
 // CHECK-NEXT:  %4 = CreateFunctionInst (:untypedFunction) %1: environment, %VS1: any, %f(): functionCode(untyped)
-// CHECK-NEXT:  %5 = CallInst (:number) %4: untypedFunction, %f(): functionCode(untyped), true: boolean, %1: environment, undefined: undefined, 0: number, 0: number
+// CHECK-NEXT:  %5 = CallInst (:number) %4: untypedFunction, %f(): functionCode(untyped), true: boolean, %1: environment, undefined: undefined, 0: uint31, 0: uint31
 // CHECK-NEXT:       ReturnInst %5: number
 // CHECK-NEXT:function_end
 
@@ -52,23 +52,23 @@
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS1: any, %parentScope: environment
 // CHECK-NEXT:  %1 = LoadParamInst (:number) %n: number
-// CHECK-NEXT:  %2 = FEqualInst (:boolean) %1: number, 0: number
+// CHECK-NEXT:  %2 = FEqualInst (:boolean) %1: number, 0: uint31
 // CHECK-NEXT:       CondBranchInst %2: boolean, %BB1, %BB2
 // CHECK-NEXT:%BB1:
-// CHECK-NEXT:       ReturnInst 1: number
+// CHECK-NEXT:       ReturnInst 1: uint31
 // CHECK-NEXT:%BB2:
 // CHECK-NEXT:  %5 = LoadFrameInst (:untypedFunction) %0: environment, [%VS1.fact]: untypedFunction
-// CHECK-NEXT:  %6 = FSubtractInst (:number) %1: number, 1: number
-// CHECK-NEXT:  %7 = CallInst (:number) %5: untypedFunction, %fact(): functionCode(untyped), true: boolean, %0: environment, undefined: undefined, 0: number, %6: number
+// CHECK-NEXT:  %6 = FSubtractInst (:number) %1: number, 1: uint31
+// CHECK-NEXT:  %7 = CallInst (:number) %5: untypedFunction, %fact(): functionCode(untyped), true: boolean, %0: environment, undefined: undefined, 0: uint31, %6: number
 // CHECK-NEXT:  %8 = FMultiplyInst (:number) %1: number, %7: number
 // CHECK-NEXT:       ReturnInst %8: number
 // CHECK-NEXT:function_end
 
-// CHECK:function f(n: number): number [allCallsitesKnownInStrictMode]
+// CHECK:function f(n: any): number [allCallsitesKnownInStrictMode]
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS1: any, %parentScope: environment
 // CHECK-NEXT:  %1 = LoadFrameInst (:untypedFunction) %0: environment, [%VS1.fact]: untypedFunction
-// CHECK-NEXT:  %2 = CallInst (:number) %1: untypedFunction, %fact(): functionCode(untyped), true: boolean, %0: environment, undefined: undefined, 0: number, 99: number
-// CHECK-NEXT:  %3 = FMultiplyInst (:number) 100: number, %2: number
+// CHECK-NEXT:  %2 = CallInst (:number) %1: untypedFunction, %fact(): functionCode(untyped), true: boolean, %0: environment, undefined: undefined, 0: uint31, 99: uint31
+// CHECK-NEXT:  %3 = FMultiplyInst (:number) 100: uint31, %2: number
 // CHECK-NEXT:       ReturnInst %3: number
 // CHECK-NEXT:function_end

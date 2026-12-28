@@ -21,4 +21,4 @@ print('function f(x: A' + n + '): A' + n + ' { return x; }');
 print('function g(): number { return 1; }');
 
 // CHECK: function g(): number [typed]
-// CHECK: ReturnInst 1: number
+// CHECK: ReturnInst 1: uint31

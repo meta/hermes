@@ -33,7 +33,7 @@ function ctor_this_test() {
 // CHECK-NEXT:  %0 = CreateFunctionInst (:untypedFunction) empty: any, empty: any, %use_this(): functionCode(untyped)
 // CHECK-NEXT:  %1 = LoadPropertyInst (:any) %0: untypedFunction, "prototype": string
 // CHECK-NEXT:  %2 = AllocObjectLiteralInst (:object) %1: any
-// CHECK-NEXT:  %3 = CallInst (:object) %0: untypedFunction, %use_this(): functionCode(untyped), true: boolean, empty: any, undefined: undefined, %2: object, 12: number
+// CHECK-NEXT:  %3 = CallInst (:object) %0: untypedFunction, %use_this(): functionCode(untyped), true: boolean, empty: any, undefined: undefined, %2: object, 12: uint31
 // CHECK-NEXT:       ReturnInst %3: object
 // CHECK-NEXT:function_end
 

@@ -58,9 +58,9 @@ TEST(TypeInferenceTest, HBCCallWithArgCountTakesCalleeReturnType) {
   PM.run(&M);
 
   TypeContext &tc = M.getTypeContext();
-  EXPECT_EQ(F->getReturnType(), Type::createNumber())
+  EXPECT_EQ(F->getReturnType(), Type::createUInt31())
       << "callee return type: " << typeStr(tc, F->getReturnType());
-  EXPECT_EQ(call->getType(), Type::createNumber())
+  EXPECT_EQ(call->getType(), Type::createUInt31())
       << "call type: " << typeStr(tc, call->getType());
 }
 
@@ -282,6 +282,77 @@ TEST(TypeInferenceTest, CallWithTypeDisjointFromReturnType) {
         << typeStr(tc, neg->getType());
     EXPECT_EQ(caller->getAttributes(&M).noReturn, !returns);
   }
+}
+
+/// An FModuloInst has no type while its dividend has none, unlike the other
+/// FBinaryMathInsts, whose type is fixed. So a function that returns only the
+/// remainder of a value that never exists is known not to return. In the end
+/// the FModuloInst has its type from before the pass.
+TEST(TypeInferenceTest, ModuloOfCallThatNeverReturns) {
+  auto context = std::make_shared<Context>();
+  Module M(context);
+  IRBuilder builder(&M);
+
+  auto *callee = builder.createFunction(
+      "callee", Function::DefinitionKind::ES5Function, true);
+  callee->setReturnType(Type::createNumber());
+  builder.setInsertionBlock(builder.createBasicBlock(callee));
+  builder.createThrowInst(builder.getLiteralNumber(1));
+
+  auto *caller = builder.createFunction(
+      "caller", Function::DefinitionKind::ES5Function, true);
+  builder.setInsertionBlock(builder.createBasicBlock(caller));
+  auto *call = builder.createCallInst(
+      builder.getLiteralUndefined(),
+      callee,
+      /* calleeIsAlwaysClosure */ true,
+      builder.getEmptySentinel(),
+      builder.getLiteralUndefined(),
+      builder.getLiteralUndefined(),
+      {});
+  call->setType(Type::createNumber());
+  auto *mod = builder.createFBinaryMathInst(
+      ValueKind::FModuloInstKind, call, builder.getLiteralNumber(1000));
+  builder.createReturnInst(mod);
+
+  PassManager PM("TypeInferenceTest");
+  PM.addTypeInference();
+  PM.run(&M);
+
+  EXPECT_TRUE(verifyModule(M, &llvh::errs()));
+  TypeContext &tc = M.getTypeContext();
+  EXPECT_EQ(call->getType(), Type::createNumber())
+      << typeStr(tc, call->getType());
+  EXPECT_EQ(mod->getType(), Type::createNumber())
+      << typeStr(tc, mod->getType());
+  EXPECT_TRUE(caller->getAttributes(&M).noReturn);
+}
+
+/// An FModuloInst has a type in the end even if nothing is known about its
+/// dividend until the types from before the pass are restored.
+TEST(TypeInferenceTest, ModuloOfOwnStackSlot) {
+  auto context = std::make_shared<Context>();
+  Module M(context);
+  IRBuilder builder(&M);
+
+  auto *f =
+      builder.createFunction("f", Function::DefinitionKind::ES5Function, true);
+  builder.setInsertionBlock(builder.createBasicBlock(f));
+  auto *slot = builder.createAllocStackInst("s", Type::createNumber());
+  auto *load = builder.createLoadStackInst(slot);
+  auto *mod = builder.createFBinaryMathInst(
+      ValueKind::FModuloInstKind, load, builder.getLiteralNumber(1000));
+  builder.createStoreStackInst(mod, slot);
+  builder.createReturnInst(mod);
+
+  PassManager PM("TypeInferenceTest");
+  PM.addTypeInference();
+  PM.run(&M);
+
+  EXPECT_TRUE(verifyModule(M, &llvh::errs()));
+  TypeContext &tc = M.getTypeContext();
+  EXPECT_EQ(mod->getType(), Type::createNumber())
+      << typeStr(tc, mod->getType());
 }
 
 } // namespace

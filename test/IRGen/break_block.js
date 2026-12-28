@@ -26,13 +26,13 @@ x = 2;
 // CHECK-NEXT:       DeclareGlobalVarInst "x": string
 // CHECK-NEXT:  %2 = AllocStackInst (:any) $?anon_0_ret: any
 // CHECK-NEXT:       StoreStackInst undefined: undefined, %2: any
-// CHECK-NEXT:       StorePropertyLooseInst 0: number, globalObject: object, "x": string
-// CHECK-NEXT:       StorePropertyLooseInst 0: number, globalObject: object, "x": string
-// CHECK-NEXT:       StoreStackInst 0: number, %2: any
+// CHECK-NEXT:       StorePropertyLooseInst 0: uint31, globalObject: object, "x": string
+// CHECK-NEXT:       StorePropertyLooseInst 0: uint31, globalObject: object, "x": string
+// CHECK-NEXT:       StoreStackInst 0: uint31, %2: any
 // CHECK-NEXT:       BranchInst %BB1
 // CHECK-NEXT:%BB1:
-// CHECK-NEXT:       StorePropertyLooseInst 2: number, globalObject: object, "x": string
-// CHECK-NEXT:       StoreStackInst 2: number, %2: any
+// CHECK-NEXT:       StorePropertyLooseInst 2: uint31, globalObject: object, "x": string
+// CHECK-NEXT:       StoreStackInst 2: uint31, %2: any
 // CHECK-NEXT:  %10 = LoadStackInst (:any) %2: any
 // CHECK-NEXT:        ReturnInst %10: any
 // CHECK-NEXT:function_end

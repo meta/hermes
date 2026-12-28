@@ -21,7 +21,7 @@ function mk(x: number): number[] {
 }
 // CHKO0-LABEL: function mk(
 // CHKO0: [[PROTO:%[0-9]+]] = LoadFrameInst (:classInstance()) {{.*}}?Array.prototype
-// CHKO0-NEXT: AllocFastArrayInst (:object) 2: number, [[PROTO]]: classInstance()
+// CHKO0-NEXT: AllocFastArrayInst (:object) 2: uint31, [[PROTO]]: classInstance()
 
 function objKeys(o: {a: number}): string[] {
   'noinline';
@@ -48,15 +48,15 @@ print(objEntries({a: 1})[0][0], objEntries({a: 2})[0][1]);
 
 // CHECK:scope %VS0 [?Array.prototype: classInstance(), ?Array.prototype#1: classInstance(), ?Array.prototype#2: classInstance(), ?Array.prototype#3: classInstance()]
 
-// CHECK:function mk(x: number): array(number) [allCallsitesKnownInStrictMode,typed]
+// CHECK:function mk(x: uint31): array(number) [allCallsitesKnownInStrictMode,typed]
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
-// CHECK-NEXT:  %1 = LoadParamInst (:number) %x: number
+// CHECK-NEXT:  %1 = LoadParamInst (:uint31) %x: uint31
 // CHECK-NEXT:  %2 = LoadFrameInst (:classInstance()) %0: environment, [%VS0.?Array.prototype#3]: classInstance()
-// CHECK-NEXT:  %3 = AllocFastArrayInst (:object) 2: number, %2: classInstance()
+// CHECK-NEXT:  %3 = AllocFastArrayInst (:object) 2: uint31, %2: classInstance()
 // CHECK-NEXT:  %4 = UnionNarrowTrustedInst (:array(number)) %3: object
-// CHECK-NEXT:       FastArrayPushInst %1: number, %4: array(number)
-// CHECK-NEXT:       FastArrayPushInst 2: number, %4: array(number)
+// CHECK-NEXT:       FastArrayPushInst %1: uint31, %4: array(number)
+// CHECK-NEXT:       FastArrayPushInst 2: uint31, %4: array(number)
 // CHECK-NEXT:       ReturnInst %4: array(number)
 // CHECK-NEXT:function_end
 

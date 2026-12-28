@@ -81,19 +81,19 @@ function test_three(x, one, two) {
 // CHECK-NEXT:       StoreFrameInst %1: environment, undefined: undefined, [%VS2.stop]: any
 // CHECK-NEXT:       StoreFrameInst %1: environment, undefined: undefined, [%VS2.age]: any
 // CHECK-NEXT:       StoreFrameInst %1: environment, false: boolean, [%VS2.stop]: any
-// CHECK-NEXT:       StoreFrameInst %1: environment, 16: number, [%VS2.age]: any
+// CHECK-NEXT:       StoreFrameInst %1: environment, 16: uint31, [%VS2.age]: any
 // CHECK-NEXT:  %6 = LoadFrameInst (:any) %1: environment, [%VS2.age]: any
-// CHECK-NEXT:  %7 = BinaryGreaterThanInst (:boolean) %6: any, 18: number
+// CHECK-NEXT:  %7 = BinaryGreaterThanInst (:boolean) %6: any, 18: uint31
 // CHECK-NEXT:       CondBranchInst %7: boolean, %BB2, %BB1
 // CHECK-NEXT:%BB1:
 // CHECK-NEXT:       StoreFrameInst %1: environment, true: boolean, [%VS2.stop]: any
 // CHECK-NEXT:        BranchInst %BB3
 // CHECK-NEXT:%BB2:
-// CHECK-NEXT:        StoreFrameInst %1: environment, 2: number, [%VS2.age]: any
+// CHECK-NEXT:        StoreFrameInst %1: environment, 2: uint31, [%VS2.age]: any
 // CHECK-NEXT:        BranchInst %BB3
 // CHECK-NEXT:%BB3:
-// CHECK-NEXT:  %13 = PhiInst (:boolean|number) 2: number, %BB2, true: boolean, %BB1
-// CHECK-NEXT:        ReturnInst %13: boolean|number
+// CHECK-NEXT:  %13 = PhiInst (:boolean|uint31) 2: uint31, %BB2, true: boolean, %BB1
+// CHECK-NEXT:        ReturnInst %13: boolean|uint31
 // CHECK-NEXT:function_end
 
 // CHECK:scope %VS3 [x: any, one: any, two: any]

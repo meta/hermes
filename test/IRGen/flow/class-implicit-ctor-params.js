@@ -58,7 +58,7 @@ new D(1, 2, 3);
 // CHECK-NEXT:  %4 = LoadFrameInst (:any) %1: environment, [%VS0.C]: any
 // CHECK-NEXT:  %5 = CheckedTypeCastInst (:classConstructor(C)) %4: any, type(classConstructor(C))
 // CHECK-NEXT:  %6 = GetNewTargetInst (:object) %new.target: object
-// CHECK-NEXT:  %7 = CallBuiltinInst (:any) [HermesBuiltin.copyRestArgs]: number, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, 0: number
+// CHECK-NEXT:  %7 = CallBuiltinInst (:any) [HermesBuiltin.copyRestArgs]: number, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, 0: uint31
 // CHECK-NEXT:  %8 = CallBuiltinInst (:any) [HermesBuiltin.applyWithNewTarget]: number, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, %5: classConstructor(C), %7: any, %0: classInstance(D), %6: object
 // CHECK-NEXT:       ReturnInst undefined: undefined
 // CHECK-NEXT:function_end

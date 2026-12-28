@@ -29,7 +29,7 @@ function foo(f) {
 // CHECK-NEXT:  %1 = LoadParamInst (:any) %<this>: any
 // CHECK-NEXT:  %2 = CoerceThisNSInst (:object) %1: any
 // CHECK-NEXT:  %3 = LoadParamInst (:any) %f: any
-// CHECK-NEXT:       StorePropertyLooseInst 12: number, %0: object, 0: number
+// CHECK-NEXT:       StorePropertyLooseInst 12: uint31, %0: object, 0: uint31
 // CHECK-NEXT:  %5 = LoadPropertyInst (:any) %3: any, "apply": string
 // CHECK-NEXT:  %6 = CallInst (:any) %5: any, empty: any, false: boolean, empty: any, undefined: undefined, %3: any, %2: object, %0: object
 // CHECK-NEXT:       ReturnInst undefined: undefined

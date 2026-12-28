@@ -118,97 +118,97 @@ print(storeSelf(3), storeOther(4).o.x, storePropSelf(5), defineOther(6, 'k').x.x
 
 // Auto-generated content below. Please do not modify manually.
 
-// CHECK:function obj(n: number): number [allCallsitesKnownInStrictMode,typed]
+// CHECK:function obj(n: uint31): number [allCallsitesKnownInStrictMode,typed]
 // CHECK-NEXT:%BB0:
-// CHECK-NEXT:  %0 = LoadParamInst (:number) %n: number
-// CHECK-NEXT:  %1 = FAddInst (:number) %0: number, 2: number
+// CHECK-NEXT:  %0 = LoadParamInst (:uint31) %n: uint31
+// CHECK-NEXT:  %1 = FAddInst (:number) %0: uint31, 2: uint31
 // CHECK-NEXT:       ReturnInst %1: number
 // CHECK-NEXT:function_end
 
-// CHECK:function tup(n: number): number [allCallsitesKnownInStrictMode,typed]
+// CHECK:function tup(n: uint31): number [allCallsitesKnownInStrictMode,typed]
 // CHECK-NEXT:%BB0:
-// CHECK-NEXT:  %0 = LoadParamInst (:number) %n: number
-// CHECK-NEXT:  %1 = FAddInst (:number) %0: number, 2: number
+// CHECK-NEXT:  %0 = LoadParamInst (:uint31) %n: uint31
+// CHECK-NEXT:  %1 = FAddInst (:number) %0: uint31, 2: uint31
 // CHECK-NEXT:       ReturnInst %1: number
 // CHECK-NEXT:function_end
 
 // CHECK:scope %VS0 [sink: function((exactObject(x: number)) => number), ?P.prototype: classInstance()]
 
-// CHECK:function cls(n: number): number [allCallsitesKnownInStrictMode,typed]
+// CHECK:function cls(n: uint31): number [allCallsitesKnownInStrictMode,typed]
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
-// CHECK-NEXT:  %1 = LoadParamInst (:number) %n: number
+// CHECK-NEXT:  %1 = LoadParamInst (:uint31) %n: uint31
 // CHECK-NEXT:  %2 = LoadFrameInst (:classInstance()) %0: environment, [%VS0.?P.prototype]: classInstance()
-// CHECK-NEXT:  %3 = FAddInst (:number) %1: number, 2: number
+// CHECK-NEXT:  %3 = FAddInst (:number) %1: uint31, 2: uint31
 // CHECK-NEXT:       ReturnInst %3: number
 // CHECK-NEXT:function_end
 
-// CHECK:function escapes(n: number): number [allCallsitesKnownInStrictMode,typed]
+// CHECK:function escapes(n: uint31): number [allCallsitesKnownInStrictMode,typed]
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
-// CHECK-NEXT:  %1 = LoadParamInst (:number) %n: number
-// CHECK-NEXT:  %2 = AllocTypedObjectInst (:object) empty: any, "x": string, %1: number
+// CHECK-NEXT:  %1 = LoadParamInst (:uint31) %n: uint31
+// CHECK-NEXT:  %2 = AllocTypedObjectInst (:object) empty: any, "x": string, %1: uint31
 // CHECK-NEXT:  %3 = UnionNarrowTrustedInst (:exactObject(x: number)) %2: object
 // CHECK-NEXT:  %4 = LoadFrameInst (:function((exactObject(x: number)) => number)) %0: environment, [%VS0.sink]: function((exactObject(x: number)) => number)
-// CHECK-NEXT:  %5 = CallInst [njsf] (:number) %4: function((exactObject(x: number)) => number), %sink(): functionCode((exactObject(x: number)) => number), true: boolean, empty: any, undefined: undefined, 0: number, %3: exactObject(x: number)
-// CHECK-NEXT:  %6 = PrLoadInst (:number) %3: exactObject(x: number), 0: number, "x": string
+// CHECK-NEXT:  %5 = CallInst [njsf] (:number) %4: function((exactObject(x: number)) => number), %sink(): functionCode((exactObject(x: number)) => number), true: boolean, empty: any, undefined: undefined, 0: uint31, %3: exactObject(x: number)
+// CHECK-NEXT:  %6 = PrLoadInst (:number) %3: exactObject(x: number), 0: uint31, "x": string
 // CHECK-NEXT:  %7 = FAddInst (:number) %5: number, %6: number
 // CHECK-NEXT:       ReturnInst %7: number
 // CHECK-NEXT:function_end
 
-// CHECK:function chain(n: number): number [allCallsitesKnownInStrictMode,typed]
+// CHECK:function chain(n: uint31): number [allCallsitesKnownInStrictMode,typed]
 // CHECK-NEXT:%BB0:
-// CHECK-NEXT:  %0 = LoadParamInst (:number) %n: number
-// CHECK-NEXT:  %1 = FEqualInst (:boolean) %0: number, %0: number
+// CHECK-NEXT:  %0 = LoadParamInst (:uint31) %n: uint31
+// CHECK-NEXT:  %1 = FEqualInst (:boolean) %0: uint31, %0: uint31
 // CHECK-NEXT:       CondBranchInst %1: boolean, %BB1, %BB2
 // CHECK-NEXT:%BB1:
 // CHECK-NEXT:       BranchInst %BB2
 // CHECK-NEXT:%BB2:
-// CHECK-NEXT:  %4 = PhiInst (:number) 100: number, %BB1, 0: number, %BB0
-// CHECK-NEXT:  %5 = FAddInst (:number) 2: number, %4: number
+// CHECK-NEXT:  %4 = PhiInst (:uint31) 100: uint31, %BB1, 0: uint31, %BB0
+// CHECK-NEXT:  %5 = FAddInst (:number) 2: uint31, %4: uint31
 // CHECK-NEXT:       ReturnInst %5: number
 // CHECK-NEXT:function_end
 
-// CHECK:function storeSelf(n: number): number [allCallsitesKnownInStrictMode,typed]
+// CHECK:function storeSelf(n: uint31): number [allCallsitesKnownInStrictMode,typed]
 // CHECK-NEXT:%BB0:
-// CHECK-NEXT:  %0 = AllocTypedObjectInst (:object) empty: any, "x": string, 3: number, "self": string, null: null
+// CHECK-NEXT:  %0 = AllocTypedObjectInst (:object) empty: any, "x": string, 3: uint31, "self": string, null: null
 // CHECK-NEXT:  %1 = UnionNarrowTrustedInst (:exactObject(x: number, self: any)) %0: object
-// CHECK-NEXT:       PrStoreInst %1: exactObject(x: number, self: any), %1: exactObject(x: number, self: any), 1: number, "self": string, false: boolean
-// CHECK-NEXT:  %3 = PrLoadInst (:number) %1: exactObject(x: number, self: any), 0: number, "x": string
+// CHECK-NEXT:       PrStoreInst %1: exactObject(x: number, self: any), %1: exactObject(x: number, self: any), 1: uint31, "self": string, false: boolean
+// CHECK-NEXT:  %3 = PrLoadInst (:number) %1: exactObject(x: number, self: any), 0: uint31, "x": string
 // CHECK-NEXT:       ReturnInst %3: number
 // CHECK-NEXT:function_end
 
-// CHECK:function storeOther(n: number): exactObject(o: exactObject(x: number)) [allCallsitesKnownInStrictMode,typed]
+// CHECK:function storeOther(n: uint31): exactObject(o: exactObject(x: number)) [allCallsitesKnownInStrictMode,typed]
 // CHECK-NEXT:%BB0:
-// CHECK-NEXT:  %0 = AllocTypedObjectInst (:object) empty: any, "x": string, 4: number
+// CHECK-NEXT:  %0 = AllocTypedObjectInst (:object) empty: any, "x": string, 4: uint31
 // CHECK-NEXT:  %1 = UnionNarrowTrustedInst (:exactObject(x: number)) %0: object
 // CHECK-NEXT:  %2 = AllocTypedObjectInst (:object) empty: any, "o": string, %1: exactObject(x: number)
 // CHECK-NEXT:  %3 = UnionNarrowTrustedInst (:exactObject(o: exactObject(x: number))) %2: object
 // CHECK-NEXT:       ReturnInst %3: exactObject(o: exactObject(x: number))
 // CHECK-NEXT:function_end
 
-// CHECK:function storePropSelf(n: number): any [allCallsitesKnownInStrictMode,typed]
+// CHECK:function storePropSelf(n: uint31): any [allCallsitesKnownInStrictMode,typed]
 // CHECK-NEXT:%BB0:
-// CHECK-NEXT:  %0 = AllocTypedObjectInst (:object) empty: any, "x": string, 5: number
+// CHECK-NEXT:  %0 = AllocTypedObjectInst (:object) empty: any, "x": string, 5: uint31
 // CHECK-NEXT:  %1 = UnionNarrowTrustedInst (:exactObject(x: any)) %0: object
 // CHECK-NEXT:       TryStartInst %BB1, %BB3
 // CHECK-NEXT:%BB1:
 // CHECK-NEXT:  %3 = CatchInst (:any)
 // CHECK-NEXT:       BranchInst %BB2
 // CHECK-NEXT:%BB2:
-// CHECK-NEXT:  %5 = PrLoadInst (:any) %1: exactObject(x: any), 0: number, "x": string
+// CHECK-NEXT:  %5 = PrLoadInst (:any) %1: exactObject(x: any), 0: uint31, "x": string
 // CHECK-NEXT:       ReturnInst %5: any
 // CHECK-NEXT:%BB3:
 // CHECK-NEXT:       StorePropertyStrictInst %1: exactObject(x: any), %1: exactObject(x: any), "x": string
 // CHECK-NEXT:       TryEndInst %BB1, %BB2
 // CHECK-NEXT:function_end
 
-// CHECK:function defineOther(n: number, k: string): object [allCallsitesKnownInStrictMode,typed]
+// CHECK:function defineOther(n: uint31, k: string): object [allCallsitesKnownInStrictMode,typed]
 // CHECK-NEXT:%BB0:
-// CHECK-NEXT:  %0 = AllocTypedObjectInst (:object) empty: any, "x": string, 6: number
+// CHECK-NEXT:  %0 = AllocTypedObjectInst (:object) empty: any, "x": string, 6: uint31
 // CHECK-NEXT:  %1 = UnionNarrowTrustedInst (:exactObject(x: number)) %0: object
 // CHECK-NEXT:  %2 = AllocObjectLiteralInst (:object) empty: any
-// CHECK-NEXT:       DefineOwnPropertyInst 1: number, %2: object, "k": string, true: boolean
+// CHECK-NEXT:       DefineOwnPropertyInst 1: uint31, %2: object, "k": string, true: boolean
 // CHECK-NEXT:       DefineOwnPropertyInst %1: exactObject(x: number), %2: object, "x": string, true: boolean
 // CHECK-NEXT:       ReturnInst %2: object
 // CHECK-NEXT:function_end

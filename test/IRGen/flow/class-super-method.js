@@ -91,7 +91,7 @@ class B extends A {
 // CHECK-NEXT:       StoreFrameInst %2: environment, %3: number, [%VS2.x]: any
 // CHECK-NEXT:  %5 = LoadFrameInst (:any) %2: environment, [%VS2.x]: any
 // CHECK-NEXT:  %6 = CheckedTypeCastInst (:number) %5: any, type(number)
-// CHECK-NEXT:       PrStoreInst %6: number, %0: classInstance(A), 0: number, "x": string, true: boolean
+// CHECK-NEXT:       PrStoreInst %6: number, %0: classInstance(A), 0: uint31, "x": string, true: boolean
 // CHECK-NEXT:       ReturnInst undefined: undefined
 // CHECK-NEXT:function_end
 
@@ -102,8 +102,8 @@ class B extends A {
 // CHECK-NEXT:  %0 = LoadParamInst (:classInstance(A)) %<this>: classInstance(A)
 // CHECK-NEXT:  %1 = GetParentScopeInst (:environment) %VS1: any, %parentScope: environment
 // CHECK-NEXT:  %2 = CreateScopeInst (:environment) %VS3: any, %1: environment
-// CHECK-NEXT:  %3 = PrLoadInst (:number) %0: classInstance(A), 0: number, "x": string
-// CHECK-NEXT:  %4 = BinaryMultiplyInst (:any) %3: number, 10: number
+// CHECK-NEXT:  %3 = PrLoadInst (:number) %0: classInstance(A), 0: uint31, "x": string
+// CHECK-NEXT:  %4 = BinaryMultiplyInst (:any) %3: number, 10: uint31
 // CHECK-NEXT:  %5 = CheckedTypeCastInst (:number) %4: any, type(number)
 // CHECK-NEXT:       ReturnInst %5: number
 // CHECK-NEXT:function_end
@@ -134,9 +134,9 @@ class B extends A {
 // CHECK-NEXT:  %1 = GetParentScopeInst (:environment) %VS1: any, %parentScope: environment
 // CHECK-NEXT:  %2 = CreateScopeInst (:environment) %VS5: any, %1: environment
 // CHECK-NEXT:  %3 = LoadFrameInst (:classInstance()) %1: environment, [%VS1.?A.prototype]: classInstance()
-// CHECK-NEXT:  %4 = PrLoadInst (:function((this: classInstance(A)) => number)) %3: classInstance(), 0: number, "f": string
+// CHECK-NEXT:  %4 = PrLoadInst (:function((this: classInstance(A)) => number)) %3: classInstance(), 0: uint31, "f": string
 // CHECK-NEXT:  %5 = CallInst [njsf] (:number) %4: function((this: classInstance(A)) => number), empty: any, false: boolean, empty: any, undefined: undefined, %0: classInstance(B)
-// CHECK-NEXT:  %6 = BinaryAddInst (:any) %5: number, 23: number
+// CHECK-NEXT:  %6 = BinaryAddInst (:any) %5: number, 23: uint31
 // CHECK-NEXT:  %7 = CheckedTypeCastInst (:number) %6: any, type(number)
 // CHECK-NEXT:       ReturnInst %7: number
 // CHECK-NEXT:function_end

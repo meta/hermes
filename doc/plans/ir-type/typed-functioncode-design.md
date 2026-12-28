@@ -388,10 +388,10 @@ Today there is one such pass:
 - **`LowerGeneratorFunction`.** It moves the user's parameters to the outer
   function and gives the inner function `(this, action: uint32, value: any)`
   (`LowerGeneratorFunction.cpp:187-201`). It sets the inner function's type to
-  `functionCode((this: T, action: number, value: any) => any)` at the same time.
-  (`Type::createUint32()` is an alias of `number` today, so `action` is
-  `number`; real `Uint32` precision is a separate change to both the parameter
-  and the signature.) The outer's signature is unchanged; only its IR parameter
+  `functionCode((this: T, action: uint32, value: any) => any)` at the same time.
+  (`Type::createUint32()` was an alias of `number` when this was written; since
+  the integer types are live, `action` is `uint32` in both the parameter and
+  the signature.) The outer's signature is unchanged; only its IR parameter
   list grows to match it.
 
 The inner function has no closures (`CreateGeneratorInst` produces a

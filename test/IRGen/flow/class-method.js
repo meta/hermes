@@ -57,7 +57,7 @@ return new C().method();
 // CHECK-NEXT:  %15 = AllocTypedObjectInst (:object) %14: classInstance()
 // CHECK-NEXT:  %16 = UnionNarrowTrustedInst (:classInstance(C)) %15: object
 // CHECK-NEXT:  %17 = TypedLoadParentInst (:object) %16: classInstance(C)
-// CHECK-NEXT:  %18 = PrLoadInst (:function((this: classInstance(C)) => number)) %17: object, 0: number, "method": string
+// CHECK-NEXT:  %18 = PrLoadInst (:function((this: classInstance(C)) => number)) %17: object, 0: uint31, "method": string
 // CHECK-NEXT:  %19 = CallInst [njsf] (:number) %18: function((this: classInstance(C)) => number), %method(): functionCode((this: classInstance(C)) => number), true: boolean, empty: any, undefined: undefined, %16: classInstance(C)
 // CHECK-NEXT:        ReturnInst %19: number
 // CHECK-NEXT:function_end
@@ -77,5 +77,5 @@ return new C().method();
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS1: any, %parentScope: environment
 // CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS3: any, %0: environment
-// CHECK-NEXT:       ReturnInst 1: number
+// CHECK-NEXT:       ReturnInst 1: uint31
 // CHECK-NEXT:function_end

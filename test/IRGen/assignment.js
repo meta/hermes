@@ -37,8 +37,8 @@ function test_assignment_expr() {
 // CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS1: any, %0: environment
 // CHECK-NEXT:       StoreFrameInst %1: environment, undefined: undefined, [%VS1.y]: any
 // CHECK-NEXT:       StoreFrameInst %1: environment, undefined: undefined, [%VS1.x]: any
-// CHECK-NEXT:       StoreFrameInst %1: environment, 0: number, [%VS1.y]: any
-// CHECK-NEXT:       StoreFrameInst %1: environment, 4: number, [%VS1.y]: any
-// CHECK-NEXT:       StoreFrameInst %1: environment, 4: number, [%VS1.x]: any
+// CHECK-NEXT:       StoreFrameInst %1: environment, 0: uint31, [%VS1.y]: any
+// CHECK-NEXT:       StoreFrameInst %1: environment, 4: uint31, [%VS1.y]: any
+// CHECK-NEXT:       StoreFrameInst %1: environment, 4: uint31, [%VS1.x]: any
 // CHECK-NEXT:       ReturnInst undefined: undefined
 // CHECK-NEXT:function_end

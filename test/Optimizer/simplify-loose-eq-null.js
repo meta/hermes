@@ -82,13 +82,13 @@ function branch(x) {
 // CHECK-NEXT:       ReturnInst %1: boolean
 // CHECK-NEXT:function_end
 
-// CHECK:function branch(x: any): number
+// CHECK:function branch(x: any): uint31
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = LoadParamInst (:any) %x: any
 // CHECK-NEXT:  %1 = TypeOfIsInst (:boolean) %0: any, typeOfIs(Undefined,Null)
 // CHECK-NEXT:       CondBranchInst %1: boolean, %BB1, %BB2
 // CHECK-NEXT:%BB1:
-// CHECK-NEXT:       ReturnInst 1: number
+// CHECK-NEXT:       ReturnInst 1: uint31
 // CHECK-NEXT:%BB2:
-// CHECK-NEXT:       ReturnInst 2: number
+// CHECK-NEXT:       ReturnInst 2: uint31
 // CHECK-NEXT:function_end

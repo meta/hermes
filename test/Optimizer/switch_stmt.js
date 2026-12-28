@@ -40,6 +40,6 @@ function backwards_branch() {
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:       BranchInst %BB1
 // CHECK-NEXT:%BB1:
-// CHECK-NEXT:  %1 = PhiInst (:number) 0: number, %BB0, 3: number, %BB1
-// CHECK-NEXT:       SwitchInst %1: number, %BB1, 0: number, %BB1, 1: number, %BB1, 2: number, %BB1, 3: number, %BB1, 4: number, %BB1, 5: number, %BB1, 6: number, %BB1, 7: number, %BB1, 8: number, %BB1, 9: number, %BB1
+// CHECK-NEXT:  %1 = PhiInst (:uint31) 0: uint31, %BB0, 3: uint31, %BB1
+// CHECK-NEXT:       SwitchInst %1: uint31, %BB1, 0: uint31, %BB1, 1: uint31, %BB1, 2: uint31, %BB1, 3: uint31, %BB1, 4: uint31, %BB1, 5: uint31, %BB1, 6: uint31, %BB1, 7: uint31, %BB1, 8: uint31, %BB1, 9: uint31, %BB1
 // CHECK-NEXT:function_end

@@ -74,7 +74,7 @@ function bar() {
 // CHECK-NEXT:  %0 = CreateArgumentsStrictInst (:object)
 // CHECK-NEXT:  %1 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
 // CHECK-NEXT:  %2 = CreateScopeInst (:environment) %VS1: any, %1: environment
-// CHECK-NEXT:  %3 = LoadPropertyInst (:any) %0: object, 0: number
+// CHECK-NEXT:  %3 = LoadPropertyInst (:any) %0: object, 0: uint31
 // CHECK-NEXT:       StorePropertyStrictInst %3: any, globalObject: object, "dummy": string
 // CHECK-NEXT:       ReturnInst undefined: undefined
 // CHECK-NEXT:function_end
@@ -95,7 +95,7 @@ function bar() {
 // CHECK-NEXT:  %9 = CreateFunctionInst (:untypedFunction) %3: environment, %VS2: any, %arrow1(): functionCode(untyped)
 // CHECK-NEXT:        StoreFrameInst %3: environment, %9: untypedFunction, [%VS2.arrow1]: any
 // CHECK-NEXT:  %11 = LoadFrameInst (:object) %3: environment, [%VS2.?anon_2_arguments]: object
-// CHECK-NEXT:  %12 = LoadPropertyInst (:any) %11: object, 0: number
+// CHECK-NEXT:  %12 = LoadPropertyInst (:any) %11: object, 0: uint31
 // CHECK-NEXT:        StorePropertyStrictInst %12: any, globalObject: object, "dummy": string
 // CHECK-NEXT:  %14 = LoadFrameInst (:any) %3: environment, [%VS2.arrow1]: any
 // CHECK-NEXT:        ReturnInst %14: any
@@ -110,7 +110,7 @@ function bar() {
 // CHECK-NEXT:  %2 = CreateScopeInst (:environment) %VS3: any, %1: environment
 // CHECK-NEXT:  %3 = CreateFunctionInst (:untypedFunction) %2: environment, %VS3: any, %inner(): functionCode(untyped)
 // CHECK-NEXT:       StoreFrameInst %2: environment, %3: untypedFunction, [%VS3.inner]: any
-// CHECK-NEXT:  %5 = LoadPropertyInst (:any) %0: object, 0: number
+// CHECK-NEXT:  %5 = LoadPropertyInst (:any) %0: object, 0: uint31
 // CHECK-NEXT:       StorePropertyStrictInst %5: any, globalObject: object, "dummy": string
 // CHECK-NEXT:  %7 = LoadFrameInst (:any) %2: environment, [%VS3.inner]: any
 // CHECK-NEXT:       ReturnInst %7: any
@@ -124,7 +124,7 @@ function bar() {
 // CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS4: any, %0: environment
 // CHECK-NEXT:       StoreFrameInst %1: environment, undefined: undefined, [%VS4.arrow2]: any
 // CHECK-NEXT:  %3 = LoadFrameInst (:object) %0: environment, [%VS2.?anon_2_arguments]: object
-// CHECK-NEXT:  %4 = LoadPropertyInst (:any) %3: object, 1: number
+// CHECK-NEXT:  %4 = LoadPropertyInst (:any) %3: object, 1: uint31
 // CHECK-NEXT:       StorePropertyStrictInst %4: any, globalObject: object, "dummy": string
 // CHECK-NEXT:  %6 = CreateFunctionInst (:untypedFunction) %1: environment, %VS4: any, %arrow2(): functionCode(untyped)
 // CHECK-NEXT:       StoreFrameInst %1: environment, %6: untypedFunction, [%VS4.arrow2]: any
@@ -146,7 +146,7 @@ function bar() {
 // CHECK-NEXT:       StoreFrameInst %3: environment, %0: object, [%VS5.?anon_2_arguments]: object
 // CHECK-NEXT:       StoreFrameInst %3: environment, undefined: undefined, [%VS5.arrow3]: any
 // CHECK-NEXT:  %9 = LoadFrameInst (:object) %3: environment, [%VS5.?anon_2_arguments]: object
-// CHECK-NEXT:  %10 = LoadPropertyInst (:any) %9: object, 0: number
+// CHECK-NEXT:  %10 = LoadPropertyInst (:any) %9: object, 0: uint31
 // CHECK-NEXT:        StorePropertyStrictInst %10: any, globalObject: object, "dummy": string
 // CHECK-NEXT:  %12 = CreateFunctionInst (:untypedFunction) %3: environment, %VS5: any, %arrow3(): functionCode(untyped)
 // CHECK-NEXT:        StoreFrameInst %3: environment, %12: untypedFunction, [%VS5.arrow3]: any
@@ -162,7 +162,7 @@ function bar() {
 // CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS6: any, %0: environment
 // CHECK-NEXT:  %2 = ResolveScopeInst (:environment) %VS2: any, %VS4: any, %0: environment
 // CHECK-NEXT:  %3 = LoadFrameInst (:object) %2: environment, [%VS2.?anon_2_arguments]: object
-// CHECK-NEXT:  %4 = LoadPropertyInst (:any) %3: object, 2: number
+// CHECK-NEXT:  %4 = LoadPropertyInst (:any) %3: object, 2: uint31
 // CHECK-NEXT:       StorePropertyStrictInst %4: any, globalObject: object, "dummy": string
 // CHECK-NEXT:       ReturnInst undefined: undefined
 // CHECK-NEXT:function_end
@@ -174,7 +174,7 @@ function bar() {
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS5: any, %parentScope: environment
 // CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS7: any, %0: environment
 // CHECK-NEXT:  %2 = LoadFrameInst (:object) %0: environment, [%VS5.?anon_2_arguments]: object
-// CHECK-NEXT:  %3 = LoadPropertyInst (:any) %2: object, 1: number
+// CHECK-NEXT:  %3 = LoadPropertyInst (:any) %2: object, 1: uint31
 // CHECK-NEXT:       StorePropertyStrictInst %3: any, globalObject: object, "dummy": string
 // CHECK-NEXT:       ReturnInst undefined: undefined
 // CHECK-NEXT:function_end

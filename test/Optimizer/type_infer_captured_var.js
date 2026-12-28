@@ -36,7 +36,7 @@
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = CreateScopeInst (:environment) %VS0: any, empty: any
 // CHECK-NEXT:  %1 = CreateFunctionInst (:untypedFunction) %0: environment, %VS0: any, %foo(): functionCode(untyped)
-// CHECK-NEXT:       StoreFrameInst %0: environment, 0: number, [%VS0.res]: number
+// CHECK-NEXT:       StoreFrameInst %0: environment, 0: uint31, [%VS0.res]: number
 // CHECK-NEXT:       ReturnInst %1: untypedFunction
 // CHECK-NEXT:function_end
 
@@ -44,7 +44,7 @@
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
 // CHECK-NEXT:  %1 = LoadFrameInst (:number) %0: environment, [%VS0.res]: number
-// CHECK-NEXT:  %2 = FAddInst (:number) %1: number, 123: number
+// CHECK-NEXT:  %2 = FAddInst (:number) %1: number, 123: uint31
 // CHECK-NEXT:       StoreFrameInst %0: environment, %2: number, [%VS0.res]: number
 // CHECK-NEXT:       ReturnInst undefined: undefined
 // CHECK-NEXT:function_end

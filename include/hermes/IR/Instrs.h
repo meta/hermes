@@ -5986,6 +5986,20 @@ class FUnaryMathInst : public Instruction {
   }
 };
 
+/// \return the type of `dividend % divisor` for two numbers, where
+/// \p dividendTy is the type of the dividend.
+///
+/// The sign of the result is that of the dividend, and `x % 0` is NaN. So the
+/// result is an integer, and not -0, if the dividend is a uint31 or a uint32
+/// and the divisor is a nonzero integer. No type says the latter, so the
+/// divisor has to be a literal. Then the result is at most the dividend, and
+/// less than the absolute value of the divisor.
+///
+/// The type of an FModuloInst rests on that literal, even after the operand has
+/// become another instruction, such as a load of the constant. So an operand of
+/// an FModuloInst may only be replaced by the same value.
+Type getModuloResultType(Type dividendTy, const Value *divisor);
+
 class FBinaryMathInst : public Instruction {
   FBinaryMathInst(const FBinaryMathInst &) = delete;
   void operator=(const FBinaryMathInst &) = delete;
@@ -5997,7 +6011,10 @@ class FBinaryMathInst : public Instruction {
       : Instruction(kind) {
     assert(left->getType().isNumberType() && "invalid input FBinaryMathInst");
     assert(right->getType().isNumberType() && "invalid input FBinaryMathInst");
-    setType(Type::createNumber());
+    setType(
+        kind == ValueKind::FModuloInstKind
+            ? getModuloResultType(left->getType(), right)
+            : Type::createNumber());
     pushOperand(left);
     pushOperand(right);
   }
@@ -6023,6 +6040,7 @@ class FBinaryMathInst : public Instruction {
   static bool hasOutput() {
     return true;
   }
+  /// Not for an FModuloInst (see Instruction::isTyped()).
   static bool isTyped() {
     return true;
   }

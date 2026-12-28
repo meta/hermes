@@ -1042,16 +1042,9 @@ class InstrGen {
     const char *infixRawOp = nullptr;
     // Function call for operator for doubles.
     const char *funcDoubleOp = nullptr;
-    // Function call for operator for int32.
-    const char *funcInt32Op = nullptr;
 
     bool bothDouble = inst.getLeftHandSide()->getType().isNumberType() &&
         inst.getRightHandSide()->getType().isNumberType();
-
-    // NOTE: this used to check whether we know that both operands are numbers
-    // in the int32 range. We no longer track that information, so for now this
-    // is hardcoded to false.
-    const bool bothInt32 = false;
 
     switch (inst.getKind()) {
       case ValueKind::BinaryAddInstKind: // +   (+=)
@@ -1086,9 +1079,7 @@ class InstrGen {
               options_.smallC ? "_sh_ljs_div_rjs" : "_sh_ljs_div_rjs_inline";
         break;
       case ValueKind::BinaryModuloInstKind: // %   (%=)
-        if (bothInt32)
-          funcInt32Op = "_sh_mod_int32";
-        else if (bothDouble)
+        if (bothDouble)
           funcDoubleOp = "_sh_mod_double";
         else
           funcUntypedOp =
@@ -1221,7 +1212,7 @@ class InstrGen {
     }
     if (boolConv)
       os_ << "_sh_ljs_bool(";
-    else if (infixDoubleOp || funcDoubleOp || funcInt32Op)
+    else if (infixDoubleOp || funcDoubleOp)
       os_ << "_sh_ljs_double(";
     if (passByValue) {
       assert(funcUntypedOp);
@@ -1237,14 +1228,6 @@ class InstrGen {
       os_ << ") " << infixDoubleOp << " _sh_ljs_get_double(";
       generateRegister(*inst.getRightHandSide());
       os_ << ")";
-    } else if (funcInt32Op) {
-      assert(bothInt32);
-      os_ << funcInt32Op << "(";
-      os_ << "_sh_ljs_get_double(";
-      generateRegister(*inst.getLeftHandSide());
-      os_ << "), _sh_ljs_get_double(";
-      generateRegister(*inst.getRightHandSide());
-      os_ << "))";
     } else if (funcDoubleOp) {
       assert(bothDouble);
       os_ << funcDoubleOp << "(";
@@ -1269,7 +1252,7 @@ class InstrGen {
     }
     if (boolConv)
       os_ << ")";
-    else if (infixDoubleOp || funcDoubleOp || funcInt32Op)
+    else if (infixDoubleOp || funcDoubleOp)
       os_ << ")";
     os_ << ";\n";
   }
@@ -2482,7 +2465,14 @@ class InstrGen {
     hermes_fatal("invalid type for checking");
   }
 
+  /// Emit a check that the value in \p srcReg has type \p resultType and not
+  /// \p badTypes, and move it to \p dstReg.
+  /// The number part of either type, if there is one, must be all of number
+  /// (see TypeContext::widenToNumber()). There is one test for all numbers, so
+  /// integer types would only add redundant tests, and could change the choice
+  /// between good and bad types below.
   /// \param badTypes the types which cause an exception if they are the input.
+  /// \param errorExpr the C expression that throws the exception.
   void _typeCastHelper(
       Type resultType,
       Type badTypes,
@@ -2532,8 +2522,10 @@ class InstrGen {
     }
   }
   void generateCheckedTypeCastInst(CheckedTypeCastInst &inst) {
-    const Type resultType = inst.getType();
-    const Type inputType = inst.getCheckedValue()->getType();
+    // There is one runtime check for all numbers (see _typeCastHelper).
+    const Type resultType = typeCtx_.widenToNumber(inst.getType());
+    const Type inputType =
+        typeCtx_.widenToNumber(inst.getCheckedValue()->getType());
 
     assert(
         ra_.isAllocated(inst.getCheckedValue()) &&
@@ -2575,7 +2567,7 @@ class InstrGen {
         "invalidTypes set can only contain Empty or Uninit");
 
     _typeCastHelper(
-        inst.getType(),
+        typeCtx_.widenToNumber(inst.getType()),
         badTypes,
         ra_.getRegister(&inst),
         ra_.getRegister(inst.getCheckedValue()),

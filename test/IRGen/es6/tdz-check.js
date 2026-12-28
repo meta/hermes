@@ -121,7 +121,7 @@ function check4() {
 // CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS4: any, %0: environment
 // CHECK-NEXT:       StoreFrameInst %1: environment, empty: empty, [%VS4.x]: any|empty
 // CHECK-NEXT:  %3 = ThrowIfInst (:undefined) empty: empty, type(empty)
-// CHECK-NEXT:       StoreFrameInst %1: environment, 10: number, [%VS4.x]: any|empty
+// CHECK-NEXT:       StoreFrameInst %1: environment, 10: uint31, [%VS4.x]: any|empty
 // CHECK-NEXT:       StoreFrameInst %1: environment, undefined: undefined, [%VS4.x]: any|empty
 // CHECK-NEXT:  %6 = LoadFrameInst (:any|empty) %1: environment, [%VS4.x]: any|empty
 // CHECK-NEXT:  %7 = UnionNarrowTrustedInst (:any) %6: any|empty
@@ -136,6 +136,6 @@ function check4() {
 // CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS5: any, %0: environment
 // CHECK-NEXT:  %2 = LoadFrameInst (:any|empty) %0: environment, [%VS3.x]: any|empty
 // CHECK-NEXT:  %3 = ThrowIfInst (:any) %2: any|empty, type(empty)
-// CHECK-NEXT:  %4 = BinaryAddInst (:any) %3: any, 1: number
+// CHECK-NEXT:  %4 = BinaryAddInst (:any) %3: any, 1: uint31
 // CHECK-NEXT:       ReturnInst %4: any
 // CHECK-NEXT:function_end

@@ -77,7 +77,7 @@ let d: string = box.identity("hello");
 // CHECK-NEXT:  %22 = LoadFrameInst (:any) %1: environment, [%VS1.Box]: any
 // CHECK-NEXT:  %23 = CheckedTypeCastInst (:classConstructor(Box)) %22: any, type(classConstructor(Box))
 // CHECK-NEXT:  %24 = LoadFrameInst (:classInstance()) %1: environment, [%VS1.?Box.prototype]: classInstance()
-// CHECK-NEXT:  %25 = AllocTypedObjectInst (:object) %24: classInstance(), "value": string, 0: number
+// CHECK-NEXT:  %25 = AllocTypedObjectInst (:object) %24: classInstance(), "value": string, 0: uint31
 // CHECK-NEXT:  %26 = UnionNarrowTrustedInst (:classInstance(Box)) %25: object
 // CHECK-NEXT:  %27 = CallInst (:any) %23: classConstructor(Box), %Box(): functionCode((this: classInstance(Box)) => undefined), true: boolean, empty: any, %23: classConstructor(Box), %26: classInstance(Box)
 // CHECK-NEXT:        StoreFrameInst %1: environment, %26: classInstance(Box), [%VS1.box]: any
@@ -85,7 +85,7 @@ let d: string = box.identity("hello");
 // CHECK-NEXT:  %30 = CheckedTypeCastInst (:classInstance(Box)) %29: any, type(classInstance(Box))
 // CHECK-NEXT:  %31 = LoadFrameInst (:empty|object) %1: environment, [%VS1.identity]: empty|object
 // CHECK-NEXT:  %32 = ThrowIfInst (:object) %31: empty|object, type(empty)
-// CHECK-NEXT:  %33 = CallInst [njsf] (:number) %32: object, %identity(): functionCode((this: classInstance(Box), number) => number), true: boolean, empty: any, undefined: undefined, %30: classInstance(Box), 42: number
+// CHECK-NEXT:  %33 = CallInst [njsf] (:number) %32: object, %identity(): functionCode((this: classInstance(Box), number) => number), true: boolean, empty: any, undefined: undefined, %30: classInstance(Box), 42: uint31
 // CHECK-NEXT:        StoreFrameInst %1: environment, %33: number, [%VS1.a]: any
 // CHECK-NEXT:  %35 = LoadFrameInst (:any) %1: environment, [%VS1.box]: any
 // CHECK-NEXT:  %36 = CheckedTypeCastInst (:classInstance(Box)) %35: any, type(classInstance(Box))
@@ -97,7 +97,7 @@ let d: string = box.identity("hello");
 // CHECK-NEXT:  %42 = CheckedTypeCastInst (:classInstance(Box)) %41: any, type(classInstance(Box))
 // CHECK-NEXT:  %43 = LoadFrameInst (:empty|object) %1: environment, [%VS1.identity]: empty|object
 // CHECK-NEXT:  %44 = ThrowIfInst (:object) %43: empty|object, type(empty)
-// CHECK-NEXT:  %45 = CallInst [njsf] (:number) %44: object, %identity(): functionCode((this: classInstance(Box), number) => number), true: boolean, empty: any, undefined: undefined, %42: classInstance(Box), 42: number
+// CHECK-NEXT:  %45 = CallInst [njsf] (:number) %44: object, %identity(): functionCode((this: classInstance(Box), number) => number), true: boolean, empty: any, undefined: undefined, %42: classInstance(Box), 42: uint31
 // CHECK-NEXT:        StoreFrameInst %1: environment, %45: number, [%VS1.c]: any
 // CHECK-NEXT:  %47 = LoadFrameInst (:any) %1: environment, [%VS1.box]: any
 // CHECK-NEXT:  %48 = CheckedTypeCastInst (:classInstance(Box)) %47: any, type(classInstance(Box))
@@ -115,7 +115,7 @@ let d: string = box.identity("hello");
 // CHECK-NEXT:  %0 = LoadParamInst (:classInstance(Box)) %<this>: classInstance(Box)
 // CHECK-NEXT:  %1 = GetParentScopeInst (:environment) %VS1: any, %parentScope: environment
 // CHECK-NEXT:  %2 = CreateScopeInst (:environment) %VS2: any, %1: environment
-// CHECK-NEXT:       PrStoreInst 0: number, %0: classInstance(Box), 0: number, "value": string, true: boolean
+// CHECK-NEXT:       PrStoreInst 0: uint31, %0: classInstance(Box), 0: uint31, "value": string, true: boolean
 // CHECK-NEXT:       ReturnInst undefined: undefined
 // CHECK-NEXT:function_end
 

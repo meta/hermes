@@ -70,7 +70,7 @@ D.prototype.own.call(new D());
 // CHECK-NEXT:        StoreFrameInst %1: environment, %15: classConstructor(D), [%VS1.D]: any
 // CHECK-NEXT:  %17 = LoadFrameInst (:classInstance()) %1: environment, [%VS1.?C.prototype]: classInstance()
 // CHECK-NEXT:  %18 = UnionNarrowTrustedInst (:object) %17: classInstance()
-// CHECK-NEXT:  %19 = PrLoadInst (:function((this: classInstance(C)) => number)) %18: object, 0: number, "method": string
+// CHECK-NEXT:  %19 = PrLoadInst (:function((this: classInstance(C)) => number)) %18: object, 0: uint31, "method": string
 // CHECK-NEXT:  %20 = CreateFunctionInst (:function((this: classInstance(D)) => number)) %1: environment, %VS1: any, %own(): functionCode((this: classInstance(D)) => number)
 // CHECK-NEXT:  %21 = AllocTypedNonEnumObjectInst (:object) %18: object, "method": string, %19: function((this: classInstance(C)) => number), "own": string, %20: function((this: classInstance(D)) => number)
 // CHECK-NEXT:  %22 = UnionNarrowTrustedInst (:classInstance()) %21: object
@@ -79,7 +79,7 @@ D.prototype.own.call(new D());
 // CHECK-NEXT:  %25 = LoadFrameInst (:any) %1: environment, [%VS1.C]: any
 // CHECK-NEXT:  %26 = CheckedTypeCastInst (:classConstructor(C)) %25: any, type(classConstructor(C))
 // CHECK-NEXT:  %27 = LoadPropertyInst (:classInstance()) %26: classConstructor(C), "prototype": string
-// CHECK-NEXT:  %28 = PrLoadInst (:uninit|function((this: classInstance(C)) => number)) %27: classInstance(), 0: number, "method": string
+// CHECK-NEXT:  %28 = PrLoadInst (:uninit|function((this: classInstance(C)) => number)) %27: classInstance(), 0: uint31, "method": string
 // CHECK-NEXT:  %29 = ThrowIfInst (:function((this: classInstance(C)) => number)) %28: uninit|function((this: classInstance(C)) => number), type(uninit)
 // CHECK-NEXT:  %30 = LoadFrameInst (:any) %1: environment, [%VS1.C]: any
 // CHECK-NEXT:  %31 = CheckedTypeCastInst (:classConstructor(C)) %30: any, type(classConstructor(C))
@@ -91,7 +91,7 @@ D.prototype.own.call(new D());
 // CHECK-NEXT:  %37 = LoadFrameInst (:any) %1: environment, [%VS1.D]: any
 // CHECK-NEXT:  %38 = CheckedTypeCastInst (:classConstructor(D)) %37: any, type(classConstructor(D))
 // CHECK-NEXT:  %39 = LoadPropertyInst (:classInstance()) %38: classConstructor(D), "prototype": string
-// CHECK-NEXT:  %40 = PrLoadInst (:uninit|function((this: classInstance(C)) => number)) %39: classInstance(), 0: number, "method": string
+// CHECK-NEXT:  %40 = PrLoadInst (:uninit|function((this: classInstance(C)) => number)) %39: classInstance(), 0: uint31, "method": string
 // CHECK-NEXT:  %41 = ThrowIfInst (:function((this: classInstance(C)) => number)) %40: uninit|function((this: classInstance(C)) => number), type(uninit)
 // CHECK-NEXT:  %42 = LoadFrameInst (:any) %1: environment, [%VS1.D]: any
 // CHECK-NEXT:  %43 = CheckedTypeCastInst (:classConstructor(D)) %42: any, type(classConstructor(D))
@@ -104,7 +104,7 @@ D.prototype.own.call(new D());
 // CHECK-NEXT:  %50 = LoadFrameInst (:any) %1: environment, [%VS1.D]: any
 // CHECK-NEXT:  %51 = CheckedTypeCastInst (:classConstructor(D)) %50: any, type(classConstructor(D))
 // CHECK-NEXT:  %52 = LoadPropertyInst (:classInstance()) %51: classConstructor(D), "prototype": string
-// CHECK-NEXT:  %53 = PrLoadInst (:uninit|function((this: classInstance(D)) => number)) %52: classInstance(), 1: number, "own": string
+// CHECK-NEXT:  %53 = PrLoadInst (:uninit|function((this: classInstance(D)) => number)) %52: classInstance(), 1: uint31, "own": string
 // CHECK-NEXT:  %54 = ThrowIfInst (:function((this: classInstance(D)) => number)) %53: uninit|function((this: classInstance(D)) => number), type(uninit)
 // CHECK-NEXT:  %55 = LoadFrameInst (:any) %1: environment, [%VS1.D]: any
 // CHECK-NEXT:  %56 = CheckedTypeCastInst (:classConstructor(D)) %55: any, type(classConstructor(D))
@@ -132,7 +132,7 @@ D.prototype.own.call(new D());
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS1: any, %parentScope: environment
 // CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS3: any, %0: environment
-// CHECK-NEXT:       ReturnInst 1: number
+// CHECK-NEXT:       ReturnInst 1: uint31
 // CHECK-NEXT:function_end
 
 // CHECK:scope %VS4 []
@@ -150,5 +150,5 @@ D.prototype.own.call(new D());
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS1: any, %parentScope: environment
 // CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS5: any, %0: environment
-// CHECK-NEXT:       ReturnInst 2: number
+// CHECK-NEXT:       ReturnInst 2: uint31
 // CHECK-NEXT:function_end

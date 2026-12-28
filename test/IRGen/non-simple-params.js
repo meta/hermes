@@ -80,7 +80,7 @@ function baz({a, b}) {
 // CHECK-NEXT:%BB1:
 // CHECK-NEXT:       BranchInst %BB2
 // CHECK-NEXT:%BB2:
-// CHECK-NEXT:  %8 = PhiInst (:any) %4: any, %BB0, 10: number, %BB1
+// CHECK-NEXT:  %8 = PhiInst (:any) %4: any, %BB0, 10: uint31, %BB1
 // CHECK-NEXT:       StoreFrameInst %1: environment, %8: any, [%VS2.a]: any
 // CHECK-NEXT:  %10 = LoadParamInst (:any) %b: any
 // CHECK-NEXT:  %11 = BinaryStrictlyNotEqualInst (:any) %10: any, undefined: undefined

@@ -53,14 +53,14 @@ function foo(x) {
 // CHECK-NEXT:  {r1}      %4 = LoadFrameInst (:any) {r1} %1: environment, [%VS1.x]: any
 // CHECK-NEXT:  {r0}      %5 = CondBranchInst {r1} %4: any, %BB1, %BB2
 // CHECK-NEXT:%BB1:
-// CHECK-NEXT:  {r1}      %6 = LIRLoadConstInst (:number) 10: number
+// CHECK-NEXT:  {r1}      %6 = LIRLoadConstInst (:uint31) 10: uint31
 // CHECK-NEXT:  {r2}      %7 = LIRGetGlobalObjectInst (:object)
-// CHECK-NEXT:  {r0}      %8 = StorePropertyLooseInst {r1} %6: number, {r2} %7: object, "a": string
+// CHECK-NEXT:  {r0}      %8 = StorePropertyLooseInst {r1} %6: uint31, {r2} %7: object, "a": string
 // CHECK-NEXT:  {r0}      %9 = BranchInst %BB3
 // CHECK-NEXT:%BB2:
-// CHECK-NEXT:  {r1}     %10 = LIRLoadConstInst (:number) 10: number
+// CHECK-NEXT:  {r1}     %10 = LIRLoadConstInst (:uint31) 10: uint31
 // CHECK-NEXT:  {r2}     %11 = LIRGetGlobalObjectInst (:object)
-// CHECK-NEXT:  {r0}     %12 = StorePropertyLooseInst {r1} %10: number, {r2} %11: object, "b": string
+// CHECK-NEXT:  {r0}     %12 = StorePropertyLooseInst {r1} %10: uint31, {r2} %11: object, "b": string
 // CHECK-NEXT:  {r0}     %13 = BranchInst %BB3
 // CHECK-NEXT:%BB3:
 // CHECK-NEXT:  {r1}     %14 = LIRLoadConstInst (:undefined) undefined: undefined
@@ -81,15 +81,15 @@ function foo(x) {
 
 // CHKOPT:function foo(x: any): undefined
 // CHKOPT-NEXT:%BB0:
-// CHKOPT-NEXT:  {n0}      %0 = LIRLoadConstInst (:number) 10: number
+// CHKOPT-NEXT:  {n0}      %0 = LIRLoadConstInst (:uint31) 10: uint31
 // CHKOPT-NEXT:  {r0}      %1 = LIRGetGlobalObjectInst (:object)
 // CHKOPT-NEXT:  {r1}      %2 = LoadParamInst (:any) %x: any
 // CHKOPT-NEXT:                 CondBranchInst {r1} %2: any, %BB1, %BB2
 // CHKOPT-NEXT:%BB1:
-// CHKOPT-NEXT:                 StorePropertyLooseInst {n0} %0: number, {r0} %1: object, "a": string
+// CHKOPT-NEXT:                 StorePropertyLooseInst {n0} %0: uint31, {r0} %1: object, "a": string
 // CHKOPT-NEXT:                 BranchInst %BB3
 // CHKOPT-NEXT:%BB2:
-// CHKOPT-NEXT:                 StorePropertyLooseInst {n0} %0: number, {r0} %1: object, "b": string
+// CHKOPT-NEXT:                 StorePropertyLooseInst {n0} %0: uint31, {r0} %1: object, "b": string
 // CHKOPT-NEXT:                 BranchInst %BB3
 // CHKOPT-NEXT:%BB3:
 // CHKOPT-NEXT:  {np0}     %8 = LIRLoadConstInst (:undefined) undefined: undefined

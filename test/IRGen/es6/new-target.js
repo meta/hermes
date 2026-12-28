@@ -114,10 +114,10 @@ function func4() {
 // CHECK-NEXT:  %14 = CreateFunctionInst (:untypedFunction) %3: environment, %VS3: any, %innerArrow1(): functionCode(untyped)
 // CHECK-NEXT:        StoreFrameInst %3: environment, %14: untypedFunction, [%VS3.innerArrow1]: any
 // CHECK-NEXT:  %16 = LoadFrameInst (:any) %3: environment, [%VS3.innerFunction]: any
-// CHECK-NEXT:  %17 = AllocArrayInst (:object) 2: number
-// CHECK-NEXT:        DefineOwnInDenseArrayInst %16: any, %17: object, 0: number
+// CHECK-NEXT:  %17 = AllocArrayInst (:object) 2: uint31
+// CHECK-NEXT:        DefineOwnInDenseArrayInst %16: any, %17: object, 0: uint31
 // CHECK-NEXT:  %19 = LoadFrameInst (:any) %3: environment, [%VS3.innerArrow1]: any
-// CHECK-NEXT:        DefineOwnInDenseArrayInst %19: any, %17: object, 1: number
+// CHECK-NEXT:        DefineOwnInDenseArrayInst %19: any, %17: object, 1: uint31
 // CHECK-NEXT:        ReturnInst %17: object
 // CHECK-NEXT:function_end
 

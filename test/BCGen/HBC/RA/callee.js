@@ -65,10 +65,10 @@ function foo(x) {
 // CHECK-NEXT:  {r0}      %3 = StoreFrameInst {r2} %1: environment, {r1} %2: any, [%VS1.x]: any
 // CHECK-NEXT:  {r2}      %4 = LoadFrameInst (:any) {r2} %1: environment, [%VS1.x]: any
 // CHECK-NEXT:  {r1}      %5 = LoadPropertyInst (:any) {r2} %4: any, "sink": string
-// CHECK-NEXT:  {r3}      %6 = LIRLoadConstInst (:number) 1: number
-// CHECK-NEXT:  {r4}      %7 = LIRLoadConstInst (:number) 2: number
-// CHECK-NEXT:  {r5}      %8 = LIRLoadConstInst (:number) 3: number
-// CHECK-NEXT:  {r0}      %9 = HBCCallNInst (:any) {r1} %5: any, empty: any, false: boolean, empty: any, undefined: undefined, {r2} %4: any, {r3} %6: number, {r4} %7: number, {r5} %8: number
+// CHECK-NEXT:  {r3}      %6 = LIRLoadConstInst (:uint31) 1: uint31
+// CHECK-NEXT:  {r4}      %7 = LIRLoadConstInst (:uint31) 2: uint31
+// CHECK-NEXT:  {r5}      %8 = LIRLoadConstInst (:uint31) 3: uint31
+// CHECK-NEXT:  {r0}      %9 = HBCCallNInst (:any) {r1} %5: any, empty: any, false: boolean, empty: any, undefined: undefined, {r2} %4: any, {r3} %6: uint31, {r4} %7: uint31, {r5} %8: uint31
 // CHECK-NEXT:  {r1}     %10 = LIRLoadConstInst (:undefined) undefined: undefined
 // CHECK-NEXT:  {r0}     %11 = ReturnInst {r1} %10: undefined
 // CHECK-NEXT:function_end

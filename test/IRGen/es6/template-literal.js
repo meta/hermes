@@ -53,7 +53,7 @@ function f5(x) {
 // CHKIR-NEXT:%BB0:
 // CHKIR-NEXT:  %0 = TryLoadGlobalPropertyInst (:any) globalObject: object, "HermesInternal": string
 // CHKIR-NEXT:  %1 = LoadPropertyInst (:any) %0: any, "concat": string
-// CHKIR-NEXT:  %2 = CallInst (:any) %1: any, empty: any, false: boolean, empty: any, undefined: undefined, "hello": string, 2: number, "world": string
+// CHKIR-NEXT:  %2 = CallInst (:any) %1: any, empty: any, false: boolean, empty: any, undefined: undefined, "hello": string, 2: uint31, "world": string
 // CHKIR-NEXT:       ReturnInst %2: any
 // CHKIR-NEXT:function_end
 
@@ -71,7 +71,7 @@ function f5(x) {
 // CHKIR-NEXT:%BB0:
 // CHKIR-NEXT:  %0 = TryLoadGlobalPropertyInst (:any) globalObject: object, "HermesInternal": string
 // CHKIR-NEXT:  %1 = LoadPropertyInst (:any) %0: any, "concat": string
-// CHKIR-NEXT:  %2 = CallInst (:any) %1: any, empty: any, false: boolean, empty: any, undefined: undefined, "": string, 666: number
+// CHKIR-NEXT:  %2 = CallInst (:any) %1: any, empty: any, false: boolean, empty: any, undefined: undefined, "": string, 666: uint31
 // CHKIR-NEXT:       ReturnInst %2: any
 // CHKIR-NEXT:function_end
 

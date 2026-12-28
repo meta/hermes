@@ -77,8 +77,8 @@ var [a, [b = 1, c] = [,2]] = x;
 // CHECK-NEXT:%BB13:
 // CHECK-NEXT:        BranchInst %BB11
 // CHECK-NEXT:%BB14:
-// CHECK-NEXT:  %48 = AllocArrayInst (:object) 2: number
-// CHECK-NEXT:        DefineOwnInDenseArrayInst 2: number, %48: object, 1: number
+// CHECK-NEXT:  %48 = AllocArrayInst (:object) 2: uint31
+// CHECK-NEXT:        DefineOwnInDenseArrayInst 2: uint31, %48: object, 1: uint31
 // CHECK-NEXT:        StoreStackInst %48: object, %12: any
 // CHECK-NEXT:        TryEndInst %BB12, %BB15
 // CHECK-NEXT:%BB15:
@@ -135,7 +135,7 @@ var [a, [b = 1, c] = [,2]] = x;
 // CHECK-NEXT:%BB27:
 // CHECK-NEXT:        BranchInst %BB25
 // CHECK-NEXT:%BB28:
-// CHECK-NEXT:        StoreStackInst 1: number, %67: any
+// CHECK-NEXT:        StoreStackInst 1: uint31, %67: any
 // CHECK-NEXT:        TryEndInst %BB26, %BB29
 // CHECK-NEXT:%BB29:
 // CHECK-NEXT:        BranchInst %BB27

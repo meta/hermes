@@ -9,6 +9,7 @@
 
 #include "hermes/IR/IR.h"
 
+#include "llvh/ADT/STLExtras.h"
 #include "llvh/Support/raw_ostream.h"
 
 #include "gtest/gtest.h"
@@ -17,8 +18,8 @@ namespace hermes {
 
 /// Test fixture for TypeContext unit tests. Provides an asType()
 /// helper that constructs a Type from a raw well-known ID. This is
-/// needed for tests of refined kinds (UInt31, Int32, Uint32, Bits32)
-/// that have no public Type::createXxx() factory in Phase 1. The
+/// needed for tests of Bits32, which has no public Type::createXxx()
+/// factory, and for tests that go through the IDs. The
 /// fixture is declared friend of Type in IR.h, so the call to the
 /// private Type(uint32_t) constructor is legal here.
 class TypeContextTest : public ::testing::Test {
@@ -2759,9 +2760,8 @@ TypeAlgebraTotalityTest::TypeAlgebraTotalityTest() {
   Type num = Type::createNumber();
   Type str = Type::createString();
   Type null = Type::createNull();
-  // Type::createInt32() and Type::createUint32() return Number.
-  Type int32 = asType(kInt32Id);
-  Type uint32 = asType(kUint32Id);
+  Type int32 = Type::createInt32();
+  Type uint32 = Type::createUint32();
   Identifier x = strTab_.getIdentifier("x");
   Identifier y = strTab_.getIdentifier("y");
   Identifier next = strTab_.getIdentifier("next");
@@ -3147,6 +3147,70 @@ TEST_F(TypeAlgebraTotalityTest, PrintingTerminates) {
       }
     }
   }
+}
+
+/// The types that contain only numbers are number, the three integer types and
+/// int32|uint32.
+TEST_F(TypeContextTest, IsNumberType) {
+  TypeContext ctx;
+
+  const Type int32OrUint32 =
+      ctx.unionTy(Type::createInt32(), Type::createUint32());
+  // Fails if the union is not interned under its well-known ID.
+  EXPECT_EQ(int32OrUint32, asType(kInt32OrUint32Id));
+
+  const Type numberTypes[] = {
+      Type::createNumber(),
+      Type::createInt32(),
+      Type::createUint32(),
+      Type::createUInt31(),
+      int32OrUint32};
+  for (Type t : numberTypes)
+    EXPECT_TRUE(t.isNumberType()) << "type#" << t.getRawId();
+
+  for (uint32_t id = 0; id < kFirstDynamicId; ++id) {
+    if (llvh::is_contained(numberTypes, asType(id)))
+      continue;
+    EXPECT_FALSE(asType(id).isNumberType()) << "type#" << id;
+  }
+
+  EXPECT_FALSE(
+      ctx.unionTy(Type::createUndefined(), Type::createInt32()).isNumberType());
+  EXPECT_FALSE(ctx.unionTy(Type::createUndefined(), Type::createNumber())
+                   .isNumberType());
+  EXPECT_FALSE(
+      ctx.unionTy(Type::createBigInt(), Type::createUInt31()).isNumberType());
+}
+
+TEST_F(TypeContextTest, WidenToNumber) {
+  TypeContext ctx;
+  const Type number = Type::createNumber();
+  const Type undefined = Type::createUndefined();
+
+  EXPECT_EQ(ctx.widenToNumber(number), number);
+  EXPECT_EQ(ctx.widenToNumber(Type::createInt32()), number);
+  EXPECT_EQ(ctx.widenToNumber(Type::createUint32()), number);
+  EXPECT_EQ(ctx.widenToNumber(Type::createUInt31()), number);
+  const Type int32OrUint32 =
+      ctx.unionTy(Type::createInt32(), Type::createUint32());
+  EXPECT_EQ(ctx.widenToNumber(int32OrUint32), number);
+
+  // The rest of a union stays.
+  EXPECT_EQ(
+      ctx.widenToNumber(ctx.unionTy(undefined, Type::createUInt31())),
+      ctx.unionTy(undefined, number));
+  EXPECT_EQ(
+      ctx.widenToNumber(ctx.unionTy(Type::createBigInt(), int32OrUint32)),
+      Type::createNumeric());
+
+  // A type without numbers, and one with all of them, stays.
+  for (Type t :
+       {Type::createNoType(),
+        undefined,
+        Type::createString(),
+        Type::createObjectOrUndef(),
+        Type::createAnyType()})
+    EXPECT_EQ(ctx.widenToNumber(t), t) << "type#" << t.getRawId();
 }
 
 } // anonymous namespace

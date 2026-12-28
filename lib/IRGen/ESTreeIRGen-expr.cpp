@@ -3172,11 +3172,13 @@ Value *ESTreeIRGen::genUpdateExpr(ESTree::UpdateExpressionNode *updateExpr) {
 
   // Create the inc or dec.
   Value *result = Builder.createUnaryOperatorInst(original, opKind);
-  // Number and BigInt types are preserved, otherwise the result is numeric.
+  // The result is a number for a number and a BigInt for a BigInt, otherwise it
+  // is numeric. If the operand is an integer, the result need not be one.
+  const Type originalTy = original->getType();
   result->setType(
-      original->getType().isNumberType() || original->getType().isBigIntType()
-          ? original->getType()
-          : Type::createNumeric());
+      originalTy.isNumberType()       ? Type::createNumber()
+          : originalTy.isBigIntType() ? Type::createBigInt()
+                                      : Type::createNumeric());
 
   result = enforceExprType(result, updateExpr);
 

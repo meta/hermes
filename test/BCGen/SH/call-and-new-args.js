@@ -40,15 +40,15 @@ function test_builtin(a) {
 
 // CHECK:function test_call(bar: any): any
 // CHECK-NEXT:%BB0:
-// CHECK-NEXT:  {stack[0]}  %0 = LIRLoadConstInst (:number) 13: number
-// CHECK-NEXT:  {stack[1]}  %1 = LIRLoadConstInst (:number) 12: number
-// CHECK-NEXT:  {stack[2]}  %2 = LIRLoadConstInst (:number) 11: number
-// CHECK-NEXT:  {stack[3]}  %3 = LIRLoadConstInst (:number) 10: number
+// CHECK-NEXT:  {stack[0]}  %0 = LIRLoadConstInst (:uint31) 13: uint31
+// CHECK-NEXT:  {stack[1]}  %1 = LIRLoadConstInst (:uint31) 12: uint31
+// CHECK-NEXT:  {stack[2]}  %2 = LIRLoadConstInst (:uint31) 11: uint31
+// CHECK-NEXT:  {stack[3]}  %3 = LIRLoadConstInst (:uint31) 10: uint31
 // CHECK-NEXT:  {np0}     %4 = LIRLoadConstInst (:undefined) undefined: undefined
 // CHECK-NEXT:  {stack[5]}  %5 = LoadParamInst (:any) %bar: any
 // CHECK-NEXT:  {stack[6]}  %6 = LIRLoadConstInst (:undefined) undefined: undefined
 // CHECK-NEXT:  {stack[4]}  %7 = LIRLoadConstInst (:undefined) undefined: undefined
-// CHECK-NEXT:  {loc0}    %8 = CallInst (:any) {stack[5]} %5: any, empty: any, false: boolean, empty: any, {np0} %4: undefined, {stack[4]} %7: undefined, {stack[3]} %3: number, {stack[2]} %2: number, {stack[1]} %1: number, {stack[0]} %0: number
+// CHECK-NEXT:  {loc0}    %8 = CallInst (:any) {stack[5]} %5: any, empty: any, false: boolean, empty: any, {np0} %4: undefined, {stack[4]} %7: undefined, {stack[3]} %3: uint31, {stack[2]} %2: uint31, {stack[1]} %1: uint31, {stack[0]} %0: uint31
 // CHECK-NEXT:                 ReturnInst {loc0} %8: any
 // CHECK-NEXT:function_end
 
@@ -56,25 +56,25 @@ function test_builtin(a) {
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  {loc0}    %0 = LoadParamInst (:any) %bar: any
 // CHECK-NEXT:  {loc1}    %1 = CreateThisInst (:undefined|object) {loc0} %0: any, {loc0} %0: any, empty: any
-// CHECK-NEXT:  {stack[0]}  %2 = LIRLoadConstInst (:number) 13: number
-// CHECK-NEXT:  {stack[1]}  %3 = LIRLoadConstInst (:number) 12: number
-// CHECK-NEXT:  {stack[2]}  %4 = LIRLoadConstInst (:number) 11: number
-// CHECK-NEXT:  {stack[3]}  %5 = LIRLoadConstInst (:number) 10: number
+// CHECK-NEXT:  {stack[0]}  %2 = LIRLoadConstInst (:uint31) 13: uint31
+// CHECK-NEXT:  {stack[1]}  %3 = LIRLoadConstInst (:uint31) 12: uint31
+// CHECK-NEXT:  {stack[2]}  %4 = LIRLoadConstInst (:uint31) 11: uint31
+// CHECK-NEXT:  {stack[3]}  %5 = LIRLoadConstInst (:uint31) 10: uint31
 // CHECK-NEXT:  {stack[6]}  %6 = MovInst (:any) {loc0} %0: any
 // CHECK-NEXT:  {stack[5]}  %7 = MovInst (:any) {loc0} %0: any
 // CHECK-NEXT:  {stack[4]}  %8 = MovInst (:undefined|object) {loc1} %1: undefined|object
-// CHECK-NEXT:  {loc0}    %9 = CallInst (:any) {stack[5]} %7: any, empty: any, false: boolean, empty: any, {loc0} %0: any, {stack[4]} %8: undefined|object, {stack[3]} %5: number, {stack[2]} %4: number, {stack[1]} %3: number, {stack[0]} %2: number
+// CHECK-NEXT:  {loc0}    %9 = CallInst (:any) {stack[5]} %7: any, empty: any, false: boolean, empty: any, {loc0} %0: any, {stack[4]} %8: undefined|object, {stack[3]} %5: uint31, {stack[2]} %4: uint31, {stack[1]} %3: uint31, {stack[0]} %2: uint31
 // CHECK-NEXT:  {loc0}   %10 = GetConstructedObjectInst (:object) {loc1} %1: undefined|object, {loc0} %9: any
 // CHECK-NEXT:                 ReturnInst {loc0} %10: object
 // CHECK-NEXT:function_end
 
 // CHECK:function test_builtin(a: any): number
 // CHECK-NEXT:%BB0:
-// CHECK-NEXT:  {stack[0]}  %0 = LIRLoadConstInst (:number) 3: number
+// CHECK-NEXT:  {stack[0]}  %0 = LIRLoadConstInst (:uint31) 3: uint31
 // CHECK-NEXT:  {stack[1]}  %1 = LoadParamInst (:any) %a: any
 // CHECK-NEXT:  {stack[4]}  %2 = ImplicitMovInst (:undefined) undefined: undefined
 // CHECK-NEXT:  {stack[3]}  %3 = ImplicitMovInst (:empty) empty: empty
 // CHECK-NEXT:  {stack[2]}  %4 = ImplicitMovInst (:undefined) undefined: undefined
-// CHECK-NEXT:  {np0}     %5 = CallBuiltinInst (:number) [HermesBuiltin.exponentiationOperator]: number, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, {stack[1]} %1: any, {stack[0]} %0: number
+// CHECK-NEXT:  {np0}     %5 = CallBuiltinInst (:number) [HermesBuiltin.exponentiationOperator]: number, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, {stack[1]} %1: any, {stack[0]} %0: uint31
 // CHECK-NEXT:                 ReturnInst {np0} %5: number
 // CHECK-NEXT:function_end

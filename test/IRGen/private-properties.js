@@ -130,13 +130,13 @@ function simpleMethods() {
 // CHECK-NEXT:  %0 = LoadParamInst (:any) %<this>: any
 // CHECK-NEXT:  %1 = GetParentScopeInst (:environment) %VS1: any, %parentScope: environment
 // CHECK-NEXT:  %2 = CreateScopeInst (:environment) %VS3: any, %1: environment
-// CHECK-NEXT:       DefineOwnPropertyInst 20: number, %0: any, "f2": string, true: boolean
-// CHECK-NEXT:       DefineOwnPropertyInst 30: number, %0: any, "f3": string, true: boolean
+// CHECK-NEXT:       DefineOwnPropertyInst 20: uint31, %0: any, "f2": string, true: boolean
+// CHECK-NEXT:       DefineOwnPropertyInst 30: uint31, %0: any, "f3": string, true: boolean
 // CHECK-NEXT:  %5 = LoadFrameInst (:privateName) %1: environment, [%VS1.#privateF4]: privateName
 // CHECK-NEXT:  %6 = BinaryPrivateInInst (:any) %5: privateName, %0: any
 // CHECK-NEXT:       CondBranchInst %6: any, %BB2, %BB1
 // CHECK-NEXT:%BB1:
-// CHECK-NEXT:       AddOwnPrivateFieldInst 40: number, %0: any, %5: privateName
+// CHECK-NEXT:       AddOwnPrivateFieldInst 40: uint31, %0: any, %5: privateName
 // CHECK-NEXT:       ReturnInst undefined: undefined
 // CHECK-NEXT:%BB2:
 // CHECK-NEXT:        ThrowTypeErrorInst "Cannot initialize private field twice.": string
@@ -193,7 +193,7 @@ function simpleMethods() {
 // CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS7: any, %0: environment
 // CHECK-NEXT:  %2 = LoadFrameInst (:object) %0: environment, [%VS1.?A]: object
 // CHECK-NEXT:  %3 = LoadFrameInst (:privateName) %0: environment, [%VS1.#privateF1]: privateName
-// CHECK-NEXT:       AddOwnPrivateFieldInst 10: number, %2: object, %3: privateName
+// CHECK-NEXT:       AddOwnPrivateFieldInst 10: uint31, %2: object, %3: privateName
 // CHECK-NEXT:       ReturnInst undefined: undefined
 // CHECK-NEXT:function_end
 

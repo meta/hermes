@@ -33,24 +33,24 @@ function main(x, y, z) {
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  {r1}      %0 = LoadParamInst (:any) %x: any
 // CHECK-NEXT:  {r0}      %1 = LoadParamInst (:any) %y: any
-// CHECK-NEXT:  {n3}      %2 = LIRLoadConstInst (:number) 0: number
-// CHECK-NEXT:  {n0}      %3 = LIRLoadConstInst (:number) 3: number
-// CHECK-NEXT:  {n2}      %4 = LIRLoadConstInst (:number) 1: number
-// CHECK-NEXT:  {n1}      %5 = LIRLoadConstInst (:number) 10: number
-// CHECK-NEXT:  {n3}      %6 = MovInst (:number) {n3} %2: number
-// CHECK-NEXT:  {n0}      %7 = MovInst (:number) {n0} %3: number
+// CHECK-NEXT:  {n3}      %2 = LIRLoadConstInst (:uint31) 0: uint31
+// CHECK-NEXT:  {n0}      %3 = LIRLoadConstInst (:uint31) 3: uint31
+// CHECK-NEXT:  {n2}      %4 = LIRLoadConstInst (:uint31) 1: uint31
+// CHECK-NEXT:  {n1}      %5 = LIRLoadConstInst (:uint31) 10: uint31
+// CHECK-NEXT:  {n3}      %6 = MovInst (:uint31) {n3} %2: uint31
+// CHECK-NEXT:  {n0}      %7 = MovInst (:uint31) {n0} %3: uint31
 // CHECK-NEXT:                 BranchInst %BB1
 // CHECK-NEXT:%BB1:
-// CHECK-NEXT:  {n3}      %9 = PhiInst (:number) {n3} %6: number, %BB0, {n3} %17: number, %BB1
-// CHECK-NEXT:  {n0}     %10 = PhiInst (:number) {n0} %7: number, %BB0, {n0} %16: number, %BB1
+// CHECK-NEXT:  {n3}      %9 = PhiInst (:number) {n3} %6: uint31, %BB0, {n3} %17: number, %BB1
+// CHECK-NEXT:  {n0}     %10 = PhiInst (:number) {n0} %7: uint31, %BB0, {n0} %16: number, %BB1
 // CHECK-NEXT:  {r3}     %11 = BinaryAddInst (:string|number) {r1} %0: any, {n3} %9: number
 // CHECK-NEXT:  {r2}     %12 = BinaryAddInst (:string|number) {r0} %1: any, {n3} %9: number
 // CHECK-NEXT:  {n4}     %13 = BinaryMultiplyInst (:number) {r3} %11: string|number, {r2} %12: string|number
 // CHECK-NEXT:  {n0}     %14 = FAddInst (:number) {n0} %10: number, {n4} %13: number
-// CHECK-NEXT:  {n3}     %15 = FAddInst (:number) {n3} %9: number, {n2} %4: number
+// CHECK-NEXT:  {n3}     %15 = FAddInst (:number) {n3} %9: number, {n2} %4: uint31
 // CHECK-NEXT:  {n0}     %16 = MovInst (:number) {n0} %14: number
 // CHECK-NEXT:  {n3}     %17 = MovInst (:number) {n3} %15: number
-// CHECK-NEXT:                 HBCFCmpBrLessThanInst {n3} %17: number, {n1} %5: number, %BB1, %BB2
+// CHECK-NEXT:                 HBCFCmpBrLessThanInst {n3} %17: number, {n1} %5: uint31, %BB1, %BB2
 // CHECK-NEXT:%BB2:
 // CHECK-NEXT:                 ReturnInst {n0} %14: number
 // CHECK-NEXT:function_end

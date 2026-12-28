@@ -94,8 +94,8 @@ function emptyTuple(t: [number, string]): void {
 // CHECK-NEXT:  %5 = CheckedTypeCastInst (:function((number, string) => undefined)) %4: any, type(function((number, string) => undefined))
 // CHECK-NEXT:  %6 = LoadFrameInst (:any) %1: environment, [%VS3.t]: any
 // CHECK-NEXT:  %7 = CheckedTypeCastInst (:tuple(number, string)) %6: any, type(tuple(number, string))
-// CHECK-NEXT:  %8 = PrLoadInst (:number) %7: tuple(number, string), 0: number, "0": string
-// CHECK-NEXT:  %9 = PrLoadInst (:string) %7: tuple(number, string), 1: number, "1": string
+// CHECK-NEXT:  %8 = PrLoadInst (:number) %7: tuple(number, string), 0: uint31, "0": string
+// CHECK-NEXT:  %9 = PrLoadInst (:string) %7: tuple(number, string), 1: uint31, "1": string
 // CHECK-NEXT:  %10 = CallInst [njsf] (:undefined) %5: function((number, string) => undefined), empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, %8: number, %9: string
 // CHECK-NEXT:        ReturnInst undefined: undefined
 // CHECK-NEXT:function_end
@@ -112,8 +112,8 @@ function emptyTuple(t: [number, string]): void {
 // CHECK-NEXT:  %5 = CheckedTypeCastInst (:function((number, string) => undefined)) %4: any, type(function((number, string) => undefined))
 // CHECK-NEXT:  %6 = LoadFrameInst (:any) %1: environment, [%VS4.t]: any
 // CHECK-NEXT:  %7 = CheckedTypeCastInst (:tuple(string)) %6: any, type(tuple(string))
-// CHECK-NEXT:  %8 = PrLoadInst (:string) %7: tuple(string), 0: number, "0": string
-// CHECK-NEXT:  %9 = CallInst [njsf] (:undefined) %5: function((number, string) => undefined), empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, 1: number, %8: string
+// CHECK-NEXT:  %8 = PrLoadInst (:string) %7: tuple(string), 0: uint31, "0": string
+// CHECK-NEXT:  %9 = CallInst [njsf] (:undefined) %5: function((number, string) => undefined), empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, 1: uint31, %8: string
 // CHECK-NEXT:        ReturnInst undefined: undefined
 // CHECK-NEXT:function_end
 
@@ -140,8 +140,8 @@ function emptyTuple(t: [number, string]): void {
 // CHECK-NEXT:  %5 = CheckedTypeCastInst (:function((number, string) => undefined)) %4: any, type(function((number, string) => undefined))
 // CHECK-NEXT:  %6 = LoadFrameInst (:any) %1: environment, [%VS6.t]: any
 // CHECK-NEXT:  %7 = CheckedTypeCastInst (:tuple(number, string)) %6: any, type(tuple(number, string))
-// CHECK-NEXT:  %8 = PrLoadInst (:number) %7: tuple(number, string), 0: number, "0": string
-// CHECK-NEXT:  %9 = PrLoadInst (:string) %7: tuple(number, string), 1: number, "1": string
+// CHECK-NEXT:  %8 = PrLoadInst (:number) %7: tuple(number, string), 0: uint31, "0": string
+// CHECK-NEXT:  %9 = PrLoadInst (:string) %7: tuple(number, string), 1: uint31, "1": string
 // CHECK-NEXT:  %10 = LoadFrameInst (:any) %0: environment, [%VS1.mk]: any
 // CHECK-NEXT:  %11 = CheckedTypeCastInst (:function(() => tuple())) %10: any, type(function(() => tuple()))
 // CHECK-NEXT:  %12 = CallInst [njsf] (:tuple()) %11: function(() => tuple()), empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined

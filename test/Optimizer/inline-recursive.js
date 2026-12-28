@@ -38,6 +38,6 @@
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
 // CHECK-NEXT:  %1 = LoadFrameInst (:untypedFunction) %0: environment, [%VS0.f]: untypedFunction
-// CHECK-NEXT:  %2 = CallInst (:any) %1: untypedFunction, %f(): functionCode(untyped), true: boolean, %0: environment, undefined: undefined, 0: number
+// CHECK-NEXT:  %2 = CallInst (:any) %1: untypedFunction, %f(): functionCode(untyped), true: boolean, %0: environment, undefined: undefined, 0: uint31
 // CHECK-NEXT:       UnreachableInst
 // CHECK-NEXT:function_end

@@ -19,7 +19,7 @@ switch (8) { case 2: 6
 // CHECK:function global(): undefined
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = TryLoadGlobalPropertyInst (:any) globalObject: object, "x": string
-// CHECK-NEXT:       SwitchInst %0: any, %BB3, 2: number, %BB1, 44: number, %BB1
+// CHECK-NEXT:       SwitchInst %0: any, %BB3, 2: uint31, %BB1, 44: uint31, %BB1
 // CHECK-NEXT:%BB1:
 // CHECK-NEXT:  %2 = TryLoadGlobalPropertyInst (:any) globalObject: object, "cond": string
 // CHECK-NEXT:       CondBranchInst %2: any, %BB2, %BB3

@@ -46,7 +46,7 @@ a.foo();
 // CHECK-NEXT:  %19 = LoadFrameInst (:any) %1: environment, [%VS1.a]: any
 // CHECK-NEXT:  %20 = CheckedTypeCastInst (:classInstance(A)) %19: any, type(classInstance(A))
 // CHECK-NEXT:  %21 = TypedLoadParentInst (:object) %20: classInstance(A)
-// CHECK-NEXT:  %22 = PrLoadInst (:function((this: classInstance(A)) => undefined)) %21: object, 0: number, "foo": string
+// CHECK-NEXT:  %22 = PrLoadInst (:function((this: classInstance(A)) => undefined)) %21: object, 0: uint31, "foo": string
 // CHECK-NEXT:  %23 = CallInst [njsf] (:undefined) %22: function((this: classInstance(A)) => undefined), %foo(): functionCode((this: classInstance(A)) => undefined), true: boolean, empty: any, undefined: undefined, %20: classInstance(A)
 // CHECK-NEXT:        ReturnInst undefined: undefined
 // CHECK-NEXT:function_end

@@ -52,7 +52,7 @@ print(p1.x, p2.x);
 // CHECK-NEXT:  %22 = UnionNarrowTrustedInst (:classInstance()) %21: object
 // CHECK-NEXT:        StorePropertyStrictInst %22: classInstance(), %20: classConstructor(Point), "prototype": string
 // CHECK-NEXT:  %24 = TryLoadGlobalPropertyInst (:any) globalObject: object, "print": string
-// CHECK-NEXT:  %25 = CallInst (:any) %24: any, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, 1: number, 3: number
+// CHECK-NEXT:  %25 = CallInst (:any) %24: any, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, 1: uint31, 3: uint31
 // CHECK-NEXT:        ReturnInst undefined: undefined
 // CHECK-NEXT:function_end
 
@@ -90,7 +90,7 @@ print(p1.x, p2.x);
 // CHECK-NEXT:  %0 = LoadParamInst (:classInstance(Point)) %<this>: classInstance(Point)
 // CHECK-NEXT:  %1 = LoadParamInst (:number) %x: number
 // CHECK-NEXT:  %2 = LoadParamInst (:number) %y: number
-// CHECK-NEXT:       PrStoreInst %1: number, %0: classInstance(Point), 0: number, "x": string, true: boolean
-// CHECK-NEXT:       PrStoreInst %2: number, %0: classInstance(Point), 1: number, "y": string, true: boolean
+// CHECK-NEXT:       PrStoreInst %1: number, %0: classInstance(Point), 0: uint31, "x": string, true: boolean
+// CHECK-NEXT:       PrStoreInst %2: number, %0: classInstance(Point), 1: uint31, "y": string, true: boolean
 // CHECK-NEXT:       ReturnInst undefined: undefined
 // CHECK-NEXT:function_end

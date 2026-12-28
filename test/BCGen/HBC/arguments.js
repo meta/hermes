@@ -69,9 +69,9 @@ function check_phi_handling(x) {
 // CHECK-NEXT:  {r1}      %0 = AllocStackInst (:undefined|object) $arguments: any
 // CHECK-NEXT:  {np0}     %1 = LIRLoadConstInst (:undefined) undefined: undefined
 // CHECK-NEXT:                 StoreStackInst {np0} %1: undefined, {r1} %0: undefined|object
-// CHECK-NEXT:  {n0}      %3 = LIRLoadConstInst (:number) 1: number
+// CHECK-NEXT:  {n0}      %3 = LIRLoadConstInst (:uint31) 1: uint31
 // CHECK-NEXT:  {r0}      %4 = LoadParamInst (:any) %x: any
-// CHECK-NEXT:  {r0}      %5 = BinaryAddInst (:string|number) {r0} %4: any, {n0} %3: number
+// CHECK-NEXT:  {r0}      %5 = BinaryAddInst (:string|number) {r0} %4: any, {n0} %3: uint31
 // CHECK-NEXT:  {r0}      %6 = LIRGetArgumentsPropByValLooseInst (:any) {r0} %5: string|number, {r1} %0: undefined|object
 // CHECK-NEXT:                 ReturnInst {r0} %6: any
 // CHECK-NEXT:function_end
@@ -107,7 +107,7 @@ function check_phi_handling(x) {
 // CHECK-NEXT:  {r1}      %3 = LoadParamInst (:any) %x: any
 // CHECK-NEXT:                 CondBranchInst {r1} %3: any, %BB1, %BB3
 // CHECK-NEXT:%BB1:
-// CHECK-NEXT:  {r0}      %5 = AllocArrayInst (:object) 1: number, 1: number
+// CHECK-NEXT:  {r0}      %5 = AllocArrayInst (:object) 1: uint31, 1: uint31
 // CHECK-NEXT:  {r0}      %6 = MovInst (:object) {r0} %5: object
 // CHECK-NEXT:                 BranchInst %BB2
 // CHECK-NEXT:%BB2:

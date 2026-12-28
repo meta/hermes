@@ -116,7 +116,7 @@ function f(i: number): number {
 // CHECK-NEXT:        StoreFrameInst %1: environment, %39: classConstructor(C1), [%VS1.C1]: any
 // CHECK-NEXT:  %41 = LoadFrameInst (:classInstance()) %1: environment, [%VS1.?C0.prototype]: classInstance()
 // CHECK-NEXT:  %42 = UnionNarrowTrustedInst (:object) %41: classInstance()
-// CHECK-NEXT:  %43 = PrLoadInst (:function((this: classInstance(C0)) => number)) %42: object, 0: number, "m": string
+// CHECK-NEXT:  %43 = PrLoadInst (:function((this: classInstance(C0)) => number)) %42: object, 0: uint31, "m": string
 // CHECK-NEXT:  %44 = AllocTypedNonEnumObjectInst (:object) %42: object, "m": string, %43: function((this: classInstance(C0)) => number)
 // CHECK-NEXT:  %45 = UnionNarrowTrustedInst (:classInstance()) %44: object
 // CHECK-NEXT:        StoreFrameInst %1: environment, %45: classInstance(), [%VS1.?C1.prototype]: classInstance()
@@ -151,7 +151,7 @@ function f(i: number): number {
 // CHECK-NEXT:        StoreFrameInst %1: environment, %18: classInstance(A), [%VS2.a]: any
 // CHECK-NEXT:  %21 = LoadFrameInst (:any) %1: environment, [%VS2.a]: any
 // CHECK-NEXT:  %22 = CheckedTypeCastInst (:classInstance(A)) %21: any, type(classInstance(A))
-// CHECK-NEXT:  %23 = PrLoadInst (:any) %22: classInstance(A), 0: number, "x": string
+// CHECK-NEXT:  %23 = PrLoadInst (:any) %22: classInstance(A), 0: uint31, "x": string
 // CHECK-NEXT:  %24 = CheckedTypeCastInst (:number) %23: any, type(number)
 // CHECK-NEXT:        ReturnInst %24: number
 // CHECK-NEXT:function_end
@@ -163,7 +163,7 @@ function f(i: number): number {
 // CHECK-NEXT:  %0 = LoadParamInst (:classInstance(A)) %<this>: classInstance(A)
 // CHECK-NEXT:  %1 = GetParentScopeInst (:environment) %VS1: any, %parentScope: environment
 // CHECK-NEXT:  %2 = CreateScopeInst (:environment) %VS3: any, %1: environment
-// CHECK-NEXT:       PrStoreInst 7: number, %0: classInstance(A), 0: number, "y": string, true: boolean
+// CHECK-NEXT:       PrStoreInst 7: uint31, %0: classInstance(A), 0: uint31, "y": string, true: boolean
 // CHECK-NEXT:       ReturnInst undefined: undefined
 // CHECK-NEXT:function_end
 
@@ -176,10 +176,10 @@ function f(i: number): number {
 // CHECK-NEXT:  %2 = CreateScopeInst (:environment) %VS4: any, %1: environment
 // CHECK-NEXT:  %3 = LoadFrameInst (:object) %1: environment, [%VS1.<fieldInitFuncVar:A>]: object
 // CHECK-NEXT:  %4 = CallInst (:undefined) %3: object, %<instance_members_initializer:A>(): functionCode((this: classInstance(A)) => undefined), true: boolean, empty: any, undefined: undefined, %0: classInstance(A)
-// CHECK-NEXT:  %5 = PrLoadInst (:number) %0: classInstance(A), 0: number, "y": string
-// CHECK-NEXT:  %6 = BinaryAddInst (:any) %5: number, 1: number
+// CHECK-NEXT:  %5 = PrLoadInst (:number) %0: classInstance(A), 0: uint31, "y": string
+// CHECK-NEXT:  %6 = BinaryAddInst (:any) %5: number, 1: uint31
 // CHECK-NEXT:  %7 = CheckedTypeCastInst (:number) %6: any, type(number)
-// CHECK-NEXT:       PrStoreInst %7: number, %0: classInstance(A), 1: number, "z": string, true: boolean
+// CHECK-NEXT:       PrStoreInst %7: number, %0: classInstance(A), 1: uint31, "z": string, true: boolean
 // CHECK-NEXT:       ReturnInst undefined: undefined
 // CHECK-NEXT:function_end
 
@@ -190,11 +190,11 @@ function f(i: number): number {
 // CHECK-NEXT:  %0 = LoadParamInst (:classInstance(B)) %<this>: classInstance(B)
 // CHECK-NEXT:  %1 = GetParentScopeInst (:environment) %VS1: any, %parentScope: environment
 // CHECK-NEXT:  %2 = CreateScopeInst (:environment) %VS5: any, %1: environment
-// CHECK-NEXT:       PrStoreInst 76: number, %0: classInstance(B), 0: number, "x": string, true: boolean
-// CHECK-NEXT:  %4 = PrLoadInst (:number) %0: classInstance(B), 0: number, "x": string
-// CHECK-NEXT:  %5 = BinaryAddInst (:any) %4: number, 1: number
+// CHECK-NEXT:       PrStoreInst 76: uint31, %0: classInstance(B), 0: uint31, "x": string, true: boolean
+// CHECK-NEXT:  %4 = PrLoadInst (:number) %0: classInstance(B), 0: uint31, "x": string
+// CHECK-NEXT:  %5 = BinaryAddInst (:any) %4: number, 1: uint31
 // CHECK-NEXT:  %6 = CheckedTypeCastInst (:number) %5: any, type(number)
-// CHECK-NEXT:       PrStoreInst %6: number, %0: classInstance(B), 1: number, "y": string, false: boolean
+// CHECK-NEXT:       PrStoreInst %6: number, %0: classInstance(B), 1: uint31, "y": string, false: boolean
 // CHECK-NEXT:       ReturnInst undefined: undefined
 // CHECK-NEXT:function_end
 
@@ -217,7 +217,7 @@ function f(i: number): number {
 // CHECK-NEXT:  %0 = LoadParamInst (:classInstance(C0)) %<this>: classInstance(C0)
 // CHECK-NEXT:  %1 = GetParentScopeInst (:environment) %VS1: any, %parentScope: environment
 // CHECK-NEXT:  %2 = CreateScopeInst (:environment) %VS7: any, %1: environment
-// CHECK-NEXT:       PrStoreInst 775: number, %0: classInstance(C0), 0: number, "x": string, true: boolean
+// CHECK-NEXT:       PrStoreInst 775: uint31, %0: classInstance(C0), 0: uint31, "x": string, true: boolean
 // CHECK-NEXT:       ReturnInst undefined: undefined
 // CHECK-NEXT:function_end
 
@@ -240,8 +240,8 @@ function f(i: number): number {
 // CHECK-NEXT:  %0 = LoadParamInst (:classInstance(C0)) %<this>: classInstance(C0)
 // CHECK-NEXT:  %1 = GetParentScopeInst (:environment) %VS1: any, %parentScope: environment
 // CHECK-NEXT:  %2 = CreateScopeInst (:environment) %VS9: any, %1: environment
-// CHECK-NEXT:  %3 = PrLoadInst (:number) %0: classInstance(C0), 0: number, "x": string
-// CHECK-NEXT:  %4 = BinaryAddInst (:any) %3: number, 1: number
+// CHECK-NEXT:  %3 = PrLoadInst (:number) %0: classInstance(C0), 0: uint31, "x": string
+// CHECK-NEXT:  %4 = BinaryAddInst (:any) %3: number, 1: uint31
 // CHECK-NEXT:  %5 = CheckedTypeCastInst (:number) %4: any, type(number)
 // CHECK-NEXT:       ReturnInst %5: number
 // CHECK-NEXT:function_end
@@ -254,11 +254,11 @@ function f(i: number): number {
 // CHECK-NEXT:  %1 = GetParentScopeInst (:environment) %VS1: any, %parentScope: environment
 // CHECK-NEXT:  %2 = CreateScopeInst (:environment) %VS10: any, %1: environment
 // CHECK-NEXT:  %3 = LoadFrameInst (:classInstance()) %1: environment, [%VS1.?C0.prototype]: classInstance()
-// CHECK-NEXT:  %4 = PrLoadInst (:function((this: classInstance(C0)) => number)) %3: classInstance(), 0: number, "m": string
+// CHECK-NEXT:  %4 = PrLoadInst (:function((this: classInstance(C0)) => number)) %3: classInstance(), 0: uint31, "m": string
 // CHECK-NEXT:  %5 = CallInst [njsf] (:number) %4: function((this: classInstance(C0)) => number), empty: any, false: boolean, empty: any, undefined: undefined, %0: classInstance(C1)
-// CHECK-NEXT:  %6 = BinaryAddInst (:any) %5: number, 1: number
+// CHECK-NEXT:  %6 = BinaryAddInst (:any) %5: number, 1: uint31
 // CHECK-NEXT:  %7 = CheckedTypeCastInst (:number) %6: any, type(number)
-// CHECK-NEXT:       PrStoreInst %7: number, %0: classInstance(C1), 1: number, "y": string, false: boolean
+// CHECK-NEXT:       PrStoreInst %7: number, %0: classInstance(C1), 1: uint31, "y": string, false: boolean
 // CHECK-NEXT:       ReturnInst undefined: undefined
 // CHECK-NEXT:function_end
 
@@ -287,9 +287,9 @@ function f(i: number): number {
 // CHECK-NEXT:  %2 = CreateScopeInst (:environment) %VS12: any, %1: environment
 // CHECK-NEXT:  %3 = LoadFrameInst (:any) %1: environment, [%VS2.i]: any
 // CHECK-NEXT:  %4 = CheckedTypeCastInst (:number) %3: any, type(number)
-// CHECK-NEXT:  %5 = BinaryMultiplyInst (:any) %4: number, 1000: number
+// CHECK-NEXT:  %5 = BinaryMultiplyInst (:any) %4: number, 1000: uint31
 // CHECK-NEXT:  %6 = CheckedTypeCastInst (:number) %5: any, type(number)
-// CHECK-NEXT:       PrStoreInst %6: number, %0: classInstance(A), 0: number, "x": string, false: boolean
+// CHECK-NEXT:       PrStoreInst %6: number, %0: classInstance(A), 0: uint31, "x": string, false: boolean
 // CHECK-NEXT:       ReturnInst undefined: undefined
 // CHECK-NEXT:function_end
 

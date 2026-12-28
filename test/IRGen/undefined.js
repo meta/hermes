@@ -30,7 +30,7 @@ undefined;
 // CHECK-NEXT:       StorePropertyLooseInst %3: untypedFunction, globalObject: object, "foo": string
 // CHECK-NEXT:  %5 = AllocStackInst (:any) $?anon_0_ret: any
 // CHECK-NEXT:       StoreStackInst undefined: undefined, %5: any
-// CHECK-NEXT:       StorePropertyLooseInst 5: number, globalObject: object, "undefined": string
+// CHECK-NEXT:       StorePropertyLooseInst 5: uint31, globalObject: object, "undefined": string
 // CHECK-NEXT:  %8 = LoadPropertyInst (:any) globalObject: object, "foo": string
 // CHECK-NEXT:  %9 = CallInst (:any) %8: any, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined
 // CHECK-NEXT:        StoreStackInst %9: any, %5: any
@@ -46,7 +46,7 @@ undefined;
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
 // CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS1: any, %0: environment
 // CHECK-NEXT:       StoreFrameInst %1: environment, undefined: undefined, [%VS1.undefined]: any
-// CHECK-NEXT:       StoreFrameInst %1: environment, 5: number, [%VS1.undefined]: any
+// CHECK-NEXT:       StoreFrameInst %1: environment, 5: uint31, [%VS1.undefined]: any
 // CHECK-NEXT:  %4 = LoadFrameInst (:any) %1: environment, [%VS1.undefined]: any
 // CHECK-NEXT:       ReturnInst %4: any
 // CHECK-NEXT:function_end

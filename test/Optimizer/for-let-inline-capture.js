@@ -42,11 +42,11 @@ function foo_body_escaping_capture(sink) {
 // CHECK-NEXT:       BranchInst %BB1
 // CHECK-NEXT:%BB1:
 // CHECK-NEXT:  %1 = PhiInst (:boolean) true: boolean, %BB0, false: boolean, %BB3
-// CHECK-NEXT:  %2 = PhiInst (:number) 0: number, %BB0, %4: number, %BB3
+// CHECK-NEXT:  %2 = PhiInst (:number) 0: uint31, %BB0, %4: number, %BB3
 // CHECK-NEXT:       CondBranchInst %1: boolean, %BB2, %BB5
 // CHECK-NEXT:%BB2:
 // CHECK-NEXT:  %4 = PhiInst (:number) %2: number, %BB1, %11: number, %BB5
-// CHECK-NEXT:  %5 = FLessThanInst (:boolean) %4: number, 10: number
+// CHECK-NEXT:  %5 = FLessThanInst (:boolean) %4: number, 10: uint31
 // CHECK-NEXT:       CondBranchInst %5: boolean, %BB3, %BB4
 // CHECK-NEXT:%BB3:
 // CHECK-NEXT:  %7 = TryLoadGlobalPropertyInst (:any) globalObject: object, "print": string
@@ -55,7 +55,7 @@ function foo_body_escaping_capture(sink) {
 // CHECK-NEXT:%BB4:
 // CHECK-NEXT:        ReturnInst undefined: undefined
 // CHECK-NEXT:%BB5:
-// CHECK-NEXT:  %11 = FAddInst (:number) %2: number, 2: number
+// CHECK-NEXT:  %11 = FAddInst (:number) %2: number, 2: uint31
 // CHECK-NEXT:        BranchInst %BB2
 // CHECK-NEXT:function_end
 
@@ -67,13 +67,13 @@ function foo_body_escaping_capture(sink) {
 // CHECK-NEXT:       BranchInst %BB1
 // CHECK-NEXT:%BB1:
 // CHECK-NEXT:  %2 = PhiInst (:boolean) true: boolean, %BB0, false: boolean, %BB3
-// CHECK-NEXT:  %3 = PhiInst (:number) 0: number, %BB0, %7: number, %BB3
+// CHECK-NEXT:  %3 = PhiInst (:number) 0: uint31, %BB0, %7: number, %BB3
 // CHECK-NEXT:  %4 = CreateScopeInst (:environment) %VS0: any, empty: any
 // CHECK-NEXT:       StoreFrameInst %4: environment, %3: number, [%VS0.i]: number
 // CHECK-NEXT:       CondBranchInst %2: boolean, %BB2, %BB5
 // CHECK-NEXT:%BB2:
 // CHECK-NEXT:  %7 = PhiInst (:number) %3: number, %BB1, %16: number, %BB5
-// CHECK-NEXT:  %8 = FLessThanInst (:boolean) %7: number, 10: number
+// CHECK-NEXT:  %8 = FLessThanInst (:boolean) %7: number, 10: uint31
 // CHECK-NEXT:       CondBranchInst %8: boolean, %BB3, %BB4
 // CHECK-NEXT:%BB3:
 // CHECK-NEXT:  %10 = CreateFunctionInst (:untypedFunction) %4: environment, %VS0: any, %f(): functionCode(untyped)
@@ -84,7 +84,7 @@ function foo_body_escaping_capture(sink) {
 // CHECK-NEXT:%BB4:
 // CHECK-NEXT:        ReturnInst undefined: undefined
 // CHECK-NEXT:%BB5:
-// CHECK-NEXT:  %16 = FAddInst (:number) %3: number, 2: number
+// CHECK-NEXT:  %16 = FAddInst (:number) %3: number, 2: uint31
 // CHECK-NEXT:        StoreFrameInst %4: environment, %16: number, [%VS0.i]: number
 // CHECK-NEXT:        BranchInst %BB2
 // CHECK-NEXT:function_end

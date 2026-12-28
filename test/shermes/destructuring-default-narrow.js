@@ -89,7 +89,7 @@ forOfPattern();
 
 // IR-LABEL: function indexerNumber(
 // IR: [[N:%[0-9]+]] = UnionNarrowTrustedInst (:number) %{{[0-9]+}}: undefined|number
-// IR: [[P:%[0-9]+]] = PhiInst (:number) [[N]]: number, %BB{{[0-9]+}}, 0: number, %BB{{[0-9]+}}
+// IR: [[P:%[0-9]+]] = PhiInst (:number) [[N]]: number, %BB{{[0-9]+}}, 0: uint31, %BB{{[0-9]+}}
 // IR-NEXT: StoreFrameInst %{{[0-9]+}}: environment, [[P]]: number, [%VS{{[0-9]+}}.x]: any
 
 // IR-LABEL: function indexerClass(
@@ -109,10 +109,10 @@ forOfPattern();
 
 // IR-LABEL: function member(
 // IR: [[N:%[0-9]+]] = UnionNarrowTrustedInst (:number) %{{[0-9]+}}: undefined|number
-// IR: [[P:%[0-9]+]] = PhiInst (:number) [[N]]: number, %BB{{[0-9]+}}, 0: number, %BB{{[0-9]+}}
-// IR-NEXT: PrStoreInst [[P]]: number, %{{[0-9]+}}: classInstance(C), 0: number, "u": string, false: boolean
+// IR: [[P:%[0-9]+]] = PhiInst (:number) [[N]]: number, %BB{{[0-9]+}}, 0: uint31, %BB{{[0-9]+}}
+// IR-NEXT: PrStoreInst [[P]]: number, %{{[0-9]+}}: classInstance(C), 0: uint31, "u": string, false: boolean
 
 // IR-LABEL: function forOfPattern(
 // IR: [[N:%[0-9]+]] = UnionNarrowTrustedInst (:number) %{{[0-9]+}}: undefined|number
-// IR: [[P:%[0-9]+]] = PhiInst (:number) [[N]]: number, %BB{{[0-9]+}}, 0: number, %BB{{[0-9]+}}
+// IR: [[P:%[0-9]+]] = PhiInst (:number) [[N]]: number, %BB{{[0-9]+}}, 0: uint31, %BB{{[0-9]+}}
 // IR-NEXT: StoreFrameInst %{{[0-9]+}}: environment, [[P]]: number, [%VS{{[0-9]+}}.x]: any

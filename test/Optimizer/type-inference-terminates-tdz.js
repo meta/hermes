@@ -35,7 +35,7 @@
 
 // Auto-generated content below. Please do not modify manually.
 
-// CHECK:scope %VS0 [w: undefined|number, x: empty|undefined|number]
+// CHECK:scope %VS0 [w: undefined|int32, x: empty|undefined|int32]
 
 // CHECK:function f(p: any): object
 // CHECK-NEXT:%BB0:
@@ -56,17 +56,17 @@
 // CHECK-NEXT:  %12 = PhiInst (:undefined|number) undefined: undefined, %BB0, %9: number, %BB3
 // CHECK-NEXT:  %13 = PhiInst (:undefined|number) undefined: undefined, %BB0, %8: number, %BB3
 // CHECK-NEXT:  %14 = PhiInst (:undefined|number) undefined: undefined, %BB0, %20: undefined|number, %BB3
-// CHECK-NEXT:  %15 = AllocArrayInst (:object) 3: number
-// CHECK-NEXT:        DefineOwnInDenseArrayInst %14: undefined|number, %15: object, 0: number
-// CHECK-NEXT:        DefineOwnInDenseArrayInst %13: undefined|number, %15: object, 1: number
-// CHECK-NEXT:        DefineOwnInDenseArrayInst %12: undefined|number, %15: object, 2: number
+// CHECK-NEXT:  %15 = AllocArrayInst (:object) 3: uint31
+// CHECK-NEXT:        DefineOwnInDenseArrayInst %14: undefined|number, %15: object, 0: uint31
+// CHECK-NEXT:        DefineOwnInDenseArrayInst %13: undefined|number, %15: object, 1: uint31
+// CHECK-NEXT:        DefineOwnInDenseArrayInst %12: undefined|number, %15: object, 2: uint31
 // CHECK-NEXT:        ReturnInst %15: object
 // CHECK-NEXT:%BB3:
-// CHECK-NEXT:  %20 = PhiInst (:undefined|number) %24: undefined|number, %BB4, %7: number, %BB1
+// CHECK-NEXT:  %20 = PhiInst (:undefined|number) %24: undefined|int32, %BB4, %7: number, %BB1
 // CHECK-NEXT:  %21 = CallInst (:any) %1: any, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined
 // CHECK-NEXT:        CondBranchInst %21: any, %BB1, %BB2
 // CHECK-NEXT:%BB4:
-// CHECK-NEXT:  %23 = LoadFrameInst (:empty|undefined|number) %0: environment, [%VS0.x]: empty|undefined|number
-// CHECK-NEXT:  %24 = ThrowIfInst (:undefined|number) %23: empty|undefined|number, type(empty)
+// CHECK-NEXT:  %23 = LoadFrameInst (:empty|undefined|int32) %0: environment, [%VS0.x]: empty|undefined|int32
+// CHECK-NEXT:  %24 = ThrowIfInst (:undefined|int32) %23: empty|undefined|int32, type(empty)
 // CHECK-NEXT:        BranchInst %BB3
 // CHECK-NEXT:function_end

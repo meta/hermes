@@ -152,7 +152,7 @@ function test_captured_let_in_finally() {
 // CHECK-NEXT:%BB1:
 // CHECK-NEXT:  %3 = CatchInst (:any)
 // CHECK-NEXT:       StoreFrameInst %1: environment, undefined: undefined, [%VS4.x]: any
-// CHECK-NEXT:       StorePropertyLooseInst 0: number, globalObject: object, "glob": string
+// CHECK-NEXT:       StorePropertyLooseInst 0: uint31, globalObject: object, "glob": string
 // CHECK-NEXT:       StoreFrameInst %1: environment, undefined: undefined, [%VS4.x]: any
 // CHECK-NEXT:  %7 = CreateFunctionInst (:untypedFunction) %1: environment, %VS4: any, %"fexpr 2#"(): functionCode(untyped)
 // CHECK-NEXT:       StoreFrameInst %1: environment, %7: untypedFunction, [%VS4.fexpr]: any
@@ -164,7 +164,7 @@ function test_captured_let_in_finally() {
 // CHECK-NEXT:        TryEndInst %BB1, %BB4
 // CHECK-NEXT:%BB4:
 // CHECK-NEXT:        StoreFrameInst %1: environment, undefined: undefined, [%VS4.x]: any
-// CHECK-NEXT:        StorePropertyLooseInst 0: number, globalObject: object, "glob": string
+// CHECK-NEXT:        StorePropertyLooseInst 0: uint31, globalObject: object, "glob": string
 // CHECK-NEXT:        StoreFrameInst %1: environment, undefined: undefined, [%VS4.x]: any
 // CHECK-NEXT:  %16 = CreateFunctionInst (:untypedFunction) %1: environment, %VS4: any, %"fexpr 2#"(): functionCode(untyped)
 // CHECK-NEXT:        StoreFrameInst %1: environment, %16: untypedFunction, [%VS4.fexpr]: any
@@ -224,6 +224,6 @@ function test_captured_let_in_finally() {
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS4: any, %parentScope: environment
 // CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS8: any, %0: environment
-// CHECK-NEXT:       StoreFrameInst %0: environment, 10: number, [%VS4.x]: any
+// CHECK-NEXT:       StoreFrameInst %0: environment, 10: uint31, [%VS4.x]: any
 // CHECK-NEXT:       ReturnInst undefined: undefined
 // CHECK-NEXT:function_end

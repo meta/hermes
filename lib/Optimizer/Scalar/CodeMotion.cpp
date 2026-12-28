@@ -110,7 +110,7 @@ static bool hoistCBI(CondBranchInst *CBI) {
     ++NumCM;
     ++NumHoistedCond;
     LHS->moveBefore(CBI);
-    RHS->replaceAllUsesWith(LHS);
+    replaceWithIdentical(RHS, LHS);
     RHS->eraseFromParent();
   }
 }

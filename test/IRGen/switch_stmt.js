@@ -118,7 +118,7 @@ function fallthrough(b) {
 // CHECK-NEXT:  %4 = LoadParamInst (:any) %x: any
 // CHECK-NEXT:       StoreFrameInst %1: environment, %4: any, [%VS1.x]: any
 // CHECK-NEXT:  %6 = LoadFrameInst (:any) %1: environment, [%VS1.day]: any
-// CHECK-NEXT:  %7 = BinaryStrictlyEqualInst (:any) 0: number, %6: any
+// CHECK-NEXT:  %7 = BinaryStrictlyEqualInst (:any) 0: uint31, %6: any
 // CHECK-NEXT:       CondBranchInst %7: any, %BB3, %BB4
 // CHECK-NEXT:%BB1:
 // CHECK-NEXT:  %9 = LoadFrameInst (:any) %1: environment, [%VS1.day]: any
@@ -130,7 +130,7 @@ function fallthrough(b) {
 // CHECK-NEXT:        StoreFrameInst %1: environment, "Sunday": string, [%VS1.day]: any
 // CHECK-NEXT:        BranchInst %BB1
 // CHECK-NEXT:%BB4:
-// CHECK-NEXT:  %15 = BinaryStrictlyEqualInst (:any) 1: number, %6: any
+// CHECK-NEXT:  %15 = BinaryStrictlyEqualInst (:any) 1: uint31, %6: any
 // CHECK-NEXT:        CondBranchInst %15: any, %BB5, %BB6
 // CHECK-NEXT:%BB5:
 // CHECK-NEXT:        StoreFrameInst %1: environment, "Monday": string, [%VS1.day]: any
@@ -143,25 +143,25 @@ function fallthrough(b) {
 // CHECK-NEXT:        StoreFrameInst %1: environment, "Tuesday": string, [%VS1.day]: any
 // CHECK-NEXT:        BranchInst %BB1
 // CHECK-NEXT:%BB8:
-// CHECK-NEXT:  %24 = BinaryStrictlyEqualInst (:any) 3: number, %6: any
+// CHECK-NEXT:  %24 = BinaryStrictlyEqualInst (:any) 3: uint31, %6: any
 // CHECK-NEXT:        CondBranchInst %24: any, %BB9, %BB10
 // CHECK-NEXT:%BB9:
 // CHECK-NEXT:        StoreFrameInst %1: environment, "Wednesday": string, [%VS1.day]: any
 // CHECK-NEXT:        BranchInst %BB1
 // CHECK-NEXT:%BB10:
-// CHECK-NEXT:  %28 = BinaryStrictlyEqualInst (:any) 4: number, %6: any
+// CHECK-NEXT:  %28 = BinaryStrictlyEqualInst (:any) 4: uint31, %6: any
 // CHECK-NEXT:        CondBranchInst %28: any, %BB11, %BB12
 // CHECK-NEXT:%BB11:
 // CHECK-NEXT:        StoreFrameInst %1: environment, "Thursday": string, [%VS1.day]: any
 // CHECK-NEXT:        BranchInst %BB1
 // CHECK-NEXT:%BB12:
-// CHECK-NEXT:  %32 = BinaryStrictlyEqualInst (:any) 5: number, %6: any
+// CHECK-NEXT:  %32 = BinaryStrictlyEqualInst (:any) 5: uint31, %6: any
 // CHECK-NEXT:        CondBranchInst %32: any, %BB13, %BB14
 // CHECK-NEXT:%BB13:
 // CHECK-NEXT:        StoreFrameInst %1: environment, "Friday": string, [%VS1.day]: any
 // CHECK-NEXT:        BranchInst %BB1
 // CHECK-NEXT:%BB14:
-// CHECK-NEXT:  %36 = BinaryStrictlyEqualInst (:any) 6: number, %6: any
+// CHECK-NEXT:  %36 = BinaryStrictlyEqualInst (:any) 6: uint31, %6: any
 // CHECK-NEXT:        CondBranchInst %36: any, %BB15, %BB16
 // CHECK-NEXT:%BB15:
 // CHECK-NEXT:        StoreFrameInst %1: environment, "Saturday": string, [%VS1.day]: any
@@ -179,13 +179,13 @@ function fallthrough(b) {
 // CHECK-NEXT:  %2 = LoadParamInst (:any) %b: any
 // CHECK-NEXT:       StoreFrameInst %1: environment, %2: any, [%VS2.b]: any
 // CHECK-NEXT:  %4 = LoadFrameInst (:any) %1: environment, [%VS2.b]: any
-// CHECK-NEXT:       SwitchInst %4: any, %BB1, 1: number, %BB2, 0: number, %BB3
+// CHECK-NEXT:       SwitchInst %4: any, %BB1, 1: uint31, %BB2, 0: uint31, %BB3
 // CHECK-NEXT:%BB1:
 // CHECK-NEXT:       ReturnInst "invalid": string
 // CHECK-NEXT:%BB2:
-// CHECK-NEXT:       ReturnInst 0: number
+// CHECK-NEXT:       ReturnInst 0: uint31
 // CHECK-NEXT:%BB3:
-// CHECK-NEXT:       ReturnInst 1: number
+// CHECK-NEXT:       ReturnInst 1: uint31
 // CHECK-NEXT:function_end
 
 // CHECK:scope %VS3 [b: any]
@@ -197,11 +197,11 @@ function fallthrough(b) {
 // CHECK-NEXT:  %2 = LoadParamInst (:any) %b: any
 // CHECK-NEXT:       StoreFrameInst %1: environment, %2: any, [%VS3.b]: any
 // CHECK-NEXT:  %4 = LoadFrameInst (:any) %1: environment, [%VS3.b]: any
-// CHECK-NEXT:       SwitchInst %4: any, %BB3, 1: number, %BB1, 0: number, %BB2
+// CHECK-NEXT:       SwitchInst %4: any, %BB3, 1: uint31, %BB1, 0: uint31, %BB2
 // CHECK-NEXT:%BB1:
-// CHECK-NEXT:       ReturnInst 0: number
+// CHECK-NEXT:       ReturnInst 0: uint31
 // CHECK-NEXT:%BB2:
-// CHECK-NEXT:       ReturnInst 1: number
+// CHECK-NEXT:       ReturnInst 1: uint31
 // CHECK-NEXT:%BB3:
 // CHECK-NEXT:       ReturnInst "invalid": string
 // CHECK-NEXT:function_end
@@ -218,22 +218,22 @@ function fallthrough(b) {
 // CHECK-NEXT:       StoreFrameInst %1: environment, %4: any, [%VS4.c]: any
 // CHECK-NEXT:  %6 = LoadFrameInst (:any) %1: environment, [%VS4.b]: any
 // CHECK-NEXT:  %7 = LoadFrameInst (:any) %1: environment, [%VS4.c]: any
-// CHECK-NEXT:  %8 = BinaryAddInst (:any) 1: number, %7: any
+// CHECK-NEXT:  %8 = BinaryAddInst (:any) 1: uint31, %7: any
 // CHECK-NEXT:  %9 = BinaryStrictlyEqualInst (:any) %8: any, %6: any
 // CHECK-NEXT:        CondBranchInst %9: any, %BB1, %BB2
 // CHECK-NEXT:%BB1:
-// CHECK-NEXT:        ReturnInst 9: number
+// CHECK-NEXT:        ReturnInst 9: uint31
 // CHECK-NEXT:%BB2:
 // CHECK-NEXT:  %12 = LoadFrameInst (:any) %1: environment, [%VS4.c]: any
-// CHECK-NEXT:  %13 = BinaryAddInst (:any) 2: number, %12: any
+// CHECK-NEXT:  %13 = BinaryAddInst (:any) 2: uint31, %12: any
 // CHECK-NEXT:  %14 = BinaryStrictlyEqualInst (:any) %13: any, %6: any
 // CHECK-NEXT:        CondBranchInst %14: any, %BB3, %BB4
 // CHECK-NEXT:%BB3:
-// CHECK-NEXT:        ReturnInst 13: number
+// CHECK-NEXT:        ReturnInst 13: uint31
 // CHECK-NEXT:%BB4:
 // CHECK-NEXT:        BranchInst %BB5
 // CHECK-NEXT:%BB5:
-// CHECK-NEXT:        ReturnInst 17: number
+// CHECK-NEXT:        ReturnInst 17: uint31
 // CHECK-NEXT:function_end
 
 // CHECK:scope %VS5 [b: any, c: any]
@@ -248,16 +248,16 @@ function fallthrough(b) {
 // CHECK-NEXT:       StoreFrameInst %1: environment, %4: any, [%VS5.c]: any
 // CHECK-NEXT:  %6 = LoadFrameInst (:any) %1: environment, [%VS5.b]: any
 // CHECK-NEXT:  %7 = LoadFrameInst (:any) %1: environment, [%VS5.c]: any
-// CHECK-NEXT:  %8 = BinaryAddInst (:any) 1: number, %7: any
+// CHECK-NEXT:  %8 = BinaryAddInst (:any) 1: uint31, %7: any
 // CHECK-NEXT:  %9 = BinaryStrictlyEqualInst (:any) %8: any, %6: any
 // CHECK-NEXT:        CondBranchInst %9: any, %BB2, %BB3
 // CHECK-NEXT:%BB1:
 // CHECK-NEXT:        ReturnInst undefined: undefined
 // CHECK-NEXT:%BB2:
-// CHECK-NEXT:        ReturnInst 9: number
+// CHECK-NEXT:        ReturnInst 9: uint31
 // CHECK-NEXT:%BB3:
 // CHECK-NEXT:  %13 = LoadFrameInst (:any) %1: environment, [%VS5.c]: any
-// CHECK-NEXT:  %14 = BinaryAddInst (:any) 2: number, %13: any
+// CHECK-NEXT:  %14 = BinaryAddInst (:any) 2: uint31, %13: any
 // CHECK-NEXT:  %15 = BinaryStrictlyEqualInst (:any) %14: any, %6: any
 // CHECK-NEXT:        CondBranchInst %15: any, %BB4, %BB5
 // CHECK-NEXT:%BB4:
@@ -265,7 +265,7 @@ function fallthrough(b) {
 // CHECK-NEXT:%BB5:
 // CHECK-NEXT:        BranchInst %BB6
 // CHECK-NEXT:%BB6:
-// CHECK-NEXT:        ReturnInst 17: number
+// CHECK-NEXT:        ReturnInst 17: uint31
 // CHECK-NEXT:function_end
 
 // CHECK:scope %VS6 [b: any]
@@ -277,7 +277,7 @@ function fallthrough(b) {
 // CHECK-NEXT:  %2 = LoadParamInst (:any) %b: any
 // CHECK-NEXT:       StoreFrameInst %1: environment, %2: any, [%VS6.b]: any
 // CHECK-NEXT:  %4 = LoadFrameInst (:any) %1: environment, [%VS6.b]: any
-// CHECK-NEXT:       SwitchInst %4: any, %BB4, 0: number, %BB2, 1: number, %BB3
+// CHECK-NEXT:       SwitchInst %4: any, %BB4, 0: uint31, %BB2, 1: uint31, %BB3
 // CHECK-NEXT:%BB1:
 // CHECK-NEXT:       ReturnInst undefined: undefined
 // CHECK-NEXT:%BB2:

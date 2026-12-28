@@ -145,7 +145,7 @@ var initializer = function*(x = foo()) {
 // CHECK-NEXT:  %4 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
 // CHECK-NEXT:  %5 = CreateScopeInst (:environment) %VS1: any, %4: environment
 // CHECK-NEXT:  %6 = AllocStackInst (:boolean) $?anon_1_isReturn: any
-// CHECK-NEXT:       SaveAndYieldInst 1: number, false: boolean, %BB3
+// CHECK-NEXT:       SaveAndYieldInst 1: uint31, false: boolean, %BB3
 // CHECK-NEXT:%BB2:
 // CHECK-NEXT:       ReturnInst %1: any
 // CHECK-NEXT:%BB3:
@@ -171,7 +171,7 @@ var initializer = function*(x = foo()) {
 // CHECK-NEXT:  %5 = CreateScopeInst (:environment) %VS2: any, %4: environment
 // CHECK-NEXT:       StoreFrameInst %5: environment, undefined: undefined, [%VS2.x]: any
 // CHECK-NEXT:  %7 = AllocStackInst (:boolean) $?anon_1_isReturn: any
-// CHECK-NEXT:       SaveAndYieldInst 1: number, false: boolean, %BB3
+// CHECK-NEXT:       SaveAndYieldInst 1: uint31, false: boolean, %BB3
 // CHECK-NEXT:%BB2:
 // CHECK-NEXT:       ReturnInst %1: any
 // CHECK-NEXT:%BB3:
@@ -199,7 +199,7 @@ var initializer = function*(x = foo()) {
 // CHECK-NEXT:  %6 = LoadParamInst (:any) %x: any
 // CHECK-NEXT:       StoreFrameInst %5: environment, %6: any, [%VS3.x]: any
 // CHECK-NEXT:       StoreFrameInst %5: environment, undefined: undefined, [%VS3.i]: any
-// CHECK-NEXT:       StoreFrameInst %5: environment, 0: number, [%VS3.i]: any
+// CHECK-NEXT:       StoreFrameInst %5: environment, 0: uint31, [%VS3.i]: any
 // CHECK-NEXT:        CondBranchInst true: boolean, %BB3, %BB4
 // CHECK-NEXT:%BB2:
 // CHECK-NEXT:        ReturnInst %1: any
@@ -238,7 +238,7 @@ var initializer = function*(x = foo()) {
 // CHECK-NEXT:  %4 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
 // CHECK-NEXT:  %5 = CreateScopeInst (:environment) %VS4: any, %4: environment
 // CHECK-NEXT:  %6 = AllocStackInst (:boolean) $?anon_1_isReturn: any
-// CHECK-NEXT:       SaveAndYieldInst 1: number, false: boolean, %BB3
+// CHECK-NEXT:       SaveAndYieldInst 1: uint31, false: boolean, %BB3
 // CHECK-NEXT:%BB2:
 // CHECK-NEXT:       ReturnInst %1: any
 // CHECK-NEXT:%BB3:
@@ -431,7 +431,7 @@ var initializer = function*(x = foo()) {
 // CHECK-NEXT:        SaveAndYieldInst undefined: undefined, false: boolean, %BB3
 // CHECK-NEXT:%BB6:
 // CHECK-NEXT:  %21 = AllocStackInst (:boolean) $?anon_2_isReturn: any
-// CHECK-NEXT:        SaveAndYieldInst 1: number, false: boolean, %BB8
+// CHECK-NEXT:        SaveAndYieldInst 1: uint31, false: boolean, %BB8
 // CHECK-NEXT:%BB7:
 // CHECK-NEXT:        ReturnInst %12: any
 // CHECK-NEXT:%BB8:

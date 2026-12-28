@@ -50,10 +50,10 @@ class A {
 // CHECK-NEXT:       StoreFrameInst %1: environment, %2: any, [%VS1.exports]: any
 // CHECK-NEXT:       StoreFrameInst %1: environment, undefined: undefined, [%VS1.before]: any
 // CHECK-NEXT:       StoreFrameInst %1: environment, undefined: undefined, [%VS1.A]: any
-// CHECK-NEXT:       StoreFrameInst %1: environment, 0: number, [%VS1.x]: number
+// CHECK-NEXT:       StoreFrameInst %1: environment, 0: uint31, [%VS1.x]: number
 // CHECK-NEXT:       StoreFrameInst %1: environment, empty: empty, [%VS1.foo]: empty|object
 // CHECK-NEXT:       StoreFrameInst %1: environment, empty: empty, [%VS1.viaThis]: empty|object
-// CHECK-NEXT:       StoreFrameInst %1: environment, 1: number, [%VS1.before]: any
+// CHECK-NEXT:       StoreFrameInst %1: environment, 1: uint31, [%VS1.before]: any
 // CHECK-NEXT:  %10 = CreateFunctionInst (:function((this: classConstructor(A)) => number)) %1: environment, %VS1: any, %foo(): functionCode((this: classConstructor(A)) => number)
 // CHECK-NEXT:        StoreFrameInst %1: environment, %10: function((this: classConstructor(A)) => number), [%VS1.foo]: empty|object
 // CHECK-NEXT:  %12 = CreateFunctionInst (:function((this: classConstructor(A)) => number)) %1: environment, %VS1: any, %viaThis(): functionCode((this: classConstructor(A)) => number)
@@ -76,7 +76,7 @@ class A {
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS1: any, %parentScope: environment
 // CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS2: any, %0: environment
-// CHECK-NEXT:       ReturnInst 1: number
+// CHECK-NEXT:       ReturnInst 1: uint31
 // CHECK-NEXT:function_end
 
 // CHECK:scope %VS3 []
@@ -104,7 +104,7 @@ class A {
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS1: any, %parentScope: environment
 // CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS5: any, %0: environment
-// CHECK-NEXT:       ReturnInst 2: number
+// CHECK-NEXT:       ReturnInst 2: uint31
 // CHECK-NEXT:function_end
 
 // CHECK:scope %VS6 []
@@ -113,6 +113,6 @@ class A {
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS1: any, %parentScope: environment
 // CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS6: any, %0: environment
-// CHECK-NEXT:       StoreFrameInst %0: environment, 42: number, [%VS1.x]: number
+// CHECK-NEXT:       StoreFrameInst %0: environment, 42: uint31, [%VS1.x]: number
 // CHECK-NEXT:       ReturnInst undefined: undefined
 // CHECK-NEXT:function_end

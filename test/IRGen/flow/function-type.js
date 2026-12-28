@@ -54,6 +54,6 @@ function takesFn(cb: (x: number) => string): void {
 // CHECK-NEXT:       StoreFrameInst %1: environment, %2: function((number) => string), [%VS2.cb]: any
 // CHECK-NEXT:  %4 = LoadFrameInst (:any) %1: environment, [%VS2.cb]: any
 // CHECK-NEXT:  %5 = CheckedTypeCastInst (:function((number) => string)) %4: any, type(function((number) => string))
-// CHECK-NEXT:  %6 = CallInst [njsf] (:string) %5: function((number) => string), empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, 1: number
+// CHECK-NEXT:  %6 = CallInst [njsf] (:string) %5: function((number) => string), empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, 1: uint31
 // CHECK-NEXT:       ReturnInst undefined: undefined
 // CHECK-NEXT:function_end
