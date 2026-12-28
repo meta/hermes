@@ -15,6 +15,7 @@
 #include "hermes/VM/CodeBlock.h"
 #include "hermes/VM/HiddenClass.h"
 #include "hermes/VM/Interpreter.h"
+#include "hermes/VM/IntrinsicGetters-inline.h"
 #include "hermes/VM/JIT/JitFunctionData.h"
 #include "hermes/VM/JSError.h"
 #include "hermes/VM/JSObject-inline.h"
@@ -27,6 +28,7 @@
 #include "hermes/VM/StaticHUtils.h"
 #include "hermes/VM/StringPrimitiveValueDenseMapInfo-inline.h"
 
+#include "llvh/Support/MathExtras.h"
 #include "llvh/Support/raw_ostream.h"
 
 #include <algorithm>
@@ -801,6 +803,114 @@ bool byIdStringCanProgress(Runtime &runtime, const JitByIdSiteRecord &site) {
       clazz->getNumProperties() != site.stringProtoCount;
 }
 
+void recordByIdIntrinsic(
+    JitByIdSiteRecord &site,
+    const IntrinsicGetterHit &hit) {
+  if (!site.seen) {
+    site.seen = 1;
+    site.changed = 1;
+  }
+  if (hit.group != IntrinsicGetterGroup::TypedArray)
+    return;
+  assert(
+      kindInRange(
+          hit.kind,
+          CellKind::TypedArrayBaseKind_first,
+          CellKind::TypedArrayBaseKind_last) &&
+      "a TypedArray group hit on another kind");
+  auto kind = (uint8_t)((unsigned)hit.kind -
+                        (unsigned)CellKind::TypedArrayBaseKind_first + 1);
+  // Flags mark transitions, not repeats.
+  if (site.taSeen == kind || site.taSeen == JitByIdSiteRecord::kTASeveral)
+    return;
+  site.taSeen = site.taSeen == 0 ? kind : JitByIdSiteRecord::kTASeveral;
+  site.changed = 1;
+}
+
+bool byIdIntrinsicCanProgress(const JitByIdSiteRecord &site) {
+  return site.taSeen != 0 && site.taSeen != JitByIdSiteRecord::kTASeveral &&
+      site.taTier != site.taSeen && site.taFailed != site.taSeen;
+}
+
+/// \return the CellKind of typed-array kind \p taKind (index + 1, as
+/// JitByIdSiteRecord::taSeen holds it).
+static CellKind typedArrayTierCellKind(uint8_t taKind) {
+  assert(
+      taKind != 0 && taKind != JitByIdSiteRecord::kTASeveral &&
+      "not a single typed-array kind");
+  auto kind =
+      (CellKind)((unsigned)CellKind::TypedArrayBaseKind_first + taKind - 1);
+  assert(
+      kindInRange(
+          kind,
+          CellKind::TypedArrayBaseKind_first,
+          CellKind::TypedArrayBaseKind_last) &&
+      "typed-array kind out of range");
+  return kind;
+}
+
+unsigned typedArrayTierLogWidth(uint8_t taKind) {
+  switch (typedArrayTierCellKind(taKind)) {
+#define TYPED_ARRAY(name, type)                                 \
+  case CellKind::name##ArrayKind:                               \
+    static_assert(                                              \
+        llvh::isPowerOf2_32(sizeof(type)) && sizeof(type) <= 8, \
+        "a typed-array element width is a power of 2 up to 8"); \
+    return llvh::Log2_32(sizeof(type));
+#include "hermes/VM/TypedArrays.def"
+    default:
+      llvm_unreachable("typed array kind missing from TypedArrays.def");
+  }
+}
+
+void prepareByIdIntrinsic(
+    Runtime &runtime,
+    JitByIdSiteRecord &site,
+    SymbolID name,
+    llvh::function_ref<uint16_t(HiddenClass *)> lazyId) {
+  // The previous body's tier, read before anything is overwritten: at
+  // kTASeveral it is the kind to re-emit.
+  uint8_t prevTier = site.taTier;
+  uint8_t kind =
+      site.taSeen != JitByIdSiteRecord::kTASeveral ? site.taSeen : prevTier;
+  if (name != Predefined::getSymbolID(Predefined::length) &&
+      name != Predefined::getSymbolID(Predefined::byteLength) &&
+      name != Predefined::getSymbolID(Predefined::byteOffset))
+    kind = 0;
+  if (kind == 0) {
+    site.taTier = 0;
+    site.taClassId = 0;
+    site.taFailed = 0;
+    return;
+  }
+  // The root class of the kind: every instance of the kind whose parent is
+  // the realm's prototype and which has no own properties has it.
+  HiddenClass *rootClass;
+  switch (typedArrayTierCellKind(kind)) {
+#define TYPED_ARRAY(name, type)              \
+  case CellKind::name##ArrayKind:            \
+    rootClass = *runtime.class##name##Array; \
+    break;
+#include "hermes/VM/TypedArrays.def"
+    default:
+      llvm_unreachable("typed array kind missing from TypedArrays.def");
+  }
+  // The only GC point: the root class is a runtime root, read immediately
+  // before it, and no raw pointer is held across it. An ID of 0 means
+  // none could be assigned; emitting against it would match every class
+  // whose ID is also 0.
+  uint16_t id = lazyId(rootClass);
+  if (id == 0) {
+    site.taTier = 0;
+    site.taClassId = 0;
+    site.taFailed = kind;
+  } else {
+    site.taTier = kind;
+    site.taClassId = id;
+    site.taFailed = 0;
+  }
+}
+
 /// Step 3 of the recording helper: record what \p shEntry now describes
 /// for the object in \p source. Allocates nothing on the GC heap.
 /// \return true if the read cache described the receiver as an own or
@@ -1044,6 +1154,25 @@ SHLegacyValue _jit_get_by_id(
     SHLegacyValue hv;
     if (chainFastRefresh(runtime, *site, source, name, hv))
       return hv;
+  }
+
+  // Step 1b: an intrinsic getter (typed array `length` and the like) the
+  // forwarded lookup would serve the same way: a root-class instance
+  // matches no cache entry and has no own property of the name, so
+  // _sh_ljs_get_by_id_rjs would reach the same hook. Calling it here
+  // learns what served the read. It neither allocates nor throws; the
+  // value is a number, which needs no rooting across step 5.
+  if (HermesValue src = *toPHV(source); src.isObject()) {
+    IntrinsicGetterHit hit;
+    if (OptValue<HermesValue> v =
+            tryGetIntrinsicGetter(runtime, vmcast<JSObject>(src), name, &hit)) {
+      if (vd == jd->current.get() && site->helper == (void *)_jit_get_by_id)
+        recordByIdIntrinsic(*site, hit);
+      // Step 5, as below.
+      if (LLVM_UNLIKELY(++vd->declineCount >= vd->declineThreshold))
+        runtime.getJITContext().considerRecompile(runtime, vd);
+      return *v;
+    }
   }
 
   // Step 2: forward. A throw longjmps past this frame, skipping

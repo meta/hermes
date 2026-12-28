@@ -35,6 +35,7 @@ class JSObject;
 class HiddenClass;
 class PinnedHermesValue;
 struct ReadPropertyCacheEntry;
+struct IntrinsicGetterHit;
 
 /// Create a JSFunction closure. The properties of the function (name, etc.)
 /// will be populated lazily.
@@ -343,6 +344,51 @@ JitByIdStringTier prepareByIdString(
 /// prepared Absent against a cacheable dictionary that has since gained a
 /// property in place. Never allocates.
 bool byIdStringCanProgress(Runtime &runtime, const JitByIdSiteRecord &site);
+
+/// Record into GetById site \p site that an intrinsic getter served a
+/// recording call, as \p hit describes: set `seen` (and `changed`) on the
+/// site's first call, as recordByIdObservation does; for the TypedArray
+/// group, move taSeen from 0 to the kind index + 1, or from another kind
+/// to JitByIdSiteRecord::kTASeveral, setting `changed` on each
+/// transition. Never allocates.
+void recordByIdIntrinsic(
+    JitByIdSiteRecord &site,
+    const IntrinsicGetterHit &hit);
+
+/// \return true if \p site's typed-array observation gives a recompile
+/// something to do: it saw a single kind, which its body neither emitted
+/// (taTier) nor failed to prepare (taFailed). Never allocates.
+bool byIdIntrinsicCanProgress(const JitByIdSiteRecord &site);
+
+/// Prepare GetById site \p site, whose name is \p name, for the
+/// typed-array intrinsic getter tier, before any code for it is emitted.
+/// Selects a kind: taSeen if it is a single kind, else at kTASeveral the
+/// previous taTier, else none; none also if \p name is not `length`,
+/// `byteLength` or `byteOffset`. With no kind, clears taTier, taClassId
+/// and taFailed. Else gets the lazy JIT ID of the kind's root class
+/// through \p lazyId (as for prepareByIdPolyChain; a GC point): with 0
+/// (none could be assigned), sets taFailed to the kind and clears taTier
+/// and taClassId; otherwise sets taTier to the kind, taClassId to the ID
+/// and clears taFailed. The emitter emits the tier iff taTier != 0.
+void prepareByIdIntrinsic(
+    Runtime &runtime,
+    JitByIdSiteRecord &site,
+    SymbolID name,
+    llvh::function_ref<uint16_t(HiddenClass *)> lazyId);
+
+/// \return log2 of the element width in bytes of typed-array kind
+/// \p taKind (the kind index + 1, as JitByIdSiteRecord::taTier holds
+/// it): what the typed-array tier shifts `length_` by for `byteLength`.
+unsigned typedArrayTierLogWidth(uint8_t taKind);
+
+/// Reset what a compile prepares or emits at \p rec, a copy of the
+/// replaced version's record carried into a recompile's candidate:
+/// `changed`, `unchangedCrossings`, the chain flags, the string tier and
+/// each entry's unemittable and refreshFailedAt. Observed state is kept,
+/// and so are the typed-array tier's taTier, taClassId and taFailed,
+/// which the next preparation reads and overwrites. Defined in
+/// JitCompiler.cpp.
+void carryForwardByIdSite(JitByIdSiteRecord &rec);
 
 /// The result of jitWalkChain(): whether a GetById of a name on an object
 /// can be answered by a chain entry, and with what. A POD.

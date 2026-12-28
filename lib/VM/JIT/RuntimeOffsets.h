@@ -507,6 +507,16 @@ struct RuntimeOffsets {
   static_assert(
       sizeof(Runtime::parentCacheEpoch_) == 8,
       "chain entries compare the full 64-bit parent cache epoch");
+
+  /// The full parent cache epoch at which the TypedArray intrinsic getter
+  /// group was last found valid, or 0. The GetById typed-array tier
+  /// compares it with runtimeParentCacheEpoch.
+  static constexpr uint32_t runtimeTypedArrayGetterValidEpoch =
+      offsetof(Runtime, intrinsicGetterValidEpoch_) +
+      sizeof(uint64_t) * (size_t)IntrinsicGetterGroup::TypedArray;
+  static_assert(
+      sizeof(Runtime::intrinsicGetterValidEpoch_[0]) == 8,
+      "the typed-array tier compares full 64-bit epochs");
 };
 
 #pragma GCC diagnostic pop

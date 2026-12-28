@@ -30,6 +30,23 @@
 
 namespace hermes {
 namespace vm {
+
+void carryForwardByIdSite(JitByIdSiteRecord &rec) {
+  rec.changed = 0;
+  rec.unchangedCrossings = 0;
+  rec.chainEmitted = 0;
+  rec.chainEntryEmitted = 0;
+  rec.stringTier = JitByIdStringTier::NotPrepared;
+  rec.stringProtoId = 0;
+  rec.stringProtoCount = 0;
+  // taTier, taClassId and taFailed are kept: preparation reads taTier
+  // (the kind to re-emit at kTASeveral) before overwriting all three.
+  for (auto &e : rec.entries) {
+    e.unemittable = 0;
+    e.refreshFailedAt = 0;
+  }
+}
+
 namespace HERMESVM_JIT_ARCH_NS {
 
 // Calculate the address of the next instruction given the name of the
@@ -126,7 +143,9 @@ class JITContext::Compiler {
     // Carry forward the observed shape feedback from the version this
     // candidate is compiled to replace: what any version learned, the
     // next version knows. Emitted-tier fields start empty and are
-    // filled by this compile. First compiles start with no records.
+    // filled by this compile (a GetById site's typed-array tier fields
+    // are kept for its preparation to read; carryForwardByIdSite). First
+    // compiles start with no records.
     // taPoisoned and the helper slot's VALUE also carry forward: a
     // demoted site stays demoted in the candidate, and a
     // still-recording value is fine to copy since the emitter only
@@ -146,17 +165,7 @@ class JITContext::Compiler {
         }
         for (const auto &s : jd->current->consumerRecords->byIdSites) {
           auto r = std::make_unique<JitByIdSiteRecord>(*s);
-          r->changed = 0;
-          r->unchangedCrossings = 0;
-          r->chainEmitted = 0;
-          r->chainEntryEmitted = 0;
-          r->stringTier = JitByIdStringTier::NotPrepared;
-          r->stringProtoId = 0;
-          r->stringProtoCount = 0;
-          for (auto &e : r->entries) {
-            e.unemittable = 0;
-            e.refreshFailedAt = 0;
-          }
+          carryForwardByIdSite(*r);
           copy->byIdSites.push_back(std::move(r));
         }
         candidateVD_->consumerRecords = std::move(copy);
@@ -318,12 +327,13 @@ static bool byValShapeProgress(const JitVersionData *vd) {
 
 /// \return true if \p s holds a live shape that the owning body did not
 /// emit and that a compile could still emit, or if its string receivers
-/// can progress (byIdStringCanProgress).
+/// (byIdStringCanProgress) or typed-array receivers
+/// (byIdIntrinsicCanProgress) can progress.
 static bool byIdSiteCanProgress(Runtime &runtime, const JitByIdSiteRecord &s) {
   for (const auto &e : s.entries)
     if (e.isLive() && !e.emitted && !e.unemittable)
       return true;
-  return byIdStringCanProgress(runtime, s);
+  return byIdStringCanProgress(runtime, s) || byIdIntrinsicCanProgress(s);
 }
 
 /// \return true if some GetById site can progress (spec: "Progress
@@ -767,6 +777,19 @@ JITCompiledFunctionPtr JITContext::Compiler::compileCodeBlockImpl() {
         llvh::outs() << "JIT ById string sites: " << strLength << " length, "
                      << strMethod << " method\n";
       }
+      // Typed-array receivers: for each site that saw one, in site order,
+      // its taSeen, taTier and taFailed after this body's preparation.
+      bool anyTA = false;
+      for (const auto &s : llvh::make_pointee_range(cr->byIdSites)) {
+        if (!s.taSeen)
+          continue;
+        llvh::outs() << (anyTA ? "; " : "JIT ById intrinsic sites: ") << "seen "
+                     << (unsigned)s.taSeen << " tier " << (unsigned)s.taTier
+                     << " failed " << (unsigned)s.taFailed;
+        anyTA = true;
+      }
+      if (anyTA)
+        llvh::outs() << "\n";
     }
   }
 

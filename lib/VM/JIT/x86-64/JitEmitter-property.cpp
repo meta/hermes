@@ -811,6 +811,13 @@ class HERMES_ATTRIBUTE_INTERNAL_LINKAGE Emitter::GetByIdImpl {
             [this](HiddenClass *hc) { return _.initHCLazyIDMayAlloc(hc); },
             strSlot_);
       }
+      // Typed-array receivers (2026-12-16 intrinsic getters spec, "JIT
+      // tier"): also before any code for this instruction. A GC point.
+      prepareByIdIntrinsic(
+          _.runtime_,
+          *site_,
+          SymbolID::unsafeCreate(symID),
+          [this](HiddenClass *hc) { return _.initHCLazyIDMayAlloc(hc); });
     }
 
     // All temporaries will potentially be clobbered by the slow path.
@@ -947,10 +954,13 @@ class HERMES_ATTRIBUTE_INTERNAL_LINKAGE Emitter::GetByIdImpl {
     temp2 = hwTemp2.gpq();
     temp3 = hwTemp3.gpq();
     temp4 = hwTemp4.gpq();
-    // The Length block converts in a vector temporary. Allocating it
-    // emits no code: after the frees above no vector temp holds an FR.
-    HWReg hwStrVTmp =
-        strTier_ == JitByIdStringTier::Length ? _.allocTempVecD() : HWReg{};
+    // The string Length block and the typed-array tier convert in a
+    // vector temporary, one shared by both. Allocating it emits no code:
+    // after the frees above no vector temp holds an FR.
+    bool taTier = site_ && site_->taTier != 0;
+    HWReg hwVTmp = strTier_ == JitByIdStringTier::Length || taTier
+        ? _.allocTempVecD()
+        : HWReg{};
 
     // Now that we have recorded their registers, mark all temp registers as
     // free.
@@ -958,8 +968,8 @@ class HERMES_ATTRIBUTE_INTERNAL_LINKAGE Emitter::GetByIdImpl {
     _.freeReg(hwTemp2);
     _.freeReg(hwTemp3);
     _.freeReg(hwTemp4);
-    if (hwStrVTmp.isValid())
-      _.freeReg(hwStrVTmp);
+    if (hwVTmp.isValid())
+      _.freeReg(hwVTmp);
 
     // Allocate the result register. Note that it can overlap the temps we
     // just freed.
@@ -975,7 +985,7 @@ class HERMES_ATTRIBUTE_INTERNAL_LINKAGE Emitter::GetByIdImpl {
       asmjit::Label objCheckLab = a.newLabel();
       emit_sh_ljs_is_string(a, temp1, hwSourceGpx.gpq());
       a.jne(objCheckLab);
-      emitStringBlock(hwSourceGpx.gpq(), hwStrVTmp);
+      emitStringBlock(hwSourceGpx.gpq(), hwVTmp);
       a.bind(objCheckLab);
       // As at the plain object check: the tag in temp1, the source
       // register intact, temp2-temp4 unwritten.
@@ -991,6 +1001,11 @@ class HERMES_ATTRIBUTE_INTERNAL_LINKAGE Emitter::GetByIdImpl {
 
     // temp2 is the hidden class.
     emit_load_cp(a, temp2, x86::ptr(temp1, offsetof(SHJSObject, clazz)));
+
+    // Typed arrays (2026-12-16 intrinsic getters spec, "JIT tier"): falls
+    // through with temp1 and temp2 intact.
+    if (taTier)
+      emitIntrinsicBlock(hwVTmp);
 
     Emit_sh_shv_decode shvDecode(a, hwRes.gpq(), contLab);
 
@@ -1146,6 +1161,82 @@ class HERMES_ATTRIBUTE_INTERNAL_LINKAGE Emitter::GetByIdImpl {
     Emit_sh_shv_decode strDecode(a, hwRes.gpq(), contLab);
     strDecode.emitAll(a);
     a.jmp(contLab);
+  }
+
+  /// Emit the typed-array intrinsic getter tier (2026-12-16 intrinsic
+  /// getters spec, "JIT tier") for site_->taTier's kind. Entry state:
+  /// temp1 = object, temp2 = its compressed class. Guards: the class's
+  /// lazy JIT ID is site_->taClassId (the kind's root class; never 0),
+  /// and the TypedArray group's valid epoch is the current parent cache
+  /// epoch. A miss on either falls through with temp1 and temp2 intact,
+  /// having written only temp3 and EFLAGS. A hit writes temp3, temp4,
+  /// \p hwVTmp, xScratch (the counter) and, last, hwRes, which may alias
+  /// any of them, then jumps to contLab.
+  void emitIntrinsicBlock(HWReg hwVTmp) {
+    const uint8_t kind = site_->taTier;
+    _.comment(
+        "// Get typed array intrinsic (site %u, kind %u)",
+        siteId_,
+        (unsigned)kind);
+    asmjit::Label missLab = a.newLabel();
+    asmjit::Label convertLab = a.newLabel();
+    // temp3 = the class's lazy JIT ID, decoded without clobbering temp2.
+    const auto &clsReg =
+        emit_sh_cp_decode_non_null_preserve_input(a, temp3, temp2);
+    a.movzx(
+        temp3.r32(),
+        x86::word_ptr(clsReg, RuntimeOffsets::hiddenClassLazyJITId));
+    assert(site_->taClassId != 0 && "a tier needs a non-zero class ID");
+    a.cmp(temp3.r32(), asmjit::Imm(site_->taClassId));
+    a.jne(missLab);
+    // The group is valid at this epoch: the getters are the original
+    // ones and no per-kind prototype shadows them.
+    a.mov(
+        temp3,
+        x86::qword_ptr(
+            xRuntime, RuntimeOffsets::runtimeTypedArrayGetterValidEpoch));
+    a.cmp(
+        temp3,
+        x86::qword_ptr(xRuntime, RuntimeOffsets::runtimeParentCacheEpoch));
+    a.jne(missLab);
+    // From here on the answer is this tier's. temp3 = the buffer's data_,
+    // null when detached and possibly for a zero-size buffer: 0 for all
+    // three names (a zero-size buffer's views have length_ 0).
+    emit_load_cp(
+        a, temp3, x86::ptr(temp1, RuntimeOffsets::jsTypedArrayBaseBuffer));
+    emit_sh_cp_decode_non_null(a, temp3);
+    a.mov(temp3, x86::qword_ptr(temp3, RuntimeOffsets::jsArrayBufferData));
+    a.xor_(temp4.r32(), temp4.r32());
+    a.test(temp3, temp3);
+    a.jz(convertLab);
+    // temp4 = the value; the 32-bit loads zero-extend.
+    a.mov(
+        temp4.r32(),
+        x86::dword_ptr(temp1, RuntimeOffsets::jsTypedArrayBaseLength));
+    SymbolID name = SymbolID::unsafeCreate(symID);
+    if (name == Predefined::getSymbolID(Predefined::byteLength)) {
+      // 64-bit: length_ << log2(width) needs at most 35 bits.
+      if (unsigned shift = typedArrayTierLogWidth(kind))
+        a.shl(temp4, asmjit::Imm(shift));
+    } else if (name == Predefined::getSymbolID(Predefined::byteOffset)) {
+      a.mov(
+          temp4.r32(),
+          x86::dword_ptr(temp1, RuntimeOffsets::jsTypedArrayBaseOffset));
+    } else {
+      assert(
+          name == Predefined::getSymbolID(Predefined::length) &&
+          "a typed-array tier for an unexpected name");
+    }
+    a.bind(convertLab);
+    // Uses xScratch and EFLAGS, neither live here.
+    _.emitIncrementCounter(JitCounter::NumByIdIntrinsicHits);
+    // Exact: below 2^35 and non-negative.
+    a.vcvtsi2sd(hwVTmp.xmm(), hwVTmp.xmm(), temp4);
+    // A number HermesValue is the double's bit pattern in every heap
+    // mode (see emitGetByValTypedArrayTier).
+    a.vmovq(hwRes.gpq(), hwVTmp.xmm());
+    a.jmp(contLab);
+    a.bind(missLab);
   }
 
   /// Emit the chain. Entry state: temp1 = object, temp2 = compressed

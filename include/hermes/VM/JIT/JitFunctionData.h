@@ -277,15 +277,17 @@ enum class JitByIdStringTier : uint8_t {
 };
 
 /// One GetById site's observed shapes and what the owning body emitted
-/// for it. _jit_get_by_id records observed shapes and sets seen, changed
-/// and sawString. It and, once the site is demoted, _jit_get_by_id_refresh
-/// also write chain entries' epoch and refreshFailedAt. The emitter
-/// also adds entries: the read cache's current shape, and the shapes
-/// it emits, marked emitted. Both add through addByIdShape, so either
+/// for it. _jit_get_by_id records observed shapes and sets seen, changed,
+/// sawString and taSeen. It and, once the site is demoted,
+/// _jit_get_by_id_refresh also write chain entries' epoch and refreshFailedAt.
+/// The emitter also adds entries: the read cache's current shape, and the
+/// shapes it emits, marked emitted. Both add through addByIdShape, so either
 /// can set megamorphic.
 struct JitByIdSiteRecord {
   /// Maximum number of shapes kept per site.
   static constexpr unsigned kMaxEntries = 4;
+  /// The taSeen value of a site that saw several typed-array kinds.
+  static constexpr uint8_t kTASeveral = 255;
 
   /// Bytecode offset of the GetById instruction.
   uint32_t siteId;
@@ -323,6 +325,23 @@ struct JitByIdSiteRecord {
   /// Absent only: that class's property count when the owning body
   /// prepared the site. Emitted-tier: reset to 0 on carry-forward.
   uint32_t stringProtoCount = 0;
+  /// The typed-array kinds whose intrinsic getters (`length`,
+  /// `byteLength`, `byteOffset`) served a recording call here: 0 none,
+  /// the kind index (from CellKind::TypedArrayBaseKind_first) + 1 for
+  /// one kind, kTASeveral for several. Moves only 0 -> kind ->
+  /// kTASeveral. Observed-tier: carried forward, never cleared.
+  uint8_t taSeen = 0;
+  /// The kind (index + 1) whose typed-array tier the owning body emitted
+  /// here, or 0. Prepared-tier, but carried forward: at kTASeveral,
+  /// preparation re-emits the previous body's kind, then overwrites it.
+  uint8_t taTier = 0;
+  /// The kind (index + 1) for which the owning body's preparation could
+  /// get no lazy JIT ID of the root class, or 0. Prepared-tier, carried
+  /// forward and overwritten by each preparation.
+  uint8_t taFailed = 0;
+  /// The lazy JIT ID of the root class of kind taTier, or 0. Prepared-
+  /// tier, carried forward and overwritten by each preparation.
+  uint16_t taClassId = 0;
   /// Per-site mutable helper slot: _jit_get_by_id while recording; after
   /// demotion, _jit_get_by_id_refresh if the owning body emitted a chain
   /// entry here, else _sh_ljs_get_by_id_rjs. Retirement sets

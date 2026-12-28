@@ -44,6 +44,10 @@ namespace vm {
   /* Inline hits of the GetById string blocks (Length and Method), \
    * counted by the emitted code only with -Xjit-emit-counters. */ \
   X(NumByIdStringHits)                                             \
+  /* Inline hits of the GetById typed-array intrinsic getter tier  \
+   * (`length`, `byteLength`, `byteOffset`), counted by the        \
+   * emitted code only with -Xjit-emit-counters. */                \
+  X(NumByIdIntrinsicHits)                                          \
   /* Doubles the PutByVal JSArray tier boxed in a young-generation \
    * BoxedDouble and stored inline (HERMESVM_BOXED_DOUBLES only),  \
    * counted by the emitted code only with -Xjit-emit-counters. */ \
