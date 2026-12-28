@@ -27,14 +27,26 @@ Optional<ESTree::Node *> JSParserImpl::parseTypeAnnotationTS(
 
   if (check(TokenKind::identifier)) {
     // Need to check if this is a predicate, which requires backtracking.
+    // Collect messages before advancing so a lexer error on the lookahead token
+    // is not emitted twice when restoring the save point.
     JSLexer::SavePoint savePoint{&lexer_};
     ESTree::Node *id = setLocation(
         tok_,
         tok_,
         new (context_)
             ESTree::IdentifierNode(tok_->getIdentifier(), nullptr, false));
-    advance(JSLexer::GrammarContext::Type);
-    if (check(isIdent_)) {
+    bool isPredicate = false;
+    {
+      CollectMessagesRAII collect{&sm_, /* discardMessages */ true};
+      advance(JSLexer::GrammarContext::Type);
+      if (check(isIdent_)) {
+        collect.setDiscardMessages(false);
+        isPredicate = true;
+      } else {
+        savePoint.restore();
+      }
+    }
+    if (isPredicate) {
       SMLoc wrappedStart = advance(JSLexer::GrammarContext::Type).Start;
       CHECK_RECURSION;
       auto optType = parseTypeAnnotationTS(wrappedStart);
@@ -44,8 +56,6 @@ Optional<ESTree::Node *> JSParserImpl::parseTypeAnnotationTS(
           start,
           getPrevTokenEndLoc(),
           new (context_) ESTree::TSTypePredicateNode(id, *optType));
-    } else {
-      savePoint.restore();
     }
   }
 

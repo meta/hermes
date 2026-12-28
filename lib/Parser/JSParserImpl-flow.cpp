@@ -210,6 +210,7 @@ bool JSParserImpl::checkAsyncComponentFlow() {
   // Callers must already check check(asyncIdent_).
   assert(checkUnescaped(asyncIdent_));
   JSLexer::SavePoint savePoint{&lexer_};
+  CollectMessagesRAII collect{&sm_, /* discardMessages */ true};
   advance();
   bool result =
       !lexer_.isNewLineBeforeCurrentToken() && checkComponentDeclarationFlow();
@@ -223,6 +224,7 @@ bool JSParserImpl::checkAsyncHookFlow() {
   // Callers must already check check(asyncIdent_).
   assert(checkUnescaped(asyncIdent_));
   JSLexer::SavePoint savePoint{&lexer_};
+  CollectMessagesRAII collect{&sm_, /* discardMessages */ true};
   advance();
   bool result =
       !lexer_.isNewLineBeforeCurrentToken() && checkHookDeclarationFlow();
@@ -897,10 +899,11 @@ Optional<ESTree::Node *> JSParserImpl::tryParseMatchStatementFlow(Param param) {
     // and match expressions, and we do not reserve `match` as a keyword. If
     // either of those points change in the future, this could be removed - see
     // blame for discussion.
-    // We don't need to suppress errors as the only place that could error
-    // in this section is `parseArguments`, and it would equivalently error
-    // if this was parsed as an expression.
+    // Collect diagnostics while probing so non-fatal lexer/parser errors in
+    // `parseArguments` are not reported twice if we roll back and re-parse as
+    // an expression.
     JSLexer::SavePoint savePoint{&lexer_};
+    CollectMessagesRAII collect{&sm_, /* discardMessages */ true};
 
     // Checked already by `checkMaybeFlowMatch`
     assert(check(matchIdent_));
@@ -909,14 +912,17 @@ Optional<ESTree::Node *> JSParserImpl::tryParseMatchStatementFlow(Param param) {
     assert(!lexer_.isNewLineBeforeCurrentToken());
 
     argsStartLoc = tok_->getStartLoc();
-    if (!parseArguments(argList, argsEndLoc))
+    if (!parseArguments(argList, argsEndLoc)) {
+      collect.setDiscardMessages(false);
       return None;
+    }
 
     if (lexer_.isNewLineBeforeCurrentToken() || !check(TokenKind::l_brace)) {
       // This is not a match statement.
       savePoint.restore();
       return nullptr;
     }
+    collect.setDiscardMessages(false);
   }
   // We are unambiguously parsing a match statement now.
 
@@ -3490,8 +3496,13 @@ Optional<ESTree::Node *> JSParserImpl::parsePrimaryTypeAnnotationFlow() {
           // We don't know, so we assume it's part of the infer type for now,
           // and later backtrack if the assumption is wrong.
           JSLexer::SavePoint savePoint{&lexer_};
+          CollectMessagesRAII collect{&sm_, /* discardMessages */ true};
           advance(JSLexer::GrammarContext::Type);
           auto parsedBound = parseUnionTypeAnnotationFlow();
+          if (!parsedBound && !allowConditionalType_) {
+            collect.setDiscardMessages(false);
+            return None;
+          }
           if ((allowConditionalType_ && check(TokenKind::question)) ||
               !parsedBound) {
             // If we look ahead and see `?`, it might be the case that we are
@@ -3504,6 +3515,7 @@ Optional<ESTree::Node *> JSParserImpl::parsePrimaryTypeAnnotationFlow() {
             // need to backtrack.
             savePoint.restore();
           } else {
+            collect.setDiscardMessages(false);
             bound = *parsedBound;
           }
         }
