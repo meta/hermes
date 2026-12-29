@@ -144,7 +144,7 @@ function noArgs() {
 // Reify without ever reading an element, so the ReifyArguments fast path
 // (already an object) is reached on the second call within one frame.
 //
-// The `a === b` comparison is LOAD-BEARING: it is what selects
+// The `b === o` comparison is LOAD-BEARING: it is what selects
 // strictEqualImpl's raw-bit tier, and that tier is exactly what the stale
 // FRType::OtherNonPtr claim on the lazy-arguments register used to license
 // incorrectly (see the fix in reifyArgumentsImpl's frUpdateType call in
@@ -152,12 +152,13 @@ function noArgs() {
 // structurally equivalent point in its own reifyArgumentsImpl; see
 // test/jit/reify-arguments-type.js for the shared regression test that
 // runs on both architectures.
-// Replacing `a === b` with something like a.length comparison would still
-// pass but would silently delete this coverage -- keep the === here.
-function reifyTwice() {
+// Replacing it with something like a.length comparison, or with `a === b`,
+// which the optimizer folds, would still pass but would silently delete this
+// coverage.
+function reifyTwice(o) {
   var a = arguments;
   var b = arguments;
-  return (a === b) + "/" + a.length;
+  return (b === o) + "/" + a.length;
 }
 
 // ReifyArgumentsStrict survives optimization only when the object ESCAPES.
@@ -276,12 +277,12 @@ say(noArgs());
 // CHECK0: JIT successfully compiled FunctionID 11, 'noArgs'
 // CHECK0-NEXT: JIT cold ById sites: {{[0-9]+}}
 // CHECK0-NEXT: 0/undefined
-say(reifyTwice(1, 2));
+say(reifyTwice({}, 2));
 // CHECK: JIT successfully compiled FunctionID 12, 'reifyTwice'
-// CHECK-NEXT: true/2
+// CHECK-NEXT: false/2
 // CHECK0: JIT successfully compiled FunctionID 12, 'reifyTwice'
 // CHECK0-NEXT: JIT cold ById sites: {{[0-9]+}}
-// CHECK0-NEXT: true/2
+// CHECK0-NEXT: false/2
 say(escapeStrict(1, 2, 3).length + "/" + escapeStrict().length + "/" +
     escapeStrict("x")[0]);
 // CHECK: JIT successfully compiled FunctionID 13, 'escapeStrict'

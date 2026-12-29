@@ -856,30 +856,27 @@ class InstSimplifyImpl {
     // expressions.
     Type leftTy = lhs->getType();
     Type rightTy = rhs->getType();
-    const bool primitiveTypes =
-        typeCtx_.isPrimitive(leftTy) && typeCtx_.isPrimitive(rightTy);
 
     // This flag helps to simplify equality comparisons (==, ===, !=, !===).
-    // Indicate that the operands are the same value which has a primitive type
-    // and always compares equal to itself when the comparison does NOT perform
-    // any conversions.
-    // NaN is never equal to itself, and comparisons between non-primitive types
-    // have side effects and can't be predicted.
-    const bool identicalForEquality =
-        primitiveTypes && lhs == rhs && notNaN(lhs);
+    // Indicate that the operands are the same value, which compares equal to
+    // itself. Only NaN does not. An equality comparison of two values of the
+    // same type performs no conversions, so it has no side effects, even if
+    // they are objects.
+    const bool identicalForEquality = lhs == rhs && notNaN(lhs);
 
     // This flag helps to simplify relational comparisons (<, <=, >, >=).
     // In additional to the equality checks, it also checks that the operands
     // will not be converted to NaN when the relational comparison invokes
     // toNumeric().
-    // We know the identical operand is a primitive, and the only primitive
-    // types that can be converted to NaN by toNumeric() are string and
-    // undefined. However, if the operands are strings, the comparison is
-    // performed before toNumeric(). So the only case that for NaN that remains
-    // is "undefined".
+    // The conversion of an object has side effects and can't be predicted.
+    // The only primitive types that can be converted to NaN by toNumeric() are
+    // string and undefined. However, if the operands are strings, the
+    // comparison is performed before toNumeric(). So the only case that for NaN
+    // that remains is "undefined".
     // toNumeric() throws if the operand is a symbol.
     bool identicalForRelational = identicalForEquality &&
-        !typeCtx_.canBeUndefined(leftTy) && !typeCtx_.canBeSymbol(leftTy);
+        typeCtx_.isPrimitive(leftTy) && !typeCtx_.canBeUndefined(leftTy) &&
+        !typeCtx_.canBeSymbol(leftTy);
 
     switch (kind) {
       case ValueKind::BinaryEqualInstKind: // ==

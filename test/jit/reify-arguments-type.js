@@ -12,16 +12,17 @@
 // 01a03bbd-4870): after ReifyArguments the lazy-arguments FR holds an
 // Arguments object, but the backend must widen the FR's recorded type
 // past the OtherNonPtr recorded by the initial LoadConstUndefined.
-// The `a === b` below is load-bearing: with the stale non-pointer
+// The `b === o` below is load-bearing: with the stale non-pointer
 // type, strictEqual selects the raw-bit fast tier, and under
 // -Xjit-emit-type-asserts the assert traps on the object value.
-// Replacing it with e.g. a length comparison would still pass but
-// would silently delete this coverage.
+// Replacing it with e.g. a length comparison, or with `a === b`, which
+// the optimizer folds, would still pass but would silently delete this
+// coverage.
 
-function reifyTwice() {
+function reifyTwice(o) {
   var a = arguments;
   var b = arguments;
-  return (a === b) + "/" + a.length;
+  return (b === o) + "/" + a.length;
 }
 
-print(reifyTwice(1, 2));
+print(reifyTwice({}, 2));

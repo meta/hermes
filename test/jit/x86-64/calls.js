@@ -135,7 +135,7 @@ function churn(iters, ctor) {
   var n = 0;
   for (var i = 0; i < iters; i = i + 1) {
     var o = new ctor();
-    if (o === o)
+    if (o !== ctor)
       n = n + 1;
   }
   return n;
