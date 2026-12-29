@@ -254,9 +254,12 @@ void hermes::vm::sh_unit_mark_weak_roots(
              reinterpret_cast<PrivateNameCacheEntry *>(
                  unit->private_name_cache),
              unit->num_private_name_cache_entries)) {
-      if (prop.clazz) {
-        acceptor.acceptWeak(prop.clazz);
+      // Without a class the entry is not in use, and its name may be zero,
+      // which is not an invalid symbol.
+      if (!prop.clazz) {
+        continue;
       }
+      acceptor.acceptWeak(prop.clazz);
       acceptor.acceptWeakSym(prop.nameVal);
     }
 

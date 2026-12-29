@@ -3099,6 +3099,7 @@ static SHNativeFuncInfo s_function_info_table[];
        << ".num_symbols =" << moduleGen.stringTable.size()
        << ", .num_write_prop_cache_entries = " << nextWriteCacheIdx
        << ", .num_read_prop_cache_entries = " << nextReadCacheIdx
+       << ", .num_private_name_cache_entries = " << nextPrivateNameCacheIdx
        << ", .ascii_pool = s_ascii_pool, .u16_pool = s_u16_pool,"
        << ".strings = s_strings, .symbols = unit_data->symbol_data,"
        << ".write_prop_cache = unit_data->write_prop_cache_data,"
