@@ -4182,7 +4182,9 @@ CallResult<PseudoHandle<ArrayStorageSmall>> getForInPropertyNames(
 
   // Slow case: Build the array of properties.
   auto ownPropEstimate = lv.clazz->getNumProperties();
-  auto arrRes = obj->shouldCacheForIn(runtime)
+  // The cache prefix takes at least four slots, so tooMuchProto below
+  // always rejects the entry when there are no own properties.
+  auto arrRes = ownPropEstimate > 0 && obj->shouldCacheForIn(runtime)
       ? ArrayStorageSmall::createLongLived(runtime, ownPropEstimate)
       : ArrayStorageSmall::create(runtime, ownPropEstimate);
   if (LLVM_UNLIKELY(arrRes == ExecutionStatus::EXCEPTION)) {
