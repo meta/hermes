@@ -380,6 +380,9 @@ class AsInt32Inst : public SingleOperandInst {
   }
 
   SideEffect getSideEffectImpl() const {
+    // The conversion of a number runs no code and cannot throw.
+    if (getSingleOperand()->getType().isNumberType())
+      return SideEffect{}.setIdempotent();
     return SideEffect::createExecute();
   }
 
@@ -415,6 +418,9 @@ class AsUint32Inst : public SingleOperandInst {
   }
 
   SideEffect getSideEffectImpl() const {
+    // The conversion of a number runs no code and cannot throw.
+    if (getSingleOperand()->getType().isNumberType())
+      return SideEffect{}.setIdempotent();
     return SideEffect::createExecute();
   }
 

@@ -550,4 +550,83 @@ TEST(IntegerTypesTest, DifferentNarrowsInCSE) {
   EXPECT_EQ(sum->getRightHandSide(), second);
 }
 
+/// A conversion of a number is its operand if the type of the operand has only
+/// integers that the conversion returns unchanged.
+TEST(IntegerTypesTest, SimplifyConversions) {
+  ProducerModule PM;
+  TypeContext &tc = PM.M.getTypeContext();
+  IRBuilder &builder = PM.builder;
+  const Type uint31 = Type::createUInt31();
+  const Type int32 = Type::createInt32();
+  const Type uint32 = Type::createUint32();
+
+  /// A function that returns a conversion, and whether its result must be the
+  /// operand.
+  struct Case {
+    ValueKind kind;
+    Value *operand;
+    ReturnInst *ret;
+    bool isOperand;
+  };
+  std::vector<Case> cases{};
+  for (ValueKind kind :
+       {ValueKind::AsInt32InstKind, ValueKind::AsUint32InstKind}) {
+    for (Type type : numberTypes(tc)) {
+      PM.startFunction();
+      Value *operand = PM.param(type);
+      Instruction *conversion = PM.create(kind, operand, nullptr);
+      bool isOperand = type == uint31 ||
+          type == (kind == ValueKind::AsInt32InstKind ? int32 : uint32);
+      cases.push_back(
+          {kind, operand, builder.createReturnInst(conversion), isOperand});
+    }
+  }
+
+  PassManager passes("IntegerTypesTest");
+  passes.addInstSimplify();
+  passes.run(&PM.M);
+
+  for (const Case &c : cases) {
+    Value *result = c.ret->getValue();
+    std::string operandType = typeStr(tc, c.operand->getType());
+    if (c.isOperand) {
+      EXPECT_EQ(result, c.operand) << "conversion of " << operandType;
+    } else {
+      EXPECT_EQ(result->getKind(), c.kind) << "conversion of " << operandType;
+    }
+  }
+}
+
+/// A conversion of a number has no side effects. Any other operand can be an
+/// object, or throws.
+TEST(IntegerTypesTest, SideEffectsOfConversions) {
+  ProducerModule PM;
+  TypeContext &tc = PM.M.getTypeContext();
+  PM.startFunction();
+  const Type otherTypes[] = {
+      Type::createAnyType(),
+      tc.unionTy(Type::createNumber(), Type::createString()),
+      tc.unionTy(Type::createInt32(), Type::createUndefined()),
+      Type::createNumeric(),
+      Type::createBigInt(),
+      Type::createObject()};
+  for (ValueKind kind :
+       {ValueKind::AsInt32InstKind, ValueKind::AsUint32InstKind}) {
+    for (Type type : numberTypes(tc)) {
+      Instruction *inst = PM.create(kind, PM.param(type), nullptr);
+      EXPECT_TRUE(inst->getSideEffect().isPure())
+          << inst->getName().str() << " of " << typeStr(tc, type);
+      EXPECT_TRUE(inst->getSideEffect().getIdempotent())
+          << inst->getName().str() << " of " << typeStr(tc, type);
+    }
+    for (Type type : otherTypes) {
+      Instruction *inst = PM.create(kind, PM.param(type), nullptr);
+      EXPECT_TRUE(inst->getSideEffect().getExecuteJS())
+          << inst->getName().str() << " of " << typeStr(tc, type);
+      EXPECT_TRUE(inst->getSideEffect().getThrow())
+          << inst->getName().str() << " of " << typeStr(tc, type);
+    }
+  }
+}
+
 } // namespace

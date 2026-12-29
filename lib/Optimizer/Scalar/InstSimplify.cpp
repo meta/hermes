@@ -148,6 +148,11 @@ class InstSimplifyImpl {
       }
     }
 
+    // The integer types do not contain -0, so the conversion of such a value
+    // is the value itself.
+    if (typeCtx_.isSubsetOf(op->getType(), Type::createInt32()))
+      return op;
+
     // Nothing can be done to simplify, return it as-is.
     return asInt32;
   }
@@ -161,6 +166,11 @@ class InstSimplifyImpl {
         return result;
       }
     }
+
+    // The integer types do not contain -0, so the conversion of such a value
+    // is the value itself.
+    if (typeCtx_.isSubsetOf(op->getType(), Type::createUint32()))
+      return op;
 
     // Nothing can be done to simplify, return it as-is.
     return asUint32;
