@@ -1451,6 +1451,15 @@ void FlowChecker::visit(ESTree::ClassExpressionNode *node) {
   Type *consType =
       flowContext_.createType(flowContext_.createClassConstructor(classType));
 
+  // A new scope for the class expression name.
+  ScopeRAII scope(*this);
+  // If there is a class id T, in the new scope declare class type T, which the
+  // members can use, and the declaration for class constructor T.
+  if (id) {
+    bindingTable_.try_emplace(
+        id->_name, TypeDecl(classType, node->getScope(), node));
+  }
+
   if (!parseClassType(
           node->_superClass,
           node->_superTypeArguments,
@@ -1465,14 +1474,7 @@ void FlowChecker::visit(ESTree::ClassExpressionNode *node) {
 
   setNodeType(node, consType);
 
-  // A new scope for the class expression name.
-  ScopeRAII scope(*this);
-  // If there was a class id T, in the new scope declare class type T and
-  // declaration for class constructor T.
   if (id) {
-    bindingTable_.try_emplace(
-        id->_name, TypeDecl(classType, node->getScope(), node));
-
     sema::Decl *decl = getDecl(id);
     assert(decl && "class expression id must be resolved");
     assert(
