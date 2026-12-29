@@ -1573,176 +1573,16 @@ CallResult<HermesValue> arrayPrototypePush(void *, Runtime &runtime) {
 }
 
 namespace {
-/// A sort model that operates directly on a JSArray's indexed storage.
-/// This is only safe when the caller owns the array and user code has no
-/// reference to it (e.g. the fresh array created by toSorted). It bypasses
-/// the property descriptor machinery and reads/writes via
-/// storage->at()/storage->set() directly.
-/// The array must not contain any holes (empty values). Its beginIndex must be
-/// 0 and elements count must be equal to length.
-/// Without a comparator, it caches ToString of the elements that are
-/// primitives but not strings. ToString of a primitive has no side effects,
-/// so converting it once is unobservable. Objects are converted on every
-/// comparison, as the spec does.
-class DirectSortModel : public SortModel {
- private:
-  Runtime &runtime_;
-  Handle<Callable> compareFn_;
-  Handle<JSArray> arr_;
 
-  struct : Locals {
-    PinnedValue<> aValue;
-    PinnedValue<> bValue;
-    PinnedValue<> tmpValue;
-    /// The cached ToString of the element at the same index of arr_, or
-    /// empty. Created when the first one is cached.
-    PinnedValue<JSArray> keys;
-  } lv_;
-  LocalsRAII lraii_;
-
-  /// Get the indexed storage, which must be re-fetched after any GC safepoint.
-  JSArray::StorageType *storage() {
-    return arr_->getIndexedStorageUnsafe(runtime_);
-  }
-
-  /// Swap the elements at \p a and \p b of \p arr.
-  void swapElements(JSArray *arr, uint32_t a, uint32_t b) {
-    auto *s = arr->getIndexedStorageUnsafe(runtime_);
-    auto tmp = s->at(a);
-    s->set(a, s->at(b), runtime_.getHeap());
-    s->set(b, tmp, runtime_.getHeap());
-  }
-
-  /// \return ToString of \p value, the element at \p i, if it is \p value
-  /// itself or cached, and null otherwise.
-  StringPrimitive *knownString(uint32_t i, SmallHermesValue value) {
-    if (value.isString())
-      return value.getString(runtime_);
-    if (!lv_.keys.get())
-      return nullptr;
-    SmallHermesValue key = lv_.keys->getIndexedStorageUnsafe(runtime_)->at(i);
-    return key.isEmpty() ? nullptr : key.getString(runtime_);
-  }
-
-  /// Replace \p value, the element at \p i, with its ToString, and cache the
-  /// result if \p value is a primitive.
-  ExecutionStatus convertToString(uint32_t i, PinnedValue<> &value) {
-    bool isPrimitive = !value->isObject();
-    auto strRes = toString_RJS(runtime_, value);
-    if (LLVM_UNLIKELY(strRes == ExecutionStatus::EXCEPTION))
-      return ExecutionStatus::EXCEPTION;
-    value = strRes->getHermesValue();
-    if (!isPrimitive)
-      return ExecutionStatus::RETURNED;
-    if (!lv_.keys.get()) {
-      uint32_t len = arr_->getElemCount();
-      auto keysRes = JSArray::create(runtime_, len, len);
-      if (LLVM_UNLIKELY(keysRes == ExecutionStatus::EXCEPTION))
-        return ExecutionStatus::EXCEPTION;
-      lv_.keys = std::move(*keysRes);
-    }
-    lv_.keys->getIndexedStorageUnsafe(runtime_)->set(
-        i,
-        SmallHermesValue::encodeStringValue(value->getString(), runtime_),
-        runtime_.getHeap());
-    return ExecutionStatus::RETURNED;
-  }
-
- public:
-  DirectSortModel(
-      Runtime &runtime,
-      Handle<JSArray> arr,
-      Handle<Callable> compareFn)
-      : runtime_(runtime),
-        compareFn_(compareFn),
-        arr_(arr),
-        lraii_(runtime_, &lv_) {
-    assert(arr_->getIndexedStorageUnsafe(runtime_) && "Empty array");
-#ifndef NDEBUG
-    NoAllocScope noAlloc{runtime};
-    auto *s = arr->getIndexedStorageUnsafe(runtime);
-    assert(
-        (arr->getBeginIndex() == 0) &&
-        (arr->getElemCount() == JSArray::getLength(*arr, runtime)));
-    for (uint32_t i = 0, e = arr->getEndIndex(); i < e; ++i) {
-      assert(
-          !s->at(i).isEmpty() && "DirectSortModel input must not have holes");
-    }
-#endif
-  }
-
-  ExecutionStatus swap(uint32_t a, uint32_t b) override {
-    NoAllocScope noAlloc{runtime_};
-    swapElements(arr_.get(), a, b);
-    if (lv_.keys.get())
-      swapElements(lv_.keys.get(), a, b);
-    return ExecutionStatus::RETURNED;
-  }
-
-  CallResult<int> compare(uint32_t a, uint32_t b) override {
-    {
-      NoAllocScope noAlloc{runtime_};
-      auto *s = storage();
-      auto aSmall = s->at(a);
-      auto bSmall = s->at(b);
-      if (aSmall.isUndefined()) {
-        return bSmall.isUndefined() ? 0 : 1;
-      }
-      if (bSmall.isUndefined()) {
-        return -1;
-      }
-      if (compareFn_) {
-        lv_.aValue = aSmall.unboxToHV(runtime_);
-        lv_.bValue = bSmall.unboxToHV(runtime_);
-      } else {
-        StringPrimitive *aStr = knownString(a, aSmall);
-        StringPrimitive *bStr = knownString(b, bSmall);
-        if (aStr && bStr)
-          return aStr->compare(bStr);
-        lv_.aValue = aStr ? HermesValue::encodeStringValue(aStr)
-                          : aSmall.unboxToHV(runtime_);
-        lv_.bValue = bStr ? HermesValue::encodeStringValue(bStr)
-                          : bSmall.unboxToHV(runtime_);
-      }
-    }
-
-    if (compareFn_) {
-      auto callRes = Callable::executeCall2(
-          compareFn_,
-          runtime_,
-          Runtime::getUndefinedValue(),
-          lv_.aValue.get(),
-          lv_.bValue.get());
-      if (LLVM_UNLIKELY(callRes == ExecutionStatus::EXCEPTION)) {
-        return ExecutionStatus::EXCEPTION;
-      }
-      lv_.tmpValue = std::move(*callRes);
-      auto intRes = toNumber_RJS(runtime_, lv_.tmpValue);
-      if (LLVM_UNLIKELY(intRes == ExecutionStatus::EXCEPTION)) {
-        return ExecutionStatus::EXCEPTION;
-      }
-      auto res = intRes->getNumber();
-      return (res < 0) ? -1 : (res > 0 ? 1 : 0);
-    } else {
-      if (!lv_.aValue->isString() &&
-          LLVM_UNLIKELY(
-              convertToString(a, lv_.aValue) == ExecutionStatus::EXCEPTION)) {
-        return ExecutionStatus::EXCEPTION;
-      }
-      if (!lv_.bValue->isString() &&
-          LLVM_UNLIKELY(
-              convertToString(b, lv_.bValue) == ExecutionStatus::EXCEPTION)) {
-        return ExecutionStatus::EXCEPTION;
-      }
-      return lv_.aValue->getString()->compare(lv_.bValue->getString());
-    }
-  }
+struct ElementCounts {
+  uint32_t definedCount;
+  uint32_t undefinedCount;
 };
 
-/// \return the number of elements of \p arr, an array of length \p len, that
-/// are not holes.
+/// Count defined and undefined non-hole elements of \p arr, an array of length
+/// \p len.
 /// \pre \p arr passes arrayFastPathCheck with length \p len.
-uint32_t arrayFastPathCountNonHoles(
+ElementCounts arrayFastPathCountElements(
     Runtime &runtime,
     Handle<JSArray> arr,
     uint32_t len) {
@@ -1752,22 +1592,26 @@ uint32_t arrayFastPathCountNonHoles(
       "arr must pass arrayFastPathCheck");
   NoAllocScope noAlloc{runtime};
   auto *storage = arr->getIndexedStorageUnsafe(runtime);
-  uint32_t count = 0;
-  for (uint32_t k = 0; k < len; ++k)
-    count += !storage->at(k).isEmpty();
-  return count;
+  uint32_t definedCount = 0;
+  uint32_t undefinedCount = 0;
+  for (uint32_t k = 0; k < len; ++k) {
+    SmallHermesValue v = storage->at(k);
+    if (!v.isEmpty()) {
+      if (v.isUndefined())
+        ++undefinedCount;
+      else
+        ++definedCount;
+    }
+  }
+  return {definedCount, undefinedCount};
 }
 
-/// Copy the elements of \p src, an array of length \p len, into \p dest,
-/// skipping holes. Since arrayFastPathCheck ensured that the prototype chain
-/// has no indexed properties, a hole has no property, so
-/// SortIndexedProperties skips it too.
+/// Copy defined non-hole elements of \p src, an array of length \p len, into
+/// \p dest, whose size equals the number of defined elements of \p src.
 /// \pre \p src passes arrayFastPathCheck with length \p len.
-/// \pre \p dest is a new array from JSArray::create whose length is the
-///   number of elements of \p src that are not holes.
-void arrayFastPathCopySkipHoles(
+void arrayFastPathCopyDefined(
     Runtime &runtime,
-    Handle<JSArray> dest,
+    Handle<ArrayStorageSmall> dest,
     Handle<JSArray> src,
     uint32_t len) {
   assert(
@@ -1776,14 +1620,61 @@ void arrayFastPathCopySkipHoles(
       "src must pass arrayFastPathCheck");
   NoAllocScope noAlloc{runtime};
   auto *srcStorage = src->getIndexedStorageUnsafe(runtime);
-  auto *destStorage = dest->getIndexedStorageUnsafe(runtime);
+  auto *destStorage = dest.get();
+  auto &gc = runtime.getHeap();
   uint32_t count = 0;
   for (uint32_t k = 0; k < len; ++k) {
     SmallHermesValue v = srcStorage->at(k);
-    if (!v.isEmpty())
-      destStorage->set(count++, v, runtime.getHeap());
+    if (!v.isEmpty() && !v.isUndefined())
+      destStorage->set(count++, v, gc);
   }
   assert(count == destStorage->size() && "dest has the wrong length");
+}
+
+/// Copy elements of \p src (length \p len) into freshly created \p dest for
+/// Array.prototype.toSorted: defined values are compacted to [0, definedCount),
+/// and holes and undefined values fill [definedCount, len) with undefined.
+/// \pre \p src passes arrayFastPathCheck with length \p len.
+/// \pre \p dest has capacity >= \p len and size 0.
+/// \return definedCount.
+uint32_t arrayFastPathCopyForSort(
+    Runtime &runtime,
+    Handle<JSArray> dest,
+    Handle<JSArray> src,
+    uint32_t len) {
+  assert(
+      arrayFastPathCheck(
+          runtime, src, Runtime::makeNullHandle<HiddenClass>(), len) &&
+      "src must pass arrayFastPathCheck");
+  if (len == 0)
+    return 0;
+  // dest is freshly created with the default class, so length is writable.
+  // May allocate, so encode before NoAllocScope.
+  auto newLen = SmallHermesValue::encodeNumberValue(len, runtime);
+  NoAllocScope noAlloc{runtime};
+  auto *srcStorage = src->getIndexedStorageNullable(runtime);
+  auto *destStorage = dest->getIndexedStorageNullable(runtime);
+  assert(srcStorage && destStorage && "storage should not be null");
+  uint32_t definedCount = 0;
+  for (uint32_t k = 0; k < len; ++k) {
+    SmallHermesValue v = srcStorage->at(k);
+    definedCount += (!v.isEmpty() && !v.isUndefined());
+  }
+  if (LLVM_LIKELY(definedCount == len)) {
+    destStorage->appendWithinCapacity(runtime, srcStorage);
+  } else {
+    for (uint32_t k = 0; k < len; ++k) {
+      SmallHermesValue v = srcStorage->at(k);
+      if (!v.isEmpty() && !v.isUndefined())
+        destStorage->pushWithinCapacity(runtime, v);
+    }
+    SmallHermesValue undef = SmallHermesValue::encodeUndefinedValue();
+    for (uint32_t k = definedCount; k < len; ++k)
+      destStorage->pushWithinCapacity(runtime, undef);
+  }
+  dest->setElemCountUnsafe(len);
+  JSArray::putLengthUnsafe(dest.get(), runtime, newLen);
+  return definedCount;
 }
 
 /// Sort \p arr, an array of length \p len, as ES2025 23.1.3.30 does: copy the
@@ -1800,23 +1691,28 @@ ExecutionStatus arrayFastPathSort(
           runtime, arr, Runtime::makeNullHandle<HiddenClass>(), len) &&
       "arr must pass arrayFastPathCheck");
   struct : Locals {
-    PinnedValue<JSArray> items;
+    PinnedValue<ArrayStorageSmall> items;
     PinnedValue<> index;
     PinnedValue<> value;
   } lv;
   LocalsRAII lraii{runtime, &lv};
-  uint32_t count = arrayFastPathCountNonHoles(runtime, arr, len);
+  auto [definedCount, undefinedCount] =
+      arrayFastPathCountElements(runtime, arr, len);
+  uint32_t count = definedCount + undefinedCount;
   // With only holes, there is nothing to sort or write back.
   if (count == 0)
     return ExecutionStatus::RETURNED;
-  auto itemsRes = JSArray::create(runtime, count, count);
-  if (LLVM_UNLIKELY(itemsRes == ExecutionStatus::EXCEPTION))
-    return ExecutionStatus::EXCEPTION;
-  lv.items = std::move(*itemsRes);
-  arrayFastPathCopySkipHoles(runtime, lv.items, arr, len);
-  {
-    DirectSortModel sm(runtime, lv.items, compareFn);
-    if (LLVM_UNLIKELY(quickSort(&sm, 0u, count) == ExecutionStatus::EXCEPTION))
+  if (definedCount > 0) {
+    auto itemsRes =
+        ArrayStorageSmall::create(runtime, definedCount, definedCount);
+    if (LLVM_UNLIKELY(itemsRes == ExecutionStatus::EXCEPTION))
+      return ExecutionStatus::EXCEPTION;
+    lv.items.castAndSetHermesValue<ArrayStorageSmall>(*itemsRes);
+    arrayFastPathCopyDefined(runtime, lv.items, arr, len);
+    if (definedCount > 1 &&
+        LLVM_UNLIKELY(
+            timSort(runtime, lv.items, definedCount, compareFn) ==
+            ExecutionStatus::EXCEPTION))
       return ExecutionStatus::EXCEPTION;
   }
 
@@ -1825,13 +1721,17 @@ ExecutionStatus arrayFastPathSort(
   if (arrayFastPathCheck(
           runtime, arr, Runtime::makeNullHandle<HiddenClass>(), len)) {
     NoAllocScope noAlloc{runtime};
-    auto *src = lv.items->getIndexedStorageUnsafe(runtime);
     auto *dest = arr->getIndexedStorageUnsafe(runtime);
-    for (uint32_t k = 0; k < count; ++k)
-      dest->set(k, src->at(k), runtime.getHeap());
+    auto &gc = runtime.getHeap();
+    if (definedCount > 0) {
+      auto *src = lv.items.get();
+      for (uint32_t k = 0; k < definedCount; ++k)
+        dest->set(k, src->at(k), gc);
+    }
+    for (uint32_t k = definedCount; k < count; ++k)
+      dest->setNonPtr(k, SmallHermesValue::encodeUndefinedValue(), gc);
     for (uint32_t k = count; k < len; ++k)
-      dest->setNonPtr(
-          k, SmallHermesValue::encodeEmptyValue(), runtime.getHeap());
+      dest->setNonPtr(k, SmallHermesValue::encodeEmptyValue(), gc);
     return ExecutionStatus::RETURNED;
   }
 
@@ -1845,7 +1745,8 @@ ExecutionStatus arrayFastPathSort(
         return ExecutionStatus::EXCEPTION;
       continue;
     }
-    lv.value = lv.items->at(runtime, k).unboxToHV(runtime);
+    lv.value = (k < definedCount) ? lv.items->at(k).unboxToHV(runtime)
+                                  : HermesValue::encodeUndefinedValue();
     if (LLVM_UNLIKELY(
             JSObject::putComputed_RJS(
                 arr,
@@ -1953,15 +1854,15 @@ ExecutionStatus collectIndexKeys(
   return ExecutionStatus::RETURNED;
 }
 
-/// If HasProperty(\p obj, \p index) is true, append Get(\p obj, \p index) to
-/// \p items, whose length is \p count, and increment \p count.
+/// If HasProperty(\p obj, \p index) is true, record Get(\p obj, \p index):
+/// increment \p undefinedCount if undefined, else append to \p items.
 /// \return whether a getter ran, which can change the elements.
 CallResult<bool> readElementAt(
     Runtime &runtime,
     Handle<JSObject> obj,
     uint32_t index,
-    Handle<JSArray> items,
-    uint32_t &count) {
+    MutableHandle<ArrayStorageSmall> items,
+    uint32_t &undefinedCount) {
   struct : Locals {
     PinnedValue<> index;
     PinnedValue<> value;
@@ -1986,35 +1887,38 @@ CallResult<bool> readElementAt(
   if ((*valueRes)->isEmpty())
     return false;
   lv.value = std::move(*valueRes);
+  if (lv.value->isUndefined()) {
+    ++undefinedCount;
+    return desc.flags.accessor;
+  }
   if (LLVM_UNLIKELY(
-          JSArray::setElementAt(items, runtime, count, lv.value) ==
+          ArrayStorageSmall::push_back(items, runtime, lv.value) ==
           ExecutionStatus::EXCEPTION))
     return ExecutionStatus::EXCEPTION;
-  ++count;
   return desc.flags.accessor;
 }
 
 /// Read the elements of \p obj at every index in [\p from, \p len) into
-/// \p items, whose length is \p count, as SortIndexedProperties does with
-/// skip-holes.
+/// \p items (defined values) and \p undefinedCount, as SortIndexedProperties
+/// does with skip-holes.
 ExecutionStatus readEveryIndex(
     Runtime &runtime,
     Handle<JSObject> obj,
     uint32_t from,
     uint32_t len,
-    Handle<JSArray> items,
-    uint32_t &count) {
+    MutableHandle<ArrayStorageSmall> items,
+    uint32_t &undefinedCount) {
   for (uint32_t k = from; k < len; ++k) {
     if (LLVM_UNLIKELY(
-            readElementAt(runtime, obj, k, items, count) ==
+            readElementAt(runtime, obj, k, items, undefinedCount) ==
             ExecutionStatus::EXCEPTION))
       return ExecutionStatus::EXCEPTION;
   }
   return ExecutionStatus::RETURNED;
 }
 
-/// Read the elements of \p obj below \p len into \p items, whose length is
-/// \p count, visiting only the indices that have a property, own or
+/// Read the elements of \p obj below \p len into \p items (defined values) and
+/// \p undefinedCount, visiting only the indices that have a property, own or
 /// inherited. HasProperty runs no code on the other indices, since no object
 /// on the prototype chain is a proxy or a host object. A getter can add or
 /// delete elements, so the indices are collected again after one runs. Once
@@ -2027,8 +1931,8 @@ CallResult<uint32_t> readExistingIndices(
     Runtime &runtime,
     Handle<JSObject> obj,
     uint32_t len,
-    Handle<JSArray> items,
-    uint32_t &count) {
+    MutableHandle<ArrayStorageSmall> items,
+    uint32_t &undefinedCount) {
   std::vector<uint32_t> keys;
   if (LLVM_UNLIKELY(
           collectIndexKeys(runtime, obj, len, keys) ==
@@ -2038,7 +1942,7 @@ CallResult<uint32_t> readExistingIndices(
   size_t i = 0;
   while (i < keys.size()) {
     uint32_t k = keys[i++];
-    auto getterRanRes = readElementAt(runtime, obj, k, items, count);
+    auto getterRanRes = readElementAt(runtime, obj, k, items, undefinedCount);
     if (LLVM_UNLIKELY(getterRanRes == ExecutionStatus::EXCEPTION))
       return ExecutionStatus::EXCEPTION;
     if (!*getterRanRes)
@@ -2056,27 +1960,23 @@ CallResult<uint32_t> readExistingIndices(
   return len;
 }
 
-/// Read the elements of \p obj below \p len into \p items, as
-/// SortIndexedProperties does with skip-holes.
-/// \return the number of elements read.
-CallResult<uint32_t> readElements(
+/// Read the elements of \p obj below \p len into \p items (defined values) and
+/// \p undefinedCount, as SortIndexedProperties does with skip-holes.
+ExecutionStatus readElements(
     Runtime &runtime,
     Handle<JSObject> obj,
     uint32_t len,
-    Handle<JSArray> items) {
-  uint32_t count = 0;
+    MutableHandle<ArrayStorageSmall> items,
+    uint32_t &undefinedCount) {
   uint32_t from = 0;
   if (!hasProxyOrHostOnChain(runtime, obj.get())) {
-    auto fromRes = readExistingIndices(runtime, obj, len, items, count);
+    auto fromRes =
+        readExistingIndices(runtime, obj, len, items, undefinedCount);
     if (LLVM_UNLIKELY(fromRes == ExecutionStatus::EXCEPTION))
       return ExecutionStatus::EXCEPTION;
     from = *fromRes;
   }
-  if (LLVM_UNLIKELY(
-          readEveryIndex(runtime, obj, from, len, items, count) ==
-          ExecutionStatus::EXCEPTION))
-    return ExecutionStatus::EXCEPTION;
-  return count;
+  return readEveryIndex(runtime, obj, from, len, items, undefinedCount);
 }
 
 /// DeletePropertyOrThrow(\p obj, \p index).
@@ -2092,12 +1992,14 @@ deleteIndex(Runtime &runtime, Handle<JSObject> obj, uint32_t index) {
       .getStatus();
 }
 
-/// Write the \p count sorted \p items back to \p obj, then delete its other
-/// indices below \p len, as Array.prototype.sort does.
+/// Write the \p definedCount sorted \p items and (\p count - \p definedCount)
+/// undefined values back to \p obj, then delete its other indices below \p len,
+/// as Array.prototype.sort does.
 ExecutionStatus writeBackElements(
     Runtime &runtime,
     Handle<JSObject> obj,
-    Handle<JSArray> items,
+    Handle<ArrayStorageSmall> items,
+    uint32_t definedCount,
     uint32_t count,
     uint32_t len) {
   struct : Locals {
@@ -2107,7 +2009,8 @@ ExecutionStatus writeBackElements(
   LocalsRAII lraii{runtime, &lv};
   for (uint32_t j = 0; j < count; ++j) {
     lv.index = HermesValue::encodeTrustedNumberValue(j);
-    lv.value = items->at(runtime, j).unboxToHV(runtime);
+    lv.value = (j < definedCount) ? items->at(j).unboxToHV(runtime)
+                                  : HermesValue::encodeUndefinedValue();
     if (LLVM_UNLIKELY(
             JSObject::putComputed_RJS(
                 obj,
@@ -2152,25 +2055,26 @@ ExecutionStatus sortGeneric(
     Handle<Callable> compareFn,
     uint32_t len) {
   struct : Locals {
-    PinnedValue<JSArray> items;
+    PinnedValue<ArrayStorageSmall> items;
   } lv;
   LocalsRAII lraii{runtime, &lv};
-  auto itemsRes = JSArray::create(runtime, 0, 0);
+  auto itemsRes = ArrayStorageSmall::create(runtime, 4, 0);
   if (LLVM_UNLIKELY(itemsRes == ExecutionStatus::EXCEPTION))
     return ExecutionStatus::EXCEPTION;
-  lv.items = std::move(*itemsRes);
-  auto countRes = readElements(runtime, obj, len, lv.items);
-  if (LLVM_UNLIKELY(countRes == ExecutionStatus::EXCEPTION))
+  lv.items.castAndSetHermesValue<ArrayStorageSmall>(*itemsRes);
+  uint32_t undefinedCount = 0;
+  if (LLVM_UNLIKELY(
+          readElements(runtime, obj, len, lv.items, undefinedCount) ==
+          ExecutionStatus::EXCEPTION))
     return ExecutionStatus::EXCEPTION;
-  uint32_t count = *countRes;
-  auto newLen = SmallHermesValue::encodeNumberValue(count, runtime);
-  JSArray::putLengthUnsafe(lv.items.get(), runtime, newLen);
-  if (count > 1) {
-    DirectSortModel sm(runtime, lv.items, compareFn);
-    if (LLVM_UNLIKELY(quickSort(&sm, 0u, count) == ExecutionStatus::EXCEPTION))
-      return ExecutionStatus::EXCEPTION;
-  }
-  return writeBackElements(runtime, obj, lv.items, count, len);
+  uint32_t definedCount = lv.items->size();
+  uint32_t count = definedCount + undefinedCount;
+  if (definedCount > 1 &&
+      LLVM_UNLIKELY(
+          timSort(runtime, lv.items, definedCount, compareFn) ==
+          ExecutionStatus::EXCEPTION))
+    return ExecutionStatus::EXCEPTION;
+  return writeBackElements(runtime, obj, lv.items, definedCount, count, len);
 }
 } // anonymous namespace
 
@@ -2207,7 +2111,7 @@ CallResult<HermesValue> arrayPrototypeSort(void *, Runtime &runtime) {
   }
   uint64_t len = *intRes;
 
-  // No sort implementation can handle lengths exceeding UINT32_MAX: quickSort
+  // No sort implementation can handle lengths exceeding UINT32_MAX: timSort
   // takes uint32_t, and even iterating over that many indices is impractical.
   if (LLVM_UNLIKELY(len > UINT32_MAX))
     return runtime.raiseRangeError("Array sort length exceeds uint32_t");
@@ -4991,6 +4895,8 @@ CallResult<HermesValue> arrayPrototypeToSorted(void *, Runtime &runtime) {
   struct : Locals {
     PinnedValue<JSObject> O;
     PinnedValue<JSArray> A;
+    PinnedValue<ArrayStorageSmall> storage;
+    PinnedValue<> val;
   } lv;
   LocalsRAII lraii{runtime, &lv};
 
@@ -5029,11 +4935,13 @@ CallResult<HermesValue> arrayPrototypeToSorted(void *, Runtime &runtime) {
 
   // 6. Let sortedList be ? SortIndexedProperties(O, len, SortCompare,
   // READ-THROUGH-HOLES).
-  // Copy all elements from O into A, treating holes as undefined.
+  // Copy all defined elements into A[0..definedCount), filling the tail with
+  // undefined.
+  uint32_t definedCount = 0;
   if (jsArr &&
       arrayFastPathCheck(
           runtime, jsArr, Runtime::makeNullHandle<HiddenClass>(), len32)) {
-    arrayFastPathCopy(runtime, lv.A, jsArr, len32);
+    definedCount = arrayFastPathCopyForSort(runtime, lv.A, jsArr, len32);
   } else {
     if (LLVM_UNLIKELY(
             JSArray::setStorageEndIndex(lv.A, runtime, len32) ==
@@ -5048,20 +4956,33 @@ CallResult<HermesValue> arrayPrototypeToSorted(void *, Runtime &runtime) {
       if (LLVM_UNLIKELY(propRes == ExecutionStatus::EXCEPTION)) {
         return ExecutionStatus::EXCEPTION;
       }
-      auto shv = SmallHermesValue::encodeHermesValue(
-          propRes->getHermesValue(), runtime);
-      JSArray::unsafeSetExistingElementAt(lv.A.get(), runtime, k, shv);
+      if ((*propRes)->isUndefined())
+        continue;
+      lv.val = std::move(*propRes);
+      auto shv = SmallHermesValue::encodeHermesValue(*lv.val, runtime);
+      JSArray::unsafeSetExistingElementAt(
+          lv.A.get(), runtime, definedCount++, shv);
+    }
+    {
+      NoAllocScope noAlloc{runtime};
+      auto *dest = lv.A->getIndexedStorageUnsafe(runtime);
+      auto &gc = runtime.getHeap();
+      for (uint32_t k = definedCount; k < len32; ++k)
+        dest->setNonPtr(k, SmallHermesValue::encodeUndefinedValue(), gc);
     }
   }
 
-  // Sort A in place. Use DirectSortModel since A is a fresh array that
-  // user code has no reference to — direct storage access is safe.
+  // Sort the defined prefix of A in place.
   // 5. Let SortCompare be an Abstract Closure calling
   // CompareArrayElements(x, y, comparator).
   // 7-8. Copy sortedList into A (already done above, sort in place).
-  DirectSortModel sm(runtime, lv.A, compareFn);
-  if (LLVM_UNLIKELY(quickSort(&sm, 0u, len32) == ExecutionStatus::EXCEPTION))
-    return ExecutionStatus::EXCEPTION;
+  if (definedCount > 1) {
+    lv.storage = lv.A->getIndexedStorageUnsafe(runtime);
+    if (LLVM_UNLIKELY(
+            timSort(runtime, lv.storage, definedCount, compareFn) ==
+            ExecutionStatus::EXCEPTION))
+      return ExecutionStatus::EXCEPTION;
+  }
 
   // 9. Return A.
   return lv.A.getHermesValue();

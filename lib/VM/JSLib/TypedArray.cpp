@@ -605,106 +605,131 @@ CallResult<HermesValue> mapFilterLoop(
   return HermesValue::encodeTrustedNumberValue(insert);
 }
 
-/// Sort model for TypedArray.prototype.sort with a user-provided compareFn.
-/// For TypedArray of BigInt64/BigUint64, we should construct it with an
-/// ArrayStorage; for TypedArray of other kinds, we should pass a
-/// JSTypedArrayBase. Note that we could make it templated on the input type,
-/// but it does not worth the extra binary size.
-class TypedArraySortModel : public SortModel {
- protected:
-  /// Runtime to sort in.
+/// Compact, non-virtual, byte-moving top-down stable merge sort for non-BigInt
+/// TypedArray.prototype.sort with a user-provided compareFn.
+class TypedArrayMerger {
   Runtime &runtime_;
-
-  /// JS comparison function, return -1 for less, 0 for equal, 1 for greater.
+  Handle<JSTypedArrayBase> items_;
   Handle<Callable> compareFn_;
-
-  /// Captured elements to sort. It should be either a JSTypedArrayBase or
-  /// ArrayStorage.
-  Handle<> items_;
-
-  /// Whether \c items_ is a JSTypedArrayBase.
-  bool inputIsTypedArray_;
+  uint32_t len_;
+  uint8_t byteWidth_;
 
   struct : Locals {
+    PinnedValue<JSTypedArrayBase> tmp;
     PinnedValue<> a;
     PinnedValue<> b;
     PinnedValue<> callResult;
   } lv_;
   LocalsRAII lraii_;
 
-  /// Get the element at index from items_. This does not allocate.
-  HermesValue getElement(uint32_t index) const {
-    if (inputIsTypedArray_) {
-      JSTypedArrayBase *typedArray = vmcast<JSTypedArrayBase>(items_.get());
-      return JSTypedArrayBase::polyReadNoAlloc(typedArray, runtime_, index);
-    }
-    ArrayStorage *arrStorage = vmcast<ArrayStorage>(items_.get());
-    return arrStorage->at(index);
-  }
-
-  /// Set the element at index of items_ to \p value. This does not allocate.
-  void setElement(uint32_t index, HermesValue value) {
-    if (inputIsTypedArray_) {
-      JSTypedArrayBase *typedArray = vmcast<JSTypedArrayBase>(items_.get());
-      return JSTypedArrayBase::polyWriteNoAlloc(
-          typedArray, runtime_, index, value);
-    }
-    ArrayStorage *arrStorage = vmcast<ArrayStorage>(items_.get());
-    return arrStorage->set(index, value, runtime_.getHeap());
-  }
-
- public:
-  TypedArraySortModel(
-      Runtime &runtime,
-      Handle<> items,
-      Handle<Callable> compareFn)
-      : runtime_(runtime),
-        compareFn_(compareFn),
-        items_(items),
-        lraii_(runtime, &lv_) {
-    inputIsTypedArray_ = vmisa<JSTypedArrayBase>(items_.get());
-    assert(inputIsTypedArray_ || vmisa<ArrayStorage>(items_.get()));
-#ifndef NDEBUG
-    if (inputIsTypedArray_) {
-      auto *typedArray = vmcast<JSTypedArrayBase>(*items_);
-      assert(
-          (typedArray->getKind() != CellKind::BigInt64ArrayKind &&
-           typedArray->getKind() != CellKind::BigUint64ArrayKind) &&
-          "Use ArrayStorage for BigInt64/BigUint64 typed array");
-    }
-#endif
-  }
-
-  // Swap elements at indices a and b.
-  virtual ExecutionStatus swap(uint32_t a, uint32_t b) override {
+  void copyBytes(
+      bool dstTmp,
+      uint32_t dstIdx,
+      bool srcTmp,
+      uint32_t srcIdx,
+      uint32_t count) {
     NoAllocScope noAlloc{runtime_};
-    HermesValue tmp = getElement(a);
-    setElement(a, getElement(b));
-    setElement(b, tmp);
-    return ExecutionStatus::RETURNED;
+    uint8_t *dstData = (dstTmp ? lv_.tmp.get() : items_.get())->data(runtime_);
+    uint8_t *srcData = (srcTmp ? lv_.tmp.get() : items_.get())->data(runtime_);
+    const size_t w = byteWidth_;
+    std::memmove(
+        dstData + static_cast<size_t>(dstIdx) * w,
+        srcData + static_cast<size_t>(srcIdx) * w,
+        static_cast<size_t>(count) * w);
   }
 
-  // Compare elements at index a and at index b.
-  virtual CallResult<int> compare(uint32_t a, uint32_t b) override {
-    lv_.a = getElement(a);
-    lv_.b = getElement(b);
+  CallResult<int>
+  compare(bool aInTmp, uint32_t aIdx, bool bInTmp, uint32_t bIdx) {
+    {
+      NoAllocScope noAlloc{runtime_};
+      auto *aArr = aInTmp ? lv_.tmp.get() : items_.get();
+      auto *bArr = bInTmp ? lv_.tmp.get() : items_.get();
+      lv_.a = JSTypedArrayBase::polyReadNoAlloc(aArr, runtime_, aIdx);
+      lv_.b = JSTypedArrayBase::polyReadNoAlloc(bArr, runtime_, bIdx);
+    }
     auto callRes = Callable::executeCall2(
         compareFn_,
         runtime_,
         Runtime::getUndefinedValue(),
         lv_.a.getHermesValue(),
         lv_.b.getHermesValue());
-    if (callRes == ExecutionStatus::EXCEPTION) {
+    if (LLVM_UNLIKELY(callRes == ExecutionStatus::EXCEPTION))
       return ExecutionStatus::EXCEPTION;
-    }
     lv_.callResult = std::move(*callRes);
     auto intRes = toNumber_RJS(runtime_, lv_.callResult);
-    if (intRes == ExecutionStatus::EXCEPTION) {
+    if (LLVM_UNLIKELY(intRes == ExecutionStatus::EXCEPTION))
       return ExecutionStatus::EXCEPTION;
-    }
-    // Cannot return intRes's value directly because it can be NaN
-    auto res = intRes->getNumber();
+    double res = intRes->getNumber();
     return (res < 0) ? -1 : (res > 0 ? 1 : 0);
+  }
+
+  ExecutionStatus mergeSort(uint32_t lo, uint32_t hi) {
+    uint32_t n = hi - lo;
+    if (n <= 1)
+      return ExecutionStatus::RETURNED;
+    // Floor midpoint: leftLen = n >> 1 <= len_ / 2, fitting lv_.tmp exactly.
+    uint32_t mid = lo + (n >> 1);
+    if (LLVM_UNLIKELY(mergeSort(lo, mid) == ExecutionStatus::EXCEPTION))
+      return ExecutionStatus::EXCEPTION;
+    if (LLVM_UNLIKELY(mergeSort(mid, hi) == ExecutionStatus::EXCEPTION))
+      return ExecutionStatus::EXCEPTION;
+
+    auto boundaryCmp = compare(false, mid - 1, false, mid);
+    if (LLVM_UNLIKELY(boundaryCmp == ExecutionStatus::EXCEPTION))
+      return ExecutionStatus::EXCEPTION;
+    if (*boundaryCmp <= 0)
+      return ExecutionStatus::RETURNED;
+
+    // Allocate scratch lazily on the first merge that actually runs so already
+    // sorted inputs incur no scratch allocation or external-memory charge.
+    if (LLVM_UNLIKELY(!lv_.tmp.get())) {
+      auto tmpRes = items_->allocate(runtime_, len_ / 2);
+      if (LLVM_UNLIKELY(tmpRes == ExecutionStatus::EXCEPTION))
+        return ExecutionStatus::EXCEPTION;
+      lv_.tmp = std::move(*tmpRes);
+    }
+
+    uint32_t leftLen = mid - lo;
+    copyBytes(true, 0, false, lo, leftLen);
+    uint32_t i = 0;
+    uint32_t j = mid;
+    uint32_t d = lo;
+    while (i < leftLen && j < hi) {
+      auto cmp = compare(true, i, false, j);
+      if (LLVM_UNLIKELY(cmp == ExecutionStatus::EXCEPTION))
+        return ExecutionStatus::EXCEPTION;
+      if (*cmp > 0) {
+        assert(d < j);
+        copyBytes(false, d++, false, j++, 1);
+      } else {
+        copyBytes(false, d++, true, i++, 1);
+      }
+    }
+    if (i < leftLen)
+      copyBytes(false, d, true, i, leftLen - i);
+    return ExecutionStatus::RETURNED;
+  }
+
+ public:
+  TypedArrayMerger(
+      Runtime &runtime,
+      Handle<JSTypedArrayBase> items,
+      uint32_t len,
+      Handle<Callable> compareFn)
+      : runtime_(runtime),
+        items_(items),
+        compareFn_(compareFn),
+        len_(len),
+        byteWidth_(items->getByteWidth()),
+        lraii_(runtime, &lv_) {
+    assert(
+        items->getKind() != CellKind::BigInt64ArrayKind &&
+        items->getKind() != CellKind::BigUint64ArrayKind &&
+        "Use timSort on ArrayStorageSmall for BigInt64/BigUint64");
+  }
+
+  ExecutionStatus sort() {
+    return mergeSort(0, len_);
   }
 };
 
@@ -2057,69 +2082,75 @@ CallResult<HermesValue> typedArrayPrototypeSort(void *, Runtime &runtime) {
   }
   auto self = args.vmcastThis<JSTypedArrayBase>();
   const JSTypedArrayBase::size_type len = self->getLength();
+  if (len <= 1) {
+    return self.getHermesValue();
+  }
 
   if (compareFn) {
-    // If this array is BigUint64 or BigInt64 typed array, we copy the source
-    // to an ArrayStorage. Otherwise, we copy the source to another TypedArray.
-    // The reason is that to encode BigUint64/BigInt64 value into a HermesValue,
-    // we need to allocate BigIntPrimitive for every compareFn call, which would
-    // be very expensive.
+    // BigInt64/BigUint64 elements are pointers, so copy them once into an
+    // ArrayStorageSmall and reuse timSort. Other kinds stay in raw byte
+    // buffers via TypedArrayMerger to avoid HV32 boxing and preserve capacity
+    // and raw NaN bit patterns.
     if (self->getKind() == CellKind::BigUint64ArrayKind ||
         self->getKind() == CellKind::BigInt64ArrayKind) {
       struct : public Locals {
-        PinnedValue<ArrayStorage> arrStorage;
+        PinnedValue<ArrayStorageSmall> items;
         PinnedValue<> value;
       } lv;
       LocalsRAII lraii(runtime, &lv);
 
-      auto itemsRes = ArrayStorage::create(runtime, len, 0);
+      auto itemsRes = ArrayStorageSmall::create(runtime, len, len);
       if (LLVM_UNLIKELY(itemsRes == ExecutionStatus::EXCEPTION)) {
         return ExecutionStatus::EXCEPTION;
       }
-      lv.arrStorage.castAndSetHermesValue<ArrayStorage>(*itemsRes);
+      lv.items.castAndSetHermesValue<ArrayStorageSmall>(*itemsRes);
 
-      // ES16 23.1.3.30.1 SortIndexedProperties, we need to copy the values into
-      // an internal list.
+      // ES2025 23.1.3.30.1 SortIndexedProperties: snapshot elements before
+      // invoking compareFn.
       for (JSTypedArrayBase::size_type i = 0; i < len; ++i) {
         lv.value = JSTypedArrayBase::polyReadMayAlloc(self.get(), runtime, i);
-        lv.arrStorage->pushWithinCapacity(runtime, *lv.value);
+        auto shv = SmallHermesValue::encodeHermesValue(*lv.value, runtime);
+        lv.items->set(i, shv, runtime.getHeap());
       }
-      TypedArraySortModel sm(runtime, lv.arrStorage, compareFn);
-      if (LLVM_UNLIKELY(quickSort(&sm, 0, len) == ExecutionStatus::EXCEPTION))
+      if (LLVM_UNLIKELY(
+              timSort(runtime, lv.items, len, compareFn) ==
+              ExecutionStatus::EXCEPTION))
         return ExecutionStatus::EXCEPTION;
 
       if (self->attached(runtime)) {
+        NoAllocScope noAlloc{runtime};
+        auto *items = lv.items.get();
+        auto *ta = self.get();
         for (JSTypedArrayBase::size_type i = 0; i < len; ++i) {
-          HermesValue value = lv.arrStorage->at(i);
-          JSTypedArrayBase::polyWriteNoAlloc(*self, runtime, i, value);
+          JSTypedArrayBase::polyWriteNoAlloc(
+              ta, runtime, i, items->at(i).unboxToHV(runtime));
         }
       }
     } else {
       struct : public Locals {
-        PinnedValue<JSTypedArrayBase> newTypedArray;
+        PinnedValue<JSTypedArrayBase> items;
       } lv;
       LocalsRAII lraii(runtime, &lv);
 
-      auto newTypedArrayRes = self->allocate(runtime, len);
-      if (LLVM_UNLIKELY(newTypedArrayRes == ExecutionStatus::EXCEPTION)) {
+      auto itemsRes = self->allocate(runtime, len);
+      if (LLVM_UNLIKELY(itemsRes == ExecutionStatus::EXCEPTION)) {
         return ExecutionStatus::EXCEPTION;
       }
-      lv.newTypedArray = std::move(*newTypedArrayRes);
-      // This should just call setToCopyOfBytes() and should not throw
-      // exception.
+      lv.items = std::move(*itemsRes);
       [[maybe_unused]] auto status = JSTypedArrayBase::setToCopyOfTypedArray(
-          runtime, lv.newTypedArray, 0, self, 0, len);
+          runtime, lv.items, 0, self, 0, len);
       assert(status == ExecutionStatus::RETURNED);
-      TypedArraySortModel sm(runtime, lv.newTypedArray, compareFn);
-      if (LLVM_UNLIKELY(quickSort(&sm, 0, len) == ExecutionStatus::EXCEPTION))
+
+      TypedArrayMerger merger(runtime, lv.items, len, compareFn);
+      if (LLVM_UNLIKELY(merger.sort() == ExecutionStatus::EXCEPTION))
         return ExecutionStatus::EXCEPTION;
       if (self->attached(runtime)) {
         status = JSTypedArrayBase::setToCopyOfTypedArray(
-            runtime, self, 0, lv.newTypedArray, 0, len);
+            runtime, self, 0, lv.items, 0, len);
         assert(status == ExecutionStatus::RETURNED);
       }
     }
-  } else if (len > 0) {
+  } else {
     typedArraySortDirect(self->data(runtime), self->getKind(), len);
   }
   return self.getHermesValue();

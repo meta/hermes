@@ -14,6 +14,9 @@
 #include "hermes/VM/SmallXString.h"
 
 #include <algorithm>
+#include <cstdio>
+#include <cstring>
+#include <numeric>
 #include <random>
 #include <string>
 #include <vector>
@@ -1049,30 +1052,52 @@ TEST_F(JSLibTest, CreateStringTest) {
 }
 
 TEST_F(JSLibTest, SmallSortTest) {
-  // Small test, with some duplication
-  struct StringByLength : public SortModel {
-    std::vector<std::string> v;
-    StringByLength(std::vector<std::string> _v) : v(_v) {}
-    ExecutionStatus swap(uint32_t a, uint32_t b) override {
-      std::swap(v[a], v[b]);
-      return ExecutionStatus::RETURNED;
-    }
-    CallResult<int> compare(uint32_t a, uint32_t b) override {
-      return (int)v[a].size() - (int)v[b].size();
-    }
+  auto cmpByLen = [](void *, Runtime &runtime) -> CallResult<HermesValue> {
+    NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
+    int a = static_cast<int>(args.getArg(0).getString()->getStringLength());
+    int b = static_cast<int>(args.getArg(1).getString()->getStringLength());
+    return HermesValue::encodeTrustedNumberValue(a - b);
   };
-  StringByLength sbl(
-      {"zero",
-       "one",
-       "two",
-       "three",
-       "four",
-       "five",
-       "six",
-       "seven",
-       "eight",
-       "nine"});
-  ASSERT_EQ(ExecutionStatus::RETURNED, quickSort(&sbl, 0, sbl.v.size()));
+
+  struct : Locals {
+    PinnedValue<ArrayStorageSmall> storage;
+    PinnedValue<Callable> compareFn;
+    PinnedValue<StringPrimitive> str;
+  } lv;
+  LocalsRAII lraii{runtime, &lv};
+  lv.compareFn = NativeFunction::create(
+      runtime,
+      nullptr,
+      cmpByLen,
+      Predefined::getSymbolID(Predefined::emptyString),
+      2);
+
+  // Small stability test with duplicates.
+  std::vector<std::string> words = {
+      "zero",
+      "one",
+      "two",
+      "three",
+      "four",
+      "five",
+      "six",
+      "seven",
+      "eight",
+      "nine"};
+  auto sRes = ArrayStorageSmall::create(runtime, words.size(), words.size());
+  ASSERT_RETURNED(sRes.getStatus());
+  lv.storage.castAndSetHermesValue<ArrayStorageSmall>(*sRes);
+  for (uint32_t i = 0; i < words.size(); ++i) {
+    auto strRes = StringPrimitive::create(
+        runtime, ASCIIRef{words[i].data(), words[i].size()});
+    ASSERT_RETURNED(strRes.getStatus());
+    lv.str.castAndSetHermesValue<StringPrimitive>(*strRes);
+    lv.storage->set(
+        i,
+        SmallHermesValue::encodeStringValue(lv.str.get(), runtime),
+        runtime.getHeap());
+  }
+  ASSERT_RETURNED(timSort(runtime, lv.storage, words.size(), lv.compareFn));
   std::vector<std::string> expected = {
       "one",
       "two",
@@ -1084,69 +1109,509 @@ TEST_F(JSLibTest, SmallSortTest) {
       "three",
       "seven",
       "eight"};
-  EXPECT_EQ(expected, sbl.v);
+  for (uint32_t i = 0; i < expected.size(); ++i) {
+    EXPECT_STRINGPRIM(
+        expected[i].c_str(), lv.storage->at(i).unboxToHV(runtime));
+  }
 
-  // Exhaustive test of all permutations of 7 unique elements
-  std::vector<std::string> vs(7);
-  for (unsigned i = 0; i < vs.size(); ++i)
-    vs[i] = std::string(i, 'x');
+  // Exhaustive test of all 7! permutations of 7 unique elements.
+  auto pRes = ArrayStorageSmall::create(runtime, 7, 7);
+  ASSERT_RETURNED(pRes.getStatus());
+  lv.storage.castAndSetHermesValue<ArrayStorageSmall>(*pRes);
+  std::vector<uint32_t> perm = {0, 1, 2, 3, 4, 5, 6};
   do {
-    StringByLength sm(vs);
-    ASSERT_EQ(ExecutionStatus::RETURNED, quickSort(&sm, 0, vs.size()));
-    for (unsigned i = 0; i < vs.size(); ++i)
-      EXPECT_EQ(i, sm.v[i].size());
-  } while (std::next_permutation(vs.begin(), vs.end()));
+    for (uint32_t i = 0; i < 7; ++i) {
+      std::string s(perm[i], 'x');
+      auto strRes =
+          StringPrimitive::create(runtime, ASCIIRef{s.data(), s.size()});
+      ASSERT_RETURNED(strRes.getStatus());
+      lv.str.castAndSetHermesValue<StringPrimitive>(*strRes);
+      lv.storage->set(
+          i,
+          SmallHermesValue::encodeStringValue(lv.str.get(), runtime),
+          runtime.getHeap());
+    }
+    ASSERT_RETURNED(timSort(runtime, lv.storage, 7, lv.compareFn));
+    for (uint32_t i = 0; i < 7; ++i) {
+      EXPECT_EQ(i, lv.storage->at(i).getString(runtime)->getStringLength());
+    }
+  } while (std::next_permutation(perm.begin(), perm.end()));
 }
 
-TEST_F(JSLibTest, HugeSortTest) {
-  // Huge random array, with duplication
-  struct Uint64ByHigh32 : public SortModel {
-    std::vector<uint64_t> v;
-    Uint64ByHigh32(std::vector<uint64_t> _v) : v(_v) {}
-    ExecutionStatus swap(uint32_t a, uint32_t b) override {
-      std::swap(v[a], v[b]);
-      return ExecutionStatus::RETURNED;
+TEST_F(JSLibTest, TimSortMinRunAndGallopTraceTest) {
+  struct TraceCtx {
+    std::vector<std::pair<int, int>> calls;
+  };
+  auto tracingCmp = [](void *ctx, Runtime &runtime) -> CallResult<HermesValue> {
+    auto *tc = static_cast<TraceCtx *>(ctx);
+    NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
+    int a = static_cast<int>(args.getArg(0).getNumber());
+    int b = static_cast<int>(args.getArg(1).getNumber());
+    tc->calls.emplace_back(a, b);
+    return HermesValue::encodeTrustedNumberValue(a - b);
+  };
+
+  struct : Locals {
+    PinnedValue<ArrayStorageSmall> storage;
+    PinnedValue<Callable> compareFn;
+  } lv;
+  LocalsRAII lraii{runtime, &lv};
+
+  auto runTrace = [&](const std::vector<int> &input, TraceCtx &ctx) {
+    ctx.calls.clear();
+    lv.compareFn = NativeFunction::create(
+        runtime,
+        &ctx,
+        tracingCmp,
+        Predefined::getSymbolID(Predefined::emptyString),
+        2);
+    uint32_t n = static_cast<uint32_t>(input.size());
+    auto sRes = ArrayStorageSmall::create(runtime, n, n);
+    ASSERT_RETURNED(sRes.getStatus());
+    lv.storage.castAndSetHermesValue<ArrayStorageSmall>(*sRes);
+    for (uint32_t i = 0; i < n; ++i) {
+      auto shv = SmallHermesValue::encodeNumberValue(input[i], runtime);
+      lv.storage->set(i, shv, runtime.getHeap());
     }
-    CallResult<int> compare(uint32_t a, uint32_t b) override {
-      return ((int)(v[a] >> 32)) - ((int)(v[b] >> 32));
+    ASSERT_RETURNED(timSort(runtime, lv.storage, n, lv.compareFn));
+    std::vector<int> sorted = input;
+    std::sort(sorted.begin(), sorted.end());
+    for (uint32_t i = 0; i < n; ++i) {
+      EXPECT_EQ(
+          sorted[i], static_cast<int>(lv.storage->at(i).getNumber(runtime)));
     }
   };
-  // Make a shuffled array where each element is equivalent to 9 others.
-  uint64_t size = 1000 * 1000;
-  std::vector<uint64_t> v(size);
-  for (uint64_t i = 0; i < size; ++i)
-    v[i] = ((i / 10) << 32);
-  std::shuffle(v.begin(), v.end(), std::mt19937_64());
-  // Tag low bits of each element with its index before sorting.
-  for (uint64_t i = 0; i < size; ++i)
-    v[i] |= i;
-  Uint64ByHigh32 ubh(v);
-  ASSERT_EQ(ExecutionStatus::RETURNED, quickSort(&ubh, 0, ubh.v.size()));
-  for (uint64_t i = 0; i < size; ++i) {
-    auto cur = ubh.v[i];
-    EXPECT_EQ(i / 10, cur >> 32);
-    if (i > 0) {
-      auto prev = ubh.v[i - 1];
-      // If equivalent, then lower index should come first.
-      if ((prev >> 32) == (cur >> 32)) {
-        EXPECT_LT(prev & 0xffffffff, cur & 0xffffffff);
+
+  auto makeDescPairs = [](uint32_t n) {
+    std::vector<int> v(n);
+    for (uint32_t i = 0; i + 1 < n; i += 2) {
+      v[i] = static_cast<int>(i + 1);
+      v[i + 1] = static_cast<int>(i);
+    }
+    if (n & 1)
+      v[n - 1] = static_cast<int>(n - 1);
+    return v;
+  };
+
+  // Trivial & minRun boundary lengths.
+  for (uint32_t n : {0u, 1u, 2u, 31u, 32u, 33u, 64u, 65u}) {
+    TraceCtx ctx;
+    runTrace(makeDescPairs(n), ctx);
+    if (n == 31) {
+      // computeMinRun(31) == 31: single binarySort, zero merges, so value 16
+      // is never compared against value 0 by a trim gallop.
+      bool sawTrimProbe =
+          std::any_of(ctx.calls.begin(), ctx.calls.end(), [](const auto &p) {
+            return p.first == 16 && p.second == 0;
+          });
+      EXPECT_FALSE(sawTrimProbe);
+    } else if (n == 32) {
+      // computeMinRun(32) == 16: runs [0..15] and [16..31]; Trim 1 probes
+      // (16, 0), (16, 1), (16, 3), (16, 7), (16, 15) then clamps 31 -> 16
+      // and trims all 16 elements.
+      bool saw16v0 = false;
+      bool saw16v15 = false;
+      for (const auto &p : ctx.calls) {
+        if (p.first == 16 && p.second == 0)
+          saw16v0 = true;
+        if (p.first == 16 && p.second == 15)
+          saw16v15 = true;
       }
+      EXPECT_TRUE(saw16v0);
+      EXPECT_TRUE(saw16v15);
+    } else if (n == 33) {
+      // computeMinRun(33) == 17: splits pair (17, 16), so [0..17) holds
+      // 0..15, 17 and [17..33) holds 16, 18..32. Trim 1 probes (16, 0) and
+      // then binary-searches (16, 17) (strictly (16, 17), after (16, 0)).
+      size_t idx16v0 = ctx.calls.size();
+      bool saw16v17After = false;
+      for (size_t i = 0; i < ctx.calls.size(); ++i) {
+        const auto &p = ctx.calls[i];
+        if (idx16v0 == ctx.calls.size() && p.first == 16 && p.second == 0) {
+          idx16v0 = i;
+        } else if (i > idx16v0 && p.first == 16 && p.second == 17) {
+          saw16v17After = true;
+          break;
+        }
+      }
+      EXPECT_LT(idx16v0, ctx.calls.size());
+      EXPECT_TRUE(saw16v17After);
     }
   }
-  // Ensure sorting returns without exception even if "compare" is inconsistent.
-  struct RandomLess : public SortModel {
-    std::mt19937_64 rng;
-    ExecutionStatus swap(uint32_t a, uint32_t b) override {
-      return ExecutionStatus::RETURNED;
+
+  // Trailing singleton run (65 = 32 + 32 + 1).
+  {
+    std::vector<int> v;
+    for (int i = 100; i < 132; ++i)
+      v.push_back(i);
+    for (int i = 50; i < 82; ++i)
+      v.push_back(i);
+    v.push_back(0);
+    TraceCtx ctx;
+    runTrace(v, ctx);
+  }
+
+  // Gallop maxOfs clamp witness (non-power-of-two len1 = 20, N = 40, minRun =
+  // 20).
+  {
+    std::vector<int> v;
+    for (int i = 0; i < 20; ++i)
+      v.push_back(i);
+    v.push_back(18);
+    for (int i = 20; i < 39; ++i)
+      v.push_back(i);
+    ASSERT_EQ(40u, v.size());
+    TraceCtx ctx;
+    runTrace(v, ctx);
+    // Discovery takes 39 calls (0..38); Trim 1 starts at call 39 and must probe
+    // (18, 0), (18, 1), (18, 3), (18, 7), (18, 15), clamp 31 -> 20, then
+    // binary-search (18, 18) and (18, 19).
+    ASSERT_GE(ctx.calls.size(), 46u);
+    EXPECT_EQ(std::make_pair(18, 0), ctx.calls[39]);
+    EXPECT_EQ(std::make_pair(18, 1), ctx.calls[40]);
+    EXPECT_EQ(std::make_pair(18, 3), ctx.calls[41]);
+    EXPECT_EQ(std::make_pair(18, 7), ctx.calls[42]);
+    EXPECT_EQ(std::make_pair(18, 15), ctx.calls[43]);
+    EXPECT_EQ(std::make_pair(18, 18), ctx.calls[44]);
+    EXPECT_EQ(std::make_pair(18, 19), ctx.calls[45]);
+  }
+}
+
+using LargeHeapJSLibTest = LargeHeapRuntimeTestFixture;
+
+TEST_F(LargeHeapJSLibTest, TimSortStabilityAndInconsistentTest) {
+  // 50,000 shuffled elements with 10x key duplication; low 20 bits hold
+  // original index, high bits hold key (exact in IEEE-754 double).
+  auto cmpByKey = [](void *, Runtime &runtime) -> CallResult<HermesValue> {
+    NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
+    uint64_t a = static_cast<uint64_t>(args.getArg(0).getNumber()) >> 20;
+    uint64_t b = static_cast<uint64_t>(args.getArg(1).getNumber()) >> 20;
+    return HermesValue::encodeTrustedNumberValue(a < b ? -1 : (a > b ? 1 : 0));
+  };
+
+  struct : Locals {
+    PinnedValue<ArrayStorageSmall> storage;
+    PinnedValue<Callable> compareFn;
+  } lv;
+  LocalsRAII lraii{runtime, &lv};
+  lv.compareFn = NativeFunction::create(
+      runtime,
+      nullptr,
+      cmpByKey,
+      Predefined::getSymbolID(Predefined::emptyString),
+      2);
+
+  constexpr uint32_t kSize = 50000;
+  std::vector<uint64_t> v(kSize);
+  for (uint32_t i = 0; i < kSize; ++i)
+    v[i] = (static_cast<uint64_t>(i / 10) << 20);
+  std::shuffle(v.begin(), v.end(), std::mt19937_64(42));
+  for (uint32_t i = 0; i < kSize; ++i)
+    v[i] |= i;
+
+  auto sRes = ArrayStorageSmall::create(runtime, kSize, kSize);
+  ASSERT_RETURNED(sRes.getStatus());
+  lv.storage.castAndSetHermesValue<ArrayStorageSmall>(*sRes);
+  for (uint32_t i = 0; i < kSize; ++i) {
+    auto shv =
+        SmallHermesValue::encodeNumberValue(static_cast<double>(v[i]), runtime);
+    lv.storage->set(i, shv, runtime.getHeap());
+  }
+  ASSERT_RETURNED(timSort(runtime, lv.storage, kSize, lv.compareFn));
+  for (uint32_t i = 0; i < kSize; ++i) {
+    uint64_t cur = static_cast<uint64_t>(lv.storage->at(i).getNumber(runtime));
+    EXPECT_EQ(i / 10, cur >> 20);
+    if (i > 0) {
+      uint64_t prev =
+          static_cast<uint64_t>(lv.storage->at(i - 1).getNumber(runtime));
+      if ((prev >> 20) == (cur >> 20))
+        EXPECT_LT(prev & 0xfffff, cur & 0xfffff);
     }
-    CallResult<int> compare(uint32_t a, uint32_t b) override {
-      // -1, 0, or 1
-      return ((int)(rng() % 3)) - 1;
+  }
+
+  // Edge-case and inconsistent comparators: constant -1/0/+1 (single-run /
+  // full-reverse edge cases), RandomLess, and deterministic mid-merge sign
+  // flips for both mergeLo and mergeHi. Verify completion and exact
+  // permutation of {0..N-1}.
+  auto verifyPermutation = [&](uint32_t n) {
+    std::vector<bool> seen(n, false);
+    for (uint32_t i = 0; i < n; ++i) {
+      int val = static_cast<int>(lv.storage->at(i).getNumber(runtime));
+      ASSERT_GE(val, 0);
+      ASSERT_LT(static_cast<uint32_t>(val), n);
+      EXPECT_FALSE(seen[val]) << "duplicate element " << val;
+      seen[val] = true;
     }
   };
-  RandomLess rl;
-  ASSERT_EQ(ExecutionStatus::RETURNED, quickSort(&rl, 0, 1000 * 1000));
+
+  auto fillSequential = [&](const std::vector<int> &vals) {
+    uint32_t n = static_cast<uint32_t>(vals.size());
+    auto res = ArrayStorageSmall::create(runtime, n, n);
+    ASSERT_RETURNED(res.getStatus());
+    lv.storage.castAndSetHermesValue<ArrayStorageSmall>(*res);
+    for (uint32_t i = 0; i < n; ++i) {
+      auto shv = SmallHermesValue::encodeNumberValue(vals[i], runtime);
+      lv.storage->set(i, shv, runtime.getHeap());
+    }
+  };
+
+  // Constant comparators (-1, 0, +1).
+  auto constCmp = [](void *ctx, Runtime &runtime) -> CallResult<HermesValue> {
+    int c = *static_cast<int *>(ctx);
+    return HermesValue::encodeTrustedNumberValue(c);
+  };
+  for (int c : {-1, 0, 1}) {
+    std::vector<int> vals(200);
+    std::iota(vals.begin(), vals.end(), 0);
+    fillSequential(vals);
+    lv.compareFn = NativeFunction::create(
+        runtime,
+        &c,
+        constCmp,
+        Predefined::getSymbolID(Predefined::emptyString),
+        2);
+    ASSERT_RETURNED(timSort(runtime, lv.storage, 200, lv.compareFn));
+    verifyPermutation(200);
+  }
+
+  // RandomLess on 10,000 uniquely tagged elements.
+  std::mt19937_64 rng(12345);
+  auto randomCmp = [](void *ctx, Runtime &runtime) -> CallResult<HermesValue> {
+    auto *r = static_cast<std::mt19937_64 *>(ctx);
+    return HermesValue::encodeTrustedNumberValue(
+        static_cast<int>((*r)() % 3) - 1);
+  };
+  {
+    std::vector<int> vals(10000);
+    std::iota(vals.begin(), vals.end(), 0);
+    fillSequential(vals);
+    lv.compareFn = NativeFunction::create(
+        runtime,
+        &rng,
+        randomCmp,
+        Predefined::getSymbolID(Predefined::emptyString),
+        2);
+    ASSERT_RETURNED(timSort(runtime, lv.storage, 10000, lv.compareFn));
+    verifyPermutation(10000);
+  }
+
+  // Deterministic mid-merge flip comparator (mergeLo at call 65; mergeHi at
+  // call 81).
+  struct FlipCtx {
+    uint32_t calls;
+    uint32_t flipAt;
+  };
+  auto flipCmp = [](void *ctx, Runtime &runtime) -> CallResult<HermesValue> {
+    auto *fc = static_cast<FlipCtx *>(ctx);
+    NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
+    int a = static_cast<int>(args.getArg(0).getNumber());
+    int b = static_cast<int>(args.getArg(1).getNumber());
+    int diff = a - b;
+    if (fc->calls++ >= fc->flipAt)
+      diff = -diff;
+    return HermesValue::encodeTrustedNumberValue(diff);
+  };
+  {
+    // mergeLo: [32..63], [0..31], discovery = 0..62, trims = 63..64, flip = 65.
+    std::vector<int> vals;
+    for (int i = 32; i < 64; ++i)
+      vals.push_back(i);
+    for (int i = 0; i < 32; ++i)
+      vals.push_back(i);
+    fillSequential(vals);
+    FlipCtx fc{0, 65};
+    lv.compareFn = NativeFunction::create(
+        runtime,
+        &fc,
+        flipCmp,
+        Predefined::getSymbolID(Predefined::emptyString),
+        2);
+    ASSERT_RETURNED(timSort(runtime, lv.storage, 64, lv.compareFn));
+    EXPECT_GT(fc.calls, 65u);
+    verifyPermutation(64);
+  }
+  {
+    // mergeHi: [20..79] (60), [0..19] (20), discovery = 0..78, trims = 79..80,
+    // flip = 81.
+    std::vector<int> vals;
+    for (int i = 20; i < 80; ++i)
+      vals.push_back(i);
+    for (int i = 0; i < 20; ++i)
+      vals.push_back(i);
+    fillSequential(vals);
+    FlipCtx fc{0, 81};
+    lv.compareFn = NativeFunction::create(
+        runtime,
+        &fc,
+        flipCmp,
+        Predefined::getSymbolID(Predefined::emptyString),
+        2);
+    ASSERT_RETURNED(timSort(runtime, lv.storage, 80, lv.compareFn));
+    EXPECT_GT(fc.calls, 81u);
+    verifyPermutation(80);
+  }
 }
+
+TEST_F(LargeHeapJSLibTest, TimSortMovingGCMidMergeTest) {
+  // Two 32-element ascending runs of freshly allocated StringPrimitives:
+  // discovery = calls 0..62, Trim 1 = call 63, Trim 2 = call 64, mergeLo body
+  // starts at call 65 while lv_.tmp holds 32 live StringPrimitives.
+  struct GCCtx {
+    uint32_t calls{0};
+    unsigned gcsBefore{0};
+    unsigned gcsAfter{0};
+  } ctx;
+
+  auto gcInMergeCmp = [](void *rawCtx,
+                         Runtime &runtime) -> CallResult<HermesValue> {
+    auto *c = static_cast<GCCtx *>(rawCtx);
+    NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
+    uint32_t callNum = c->calls++;
+    if (callNum == 66) {
+      c->gcsBefore = runtime.getHeap().getNumGCs();
+      runtime.collect("mid-merge-test");
+      c->gcsAfter = runtime.getHeap().getNumGCs();
+    }
+    StringPrimitive *a = args.getArg(0).getString();
+    StringPrimitive *b = args.getArg(1).getString();
+    return HermesValue::encodeTrustedNumberValue(a->compare(b));
+  };
+
+  struct : Locals {
+    PinnedValue<ArrayStorageSmall> arr;
+    PinnedValue<StringPrimitive> str;
+    PinnedValue<Callable> compareFn;
+  } lv;
+  LocalsRAII lraii{runtime, &lv};
+
+  constexpr uint32_t kN = 64;
+  auto arrRes = ArrayStorageSmall::create(runtime, kN, kN);
+  ASSERT_RETURNED(arrRes.getStatus());
+  lv.arr.castAndSetHermesValue<ArrayStorageSmall>(*arrRes);
+
+  auto makeTag = [](uint32_t k) {
+    char buf[16];
+    std::snprintf(buf, sizeof(buf), "str_%03u", k);
+    return std::string(buf);
+  };
+  for (uint32_t i = 0; i < kN; ++i) {
+    uint32_t key = (i < 32) ? (32 + i) : (i - 32);
+    std::string s = makeTag(key);
+    auto strRes =
+        StringPrimitive::create(runtime, ASCIIRef{s.data(), s.size()});
+    ASSERT_RETURNED(strRes.getStatus());
+    lv.str.castAndSetHermesValue<StringPrimitive>(*strRes);
+    lv.arr->set(
+        i,
+        SmallHermesValue::encodeStringValue(lv.str.get(), runtime),
+        runtime.getHeap());
+  }
+  lv.str = nullptr;
+
+  lv.compareFn = NativeFunction::create(
+      runtime,
+      &ctx,
+      gcInMergeCmp,
+      Predefined::getSymbolID(Predefined::emptyString),
+      2);
+  ASSERT_RETURNED(timSort(runtime, lv.arr, kN, lv.compareFn));
+  EXPECT_GT(ctx.gcsAfter, ctx.gcsBefore);
+  for (uint32_t i = 0; i < kN; ++i) {
+    std::string expected = makeTag(i);
+    EXPECT_STRINGPRIM(expected.c_str(), lv.arr->at(i).unboxToHV(runtime));
+  }
+}
+
+#if HERMESVM_GCKIND == _HERMESVM_GCVALUE_HADES && HERMESVM_SANITIZE_HANDLES == 0
+TEST_F(LargeHeapJSLibTest, TimSortHadesLargeObjectWriteBarrierTest) {
+  auto &gc = runtime.getHeap();
+  const uint32_t count = ArrayStorageSmall::capacityForAllocationSize(
+                             GC::maxNormalAllocationSize()) +
+      128;
+
+  struct : Locals {
+    PinnedValue<ArrayStorageSmall> arr;
+    PinnedValue<StringPrimitive> youngStr;
+    PinnedValue<Callable> compareFn;
+  } lv;
+  LocalsRAII lraii{runtime, &lv};
+
+  auto arrRes = ArrayStorageSmall::create(runtime, count, count);
+  ASSERT_RETURNED(arrRes.getStatus());
+  lv.arr.castAndSetHermesValue<ArrayStorageSmall>(*arrRes);
+  ASSERT_FALSE(gc.inYoungGen(lv.arr.get()));
+
+  // Fill the two runs with inline-encodable numbers. A distinct number per
+  // slot can exhaust the fixture's heap with boxed doubles in HV32.
+  const uint32_t run2Start = count - 32;
+  for (uint32_t i = 0; i < count; ++i) {
+    auto shv =
+        SmallHermesValue::encodeNumberValue(i < run2Start ? 1.0 : 2.0, runtime);
+    lv.arr->set(i, shv, gc);
+  }
+  // Clean all cards and promote everything out of young gen.
+  runtime.collect("clean");
+
+  // Allocate a fresh young-gen string ordered before all numbers by
+  // cmpStrBeforeNum below.
+  const char *kYoungText = "0000000_young_barrier_test";
+  auto strRes = StringPrimitive::create(
+      runtime, ASCIIRef{kYoungText, std::strlen(kYoungText)});
+  ASSERT_RETURNED(strRes.getStatus());
+  lv.youngStr.castAndSetHermesValue<StringPrimitive>(*strRes);
+  ASSERT_TRUE(gc.inYoungGen(lv.youngStr.get()));
+
+  // Place youngStr at the start of Run 2 (tail card of arr; card 0 stays
+  // clean).
+  lv.arr->set(
+      run2Start,
+      SmallHermesValue::encodeStringValue(lv.youngStr.get(), runtime),
+      gc);
+  // Release our local root so only lv.arr references the young string.
+  lv.youngStr = nullptr;
+
+  // Custom comparator ordering any string before any number (zero allocations
+  // during compare; only mergeHi's tiny 32-element tmp allocates).
+  auto cmpStrBeforeNum = [](void *,
+                            Runtime &runtime) -> CallResult<HermesValue> {
+    NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
+    HermesValue a = args.getArg(0);
+    HermesValue b = args.getArg(1);
+    if (a.isString() && b.isString())
+      return HermesValue::encodeTrustedNumberValue(0);
+    if (a.isString())
+      return HermesValue::encodeTrustedNumberValue(-1);
+    if (b.isString())
+      return HermesValue::encodeTrustedNumberValue(1);
+    double da = a.getNumber();
+    double db = b.getNumber();
+    return HermesValue::encodeTrustedNumberValue(
+        da < db ? -1 : (da > db ? 1 : 0));
+  };
+  lv.compareFn = NativeFunction::create(
+      runtime,
+      nullptr,
+      cmpStrBeforeNum,
+      Predefined::getSymbolID(Predefined::emptyString),
+      2);
+
+  // Trim 2 trims the 31 trailing numbers of Run 2, leaving len2 == 1; mergeHi
+  // moves youngStr into arr[0] via copyFromTmp through the large-object barrier
+  // path (arr is in large-object space, card 0 was previously clean).
+  ASSERT_RETURNED(timSort(runtime, lv.arr, count, lv.compareFn));
+  ASSERT_TRUE(lv.arr->at(0).isString());
+  ASSERT_TRUE(gc.inYoungGen(lv.arr->at(0).getString(runtime)));
+
+  // Minor GC relies solely on remembered-set cards to evacuate and forward
+  // arr[0]. Assert it was evacuated out of young gen BEFORE EXPECT_STRINGPRIM
+  // allocates a new string in young gen.
+  gc.collectWithOptions(
+      "test", GCBase::GCOptions{.type = GCBase::GCType::Minor});
+  ASSERT_TRUE(lv.arr->at(0).isString());
+  ASSERT_FALSE(gc.inYoungGen(lv.arr->at(0).getString(runtime)));
+  EXPECT_STRINGPRIM(kYoungText, lv.arr->at(0).unboxToHV(runtime));
+}
+#endif
 
 class JSLibMockedEnvironmentTest : public RuntimeTestFixtureBase {
  public:
