@@ -183,8 +183,10 @@ class Debugger {
   // between exceptions thrown in native functions vs. thrown by users
   // when there's a native stack frame in the middle, so we need to account for
   // that by setting this flag to not stop between a caught exception
-  // and its exception handler. This works because there should be no ability
-  // to throw a new exception between reporting it and stepping to its handler.
+  // and its exception handler. If there is no handler, the exception is gone
+  // when no function is running any more.
+  // TODO: Native code can catch an exception while a JavaScript function that
+  // called it is running. The next exception is not reported in that case.
   bool isUnwindingException_{false};
 
   /// Whether the Debugger should pause after a script has loaded, before it
@@ -304,7 +306,8 @@ class Debugger {
     return isDebuggerAttached_;
   }
 
-  /// Signal to the debugger that we are done unwinding an exception.
+  /// Signal to the debugger that we are done unwinding an exception, because it
+  /// has been caught, or because no function is running any more.
   /// This means that we can begin reporting exceptions to the user again
   /// if the user has requested them.
   void finishedUnwindingException() {

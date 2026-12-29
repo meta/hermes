@@ -648,6 +648,11 @@ class Runtime : public RuntimeBase, public HandleRootOwner {
   /// starting from the top-most one.
   inline llvh::iterator_range<ConstStackFrameIterator> getStackFrames() const;
 
+  /// Must be called before native code creates the frame of a function that it
+  /// calls. If no other function is running, tells the debugger that the last
+  /// exception has left them all.
+  inline void willCallFromNative();
+
   /// Dump information about all stack frames to \p OS.
   void dumpCallFrames(llvh::raw_ostream &OS);
 
@@ -2073,6 +2078,7 @@ class ScopedNativeCallFrame {
       HermesValue newTarget,
       HermesValue thisArg)
       : runtime_(runtime), savedSP_(runtime.getStackPointer()) {
+    runtime.willCallFromNative();
 #ifndef HERMES_CHECK_NATIVE_STACK
     runtime.overflowGuard_.callDepth++;
 #endif
@@ -2518,6 +2524,14 @@ inline llvh::iterator_range<ConstStackFrameIterator> Runtime::getStackFrames()
       ConstStackFrameIterator{getCurrentFrame()},
       ConstStackFrameIterator{toPHV(registerStackStart)}};
 };
+
+inline void Runtime::willCallFromNative() {
+#ifdef HERMES_ENABLE_DEBUGGER
+  auto frames = getStackFrames();
+  if (frames.begin() == frames.end())
+    debugger_.finishedUnwindingException();
+#endif
+}
 
 inline StackOverflowGuard Runtime::getOverflowGuardForRegex() {
 #ifdef HERMES_CHECK_NATIVE_STACK

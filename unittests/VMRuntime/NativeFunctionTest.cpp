@@ -344,4 +344,126 @@ TEST(AsyncFunctionTest, UncatchableError) {
   EXPECT_TRUE(res->getBool());
 }
 
+#ifdef HERMES_ENABLE_DEBUGGER
+// The debugger pauses on an exception after natively compiled JavaScript has
+// caught another one.
+TEST_F(NativeFunctionTest, PauseOnThrowAfterNativeCatch) {
+  using namespace facebook::hermes::debugger;
+  struct : public Locals {
+    PinnedValue<NativeJSFunction> fn;
+    PinnedValue<Callable> main;
+  } lv;
+  LocalsRAII lraii(runtime, &lv);
+  lv.fn = createNativeFunction(runtime, callInTry);
+
+  std::vector<uint32_t> lines;
+  Debugger &debugger = runtime.getDebugger();
+  debugger.setPauseOnThrowMode(PauseOnThrowMode::All);
+  debugger.setDidPauseCallback([&](InterpreterState state,
+                                   PauseReason,
+                                   HermesValue,
+                                   const Debugger::EvalResultMetadata &,
+                                   BreakpointID) {
+    lines.push_back(state.codeBlock->getSourceLocation(state.offset)->line);
+    return DebugCommand::makeContinue();
+  });
+
+  hermes::hbc::CompileFlags flags;
+  flags.debug = true;
+  auto res = runtime.run(
+      "(function (callInTry) {\n"
+      "  callInTry(function () {\n"
+      "    throw 1;\n"
+      "  });\n"
+      "  throw 2;\n"
+      "})",
+      "file:///fake.js",
+      flags);
+  ASSERT_EQ(ExecutionStatus::RETURNED, res.getStatus());
+  lv.main.castAndSetHermesValue<Callable>(*res);
+  ASSERT_EQ(
+      ExecutionStatus::EXCEPTION,
+      Callable::executeCall1(
+          lv.main,
+          runtime,
+          Runtime::getUndefinedValue(),
+          lv.fn.getHermesValue())
+          .getStatus());
+  EXPECT_EQ(2, runtime.getThrownValue().getNumber());
+  runtime.clearThrownValue();
+  EXPECT_EQ((std::vector<uint32_t>{3, 5}), lines);
+}
+
+/// The function that callFunction() calls.
+static const PinnedValue<Callable> *functionToCall;
+
+/// What shermes generates for a script that only calls a function.
+static SHLegacyValue callFunction(SHRuntime *shr) {
+  struct {
+    SHLocals head;
+  } locals;
+  SHLegacyValue *frame = _sh_enter(shr, &locals.head, 9);
+  locals.head.count = 0;
+  frame[1] = _sh_ljs_undefined();
+  frame[2] = functionToCall->getHermesValue();
+  frame[3] = _sh_ljs_undefined();
+  SHLegacyValue res = _sh_ljs_call(shr, frame, 0);
+  _sh_leave(shr, &locals.head, frame);
+  return res;
+}
+
+/// \return a new unit that runs callFunction().
+static SHUnit *createUnit() {
+  static uint32_t index = 0;
+  static SHSymbolID symbol;
+  static const uint32_t emptyString[3] = {0, 0, 0};
+  static const SHNativeFuncInfo info{};
+  auto *unit = static_cast<SHUnit *>(calloc(1, sizeof(SHUnit)));
+  unit->index = &index;
+  unit->num_symbols = 1;
+  unit->ascii_pool = "";
+  unit->strings = emptyString;
+  unit->symbols = &symbol;
+  unit->unit_main = callFunction;
+  unit->unit_main_info = &info;
+  unit->unit_name = "test";
+  return unit;
+}
+
+// The debugger pauses on an exception in a natively compiled script after
+// another exception has left JavaScript.
+TEST_F(NativeFunctionTest, PauseOnThrowInUnit) {
+  using namespace facebook::hermes::debugger;
+  struct : public Locals {
+    PinnedValue<Callable> thrower;
+  } lv;
+  LocalsRAII lraii(runtime, &lv);
+
+  unsigned numPauses = 0;
+  Debugger &debugger = runtime.getDebugger();
+  debugger.setPauseOnThrowMode(PauseOnThrowMode::All);
+  debugger.setDidPauseCallback([&](InterpreterState,
+                                   PauseReason,
+                                   HermesValue,
+                                   const Debugger::EvalResultMetadata &,
+                                   BreakpointID) {
+    ++numPauses;
+    return DebugCommand::makeContinue();
+  });
+
+  hermes::hbc::CompileFlags flags;
+  flags.debug = true;
+  auto res = runtime.run("(function () { throw 1; })", "file.js", flags);
+  ASSERT_EQ(ExecutionStatus::RETURNED, res.getStatus());
+  lv.thrower.castAndSetHermesValue<Callable>(*res);
+  functionToCall = &lv.thrower;
+  for (unsigned i = 1; i <= 2; ++i) {
+    SHLegacyValue exc;
+    EXPECT_FALSE(
+        _sh_unit_init_guarded(getSHRuntime(runtime), createUnit, &exc));
+    EXPECT_EQ(1, HermesValue::fromRaw(exc.raw).getNumber());
+    EXPECT_EQ(i, numPauses);
+  }
+}
+#endif
 } // namespace

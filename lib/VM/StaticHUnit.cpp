@@ -141,6 +141,7 @@ static SHLegacyValue sh_unit_run(SHRuntime *shr, SHUnit *unit) {
   SHLegacyValue closure = _sh_ljs_create_closure(
       shr, nullptr, unit->unit_main, unit->unit_main_info, unit);
 
+  runtime.willCallFromNative();
   auto frame = StackFramePtr::initFrame(
       runtime.getStackPointer(),
       runtime.getCurrentFrame(),

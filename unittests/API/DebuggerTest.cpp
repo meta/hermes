@@ -161,16 +161,47 @@ TEST_F(DebuggerAPITest, SingleFrameStackTraceTest) {
       std::vector<PauseReason>(
           {PauseReason::Exception,
            PauseReason::Exception,
+           PauseReason::Exception,
            PauseReason::Exception}),
       observer.pauseReasons);
 
-  ASSERT_EQ(3, observer.stackTraces[2].callFrameCount());
+  ASSERT_EQ(3, observer.stackTraces[3].callFrameCount());
   ASSERT_EQ(
-      "jsThrower", observer.stackTraces[2].callFrameForIndex(0).functionName);
+      "jsThrower", observer.stackTraces[3].callFrameForIndex(0).functionName);
   ASSERT_EQ(
-      "(native)", observer.stackTraces[2].callFrameForIndex(1).functionName);
+      "(native)", observer.stackTraces[3].callFrameForIndex(1).functionName);
   ASSERT_EQ(
-      "tester", observer.stackTraces[2].callFrameForIndex(2).functionName);
+      "tester", observer.stackTraces[3].callFrameForIndex(2).functionName);
+}
+
+// Every exception causes one pause, also if native code between the functions
+// passes it on, and if the exception before it was not caught in JavaScript.
+TEST_F(DebuggerAPITest, PauseOnUncaughtExceptions) {
+  using namespace facebook;
+
+  rt->getDebugger().setPauseOnThrowMode(PauseOnThrowMode::All);
+  rt->global().setProperty(
+      *rt,
+      "callThrower",
+      jsi::Function::createFromHostFunction(
+          *rt,
+          jsi::PropNameID::forAscii(*rt, "callThrower"),
+          0,
+          [](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *, size_t)
+              -> jsi::Value {
+            return rt.global().getPropertyAsFunction(rt, "thrower").call(rt);
+          }));
+  eval(
+      "globalThis.thrower = function () { throw new Error('test'); };\n"
+      "globalThis.main = function () { callThrower(); };");
+
+  jsi::Function main = rt->global().getPropertyAsFunction(*rt, "main");
+  for (size_t i = 1; i <= 2; ++i) {
+    EXPECT_THROW(main.call(*rt), jsi::JSError);
+    EXPECT_EQ(
+        std::vector<PauseReason>(i, PauseReason::Exception),
+        observer.pauseReasons);
+  }
 }
 
 TEST_F(DebuggerAPITest, ExceptionDetailsFromDidPauseTest) {
