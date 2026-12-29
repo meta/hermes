@@ -9,6 +9,7 @@
 
 #include "LivenessRegAllocIRPrinter.h"
 #include "hermes/BCGen/PhiLowering.h"
+#include "hermes/IR/Analysis.h"
 #include "hermes/IR/CFG.h"
 #include "hermes/IR/IR.h"
 #include "hermes/IR/Instrs.h"
@@ -305,6 +306,14 @@ void RegisterAllocator::calculateGlobalLiveness(ArrayRef<BasicBlock *> order) {
     livenessInfo.liveIn_.reset(livenessInfo.maskIn_);
   }
 
+  // The innermost try enclosing every basic block. Empty if there is no try.
+  llvh::DenseMap<BasicBlock *, TryStartInst *> enclosingTrys;
+  // Note that hasTry_ is also set by a try in an unreachable block.
+  if (hasTry_) {
+    if (auto trysOpt = findEnclosingTrysPerBlock(order.front()->getParent()))
+      enclosingTrys = std::move(*trysOpt);
+  }
+
   do {
     iterations++;
     changed = false;
@@ -322,6 +331,21 @@ void RegisterAllocator::calculateGlobalLiveness(ArrayRef<BasicBlock *> order) {
         }
 
         livenessInfo.liveOut_ |= succInfo.liveIn_;
+      }
+
+      // Every block in a try can also jump to the catch handler. This is not
+      // always covered by the successors: if the try body never ends normally,
+      // there is no path to a TryEndInst.
+      // The handlers of outer tries follow, because the inner handler is itself
+      // inside the outer try.
+      if (TryStartInst *tryStart = enclosingTrys.lookup(BB)) {
+        BlockLifetimeInfo &catchInfo =
+            blockLiveness_[tryStart->getCatchTarget()];
+        if (catchInfo.liveIn_.test(livenessInfo.liveOut_)) {
+          changed = true;
+        }
+
+        livenessInfo.liveOut_ |= catchInfo.liveIn_;
       }
 
       // Rule: In = gen + (OUT - KILL)
