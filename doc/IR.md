@@ -110,6 +110,9 @@ Plain only: the index of FastArrayLoad and FastArrayStore.
 
 The remaining ones are described below, from NumberToBits on.
 
+HBC has no instructions for raw integers. The first pass of its lowering
+replaces each of them by the `int32` with the same bits.
+
 ### Example:
 
 This is a short example of a valid program in textual IR. The function contains

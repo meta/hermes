@@ -12,6 +12,7 @@
 #include "hermes/BCGen/HBC/HVMRegisterAllocator.h"
 #include "hermes/BCGen/HBC/Passes.h"
 #include "hermes/BCGen/HBC/Passes/InsertProfilePoint.h"
+#include "hermes/BCGen/HBC/Passes/LowerBits32.h"
 #include "hermes/BCGen/HBC/Passes/OptParentEnvironment.h"
 #include "hermes/BCGen/HBC/Passes/PeepholeLowering.h"
 #include "hermes/BCGen/HBC/Passes/ReorderRegisters.h"
@@ -29,6 +30,9 @@ void lowerModuleIR(Module *M, const BytecodeGenerationOptions &options) {
     return;
 
   PassManager PM("HBC Lowering");
+  // The other passes expect numbers instead of raw integers, so this has to be
+  // the first one.
+  PM.addPass(createLowerBits32());
   // LowerGeneratorFunction produces ThrowTypeErrorInst, so it should run before
   // PeepholeLowering.
   PM.addLowerGeneratorFunction();

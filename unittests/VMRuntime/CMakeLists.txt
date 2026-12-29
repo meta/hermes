@@ -53,6 +53,7 @@ set(RTSources
   JSONKeyPredictorTest.cpp
   JSONParseTest.cpp
   JSTypedArrayTest.cpp
+  LowerBits32Test.cpp
   NativeFrameTest.cpp
   NativeFunctionTest.cpp
   NativeStateTest.cpp

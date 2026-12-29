@@ -41,6 +41,7 @@ add_hermes_library(hermesHBCBackend
   Passes.cpp
   LoweringPipelines.cpp LoweringPipelines.h
   Passes/InsertProfilePoint.cpp
+  Passes/LowerBits32.cpp
   Passes/OptParentEnvironment.cpp
   Passes/PeepholeLowering.cpp
   Passes/ReorderRegisters.cpp
