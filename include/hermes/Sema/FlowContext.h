@@ -32,6 +32,8 @@ namespace flow {
   _HERMES_SEMA_FLOW_DEFKIND(Generic)              \
   _HERMES_SEMA_FLOW_DEFKIND(InferencePlaceholder) \
   _HERMES_SEMA_FLOW_DEFKIND(Number)               \
+  _HERMES_SEMA_FLOW_DEFKIND(Int32)                \
+  _HERMES_SEMA_FLOW_DEFKIND(UInt32)               \
   _HERMES_SEMA_FLOW_DEFKIND(Symbol)               \
   _HERMES_SEMA_FLOW_DEFKIND(BigInt)               \
   _HERMES_SEMA_FLOW_DEFKIND(Any)                  \
@@ -102,6 +104,17 @@ static_assert(
 /// \return \p kind widened to the primary kind it represents, if it is a
 /// literal kind. Otherwise \p kind unchanged.
 TypeKind widenLiteralKind(TypeKind kind);
+
+/// \return whether \p kind is an integer type, `i32` or `u32`. These are
+/// subtypes of `number`.
+inline bool isIntegerKind(TypeKind kind) {
+  return kind == TypeKind::Int32 || kind == TypeKind::UInt32;
+}
+
+/// \return whether \p value is an integer in the range of the integer type
+/// \p kind. -0 is one: it is converted to 0.
+/// \pre isIntegerKind(kind).
+bool integerKindContains(TypeKind kind, double value);
 
 /// The backing storage for Types.
 /// Indicates the TypeKind and can be compared for equality, etc.
@@ -286,6 +299,10 @@ using CPtrType = SingleType<TypeKind::CPtr, PrimaryType>;
 /// Must not escape the FlowChecker, and will be replaced by a concrete type.
 using GenericType = SingleType<TypeKind::Generic, PrimaryType>;
 using NumberType = SingleType<TypeKind::Number, PrimaryType>;
+/// The type `i32`: a number that is an integer in [-2^31, 2^31 - 1].
+using Int32Type = SingleType<TypeKind::Int32, PrimaryType>;
+/// The type `u32`: a number that is an integer in [0, 2^32 - 1].
+using UInt32Type = SingleType<TypeKind::UInt32, PrimaryType>;
 using SymbolType = SingleType<TypeKind::Symbol, PrimaryType>;
 using BigIntType = SingleType<TypeKind::BigInt, PrimaryType>;
 
@@ -415,20 +432,30 @@ class UnionType : public SingleType<TypeKind::Union, TypeInfo> {
   /// This function only works when every element of \p types has itself already
   /// been correctly resolved, with nested unions collapsed and no duplicates.
   /// \param booleanType the boolean singleton, which replaces `true | false`.
+  /// \param numberType the number singleton, which replaces an integer type
+  ///   and another number type, see sortAndUniqueNonLoopingTypes().
   static void canonicalizeTypes(
       llvh::ArrayRef<Type *> types,
       llvh::SmallVectorImpl<Type *> &nonLoopingTypes,
       llvh::SmallVectorImpl<Type *> &loopingTypes,
-      Type *booleanType);
+      Type *booleanType,
+      Type *numberType);
 
   /// Unique types and sort them according to \c TypeInfo::compare. Also
   /// remove the literal types absorbed by another arm: a literal is absorbed
   /// by its base type (`string | "abc"` is `string`), by `any` and by
-  /// `mixed`. `true | false` is replaced with \p booleanType.
+  /// `mixed`, and a number literal also by an integer type that contains it
+  /// (`i32 | 5` is `i32`). `true | false` is replaced with \p booleanType.
+  ///
+  /// An integer type is never next to another number type: its raw form does
+  /// not tell which of the two a value is. So if there is `number`, or both
+  /// integer types, or an integer type and a number literal that it does not
+  /// contain, all of these are replaced with \p numberType.
   /// \param types the types that are known to be non-recursive.
   static void sortAndUniqueNonLoopingTypes(
       llvh::SmallVectorImpl<Type *> &types,
-      Type *booleanType);
+      Type *booleanType,
+      Type *numberType);
 
   /// Remove all the duplicates in the list of looping \p types.
   /// Runs in quadratic time on the length of the types because they can't be
@@ -507,8 +534,9 @@ class StringLiteralType : public TypeInfo {
 };
 
 /// The type of a single numeric literal, e.g. the type 1. Carries the literal
-/// value. A NumberLiteralType flows into Number, and into another
-/// NumberLiteralType only when the value is identical.
+/// value. A NumberLiteralType flows into Number, into another
+/// NumberLiteralType only when the value is identical, and with a checked cast
+/// into an integer type that contains the value.
 class NumberLiteralType : public TypeInfo {
   /// The literal value.
   double value_;

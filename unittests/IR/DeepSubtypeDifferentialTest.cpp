@@ -426,6 +426,8 @@ flow::TypeInfo *FlowNormalizer::normalizeInfo(flow::TypeInfo *info) {
     case flow::TypeKind::Boolean:
     case flow::TypeKind::String:
     case flow::TypeKind::Number:
+    case flow::TypeKind::Int32:
+    case flow::TypeKind::UInt32:
     case flow::TypeKind::Symbol:
     case flow::TypeKind::BigInt:
     case flow::TypeKind::Any:
@@ -935,6 +937,19 @@ TEST(DeepSubtypeDifferentialTest, HandPickedPairs) {
       string,
       b.strLit("a"),
       b.numLit(1),
+      // The integer types: subtypes of number, and unrelated to each other. A
+      // literal needs a cast to flow into one, because the IR has only number
+      // for it, so it must not in a read-only field.
+      b.i32(),
+      b.u32(),
+      b.numLit(0),
+      b.numLit(-1),
+      b.unionOf({b.i32(), string}),
+      b.unionOf({b.u32(), b.cptr()}),
+      b.object({field("x", b.i32(), FieldVariance::ReadOnly)}),
+      b.object({field("x", b.numLit(1), FieldVariance::ReadOnly)}),
+      b.array(b.i32()),
+      b.fn(b.i32(), {param(number)}),
       b.boolLit(true),
       b.boolLit(false),
       b.boolean(),
@@ -1056,15 +1071,15 @@ TEST(DeepSubtypeDifferentialTest, HandPickedPairs) {
   }
   EXPECT_NE(h.irTrue, 0u);
   EXPECT_NE(h.irFalse, 0u);
-  // Monotonicity: every ordered pair of the 109 types, the 8 without an
+  // Monotonicity: every ordered pair of the 119 types, the 8 without an
   // oracle included: Expr, Neg, Not, U, {+n: U}, the indexer object, the
   // object holding it and the signature with a rest parameter of type any.
-  EXPECT_EQ(h.monotonicityChecks, 109u * 109u);
-  // Soundness and equality: every ordered pair of the other 101 types, which
+  EXPECT_EQ(h.monotonicityChecks, 119u * 119u);
+  // Soundness and equality: every ordered pair of the other 111 types, which
   // contain no indexer object, rest parameter that is not an array or union
   // with looping arms.
-  EXPECT_EQ(h.irTrue + h.irFalse, 101u * 101u);
-  EXPECT_EQ(h.equalityChecks, 101u * 101u);
+  EXPECT_EQ(h.irTrue + h.irFalse, 111u * 111u);
+  EXPECT_EQ(h.equalityChecks, 111u * 111u);
 }
 
 TEST(DeepSubtypeDifferentialTest, RandomPairs) {

@@ -76,6 +76,14 @@ class FlowTypeBuilder {
   flow::Type *number() const {
     return fc_.getNumber();
   }
+  /// \return the 'i32' singleton.
+  flow::Type *i32() const {
+    return fc_.getInt32();
+  }
+  /// \return the 'u32' singleton.
+  flow::Type *u32() const {
+    return fc_.getUInt32();
+  }
   /// \return the 'string' singleton.
   flow::Type *string() const {
     return fc_.getString();
@@ -103,6 +111,10 @@ class FlowTypeBuilder {
   /// \return the 'empty' singleton.
   flow::Type *empty() const {
     return fc_.getEmpty();
+  }
+  /// \return the 'symbol' singleton.
+  flow::Type *symbol() const {
+    return fc_.getSymbol();
   }
   /// \return the 'c_ptr' singleton.
   flow::Type *cptr() const {
@@ -386,7 +398,8 @@ inline flow::Type *FlowTypeBuilder::unionOf(
         arm->info && !arm->info->reachesCycle() &&
         "unionOf: a non-looping arm must reach no cycle");
   }
-  flow::UnionType::sortAndUniqueNonLoopingTypes(canonical, fc_.getBoolean());
+  flow::UnionType::sortAndUniqueNonLoopingTypes(
+      canonical, fc_.getBoolean(), fc_.getNumber());
   flow::UnionType *u = fc_.createNonCanonicalizedUnion({});
   u->setCanonicalTypes(
       std::move(canonical),

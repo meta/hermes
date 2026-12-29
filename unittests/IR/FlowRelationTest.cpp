@@ -11,6 +11,7 @@
 
 #include "gtest/gtest.h"
 
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -51,6 +52,139 @@ TEST(FlowRelationTest, CallableWithoutChecker) {
   EXPECT_FALSE(
       relation.canAFlowIntoB(b.array(b.number()), b.array(numberOrString))
           .canFlow);
+}
+
+/// \return how \p a flows into \p b: "yes", "cast" if it needs a checked
+///   cast, or "no".
+const char *flows(FlowRelation &relation, flow::Type *a, flow::Type *b) {
+  FlowRelation::CanFlowResult result = relation.canAFlowIntoB(a, b);
+  return !result.canFlow ? "no" : result.needCheckedCast ? "cast" : "yes";
+}
+
+/// `i32` and `u32` are subtypes of `number`, and not of each other. A literal
+/// flows into an integer type that contains it, but only with a cast, so never
+/// in a nested position.
+TEST(FlowRelationTest, IntegerTypes) {
+  flow::FlowContext fc;
+  FlowTypeBuilder b{fc};
+  FlowRelation relation{fc};
+  auto check = [&relation](flow::Type *from, flow::Type *to) -> std::string {
+    return flows(relation, from, to);
+  };
+
+  for (flow::Type *integer : {b.i32(), b.u32()}) {
+    SCOPED_TRACE(integer->messageString());
+    EXPECT_EQ(check(integer, integer), "yes");
+    EXPECT_EQ(check(integer, b.number()), "yes");
+    EXPECT_EQ(check(integer, b.any()), "yes");
+    EXPECT_EQ(check(integer, b.numLit(5)), "no");
+    EXPECT_EQ(check(integer, b.string()), "no");
+    EXPECT_EQ(check(b.number(), integer), "no");
+    EXPECT_EQ(check(b.any(), integer), "cast");
+    EXPECT_EQ(check(b.cptr(), integer), "no");
+    EXPECT_EQ(check(b.numLit(5), integer), "cast");
+    EXPECT_EQ(check(b.numLit(-0.0), integer), "cast");
+    EXPECT_EQ(check(b.numLit(0.5), integer), "no");
+    EXPECT_EQ(check(b.strLit("5"), integer), "no");
+    EXPECT_EQ(check(b.boolLit(true), integer), "no");
+
+    // Through unions.
+    flow::Type *orNull = b.unionOf({integer, b.nullTy()});
+    flow::Type *numberOrNull = b.unionOf({b.number(), b.nullTy()});
+    flow::Type *literals = b.unionOf({b.numLit(1), b.numLit(2)});
+    EXPECT_EQ(check(integer, orNull), "yes");
+    EXPECT_EQ(check(orNull, numberOrNull), "yes");
+    EXPECT_EQ(check(orNull, integer), "no");
+    EXPECT_EQ(check(numberOrNull, orNull), "no");
+    EXPECT_EQ(check(b.numLit(5), orNull), "cast");
+    EXPECT_EQ(check(literals, integer), "cast");
+    EXPECT_EQ(check(b.unionOf({b.numLit(1), b.numLit(0.5)}), integer), "no");
+
+    // Nested: covariant without a cast, or not at all; invariant.
+    auto readOnlyX = [&b](flow::Type *t) {
+      return b.object({{b.ident("x"), t, flow::FieldVariance::ReadOnly}});
+    };
+    EXPECT_EQ(check(readOnlyX(integer), readOnlyX(b.number())), "yes");
+    EXPECT_EQ(check(readOnlyX(b.number()), readOnlyX(integer)), "no");
+    EXPECT_EQ(check(readOnlyX(b.numLit(5)), readOnlyX(integer)), "no");
+    EXPECT_EQ(check(b.array(integer), b.array(b.number())), "no");
+    EXPECT_EQ(check(b.array(b.numLit(5)), b.array(integer)), "no");
+    EXPECT_EQ(
+        check(
+            b.fn(integer, {b.param(b.number())}),
+            b.fn(b.number(), {b.param(integer)})),
+        "yes");
+  }
+
+  EXPECT_EQ(check(b.i32(), b.u32()), "no");
+  EXPECT_EQ(check(b.u32(), b.i32()), "no");
+  EXPECT_EQ(check(b.numLit(-1), b.i32()), "cast");
+  EXPECT_EQ(check(b.numLit(-1), b.u32()), "no");
+  EXPECT_EQ(check(b.numLit(2147483648), b.i32()), "no");
+  EXPECT_EQ(check(b.numLit(2147483648), b.u32()), "cast");
+}
+
+/// The values at the ends of the ranges of the integer types.
+TEST(FlowRelationTest, IntegerKindContains) {
+  auto i32 = [](double value) {
+    return flow::integerKindContains(flow::TypeKind::Int32, value);
+  };
+  auto u32 = [](double value) {
+    return flow::integerKindContains(flow::TypeKind::UInt32, value);
+  };
+  EXPECT_TRUE(i32(-2147483648.0));
+  EXPECT_FALSE(i32(-2147483649.0));
+  EXPECT_TRUE(i32(2147483647));
+  EXPECT_FALSE(i32(2147483648.0));
+  EXPECT_FALSE(u32(-1));
+  EXPECT_TRUE(u32(4294967295.0));
+  EXPECT_FALSE(u32(4294967296.0));
+  constexpr double kNaN = std::numeric_limits<double>::quiet_NaN();
+  constexpr double kInfinity = std::numeric_limits<double>::infinity();
+  for (auto contains : {+i32, +u32}) {
+    EXPECT_TRUE(contains(0));
+    EXPECT_TRUE(contains(-0.0));
+    EXPECT_FALSE(contains(0.5));
+    EXPECT_FALSE(contains(-0.5));
+    EXPECT_FALSE(contains(kNaN));
+    EXPECT_FALSE(contains(kInfinity));
+    EXPECT_FALSE(contains(-kInfinity));
+  }
+}
+
+/// An integer type absorbs the number literals that it contains. With any other
+/// number type it becomes `number`, in the place of `number` among the arms.
+TEST(FlowRelationTest, IntegerTypesInUnions) {
+  flow::FlowContext fc;
+  FlowTypeBuilder b{fc};
+  auto unionOf = [&fc](llvh::ArrayRef<flow::Type *> arms) {
+    return fc.createType(fc.maybeCreateUnion(arms))->messageString();
+  };
+  flow::Type *i32 = b.i32();
+  flow::Type *u32 = b.u32();
+
+  EXPECT_EQ(unionOf({b.numLit(5), i32, b.numLit(-1)}), "i32");
+  EXPECT_EQ(unionOf({b.numLit(5), u32, b.numLit(-0.0)}), "u32");
+  EXPECT_EQ(unionOf({b.strLit("a"), i32, b.numLit(5)}), "(i32 | \"a\")");
+  EXPECT_EQ(unionOf({i32, u32}), "number");
+  EXPECT_EQ(unionOf({i32, b.number()}), "number");
+  EXPECT_EQ(unionOf({b.number(), b.numLit(5), u32}), "number");
+  EXPECT_EQ(unionOf({u32, b.numLit(-1)}), "number");
+  EXPECT_EQ(unionOf({i32, b.numLit(5), b.numLit(0.5)}), "number");
+  EXPECT_EQ(
+      unionOf({b.symbol(), i32, b.string(), u32, b.nullTy()}),
+      "(null | string | number | symbol)");
+  EXPECT_EQ(unionOf({b.any(), i32, b.numLit(5)}), "(i32 | any)");
+  EXPECT_EQ(unionOf({b.any(), i32, b.numLit(0.5)}), "(number | any)");
+  EXPECT_EQ(unionOf({b.cptr(), u32}), "(c_ptr | u32)");
+  // Arms that are unions themselves.
+  EXPECT_EQ(
+      unionOf(
+          {b.unionOf({i32, b.nullTy()}), b.unionOf({u32, b.string()}), i32}),
+      "(null | string | number)");
+  EXPECT_EQ(
+      fc.createType(fc.createPopulatedNullable(i32))->messageString(),
+      "(void | null | i32)");
 }
 
 /// \return the read-only field `+name: t`, built by \p b.

@@ -164,6 +164,25 @@ TEST(FlowLoweringTest, LowersWithoutModuleOrAST) {
   EXPECT_EQ(lowering.lower(g1), lowering.lower(g2));
 }
 
+/// The integer types lower to the IR types of the JS numbers in their ranges.
+TEST(FlowLoweringTest, IntegerTypes) {
+  flow::FlowContext fc;
+  TypeContext tc;
+  FlowTypeBuilder b{fc};
+  FlowTypeLowering lowering{tc, fc};
+
+  EXPECT_EQ(lowering.lower(b.i32()), Type::createInt32());
+  EXPECT_EQ(lowering.lower(b.u32()), Type::createUint32());
+  EXPECT_EQ(
+      lowering.lower(b.unionOf({b.u32(), b.nullTy()})),
+      tc.unionTy(Type::createUint32(), Type::createNull()));
+  // The numbers of the other arm absorb the integers.
+  EXPECT_EQ(
+      lowering.lower(b.unionOf({b.u32(), b.cptr()})), Type::createNumber());
+  EXPECT_EQ(
+      lowering.lower(b.array(b.i32())), tc.createArray(Type::createInt32()));
+}
+
 TEST(FlowLoweringTest, EmptyLowersToNoType) {
   flow::FlowContext fc;
   TypeContext tc;

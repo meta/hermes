@@ -179,7 +179,7 @@ inline RandomFlowTypes::RandomFlowTypes(
 inline flow::Type *RandomFlowTypes::leaf() {
   if (self_ && unionDepth_ == 0 && pick(3) == 0)
     return self_;
-  switch (pick(22)) {
+  switch (pick(24)) {
     case 0:
     case 1:
       return b_.number();
@@ -221,6 +221,10 @@ inline flow::Type *RandomFlowTypes::leaf() {
     case 20:
       return FlowTypeBuilder::ctor(pickOf(
           {animal_, dog_, cat_, numArray_, recArray_, b_.array(b_.number())}));
+    case 21:
+      return b_.i32();
+    case 22:
+      return b_.u32();
     default:
       switch (pick(16)) {
         case 0:
@@ -420,6 +424,9 @@ inline flow::Type *RandomFlowTypes::widenLeaf(flow::Type *t) {
       return pickOf({t, b_.string(), unionOrArm({t, b_.strLit("c")})});
     case flow::TypeKind::NumberLiteral:
       return pickOf({t, b_.number()});
+    case flow::TypeKind::Int32:
+    case flow::TypeKind::UInt32:
+      return pickOf({t, b_.number(), unionOrArm({t, b_.string()}), b_.mixed()});
     case flow::TypeKind::BooleanLiteral:
       return pickOf({t, b_.boolean()});
     default:
@@ -433,7 +440,7 @@ inline flow::Type *RandomFlowTypes::narrowLeaf(flow::Type *t) {
     case flow::TypeKind::Mixed:
       return gen(1);
     case flow::TypeKind::Number:
-      return pickOf({t, b_.numLit(1), b_.empty()});
+      return pickOf({t, b_.numLit(1), b_.i32(), b_.u32(), b_.empty()});
     case flow::TypeKind::String:
       return pickOf({t, b_.strLit("a")});
     case flow::TypeKind::Boolean:

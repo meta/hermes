@@ -1664,6 +1664,30 @@ class FlowChecker::ExprVisitor {
     }
   }
 
+  /// \return the union of \p types, which are the types of values that nothing
+  ///   casts to it. An integer type absorbs number literals in a union, but
+  ///   only a cast converts them. So with an integer type among \p types, the
+  ///   number literals count as `number` here.
+  Type *unionOfUncastTypes(llvh::ArrayRef<Type *> types) {
+    FlowContext &flowContext = outer_.flowContext_;
+    llvh::SmallVector<Type *, 4> arms{};
+    if (llvh::any_of(types, FlowChecker::findIntegerType)) {
+      auto addArm = [&arms, &flowContext](Type *arm) {
+        arms.push_back(
+            llvh::isa<NumberLiteralType>(arm->info) ? flowContext.getNumber()
+                                                    : arm);
+      };
+      for (Type *type : types) {
+        if (auto *unionType = llvh::dyn_cast<UnionType>(type->info))
+          llvh::for_each(unionType->getTypes(), addArm);
+        else
+          addArm(type);
+      }
+      types = arms;
+    }
+    return flowContext.createType(flowContext.maybeCreateUnion(types));
+  }
+
   void visit(
       ESTree::ObjectExpressionNode *node,
       ESTree::Node *parent,
@@ -1913,9 +1937,7 @@ class FlowChecker::ExprVisitor {
           computedKeyTypes.insert(outer_.flowContext_.getString());
         if (indexerKeyType)
           computedKeyTypes.insert(indexerKeyType);
-        indexerKeyType =
-            outer_.flowContext_.createType(outer_.flowContext_.maybeCreateUnion(
-                computedKeyTypes.getArrayRef()));
+        indexerKeyType = unionOfUncastTypes(computedKeyTypes.getArrayRef());
       }
       // An un-annotated indexer object widens fresh literal key types too.
       if (!constraint)
@@ -1935,8 +1957,7 @@ class FlowChecker::ExprVisitor {
         valueTypes.insert(f.type);
       for (Type *vt : indexerValueTypes)
         valueTypes.insert(vt);
-      Type *valueType = outer_.flowContext_.createType(
-          outer_.flowContext_.maybeCreateUnion(valueTypes.getArrayRef()));
+      Type *valueType = unionOfUncastTypes(valueTypes.getArrayRef());
       // Widen fresh literal indexer value types (computed/spread values) when
       // there is no contextual constraint, mirroring the field widening above.
       if (!constraint)

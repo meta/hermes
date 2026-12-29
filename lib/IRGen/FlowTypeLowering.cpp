@@ -258,6 +258,10 @@ inline llvh::Optional<Type> FlowTypeLowering::Walk::reach(
     case flow::TypeKind::Number:
     case flow::TypeKind::NumberLiteral:
       return Type::createNumber();
+    case flow::TypeKind::Int32:
+      return Type::createInt32();
+    case flow::TypeKind::UInt32:
+      return Type::createUint32();
     case flow::TypeKind::Symbol:
       return Type::createSymbol();
     case flow::TypeKind::BigInt:

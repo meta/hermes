@@ -1026,6 +1026,8 @@ Value *ESTreeIRGen::getDefaultInitValue(flow::Type *type) {
           llvh::cast<flow::BooleanLiteralType>(type->info)->getValue());
     case flow::TypeKind::CPtr:
     case flow::TypeKind::Number:
+    case flow::TypeKind::Int32:
+    case flow::TypeKind::UInt32:
       return Builder.getLiteralPositiveZero();
     case flow::TypeKind::BigInt:
       return Builder.getLiteralBigInt(

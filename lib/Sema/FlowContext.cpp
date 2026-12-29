@@ -169,6 +169,16 @@ TypeKind widenLiteralKind(TypeKind kind) {
   }
 }
 
+bool integerKindContains(TypeKind kind, double value) {
+  assert(isIntegerKind(kind) && "not an integer type");
+  // The comparisons are false for NaN.
+  bool inRange = kind == TypeKind::Int32
+      ? value >= std::numeric_limits<int32_t>::min() &&
+          value <= std::numeric_limits<int32_t>::max()
+      : value >= 0 && value <= std::numeric_limits<uint32_t>::max();
+  return inRange && std::trunc(value) == value;
+}
+
 llvh::StringRef TypeInfo::getKindName() const {
   switch (kind_) {
     case TypeKind::Void:
@@ -189,6 +199,10 @@ llvh::StringRef TypeInfo::getKindName() const {
       return "c_ptr";
     case TypeKind::Number:
       return "number";
+    case TypeKind::Int32:
+      return "i32";
+    case TypeKind::UInt32:
+      return "u32";
     case TypeKind::Symbol:
       return "symbol";
     case TypeKind::BigInt:
@@ -1602,7 +1616,8 @@ void UnionType::canonicalizeTypes(
     llvh::ArrayRef<Type *> types,
     llvh::SmallVectorImpl<Type *> &canonicalTypes,
     llvh::SmallVectorImpl<Type *> &loopingTypes,
-    Type *booleanType) {
+    Type *booleanType,
+    Type *numberType) {
   // An arm that reaches a cycle is looping; every other arm is sorted.
   auto classify = [&canonicalTypes, &loopingTypes](Type *arm) {
     if (arm->info->reachesCycle())
@@ -1633,13 +1648,14 @@ void UnionType::canonicalizeTypes(
     }
   }
 
-  sortAndUniqueNonLoopingTypes(canonicalTypes, booleanType);
+  sortAndUniqueNonLoopingTypes(canonicalTypes, booleanType, numberType);
   uniqueLoopingTypesSlow(loopingTypes);
 }
 
 void UnionType::sortAndUniqueNonLoopingTypes(
     llvh::SmallVectorImpl<Type *> &types,
-    Type *booleanType) {
+    Type *booleanType,
+    Type *numberType) {
   auto less = [](Type *a, Type *b) { return a->info->compare(b->info) < 0; };
   // Sort for predictable order. Literal kinds are the last TypeKinds, so a
   // literal arm is always visited after everything that can absorb it.
@@ -1648,6 +1664,10 @@ void UnionType::sortAndUniqueNonLoopingTypes(
   // Mark for removal the identical arms (which are adjacent after sorting)
   // and the literal arms absorbed by an earlier arm.
   bool seenKind[kNumTypeKinds] = {};
+  // Whether there is an integer type, and whether it is next to another number
+  // type.
+  bool seenInteger = false;
+  bool mixesNumbers = false;
   Type *prev = nullptr;
   for (size_t i = 0, e = types.size(); i < e; ++i) {
     Type *t = types[i];
@@ -1656,13 +1676,29 @@ void UnionType::sortAndUniqueNonLoopingTypes(
       types[i] = nullptr;
       continue;
     }
-    // A literal is absorbed by its base type, by "any" and by "mixed".
-    if (t->info->isLiteral() &&
-        (seenKind[(size_t)widenLiteralKind(kind)] ||
-         seenKind[(size_t)TypeKind::Any] ||
-         seenKind[(size_t)TypeKind::Mixed])) {
-      types[i] = nullptr;
-      continue;
+    // A literal is absorbed by its base type, by "any" and by "mixed", and a
+    // number literal by an integer type that contains it. "number" replaces it
+    // together with one that does not.
+    if (t->info->isLiteral()) {
+      bool absorbed = seenKind[(size_t)widenLiteralKind(kind)] ||
+          seenKind[(size_t)TypeKind::Any] || seenKind[(size_t)TypeKind::Mixed];
+      if (seenInteger && kind == TypeKind::NumberLiteral) {
+        TypeKind integer = seenKind[(size_t)TypeKind::Int32] ? TypeKind::Int32
+                                                             : TypeKind::UInt32;
+        if (integerKindContains(
+                integer, llvh::cast<NumberLiteralType>(t->info)->getValue()))
+          absorbed = true;
+        else
+          mixesNumbers = true;
+      }
+      if (absorbed) {
+        types[i] = nullptr;
+        continue;
+      }
+    } else if (isIntegerKind(kind)) {
+      // "number" sorts before "i32", and that before "u32".
+      mixesNumbers |= seenInteger || seenKind[(size_t)TypeKind::Number];
+      seenInteger = true;
     }
     seenKind[(size_t)kind] = true;
     prev = t;
@@ -1678,6 +1714,14 @@ void UnionType::sortAndUniqueNonLoopingTypes(
   if (llvh::count_if(types, isBoolLiteral) == 2) {
     llvh::erase_if(types, isBoolLiteral);
     types.insert(llvh::lower_bound(types, booleanType, less), booleanType);
+  }
+
+  if (mixesNumbers) {
+    llvh::erase_if(types, [](Type *t) {
+      TypeKind kind = t->info->getKind();
+      return isIntegerKind(kind) || widenLiteralKind(kind) == TypeKind::Number;
+    });
+    types.insert(llvh::lower_bound(types, numberType, less), numberType);
   }
 }
 
@@ -1916,7 +1960,7 @@ TypeInfo *FlowContext::maybeCreateUnion(
   llvh::SmallVector<Type *, 4> recursiveTypes{};
 
   UnionType::canonicalizeTypes(
-      types, canonicalTypes, recursiveTypes, getBoolean());
+      types, canonicalTypes, recursiveTypes, getBoolean(), getNumber());
 
   if (excludes.excludeVoid || excludes.excludeNull) {
     // Only look at the first two elements and get the new ending.
@@ -1947,7 +1991,8 @@ UnionType *FlowContext::createPopulatedNullable(Type *type) {
       {getVoid(), getNull(), type},
       canonicalTypes,
       recursiveTypes,
-      getBoolean());
+      getBoolean(),
+      getNumber());
 
   // We know that there are at least 2 types, so it will be a union.
   return createCanonicalizedUnion(

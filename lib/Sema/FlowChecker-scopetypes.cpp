@@ -312,6 +312,20 @@ class FlowChecker::DeclareScopeTypes {
   /// visits below a frame follow its CompleteFrame::pendingBegin.
   llvh::MapVector<Type *, uint64_t> pendingSettle{};
 
+  /// A union annotation, to be checked by FlowChecker::checkWrittenUnion()
+  /// once its arms are resolved.
+  struct WrittenUnion {
+    /// The annotation.
+    ESTree::UnionTypeAnnotationNode *node;
+    /// The types of its parts. The union in forwardUnions loses them when it is
+    /// canonicalized.
+    llvh::SmallVector<Type *, 4> arms;
+    /// The scope of the binding table in which the annotation was resolved.
+    TypeBindingTableScopePtrTy scope;
+  };
+  /// All union annotations resolved in this scope.
+  llvh::SmallVector<WrittenUnion, 2> writtenUnions{};
+
   /// Function types with rest params, to validate rest type is Array<T>
   /// after generic resolution.
   llvh::SmallVector<Type *, 2> funcTypesWithRest{};
@@ -677,6 +691,8 @@ class FlowChecker::DeclareScopeTypes {
       llvh::SmallVector<Type *, 4> types{};
       for (ESTree::Node &node : uta->_types)
         types.push_back(resolveTypeAnnotation(&node, visited, depth));
+      writtenUnions.push_back(
+          {uta, types, outer.bindingTable_.getCurrentScope()});
       // Make a non-canonicalized UnionType to be resolved with the rest of the
       // forwardUnions later.
       Type *result = outer.flowContext_.createType(
@@ -1429,7 +1445,8 @@ class FlowChecker::DeclareScopeTypes {
         unionType->getTypes(),
         nonLoopingTypes,
         loopingTypes,
-        outer.flowContext_.getBoolean());
+        outer.flowContext_.getBoolean(),
+        outer.flowContext_.getNumber());
 
     LLVM_DEBUG(
         llvh::dbgs() << "Result type for union: " << nonLoopingTypes.size()
@@ -1914,6 +1931,9 @@ class FlowChecker::DeclareScopeTypes {
     // Resolving a bound may queue more checks.
     for (size_t i = 0; i < deferredGenericBoundChecks.size(); ++i)
       outer.validateGenericBound(deferredGenericBoundChecks[i]);
+
+    for (const WrittenUnion &u : writtenUnions)
+      outer.checkWrittenUnion(u.node, u.arms, u.scope);
 
     /// Ensure that rest params have valid types.
     for (Type *funcType : funcTypesWithRest) {

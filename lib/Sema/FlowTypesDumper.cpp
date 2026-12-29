@@ -85,6 +85,8 @@ void FlowTypesDumper::printTypeDescription(
     case TypeKind::Generic:
     case TypeKind::InferencePlaceholder:
     case TypeKind::Number:
+    case TypeKind::Int32:
+    case TypeKind::UInt32:
     case TypeKind::Symbol:
     case TypeKind::BigInt:
     case TypeKind::Any:

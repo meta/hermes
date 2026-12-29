@@ -499,7 +499,19 @@ FlowRelation::Query::Answer FlowRelation::Query::ruleOf(
       return Answer::of({.canFlow = true});
     if (a->getKind() == b->getKind())
       return Answer::of({.canFlow = a->equals(b)});
+    // A number literal flows into an integer type that contains it, but only
+    // with a cast: the IR type of the literal is `number`, and the literal 0
+    // can be -0, which the cast converts.
+    auto *literal = llvh::dyn_cast<NumberLiteralType>(a);
+    if (literal && isIntegerKind(b->getKind()) &&
+        integerKindContains(b->getKind(), literal->getValue()))
+      return Answer::of({.canFlow = true, .needCheckedCast = true});
+    return Answer::of({});
   }
+
+  // An integer is a number.
+  if (isIntegerKind(a->getKind()) && llvh::isa<NumberType>(b))
+    return Answer::of({.canFlow = true});
   return Answer::of({});
 }
 

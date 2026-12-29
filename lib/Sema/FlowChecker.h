@@ -319,6 +319,10 @@ class FlowChecker : public ESTree::RecursionDepthTracker<FlowChecker> {
   /// \c declareNativeTypes()
   llvh::DenseMap<UniqueString *, NativeCType> nativeTypes_;
 
+  /// The start and the end in the source of the union annotations for which
+  /// checkWrittenUnion() has reported an error.
+  llvh::DenseSet<std::pair<const char *, const char *>> reportedUnions_{};
+
   /// Storage for the TypeArgs vectors.
   /// Elements of typeArgStorage_ contain the storage for the keys of the
   /// \c GenericInfo tables.
@@ -452,6 +456,10 @@ class FlowChecker : public ESTree::RecursionDepthTracker<FlowChecker> {
   /// \param rootNode the top-level program/JS module node to run resolution on.
   /// \return false on error.
   bool run(ESTree::ProgramNode *rootNode);
+
+  /// Declare the integer types `i32` and `u32` in the current scope of the
+  /// binding table. Unlike the native types, they are no C types.
+  void declareIntegerTypes(sema::LexicalScope *rootScope);
 
   /// Executed once at the top scope to define all native types. This is a hack.
   /// Eventually we should have a proper module system.
@@ -787,6 +795,23 @@ class FlowChecker : public ESTree::RecursionDepthTracker<FlowChecker> {
   Type *parseTypeAnnotation(ESTree::Node *node);
 
   Type *parseUnionTypeAnnotation(ESTree::UnionTypeAnnotationNode *node);
+  /// Report an error if the program asks in \p node for the union of an integer
+  /// type and another number type, which does not exist: a computed one becomes
+  /// `number`. That includes the arms of a union that a part of \p node names.
+  /// Parts that name a type parameter do not count, because they can be
+  /// different types.
+  /// \param arms the types of the parts of \p node, in order. They must be
+  ///   resolved, but not combined to a union yet.
+  /// \param scope the scope of the binding table in which \p node was resolved.
+  void checkWrittenUnion(
+      ESTree::UnionTypeAnnotationNode *node,
+      llvh::ArrayRef<Type *> arms,
+      const TypeBindingTableScopePtrTy &scope);
+  class TypeParameterFinder;
+  /// \return whether \p annotation names a type parameter anywhere, also as a
+  ///   type argument. The names are looked up in the current scope of the
+  ///   binding table.
+  bool namesTypeParameter(ESTree::Node *annotation);
   Type *parseNullableTypeAnnotation(ESTree::NullableTypeAnnotationNode *node);
   /// Resolve an array type with the given element type. Handles inference
   /// placeholders by creating InferencePlaceholderArrayType. Used by both
@@ -873,6 +898,10 @@ class FlowChecker : public ESTree::RecursionDepthTracker<FlowChecker> {
   /// \return narrowed type, or nullptr if the type is not a union with a single
   /// non-optional arm.
   static Type *getNonOptionalSingleType(Type *exprType);
+
+  /// \return the integer type (`i32` or `u32`) that \p type is, or that it has
+  ///   as an arm if it is a union, or null.
+  static Type *findIntegerType(Type *type);
 
   /// Try to narrow the type of the node into the target type, provided that the
   /// \p targetType is a non-optional arm of the optional \p exprType.

@@ -204,6 +204,10 @@ bool FlowChecker::run(ESTree::ProgramNode *rootNode) {
 
   FunctionContext globalFunc(
       *this, rootNode, nullptr, flowContext_.getAny(), flowContext_.getVoid());
+  // The scope around that of the program, so that the program can declare its
+  // own types with the names of the integer types.
+  ScopeRAII integerTypeScope(*this);
+  declareIntegerTypes(rootNode->getScope());
   ScopeRAII scope(*this);
   declareNativeTypes(rootNode->getScope());
   populateBuiltinMethods();
@@ -212,6 +216,16 @@ bool FlowChecker::run(ESTree::ProgramNode *rootNode) {
   visitESTreeNodeNoReplace(*this, rootNode);
   drainTypecheckQueue();
   return sm_.getErrorCount() == 0;
+}
+
+void FlowChecker::declareIntegerTypes(sema::LexicalScope *rootScope) {
+  auto declare = [this, rootScope](llvh::StringRef name, Type *type) {
+    bindingTable_.try_emplace(
+        astContext_.getIdentifier(name).getUnderlyingPointer(),
+        TypeDecl(type, rootScope, nullptr));
+  };
+  declare("i32", flowContext_.getInt32());
+  declare("u32", flowContext_.getUInt32());
 }
 
 void FlowChecker::declareNativeTypes(sema::LexicalScope *rootScope) {
@@ -3086,7 +3100,95 @@ Type *FlowChecker::parseUnionTypeAnnotation(
   for (auto &n : node->_types) {
     types.push_back(parseTypeAnnotation(&n));
   }
+  checkWrittenUnion(node, types, bindingTable_.getCurrentScope());
   return flowContext_.createType(flowContext_.maybeCreateUnion(types), node);
+}
+
+void FlowChecker::checkWrittenUnion(
+    ESTree::UnionTypeAnnotationNode *node,
+    llvh::ArrayRef<Type *> arms,
+    const TypeBindingTableScopePtrTy &scope) {
+  // The union of an integer type and another number type is a number, and has
+  // no integer type any more: UnionType::sortAndUniqueNonLoopingTypes().
+  auto mixesIntegerTypes = [this](llvh::ArrayRef<Type *> types) {
+    if (llvh::none_of(types, findIntegerType))
+      return false;
+    Type unionType{flowContext_.maybeCreateUnion(types)};
+    return !findIntegerType(&unionType);
+  };
+  if (!mixesIntegerTypes(arms))
+    return;
+
+  // Leave out the parts that name a type parameter: for some type arguments
+  // the union can be a computed one, which becomes a number.
+  llvh::SmallVector<Type *, 4> writtenArms{};
+  {
+    auto savedScope = bindingTable_.getCurrentScope();
+    bindingTable_.activateScope(scope);
+    auto restoreScope = llvh::make_scope_exit(
+        [this, &savedScope]() { bindingTable_.activateScope(savedScope); });
+    size_t i = 0;
+    for (ESTree::Node &annotation : node->_types) {
+      if (!namesTypeParameter(&annotation))
+        writtenArms.push_back(arms[i]);
+      ++i;
+    }
+  }
+  if (!mixesIntegerTypes(writtenArms))
+    return;
+
+  // The annotation can be resolved more than once, also as a clone in the
+  // specializations of a generic.
+  SMRange range = node->getSourceRange();
+  if (!reportedUnions_
+           .insert({range.Start.getPointer(), range.End.getPointer()})
+           .second)
+    return;
+  sm_.error(
+      range,
+      "ft: a union cannot contain an integer type and another number type");
+}
+
+/// Searches a type annotation for the name of a type parameter.
+class FlowChecker::TypeParameterFinder
+    : public ESTree::RecursionDepthTracker<TypeParameterFinder> {
+  /// The checker whose current binding table scope the names are looked up in.
+  FlowChecker &outer_;
+  /// Whether a type parameter was found.
+  bool found_ = false;
+
+ public:
+  explicit TypeParameterFinder(FlowChecker &outer) : outer_(outer) {}
+
+  /// \return whether a visited node names a type parameter.
+  bool found() const {
+    return found_;
+  }
+
+  void visit(ESTree::Node *node) {
+    if (!found_)
+      visitESTreeChildren(*this, node);
+  }
+  void visit(ESTree::GenericTypeAnnotationNode *node) {
+    if (auto *id = llvh::dyn_cast<ESTree::IdentifierNode>(node->_id)) {
+      const TypeDecl *typeDecl = outer_.bindingTable_.find(id->_name);
+      if (typeDecl && typeDecl->astNode &&
+          llvh::isa<ESTree::TypeParameterNode>(typeDecl->astNode))
+        found_ = true;
+    }
+    if (!found_)
+      visitESTreeChildren(*this, node);
+  }
+
+  /// The checker has already resolved the annotation recursively, so it is not
+  /// nested too deeply.
+  void recursionDepthExceeded(ESTree::Node *) {}
+};
+
+bool FlowChecker::namesTypeParameter(ESTree::Node *annotation) {
+  TypeParameterFinder finder{*this};
+  visitESTreeNodeNoReplace(finder, annotation);
+  return finder.found();
 }
 
 Type *FlowChecker::parseNullableTypeAnnotation(
@@ -3332,6 +3434,18 @@ Type *FlowChecker::getNonOptionalSingleType(Type *exprType) {
     return singleType;
   }
 
+  return nullptr;
+}
+
+Type *FlowChecker::findIntegerType(Type *type) {
+  if (isIntegerKind(type->info->getKind()))
+    return type;
+  if (auto *unionType = llvh::dyn_cast<UnionType>(type->info)) {
+    for (Type *arm : unionType->getTypes()) {
+      if (isIntegerKind(arm->info->getKind()))
+        return arm;
+    }
+  }
   return nullptr;
 }
 
