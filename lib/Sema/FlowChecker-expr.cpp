@@ -998,8 +998,8 @@ class FlowChecker::ExprVisitor {
     auto *id = llvh::cast<ESTree::IdentifierNode>(node->_property);
     if (id->_name == outer_.kw_.identLength)
       return outer_.flowContext_.getNumber();
-    if (auto *builtinDecl = outer_.flowContext_.findBuiltinMethod(
-            {BuiltinReceiverKind::String, id->_name, /* isStatic */ false})) {
+    if (auto *builtinDecl = outer_.findBuiltinMethod(
+            FlowChecker::kBuiltinReceiverString, id->_name)) {
       // Found a builtin method - store for CallExpression to use.
       // The actual type will be determined by CallExpression.
       // For now, use any.
@@ -1015,8 +1015,8 @@ class FlowChecker::ExprVisitor {
   /// numbers have no indexed access and no named non-method properties.
   Type *visitMemberNumber(ESTree::MemberExpressionNode *node) {
     auto *id = llvh::cast<ESTree::IdentifierNode>(node->_property);
-    if (auto *builtinDecl = outer_.flowContext_.findBuiltinMethod(
-            {BuiltinReceiverKind::Number, id->_name, /* isStatic */ false})) {
+    if (auto *builtinDecl = outer_.findBuiltinMethod(
+            FlowChecker::kBuiltinReceiverNumber, id->_name)) {
       // Found a builtin method - store for CallExpression to use.
       // The actual type will be determined by CallExpression.
       outer_.setBuiltinMethodDecl(node, builtinDecl);

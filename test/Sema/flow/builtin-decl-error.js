@@ -16,7 +16,4 @@ Hermes.decorate(missingReturn, Hermes.builtin);
 // CHECK:{{.*}}builtin-decl-error.js:10:1: error: ft: builtin function must have a return type annotation
 // CHECK-NEXT:function missingReturn(this: string) {}
 // CHECK-NEXT:^
-// CHECK-NEXT:{{.*}}builtin-decl-error.js:12:5: error: ft: unknown string property
-// CHECK-NEXT:"x".missingReturn();
-// CHECK-NEXT:    ^~~~~~~~~~~~~
-// CHECK-NEXT:Emitted 2 errors. exiting.
+// CHECK-NEXT:Emitted 1 errors. exiting.

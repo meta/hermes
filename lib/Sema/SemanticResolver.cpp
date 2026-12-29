@@ -2246,7 +2246,6 @@ void SemanticResolver::processDeclarations(const ScopeDecls &decls) {
       if (auto *funcDecl = llvh::dyn_cast<FunctionDeclarationNode>(decl);
           funcDecl &&
           (hasBuiltinDirective(funcDecl) || hasBuiltinDecoration(funcDecl))) {
-        semCtx_.addBuiltinDeclaration(funcDecl);
         Decl *newDecl = semCtx_.newDeclInScope(
             idents.front()->_name, Decl::Kind::TypedBuiltin, curScope_);
         semCtx_.setDeclarationDecl(idents.front(), newDecl);

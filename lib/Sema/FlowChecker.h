@@ -465,8 +465,28 @@ class FlowChecker : public ESTree::RecursionDepthTracker<FlowChecker> {
   /// Eventually we should have a proper module system.
   void declareNativeTypes(sema::LexicalScope *rootScope);
 
-  /// Populate the builtin method table from functions with "builtin" directive.
-  void populateBuiltinMethods();
+  /// The receivers that builtin methods are looked up for.
+  static constexpr llvh::StringLiteral kBuiltinReceiverString{"String"};
+  static constexpr llvh::StringLiteral kBuiltinReceiverNumber{"Number"};
+
+  /// Declare the builtin method \p funcDecl, a function with the "builtin"
+  /// directive or decoration, in the current scope of the binding table, or
+  /// report an error if it cannot be one.
+  /// \param scope the scope of the declaration.
+  void declareBuiltinMethod(
+      ESTree::FunctionDeclarationNode *funcDecl,
+      sema::LexicalScope *scope);
+
+  /// \return the innermost builtin method \p name of the receiver \p receiver
+  ///   that is declared in the current scope of the binding table or around it,
+  ///   or null.
+  ESTree::FunctionDeclarationNode *findBuiltinMethod(
+      llvh::StringRef receiver,
+      UniqueString *name);
+
+  /// \return the name that the method \p name of \p receiver has in the binding
+  ///   table. It has a space in it, so it is not the name of a type.
+  UniqueString *builtinMethodName(llvh::StringRef receiver, UniqueString *name);
 
   /// Record that \p node resolves to the builtin \p decl.
   void setBuiltinMethodDecl(

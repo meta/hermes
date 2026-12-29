@@ -210,7 +210,6 @@ bool FlowChecker::run(ESTree::ProgramNode *rootNode) {
   declareIntegerTypes(rootNode->getScope());
   ScopeRAII scope(*this);
   declareNativeTypes(rootNode->getScope());
-  populateBuiltinMethods();
   if (!resolveScopeTypesAndAnnotate(rootNode, rootNode->getScope()))
     return false;
   visitESTreeNodeNoReplace(*this, rootNode);
@@ -250,74 +249,92 @@ void FlowChecker::declareNativeTypes(sema::LexicalScope *rootScope) {
 #include "hermes/AST/NativeTypes.def"
 }
 
-void FlowChecker::populateBuiltinMethods() {
-  for (ESTree::FunctionDeclarationNode *funcDecl :
-       semContext_.getBuiltinDeclarations()) {
-    // Extract the 'this' parameter type for keying.
-    // We only need the receiver kind for lookup via findBuiltinMethod.
-    if (funcDecl->_params.empty()) {
-      sm_.error(
-          funcDecl->getStartLoc(),
-          "ft: builtin function must have annotated 'this' as first parameter");
-      continue;
-    }
-
-    auto *firstParam =
-        llvh::dyn_cast<ESTree::IdentifierNode>(&funcDecl->_params.front());
-    if (!firstParam || firstParam->_name != kw_.identThis ||
-        !firstParam->_typeAnnotation) {
-      sm_.error(
-          funcDecl->getStartLoc(),
-          "ft: builtin function must have annotated 'this' as first parameter");
-      continue;
-    }
-
-    // Determine the receiver kind from the AST structure without parsing.
-    // This avoids creating types with placeholders.
-    auto *typeAnnotation =
-        llvh::cast<ESTree::TypeAnnotationNode>(firstParam->_typeAnnotation);
-    ESTree::Node *innerType = typeAnnotation->_typeAnnotation;
-
-    BuiltinReceiverKind receiverKind;
-    if (llvh::isa<ESTree::ArrayTypeAnnotationNode>(innerType)) {
-      receiverKind = BuiltinReceiverKind::Array;
-    } else if (llvh::isa<ESTree::StringTypeAnnotationNode>(innerType)) {
-      receiverKind = BuiltinReceiverKind::String;
-    } else if (llvh::isa<ESTree::NumberTypeAnnotationNode>(innerType)) {
-      receiverKind = BuiltinReceiverKind::Number;
-    } else {
-      sm_.error(
-          funcDecl->getStartLoc(),
-          "ft: unsupported builtin 'this' type "
-          "(only T[], string and number supported right now)");
-      continue;
-    }
-
-    // Generic builtins are not supported.
-    if (funcDecl->_typeParameters) {
-      sm_.error(
-          funcDecl->getStartLoc(),
-          "ft: generic builtin methods are not supported");
-      continue;
-    }
-
-    if (!funcDecl->_returnType) {
-      sm_.error(
-          funcDecl->getStartLoc(),
-          "ft: builtin function must have a return type annotation");
-      continue;
-    }
-
-    // Name of the function being called.
-    auto *id = llvh::cast<ESTree::IdentifierNode>(funcDecl->_id);
-
-    // Currently all builtin functions from TypedLib are non-static.
-    BuiltinMethodKey key{
-        receiverKind,
-        id->_name,
-        /* isStatic */ false};
-    flowContext_.registerBuiltinMethod(key, funcDecl);
+void FlowChecker::declareBuiltinMethod(
+    ESTree::FunctionDeclarationNode *funcDecl,
+    sema::LexicalScope *scope) {
+  // Extract the 'this' parameter type for the name.
+  if (funcDecl->_params.empty()) {
+    sm_.error(
+        funcDecl->getStartLoc(),
+        "ft: builtin function must have annotated 'this' as first parameter");
+    return;
   }
+
+  auto *firstParam =
+      llvh::dyn_cast<ESTree::IdentifierNode>(&funcDecl->_params.front());
+  if (!firstParam || firstParam->_name != kw_.identThis ||
+      !firstParam->_typeAnnotation) {
+    sm_.error(
+        funcDecl->getStartLoc(),
+        "ft: builtin function must have annotated 'this' as first parameter");
+    return;
+  }
+
+  // We only need the kind of the receiver, so determine it from the AST
+  // structure without parsing. This avoids creating types with placeholders.
+  auto *typeAnnotation =
+      llvh::cast<ESTree::TypeAnnotationNode>(firstParam->_typeAnnotation);
+  ESTree::Node *innerType = typeAnnotation->_typeAnnotation;
+
+  llvh::StringRef receiver;
+  if (llvh::isa<ESTree::ArrayTypeAnnotationNode>(innerType)) {
+    // These are never looked up.
+    receiver = "Array";
+  } else if (llvh::isa<ESTree::StringTypeAnnotationNode>(innerType)) {
+    receiver = kBuiltinReceiverString;
+  } else if (llvh::isa<ESTree::NumberTypeAnnotationNode>(innerType)) {
+    receiver = kBuiltinReceiverNumber;
+  } else {
+    sm_.error(
+        funcDecl->getStartLoc(),
+        "ft: unsupported builtin 'this' type "
+        "(only T[], string and number supported right now)");
+    return;
+  }
+
+  // Generic builtins are not supported.
+  if (funcDecl->_typeParameters) {
+    sm_.error(
+        funcDecl->getStartLoc(),
+        "ft: generic builtin methods are not supported");
+    return;
+  }
+
+  if (!funcDecl->_returnType) {
+    sm_.error(
+        funcDecl->getStartLoc(),
+        "ft: builtin function must have a return type annotation");
+    return;
+  }
+
+  // Name of the function being called.
+  auto *id = llvh::cast<ESTree::IdentifierNode>(funcDecl->_id);
+  auto [entry, inserted] = bindingTable_.try_emplace(
+      builtinMethodName(receiver, id->_name),
+      TypeDecl(nullptr, scope, funcDecl));
+  // The last one in a scope counts, as for other functions.
+  if (!inserted)
+    entry->second.astNode = funcDecl;
+}
+
+ESTree::FunctionDeclarationNode *FlowChecker::findBuiltinMethod(
+    llvh::StringRef receiver,
+    UniqueString *name) {
+  const TypeDecl *typeDecl =
+      bindingTable_.find(builtinMethodName(receiver, name));
+  return typeDecl
+      ? llvh::cast<ESTree::FunctionDeclarationNode>(typeDecl->astNode)
+      : nullptr;
+}
+
+UniqueString *FlowChecker::builtinMethodName(
+    llvh::StringRef receiver,
+    UniqueString *name) {
+  llvh::SmallString<32> storage{};
+  return astContext_
+      .getIdentifier(
+          (llvh::Twine(receiver) + " " + name->str()).toStringRef(storage))
+      .getUnderlyingPointer();
 }
 
 void FlowChecker::recursionDepthExceeded(ESTree::Node *n) {
@@ -2669,6 +2686,8 @@ class FlowChecker::AnnotateScopeDecls {
     auto *id = llvh::cast<ESTree::IdentifierNode>(funcDecl->_id);
     sema::Decl *decl = outer.getDecl(id);
     assert(decl && "unresolved identifier");
+    if (decl->kind == sema::Decl::Kind::TypedBuiltin)
+      outer.declareBuiltinMethod(funcDecl, decl->scope);
     // Without parameter expressions, a function with the name of a parameter
     // replaces the value of the parameter, whose type stays the same.
     bool isParameter = decl->kind == sema::Decl::Kind::Parameter;
@@ -4115,17 +4134,10 @@ bool FlowChecker::resolveBuiltinMethodCall(
       !builtinFunc->_typeParameters &&
       "generic builtins should have been rejected");
 
-  // Parse function type directly (no generic substitution needed).
-  auto &params = ESTree::getParams(builtinFunc);
-  auto *returnType = ESTree::getReturnType(builtinFunc);
-  assert(returnType && "builtin must have return type annotation");
-  Type *funcType = parseFunctionType(
-      params,
-      returnType,
-      ESTree::isAsync(builtinFunc),
-      ESTree::isGenerator(builtinFunc));
-
-  setNodeType(callee, funcType);
+  setNodeType(
+      callee,
+      getDeclType(
+          getDecl(llvh::cast<ESTree::IdentifierNode>(builtinFunc->_id))));
 
   // Register for direct call generation in IRGen.
   flowContext_.setBuiltinCallTarget(call, builtinFunc);
