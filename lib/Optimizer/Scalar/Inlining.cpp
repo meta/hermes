@@ -525,7 +525,10 @@ bool Inlining::runOnModule(Module *M) {
   // Record all functions that have had a call inlined into them so that we can
   // any newly created dead blocks in a single pass.
   // We also use this to fixup all inlined throws.
-  llvh::SmallDenseSet<Function *, 8> intoFunctions;
+  // The order must not depend on addresses: deleting the dead blocks of a
+  // function changes the order of the users of the functions that they use, and
+  // so the order in which the next inlining visits its callsites.
+  llvh::SmallSetVector<Function *, 8> intoFunctions;
   std::vector<Function *> functionOrder = orderFunctions(M);
 
   IRBuilder builder(M);
