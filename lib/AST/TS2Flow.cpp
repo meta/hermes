@@ -99,22 +99,43 @@ class TS2FlowConverter
   }
 
   void visit(ESTree::ClassPropertyNode *node) {
-    node->_typeAnnotation = convertTSNode(node->_typeAnnotation);
-    if (auto *mods =
-            llvh::cast_or_null<ESTree::TSModifiersNode>(node->_tsModifiers)) {
-      if (mods->_readonly || mods->_accessibility) {
-        sm_.error(
-            node->getSourceRange(),
-            "ts2flow: accessibility and readonly modifiers are not supported yet.");
-      }
-      node->_tsModifiers = nullptr;
-    }
-    visitESTreeChildren(*this, node);
+    visitField(node);
+  }
+
+  void visit(ESTree::ClassPrivatePropertyNode *node) {
+    visitField(node);
   }
 
   void visit(ESTree::FunctionDeclarationNode *node) {
-    node->_returnType = convertTSNode(node->_returnType);
-    visitESTreeChildren(*this, node);
+    visitFunction(node);
+  }
+
+  void visit(ESTree::FunctionExpressionNode *node) {
+    visitFunction(node);
+  }
+
+  void visit(ESTree::ArrowFunctionExpressionNode *node) {
+    visitFunction(node);
+  }
+
+  void visit(ESTree::ClassDeclarationNode *node) {
+    visitClass(node);
+  }
+
+  void visit(ESTree::ClassExpressionNode *node) {
+    visitClass(node);
+  }
+
+  void visit(ESTree::CallExpressionNode *node) {
+    visitCall(node);
+  }
+
+  void visit(ESTree::OptionalCallExpressionNode *node) {
+    visitCall(node);
+  }
+
+  void visit(ESTree::NewExpressionNode *node) {
+    visitCall(node);
   }
 
   /// Iterate over the given list and convert any TS nodes in the list.
@@ -143,6 +164,45 @@ class TS2FlowConverter
   }
 
  private:
+  /// Convert the TS nodes in \p node, a public or private field of a class.
+  template <typename FieldNode>
+  void visitField(FieldNode *node) {
+    node->_typeAnnotation = convertTSNode(node->_typeAnnotation);
+    if (auto *mods =
+            llvh::cast_or_null<ESTree::TSModifiersNode>(node->_tsModifiers)) {
+      if (mods->_readonly || mods->_accessibility) {
+        sm_.error(
+            node->getSourceRange(),
+            "ts2flow: accessibility and readonly modifiers are not supported yet.");
+      }
+      node->_tsModifiers = nullptr;
+    }
+    visitESTreeChildren(*this, node);
+  }
+
+  /// Convert the TS nodes in \p node, a function of any kind.
+  template <typename FunctionNode>
+  void visitFunction(FunctionNode *node) {
+    node->_typeParameters = convertTSNode(node->_typeParameters);
+    node->_returnType = convertTSNode(node->_returnType);
+    visitESTreeChildren(*this, node);
+  }
+
+  /// Convert the TS nodes in \p node, a class declaration or expression.
+  template <typename ClassNode>
+  void visitClass(ClassNode *node) {
+    node->_typeParameters = convertTSNode(node->_typeParameters);
+    node->_superTypeArguments = convertTSNode(node->_superTypeArguments);
+    visitESTreeChildren(*this, node);
+  }
+
+  /// Convert the TS nodes in \p node, a call of any kind or `new`.
+  template <typename CallNode>
+  void visitCall(CallNode *node) {
+    node->_typeArguments = convertTSNode(node->_typeArguments);
+    visitESTreeChildren(*this, node);
+  }
+
   /// Converts the given node to a matching Flow node, when the given
   /// node is a TS node. Otherwise, returns the given node as is. It returns
   /// nullptr after reporting an error via the context's source manager when
@@ -172,6 +232,9 @@ class TS2FlowConverter
       CASE(TSTypeReference)
       CASE(TSTypeAliasDeclaration)
       CASE(TSFunctionType)
+      CASE(TSTypeParameterDeclaration)
+      CASE(TSTypeParameter)
+      CASE(TSTypeParameterInstantiation)
 #undef CASE
       default:
         sm_.error(
@@ -241,28 +304,60 @@ class TS2FlowConverter
   }
 
   ESTree::Node *convertTSNode(ESTree::TSTypeReferenceNode *node) {
-    if (node->_typeParameters) {
-      sm_.error(node->getSourceRange(), "ts2flow: unimplemented type params");
-    }
     return createNode<ESTree::GenericTypeAnnotationNode>(
-        node, node->_typeName, node->_typeParameters);
+        node, node->_typeName, convertTSNode(node->_typeParameters));
   }
 
   ESTree::Node *convertTSNode(ESTree::TSTypeAliasDeclarationNode *node) {
-    if (node->_typeParameters) {
-      sm_.error(node->getSourceRange(), "ts2flow: unimplemented type params");
-    }
     return createNode<ESTree::TypeAliasNode>(
         node,
         node->_id,
-        node->_typeParameters,
+        convertTSNode(node->_typeParameters),
         convertTSNode(node->_typeAnnotation));
   }
 
-  ESTree::Node *convertTSNode(ESTree::TSFunctionTypeNode *node) {
-    if (node->_typeParameters) {
-      sm_.error(node->getSourceRange(), "ts2flow: unimplemented type params");
+  ESTree::Node *convertTSNode(ESTree::TSTypeParameterDeclarationNode *node) {
+    return createNode<ESTree::TypeParameterDeclarationNode>(
+        node, convertTSNodes(node->_params));
+  }
+
+  ESTree::Node *convertTSNode(ESTree::TSTypeParameterInstantiationNode *node) {
+    return createNode<ESTree::TypeParameterInstantiationNode>(
+        node, convertTSNodes(node->_params));
+  }
+
+  ESTree::Node *convertTSNode(ESTree::TSTypeParameterNode *node) {
+    ESTree::Node *bound = nullptr;
+    if (node->_constraint) {
+      bound = createNode<ESTree::TypeAnnotationNode>(
+          node->_constraint, convertTSNode(node->_constraint));
     }
+    return createNode<ESTree::TypeParameterNode>(
+        node,
+        llvh::cast<ESTree::IdentifierNode>(node->_name)->_name,
+        /* const */ false,
+        bound,
+        /* variance */ nullptr,
+        convertTSNode(node->_default),
+        /* usesExtendsBound */ bound != nullptr);
+  }
+
+  /// Convert the nodes in \p list with convertTSNode(), and take them out of
+  /// it.
+  /// \return the converted nodes, without those that could not be converted.
+  ESTree::NodeList convertTSNodes(ESTree::NodeList &list) {
+    ESTree::NodeList result{};
+    while (!list.empty()) {
+      ESTree::Node &node = list.front();
+      list.pop_front();
+      if (ESTree::Node *converted = convertTSNode(&node))
+        result.push_back(*converted);
+    }
+    return result;
+  }
+
+  ESTree::Node *convertTSNode(ESTree::TSFunctionTypeNode *node) {
+    auto *typeParameters = convertTSNode(node->_typeParameters);
     auto *returnType = convertTSNode(node->_returnType);
 
     // Extract `this` and `...` from params if exist.
@@ -318,7 +413,7 @@ class TS2FlowConverter
         thisNode,
         returnType,
         restNode,
-        node->_typeParameters);
+        typeParameters);
   }
 
   /// Convert the given IdentifierNode in TS AST to FunctionTypeParamNode.
@@ -328,9 +423,13 @@ class TS2FlowConverter
   /// \return a FunctionTypeParamNode. nullptr on error.
   ESTree::FunctionTypeParamNode *convertIdentifierToFunctionTypeParam(
       ESTree::IdentifierNode &node) {
-    ESTree::Node *typeAnnotation = convertTSNode(node._typeAnnotation);
+    // A parameter without a type is any.
+    ESTree::Node *typeAnnotation = node._typeAnnotation
+        ? convertTSNode(node._typeAnnotation)
+        : createNode<ESTree::AnyTypeAnnotationNode>(&node);
     if (auto *typeAnnotationNode =
-            llvh::dyn_cast<ESTree::TypeAnnotationNode>(typeAnnotation)) {
+            llvh::dyn_cast_or_null<ESTree::TypeAnnotationNode>(
+                typeAnnotation)) {
       typeAnnotation = typeAnnotationNode->_typeAnnotation;
     }
     if (!typeAnnotation) {
