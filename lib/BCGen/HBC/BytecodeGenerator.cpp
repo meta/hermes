@@ -102,12 +102,13 @@ BytecodeFunctionGenerator::generateBytecodeFunction(
     F->moveToCompiledFunctionList();
     funcGen.bytecodeGenerationComplete();
   } else {
+    SourceErrorManager &sm =
+        F->getParent()->getContext().getSourceErrorManager();
     runHBCISel(F, &funcGen, RA, options, debugCache);
-    if (funcGen.hasEncodingError()) {
-      F->getParent()->getContext().getSourceErrorManager().error(
-          F->getSourceRange().Start, "Error encoding bytecode");
+    if (funcGen.hasEncodingError())
+      sm.error(F->getSourceRange().Start, "Error encoding bytecode");
+    if (sm.getErrorCount() != 0)
       return nullptr;
-    }
   }
   assert(
       funcGen.complete_ && "ISel did not complete BytecodeFunctionGenerator");

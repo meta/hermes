@@ -2483,7 +2483,8 @@ void HBCISel::generateNativeCallInst(NativeCallInst *, BasicBlock *) {
 void HBCISel::generateGetNativeRuntimeInst(
     hermes::GetNativeRuntimeInst *Inst,
     hermes::BasicBlock *next) {
-  hermes_fatal("GetNativeRuntimeInst not supported.");
+  F_->getContext().getSourceErrorManager().error(
+      Inst->getLocation(), "c_native_runtime is not supported in bytecode");
 }
 void HBCISel::generateLIRDeadValueInst(LIRDeadValueInst *, BasicBlock *) {
   hermes_fatal("LIRDeadValueInst not supported.");
