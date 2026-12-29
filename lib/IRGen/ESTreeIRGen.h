@@ -1577,6 +1577,11 @@ class ESTreeIRGen {
   /// Import an external C function.
   Value *genSHBuiltinExternC(ESTree::CallExpressionNode *call);
 
+  /// \return whether the $SHBuiltin call \p call has a type, which only the
+  ///   FlowChecker sets. Report an error if not.
+  /// \param name the name of the builtin, for the error.
+  bool requireTypedMode(ESTree::CallExpressionNode *call, llvh::StringRef name);
+
   /// $SHBuiltin.objectKeys/objectValues/objectEntries(o)
   /// Emit a call to \p builtin, passing the object and the prototype of the
   /// resulting Array<T>, which the builtin needs to create the FastArray.

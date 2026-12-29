@@ -861,6 +861,8 @@ Value *ESTreeIRGen::genSHBuiltin(
           "fastArrayPop requires exactly two arguments");
       return Builder.getLiteralUndefined();
     }
+    if (!requireTypedMode(call, "fastArrayPop"))
+      return Builder.getLiteralUndefined();
     auto it = call->_arguments.begin();
     Value *array = genExpression(&*it++);
     Value *count = genExpression(&*it);
@@ -876,6 +878,8 @@ Value *ESTreeIRGen::genSHBuiltin(
           "fastArrayLength requires exactly one argument");
       return Builder.getLiteralUndefined();
     }
+    if (!requireTypedMode(call, "fastArrayLength"))
+      return Builder.getLiteralUndefined();
     Value *array = genExpression(&call->_arguments.front());
     return Builder.createFastArrayLengthInst(array);
   }
@@ -949,6 +953,16 @@ Value *ESTreeIRGen::genSHBuiltinCall(ESTree::CallExpressionNode *call) {
       callee, /* newTarget */ Builder.getLiteralUndefined(), thisValue, args);
 }
 
+bool ESTreeIRGen::requireTypedMode(
+    ESTree::CallExpressionNode *call,
+    llvh::StringRef name) {
+  if (flowContext_.findNodeType(call))
+    return true;
+  Mod->getContext().getSourceErrorManager().error(
+      call->getSourceRange(), name + " cannot be used in untyped mode");
+  return false;
+}
+
 Value *ESTreeIRGen::genSHBuiltinObjectProps(
     ESTree::CallExpressionNode *call,
     BuiltinMethod::Enum builtin,
@@ -958,6 +972,8 @@ Value *ESTreeIRGen::genSHBuiltinObjectProps(
         call->getSourceRange(), name + " requires exactly one argument");
     return Builder.getLiteralUndefined();
   }
+  if (!requireTypedMode(call, name))
+    return Builder.getLiteralUndefined();
   Value *obj = genExpression(&call->_arguments.front());
   // The FlowChecker set the result to Array<T>; the builtin needs its
   // prototype to create the FastArray with the correct shape.
