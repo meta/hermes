@@ -1025,6 +1025,18 @@ class InstSimplifyImpl {
       }
     }
 
+    // A number is equal to itself unless it is NaN.
+    if (inst->getLeft() == inst->getRight() && notNaN(inst->getLeft())) {
+      switch (inst->getKind()) {
+        case ValueKind::FEqualInstKind:
+        case ValueKind::FLessThanOrEqualInstKind:
+        case ValueKind::FGreaterThanOrEqualInstKind:
+          return builder_.getLiteralBool(true);
+        default:
+          return builder_.getLiteralBool(false);
+      }
+    }
+
     return nullptr;
   }
 
@@ -1296,8 +1308,10 @@ class InstSimplifyImpl {
       return !std::isnan(literalNumber->getValue());
     }
 
-    // The value could be a number, so it could be NaN.
-    return false;
+    // An integer is not NaN. Any other number could be.
+    return typeCtx_.isSubsetOf(
+        typeCtx_.intersectTy(value->getType(), Type::createNumber()),
+        typeCtx_.unionTy(Type::createInt32(), Type::createUint32()));
   }
 
   /// The function being optimized.

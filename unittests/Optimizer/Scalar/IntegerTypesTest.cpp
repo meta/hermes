@@ -597,6 +597,88 @@ TEST(IntegerTypesTest, SimplifyConversions) {
   }
 }
 
+/// An integer is equal to itself. Any other number can be NaN, which is not.
+TEST(IntegerTypesTest, CompareWithItself) {
+  ProducerModule PM;
+  TypeContext &tc = PM.M.getTypeContext();
+  IRBuilder &builder = PM.builder;
+  const Type number = Type::createNumber();
+
+  /// A comparison and its result for two equal numbers.
+  struct Comparison {
+    ValueKind kind;
+    bool result;
+  };
+  const Comparison typed[] = {
+      {ValueKind::FEqualInstKind, true},
+      {ValueKind::FNotEqualInstKind, false},
+      {ValueKind::FLessThanInstKind, false},
+      {ValueKind::FLessThanOrEqualInstKind, true},
+      {ValueKind::FGreaterThanInstKind, false},
+      {ValueKind::FGreaterThanOrEqualInstKind, true}};
+  const Comparison generic[] = {
+      {ValueKind::BinaryStrictlyEqualInstKind, true},
+      {ValueKind::BinaryStrictlyNotEqualInstKind, false},
+      {ValueKind::BinaryEqualInstKind, true},
+      {ValueKind::BinaryNotEqualInstKind, false},
+      {ValueKind::BinaryLessThanInstKind, false},
+      {ValueKind::BinaryLessThanOrEqualInstKind, true},
+      {ValueKind::BinaryGreaterThanInstKind, false},
+      {ValueKind::BinaryGreaterThanOrEqualInstKind, true}};
+
+  /// A function that returns a comparison of a parameter with itself, or with
+  /// another one of the same type.
+  struct Case {
+    Comparison comparison;
+    Type type;
+    bool withItself;
+    ReturnInst *ret;
+  };
+  std::vector<Case> cases{};
+  for (bool withItself : {true, false}) {
+    for (Type type : numberTypes(tc)) {
+      for (const Comparison &c : typed) {
+        PM.startFunction();
+        Value *x = PM.param(type);
+        Value *y = withItself ? x : PM.param(type);
+        cases.push_back(
+            {c,
+             type,
+             withItself,
+             builder.createReturnInst(
+                 builder.createFCompareInst(c.kind, x, y))});
+      }
+      // The number is only a part of the type.
+      Type orString = tc.unionTy(type, Type::createString());
+      for (const Comparison &c : generic) {
+        PM.startFunction();
+        Value *x = PM.param(orString);
+        Value *y = withItself ? x : PM.param(orString);
+        cases.push_back(
+            {c,
+             orString,
+             withItself,
+             builder.createReturnInst(
+                 builder.createBinaryOperatorInst(x, y, c.kind))});
+      }
+    }
+  }
+
+  PassManager passes("IntegerTypesTest");
+  passes.addInstSimplify();
+  passes.run(&PM.M);
+
+  for (const Case &c : cases) {
+    auto *result = llvh::dyn_cast<LiteralBool>(c.ret->getValue());
+    const bool isInteger = !tc.isSubsetOf(number, c.type);
+    EXPECT_EQ(result != nullptr, c.withItself && isInteger)
+        << "comparison " << (&c - cases.data()) << " of "
+        << typeStr(tc, c.type);
+    if (result)
+      EXPECT_EQ(result->getValue(), c.comparison.result);
+  }
+}
+
 /// A conversion of a number has no side effects. Any other operand can be an
 /// object, or throws.
 TEST(IntegerTypesTest, SideEffectsOfConversions) {
