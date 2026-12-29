@@ -2665,6 +2665,19 @@ _sh_fastarray_load(SHRuntime *shr, SHLegacyValue *array, double index) {
 }
 
 LLVM_ATTRIBUTE_NOINLINE
+extern "C" SHLegacyValue
+_sh_fastarray_load_u32(SHRuntime *shr, SHLegacyValue *array, uint32_t index) {
+  Runtime &runtime = getRuntime(shr);
+  auto *arr = vmcast<FastArray>(*toPHV(array));
+  ArrayStorageSmall *storage = arr->unsafeGetIndexedStorage(runtime);
+
+  if (LLVM_UNLIKELY(index >= storage->size()))
+    _sh_throw_array_oob(shr);
+
+  return storage->at(index).unboxToHV(runtime);
+}
+
+LLVM_ATTRIBUTE_NOINLINE
 extern "C" void _sh_fastarray_store(
     SHRuntime *shr,
     const SHLegacyValue *storedValue,
@@ -2681,6 +2694,24 @@ extern "C" void _sh_fastarray_store(
     _sh_throw_array_oob(shr);
 
   return storage->set(intIndex, shv, runtime.getHeap());
+}
+
+LLVM_ATTRIBUTE_NOINLINE
+extern "C" void _sh_fastarray_store_u32(
+    SHRuntime *shr,
+    const SHLegacyValue *storedValue,
+    SHLegacyValue *array,
+    uint32_t index) {
+  Runtime &runtime = getRuntime(shr);
+  // This can allocate, so it must come before the raw pointers.
+  auto shv = SmallHermesValue::encodeHermesValue(*toPHV(storedValue), runtime);
+  auto *arr = vmcast<FastArray>(*toPHV(array));
+  ArrayStorageSmall *storage = arr->unsafeGetIndexedStorage(runtime);
+
+  if (LLVM_UNLIKELY(index >= storage->size()))
+    _sh_throw_array_oob(shr);
+
+  storage->set(index, shv, runtime.getHeap());
 }
 
 LLVM_ATTRIBUTE_NOINLINE

@@ -12,6 +12,7 @@ set(BCSources
   TestHelpers.cpp
   HBC.cpp
   DebugInfo.cpp
+  SHBits32Test.cpp
   )
 
 if(HERMES_ENABLE_DIRECT_BCGEN)
@@ -28,6 +29,7 @@ hermes_precompile_headers(HermesBCGenTests
 )
 
 target_link_libraries(HermesBCGenTests
+ hermesSHBackend
  hermesHBCBackend
  hermesBackend
  )

@@ -22,6 +22,12 @@ Pass *createLowerNanBoxedUnionNarrowTrusted();
 /// Lower literal values to the appropriate LoadConst instruction.
 Pass *createLoadConstants();
 
+/// Insert a LIRBitsToUnionInst for each raw integer that goes into a phi or a
+/// stack location of a union type. A raw integer and a union are in registers
+/// of different classes, and a move between the two would be removed. Must run
+/// after LoadConstants, and before anything creates moves.
+Pass *createLowerBitsToUnion();
+
 /// Lower calls into a series of parameter moves followed by a call with
 /// those moved values. Should only run once, right before MovElimination.
 Pass *createLowerCalls(SHRegisterAllocator &RA);

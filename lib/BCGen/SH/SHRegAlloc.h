@@ -29,6 +29,10 @@ enum class RegClass : uint8_t {
   LocalNonPtr,
   /// An entry in the VM register stack.
   RegStack,
+  /// A native local that holds a raw 32-bit integer, a value of type bits32. It
+  /// is a uint32_t and not a JavaScript value, so no register of another class
+  /// can be used in place of it.
+  Bits32,
   /// The last entry.
   _last,
 };

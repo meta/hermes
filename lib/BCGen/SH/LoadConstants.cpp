@@ -203,6 +203,12 @@ bool operandMustBeLiteral(Instruction *Inst, unsigned opIndex) {
     return true;
   }
 
+  // The divisor of UModInst is a literal in all stages of lowering.
+  if (Inst->getKind() == ValueKind::UModInstKind &&
+      opIndex == BitsBinaryInst::RightIdx) {
+    return true;
+  }
+
   if (llvh::isa<BaseCallInst>(Inst) &&
       opIndex == BaseCallInst::CalleeIsAlwaysClosure) {
     return true;

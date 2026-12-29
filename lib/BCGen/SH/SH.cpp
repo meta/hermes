@@ -661,6 +661,14 @@ class InstrGen {
                << nextPrivateNameCacheIdx_++;
   }
 
+  /// Helper to generate the register \p reg of a raw integer. It is not inlined
+  /// into generateRegister(), so that it costs nothing for other registers.
+  LLVM_ATTRIBUTE_NOINLINE void generateRawIntegerRegister(sh::Register reg) {
+    if (reg.getClass() != sh::RegClass::Bits32)
+      hermes_fatal("unimplemented reg class");
+    os_ << (ra_.hasTry() ? "locals.b" : "b") << reg.getIndex();
+  }
+
   /// Helper to generate a value in a register,
   void generateRegister(sh::Register reg) {
     switch (reg.getClass()) {
@@ -678,14 +686,18 @@ class InstrGen {
         break;
 
       default:
-        hermes_fatal("unimplemented reg class");
+        generateRawIntegerRegister(reg);
     }
   }
 
   /// Helper to generate a value that must always have an allocated register,
   /// for instance because we need to assign to it or take its address.
   void generateRegister(Value &val) {
-    generateRegister(ra_.getRegister(&val));
+    sh::Register reg = ra_.getRegister(&val);
+    assert(
+        (reg.getClass() == sh::RegClass::Bits32) == isRawInteger(val) &&
+        "the register has the wrong class for the type of the value");
+    generateRegister(reg);
   }
 
   /// Helper to generate a pointer to a value that must always have an allocated
@@ -694,11 +706,19 @@ class InstrGen {
   /// The pointer can be used to pass to API functions that will use it
   /// as a PinnedHermesValue.
   void generateRegisterPtr(Value &val) {
+    assert(!isRawInteger(val) && "a raw integer is not an SHLegacyValue");
     os_ << "&";
     generateRegister(val);
   }
 
-  /// Helper to generate an SHValue from a Value.
+  /// \return whether \p val is a raw integer, which is a uint32_t in C. Every
+  /// other value is an SHLegacyValue, unions with raw integers included.
+  static bool isRawInteger(const Value &val) {
+    return val.getType().isBits32Type();
+  }
+
+  /// Helper to generate an SHLegacyValue from a Value, or a uint32_t from a raw
+  /// integer.
   void generateValue(Value &val) {
     if (llvh::isa<LiteralUndefined>(&val) || llvh::isa<LiteralUninit>(&val)) {
       os_ << "_sh_ljs_undefined()";
@@ -741,9 +761,57 @@ class InstrGen {
       generateRegister(val);
     } else if (auto *NE = llvh::dyn_cast<LiteralNativeExtern>(&val)) {
       os_ << "_sh_ljs_native_pointer(" << NE->getData()->name()->str() << ")";
+    } else if (auto *LB = llvh::dyn_cast<LiteralBits32>(&val)) {
+      os_ << LB->getData() << "u";
     } else {
       hermes_fatal("Unknown value");
     }
+  }
+
+  /// Helper to generate \p val as an SHLegacyValue, also if it is a raw
+  /// integer.
+  void generateAsLegacyValue(Value &val) {
+    if (!isRawInteger(val)) {
+      generateValue(val);
+      return;
+    }
+    os_ << "_sh_ljs_native_uint32(";
+    generateValue(val);
+    os_ << ")";
+  }
+
+  /// Helper to generate \p val as a uint32_t. If it is not a raw integer, it
+  /// must be in a union with one. In code that is never reached, it can be
+  /// anything else.
+  void generateAsRawInteger(Value &val) {
+    if (isRawInteger(val)) {
+      generateValue(val);
+      return;
+    }
+    os_ << "_sh_ljs_get_native_uint32(";
+    generateValue(val);
+    os_ << ")";
+  }
+
+  /// Generate \p val in the representation of the result of \p inst.
+  void generateValueFor(Instruction &inst, Value &val) {
+    if (isRawInteger(inst))
+      generateAsRawInteger(val);
+    else
+      generateAsLegacyValue(val);
+  }
+
+  /// Set the result of \p inst to \p val, whose type can be different. Do
+  /// nothing if both are in the same register.
+  void generateResult(Instruction &inst, Value &val) {
+    if (ra_.isAllocated(&val) &&
+        ra_.getRegister(&inst) == ra_.getRegister(&val))
+      return;
+    os_.indent(2);
+    generateRegister(inst);
+    os_ << " = ";
+    generateValueFor(inst, val);
+    os_ << ";\n";
   }
 
   void generateInstruction(Instruction &inst) {
@@ -845,6 +913,14 @@ class InstrGen {
   void generateTypeOfInst(TypeOfInst &inst) {
     os_.indent(2);
     generateRegister(inst);
+    if (isRawInteger(*inst.getArgument())) {
+      Module *M = F_.getParent();
+      os_ << " = _sh_ljs_get_string(shr, ";
+      genStringConst(
+          M->getLiteralString(M->getContext().getIdentifier("number")))
+          << ");\n";
+      return;
+    }
     os_ << " = _sh_ljs_typeof(shr, ";
     generateRegisterPtr(*inst.getArgument());
     os_ << ");\n";
@@ -860,7 +936,7 @@ class InstrGen {
       types = types.invert();
     os_ << " = _sh_ljs_bool(" << (negate ? "!" : "")
         << "_sh_ljs_typeof_is_inline(";
-    generateValue(*inst.getArgument());
+    generateAsLegacyValue(*inst.getArgument());
     os_ << ", " << types.getRaw() << "));\n";
   }
   void generateUnaryOperatorInst(UnaryOperatorInst &inst) {
@@ -943,9 +1019,17 @@ class InstrGen {
   void generateLoadFrameInst(LoadFrameInst &inst) {
     os_.indent(2);
     generateValue(inst);
-    os_ << " = _sh_ljs_load_from_env(";
+    os_ << " = ";
+    // The slot of a variable is always an SHLegacyValue.
+    const bool isRaw = isRawInteger(inst);
+    if (isRaw)
+      os_ << "_sh_ljs_get_native_uint32(";
+    os_ << "_sh_ljs_load_from_env(";
     generateValue(*inst.getScope());
-    os_ << ", " << inst.getLoadVariable()->getIndexInVariableList() << ");\n";
+    os_ << ", " << inst.getLoadVariable()->getIndexInVariableList() << ")";
+    if (isRaw)
+      os_ << ")";
+    os_ << ";\n";
   }
   void generateLIRLoadConstInst(LIRLoadConstInst &inst) {
     os_.indent(2);
@@ -1023,6 +1107,13 @@ class InstrGen {
     os_ << "  // PhiInst\n";
   }
   void generateBinaryOperatorInst(BinaryOperatorInst &inst) {
+    if (LLVM_UNLIKELY(
+            isRawInteger(*inst.getLeftHandSide()) ||
+            isRawInteger(*inst.getRightHandSide()))) {
+      generateRawIntegerIsNullOrUndef(inst);
+      return;
+    }
+
     os_.indent(2);
     generateRegister(inst);
     os_ << " = ";
@@ -1255,6 +1346,20 @@ class InstrGen {
     else if (infixDoubleOp || funcDoubleOp)
       os_ << ")";
     os_ << ";\n";
+  }
+
+  /// Generate \p inst, a comparison of a raw integer with null or undefined.
+  /// That is the only operator with a raw integer as an operand.
+  void generateRawIntegerIsNullOrUndef(BinaryOperatorInst &inst) {
+    const bool isEqual = inst.getKind() == ValueKind::BinaryEqualInstKind ||
+        inst.getKind() == ValueKind::BinaryStrictlyEqualInstKind;
+    assert(
+        (isEqual || inst.getKind() == ValueKind::BinaryNotEqualInstKind ||
+         inst.getKind() == ValueKind::BinaryStrictlyNotEqualInstKind) &&
+        "not a comparison for equality");
+    os_.indent(2);
+    generateRegister(inst);
+    os_ << " = _sh_ljs_bool(" << boolStr(!isEqual) << ");\n";
   }
 
   void generateImulInst(ImulInst &inst) {
@@ -1709,10 +1814,12 @@ class InstrGen {
     hermes_fatal("StoreStackInst should have been lowered.");
   }
   void generateStoreFrameInst(StoreFrameInst &inst) {
-    os_ << "  _sh_ljs_store_to_env(shr, ";
+    os_
+        << (isRawInteger(*inst.getValue()) ? "  _sh_ljs_store_np_to_env(shr, "
+                                           : "  _sh_ljs_store_to_env(shr, ");
     generateValue(*inst.getScope());
     os_ << ",";
-    generateValue(*inst.getValue());
+    generateAsLegacyValue(*inst.getValue());
     os_ << ", " << inst.getVariable()->getIndexInVariableList() << ");\n";
   }
   void generateAllocStackInst(AllocStackInst &inst) {
@@ -2397,19 +2504,10 @@ class InstrGen {
     os_ << ");\n";
   }
   void generateUnionNarrowTrustedInst(UnionNarrowTrustedInst &inst) {
-    // Since all values are currently NaN-boxed, narrowing is just a move.
+    // Since all values are NaN-boxed, except for raw integers, narrowing is
+    // just a move.
     // TODO(T155912625): Revisit this once union narrow lowering is fixed.
-    sh::Register dstReg = ra_.getRegister(&inst);
-    if (ra_.isAllocated(inst.getSingleOperand()) &&
-        dstReg == ra_.getRegister(inst.getSingleOperand())) {
-      return;
-    }
-
-    os_.indent(2);
-    generateRegister(dstReg);
-    os_ << " = ";
-    generateValue(*inst.getSingleOperand());
-    os_ << ";\n";
+    generateResult(inst, *inst.getSingleOperand());
   }
 
   /// \return the name of the SH function for checking whether a value is of
@@ -2435,6 +2533,8 @@ class InstrGen {
       case TypeKind::Int32:
       case TypeKind::Uint32:
       case TypeKind::UInt31:
+      // A raw integer in a union has the tag of a double.
+      case TypeKind::Bits32:
         return "_sh_ljs_is_double";
       case TypeKind::BigInt:
         return "_sh_ljs_is_bigint";
@@ -2465,8 +2565,8 @@ class InstrGen {
     hermes_fatal("invalid type for checking");
   }
 
-  /// Emit a check that the value in \p srcReg has type \p resultType and not
-  /// \p badTypes, and move it to \p dstReg.
+  /// Emit a check that \p value has type \p resultType and not \p badTypes, and
+  /// make it the result of \p inst.
   /// The number part of either type, if there is one, must be all of number
   /// (see TypeContext::widenToNumber()). There is one test for all numbers, so
   /// integer types would only add redundant tests, and could change the choice
@@ -2476,8 +2576,8 @@ class InstrGen {
   void _typeCastHelper(
       Type resultType,
       Type badTypes,
-      sh::Register dstReg,
-      sh::Register srcReg,
+      Instruction &inst,
+      Value &value,
       const char *errorExpr) {
     os_.indent(2);
     os_ << "if (";
@@ -2502,7 +2602,7 @@ class InstrGen {
         if (!first)
           os_ << " || ";
         os_ << nameOfFunctionCheckingForType(typeCtx_, t) << '(';
-        generateRegister(srcReg);
+        generateAsLegacyValue(value);
         os_ << ')';
         first = false;
       }
@@ -2512,14 +2612,7 @@ class InstrGen {
 
     os_ << ") " << errorExpr << ";\n";
 
-    // Set the result, but do nothing if the registers are the same.
-    if (dstReg != srcReg) {
-      os_.indent(2);
-      generateRegister(dstReg);
-      os_ << " = ";
-      generateRegister(srcReg);
-      os_ << ";\n";
-    }
+    generateResult(inst, value);
   }
   void generateCheckedTypeCastInst(CheckedTypeCastInst &inst) {
     // There is one runtime check for all numbers (see _typeCastHelper).
@@ -2530,20 +2623,11 @@ class InstrGen {
     assert(
         ra_.isAllocated(inst.getCheckedValue()) &&
         "operand of CheckedCastInst must have an allocated register");
-    sh::Register srcReg = ra_.getRegister(inst.getCheckedValue());
-    sh::Register dstReg = ra_.getRegister(&inst);
 
     // Are the input and output type the same?
     if (typeCtx_.isSubsetOf(inputType, resultType)) {
-      // If so, just move the value, but do nothing if the registers are the
-      // same.
-      if (dstReg != srcReg) {
-        os_.indent(2);
-        generateRegister(dstReg);
-        os_ << " = ";
-        generateValue(*inst.getCheckedValue());
-        os_ << ";\n";
-      }
+      // If so, just move the value.
+      generateResult(inst, *inst.getCheckedValue());
       return;
     }
 
@@ -2551,8 +2635,8 @@ class InstrGen {
     _typeCastHelper(
         resultType,
         typeCtx_.subtractTy(inputType, resultType),
-        dstReg,
-        srcReg,
+        inst,
+        *inst.getCheckedValue(),
         "_sh_throw_type_error_ascii(shr, \"Checked cast failed\")");
   }
   void generateThrowIfInst(ThrowIfInst &inst) {
@@ -2569,8 +2653,8 @@ class InstrGen {
     _typeCastHelper(
         typeCtx_.widenToNumber(inst.getType()),
         badTypes,
-        ra_.getRegister(&inst),
-        ra_.getRegister(inst.getCheckedValue()),
+        inst,
+        *inst.getCheckedValue(),
         "_sh_throw_empty(shr)");
   }
   void generateThrowIfThisInitializedInst(ThrowIfThisInitializedInst &inst) {
@@ -2579,21 +2663,177 @@ class InstrGen {
     generateRegister(*inst.getDerivedClassCheckedThis());
     os_ << ");\n";
   }
+
+  /// Generate the start of a conversion of the numbers or raw integers in the
+  /// union \p value, up to where the converted value has to follow. It is only
+  /// used if the tag is that of a number.
+  void beginConversionInUnion(Value &value) {
+    os_ << "_sh_ljs_is_double(";
+    generateRegister(value);
+    os_ << ") ? ";
+  }
+  /// Generate the end of that conversion, which leaves the other values of
+  /// \p value as they are, in the representation of the result of \p inst.
+  void endConversionInUnion(Instruction &inst, Value &value) {
+    os_ << " : ";
+    generateValueFor(inst, value);
+  }
+
   void generateNumberToBitsInst(NumberToBitsInst &inst) {
-    unimplemented(inst);
+    Value &value = *inst.getSingleOperand();
+    const Type numbers =
+        typeCtx_.intersectTy(value.getType(), Type::createNumber());
+    // Types can have got narrower since the last chance to remove conversions
+    // that have nothing to convert.
+    if (numbers.isNoType()) {
+      generateResult(inst, value);
+      return;
+    }
+
+    os_.indent(2);
+    generateRegister(inst);
+    os_ << " = ";
+    const bool isUnion = !value.getType().isNumberType();
+    if (isUnion)
+      beginConversionInUnion(value);
+    const bool isRaw = isRawInteger(inst);
+    if (!isRaw)
+      os_ << "_sh_ljs_native_uint32(";
+    if (typeCtx_.isSubsetOf(numbers, Type::createInt32()))
+      os_ << "_sh_int32_to_bits";
+    else if (typeCtx_.isSubsetOf(numbers, Type::createUint32()))
+      os_ << "_sh_uint32_to_bits";
+    else
+      os_ << "_sh_to_bits_double";
+    os_ << "(_sh_ljs_get_double(";
+    generateRegister(value);
+    os_ << "))";
+    if (!isRaw)
+      os_ << ")";
+    if (isUnion)
+      endConversionInUnion(inst, value);
+    os_ << ";\n";
   }
+
   void generateBitsToNumberInst(BitsToNumberInst &inst) {
-    unimplemented(inst);
+    Value &value = *inst.getSingleOperand();
+    // As in generateNumberToBitsInst().
+    if (!typeCtx_.canBeBits32(value.getType())) {
+      generateResult(inst, value);
+      return;
+    }
+
+    os_.indent(2);
+    generateRegister(inst);
+    os_ << " = ";
+    const bool isUnion = !isRawInteger(value);
+    if (isUnion)
+      beginConversionInUnion(value);
+    os_ << "_sh_ljs_double(";
+    if (inst.getKind() == ValueKind::SBitsToNumberInstKind)
+      os_ << "(int32_t)";
+    generateAsRawInteger(value);
+    os_ << ")";
+    if (isUnion)
+      endConversionInUnion(inst, value);
+    os_ << ";\n";
   }
+
   void generateBitsBinaryInst(BitsBinaryInst &inst) {
-    unimplemented(inst);
+    // The operands are uint32_t, for which C computes modulo 2^32.
+    const char *infix = nullptr;
+    // Whether to read the left operand as signed.
+    bool isSigned = false;
+    // Whether the right operand is a number of bits to shift by.
+    bool isShift = false;
+    switch (inst.getKind()) {
+      case ValueKind::BAddInstKind:
+        infix = " + ";
+        break;
+      case ValueKind::BSubInstKind:
+        infix = " - ";
+        break;
+      case ValueKind::BMulInstKind:
+        infix = " * ";
+        break;
+      case ValueKind::BAndInstKind:
+        infix = " & ";
+        break;
+      case ValueKind::BOrInstKind:
+        infix = " | ";
+        break;
+      case ValueKind::BXorInstKind:
+        infix = " ^ ";
+        break;
+      case ValueKind::BShlInstKind:
+        infix = " << ";
+        isShift = true;
+        break;
+      case ValueKind::SShrInstKind:
+        infix = " >> ";
+        isSigned = true;
+        isShift = true;
+        break;
+      case ValueKind::UShrInstKind:
+        infix = " >> ";
+        isShift = true;
+        break;
+      case ValueKind::UModInstKind:
+        infix = " % ";
+        break;
+      default:
+        llvm_unreachable("invalid BitsBinaryInst");
+    }
+    os_.indent(2);
+    generateRegister(inst);
+    os_ << " = " << (isSigned ? "(int32_t)" : "");
+    generateValue(*inst.getLeft());
+    os_ << infix << (isShift ? "(" : "");
+    generateValue(*inst.getRight());
+    os_ << (isShift ? " & 31)" : "") << ";\n";
   }
+
   void generateBitsCompareInst(BitsCompareInst &inst) {
-    unimplemented(inst);
+    const char *infix = nullptr;
+    bool isSigned = false;
+    switch (inst.getKind()) {
+      case ValueKind::BEqInstKind:
+        infix = " == ";
+        break;
+      case ValueKind::BNeqInstKind:
+        infix = " != ";
+        break;
+      case ValueKind::SLessInstKind:
+        infix = " < ";
+        isSigned = true;
+        break;
+      case ValueKind::SLessEqInstKind:
+        infix = " <= ";
+        isSigned = true;
+        break;
+      case ValueKind::ULessInstKind:
+        infix = " < ";
+        break;
+      case ValueKind::ULessEqInstKind:
+        infix = " <= ";
+        break;
+      default:
+        llvm_unreachable("invalid BitsCompareInst");
+    }
+    const char *cast = isSigned ? "(int32_t)" : "";
+    os_.indent(2);
+    generateRegister(inst);
+    os_ << " = _sh_ljs_bool(" << cast;
+    generateValue(*inst.getLeft());
+    os_ << infix << cast;
+    generateValue(*inst.getRight());
+    os_ << ");\n";
   }
+
   void generateLIRBitsToUnionInst(LIRBitsToUnionInst &inst) {
-    unimplemented(inst);
+    generateResult(inst, *inst.getSingleOperand());
   }
+
   void generateLIRDeadValueInst(LIRDeadValueInst &inst) {
     os_.indent(2);
     os_ << "__builtin_unreachable();\n";
@@ -2606,6 +2846,14 @@ class InstrGen {
     os_.indent(2);
     generateValue(inst);
     os_ << " = ";
+    if (isRawInteger(*inst.getIndex())) {
+      os_ << "_sh_fastarray_load_u32(shr, ";
+      generateRegisterPtr(*inst.getArray());
+      os_ << ", ";
+      generateRegister(*inst.getIndex());
+      os_ << ");\n";
+      return;
+    }
     os_ << "_sh_fastarray_load(shr, ";
     generateRegisterPtr(*inst.getArray());
     os_ << ", _sh_ljs_get_double(";
@@ -2613,14 +2861,17 @@ class InstrGen {
     os_ << "));\n";
   }
   void generateFastArrayStoreInst(FastArrayStoreInst &inst) {
+    const bool isRawIndex = isRawInteger(*inst.getIndex());
     os_.indent(2);
-    os_ << "_sh_fastarray_store(shr, ";
+    os_
+        << (isRawIndex ? "_sh_fastarray_store_u32(shr, "
+                       : "_sh_fastarray_store(shr, ");
     generateRegisterPtr(*inst.getStoredValue());
     os_ << ", ";
     generateRegisterPtr(*inst.getArray());
-    os_ << ", _sh_ljs_get_double(";
+    os_ << ", " << (isRawIndex ? "" : "_sh_ljs_get_double(");
     generateRegister(*inst.getIndex());
-    os_ << "));\n";
+    os_ << (isRawIndex ? ");\n" : "));\n");
   }
   void generateFastArrayPushInst(FastArrayPushInst &inst) {
     os_.indent(2);
@@ -2810,6 +3061,10 @@ bool lowerModuleIR(Module *M, bool optimize) {
     PM.addPass(createOptEnvironmentInit());
   }
   PM.addPass(sh::createLoadConstants());
+  // No later pass infers types, which can turn a union into a plain raw
+  // integer, or puts a value into a phi or stack location.
+  if (M->hasRawIntegers())
+    PM.addPass(sh::createLowerBitsToUnion());
   PM.addPass(createLowerScopes());
   if (optimize) {
     // Move loads to child blocks if possible.
@@ -2922,6 +3177,13 @@ void generateFunction(
 
   // Number of registers stored in the `locals` struct below.
   uint32_t localsSize = RA.getMaxRegisterUsage(sh::RegClass::LocalPtr);
+  // Number of registers for raw integers. They are native locals, or fields of
+  // the struct if the function has a try. The GC must not look at them, so they
+  // come after the fields for JS values and are not counted in `localsSize`.
+  // Like those, they survive a longjmp without being volatile: the runtime has
+  // the address of the struct, so the C compiler must assume that every call
+  // that can throw reads and changes all of it.
+  uint32_t numRawIntegers = RA.getMaxRegisterUsage(sh::RegClass::Bits32);
 
   OS << "static SHLegacyValue ";
   moduleGen.nativeFunctionTable.generateFunctionLabel(&F, OS);
@@ -2949,6 +3211,10 @@ void generateFunction(
 
   for (size_t i = 0; i < localsSize; ++i) {
     OS << "    SHLegacyValue t" << i << ";\n";
+  }
+  if (RA.hasTry()) {
+    for (size_t i = 0; i < numRawIntegers; ++i)
+      OS << "    uint32_t b" << i << ";\n";
   }
 
   OS << "  } locals;\n";
@@ -2992,6 +3258,8 @@ void generateFunction(
        ++i) {
     OS << "  SHLegacyValue np" << i << " = _sh_ljs_undefined();\n";
   }
+  for (size_t i = 0; i < numRawIntegers; ++i)
+    OS << (RA.hasTry() ? "  locals.b" : "  uint32_t b") << i << " = 0;\n";
 
   switch (F.getProhibitInvoke()) {
     case Function::ProhibitInvoke::ProhibitNone:

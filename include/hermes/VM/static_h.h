@@ -1726,6 +1726,49 @@ static inline uint32_t _sh_to_uint32_double(double d) {
   return (uint32_t)_sh_to_int32_double_slow_path(d);
 }
 
+/// Convert \p d to a raw integer, the 32 bits that ToInt32 and ToUint32 have in
+/// common. Unlike for the two functions above, all numbers in the range of
+/// int32 or uint32 are fast.
+static inline uint32_t _sh_to_bits_double(double d) {
+#ifndef __ARM_FEATURE_JCVT
+  // With 64 bits, one conversion covers both ranges.
+  if (!HERMES_TRYFAST_F64_TO_64_IS_FAST) {
+    int32_t asSigned;
+    if (SH_LIKELY(sh_tryfast_f64_to_i32(d, asSigned)))
+      return (uint32_t)asSigned;
+    uint32_t asUnsigned;
+    if (SH_LIKELY(sh_tryfast_f64_to_u32(d, asUnsigned)))
+      return asUnsigned;
+    return (uint32_t)_sh_to_int32_double_slow_path(d);
+  }
+#endif
+  return (uint32_t)_sh_to_int32_double(d);
+}
+
+/// \return whether the conversion of \p d to an integer gave \p res exactly,
+/// and \p d is not -0. An undefined is accepted too: the optimizer can convert
+/// a variable where it has no value yet. Then nothing uses the result.
+static inline bool _sh_is_exact_or_undefined(double d, double res) {
+  SHLegacyValue v = _sh_ljs_double(d);
+  return v.raw == _sh_ljs_double(res).raw || _sh_ljs_is_undefined(v);
+}
+
+/// Convert \p d, which must be an integer in the range of int32 and not -0, to
+/// a raw integer. The result for another value is unspecified, but not
+/// undefined behavior.
+static inline uint32_t _sh_int32_to_bits(double d) {
+  int32_t res = _sh_tryfast_f64_to_i32_cvt(d);
+  assert(_sh_is_exact_or_undefined(d, res) && "the number is not an int32");
+  return (uint32_t)res;
+}
+
+/// The same for the range of uint32.
+static inline uint32_t _sh_uint32_to_bits(double d) {
+  uint32_t res = _sh_tryfast_f64_to_u32_cvt(d);
+  assert(_sh_is_exact_or_undefined(d, res) && "the number is not a uint32");
+  return res;
+}
+
 /// Store a property into direct storage.
 SHERMES_EXPORT void _sh_prstore_direct(
     SHRuntime *shr,
@@ -1878,12 +1921,23 @@ SHERMES_EXPORT SH_ATTRIBUTE_NORETURN void _sh_throw_array_oob(SHRuntime *shr);
 SHERMES_EXPORT SHLegacyValue
 _sh_fastarray_load(SHRuntime *shr, SHLegacyValue *array, double index);
 
+/// The same for an \p index that is a raw integer.
+SHERMES_EXPORT SHLegacyValue
+_sh_fastarray_load_u32(SHRuntime *shr, SHLegacyValue *array, uint32_t index);
+
 /// Store \p storedValue to the FastArray \p array at \p index.
 SHERMES_EXPORT void _sh_fastarray_store(
     SHRuntime *shr,
     const SHLegacyValue *storedValue,
     SHLegacyValue *array,
     double index);
+
+/// The same for an \p index that is a raw integer.
+SHERMES_EXPORT void _sh_fastarray_store_u32(
+    SHRuntime *shr,
+    const SHLegacyValue *storedValue,
+    SHLegacyValue *array,
+    uint32_t index);
 
 /// Push the given element \p pushedValue onto the given fast array \p array.
 SHERMES_EXPORT void _sh_fastarray_push(

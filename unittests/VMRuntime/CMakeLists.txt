@@ -72,6 +72,7 @@ set(RTSources
   SmallXStringTest.cpp
   SparseArrayStorageTest.cpp
   StaticBuiltinsTest.cpp
+  StaticHBits32Test.cpp
   StackTracesTreeTest.cpp
   StorageProviderTest.cpp
   StringBuilderTest.cpp

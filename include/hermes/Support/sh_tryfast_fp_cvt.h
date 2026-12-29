@@ -187,9 +187,11 @@
 /// of int32. Otherwise, an implementation-dependent value is returned (making
 /// the truncation incorrect).
 ///
-/// This function should only ever be used by comparing its result to its input
-/// in order to determine \b both that the input is exactly representable as
-/// i32 and that the operation succeeded.
+/// This function should only ever be used in two ways:
+/// - by comparing its result to its input in order to determine \b both that
+///   the input is exactly representable as i32 and that the operation
+///   succeeded,
+/// - for an input whose static type guarantees that it is in range.
 ///
 /// This is a helper used by \c sh_tryfast_f64_to_i32() and should rarely be
 /// used directly.
@@ -200,9 +202,11 @@ static int32_t _sh_tryfast_f64_to_i32_cvt(double x);
 /// of uint32. Otherwise, an implementation-dependent value is returned (making
 /// the truncation incorrect).
 ///
-/// This function should only ever be used by comparing its result to its input
-/// in order to determine \b both that the input is exactly representable as
-/// u32 and that the operation succeeded.
+/// This function should only ever be used in two ways:
+/// - by comparing its result to its input in order to determine \b both that
+///   the input is exactly representable as u32 and that the operation
+///   succeeded,
+/// - for an input whose static type guarantees that it is in range.
 ///
 /// This is a helper used by \c sh_tryfast_f64_to_u32() and should rarely be
 /// used directly.

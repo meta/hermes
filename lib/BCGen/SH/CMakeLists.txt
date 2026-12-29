@@ -5,6 +5,7 @@
 
 add_hermes_library(hermesSHBackend
   LoweringPasses.h
+  LowerBitsToUnion.cpp
   LowerCalls.cpp
   LoadConstants.cpp
   RecreateCheapValues.cpp

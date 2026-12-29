@@ -514,6 +514,11 @@ bool isBlockLocal(Instruction *inst) {
 RegClass RegisterAllocator::getRegClass(Instruction *inst) {
   if (!inst->hasOutput())
     return RegClass::NoOutput;
+  // The representation of a raw integer differs from that of all other values,
+  // so nothing but the type can decide about its class. That includes functions
+  // with a try, where the registers of this class are in memory too.
+  if (inst->getType().isBits32Type())
+    return RegClass::Bits32;
   // Treat all registers when there's a try as a pointer.
   // We need them to be in SHLocals so that stores persist after longjmp back to
   // handle exceptions, and the setjmp will be at the start of the function.
@@ -913,6 +918,9 @@ llvh::raw_ostream &operator<<(llvh::raw_ostream &OS, Register reg) {
         break;
       case RegClass::RegStack:
         OS << "stack[" << reg.getIndex() << ']';
+        break;
+      case RegClass::Bits32:
+        OS << "b" << reg.getIndex();
         break;
       case RegClass::_last:
         llvm_unreachable("invalid register class");
