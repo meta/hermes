@@ -92,6 +92,10 @@ void hermes::runFullOptimizationPasses(Module &M) {
 
   // Run type inference before CSE so that we can better reason about binopt.
   PM.addTypeInference();
+  // This needs the types, and all calls that will be inlined. It leaves behind
+  // equal conversions for CSE, and others for InstSimplify.
+  if (M.getContext().getOptimizationSettings().bits32Costs)
+    PM.addConvertToBits32();
   PM.addCSE();
   PM.addPrivateBrandCheckDedup();
   PM.addTDZDedup();

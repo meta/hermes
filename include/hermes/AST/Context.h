@@ -60,6 +60,28 @@ struct CodeGenerationSettings {
   bool timeCompiler{false};
 };
 
+/// What operations and conversions cost in a backend, for the pass that
+/// computes on raw integers instead of numbers (see ConvertToBits32.cpp).
+struct Bits32Costs {
+  /// An operation on numbers or raw integers.
+  unsigned operation{1};
+  /// A conversion between a raw integer and a number that is known to be such
+  /// an integer.
+  unsigned exactConversion{1};
+  /// A conversion of any other number to a raw integer.
+  unsigned checkedConversion{3};
+  /// A bit operation on numbers, without the conversions that it does inside.
+  /// It also has a slow path for operands that are no numbers.
+  unsigned numberBitwise{2};
+  /// The remainder of two numbers, if the divisor is a literal.
+  unsigned numberModulo{5};
+
+  /// Which connected groups of operations to convert.
+  enum class Webs : uint8_t { IfCheaper, All, None };
+  /// Anything but IfCheaper is for tests.
+  Webs webs{Webs::IfCheaper};
+};
+
 struct OptimizationSettings {
   /// Enable any inlining of functions.
   bool inlining{true};
@@ -90,6 +112,10 @@ struct OptimizationSettings {
   /// (which will prevent unbounded code growth in "opt-to-fixed-point"
   /// compilations).
   bool limitRecursiveInlining{false};
+
+  /// If set, compute on raw integers instead of numbers where that is cheaper.
+  /// None for a backend that has no instructions for raw integers.
+  OptValue<Bits32Costs> bits32Costs{llvh::None};
 };
 
 enum class DebugInfoSetting {

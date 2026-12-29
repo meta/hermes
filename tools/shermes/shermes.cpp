@@ -436,6 +436,20 @@ cl::opt<unsigned> InlineMaxSize(
     cl::Hidden,
     cl::cat(CompilerCategory));
 
+static cl::opt<Bits32Costs::Webs> Bits32Webs(
+    "Xbits32-webs",
+    cl::init(Bits32Costs::Webs::IfCheaper),
+    cl::Hidden,
+    cl::desc("Which numbers to compute as raw integers:"),
+    cl::values(
+        clEnumValN(
+            Bits32Costs::Webs::IfCheaper,
+            "cheaper",
+            "Those for which that is cheaper"),
+        clEnumValN(Bits32Costs::Webs::All, "all", "All that can be"),
+        clEnumValN(Bits32Costs::Webs::None, "none", "None")),
+    cl::cat(CompilerCategory));
+
 static cl::opt<bool> LegacyMem2Reg(
     "Xlegacy-mem2reg",
     cl::init(false),
@@ -651,6 +665,11 @@ std::shared_ptr<Context> createContext() {
   optimizationOpts.metroRequireOpt = cli::MetroRequireOpt;
 
   optimizationOpts.useLegacyMem2Reg = cli::LegacyMem2Reg;
+
+  // The defaults are the costs of the C that is generated.
+  Bits32Costs bits32Costs{};
+  bits32Costs.webs = cli::Bits32Webs;
+  optimizationOpts.bits32Costs = bits32Costs;
 
   NativeSettings nativeSettings{};
   nativeSettings.emitCheckNativeStack = cli::CheckNativeStack;

@@ -11,6 +11,7 @@ add_hermes_library(hermesOptimizer
   Optimizer/Scalar/SimplifyCFG.cpp
   Optimizer/Scalar/CSE.cpp
   Optimizer/Scalar/CodeMotion.cpp
+  Optimizer/Scalar/ConvertToBits32.cpp
   Optimizer/Scalar/DCE.cpp
   Optimizer/Scalar/MetroRequireOpt.cpp
   Optimizer/Scalar/LowerGeneratorFunction.cpp

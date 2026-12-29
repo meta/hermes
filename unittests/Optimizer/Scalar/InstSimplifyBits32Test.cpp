@@ -54,26 +54,6 @@ const uint32_t kIntegers[] = {
     0x12345678,
 };
 
-/// \return the name of \p kind without "Inst" at the end.
-std::string kindName(ValueKind kind) {
-  llvh::StringRef name;
-  switch (kind) {
-#define DEF_VALUE(CLASS, PARENT) \
-  case ValueKind::CLASS##Kind:   \
-    name = #CLASS;               \
-    break;
-#define DEF_TAG(NAME, PARENT) \
-  case ValueKind::NAME##Kind: \
-    name = #NAME;             \
-    break;
-#include "hermes/IR/ValueKinds.def"
-    default:
-      break;
-  }
-  name.consume_back("Inst");
-  return name.str();
-}
-
 /// Run InstSimplify once on \p F.
 /// \return whether it says that it changed something.
 bool runInstSimplify(Function *F) {
@@ -81,52 +61,10 @@ bool runInstSimplify(Function *F) {
   return llvh::cast<FunctionPass>(pass.get())->runOnFunction(F);
 }
 
-/// A module for one test case, with a value that is simplified. The members are
-/// values that InstSimplify cannot change.
-class Folds : public RawIntegersModule {
-  /// The names of the values that are members.
-  llvh::DenseMap<const Value *, const char *> names_{};
-
-  /// Give \p value the name \p name.
-  template <typename T>
-  T *named(T *value, const char *name) {
-    names_[value] = name;
-    return value;
-  }
-
-  /// \return a value of type \p t, loaded from a variable.
-  Instruction *load(Type t) {
-    return builder.createLoadFrameInst(
-        scope,
-        builder.createVariable(scope->getVariableScope(), "v", t, false));
-  }
-
+/// A module for one test case, with a value that is simplified. InstSimplify
+/// cannot change the values that have a name.
+class Folds : public RawIntegersExpressions {
  public:
-  /// The scope of the variables of the function.
-  CreateScopeInst *scope = builder.createCreateScopeInst(
-      builder.createVariableScope(nullptr),
-      builder.getEmptySentinel());
-
-  /// Raw integers.
-  Instruction *a = named(load(bits32), "a");
-  Instruction *b = named(load(bits32), "b");
-  /// A raw integer or a string.
-  Instruction *orString = named(load(either(bits32, string)), "orString");
-  /// A raw integer or undefined.
-  Instruction *orUndef =
-      named(load(either(bits32, Type::createUndefined())), "orUndef");
-  /// A number.
-  Instruction *n = named(load(number), "n");
-  /// Numbers with integer types.
-  Instruction *i = named(load(int32), "i");
-  Instruction *u = named(load(uint32), "u");
-  /// A string.
-  Instruction *s = named(load(string), "s");
-  /// null.
-  Instruction *nullValue = named(load(null), "null");
-  /// A boolean.
-  Instruction *cond = named(load(Type::createBoolean()), "cond");
-
   /// Add a conversion of \p value without simplifying it, which IRBuilder does.
   /// \param kind the kind of the conversion.
   /// \param type the type of the result, or no type for the one that follows
@@ -162,86 +100,6 @@ class Folds : public RawIntegersModule {
   }
   Instruction *fromUnsigned(Value *value) {
     return convert(ValueKind::UBitsToNumberInstKind, value);
-  }
-
-  /// \return the literal \p value.
-  LiteralBits32 *raw(uint32_t value) {
-    return builder.getLiteralBits32(value);
-  }
-  LiteralNumber *num(double value) {
-    return builder.getLiteralNumber(value);
-  }
-
-  /// End the current block with a branch on \c cond to two new blocks, which
-  /// both go to a third one. Add instructions there.
-  /// \return the first two blocks.
-  std::pair<BasicBlock *, BasicBlock *> diamond() {
-    BasicBlock *left = builder.createBasicBlock(F);
-    BasicBlock *right = builder.createBasicBlock(F);
-    BasicBlock *join = builder.createBasicBlock(F);
-    builder.createCondBranchInst(cond, left, right);
-    builder.setInsertionBlock(left);
-    builder.createBranchInst(join);
-    builder.setInsertionBlock(right);
-    builder.createBranchInst(join);
-    builder.setInsertionBlock(join);
-    return {left, right};
-  }
-
-  /// \return a phi of \p left and \p right in a new block.
-  PhiInst *phi(Value *left, Value *right) {
-    auto [leftBlock, rightBlock] = diamond();
-    return builder.createPhiInst({left, right}, {leftBlock, rightBlock});
-  }
-
-  /// Keep \p value from being removed. The user accepts every value of the type
-  /// that \p value has now.
-  StoreFrameInst *useAny(Value *value) {
-    return builder.createStoreFrameInst(
-        scope,
-        value,
-        builder.createVariable(
-            scope->getVariableScope(), "used", value->getType(), false));
-  }
-
-  /// \return \p value as an expression of literals and members, for example
-  ///   `BAdd(a, 5)`. A literal of type bits32 ends with `b`. An instruction
-  ///   that depends on itself is printed as `...` there.
-  std::string expr(const Value *value) {
-    auto it = names_.find(value);
-    if (it != names_.end())
-      return it->second;
-    std::string text;
-    llvh::raw_string_ostream os(text);
-    if (auto *literal = llvh::dyn_cast<LiteralBits32>(value)) {
-      os << static_cast<int32_t>(literal->getData()) << "b";
-    } else if (auto *number = llvh::dyn_cast<LiteralNumber>(value)) {
-      os << llvh::format("%.12g", number->getValue());
-    } else if (auto *boolean = llvh::dyn_cast<LiteralBool>(value)) {
-      os << (boolean->getValue() ? "true" : "false");
-    } else if (auto *string = llvh::dyn_cast<LiteralString>(value)) {
-      os << '"' << string->getValue().str() << '"';
-    } else if (auto *type = llvh::dyn_cast<LiteralIRType>(value)) {
-      os << tc.fmt(type->getData());
-    } else if (auto *types = llvh::dyn_cast<LiteralTypeOfIsTypes>(value)) {
-      os << "types:" << types->getData().getRaw();
-    } else if (auto *inst = llvh::dyn_cast<Instruction>(value)) {
-      os << kindName(inst->getKind()) << "(";
-      names_[inst] = "...";
-      bool first = true;
-      for (unsigned i = 0, e = inst->getNumOperands(); i < e; ++i) {
-        // The blocks of a phi.
-        if (llvh::isa<BasicBlock>(inst->getOperand(i)))
-          continue;
-        os << (first ? "" : ", ") << expr(inst->getOperand(i));
-        first = false;
-      }
-      names_.erase(inst);
-      os << ")";
-    } else {
-      os << kindName(value->getKind());
-    }
-    return os.str();
   }
 };
 
