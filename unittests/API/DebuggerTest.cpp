@@ -808,6 +808,165 @@ TEST_F(DebuggerAPITest, StepOutOfUnloadedScriptTest) {
       pauses);
 }
 
+/// Run a script that calls a native function twice, which evaluates
+/// "callee.js", calls the function that this returns, and then calls \p
+/// beforeReturn. The first time, the function stops at a breakpoint on its
+/// return and continues from there, so \p beforeReturn can remove a breakpoint
+/// that was just passed.
+/// \return the reasons for all pauses.
+static std::vector<PauseReason> removePassedBreakpoint(
+    HermesRuntime &rt,
+    const std::function<void(BreakpointID)> &beforeReturn) {
+  std::vector<PauseReason> pauseReasons;
+  BreakpointID id = kInvalidBreakpoint;
+  CallbackEventObserver obs([&](Debugger &dbg) {
+    const auto &state = dbg.getProgramState();
+    pauseReasons.push_back(state.getPauseReason());
+    if (id == kInvalidBreakpoint) {
+      // Stopped at the debugger statement of callee.js.
+      SourceLocation loc = state.getStackTrace().callFrameForIndex(0).location;
+      loc.line = 3;
+      loc.column = 1;
+      id = dbg.setBreakpoint(loc);
+    }
+    return Command::continueExecution();
+  });
+  rt.getDebugger().setEventObserver(&obs);
+  auto resetObserver = llvh::make_scope_exit(
+      [&] { rt.getDebugger().setEventObserver(nullptr); });
+
+  rt.global().setProperty(
+      rt,
+      "native",
+      facebook::jsi::Function::createFromHostFunction(
+          rt,
+          facebook::jsi::PropNameID::forAscii(rt, "native"),
+          0,
+          [&](facebook::jsi::Runtime &,
+              const facebook::jsi::Value &,
+              const facebook::jsi::Value *,
+              size_t) {
+            rt.evaluateJavaScript(
+                  std::make_shared<facebook::jsi::StringBuffer>(
+                      "debugger;\n(function(a) {\nreturn a;\n});"),
+                  "callee.js")
+                .asObject(rt)
+                .asFunction(rt)
+                .call(rt, 1);
+            beforeReturn(id);
+            return facebook::jsi::Value();
+          }));
+  rt.evaluateJavaScript(
+      std::make_shared<facebook::jsi::StringBuffer>("native(); native();"),
+      "caller.js");
+  return pauseReasons;
+}
+
+TEST_F(DebuggerAPITest, DeletePassedBreakpoint) {
+  EXPECT_EQ(
+      (std::vector<PauseReason>{
+          PauseReason::DebuggerStatement,
+          PauseReason::Breakpoint,
+          PauseReason::DebuggerStatement}),
+      removePassedBreakpoint(*rt, [&](BreakpointID id) {
+        rt->getDebugger().deleteBreakpoint(id);
+      }));
+}
+
+TEST_F(DebuggerAPITest, UnloadPassedBreakpoint) {
+  EXPECT_EQ(
+      (std::vector<PauseReason>{
+          PauseReason::DebuggerStatement,
+          PauseReason::Breakpoint,
+          PauseReason::DebuggerStatement}),
+      removePassedBreakpoint(*rt, [&](BreakpointID) {
+        rt->instrumentation().collectGarbage("unload callee.js");
+        for (const auto &script : rt->getDebugger().getLoadedScripts()) {
+          ASSERT_NE("callee.js", script.fileName);
+        }
+      }));
+}
+
+/// Stop at a breakpoint at \p line and \p column of a script, request an async
+/// pause there, and run \p command when it comes.
+/// \return the reasons and the lines of all pauses.
+static std::vector<std::pair<PauseReason, uint32_t>> asyncPauseAtBreakpoint(
+    HermesRuntime &rt,
+    uint32_t line,
+    uint32_t column,
+    const std::function<Command()> &command) {
+  std::vector<std::pair<PauseReason, uint32_t>> pauses;
+  CallbackEventObserver obs([&](Debugger &dbg) {
+    const auto &state = dbg.getProgramState();
+    SourceLocation loc = state.getStackTrace().callFrameForIndex(0).location;
+    pauses.emplace_back(state.getPauseReason(), loc.line);
+    switch (state.getPauseReason()) {
+      case PauseReason::DebuggerStatement:
+        loc.line = line;
+        loc.column = column;
+        dbg.setBreakpoint(loc);
+        break;
+      case PauseReason::Breakpoint:
+        dbg.triggerAsyncPause(AsyncPauseKind::Explicit);
+        break;
+      case PauseReason::AsyncTriggerExplicit:
+        return command();
+      default:
+        break;
+    }
+    return Command::continueExecution();
+  });
+  rt.getDebugger().setEventObserver(&obs);
+  auto resetObserver = llvh::make_scope_exit(
+      [&] { rt.getDebugger().setEventObserver(nullptr); });
+
+  rt.evaluateJavaScript(
+      std::make_shared<facebook::jsi::StringBuffer>(
+          "var numCalls = 0;\n"
+          "function callee() { ++numCalls; }\n"
+          "function caller() {\n"
+          "  callee();\n"
+          "  return 1;\n"
+          "}\n"
+          "debugger;\n"
+          "caller();\n"),
+      "test.js");
+  EXPECT_EQ(1, rt.global().getProperty(rt, "numCalls").asNumber());
+  return pauses;
+}
+
+// The async pause comes before the call or the return executes, but the
+// debugger must not stop at the breakpoint there again.
+TEST_F(DebuggerAPITest, AsyncPauseAtBreakpointOnCallOrReturn) {
+  using Pauses = std::vector<std::pair<PauseReason, uint32_t>>;
+  // The call.
+  EXPECT_EQ(
+      (Pauses{
+          {PauseReason::DebuggerStatement, 7},
+          {PauseReason::Breakpoint, 4},
+          {PauseReason::AsyncTriggerExplicit, 4}}),
+      asyncPauseAtBreakpoint(*rt, 4, 9, Command::continueExecution));
+  // The return.
+  EXPECT_EQ(
+      (Pauses{
+          {PauseReason::DebuggerStatement, 7},
+          {PauseReason::Breakpoint, 5},
+          {PauseReason::AsyncTriggerExplicit, 5}}),
+      asyncPauseAtBreakpoint(*rt, 5, 3, Command::continueExecution));
+}
+
+TEST_F(DebuggerAPITest, StepFromAsyncPauseAtBreakpointOnCall) {
+  using Pauses = std::vector<std::pair<PauseReason, uint32_t>>;
+  EXPECT_EQ(
+      (Pauses{
+          {PauseReason::DebuggerStatement, 7},
+          {PauseReason::Breakpoint, 4},
+          {PauseReason::AsyncTriggerExplicit, 4},
+          {PauseReason::StepFinish, 5}}),
+      asyncPauseAtBreakpoint(
+          *rt, 4, 9, [] { return Command::step(StepMode::Over); }));
+}
+
 // JIT code doesn't support the debugger, so the JIT must not compile a function
 // that was compiled for debugging, even if it is forced to compile everything.
 struct DebuggerForceJITTest : public ::testing::Test {
@@ -960,6 +1119,44 @@ TEST_F(DebuggerForceJITTest, BreakpointInSharedBytecode) {
     rt->getDebugger().deleteBreakpoint(id);
     EXPECT_EQ(2, first.call(*rt, 1).asNumber());
     EXPECT_EQ(2, second.call(*rt, 1).asNumber());
+    EXPECT_EQ(2, numPauses);
+  }
+}
+
+// The same for a breakpoint on a call. When the callee returns, the interpreter
+// needs the opcode of the call, which the breakpoint has replaced.
+TEST_F(DebuggerForceJITTest, BreakpointOnCallInSharedBytecode) {
+  uint32_t numPauses = 0;
+  CallbackEventObserver obs([&](Debugger &) {
+    ++numPauses;
+    return Command::continueExecution();
+  });
+  rt->getDebugger().setEventObserver(&obs);
+
+  auto script = prepareFunction(*rt, "x(1) + 1");
+  auto evaluate = [&]() {
+    return rt->evaluatePreparedJavaScript(script).asObject(*rt).asFunction(*rt);
+  };
+  facebook::jsi::Function first = evaluate();
+  facebook::jsi::Function second = evaluate();
+  // The JIT doesn't compile a function with full debug info, so the interpreter
+  // runs the callee and returns from it.
+  auto callee = rt->evaluateJavaScript(
+      std::make_shared<facebook::jsi::StringBuffer>(
+          "(function (x) { debugger; return x; })"),
+      "callee.js");
+
+  SourceLocation loc;
+  loc.fileName = "test.js";
+  loc.line = 2;
+  loc.column = 11;
+  BreakpointID id = rt->getDebugger().setBreakpoint(loc);
+  EXPECT_EQ(
+      11, rt->getDebugger().getBreakpointInfo(id).resolvedLocation.column);
+  for (auto *f : {&first, &second}) {
+    numPauses = 0;
+    EXPECT_EQ(2, f->call(*rt, callee).asNumber());
+    // The breakpoint and the debugger statement.
     EXPECT_EQ(2, numPauses);
   }
 }

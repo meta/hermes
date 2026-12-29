@@ -192,34 +192,10 @@ ExecutionStatus Debugger::runDebugger(
   } else {
     assert(runReason == RunReason::Opcode && "Unknown run reason");
 
-    // Whether we breakpoint on all CodeBlocks, or breakpoint caller, they'll
-    // eventually hit the installed Debugger OpCode and get here. We need to
-    // restore any breakpoint that we delayed restoring in
-    // processInstUnderDebuggerOpCode().
-    if (restoreBreakpointIfAny()) {
-      // And if we do get here and restored a breakpoint, it means that we're
-      // stopping here because of the Restoration breakpoint we added from
-      // pauseOnAllCodeBlocksToRestoreBreakpoint_ or breakpointCaller(). Clear
-      // them out because we're not reliant on them to handle any stepping.
-      clearRestorationBreakpoints();
-
-      // If after clearing Restoration breakpoints, there is no longer a
-      // breakpoint at the current location, then that means there isn't any
-      // user or temp breakpoint at this location. If the instruction is also
-      // not an actual debugger statement, then we can just exit out of the
-      // debugger loop.
-      auto breakpointOpt = getBreakpointLocation(state.codeBlock, state.offset);
-      OpCode curCode = getRealOpCode(state.codeBlock, state.offset);
-      if (!breakpointOpt.hasValue() && curCode != OpCode::Debugger) {
-        isDebugging_ = false;
-        return ExecutionStatus::RETURNED;
-      }
-    }
-
     // First, check if we have to finish a step that's in progress.
     auto breakpointOpt = getBreakpointLocation(state.codeBlock, state.offset);
     if (breakpointOpt.hasValue() &&
-        (breakpointOpt->hasStepBreakpoint || breakpointOpt->onLoad)) {
+        (breakpointOpt->hasStepBreakpoint() || breakpointOpt->onLoad)) {
       // We've hit a Step, which must mean we were stepping, or
       // pause-on-load if it's the first instruction of the global function.
       if (breakpointOpt->onLoad) {
@@ -381,7 +357,7 @@ ExecutionStatus Debugger::debuggerLoop(
             OpCode curCode = getRealOpCode(state.codeBlock, state.offset);
 
             if (curCode == OpCode::Ret) {
-              breakpointCaller(/*forRestorationBreakpoint*/ false);
+              breakpointCaller();
               pauseOnAllCodeBlocks_ = true;
               isDebugging_ = false;
               // Equivalent to a step out.
@@ -416,8 +392,8 @@ ExecutionStatus Debugger::debuggerLoop(
             auto breakpointOpt =
                 getBreakpointLocation(state.codeBlock, state.offset);
             if (breakpointOpt) {
-              uninstallBreakpoint(
-                  state.codeBlock, state.offset, breakpointOpt->opCode);
+              state.codeBlock->uninstallBreakpointAtOffset(
+                  state.offset, breakpointOpt->opCode);
             }
             breakAtPossibleNextInstructions(state);
             if (breakpointOpt) {
@@ -438,7 +414,7 @@ ExecutionStatus Debugger::debuggerLoop(
             breakpointExceptionHandler(state);
             status = ExecutionStatus::EXCEPTION;
           } else {
-            breakpointCaller(/*forRestorationBreakpoint*/ false);
+            breakpointCaller();
             status = ExecutionStatus::RETURNED;
           }
           // Stepping out of here is the same as continuing.
@@ -469,7 +445,7 @@ CallResult<bool> Debugger::runUntilValidPauseLocation(InterpreterState &state) {
 
     if (curCode == OpCode::Ret) {
       // We're stepping out now.
-      breakpointCaller(/*forRestorationBreakpoint*/ false);
+      breakpointCaller();
       pauseOnAllCodeBlocks_ = true;
       // Only convert an in-progress step to a step out. This is also reached
       // while looking for a pause location for an AsyncTrigger, where there is
@@ -525,8 +501,7 @@ void Debugger::willUnloadModule(RuntimeModule *module) {
     preStepState_ = InterpreterState{};
   }
 
-  if (tempBreakpoints_.size() == 0 && restorationBreakpoints_.size() == 0 &&
-      userBreakpoints_.size() == 0) {
+  if (tempBreakpoints_.size() == 0 && userBreakpoints_.size() == 0) {
     return;
   }
 
@@ -543,7 +518,7 @@ void Debugger::willUnloadModule(RuntimeModule *module) {
     }
   }
 
-  auto cleanNonUserBreakpoint = [&](Breakpoint &bp) {
+  auto cleanTempBreakpoint = [&](Breakpoint &bp) {
     if (!unloadingBlocks.count(bp.codeBlock))
       return false;
 
@@ -553,7 +528,7 @@ void Debugger::willUnloadModule(RuntimeModule *module) {
       auto &location = it->second;
       assert(
           location.userBreakpointIDs.empty() && "Unexpected user breakpoint");
-      uninstallBreakpoint(bp.codeBlock, bp.offset, location.opCode);
+      bp.codeBlock->uninstallBreakpointAtOffset(bp.offset, location.opCode);
       breakpointLocations_.erase(it);
     }
     return true;
@@ -563,15 +538,8 @@ void Debugger::willUnloadModule(RuntimeModule *module) {
       std::remove_if(
           tempBreakpoints_.begin(),
           tempBreakpoints_.end(),
-          cleanNonUserBreakpoint),
+          cleanTempBreakpoint),
       tempBreakpoints_.end());
-
-  restorationBreakpoints_.erase(
-      std::remove_if(
-          restorationBreakpoints_.begin(),
-          restorationBreakpoints_.end(),
-          cleanNonUserBreakpoint),
-      restorationBreakpoints_.end());
 }
 
 void Debugger::resolveBreakpoints(CodeBlock *codeBlock) {
@@ -802,21 +770,6 @@ auto Debugger::installBreakpoint(CodeBlock *codeBlock, uint32_t offset)
   return location;
 }
 
-void Debugger::uninstallBreakpoint(
-    CodeBlock *codeBlock,
-    uint32_t offset,
-    hbc::opcode_atom_t opCode) {
-  // Check to see if we had temporarily kept the breakpoint uninstalled. If we
-  // already did, and it's to be removed, then we don't need to restore it
-  // anymore.
-  if (breakpointToRestore_.first == codeBlock &&
-      breakpointToRestore_.second == offset) {
-    breakpointToRestore_ = {nullptr, 0};
-  } else {
-    codeBlock->uninstallBreakpointAtOffset(offset, opCode);
-  }
-}
-
 void Debugger::setUserBreakpoint(
     CodeBlock *codeBlock,
     uint32_t offset,
@@ -825,42 +778,21 @@ void Debugger::setUserBreakpoint(
   location.userBreakpointIDs.insert(id);
 }
 
-void Debugger::doSetNonUserBreakpoint(
+void Debugger::setStepBreakpoint(
     CodeBlock *codeBlock,
     uint32_t offset,
-    uint32_t callStackDepth,
-    bool isStepBreakpoint) {
+    uint32_t callStackDepth) {
   BreakpointLocation &location = installBreakpoint(codeBlock, offset);
-  std::vector<Breakpoint> &breakpoints =
-      isStepBreakpoint ? tempBreakpoints_ : restorationBreakpoints_;
-  if (location.callStackDepths.count(callStackDepth) == 0) {
-    location.callStackDepths.insert(callStackDepth);
-  }
-
-  if ((isStepBreakpoint && !location.hasStepBreakpoint) ||
-      (!isStepBreakpoint && !location.hasRestorationBreakpoint)) {
+  if (!location.hasStepBreakpoint()) {
     // Leave the resolved location empty for now,
     // let the caller fill it in lazily.
     Breakpoint breakpoint{};
     breakpoint.codeBlock = codeBlock;
     breakpoint.offset = offset;
     breakpoint.enabled = true;
-    breakpoints.push_back(breakpoint);
+    tempBreakpoints_.push_back(breakpoint);
   }
-
-  if (isStepBreakpoint) {
-    location.hasStepBreakpoint = true;
-  } else {
-    location.hasRestorationBreakpoint = true;
-  }
-}
-
-void Debugger::setStepBreakpoint(
-    CodeBlock *codeBlock,
-    uint32_t offset,
-    uint32_t callStackDepth) {
-  doSetNonUserBreakpoint(
-      codeBlock, offset, callStackDepth, /*isStepBreakpoint*/ true);
+  location.callStackDepths.insert(callStackDepth);
 }
 
 void Debugger::setOnLoadBreakpoint(CodeBlock *codeBlock, uint32_t offset) {
@@ -909,7 +841,7 @@ void Debugger::unsetUserBreakpoint(
   if (location.count() == 0) {
     // No more reason to keep this location around.
     // Unpatch it from the opcode stream and delete it from the map.
-    uninstallBreakpoint(codeBlock, offset, location.opCode);
+    codeBlock->uninstallBreakpointAtOffset(offset, location.opCode);
     breakpointLocations_.erase(offsetPtr);
   }
 }
@@ -917,17 +849,11 @@ void Debugger::unsetUserBreakpoint(
 void Debugger::setEntryBreakpointForCodeBlock(CodeBlock *codeBlock) {
   assert(!codeBlock->isLazy() && "can't set breakpoint on a lazy codeblock");
   assert(
-      (pauseOnAllCodeBlocks_ || pauseOnAllCodeBlocksToRestoreBreakpoint_) &&
-      "can't set temp breakpoint while not stepping");
-  if (pauseOnAllCodeBlocks_) {
-    setStepBreakpoint(codeBlock, 0, 0);
-  }
-  if (pauseOnAllCodeBlocksToRestoreBreakpoint_) {
-    setRestorationBreakpoint(codeBlock, 0, 0);
-  }
+      pauseOnAllCodeBlocks_ && "can't set temp breakpoint while not stepping");
+  setStepBreakpoint(codeBlock, 0, 0);
 }
 
-void Debugger::breakpointCaller(bool forRestorationBreakpoint) {
+void Debugger::breakpointCaller() {
   auto callFrames = runtime_.getStackFrames();
 
   assert(callFrames.begin() != callFrames.end() && "empty call stack");
@@ -962,12 +888,7 @@ void Debugger::breakpointCaller(bool forRestorationBreakpoint) {
   uint32_t offset = codeBlock->getOffsetOf(ip);
   uint32_t newOffset = offset + getInstSize(getRealOpCode(codeBlock, offset));
 
-  if (forRestorationBreakpoint) {
-    setRestorationBreakpoint(
-        codeBlock, newOffset, runtime_.calcFrameOffset(frameIt));
-  } else {
-    setStepBreakpoint(codeBlock, newOffset, runtime_.calcFrameOffset(frameIt));
-  }
+  setStepBreakpoint(codeBlock, newOffset, runtime_.calcFrameOffset(frameIt));
 }
 
 void Debugger::breakpointExceptionHandler(const InterpreterState &state) {
@@ -980,13 +901,10 @@ void Debugger::breakpointExceptionHandler(const InterpreterState &state) {
   setStepBreakpoint(codeBlock, offset, target->second);
 }
 
-void Debugger::doClearNonUserBreakpoints(bool isStepBreakpoint) {
+void Debugger::clearTempBreakpoints() {
   llvh::SmallVector<const Inst *, 4> toErase{};
 
-  std::vector<Breakpoint> &breakpointsToClear =
-      isStepBreakpoint ? tempBreakpoints_ : restorationBreakpoints_;
-
-  for (const auto &breakpoint : breakpointsToClear) {
+  for (const auto &breakpoint : tempBreakpoints_) {
     auto *codeBlock = breakpoint.codeBlock;
     auto offset = breakpoint.offset;
     const Inst *inst = codeBlock->getOffsetPtr(offset);
@@ -995,24 +913,11 @@ void Debugger::doClearNonUserBreakpoints(bool isStepBreakpoint) {
       continue;
     }
     auto &location = it->second;
-
-    if (isStepBreakpoint) {
-      location.hasStepBreakpoint = false;
-      if (location.hasRestorationBreakpoint) {
-        continue;
-      }
-    } else {
-      location.hasRestorationBreakpoint = false;
-      if (location.hasStepBreakpoint) {
-        continue;
-      }
-    }
-
     if (location.count()) {
       location.callStackDepths.clear();
       location.onLoad = false;
       if (location.count() == 0) {
-        uninstallBreakpoint(codeBlock, offset, location.opCode);
+        codeBlock->uninstallBreakpointAtOffset(offset, location.opCode);
         toErase.push_back(inst);
       }
     }
@@ -1020,35 +925,8 @@ void Debugger::doClearNonUserBreakpoints(bool isStepBreakpoint) {
   for (const Inst *inst : toErase) {
     breakpointLocations_.erase(inst);
   }
-  breakpointsToClear.clear();
-}
-
-void Debugger::clearTempBreakpoints() {
-  doClearNonUserBreakpoints(/*isStepBreakpoint*/ true);
+  tempBreakpoints_.clear();
   pauseOnAllCodeBlocks_ = false;
-}
-
-void Debugger::setRestorationBreakpoint(
-    CodeBlock *codeBlock,
-    uint32_t offset,
-    uint32_t callStackDepth) {
-  doSetNonUserBreakpoint(
-      codeBlock, offset, callStackDepth, /*isStepBreakpoint*/ false);
-}
-
-bool Debugger::restoreBreakpointIfAny() {
-  if (breakpointToRestore_.first != nullptr) {
-    breakpointToRestore_.first->installBreakpointAtOffset(
-        breakpointToRestore_.second);
-    breakpointToRestore_ = {nullptr, 0};
-    return true;
-  }
-  return false;
-}
-
-void Debugger::clearRestorationBreakpoints() {
-  doClearNonUserBreakpoints(/*isStepBreakpoint*/ false);
-  pauseOnAllCodeBlocksToRestoreBreakpoint_ = false;
 }
 
 ExecutionStatus Debugger::stepInstruction(InterpreterState &state) {
@@ -1065,7 +943,7 @@ ExecutionStatus Debugger::stepInstruction(InterpreterState &state) {
   InterpreterState newState{state};
   if (locationOpt.hasValue()) {
     // Temporarily uninstall the breakpoint so we can run the real instruction.
-    uninstallBreakpoint(codeBlock, offset, locationOpt->opCode);
+    codeBlock->uninstallBreakpointAtOffset(offset, locationOpt->opCode);
     status = runtime_.stepFunction(newState);
     codeBlock->installBreakpointAtOffset(offset);
   } else {
@@ -1081,53 +959,35 @@ ExecutionStatus Debugger::processInstUnderDebuggerOpCode(
     InterpreterState &state) {
   auto *codeBlock = state.codeBlock;
   uint32_t offset = state.offset;
-  InterpreterState newState{state};
-  const inst::Inst *ip = codeBlock->getOffsetPtr(offset);
+  OpCode opCode = getRealOpCode(codeBlock, offset);
+
+  if (opCode == OpCode::Debugger) {
+    // We've already run the debugger for this debugger statement, and for any
+    // breakpoint on it, so just move past it.
+    state.offset = offset + 1;
+    return ExecutionStatus::RETURNED;
+  }
 
   auto locationOpt = getBreakpointLocation(codeBlock, offset);
-  if (locationOpt.hasValue()) {
-    uninstallBreakpoint(codeBlock, offset, locationOpt->opCode);
-    if (ip->opCode == OpCode::Debugger) {
-      // Breakpointed a debugger instruction, so move past it
-      // since we've already called the debugger on this instruction.
-      newState.offset = offset + 1;
-      state = newState;
-    } else if (ip->opCode == OpCode::Ret || isCallType(ip->opCode)) {
-      if (ip->opCode == OpCode::Ret) {
-        // Breakpoint the caller to make sure we'll get a chance to restore the
-        // uninstalled breakpoint.
-        breakpointCaller(/*forRestorationBreakpoint*/ true);
-      }
-
-      // Set pause on all CodeBlocks so that we get a chance to restore the
-      // uninstalled breakpoint.
-      pauseOnAllCodeBlocksToRestoreBreakpoint_ = true;
-
-      // For Ret & call opcodes, we won't recursively call the Interpreter.
-      // Instead, we'll leave the breakpoint uninstalled so that the Interpreter
-      // can continue to execute the real instruction. Then at the next
-      // opportunity we'll install the breakpoint back. This variable keeps
-      // track of the breakpoint to restore.
-      breakpointToRestore_ = {codeBlock, offset};
-    } else {
-      runtime_.setCurrentIP(ip);
-      ExecutionStatus status = runtime_.stepFunction(newState);
-      runtime_.invalidateCurrentIP();
-      codeBlock->installBreakpointAtOffset(offset);
-      if (status == ExecutionStatus::EXCEPTION) {
-        return status;
-      }
-      state = newState;
-    }
-  } else if (ip->opCode == OpCode::Debugger) {
-    // No breakpoint and we've already run the debugger, just continue on.
-    newState.offset = offset + 1;
-    state = newState;
+  if (!locationOpt.hasValue()) {
+    // The debugger removed the breakpoint while it ran, so the Interpreter can
+    // execute the instruction at the current IP.
+    return ExecutionStatus::RETURNED;
   }
-  // Else, if the current instruction is no longer a debugger instruction,
-  // we're just going to keep executing from the current IP. So no change to
-  // InterpreterState.
 
+  assert(
+      opCode != OpCode::Ret && !isCallType(opCode) &&
+      "the Interpreter must execute calls and returns itself");
+  codeBlock->uninstallBreakpointAtOffset(offset, locationOpt->opCode);
+  InterpreterState newState{state};
+  runtime_.setCurrentIP(codeBlock->getOffsetPtr(offset));
+  ExecutionStatus status = runtime_.stepFunction(newState);
+  runtime_.invalidateCurrentIP();
+  codeBlock->installBreakpointAtOffset(offset);
+  if (status == ExecutionStatus::EXCEPTION) {
+    return status;
+  }
+  state = newState;
   return ExecutionStatus::RETURNED;
 }
 

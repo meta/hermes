@@ -750,6 +750,8 @@ tailCall:
     return HermesValue::encodeUndefinedValue(); \
   }                                             \
   goto *opcodeDispatch[(unsigned)ip->opCode]
+// Execute the instruction at ip as \p op, whatever its opcode is.
+#define DISPATCH_AS(op) goto *opcodeDispatch[(unsigned)(op)]
 
 #else // HERMESVM_INDIRECT_THREADING
 
@@ -763,6 +765,12 @@ tailCall:
     return HermesValue::encodeUndefinedValue(); \
   }                                             \
   continue
+// Execute the instruction at ip as \p op, whatever its opcode is.
+#define DISPATCH_AS(op) \
+  do {                  \
+    curOpCode = (op);   \
+    goto dispatchAs;    \
+  } while (0)
 
 #endif // HERMESVM_INDIRECT_THREADING
 
@@ -803,11 +811,23 @@ tailCall:
     }                                                           \
   } while (0)
 
+// Call this instead of DISPATCH after RUN_DEBUGGER_ASYNC_BREAK in a call or a
+// return. If there was a breakpoint at \p breakIP before the async break, the
+// debugger has already run for it, so don't stop there again.
+#define DISPATCH_AFTER_ASYNC_BREAK(breakIP, hadBreakpoint) \
+  if ((hadBreakpoint) && ip == (breakIP))                  \
+    goto resumeAfterDebugger;                              \
+  DISPATCH
+
   for (;;) {
     BEFORE_OP_CODE;
 
 #ifdef HERMESVM_INDIRECT_THREADING
     goto *opcodeDispatch[(unsigned)ip->opCode];
+#elif defined(HERMES_ENABLE_DEBUGGER)
+    OpCode curOpCode = ip->opCode;
+  dispatchAs:
+    switch (curOpCode)
 #else
     switch (ip->opCode)
 #endif
@@ -1252,8 +1272,10 @@ tailCall:
       // Check for an async debugger request.
       if (uint8_t asyncFlags =
               runtime.testAndClearDebuggerAsyncBreakRequest()) {
+        const Inst *const breakIP = ip;
+        const bool hadBreakpoint = ip->opCode == OpCode::Debugger;
         RUN_DEBUGGER_ASYNC_BREAK(asyncFlags);
-        DISPATCH;
+        DISPATCH_AFTER_ASYNC_BREAK(breakIP, hadBreakpoint);
       }
 #endif
 
@@ -1404,26 +1426,13 @@ tailCall:
 
       CASE(Ret) {
 #ifdef HERMES_ENABLE_DEBUGGER
-        // Check for an async debugger request, but skip it if we're single
-        // stepping. The only case where we'd be single stepping a Ret is if it
-        // was replaced with Debugger OpCode and we're coming here from
-        // stepFunction(). This does take away a chance to handle AsyncBreak. An
-        // AsyncBreak request could be either Explicit or Implicit. The Explicit
-        // case is to have the program being executed to pause. There isn't a
-        // need to pause at a particular location. Also, since we just came from
-        // a breakpoint, handling Explicit AsyncBreak for single step isn't so
-        // important. The other possible kind is an Implicit AsyncBreak, which
-        // is used for debug clients to interrupt the runtime to execute their
-        // own code. Not processing AsyncBreak just means that the Implicit
-        // AsyncBreak needs to wait for the next opportunity to interrupt the
-        // runtime, which should be fine. There is no contract for when the
-        // interrupt should happen.
-        if (!SingleStep) {
-          if (uint8_t asyncFlags =
-                  runtime.testAndClearDebuggerAsyncBreakRequest()) {
-            RUN_DEBUGGER_ASYNC_BREAK(asyncFlags);
-            DISPATCH;
-          }
+        // Check for an async debugger request.
+        if (uint8_t asyncFlags =
+                runtime.testAndClearDebuggerAsyncBreakRequest()) {
+          const Inst *const breakIP = ip;
+          const bool hadBreakpoint = ip->opCode == OpCode::Debugger;
+          RUN_DEBUGGER_ASYNC_BREAK(asyncFlags);
+          DISPATCH_AFTER_ASYNC_BREAK(breakIP, hadBreakpoint);
         }
 #endif
 
@@ -1456,16 +1465,13 @@ tailCall:
         O1REG(Call) = res.getValue();
 
 #ifdef HERMES_ENABLE_DEBUGGER
-        // Only do the more expensive check for breakpoint location (in
-        // getRealOpCode) if there are breakpoints installed in the function
-        // we're returning into.
-        if (LLVM_UNLIKELY(curCodeBlock->getNumInstalledBreakpoints() > 0)) {
+        // Only look for the opcode of the call in the debugger (in
+        // getRealOpCode) if there is a breakpoint on it.
+        if (LLVM_UNLIKELY(ip->opCode == OpCode::Debugger)) {
           ip = IPADD(
               inst::getInstSize(
                   runtime.debugger_.getRealOpCode(curCodeBlock, CUROFFSET)));
         } else {
-          // No breakpoints in the function being returned to, just use
-          // nextInstCall().
           ip = nextInstCall(ip);
         }
 #else
@@ -1560,6 +1566,16 @@ tailCall:
               // thrown.
               goto exception;
             }
+          }
+        resumeAfterDebugger:
+          OpCode realOpCode =
+              runtime.debugger_.getRealOpCode(curCodeBlock, CUROFFSET);
+          if (realOpCode == OpCode::Ret || isCallType(realOpCode)) {
+            // A call or a return can enter or leave a function, which is only
+            // possible in this Interpreter loop. Their implementations don't
+            // depend on the opcode at ip, so leave the breakpoint installed.
+            assert(!SingleStep && "can't single-step a call or a return");
+            DISPATCH_AS(realOpCode);
           }
           InterpreterState newState{curCodeBlock, (uint32_t)CUROFFSET};
           ExecutionStatus status =
@@ -3524,9 +3540,16 @@ tailCall:
         return ExecutionStatus::EXCEPTION;
       }
 
+#ifdef HERMES_ENABLE_DEBUGGER
+      assert(
+          isCallType(
+              runtime.debugger_.getRealOpCode(curCodeBlock, CUROFFSET)) &&
+          "return address is not Call-type instruction");
+#else
       assert(
           isCallType(ip->opCode) &&
           "return address is not Call-type instruction");
+#endif
     }
 
     INIT_STATE_FOR_CODEBLOCK(curCodeBlock);

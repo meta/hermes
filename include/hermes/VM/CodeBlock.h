@@ -97,11 +97,6 @@ class CodeBlock final : private llvh::TrailingObjects<
   std::unique_ptr<JitFunctionData> jitData_;
 #endif
 
-#ifdef HERMES_ENABLE_DEBUGGER
-  /// The number of breakpoints currently installed in this function.
-  uint32_t numInstalledBreakpoints_ = 0;
-#endif
-
   /// Total size of the property caches. Each is at most 256, so 16 bits are
   /// enough.
   const uint16_t readPropertyCacheSize_;
@@ -437,20 +432,13 @@ class CodeBlock final : private llvh::TrailingObjects<
   /// Installs in the debugger instruction into the opcode stream
   /// at location \p offset.
   /// Requires that there's a breakpoint registered at \p offset.
-  /// Increments the user count of the associated runtime module.
   void installBreakpointAtOffset(uint32_t offset);
 
   /// Uninstalls the debugger instruction from the opcode stream
   /// at location \p offset, replacing it with \p opCode.
   /// Requires the opcodes at \p offset is DebuggerInst.
   /// Requires that a breakpoint has been set at \p offset.
-  /// Decrements the user count of the associated runtime module.
   void uninstallBreakpointAtOffset(uint32_t offset, uint8_t opCode);
-
-  /// \return the number of breakpoints installed in this code block.
-  uint32_t getNumInstalledBreakpoints() const {
-    return numInstalledBreakpoints_;
-  }
 #endif
 };
 
