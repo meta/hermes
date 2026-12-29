@@ -1729,10 +1729,9 @@ ESTreeIRGen::MemberExpressionResult ESTreeIRGen::emitMemberLoad(
         return MemberExpressionResult{loadProp, nullptr, baseValue};
       }
     } else {
+      // An index past the end is looked up in String.prototype, where untyped
+      // code can have stored any value.
       auto *loadProp = Builder.createLoadPropertyInst(baseValue, propValue);
-      loadProp->setType(
-          getTypeContext().unionTy(
-              Type::createString(), Type::createUndefined()));
       auto *cast =
           Builder.createCheckedTypeCastInst(loadProp, Type::createString());
       return MemberExpressionResult{cast, nullptr, baseValue};

@@ -34,8 +34,8 @@ function main() {
 // CHECK-NEXT:  %7 = LoadPropertyInst (:number) %6: string, "length": string
 // CHECK-NEXT:       StoreFrameInst %1: environment, %7: number, [%VS1.len]: number
 // CHECK-NEXT:  %9 = LoadFrameInst (:string) %1: environment, [%VS1.s]: string
-// CHECK-NEXT:  %10 = LoadPropertyInst (:undefined|string) %9: string, 0: uint31
-// CHECK-NEXT:  %11 = CheckedTypeCastInst (:string) %10: undefined|string, type(string)
+// CHECK-NEXT:  %10 = LoadPropertyInst (:any) %9: string, 0: uint31
+// CHECK-NEXT:  %11 = CheckedTypeCastInst (:string) %10: any, type(string)
 // CHECK-NEXT:        StoreFrameInst %1: environment, %11: string, [%VS1.c]: string
 // CHECK-NEXT:  %13 = TryLoadGlobalPropertyInst (:any) globalObject: object, "print": string
 // CHECK-NEXT:  %14 = LoadFrameInst (:string) %1: environment, [%VS1.s]: string

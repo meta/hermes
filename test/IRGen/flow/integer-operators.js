@@ -710,8 +710,8 @@ index([1], 0, 0, 0, 's');
 // CHECK-NEXT:  %46 = LoadFrameInst (:string) %1: environment, [%VS9.s]: string
 // CHECK-NEXT:  %47 = LoadFrameInst (:bits32) %1: environment, [%VS9.i]: bits32
 // CHECK-NEXT:  %48 = SBitsToNumberInst (:int32) %47: bits32
-// CHECK-NEXT:  %49 = LoadPropertyInst (:undefined|string) %46: string, %48: int32
-// CHECK-NEXT:  %50 = CheckedTypeCastInst (:string) %49: undefined|string, type(string)
+// CHECK-NEXT:  %49 = LoadPropertyInst (:any) %46: string, %48: int32
+// CHECK-NEXT:  %50 = CheckedTypeCastInst (:string) %49: any, type(string)
 // CHECK-NEXT:        StoreFrameInst %1: environment, %50: string, [%VS9.x4]: string
 // CHECK-NEXT:        ReturnInst undefined: undefined
 // CHECK-NEXT:function_end
