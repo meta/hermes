@@ -2431,22 +2431,25 @@ HexDecodeResult fromHexImpl(StringView input, uint32_t maxLength) {
 }
 
 /// Parse the base64 options object.
-/// Returns the alphabet (useBase64url) and lastChunkHandling via output params.
+/// Returns the alphabet (useBase64url), lastChunkHandling and omitPadding via
+/// output params. A null lastChunkHandling or omitPadding is not read.
 /// Returns ExecutionStatus::EXCEPTION on error.
 ExecutionStatus parseBase64Options(
     Runtime &runtime,
     Handle<> options,
     bool &useBase64url,
-    LastChunkHandling &lastChunkHandling,
-    bool &omitPadding) {
+    LastChunkHandling *lastChunkHandling,
+    bool *omitPadding) {
   struct : public Locals {
     PinnedValue<> strVal;
   } lv;
   LocalsRAII lraii(runtime, &lv);
 
   useBase64url = false;
-  lastChunkHandling = LastChunkHandling::Loose;
-  omitPadding = false;
+  if (lastChunkHandling)
+    *lastChunkHandling = LastChunkHandling::Loose;
+  if (omitPadding)
+    *omitPadding = false;
 
   if (options->isUndefined())
     return ExecutionStatus::RETURNED;
@@ -2482,7 +2485,7 @@ ExecutionStatus parseBase64Options(
   }
 
   // Get 'lastChunkHandling' property.
-  {
+  if (lastChunkHandling) {
     auto propRes = JSObject::getNamed_RJS(
         obj, runtime, Predefined::getSymbolID(Predefined::lastChunkHandling));
     if (propRes == ExecutionStatus::EXCEPTION)
@@ -2498,9 +2501,9 @@ ExecutionStatus parseBase64Options(
       auto strictRef = createASCIIRef("strict");
       auto sbpRef = createASCIIRef("stop-before-partial");
       if (lchView.equals(strictRef)) {
-        lastChunkHandling = LastChunkHandling::Strict;
+        *lastChunkHandling = LastChunkHandling::Strict;
       } else if (lchView.equals(sbpRef)) {
-        lastChunkHandling = LastChunkHandling::StopBeforePartial;
+        *lastChunkHandling = LastChunkHandling::StopBeforePartial;
       } else if (!lchView.equals(looseRef)) {
         return runtime.raiseTypeError(
             "lastChunkHandling must be \"loose\", \"strict\", or \"stop-before-partial\"");
@@ -2509,12 +2512,12 @@ ExecutionStatus parseBase64Options(
   }
 
   // Get 'omitPadding' property.
-  {
+  if (omitPadding) {
     auto propRes = JSObject::getNamed_RJS(
         obj, runtime, Predefined::getSymbolID(Predefined::omitPadding));
     if (propRes == ExecutionStatus::EXCEPTION)
       return ExecutionStatus::EXCEPTION;
-    omitPadding = toBoolean(propRes->get());
+    *omitPadding = toBoolean(propRes->get());
   }
 
   return ExecutionStatus::RETURNED;
@@ -2577,10 +2580,9 @@ CallResult<HermesValue> uint8ArrayPrototypeToBase64(void *, Runtime &runtime) {
   auto self = *selfRes;
 
   bool useBase64url = false;
-  LastChunkHandling lch = LastChunkHandling::Loose;
   bool omitPadding = false;
   if (parseBase64Options(
-          runtime, args.getArgHandle(0), useBase64url, lch, omitPadding) ==
+          runtime, args.getArgHandle(0), useBase64url, nullptr, &omitPadding) ==
       ExecutionStatus::EXCEPTION)
     return ExecutionStatus::EXCEPTION;
 
@@ -2670,9 +2672,8 @@ CallResult<HermesValue> uint8ArrayFromBase64(void *, Runtime &runtime) {
 
   bool useBase64url = false;
   LastChunkHandling lch = LastChunkHandling::Loose;
-  bool omitPadding = false;
   if (parseBase64Options(
-          runtime, args.getArgHandle(1), useBase64url, lch, omitPadding) ==
+          runtime, args.getArgHandle(1), useBase64url, &lch, nullptr) ==
       ExecutionStatus::EXCEPTION)
     return ExecutionStatus::EXCEPTION;
 
@@ -2759,9 +2760,8 @@ CallResult<HermesValue> uint8ArrayPrototypeSetFromBase64(
 
   bool useBase64url = false;
   LastChunkHandling lch = LastChunkHandling::Loose;
-  bool omitPadding = false;
   if (parseBase64Options(
-          runtime, args.getArgHandle(1), useBase64url, lch, omitPadding) ==
+          runtime, args.getArgHandle(1), useBase64url, &lch, nullptr) ==
       ExecutionStatus::EXCEPTION)
     return ExecutionStatus::EXCEPTION;
 

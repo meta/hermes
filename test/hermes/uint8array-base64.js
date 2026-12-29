@@ -259,5 +259,48 @@ arr = new Uint8Array(4);
 try { arr.setFromBase64("AQID!!!"); } catch (e) { print(e.constructor.name, arr[0], arr[1], arr[2]); }
 // CHECK-NEXT: SyntaxError 1 2 3
 
+// setFromBase64 counts trailing whitespace in `read`
+print("trailing whitespace read");
+// CHECK-LABEL: trailing whitespace read
+arr = new Uint8Array(10);
+result = arr.setFromBase64("AQID   ");
+print(result.read, result.written);
+// CHECK-NEXT: 7 3
+result = arr.setFromBase64("   ");
+print(result.read, result.written);
+// CHECK-NEXT: 3 0
+
+// stop-before-partial rejects invalid char after first '='
+print("sbp invalid after pad");
+// CHECK-LABEL: sbp invalid after pad
+try { Uint8Array.fromBase64("AQ=!", {lastChunkHandling: "stop-before-partial"}); } catch (e) { print(e.constructor.name); }
+// CHECK-NEXT: SyntaxError
+try { Uint8Array.fromBase64("AQ=A", {lastChunkHandling: "stop-before-partial"}); } catch (e) { print(e.constructor.name); }
+// CHECK-NEXT: SyntaxError
+
+// Options property isolation: toBase64 ignores lastChunkHandling;
+// fromBase64 / setFromBase64 ignore omitPadding.
+print("options isolation");
+// CHECK-LABEL: options isolation
+var lchAccessed = false;
+print(new Uint8Array([1]).toBase64({
+  get lastChunkHandling() { lchAccessed = true; return 123; }
+}));
+// CHECK-NEXT: AQ==
+print(lchAccessed);
+// CHECK-NEXT: false
+var omitAccessed = false;
+r = Uint8Array.fromBase64("AQ==", {
+  get omitPadding() { omitAccessed = true; return true; }
+});
+print(r.length, r[0], omitAccessed);
+// CHECK-NEXT: 1 1 false
+arr = new Uint8Array(2);
+result = arr.setFromBase64("AQ==", {
+  get omitPadding() { omitAccessed = true; return true; }
+});
+print(result.read, result.written, omitAccessed);
+// CHECK-NEXT: 4 1 false
+
 print("DONE");
 // CHECK-LABEL: DONE

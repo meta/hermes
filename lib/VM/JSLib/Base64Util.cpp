@@ -293,7 +293,7 @@ Base64DecodeResult fromBase64(
     // Step 10.2: End of string — handle partial chunk.
     if (index == inputLen) {
       if (chunkLen == 0) {
-        result.read = read;
+        result.read = index;
         return result;
       }
       if (lastChunkHandling == LastChunkHandling::StopBeforePartial) {
@@ -344,13 +344,20 @@ Base64DecodeResult fromBase64(
         ++index;
       if (chunkLen == 2) {
         // Need second '=' for chunkLen==2.
-        if (index >= inputLen || input[index] != '=') {
-          // Incomplete padding. In stop-before-partial mode,
+        if (index >= inputLen) {
+          // Incomplete padding at end of input. In stop-before-partial mode,
           // return what we have without error.
           if (lastChunkHandling == LastChunkHandling::StopBeforePartial) {
             result.read = read;
             return result;
           }
+          result.error = true;
+          result.errorIndex = index;
+          result.read = read;
+          return result;
+        }
+        if (input[index] != '=') {
+          // Non-'=' character after first '=' is always a syntax error.
           result.error = true;
           result.errorIndex = index;
           result.read = read;
