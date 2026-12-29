@@ -1192,6 +1192,96 @@ TEST_F(DebuggerForceJITTest, BreakpointOnCallInSharedBytecode) {
   }
 }
 
+/// \return the bytecode of \p source without any debug info.
+static std::string compileWithoutDebugInfo(const std::string &source) {
+  auto provider =
+      hermes::hbc::createBCProviderFromSrc(
+          std::make_unique<hermes::Buffer>(
+              reinterpret_cast<const uint8_t *>(source.c_str()), source.size()),
+          "",
+          "",
+          {})
+          .first;
+  hermes::BytecodeGenerationOptions options{hermes::EmitBundle};
+  options.stripDebugInfoSection = true;
+  std::string bytecode;
+  llvh::raw_string_ostream os{bytecode};
+  hermes::hbc::serializeBytecodeModule(
+      *provider->getBytecodeModule(), {}, os, options);
+  return os.str();
+}
+
+// A step does not stop at the statements of a function without full debug info,
+// but it stops at a debugger statement there.
+TEST_F(DebuggerAPITest, StepToDebuggerStatementWithoutFullDebugInfo) {
+  using Pauses = std::vector<std::pair<PauseReason, std::string>>;
+  Pauses pauses;
+  std::deque<StepMode> steps;
+  CallbackEventObserver obs{[&](Debugger &debugger) {
+    const auto &state = debugger.getProgramState();
+    SourceLocation loc = state.getStackTrace().callFrameForIndex(0).location;
+    pauses.emplace_back(
+        state.getPauseReason(),
+        loc.line == kInvalidLocation
+            ? "unknown"
+            : loc.fileName + ":" + std::to_string(loc.line));
+    if (steps.empty())
+      return Command::continueExecution();
+    StepMode mode = steps.front();
+    steps.pop_front();
+    return Command::step(mode);
+  }};
+  rt->getDebugger().setEventObserver(&obs);
+
+  rt->debugJavaScript(
+      R"(function main(f) {
+  debugger;
+  f();
+  return 1;
+})",
+      "main.js",
+      {});
+  const std::string expr = "(function () { x; debugger; x; debugger; })()";
+  facebook::jsi::Function withLocations =
+      rt->evaluatePreparedJavaScript(prepareFunction(*rt, expr))
+          .asObject(*rt)
+          .asFunction(*rt);
+  facebook::jsi::Function withoutLocations =
+      rt->evaluateJavaScript(
+            std::make_shared<facebook::jsi::StringBuffer>(
+                compileWithoutDebugInfo("(function (x) { " + expr + " })")),
+            "")
+          .asObject(*rt)
+          .asFunction(*rt);
+
+  auto run = [&](const facebook::jsi::Function &f) {
+    pauses.clear();
+    steps = {StepMode::Over, StepMode::Into, StepMode::Into, StepMode::Over};
+    rt->global().getPropertyAsFunction(*rt, "main").call(*rt, f);
+    return pauses;
+  };
+  auto expected = [](const char *location) {
+    return Pauses{
+        {PauseReason::DebuggerStatement, "main.js:2"},
+        {PauseReason::StepFinish, "main.js:3"},
+        {PauseReason::StepFinish, location},
+        {PauseReason::StepFinish, location},
+        {PauseReason::StepFinish, "main.js:3"}};
+  };
+  EXPECT_EQ(expected("test.js:2"), run(withLocations));
+  EXPECT_EQ(expected("unknown"), run(withoutLocations));
+
+  // Step from one debugger statement to the other.
+  pauses.clear();
+  steps = {StepMode::Over};
+  withoutLocations.call(*rt);
+  EXPECT_EQ(
+      (Pauses{
+          {PauseReason::DebuggerStatement, "unknown"},
+          {PauseReason::StepFinish, "unknown"}}),
+      pauses);
+}
+
 #if HERMESVM_JIT
 /// \return the JIT code that a call of the global function \p name of \p rt
 /// runs, or null.

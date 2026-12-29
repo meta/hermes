@@ -600,6 +600,10 @@ class Debugger {
         a.offset != b.offset;
   }
 
+  /// \return whether the step in progress, which began at preStepState_, can
+  /// end at \p state.
+  bool canFinishStep(const InterpreterState &state) const;
+
   /// \return the source location of \p state, or None if \p state has no
   /// CodeBlock (as in a default-constructed InterpreterState) or its CodeBlock
   /// has no debug info at that offset.

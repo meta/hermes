@@ -337,13 +337,6 @@ ExecutionStatus Debugger::debuggerLoop(
         // If we pause again in this function, it will be due to a step.
         pauseReason = PauseReason::StepFinish;
         const StepMode stepMode = command.stepArgs.mode;
-        // We should only be able to step from instructions with recorded
-        // locations.
-        const auto startLocationOpt = getLocationForState(state);
-        (void)startLocationOpt;
-        assert(
-            startLocationOpt.hasValue() &&
-            "starting step from a location without debug info");
         preStepState_ = state;
         if (stepMode == StepMode::Into || stepMode == StepMode::Over) {
           if (startException) {
@@ -377,9 +370,7 @@ ExecutionStatus Debugger::debuggerLoop(
                 curStepMode_ = stepMode;
                 return status;
               }
-              auto locationOpt = getLocationForState(state);
-              if (locationOpt.hasValue() && locationOpt->statement != 0 &&
-                  !sameStatementDifferentInstruction(state, preStepState_)) {
+              if (canFinishStep(state)) {
                 // We've moved on from the statement that was executing.
                 break;
               }
@@ -429,18 +420,24 @@ ExecutionStatus Debugger::debuggerLoop(
   }
 }
 
-CallResult<bool> Debugger::runUntilValidPauseLocation(InterpreterState &state) {
+bool Debugger::canFinishStep(const InterpreterState &state) const {
+  // Without full debug info there are no statements to step through, or even no
+  // locations. But the step must not run over a debugger statement.
+  if (getRealOpCode(state.codeBlock, state.offset) == OpCode::Debugger)
+    return true;
   auto locationOpt = getLocationForState(state);
+  return locationOpt.hasValue() && locationOpt->statement != 0 &&
+      !sameStatementDifferentInstruction(state, preStepState_);
+}
 
+CallResult<bool> Debugger::runUntilValidPauseLocation(InterpreterState &state) {
   // Stop if we're already at a valid location.
-  // If we're in the middle of an actual step, continue if the location
-  // information doesn't indicate that we're at the next step-finish point.
+  // If we're in the middle of an actual step, continue if we're not at the next
+  // step-finish point.
   // Conditioned on curStepMode_ because this may be called during AsyncTrigger
   // trying to find a good place to stop.
-  while (!locationOpt.hasValue() ||
-         (curStepMode_ &&
-          (locationOpt->statement == 0 ||
-           sameStatementDifferentInstruction(state, preStepState_)))) {
+  while (curStepMode_ ? !canFinishStep(state)
+                      : !getLocationForState(state).hasValue()) {
     // Move to the next source location.
     OpCode curCode = getRealOpCode(state.codeBlock, state.offset);
 
@@ -467,7 +464,6 @@ CallResult<bool> Debugger::runUntilValidPauseLocation(InterpreterState &state) {
         isDebugging_ = false;
         return ExecutionStatus::EXCEPTION;
       }
-      locationOpt = getLocationForState(state);
       continue;
     }
 
@@ -480,7 +476,6 @@ CallResult<bool> Debugger::runUntilValidPauseLocation(InterpreterState &state) {
     return false;
   }
 
-  assert(locationOpt.hasValue());
   return true;
 }
 
