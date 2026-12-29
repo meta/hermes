@@ -1338,6 +1338,10 @@ void *_jit_find_catch_target(
           savedLocals,
           frame,
           codeBlock->getFrameSize() + hbc::StackFrameLayout::FirstLocal);
+#ifdef HERMES_ENABLE_DEBUGGER
+      // An interpreted function can have thrown this.
+      runtime.getDebugger().finishedUnwindingException();
+#endif
       return (void *)((char *)addressTable + addressTable[i]);
     }
   }

@@ -13,6 +13,7 @@
 #include <hermes/hermes.h>
 #include <jsi/instrumentation.h>
 #include <chrono>
+#include <deque>
 #include <memory>
 #include <thread>
 
@@ -32,7 +33,6 @@
 #include "hermes/VM/Callable.h"
 #include "hermes/VM/CodeBlock.h"
 #include "hermes/VM/Debugger/Debugger.h"
-#include "hermes/VM/JIT/JitFunctionData.h"
 #include "hermes/VM/JSObject.h"
 #include "hermes/VM/Runtime.h"
 #include "hermes/VM/RuntimeModule.h"
@@ -1161,39 +1161,10 @@ TEST_F(DebuggerForceJITTest, BreakpointOnCallInSharedBytecode) {
   }
 }
 
-// The JIT compiles code without full debug info. But once a function has had a
-// breakpoint, it stays in the interpreter, so that later breakpoints work too.
-TEST_F(DebuggerForceJITTest, BreakpointWithoutFullDebugInfo) {
-  uint32_t numPauses = 0;
-  CallbackEventObserver obs([&](Debugger &) {
-    ++numPauses;
-    return Command::continueExecution();
-  });
-  auto &debugger = rt->getDebugger();
-  debugger.setEventObserver(&obs);
-
-  auto fn = rt->evaluatePreparedJavaScript(prepareFunction(*rt, "x + 1"))
-                .asObject(*rt)
-                .asFunction(*rt);
-  SourceLocation loc;
-  loc.fileName = "test.js";
-  loc.line = 2;
-  // The JIT never sees this breakpoint.
-  debugger.deleteBreakpoint(debugger.setBreakpoint(loc));
-  EXPECT_EQ(2, fn.call(*rt, 1).asNumber());
-  EXPECT_EQ(0, numPauses);
-
-  BreakpointID id = debugger.setBreakpoint(loc);
-  EXPECT_EQ(2, fn.call(*rt, 1).asNumber());
-  EXPECT_EQ(1, numPauses);
-  debugger.deleteBreakpoint(id);
-  EXPECT_EQ(2, fn.call(*rt, 1).asNumber());
-  EXPECT_EQ(1, numPauses);
-}
-
 #if HERMESVM_JIT
-/// \return the JIT metadata of the global function \p name of \p rt.
-static const hermes::vm::JitFunctionData *getJitData(
+/// \return the JIT code that a call of the global function \p name of \p rt
+/// runs, or null.
+static hermes::vm::JITCompiledFunctionPtr getJITCode(
     HermesRuntime &rt,
     const char *name) {
   using namespace hermes::vm;
@@ -1205,48 +1176,284 @@ static const hermes::vm::JitFunctionData *getJitData(
   lv.sym =
       *runtime.getIdentifierTable().getSymbolID(runtime, createASCIIRef(name));
   auto fn = JSObject::getNamed_RJS(runtime.getGlobal(), runtime, *lv.sym);
-  return vmcast<JSFunction>(fn->get())->getCodeBlock()->getJitData();
+  return vmcast<JSFunction>(fn->get())->getCodeBlock()->getJITCompiled();
 }
 
-// A breakpoint is too late for a function that already has JIT code, but the
-// function must go on working when the JIT wants to compile it again.
-TEST_F(DebuggerForceJITTest, BreakpointBeforeRecompile) {
-  rt = makeHermesRuntime(
-      hermes::vm::RuntimeConfig::Builder()
-          .withEnableJIT(true)
-          .withForceJIT(true)
-          .withJITRecompileThreshold(1)
-          .build());
-  // Without AVX the x86-64 JIT is off.
-  if (!static_cast<hermes::vm::Runtime *>(rt->getVMRuntimeUnsafe())
-           ->getJITContext()
-           .isEnabled())
-    return;
-  auto fn = rt->evaluatePreparedJavaScript(prepareFunction(*rt, "x.a"))
-                .asObject(*rt)
-                .asFunction(*rt);
-  rt->global().setProperty(*rt, "fn", fn);
-  facebook::jsi::Object first(*rt);
-  first.setProperty(*rt, "a", 1);
-  EXPECT_EQ(1, fn.call(*rt, first).asNumber());
-  const hermes::vm::JitFunctionData *jitData = getJitData(*rt, "fn");
-  ASSERT_TRUE(jitData && jitData->current);
-  const uint32_t version = jitData->version;
-  EXPECT_NE(0, jitData->recompileBudget);
+/// The JIT compiles functions without full debug info. These tests use the
+/// debugger on functions that have been compiled already.
+struct DebuggerCompiledCodeTest : public DebuggerForceJITTest {
+  using Pauses = std::vector<std::pair<PauseReason, uint32_t>>;
 
+  /// The reasons for all pauses, and the lines where they were.
+  Pauses pauses;
+  /// The commands for the next pauses. After that, the program continues.
+  std::deque<StepMode> steps;
+  /// If set, every pause changes the mode for the following exceptions to this.
+  llvh::Optional<PauseOnThrowMode> pauseOnThrowMode;
+  CallbackEventObserver observer{[this](Debugger &debugger) {
+    const auto &state = debugger.getProgramState();
+    pauses.emplace_back(
+        state.getPauseReason(),
+        state.getStackTrace().callFrameForIndex(0).location.line);
+    if (pauseOnThrowMode)
+      debugger.setPauseOnThrowMode(*pauseOnThrowMode);
+    if (steps.empty())
+      return Command::continueExecution();
+    StepMode mode = steps.front();
+    steps.pop_front();
+    return Command::step(mode);
+  }};
+
+  DebuggerCompiledCodeTest() {
+    rt->getDebugger().setEventObserver(&observer);
+  }
+
+  /// Define the global function \p name with the parameter `x`, which returns
+  /// \p expr on line 2. Call it with \p arg, so that it is compiled.
+  void defineCompiled(
+      const char *name,
+      const std::string &expr,
+      const facebook::jsi::Value &arg) {
+    auto fn = rt->evaluatePreparedJavaScript(prepareFunction(*rt, expr))
+                  .asObject(*rt)
+                  .asFunction(*rt);
+    rt->global().setProperty(*rt, name, fn);
+    fn.call(*rt, arg);
+    // Without AVX the x86-64 JIT is off.
+    EXPECT_EQ(
+        static_cast<hermes::vm::Runtime *>(rt->getVMRuntimeUnsafe())
+            ->getJITContext()
+            .isEnabled(),
+        getJITCode(*rt, name) != nullptr);
+  }
+
+  /// Call the global function \p name with \p arg.
+  /// \return the result, which must be a number.
+  double call(const char *name, const facebook::jsi::Value &arg) {
+    return rt->global()
+        .getPropertyAsFunction(*rt, name)
+        .call(*rt, arg)
+        .asNumber();
+  }
+
+  /// \return the global variable \p name.
+  facebook::jsi::Value global(const char *name) {
+    return rt->global().getProperty(*rt, name);
+  }
+};
+
+TEST_F(DebuggerCompiledCodeTest, Breakpoint) {
+  defineCompiled("fn", "x + 1", 1);
   SourceLocation loc;
   loc.fileName = "test.js";
   loc.line = 2;
-  rt->getDebugger().setBreakpoint(loc);
-  // The first object with another hidden class makes the JIT compile the
-  // function again.
-  facebook::jsi::Object second(*rt);
-  second.setProperty(*rt, "b", 1);
-  second.setProperty(*rt, "a", 2);
-  EXPECT_EQ(2, fn.call(*rt, second).asNumber());
-  // It tried, and gave up.
-  EXPECT_EQ(0, jitData->recompileBudget);
-  EXPECT_EQ(version, jitData->version);
+  for (int i = 0; i < 2; ++i) {
+    BreakpointID id = rt->getDebugger().setBreakpoint(loc);
+    EXPECT_EQ(2, call("fn", 1));
+    EXPECT_EQ((Pauses{{PauseReason::Breakpoint, 2}}), pauses);
+    pauses.clear();
+    rt->getDebugger().deleteBreakpoint(id);
+    EXPECT_EQ(2, call("fn", 1));
+    EXPECT_EQ(Pauses{}, pauses);
+  }
+}
+
+TEST_F(DebuggerCompiledCodeTest, PauseOnThrow) {
+  defineCompiled("fn", "x.a", facebook::jsi::Object(*rt));
+  rt->getDebugger().setPauseOnThrowMode(PauseOnThrowMode::All);
+  EXPECT_THROW(
+      call("fn", facebook::jsi::Value::undefined()), facebook::jsi::JSError);
+  EXPECT_EQ((Pauses{{PauseReason::Exception, 2}}), pauses);
+}
+
+TEST_F(DebuggerCompiledCodeTest, DebuggerStatement) {
+  // The inner function has been compiled if it can be. The outer one has been.
+  defineCompiled("fn", "(function () { debugger; return x; })()", 1);
+  pauses.clear();
+  EXPECT_EQ(1, call("fn", 1));
+  EXPECT_EQ((Pauses{{PauseReason::DebuggerStatement, 2}}), pauses);
+}
+
+// Steps through a function without full debug info don't stop in it, but in the
+// functions that it calls or that called it.
+TEST_F(DebuggerCompiledCodeTest, Step) {
+  rt->debugJavaScript(
+      R"(function callback() {
+  return 1;
+}
+function caller(f) {
+  debugger;
+  var result = f(callback);
+  return result;
+})",
+      "caller.js",
+      {});
+  defineCompiled("fn", "x() + 1", global("callback"));
+  steps = {StepMode::Into, StepMode::Into, StepMode::Out, StepMode::Over};
+  EXPECT_EQ(2, call("caller", global("fn")));
+  EXPECT_EQ(
+      (Pauses{
+          {PauseReason::DebuggerStatement, 5},
+          {PauseReason::StepFinish, 6},
+          {PauseReason::StepFinish, 2},
+          {PauseReason::StepFinish, 6},
+          {PauseReason::StepFinish, 7}}),
+      pauses);
+}
+
+// JIT code that is already running when the debugger stops for the first time
+// can't stop, but a step out of a function that it called ends in its caller.
+TEST_F(DebuggerCompiledCodeTest, StepOutThroughRunningCode) {
+  rt->debugJavaScript(
+      R"(function callback() {
+  if (stop) debugger;
+  return 1;
+}
+function caller(f) {
+  var result = f(callback);
+  return result;
+}
+var stop = false;)",
+      "caller.js",
+      {});
+  defineCompiled("fn", "x() + 1", global("callback"));
+  rt->global().setProperty(*rt, "stop", true);
+  // Afterwards the function runs in the interpreter, with the same result.
+  for (int i = 0; i < 2; ++i) {
+    pauses.clear();
+    steps = {StepMode::Out};
+    EXPECT_EQ(2, call("caller", global("fn")));
+    EXPECT_EQ(
+        (Pauses{
+            {PauseReason::DebuggerStatement, 2}, {PauseReason::StepFinish, 6}}),
+        pauses);
+    EXPECT_EQ(nullptr, getJITCode(*rt, "fn"));
+  }
+}
+
+// A step from the end of a function that native code called sets no breakpoint.
+// It ends in a function that native code calls later, and must go through all
+// others in the interpreter until then.
+TEST_F(DebuggerCompiledCodeTest, StepOutToNativeCode) {
+  rt->global().setProperty(
+      *rt,
+      "pause",
+      facebook::jsi::Function::createFromHostFunction(
+          *rt,
+          facebook::jsi::PropNameID::forAscii(*rt, "pause"),
+          0,
+          [this](
+              facebook::jsi::Runtime &,
+              const facebook::jsi::Value &,
+              const facebook::jsi::Value *,
+              size_t) {
+            rt->getDebugger().triggerAsyncPause(AsyncPauseKind::Explicit);
+            return facebook::jsi::Value::undefined();
+          }));
+  rt->debugJavaScript(
+      R"(function callback() {
+  return 1;
+})",
+      "callback.js",
+      {});
+  defineCompiled("fn", "x() + 1", global("callback"));
+
+  // The JIT leaves this function to the interpreter because of the debugger
+  // statement. There is no AsyncBreakCheck, so the pause is at the Ret.
+  std::string bytecode;
+  EXPECT_TRUE(
+      hermes::compileJS(
+          "(function f(x) {\n  if (x) debugger;\n  pause();\n})",
+          "test.js",
+          bytecode,
+          /* optimize */ false));
+  steps = {StepMode::Over};
+  rt->evaluateJavaScript(
+        std::make_shared<facebook::jsi::StringBuffer>(std::move(bytecode)),
+        "test.js")
+      .asObject(*rt)
+      .asFunction(*rt)
+      .call(*rt);
+  EXPECT_EQ((Pauses{{PauseReason::AsyncTriggerExplicit, 3}}), pauses);
+  pauses.clear();
+
+  // The step goes through this function, which has no full debug info, and over
+  // its call.
+  EXPECT_EQ(2, call("fn", global("callback")));
+  EXPECT_EQ(Pauses{}, pauses);
+  EXPECT_EQ(1, call("callback", facebook::jsi::Value::undefined()));
+  EXPECT_EQ((Pauses{{PauseReason::StepFinish, 2}}), pauses);
+}
+
+/// JIT code that is already running when the debugger stops for the first time,
+/// and catches an exception that an interpreted function throws after that.
+struct DebuggerCatchInRunningCodeTest : public DebuggerCompiledCodeTest {
+  DebuggerCatchInRunningCodeTest() {
+    rt->debugJavaScript(
+        R"(function thrower() {
+  if (stop) debugger;
+  throw 1;
+}
+function callback() {
+  thrower();
+}
+function caller(f) {
+  var result = f(callback);
+  try {
+    throw 2;
+  } catch (e) {
+    result += e;
+  }
+  return result;
+}
+var stop = false;)",
+        "caller.js",
+        {});
+    // Both functions are compiled, and neither has full debug info.
+    defineCompiled(
+        "fn",
+        "(function () { try { x(); } catch (e) { return e; } })()",
+        global("callback"));
+    rt->global().setProperty(*rt, "stop", true);
+  }
+
+  /// Run the program with the commands \p steps, and expect that it pauses at
+  /// \p expected. JIT code runs only the first time. The interpreter must do
+  /// the same.
+  void expectPauses(
+      const Pauses &expected,
+      const std::deque<StepMode> &steps = {}) {
+    for (int i = 0; i < 2; ++i) {
+      pauses.clear();
+      this->steps = steps;
+      EXPECT_EQ(3, call("caller", global("fn")));
+      EXPECT_EQ(expected, pauses);
+      EXPECT_EQ(nullptr, getJITCode(*rt, "fn"));
+    }
+  }
+};
+
+// The JIT code with the handler can't stop, so a step over the exception ends
+// in the first caller that can.
+TEST_F(DebuggerCatchInRunningCodeTest, Step) {
+  expectPauses(
+      {{PauseReason::DebuggerStatement, 2},
+       {PauseReason::StepFinish, 3},
+       {PauseReason::StepFinish, 9}},
+      {StepMode::Over, StepMode::Over});
+}
+
+TEST_F(DebuggerCatchInRunningCodeTest, IsCaught) {
+  pauseOnThrowMode = PauseOnThrowMode::Uncaught;
+  expectPauses({{PauseReason::DebuggerStatement, 2}});
+}
+
+TEST_F(DebuggerCatchInRunningCodeTest, NextException) {
+  pauseOnThrowMode = PauseOnThrowMode::All;
+  expectPauses(
+      {{PauseReason::DebuggerStatement, 2},
+       {PauseReason::Exception, 3},
+       {PauseReason::Exception, 11}});
 }
 #endif // HERMESVM_JIT
 

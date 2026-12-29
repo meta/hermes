@@ -14,6 +14,7 @@
 #include "hermes/Support/UTF8.h"
 #include "hermes/VM/Callable.h"
 #include "hermes/VM/CodeBlock.h"
+#include "hermes/VM/JIT/JitFunctionData.h"
 #include "hermes/VM/JSError.h"
 #include "hermes/VM/JSLib.h"
 #include "hermes/VM/Operations.h"
@@ -358,7 +359,7 @@ ExecutionStatus Debugger::debuggerLoop(
 
             if (curCode == OpCode::Ret) {
               breakpointCaller();
-              pauseOnAllCodeBlocks_ = true;
+              pauseOnAllCodeBlocks();
               isDebugging_ = false;
               // Equivalent to a step out.
               curStepMode_ = StepMode::Out;
@@ -402,7 +403,7 @@ ExecutionStatus Debugger::debuggerLoop(
             if (stepMode == StepMode::Into) {
               // Stepping in could enter another code block,
               // so handle that by breakpointing all code blocks.
-              pauseOnAllCodeBlocks_ = true;
+              pauseOnAllCodeBlocks();
             }
             isDebugging_ = false;
             curStepMode_ = stepMode;
@@ -446,7 +447,7 @@ CallResult<bool> Debugger::runUntilValidPauseLocation(InterpreterState &state) {
     if (curCode == OpCode::Ret) {
       // We're stepping out now.
       breakpointCaller();
-      pauseOnAllCodeBlocks_ = true;
+      pauseOnAllCodeBlocks();
       // Only convert an in-progress step to a step out. This is also reached
       // while looking for a pause location for an AsyncTrigger, where there is
       // no step to convert and preStepState_ holds no meaningful value.
@@ -473,7 +474,7 @@ CallResult<bool> Debugger::runUntilValidPauseLocation(InterpreterState &state) {
     // Set a breakpoint at the next instruction and continue.
     breakAtPossibleNextInstructions(state);
     if (curStepMode_ && *curStepMode_ == StepMode::Into) {
-      pauseOnAllCodeBlocks_ = true;
+      pauseOnAllCodeBlocks();
     }
     isDebugging_ = false;
     return false;
@@ -744,12 +745,22 @@ Debugger::getBreakpointLocation(CodeBlock *codeBlock, uint32_t offset) const {
   return getBreakpointLocation(codeBlock->getOffsetPtr(offset));
 }
 
-bool Debugger::hasBreakpoints(const CodeBlock *codeBlock) const {
-  for (const auto &entry : breakpointLocations_) {
-    if (codeBlock->contains(entry.first))
-      return true;
+void Debugger::stopUsingJIT() {
+  if (stoppedUsingJIT_)
+    return;
+  stoppedUsingJIT_ = true;
+  runtime_.getJITContext().setEnabled(false);
+  for (RuntimeModule &runtimeModule : runtime_.getRuntimeModules()) {
+    for (const auto &codeBlock : runtimeModule.getFunctionMap()) {
+      if (codeBlock)
+        codeBlock->setJITCompiled(nullptr);
+    }
   }
-  return false;
+}
+
+void Debugger::pauseOnAllCodeBlocks() {
+  stopUsingJIT();
+  pauseOnAllCodeBlocks_ = true;
 }
 
 auto Debugger::installBreakpoint(CodeBlock *codeBlock, uint32_t offset)
@@ -762,10 +773,8 @@ auto Debugger::installBreakpoint(CodeBlock *codeBlock, uint32_t offset)
           .first->second;
   if (location.count() == 0) {
     // count used to be 0, so patch this in now that the count > 0.
+    stopUsingJIT();
     codeBlock->installBreakpointAtOffset(offset);
-    // JIT code ignores breakpoints. Even if this one is gone before the JIT
-    // sees the function, the next one must work.
-    codeBlock->setDontJIT(true);
   }
   return location;
 }
@@ -853,42 +862,60 @@ void Debugger::setEntryBreakpointForCodeBlock(CodeBlock *codeBlock) {
   setStepBreakpoint(codeBlock, 0, 0);
 }
 
+/// \return true if there was JIT code for \p codeBlock at some time.
+static bool hasBeenJITCompiled(CodeBlock *codeBlock) {
+#if HERMESVM_JIT
+  const JitFunctionData *data = codeBlock->getJitData();
+  return data && data->current;
+#else
+  return false;
+#endif
+}
+
 void Debugger::breakpointCaller() {
+  breakpointCaller(runtime_.getStackFrames().begin());
+}
+
+void Debugger::breakpointCaller(StackFrameIterator frameIt) {
   auto callFrames = runtime_.getStackFrames();
 
-  assert(callFrames.begin() != callFrames.end() && "empty call stack");
+  assert(frameIt != callFrames.end() && "empty call stack");
 
-  // Go through the callStack backwards to find the first place we can break.
-  auto frameIt = callFrames.begin();
-  const Inst *ip = nullptr;
-  for (; frameIt != callFrames.end(); ++frameIt) {
-    ip = frameIt->getSavedIP();
-    if (ip) {
-      break;
-    }
-  }
-  if (!ip) {
-    return;
-  }
-  // If the ip was saved in the stack frame, the caller is the function
-  // that we want to return to. The code block might not be saved in this
-  // frame, so we need to find that in the frame below.
+  CodeBlock *codeBlock;
   do {
-    frameIt++;
-    assert(
-        frameIt != callFrames.end() &&
-        "The frame that has saved ip cannot be the bottom frame");
-  } while (!frameIt->getCalleeCodeBlock());
-  // In the frame below, the 'calleeClosureORCB' register contains
-  // the code block we need.
-  CodeBlock *codeBlock = frameIt->getCalleeCodeBlock();
-  assert(codeBlock && "The code block must exist since we have ip");
-  // Track the call stack depth that the breakpoint would be set on.
+    // Go through the callStack backwards to find the first place we can break.
+    const Inst *ip = nullptr;
+    for (; frameIt != callFrames.end(); ++frameIt) {
+      ip = frameIt->getSavedIP();
+      if (ip) {
+        break;
+      }
+    }
+    if (!ip) {
+      return;
+    }
+    // If the ip was saved in the stack frame, the caller is the function
+    // that we want to return to. The code block might not be saved in this
+    // frame, so we need to find that in the frame below.
+    do {
+      frameIt++;
+      assert(
+          frameIt != callFrames.end() &&
+          "The frame that has saved ip cannot be the bottom frame");
+    } while (!frameIt->getCalleeCodeBlock());
+    // In the frame below, the 'calleeClosureORCB' register contains
+    // the code block we need.
+    codeBlock = frameIt->getCalleeCodeBlock();
+    assert(codeBlock && "The code block must exist since we have ip");
+    // Track the call stack depth that the breakpoint would be set on.
 
-  uint32_t offset = codeBlock->getOffsetOf(ip);
-  uint32_t newOffset = offset + getInstSize(getRealOpCode(codeBlock, offset));
+    uint32_t offset = codeBlock->getOffsetOf(ip);
+    uint32_t newOffset = offset + getInstSize(getRealOpCode(codeBlock, offset));
 
-  setStepBreakpoint(codeBlock, newOffset, runtime_.calcFrameOffset(frameIt));
+    setStepBreakpoint(codeBlock, newOffset, runtime_.calcFrameOffset(frameIt));
+    // If the caller has been compiled, it may be running JIT code, which would
+    // ignore the breakpoint. Then its own caller is the next place to stop.
+  } while (hasBeenJITCompiled(codeBlock));
 }
 
 void Debugger::breakpointExceptionHandler(const InterpreterState &state) {
@@ -898,7 +925,11 @@ void Debugger::breakpointExceptionHandler(const InterpreterState &state) {
   }
   auto *codeBlock = target->first.codeBlock;
   auto offset = target->first.offset;
-  setStepBreakpoint(codeBlock, offset, target->second);
+  setStepBreakpoint(
+      codeBlock, offset, runtime_.calcFrameOffset(target->second));
+  // JIT code would ignore the breakpoint, as in breakpointCaller().
+  if (hasBeenJITCompiled(codeBlock))
+    breakpointCaller(target->second);
 }
 
 void Debugger::clearTempBreakpoints() {
@@ -1257,23 +1288,29 @@ HermesValue Debugger::evalInFrame(
   return *lv.result;
 }
 
-llvh::Optional<std::pair<InterpreterState, uint32_t>> Debugger::findCatchTarget(
-    const InterpreterState &state) const {
+llvh::Optional<std::pair<InterpreterState, StackFrameIterator>>
+Debugger::findCatchTarget(const InterpreterState &state) const {
   auto *codeBlock = state.codeBlock;
   auto offset = state.offset;
   auto frames = runtime_.getStackFrames();
-  for (auto it = frames.begin(), e = frames.end(); it != e; ++it) {
+  for (auto it = frames.begin(), e = frames.end(); it != e;) {
     if (codeBlock) {
       auto handlerOffset = codeBlock->findCatchTargetOffset(offset);
       if (handlerOffset != -1) {
-        return std::make_pair(
-            InterpreterState(codeBlock, handlerOffset),
-            runtime_.calcFrameOffset(it));
+        return std::make_pair(InterpreterState(codeBlock, handlerOffset), it);
       }
     }
     codeBlock = it->getSavedCodeBlock();
+    const Inst *ip = it->getSavedIP();
+    ++it;
+    // Only the interpreter saves the CodeBlock. JIT code saves just the IP, and
+    // so does native code that calls JavaScript, e.g. a getter. Then the
+    // CodeBlock is the callee of the frame below, unless that is native.
+    if (!codeBlock && ip && it != e) {
+      codeBlock = it->getCalleeCodeBlock();
+    }
     if (codeBlock) {
-      offset = codeBlock->getOffsetOf(it->getSavedIP());
+      offset = codeBlock->getOffsetOf(ip);
     }
   }
   return llvh::None;

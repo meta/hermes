@@ -265,16 +265,6 @@ class JITContext::Compiler {
 JITCompiledFunctionPtr JITContext::compileImpl(
     Runtime &runtime,
     CodeBlock *codeBlock) {
-#ifdef HERMES_ENABLE_DEBUGGER
-  // A breakpoint overwrites the opcode of an instruction but not its operands,
-  // so bytecode with a breakpoint can't be decoded. The debugger already turned
-  // off the JIT for the CodeBlock that it set the breakpoint through, but this
-  // can be another one with the same bytecode, or a recompilation.
-  if (runtime.getDebugger().hasBreakpoints(codeBlock)) {
-    codeBlock->setDontJIT(true);
-    return nullptr;
-  }
-#endif
   Compiler compiler(runtime, *this, codeBlock);
   return compiler.compileCodeBlock();
 }
@@ -1783,7 +1773,13 @@ inline void JITContext::Compiler::emitGetNewTarget(
 }
 
 inline void JITContext::Compiler::emitDebugger(const inst::DebuggerInst *inst) {
+#ifdef HERMES_ENABLE_DEBUGGER
+  // This has to stop if a debugger is attached.
+  error_ = Error::Debuggable;
+  _sh_longjmp(errorJmpBuf_, 1);
+#else
   em_.debugger();
+#endif
 }
 
 inline void JITContext::Compiler::emitThrow(const inst::ThrowInst *inst) {

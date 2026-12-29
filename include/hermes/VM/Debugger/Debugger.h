@@ -19,6 +19,7 @@
 #include "hermes/VM/HermesValue.h"
 #include "hermes/VM/InterpreterState.h"
 #include "hermes/VM/RuntimeModule.h"
+#include "hermes/VM/StackFrame.h"
 #include "hermes/VM/static_h.h"
 #include "llvh/ADT/DenseSet.h"
 #include "llvh/ADT/MapVector.h"
@@ -195,6 +196,9 @@ class Debugger {
   /// Its codeBlock is null if the module it belongs to has been unloaded since.
   InterpreterState preStepState_{};
 
+  /// Whether stopUsingJIT() was called.
+  bool stoppedUsingJIT_{false};
+
   // Whether an user has attached to any Inspector.
   // It is exposed to JS via a property %DebuggerInternal.isDebuggerAttached
   std::atomic<bool> isDebuggerAttached_{false};
@@ -262,12 +266,6 @@ class Debugger {
       CodeBlock *codeBlock,
       uint32_t offset) const;
 
-  /// \return true if a breakpoint may have overwritten an opcode in the
-  /// bytecode of \p codeBlock. It can have been set through another CodeBlock,
-  /// because CodeBlocks can share bytecode, e.g. if a script is evaluated
-  /// twice.
-  bool hasBreakpoints(const CodeBlock *codeBlock) const;
-
   void setDidPauseCallback(DidPauseCallback callback) {
     didPauseCallback_ = std::move(callback);
   }
@@ -285,6 +283,8 @@ class Debugger {
   }
 
   void setPauseOnThrowMode(PauseOnThrowMode mode) {
+    if (mode != PauseOnThrowMode::None)
+      stopUsingJIT();
     pauseOnThrowMode_ = mode;
   }
 
@@ -422,9 +422,9 @@ class Debugger {
 
   /// Find the handler for an exception thrown at \p state.
   /// \return llvh::None if no handler is found, else return the state of the
-  /// handler and the offset of its frame.
-  llvh::Optional<std::pair<InterpreterState, uint32_t>> findCatchTarget(
-      const InterpreterState &state) const;
+  /// handler and its frame.
+  llvh::Optional<std::pair<InterpreterState, StackFrameIterator>>
+  findCatchTarget(const InterpreterState &state) const;
 
   /// Attempt to resolve the \p filenameId to a script ID based on the table.
   /// \return the ScriptID of the given filenameId.
@@ -446,6 +446,15 @@ class Debugger {
   ExecutionStatus processInstUnderDebuggerOpCode(InterpreterState &state);
 
  private:
+  /// Leave all functions to the interpreter from now on, because JIT code
+  /// supports nothing the debugger does. Call this before the debugger needs to
+  /// stop somewhere. It does not affect JIT code that is already running.
+  void stopUsingJIT();
+
+  /// Add a Step breakpoint to every function when it is entered, until the next
+  /// pause.
+  void pauseOnAllCodeBlocks();
+
   /// The primary debugger command loop.
   ExecutionStatus debuggerLoop(
       InterpreterState &state,
@@ -509,9 +518,18 @@ class Debugger {
   /// Add a Step breakpoint to the last interpreted function on the
   /// call stack, at the next offset after the saved return address.
   /// This allows stepping out of the currently executing function.
+  /// If that function may be running JIT code, do the same for its caller. If
+  /// all callers are running JIT code, no breakpoint is hit, and the program
+  /// continues without stopping.
   void breakpointCaller();
 
+  /// Do the same as \c breakpointCaller(), but for the caller of the function
+  /// in the frame \p frameIt instead of the current function.
+  void breakpointCaller(StackFrameIterator frameIt);
+
   /// Add a Step breakpoint at the exception handler for the current state.
+  /// If the function with the handler may be running JIT code, add one in its
+  /// caller too, see \c breakpointCaller().
   /// Does nothing if the exception is uncaught.
   void breakpointExceptionHandler(const InterpreterState &state);
 

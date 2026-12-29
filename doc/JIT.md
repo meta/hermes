@@ -65,14 +65,21 @@ Compilation failure paths:
 - asmjit error, or an operand that a backend can't encode: the compiler
   `longjmp`s out (`_sh_longjmp` on `errorJmpBuf_`), sets `setDontJIT(true)` on
   the CodeBlock and returns nullptr (or `hermes_fatal` if `crashOnError`).
-- In a build with `HERMES_ENABLE_DEBUGGER` the JIT refuses two kinds of
-  functions on purpose, because JIT code has no support for the debugger, and
-  `crashOnError` ignores that. Functions with an `AsyncBreakCheck` take the same
-  exit as above: all code compiled with full debug info contains one, and in
-  these builds that includes what `eval` and JSI runtimes compile from source.
-  Functions that have had a breakpoint are the other kind. While a breakpoint is
-  set, the bytecode can't be decoded, since it overwrites an opcode. Neither
-  rule removes JIT code that a function already has.
+- In a build with `HERMES_ENABLE_DEBUGGER` the JIT refuses some functions on
+  purpose, because JIT code has no support for the debugger, and `crashOnError`
+  ignores that. Functions with an `AsyncBreakCheck` or a `debugger` statement
+  take the same exit as above. All code compiled with full debug info contains
+  an `AsyncBreakCheck`, and in these builds that includes what `eval` and JSI
+  runtimes compile from source.
+
+  The JIT compiles all other functions until the debugger needs to stop
+  somewhere: at a breakpoint, after a step or at an exception. Then
+  `Debugger::stopUsingJIT()` disables the JIT for good and removes the JIT code
+  from all CodeBlocks, so that calls enter the interpreter. Code that is already
+  running stays in use until it returns, and does not notice the debugger. A
+  step that would end in such a function ends in its first caller that runs in
+  the interpreter. If all callers are running JIT code, the step is lost: the
+  program continues without stopping.
 - Memory limit (default 32 MB of emitted code): compilation succeeds or is
   discarded, and the JIT disables itself globally (`enabled_ = false`).
 

@@ -14,8 +14,8 @@
 // REQUIRES: jit
 
 // Strings and the remaining scalar stragglers: LoadConstString,
-// AddEmptyString, AddS, LoadConstBigInt, CreateRegExp, ToPropertyKey,
-// DirectEval and Debugger.
+// AddEmptyString, AddS, LoadConstBigInt, CreateRegExp, ToPropertyKey and
+// DirectEval.
 //
 // The first four RUN lines are the real check -- interpreter and JIT must
 // print the same thing, at -O and -O0, with and without the type asserts.
@@ -51,8 +51,8 @@
 // nevertheless identical to the CHECK ones, because the same functions
 // compile and print the same values either way -- what differs is which
 // emitter runs, and only the -O runs exercise these two. LoadConstString,
-// LoadConstBigInt, CreateRegExp, ToPropertyKey, DirectEval and Debugger are
-// covered at both levels.
+// LoadConstBigInt, CreateRegExp, ToPropertyKey and DirectEval are covered at
+// both levels.
 //
 // UNREACHABLE IS COVERED, BY `mk` BELOW. PeepholeLowering's ThrowTypeError
 // lowering (lowerThrowTypeError) replaces a ThrowTypeError with a call to
@@ -176,14 +176,6 @@ function evalIt(s) {
   return eval(s);
 }
 
-// Debugger. It emits nothing unless the BRK dump flag is on, so this
-// function exists to prove that emitting nothing is what happens -- that the
-// opcode neither declines nor corrupts the surrounding code.
-function dbg(x) {
-  debugger;
-  return x + 1;
-}
-
 // CHECK: JIT successfully compiled FunctionID 0, 'global'
 // CHECK0: JIT successfully compiled FunctionID 0, 'global'
 
@@ -252,10 +244,10 @@ print(ck.dyn(), ck.dyn.name, computedKey(7)[7]());
 // The inner function is the value of the computed property, so it compiles
 // on its own as soon as it is called.
 // CHECK: JIT successfully compiled FunctionID 12, 'computedKey'
-// CHECK: JIT successfully compiled FunctionID 18, ''
+// CHECK: JIT successfully compiled FunctionID 17, ''
 // CHECK-NEXT: 7 dyn 7
 // CHECK0: JIT successfully compiled FunctionID 12, 'computedKey'
-// CHECK0: JIT successfully compiled FunctionID 18, ''
+// CHECK0: JIT successfully compiled FunctionID 17, ''
 // CHECK0-NEXT: 7 dyn 7
 
 // The eval'd programs are compiled too, except in a debugger build, which
@@ -266,12 +258,6 @@ print(evalIt("1 + 1"), evalIt("'e' + 'v'"));
 // CHECK: 2 ev
 // CHECK0: JIT successfully compiled FunctionID 13, 'evalIt'
 // CHECK0: 2 ev
-
-print(dbg(41));
-// CHECK: JIT successfully compiled FunctionID 14, 'dbg'
-// CHECK-NEXT: 42
-// CHECK0: JIT successfully compiled FunctionID 14, 'dbg'
-// CHECK0-NEXT: 42
 
 // A loop that keeps allocating strings, so the concatenations above run
 // under young-generation collections rather than only once.
@@ -291,19 +277,19 @@ print(churn(2000));
 // string state unprepared (the NotPrepared progress term): version 2
 // compiles mid-loop and prepares the site as a Length site, which never
 // progresses again, so no version 3 follows.
-// CHECK: JIT successfully compiled FunctionID 15, 'churn'
+// CHECK: JIT successfully compiled FunctionID 14, 'churn'
 // CHECK-NEXT: JIT cold ById sites: {{[0-9]+}}
 // CHECK-EMPTY:
-// CHECK-NEXT: JIT compilation of FunctionID 15, 'churn' (version 2)
-// CHECK: JIT successfully compiled FunctionID 15, 'churn' (version 2)
+// CHECK-NEXT: JIT compilation of FunctionID 14, 'churn' (version 2)
+// CHECK: JIT successfully compiled FunctionID 14, 'churn' (version 2)
 // CHECK-NEXT: JIT cold ById sites: {{[0-9]+}}
 // CHECK-NEXT: JIT ById string sites: 1 length, 0 method
 // CHECK-NEXT: 13783
-// CHECK0: JIT successfully compiled FunctionID 15, 'churn'
+// CHECK0: JIT successfully compiled FunctionID 14, 'churn'
 // CHECK0-NEXT: JIT cold ById sites: {{[0-9]+}}
 // CHECK0-EMPTY:
-// CHECK0-NEXT: JIT compilation of FunctionID 15, 'churn' (version 2)
-// CHECK0: JIT successfully compiled FunctionID 15, 'churn' (version 2)
+// CHECK0-NEXT: JIT compilation of FunctionID 14, 'churn' (version 2)
+// CHECK0: JIT successfully compiled FunctionID 14, 'churn' (version 2)
 // CHECK0-NEXT: JIT cold ById sites: {{[0-9]+}}
 // CHECK0-NEXT: JIT ById string sites: 1 length, 0 method
 // CHECK0-NEXT: 13783
@@ -322,10 +308,10 @@ function mk() {
   return new Ctor();
 }
 print(mk().x);
-// CHECK: JIT successfully compiled FunctionID 16, 'mk'
+// CHECK: JIT successfully compiled FunctionID 15, 'mk'
 // CHECK-NEXT: JIT cold ById sites: {{[0-9]+}}
 // CHECK-NEXT: 1
-// CHECK0: JIT successfully compiled FunctionID 16, 'mk'
-// CHECK0: JIT successfully compiled FunctionID 17, 'Ctor'
+// CHECK0: JIT successfully compiled FunctionID 15, 'mk'
+// CHECK0: JIT successfully compiled FunctionID 16, 'Ctor'
 // CHECK0-NEXT: JIT cold ById sites: {{[0-9]+}}
 // CHECK0-NEXT: 1
