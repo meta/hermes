@@ -37,19 +37,16 @@ void assertValidFunctionCodeType(const Value *V, Type type) {
 
 // Make sure the ValueKinds.def tree is consistent with the class hierarchy.
 #define QUOTE(X) #X
-#define DEF_VALUE(CLASS, PARENT)                                        \
-  static_assert(                                                        \
-      std::is_base_of<PARENT, CLASS>::value,                            \
-      QUOTE(CLASS) " should directly inherit from " QUOTE(PARENT));     \
-  static_assert(                                                        \
-      std::is_convertible<CLASS *, PARENT *>::value,                    \
-      QUOTE(CLASS) " should publicly inherit from " QUOTE(PARENT));     \
-  static_assert(                                                        \
-      ValueKind::CLASS##Kind > ValueKind::First_##PARENT##Kind,         \
-      QUOTE(CLASS) "Kind should be after First_" QUOTE(PARENT) "Kind"); \
-  static_assert(                                                        \
-      ValueKind::CLASS##Kind < ValueKind::Last_##PARENT##Kind,          \
-      QUOTE(CLASS) "Kind should be before Last_" QUOTE(PARENT) "Kind");
+#define DEF_VALUE(CLASS, PARENT)                                    \
+  static_assert(                                                    \
+      std::is_base_of<PARENT, CLASS>::value,                        \
+      QUOTE(CLASS) " should directly inherit from " QUOTE(PARENT)); \
+  static_assert(                                                    \
+      std::is_convertible<CLASS *, PARENT *>::value,                \
+      QUOTE(CLASS) " should publicly inherit from " QUOTE(PARENT)); \
+  static_assert(                                                    \
+      HERMES_IR_KIND_IN_CLASS(ValueKind::CLASS##Kind, PARENT),      \
+      QUOTE(CLASS) "Kind should be in the range of " QUOTE(PARENT));
 #include "hermes/IR/ValueKinds.def"
 #undef QUOTE
 

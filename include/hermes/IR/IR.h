@@ -194,40 +194,62 @@ class SideEffect {
 #undef SIDE_EFFECT_FIELDS
 };
 
+/// The kind of each Value.
 enum class ValueKind : uint8_t {
-  First_ValueKind,
 #define DEF_VALUE(CLASS, PARENT) CLASS##Kind,
-#define BEGIN_VALUE(CLASS, PARENT) First_##CLASS##Kind,
 #define DEF_TAG(NAME, PARENT) NAME##Kind,
-#define END_VALUE(CLASS) Last_##CLASS##Kind,
 #define MARK_VALUE(CLASS) CLASS##Kind,
-#define MARK_FIRST(CLASS, PARENT) First_##CLASS##Kind,
-#define MARK_LAST(CLASS) Last_##CLASS##Kind,
+#include "hermes/IR/ValueKinds.def"
+};
+
+/// The range of kinds of each class, from First_CLASSKind up to, but not
+/// including, Last_CLASSKind. A marker has the value of the next kind, because
+/// the enumerator after it sets the counter back. The kinds themselves are only
+/// here to advance the counter. They are in an enum of their own, so that
+/// debuggers do not print markers in place of kinds.
+enum class ValueKindMarker : int {
+#define DEF_VALUE(CLASS, PARENT) CLASS##Kind,
+#define DEF_TAG(NAME, PARENT) NAME##Kind,
+#define MARK_VALUE(CLASS) CLASS##Kind,
+#define MARK_FIRST(CLASS, PARENT) \
+  First_##CLASS##Kind, Rewind_First_##CLASS##Kind = First_##CLASS##Kind - 1,
+#define MARK_LAST(CLASS) \
+  Last_##CLASS##Kind, Rewind_Last_##CLASS##Kind = Last_##CLASS##Kind - 1,
+#define BEGIN_VALUE(CLASS, PARENT) MARK_FIRST(CLASS, PARENT)
+#define END_VALUE(CLASS) MARK_LAST(CLASS)
+  First_ValueKind,
+  Rewind_First_ValueKind = First_ValueKind - 1,
 #include "hermes/IR/ValueKinds.def"
   Last_ValueKind,
 };
 
-static inline bool kindInRange(ValueKind kind, ValueKind from, ValueKind to) {
-  return kind > from && kind < to;
+/// \return whether \p kind is in the range from \p first up to, but not
+///   including, \p last.
+static constexpr bool
+kindInRange(ValueKind kind, ValueKindMarker first, ValueKindMarker last) {
+  return (int)kind >= (int)first && (int)kind < (int)last;
 }
 
 /// Return true if the specified kind falls in the range of the specified class.
 #define HERMES_IR_KIND_IN_CLASS(kind, CLASS) \
   kindInRange(                               \
-      kind, ValueKind::First_##CLASS##Kind, ValueKind::Last_##CLASS##Kind)
+      kind,                                  \
+      ValueKindMarker::First_##CLASS##Kind,  \
+      ValueKindMarker::Last_##CLASS##Kind)
 
 /// Return the numeric offset of the specified kind from the first kind in the
 /// class.
 #define HERMES_IR_KIND_TO_OFFSET(CLASS, kind) \
-  ((int)(kind) - (int)ValueKind::First_##CLASS##Kind - 1)
+  ((int)(kind) - (int)ValueKindMarker::First_##CLASS##Kind)
 
 /// Convert from an offset to a ValueKind inside a class.
 #define HERMES_IR_OFFSET_TO_KIND(CLASS, offset) \
-  ((ValueKind)((int)ValueKind::First_##CLASS##Kind + (offset) + 1))
+  ((ValueKind)((int)ValueKindMarker::First_##CLASS##Kind + (offset)))
 
 /// Return number of values in an IR class.
-#define HERMES_IR_CLASS_LENGTH(CLASS) \
-  ((int)ValueKind::Last_##CLASS##Kind - (int)ValueKind::First_##CLASS##Kind - 1)
+#define HERMES_IR_CLASS_LENGTH(CLASS)         \
+  ((int)ValueKindMarker::Last_##CLASS##Kind - \
+   (int)ValueKindMarker::First_##CLASS##Kind)
 
 /// A set of attributes to be associated with Values.
 union Attributes {
