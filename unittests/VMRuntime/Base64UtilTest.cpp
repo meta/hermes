@@ -212,4 +212,114 @@ TEST_F(Base64UtilTest, DecodeInvalid) {
       base64Decode(createUTF16Ref(u"\u0065\u0065\u0065\u03A9"), *builder));
 }
 
+TEST_F(Base64UtilTest, MultiBlockRoundTripAndWhitespace) {
+  EXPECT_ENCODED_ASCII_AND_UTF16(
+      "The quick brown fox jumps over the lazy dog!",
+      "VGhlIHF1aWNrIGJyb3duIGZveCBqdW1wcyBvdmVyIHRoZSBsYXp5IGRvZyE=");
+  EXPECT_DECODED_ASCII_AND_UTF16(
+      "VGhlIHF1aWNrIGJyb3duIGZveCBqdW1wcyBvdmVyIHRoZSBsYXp5IGRvZyE=",
+      u"The quick brown fox jumps over the lazy dog!");
+  // Whitespace breaking 4-char alignment mid-stream
+  EXPECT_DECODED_ASCII_AND_UTF16(
+      "VGhl\nIHF1aW\r\nNrIGJyb3du\tIGZveCBqdW1wcyBvdmVyIHRoZSBsYXp5IGRvZyE=  ",
+      u"The quick brown fox jumps over the lazy dog!");
+
+  // Whitespace counting across multiple blocks.
+  std::string ascii;
+  for (int i = 0; i < 100; ++i)
+    ascii += "YW\tJ\nj\fZ\rGVm ";
+  std::u16string utf16(ascii.begin(), ascii.end());
+  EXPECT_EQ(*base64DecodeOutputLength(createASCIIRef(ascii.c_str())), 600u);
+  EXPECT_EQ(*base64DecodeOutputLength(createUTF16Ref(utf16.c_str())), 600u);
+}
+
+TEST_F(Base64UtilTest, FromBase64EdgeCases) {
+  struct : public Locals {
+    PinnedValue<StringPrimitive> str;
+  } lv;
+  LocalsRAII lraii(runtime, &lv);
+
+  auto makeASCIIView = [&](const char *s, StringView &out) {
+    auto res = StringPrimitive::create(runtime, createASCIIRef(s));
+    ASSERT_NE(res, ExecutionStatus::EXCEPTION);
+    lv.str = res->getString();
+    out = StringPrimitive::createStringView(runtime, lv.str);
+  };
+
+  auto makeUTF16View = [&](const char16_t *s, StringView &out) {
+    auto res = StringPrimitive::createWithKnownEncoding(
+        runtime, createUTF16Ref(s), /*isASCII=*/false);
+    ASSERT_NE(res, ExecutionStatus::EXCEPTION);
+    lv.str = res->getString();
+    out = StringPrimitive::createStringView(runtime, lv.str);
+    ASSERT_FALSE(out.isASCII());
+  };
+
+  uint8_t buf[32];
+
+  // Trailing whitespace after complete chunks must be counted in `read`.
+  {
+    StringView view("");
+    ASSERT_NO_FATAL_FAILURE(makeASCIIView("AQID   \n\t", view));
+    auto st = fromBase64(view, false, LastChunkHandling::Loose, buf, 10);
+    ASSERT_FALSE(st.error);
+    ASSERT_EQ(st.written, 3u);
+    EXPECT_EQ(st.read, 9u);
+    EXPECT_EQ(buf[0], 1);
+    EXPECT_EQ(buf[1], 2);
+    EXPECT_EQ(buf[2], 3);
+  }
+
+  // Whitespace-only input must consume all whitespace in `read`.
+  {
+    StringView view("");
+    ASSERT_NO_FATAL_FAILURE(makeASCIIView("   ", view));
+    auto st = fromBase64(view, false, LastChunkHandling::Loose, buf, 10);
+    ASSERT_FALSE(st.error);
+    EXPECT_EQ(st.written, 0u);
+    EXPECT_EQ(st.read, 3u);
+  }
+
+  // Invalid character after first '=' must error even in stop-before-partial.
+  {
+    StringView view("");
+    ASSERT_NO_FATAL_FAILURE(makeASCIIView("AQ=!", view));
+    auto st =
+        fromBase64(view, false, LastChunkHandling::StopBeforePartial, buf, 10);
+    EXPECT_TRUE(st.error);
+    EXPECT_EQ(st.errorIndex, 3u);
+    EXPECT_EQ(st.written, 0u);
+  }
+  {
+    StringView view("");
+    ASSERT_NO_FATAL_FAILURE(makeASCIIView("AQIDYQ=A", view));
+    auto st =
+        fromBase64(view, false, LastChunkHandling::StopBeforePartial, buf, 10);
+    EXPECT_TRUE(st.error);
+    EXPECT_EQ(st.errorIndex, 7u);
+    EXPECT_EQ(st.written, 3u);
+    EXPECT_EQ(st.read, 4u);
+  }
+
+  // UTF-16 input with valid ASCII characters and invalid non-ASCII character.
+  {
+    StringView view("");
+    ASSERT_NO_FATAL_FAILURE(makeUTF16View(u"SGVsbG8=", view));
+    auto st = fromBase64(view, false, LastChunkHandling::Strict, buf, 10);
+    ASSERT_FALSE(st.error);
+    ASSERT_EQ(st.written, 5u);
+    EXPECT_EQ(st.read, 8u);
+    EXPECT_EQ(memcmp(buf, "Hello", 5), 0);
+  }
+  {
+    StringView view("");
+    ASSERT_NO_FATAL_FAILURE(makeUTF16View(u"AQID\u0100QID", view));
+    auto st = fromBase64(view, false, LastChunkHandling::Loose, buf, 10);
+    EXPECT_TRUE(st.error);
+    EXPECT_EQ(st.errorIndex, 4u);
+    EXPECT_EQ(st.written, 3u);
+    EXPECT_EQ(st.read, 4u);
+  }
+}
+
 } // end anonymous namespace

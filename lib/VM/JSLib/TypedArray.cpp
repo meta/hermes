@@ -2430,6 +2430,66 @@ HexDecodeResult fromHexImpl(StringView input, uint32_t maxLength) {
   return result;
 }
 
+/// Raise the SyntaxError for invalid Base64 input at \p index.
+ExecutionStatus raiseInvalidBase64(Runtime &runtime, uint32_t index) {
+  return runtime.raiseSyntaxError(TwineChar16(
+      "Invalid character in base64 string at index ",
+      static_cast<int32_t>(index)));
+}
+
+/// Initial size of the buffer used by decodeToNewUint8Array(). It is a
+/// multiple of 3, so that Base64 decoding stops on a chunk boundary.
+constexpr uint32_t kDecodeBufSize = 255;
+
+/// Decode all of \p input into a new Uint8Array. The array is allocated only
+/// after the whole input has been decoded into a temporary buffer.
+/// \p decode has the signature (StringView, uint8_t *out, uint32_t maxLength)
+///   and returns a Base64DecodeResult. When it fills \p maxLength bytes, it
+///   must stop on a chunk boundary.
+/// \p raiseError has the signature (uint32_t errorIndex).
+template <typename DecodeFn, typename RaiseErrorFn>
+CallResult<HermesValue> decodeToNewUint8Array(
+    Runtime &runtime,
+    StringView input,
+    DecodeFn decode,
+    RaiseErrorFn raiseError) {
+  llvh::SmallVector<uint8_t, kDecodeBufSize> bytes;
+  uint32_t total = 0;
+  uint32_t offset = 0;
+  uint32_t capacity = kDecodeBufSize;
+  for (;;) {
+    bytes.reserve(total + capacity);
+    Base64DecodeResult part =
+        decode(input.slice(offset), bytes.data() + total, capacity);
+    if (part.error)
+      return raiseError(offset + part.errorIndex);
+    total += part.written;
+    bytes.set_size(total);
+    offset += part.read;
+    if (part.written < capacity)
+      break;
+    // Grow geometrically, up to a bound that neither decoder can fill: both
+    // produce at most 3 bytes per 4 input characters. The bound is a multiple
+    // of 3.
+    uint32_t limit = ((input.length() - offset) / 4 + 1) * 3;
+    capacity = std::min(total * 16, limit);
+  }
+
+  // Allocate a new Uint8Array.
+  using Uint8Array = JSTypedArray<uint8_t, CellKind::Uint8ArrayKind>;
+  auto arrRes = Uint8Array::allocate(runtime, total);
+  if (arrRes == ExecutionStatus::EXCEPTION)
+    return ExecutionStatus::EXCEPTION;
+  auto arr = std::move(*arrRes);
+
+  // Copy decoded bytes.
+  if (total > 0) {
+    std::memcpy(arr->data(runtime), bytes.data(), total);
+  }
+
+  return arr.getHermesValue();
+}
+
 /// Parse the base64 options object.
 /// Returns the alphabet (useBase64url), lastChunkHandling and omitPadding via
 /// output params. A null lastChunkHandling or omitPadding is not read.
@@ -2592,7 +2652,6 @@ CallResult<HermesValue> uint8ArrayPrototypeToBase64(void *, Runtime &runtime) {
   }
 
   auto len = self->getLength();
-  auto *data = self->data(runtime);
 
   // Calculate output length using uint64_t to avoid overflow.
   uint64_t fullChunks = len / 3;
@@ -2618,6 +2677,7 @@ CallResult<HermesValue> uint8ArrayPrototypeToBase64(void *, Runtime &runtime) {
   if (builder == ExecutionStatus::EXCEPTION)
     return ExecutionStatus::EXCEPTION;
 
+  auto *data = self->data(runtime);
   base64Encode(
       llvh::ArrayRef<uint8_t>(data, len), *builder, useBase64url, omitPadding);
 
@@ -2680,29 +2740,13 @@ CallResult<HermesValue> uint8ArrayFromBase64(void *, Runtime &runtime) {
   auto str = Handle<StringPrimitive>::vmcast(strArg);
   auto view = StringPrimitive::createStringView(runtime, str);
 
-  // Decode.
-  auto decoded =
-      fromBase64(view, useBase64url, lch, std::numeric_limits<uint32_t>::max());
-
-  if (decoded.error) {
-    return runtime.raiseSyntaxError(TwineChar16(
-        "Invalid character in base64 string at index ",
-        static_cast<int32_t>(decoded.errorIndex)));
-  }
-
-  // Allocate a new Uint8Array.
-  using Uint8Array = JSTypedArray<uint8_t, CellKind::Uint8ArrayKind>;
-  auto arrRes = Uint8Array::allocate(runtime, decoded.bytes.size());
-  if (arrRes == ExecutionStatus::EXCEPTION)
-    return ExecutionStatus::EXCEPTION;
-  auto arr = std::move(*arrRes);
-
-  // Copy decoded bytes.
-  if (!decoded.bytes.empty()) {
-    std::memcpy(arr->data(runtime), decoded.bytes.data(), decoded.bytes.size());
-  }
-
-  return arr.getHermesValue();
+  return decodeToNewUint8Array(
+      runtime,
+      view,
+      [&](StringView in, uint8_t *out, uint32_t maxLen) {
+        return fromBase64(in, useBase64url, lch, out, maxLen);
+      },
+      [&](uint32_t index) { return raiseInvalidBase64(runtime, index); });
 }
 
 /// Uint8Array.fromHex(string)
@@ -2773,23 +2817,17 @@ CallResult<HermesValue> uint8ArrayPrototypeSetFromBase64(
   auto str = Handle<StringPrimitive>::vmcast(strArg);
   auto view = StringPrimitive::createStringView(runtime, str);
 
-  // Decode up to self->getLength() bytes.
+  // Decode directly into the Uint8Array (per spec, partial bytes are written
+  // before throwing on error).
   auto maxLen = self->getLength();
-  auto decoded = fromBase64(view, useBase64url, lch, maxLen);
-
-  // Per spec: write bytes into the array BEFORE checking for errors.
-  uint32_t written = decoded.bytes.size();
-  if (written > 0) {
-    std::memcpy(self->data(runtime), decoded.bytes.data(), written);
-  }
+  auto decoded =
+      fromBase64(view, useBase64url, lch, self->data(runtime), maxLen);
 
   if (decoded.error) {
-    return runtime.raiseSyntaxError(TwineChar16(
-        "Invalid character in base64 string at index ",
-        static_cast<int32_t>(decoded.errorIndex)));
+    return raiseInvalidBase64(runtime, decoded.errorIndex);
   }
 
-  return createReadWrittenResult(runtime, decoded.read, written);
+  return createReadWrittenResult(runtime, decoded.read, decoded.written);
 }
 
 /// Uint8Array.prototype.setFromHex(string)

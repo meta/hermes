@@ -302,5 +302,94 @@ result = arr.setFromBase64("AQ==", {
 print(result.read, result.written, omitAccessed);
 // CHECK-NEXT: 4 1 false
 
+// Large (>256B) round-trip for base64 (with and without whitespace) and hex
+print("large roundtrip");
+// CHECK-LABEL: large roundtrip
+var big = new Uint8Array(517);
+for (var i = 0; i < big.length; i++) big[i] = (i * 73 + 19) & 0xff;
+var bigB64 = big.toBase64();
+var bigHex = big.toHex();
+print("b64:", Uint8Array.fromBase64(bigB64).toHex() === bigHex);
+// CHECK-NEXT: b64: true
+var bigB64Ws = bigB64.replace(/(.{76})/g, "$1\n");
+print("b64ws:", Uint8Array.fromBase64(bigB64Ws).toHex() === bigHex);
+// CHECK-NEXT: b64ws: true
+print("hex:", Uint8Array.fromHex(bigHex).toHex() === bigHex);
+// CHECK-NEXT: hex: true
+
+// Inputs around the size of the internal decode buffer (255 bytes).
+print("buffer boundaries");
+// CHECK-LABEL: buffer boundaries
+var ok = true;
+[254, 255, 256, 257, 258, 509, 510, 511].forEach(function (n) {
+  var a = big.subarray(0, n), hex = a.toHex(), b64 = a.toBase64();
+  ok = ok && Uint8Array.fromHex(hex).toHex() === hex;
+  ok = ok && Uint8Array.fromBase64(b64).toHex() === hex;
+  ok = ok && Uint8Array.fromBase64(b64 + "  ").toHex() === hex;
+  ok = ok && Uint8Array.fromBase64(a.toBase64({omitPadding: true})).toHex() === hex;
+  if (n % 3 === 0) {
+    ok = ok && Uint8Array.fromBase64(b64 + "A", {lastChunkHandling: "stop-before-partial"}).toHex() === hex;
+  }
+});
+print(ok);
+// CHECK-NEXT: true
+function errOf(f) { try { f(); return "none"; } catch (e) { return e.constructor.name + ": " + e.message; } }
+print(errOf(function () { Uint8Array.fromBase64("A".repeat(340) + "!"); }));
+// CHECK-NEXT: SyntaxError: Invalid character in base64 string at index 340
+print(errOf(function () { Uint8Array.fromBase64("A".repeat(800) + "!"); }));
+// CHECK-NEXT: SyntaxError: Invalid character in base64 string at index 800
+print(errOf(function () { Uint8Array.fromHex("0".repeat(1200) + "zz"); }));
+// CHECK-NEXT: SyntaxError: Invalid character in hex string
+
+// setFromHex writes partial bytes before throwing on error
+print("hex write before error");
+// CHECK-LABEL: hex write before error
+arr = new Uint8Array(4);
+try { arr.setFromHex("0102zz04"); } catch (e) { print(e.constructor.name, arr.toHex()); }
+// CHECK-NEXT: SyntaxError 01020000
+
+// UTF-16 input strings for fromHex and fromBase64
+print("utf16 inputs");
+// CHECK-LABEL: utf16 inputs
+var utf16Hex = ("48656c6c6f" + "\u0100").slice(0, 10);
+r = Uint8Array.fromHex(utf16Hex);
+print(r.length, r[0], r[4]);
+// CHECK-NEXT: 5 72 111
+try { Uint8Array.fromHex("48\u01000"); } catch (e) { print(e.constructor.name); }
+// CHECK-NEXT: SyntaxError
+var utf16B64 = ("SGVsbG8=" + "\u0100").slice(0, 8);
+r = Uint8Array.fromBase64(utf16B64);
+print(r.length, r[0], r[4]);
+// CHECK-NEXT: 5 72 111
+try { Uint8Array.fromBase64("SGVs\u0100G8="); } catch (e) { print(e.constructor.name); }
+// CHECK-NEXT: SyntaxError
+
+// Full-input validation in fromBase64 (including 1-char and trailing garbage)
+print("fromBase64 full validation");
+// CHECK-LABEL: fromBase64 full validation
+try { Uint8Array.fromBase64("!"); } catch (e) { print(e.constructor.name); }
+// CHECK-NEXT: SyntaxError
+try { Uint8Array.fromBase64("A"); } catch (e) { print(e.constructor.name); }
+// CHECK-NEXT: SyntaxError
+try { Uint8Array.fromBase64("="); } catch (e) { print(e.constructor.name); }
+// CHECK-NEXT: SyntaxError
+try { Uint8Array.fromBase64("AQID!"); } catch (e) { print(e.constructor.name); }
+// CHECK-NEXT: SyntaxError
+try { Uint8Array.fromBase64("AQIDA"); } catch (e) { print(e.constructor.name); }
+// CHECK-NEXT: SyntaxError
+try { Uint8Array.fromBase64("AQID="); } catch (e) { print(e.constructor.name); }
+// CHECK-NEXT: SyntaxError
+r = Uint8Array.fromBase64(" ".repeat(5000));
+print(r.length);
+// CHECK-NEXT: 0
+try { Uint8Array.fromBase64("!" + "A".repeat(5000)); } catch (e) { print(e.constructor.name); }
+// CHECK-NEXT: SyntaxError
+r = Uint8Array.fromBase64("AQIDA" + " ".repeat(5000), {lastChunkHandling: "stop-before-partial"});
+print(r.join(","));
+// CHECK-NEXT: 1,2,3
+r = Uint8Array.fromBase64("AQIDAQ=" + " ".repeat(5000), {lastChunkHandling: "stop-before-partial"});
+print(r.join(","));
+// CHECK-NEXT: 1,2,3
+
 print("DONE");
 // CHECK-LABEL: DONE
