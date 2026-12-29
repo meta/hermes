@@ -74,20 +74,18 @@ ValueKind UnaryOperatorInst::parseOperator(llvh::StringRef op) {
 }
 
 SideEffect UnaryOperatorInst::getSideEffectImpl() const {
-  if (getModule()->getTypeContext().isPrimitive(
-          getSingleOperand()->getType())) {
+  // "void" ignores its operand.
+  if (getKind() == ValueKind::UnaryVoidInstKind)
     return SideEffect{}.setIdempotent();
-  }
 
-  switch (getKind()) {
-    case ValueKind::UnaryVoidInstKind: // void
-      return SideEffect{}.setIdempotent();
-
-    default:
-      break;
-  }
-
-  return SideEffect::createExecute();
+  const TypeContext &tc = getModule()->getTypeContext();
+  Type operandTy = getSingleOperand()->getType();
+  if (!tc.isPrimitive(operandTy))
+    return SideEffect::createExecute();
+  // A symbol can't be converted to a number.
+  if (tc.canBeSymbol(operandTy) && getKind() != ValueKind::UnaryBangInstKind)
+    return SideEffect{}.setThrow();
+  return SideEffect{}.setIdempotent();
 }
 
 static ValueKind parseOperator_impl(
@@ -114,6 +112,9 @@ SideEffect BinaryOperatorInst::getBinarySideEffect(
     Type leftTy,
     Type rightTy,
     ValueKind op) {
+  // A symbol can't be converted to a number or a string.
+  const bool canBeSymbol = tc.canBeSymbol(leftTy) || tc.canBeSymbol(rightTy);
+
   switch (op) {
     // The 'in' and 'instanceof' operators may execute arbitrary code, or throw
     // when given primitive types:
@@ -133,15 +134,22 @@ SideEffect BinaryOperatorInst::getBinarySideEffect(
 
     case ValueKind::BinaryEqualInstKind:
     case ValueKind::BinaryNotEqualInstKind:
-    case ValueKind::BinaryLessThanInstKind:
-    case ValueKind::BinaryLessThanOrEqualInstKind:
-    case ValueKind::BinaryGreaterThanInstKind:
-    case ValueKind::BinaryGreaterThanOrEqualInstKind:
       // This instruction does not read/write memory if the LHS and RHS types
       // are known to be primitive.
       if (tc.isPrimitive(leftTy) && tc.isPrimitive(rightTy))
         return SideEffect{}.setIdempotent();
       break;
+
+    case ValueKind::BinaryLessThanInstKind:
+    case ValueKind::BinaryLessThanOrEqualInstKind:
+    case ValueKind::BinaryGreaterThanInstKind:
+    case ValueKind::BinaryGreaterThanOrEqualInstKind:
+      // We can only reason about primitive types.
+      if (!tc.isPrimitive(leftTy) || !tc.isPrimitive(rightTy))
+        break;
+      if (canBeSymbol)
+        return SideEffect{}.setThrow();
+      return SideEffect{}.setIdempotent();
 
     case ValueKind::BinaryUnsignedRightShiftInstKind:
     case ValueKind::BinaryDivideInstKind:
@@ -155,15 +163,17 @@ SideEffect BinaryOperatorInst::getBinarySideEffect(
       // - BigInt doesn't have unsigned right shift.
       // - BigInt division by zero.
       // - BigInt as exponent can't be negative
-      if (tc.canBeBigInt(leftTy) || tc.canBeBigInt(rightTy))
+      if (canBeSymbol || tc.canBeBigInt(leftTy) || tc.canBeBigInt(rightTy))
         return SideEffect{}.setThrow();
-      // We have primitive operands that are not BigInt.
+      // We have primitive operands that are neither BigInt nor symbol.
       return SideEffect{}.setIdempotent();
 
     case ValueKind::BinaryAddInstKind:
       // We can only reason about primitive types.
       if (!tc.isPrimitive(leftTy) || !tc.isPrimitive(rightTy))
         break;
+      if (canBeSymbol)
+        return SideEffect{}.setThrow();
       // If one of the operands is a string, it is side effect free.
       if (leftTy.isStringType() || rightTy.isStringType())
         return SideEffect{}.setIdempotent();
@@ -183,9 +193,9 @@ SideEffect BinaryOperatorInst::getBinarySideEffect(
       if (leftTy.isBigIntType() && rightTy.isBigIntType())
         return SideEffect{}.setIdempotent();
       // However BigInt arithmetic operands don't mix with any other type.
-      if (tc.canBeBigInt(leftTy) || tc.canBeBigInt(rightTy))
+      if (canBeSymbol || tc.canBeBigInt(leftTy) || tc.canBeBigInt(rightTy))
         return SideEffect{}.setThrow();
-      // We have primitive operands that are not BigInt.
+      // We have primitive operands that are neither BigInt nor symbol.
       return SideEffect{}.setIdempotent();
 
     default:

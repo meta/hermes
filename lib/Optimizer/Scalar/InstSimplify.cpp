@@ -461,8 +461,9 @@ class InstSimplifyImpl {
     // undefined. However, if the operands are strings, the comparison is
     // performed before toNumeric(). So the only case that for NaN that remains
     // is "undefined".
-    bool identicalForRelational =
-        identicalForEquality && !typeCtx_.canBeUndefined(leftTy);
+    // toNumeric() throws if the operand is a symbol.
+    bool identicalForRelational = identicalForEquality &&
+        !typeCtx_.canBeUndefined(leftTy) && !typeCtx_.canBeSymbol(leftTy);
 
     switch (kind) {
       case ValueKind::BinaryEqualInstKind: // ==
