@@ -1282,6 +1282,84 @@ TEST_F(DebuggerAPITest, StepToDebuggerStatementWithoutFullDebugInfo) {
       pauses);
 }
 
+// A step over a recursive call ends after the call. The inner calls also run
+// the instruction there. They must pause at a debugger statement or a
+// breakpoint, but not because of the step.
+TEST_F(DebuggerAPITest, StepOverRecursiveCall) {
+  // The reasons for all pauses, the lines, and how many calls are active.
+  using Pauses = std::vector<std::tuple<PauseReason, uint32_t, uint32_t>>;
+  Pauses pauses;
+  std::deque<StepMode> steps;
+  CallbackEventObserver obs{[&](Debugger &debugger) {
+    const auto &state = debugger.getProgramState();
+    StackTrace stack = state.getStackTrace();
+    pauses.emplace_back(
+        state.getPauseReason(),
+        stack.callFrameForIndex(0).location.line,
+        stack.callFrameCount());
+    if (steps.empty())
+      return Command::continueExecution();
+    StepMode mode = steps.front();
+    steps.pop_front();
+    return Command::step(mode);
+  }};
+  Debugger &debugger = rt->getDebugger();
+  debugger.setEventObserver(&obs);
+
+  rt->debugJavaScript(
+      R"(function f(n) {
+  if (n === 2) debugger;
+  if (n)
+    f(n - 1);
+  debugger;
+}
+function g(n) {
+  if (n === 2) debugger;
+  if (n)
+    g(n - 1);
+  n + 1;
+})",
+      "f.js",
+      {});
+  // Step to the call, and then over it.
+  auto run = [&](const char *name) {
+    pauses.clear();
+    steps = {StepMode::Over, StepMode::Over, StepMode::Over};
+    rt->global().getPropertyAsFunction(*rt, name).call(*rt, 2);
+    return pauses;
+  };
+
+  EXPECT_EQ(
+      (Pauses{
+          {PauseReason::DebuggerStatement, 2, 1},
+          {PauseReason::StepFinish, 3, 1},
+          {PauseReason::StepFinish, 4, 1},
+          {PauseReason::DebuggerStatement, 5, 3},
+          {PauseReason::DebuggerStatement, 5, 2},
+          {PauseReason::DebuggerStatement, 5, 1}}),
+      run("f"));
+
+  EXPECT_EQ(
+      (Pauses{
+          {PauseReason::DebuggerStatement, 8, 1},
+          {PauseReason::StepFinish, 9, 1},
+          {PauseReason::StepFinish, 10, 1},
+          {PauseReason::StepFinish, 11, 1}}),
+      run("g"));
+
+  SourceLocation loc;
+  loc.fileName = "f.js";
+  loc.line = 11;
+  debugger.setBreakpointCondition(debugger.setBreakpoint(loc), "n === 1");
+  EXPECT_EQ(
+      (Pauses{
+          {PauseReason::DebuggerStatement, 8, 1},
+          {PauseReason::StepFinish, 9, 1},
+          {PauseReason::StepFinish, 10, 1},
+          {PauseReason::Breakpoint, 11, 2}}),
+      run("g"));
+}
+
 #if HERMESVM_JIT
 /// \return the JIT code that a call of the global function \p name of \p rt
 /// runs, or null.

@@ -195,17 +195,19 @@ ExecutionStatus Debugger::runDebugger(
 
     // First, check if we have to finish a step that's in progress.
     auto breakpointOpt = getBreakpointLocation(state.codeBlock, state.offset);
-    if (breakpointOpt.hasValue() &&
-        (breakpointOpt->hasStepBreakpoint() || breakpointOpt->onLoad)) {
+    // A Step breakpoint can be for one call of the function only. The others
+    // get here too, but must behave as if it was not there.
+    const bool isTempBreakpoint = breakpointOpt.hasValue() &&
+        (breakpointOpt->onLoad || breakpointOpt->callStackDepths.count(0) ||
+         breakpointOpt->callStackDepths.count(
+             runtime_.getCurrentFrameOffset()));
+    if (isTempBreakpoint) {
       // We've hit a Step, which must mean we were stepping, or
       // pause-on-load if it's the first instruction of the global function.
       if (breakpointOpt->onLoad) {
         pauseReason = PauseReason::ScriptLoaded;
         clearTempBreakpoints();
-      } else if (
-          breakpointOpt->callStackDepths.count(0) ||
-          breakpointOpt->callStackDepths.count(
-              runtime_.getCurrentFrameOffset())) {
+      } else {
         // This is in fact a temp breakpoint we want to stop on right now.
         assert(
             (curStepMode_ || asyncTriggerPauseReason_) && "no step to finish");
@@ -229,11 +231,13 @@ ExecutionStatus Debugger::runDebugger(
             curStepMode_ ? PauseReason::StepFinish : *asyncTriggerPauseReason_;
         curStepMode_ = llvh::None;
         asyncTriggerPauseReason_ = llvh::None;
-      } else {
-        // We don't want to stop on this Step breakpoint.
-        isDebugging_ = false;
-        return ExecutionStatus::RETURNED;
       }
+    } else if (
+        breakpointOpt.hasValue() && breakpointOpt->userBreakpointIDs.empty() &&
+        getRealOpCode(state.codeBlock, state.offset) != OpCode::Debugger) {
+      // We don't want to stop on this Step breakpoint.
+      isDebugging_ = false;
+      return ExecutionStatus::RETURNED;
     } else {
       auto checkBreakpointCondition =
           [&](const std::string &condition) -> bool {
@@ -263,10 +267,8 @@ ExecutionStatus Debugger::runDebugger(
       // Note: if we've stopped on both (breakpoint set on a debugger statement)
       // then we only report the breakpoint and move past it,
       // ignoring the debugger statement.
-      if (breakpointOpt.hasValue()) {
-        assert(
-            !breakpointOpt->userBreakpointIDs.empty() &&
-            "must be stopped on a user breakpoint");
+      if (breakpointOpt.hasValue() &&
+          !breakpointOpt->userBreakpointIDs.empty()) {
         // Evaluate conditions in creation order, short-circuiting on first
         // true.
         bool shouldPause = false;
