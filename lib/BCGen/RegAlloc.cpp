@@ -837,6 +837,9 @@ void RegisterAllocator::calculateLiveIntervals(ArrayRef<BasicBlock *> order) {
     instructionInterval_[i] = Interval(i + 1, i + 1);
   }
 
+  // The values that enter and leave a basic block.
+  BitVector liveThrough;
+
   // For each basic block in the liveness map:
   for (BasicBlock *BB : order) {
     BlockLifetimeInfo &liveness = blockLiveness_[BB];
@@ -845,14 +848,12 @@ void RegisterAllocator::calculateLiveIntervals(ArrayRef<BasicBlock *> order) {
     auto endOffset = getInstructionNumber(BB->getTerminator());
 
     // Register fly-through basic blocks (basic blocks where the value enters)
-    // and leavs without doing anything to any of the operands.
-    for (int i = 0, e = liveness.liveOut_.size(); i < e; i++) {
-      bool leavs = liveness.liveOut_.test(i);
-      bool enters = liveness.liveIn_.test(i);
-      if (leavs && enters) {
-        instructionInterval_[i].add(Segment(startOffset, endOffset + 1));
-      }
-    }
+    // and leaves without doing anything to any of the operands. There are few
+    // of these values, so don't look at each instruction of the function here.
+    liveThrough = liveness.liveOut_;
+    liveThrough &= liveness.liveIn_;
+    for (unsigned i : liveThrough.set_bits())
+      instructionInterval_[i].add(Segment(startOffset, endOffset + 1));
 
     // For each instruction in the block:
     for (auto &it : *BB) {

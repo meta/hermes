@@ -41,6 +41,16 @@ bool Interval::intersects(const Interval &other) const {
 }
 
 void Interval::add(Segment other) {
+  // The segments usually arrive in increasing order. Then it is enough to look
+  // at the last one, and a search in a long list is slow.
+  if (segments_.empty() || segments_.back().end_ < other.start_) {
+    segments_.push_back(other);
+    return;
+  }
+  if (segments_.back().start_ <= other.start_) {
+    segments_.back().merge(other);
+    return;
+  }
   // Find the segments that intersect or touch `other`: [first, last).
   Segment *first =
       const_cast<Segment *>(firstEndingAt(segments_, other.start_));

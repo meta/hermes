@@ -92,7 +92,8 @@ class Interval {
   void add(const Interval &other);
 
   /// Join the range of the other segment into the current interval. Takes
-  /// O(n) time for n segments, or O(log n) if \p other is at the end.
+  /// O(n) time for n segments, or O(1) if \p other does not start before the
+  /// last one.
   void add(Segment other);
 
   /// \returns the size represented by the interval.

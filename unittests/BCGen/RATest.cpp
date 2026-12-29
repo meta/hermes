@@ -52,6 +52,21 @@ TEST(RegisterAllocatorTest, IntervalAddSegmentTest) {
   // Joins everything that it covers or touches.
   ivl.add(Segment(4, 20));
   EXPECT_EQ((Segments{{0, 22}}), segmentsOf(ivl));
+
+  // Only the last segment matters for one that does not start before it: a gap,
+  // the same start, touching, inside, and overlapping.
+  ivl.add(Segment(30, 32));
+  EXPECT_EQ((Segments{{0, 22}, {30, 32}}), segmentsOf(ivl));
+  ivl.add(Segment(30, 33));
+  ivl.add(Segment(33, 36));
+  ivl.add(Segment(31, 32));
+  ivl.add(Segment(35, 40));
+  EXPECT_EQ((Segments{{0, 22}, {30, 40}}), segmentsOf(ivl));
+
+  // One that starts before the last segment can join more, also if it ends
+  // after it.
+  ivl.add(Segment(20, 50));
+  EXPECT_EQ((Segments{{0, 50}}), segmentsOf(ivl));
 }
 
 TEST(RegisterAllocatorTest, IntervalAddIntervalTest) {
