@@ -48,3 +48,5 @@ Found while fixing dz `01a291ec-85e7`.
 ## Log
 
 - 2026-12-26T00:12:11.871Z  Tzvetan Mikov <tmikov@gmail.com>  created
+- 2026-12-29T11:12:44.596Z  Tzvetan Mikov <tmikov@gmail.com>  comment
+    Looked at on 2026-12-28, not fixed, because it is a decision about the language: keep the earlier value, store the default of the type, or report an error. The last two also need initializer functions in classes that have none today.
