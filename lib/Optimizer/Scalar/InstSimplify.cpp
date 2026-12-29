@@ -61,6 +61,7 @@ class InstSimplifyImpl {
         /// instructions to pick up the new instruction and potentially optimize
         /// it further.
         builder_.setInsertionPointAfter(II);
+        builder_.setLocation(II->getLocation());
 
         auto optNewVal = simplifyInstruction(II);
 
@@ -92,6 +93,11 @@ class InstSimplifyImpl {
           NumSimp++;
         }
         destroyer.add(II);
+        // II was the only user of these. DCE would keep them, because they can
+        // throw. Users must be destroyed first.
+        for (Instruction *merged : mergedInstructions_)
+          destroyer.add(merged);
+        mergedInstructions_.clear();
       }
     }
 
@@ -1023,7 +1029,13 @@ class InstSimplifyImpl {
   OptValue<Value *> simplifyStringConcat(StringConcatInst *inst) {
     // We can simplify the concatenation if:
     // * There are consecutive LiteralString operands.
-    // * There are StringConat operands unused outside of this instruction.
+    // * There are StringConat operands unused outside of this instruction, in
+    //   the same try. If a string gets too large, the exception then happens
+    //   here instead of at the operand, or not at all if this instruction is
+    //   not reached. So what is executed between them has already happened, but
+    //   the exception still reaches the right catch handler. This is on
+    //   purpose: not merging across calls would make expressions like
+    //   `a + f() + b + g()` much slower.
 
     // Eagerly try to simplify, and keep track of whether we changed anything in
     // the 'changed' flag.
@@ -1052,10 +1064,12 @@ class InstSimplifyImpl {
       // Check for StringConcat that can be flattened because it has one user.
       if (auto *concatOperand =
               llvh::dyn_cast<StringConcatInst>(inst->getOperand(i));
-          concatOperand && concatOperand->hasOneUser()) {
+          concatOperand && concatOperand->hasOneUser() &&
+          inSameTry(concatOperand->getParent(), inst->getParent())) {
         for (unsigned j = 0, f = concatOperand->getNumOperands(); j < f; ++j) {
           newOperands.push_back(concatOperand->getOperand(j));
         }
+        mergedInstructions_.push_back(concatOperand);
         ++i;
         changed = true;
         continue;
@@ -1247,6 +1261,18 @@ class InstSimplifyImpl {
   }
 
  private:
+  /// \return true if an exception in \p BB1 and one in \p BB2 reach the same
+  /// catch handler, or none in this function.
+  bool inSameTry(BasicBlock *BB1, BasicBlock *BB2) {
+    if (BB1 == BB2)
+      return true;
+    if (!enclosingTrys_) {
+      enclosingTrys_ = findEnclosingTrysPerBlock(F_).getValueOr(
+          llvh::DenseMap<BasicBlock *, TryStartInst *>{});
+    }
+    return enclosingTrys_->lookup(BB1) == enclosingTrys_->lookup(BB2);
+  }
+
   /// \return true if the value is known to not be NaN. Note that it may still
   ///    be convertible to NaN.
   bool notNaN(Value *value) {
@@ -1272,6 +1298,13 @@ class InstSimplifyImpl {
 
   /// IR type context for the module being optimized.
   TypeContext &typeCtx_;
+
+  /// Instructions that were merged into the replacement of the instruction that
+  /// is being simplified, which was their only user.
+  llvh::SmallVector<Instruction *, 4> mergedInstructions_{};
+
+  /// The innermost try enclosing every basic block. Computed when first needed.
+  llvh::Optional<llvh::DenseMap<BasicBlock *, TryStartInst *>> enclosingTrys_;
 };
 
 } // namespace

@@ -102,7 +102,7 @@ print(product(6), product(1), sumTo(5), sumTo(0));
 // CHECK-NEXT:    Ret               r1
 
 // CHECK:Function<sumTo>(2 params, 5 registers, 3 numbers, 1 non-pointers):
-// CHECK-NEXT:Offset in debug table: source 0x003b
+// CHECK-NEXT:Offset in debug table: source 0x003e
 // CHECK-NEXT:    LoadParam         r4, 1
 // CHECK-NEXT:    LoadConstZero     r1
 // CHECK-NEXT:    Less              r3, r1, r4
@@ -141,7 +141,8 @@ print(product(6), product(1), sumTo(5), sumTo(0));
 // CHECK-NEXT:  0x0030  function idx 1, starts at line 17 col 1
 // CHECK-NEXT:    bc 3: line 19 col 10
 // CHECK-NEXT:    bc 13: line 19 col 21
-// CHECK-NEXT:  0x003b  function idx 2, starts at line 23 col 1
+// CHECK-NEXT:    bc 17: line 19 col 10
+// CHECK-NEXT:  0x003e  function idx 2, starts at line 23 col 1
 // CHECK-NEXT:    bc 5: line 25 col 19
 // CHECK-NEXT:    bc 25: line 25 col 3
-// CHECK-NEXT:  0x0046  end of debug source table
+// CHECK-NEXT:  0x0049  end of debug source table

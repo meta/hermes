@@ -82,7 +82,8 @@ class SideEffect {
   /// affect the state of the world or the result of the instruction. For
   /// example, two identical instructions that have \p Idempotent set may be
   /// merged if they are only separated by instructions that have no side
-  /// effects.
+  /// effects. If \c Throw is also set, whether the instruction throws depends
+  /// only on its operands.
   /// \c Unhoistable implies that an instruction must not be hoisted out of its
   /// basic block (e.g. by CodeMotion) because it relies on preconditions which
   /// aren't fully expressed only by its operands.
@@ -149,8 +150,14 @@ class SideEffect {
   /// AllocObject, CreateFunction) since they produce a different reference each
   /// time.
   bool isPure() const {
-    return !hasSideEffect() && !getReadStack() && !getReadHeap() &&
-        !getReadFrame() && getIdempotent();
+    return !getThrow() && isPureExceptThrow();
+  }
+
+  /// Determine if the instruction is pure, except that it may throw. Whether it
+  /// throws depends only on its operands.
+  bool isPureExceptThrow() const {
+    return !getWriteStack() && !getWriteHeap() && !getWriteFrame() &&
+        !getReadStack() && !getReadHeap() && !getReadFrame() && getIdempotent();
   }
 
   /// Helper functions to expose the SideEffectKind interface.

@@ -1228,7 +1228,7 @@ Description | Concatenate `N` strings and return the resultant string.
 Example | StringConcat (:string), %op1 (:string), ..., %opN (:string)
 Arguments | %op1 to %opN are the input values which must be strings.
 Semantics | Perform the specified concatenation on strings.
-Effects | None
+Effects | May throw a RangeError if the result is too long. Has no other side effects.
 
 ### HBCStringConcat
 
@@ -1238,7 +1238,7 @@ Description | Concatenate 2 strings and return the resultant string.
 Example | StringConcat (:string), %left (:string), %right (:string)
 Arguments | %left and %right are the input values which must be strings.
 Semantics | Perform the specified concatenation on strings.
-Effects | None
+Effects | May throw a RangeError if the result is too long. Has no other side effects.
 
 ### UnionNarrowTrusted
 

@@ -105,8 +105,9 @@ function test_unary(x) {
 // CHECK-NEXT:  %4 = UnaryBangInst (:boolean) %0: any
 // CHECK-NEXT:  %5 = CallInst (:any) %1: any, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, %4: boolean
 // CHECK-NEXT:  %6 = AsNumericInst (:number|bigint) %0: any
-// CHECK-NEXT:  %7 = CallInst (:any) %1: any, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, %6: number|bigint
-// CHECK-NEXT:  %8 = TypeOfInst (:string) %0: any
-// CHECK-NEXT:  %9 = CallInst (:any) %1: any, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, %8: string
+// CHECK-NEXT:  %7 = UnaryIncInst (:number|bigint) %6: number|bigint
+// CHECK-NEXT:  %8 = CallInst (:any) %1: any, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, %6: number|bigint
+// CHECK-NEXT:  %9 = TypeOfInst (:string) %0: any
+// CHECK-NEXT:  %10 = CallInst (:any) %1: any, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, %9: string
 // CHECK-NEXT:        ReturnInst undefined: undefined
 // CHECK-NEXT:function_end

@@ -55,6 +55,7 @@ class DoLower {
     bool changed = false;
     for (auto &BB : *F_) {
       for (auto &I : BB) {
+        builder_.setLocation(I.getLocation());
         if (Value *replaceVal = peep(&I)) {
           if (replaceVal != &I)
             I.replaceAllUsesWith(replaceVal);

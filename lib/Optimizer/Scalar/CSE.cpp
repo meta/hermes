@@ -59,9 +59,11 @@ struct CSEValue {
       assert(Inst->getKind() == ValueKind::CallInstKind);
       return true;
     }
-    // Check that the instruction can be freely reordered and deduplicated, and
-    // that it is not a terminator.
-    return !llvh::isa<TerminatorInst>(Inst) && Inst->getSideEffect().isPure() &&
+    // Check that the instruction can be deduplicated, and that it is not a
+    // terminator. It may throw: if an identical instruction dominates it, that
+    // one did not throw, so this one doesn't either.
+    return !llvh::isa<TerminatorInst>(Inst) &&
+        Inst->getSideEffect().isPureExceptThrow() &&
         !Inst->getSideEffect().getFirstInBlock();
   }
 };

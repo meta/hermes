@@ -6214,7 +6214,8 @@ class StringConcatInst : public Instruction {
   }
 
   SideEffect getSideEffectImpl() const {
-    return {};
+    // The result can exceed the maximum length of a string.
+    return SideEffect{}.setThrow();
   }
 
   static bool classof(const Value *V) {
@@ -6261,7 +6262,8 @@ class HBCStringConcatInst : public Instruction {
   }
 
   SideEffect getSideEffectImpl() const {
-    return {};
+    // The result can exceed the maximum length of a string.
+    return SideEffect{}.setThrow();
   }
 
   static bool classof(const Value *V) {

@@ -184,6 +184,7 @@ function test_could_be_int(func) {
 // CHKBC-NEXT:    Ret               r0
 
 // CHKBC:Function<test_int_int>(3 params, 4 registers, 2 numbers, 1 non-pointers):
+// CHKBC-NEXT:Offset in debug table: source 0x001d
 // CHKBC-NEXT:    LoadParam         r3, 1
 // CHKBC-NEXT:    ToInt32           r1, r3
 // CHKBC-NEXT:    LoadParam         r3, 2
@@ -195,6 +196,7 @@ function test_could_be_int(func) {
 // CHKBC-NEXT:    Ret               r1
 
 // CHKBC:Function<test_int_uint>(3 params, 4 registers, 2 numbers, 1 non-pointers):
+// CHKBC-NEXT:Offset in debug table: source 0x0028
 // CHKBC-NEXT:    LoadParam         r3, 1
 // CHKBC-NEXT:    ToInt32           r1, r3
 // CHKBC-NEXT:    LoadParam         r3, 2
@@ -206,6 +208,7 @@ function test_could_be_int(func) {
 // CHKBC-NEXT:    Ret               r1
 
 // CHKBC:Function<test_uint_uint>(3 params, 4 registers, 2 numbers, 1 non-pointers):
+// CHKBC-NEXT:Offset in debug table: source 0x0033
 // CHKBC-NEXT:    LoadParam         r3, 1
 // CHKBC-NEXT:    ToUint32          r1, r3
 // CHKBC-NEXT:    LoadParam         r3, 2
@@ -217,7 +220,7 @@ function test_could_be_int(func) {
 // CHKBC-NEXT:    Ret               r1
 
 // CHKBC:Function<test_could_be_int>(2 params, 14 registers, 2 numbers, 2 non-pointers):
-// CHKBC-NEXT:Offset in debug table: source 0x001d
+// CHKBC-NEXT:Offset in debug table: source 0x003e
 // CHKBC-NEXT:    LoadParam         r4, 1
 // CHKBC-NEXT:    LoadConstUndefined r3
 // CHKBC-NEXT:    Call1             r5, r4, r3
@@ -250,8 +253,19 @@ function test_could_be_int(func) {
 // CHKBC-NEXT:    bc 40: line 12 col 1
 // CHKBC-NEXT:    bc 51: line 12 col 1
 // CHKBC-NEXT:    bc 62: line 12 col 1
-// CHKBC-NEXT:  0x001d  function idx 4, starts at line 45 col 1
+// CHKBC-NEXT:  0x001d  function idx 1, starts at line 12 col 1
+// CHKBC-NEXT:    bc 3: line 13 col 7
+// CHKBC-NEXT:    bc 9: line 14 col 7
+// CHKBC-NEXT:  0x0028  function idx 2, starts at line 23 col 1
+// CHKBC-NEXT:    bc 3: line 24 col 7
+// CHKBC-NEXT:    bc 9: line 25 col 7
+// CHKBC-NEXT:  0x0033  function idx 3, starts at line 34 col 1
+// CHKBC-NEXT:    bc 3: line 35 col 7
+// CHKBC-NEXT:    bc 9: line 36 col 7
+// CHKBC-NEXT:  0x003e  function idx 4, starts at line 45 col 1
 // CHKBC-NEXT:    bc 5: line 46 col 15
 // CHKBC-NEXT:    bc 12: line 46 col 11
 // CHKBC-NEXT:    bc 16: line 47 col 15
-// CHKBC-NEXT:  0x002d  end of debug source table
+// CHKBC-NEXT:    bc 25: line 47 col 21
+// CHKBC-NEXT:    bc 28: line 48 col 11
+// CHKBC-NEXT:  0x0052  end of debug source table

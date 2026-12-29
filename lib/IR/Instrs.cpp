@@ -82,9 +82,15 @@ SideEffect UnaryOperatorInst::getSideEffectImpl() const {
   Type operandTy = getSingleOperand()->getType();
   if (!tc.isPrimitive(operandTy))
     return SideEffect::createExecute();
+  // "!" does not convert its operand.
+  if (getKind() == ValueKind::UnaryBangInstKind)
+    return SideEffect{}.setIdempotent();
   // A symbol can't be converted to a number.
-  if (tc.canBeSymbol(operandTy) && getKind() != ValueKind::UnaryBangInstKind)
-    return SideEffect{}.setThrow();
+  if (tc.canBeSymbol(operandTy))
+    return SideEffect{}.setThrow().setIdempotent();
+  // The result can exceed the maximum size of a BigInt, except for "~".
+  if (tc.canBeBigInt(operandTy) && getKind() != ValueKind::UnaryTildeInstKind)
+    return SideEffect{}.setThrow().setIdempotent();
   return SideEffect{}.setIdempotent();
 }
 
@@ -114,6 +120,14 @@ SideEffect BinaryOperatorInst::getBinarySideEffect(
     ValueKind op) {
   // A symbol can't be converted to a number or a string.
   const bool canBeSymbol = tc.canBeSymbol(leftTy) || tc.canBeSymbol(rightTy);
+  // An operation on a BigInt throws if the other operand is not a BigInt, and
+  // if the result gets too large.
+  const bool canBeBigInt = tc.canBeBigInt(leftTy) || tc.canBeBigInt(rightTy);
+  // Comparing a string with a BigInt converts the string, which throws if the
+  // resulting BigInt is too large.
+  const bool convertsToBigInt =
+      (tc.canBeString(leftTy) && tc.canBeBigInt(rightTy)) ||
+      (tc.canBeBigInt(leftTy) && tc.canBeString(rightTy));
 
   switch (op) {
     // The 'in' and 'instanceof' operators may execute arbitrary code, or throw
@@ -134,11 +148,12 @@ SideEffect BinaryOperatorInst::getBinarySideEffect(
 
     case ValueKind::BinaryEqualInstKind:
     case ValueKind::BinaryNotEqualInstKind:
-      // This instruction does not read/write memory if the LHS and RHS types
-      // are known to be primitive.
-      if (tc.isPrimitive(leftTy) && tc.isPrimitive(rightTy))
-        return SideEffect{}.setIdempotent();
-      break;
+      // We can only reason about primitive types.
+      if (!tc.isPrimitive(leftTy) || !tc.isPrimitive(rightTy))
+        break;
+      if (convertsToBigInt)
+        return SideEffect{}.setThrow().setIdempotent();
+      return SideEffect{}.setIdempotent();
 
     case ValueKind::BinaryLessThanInstKind:
     case ValueKind::BinaryLessThanOrEqualInstKind:
@@ -147,8 +162,8 @@ SideEffect BinaryOperatorInst::getBinarySideEffect(
       // We can only reason about primitive types.
       if (!tc.isPrimitive(leftTy) || !tc.isPrimitive(rightTy))
         break;
-      if (canBeSymbol)
-        return SideEffect{}.setThrow();
+      if (canBeSymbol || convertsToBigInt)
+        return SideEffect{}.setThrow().setIdempotent();
       return SideEffect{}.setIdempotent();
 
     case ValueKind::BinaryUnsignedRightShiftInstKind:
@@ -163,8 +178,8 @@ SideEffect BinaryOperatorInst::getBinarySideEffect(
       // - BigInt doesn't have unsigned right shift.
       // - BigInt division by zero.
       // - BigInt as exponent can't be negative
-      if (canBeSymbol || tc.canBeBigInt(leftTy) || tc.canBeBigInt(rightTy))
-        return SideEffect{}.setThrow();
+      if (canBeSymbol || canBeBigInt)
+        return SideEffect{}.setThrow().setIdempotent();
       // We have primitive operands that are neither BigInt nor symbol.
       return SideEffect{}.setIdempotent();
 
@@ -172,29 +187,35 @@ SideEffect BinaryOperatorInst::getBinarySideEffect(
       // We can only reason about primitive types.
       if (!tc.isPrimitive(leftTy) || !tc.isPrimitive(rightTy))
         break;
-      if (canBeSymbol)
-        return SideEffect{}.setThrow();
-      // If one of the operands is a string, it is side effect free.
-      if (leftTy.isStringType() || rightTy.isStringType())
-        return SideEffect{}.setIdempotent();
+      // If one of the operands is a string, the result is one, and it can
+      // exceed the maximum length.
+      if (tc.canBeString(leftTy) || tc.canBeString(rightTy))
+        return SideEffect{}.setThrow().setIdempotent();
       [[fallthrough]];
 
     case ValueKind::BinaryLeftShiftInstKind:
     case ValueKind::BinaryRightShiftInstKind:
     case ValueKind::BinarySubtractInstKind:
     case ValueKind::BinaryMultiplyInstKind:
+      // We can only reason about primitive types.
+      if (!tc.isPrimitive(leftTy) || !tc.isPrimitive(rightTy))
+        break;
+      if (canBeSymbol || canBeBigInt)
+        return SideEffect{}.setThrow().setIdempotent();
+      // We have primitive operands that are neither BigInt nor symbol.
+      return SideEffect{}.setIdempotent();
+
     case ValueKind::BinaryOrInstKind:
     case ValueKind::BinaryXorInstKind:
     case ValueKind::BinaryAndInstKind:
       // We can only reason about primitive types.
       if (!tc.isPrimitive(leftTy) || !tc.isPrimitive(rightTy))
         break;
-      // If both operands are BigInt, it is side effect free.
+      // The result never needs more digits than the larger BigInt.
       if (leftTy.isBigIntType() && rightTy.isBigIntType())
         return SideEffect{}.setIdempotent();
-      // However BigInt arithmetic operands don't mix with any other type.
-      if (canBeSymbol || tc.canBeBigInt(leftTy) || tc.canBeBigInt(rightTy))
-        return SideEffect{}.setThrow();
+      if (canBeSymbol || canBeBigInt)
+        return SideEffect{}.setThrow().setIdempotent();
       // We have primitive operands that are neither BigInt nor symbol.
       return SideEffect{}.setIdempotent();
 
