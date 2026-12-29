@@ -3018,11 +3018,31 @@ void generateFunction(
        << " = _sh_ljs_native_pointer(&locals.head);\n";
   }
 
-  // The most recent index into the source location table that was used by a
-  // throwing instruction.
-  SHSrcLocationTable::IdxTy prevSrcLocationIdx =
-      SHSrcLocationTable::kInvalidLocIdx;
+  // The index into the source location table that is stored in the frame at the
+  // end of every basic block emitted so far, or None if it is not known.
+  llvh::DenseMap<BasicBlock *, llvh::Optional<SHSrcLocationTable::IdxTy>>
+      endSrcLocationIdx;
   for (auto &B : order) {
+    // The index into the source location table that is stored in the frame. At
+    // the start of a block it is known only if all predecessors agree. A catch
+    // handler can be reached from any instruction in the try.
+    llvh::Optional<SHSrcLocationTable::IdxTy> prevSrcLocationIdx;
+    if (B == &F.front()) {
+      prevSrcLocationIdx = SHSrcLocationTable::kInvalidLocIdx;
+    } else if (!llvh::isa<CatchInst>(&B->front())) {
+      bool first = true;
+      for (BasicBlock *pred : predecessors(B)) {
+        // A predecessor that was not emitted yet is a back edge.
+        auto predIdx = endSrcLocationIdx.lookup(pred);
+        if (!first && predIdx != prevSrcLocationIdx)
+          predIdx = llvh::None;
+        prevSrcLocationIdx = predIdx;
+        first = false;
+        if (!prevSrcLocationIdx)
+          break;
+      }
+    }
+
     // Line directives of the BB label will match those of the first
     // instruction in this basic block.
     OS.setDirectiveInfo(B->front().getLocation(), srcMgr);
@@ -3084,6 +3104,7 @@ void generateFunction(
       }
       instrGen.generate(I);
     }
+    endSrcLocationIdx[B] = prevSrcLocationIdx;
   }
 
   if (!tryIDs.empty()) {
