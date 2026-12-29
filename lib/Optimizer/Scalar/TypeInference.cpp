@@ -800,6 +800,8 @@ class TypeInferenceImpl {
     // The closure's type is its code's closure type (the class constructor
     // type, the signature, or untypedFunction if untyped), so it survives
     // inference instead of being reset to the generic object inherent.
+    // It must not depend on a type inferred for the code, e.g. its return type:
+    // the code can be in another group (see partitionFunctionsAndVars).
     return inst->getFunctionCode()->getFunctionType();
   }
   Type inferCreateGeneratorInst(CreateGeneratorInst *inst) {
@@ -1381,10 +1383,11 @@ bool TypeInferenceImpl::runOnFunctionsAndVars(
 
   impossible_.clear();
 
-  // Post-order traversal of blocks for each function.
-  // Reverse when iterating, so that we visit the blocks in reverse post-order.
-  // Precomputed to avoid recomputing it in the inner loop.
-  llvh::DenseMap<Function *, std::vector<BasicBlock *>> funcPostOrders{};
+  // Post-order traversal of blocks for each function, in the order of
+  // functions. Reverse when iterating, so that we visit the blocks in reverse
+  // post-order. Precomputed to avoid recomputing it in the inner loop.
+  std::vector<std::vector<BasicBlock *>> postOrders{};
+  postOrders.reserve(functions.size());
 
   // Begin by clearing the existing types and storing pre-pass types.
   // This prevents us from relying on the previous inference pass's type info,
@@ -1392,7 +1395,7 @@ bool TypeInferenceImpl::runOnFunctionsAndVars(
   // Also precompute the post-order traversal for each function.
   for (Function *F : functions) {
     clearTypesInFunction(F);
-    funcPostOrders.try_emplace(F, postOrderAnalysis(F));
+    postOrders.push_back(postOrderAnalysis(F));
   }
 
   for (Variable *V : vars) {
@@ -1426,8 +1429,7 @@ bool TypeInferenceImpl::runOnFunctionsAndVars(
 
     // Infer types of instructions.
     bool inferredInst = false;
-    for (Function *F : functions) {
-      llvh::ArrayRef<BasicBlock *> postOrder = funcPostOrders[F];
+    for (const std::vector<BasicBlock *> &postOrder : postOrders) {
       for (auto *bbit : llvh::reverse(postOrder)) {
         for (auto &it : *bbit) {
           Instruction *I = &it;
@@ -1503,9 +1505,11 @@ bool TypeInferenceImpl::runOnFunctionsAndVars(
 /// together by type inference.
 using Partition = std::pair<std::vector<Function *>, std::vector<Variable *>>;
 
-/// Partition the functions in \p M into groups such that each group contains
-/// all functions and variables that have usages within the same group, and no
-/// usages outside the group.
+/// Partition the functions and variables in \p M into groups such that no type
+/// information flows between groups. A function or variable is in the same
+/// group as every function that uses it. The only exception is a function that
+/// does nothing else with it than create a closure of it, which does not carry
+/// types. Variables without users are in no group.
 static std::vector<Partition> partitionFunctionsAndVars(Module *M) {
   // EquivalenceClasses basically implements union-find (disjoint-set).
   // This is convenient for finding all the functions use each other, as well as
@@ -1519,9 +1523,14 @@ static std::vector<Partition> partitionFunctionsAndVars(Module *M) {
     // NOTE: unionSets automatically inserts both arguments if they don't exist
     // before unioning.
 
-    // Include any users of the function, to account for known callsites
-    // as well as closure creation.
+    // Include any users of the function, to account for known callsites.
+    // Skip closure creation: the type of the closure depends only on the
+    // declaration of F, not on anything inferred here. Bundles create every
+    // module in the global function, so including it would put the whole
+    // bundle in one group and iterate all of it until convergence.
     for (const Instruction *user : F.getUsers()) {
+      if (llvh::isa<BaseCreateCallableInst>(user))
+        continue;
       groups.unionSets(&F, user->getFunction());
     }
   }
