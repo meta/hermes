@@ -26,7 +26,17 @@ bool hermes::runCustomOptimizationPasses(
   PassManager PM("Custom Opts");
 
   // Add the optimization passes.
-  for (auto P : Opts) {
+  bool generatorsLowered = false;
+  for (const std::string &P : Opts) {
+    if (P == "lowergeneratorfunction") {
+      generatorsLowered = true;
+    } else if (
+        !generatorsLowered && P != "simplestackpromotion" &&
+        P != "simplemem2reg") {
+      // The other passes do not know what happens when a generator yields.
+      PM.addLowerGeneratorFunction();
+      generatorsLowered = true;
+    }
     if (!PM.addPassForName(P)) {
       return false;
     }

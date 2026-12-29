@@ -16,7 +16,10 @@
 namespace hermes {
 class Module;
 
-/// Run a custom set of optimizations.
+/// Run the optimization passes named in \p Opts, in this order. Generators are
+/// lowered before the first pass that is not known to support them, even if
+/// \p Opts lists LowerGeneratorFunction later or not at all.
+/// \return false if a name is unknown, without running anything.
 bool runCustomOptimizationPasses(
     Module &M,
     const std::vector<std::string> &Opts);
