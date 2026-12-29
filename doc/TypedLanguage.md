@@ -17,6 +17,79 @@ The TypeScript type syntax is partially supported (use `-parse-ts` to convert TS
 * `number` (`1`, `3.5`, `Infinity`, `NaN`)
 * `bigint` (`1n`)
 
+### Integer Types
+
+* `i32`: the integers from -2^31 to 2^31 - 1
+* `u32`: the integers from 0 to 2^32 - 1
+
+They are subtypes of `number`, so an integer can be used wherever a `number` is expected. Neither is a subtype of the other. The compiler keeps variables of these types as 32-bit integers. Parameters, results, fields and array elements still hold ordinary numbers, because untyped code can see them.
+
+In native code, loops that count, hash or manipulate bits become many times faster. Code that only loads numbers from fields or arrays, adds a few of them and stores the result does not get faster, and can get slower. Neither does bytecode, which has no integer instructions.
+
+```
+function hash(s: string): u32 {
+  let h: i32 = -2128831035;
+  for (let i: i32 = 0; i < s.length; ++i)
+    h = Math.imul(h ^ s.charCodeAt(i), 16777619);
+  return h >>> 0;
+}
+```
+
+They are not part of Flow. For Flow, declare them as `type i32 = number; type u32 = number;`. The compiler then treats them as `number` too, so leave that out of the compiled program. The program does the same either way, except for `-0` and on overflow.
+
+#### Getting an Integer
+
+* An integer literal in the range can be used directly: `let i: i32 = 5`. In `let x = 5`, `x` is a `number`.
+* A bit operation can be used directly if its result always fits. `a >>> b` is a `u32`, and also an `i32` if `b` is a literal from 1 to 31. `a & b` fits both types if one operand is a literal from 0 to 2^31 - 1. All others are an `i32`.
+* A cast from `any` to a literal type does not check the value. If a variable of such a type decides that a result is an `i32` or `u32`, it is checked: with `const one: 1 = x`, `i + one` throws a `TypeError` if `one` is 1.5.
+* Any other `number` needs a cast, `(x: i32)`, which throws a `TypeError` if the value is not an integer in the range. So does a cast between `i32` and `u32`. `i >>> 0` and `u | 0` convert between them without a check.
+* `any`, and a nullable type like `?i32`, are cast implicitly, as for other types.
+
+```
+const middle: i32 = (low + high) >>> 1;
+let u: u32 = (n: u32);    // checked
+u &= 255;
+u |= 1;                   // error: the result is an i32
+```
+
+#### Operators
+
+| Expression | Type |
+|---|---|
+| `a + b`, `a - b`, `a * b` with two `i32`, or an `i32` and a literal in its range | `i32`, and the same for `u32` |
+| `++`, `--` | the type of the variable |
+| `-i` | `i32` |
+| `u % d` with a nonzero literal `d` in the range of `u32` | `u32` |
+| a bit operation with an `i32` or `u32` | the one that fits. If both do, that of the operand: `i >>> 1` is an `i32`, `u & 255` a `u32` |
+| everything else, such as `i / 2`, `i + u`, `-u` and `i + 0.5` | `number` |
+
+The comparison of an `i32` with a `u32` compares their values, so `-1 < u` is always true.
+
+There is no `-0` among the integers: `0 * -5` and `(-0: i32)` are 0.
+
+#### Overflow
+
+If the result of `+`, `-`, `*`, `++`, `--` or unary `-` with an integer type is not in its range, the program is wrong:
+
+* without optimization (`-O0`, `-Og`) it throws a `TypeError`. The variable that was to be assigned keeps its value;
+* with optimization the result wraps around.
+
+`-Xcheck-integer-overflow` and `-Xcheck-integer-overflow=0` select one of these at every level.
+
+For arithmetic that should wrap, use a bit operation, as in JS. `+`, `-`, `*` and unary `-` that are directly an operand of one are never checked, and give what they give in JS. `i32` and `u32` can be mixed there:
+
+```
+h = (h * 31 + c) | 0;     // wraps, in every mode
+u = (u + i) >>> 0;        // moves u by a signed distance
+h = (f(h + 1)) | 0;       // h + 1 is an argument, so it is checked
+```
+
+`(a * b) | 0` rounds large products like in JS. Use `Math.imul(a, b)` for the low 32 bits of the exact one.
+
+#### Integers in Unions
+
+`?i32` and `u32 | string` are fine. A union cannot contain an integer type and another number type: `i32 | u32`, `i32 | number` and `u32 | -1` are errors. Where the compiler computes such a union, as for `c ? i : u`, the result is `number`.
+
 ### Native Types
 
 * `c_ptr` (raw C pointer)
@@ -287,6 +360,7 @@ A variable or field that has no value yet has the default value of its type:
 | Type | Default |
 |------|---------|
 | `number`, `bigint` | `0`, `0n` |
+| `i32`, `u32` | `0` |
 | `string` | `""` |
 | `boolean` | `false` |
 | `c_ptr` | the null pointer |
@@ -481,7 +555,7 @@ Restrictions:
 
 ### Comparisons
 
-Strict equality (`===` and `!==`) is type-checked. An expression `a === b` (or `a !== b`) is legal only when one operand's type flows into the other's without a checked cast.
+Strict equality (`===` and `!==`) is type-checked. An expression `a === b` (or `a !== b`) is legal only when one operand's type flows into the other's without a checked cast, or for an `i32` and a `u32`.
 
 Loose equality (`==` and `!=`) is generally disallowed. To compare two values of the same type, use `===` / `!==`. It exists for the `x == null` / `x == undefined` idiom used to test nullability. Specifically, `a == b` is allowed only when either operand has type `any`, or one operand has type `null` or `void` and `null` or `void` flows into the other type.
 
