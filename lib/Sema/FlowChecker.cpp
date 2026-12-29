@@ -2635,14 +2635,30 @@ class FlowChecker::AnnotateScopeDecls {
       ESTree::PatternNode *pattern,
       Type *patternType) {
     llvh::SmallVector<DestructuringDefault, 2> defaults{};
+    bool hasGlobals = false;
     outer.resolveDestructuringTypes(
         pattern,
         patternType,
-        [this, declarator](
+        [this, declarator, &hasGlobals](
             sema::Decl *decl, Type *t, ESTree::IdentifierNode *id) {
+          // Global properties don't have sound types, see
+          // annotateVariableDeclaration().
+          if (decl->kind == sema::Decl::Kind::GlobalProperty) {
+            hasGlobals = true;
+            t = outer.flowContext_.getAny();
+          }
           outer.recordDecl(decl, t, id, declarator);
         },
         defaults);
+    auto *array = llvh::dyn_cast<ESTree::ArrayPatternNode>(pattern);
+    ESTree::Node *annotation = array
+        ? array->_typeAnnotation
+        : llvh::cast<ESTree::ObjectPatternNode>(pattern)->_typeAnnotation;
+    if (hasGlobals && annotation) {
+      outer.sm_.warning(
+          annotation->getSourceRange(),
+          "ft: global property type annotations are unsound and are ignored");
+    }
     if (!defaults.empty())
       outer.declPatternDefaults_[pattern] = std::move(defaults);
   }
