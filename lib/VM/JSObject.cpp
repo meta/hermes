@@ -202,10 +202,7 @@ void JSObject::initializeLazyObject(
       !lazyObject->getClass(runtime)->getIsCachedUsingEpoch() &&
       "lazy objects must be initialized before changing per-object flags");
 
-  // only functions can be lazy.
-  assert(vmisa<Callable>(lazyObject.get()) && "unexpected lazy object");
-  Callable::defineLazyProperties(Handle<Callable>::vmcast(lazyObject), runtime);
-
+  Callable::defineLazyProperties(lazyObject, runtime);
   assert(!lazyObject->isLazy(runtime) && "object must no longer be lazy");
 }
 

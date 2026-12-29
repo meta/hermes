@@ -15,6 +15,7 @@
 #include "hermes/VM/JSDataView.h"
 #include "hermes/VM/JSDate.h"
 #include "hermes/VM/JSError.h"
+#include "hermes/VM/JSLib.h"
 #include "hermes/VM/JSMapImpl.h"
 #include "hermes/VM/JSNativeFunctions.h"
 #include "hermes/VM/JSProxy.h"
@@ -127,14 +128,15 @@ static Handle<JSObject> inferredParent(Runtime &runtime, FuncKind kind) {
   }
 }
 
-void Callable::defineLazyProperties(Handle<Callable> fn, Runtime &runtime) {
+void Callable::defineLazyProperties(Handle<JSObject> obj, Runtime &runtime) {
   struct : public Locals {
     PinnedValue<JSObject> prototypeObject;
   } lv;
   LocalsRAII lraii(runtime, &lv);
   // Lazy functions are JS functions, native JS functions, and the native and
-  // host functions created without a class.
-  if (auto jsFun = Handle<JSFunction>::dyn_vmcast(fn)) {
+  // host functions created without a class. The other lazy object comes last,
+  // so that functions don't pay for it.
+  if (auto jsFun = Handle<JSFunction>::dyn_vmcast(obj)) {
     const CodeBlock *codeBlock = jsFun->getCodeBlock();
 
     // Set the actual non-lazy hidden class.
@@ -161,7 +163,7 @@ void Callable::defineLazyProperties(Handle<Callable> fn, Runtime &runtime) {
     }
 
     auto cr = Callable::defineNameLengthAndPrototype(
-        fn,
+        jsFun,
         runtime,
         codeBlock->getNameMayAllocate(),
         codeBlock->getParamCount() - 1,
@@ -170,7 +172,7 @@ void Callable::defineLazyProperties(Handle<Callable> fn, Runtime &runtime) {
     assert(
         cr != ExecutionStatus::EXCEPTION && "failed to define length and name");
     (void)cr;
-  } else if (auto nativeFun = Handle<NativeJSFunction>::dyn_vmcast(fn)) {
+  } else if (auto nativeFun = Handle<NativeJSFunction>::dyn_vmcast(obj)) {
     // Set the actual non-lazy hidden class.
     Handle<HiddenClass> newClass = runtime.getHiddenClassForPrototype(
         nativeFun->getParent(runtime),
@@ -199,7 +201,7 @@ void Callable::defineLazyProperties(Handle<Callable> fn, Runtime &runtime) {
     SymbolID name = SymbolID::unsafeCreate(unit->symbols[funcInfo->name_index]);
     uint32_t argCount = funcInfo->arg_count;
     auto cr = Callable::defineNameLengthAndPrototype(
-        fn,
+        nativeFun,
         runtime,
         name,
         argCount,
@@ -208,7 +210,7 @@ void Callable::defineLazyProperties(Handle<Callable> fn, Runtime &runtime) {
     assert(
         cr != ExecutionStatus::EXCEPTION && "failed to define length and name");
     (void)cr;
-  } else if (auto nativeFun = Handle<NativeFunction>::dyn_vmcast(fn)) {
+  } else if (auto nativeFun = Handle<NativeFunction>::dyn_vmcast(obj)) {
     // Only NativeFunction::create() and
     // FinalizableNativeFunction::createWithoutPrototype() make these lazy.
     // Neither takes a class, so the class to move to is the default one of
@@ -226,7 +228,7 @@ void Callable::defineLazyProperties(Handle<Callable> fn, Runtime &runtime) {
                     : runtime.classNativeFunction);
     nativeFun->updateClassNoAllocPropStorageUnsafe(runtime, *newClass);
     auto cr = Callable::defineNameLengthAndPrototype(
-        fn,
+        nativeFun,
         runtime,
         nativeFun->getLazyName(),
         nativeFun->getLazyParamCount(),
@@ -236,8 +238,11 @@ void Callable::defineLazyProperties(Handle<Callable> fn, Runtime &runtime) {
         cr != ExecutionStatus::EXCEPTION && "failed to define length and name");
     (void)cr;
   } else {
-    // no other kind of function can be lazy currently
-    assert(false && "invalid lazy function");
+    // Array.prototype[Symbol.unscopables] is the only lazy object that is not a
+    // function.
+    assert(
+        obj->getKind() == CellKind::JSObjectKind && "unexpected lazy object");
+    defineArrayUnscopablesProperties(runtime, obj);
   }
 }
 

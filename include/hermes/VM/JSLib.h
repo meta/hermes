@@ -26,6 +26,7 @@ namespace vm {
 // External forward declarations.
 class Runtime;
 class JSArray;
+class JSObject;
 class HiddenClass;
 struct JSLibStorage;
 
@@ -39,6 +40,12 @@ class JSLibFlags {
 };
 
 void initGlobalObject(Runtime &runtime, const JSLibFlags &jsLibFlags);
+
+/// Define the properties of \p unscopables, which is the lazy object
+/// Array.prototype[Symbol.unscopables], and make it an ordinary object.
+void defineArrayUnscopablesProperties(
+    Runtime &runtime,
+    Handle<JSObject> unscopables);
 
 /// Populate the builtin function entries in builtins using the corresponding
 /// \c BuiltinMethod::xxx index.

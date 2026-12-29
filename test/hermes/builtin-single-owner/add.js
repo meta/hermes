@@ -64,10 +64,10 @@ main();
 // RegExp.cpp or Function.cpp.
 
 // CHECK-LABEL: Array.prototype
-// CHECK-NEXT: 41 Symbol(Symbol.iterator) includes 20
-// CHECK-NEXT: 42 Symbol(Symbol.iterator) zzz 20
-// CHECK-NEXT: 43 Symbol(Symbol.iterator) zzy 20
-// CHECK-NEXT: 44 Symbol(Symbol.iterator) zzx 20
+// CHECK-NEXT: 42 Symbol(Symbol.unscopables) includes 20
+// CHECK-NEXT: 43 Symbol(Symbol.unscopables) zzz 20
+// CHECK-NEXT: 44 Symbol(Symbol.unscopables) zzy 20
+// CHECK-NEXT: 45 Symbol(Symbol.unscopables) zzx 20
 // CHECK-NEXT: 1 2 3 1 2 3
 // CHECK-NEXT: RegExp
 // CHECK-NEXT: 23 lastParen lastParen 20

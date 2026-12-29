@@ -124,15 +124,51 @@ getElementIfPresent(Runtime &runtime, Handle<JSObject> O, uint64_t k) {
   return getElementGeneric(runtime, O, k);
 }
 
+void defineArrayUnscopablesProperties(
+    Runtime &runtime,
+    Handle<JSObject> unscopables) {
+  // Set the actual non-lazy class, preserving the parent.
+  Handle<HiddenClass> newClass = runtime.getHiddenClassForPrototype(
+      unscopables->getParent(runtime), runtime.classJSObject);
+  unscopables->updateClassNoAllocPropStorageUnsafe(runtime, *newClass);
+
+  for (Predefined::Str name :
+       {Predefined::at,
+        Predefined::copyWithin,
+        Predefined::entries,
+        Predefined::fill,
+        Predefined::find,
+        Predefined::findIndex,
+        Predefined::findLast,
+        Predefined::findLastIndex,
+        Predefined::flat,
+        Predefined::flatMap,
+        Predefined::includes,
+        Predefined::keys,
+        Predefined::toReversed,
+        Predefined::toSorted,
+        Predefined::toSpliced,
+        Predefined::values}) {
+    runtime.ignoreAllocationFailure(
+        JSObject::defineNewOwnProperty(
+            unscopables,
+            runtime,
+            Predefined::getSymbolID(name),
+            PropertyFlags::defaultNewNamedPropertyFlags(),
+            Runtime::getBoolValue(true)));
+  }
+}
+
 HermesValue createArrayConstructor(Runtime &runtime) {
   auto arrayPrototype = Handle<JSArray>::vmcast(&runtime.arrayPrototype);
 
   struct : public Locals {
     PinnedValue<NativeConstructor> cons;
+    PinnedValue<JSObject> unscopables;
   } lv;
   LocalsRAII lraii(runtime, &lv);
 
-  BuiltinObjectScope protoScope{runtime, arrayPrototype, 40};
+  BuiltinObjectScope protoScope{runtime, arrayPrototype, 41};
 
   // Array.prototype.xxx methods.
   defineMethod(
@@ -248,6 +284,21 @@ HermesValue createArrayConstructor(Runtime &runtime) {
           Predefined::getSymbolID(Predefined::SymbolIterator),
           dpf,
           runtime.arrayPrototypeValues));
+
+  // ES2026 23.1.3.41 Array.prototype [ @@unscopables ]
+  // Only `with` needs its properties, so it is a lazy object.
+  lv.unscopables = JSObject::create(
+      runtime,
+      Runtime::makeNullHandle<JSObject>(),
+      Handle<HiddenClass>::vmcast(&runtime.lazyObjectClass_));
+  dpf.writable = 0;
+  runtime.ignoreAllocationFailure(
+      JSObject::defineOwnProperty(
+          arrayPrototype,
+          runtime,
+          Predefined::getSymbolID(Predefined::SymbolUnscopables),
+          dpf,
+          lv.unscopables));
 
   defineSystemConstructor(
       runtime,

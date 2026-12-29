@@ -334,9 +334,10 @@ class Callable : public JSObject {
       Handle<Callable> selfHandle,
       Runtime &runtime);
 
-  /// Define the length, name, prototype of this function, used when the
-  /// creation has been delayed by lazy objects.
-  static void defineLazyProperties(Handle<Callable> fn, Runtime &runtime);
+  /// Define the properties of the lazy object \p obj, used when the creation
+  /// has been delayed: the length, name, prototype of a function, or the
+  /// properties of Array.prototype[Symbol.unscopables].
+  static void defineLazyProperties(Handle<JSObject> obj, Runtime &runtime);
 
   /// \return the `this` to be used for a construct call on \p callee, with \p
   /// newTarget as the new.target. We need take special care when \p callee is a

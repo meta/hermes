@@ -40,7 +40,7 @@ void createSymbolConstructor(Runtime &runtime) {
       symbolPrototype,
       0,
       lv.cons);
-  BuiltinObjectScope consScope{runtime, lv.cons, 13};
+  BuiltinObjectScope consScope{runtime, lv.cons, 14};
 
   defineMethod(
       consScope,
@@ -135,6 +135,13 @@ void createSymbolConstructor(Runtime &runtime) {
   defineProperty(
       consScope,
       Predefined::getSymbolID(Predefined::split),
+      lv.symbolHandle,
+      dpf);
+
+  lv.symbolHandle = Predefined::getSymbolID(Predefined::SymbolUnscopables);
+  defineProperty(
+      consScope,
+      Predefined::getSymbolID(Predefined::unscopables),
       lv.symbolHandle,
       dpf);
 

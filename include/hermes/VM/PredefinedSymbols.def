@@ -24,5 +24,6 @@ SYM(SymbolMatchAll, "Symbol.matchAll")
 SYM(SymbolSearch, "Symbol.search")
 SYM(SymbolReplace, "Symbol.replace")
 SYM(SymbolSplit, "Symbol.split")
+SYM(SymbolUnscopables, "Symbol.unscopables")
 
 #undef SYM

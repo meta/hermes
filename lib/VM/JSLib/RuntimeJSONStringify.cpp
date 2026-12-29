@@ -922,7 +922,8 @@ ExecutionStatus JSONStringifyer::operationJO() {
       bool hasIndexedElements = beginIdx < endIdx;
       if (LLVM_LIKELY(
               !clazz->isDictionaryNoCache() && !clazz->getMayHaveAccessor() &&
-              !clazz->getHasIndexLikeProperties() && !hasIndexedElements)) {
+              !clazz->isLazyObject() && !clazz->getHasIndexLikeProperties() &&
+              !hasIndexedElements)) {
         // Fast path: iterate the HiddenClass directly and collect enumerable
         // property names and slot indices.
         useFastPath = true;
@@ -958,7 +959,8 @@ ExecutionStatus JSONStringifyer::operationJO() {
         ArrayStorageSmall::resizeWithinCapacity(
             lv.operationJOKFast.get(), runtime_, i);
       } else {
-        // Slow path: object may have accessors or index-like properties.
+        // Slow path: object may have accessors or index-like properties, or it
+        // is lazy.
         // enumerableOwnProperties_RJS is the spec definition, and is
         // used below on proxies so the correct traps get called. In
         // the common case of a non-proxy object, we can do less work by

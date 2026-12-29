@@ -236,6 +236,18 @@ bool hasOnlyNamedProperties(const JSObject *obj, PointerBase &base) {
   return !(obj->getClass(base)->getFlags()._flags & mask._flags);
 }
 
+/// \return true if every own property of \p obj is in its hidden class or its
+///   indexed storage, and reading them runs no JS: it is not a proxy, a host
+///   object or a lazy object, and has no accessors. This is a single mask test.
+bool hasOnlyDataProperties(const JSObject *obj, PointerBase &base) {
+  ClassFlags mask{};
+  mask.mayHaveAccessor = 1;
+  mask.hostObject = 1;
+  mask.lazyObject = 1;
+  mask.proxyObject = 1;
+  return !(obj->getClass(base)->getFlags()._flags & mask._flags);
+}
+
 /// Check if the property \p name of the source must not be copied. Only the own
 /// properties of \p excludedItems are excluded, so this runs no JS, whatever
 /// kind of object it is. This is out of line to keep it out of the way of a
@@ -407,8 +419,8 @@ CallResult<HermesValue> hermesBuiltinCopyDataProperties(
       (!excludedItems || !excludedItems->isProxyObject(runtime)) &&
       "excludedItems internal List is a Proxy");
 
-  // We cannot use the fast path if the object is a proxy, host object, or when
-  // there could potentially be an accessor defined on the object. This is
+  // We cannot use the fast path if the object is a proxy, host object, lazy, or
+  // when there could potentially be an accessor defined on the object. This is
   // because in order to use JSObject::forEachOwnPropertyWhile, we must not
   // modify the underlying property map or hidden class. However, if we have an
   // accessor, we cannot guarantee that condition, so we use the slow path.
@@ -416,8 +428,7 @@ CallResult<HermesValue> hermesBuiltinCopyDataProperties(
   // cannot have indexed storage, because namedCB defines an index name as a
   // named property. The compiler always passes a new object, so this is only
   // for HermesInternal.copyDataProperties().
-  if (source->isProxyObject(runtime) || source->isHostObject(runtime) ||
-      source->getClass(runtime)->getMayHaveAccessor() ||
+  if (!hasOnlyDataProperties(*source, runtime) ||
       LLVM_UNLIKELY(!hasOnlyNamedProperties(*target, runtime))) {
     return copyDataPropertiesSlowPath_RJS(
         runtime, target, source, excludedItems);
@@ -921,6 +932,9 @@ CallResult<HermesValue> hermesBuiltinExportAll(void *, Runtime &runtime) {
     return runtime.raiseTypeError(
         "exportAll() source argument must be non-Proxy object");
   }
+
+  if (LLVM_UNLIKELY(source->isLazy(runtime)))
+    JSObject::initializeLazyObject(runtime, source);
 
   auto dpf = DefinePropertyFlags::getDefaultNewPropertyFlags();
   dpf.configurable = 0;
