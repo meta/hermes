@@ -1913,7 +1913,7 @@ static inline void _sh_prstore_string(
   }
 }
 
-/// Throw an array out-of-bounds error.
+/// Throw the error for loading an element that is out of bounds.
 SHERMES_EXPORT SH_ATTRIBUTE_NORETURN void _sh_throw_array_oob(SHRuntime *shr);
 
 /// Out-of-line implementation for loading the element at \p index from the

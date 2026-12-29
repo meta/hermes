@@ -2649,6 +2649,13 @@ extern "C" void _sh_throw_array_oob(SHRuntime *shr) {
   _sh_throw_current(shr);
 }
 
+/// Like _sh_throw_array_oob(), for a store.
+[[noreturn]] LLVM_ATTRIBUTE_NOINLINE static void throwArrayStoreOutOfRange(
+    SHRuntime *shr) {
+  (void)getRuntime(shr).raiseRangeError("array store index out of range");
+  _sh_throw_current(shr);
+}
+
 LLVM_ATTRIBUTE_NOINLINE
 extern "C" SHLegacyValue
 _sh_fastarray_load(SHRuntime *shr, SHLegacyValue *array, double index) {
@@ -2691,7 +2698,7 @@ extern "C" void _sh_fastarray_store(
   uint32_t intIndex = _sh_tryfast_f64_to_u32_cvt(index);
   // Check that the index is an unsigned integer that is within range.
   if (LLVM_UNLIKELY(intIndex >= storage->size() || intIndex != index))
-    _sh_throw_array_oob(shr);
+    throwArrayStoreOutOfRange(shr);
 
   return storage->set(intIndex, shv, runtime.getHeap());
 }
@@ -2709,7 +2716,7 @@ extern "C" void _sh_fastarray_store_u32(
   ArrayStorageSmall *storage = arr->unsafeGetIndexedStorage(runtime);
 
   if (LLVM_UNLIKELY(index >= storage->size()))
-    _sh_throw_array_oob(shr);
+    throwArrayStoreOutOfRange(shr);
 
   storage->set(index, shv, runtime.getHeap());
 }
