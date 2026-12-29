@@ -235,8 +235,22 @@ bool invokeCC(
       hermes_fatal("unexpected output level");
   }
 
+  // The generated code relies on these flags.
+  auto addRequiredFlags = [&args]() {
+    // We depend on reading/writing certain properties in C++ objects in
+    // generated C code through C structs that mirror those C++ objects. This
+    // means that unrelated types may alias in our code, and we must disable
+    // strict aliasing.
+    args.emplace_back("-fno-strict-aliasing");
+    // Avoid arbitrary UB on signed integer and pointer overflow.
+    args.emplace_back("-fno-strict-overflow");
+    // Do not combine a multiplication and an addition into one operation with a
+    // single rounding, since that changes the result. GCC does it by default.
+    args.emplace_back("-ffp-contract=off");
+  };
+
   // If CFLAGS were specified, they override our optimization level and include
-  // path.
+  // path. They can also override the required flags.
   if (cfg.cflags.empty()) {
     splitArgs(cfg.syscflags, args);
     switch (params.nativeOptimize) {
@@ -261,17 +275,12 @@ bool invokeCC(
     if (params.genOptions.emitLineDirectives) {
       args.emplace_back("-g");
     }
-    // We depend on reading/writing certain properties in C++ objects in
-    // generated C code through C structs that mirror those C++ objects. This
-    // means that unrelated types may alias in our code, and we must disable
-    // strict aliasing.
-    args.emplace_back("-fno-strict-aliasing");
-    // Avoid arbitrary UB on signed integer and pointer overflow.
-    args.emplace_back("-fno-strict-overflow");
+    addRequiredFlags();
     for (llvh::StringRef option : params.extraCCOptions) {
       args.emplace_back(option);
     }
   } else {
+    addRequiredFlags();
     splitArgs(cfg.cflags, args);
   }
 
