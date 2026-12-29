@@ -126,6 +126,18 @@ Value *ESTreeIRGen::enforceDeclType(
       srcFlowType);
 }
 
+/// \return whether the value of \p expr is that of one of its operands.
+static bool passesOnOperand(ESTree::Node *expr) {
+  if (auto *assign = llvh::dyn_cast<ESTree::AssignmentExpressionNode>(expr)) {
+    return llvh::StringSwitch<bool>(assign->_operator->str())
+        .Cases("=", "||=", "&&=", "\?\?=", true)
+        .Default(false);
+  }
+  return llvh::isa<ESTree::ConditionalExpressionNode>(expr) ||
+      llvh::isa<ESTree::LogicalExpressionNode>(expr) ||
+      llvh::isa<ESTree::SequenceExpressionNode>(expr);
+}
+
 Value *ESTreeIRGen::genExpression(ESTree::Node *expr, Identifier nameHint) {
   if (LLVM_LIKELY(!hasIntegerTypes_)) {
     return enforceExprType(
@@ -141,6 +153,8 @@ MaybeRawValue ESTreeIRGen::genMaybeRawExpressionSlowPath(
   flow::Type *type = flowContext_.findNodeType(expr);
   if (OptValue<flow::TypeKind> ownKind = integerKindOf(type))
     rawKind = ownKind;
+  else if (rawKind && !passesOnOperand(expr))
+    rawKind = llvh::None;
   MaybeRawValue value = _genExpressionImpl(expr, nameHint, rawKind);
   // Raw integers are only computed where the types say so.
   if (value.isRaw())
@@ -261,12 +275,12 @@ MaybeRawValue ESTreeIRGen::_genExpressionImpl(
 
   // Handle Binary Expressions.
   if (auto *Bin = llvh::dyn_cast<ESTree::BinaryExpressionNode>(expr)) {
-    return genBinaryExpression(Bin);
+    return genBinaryExpression(Bin, rawKind);
   }
 
   // Handle Unary operator Expressions.
   if (auto *U = llvh::dyn_cast<ESTree::UnaryExpressionNode>(expr)) {
-    return genUnaryExpression(U);
+    return genUnaryExpression(U, rawKind);
   }
 
   // Handle the 'this' keyword.
@@ -288,7 +302,7 @@ MaybeRawValue ESTreeIRGen::_genExpressionImpl(
   }
 
   if (auto *U = llvh::dyn_cast<ESTree::UpdateExpressionNode>(expr)) {
-    return genUpdateExpr(U);
+    return genUpdateExpr(U, rawKind);
   }
 
   if (auto *C = llvh::dyn_cast<ESTree::ConditionalExpressionNode>(expr)) {
@@ -1309,7 +1323,10 @@ ESTreeIRGen::MemberExpressionResult ESTreeIRGen::genMemberExpression(
       prop = Builder.getLiteralString(getNameFieldFromID(mem->_property));
     }
   } else {
-    prop = genMemberExpressionProperty(mem);
+    prop =
+        LLVM_UNLIKELY(hasIntegerTypes_) && op == MemberExpressionOperation::Load
+        ? genLoadStoreProperty(mem)
+        : genMemberExpressionProperty(mem);
   }
 
   switch (op) {
@@ -3087,7 +3104,15 @@ Value *ESTreeIRGen::genResumeGenerator(
   return resume;
 }
 
-Value *ESTreeIRGen::genBinaryExpression(ESTree::BinaryExpressionNode *bin) {
+MaybeRawValue ESTreeIRGen::genBinaryExpression(
+    ESTree::BinaryExpressionNode *bin,
+    OptValue<flow::TypeKind> rawKind) {
+  if (LLVM_UNLIKELY(hasIntegerTypes_)) {
+    MaybeRawValue result = tryGenIntegerBinary(bin, rawKind);
+    if (result.getValue())
+      return result;
+  }
+
   // Handle long chains of +/- non-recursively.
   if (bin->_operator == kw_.identPlus || bin->_operator == kw_.identMinus) {
     auto list = linearizeLeft(bin, {"+", "-"});
@@ -3138,7 +3163,9 @@ Value *ESTreeIRGen::genBinaryExpression(ESTree::BinaryExpressionNode *bin) {
   return res;
 }
 
-Value *ESTreeIRGen::genUnaryExpression(ESTree::UnaryExpressionNode *U) {
+MaybeRawValue ESTreeIRGen::genUnaryExpression(
+    ESTree::UnaryExpressionNode *U,
+    OptValue<flow::TypeKind> rawKind) {
   UniqueString *oper = U->_operator;
 
   // Handle the delete unary expression. https://es5.github.io/#x11.4.1
@@ -3200,8 +3227,26 @@ Value *ESTreeIRGen::genUnaryExpression(ESTree::UnaryExpressionNode *U) {
         genMaybeRawExpression(U->_argument).getValue());
   }
 
+  if (rawKind) {
+    // The only operators with an integer as their result.
+    if (oper == kw_.identMinus) {
+      return {
+          emitIntegerNegation(
+              genRawExpression(U->_argument, *rawKind), *rawKind),
+          *rawKind};
+    }
+    assert(oper == kw_.identTilde && "invalid operator with integer result");
+    return {
+        Builder.createBitsBinaryInst(
+            ValueKind::BXorInstKind,
+            genRawBitOperand(U->_argument),
+            Builder.getLiteralBits32(-1)),
+        *rawKind};
+  }
+
   // Generate the unary operand:
-  Value *argument = genExpression(U->_argument);
+  Value *argument = oper == kw_.identTilde ? genNumberBitOperand(U->_argument)
+                                           : genExpression(U->_argument);
 
   if (oper == kw_.identPlus) {
     return Builder.createAsNumberInst(argument);
@@ -3224,7 +3269,9 @@ Value *ESTreeIRGen::genUnaryExpression(ESTree::UnaryExpressionNode *U) {
   }
 }
 
-Value *ESTreeIRGen::genUpdateExpr(ESTree::UpdateExpressionNode *updateExpr) {
+MaybeRawValue ESTreeIRGen::genUpdateExpr(
+    ESTree::UpdateExpressionNode *updateExpr,
+    OptValue<flow::TypeKind> rawKind) {
   LLVM_DEBUG(llvh::dbgs() << "IRGen update expression.\n");
   bool isPrefix = updateExpr->_prefix;
 
@@ -3238,6 +3285,19 @@ Value *ESTreeIRGen::genUpdateExpr(ESTree::UpdateExpressionNode *updateExpr) {
   }
 
   LReference lref = createLRef(updateExpr->_argument, false);
+
+  if (rawKind) {
+    Value *original = toRaw(lref.emitLoad());
+    Value *result = emitIntegerArithmetic(
+        opKind == ValueKind::UnaryIncInstKind
+            ? ValueKind::BinaryAddInstKind
+            : ValueKind::BinarySubtractInstKind,
+        original,
+        Builder.getLiteralBits32(1),
+        *rawKind);
+    lref.emitStore({result, *rawKind});
+    return {isPrefix ? result : original, *rawKind};
+  }
 
   // Load the original value.
   Value *original =
@@ -3349,9 +3409,19 @@ MaybeRawValue ESTreeIRGen::genAssignmentExpr(
   // LHS before materializing the RHS. Unlike in C, this
   // code is well defined: "x+= x++".
   // https://es5.github.io/#x11.13.1
-  Value *V = enforceExprType(toJS(lref.emitLoad()), left);
+  MaybeRawValue loaded = lref.emitLoad();
+  // With an implicit cast, the operation is not one on integers.
+  if (rawKind && !optImplicitCast) {
+    MaybeRawValue result = genIntegerOperation(
+        AssignmentKind, left, &loaded, AE->_right, *rawKind);
+    lref.emitStore(result);
+    return result;
+  }
+  Value *V = enforceExprType(toJS(loaded), left);
 
-  Value *RHS = genExpression(AE->_right, nameHint);
+  Value *RHS = LLVM_UNLIKELY(hasIntegerTypes_) && isBitOperation(AssignmentKind)
+      ? genNumberBitOperand(AE->_right)
+      : genExpression(AE->_right, nameHint);
   MaybeRawValue result =
       Builder.createBinaryOperatorInst(V, RHS, AssignmentKind);
 

@@ -399,6 +399,51 @@ TEST(InstSimplifyBits32Test, CompareWithItself) {
   }
 }
 
+/// Whether a result is negative, if its highest bit is masked or shifted out.
+TEST(InstSimplifyBits32Test, CompareWithZero) {
+  /// \return `op(a, literal) < 0` for signed integers.
+  auto isNegative = [](Folds &f, ValueKind op, int32_t literal) {
+    return f.builder.createBitsCompareInst(
+        ValueKind::SLessInstKind,
+        f.builder.createBitsBinaryInst(op, f.a, f.raw(literal)),
+        f.raw(0));
+  };
+  for (int32_t mask : {0x7fffffff, 255, 1})
+    EXPECT_FOLD("false", isNegative(f, ValueKind::BAndInstKind, mask));
+  EXPECT_FOLD(
+      "false",
+      f.builder.createBitsCompareInst(
+          ValueKind::SLessInstKind,
+          f.builder.createBitsBinaryInst(
+              ValueKind::BAndInstKind, f.raw(255), f.a),
+          f.raw(0)));
+  EXPECT_NO_FOLD(
+      "SLess(BAnd(a, -256b), 0b)",
+      isNegative(f, ValueKind::BAndInstKind, -256));
+  for (int32_t count : {1, 31, 33})
+    EXPECT_FOLD("false", isNegative(f, ValueKind::UShrInstKind, count));
+  // The highest bit of these can be that of `a`.
+  EXPECT_NO_FOLD(
+      "SLess(SShr(a, 1b), 0b)", isNegative(f, ValueKind::SShrInstKind, 1));
+  EXPECT_NO_FOLD(
+      "SLess(BOr(a, 1b), 0b)", isNegative(f, ValueKind::BOrInstKind, 1));
+  // Other comparisons with 0, and one with another literal.
+  EXPECT_NO_FOLD(
+      "SLessEq(BAnd(a, 255b), 0b)",
+      f.builder.createBitsCompareInst(
+          ValueKind::SLessEqInstKind,
+          f.builder.createBitsBinaryInst(
+              ValueKind::BAndInstKind, f.a, f.raw(255)),
+          f.raw(0)));
+  EXPECT_NO_FOLD(
+      "SLess(BAnd(a, 255b), 1b)",
+      f.builder.createBitsCompareInst(
+          ValueKind::SLessInstKind,
+          f.builder.createBitsBinaryInst(
+              ValueKind::BAndInstKind, f.a, f.raw(255)),
+          f.raw(1)));
+}
+
 /// Conversions that undo each other, and those of literals.
 TEST(InstSimplifyBits32Test, Conversions) {
   EXPECT_FOLD("a", f.toBits(f.fromSigned(f.a)));

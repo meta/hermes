@@ -15,6 +15,7 @@ set(IRSources
   FlowTypeEqualityTest.cpp
   FlowTypeHashTest.cpp
   InstrTest.cpp
+  IntegerBoundTest.cpp
   IRHashTest.cpp
   TypeContextTest.cpp
   IRUtilsTest.cpp

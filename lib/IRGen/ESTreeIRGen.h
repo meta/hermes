@@ -10,6 +10,7 @@
 
 #include "hermes/ADT/ScopedHashTable.h"
 #include "hermes/IR/IRBuilder.h"
+#include "hermes/IR/IntegerBound.h"
 #include "hermes/IRGen/FlowTypeLowering.h"
 #include "hermes/IRGen/IRGen.h"
 #include "hermes/Sema/FlowContext.h"
@@ -34,6 +35,10 @@ class ESTreeIRGen;
 
 //===----------------------------------------------------------------------===//
 // Free standing helpers.
+
+/// \return whether \p kind, a kind of BinaryOperatorInst, is `|`, `^`, `&` or a
+///   shift.
+bool isBitOperation(ValueKind kind);
 
 /// Return the name field from ID nodes.
 inline Identifier getNameFieldFromID(const ESTree::Node *ID) {
@@ -1206,9 +1211,19 @@ class ESTreeIRGen {
 
   /// \return whether every number that \p type allows, if any, is in the range
   ///   of the integer type \p kind: it comes from that type, or from a number
-  ///   literal in its range. A value can still be another number, because a
-  ///   cast from `any` to the type of a literal does not check which one it is.
+  ///   literal in its range. A value of the type can still be another number,
+  ///   see isLiteralInSource().
   bool onlyHasIntegersOf(flow::Type *type, flow::TypeKind kind);
+
+  /// \return whether the value of \p node is a number literal in it, also one
+  ///   that it selects, like `c ? 1 : 0`. Only then the types of number
+  ///   literals say what the value is. A variable of such a type can hold any
+  ///   number, because a cast from `any` does not check which one it is.
+  bool isLiteralInSource(ESTree::Node *node);
+
+  /// \return whether the value of \p node is an integer of the type \p kind for
+  ///   certain: it has that type, or is a number literal in its range.
+  bool isIntegerOperand(ESTree::Node *node, flow::TypeKind kind);
 
   /// \return the IR type of a variable of type \p type: with raw integers if
   ///   integerKindOf() is one, and the usual one otherwise.
@@ -1252,9 +1267,95 @@ class ESTreeIRGen {
   MaybeRawValue
   castToInteger(MaybeRawValue value, Type target, flow::TypeKind kind);
 
+  /// Emit `+`, `-` or `*` on raw integers of type \p kind. If overflow is
+  /// checked, throw a TypeError if the result is not in the range of the type.
+  /// \param op the operator, a kind of BinaryOperatorInst.
+  Value *emitIntegerArithmetic(
+      ValueKind op,
+      Value *left,
+      Value *right,
+      flow::TypeKind kind);
+
+  /// Emit unary `-` on the raw integer \p value of type \p kind, like
+  /// emitIntegerArithmetic().
+  Value *emitIntegerNegation(Value *value, flow::TypeKind kind);
+
+  /// Throw a TypeError if overflow is checked and the raw integer \p result of
+  /// type \p kind is not equal to the number \p exact, the result of the same
+  /// operation on numbers.
+  void checkIntegerOverflow(Value *result, Value *exact, flow::TypeKind kind);
+
   /// Throw a TypeError with the message \p message if \p condition is true, and
   /// continue in a new block otherwise.
   void emitThrowTypeErrorIf(Value *condition, llvh::StringRef message);
+
+  /// @}
+
+  /// @name Operators on i32 and u32
+  /// @{
+
+  /// Generate \p bin if it can compute or compare integers, or if it is a bit
+  /// operation, whose operands can compute with integers without a check for
+  /// overflow. This is only for a program with integer types.
+  /// \param rawKind the integer type of the result, if any.
+  /// \return the result, or null if nothing was generated.
+  MaybeRawValue tryGenIntegerBinary(
+      ESTree::BinaryExpressionNode *bin,
+      OptValue<flow::TypeKind> rawKind);
+
+  /// Generate the operator \p op, whose result has the integer type \p kind.
+  /// \param op a kind of BinaryOperatorInst.
+  /// \param loadedLeft the value of \p left, if it is the target of a compound
+  ///   assignment and was already loaded. Otherwise null, and this generates
+  ///   it.
+  MaybeRawValue genIntegerOperation(
+      ValueKind op,
+      ESTree::Node *left,
+      const MaybeRawValue *loadedLeft,
+      ESTree::Node *right,
+      flow::TypeKind kind);
+
+  /// Generate the operators `+` and `-` in \p chain, in which each one is the
+  /// left operand of the next. Each has its own type, so `i + 1 - n` starts
+  /// with an operation on integers.
+  /// \param rawKind the integer type of the last one, if any.
+  MaybeRawValue genIntegerChain(
+      llvh::ArrayRef<ESTree::BinaryExpressionNode *> chain,
+      OptValue<flow::TypeKind> rawKind);
+
+  /// Generate the comparison \p op of \p left and \p right if it can be done on
+  /// raw integers: both have the same integer type, or one is a literal in the
+  /// range of the other, or one is null or undefined.
+  /// \param op a kind of BinaryOperatorInst.
+  /// \return the result, or null if nothing was generated.
+  Value *
+  tryGenRawComparison(ValueKind op, ESTree::Node *left, ESTree::Node *right);
+
+  // An operand of a bit operation. If it is `+`, `-`, `*` or unary `-`, or such
+  // an operation with others as its operands, the bit operation gets the same
+  // as in JavaScript, and none of them is checked for overflow. That is how
+  // programs write arithmetic that wraps, as in `(h * 31 + c) | 0`.
+
+  /// Generate the number \p operand, an operand of a bit operation on raw
+  /// integers.
+  /// \return the raw integer that ToInt32 makes of it.
+  Value *genRawBitOperand(ESTree::Node *operand);
+
+  /// Generate \p operand, an operand of a bit operation on JavaScript values.
+  /// \return the JavaScript value.
+  Value *genNumberBitOperand(ESTree::Node *operand);
+
+  /// \return a bound for the magnitude of the number \p node, an operand of a
+  ///   bit operation. If there is one, it can be computed on raw integers.
+  IntegerBound getIntegerBound(ESTree::Node *node);
+
+  /// Generate \p node, a number in an operand of a bit operation, modulo 2^32.
+  /// \pre \p node has an integer bound, or is no arithmetic.
+  Value *genWrappingArithmetic(ESTree::Node *node);
+
+  /// Generate \p node, a part of an operand of a bit operation, as a JavaScript
+  /// value, and compute integers on doubles.
+  Value *genDoubleArithmetic(ESTree::Node *node);
 
   /// @}
 
@@ -1376,8 +1477,8 @@ class ESTreeIRGen {
 
   /// The part of \c genExpression and \c genMaybeRawExpression that generates
   /// the expression, without the checked cast. Nothing else calls it.
-  /// \param rawKind the integer type of \p expr or, if it has none, of the
-  ///   enclosing expression.
+  /// \param rawKind the integer type of \p expr or, if it has none and passes
+  ///   on the value of an operand, of the enclosing expression.
   MaybeRawValue _genExpressionImpl(
       ESTree::Node *expr,
       Identifier nameHint,
@@ -1784,9 +1885,15 @@ class ESTreeIRGen {
   Value *genYieldExpr(ESTree::YieldExpressionNode *Y);
   Value *genYieldStarExpr(ESTree::YieldExpressionNode *Y);
   Value *genAwaitExpr(ESTree::AwaitExpressionNode *A);
-  Value *genBinaryExpression(ESTree::BinaryExpressionNode *bin);
-  Value *genUnaryExpression(ESTree::UnaryExpressionNode *U);
-  Value *genUpdateExpr(ESTree::UpdateExpressionNode *updateExpr);
+  MaybeRawValue genBinaryExpression(
+      ESTree::BinaryExpressionNode *bin,
+      OptValue<flow::TypeKind> rawKind);
+  MaybeRawValue genUnaryExpression(
+      ESTree::UnaryExpressionNode *U,
+      OptValue<flow::TypeKind> rawKind);
+  MaybeRawValue genUpdateExpr(
+      ESTree::UpdateExpressionNode *updateExpr,
+      OptValue<flow::TypeKind> rawKind);
   Value *genLogicalExpression(ESTree::LogicalExpressionNode *logical);
   /// genLogicalExpression() for a result with raw integers of type \p rawKind.
   Value *genRawLogicalExpression(
@@ -2241,6 +2348,11 @@ class ESTreeIRGen {
   /// Generate the IR for the property field of the MemberExpressionNode.
   /// The property field may be a string literal or some computed expression.
   Value *genMemberExpressionProperty(ESTree::MemberExpressionLikeNode *Mem);
+
+  /// Like genMemberExpressionProperty(), for a load or store of \p mem in a
+  /// program with integer types. An index of type i32 or u32 for a typed array
+  /// is raw.
+  Value *genLoadStoreProperty(ESTree::MemberExpressionNode *mem);
 
   /// Check whether we know that an LReference to the specified AST node can
   /// be created without any side effects, including throwing. This is not

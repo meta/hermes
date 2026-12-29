@@ -457,7 +457,30 @@ class InstSimplifyImpl {
     // Two equal integers compare like any others.
     if (inst->getLeft() == inst->getRight())
       return builder_.getLiteralBool(evalBitsCompare(kind, 0, 0));
+    // The check of an i32 in a cast to u32, or the reverse.
+    if (kind == ValueKind::SLessInstKind && right && right->getData() == 0 &&
+        isHighestBitZero(inst->getLeft()))
+      return builder_.getLiteralBool(false);
     return nullptr;
+  }
+
+  /// \return whether the highest bit of the raw integer \p value is known to be
+  ///   0, because it was masked or shifted out.
+  static bool isHighestBitZero(Value *value) {
+    auto *binary = llvh::dyn_cast<BitsBinaryInst>(value);
+    if (!binary)
+      return false;
+    auto *left = llvh::dyn_cast<LiteralBits32>(binary->getLeft());
+    auto *right = llvh::dyn_cast<LiteralBits32>(binary->getRight());
+    switch (binary->getKind()) {
+      case ValueKind::BAndInstKind:
+        return (left && static_cast<int32_t>(left->getData()) >= 0) ||
+            (right && static_cast<int32_t>(right->getData()) >= 0);
+      case ValueKind::UShrInstKind:
+        return right && (right->getData() & 31) != 0;
+      default:
+        return false;
+    }
   }
 
   /// Compare raw integers instead of the numbers that they were converted to.

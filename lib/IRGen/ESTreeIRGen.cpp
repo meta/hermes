@@ -503,6 +503,18 @@ Value *ESTreeIRGen::genMemberExpressionProperty(
   return Builder.getLiteralString(fieldName);
 }
 
+Value *ESTreeIRGen::genLoadStoreProperty(ESTree::MemberExpressionNode *mem) {
+  if (mem->_computed) {
+    flow::TypeKind kind =
+        flowContext_.getNodeTypeOrAny(mem->_property)->info->getKind();
+    if (flow::isIntegerKind(kind) &&
+        flowContext_.isArrayClassType(
+            flowContext_.getNodeTypeOrAny(mem->_object)))
+      return genRawExpression(mem->_property, kind);
+  }
+  return genMemberExpressionProperty(mem);
+}
+
 bool ESTreeIRGen::canCreateLRefWithoutSideEffects(
     hermes::ESTree::Node *target) {
   // Check for an identifier bound to an existing local variable.
@@ -598,7 +610,8 @@ LReference ESTreeIRGen::createLRef(ESTree::Node *node, bool declInit) {
         prop = Builder.getLiteralString(getNameFieldFromID(ME->_property));
       }
     } else {
-      prop = genMemberExpressionProperty(ME);
+      prop = LLVM_UNLIKELY(hasIntegerTypes_) ? genLoadStoreProperty(ME)
+                                             : genMemberExpressionProperty(ME);
     }
 
     return LReference(
