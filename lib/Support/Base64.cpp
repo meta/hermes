@@ -9,82 +9,92 @@
 
 namespace hermes {
 
-// A lookup table that map (Base64-encoded) Ascii back to binary.
-static constexpr unsigned char decMap[128] = {
-    64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64,
-    64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64,
-    64, 64, 64, 64, 64, 62, 64, 64, 64, 63, 52, 53, 54, 55, 56, 57, 58, 59, 60,
-    61, 64, 64, 64, 64, 64, 64, 64, 0,  1,  2,  3,  4,  5,  6,  7,  8,  9,  10,
-    11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 64, 64, 64, 64,
-    64, 64, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42,
-    43, 44, 45, 46, 47, 48, 49, 50, 51, 64, 64, 64, 64, 64};
+constexpr std::array<int8_t, 256> kBase64DecMap = [] {
+  std::array<int8_t, 256> table{};
+  for (auto &v : table)
+    v = -1;
+  for (int i = 0; i < 26; ++i) {
+    table['A' + i] = static_cast<int8_t>(i);
+    table['a' + i] = static_cast<int8_t>(i + 26);
+  }
+  for (int i = 0; i < 10; ++i) {
+    table['0' + i] = static_cast<int8_t>(i + 52);
+  }
+  table['+'] = 62;
+  table['/'] = 63;
+  return table;
+}();
 
 llvh::Optional<std::string> base64Decode(llvh::StringRef input) {
   size_t inputLen = input.size();
   if (inputLen == 0)
     return std::string();
 
-  // Approximate output length.
-  // Every four Ascii are converted back to 3 bytes.
-  size_t outputLen = inputLen / 4 * 3;
+  const size_t rem = inputLen % 4;
+  if (rem == 1)
+    return llvh::None;
 
-  // Adjust output length according to padding.
-  if (inputLen % 4 == 0) {
-    // Multiples of four are treated as padded so trailing '=' are excluded.
-    if (input[inputLen - 1] == '=')
-      outputLen--;
-    if (input[inputLen - 2] == '=')
-      outputLen--;
-  } else {
-    // Otherwise, treat as unpadded and calculate length via reminder.
-    switch (inputLen % 4) {
-      case 1:
-        return llvh::None;
-      case 2:
-        outputLen++;
-        break;
-      case 3:
-        outputLen += 2;
-        break;
+  // Determine the number of non-padding characters and exact output length.
+  size_t effectiveLen = inputLen;
+  if (rem == 0) {
+    if (input[inputLen - 1] == '=') {
+      effectiveLen--;
+      if (input[inputLen - 2] == '=')
+        effectiveLen--;
     }
   }
 
-  // Pre-allocate fixed length string to be faster.
-  std::string output(outputLen, '\0');
+  const size_t fullGroups = effectiveLen / 4;
+  const size_t tailChars = effectiveLen % 4;
+  // tailChars can be 0, 2, or 3 (rem == 1 already rejected; 2 '=' leaves 2).
+  const size_t outputLen =
+      fullGroups * 3 + (tailChars == 0 ? 0 : tailChars - 1);
 
-  /// Iterate over the \p input, decode every \c c into a sextet and store into
-  /// a buffer \c buf of capacity 32 bits. \c bufSize is maintained to track
-  /// how many bits are actually buffered.
-  unsigned buf = 0;
-  unsigned bufSize = 0;
-  size_t i = 0;
-  for (const unsigned char c : input) {
-    if (LLVM_UNLIKELY(c > 127))
+  std::string output;
+  output.resize(outputLen);
+
+  const unsigned char *src =
+      reinterpret_cast<const unsigned char *>(input.data());
+  char *dst = &output[0];
+  const int8_t *const table = kBase64DecMap.data();
+
+  // Fast path: decode 4 characters -> 3 bytes per iteration.
+  const unsigned char *const fullEnd = src + fullGroups * 4;
+  while (src < fullEnd) {
+    int a = table[src[0]];
+    int b = table[src[1]];
+    int c = table[src[2]];
+    int d = table[src[3]];
+    if (LLVM_UNLIKELY((a | b | c | d) < 0))
       return llvh::None;
+    uint32_t v = (static_cast<uint32_t>(a) << 18) |
+        (static_cast<uint32_t>(b) << 12) | (static_cast<uint32_t>(c) << 6) |
+        static_cast<uint32_t>(d);
+    dst[0] = static_cast<char>(v >> 16);
+    dst[1] = static_cast<char>(v >> 8);
+    dst[2] = static_cast<char>(v);
+    src += 4;
+    dst += 3;
+  }
 
-    if (LLVM_UNLIKELY(c == '=')) {
-      // Errors on '=' in the middle.
-      if (i < outputLen) {
-        return llvh::None;
-      } else {
-        break;
-      }
-    }
-
-    unsigned char sextet = decMap[c];
-    if (LLVM_UNLIKELY(sextet >= 64)) {
+  // Decode trailing 2 or 3 non-padding characters.
+  if (tailChars == 2) {
+    int a = table[src[0]];
+    int b = table[src[1]];
+    if (LLVM_UNLIKELY((a | b) < 0))
       return llvh::None;
-    } else {
-      // Making rooms for the new sextet.
-      buf = (buf << 6) + sextet;
-      bufSize += 6;
-
-      // Once buffer is filled over a byte, evacuate a byte to the output.
-      if (bufSize >= 8) {
-        output[i++] = (char)(buf >> (bufSize - 8));
-        bufSize -= 8;
-      }
-    }
+    uint32_t v = (static_cast<uint32_t>(a) << 6) | static_cast<uint32_t>(b);
+    dst[0] = static_cast<char>(v >> 4);
+  } else if (tailChars == 3) {
+    int a = table[src[0]];
+    int b = table[src[1]];
+    int c = table[src[2]];
+    if (LLVM_UNLIKELY((a | b | c) < 0))
+      return llvh::None;
+    uint32_t v = (static_cast<uint32_t>(a) << 12) |
+        (static_cast<uint32_t>(b) << 6) | static_cast<uint32_t>(c);
+    dst[0] = static_cast<char>(v >> 10);
+    dst[1] = static_cast<char>(v >> 2);
   }
 
   return output;

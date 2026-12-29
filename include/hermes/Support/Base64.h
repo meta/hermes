@@ -11,7 +11,14 @@
 #include "llvh/ADT/Optional.h"
 #include "llvh/ADT/StringRef.h"
 
+#include <array>
+#include <cstdint>
+
 namespace hermes {
+
+/// 256-entry lookup table mapping Base64-encoded ASCII bytes to 6-bit values
+/// (0..63), or -1 for any invalid/padding/non-ASCII byte.
+extern const std::array<int8_t, 256> kBase64DecMap;
 
 /// Decode a plain old style Base64 \p input (e.g. data URL).
 /// \return the decoded value, or None if a value could not be decoded.

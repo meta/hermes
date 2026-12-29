@@ -7,6 +7,8 @@
 
 #include "hermes/Support/Base64vlq.h"
 
+#include "hermes/Support/Base64.h"
+
 namespace hermes {
 
 namespace base64vlq {
@@ -22,12 +24,10 @@ static_assert(
 /// Decode a Base64 character.
 /// \return the integer value, or None if not a Base64 character.
 static OptValue<uint32_t> base64Decode(char c) {
-  // This is not very optimal. A 127-byte lookup table would be faster.
-  for (const char &bc : Base64Chars) {
-    if (c == bc)
-      return &bc - &Base64Chars[0];
-  }
-  return llvh::None;
+  int8_t v = kBase64DecMap[static_cast<unsigned char>(c)];
+  if (v < 0)
+    return llvh::None;
+  return uint32_t(v);
 }
 
 // Each digit is stored in the low 5 bits, with bit 6 as a continuation flag.

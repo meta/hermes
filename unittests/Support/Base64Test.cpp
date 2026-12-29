@@ -51,6 +51,49 @@ TEST(Base64Test, DecodeInvalid) {
 
   // Extra padding
   EXPECT_EQ(base64Decode("YQ==="), llvh::None);
+
+  // Padding in invalid positions
+  EXPECT_EQ(base64Decode("YQ=A"), llvh::None);
+  EXPECT_EQ(base64Decode("A==="), llvh::None);
+  EXPECT_EQ(base64Decode("===="), llvh::None);
+  EXPECT_EQ(base64Decode("YQ="), llvh::None);
+  EXPECT_EQ(base64Decode("A="), llvh::None);
+
+  // Whitespace is not accepted by Support::base64Decode
+  EXPECT_EQ(base64Decode("YW Jj"), llvh::None);
+}
+
+TEST(Base64Test, DecodeAllAlphabetAndMultiBlock) {
+  // Full 64-character alphabet -> 48 bytes
+  auto decoded = base64Decode(
+      "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/");
+  ASSERT_TRUE(decoded.hasValue());
+  ASSERT_EQ(decoded->size(), 48u);
+  EXPECT_EQ(static_cast<unsigned char>((*decoded)[0]), 0x00u);
+  EXPECT_EQ(static_cast<unsigned char>((*decoded)[1]), 0x10u);
+  EXPECT_EQ(static_cast<unsigned char>((*decoded)[2]), 0x83u);
+  EXPECT_EQ(static_cast<unsigned char>((*decoded)[47]), 0xBFu);
+
+  // Multi-block with trailing 1-byte and 2-byte remainders (padded & unpadded)
+  EXPECT_EQ(
+      base64Decode("YWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXowMTIzNDU2Nzg5"),
+      llvh::Optional<std::string>("abcdefghijklmnopqrstuvwxyz0123456789"));
+  EXPECT_EQ(
+      base64Decode("YWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXowMTIzNDU2Nzg5QQ=="),
+      llvh::Optional<std::string>("abcdefghijklmnopqrstuvwxyz0123456789A"));
+  EXPECT_EQ(
+      base64Decode("YWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXowMTIzNDU2Nzg5QQ"),
+      llvh::Optional<std::string>("abcdefghijklmnopqrstuvwxyz0123456789A"));
+  EXPECT_EQ(
+      base64Decode("YWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXowMTIzNDU2Nzg5QUI="),
+      llvh::Optional<std::string>("abcdefghijklmnopqrstuvwxyz0123456789AB"));
+  EXPECT_EQ(
+      base64Decode("YWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXowMTIzNDU2Nzg5QUI"),
+      llvh::Optional<std::string>("abcdefghijklmnopqrstuvwxyz0123456789AB"));
+
+  // Invalid byte in a later 4-char block
+  EXPECT_EQ(base64Decode("YWJjZGVmYWJjZ!Vm"), llvh::None);
+  EXPECT_EQ(base64Decode("YWJjZGVm\x80WJj"), llvh::None);
 }
 
 TEST(DataURLTst, ParseDataURL) {
