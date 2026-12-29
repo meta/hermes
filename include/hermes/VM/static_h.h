@@ -1226,6 +1226,25 @@ static inline double _sh_mod_uint32(uint32_t a, uint32_t b) {
   return (double)(a % b);
 }
 
+/// \return fmod(a, b).
+static inline SH_READNONE double _sh_fmod(double a, double b) {
+#ifdef __clang__
+  // If clang (as of version 21) knows that a is not infinite and b is not 0, it
+  // assumes that the result is a number. But a or b can be NaN, and then
+  // anything comes out. So hide what is known about b. This costs nothing.
+#if defined(__SSE2__)
+  __asm__("" : "+x"(b));
+#elif defined(__aarch64__) || (defined(__arm__) && defined(__VFP_FP__))
+  __asm__("" : "+w"(b));
+#else
+  // There is no name for a floating-point register here.
+  if (a != a || b != b)
+    return a + b;
+#endif
+#endif
+  return fmod(a, b);
+}
+
 static inline SH_READNONE double _sh_mod_double(double a, double b) {
   uint32_t aUint, bUint;
   bool aIsUint = sh_tryfast_f64_to_u32(a, aUint);
@@ -1238,7 +1257,7 @@ static inline SH_READNONE double _sh_mod_double(double a, double b) {
   }
 
   // Actually have to do the double operation.
-  return fmod(a, b);
+  return _sh_fmod(a, b);
 }
 
 SHERMES_EXPORT SHLegacyValue
