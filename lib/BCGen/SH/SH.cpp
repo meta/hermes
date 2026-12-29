@@ -3137,8 +3137,9 @@ L_catch:
     OS << "  }\n";
   }
 
-  OS.disableLineDirectives();
   OS << "}\n";
+  if (emitLineDirectives)
+    OS.disableLineDirectives();
 }
 
 /// Collect all the native externs used in the module.
@@ -3392,11 +3393,11 @@ int main(int argc, char **argv) {
 }
 } // namespace
 
-/// Converts Module \p M into valid C code and outputs it through \p OS
 void sh::generateSH(
     Module *M,
     llvh::raw_ostream &OS,
+    llvh::StringRef outputName,
     const BytecodeGenerationOptions &options) {
-  LineDirectiveEmitter emitter{OS};
+  LineDirectiveEmitter emitter{OS, outputName};
   generateModule(M, emitter, options);
 }

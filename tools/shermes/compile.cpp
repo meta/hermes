@@ -31,14 +31,15 @@ using namespace hermes;
 
 namespace {
 
-/// Invoke the backend with the specified options. If the backend generates
-/// an error (unlikely, but possible), print the number of errors and return
-/// false.
+/// Invoke the backend with the specified options and write the result to \p os,
+/// which writes to the file \p outputName. If the backend generates an error
+/// (unlikely, but possible), print the number of errors and return false.
 bool invokeBackend(
     Context *context,
     Module &M,
     const BytecodeGenerationOptions &genOptions,
-    llvh::raw_ostream &os) {
+    llvh::raw_ostream &os,
+    llvh::StringRef outputName) {
   assert(
       context->getSourceErrorManager().getErrorCount() == 0 &&
       "backend invocation with non-zero errors");
@@ -47,7 +48,7 @@ bool invokeBackend(
     return false;
   }
 
-  sh::generateSH(&M, os, genOptions);
+  sh::generateSH(&M, os, outputName, genOptions);
 
   // Bail out if there were any errors during code generation.
   if (auto N = context->getSourceErrorManager().getErrorCount()) {
@@ -93,7 +94,8 @@ bool compileToDump(
           llvh::sys::fs::F_None)) {
     return false;
   }
-  if (!invokeBackend(context, M, params.genOptions, fileOS.os()))
+  if (!invokeBackend(
+          context, M, params.genOptions, fileOS.os(), outputFilename))
     return false;
   return fileOS.close();
 }
@@ -113,7 +115,8 @@ bool compileToC(
   OutputStream fileOS{};
   if (!fileOS.open(outputFilename, llvh::sys::fs::F_None))
     return false;
-  if (!invokeBackend(context, M, params.genOptions, fileOS.os()))
+  if (!invokeBackend(
+          context, M, params.genOptions, fileOS.os(), outputFilename))
     return false;
   return fileOS.close();
 }
@@ -431,7 +434,7 @@ bool compileFromC(
   // Emit into the temporary file.
   {
     llvh::raw_fd_ostream os{tmpFD, true};
-    if (!invokeBackend(context, M, params.genOptions, os))
+    if (!invokeBackend(context, M, params.genOptions, os, tmpPath))
       return false;
     os.close();
     if (auto EC = os.error()) {

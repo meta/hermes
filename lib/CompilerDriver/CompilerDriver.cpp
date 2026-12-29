@@ -1997,7 +1997,7 @@ CompileResult generateBytecodeForSerialization(
       llvh::dbgs() << "Source maps not supported with SH";
       return InvalidFlags;
     }
-    sh::generateSH(M.get(), OS, genOptions);
+    sh::generateSH(M.get(), OS, cl::BytecodeOutputFilename, genOptions);
 
     if (auto N = M->getContext().getSourceErrorManager().getErrorCount()) {
       llvh::errs() << "Emitted " << N << " errors in the backend. exiting.\n";

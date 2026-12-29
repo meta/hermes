@@ -15,10 +15,12 @@ namespace hermes {
 namespace sh {
 
 /// Given a module \p M and an ostream \p OS, compiles the module into C, and
-/// outputs the code to the ostream.
+/// outputs the code to the ostream. \p outputName is the name of the file that
+/// \p OS writes to. It is only used in line directives.
 void generateSH(
     Module *M,
     llvh::raw_ostream &OS,
+    llvh::StringRef outputName,
     const BytecodeGenerationOptions &options);
 
 } // namespace sh
