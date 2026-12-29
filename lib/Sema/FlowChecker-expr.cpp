@@ -3525,23 +3525,14 @@ class FlowChecker::ExprVisitor {
       return;
     }
 
-    // Visit thisArg with no parameter constraint (it is bound to 'this',
-    // not to a regular parameter).
-    ESTree::Node *thisArg = &*it;
-    visitESTreeNodeNoReplace(*this, thisArg, call, nullptr);
+    // thisArg is bound to 'this', not to a regular parameter.
+    visitESTreeNodeNoReplace(*this, &*it, call, ftype->getThisParam());
 
     visitCallArgumentsWithConstraints(
         call->_arguments, call, ftype->getParams(), 2);
 
-    Type *expectedThisType = ftype->getThisParam()
-        ? ftype->getThisParam()
-        : outer_.flowContext_.getAny();
-    Type *thisArgType = outer_.getNodeTypeOrAny(thisArg);
-    if (!outer_.canAFlowIntoB(thisArgType->info, expectedThisType->info)
-             .canFlow) {
-      outer_.sm_.error(thisArg->getSourceRange(), "ft: 'this' type mismatch");
+    if (!checkThisArgument(call->_arguments, it, ftype))
       return;
-    }
 
     checkCallArgumentTypes(
         ftype->getParams(), call, call->_arguments, "function", 2);
@@ -3600,28 +3591,44 @@ class FlowChecker::ExprVisitor {
       return;
     }
 
-    // Visit thisArg with no parameter constraint (it is bound to 'this',
-    // not to a regular parameter).
-    ESTree::Node *thisArg = &*it;
-    visitESTreeNodeNoReplace(*this, thisArg, call, nullptr);
+    // thisArg is bound to 'this', not to a regular parameter.
+    visitESTreeNodeNoReplace(*this, &*it, call, ftype->getThisParam());
 
     // Visit remaining args with constraints from the function's parameters.
     visitCallArgumentsWithConstraints(
         call->_arguments, call, ftype->getParams(), 1);
 
-    Type *expectedThisType = ftype->getThisParam()
-        ? ftype->getThisParam()
-        : outer_.flowContext_.getAny();
-    Type *thisArgType = outer_.getNodeTypeOrAny(thisArg);
-    if (!outer_.canAFlowIntoB(thisArgType->info, expectedThisType->info)
-             .canFlow) {
-      outer_.sm_.error(thisArg->getSourceRange(), "ft: 'this' type mismatch");
+    if (!checkThisArgument(call->_arguments, it, ftype))
       return;
-    }
 
     checkCallArgumentTypes(
         ftype->getParams(), call, call->_arguments, "function.call", 1);
     return;
+  }
+
+  /// Check that the argument \p it of \p arguments, which was already visited,
+  /// can be passed as the 'this' of the function type \p ftype. If that needs a
+  /// checked cast, replace the argument with one.
+  /// \return false if an error was reported.
+  bool checkThisArgument(
+      ESTree::NodeList &arguments,
+      ESTree::NodeList::iterator it,
+      TypedFunctionType *ftype) {
+    // A function without 'this' accepts any.
+    if (!ftype->getThisParam())
+      return true;
+    ESTree::Node *thisArg = &*it;
+    auto [thisType, cf] = outer_.tryNarrowType(
+        outer_.getNodeTypeOrAny(thisArg), ftype->getThisParam());
+    if (!cf.canFlow) {
+      outer_.sm_.error(thisArg->getSourceRange(), "ft: 'this' type mismatch");
+      return false;
+    }
+    if (cf.needCheckedCast && outer_.compile_) {
+      arguments.insert(it, *outer_.implicitCheckedCast(thisArg, thisType, cf));
+      arguments.erase(it);
+    }
+    return true;
   }
 
   /// SHBuiltin.c_null().
