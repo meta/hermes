@@ -2532,6 +2532,21 @@ void HBCISel::generateFastArrayLengthInst(
   BCFGen_->emitFastArrayLength(
       encodeValue(inst), encodeValue(inst->getArray()));
 }
+void HBCISel::generateNumberToBitsInst(NumberToBitsInst *, BasicBlock *) {
+  hermes_fatal("NumberToBitsInst should have been lowered.");
+}
+void HBCISel::generateBitsToNumberInst(BitsToNumberInst *, BasicBlock *) {
+  hermes_fatal("BitsToNumberInst should have been lowered.");
+}
+void HBCISel::generateBitsBinaryInst(BitsBinaryInst *, BasicBlock *) {
+  hermes_fatal("BitsBinaryInst should have been lowered.");
+}
+void HBCISel::generateBitsCompareInst(BitsCompareInst *, BasicBlock *) {
+  hermes_fatal("BitsCompareInst should have been lowered.");
+}
+void HBCISel::generateLIRBitsToUnionInst(LIRBitsToUnionInst *, BasicBlock *) {
+  hermes_fatal("LIRBitsToUnionInst is not used in HBC.");
+}
 void HBCISel::generateUnionNarrowTrustedInst(
     UnionNarrowTrustedInst *Inst,
     BasicBlock *) {

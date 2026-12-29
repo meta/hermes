@@ -77,6 +77,39 @@ operand of the instruction ToBool is annotated with the boolean type then the
 optimizer is free to remove the instruction and replace all uses with the
 operand of the conversion instruction.
 
+### Raw integers:
+
+A value of type `bits32` is a raw 32-bit integer. It is not a JavaScript value,
+and it has no sign: an instruction for which that matters says in its name how
+it reads its operands, `S` for signed and `U` for unsigned. Integer constants are
+printed as signed numbers with the type `bits32`, such as `-1: bits32`.
+
+The types `int32`, `uint32` and `uint31` are something else. They are the types
+of JavaScript numbers which are known to be integers, and are represented like
+every other number.
+
+`bits32` can be in a union with other types, such as `bits32|undefined`, but not
+with a number, because the tag of the value could not tell the two apart. Nor
+can it be in one with `empty` or `uninit`.
+
+Only a few instructions accept raw integers, or unions with them. The others
+expect JavaScript values, and the verifier rejects raw integers there. So a raw
+integer has to be converted to a number before it is passed to a function,
+returned, or stored in an object.
+
+Passed on, plain or in a union: Phi, Mov, ImplicitMov, LIRLoadConst, LoadFrame,
+StoreFrame, LoadStack, StoreStack, CheckedTypeCast, ThrowIf and
+UnionNarrowTrusted. A cast or narrow never changes a number to a raw integer or
+the reverse, which have the same tag.
+
+Examined, plain or in a union: TypeOf, TypeOfIs, and the operators `==`, `!=`,
+`===` and `!==`, if the type of the other operand contains only `null` and
+`undefined`. For TypeOf and TypeOfIs, a raw integer is a number.
+
+Plain only: the index of FastArrayLoad and FastArrayStore.
+
+The remaining ones are described below, from NumberToBits on.
+
 ### Example:
 
 This is a short example of a valid program in textual IR. The function contains
@@ -1126,7 +1159,7 @@ FastArrayLoad | _
 --- | --- |
 Description | Loads an element from a FastArray, validates the index.
 Example | FastArrayLoad %array (:object), %index (:number)
-Arguments | %array is the array, %index is the index to read
+Arguments | %array is the array, %index is the index to read. It can be a raw integer, which is read as unsigned.
 Semantics | Throw if the index is not an unsigned integer within range, otherwise, load the value at %index from %array.
 Effects | May read memory or throw.
 
@@ -1136,7 +1169,7 @@ FastArrayStore
 --- | --- |
 Description | Stores an element to an array, validates the index.
 Example | FastArrayStore %storedValue, %array, %index
-Arguments | %array is the array, %index is the index to write to, %storedValue is the value to write
+Arguments | %array is the array, %index is the index to write to, %storedValue is the value to write. The index can be a raw integer, which is read as unsigned.
 Semantics | Throw if the index is not an unsigned integer within range, otherwise, store %storedValue to %array.
 Effects | May write memory or throw.
 
@@ -1218,6 +1251,56 @@ Description | Instruction class for comparing floating point numbers
 Example | FLessThan (:bool), %left (:number), %right (:number)
 Arguments | %left and %right are the input values
 Semantics | Perform the specified compare on two floating point numbers (same type), return bool. Note that if any operand is NaN, comparison always returns false.
+Effects | None
+
+### NumberToBits
+
+NumberToBits | _
+--- |-----------------------------------------------|
+Description | Convert a number to a raw integer.
+Example | NumberToBits (:bits32), %value (:number)
+Arguments | %value is a number, or a value whose type is a union with a number.
+Semantics | Return the result of ToInt32 for a number. All other values are returned as they are. TypeInference gives the result the type of %value with `bits32` instead of the numbers, or a subset of it. If the type of %value gets narrower after that, the type of the result can be wider, for example a union for a plain number. It always contains everything that %value can be converted to.
+Effects | None
+
+### BitsToNumber
+
+BitsToNumber | _
+--- |-----------------------------------------------|
+Description | Instruction class for conversions of a raw integer to a number.
+Example | SBitsToNumber (:int32), %value (:bits32)
+Arguments | %value is a raw integer, or a value whose type is a union with one.
+Semantics | SBitsToNumber returns the number in [-2^31, 2^31 - 1] with the same bits for a raw integer, and UBitsToNumber the one in [0, 2^32 - 1]. All other values are returned as they are. TypeInference gives the result the type of %value with `int32` or `uint32` instead of `bits32`, or a subset of it. If the type of %value changes after that, the types can differ more, and in code that is never reached, they can have nothing in common.
+Effects | None
+
+### BitsBinary
+
+BitsBinary | _
+--- |-----------------------------------------------|
+Description | Instruction class for binary operations on raw integers.
+Example | BAdd (:bits32), %left (:bits32), %right (:bits32)
+Arguments | %left and %right are the input values. For UMod, %right is a nonzero literal, in lowered IR too.
+Semantics | BAdd, BSub and BMul compute modulo 2^32. BAnd, BOr and BXor are the bitwise operations. BShl shifts to the left, SShr to the right with copies of the highest bit, and UShr to the right with zeros, all by %right modulo 32. UMod is the remainder of two unsigned integers.
+Effects | None
+
+### BitsCompare
+
+BitsCompare | _
+--- |-----------------------------------------------|
+Description | Instruction class for comparisons of raw integers.
+Example | SLess (:boolean), %left (:bits32), %right (:bits32)
+Arguments | %left and %right are the input values.
+Semantics | BEq and BNeq compare the bits. SLess (`<`) and SLessEq (`<=`) compare signed integers, and ULess and ULessEq unsigned ones.
+Effects | None
+
+### LIRBitsToUnion
+
+LIRBitsToUnion | _
+--- |-----------------------------------------------|
+Description | Make a raw integer a value of a union type.
+Example | LIRBitsToUnion (:bits32 &vert; string), %bits (:bits32)
+Arguments | %bits is the raw integer.
+Semantics | Return %bits, extended with zeros to the size of a value of the union. A backend that keeps `bits32` in other registers than unions creates this instruction where a raw integer goes into a phi, variable or stack location of a union type.
 Effects | None
 
 ### StringConcat

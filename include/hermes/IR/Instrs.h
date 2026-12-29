@@ -6193,6 +6193,204 @@ class HBCFCompareBranchInst : public TerminatorInst {
   }
 };
 
+class NumberToBitsInst : public SingleOperandInst {
+  NumberToBitsInst(const NumberToBitsInst &) = delete;
+  void operator=(const NumberToBitsInst &) = delete;
+
+ public:
+  explicit NumberToBitsInst(Value *value, Type type)
+      : SingleOperandInst(ValueKind::NumberToBitsInstKind, value) {
+    setType(type);
+  }
+  explicit NumberToBitsInst(
+      const NumberToBitsInst *src,
+      llvh::ArrayRef<Value *> operands)
+      : SingleOperandInst(src, operands) {}
+
+  static bool hasOutput() {
+    return true;
+  }
+  static bool isTyped() {
+    return false;
+  }
+
+  SideEffect getSideEffectImpl() const {
+    return SideEffect{}.setIdempotent();
+  }
+
+  static bool classof(const Value *V) {
+    return V->getKind() == ValueKind::NumberToBitsInstKind;
+  }
+};
+
+class BitsToNumberInst : public SingleOperandInst {
+  BitsToNumberInst(const BitsToNumberInst &) = delete;
+  void operator=(const BitsToNumberInst &) = delete;
+
+ public:
+  explicit BitsToNumberInst(ValueKind kind, Value *value, Type type)
+      : SingleOperandInst(kind, value) {
+    assert(HERMES_IR_KIND_IN_CLASS(kind, BitsToNumberInst) && "invalid kind");
+    setType(type);
+  }
+  explicit BitsToNumberInst(
+      const BitsToNumberInst *src,
+      llvh::ArrayRef<Value *> operands)
+      : SingleOperandInst(src, operands) {}
+
+  /// \return the type of the numbers that a conversion of kind \p kind makes of
+  ///   raw integers.
+  static Type getNumberType(ValueKind kind) {
+    assert(HERMES_IR_KIND_IN_CLASS(kind, BitsToNumberInst) && "invalid kind");
+    return kind == ValueKind::SBitsToNumberInstKind ? Type::createInt32()
+                                                    : Type::createUint32();
+  }
+
+  static bool hasOutput() {
+    return true;
+  }
+  static bool isTyped() {
+    return false;
+  }
+
+  SideEffect getSideEffectImpl() const {
+    return SideEffect{}.setIdempotent();
+  }
+
+  static bool classof(const Value *V) {
+    return HERMES_IR_KIND_IN_CLASS(V->getKind(), BitsToNumberInst);
+  }
+};
+
+class BitsBinaryInst : public Instruction {
+  BitsBinaryInst(const BitsBinaryInst &) = delete;
+  void operator=(const BitsBinaryInst &) = delete;
+
+ public:
+  enum { LeftIdx, RightIdx };
+
+  explicit BitsBinaryInst(ValueKind kind, Value *left, Value *right)
+      : Instruction(kind) {
+    assert(HERMES_IR_KIND_IN_CLASS(kind, BitsBinaryInst) && "invalid kind");
+    assert(left->getType().isBits32Type() && "invalid input BitsBinaryInst");
+    assert(right->getType().isBits32Type() && "invalid input BitsBinaryInst");
+    assert(
+        (kind != ValueKind::UModInstKind || isValidDivisor(right)) &&
+        "the divisor of UModInst must be a nonzero literal");
+    setType(Type::createBits32());
+    pushOperand(left);
+    pushOperand(right);
+  }
+  explicit BitsBinaryInst(
+      const BitsBinaryInst *src,
+      llvh::ArrayRef<Value *> operands)
+      : Instruction(src, operands) {}
+
+  Value *getLeft() const {
+    return getOperand(LeftIdx);
+  }
+  Value *getRight() const {
+    return getOperand(RightIdx);
+  }
+
+  static bool hasOutput() {
+    return true;
+  }
+  static bool isTyped() {
+    return true;
+  }
+
+  SideEffect getSideEffectImpl() const {
+    return SideEffect{}.setIdempotent();
+  }
+
+  static bool classof(const Value *V) {
+    return HERMES_IR_KIND_IN_CLASS(V->getKind(), BitsBinaryInst);
+  }
+
+  /// \return whether \p value can be the divisor of a UModInst.
+  static bool isValidDivisor(const Value *value) {
+    auto *literal = llvh::dyn_cast<LiteralBits32>(value);
+    return literal && literal->getData() != 0;
+  }
+};
+
+class BitsCompareInst : public Instruction {
+  BitsCompareInst(const BitsCompareInst &) = delete;
+  void operator=(const BitsCompareInst &) = delete;
+
+ public:
+  enum { LeftIdx, RightIdx };
+
+  explicit BitsCompareInst(ValueKind kind, Value *left, Value *right)
+      : Instruction(kind) {
+    assert(HERMES_IR_KIND_IN_CLASS(kind, BitsCompareInst) && "invalid kind");
+    assert(left->getType().isBits32Type() && "invalid input BitsCompareInst");
+    assert(right->getType().isBits32Type() && "invalid input BitsCompareInst");
+    setType(Type::createBoolean());
+    pushOperand(left);
+    pushOperand(right);
+  }
+  explicit BitsCompareInst(
+      const BitsCompareInst *src,
+      llvh::ArrayRef<Value *> operands)
+      : Instruction(src, operands) {}
+
+  Value *getLeft() const {
+    return getOperand(LeftIdx);
+  }
+  Value *getRight() const {
+    return getOperand(RightIdx);
+  }
+
+  static bool hasOutput() {
+    return true;
+  }
+  static bool isTyped() {
+    return true;
+  }
+
+  SideEffect getSideEffectImpl() const {
+    return SideEffect{}.setIdempotent();
+  }
+
+  static bool classof(const Value *V) {
+    return HERMES_IR_KIND_IN_CLASS(V->getKind(), BitsCompareInst);
+  }
+};
+
+class LIRBitsToUnionInst : public SingleOperandInst {
+  LIRBitsToUnionInst(const LIRBitsToUnionInst &) = delete;
+  void operator=(const LIRBitsToUnionInst &) = delete;
+
+ public:
+  explicit LIRBitsToUnionInst(Value *bits, Type type)
+      : SingleOperandInst(ValueKind::LIRBitsToUnionInstKind, bits) {
+    assert(bits->getType().isBits32Type() && "invalid input LIRBitsToUnion");
+    assert(!type.isBits32Type() && "the type must be a union");
+    setType(type);
+  }
+  explicit LIRBitsToUnionInst(
+      const LIRBitsToUnionInst *src,
+      llvh::ArrayRef<Value *> operands)
+      : SingleOperandInst(src, operands) {}
+
+  static bool hasOutput() {
+    return true;
+  }
+  static bool isTyped() {
+    return true;
+  }
+
+  SideEffect getSideEffectImpl() const {
+    return SideEffect{}.setIdempotent();
+  }
+
+  static bool classof(const Value *V) {
+    return V->getKind() == ValueKind::LIRBitsToUnionInstKind;
+  }
+};
+
 class StringConcatInst : public Instruction {
   StringConcatInst(const StringConcatInst &) = delete;
   void operator=(const StringConcatInst &) = delete;

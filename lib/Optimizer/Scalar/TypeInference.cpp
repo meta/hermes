@@ -1038,6 +1038,23 @@ class TypeInferenceImpl {
   Type inferFCompareInst(FCompareInst *inst) {
     hermes_fatal("typed instruction");
   }
+  Type inferNumberToBitsInst(NumberToBitsInst *inst) {
+    return typeCtx_.numberToBits32(inst->getSingleOperand()->getType());
+  }
+  Type inferBitsToNumberInst(BitsToNumberInst *inst) {
+    return typeCtx_.bits32ToNumber(
+        inst->getSingleOperand()->getType(),
+        BitsToNumberInst::getNumberType(inst->getKind()));
+  }
+  Type inferBitsBinaryInst(BitsBinaryInst *inst) {
+    hermes_fatal("typed instruction");
+  }
+  Type inferBitsCompareInst(BitsCompareInst *inst) {
+    hermes_fatal("typed instruction");
+  }
+  Type inferLIRBitsToUnionInst(LIRBitsToUnionInst *inst) {
+    hermes_fatal("typed instruction");
+  }
   Type inferHBCFCompareBranchInst(HBCFCompareBranchInst *inst) {
     hermes_fatal("typed instruction");
   }

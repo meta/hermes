@@ -155,6 +155,11 @@ class IRBuilder {
   /// Create a new literal number of value \p value.
   LiteralNumber *getLiteralNumber(double value);
 
+  /// Create a new literal bits32 of value \p value.
+  LiteralBits32 *getLiteralBits32(uint32_t value) {
+    return M->getLiteralBits32(value);
+  }
+
   /// Create a new literal positive zero.
   LiteralNumber *getLiteralPositiveZero();
 
@@ -777,6 +782,48 @@ class IRBuilder {
 
   StringConcatInst *createStringConcatInst(llvh::ArrayRef<Value *> operands);
   HBCStringConcatInst *createHBCStringConcatInst(Value *left, Value *right);
+
+  /// \return the raw form of the number in \p value, by ToInt32, if that needs
+  ///   no conversion: a literal, the bits that \p value was converted from, or
+  ///   \p value itself if it cannot be a number. Otherwise null.
+  Value *foldNumberToBits(Value *value);
+
+  /// \return the raw integer in \p value as a number, if that needs no
+  ///   conversion: a literal, the number that \p value was converted from, or
+  ///   \p value itself if it cannot be a raw integer. Otherwise null.
+  /// \param kind the kind of the BitsToNumberInst that would convert it.
+  Value *foldBitsToNumber(ValueKind kind, Value *value);
+
+  /// Convert the number in \p value to a raw integer by ToInt32. Other values
+  /// stay as they are.
+  /// \return the result, which is a new instruction only if one is needed (see
+  ///   foldNumberToBits()).
+  Value *createNumberToBits(Value *value);
+
+  /// Convert the raw integer in \p value to a number. Other values stay as they
+  /// are.
+  /// \param kind the kind of a BitsToNumberInst.
+  /// \return the result, which is a new instruction only if one is needed (see
+  ///   foldBitsToNumber()).
+  Value *createBitsToNumber(ValueKind kind, Value *value);
+
+  /// As createBitsToNumber(), with the raw integer read as signed.
+  Value *createSBitsToNumber(Value *value) {
+    return createBitsToNumber(ValueKind::SBitsToNumberInstKind, value);
+  }
+
+  /// As createBitsToNumber(), with the raw integer read as unsigned.
+  Value *createUBitsToNumber(Value *value) {
+    return createBitsToNumber(ValueKind::UBitsToNumberInstKind, value);
+  }
+
+  BitsBinaryInst *
+  createBitsBinaryInst(ValueKind kind, Value *left, Value *right);
+
+  BitsCompareInst *
+  createBitsCompareInst(ValueKind kind, Value *left, Value *right);
+
+  LIRBitsToUnionInst *createLIRBitsToUnionInst(Value *bits, Type type);
 
   UnionNarrowTrustedInst *createUnionNarrowTrustedInst(Value *value, Type type);
   CheckedTypeCastInst *createCheckedTypeCastInst(Value *value, Type type);

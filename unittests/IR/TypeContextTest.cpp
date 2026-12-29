@@ -17,11 +17,9 @@
 namespace hermes {
 
 /// Test fixture for TypeContext unit tests. Provides an asType()
-/// helper that constructs a Type from a raw well-known ID. This is
-/// needed for tests of Bits32, which has no public Type::createXxx()
-/// factory, and for tests that go through the IDs. The
-/// fixture is declared friend of Type in IR.h, so the call to the
-/// private Type(uint32_t) constructor is legal here.
+/// helper that constructs a Type from a raw well-known ID, for tests that
+/// go through the IDs. The fixture is declared friend of Type in IR.h, so
+/// the call to the private Type(uint32_t) constructor is legal here.
 class TypeContextTest : public ::testing::Test {
  protected:
   static Type asType(uint32_t id) {
@@ -278,6 +276,109 @@ TEST_F(TypeContextTest, CanBePrimitive) {
   // AnyEmptyUninit contains primitives.
   EXPECT_TRUE(ctx.canBePrimitive(Type::createAnyEmptyUninit()));
 }
+
+/// bits32 is no number and no other JavaScript value.
+TEST_F(TypeContextTest, Bits32) {
+  TypeContext ctx;
+  const Type bits32 = Type::createBits32();
+  const Type undefined = Type::createUndefined();
+  const Type string = Type::createString();
+  const Type bitsOrUndef = ctx.unionTy(bits32, undefined);
+  const Type bitsOrString = ctx.unionTy(bits32, string);
+  const Type bitsOrObject = ctx.unionTy(bits32, Type::createObject());
+
+  EXPECT_TRUE(bits32.isBits32Type());
+  EXPECT_FALSE(bitsOrUndef.isBits32Type());
+  EXPECT_FALSE(Type::createInt32().isBits32Type());
+
+  EXPECT_TRUE(ctx.canBeBits32(bits32));
+  EXPECT_TRUE(ctx.canBeBits32(bitsOrString));
+  EXPECT_FALSE(ctx.canBeBits32(Type::createAnyType()));
+  EXPECT_FALSE(ctx.canBeBits32(Type::createUint32()));
+  EXPECT_FALSE(ctx.canBeBits32(Type::createNoType()));
+  EXPECT_FALSE(ctx.canBeBits32(ctx.createArray(bits32)));
+
+  EXPECT_FALSE(ctx.canBeNumber(bits32));
+  EXPECT_FALSE(ctx.canBeNumber(bitsOrString));
+  EXPECT_FALSE(ctx.isSubsetOf(bits32, Type::createAnyType()));
+  EXPECT_TRUE(ctx.areDisjoint(bits32, Type::createNumber()));
+  EXPECT_EQ(ctx.intersectTy(bitsOrString, Type::createAnyType()), string);
+  EXPECT_EQ(ctx.subtractTy(bitsOrString, string), bits32);
+
+  // Raw bits are not a pointer, but the other part of a union can be one.
+  EXPECT_TRUE(ctx.isNonPtr(bits32));
+  EXPECT_TRUE(ctx.isNonPtr(bitsOrUndef));
+  EXPECT_FALSE(ctx.isNonPtr(bitsOrString));
+
+  // They start as 0.
+  EXPECT_FALSE(ctx.isIDZType(bits32));
+  EXPECT_FALSE(ctx.isIDZType(bitsOrObject));
+  EXPECT_TRUE(ctx.isIDZType(Type::createObject()));
+}
+
+/// The number part of a type is replaced by bits32, and bits32 by a type of
+/// numbers. The rest stays.
+TEST_F(TypeContextTest, ConvertBits32) {
+  TypeContext ctx;
+  const Type bits32 = Type::createBits32();
+  const Type string = Type::createString();
+  const Type int32 = Type::createInt32();
+  const Type uint32 = Type::createUint32();
+  const Type array = ctx.createArray(string);
+  const Type bitsOrString = ctx.unionTy(bits32, string);
+  const Type bitsOrArray = ctx.unionTy(bits32, array);
+
+  for (Type number :
+       {Type::createNumber(),
+        int32,
+        uint32,
+        Type::createUInt31(),
+        ctx.unionTy(int32, uint32)}) {
+    EXPECT_EQ(ctx.numberToBits32(number), bits32);
+    EXPECT_EQ(ctx.numberToBits32(ctx.unionTy(number, string)), bitsOrString);
+    EXPECT_EQ(ctx.numberToBits32(ctx.unionTy(number, array)), bitsOrArray);
+  }
+  EXPECT_EQ(ctx.numberToBits32(string), string);
+  EXPECT_EQ(ctx.numberToBits32(bits32), bits32);
+  EXPECT_EQ(ctx.numberToBits32(Type::createNoType()), Type::createNoType());
+  const Type rawAny = ctx.numberToBits32(Type::createAnyType());
+  EXPECT_TRUE(ctx.canBeBits32(rawAny));
+  EXPECT_EQ(
+      ctx.bits32ToNumber(rawAny, Type::createNumber()), Type::createAnyType());
+
+  EXPECT_EQ(ctx.bits32ToNumber(bits32, int32), int32);
+  EXPECT_EQ(ctx.bits32ToNumber(bits32, uint32), uint32);
+  EXPECT_EQ(
+      ctx.bits32ToNumber(bitsOrString, uint32), ctx.unionTy(uint32, string));
+  EXPECT_EQ(ctx.bits32ToNumber(bitsOrArray, int32), ctx.unionTy(int32, array));
+  EXPECT_EQ(ctx.bits32ToNumber(string, int32), string);
+  EXPECT_EQ(
+      ctx.bits32ToNumber(Type::createNoType(), int32), Type::createNoType());
+}
+
+// The death test relies on an assertion firing.
+#ifndef NDEBUG
+/// The tag of raw bits is that of a number, and they always have a value.
+TEST(TypeContextDeathTest, UnionsWithBits32) {
+  TypeContext ctx;
+  const Type bits32 = Type::createBits32();
+  const Type bitsOrString = ctx.unionTy(bits32, Type::createString());
+  const Type excluded[] = {
+      Type::createNumber(),
+      Type::createInt32(),
+      Type::createUint32(),
+      Type::createUInt31(),
+      Type::createAnyType(),
+      Type::createNumeric(),
+      Type::createEmpty(),
+      Type::createUninit()};
+  for (Type t : excluded) {
+    EXPECT_DEATH_IF_SUPPORTED(ctx.unionTy(bits32, t), "bits32 in a union");
+    EXPECT_DEATH_IF_SUPPORTED(
+        ctx.unionTy(t, bitsOrString), "bits32 in a union");
+  }
+}
+#endif // !NDEBUG
 
 TEST_F(TypeContextTest, IsNonPtr) {
   TypeContext ctx;
@@ -2717,6 +2818,10 @@ class TypeAlgebraTotalityTest : public TypeContextTest {
   /// \return \p t printed by the context.
   std::string print(Type t) const;
 
+  /// \return whether there is a union of \p a and \p b. There is none of
+  /// bits32 and a number, empty or uninit (see Type::createBits32()).
+  bool hasUnion(Type a, Type b) const;
+
   /// \return true if \p t is a leaf of a refined kind.
   bool isRefinedLeaf(Type t) const;
 
@@ -2943,6 +3048,14 @@ std::string TypeAlgebraTotalityTest::print(Type t) const {
   return os.str();
 }
 
+bool TypeAlgebraTotalityTest::hasUnion(Type a, Type b) const {
+  auto excludesBits32 = [this](Type t) {
+    return ctx_.canBeNumber(t) || ctx_.canBeEmpty(t) || ctx_.canBeUninit(t);
+  };
+  return !(ctx_.canBeBits32(a) && excludesBits32(b)) &&
+      !(ctx_.canBeBits32(b) && excludesBits32(a));
+}
+
 bool TypeAlgebraTotalityTest::isRefinedLeaf(Type t) const {
   TypeKind k = ctx_.getKind(t);
   return k >= TypeKind::_RefinedFirst && k <= TypeKind::_RefinedLast;
@@ -2994,6 +3107,8 @@ bool TypeAlgebraTotalityTest::isD9Exempt(Type a, Type b) const {
 TEST_F(TypeAlgebraTotalityTest, UnionContainsOperandsAndCommutes) {
   for (const Sample &a : samples_) {
     for (const Sample &b : samples_) {
+      if (!hasUnion(a.type, b.type))
+        continue;
       Type u = ctx_.unionTy(a.type, b.type);
       EXPECT_TRUE(ctx_.isSubsetOf(a.type, u)) << pairName(a, b);
       EXPECT_TRUE(ctx_.isSubsetOf(b.type, u)) << pairName(a, b);
@@ -3140,10 +3255,11 @@ TEST_F(TypeAlgebraTotalityTest, PrintingTerminates) {
     EXPECT_FALSE(print(a.type).empty()) << a.name;
     for (const Sample &b : samples_) {
       for (Type r :
-           {ctx_.unionTy(a.type, b.type),
-            ctx_.intersectTy(a.type, b.type),
-            ctx_.subtractTy(a.type, b.type)}) {
+           {ctx_.intersectTy(a.type, b.type), ctx_.subtractTy(a.type, b.type)})
         EXPECT_FALSE(print(r).empty()) << pairName(a, b);
+      if (hasUnion(a.type, b.type)) {
+        EXPECT_FALSE(print(ctx_.unionTy(a.type, b.type)).empty())
+            << pairName(a, b);
       }
     }
   }

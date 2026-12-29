@@ -35,6 +35,16 @@ namespace {
 class Verifier : public InstructionVisitor<Verifier, bool> {
   class FunctionState; // Forward declaration of inner class.
 
+  /// Which types with raw integers an operand can have.
+  enum class RawOperand : uint8_t {
+    /// Neither bits32 nor a union with it.
+    None,
+    /// bits32, but no union with it.
+    Plain,
+    /// bits32 and every union with it.
+    PlainOrUnion,
+  };
+
   const Module &M;
   Context *Ctx{nullptr};
   /// IR type context for the module being verified.
@@ -157,6 +167,30 @@ class Verifier : public InstructionVisitor<Verifier, bool> {
   /// parameter for each of F's parameters, and that the parameters in use,
   /// including "this", and the return type of F stay within S.
   LLVM_NODISCARD bool verifyFunctionSignature(const Function &F);
+
+  /// \return which types with raw integers operand \p index of \p Inst can
+  ///   have. Everything that is not listed there takes JavaScript values only.
+  RawOperand getRawOperand(const Instruction &Inst, unsigned index) const;
+
+  /// \return whether \p Inst can return a raw integer or a union with one.
+  static bool canReturnRaw(const Instruction &Inst);
+
+  /// Verify that \p Inst takes and returns raw integers only where it can.
+  LLVM_NODISCARD bool verifyRawIntegers(const Instruction &Inst);
+
+  /// Verify that \p Val, a value that \p Inst passes on, fits the type of
+  /// \p Inst if either type contains raw integers. Other types can differ in
+  /// code that is never reached.
+  LLVM_NODISCARD bool verifyRawPassedOn(
+      const Instruction &Inst,
+      const Value *Val);
+
+  /// Verify that \p Inst, which changes the type of \p Val to \p to but not the
+  /// value, does not turn a number into a raw integer or the reverse. \p Val
+  /// need not have any value of type \p to: a cast that always fails keeps its
+  /// type.
+  LLVM_NODISCARD bool
+  verifySameRepresentation(const Instruction &Inst, const Value *Val, Type to);
 
   /// Verify that TryStart/EndInsts are balanced. Also, verify all Try bodies
   /// are reachable only through the enclosing TryStartInst.
@@ -289,6 +323,17 @@ bool Verifier::visitFunction(const Function &F) {
   }
 
   FunctionState newFunctionState(this, F);
+
+  // Any code can call a function.
+  for (const JSDynamicParam *P : F.getJSDynamicParams()) {
+    AssertWithMsg(
+        !typeCtx_.canBeBits32(P->getType()),
+        "Parameter " << P->getName().str() << " cannot be a raw integer: "
+                     << typeCtx_.fmt(P->getType()));
+  }
+  AssertWithMsg(
+      !typeCtx_.canBeBits32(F.getReturnType()),
+      "Result cannot be a raw integer: " << typeCtx_.fmt(F.getReturnType()));
 
   ReturnIfNot(verifyFunctionSignature(F));
 
@@ -605,6 +650,13 @@ bool Verifier::visitBasicBlock(const BasicBlock &BB) {
 }
 
 bool Verifier::visitVariableScope(const hermes::VariableScope &VS) {
+  for (const Variable *var : VS.getVariables()) {
+    AssertWithMsg(
+        M.hasRawIntegers() || !typeCtx_.canBeBits32(var->getType()),
+        "Variable " << var->getName()
+                    << " with raw integers in a module without them");
+  }
+
   for (auto *U : VS.getUsers()) {
     auto *CSI = llvh::dyn_cast<CreateScopeInst>(U);
     if (!CSI)
@@ -755,12 +807,142 @@ bool Verifier::verifyBeforeVisitInstruction(const Instruction &Inst) {
     }
   }
 
+  ReturnIfNot(verifyRawIntegers(Inst));
+
   // Verify that terminator instructions never need to return a value.
   if (llvh::isa<TerminatorInst>(Inst)) {
     AssertIWithMsg(
         Inst, Inst.getNumUsers() == 0, "Terminator Inst cannot return value.");
   }
 
+  return true;
+}
+
+Verifier::RawOperand Verifier::getRawOperand(
+    const Instruction &Inst,
+    unsigned index) const {
+  if (llvh::isa<BitsBinaryInst>(Inst) || llvh::isa<BitsCompareInst>(Inst))
+    return RawOperand::Plain;
+  if (llvh::isa<BitsToNumberInst>(Inst))
+    return RawOperand::PlainOrUnion;
+  switch (Inst.getKind()) {
+    // These pass the value on, or only look at its tag.
+    case ValueKind::PhiInstKind:
+    case ValueKind::MovInstKind:
+    case ValueKind::ImplicitMovInstKind:
+    case ValueKind::LIRLoadConstInstKind:
+    case ValueKind::LoadFrameInstKind:
+    case ValueKind::StoreFrameInstKind:
+    case ValueKind::LoadStackInstKind:
+    case ValueKind::StoreStackInstKind:
+    case ValueKind::CheckedTypeCastInstKind:
+    case ValueKind::ThrowIfInstKind:
+    case ValueKind::UnionNarrowTrustedInstKind:
+    case ValueKind::TypeOfInstKind:
+    case ValueKind::TypeOfIsInstKind:
+      return RawOperand::PlainOrUnion;
+
+    // So do these if the value is compared with null or undefined. That is
+    // decided by type, because a literal can become a load of the constant.
+    case ValueKind::BinaryEqualInstKind:
+    case ValueKind::BinaryNotEqualInstKind:
+    case ValueKind::BinaryStrictlyEqualInstKind:
+    case ValueKind::BinaryStrictlyNotEqualInstKind:
+      return typeCtx_.isSubsetOf(
+                 Inst.getOperand(1 - index)->getType(),
+                 Type::createNullOrUndef())
+          ? RawOperand::PlainOrUnion
+          : RawOperand::None;
+
+    case ValueKind::LIRBitsToUnionInstKind:
+      return RawOperand::Plain;
+    case ValueKind::FastArrayLoadInstKind:
+      return index == FastArrayLoadInst::IndexIdx ? RawOperand::Plain
+                                                  : RawOperand::None;
+    case ValueKind::FastArrayStoreInstKind:
+      return index == FastArrayStoreInst::IndexIdx ? RawOperand::Plain
+                                                   : RawOperand::None;
+    default:
+      return RawOperand::None;
+  }
+}
+
+bool Verifier::canReturnRaw(const Instruction &Inst) {
+  if (llvh::isa<BitsBinaryInst>(Inst))
+    return true;
+  switch (Inst.getKind()) {
+    case ValueKind::PhiInstKind:
+    case ValueKind::MovInstKind:
+    case ValueKind::ImplicitMovInstKind:
+    case ValueKind::LIRLoadConstInstKind:
+    case ValueKind::AllocStackInstKind:
+    case ValueKind::LoadFrameInstKind:
+    case ValueKind::LoadStackInstKind:
+    case ValueKind::CheckedTypeCastInstKind:
+    case ValueKind::ThrowIfInstKind:
+    case ValueKind::UnionNarrowTrustedInstKind:
+    case ValueKind::NumberToBitsInstKind:
+    case ValueKind::LIRBitsToUnionInstKind:
+      return true;
+    default:
+      return false;
+  }
+}
+
+bool Verifier::verifyRawIntegers(const Instruction &Inst) {
+  bool hasRaw = false;
+  for (unsigned i = 0, e = Inst.getNumOperands(); i < e; ++i) {
+    Type type = Inst.getOperand(i)->getType();
+    if (!typeCtx_.canBeBits32(type))
+      continue;
+    hasRaw = true;
+    RawOperand accepted = getRawOperand(Inst, i);
+    AssertIWithMsg(
+        Inst,
+        accepted != RawOperand::None,
+        "Operand " << i << " cannot be a raw integer: " << typeCtx_.fmt(type));
+    AssertIWithMsg(
+        Inst,
+        accepted != RawOperand::Plain || type.isBits32Type(),
+        "Operand " << i << " cannot be a union with a raw integer: "
+                   << typeCtx_.fmt(type));
+  }
+  if (typeCtx_.canBeBits32(Inst.getType())) {
+    hasRaw = true;
+    AssertIWithMsg(
+        Inst,
+        canReturnRaw(Inst),
+        "Result cannot be a raw integer: " << typeCtx_.fmt(Inst.getType()));
+  }
+  AssertIWithMsg(
+      Inst,
+      !hasRaw || M.hasRawIntegers(),
+      "Raw integer in a module without them");
+  return true;
+}
+
+bool Verifier::verifyRawPassedOn(const Instruction &Inst, const Value *Val) {
+  if (!typeCtx_.canBeBits32(Inst.getType()) &&
+      !typeCtx_.canBeBits32(Val->getType()))
+    return true;
+  AssertIWithMsg(
+      Inst,
+      typeCtx_.isSubsetOf(Val->getType(), Inst.getType()),
+      "Value of type " << typeCtx_.fmt(Val->getType()) << " does not fit "
+                       << typeCtx_.fmt(Inst.getType()));
+  return true;
+}
+
+bool Verifier::verifySameRepresentation(
+    const Instruction &Inst,
+    const Value *Val,
+    Type to) {
+  Type from = Val->getType();
+  AssertIWithMsg(
+      Inst,
+      !(typeCtx_.canBeBits32(to) && typeCtx_.canBeNumber(from)) &&
+          !(typeCtx_.canBeNumber(to) && typeCtx_.canBeBits32(from)),
+      "Cannot change " << typeCtx_.fmt(from) << " to " << typeCtx_.fmt(to));
   return true;
 }
 
@@ -1443,13 +1625,11 @@ bool Verifier::visitGetPNamesInst(const GetPNamesInst &Inst) {
 }
 
 bool Verifier::visitMovInst(const hermes::MovInst &Inst) {
-  // Nothing to verify at this point.
-  return true;
+  return verifyRawPassedOn(Inst, Inst.getSingleOperand());
 }
 
 bool Verifier::visitImplicitMovInst(const hermes::ImplicitMovInst &Inst) {
-  // Nothing to verify at this point.
-  return true;
+  return verifyRawPassedOn(Inst, Inst.getSingleOperand());
 }
 
 bool Verifier::visitCoerceThisNSInst(CoerceThisNSInst const &Inst) {
@@ -1467,6 +1647,7 @@ bool Verifier::visitPhiInst(const hermes::PhiInst &Inst) {
   for (int i = 0, e = Inst.getNumEntries(); i < e; ++i) {
     auto pair = Inst.getEntry(i);
     BasicBlock *block = pair.second;
+    ReturnIfNot(verifyRawPassedOn(Inst, pair.first));
     AssertIWithMsg(
         Inst,
         pred_contains(Inst.getParent(), block),
@@ -1680,8 +1861,7 @@ bool Verifier::visitLIRGetGlobalObjectInst(const LIRGetGlobalObjectInst &Inst) {
 }
 
 bool Verifier::visitLIRLoadConstInst(hermes::LIRLoadConstInst const &Inst) {
-  // Nothing to verify at this point.
-  return true;
+  return verifyRawPassedOn(Inst, Inst.getSingleOperand());
 }
 
 bool Verifier::visitLoadParamInst(hermes::LoadParamInst const &Inst) {
@@ -1827,7 +2007,7 @@ bool Verifier::visitThrowIfInst(const ThrowIfInst &Inst) {
       Inst,
       !typeCtx_.canBeEmpty(Inst.getType()),
       "ThrowIfInst can never return type Empty");
-  return true;
+  return verifySameRepresentation(Inst, Inst.getCheckedValue(), Inst.getType());
 }
 
 bool Verifier::visitThrowIfThisInitializedInst(
@@ -1932,8 +2112,72 @@ bool Verifier::visitHBCStringConcatInst(const HBCStringConcatInst &Inst) {
   return true;
 }
 
-bool Verifier::visitUnionNarrowTrustedInst(const UnionNarrowTrustedInst &Inst) {
+bool Verifier::visitNumberToBitsInst(const NumberToBitsInst &Inst) {
+  // verifyRawIntegers() has checked that the operand contains no raw integer.
+  AssertIWithMsg(
+      Inst,
+      !typeCtx_.canBeNumber(Inst.getType()),
+      "NumberToBitsInst wrong type");
+  // A backend stores the result as its type says, so there must be a place in
+  // it for everything that the operand can be.
+  AssertIWithMsg(
+      Inst,
+      typeCtx_.isSubsetOf(
+          typeCtx_.numberToBits32(Inst.getSingleOperand()->getType()),
+          Inst.getType()),
+      "NumberToBitsInst cannot return each value of its operand");
   return true;
+}
+bool Verifier::visitBitsToNumberInst(const BitsToNumberInst &Inst) {
+  // verifyRawIntegers() has checked that the result contains no raw integer.
+  // The two types need not match otherwise: that of the operand can become
+  // smaller until types are inferred again.
+  AssertIWithMsg(
+      Inst,
+      !typeCtx_.canBeNumber(Inst.getSingleOperand()->getType()) &&
+          typeCtx_.isSubsetOf(
+              typeCtx_.intersectTy(Inst.getType(), Type::createNumber()),
+              BitsToNumberInst::getNumberType(Inst.getKind())),
+      "BitsToNumberInst wrong type");
+  return true;
+}
+bool Verifier::visitBitsBinaryInst(const BitsBinaryInst &Inst) {
+  AssertIWithMsg(
+      Inst,
+      Inst.getLeft()->getType().isBits32Type() &&
+          Inst.getRight()->getType().isBits32Type() &&
+          Inst.getType().isBits32Type(),
+      "BitsBinaryInst wrong type");
+  if (Inst.getKind() == ValueKind::UModInstKind) {
+    AssertIWithMsg(
+        Inst,
+        BitsBinaryInst::isValidDivisor(Inst.getRight()),
+        "the divisor must be a nonzero literal");
+  }
+  return true;
+}
+bool Verifier::visitBitsCompareInst(const BitsCompareInst &Inst) {
+  AssertIWithMsg(
+      Inst,
+      Inst.getLeft()->getType().isBits32Type() &&
+          Inst.getRight()->getType().isBits32Type() &&
+          Inst.getType().isBooleanType(),
+      "BitsCompareInst wrong type");
+  return true;
+}
+bool Verifier::visitLIRBitsToUnionInst(const LIRBitsToUnionInst &Inst) {
+  AssertIWithMsg(
+      Inst,
+      Inst.getSingleOperand()->getType().isBits32Type() &&
+          typeCtx_.canBeBits32(Inst.getType()) &&
+          !Inst.getType().isBits32Type(),
+      "LIRBitsToUnionInst wrong type");
+  return true;
+}
+
+bool Verifier::visitUnionNarrowTrustedInst(const UnionNarrowTrustedInst &Inst) {
+  return verifySameRepresentation(
+      Inst, Inst.getSingleOperand(), Inst.getType());
 }
 bool Verifier::visitCheckedTypeCastInst(const CheckedTypeCastInst &Inst) {
   // The type of the cast itself can be an integer type, if that of its input
@@ -1944,7 +2188,10 @@ bool Verifier::visitCheckedTypeCastInst(const CheckedTypeCastInst &Inst) {
       !typeCtx_.canBeNumber(specified) ||
           typeCtx_.isSubsetOf(Type::createNumber(), specified),
       "CheckedTypeCastInst to an integer type, which cannot be checked");
-  return true;
+  // Its target decides which tags pass.
+  ReturnIfNot(
+      verifySameRepresentation(Inst, Inst.getCheckedValue(), specified));
+  return verifySameRepresentation(Inst, Inst.getCheckedValue(), Inst.getType());
 }
 bool Verifier::visitLIRDeadValueInst(const LIRDeadValueInst &Inst) {
   return true;

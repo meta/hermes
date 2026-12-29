@@ -154,6 +154,7 @@ bool isNonPtrKind(TypeKind k) {
     case TypeKind::Boolean:
     case TypeKind::Null:
     case TypeKind::Undefined:
+    case TypeKind::Bits32:
       return true;
     default:
       return false;
@@ -1275,6 +1276,13 @@ bool TypeContext::canBeNumber(Type t) const {
   return containsMatchingKind(t.id_, isNumberKind);
 }
 
+bool TypeContext::canBeBits32(Type t) const {
+  if (entries_[t.id_].primMask != kNotMaskable)
+    return false;
+  return containsMatchingKind(
+      t.id_, [](TypeKind k) { return k == TypeKind::Bits32; });
+}
+
 bool TypeContext::canBeString(Type t) const {
   uint16_t m = entries_[t.id_].primMask;
   if (m != kNotMaskable)
@@ -1368,9 +1376,10 @@ bool TypeContext::canBePrimitive(Type t) const {
 }
 
 bool TypeContext::isIDZType(Type t) const {
-  // A field needs IDZ unless it can hold a non-symbol primitive, which provides
-  // a representable literal default (0/""/false/0n/undefined/null). Object
-  // types and symbol have no such default and must be IDZ-checked.
+  // A field needs IDZ unless it can hold a non-symbol primitive or raw bits,
+  // which provide a representable literal default (0/""/false/0n/undefined/
+  // null). Object types and symbol have no such default and must be
+  // IDZ-checked.
   {
     uint16_t m = entries_[t.id_].primMask;
     if (m != kNotMaskable)
@@ -1379,7 +1388,8 @@ bool TypeContext::isIDZType(Type t) const {
           0;
   }
   return !containsMatchingKind(t.id_, [](TypeKind k) {
-    return isPrimitiveKind(k) && k != TypeKind::Symbol;
+    return (isPrimitiveKind(k) && k != TypeKind::Symbol) ||
+        k == TypeKind::Bits32;
   });
 }
 
@@ -1771,6 +1781,19 @@ Type TypeContext::widenToNumber(Type t) {
   return canBeNumber(t) ? unionTy(t, Type::createNumber()) : t;
 }
 
+Type TypeContext::numberToBits32(Type t) {
+  if (!canBeNumber(t))
+    return t;
+  return unionTy(subtractTy(t, Type::createNumber()), Type::createBits32());
+}
+
+Type TypeContext::bits32ToNumber(Type t, Type numberTy) {
+  assert(numberTy.isNumberType() && "not a type of numbers");
+  if (!canBeBits32(t))
+    return t;
+  return unionTy(subtractTy(t, Type::createBits32()), numberTy);
+}
+
 Type TypeContext::intersectTy(Type a, Type b) {
   if (a.id_ == b.id_)
     return a;
@@ -1883,6 +1906,17 @@ uint32_t TypeContext::addUnionEntry(
     llvh::ArrayRef<uint32_t> arms,
     bool mayBeStale) {
   assert(arms.size() >= 2 && "Union must have at least 2 arms");
+  // Raw bits have the tag of a number, so the two cannot be told apart.
+  assert(
+      (!llvh::is_contained(arms, kBits32Id) ||
+       llvh::none_of(
+           arms,
+           [this](uint32_t armId) {
+             TypeKind kind = entries_[armId].kind;
+             return isNumberKind(kind) || kind == TypeKind::Empty ||
+                 kind == TypeKind::Uninit;
+           })) &&
+      "bits32 in a union with a number, empty or uninit");
   // Fold arm masks: OR the disjoint bits, join the number codes; any
   // non-maskable arm makes the union non-maskable.
   uint16_t disjoint = 0;

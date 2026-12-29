@@ -2579,6 +2579,21 @@ class InstrGen {
     generateRegister(*inst.getDerivedClassCheckedThis());
     os_ << ");\n";
   }
+  void generateNumberToBitsInst(NumberToBitsInst &inst) {
+    unimplemented(inst);
+  }
+  void generateBitsToNumberInst(BitsToNumberInst &inst) {
+    unimplemented(inst);
+  }
+  void generateBitsBinaryInst(BitsBinaryInst &inst) {
+    unimplemented(inst);
+  }
+  void generateBitsCompareInst(BitsCompareInst &inst) {
+    unimplemented(inst);
+  }
+  void generateLIRBitsToUnionInst(LIRBitsToUnionInst &inst) {
+    unimplemented(inst);
+  }
   void generateLIRDeadValueInst(LIRDeadValueInst &inst) {
     os_.indent(2);
     os_ << "__builtin_unreachable();\n";

@@ -10,6 +10,7 @@ set(OptimizerSources
   Scalar/LowerBuiltinCallsTest.cpp
   Scalar/Mem2RegTest.cpp
   Scalar/ObjectStackPromotionTest.cpp
+  Scalar/RawIntegersTest.cpp
   Scalar/TDZDedupTest.cpp
   Scalar/TypeInferenceTest.cpp
   PassManager/PassManagerTest.cpp

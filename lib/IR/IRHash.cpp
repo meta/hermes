@@ -200,6 +200,9 @@ llvh::hash_code hash_value(const Value &val, const FuncSharedData &sharedData) {
       hc = llvh::hash_value((&specParam == f->getParentScopeParam() ? 0 : 1));
       break;
     }
+    case ValueKind::LiteralBits32Kind:
+      hc = llvh::hash_value(llvh::cast<LiteralBits32>(val).getData());
+      break;
     case ValueKind::BasicBlockKind:
       // Hash the index of the first instruction of the BB.
       hc = sharedData.getInstrIndexMap().at(

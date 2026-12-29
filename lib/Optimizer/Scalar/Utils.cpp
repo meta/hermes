@@ -151,18 +151,24 @@ Value *getSinglePhiValue(PhiInst *P) {
   return incoming;
 }
 
-/// \return true if \p user cannot use a value of type \p type in place of one
-/// of its operands. Most instructions accept operands of any type. This has to
-/// cover the others that exist when a caller of narrowForUsers() runs, except
-/// for private names, which a program cannot pass around, and for the types
-/// "empty" and "uninit", which no replacement adds.
+/// \return true if \p user, a user of \p old, cannot use a value of type
+/// \p type in place of it. Most instructions accept operands of any type. This
+/// has to cover the others that exist when a caller of narrowForUsers() runs,
+/// except for private names, which a program cannot pass around, and for the
+/// types "empty" and "uninit", which no replacement adds.
+/// \param type a type that is not within that of \p old.
 /// \param F the function that uses the new value. \p user can be in another
 ///   function that is about to be inlined into it.
 static bool needsNarrowerType(
     const TypeContext &tc,
     Function *F,
     Instruction *user,
+    const Value *old,
     Type type) {
+  // Only a few instructions take raw integers. If the type of old says that it
+  // is none, but the new type does not, this is in code that is never reached.
+  if (tc.canBeBits32(type) && !tc.canBeBits32(old->getType()))
+    return true;
   // Memory only holds values of its own type.
   if (auto *SF = llvh::dyn_cast<StoreFrameInst>(user))
     return !tc.isSubsetOf(type, SF->getVariable()->getType());
@@ -189,7 +195,46 @@ static bool needsNarrowerType(
     return !type.isNumberType();
   if (llvh::isa<StringConcatInst>(user) || llvh::isa<HBCStringConcatInst>(user))
     return !type.isStringType();
-  return false;
+  // Instructions for raw integers.
+  if (llvh::isa<BitsBinaryInst>(user) || llvh::isa<BitsCompareInst>(user) ||
+      llvh::isa<LIRBitsToUnionInst>(user))
+    return !type.isBits32Type();
+  switch (user->getKind()) {
+    // A conversion accepts no number or no raw integer, and the type of its
+    // result follows from that of its operand.
+    case ValueKind::NumberToBitsInstKind:
+    case ValueKind::SBitsToNumberInstKind:
+    case ValueKind::UBitsToNumberInstKind:
+      return true;
+    case ValueKind::FastArrayLoadInstKind:
+      return llvh::cast<FastArrayLoadInst>(user)->getIndex() == old;
+    case ValueKind::FastArrayStoreInstKind:
+      return llvh::cast<FastArrayStoreInst>(user)->getIndex() == old;
+    // A raw integer can only be compared with null or undefined.
+    case ValueKind::BinaryEqualInstKind:
+    case ValueKind::BinaryNotEqualInstKind:
+    case ValueKind::BinaryStrictlyEqualInstKind:
+    case ValueKind::BinaryStrictlyNotEqualInstKind: {
+      auto *compare = llvh::cast<BinaryOperatorInst>(user);
+      Value *other = compare->getLeftHandSide() == old
+          ? compare->getRightHandSide()
+          : compare->getLeftHandSide();
+      return tc.canBeBits32(other->getType()) &&
+          !tc.isSubsetOf(type, Type::createNullOrUndef());
+    }
+    // A number cannot become a raw integer. A cast checks for its target, which
+    // its own type is only a part of.
+    case ValueKind::CheckedTypeCastInstKind:
+      return tc.canBeNumber(type) &&
+          tc.canBeBits32(
+              llvh::cast<CheckedTypeCastInst>(user)
+                  ->getSpecifiedType()
+                  ->getData());
+    case ValueKind::UnionNarrowTrustedInstKind:
+      return tc.canBeNumber(type) && tc.canBeBits32(user->getType());
+    default:
+      return false;
+  }
 }
 
 Value *narrowForUsers(IRBuilder &builder, Instruction *old, Value *value) {
@@ -199,7 +244,7 @@ Value *narrowForUsers(IRBuilder &builder, Instruction *old, Value *value) {
     return value;
   Function *F = builder.getInsertionBlock()->getParent();
   for (Instruction *user : old->getUsers()) {
-    if (needsNarrowerType(tc, F, user, type))
+    if (needsNarrowerType(tc, F, user, old, type))
       return builder.createUnionNarrowTrustedInst(value, old->getType());
   }
   return value;
@@ -212,6 +257,10 @@ Value *getValueWithoutStore(IRBuilder &builder, Type type) {
   Value *undefined = builder.getLiteralUndefined();
   if (tc.canBeUndefined(type))
     return undefined;
+  // An operation on raw integers is pure, so it can be moved to a place where
+  // it is executed. It needs an integer even if the result is not used.
+  if (tc.canBeBits32(type))
+    return builder.getLiteralBits32(0);
   return builder.createUnionNarrowTrustedInst(undefined, type);
 }
 

@@ -960,6 +960,9 @@ using LiteralBuiltinIdx = LiteralWrapper<
     BuiltinMethod::Enum,
     ValueKind::LiteralBuiltinIdxKind,
     Type::createNumber>;
+/// A constant of type bits32.
+using LiteralBits32 =
+    LiteralWrapper<uint32_t, ValueKind::LiteralBits32Kind, Type::createBits32>;
 using LiteralIRType =
     LiteralWrapper<Type, ValueKind::LiteralIRTypeKind, Type::createNull>;
 using LiteralTypeOfIsTypes = LiteralWrapper<
@@ -2302,6 +2305,7 @@ class Module : public Value {
   using ValueOFS = OwningFoldingSet<T, ValueCreator<T>, ValueDeleter>;
 
   ValueOFS<LiteralNumber> literalNumbers_{};
+  ValueOFS<LiteralBits32> literalBits32s_{};
   ValueOFS<LiteralBigInt> literalBigInts_{};
   ValueOFS<LiteralString> literalStrings_{};
   ValueOFS<LiteralPrivateName> literalPrivateNames_{};
@@ -2376,6 +2380,9 @@ class Module : public Value {
 
   /// Set to true when generator functions have been lowered.
   bool areGeneratorsLowered_{false};
+
+  /// Set to true when the module can contain raw integers.
+  bool hasRawIntegers_{false};
 
   /// Extra data to be shared between optimization passes.
   OptimizationContext optContext_{};
@@ -2502,6 +2509,9 @@ class Module : public Value {
 
   /// Create a new literal number of value \p value.
   LiteralNumber *getLiteralNumber(double value);
+
+  /// Create a new literal bits32 of value \p value.
+  LiteralBits32 *getLiteralBits32(uint32_t value);
 
   /// Create a new literal BigInt of value \p value.
   LiteralBigInt *getLiteralBigInt(UniqueString *value);
@@ -2669,6 +2679,19 @@ class Module : public Value {
 
   void setGeneratorsLowered(bool lowered) {
     areGeneratorsLowered_ = lowered;
+  }
+
+  /// \return whether the module can contain raw integers, that is, values,
+  ///   variables or stack locations of type bits32 or a union with it. If not,
+  ///   a pass that is only about them has nothing to do.
+  bool hasRawIntegers() const {
+    return hasRawIntegers_;
+  }
+
+  /// Set whether the module can contain raw integers. Whoever converts the
+  /// first number of a module to a raw integer must set this.
+  void setHasRawIntegers(bool hasRawIntegers) {
+    hasRawIntegers_ = hasRawIntegers;
   }
 
   inline iterator begin() {

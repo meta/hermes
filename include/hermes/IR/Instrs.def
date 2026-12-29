@@ -289,6 +289,39 @@ DEF_TAG(FGreaterThanInst, FCompareInst)
 DEF_TAG(FGreaterThanOrEqualInst, FCompareInst)
 END_VALUE(FCompareInst)
 
+// Raw integers. The first letter of an operation says how it reads its
+// operands: B as bits, S as signed and U as unsigned integers.
+DEF_VALUE(NumberToBitsInst, Instruction)
+
+BEGIN_VALUE(BitsToNumberInst, Instruction)
+DEF_TAG(SBitsToNumberInst, BitsToNumberInst)
+DEF_TAG(UBitsToNumberInst, BitsToNumberInst)
+END_VALUE(BitsToNumberInst)
+
+BEGIN_VALUE(BitsBinaryInst, Instruction)
+DEF_TAG(BAddInst, BitsBinaryInst)
+DEF_TAG(BSubInst, BitsBinaryInst)
+DEF_TAG(BMulInst, BitsBinaryInst)
+DEF_TAG(BAndInst, BitsBinaryInst)
+DEF_TAG(BOrInst, BitsBinaryInst)
+DEF_TAG(BXorInst, BitsBinaryInst)
+DEF_TAG(BShlInst, BitsBinaryInst)
+DEF_TAG(SShrInst, BitsBinaryInst)
+DEF_TAG(UShrInst, BitsBinaryInst)
+DEF_TAG(UModInst, BitsBinaryInst)
+END_VALUE(BitsBinaryInst)
+
+BEGIN_VALUE(BitsCompareInst, Instruction)
+DEF_TAG(BEqInst, BitsCompareInst)
+DEF_TAG(BNeqInst, BitsCompareInst)
+DEF_TAG(SLessInst, BitsCompareInst)
+DEF_TAG(SLessEqInst, BitsCompareInst)
+DEF_TAG(ULessInst, BitsCompareInst)
+DEF_TAG(ULessEqInst, BitsCompareInst)
+END_VALUE(BitsCompareInst)
+
+DEF_VALUE(LIRBitsToUnionInst, Instruction)
+
 DEF_VALUE(StringConcatInst, Instruction)
 DEF_VALUE(HBCStringConcatInst, Instruction)
 

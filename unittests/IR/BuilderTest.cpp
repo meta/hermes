@@ -14,6 +14,11 @@
 
 #include "gtest/gtest.h"
 
+#include "llvh/Support/raw_ostream.h"
+
+#include <limits>
+#include <string>
+
 using namespace hermes;
 
 namespace {
@@ -482,6 +487,141 @@ TEST(BuilderTest, LiteralConstructionTest) {
   EXPECT_TRUE(
       llvh::dyn_cast<LiteralString>(Builder.getLiteralString("hello world")));
   EXPECT_TRUE(llvh::dyn_cast<LiteralNumber>(Builder.getLiteralNumber(10.23)));
+}
+
+/// A bits32 literal is the same for the same bits, and prints as a signed
+/// integer.
+TEST(BuilderTest, LiteralBits32Test) {
+  auto Ctx = std::make_shared<Context>();
+  Module M{Ctx};
+  IRBuilder Builder(&M);
+
+  LiteralBits32 *minusOne = Builder.getLiteralBits32(0xffffffff);
+  EXPECT_EQ(minusOne, Builder.getLiteralBits32(static_cast<uint32_t>(-1)));
+  EXPECT_NE(minusOne, Builder.getLiteralBits32(1));
+  EXPECT_EQ(minusOne->getData(), 0xffffffffu);
+  EXPECT_EQ(minusOne->getType(), Type::createBits32());
+  EXPECT_TRUE(llvh::isa<Literal>(minusOne));
+  EXPECT_FALSE(llvh::isa<LiteralNumber>(minusOne));
+
+  Function *F =
+      Builder.createFunction("f", Function::DefinitionKind::ES5Function, true);
+  Builder.setInsertionBlock(Builder.createBasicBlock(F));
+  auto *add = Builder.createBitsBinaryInst(
+      ValueKind::BAddInstKind, minusOne, Builder.getLiteralBits32(0x7fffffff));
+  Builder.createReturnInst(Builder.createUBitsToNumber(add));
+  std::string text;
+  llvh::raw_string_ostream os(text);
+  F->dump(os);
+  os.flush();
+  EXPECT_NE(
+      text.find("BAddInst (:bits32) -1: bits32, 2147483647: bits32"),
+      std::string::npos)
+      << text;
+  EXPECT_NE(
+      text.find("UBitsToNumberInst (:uint32) %0: bits32"), std::string::npos)
+      << text;
+}
+
+/// IRBuilder creates a conversion between numbers and raw integers only if one
+/// is needed.
+TEST(BuilderTest, ConvertRawIntegers) {
+  auto Ctx = std::make_shared<Context>();
+  Module M{Ctx};
+  IRBuilder Builder(&M);
+  TypeContext &tc = M.getTypeContext();
+  const Type bits32 = Type::createBits32();
+  const Type int32 = Type::createInt32();
+  const Type uint32 = Type::createUint32();
+  const Type uint31 = Type::createUInt31();
+  const Type string = Type::createString();
+  const Type either = tc.unionTy(int32, uint32);
+
+  Function *F =
+      Builder.createFunction("f", Function::DefinitionKind::ES5Function, true);
+  Builder.setInsertionBlock(Builder.createBasicBlock(F));
+  /// \return a value of type \p t.
+  auto value = [&](Type t) {
+    return Builder.createUnionNarrowTrustedInst(
+        Builder.getLiteralUndefined(), t);
+  };
+
+  // Literals.
+  auto toBits = [&](double d) {
+    Value *bits = Builder.createNumberToBits(Builder.getLiteralNumber(d));
+    return llvh::cast<LiteralBits32>(bits)->getData();
+  };
+  EXPECT_EQ(toBits(5), 5u);
+  EXPECT_EQ(toBits(-1), 0xffffffffu);
+  EXPECT_EQ(toBits(4294967295.0), 0xffffffffu);
+  EXPECT_EQ(toBits(4294967297.0), 1u);
+  EXPECT_EQ(toBits(-2147483648.0), 0x80000000u);
+  EXPECT_EQ(toBits(-0.0), 0u);
+  EXPECT_EQ(toBits(-1.5), 0xffffffffu);
+  EXPECT_EQ(toBits(std::numeric_limits<double>::quiet_NaN()), 0u);
+  EXPECT_EQ(toBits(std::numeric_limits<double>::infinity()), 0u);
+  EXPECT_EQ(
+      Builder.createSBitsToNumber(Builder.getLiteralBits32(0xffffffff)),
+      Builder.getLiteralNumber(-1));
+  EXPECT_EQ(
+      Builder.createUBitsToNumber(Builder.getLiteralBits32(0xffffffff)),
+      Builder.getLiteralNumber(4294967295.0));
+
+  // The types of new conversions.
+  EXPECT_EQ(Builder.createNumberToBits(value(int32))->getType(), bits32);
+  EXPECT_EQ(
+      Builder.createNumberToBits(value(tc.unionTy(int32, string)))->getType(),
+      tc.unionTy(bits32, string));
+  EXPECT_EQ(Builder.createSBitsToNumber(value(bits32))->getType(), int32);
+  EXPECT_EQ(Builder.createUBitsToNumber(value(bits32))->getType(), uint32);
+  EXPECT_EQ(
+      Builder.createSBitsToNumber(value(tc.unionTy(bits32, string)))->getType(),
+      tc.unionTy(int32, string));
+  EXPECT_EQ(
+      Builder.createUBitsToNumber(value(tc.unionTy(bits32, string)))->getType(),
+      tc.unionTy(uint32, string));
+
+  // Conversions with nothing to convert.
+  Value *str = value(string);
+  EXPECT_EQ(Builder.createNumberToBits(str), str);
+  EXPECT_EQ(Builder.createSBitsToNumber(str), str);
+  EXPECT_EQ(Builder.createUBitsToNumber(str), str);
+  Value *raw = value(tc.unionTy(bits32, string));
+  EXPECT_EQ(Builder.createNumberToBits(raw), raw);
+  Value *number = value(tc.unionTy(Type::createNumber(), string));
+  EXPECT_EQ(Builder.createSBitsToNumber(number), number);
+  EXPECT_EQ(Builder.createUBitsToNumber(number), number);
+
+  // Bits that become a number and bits again are the same, whatever the sign.
+  for (Type t : {bits32, tc.unionTy(bits32, string)}) {
+    Value *bits = value(t);
+    EXPECT_EQ(
+        Builder.createNumberToBits(Builder.createSBitsToNumber(bits)), bits);
+    EXPECT_EQ(
+        Builder.createNumberToBits(Builder.createUBitsToNumber(bits)), bits);
+  }
+
+  // A number that becomes bits and a number again is the same only if its type
+  // says so.
+  struct Case {
+    Type type;
+    bool sameSigned;
+    bool sameUnsigned;
+  };
+  const Case cases[] = {
+      {uint31, true, true},
+      {int32, true, false},
+      {uint32, false, true},
+      {either, false, false},
+      {Type::createNumber(), false, false}};
+  for (const Case &c : cases) {
+    for (Type t : {c.type, tc.unionTy(c.type, string)}) {
+      Value *n = value(t);
+      Value *bits = Builder.createNumberToBits(n);
+      EXPECT_EQ(Builder.createSBitsToNumber(bits) == n, c.sameSigned);
+      EXPECT_EQ(Builder.createUBitsToNumber(bits) == n, c.sameUnsigned);
+    }
+  }
 }
 
 TEST(BuilderTest, PropertyTest) {

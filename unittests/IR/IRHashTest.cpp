@@ -143,6 +143,27 @@ TEST(IRHashTest, SwapArgumentsTest) {
   EXPECT_NE(M.hash(), hash0);
 }
 
+/// The bits of a bits32 literal are part of the hash.
+TEST(IRHashTest, LiteralBits32Test) {
+  auto Ctx = std::make_shared<Context>();
+  Module M{Ctx};
+  IRBuilder Builder(&M);
+  Function *F = Builder.createFunction(
+      "foo", Function::DefinitionKind::ES5Function, true);
+  Builder.setInsertionBlock(Builder.createBasicBlock(F));
+  auto *add = Builder.createBitsBinaryInst(
+      ValueKind::BAddInstKind,
+      Builder.getLiteralBits32(1),
+      Builder.getLiteralBits32(2));
+  Builder.createReturnInst(Builder.createSBitsToNumber(add));
+
+  auto hash0 = M.hash();
+  add->setOperand(Builder.getLiteralBits32(3), 0);
+  EXPECT_NE(hash0, M.hash());
+  add->setOperand(Builder.getLiteralBits32(1), 0);
+  EXPECT_EQ(hash0, M.hash());
+}
+
 TEST(IRHashTest, JSSpecialParamTest) {
   auto Ctx = std::make_shared<Context>();
   Module M{Ctx};

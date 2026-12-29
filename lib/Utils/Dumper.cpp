@@ -201,6 +201,10 @@ void IRPrinter::printValueLabel(Instruction *I, Value *V, unsigned opIndex) {
       char buf[NUMBER_TO_STRING_BUF_SIZE];
       os_ << numberToString(LN->getValue(), buf, sizeof(buf));
     }
+  } else if (auto *LB32 = dyn_cast<LiteralBits32>(V)) {
+    // The bits have no sign, but small negative integers are more common than
+    // large unsigned ones.
+    os_ << static_cast<int32_t>(LB32->getData());
   } else if (isa<LiteralEmpty>(V)) {
     os_ << "empty";
   } else if (isa<LiteralUninit>(V)) {

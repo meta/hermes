@@ -1146,7 +1146,13 @@ class InstSimplifyImpl {
     // Casting a cast is pointless. Use the first cast's operand as operand.
     if (auto *inputCast =
             llvh::dyn_cast<CheckedTypeCastInst>(ctc->getCheckedValue())) {
-      ctc->setOperand(inputCast->getCheckedValue(), 0);
+      // But a number would pass a cast to a raw integer, which has the same
+      // tag, and the reverse.
+      Type from = inputCast->getCheckedValue()->getType();
+      Type to = ctc->getSpecifiedType()->getData();
+      if (!(typeCtx_.canBeNumber(from) && typeCtx_.canBeBits32(to)) &&
+          !(typeCtx_.canBeBits32(from) && typeCtx_.canBeNumber(to)))
+        ctc->setOperand(inputCast->getCheckedValue(), 0);
     }
     return nullptr;
   }

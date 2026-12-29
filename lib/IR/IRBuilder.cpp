@@ -1421,6 +1421,84 @@ HBCStringConcatInst *IRBuilder::createHBCStringConcatInst(
   return inst;
 }
 
+Value *IRBuilder::foldNumberToBits(Value *value) {
+  if (auto *literal = llvh::dyn_cast<LiteralNumber>(value))
+    return getLiteralBits32(literal->truncateToUInt32());
+  if (!getTypeContext().canBeNumber(value->getType()))
+    return value;
+  if (auto *conversion = llvh::dyn_cast<BitsToNumberInst>(value))
+    return conversion->getSingleOperand();
+  return nullptr;
+}
+
+Value *IRBuilder::foldBitsToNumber(ValueKind kind, Value *value) {
+  Type numberTy = BitsToNumberInst::getNumberType(kind);
+  if (auto *literal = llvh::dyn_cast<LiteralBits32>(value)) {
+    uint32_t bits = literal->getData();
+    return kind == ValueKind::SBitsToNumberInstKind
+        ? getLiteralNumber(static_cast<int32_t>(bits))
+        : getLiteralNumber(bits);
+  }
+  TypeContext &tc = getTypeContext();
+  if (!tc.canBeBits32(value->getType()))
+    return value;
+
+  // Converting a number to bits and back gives the same number if the type of
+  // the number says that it is in the range.
+  auto *conversion = llvh::dyn_cast<NumberToBitsInst>(value);
+  if (!conversion)
+    return nullptr;
+  Value *number = conversion->getSingleOperand();
+  Type numberPart = tc.intersectTy(number->getType(), Type::createNumber());
+  return !numberPart.isNoType() && tc.isSubsetOf(numberPart, numberTy)
+      ? number
+      : nullptr;
+}
+
+Value *IRBuilder::createNumberToBits(Value *value) {
+  if (Value *folded = foldNumberToBits(value))
+    return folded;
+  auto *inst = new NumberToBitsInst(
+      value, getTypeContext().numberToBits32(value->getType()));
+  insert(inst);
+  return inst;
+}
+
+Value *IRBuilder::createBitsToNumber(ValueKind kind, Value *value) {
+  if (Value *folded = foldBitsToNumber(kind, value))
+    return folded;
+  auto *inst = new BitsToNumberInst(
+      kind,
+      value,
+      getTypeContext().bits32ToNumber(
+          value->getType(), BitsToNumberInst::getNumberType(kind)));
+  insert(inst);
+  return inst;
+}
+
+BitsBinaryInst *
+IRBuilder::createBitsBinaryInst(ValueKind kind, Value *left, Value *right) {
+  auto *inst = new BitsBinaryInst(kind, left, right);
+  insert(inst);
+  return inst;
+}
+
+BitsCompareInst *
+IRBuilder::createBitsCompareInst(ValueKind kind, Value *left, Value *right) {
+  auto *inst = new BitsCompareInst(kind, left, right);
+  insert(inst);
+  return inst;
+}
+
+LIRBitsToUnionInst *IRBuilder::createLIRBitsToUnionInst(
+    Value *bits,
+    Type type) {
+  assert(getTypeContext().canBeBits32(type) && "not a union with bits32");
+  auto *inst = new LIRBitsToUnionInst(bits, type);
+  insert(inst);
+  return inst;
+}
+
 UnionNarrowTrustedInst *IRBuilder::createUnionNarrowTrustedInst(
     Value *value,
     Type type) {

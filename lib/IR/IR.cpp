@@ -1063,6 +1063,10 @@ LiteralNumber *Module::getLiteralNumber(double value) {
   return literalNumbers_.getOrEmplace(value).first;
 }
 
+LiteralBits32 *Module::getLiteralBits32(uint32_t value) {
+  return literalBits32s_.getOrEmplace(value).first;
+}
+
 LiteralBigInt *Module::getLiteralBigInt(UniqueString *value) {
   return literalBigInts_.getOrEmplace(value).first;
 }
