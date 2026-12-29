@@ -423,6 +423,12 @@ Function *ESTreeIRGen::doLazyFunction(Function *lazyFunc) {
           Function::DefinitionKind::ES6Arrow);
     }
   } else {
+    Function::DefinitionKind kind = lazyFunc->getDefinitionKind();
+    // The lazy function of an async generator is an AsyncFunction, but now it
+    // was transformed to one that is not async: see AsyncGenerator.cpp.
+    if (llvh::isa<AsyncFunction>(lazyFunc) && node->isMethodDefinition)
+      kind = Function::DefinitionKind::ES6Method;
+
     // Generators have had their lazy scope set up without setting one up
     // for the inner functions. This means that we will never directly generate
     // a GeneratorInnerFunction here.
@@ -442,7 +448,7 @@ Function *ESTreeIRGen::doLazyFunction(Function *lazyFunc) {
                                           node,
                                           parentVarScope,
                                           /* superClassNode */ nullptr,
-                                          lazyFunc->getDefinitionKind(),
+                                          kind,
                                           homeObj);
   }
 
