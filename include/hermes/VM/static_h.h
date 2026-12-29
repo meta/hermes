@@ -251,6 +251,8 @@ static inline void _sh_check_native_stack_overflow_inline(
 /// Register, initialize and execute a main function of the unit returned by the
 /// given creator function. The unit is freed when the runtime is destroyed.
 /// Execution of the unit initialization code might throw a JS exception.
+/// It does not preserve the current IP: use _sh_unit_init_guarded() if there
+/// can be bytecode frames on the stack.
 SHERMES_EXPORT SHLegacyValue
 _sh_unit_init(SHRuntime *shr, SHUnitCreator unitCreator);
 

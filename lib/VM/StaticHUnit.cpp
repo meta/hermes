@@ -57,6 +57,11 @@ extern "C" bool _sh_unit_init_guarded(
 
   SHLocals locals;
   SHLegacyValue *frame = runtime.getCurrentFrame().ptr();
+  // Restored below, because SH code does not preserve the current IP: it is
+  // null after a call to an interpreted function, and the IP of the callee
+  // after a call to a JIT compiled one. The caller can be a native function
+  // called by the interpreter, which resumes at the current IP.
+  const inst::Inst *savedIP = runtime.getCurrentIP();
   SHLegacyValue *savedSP = _sh_push_locals(shr, &locals, 0);
   locals.count = 0;
   SHJmpBuf jbuf;
@@ -70,6 +75,7 @@ extern "C" bool _sh_unit_init_guarded(
     success = false;
   }
 
+  runtime.setCurrentIP(savedIP);
   _sh_pop_locals(shr, &locals, savedSP);
   return success;
 }
