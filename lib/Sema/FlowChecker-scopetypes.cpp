@@ -625,12 +625,7 @@ class FlowChecker::DeclareScopeTypes {
       }
 
       if (typeDecl->type && gta->_typeParameters) {
-        outer.sm_.error(
-            gta->_typeParameters->getSourceRange(),
-            llvh::Twine("ft: type '") + id->_name->str() + "' is not generic");
-        outer.sm_.note(
-            typeDecl->astNode->getStartLoc(),
-            "type is defined as not generic here");
+        outer.reportNotGeneric(gta, id, *typeDecl);
         return outer.flowContext_.getAny();
       }
 

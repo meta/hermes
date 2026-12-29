@@ -3188,7 +3188,27 @@ Type *FlowChecker::parseGenericTypeAnnotation(
     }
   }
 
+  if (node->_typeParameters) {
+    reportNotGeneric(node, id, *td);
+    return flowContext_.getAny();
+  }
+
   return td->type;
+}
+
+void FlowChecker::reportNotGeneric(
+    ESTree::GenericTypeAnnotationNode *node,
+    ESTree::IdentifierNode *id,
+    const TypeDecl &typeDecl) {
+  assert(typeDecl.type && "the type is generic");
+  sm_.error(
+      node->_typeParameters->getSourceRange(),
+      llvh::Twine("ft: type '") + id->_name->str() + "' is not generic");
+  // Predeclared types have no declaration.
+  if (typeDecl.astNode) {
+    sm_.note(
+        typeDecl.astNode->getStartLoc(), "type is defined as not generic here");
+  }
 }
 
 Type *FlowChecker::parseFunctionTypeAnnotation(
