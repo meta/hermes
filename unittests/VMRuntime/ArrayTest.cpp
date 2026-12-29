@@ -2075,6 +2075,58 @@ TEST_F(SparseArrayTest, TransferList) {
   EXPECT_EQ(42, transferred->getDataBlock()[3]);
 }
 
+/// The fixture of the tests that need a moving heap more often than the usual
+/// one in a hundred allocations, in a build with handle sanitization. Not on
+/// every one, because Hades only moves what was allocated since the last time.
+class ArrayMovingHeapTest : public RuntimeTestFixtureBase {
+ public:
+  ArrayMovingHeapTest()
+      : RuntimeTestFixtureBase(
+            RuntimeConfig::Builder()
+                .withGCConfig(
+                    GCConfig::Builder(kTestGCConfigBuilder)
+                        .withSanitizeConfig(
+                            GCSanitizeConfig::Builder()
+                                .withSanitizeRate(0.1)
+                                .withRandomSeed(1)
+                                .build())
+                        .build())
+                .build()) {}
+};
+
+/// The deserialized value is stored in the array that deserializeWithTransfer()
+/// returns. If it is a number, boxing it can move that array.
+TEST_F(ArrayMovingHeapTest, DeserializeNumberWithTransfer) {
+  struct : Locals {
+    PinnedValue<> number;
+    PinnedValue<JSArrayBuffer> buffer;
+    PinnedValue<JSArray> list;
+    PinnedValue<JSArray> result;
+  } lv;
+  LocalsRAII lraii{runtime, &lv};
+  lv.number = HermesValue::encodeTrustedNumberValue(1.1);
+  for (int i = 0; i < 100; ++i) {
+    lv.buffer = JSArrayBuffer::create(runtime);
+    ASSERT_RETURNED(
+        JSArrayBuffer::createDataBlock(runtime, lv.buffer, 4, true));
+    auto listRes = JSArray::create(runtime, 1, 1);
+    ASSERT_FALSE(isException(listRes));
+    lv.list = std::move(*listRes);
+    ASSERT_RETURNED(JSArray::setElementAt(lv.list, runtime, 0, lv.buffer));
+
+    auto serialized = serializeWithTransfer_RJS(runtime, lv.number, lv.list);
+    ASSERT_FALSE(isException(serialized));
+    auto result = deserializeWithTransfer(runtime, *serialized);
+    ASSERT_FALSE(isException(result));
+    lv.result = std::move(*result);
+
+    ASSERT_EQ(2u, JSArray::getLength(*lv.result, runtime));
+    ASSERT_EQ(1.1, lv.result->at(runtime, 0).getNumber(runtime));
+    ASSERT_TRUE(
+        vmisa<JSArrayBuffer>(lv.result->at(runtime, 1).unboxToHV(runtime)));
+  }
+}
+
 /// The test method HermesInternal.isSparseArray().
 TEST_F(SparseArrayTest, IsSparseArrayTestMethod) {
   struct : Locals {

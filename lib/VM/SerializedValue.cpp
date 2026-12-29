@@ -2268,15 +2268,11 @@ CallResult<PseudoHandle<JSArray>> deserializeWithTransfer(
   lv.result = std::move(*ret);
   JSArray::setStorageEndIndex(lv.result, runtime, arrayLen);
 
-  // Set the deserialized value as the first element.
-  // This call happens outside of NoAllocScope because
-  // SmallHermesValue::encodeHermesValue may allocate if valRes is not a pointer
-  // type.
-  JSArray::unsafeSetExistingElementAt(
-      *lv.result,
-      runtime,
-      0,
-      SmallHermesValue::encodeHermesValue(*lv.deserialized, runtime));
+  // Set the deserialized value as the first element. Encoding it may allocate,
+  // so do it outside of the NoAllocScope, and before touching the array.
+  SmallHermesValue firstShv =
+      SmallHermesValue::encodeHermesValue(*lv.deserialized, runtime);
+  JSArray::unsafeSetExistingElementAt(*lv.result, runtime, 0, firstShv);
 
   // At this point, all objects are deserialized and the result Array is
   // allocated. No other allocation needs to happen.
