@@ -482,6 +482,10 @@ SHERMES_EXPORT SHLegacyValue _sh_catch(
 /// function-level by running _sh_end_try before returning or throwing out of
 /// the function, and does not clear/return the thrown value.
 ///
+/// This is for the handlers of JavaScript code. It does not return if
+/// JavaScript must not catch the error, e.g. because the time limit was
+/// exceeded. Then it does what _sh_end_try does and throws the error again.
+///
 /// \param frame the value that should be set to the current frame
 ///     (Runtime::currentFrame_).
 /// \param stackSize <tt>frame + stackSize</tt> will be the new value of the

@@ -569,13 +569,6 @@ CallResult<PseudoHandle<JSArray>> iterableToArray(
     Runtime &runtime,
     Handle<HermesValue> items);
 
-/// Some types of errors are considered "uncatchable" by the VM.
-/// If any native code wants to catch an error, it needs to check that the value
-/// is catchable first.
-/// \return true if the HermesValue is something that can be caught in a catch
-/// block.
-bool isUncatchableError(HermesValue value);
-
 /// Create the hidden class of the objects createIterResultObject() returns:
 /// own data properties "value" and "done", in that order, added to the root
 /// class of plain objects. It is the class two defineOwnProperty() calls on a

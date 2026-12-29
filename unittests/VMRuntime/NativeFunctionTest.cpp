@@ -12,6 +12,7 @@
 #include "hermes/VM/JSError.h"
 #include "hermes/VM/JSNativeFunctions.h"
 #include "hermes/VM/JSTypedArray.h"
+#include "hermes/VM/static_h.h"
 
 using namespace hermes::vm;
 
@@ -75,5 +76,109 @@ TEST_F(NativeFunctionTest, NameOfLazyFunction) {
   ASSERT_TRUE(*JSObject::setParent(*lv.aliased, runtime, *lv.proto));
   ASSERT_TRUE(lv.aliased->isLazy(runtime));
   EXPECT_EQ("alias", lv.aliased->getNameIfExists(runtime));
+}
+
+/// What shermes generates for this function:
+///   function (callback) { try { return callback(); } catch { return 1; } }
+static SHLegacyValue callInTry(SHRuntime *shr) {
+  struct {
+    SHLocals head;
+  } locals;
+  SHLegacyValue *frame = _sh_enter(shr, &locals.head, 9);
+  locals.head.count = 0;
+
+  // Nothing allocates after this is set, so the GC need not know it.
+  SHLegacyValue result;
+  SHJmpBuf jmpBuf;
+  if (_sh_try(shr, &jmpBuf) == 0) {
+    frame[2] = _sh_ljs_param(frame, 1);
+    frame[3] = _sh_ljs_undefined();
+    frame[1] = _sh_ljs_undefined();
+    result = _sh_ljs_call(shr, frame, 0);
+  } else {
+    _sh_catch_no_pop(shr, &locals.head, frame, 9);
+    (void)_sh_get_clear_thrown_value(shr);
+    result = _sh_ljs_double(1);
+  }
+  _sh_end_try(shr, &jmpBuf);
+  _sh_leave(shr, &locals.head, frame);
+  return result;
+}
+
+/// \return a new function that runs callInTry().
+static PseudoHandle<NativeJSFunction> createCallInTry(Runtime &runtime) {
+  // The stack trace of an error contains the name of the function.
+  static SHSymbolID name =
+      Predefined::getSymbolID(Predefined::emptyString).unsafeGetRaw();
+  static SHUnit unit = [] {
+    SHUnit res{};
+    res.symbols = &name;
+    return res;
+  }();
+  static const SHNativeFuncInfo info = [] {
+    SHNativeFuncInfo res{};
+    res.arg_count = 1;
+    return res;
+  }();
+  return NativeJSFunction::create(
+      runtime,
+      Handle<JSObject>::vmcast(&runtime.functionPrototype),
+      Runtime::makeNullHandle<Environment>(),
+      callInTry,
+      &info,
+      &unit);
+}
+
+static CallResult<HermesValue> throwTypeError(void *, Runtime &runtime) {
+  return runtime.raiseTypeError("test");
+}
+
+static CallResult<HermesValue> throwTimeoutError(void *, Runtime &runtime) {
+  return runtime.raiseTimeoutError();
+}
+
+// A `try` in natively compiled JavaScript catches an ordinary error, but not
+// one that JavaScript must not be able to catch.
+TEST_F(NativeFunctionTest, UncatchableErrorInNativeTry) {
+  struct : public Locals {
+    PinnedValue<NativeJSFunction> fn;
+    PinnedValue<NativeFunction> callback;
+  } lv;
+  LocalsRAII lraii(runtime, &lv);
+
+  lv.fn = createCallInTry(runtime);
+
+  const SHJmpBuf *const jmpBuf = runtime.shCurJmpBuf;
+  const SHLocals *const locals = runtime.shLocals;
+  const StackFramePtr frame = runtime.getCurrentFrame();
+  const PinnedHermesValue *const stackPointer = runtime.getStackPointer();
+  auto callWith = [&](NativeFunctionPtr callback) {
+    lv.callback = NativeFunction::create(
+        runtime,
+        nullptr,
+        callback,
+        Predefined::getSymbolID(Predefined::emptyString),
+        0);
+    auto res = Callable::executeCall1(
+        lv.fn,
+        runtime,
+        Runtime::getUndefinedValue(),
+        lv.callback.getHermesValue());
+    EXPECT_EQ(jmpBuf, runtime.shCurJmpBuf);
+    EXPECT_EQ(locals, runtime.shLocals);
+    EXPECT_EQ(frame, runtime.getCurrentFrame());
+    EXPECT_EQ(stackPointer, runtime.getStackPointer());
+    return res;
+  };
+
+  {
+    auto res = callWith(throwTypeError);
+    ASSERT_EQ(ExecutionStatus::RETURNED, res.getStatus());
+    EXPECT_EQ(1, (*res)->getNumber());
+  }
+  ASSERT_EQ(
+      ExecutionStatus::EXCEPTION, callWith(throwTimeoutError).getStatus());
+  EXPECT_TRUE(isUncatchableError(runtime.getThrownValue()));
+  runtime.clearThrownValue();
 }
 } // namespace

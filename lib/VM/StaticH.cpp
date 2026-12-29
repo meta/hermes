@@ -16,6 +16,7 @@
 #include "hermes/VM/JIT/Config.h"
 #include "hermes/VM/JSArray.h"
 #include "hermes/VM/JSCallableProxy.h"
+#include "hermes/VM/JSError.h"
 #include "hermes/VM/JSGeneratorObject.h"
 #include "hermes/VM/JSLib.h"
 #include "hermes/VM/JSObject-inline.h"
@@ -363,7 +364,7 @@ extern "C" SHLegacyValue _sh_catch(
     uint32_t stackSize) {
   Runtime &runtime = getRuntime(shr);
   runtime.shCurJmpBuf = runtime.shCurJmpBuf->prev;
-  _sh_catch_no_pop(shr, locals, frame, stackSize);
+  restoreFrameAfterThrow(runtime, locals, frame, stackSize);
   return _sh_get_clear_thrown_value(shr);
 }
 
@@ -374,10 +375,11 @@ extern "C" void _sh_catch_no_pop(
     SHLegacyValue *frame,
     uint32_t stackSize) {
   Runtime &runtime = getRuntime(shr);
-
-  runtime.shLocals = locals;
-  runtime.popToSavedStackPointer(toPHV(frame + stackSize));
-  runtime.setCurrentFrame(StackFramePtr(toPHV(frame)));
+  if (LLVM_UNLIKELY(isUncatchableError(runtime.getThrownValue()))) {
+    runtime.shCurJmpBuf = runtime.shCurJmpBuf->prev;
+    _sh_throw_current(shr);
+  }
+  restoreFrameAfterThrow(runtime, locals, frame, stackSize);
 }
 
 LLVM_ATTRIBUTE_NOINLINE

@@ -22,6 +22,18 @@ inline SHRuntime *getSHRuntime(Runtime &runtime) {
   return static_cast<SHRuntime *>(&runtime);
 }
 
+/// Make \p frame the current frame again after an exception was thrown in it or
+/// in a function that it called. The parameters are those of _sh_catch().
+inline void restoreFrameAfterThrow(
+    Runtime &runtime,
+    SHLocals *locals,
+    SHLegacyValue *frame,
+    uint32_t stackSize) {
+  runtime.shLocals = locals;
+  runtime.popToSavedStackPointer(toPHV(frame + stackSize));
+  runtime.setCurrentFrame(StackFramePtr(toPHV(frame)));
+}
+
 /// Free the \p unit, and all associated data.
 void sh_unit_done(Runtime &runtime, SHUnit *unit);
 

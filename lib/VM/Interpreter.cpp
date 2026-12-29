@@ -3460,10 +3460,7 @@ tailCall:
         !runtime.thrownValue_->isEmpty() &&
         "thrownValue unavailable at exception");
 
-    bool catchable = true;
-    if (auto *jsError = dyn_vmcast<JSError>(*runtime.thrownValue_)) {
-      catchable = jsError->catchable();
-    }
+    const bool catchable = !isUncatchableError(*runtime.thrownValue_);
 
     lv.tmp.clear();
 

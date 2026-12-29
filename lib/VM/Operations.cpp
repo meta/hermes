@@ -2193,13 +2193,6 @@ CallResult<PseudoHandle<JSArray>> iterableToArray(
   return PseudoHandle<JSArray>::create(lv.array.get());
 }
 
-bool isUncatchableError(HermesValue value) {
-  if (auto *jsError = dyn_vmcast<JSError>(value)) {
-    return !jsError->catchable();
-  }
-  return false;
-}
-
 namespace {
 /// Slots of the "value" and "done" properties of an iterator result object.
 constexpr SlotIndex kIterResultValueSlot =

@@ -1319,7 +1319,7 @@ void *_jit_find_catch_target(
   } else {
     // Not the same frame. Load from the SavedIP StackFrameLayout slot.
     // This is valid because the register stack hasn't been reset by
-    // _sh_catch_no_pop yet.
+    // restoreFrameAfterThrow yet.
     uint32_t nextFrameOffset =
         (codeBlock->getFrameSize() +
          StackFrameLayout::CalleeExtraRegistersAtStart);
@@ -1333,8 +1333,8 @@ void *_jit_find_catch_target(
           codeBlock->getFunctionID());
   for (unsigned i = 0, e = excTable.size(); i < e; ++i) {
     if (excTable[i].start <= offset && offset < excTable[i].end) {
-      _sh_catch_no_pop(
-          shr,
+      restoreFrameAfterThrow(
+          runtime,
           savedLocals,
           frame,
           codeBlock->getFrameSize() + hbc::StackFrameLayout::FirstLocal);

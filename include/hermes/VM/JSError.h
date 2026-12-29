@@ -224,6 +224,15 @@ class JSError final : public JSObject {
       llvh::SmallVectorImpl<char16_t> &str);
 };
 
+/// Some types of errors are considered "uncatchable" by the VM.
+/// If any native code wants to catch an error, it needs to check that the value
+/// is catchable first.
+/// \return true if \p value must not be caught in a catch block.
+inline bool isUncatchableError(HermesValue value) {
+  auto *error = dyn_vmcast<JSError>(value);
+  return error && !error->catchable();
+}
+
 } // namespace vm
 } // namespace hermes
 #endif

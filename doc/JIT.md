@@ -277,7 +277,7 @@ goes to `catchTableLabel_` (emitted by `emitCatchTable` after `leave`):
   finds the faulting bytecode IP (from `Runtime::currentIP_` if the fault was
   in this frame, else from the callee frame's SavedIP slot — the register
   stack has not been reset yet), searches the *bytecode* exception table by
-  offset, restores `shLocals`/register-stack via `_sh_catch_no_pop`, and
+  offset, restores `shLocals`/register-stack via `restoreFrameAfterThrow()`, and
   returns the native address of the handler BB from the embedded
   `addressTable` (4-byte label deltas emitted next to the dispatch code); if
   no handler covers the offset it pops the jmpbuf and rethrows.

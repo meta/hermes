@@ -27,8 +27,8 @@ void Emitter::catchInst(FR frRes) {
   // Nothing here touches the SHJmpBuf or the saved SHLocals: this runs at the
   // top of a handler basic block, which emitCatchTable() has already jumped
   // to AFTER calling _jit_find_catch_target(), and that call is what hands
-  // the saved SHLocals to _sh_catch_no_pop(). See emitCatchTable() for why
-  // its own rsp-relative accesses are sound.
+  // the saved SHLocals to restoreFrameAfterThrow(). See emitCatchTable() for
+  // why its own rsp-relative accesses are sound.
 
   // Read thrown value.
   a.mov(hwRes.gpq(), x86::qword_ptr(xRuntime, RuntimeOffsets::thrownValue));
