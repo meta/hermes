@@ -1374,18 +1374,19 @@ sema::Decl *ESTreeIRGen::getTypedMemberExpressionDeclIfExists(
       !llvh::isa<flow::ClassConstructorType>(objTypeInfo))
     return nullptr;
 
-  sema::Decl *decl = nullptr;
-  if (auto *id = llvh::dyn_cast<ESTree::IdentifierNode>(mem->_property)) {
-    decl = semCtx_.getExpressionDecl(id);
-  } else if (
-      auto *pn = llvh::dyn_cast<ESTree::PrivateNameNode>(mem->_property)) {
-    decl =
-        semCtx_.getExpressionDecl(llvh::cast<ESTree::IdentifierNode>(pn->_id));
-  }
+  // The FlowChecker only sets the Decl if the member is stored in a Variable
+  // instead of on the object.
+  if (auto *id = llvh::dyn_cast<ESTree::IdentifierNode>(mem->_property))
+    return semCtx_.getExpressionDecl(id);
 
-  // Only return the Decl if it has customData set (indicating that the field is
-  // stored in a Variable instead of on the object).
-  return decl && decl->customData ? decl : nullptr;
+  // A private name always has a Decl. It has customData set if the member is
+  // stored in a Variable.
+  if (auto *pn = llvh::dyn_cast<ESTree::PrivateNameNode>(mem->_property)) {
+    sema::Decl *decl =
+        semCtx_.getExpressionDecl(llvh::cast<ESTree::IdentifierNode>(pn->_id));
+    return decl && decl->customData ? decl : nullptr;
+  }
+  return nullptr;
 }
 
 OptValue<flow::ClassType::FieldLookupEntry> ESTreeIRGen::findFieldForMemberProp(
@@ -1402,10 +1403,14 @@ OptValue<flow::ClassType::FieldLookupEntry> ESTreeIRGen::findFieldForMemberProp(
 }
 
 Value *ESTreeIRGen::emitTypedGetterCall(
+    ESTree::MemberExpressionNode *mem,
     sema::Decl *decl,
     Value *thisArg,
     flow::Type *resultType) {
-  Value *closure = emitLoad(getDeclData(decl), false);
+  Variable *var = findClassMemberVar(decl, mem);
+  if (!var)
+    return Builder.getLiteralUndefined();
+  Value *closure = emitLoad(var, false);
   Value *target = closure;
   if (auto *func = declFunctions_.lookup(decl))
     target = func;
@@ -1423,10 +1428,14 @@ Value *ESTreeIRGen::emitTypedGetterCall(
 }
 
 void ESTreeIRGen::emitTypedSetterCall(
+    ESTree::MemberExpressionNode *mem,
     sema::Decl *decl,
     Value *thisArg,
     Value *storedValue) {
-  Value *closure = emitLoad(getDeclData(decl), false);
+  Variable *var = findClassMemberVar(decl, mem);
+  if (!var)
+    return;
+  Value *closure = emitLoad(var, false);
   Value *target = closure;
   if (auto *func = declFunctions_.lookup(decl))
     target = func;
@@ -1468,8 +1477,8 @@ bool ESTreeIRGen::hasNumberIndex(ESTree::MemberExpressionNode *mem) {
 
 MaybeRawValue ESTreeIRGen::emitLoadMemberVariable(
     ESTree::MemberExpressionNode *mem,
-    sema::Decl *decl) {
-  Value *value = emitLoad(getDeclData(decl), false);
+    Variable *var) {
+  Value *value = emitLoad(var, false);
   if (LLVM_LIKELY(!hasIntegerTypes_) ||
       !getTypeContext().canBeBits32(value->getType()))
     return value;
@@ -1487,8 +1496,11 @@ ESTreeIRGen::MemberExpressionResult ESTreeIRGen::emitMemberLoad(
   // Getters never have their Decl propagated to the call-site, so they
   // won't be caught here — they are handled below.
   if (sema::Decl *decl = getTypedMemberExpressionDeclIfExists(mem)) {
+    Variable *var = findClassMemberVar(decl, mem);
+    if (!var)
+      return {Builder.getLiteralUndefined(), nullptr, baseValue};
     return MemberExpressionResult{
-        emitLoadMemberVariable(mem, decl),
+        emitLoadMemberVariable(mem, var),
         declFunctions_.lookup(decl),
         baseValue};
   }
@@ -1500,7 +1512,7 @@ ESTreeIRGen::MemberExpressionResult ESTreeIRGen::emitMemberLoad(
     if (!mem->_computed) {
       if (sema::Decl *decl = findStaticAccessor(mem, consType).getterDecl) {
         Value *call = emitTypedGetterCall(
-            decl, baseValue, flowContext_.getNodeTypeOrAny(mem));
+            mem, decl, baseValue, flowContext_.getNodeTypeOrAny(mem));
         return MemberExpressionResult{call, nullptr, baseValue};
       }
       // `A.prototype` reads the home object, which is stored as a named
@@ -1576,7 +1588,7 @@ ESTreeIRGen::MemberExpressionResult ESTreeIRGen::emitMemberLoad(
               optMethodLookup->getField()->method->_key);
           sema::Decl *getterDecl = semCtx_.getExpressionDecl(methodKey);
           Value *call = emitTypedGetterCall(
-              getterDecl, baseValue, flowContext_.getNodeTypeOrAny(mem));
+              mem, getterDecl, baseValue, flowContext_.getNodeTypeOrAny(mem));
           return MemberExpressionResult{call, nullptr, baseValue};
         }
         sema::Decl *decl =
@@ -1599,7 +1611,7 @@ ESTreeIRGen::MemberExpressionResult ESTreeIRGen::emitMemberLoad(
         auto *methodKey = ESTree::getPropertyIdentifier(field->method->_key);
         sema::Decl *decl = semCtx_.getExpressionDecl(methodKey);
         Value *call = emitTypedGetterCall(
-            decl, baseValue, flowContext_.getNodeTypeOrAny(mem));
+            mem, decl, baseValue, flowContext_.getNodeTypeOrAny(mem));
         return MemberExpressionResult{call, nullptr, baseValue};
       }
 
@@ -1796,6 +1808,28 @@ ESTreeIRGen::StaticAccessor ESTreeIRGen::findStaticAccessor(
       field->hasSetter() ? declFor(field->setterMethod) : nullptr};
 }
 
+bool ESTreeIRGen::isInReach(Variable *var) {
+  VariableScope *scope = curFunction()->curScope()->getVariableScope();
+  while (scope && scope != var->getParent())
+    scope = scope->getParentScope();
+  return scope;
+}
+
+Variable *ESTreeIRGen::findClassMemberVar(
+    sema::Decl *decl,
+    ESTree::Node *node) {
+  auto *var =
+      decl->customData ? llvh::cast<Variable>(getDeclData(decl)) : nullptr;
+  if (var && isInReach(var))
+    return var;
+  Mod->getContext().getSourceErrorManager().error(
+      node->getSourceRange(),
+      llvh::Twine("Cannot access member '") + decl->name.str() +
+          (var ? "' of a class outside of the scope that defines it."
+               : "' of a class before its definition."));
+  return nullptr;
+}
+
 const ESTreeIRGen::ClassConstructorInfo *ESTreeIRGen::findClassConstructor(
     flow::ClassType *classType,
     ESTree::Node *node,
@@ -1808,10 +1842,7 @@ const ESTreeIRGen::ClassConstructorInfo *ESTreeIRGen::findClassConstructor(
         llvh::Twine("Cannot ") + what + " class before its definition.");
     return nullptr;
   }
-  VariableScope *scope = curFunction()->curScope()->getVariableScope();
-  while (scope && scope != it->second.homeObjectVar->getParent())
-    scope = scope->getParentScope();
-  if (!scope) {
+  if (!isInReach(it->second.homeObjectVar)) {
     sm.error(
         node->getSourceRange(),
         llvh::Twine("Cannot ") + what +
@@ -1852,7 +1883,7 @@ ESTreeIRGen::MemberExpressionResult ESTreeIRGen::emitTypedSuperLoad(
   // closure from the Variable stored in the Decl's data.
   if (auto *decl = semCtx_.getExpressionDecl(property)) {
     return MemberExpressionResult{
-        emitLoadMemberVariable(mem, decl),
+        emitLoadMemberVariable(mem, llvh::cast<Variable>(getDeclData(decl))),
         declFunctions_.lookup(decl),
         thisValue};
   }
@@ -1872,7 +1903,7 @@ ESTreeIRGen::MemberExpressionResult ESTreeIRGen::emitTypedSuperLoad(
     sema::Decl *decl = findStaticAccessor(mem, consType).getterDecl;
     assert(decl && "static super without a Decl must be a getter");
     Value *call = emitTypedGetterCall(
-        decl, thisValue, flowContext_.getNodeTypeOrAny(mem));
+        mem, decl, thisValue, flowContext_.getNodeTypeOrAny(mem));
     return MemberExpressionResult{call, nullptr, thisValue};
   }
 
@@ -1900,7 +1931,7 @@ ESTreeIRGen::MemberExpressionResult ESTreeIRGen::emitTypedSuperLoad(
   if (field->hasGetter()) {
     auto *methodKey = ESTree::getPropertyIdentifier(field->method->_key);
     sema::Decl *decl = semCtx_.getExpressionDecl(methodKey);
-    Value *call = emitTypedGetterCall(decl, thisValue, field->type);
+    Value *call = emitTypedGetterCall(mem, decl, thisValue, field->type);
     return MemberExpressionResult{call, nullptr, thisValue};
   }
 
@@ -2007,7 +2038,7 @@ void ESTreeIRGen::emitMemberStore(
   if (auto *consType = llvh::dyn_cast<flow::ClassConstructorType>(
           flowContext_.getNodeTypeOrAny(mem->_object)->info)) {
     if (sema::Decl *decl = findStaticAccessor(mem, consType).setterDecl) {
-      emitTypedSetterCall(decl, baseValue, storedValue);
+      emitTypedSetterCall(mem, decl, baseValue, storedValue);
       return;
     }
   }
@@ -2028,7 +2059,7 @@ void ESTreeIRGen::emitMemberStore(
       auto *setterKeyId =
           ESTree::getPropertyIdentifier(field->setterMethod->_key);
       sema::Decl *decl = semCtx_.getExpressionDecl(setterKeyId);
-      emitTypedSetterCall(decl, baseValue, storedValue);
+      emitTypedSetterCall(mem, decl, baseValue, storedValue);
       return;
     }
     emitTypedFieldStore(

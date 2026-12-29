@@ -1693,12 +1693,11 @@ class ESTreeIRGen {
   ///   typed fast-array path.
   bool hasNumberIndex(ESTree::MemberExpressionNode *mem);
 
-  /// Load the scope variable that \p mem, a member of a typed class, was
-  /// lowered to.
-  /// \param decl the declaration of the member, which has the variable.
+  /// Load \p var, the scope variable that \p mem, a member of a typed class,
+  /// was lowered to.
   MaybeRawValue emitLoadMemberVariable(
       ESTree::MemberExpressionNode *mem,
-      sema::Decl *decl);
+      Variable *var);
 
   /// Try to perform a typed member access, if the information is available.
   /// \param thisValue is the value of `this` when the member expression was
@@ -1751,15 +1750,22 @@ class ESTreeIRGen {
       ESTree::MemberExpressionNode *mem,
       flow::ClassType *classType);
 
-  /// Emit a call to a typed getter method. Loads the closure from \p decl,
-  /// calls it with \p thisArg, and sets the result type to \p resultType.
-  Value *
-  emitTypedGetterCall(sema::Decl *decl, Value *thisArg, flow::Type *resultType);
+  /// Emit a call to a typed getter method for \p mem. Loads the closure from
+  /// \p decl, calls it with \p thisArg, and sets the result type to
+  /// \p resultType.
+  Value *emitTypedGetterCall(
+      ESTree::MemberExpressionNode *mem,
+      sema::Decl *decl,
+      Value *thisArg,
+      flow::Type *resultType);
 
-  /// Emit a call to a typed setter method. Loads the closure from \p decl,
-  /// calls it with \p thisArg and \p storedValue.
-  void
-  emitTypedSetterCall(sema::Decl *decl, Value *thisArg, Value *storedValue);
+  /// Emit a call to a typed setter method for \p mem. Loads the closure from
+  /// \p decl, calls it with \p thisArg and \p storedValue.
+  void emitTypedSetterCall(
+      ESTree::MemberExpressionNode *mem,
+      sema::Decl *decl,
+      Value *thisArg,
+      Value *storedValue);
 
   /// Emit a typed class method closure, store it in the Variable backing
   /// \p decl, and register it for direct call optimization.
@@ -1792,6 +1798,16 @@ class ESTreeIRGen {
   /// \return the home object of \p classInfo, loaded from the Variable that
   ///   genClassDeclaration stored it in.
   Value *emitLoadTypedHomeObject(flow::ClassType *classInfo);
+
+  /// \return whether the current function is nested in the scope of \p var, or
+  ///   is the one with that scope.
+  bool isInReach(Variable *var);
+
+  /// \return the Variable of the member of a typed class that \p decl declares,
+  ///   or null after reporting an error at \p node, if the class was not
+  ///   compiled yet or if the Variable is out of reach: see
+  ///   findClassConstructor().
+  Variable *findClassMemberVar(sema::Decl *decl, ESTree::Node *node);
 
   /// \return the information about the typed class \p classType, valid until
   ///   the next typed class is compiled, or null after reporting an error at
