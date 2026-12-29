@@ -627,60 +627,45 @@ CallResult<HermesValue> hermesBuiltinArraySpread(void *, Runtime &runtime) {
   }
 
   Handle<JSArray> arr = args.dyncastArg<JSArray>(1);
-  if (arr) {
-    // Copying from an array, first check and make sure that
-    // `arr[Symbol.iterator]` hasn't been changed by the user.
-    NamedPropertyDescriptor desc;
-    PseudoHandle<JSObject> propObj = createPseudoHandle(
-        JSObject::getNamedDescriptorPredefined(
-            arr, runtime, Predefined::SymbolIterator, desc));
-    if (LLVM_LIKELY(propObj) && LLVM_LIKELY(!desc.flags.proxyObject)) {
-      SmallHermesValue slotValue =
-          JSObject::getNamedSlotValueUnsafe(propObj.get(), runtime, desc);
-      propObj.invalidate();
-      if (LLVM_LIKELY(
-              slotValue.isObject() &&
-              slotValue.getObject(runtime) == *runtime.arrayPrototypeValues)) {
-        auto nextIndex = args.getArg(2).getNumberAs<JSArray::size_type>();
-        for (JSArray::size_type i = 0; i < JSArray::getLength(*arr, runtime);
-             ++i) {
-          // Fast path: look up the property in indexed storage.
-          lv.nextValue = arr->at(runtime, i).unboxToHV(runtime);
-          if (LLVM_UNLIKELY(lv.nextValue->isEmpty())) {
-            // Slow path for a hole or a sparse array.
-            lv.idxHandle = HermesValue::encodeTrustedNumberValue(i);
-            CallResult<PseudoHandle<>> valueRes =
-                ArrayImpl::getNonDenseElement_RJS(
-                    arr, runtime, i, lv.idxHandle, arr);
-            if (LLVM_UNLIKELY(valueRes == ExecutionStatus::EXCEPTION)) {
-              return ExecutionStatus::EXCEPTION;
-            }
-            lv.nextValue = std::move(*valueRes);
-          }
-          // It is valid to use setElementAt here because we know that
-          // `target` was created immediately prior to running the spread
-          // and no non-standard properties were added to it,
-          // because the only actions that can be performed between array
-          // creation and running this spread are DefineOwnProperty calls with
-          // standard flags (as well as other spread operations, which do the
-          // same thing).
-          if (LLVM_UNLIKELY(
-                  JSArray::setElementAt(
-                      target, runtime, nextIndex, lv.nextValue) ==
-                  ExecutionStatus::EXCEPTION))
-            return ExecutionStatus::EXCEPTION;
-          ++nextIndex;
-        }
-
-        if (LLVM_UNLIKELY(
-                JSArray::setLengthProperty(target, runtime, nextIndex) ==
-                ExecutionStatus::EXCEPTION)) {
+  // Copying from an array by index is only the same as iterating it if
+  // neither `arr[Symbol.iterator]` nor `%ArrayIteratorPrototype%.next`
+  // has been changed by the user.
+  if (arr && LLVM_LIKELY(canIterateArrayByIndex(runtime, arr))) {
+    auto nextIndex = args.getArg(2).getNumberAs<JSArray::size_type>();
+    for (JSArray::size_type i = 0; i < JSArray::getLength(*arr, runtime); ++i) {
+      // Fast path: look up the property in indexed storage.
+      lv.nextValue = arr->at(runtime, i).unboxToHV(runtime);
+      if (LLVM_UNLIKELY(lv.nextValue->isEmpty())) {
+        // Slow path for a hole or a sparse array.
+        lv.idxHandle = HermesValue::encodeTrustedNumberValue(i);
+        CallResult<PseudoHandle<>> valueRes = ArrayImpl::getNonDenseElement_RJS(
+            arr, runtime, i, lv.idxHandle, arr);
+        if (LLVM_UNLIKELY(valueRes == ExecutionStatus::EXCEPTION)) {
           return ExecutionStatus::EXCEPTION;
         }
-
-        return HermesValue::encodeTrustedNumberValue(nextIndex);
+        lv.nextValue = std::move(*valueRes);
       }
+      // It is valid to use setElementAt here because we know that
+      // `target` was created immediately prior to running the spread
+      // and no non-standard properties were added to it,
+      // because the only actions that can be performed between array
+      // creation and running this spread are DefineOwnProperty calls with
+      // standard flags (as well as other spread operations, which do the
+      // same thing).
+      if (LLVM_UNLIKELY(
+              JSArray::setElementAt(target, runtime, nextIndex, lv.nextValue) ==
+              ExecutionStatus::EXCEPTION))
+        return ExecutionStatus::EXCEPTION;
+      ++nextIndex;
     }
+
+    if (LLVM_UNLIKELY(
+            JSArray::setLengthProperty(target, runtime, nextIndex) ==
+            ExecutionStatus::EXCEPTION)) {
+      return ExecutionStatus::EXCEPTION;
+    }
+
+    return HermesValue::encodeTrustedNumberValue(nextIndex);
   }
 
   // 3. Let iteratorRecord be ? GetIterator(spreadObj).

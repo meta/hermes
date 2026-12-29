@@ -9,9 +9,10 @@
 // RUN: %hermes -O0 %s | %FileCheck --match-full-lines %s
 // RUN: %shermes -exec %s | %FileCheck --match-full-lines %s
 
-// for-of and array destructuring iterate arrays by index, without creating an
-// iterator. Check that changes to the objects of the iterator protocol are
-// still observed. Also run by test/BCGen/HBC/Direct and test/jit.
+// for-of, array destructuring, array spread and the Set constructor iterate
+// arrays by index, without creating an iterator. Check that changes to the
+// objects of the iterator protocol are still observed. Also run by
+// test/BCGen/HBC/Direct and test/jit.
 
 var ArrayIterProto = Object.getPrototypeOf([][Symbol.iterator]());
 var IterProto = Object.getPrototypeOf(ArrayIterProto);
@@ -78,6 +79,15 @@ function destructNested(a) {
   var [[x]] = a;
   return x;
 }
+function spread(a) {
+  return [...a].join();
+}
+function spreadCall(a) {
+  return (function () { return [].join.call(arguments); })(...a);
+}
+function newSet(a) {
+  return Array.from(new Set(a)).join();
+}
 
 function attempt(f, a, g) {
   try {
@@ -102,6 +112,23 @@ function checkPristine() {
     attempt(forOfThrow, [1])].join(' ');
   if (res !== '1,2 1 1 1 1 1,2, 1|2,3 1 Error: body' || log.length)
     throw new Error('NOT PRISTINE: ' + res + ' [' + log.join() + ']');
+  checkLikeForOf(() => [1, 2]);
+}
+/// Check that array spread and the Set constructor give the same result as
+/// for-of for the array that make() returns, or an exception of the same type,
+/// and that they log the same.
+function checkLikeForOf(make) {
+  function run(f) {
+    log = [];
+    var res = attempt(f, make()).replace(/Error: .*/, 'Error');
+    return res + ' [' + log.join() + ']';
+  }
+  var expected = run(forOf);
+  [spread, spreadCall, newSet].forEach(function (f) {
+    var res = run(f);
+    if (res !== expected)
+      throw new Error(f.name + ': ' + res + ', but forOf: ' + expected);
+  });
 }
 function defineReturn(obj, name) {
   obj.return = function () { log.push(name); return {}; };
@@ -127,6 +154,12 @@ show('next assigned, past end', destructPastEnd, [1, 2]);
 // CHECK-NEXT: next assigned, past end: 10,20, [next,next,next]
 show('next assigned, rest', destructRest, [1, 2]);
 // CHECK-NEXT: next assigned, rest: 10|20 [next,next,next]
+show('next assigned, spread', spread, [1, 2]);
+// CHECK-NEXT: next assigned, spread: 10,20 [next,next,next]
+show('next assigned, spread in call', spreadCall, [1, 2]);
+// CHECK-NEXT: next assigned, spread in call: 10,20 [next,next,next]
+show('next assigned, Set', newSet, [1, 2]);
+// CHECK-NEXT: next assigned, Set: 10,20 [next,next,next]
 ArrayIterProto.next = origNext;
 checkPristine();
 
@@ -137,6 +170,7 @@ show('next not callable', forOf, [1]);
 // CHECK-NEXT: next not callable: TypeError: 'next' method on iterator must be callable []
 show('next not callable, empty array', destruct, []);
 // CHECK-NEXT: next not callable, empty array: TypeError: 'next' method on iterator must be callable []
+checkLikeForOf(() => []);
 ArrayIterProto.next = origNext;
 checkPristine();
 
@@ -148,12 +182,14 @@ show('next getter', forOf, [1, 2]);
 // CHECK-NEXT: next getter: 1,2 [get next]
 show('next getter, pattern', destruct, [1, 2]);
 // CHECK-NEXT: next getter, pattern: 1 [get next]
+checkLikeForOf(() => [1, 2]);
 Object.defineProperty(ArrayIterProto, 'next', nextDesc);
 checkPristine();
 
 Object.defineProperty(ArrayIterProto, 'next', {value: patchedNext});
 show('next defined', forOf, [1]);
 // CHECK-NEXT: next defined: 10 [next,next]
+checkLikeForOf(() => [1, 2]);
 Object.defineProperty(ArrayIterProto, 'next', nextDesc);
 checkPristine();
 
@@ -161,18 +197,22 @@ checkPristine();
 delete ArrayIterProto.next;
 show('next deleted', forOf, [1]);
 // CHECK-NEXT: next deleted: TypeError: 'next' method on iterator must be callable []
+checkLikeForOf(() => [1, 2]);
 IterProto.next = patchedNext;
 show('next inherited', forOf, [1]);
 // CHECK-NEXT: next inherited: 10 [next,next]
+checkLikeForOf(() => [1, 2]);
 IterProto.next = origNext;
 show('builtin next inherited', forOf, [1]);
 // CHECK-NEXT: builtin next inherited: 1 []
+checkLikeForOf(() => [1, 2]);
 delete IterProto.next;
 Object.defineProperty(ArrayIterProto, 'next', nextDesc);
 checkPristine();
 ArrayIterProto.next = patchedNext;
 show('next assigned in dictionary', forOf, [1]);
 // CHECK-NEXT: next assigned in dictionary: 10 [next,next]
+checkLikeForOf(() => [1, 2]);
 ArrayIterProto.next = origNext;
 checkPristine();
 
@@ -196,6 +236,21 @@ show('next and return during loop', forOfBody, [1, 2, 3], function (x) {
 // CHECK-NEXT: next and return during loop: 1,2 [42,3]
 ArrayIterProto.next = origNext;
 delete ArrayIterProto.return;
+checkPristine();
+
+// Array spread and the Set constructor run JS only in getters of elements.
+checkLikeForOf(function () {
+  ArrayIterProto.next = origNext;
+  return Object.defineProperty([1, , 3], 0, {
+    get: function () {
+      log.push('get 0');
+      ArrayIterProto.next = patchedNext;
+      this.push(4);
+      return 1;
+    },
+  });
+});
+ArrayIterProto.next = origNext;
 checkPristine();
 
 // `return` on each object of the chain, for each kind of completion.
@@ -347,6 +402,7 @@ ArrayIterProto.next = patchedNext;
 touchParent();
 show('unrelated change, next', destruct, [1]);
 // CHECK-NEXT: unrelated change, next: 10 [next]
+checkLikeForOf(() => [1, 2]);
 ArrayIterProto.next = origNext;
 touchParent();
 checkPristine();
@@ -536,6 +592,9 @@ var origIterator = Array.prototype[Symbol.iterator];
 Array.prototype[Symbol.iterator] = twice;
 show('Array.prototype', forOf, [1, 2]);
 // CHECK-NEXT: Array.prototype: 2,4 [iterator]
+show('Array.prototype, named property', forOf, Object.assign([1, 2], {foo: 1}));
+// CHECK-NEXT: Array.prototype, named property: 2,4 [iterator]
+checkLikeForOf(() => [1, 2]);
 Array.prototype[Symbol.iterator] = origIterator;
 checkPristine();
 Object.defineProperty(Array.prototype, Symbol.iterator, {
@@ -544,6 +603,10 @@ Object.defineProperty(Array.prototype, Symbol.iterator, {
 });
 show('Array.prototype getter', forOf, [1, 2]);
 // CHECK-NEXT: Array.prototype getter: 1,2 [get iterator]
+checkLikeForOf(() => [1, 2]);
+ArrayIterProto.next = patchedNext;
+checkLikeForOf(() => [1, 2]);
+ArrayIterProto.next = origNext;
 delete Array.prototype[Symbol.iterator];
 show('Array.prototype deleted', forOfBreak, [1]);
 // CHECK-NEXT: Array.prototype deleted: TypeError: {{.*}} []
@@ -573,6 +636,15 @@ var arrays = [
   ['own iterator getter',
    () => Object.defineProperty([1, 2], Symbol.iterator, {
      get() { log.push('get iterator'); return origIterator; }})],
+  // The iterator method is the one that the getter returned.
+  ['own iterator getter, once',
+   () => Object.defineProperty([1, 2], Symbol.iterator, {
+     get() {
+       log.push('get iterator');
+       delete this[Symbol.iterator];
+       return twice;
+     },
+     configurable: true})],
   ['subclass', () => Sub.of(1, 2)],
   ['subclass with iterator', () => SubIter.of(1, 2)],
   ['subclass with builtin iterator', () => SubSame.of(1, 2)],
@@ -586,11 +658,14 @@ var arrays = [
 ];
 for (var i = 0; i < arrays.length; ++i) {
   show(arrays[i][0], forOf, arrays[i][1]());
+  checkLikeForOf(arrays[i][1]);
   ArrayIterProto.next = patchedNext;
   show('  next', forOfBreak, arrays[i][1]());
+  checkLikeForOf(arrays[i][1]);
   ArrayIterProto.next = origNext;
   defineReturn(IterProto, 'I');
   show('  return', forOfBreak, arrays[i][1]());
+  checkLikeForOf(arrays[i][1]);
   delete IterProto.return;
 }
 // CHECK-NEXT: named property: 1,2 []
@@ -605,6 +680,9 @@ for (var i = 0; i < arrays.length; ++i) {
 // CHECK-NEXT: own iterator getter: 1,2 [get iterator]
 // CHECK-NEXT:   next: 10 [get iterator,next]
 // CHECK-NEXT:   return: 1 [get iterator,I]
+// CHECK-NEXT: own iterator getter, once: 2,4 [get iterator,iterator]
+// CHECK-NEXT:   next: 20 [get iterator,iterator,next]
+// CHECK-NEXT:   return: 2 [get iterator,iterator,I]
 // CHECK-NEXT: subclass: 1,2 []
 // CHECK-NEXT:   next: 10 [next]
 // CHECK-NEXT:   return: 1 [I]

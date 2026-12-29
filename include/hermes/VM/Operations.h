@@ -556,6 +556,12 @@ ExecutionStatus iteratorCloseAndRethrow(
 /// Does not run JS.
 bool canIterateArrayByIndex(Runtime &runtime, Handle<JSArray> arr);
 
+/// Check whether %ArrayIteratorPrototype%.next is the builtin. This is the part
+/// of canIterateArrayByIndex() for a caller that has already got
+/// arr[Symbol.iterator], which it must not get or check again, because a getter
+/// may return something else the next time. Does not run JS.
+bool isArrayIteratorNextBuiltin(Runtime &runtime);
+
 /// Close an iteration of \p array by index, i.e. call the `return` method of an
 /// array iterator at \p index if array iterators have one.
 /// \param index the index of the next element, or undefined if the iteration is

@@ -752,9 +752,11 @@ class Runtime : public RuntimeBase, public HandleRootOwner {
   struct ArrayIterationFacts {
     /// Whether the facts below have been determined.
     bool known{false};
-    /// [Symbol.iterator] is an own data property of Array.prototype in
-    /// \c valuesSlot, and `next` is an own data property of
-    /// %ArrayIteratorPrototype% in \c nextSlot.
+    /// `next` is an own data property of %ArrayIteratorPrototype% in
+    /// \c nextSlot.
+    bool haveNextSlot{false};
+    /// \c haveNextSlot is true, and [Symbol.iterator] is an own data property
+    /// of Array.prototype in \c valuesSlot.
     bool haveMethodSlots{false};
     /// Array iterators neither have nor inherit a `return` property.
     bool noReturn{false};

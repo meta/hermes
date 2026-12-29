@@ -1787,6 +1787,7 @@ TEST_F(ArrayIterationTest, Methods) {
   run("AIP.next = next; AP[Symbol.iterator] = AP.keys;");
   EXPECT_TRUE(facts().haveMethodSlots);
   EXPECT_FALSE(byIndex());
+  EXPECT_FALSE(byIndex("var a = [1]; a.foo = 1; a"));
   run("AP[Symbol.iterator] = values;");
   EXPECT_TRUE(byIndex());
 
@@ -1798,6 +1799,7 @@ TEST_F(ArrayIterationTest, Methods) {
   EXPECT_TRUE(facts().known);
   EXPECT_FALSE(facts().haveMethodSlots);
   EXPECT_FALSE(byIndex());
+  EXPECT_FALSE(isArrayIteratorNextBuiltin(runtime));
   run("Object.defineProperty(AIP, 'next', {value: next, writable: true});");
   EXPECT_FALSE(facts().known);
   EXPECT_TRUE(byIndex());
@@ -1806,6 +1808,8 @@ TEST_F(ArrayIterationTest, Methods) {
       "    {get() { throw 1; }, configurable: true});");
   EXPECT_FALSE(byIndex());
   EXPECT_FALSE(facts().haveMethodSlots);
+  // `next` doesn't depend on it.
+  EXPECT_TRUE(isArrayIteratorNextBuiltin(runtime));
   run("Object.defineProperty(AP, Symbol.iterator, "
       "    {value: values, writable: true});");
   EXPECT_TRUE(byIndex());
@@ -1832,6 +1836,22 @@ TEST_F(ArrayIterationTest, Methods) {
   EXPECT_FALSE(byIndex());
 }
 
+TEST_F(ArrayIterationTest, Next) {
+  EXPECT_FALSE(facts().known);
+  EXPECT_TRUE(isArrayIteratorNextBuiltin(runtime));
+  EXPECT_TRUE(facts().known);
+  run("AP[Symbol.iterator] = AP.keys;");
+  EXPECT_TRUE(isArrayIteratorNextBuiltin(runtime));
+  run("AIP.next = values;");
+  EXPECT_FALSE(isArrayIteratorNextBuiltin(runtime));
+  run("AIP.next = next;");
+  EXPECT_TRUE(isArrayIteratorNextBuiltin(runtime));
+  run("delete AIP.next; IP.next = next;");
+  EXPECT_FALSE(isArrayIteratorNextBuiltin(runtime));
+  run("AIP.next = next;");
+  EXPECT_TRUE(isArrayIteratorNextBuiltin(runtime));
+}
+
 TEST_F(ArrayIterationTest, Arrays) {
   EXPECT_TRUE(byIndex("var a = [1]; a.foo = 1; a"));
   EXPECT_TRUE(byIndex("var a = [1]; a[Symbol.iterator] = values; a"));
@@ -1854,11 +1874,21 @@ TEST_F(ArrayIterationTest, Arrays) {
     PinnedValue<JSObject> host;
   } lv;
   LocalsRAII lraii{runtime, &lv};
-  lv.arr = runtime.ignoreAllocationFailure(JSArray::create(runtime, 0, 0));
+  hermes::hbc::CompileFlags flags;
+  auto arrRes = runtime.run("var arr = [1]; arr", "", flags);
+  ASSERT_EQ(ExecutionStatus::RETURNED, arrRes);
+  lv.arr = vmcast<JSArray>(*arrRes);
   lv.host = createHostObject();
   setParent(*lv.host, *runtime.arrayPrototype);
   setParent(*lv.arr, *lv.host);
   EXPECT_FALSE(canIterateArrayByIndex(runtime, lv.arr));
+
+  // The host object returns undefined for the iterator method.
+  for (const std::string expr : {"[...arr]", "new Set(arr)"}) {
+    const std::string source = "try { " + expr +
+        "; throw 1; } catch (e) { if (!(e instanceof TypeError)) throw e; }";
+    run(source.c_str());
+  }
 }
 
 TEST_F(ArrayIterationTest, Return) {

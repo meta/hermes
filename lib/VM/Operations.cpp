@@ -1985,23 +1985,26 @@ static void determineArrayIterationFacts(Runtime &runtime) {
   JSObject::setWatchedByRuntime(arrayProto, runtime);
   JSObject::setWatchedByRuntime(arrayIterProto, runtime);
 
-  NamedPropertyDescriptor valuesDesc;
   NamedPropertyDescriptor nextDesc;
   if (JSObject::getOwnNamedDescriptor(
-          arrayProto,
-          runtime,
-          Predefined::getSymbolID(Predefined::SymbolIterator),
-          valuesDesc) &&
-      !valuesDesc.flags.accessor &&
-      JSObject::getOwnNamedDescriptor(
           arrayIterProto,
           runtime,
           Predefined::getSymbolID(Predefined::next),
           nextDesc) &&
       !nextDesc.flags.accessor) {
+    facts.haveNextSlot = true;
+    facts.nextSlot = nextDesc.slot;
+  }
+  NamedPropertyDescriptor valuesDesc;
+  if (facts.haveNextSlot &&
+      JSObject::getOwnNamedDescriptor(
+          arrayProto,
+          runtime,
+          Predefined::getSymbolID(Predefined::SymbolIterator),
+          valuesDesc) &&
+      !valuesDesc.flags.accessor) {
     facts.haveMethodSlots = true;
     facts.valuesSlot = valuesDesc.slot;
-    facts.nextSlot = nextDesc.slot;
   }
 
   facts.noReturn = true;
@@ -2040,6 +2043,16 @@ static inline bool slotContainsBuiltin(
       SmallHermesValue::encodeObjectValue(builtin, runtime).getRaw();
 }
 
+/// Check whether %ArrayIteratorPrototype%.next is the builtin.
+/// \pre runtime.arrayIterationFacts.haveNextSlot is true.
+static inline bool isNextSlotBuiltin(Runtime &runtime) {
+  return slotContainsBuiltin(
+      runtime,
+      *runtime.arrayIteratorPrototype,
+      runtime.arrayIterationFacts.nextSlot,
+      *runtime.arrayIteratorPrototypeNext);
+}
+
 /// Check whether [Symbol.iterator] of Array.prototype is the builtin.
 /// \pre runtime.arrayIterationFacts.haveMethodSlots is true.
 static inline bool isArrayPrototypeIteratorBuiltin(Runtime &runtime) {
@@ -2058,32 +2071,31 @@ LLVM_ATTRIBUTE_NOINLINE
 static bool isArrayIteratorBuiltinSlowPath(
     Runtime &runtime,
     Handle<JSArray> arr) {
-  constexpr SymbolID name = Predefined::getSymbolID(Predefined::SymbolIterator);
-  NamedPropertyDescriptor desc;
-  if (JSObject::getOwnNamedDescriptor(arr, runtime, name, desc)) {
-    return slotContainsBuiltin(
-        runtime, *arr, desc.slot, *runtime.arrayPrototypeValues);
-  }
-
   struct : public Locals {
     PinnedValue<JSObject> cur;
   } lv;
   LocalsRAII lraii(runtime, &lv);
-  for (lv.cur = arr->getParent(runtime); *lv.cur;
-       lv.cur = lv.cur->getParent(runtime)) {
-    if (LLVM_LIKELY(*lv.cur == *runtime.arrayPrototype))
-      return isArrayPrototypeIteratorBuiltin(runtime);
-    if (LLVM_UNLIKELY(
-            lv.cur->isProxyObject(runtime) || lv.cur->isHostObject(runtime) ||
-            lv.cur->isLazy(runtime))) {
-      return false;
-    }
-    if (JSObject::getOwnNamedDescriptor(lv.cur, runtime, name, desc)) {
+  lv.cur = *arr;
+  // There is only one lookup, so that it is inlined.
+  for (;;) {
+    NamedPropertyDescriptor desc;
+    if (JSObject::getOwnNamedDescriptor(
+            lv.cur,
+            runtime,
+            Predefined::getSymbolID(Predefined::SymbolIterator),
+            desc)) {
       return slotContainsBuiltin(
           runtime, *lv.cur, desc.slot, *runtime.arrayPrototypeValues);
     }
+    lv.cur = lv.cur->getParent(runtime);
+    if (LLVM_LIKELY(*lv.cur == *runtime.arrayPrototype))
+      return isArrayPrototypeIteratorBuiltin(runtime);
+    // A lazy object, a host object or a Proxy may have the property. A typed
+    // array is special only for other names, but nobody uses it as a prototype
+    // of arrays.
+    if (!*lv.cur || lv.cur->getClass(runtime)->isSpecialInSearch())
+      return false;
   }
-  return false;
 }
 
 bool canIterateArrayByIndex(Runtime &runtime, Handle<JSArray> arr) {
@@ -2096,19 +2108,24 @@ bool canIterateArrayByIndex(Runtime &runtime, Handle<JSArray> arr) {
 
   // Replacing a method by a plain write doesn't reset the facts, so the values
   // of the methods must be checked every time.
-  if (LLVM_UNLIKELY(!slotContainsBuiltin(
-          runtime,
-          *runtime.arrayIteratorPrototype,
-          runtime.arrayIterationFacts.nextSlot,
-          *runtime.arrayIteratorPrototypeNext))) {
+  if (LLVM_UNLIKELY(!isNextSlotBuiltin(runtime)))
     return false;
-  }
 
   // The initial class of arrays has no own [Symbol.iterator], and its parent is
   // Array.prototype.
   if (LLVM_LIKELY(arr->getClass(runtime) == *runtime.classJSArray))
     return isArrayPrototypeIteratorBuiltin(runtime);
   return isArrayIteratorBuiltinSlowPath(runtime, arr);
+}
+
+bool isArrayIteratorNextBuiltin(Runtime &runtime) {
+  if (LLVM_UNLIKELY(!runtime.arrayIterationFacts.haveNextSlot)) {
+    if (!runtime.arrayIterationFacts.known)
+      determineArrayIterationFacts(runtime);
+    if (!runtime.arrayIterationFacts.haveNextSlot)
+      return false;
+  }
+  return isNextSlotBuiltin(runtime);
 }
 
 ExecutionStatus

@@ -13,6 +13,7 @@
 #include "JSLibInternal.h"
 
 #include "hermes/VM/BuiltinObjectScope.h"
+#include "hermes/VM/Operations.h"
 #include "hermes/VM/StringPrimitive.h"
 
 namespace hermes {
@@ -204,6 +205,40 @@ setFromSetFastPath(Runtime &runtime, Handle<JSSet> target, Handle<JSSet> src) {
       });
 }
 
+/// Populate the Set with the elements of an array, as if by iterating it.
+/// \param target the Set to populate (newly constructed).
+/// \param arr the array, whose iteration only reads its elements by index.
+static ExecutionStatus setFromArrayFastPath(
+    Runtime &runtime,
+    Handle<JSSet> target,
+    Handle<JSArray> arr) {
+  struct : public Locals {
+    PinnedValue<> key;
+  } lv;
+  LocalsRAII lraii{runtime, &lv};
+  for (JSArray::size_type i = 0; i < JSArray::getLength(arr.get(), runtime);
+       i++) {
+    // Add each element to the set.
+    auto element = arr.get()->at(runtime, i);
+    if (LLVM_LIKELY(!element.isEmpty())) {
+      lv.key = element.unboxToHV(runtime);
+    } else {
+      CallResult<PseudoHandle<>> valueRes = getIndexed_RJS(runtime, arr, i);
+      if (LLVM_UNLIKELY(valueRes == ExecutionStatus::EXCEPTION)) {
+        return ExecutionStatus::EXCEPTION;
+      }
+      lv.key = valueRes->getHermesValue();
+    }
+    lv.key = canonicalizeKeyedCollectionKey(*lv.key);
+    if (LLVM_UNLIKELY(
+            JSSet::insert(target, runtime, lv.key) ==
+            ExecutionStatus::EXCEPTION)) {
+      return ExecutionStatus::EXCEPTION;
+    }
+  }
+  return ExecutionStatus::RETURNED;
+}
+
 CallResult<HermesValue> setConstructor(void *, Runtime &runtime) {
   NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
   if (LLVM_UNLIKELY(!args.isConstructorCall())) {
@@ -213,7 +248,6 @@ CallResult<HermesValue> setConstructor(void *, Runtime &runtime) {
   struct : public Locals {
     PinnedValue<JSObject> selfParent;
     PinnedValue<JSSet> self;
-    PinnedValue<HermesValue> tmpHandle;
     PinnedValue<JSObject> tmpObjHandle;
     PinnedValue<Callable> adder;
     PinnedValue<> iterMethodHandle;
@@ -262,6 +296,23 @@ CallResult<HermesValue> setConstructor(void *, Runtime &runtime) {
   }
   lv.adder = adder;
 
+  // If the adder is the default one, we can call JSSet::insert directly.
+  const bool originalAdd = lv.adder.getHermesValue().getRaw() ==
+      runtime.setPrototypeAdd.getHermesValue().getRaw();
+
+  // If the iterable is an array that can be iterated by index, then we can do
+  // for-loop. Its iterator method is the builtin and getting it can't be
+  // observed, so skip getting it.
+  Handle<JSArray> arr = args.dyncastArg<JSArray>(0);
+  if (originalAdd && arr && LLVM_LIKELY(canIterateArrayByIndex(runtime, arr))) {
+    if (LLVM_UNLIKELY(
+            setFromArrayFastPath(runtime, lv.self, arr) ==
+            ExecutionStatus::EXCEPTION)) {
+      return ExecutionStatus::EXCEPTION;
+    }
+    return lv.self.getHermesValue();
+  }
+
   lv.iterMethodHandle = HermesValue::encodeSymbolValue(
       Predefined::getSymbolID(Predefined::SymbolIterator));
   auto iterMethodRes =
@@ -275,36 +326,18 @@ CallResult<HermesValue> setConstructor(void *, Runtime &runtime) {
   lv.iterMethod = vmcast<Callable>(iterMethodRes->getHermesValue());
 
   // Fast path
-  const bool originalAdd = lv.adder.getHermesValue().getRaw() ==
-      runtime.setPrototypeAdd.getHermesValue().getRaw();
-  // If the adder is the default one, we can call JSSet::insert directly.
   if (LLVM_LIKELY(originalAdd)) {
-    // If the iterable is an array with unmodified iterator,
-    // then we can do for-loop.
-    if (Handle<JSArray> arr = args.dyncastArg<JSArray>(0); arr &&
-        LLVM_LIKELY(lv.iterMethod.getHermesValue().getRaw() ==
-                    runtime.arrayPrototypeValues.getHermesValue().getRaw())) {
-      for (JSArray::size_type i = 0; i < JSArray::getLength(arr.get(), runtime);
-           i++) {
-        // Add each element to the set.
-        auto element = arr.get()->at(runtime, i);
-        if (LLVM_LIKELY(!element.isEmpty())) {
-          lv.tmpHandle = element.unboxToHV(runtime);
-        } else {
-          CallResult<PseudoHandle<>> valueRes = getIndexed_RJS(runtime, arr, i);
-          if (LLVM_UNLIKELY(valueRes == ExecutionStatus::EXCEPTION)) {
-            return ExecutionStatus::EXCEPTION;
-          }
-          lv.tmpHandle = valueRes->getHermesValue();
-        }
-        lv.tmpHandle = canonicalizeKeyedCollectionKey(*lv.tmpHandle);
-        if (LLVM_UNLIKELY(
-                JSSet::insert(lv.self, runtime, lv.tmpHandle) ==
-                ExecutionStatus::EXCEPTION)) {
-          return ExecutionStatus::EXCEPTION;
-        }
+    // If a getter returned the builtin method of an array, then we can do
+    // for-loop too.
+    if (arr &&
+        lv.iterMethod.getHermesValue().getRaw() ==
+            runtime.arrayPrototypeValues.getHermesValue().getRaw() &&
+        isArrayIteratorNextBuiltin(runtime)) {
+      if (LLVM_UNLIKELY(
+              setFromArrayFastPath(runtime, lv.self, arr) ==
+              ExecutionStatus::EXCEPTION)) {
+        return ExecutionStatus::EXCEPTION;
       }
-
       return lv.self.getHermesValue();
     }
 
