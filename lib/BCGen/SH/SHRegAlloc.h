@@ -8,6 +8,7 @@
 #ifndef HERMES_BCGEN_SHREGALLOC_H
 #define HERMES_BCGEN_SHREGALLOC_H
 
+#include "hermes/BCGen/Interval.h"
 #include "hermes/IR/Instrs.h"
 #include "hermes/VMLayouts/StackFrameLayout.h"
 
@@ -187,134 +188,6 @@ class RegisterFile {
 
   /// Dump the state of the register file.
   void dump();
-};
-
-/// Segment is a value type that repreents a consecutive half-open interval in
-/// the range of [start, end).
-struct Segment {
-  size_t start_;
-  size_t end_;
-
-  explicit Segment(size_t start, size_t end) : start_(start), end_(end) {
-    assert(end_ >= start_ && "invalid segment range");
-  }
-
-  /// \returns the size represented by the segment.
-  size_t size() const {
-    return end_ - start_;
-  }
-
-  /// \returns true if the segment is unused.
-  size_t empty() const {
-    return size() == 0;
-  }
-
-  /// \returns true if the location \p loc falls inside the current range.
-  bool contains(size_t loc) const {
-    return loc < end_ && loc >= start_;
-  }
-
-  /// \return true if the segment \p other intersects with this segment.
-  bool intersects(Segment other) const {
-    return !(other.start_ >= end_ || start_ >= other.end_);
-  }
-
-  /// \return true if the segment \p other touches this segment.
-  bool touches(Segment other) const {
-    return other.start_ == end_ || start_ == other.end_;
-  }
-
-  /// Join the range of the other interval into the current interval.
-  void merge(Segment other) {
-    assert(
-        (intersects(other) || touches(other)) &&
-        "merging non overlapping segment");
-    start_ = std::min(start_, other.start_);
-    end_ = std::max(end_, other.end_);
-  }
-};
-
-/// Interval is a collection of segments repreents a non-consecutive half-open
-/// range.
-struct Interval {
-  llvh::SmallVector<Segment, 2> segments_;
-
-  explicit Interval() = default;
-
-  explicit Interval(size_t start, size_t end) {
-    add(Segment(start, end));
-  }
-
-  /// \return true if this interval intersects \p other.
-  bool intersects(Segment other) const {
-    for (auto &s : segments_) {
-      if (s.intersects(other))
-        return true;
-    }
-    return false;
-  }
-
-  /// \return true if this interval intersects \p other.
-  bool intersects(const Interval &other) const {
-    for (auto &s : segments_) {
-      if (other.intersects(s))
-        return true;
-    }
-    return false;
-  }
-
-  /// Join the range of the other interval into the current interval.
-  void add(const Interval &other) {
-    for (auto &S : other.segments_) {
-      add(S);
-    }
-  }
-
-  /// Join the range of the other segment into the current interval.
-  void add(Segment other) {
-    for (auto &s : segments_) {
-      if (s.intersects(other) || s.touches(other)) {
-        s.merge(other);
-        return;
-      }
-    }
-    segments_.push_back(other);
-  }
-
-  /// \returns a new compressed interval.
-  Interval compress() const {
-    Interval t;
-    for (auto &s : segments_) {
-      t.add(s);
-    }
-    return t;
-  }
-
-  /// \returns the size represented by the interval.
-  size_t size() const {
-    if (segments_.size())
-      return end() - start();
-
-    return 0;
-  }
-
-  size_t start() const {
-    assert(segments_.size() && "No segments in interval!");
-    size_t start = segments_[0].start_;
-    for (auto &S : segments_) {
-      start = std::min(start, S.start_);
-    }
-    return start;
-  }
-
-  size_t end() const {
-    assert(segments_.size() && "No segments in interval!");
-    size_t start = segments_[0].end_;
-    for (auto &S : segments_) {
-      start = std::max(start, S.end_);
-    }
-    return start;
-  }
 };
 
 /// A register allocator that uses livenes information to allocate registers
@@ -556,8 +429,6 @@ class SHRegisterAllocator : public RegisterAllocator {
 
 // Print Register to llvm debug/error streams.
 llvh::raw_ostream &operator<<(llvh::raw_ostream &OS, Register reg);
-llvh::raw_ostream &operator<<(llvh::raw_ostream &OS, const Interval &interval);
-llvh::raw_ostream &operator<<(llvh::raw_ostream &OS, const Segment &segment);
 
 } // namespace hermes::sh
 

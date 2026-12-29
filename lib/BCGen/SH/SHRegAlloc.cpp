@@ -477,23 +477,20 @@ void RegisterAllocator::coalesce(
                        << instructionInterval_[srcIdx] << " -> @" << destIdx
                        << "  " << instructionInterval_[destIdx] << "\n");
 
-      for (auto &it : map) {
-        if (it.second == src) {
-          LLVM_DEBUG(
-              llvh::dbgs() << "Remapping @" << getInstructionNumber(it.first)
-                           << " from @" << srcIdx << " to @" << destIdx
-                           << "\n");
-          it.second = dest;
-        }
-      }
       instructionInterval_[destIdx].add(instructionInterval_[srcIdx]);
-      map[src] = dest;
 
+      // Redirect `src`, and everything that was merged into it, to `dest`.
       llvh::SmallVector<Instruction *, 4> moved{src};
       auto srcMembers = members.find(src);
       if (srcMembers != members.end()) {
         moved.append(srcMembers->second.begin(), srcMembers->second.end());
         members.erase(srcMembers);
+      }
+      for (Instruction *member : moved) {
+        LLVM_DEBUG(
+            llvh::dbgs() << "Remapping @" << getInstructionNumber(member)
+                         << " from @" << srcIdx << " to @" << destIdx << "\n");
+        map[member] = dest;
       }
       auto &destMembers = members[dest];
       destMembers.append(moved.begin(), moved.end());
@@ -922,24 +919,6 @@ llvh::raw_ostream &operator<<(llvh::raw_ostream &OS, Register reg) {
     }
   }
 
-  return OS;
-}
-
-llvh::raw_ostream &operator<<(llvh::raw_ostream &OS, const Segment &segment) {
-  if (segment.empty()) {
-    OS << "[empty]";
-    return OS;
-  }
-
-  OS << "[" << segment.start_ << "..." << segment.end_ << ") ";
-  return OS;
-}
-
-llvh::raw_ostream &operator<<(llvh::raw_ostream &OS, const Interval &interval) {
-  Interval t = interval.compress();
-  for (auto &s : t.segments_) {
-    OS << s;
-  }
   return OS;
 }
 

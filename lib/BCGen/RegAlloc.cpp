@@ -54,45 +54,6 @@ llvh::raw_ostream &llvh::operator<<(raw_ostream &OS, const Register &reg) {
   return OS;
 }
 
-llvh::raw_ostream &llvh::operator<<(raw_ostream &OS, const Segment &segment) {
-  if (segment.empty()) {
-    OS << "[empty]";
-    return OS;
-  }
-
-  OS << "[" << segment.start_ << "..." << segment.end_ << ") ";
-  return OS;
-}
-
-bool Interval::intersects(const Interval &other) const {
-  llvh::SmallVector<Segment, 8> a(segments_.begin(), segments_.end());
-  llvh::SmallVector<Segment, 8> b(
-      other.segments_.begin(), other.segments_.end());
-  auto byStart = [](Segment x, Segment y) { return x.start_ < y.start_; };
-  std::sort(a.begin(), a.end(), byStart);
-  std::sort(b.begin(), b.end(), byStart);
-  // Two segments that do not intersect are ordered: one ends no later than
-  // the other starts. The earlier one cannot intersect any later segment of
-  // the other list either, since those start no earlier.
-  for (size_t i = 0, j = 0; i < a.size() && j < b.size();) {
-    if (a[i].intersects(b[j]))
-      return true;
-    if (a[i].end_ <= b[j].start_)
-      ++i;
-    else
-      ++j;
-  }
-  return false;
-}
-
-llvh::raw_ostream &llvh::operator<<(raw_ostream &OS, const Interval &interval) {
-  Interval t = interval.compress();
-  for (auto &s : t.segments_) {
-    OS << s;
-  }
-  return OS;
-}
-
 /// \return the register class of the instruction \p I.
 RegClass RegisterAllocator::getRegClass(Instruction *inst) {
   if (!inst->hasOutput())
@@ -577,22 +538,20 @@ void RegisterAllocator::coalesce(
                  << instructionInterval_[srcIdx] << " -> @" << destIdx << "  "
                  << instructionInterval_[destIdx] << "\n");
 
-      for (auto &it : map) {
-        if (it.second == src) {
-          LLVM_DEBUG(
-              dbgs() << "Remapping @" << getInstructionNumber(it.first)
-                     << " from @" << srcIdx << " to @" << destIdx << "\n");
-          it.second = dest;
-        }
-      }
       instructionInterval_[destIdx].add(instructionInterval_[srcIdx]);
-      map[src] = dest;
 
+      // Redirect `src`, and everything that was merged into it, to `dest`.
       llvh::SmallVector<Instruction *, 4> moved{src};
       auto srcMembers = members.find(src);
       if (srcMembers != members.end()) {
         moved.append(srcMembers->second.begin(), srcMembers->second.end());
         members.erase(srcMembers);
+      }
+      for (Instruction *member : moved) {
+        LLVM_DEBUG(
+            dbgs() << "Remapping @" << getInstructionNumber(member) << " from @"
+                   << srcIdx << " to @" << destIdx << "\n");
+        map[member] = dest;
       }
       auto &destMembers = members[dest];
       destMembers.append(moved.begin(), moved.end());
