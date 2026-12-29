@@ -245,14 +245,18 @@ Optional<ESTree::Node *> JSParserImpl::parseTSFunctionOrParenthesizedType(
   // and reparsing in certain cases.
   advance(JSLexer::GrammarContext::Type);
 
-  bool isFunction = typeParams != nullptr;
+  bool isFunction =
+      typeParams != nullptr || isConstructorType == IsConstructorType::Yes;
   bool hasRest = false;
+  // Whether it is a function type if '=>' follows.
+  bool canBeFunction = true;
   ESTree::Node *type = nullptr;
   ESTree::NodeList params{};
 
   if (check(TokenKind::rw_this)) {
     OptValue<TokenKind> optNext = lexer_.lookahead1(None);
     if (optNext.hasValue() && *optNext == TokenKind::colon) {
+      isFunction = true;
       SMLoc thisStart = advance(JSLexer::GrammarContext::Type).Start;
       advance(JSLexer::GrammarContext::Type);
       CHECK_RECURSION;
@@ -284,16 +288,19 @@ Optional<ESTree::Node *> JSParserImpl::parseTSFunctionOrParenthesizedType(
         start,
         getPrevTokenEndLoc(),
         new (context_) ESTree::RestElementNode(*optName)));
-  } else if (check(TokenKind::l_paren)) {
-    auto optType = parseTypeAnnotationTS();
-    if (!optType)
-      return None;
-    type = *optType;
   } else if (check(TokenKind::r_paren)) {
     isFunction = true;
     // ( )
     //   ^
     // No parameters, but this must be an empty param list.
+  } else if (!isFunction && !checkTSFunctionTypeParam()) {
+    auto optType = parseTypeAnnotationTS();
+    if (!optType)
+      return None;
+    type = *optType;
+    // A '=>' after it can only be that of an arrow function with this return
+    // type.
+    canBeFunction = false;
   } else {
     // Not sure yet whether this is a param or simply a type.
     auto optParam = parseTSFunctionTypeParam();
@@ -368,7 +375,7 @@ Optional<ESTree::Node *> JSParserImpl::parseTSFunctionOrParenthesizedType(
             "start of function",
             start))
       return None;
-  } else if (allowAnonFunctionType_) {
+  } else if (canBeFunction) {
     if (checkAndEat(TokenKind::equalgreater, JSLexer::GrammarContext::Type)) {
       isFunction = true;
     }
@@ -396,6 +403,36 @@ Optional<ESTree::Node *> JSParserImpl::parseTSFunctionOrParenthesizedType(
       getPrevTokenEndLoc(),
       new (context_) ESTree::TSFunctionTypeNode(
           std::move(params), *optReturnType, typeParams));
+}
+
+bool JSParserImpl::checkTSFunctionTypeParam() {
+  // A binding pattern.
+  if (checkN(TokenKind::l_brace, TokenKind::l_square))
+    return true;
+  if (!checkN(
+          TokenKind::identifier,
+          TokenKind::rw_yield,
+          TokenKind::rw_static,
+          TokenKind::rw_export))
+    return false;
+  OptValue<TokenKind> optNext = lexer_.lookahead1<false>(None);
+  if (!optNext)
+    return true;
+  switch (*optNext) {
+    // After a name.
+    case TokenKind::colon:
+    case TokenKind::comma:
+    case TokenKind::question:
+    case TokenKind::equal:
+    case TokenKind::r_paren:
+    // After a modifier.
+    case TokenKind::identifier:
+    case TokenKind::rw_static:
+    case TokenKind::rw_export:
+      return true;
+    default:
+      return false;
+  }
 }
 
 bool JSParserImpl::parseTSFunctionTypeParams(

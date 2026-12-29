@@ -1999,6 +1999,10 @@ class JSParserImpl {
       SMLoc start,
       ESTree::Node *typeParams,
       IsConstructorType isConstructorType);
+  /// \return whether the current token can start the first parameter of a
+  ///   function type. If it is a name, the next token has to be one that can
+  ///   follow a parameter. If not, it starts a type in parentheses.
+  bool checkTSFunctionTypeParam();
   bool parseTSFunctionTypeParams(SMLoc start, ESTree::NodeList &params);
   Optional<ESTree::Node *> parseTSFunctionTypeParam();
 
