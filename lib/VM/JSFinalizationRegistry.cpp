@@ -217,10 +217,10 @@ ExecutionStatus JSFinalizationRegistry::registerCell(
   lv.record =
       FinalizationRecord::create(runtime, target, heldValue, unregisterToken);
   MutableHandle<StorageType> cellsHandle{lv.cells};
-  self->numUsedCells_ += 1;
   if (auto freeIndex = self->useFreeIndex(runtime)) {
     // Use the free index.
     lv.cells->set(*freeIndex, *lv.record, runtime.getHeap());
+    self->numUsedCells_ += 1;
     return ExecutionStatus::RETURNED;
   }
   // Add a new FinalizationRecord to the vector.
@@ -230,6 +230,8 @@ ExecutionStatus JSFinalizationRegistry::registerCell(
     return ExecutionStatus::EXCEPTION;
   // Write back the array pointer.
   self->cells_.setNonNull(runtime, *lv.cells, runtime.getHeap());
+  // Count the cell only now, since push_back() can fail.
+  self->numUsedCells_ += 1;
   return ExecutionStatus::RETURNED;
 }
 
