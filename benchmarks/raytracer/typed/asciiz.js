@@ -20,7 +20,7 @@ function calloc(size: number): c_ptr {
     "use unsafe";
 
     let res = _calloc(1, size);
-    if (res === 0) throw Error("OOM");
+    if (res === $SHBuiltin.c_null()) throw Error("OOM");
     return res;
 }
 
@@ -30,7 +30,7 @@ function malloc(size: number): c_ptr {
     "use unsafe";
 
     let res = _malloc(size);
-    if (res === 0) throw Error("OOM");
+    if (res === $SHBuiltin.c_null()) throw Error("OOM");
     return res;
 }
 
