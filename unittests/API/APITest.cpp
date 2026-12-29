@@ -3003,11 +3003,6 @@ TEST_P(HermesRuntimeTest, SymbolKeys) {
 /// A Symbol whose description is an index must not name an element of an
 /// object with indexed storage.
 TEST_P(HermesRuntimeTest, SymbolKeyWithIndexDescription) {
-  // HermesSandboxRuntime's VM comes from the revision the sandbox was last
-  // generated at.
-  if (dynamic_cast<HermesSandboxRuntime *>(rt.get()))
-    return;
-
   auto arr = eval("[10, 20]").getObject(*rt);
   auto sym = eval("Symbol('0')").getSymbol(*rt);
   auto symProp = PropNameID::forSymbol(*rt, sym);
@@ -3035,11 +3030,6 @@ TEST_P(HermesRuntimeTest, SymbolKeyWithIndexDescription) {
 /// The has and deleteProperty traps of a Proxy get a symbol key as the symbol,
 /// not as a string made from its description, and a string key as a string.
 TEST_P(HermesRuntimeTest, ProxyTrapsGetSymbolKeys) {
-  // HermesSandboxRuntime's VM comes from the revision the sandbox was last
-  // generated at.
-  if (dynamic_cast<HermesSandboxRuntime *>(rt.get()))
-    return;
-
   eval(R"(
     var s = Symbol('5');
     function makeProxied() {
