@@ -2124,20 +2124,36 @@ ExecutionStatus Runtime::drainJobs() {
   return ExecutionStatus::RETURNED;
 }
 
+/// Create the set of kept objects, store it in \p keptObjects, which must be
+/// null, and add \p obj to it.
+/// This is out of line to keep the common path of addToKeptObjects() short.
+static LLVM_ATTRIBUTE_NOINLINE ExecutionStatus createKeptObjects(
+    Runtime &runtime,
+    PinnedValue<JSSet> &keptObjects,
+    Handle<> obj) {
+  struct : public Locals {
+    PinnedValue<JSSet> set;
+  } lv;
+  LocalsRAII lraii(runtime, &lv);
+  lv.set = JSSet::create(runtime);
+  if (LLVM_UNLIKELY(
+          JSSet::initializeStorage(lv.set, runtime) ==
+          ExecutionStatus::EXCEPTION)) {
+    return ExecutionStatus::EXCEPTION;
+  }
+  // Store the set only now, so that a failure above doesn't leave a set without
+  // storage for the next call.
+  keptObjects = *lv.set;
+  return JSSet::insert(keptObjects, runtime, obj);
+}
+
 ExecutionStatus Runtime::addToKeptObjects(Handle<> obj) {
   assert(
       canBeHeldWeakly(*this, *obj) &&
       "obj must hold an Object or non-registered Symbol");
-  // Lazily create the map for keptObjects_
-  if (*keptObjects_ == nullptr) {
-    keptObjects_ = JSSet::create(*this, mapPrototype);
-
-    if (LLVM_UNLIKELY(
-            JSSet::initializeStorage(keptObjects_, *this) ==
-            ExecutionStatus::EXCEPTION)) {
-      return ExecutionStatus::EXCEPTION;
-    }
-  }
+  // Lazily create the set for keptObjects_.
+  if (LLVM_UNLIKELY(*keptObjects_ == nullptr))
+    return createKeptObjects(*this, keptObjects_, obj);
   return JSSet::insert(keptObjects_, *this, obj);
 }
 

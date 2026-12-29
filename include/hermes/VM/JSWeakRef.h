@@ -30,17 +30,20 @@ class JSWeakRef final : public JSObject {
   }
 
   /// Create a new WeakRef using the standard WeakRef prototype.
+  /// See the other overload for when setTarget() must be called.
   static PseudoHandle<JSWeakRef> create(Runtime &runtime);
 
   /// Create a new WeakRef with prototype property \p parentHandle.
+  /// The caller must call setTarget() before the next allocation or anything
+  /// else that can fail, because the finalizer requires a target.
   static PseudoHandle<JSWeakRef> create(
       Runtime &runtime,
       Handle<JSObject> parentHandle);
 
   HermesValue deref(Runtime &runtime) const;
 
-  /// This allocates a new WeakRef pointing to the given target. This should
-  /// only be called once.
+  /// Point this WeakRef to the given target. This allocates a weak slot outside
+  /// the GC heap and can't trigger a GC. This should only be called once.
   /// \pre \p target must be an Object or non-registered Symbol.
   void setTarget(Runtime &runtime, SmallHermesValue target);
 

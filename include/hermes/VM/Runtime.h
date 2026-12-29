@@ -525,7 +525,8 @@ class Runtime : public RuntimeBase, public HandleRootOwner {
   /// target object or symbol, it adds the target to a list that will point
   /// strongly at the target until ClearKeptObjects is called."
   /// \pre \p obj must hold an Object or non-registered Symbol.
-  ExecutionStatus addToKeptObjects(Handle<> obj);
+  /// \return EXCEPTION, with a RangeError, if the list can't grow.
+  LLVM_NODISCARD ExecutionStatus addToKeptObjects(Handle<> obj);
 
   /// ES2025 9.10 "ECMAScript implementations are
   /// expected to call ClearKeptObjects when a synchronous sequence of

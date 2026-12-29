@@ -82,9 +82,10 @@ CallResult<HermesValue> weakRefConstructor(void *, Runtime &runtime) {
         "target argument is not an object or non-registered symbol");
   }
 
-  // Create the `this` for JSWeakRef.
+  // Find the prototype of the new JSWeakRef.
   struct : public Locals {
     PinnedValue<JSObject> selfParent;
+    PinnedValue<SmallHermesValue> targetSHV;
     PinnedValue<JSWeakRef> self;
   } lv;
   LocalsRAII lraii(runtime, &lv);
@@ -103,15 +104,21 @@ CallResult<HermesValue> weakRefConstructor(void *, Runtime &runtime) {
     }
     lv.selfParent = std::move(*thisParentRes);
   }
-  lv.self = JSWeakRef::create(runtime, lv.selfParent);
 
   // When a WeakRef is created with a target:
   // 4. Perform AddToKeptObjects(target).
-  runtime.addToKeptObjects(target);
+  // This can fail, so do it before creating the JSWeakRef.
+  if (LLVM_UNLIKELY(
+          runtime.addToKeptObjects(target) == ExecutionStatus::EXCEPTION)) {
+    return ExecutionStatus::EXCEPTION;
+  }
 
   // 5. Set weakRef.[[WeakRefTarget]] to target.
-  auto targetSHV = SmallHermesValue::encodeHermesValue(*target, runtime);
-  lv.self->setTarget(runtime, targetSHV);
+  // Encoding may allocate when Handle Sanitizer is ON and target is a Symbol,
+  // so that also comes before creating the JSWeakRef.
+  lv.targetSHV = SmallHermesValue::encodeHermesValue(*target, runtime);
+  lv.self = JSWeakRef::create(runtime, lv.selfParent);
+  lv.self->setTarget(runtime, lv.targetSHV.getSmallHermesValue());
 
   // 6. Return weakRef.
   return lv.self.getHermesValue();
@@ -138,7 +145,11 @@ CallResult<HermesValue> weakRefPrototypeDeref(void *, Runtime &runtime) {
   lv.targetHandle = val;
   // If the target is not empty, then
   // 2a. Perform AddToKeptObjects
-  runtime.addToKeptObjects(lv.targetHandle);
+  if (LLVM_UNLIKELY(
+          runtime.addToKeptObjects(lv.targetHandle) ==
+          ExecutionStatus::EXCEPTION)) {
+    return ExecutionStatus::EXCEPTION;
+  }
   return lv.targetHandle.getHermesValue();
 }
 
