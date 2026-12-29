@@ -6824,6 +6824,14 @@ Optional<ESTree::Node *> JSParserImpl::parseClassElement(
     typeParams = *optTypeParams;
   }
 #endif
+#if HERMES_PARSE_TS
+  if (context_.getParseTS() && check(TokenKind::less)) {
+    auto optTypeParams = parseTSTypeParameters();
+    if (!optTypeParams)
+      return None;
+    typeParams = *optTypeParams;
+  }
+#endif
 
   // (
   if (!need(
@@ -6905,7 +6913,7 @@ Optional<ESTree::Node *> JSParserImpl::parseClassElement(
             Twine(funcExpr->_params.size()));
   }
 
-#if HERMES_PARSE_FLOW
+#if HERMES_PARSE_FLOW || HERMES_PARSE_TS
   if ((special == SpecialKind::Get || special == SpecialKind::Set) &&
       typeParams != nullptr) {
     error(
