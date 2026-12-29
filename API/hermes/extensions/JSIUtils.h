@@ -42,7 +42,7 @@ class TypedArrayBufferInfo {
   TypedArrayBufferInfo(TypedArrayBufferInfo &&) = default;
   TypedArrayBufferInfo &operator=(TypedArrayBufferInfo &&) = default;
 
-  /// \return the first byte of the view, or nullptr if it is empty.
+  /// \return the first byte of the view. May be nullptr if the view is empty.
   uint8_t *data() const {
     return data_;
   }
