@@ -263,8 +263,11 @@ struct DirectLiteralElem {
 #endif
 
 /// This class represents the in-memory representation of the bytecode module.
-/// It contains pointers into Context, so it must not outlive the associated
-/// Context.
+/// It contains pointers into Context (the CompiledRegExps in regExpTable_
+/// and, with DirectBCGen, the source locations in directTemplateSiteIDs_),
+/// which are used only while generating bytecode. It may outlive the Context
+/// only if no more functions will be generated into it and no
+/// BytecodeFunction holds IR or DirectFunctionMeta.
 class BytecodeModule {
   using FunctionList = std::vector<std::unique_ptr<BytecodeFunction>>;
   using SerializableBufferTy = std::vector<unsigned char>;

@@ -8,6 +8,7 @@
 #include "llvh/Support/raw_ostream.h"
 
 #include "hermes/BCGen/HBC/BCProvider.h"
+#include "hermes/BCGen/HBC/BCProviderFromSrc.h"
 #include "hermes/BCGen/HBC/BytecodeDisassembler.h"
 #include "hermes/BCGen/HBC/BytecodeStream.h"
 #include "hermes/BCGen/HBC/HBC.h"
@@ -352,6 +353,54 @@ TEST(HBCBytecodeGen, SerializeBytecodeOptions) {
 
 TEST(HBCBytecodeGen, HasIRCompilerTrue) {
   EXPECT_TRUE(hbc::hasIRCompiler());
+}
+
+// A provider compiled from source keeps its compilation data (the SemContext,
+// and the IR Module or, with DirectBCGen, the AST Context) only when it can
+// compile more code later: with full debug info or lazy compilation.
+TEST(HBCBytecodeGen, KeepsCompilationDataOnlyWhenNeeded) {
+  // Compile with \p flags and check that the data is kept iff \p keep.
+  auto check = [](const hbc::CompileFlags &flags, bool keep, const char *what) {
+    auto [provider, err] = hbc::BCProviderFromSrc::create(
+        std::make_unique<StdStringBuffer>(
+            std::string("function f() { return 1; } f();")),
+        "keep.js",
+        "",
+        flags);
+    ASSERT_TRUE(provider) << what << ": " << err;
+    EXPECT_EQ(provider->getSemCtx() != nullptr, keep) << what;
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
+    EXPECT_EQ(provider->getASTContext() != nullptr, keep) << what;
+    EXPECT_EQ(provider->getBytecodeModule()->isDirectMode(), flags.directBCGen)
+        << what;
+    if (flags.directBCGen) {
+      // DirectBCGen never builds an IR Module.
+      EXPECT_EQ(provider->getModule(), nullptr) << what;
+      return;
+    }
+#endif
+    EXPECT_EQ(provider->getModule() != nullptr, keep) << what;
+  };
+
+  for (bool direct : {false, true}) {
+#ifndef HERMES_ENABLE_DIRECT_BCGEN
+    if (direct)
+      continue;
+#endif
+    hbc::CompileFlags eager{};
+    eager.directBCGen = direct;
+    check(eager, false, direct ? "direct, eager" : "IR, eager");
+
+    hbc::CompileFlags debug = eager;
+    debug.debug = true;
+    check(debug, true, direct ? "direct, debug" : "IR, debug");
+
+    hbc::CompileFlags lazy = eager;
+    lazy.lazy = true;
+    lazy.preemptiveFileCompilationThreshold = 0;
+    lazy.preemptiveFunctionCompilationThreshold = 0;
+    check(lazy, true, direct ? "direct, lazy" : "IR, lazy");
+  }
 }
 
 TEST(HBCBytecodeGen, SourceMapAndSingleFunctionDiagHandlerContract) {
