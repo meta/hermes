@@ -11,6 +11,7 @@
 #include <hermes/CompileJS.h>
 #include <hermes/DebuggerAPI.h>
 #include <hermes/hermes.h>
+#include <jsi/instrumentation.h>
 #include <chrono>
 #include <memory>
 #include <thread>
@@ -768,6 +769,44 @@ std::unique_ptr<HermesRuntime> makeDirectDebugRuntime(
 #endif
 
 } // namespace
+
+TEST_F(DebuggerAPITest, StepOutOfUnloadedScriptTest) {
+  // Step over the last statement of a script. The step continues past the end
+  // of the script, so it finishes in the next script that runs, even if the
+  // first one has been garbage collected by then.
+  std::vector<std::pair<PauseReason, std::string>> pauses;
+  CallbackEventObserver stepper([&](Debugger &dbg) {
+    const auto &state = dbg.getProgramState();
+    pauses.emplace_back(
+        state.getPauseReason(),
+        state.getStackTrace().callFrameForIndex(0).location.fileName);
+    return pauses.size() == 1 ? Command::step(StepMode::Over)
+                              : Command::continueExecution();
+  });
+  rt->getDebugger().setEventObserver(&stepper);
+  auto restoreObserver = llvh::make_scope_exit(
+      [&] { rt->getDebugger().setEventObserver(&observer); });
+  auto isLoaded = [&](const std::string &fileName) {
+    for (const auto &script : rt->getDebugger().getLoadedScripts())
+      if (script.fileName == fileName)
+        return true;
+    return false;
+  };
+
+  rt->evaluateJavaScript(
+      std::make_shared<facebook::jsi::StringBuffer>("debugger;"), "first.js");
+  EXPECT_TRUE(isLoaded("first.js"));
+  rt->instrumentation().collectGarbage("unload first.js");
+  ASSERT_FALSE(isLoaded("first.js"));
+  rt->evaluateJavaScript(
+      std::make_shared<facebook::jsi::StringBuffer>("var x = 5;"), "second.js");
+
+  EXPECT_EQ(
+      (std::vector<std::pair<PauseReason, std::string>>{
+          {PauseReason::DebuggerStatement, "first.js"},
+          {PauseReason::StepFinish, "second.js"}}),
+      pauses);
+}
 
 // JIT code doesn't support the debugger, so the JIT must not compile a function
 // that was compiled for debugging, even if it is forced to compile everything.

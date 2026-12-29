@@ -518,6 +518,13 @@ void Debugger::willExecuteModule(RuntimeModule *module, CodeBlock *codeBlock) {
 }
 
 void Debugger::willUnloadModule(RuntimeModule *module) {
+  // A step can continue after its script has returned, even with no breakpoints
+  // installed, so do this before the early return below.
+  if (preStepState_.codeBlock &&
+      preStepState_.codeBlock->getRuntimeModule() == module) {
+    preStepState_ = InterpreterState{};
+  }
+
   if (tempBreakpoints_.size() == 0 && restorationBreakpoints_.size() == 0 &&
       userBreakpoints_.size() == 0) {
     return;

@@ -212,6 +212,7 @@ class Debugger {
 
   /// The last location we were at before we resumed execution in mid-step.
   /// This is only valid if curStepMode_ is not None.
+  /// Its codeBlock is null if the module it belongs to has been unloaded since.
   InterpreterState preStepState_{};
 
   // Whether an user has attached to any Inspector.
@@ -411,7 +412,8 @@ class Debugger {
   void willExecuteModule(RuntimeModule *module, CodeBlock *codeBlock);
 
   /// Report to the debugger that the runtime will unload a RuntimeModule.
-  /// The debugger should unresolve breakpoints in that module.
+  /// The debugger should unresolve breakpoints in that module, and forget the
+  /// start of a step in progress if it is in that module.
   void willUnloadModule(RuntimeModule *module);
 
   /// Report to the debugger that the runtime will execute a codeBlock given by
