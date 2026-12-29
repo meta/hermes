@@ -87,6 +87,10 @@ class Decl {
     ClassExprName,
     /// Name of a builtin function for typed mode compilation.
     TypedBuiltin,
+    /// The hidden variable holding the object of a `with` statement. It is the
+    /// only declaration in the scope of the statement, and is not in the
+    /// binding table.
+    WithObject,
 
     // ==== Private name declarations ===
     /// This name defines a field.
@@ -280,15 +284,33 @@ class LexicalScope {
   /// compilation for an eval.
   BindingTableScopePtrTy bindingTableScope{};
 
+  /// The innermost `with` scope enclosing this scope (possibly itself, possibly
+  /// in an enclosing function), or null.
+  LexicalScope *innermostWith{nullptr};
+
   /// Field to be used by any downstream users of LexicalScope.
   void *customData{nullptr};
+
+  /// \return the next `with` scope outside of this one, which must be a `with`
+  ///   scope, or null.
+  LexicalScope *getOuterWith() const {
+    assert(innermostWith == this && "not a with scope");
+    return parentScope->innermostWith;
+  }
+
+  /// \return the hidden declaration of the object of this `with` scope.
+  Decl *getWithObjectDecl() const {
+    assert(innermostWith == this && "not a with scope");
+    return decls.front();
+  }
 
   /// \param parentFunction must not be null.
   /// \param parentScope may be null.
   LexicalScope(FunctionInfo *parentFunction, LexicalScope *parentScope)
       : depth(parentScope ? parentScope->depth + 1 : 0),
         parentFunction(parentFunction),
-        parentScope(parentScope) {
+        parentScope(parentScope),
+        innermostWith(parentScope ? parentScope->innermostWith : nullptr) {
     assert(parentFunction && "lexical scope must be in a function");
   }
 

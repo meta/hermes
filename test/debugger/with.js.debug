@@ -1,0 +1,9 @@
+exec x
+exec y
+exec x = 10
+exec (function () { return x; })()
+info variables
+continue
+exec x
+exec x = 20
+continue

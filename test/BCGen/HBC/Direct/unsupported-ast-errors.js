@@ -26,7 +26,7 @@
 // RUN: (! echo 'function f() { if (false) { x; } let x = 1; } f();' | %hermes -Od -eager -Xenable-tdz -Xes6-block-scoping - 2>&1) | %FileCheck --check-prefix=ERR-TDZ %s
 // RUN: (! echo 'function f() { if (false) { x; } let x = 1; } f();' | %hermes -Od -lazy -Xenable-tdz -Xes6-block-scoping - 2>&1) | %FileCheck --check-prefix=ERR-TDZ-RT %s
 // Sema-rejected constructs stay rejected without IR fallback:
-// RUN: (! echo 'with ({}) {}' | %hermesc -Od -eager -dump-bytecode - 2>&1) | %FileCheck --check-prefix=ERR-WITH %s
+// RUN: (! echo '"use strict"; with ({}) {}' | %hermesc -Od -eager -dump-bytecode - 2>&1) | %FileCheck --check-prefix=ERR-WITH %s
 // RUN: (! echo 'import.meta;' | %hermesc -Od -eager -dump-bytecode - 2>&1) | %FileCheck --check-prefix=ERR-META %s
 // RUN: (! echo 'using x = {};' | %hermesc -Od -eager -dump-bytecode - 2>&1) | %FileCheck --check-prefix=ERR-USING %s
 // RUN: (! echo '++f();' | %hermesc -Od -eager -dump-bytecode - 2>&1) | %FileCheck --check-prefix=ERR-UPDATE %s
@@ -46,7 +46,7 @@
 // ERR-IMPORT: {{.*}}error: Invalid expression encountered
 // ERR-TDZ: {{.*}}error: TDZ violation: reading from uninitialized variable 'x'
 // ERR-TDZ-RT: {{.*}}SyntaxError:{{.*}}TDZ violation: reading from uninitialized variable 'x'
-// ERR-WITH: {{.*}}error: with statement is not supported
+// ERR-WITH: {{.*}}error: 'with' statement is not allowed in strict mode
 // ERR-META: {{.*}}error: 'import.meta' is currently unsupported
 // ERR-USING: {{.*}}error: using declarations are not yet supported
 // ERR-UPDATE: {{.*}}error: invalid operand in update operation

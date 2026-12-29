@@ -61,6 +61,7 @@ LexicalScope::LexicalScope(
       hasCapturedDecl(scope->hasCapturedDecl)
 #endif
 {
+  assert(!scope->innermostWith && "generic functions are strict code");
   for (Decl *decl : scope->decls) {
     semCtx.cloneDeclIntoScope(decl, this);
   }
@@ -540,6 +541,7 @@ void SemContextDumper::printDecl(llvh::raw_ostream &os, const Decl *d) {
     CASE(FunctionExprName)
     CASE(ClassExprName)
     CASE(TypedBuiltin)
+    CASE(WithObject)
     CASE(ScopedFunction)
     CASE(Var)
     CASE(Parameter)

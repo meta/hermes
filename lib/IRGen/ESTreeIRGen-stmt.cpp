@@ -49,6 +49,10 @@ void ESTreeIRGen::genStatement(ESTree::Node *stmt) {
     return genIfStatement(IF);
   }
 
+  if (auto *W = llvh::dyn_cast<ESTree::WithStatementNode>(stmt)) {
+    return genWithStatement(W);
+  }
+
   if (auto *FIS = llvh::dyn_cast<ESTree::ForInStatementNode>(stmt)) {
     return genForInStatement(FIS);
   }
@@ -263,6 +267,30 @@ void ESTreeIRGen::genVariableDeclarator(
         resolveIdentifier(id),
         /* declInit */ true);
   }
+}
+
+void ESTreeIRGen::genWithStatement(ESTree::WithStatementNode *W) {
+  Value *obj = Builder.createUnionNarrowTrustedInst(
+      genBuiltinCall(
+          BuiltinMethod::HermesBuiltin_toObject, {genExpression(W->_object)}),
+      Type::createObject());
+
+  // Closures must capture the object of this execution of the statement, also
+  // without ES6 block scoping: this is how ES5 code emulates block scoping.
+  auto *outerScope = curFunction()->curScope();
+  if (!treeDoesNotCapture(W->_body)) {
+    makeNewScope(curFunction()->getOrCreateInnerVariableScope(W), outerScope);
+  }
+
+  sema::LexicalScope *lexScope = W->getScope();
+  Function::ScopedLexicalScopeChange lexScopeChange(
+      curFunction()->function, lexScope);
+  emitScopeDeclarations(lexScope);
+  emitStore(
+      obj, getDeclData(lexScope->getWithObjectDecl()), /* declInit */ true);
+  genStatement(W->_body);
+
+  restoreScope(outerScope);
 }
 
 void ESTreeIRGen::genIfStatement(ESTree::IfStatementNode *IfStmt) {
@@ -788,7 +816,8 @@ void ESTreeIRGen::genForInStatement(ESTree::ForInStatementNode *ForInStmt) {
       // initialization because the loop one must execute inside the loop for
       // cases like "for(a[i++] in ...)".
       LReference initRef = createLRef(VD, true);
-      initRef.emitStore(genMaybeRawExpression(declarator->_init));
+      initRef.emitStore(genMaybeRawExpression(
+          declarator->_init, getNameFieldFromID(declarator->_id)));
     }
   }
 

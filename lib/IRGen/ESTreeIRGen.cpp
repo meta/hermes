@@ -75,6 +75,12 @@ MaybeRawValue LReference::emitLoad() {
               thisValue_)
           .result;
     case Kind::VarOrGlobal:
+      if (LLVM_UNLIKELY(withBase_)) {
+        return irgen_->emitWithLoad(
+            llvh::cast<ESTree::IdentifierNode>(ast_), withBase_, [this] {
+              return irgen_->emitLoad(base_, false, /* conditional */ true);
+            });
+      }
       if (LLVM_LIKELY(!irgen_->hasIntegerTypes_))
         return irgen_->emitLoad(base_, false);
       return irgen_->emitLoadDecl(
@@ -101,18 +107,18 @@ void LReference::emitStore(MaybeRawValue value, flow::Type *srcFlowType) {
           property_,
           thisValue_,
           srcFlowType);
-    case Kind::VarOrGlobal:
+    case Kind::VarOrGlobal: {
       // Destructuring and for-in/of stores have no ImplicitCheckedCast,
       // so the stored value is typed wider than it should be, or needs the
       // checked cast that Flow requires for it (srcFlowType).
       // Narrow it against the variable's declared type here, like
       // enforceExprType does for expressions.
-      irgen_->emitStore(
-          irgen_->enforceDeclType(
-              value, llvh::cast<ESTree::IdentifierNode>(ast_), srcFlowType),
-          base_,
-          declInit_);
-      return;
+      Value *storedValue = irgen_->enforceDeclType(
+          value, llvh::cast<ESTree::IdentifierNode>(ast_), srcFlowType);
+      if (LLVM_UNLIKELY(withBase_))
+        return emitWithStore(storedValue);
+      return irgen_->emitStore(storedValue, base_, declInit_);
+    }
     case Kind::Error:
       return;
     case Kind::Destructuring:
@@ -125,8 +131,32 @@ void LReference::emitStore(MaybeRawValue value, flow::Type *srcFlowType) {
   llvm_unreachable("invalid LReference kind");
 }
 
+void LReference::emitWithStore(Value *value) {
+  auto &builder = getBuilder();
+  Function *F = builder.getFunction();
+  auto *withBB = builder.createBasicBlock(F);
+  auto *directBB = builder.createBasicBlock(F);
+  auto *nextBB = builder.createBasicBlock(F);
+  builder.createCondBranchInst(withBase_, withBB, directBB);
+
+  builder.setInsertionBlock(withBB);
+  irgen_->genBuiltinCall(
+      BuiltinMethod::HermesBuiltin_withPut,
+      {withBase_,
+       builder.getLiteralString(getNameFieldFromID(ast_)),
+       value,
+       builder.getLiteralBool(F->isStrictMode())});
+  builder.createBranchInst(nextBB);
+
+  builder.setInsertionBlock(directBB);
+  irgen_->emitStore(value, base_, declInit_, /* conditional */ true);
+  builder.createBranchInst(nextBB);
+
+  builder.setInsertionBlock(nextBB);
+}
+
 bool LReference::canStoreWithoutSideEffects() const {
-  return kind_ == Kind::VarOrGlobal && llvh::isa<Variable>(base_);
+  return kind_ == Kind::VarOrGlobal && llvh::isa<Variable>(base_) && !withBase_;
 }
 
 Variable *LReference::castAsVariable() const {
@@ -300,6 +330,8 @@ Function *ESTreeIRGen::doItInScope(EvalCompilationDataInst *evalDataInst) {
 
   // Function context for topLevelFunction.
   FunctionContext mainFunctionContext{this, newFunc, Program->getSemInfo()};
+  Function::ScopedLexicalScopeChange lexScopeChange(
+      newFunc, Program->getSemInfo()->getFunctionBodyScope());
   curFunction()->capturedState.newTarget = evalDataInst->getCapturedNewTarget();
   curFunction()->capturedState.thisVal = evalDataInst->getCapturedThis();
   curFunction()->capturedState.arguments = evalDataInst->getCapturedArguments();
@@ -525,7 +557,8 @@ bool ESTreeIRGen::canCreateLRefWithoutSideEffects(
     hermes::ESTree::Node *target) {
   // Check for an identifier bound to an existing local variable.
   if (auto *iden = llvh::dyn_cast<ESTree::IdentifierNode>(target)) {
-    return llvh::isa<Variable>(resolveIdentifier(iden));
+    return !iden->isBehindWith() &&
+        llvh::isa<Variable>(resolveIdentifier(iden));
   }
 
   return false;
@@ -644,7 +677,9 @@ LReference ESTreeIRGen::createLRef(ESTree::Node *node, bool declInit) {
         iden,
         var,
         nullptr,
-        sourceLoc);
+        sourceLoc,
+        nullptr,
+        emitWithResolve(iden));
   }
 
   /// Create lref for variable decls (ex: var a).
@@ -1293,8 +1328,10 @@ void ESTreeIRGen::emitDestructuringObject(
     bool keyHasEffects = first->_computed &&
         !llvh::isa<ESTree::StringLiteralNode>(first->_key) &&
         !llvh::isa<ESTree::NumericLiteralNode>(first->_key);
-    bool targetHasEffects = !llvh::isa<ESTree::IdentifierNode>(firstTarget) &&
-        !llvh::isa<ESTree::PatternNode>(firstTarget);
+    auto *firstId = llvh::dyn_cast<ESTree::IdentifierNode>(firstTarget);
+    bool targetHasEffects = firstId
+        ? firstId->isBehindWith()
+        : !llvh::isa<ESTree::PatternNode>(firstTarget);
     needsCoercibleCheck = keyHasEffects || targetHasEffects;
   }
 
@@ -1603,7 +1640,8 @@ Value *ESTreeIRGen::emitOptionalInitialization(
       {definedValue, defaultValue}, {definedPred, defaultResultBlock});
 }
 
-Instruction *ESTreeIRGen::emitLoad(Value *from, bool inhibitThrow) {
+Instruction *
+ESTreeIRGen::emitLoad(Value *from, bool inhibitThrow, bool conditional) {
   if (auto *var = llvh::dyn_cast<Variable>(from)) {
     Instruction *res;
     auto *RSI = emitResolveScopeInstIfNeeded(var->getParent());
@@ -1618,7 +1656,7 @@ Instruction *ESTreeIRGen::emitLoad(Value *from, bool inhibitThrow) {
           assert(
               Builder.getLocation().isValid() &&
               "emitLoad() with invalid source location");
-          if (Builder.getLocation().isValid()) {
+          if (Builder.getLocation().isValid() && !conditional) {
             auto &sm = Mod->getContext().getSourceErrorManager();
             sm.message(
                 Mod->getContext().getCodeGenerationSettings().test262
@@ -1664,7 +1702,11 @@ Instruction *ESTreeIRGen::emitLoad(Value *from, bool inhibitThrow) {
   }
 }
 
-void ESTreeIRGen::emitStore(Value *storedValue, Value *ptr, bool declInit) {
+void ESTreeIRGen::emitStore(
+    Value *storedValue,
+    Value *ptr,
+    bool declInit,
+    bool conditional) {
   if (auto *var = llvh::dyn_cast<Variable>(ptr)) {
     auto *RSI = emitResolveScopeInstIfNeeded(var->getParent());
     // TODO(T182345760): Move the TDZ tracking and checking into the resolver.
@@ -1690,7 +1732,7 @@ void ESTreeIRGen::emitStore(Value *storedValue, Value *ptr, bool declInit) {
             assert(
                 Builder.getLocation().isValid() &&
                 "emitStore() with invalid source location");
-            if (Builder.getLocation().isValid()) {
+            if (Builder.getLocation().isValid() && !conditional) {
               auto &sm = Mod->getContext().getSourceErrorManager();
               sm.message(
                   Mod->getContext().getCodeGenerationSettings().test262

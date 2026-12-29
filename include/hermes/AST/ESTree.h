@@ -400,6 +400,7 @@ class ForInStatementDecoration : public ScopeDecorationBase {};
 class ForOfStatementDecoration : public ScopeDecorationBase {};
 
 class CatchClauseDecoration : public ScopeDecorationBase {};
+class WithStatementDecoration : public ScopeDecorationBase {};
 
 class JSXDecoration {};
 class FlowDecoration {};
@@ -457,6 +458,11 @@ class IdentifierDecoration {
  private:
   /// Unable to resolve due to presence of `eval` or `with`.
   bool unresolvable_{false};
+  /// There is at least one `with` between this reference and the declaration it
+  /// resolves to, so the objects of those statements must be searched first.
+  bool behindWith_{false};
+  /// The node was created by the compiler, so it is not affected by `with`.
+  bool ignoresWith_{false};
 
  public:
   /// This decoration stores a pointer to the "resolved" identifier. However,
@@ -502,6 +508,18 @@ class IdentifierDecoration {
   }
   void setUnresolvable() {
     unresolvable_ = true;
+  }
+  bool isBehindWith() const {
+    return behindWith_;
+  }
+  bool ignoresWith() const {
+    return ignoresWith_;
+  }
+  void setIgnoresWith() {
+    ignoresWith_ = true;
+  }
+  void setBehindWith() {
+    behindWith_ = true;
   }
 };
 
@@ -559,6 +577,10 @@ struct DecoratorTrait<ForOfStatementNode> {
 template <>
 struct DecoratorTrait<CatchClauseNode> {
   using Type = CatchClauseDecoration;
+};
+template <>
+struct DecoratorTrait<WithStatementNode> {
+  using Type = WithStatementDecoration;
 };
 template <>
 struct DecoratorTrait<ContinueStatementNode> {

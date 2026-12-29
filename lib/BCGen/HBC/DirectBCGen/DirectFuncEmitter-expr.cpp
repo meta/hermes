@@ -7,6 +7,9 @@
 
 #include "DirectFuncEmitter.h"
 
+#include "llvh/ADT/ScopeExit.h"
+#include "llvh/Support/SaveAndRestore.h"
+
 #include "hermes/Support/BigIntSupport.h"
 #include "hermes/Support/Conversions.h"
 #include "hermes/Support/UTF8.h"
@@ -574,7 +577,131 @@ ExprVal DirectFuncEmitter::genIdentifierExpr(
     uint32_t dstReg) {
   const sema::Decl *decl = semCtx_.getExpressionDecl(id);
   assert(decl && "IdentifierNode must have resolved expression Decl");
+  if (LLVM_UNLIKELY(id->isBehindWith())) {
+    uint32_t withReg = emitWithResolve(id);
+    ExprVal res = emitWithLoad(withReg, id->_name, decl, inhibitThrow, dstReg);
+    freeTemp(withReg);
+    return res;
+  }
   return emitDeclLoad(decl, inhibitThrow, dstReg);
+}
+
+uint32_t DirectFuncEmitter::emitWithResolve(ESTree::IdentifierNode *id) {
+  assert(id->isBehindWith() && "no with statement around the identifier");
+  uint32_t declDepth = resolveIdentDecl(id)->scope->depth;
+
+  uint32_t resReg = allocTemp();
+  llvh::SmallVector<ExprVal, 4> args;
+  args.push_back(ExprVal::makeString(id->_name));
+  for (sema::LexicalScope *with = curLexScope_->innermostWith;
+       with && with->depth > declDepth;
+       with = with->getOuterWith()) {
+    args.push_back(emitDeclLoad(
+        with->getWithObjectDecl(), /* inhibitThrow */ false, kNoReg));
+  }
+  assert(args.size() > 1 && "no with statement around the identifier");
+  emitBuiltinCallVals(resReg, BuiltinMethod::HermesBuiltin_withResolve, args);
+  for (size_t i = args.size(); i > 0; --i)
+    releaseVal(args[i - 1]);
+  return resReg;
+}
+
+ExprVal DirectFuncEmitter::emitWithLoad(
+    uint32_t withReg,
+    UniqueString *name,
+    const sema::Decl *decl,
+    bool inhibitThrow,
+    uint32_t dstReg) {
+  const bool useTempRes = dstReg == kNoReg || isUserLocalReg(dstReg);
+  uint32_t resReg = useTempRes ? allocTemp() : dstReg;
+
+  DirectLabel directLabel;
+  DirectLabel doneLabel;
+  emitCondJmp1(JmpUndefinedOp, JmpUndefinedLongOp, directLabel, withReg);
+  emitBuiltinCallVals(
+      resReg,
+      BuiltinMethod::HermesBuiltin_withGet,
+      {ExprVal::makeReg(withReg, /* isTemp */ false),
+       ExprVal::makeString(name),
+       ExprVal::makeBool(strictMode_)});
+  emitJmpTo(doneLabel);
+
+  bindLabel(directLabel);
+  TdzStateMap preTdz = curTdzState_;
+  {
+    llvh::SaveAndRestore<bool> fallback(inWithFallback_, true);
+    ExprVal val = emitDeclLoad(decl, inhibitThrow, resReg);
+    if (val.kind != ExprVal::Kind::Reg || val.reg != resReg) {
+      emitMaterializeInto(val, resReg);
+      releaseVal(val);
+    }
+  }
+  joinTdzState(curTdzState_, preTdz);
+  bindLabel(doneLabel);
+
+  if (useTempRes && dstReg != kNoReg) {
+    emitMov(dstReg, resReg);
+    freeTemp(resReg);
+    return ExprVal::makeReg(dstReg, /* isTemp */ false);
+  }
+  return ExprVal::makeReg(resReg, useTempRes);
+}
+
+void DirectFuncEmitter::emitWithStore(
+    uint32_t withReg,
+    UniqueString *name,
+    const sema::Decl *decl,
+    uint32_t valReg,
+    bool isDeclInit) {
+  DirectLabel directLabel;
+  DirectLabel doneLabel;
+  emitCondJmp1(JmpUndefinedOp, JmpUndefinedLongOp, directLabel, withReg);
+  uint32_t unusedReg = allocTemp();
+  emitBuiltinCallVals(
+      unusedReg,
+      BuiltinMethod::HermesBuiltin_withPut,
+      {ExprVal::makeReg(withReg, /* isTemp */ false),
+       ExprVal::makeString(name),
+       ExprVal::makeReg(valReg, /* isTemp */ false),
+       ExprVal::makeBool(strictMode_)});
+  freeTemp(unusedReg);
+  emitJmpTo(doneLabel);
+
+  bindLabel(directLabel);
+  TdzStateMap preTdz = curTdzState_;
+  {
+    llvh::SaveAndRestore<bool> fallback(inWithFallback_, true);
+    emitDeclStore(decl, valReg, isDeclInit);
+  }
+  joinTdzState(curTdzState_, preTdz);
+  bindLabel(doneLabel);
+}
+
+bool DirectFuncEmitter::tryGenWithCallee(
+    ESTree::Node *callee,
+    ExprVal &outCallee,
+    uint32_t &outThisReg) {
+  auto *id = llvh::dyn_cast<ESTree::IdentifierNode>(callee);
+  if (LLVM_LIKELY(!id || !id->isBehindWith()))
+    return false;
+  ScopedLocChange slc(curLoc_, id->getDebugLoc());
+  outThisReg = emitWithResolve(id);
+  outCallee = emitWithLoad(
+      outThisReg,
+      id->_name,
+      resolveIdentDecl(id),
+      /* inhibitThrow */ false,
+      kNoReg);
+  return true;
+}
+
+/// \return true if the evaluation of the assignment target \p target, which is
+/// not a pattern, has side effects, so it must be done before the value to
+/// store is computed.
+static bool targetHasSideEffects(const ESTree::Node *target) {
+  if (auto *id = llvh::dyn_cast<ESTree::IdentifierNode>(target))
+    return id->isBehindWith();
+  return llvh::isa<ESTree::MemberExpressionNode>(target);
 }
 
 ExprVal DirectFuncEmitter::genThisExpr(uint32_t dstReg) {
@@ -972,6 +1099,37 @@ ExprVal DirectFuncEmitter::genUnaryExpr(
     if (auto *id = llvh::dyn_cast<ESTree::IdentifierNode>(u->_argument)) {
       const sema::Decl *decl = semCtx_.getExpressionDecl(id);
       assert(decl && "delete identifier must have resolved Decl");
+      if (LLVM_UNLIKELY(id->isBehindWith())) {
+        uint32_t withReg = emitWithResolve(id);
+        uint32_t resReg = allocTemp();
+        uint32_t propReg = allocTemp();
+        emitLoadConstStringByID(propReg, modCtx_.getOrAddStringID(id->_name));
+        DirectLabel directLabel;
+        DirectLabel doneLabel;
+        emitCondJmp1(JmpUndefinedOp, JmpUndefinedLongOp, directLabel, withReg);
+        emitDelByVal(resReg, withReg, propReg, /* strict */ 0);
+        emitJmpTo(doneLabel);
+        bindLabel(directLabel);
+        if (sema::Decl::isKindGlobal(decl->kind)) {
+          bool globIsTemp = false;
+          uint32_t globReg = getGlobalObjectReg(globIsTemp);
+          emitDelByVal(resReg, globReg, propReg, /* strict */ 0);
+          if (globIsTemp)
+            freeTemp(globReg);
+        } else {
+          emitMaterializeInto(ExprVal::makeBool(false), resReg);
+        }
+        bindLabel(doneLabel);
+        freeTemp(propReg);
+        if (dstReg != kNoReg) {
+          emitMov(dstReg, resReg);
+          freeTemp(resReg);
+          freeTemp(withReg);
+          return ExprVal::makeReg(dstReg, /* isTemp */ false);
+        }
+        freeTemp(withReg);
+        return ExprVal::makeReg(resReg, /* isTemp */ true);
+      }
       if (sema::Decl::isKindGlobal(decl->kind)) {
         bool globIsTemp = false;
         uint32_t globReg = getGlobalObjectReg(globIsTemp);
@@ -1444,7 +1602,8 @@ ExprVal DirectFuncEmitter::genMemberExpr(
   // `argsReg_` rather than a captured `argumentsSlot`.
   if (auto *objId = llvh::dyn_cast<ESTree::IdentifierNode>(mem->_object)) {
     const sema::Decl *decl = semCtx_.getExpressionDecl(objId);
-    if (decl && decl->special == sema::Decl::Special::Arguments) {
+    if (decl && decl->special == sema::Decl::Special::Arguments &&
+        !objId->isBehindWith()) {
       if (!useCapturedArguments(decl)) {
         assert(argsReg_ != kInvalidReg && "argsReg_ must be allocated");
         if (!mem->_computed) {
@@ -1774,6 +1933,8 @@ ExprVal DirectFuncEmitter::genOptionalCallExpr(
           llvh::dyn_cast<ESTree::OptionalCallExpressionNode>(call->_callee)) {
     calleeVal = genOptionalCallExpr(oce, shortCircuit, kNoReg);
     thisReg = getConstReg(ExprVal::makeUndefined(), thisIsTemp);
+  } else if (tryGenWithCallee(call->_callee, calleeVal, thisReg)) {
+    thisIsTemp = true;
   } else {
     calleeVal = genExpr(call->_callee);
     thisReg = getConstReg(ExprVal::makeUndefined(), thisIsTemp);
@@ -1858,6 +2019,11 @@ DirectFuncEmitter::DirectLRef DirectFuncEmitter::createLRef(
     lref.loc =
         id->getDebugLoc().isValid() ? id->getDebugLoc() : id->getStartLoc();
     assert(lref.decl && "LRef identifier must have resolved Decl");
+    if (LLVM_UNLIKELY(id->isBehindWith())) {
+      lref.kind = DirectLRef::Kind::WithIdent;
+      lref.objReg = emitWithResolve(id);
+      lref.objIsTemp = true;
+    }
     return lref;
   }
 
@@ -1934,6 +2100,13 @@ ExprVal DirectFuncEmitter::loadLRef(const DirectLRef &lref, uint32_t dstReg) {
   switch (lref.kind) {
     case DirectLRef::Kind::Ident:
       return emitDeclLoad(lref.decl, /* inhibitThrow */ false, dstReg);
+    case DirectLRef::Kind::WithIdent:
+      return emitWithLoad(
+          lref.objReg,
+          lref.identName,
+          lref.decl,
+          /* inhibitThrow */ false,
+          dstReg);
     case DirectLRef::Kind::MemberById: {
       bool dstIsTemp = false;
       uint32_t dst = chooseDst(dstReg, dstIsTemp);
@@ -1971,6 +2144,9 @@ void DirectFuncEmitter::storeLRef(
   switch (lref.kind) {
     case DirectLRef::Kind::Ident:
       emitDeclStore(lref.decl, valReg, isDeclInit);
+      return;
+    case DirectLRef::Kind::WithIdent:
+      emitWithStore(lref.objReg, lref.identName, lref.decl, valReg, isDeclInit);
       return;
     case DirectLRef::Kind::MemberById:
       emitPropPutById(lref.objReg, valReg, lref.propId, /* tryPut */ false);
@@ -2180,7 +2356,8 @@ ExprVal DirectFuncEmitter::genAssignmentExpr(
       assert(decl && "assignment LHS identifier must have resolved Decl");
       Identifier nameHint = Identifier::getFromPointer(id->_name);
 
-      const uint32_t localReg = directStoreLocalReg(decl);
+      const uint32_t localReg =
+          id->isBehindWith() ? kInvalidReg : directStoreLocalReg(decl);
       if (localReg != kInvalidReg) {
         ExprVal rhsVal = genExpr(ae->_right, localReg, nameHint);
         if (rhsVal.kind != ExprVal::Kind::Reg || rhsVal.reg != localReg) {
@@ -2196,7 +2373,7 @@ ExprVal DirectFuncEmitter::genAssignmentExpr(
     }
 
     DirectLRef lref = createLRef(ae->_left, rhsMutationsFor());
-    Identifier nameHint = lref.kind == DirectLRef::Kind::Ident
+    Identifier nameHint = lref.identName
         ? Identifier::getFromPointer(lref.identName)
         : Identifier{};
     const uint32_t rhsDst =
@@ -2218,7 +2395,7 @@ ExprVal DirectFuncEmitter::genAssignmentExpr(
   // Logical assignment: &&=, ||=, ??=.
   if (opStr == "&&=" || opStr == "||=" || opStr == "\?\?=") {
     DirectLRef lref = createLRef(ae->_left, rhsMutationsFor());
-    Identifier nameHint = lref.kind == DirectLRef::Kind::Ident
+    Identifier nameHint = lref.identName
         ? Identifier::getFromPointer(lref.identName)
         : Identifier{};
 
@@ -2578,7 +2755,8 @@ bool DirectFuncEmitter::tryGenStaticMathImul(
     return false;
   auto *mathId = llvh::dyn_cast<ESTree::IdentifierNode>(mem->_object);
   auto *propId = llvh::dyn_cast<ESTree::IdentifierNode>(mem->_property);
-  if (!mathId || !propId || mathId->_name != modCtx_.identMath ||
+  if (!mathId || !propId || mathId->isBehindWith() ||
+      mathId->_name != modCtx_.identMath ||
       propId->_name != modCtx_.identImul) {
     return false;
   }
@@ -2895,6 +3073,10 @@ ExprVal DirectFuncEmitter::genCallExpr(
       calleeVal = copyToTemp(calleeVal);
     }
     calleeReg = materializeToReg(calleeVal, calleeIsTemp);
+  } else if (ExprVal withCallee;
+             tryGenWithCallee(call->_callee, withCallee, thisReg)) {
+    thisIsTemp = true;
+    calleeReg = materializeToReg(withCallee, calleeIsTemp);
   } else {
     ExprVal calleeVal = genExpr(call->_callee);
     if (argMutations.mayClobber(calleeVal)) {
@@ -2930,7 +3112,7 @@ ExprVal DirectFuncEmitter::genCallExpr(
       llvh::isa<ESTree::IdentifierNode>(argNodes[1]) && [&]() {
         auto *arg1Id = llvh::cast<ESTree::IdentifierNode>(argNodes[1]);
         const sema::Decl *arg1Decl = semCtx_.getExpressionDecl(arg1Id);
-        return arg1Decl &&
+        return arg1Decl && !arg1Id->isBehindWith() &&
             arg1Decl->special == sema::Decl::Special::Arguments &&
             !useCapturedArguments(arg1Decl) && arg1Decl->scope &&
             arg1Decl->scope->parentFunction == semInfo_;
@@ -3064,7 +3246,21 @@ ExprVal DirectFuncEmitter::genCallEvalExpr(
   collectSuffixMutations(argNodes, suffixMutations);
   const LocalMutationSet &argMutations = suffixMutations[0];
 
-  ExprVal calleeVal = genExpr(call->_callee);
+  // `this` if the callee is found in the object of a `with`.
+  uint32_t withThisReg = kInvalidReg;
+  ExprVal calleeVal;
+  if (!tryGenWithCallee(call->_callee, calleeVal, withThisReg))
+    calleeVal = genExpr(call->_callee);
+  auto freeWithThis = llvh::make_scope_exit([this, &withThisReg]() {
+    if (withThisReg != kInvalidReg)
+      freeTemp(withThisReg);
+  });
+  auto getThisReg = [this, &withThisReg](bool &isTemp) {
+    if (withThisReg == kInvalidReg)
+      return getConstReg(ExprVal::makeUndefined(), isTemp);
+    isTemp = false;
+    return withThisReg;
+  };
   if (argMutations.mayClobber(calleeVal)) {
     calleeVal = copyToTemp(calleeVal);
   }
@@ -3119,7 +3315,7 @@ ExprVal DirectFuncEmitter::genCallEvalExpr(
     // Shadowed/replaced eval: call via HermesBuiltin_apply.
     bindLabel(callLabel);
     bool undefThisIsTemp = false;
-    uint32_t undefThis = getConstReg(ExprVal::makeUndefined(), undefThisIsTemp);
+    uint32_t undefThis = getThisReg(undefThisIsTemp);
     uint32_t applyArgs[3] = {calleeReg, argsArr, undefThis};
     emitBuiltinCall(dst, BuiltinMethod::HermesBuiltin_apply, applyArgs);
     if (undefThisIsTemp)
@@ -3179,7 +3375,7 @@ ExprVal DirectFuncEmitter::genCallEvalExpr(
   // Shadowed/replaced eval: perform a normal call.
   bindLabel(callLabel);
   bool thisIsTemp = false;
-  uint32_t thisReg = getConstReg(ExprVal::makeUndefined(), thisIsTemp);
+  uint32_t thisReg = getThisReg(thisIsTemp);
   emitCallSequenceVals(dst, calleeReg, thisReg, argVals);
   if (thisIsTemp)
     freeTemp(thisReg);
@@ -4290,6 +4486,10 @@ ExprVal DirectFuncEmitter::genTaggedTemplateExpr(
       calleeVal = copyToTemp(calleeVal);
     }
     calleeReg = materializeToReg(calleeVal, calleeIsTemp);
+  } else if (ExprVal withCallee;
+             tryGenWithCallee(tt->_tag, withCallee, thisReg)) {
+    thisIsTemp = true;
+    calleeReg = materializeToReg(withCallee, calleeIsTemp);
   } else {
     ExprVal calleeVal = genExpr(tt->_tag);
     if (subMutations.mayClobber(calleeVal)) {
@@ -4576,8 +4776,7 @@ void DirectFuncEmitter::emitDestructuringArray(
 
     if (auto *rest = llvh::dyn_cast<ESTree::RestElementNode>(target)) {
       // Evaluate side-effectful member lvalue inside patTry before exhausting.
-      bool hasMemberLRef =
-          llvh::isa<ESTree::MemberExpressionNode>(rest->_argument);
+      bool hasMemberLRef = targetHasSideEffects(rest->_argument);
       DirectLRef memberLRef{};
       if (hasMemberLRef) {
         memberLRef = createLRef(rest->_argument, LocalMutationSet::all());
@@ -4621,7 +4820,7 @@ void DirectFuncEmitter::emitDestructuringArray(
 
     // Evaluate side-effectful member lvalues (`obj[prop]`) inside patTry BEFORE
     // closing this pattern's span around IteratorNext.
-    bool hasMemberLRef = llvh::isa<ESTree::MemberExpressionNode>(target);
+    bool hasMemberLRef = targetHasSideEffects(target);
     DirectLRef memberLRef{};
     if (hasMemberLRef) {
       memberLRef = createLRef(target, LocalMutationSet::all());
@@ -4744,8 +4943,7 @@ void DirectFuncEmitter::emitDestructuringObject(
 
   for (ESTree::Node &elem : pat->_properties) {
     if (auto *rest = llvh::dyn_cast<ESTree::RestElementNode>(&elem)) {
-      bool hasMemberLRef =
-          llvh::isa<ESTree::MemberExpressionNode>(rest->_argument);
+      bool hasMemberLRef = targetHasSideEffects(rest->_argument);
       DirectLRef memberLRef{};
       if (hasMemberLRef) {
         memberLRef = createLRef(rest->_argument, LocalMutationSet::all());
@@ -4824,7 +5022,7 @@ void DirectFuncEmitter::emitDestructuringObject(
         excludedKeys.push_back(ExcludedKey{true, keyStr.str(), kInvalidReg});
       }
 
-      bool hasMemberLRef = llvh::isa<ESTree::MemberExpressionNode>(valueTarget);
+      bool hasMemberLRef = targetHasSideEffects(valueTarget);
       DirectLRef memberLRef{};
       if (hasMemberLRef) {
         memberLRef = createLRef(valueTarget, LocalMutationSet::all());
@@ -4874,7 +5072,7 @@ void DirectFuncEmitter::emitDestructuringObject(
         releaseVal(keyVal);
       }
 
-      bool hasMemberLRef = llvh::isa<ESTree::MemberExpressionNode>(valueTarget);
+      bool hasMemberLRef = targetHasSideEffects(valueTarget);
       DirectLRef memberLRef{};
       if (hasMemberLRef) {
         memberLRef = createLRef(valueTarget, LocalMutationSet::all());

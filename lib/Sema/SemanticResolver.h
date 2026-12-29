@@ -509,6 +509,10 @@ class SemanticResolver
   /// `eval()`.
   static void registerLocalEval(LexicalScope *scope);
 
+  /// If there are `with` statements between the current scope and the scope of
+  /// \p decl, mark \p identifier, which resolves to it, accordingly.
+  void markIfBehindWith(ESTree::IdentifierNode *identifier, Decl *decl);
+
   // \param decl must be non-null.
   // \return whether the specified declaration is in the current function.
   bool declInCurFunction(Decl *decl) {

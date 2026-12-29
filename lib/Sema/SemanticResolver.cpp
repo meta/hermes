@@ -161,6 +161,9 @@ bool SemanticResolver::runInScope(
   });
   rootNode->strictness = makeStrictness(semInfo->strict);
 
+  // The new code is nested in lexScope, which matters for an enclosing `with`.
+  llvh::SaveAndRestore<LexicalScope *> setCurScope(curScope_, lexScope);
+
   canReferenceSuper_ = parentHadSuperBinding;
 
   // Run the resolver on the function body.
@@ -790,8 +793,28 @@ void SemanticResolver::visit(ESTree::ContinueStatementNode *node) {
 }
 
 void SemanticResolver::visit(ESTree::WithStatementNode *node) {
-  if (compile_)
-    sm_.error(node->getStartLoc(), "with statement is not supported");
+  if (curFunctionInfo()->strict) {
+    sm_.error(
+        node->getStartLoc(), "'with' statement is not allowed in strict mode");
+  }
+
+  if (compile_) {
+    // The object is outside of the scope of the statement.
+    visitESTreeNode(*this, node->_object, node);
+    if (LLVM_UNLIKELY(recursionDepth_ == 0))
+      return;
+
+    ScopeRAII scope{*this, node};
+    curScope_->innermostWith = curScope_;
+    // The name can't be produced by the lexer, and the declaration is not added
+    // to the binding table.
+    semCtx_.newDeclInScope(
+        astContext_.getIdentifier("?with").getUnderlyingPointer(),
+        Decl::Kind::WithObject,
+        curScope_);
+    visitESTreeNode(*this, node->_body, node);
+    return;
+  }
 
   visitESTreeChildren(*this, node);
 
@@ -2130,13 +2153,15 @@ Decl *SemanticResolver::resolveIdentifier(
       decl->scope->hasCapturedDecl = true;
     }
 #endif
+    markIfBehindWith(identifier, decl);
     return decl;
   }
 
   // Undeclared variables outside `typeof` cause runtime errors in strict mode.
   // $SHBuiltin is special-cased: it is always resolved as an undeclared global
   // property without a warning, since it is a compiler intrinsic.
-  if (!inTypeof && curFunctionInfo()->strict &&
+  // If there is an enclosing `with`, it may be a property of its object.
+  if (!inTypeof && curFunctionInfo()->strict && !curScope_->innermostWith &&
       identifier->_name != kw_.identSHBuiltin) {
     llvh::StringRef funcName = functionContext()->getFunctionName()
         ? functionContext()->getFunctionName()->str()
@@ -2165,7 +2190,27 @@ Decl *SemanticResolver::resolveIdentifier(
   bindingTable_.tryEmplaceIntoScope(
       globalScope_, identifier->_name, Binding{decl, identifier});
 
+  markIfBehindWith(identifier, decl);
   return decl;
+}
+
+void SemanticResolver::markIfBehindWith(
+    IdentifierNode *identifier,
+    Decl *decl) {
+  if (LLVM_UNLIKELY(identifier->ignoresWith()))
+    return;
+  for (LexicalScope *with = curScope_->innermostWith;
+       LLVM_UNLIKELY(with) && with->depth > decl->scope->depth;
+       with = with->getOuterWith()) {
+    identifier->setBehindWith();
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
+    Decl *objDecl = with->getWithObjectDecl();
+    if (!declInCurFunction(objDecl)) {
+      objDecl->captured = true;
+      with->hasCapturedDecl = true;
+    }
+#endif
+  }
 }
 
 Decl *SemanticResolver::declarePrivateName(
@@ -2868,8 +2913,10 @@ bool SemanticResolver::isLValue(ESTree::Node *node) {
     assert(decl && "Identifier must be resolved");
 
     // Unless we are running under compliance tests, report an error on
-    // reassignment to const.
-    if (!astContext_.getCodeGenerationSettings().test262) {
+    // reassignment to const. If a `with` is in between, it may not be an
+    // assignment to the const, so it is checked at runtime.
+    if (!astContext_.getCodeGenerationSettings().test262 &&
+        !id->isBehindWith()) {
       auto constness = Decl::getKindConstness(decl->kind);
       if (constness == Decl::Constness::Always ||
           (curFunctionInfo()->strict &&

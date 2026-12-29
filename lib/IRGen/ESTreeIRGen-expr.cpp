@@ -733,6 +733,12 @@ ESTreeIRGen::CalleeResult ESTreeIRGen::genCallee(ESTree::Node *callee) {
         memResult.base,
         funcType};
   }
+  // The callee may be found in the object of a `with`, which is then `this`.
+  if (auto *id = llvh::dyn_cast<ESTree::IdentifierNode>(callee);
+      id && LLVM_UNLIKELY(id->isBehindWith())) {
+    auto [func, base] = genWithCallee(id);
+    return {func, /* target */ nullptr, base, funcType};
+  }
   return {
       genExpression(callee),
       /* target */ nullptr,
@@ -793,6 +799,9 @@ Value *ESTreeIRGen::genOptionalCallExpr(
           llvh::dyn_cast<ESTree::OptionalCallExpressionNode>(call->_callee)) {
     thisVal = Builder.getLiteralUndefined();
     callee = genOptionalCallExpr(oce, shortCircuitBB);
+  } else if (auto *id = llvh::dyn_cast<ESTree::IdentifierNode>(call->_callee);
+             id && LLVM_UNLIKELY(id->isBehindWith())) {
+    std::tie(callee, thisVal) = genWithCallee(id);
   } else {
     thisVal = Builder.getLiteralUndefined();
     callee = genExpression(getCallee(call));
@@ -2253,7 +2262,15 @@ ESTreeIRGen::MemberExpressionResult ESTreeIRGen::genOptionalMemberExpression(
 }
 
 Value *ESTreeIRGen::genCallEvalExpr(ESTree::CallExpressionNode *call) {
-  Value *callee = genExpression(call->_callee);
+  Value *callee;
+  Value *thisVal;
+  auto *calleeId = llvh::cast<ESTree::IdentifierNode>(call->_callee);
+  if (LLVM_UNLIKELY(calleeId->isBehindWith())) {
+    std::tie(callee, thisVal) = genWithCallee(calleeId);
+  } else {
+    callee = genExpression(calleeId);
+    thisVal = Builder.getLiteralUndefined();
+  }
 
   bool hasSpread = false;
   for (auto &arg : call->_arguments) {
@@ -2307,8 +2324,7 @@ Value *ESTreeIRGen::genCallEvalExpr(ESTree::CallExpressionNode *call) {
     // Perform a normal spread call via HermesBuiltin_apply.
     Builder.setInsertionBlock(callBlock);
     Value *callRes = genBuiltinCall(
-        BuiltinMethod::HermesBuiltin_apply,
-        {callee, argsArr, Builder.getLiteralUndefined()});
+        BuiltinMethod::HermesBuiltin_apply, {callee, argsArr, thisVal});
     Builder.createBranchInst(nextBlock);
 
     Builder.setInsertionBlock(nextBlock);
@@ -2342,7 +2358,7 @@ Value *ESTreeIRGen::genCallEvalExpr(ESTree::CallExpressionNode *call) {
   Value *callRes = Builder.createCallInst(
       callee,
       /* newTarget */ Builder.getLiteralUndefined(),
-      /* thisValue */ Builder.getLiteralUndefined(),
+      /* thisValue */ thisVal,
       args);
   Builder.createBranchInst(nextBlock);
 
@@ -3249,16 +3265,37 @@ MaybeRawValue ESTreeIRGen::genUnaryExpression(
       Identifier name = getNameFieldFromID(iden);
       auto *var = resolveIdentifier(iden);
 
-      if (llvh::isa<GlobalObjectProperty>(var)) {
-        // If the variable doesn't exist or if it is global, we must generate
-        // a delete global property instruction.
-        return Builder.createDeletePropertyInst(
-            Builder.getGlobalObject(), Builder.getLiteralString(name));
-      } else {
-        // Otherwise it is a local variable which can't be deleted and we just
-        // return false.
-        return Builder.getLiteralBool(false);
-      }
+      auto emitDirect = [this, name, var]() -> Value * {
+        if (llvh::isa<GlobalObjectProperty>(var)) {
+          // If the variable doesn't exist or if it is global, we must generate
+          // a delete global property instruction.
+          return Builder.createDeletePropertyInst(
+              Builder.getGlobalObject(), Builder.getLiteralString(name));
+        } else {
+          // Otherwise it is a local variable which can't be deleted and we just
+          // return false.
+          return Builder.getLiteralBool(false);
+        }
+      };
+
+      Value *withBase = emitWithResolve(iden);
+      if (LLVM_LIKELY(!withBase))
+        return emitDirect();
+
+      Function *F = Builder.getFunction();
+      auto *withBB = Builder.createBasicBlock(F);
+      auto *directBB = Builder.createBasicBlock(F);
+      auto *nextBB = Builder.createBasicBlock(F);
+      Builder.createCondBranchInst(withBase, withBB, directBB);
+      Builder.setInsertionBlock(withBB);
+      Value *withRes = Builder.createDeletePropertyInst(
+          withBase, Builder.getLiteralString(name));
+      Builder.createBranchInst(nextBB);
+      Builder.setInsertionBlock(directBB);
+      Value *directRes = emitDirect();
+      Builder.createBranchInst(nextBB);
+      Builder.setInsertionBlock(nextBB);
+      return Builder.createPhiInst({withRes, directRes}, {withBB, directBB});
     }
 
     // Generate the code for the delete operand.
@@ -3634,7 +3671,73 @@ MaybeRawValue ESTreeIRGen::genConditionalExpr(
   return rawKind ? MaybeRawValue{result, *rawKind} : MaybeRawValue{result};
 }
 
+Value *ESTreeIRGen::emitWithResolve(ESTree::IdentifierNode *id) {
+  if (LLVM_LIKELY(!id->isBehindWith()))
+    return nullptr;
+
+  llvh::SmallVector<Value *, 4> args;
+  args.push_back(Builder.getLiteralString(getNameFieldFromID(id)));
+  uint32_t declDepth = getIDDecl(id)->scope->depth;
+  for (sema::LexicalScope *with =
+           (*curFunction()->function->getLexicalScope())->innermostWith;
+       with && with->depth > declDepth;
+       with = with->getOuterWith()) {
+    args.push_back(emitLoad(getDeclData(with->getWithObjectDecl()), false));
+  }
+  assert(args.size() > 1 && "no with statement around the identifier");
+  return genBuiltinCall(BuiltinMethod::HermesBuiltin_withResolve, args);
+}
+
+Value *ESTreeIRGen::emitWithLoad(
+    ESTree::IdentifierNode *id,
+    Value *withBase,
+    llvh::function_ref<Value *()> emitDirect) {
+  Function *F = Builder.getFunction();
+  auto *withBB = Builder.createBasicBlock(F);
+  auto *directBB = Builder.createBasicBlock(F);
+  auto *nextBB = Builder.createBasicBlock(F);
+  Builder.createCondBranchInst(withBase, withBB, directBB);
+
+  Builder.setInsertionBlock(withBB);
+  Value *withVal = genBuiltinCall(
+      BuiltinMethod::HermesBuiltin_withGet,
+      {withBase,
+       Builder.getLiteralString(getNameFieldFromID(id)),
+       Builder.getLiteralBool(F->isStrictMode())});
+  Builder.createBranchInst(nextBB);
+
+  Builder.setInsertionBlock(directBB);
+  Value *directVal = emitDirect();
+  directBB = Builder.getInsertionBlock();
+  Builder.createBranchInst(nextBB);
+
+  Builder.setInsertionBlock(nextBB);
+  return Builder.createPhiInst({withVal, directVal}, {withBB, directBB});
+}
+
+std::pair<Value *, Value *> ESTreeIRGen::genWithCallee(
+    ESTree::IdentifierNode *id) {
+  assert(id->isBehindWith() && "no with statement around the identifier");
+  IRBuilder::ScopedLocationChange slc(Builder, id->getDebugLoc());
+  Value *withBase = emitWithResolve(id);
+  Value *callee = emitWithLoad(id, withBase, [this, id] {
+    return genDirectIdentifierExpression(id, false);
+  });
+  return {callee, withBase};
+}
+
 Value *ESTreeIRGen::genIdentifierExpression(
+    ESTree::IdentifierNode *Iden,
+    bool afterTypeOf) {
+  Value *withBase = emitWithResolve(Iden);
+  if (LLVM_LIKELY(!withBase))
+    return genDirectIdentifierExpression(Iden, afterTypeOf);
+  return emitWithLoad(Iden, withBase, [this, Iden, afterTypeOf] {
+    return genDirectIdentifierExpression(Iden, afterTypeOf);
+  });
+}
+
+Value *ESTreeIRGen::genDirectIdentifierExpression(
     ESTree::IdentifierNode *Iden,
     bool afterTypeOf) {
   auto StrName = getNameFieldFromID(Iden);
@@ -3672,7 +3775,7 @@ Value *ESTreeIRGen::genIdentifierExpression(
                    << curFunction()->function->getInternalNameStr() << "\"\n");
 
   // Typeof <variable> does not throw.
-  return emitLoad(Var, afterTypeOf);
+  return emitLoad(Var, afterTypeOf, /* conditional */ Iden->isBehindWith());
 }
 
 Value *ESTreeIRGen::genPrivateNameValue(ESTree::IdentifierNode *Iden) {

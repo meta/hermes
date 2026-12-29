@@ -2177,7 +2177,6 @@ TEST(DirectInfraTest, DirectModeZeroIRCompileAndRollback) {
       {"import('x');", false},
       {"if (false) { import('x'); }", false},
       {"({ get a() { return import('x'); }, a: 0, ['b']: 1 });", false},
-      {"with ({}) {}", false},
       {"import.meta;", false},
       {"using x = {};", false},
       {"(function() { return import('x'); })", true},

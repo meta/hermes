@@ -251,7 +251,10 @@ class AsyncGenerator : public TransformationsBase {
   }
 
   ESTree::Node *getHermesInternalIdentifier(ESTree::Node *srcNode) override {
-    return makeIdentifierNode(srcNode, "HermesAsyncIteratorsInternal");
+    ESTree::Node *id =
+        makeIdentifierNode(srcNode, "HermesAsyncIteratorsInternal");
+    llvh::cast<ESTree::IdentifierNode>(id)->setIgnoresWith();
+    return id;
   };
 
   bool insideAsyncGenerator = false;

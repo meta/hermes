@@ -1267,6 +1267,151 @@ CallResult<HermesValue> hermesBuiltinFunctionToClass(void *, Runtime &runtime) {
   return lv.classCons.getHermesValue();
 }
 
+/// ToObject(), throwing for undefined and null.
+///
+/// \code
+///   HermesBuiltin.toObject = function(value) {...}
+/// \endcode
+CallResult<HermesValue> hermesBuiltinToObject(void *, Runtime &runtime) {
+  NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
+  if (LLVM_LIKELY(args.getArg(0).isObject()))
+    return args.getArg(0);
+  return toObject(runtime, args.getArgHandle(0));
+}
+
+/// HasBinding() of the object environment record of a `with` statement
+/// (ES2026 9.1.1.2.1).
+/// \param name an identifier, so it is never an array index.
+/// \return whether \p name must be looked up in \p obj.
+static CallResult<bool>
+withHasBinding(Runtime &runtime, Handle<JSObject> obj, Handle<SymbolID> name) {
+  auto hasRes = JSObject::hasNamed(obj, runtime, *name);
+  if (LLVM_UNLIKELY(hasRes == ExecutionStatus::EXCEPTION))
+    return ExecutionStatus::EXCEPTION;
+  if (!*hasRes)
+    return false;
+
+  struct : public Locals {
+    PinnedValue<JSObject> unscopables;
+  } lv;
+  LocalsRAII lraii(runtime, &lv);
+
+  auto unscopablesRes = JSObject::getNamed_RJS(
+      obj, runtime, Predefined::getSymbolID(Predefined::SymbolUnscopables));
+  if (LLVM_UNLIKELY(unscopablesRes == ExecutionStatus::EXCEPTION))
+    return ExecutionStatus::EXCEPTION;
+  if (LLVM_LIKELY(!(*unscopablesRes)->isObject()))
+    return true;
+  lv.unscopables.castAndSetHermesValue<JSObject>(
+      unscopablesRes->getHermesValue());
+
+  auto blockedRes = JSObject::getNamed_RJS(lv.unscopables, runtime, *name);
+  if (LLVM_UNLIKELY(blockedRes == ExecutionStatus::EXCEPTION))
+    return ExecutionStatus::EXCEPTION;
+  return !toBoolean(blockedRes->get());
+}
+
+/// Find the first object which has a binding for \p name, in the given order.
+/// \return the object, or undefined if none has it.
+///
+/// \code
+///   HermesBuiltin.withResolve = function(name, obj...) {...}
+/// \endcode
+CallResult<HermesValue> hermesBuiltinWithResolve(void *, Runtime &runtime) {
+  NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
+
+  struct : public Locals {
+    PinnedValue<SymbolID> name;
+  } lv;
+  LocalsRAII lraii(runtime, &lv);
+  if (LLVM_UNLIKELY(
+          valueToSymbolID(runtime, args.getArgHandle(0), lv.name) ==
+          ExecutionStatus::EXCEPTION))
+    return ExecutionStatus::EXCEPTION;
+
+  for (uint32_t i = 1, e = args.getArgCount(); i < e; ++i) {
+    auto obj = Handle<JSObject>::vmcast(args.getArgHandle(i));
+    auto res = withHasBinding(runtime, obj, lv.name);
+    if (LLVM_UNLIKELY(res == ExecutionStatus::EXCEPTION))
+      return ExecutionStatus::EXCEPTION;
+    if (*res)
+      return obj.getHermesValue();
+  }
+  return HermesValue::encodeUndefinedValue();
+}
+
+/// GetBindingValue() of an object environment record (ES2026 9.1.1.2.6).
+///
+/// \code
+///   HermesBuiltin.withGet = function(obj, name, strict) {...}
+/// \endcode
+CallResult<HermesValue> hermesBuiltinWithGet(void *, Runtime &runtime) {
+  NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
+  auto obj = Handle<JSObject>::vmcast(args.getArgHandle(0));
+
+  struct : public Locals {
+    PinnedValue<SymbolID> name;
+  } lv;
+  LocalsRAII lraii(runtime, &lv);
+  if (LLVM_UNLIKELY(
+          valueToSymbolID(runtime, args.getArgHandle(1), lv.name) ==
+          ExecutionStatus::EXCEPTION))
+    return ExecutionStatus::EXCEPTION;
+
+  // The property may have been deleted since the binding was found.
+  auto hasRes = JSObject::hasNamed(obj, runtime, *lv.name);
+  if (LLVM_UNLIKELY(hasRes == ExecutionStatus::EXCEPTION))
+    return ExecutionStatus::EXCEPTION;
+  if (LLVM_UNLIKELY(!*hasRes)) {
+    if (!args.getArg(2).getBool())
+      return HermesValue::encodeUndefinedValue();
+    return runtime.raiseReferenceError(
+        TwineChar16("Property '") +
+        runtime.getStringPrimFromSymbolID(*lv.name) + "' doesn't exist");
+  }
+  return JSObject::getNamed_RJS(obj, runtime, *lv.name)
+      .toCallResultHermesValue();
+}
+
+/// SetMutableBinding() of an object environment record (ES2026 9.1.1.2.5).
+///
+/// \code
+///   HermesBuiltin.withPut = function(obj, name, value, strict) {...}
+/// \endcode
+CallResult<HermesValue> hermesBuiltinWithPut(void *, Runtime &runtime) {
+  NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
+  auto obj = Handle<JSObject>::vmcast(args.getArgHandle(0));
+  bool strict = args.getArg(3).getBool();
+
+  struct : public Locals {
+    PinnedValue<SymbolID> name;
+  } lv;
+  LocalsRAII lraii(runtime, &lv);
+  if (LLVM_UNLIKELY(
+          valueToSymbolID(runtime, args.getArgHandle(1), lv.name) ==
+          ExecutionStatus::EXCEPTION))
+    return ExecutionStatus::EXCEPTION;
+
+  auto hasRes = JSObject::hasNamed(obj, runtime, *lv.name);
+  if (LLVM_UNLIKELY(hasRes == ExecutionStatus::EXCEPTION))
+    return ExecutionStatus::EXCEPTION;
+  if (LLVM_UNLIKELY(!*hasRes) && strict) {
+    return runtime.raiseReferenceError(
+        TwineChar16("Property '") +
+        runtime.getStringPrimFromSymbolID(*lv.name) + "' doesn't exist");
+  }
+  if (LLVM_UNLIKELY(
+          JSObject::putNamed_RJS(
+              obj,
+              runtime,
+              *lv.name,
+              args.getArgHandle(2),
+              strict ? PropOpFlags().plusThrowOnError() : PropOpFlags()) ==
+          ExecutionStatus::EXCEPTION))
+    return ExecutionStatus::EXCEPTION;
+  return HermesValue::encodeUndefinedValue();
+}
+
 void createHermesBuiltins(Runtime &runtime) {
   struct : public Locals {
     PinnedValue<NativeFunction> method;
@@ -1305,6 +1450,17 @@ void createHermesBuiltins(Runtime &runtime) {
       2);
   defineInternMethod(
       B::HermesBuiltin_getMethod, P::getMethod, hermesBuiltinGetMethod, 2);
+  defineInternMethod(
+      B::HermesBuiltin_toObject, P::toObject, hermesBuiltinToObject, 1);
+  defineInternMethod(
+      B::HermesBuiltin_withResolve,
+      P::withResolve,
+      hermesBuiltinWithResolve,
+      2);
+  defineInternMethod(
+      B::HermesBuiltin_withGet, P::withGet, hermesBuiltinWithGet, 3);
+  defineInternMethod(
+      B::HermesBuiltin_withPut, P::withPut, hermesBuiltinWithPut, 4);
   defineInternMethod(
       B::HermesBuiltin_throwTypeError,
       P::throwTypeError,

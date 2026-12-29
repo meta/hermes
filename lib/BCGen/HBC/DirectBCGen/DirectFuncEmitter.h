@@ -1004,6 +1004,8 @@ class DirectFuncEmitter {
   struct DirectLRef {
     enum class Kind : uint8_t {
       Ident,
+      /// An identifier behind a `with`.
+      WithIdent,
       MemberById,
       MemberByVal,
       SuperPropById,
@@ -1242,6 +1244,11 @@ class DirectFuncEmitter {
   uint32_t curEnvReg_{kInvalidReg};
   DirectScopeID curDirectScopeID_{kInvalidDirectScopeID};
   sema::LexicalScope *curLexScope_{nullptr};
+
+  /// Emitting the access to the declaration of an identifier behind a `with`,
+  /// which may not be executed even if the expression is, so a TDZ violation
+  /// isn't reported at compile time.
+  bool inWithFallback_{false};
   llvh::SmallVector<ActiveEnvFrame, 4> envStack_{};
 
   /// Break/continue label table sized to semInfo_->numLabels.
@@ -2977,6 +2984,37 @@ class DirectFuncEmitter {
       bool inhibitThrow,
       uint32_t dstReg);
 
+  /// Search the objects of the `with` statements between the reference \p id
+  /// and its declaration.
+  /// \return a temp with the first object having a binding for the name, or
+  ///   undefined if none has it, so \p id refers to its declaration.
+  uint32_t emitWithResolve(ESTree::IdentifierNode *id);
+
+  /// Load the identifier \p name, for which emitWithResolve() returned
+  /// \p withReg: from that object, or from \p decl if it is undefined.
+  ExprVal emitWithLoad(
+      uint32_t withReg,
+      UniqueString *name,
+      const sema::Decl *decl,
+      bool inhibitThrow,
+      uint32_t dstReg);
+
+  /// Store \p valReg to the identifier \p name, for which emitWithResolve()
+  /// returned \p withReg.
+  void emitWithStore(
+      uint32_t withReg,
+      UniqueString *name,
+      const sema::Decl *decl,
+      uint32_t valReg,
+      bool isDeclInit);
+
+  /// If \p callee is an identifier behind a `with`, load it into \p outCallee,
+  /// set \p outThisReg to a temp with its `this`, and return true.
+  bool tryGenWithCallee(
+      ESTree::Node *callee,
+      ExprVal &outCallee,
+      uint32_t &outThisReg);
+
   /// Emit `this`.
   ExprVal genThisExpr(uint32_t dstReg);
 
@@ -3238,6 +3276,9 @@ class DirectFuncEmitter {
 
   /// Emit bytecode for statement \p stmt.
   void genStatement(ESTree::Node *stmt);
+
+  /// Emit a WithStatementNode.
+  void genWithStatement(ESTree::WithStatementNode *with);
 
   /// Emit a BlockStatementNode (entering its lexical scope if present).
   void genBlockStatement(ESTree::BlockStatementNode *block);

@@ -7,6 +7,7 @@
 
 // RUN: (! %shermes %s -dump-ir 2>&1 ) | %FileCheck --match-full-lines %s
 
+'use strict';
 with ({a:10})
     print(a);
-// CHECK: {{.*}}reject-with.js:[[@LINE-2]]:1: error: with statement is not supported
+// CHECK: {{.*}}reject-with.js:[[@LINE-2]]:1: error: 'with' statement is not allowed in strict mode

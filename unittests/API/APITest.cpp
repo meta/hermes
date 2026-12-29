@@ -5456,6 +5456,49 @@ TEST_P(HermesRuntimeTest, CreateErrorTest) {
   }
 }
 
+TEST_P(HermesRuntimeTest, WithStatementTest) {
+  // The checked-in sandbox was generated before `with` was supported.
+  if (dynamic_cast<HermesSandboxRuntime *>(rt.get()))
+    return;
+
+  eval("var x = 'outer', y = 'outer'; var o = {x: 1, f() { return this.x; }};");
+  EXPECT_EQ(
+      "2,outer,2",
+      eval("(function () { with (o) { x = 2; return [x, y, f()].join(); } })()")
+          .getString(*rt)
+          .utf8(*rt));
+  EXPECT_EQ("outer", eval("x").getString(*rt).utf8(*rt));
+
+  // A HostObject has every property. A name is only searched further if it is
+  // blocked with Symbol.unscopables.
+  class HostObjectWithUnscopables : public HostObject {
+   public:
+    Value get(Runtime &runtime, const PropNameID &name) override {
+      Symbol unscopables = runtime.global()
+                               .getPropertyAsObject(runtime, "Symbol")
+                               .getProperty(runtime, "unscopables")
+                               .getSymbol(runtime);
+      if (PropNameID::compare(
+              runtime, name, PropNameID::forSymbol(runtime, unscopables))) {
+        Object blocked{runtime};
+        blocked.setProperty(runtime, "y", true);
+        return blocked;
+      }
+      return String::createFromUtf8(runtime, "get " + name.utf8(runtime));
+    }
+  };
+  rt->global().setProperty(
+      *rt,
+      "ho",
+      Object::createFromHostObject(
+          *rt, std::make_shared<HostObjectWithUnscopables>()));
+  EXPECT_EQ(
+      "get x,outer",
+      eval("(function () { with (ho) { return x + ',' + y; } })()")
+          .getString(*rt)
+          .utf8(*rt));
+}
+
 INSTANTIATE_TEST_CASE_P(
     Runtimes,
     HermesRuntimeTest,

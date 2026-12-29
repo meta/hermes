@@ -57,6 +57,9 @@ void DirectFuncEmitter::genStatement(ESTree::Node *stmt) {
     case ESTree::NodeKind::ForStatement:
       genForStatement(llvh::cast<ESTree::ForStatementNode>(stmt));
       return;
+    case ESTree::NodeKind::WithStatement:
+      genWithStatement(llvh::cast<ESTree::WithStatementNode>(stmt));
+      return;
     case ESTree::NodeKind::ForInStatement:
       genForInStatement(llvh::cast<ESTree::ForInStatementNode>(stmt));
       return;
@@ -85,6 +88,31 @@ void DirectFuncEmitter::genStatement(ESTree::Node *stmt) {
       stageError(stmt->getSourceRange(), "invalid statement encountered.");
       return;
   }
+}
+
+void DirectFuncEmitter::genWithStatement(ESTree::WithStatementNode *with) {
+  {
+    ExprVal val = genExpr(with->_object);
+    bool valIsTemp = false;
+    uint32_t valReg = materializeToReg(val, valIsTemp);
+    uint32_t objReg = allocTemp();
+    emitBuiltinCall(objReg, BuiltinMethod::HermesBuiltin_toObject, {valReg});
+    emitDeclStore(
+        with->getScope()->getWithObjectDecl(), objReg, /* isDeclInit */ true);
+    freeTemp(objReg);
+    if (valIsTemp)
+      freeTemp(valReg);
+  }
+
+  sema::LexicalScope *prevScope = curLexScope_;
+  auto restoreScope = llvh::make_scope_exit([this, prevScope]() {
+    curLexScope_ = prevScope;
+    if (!hitWideModeLimit_)
+      recordScopeTransitionDebugLoc();
+  });
+  curLexScope_ = with->getScope();
+  recordScopeTransitionDebugLoc();
+  genStatement(with->_body);
 }
 
 void DirectFuncEmitter::genBlockStatement(ESTree::BlockStatementNode *block) {
@@ -140,6 +168,19 @@ void DirectFuncEmitter::genVariableDeclaration(
       }
 
       Identifier nameHint = Identifier::getFromPointer(idNode->_name);
+
+      // The initializer of a `var` is assigned to the object of a `with`.
+      if (LLVM_UNLIKELY(idNode->isBehindWith())) {
+        DirectLRef lref = createLRef(idNode, LocalMutationSet{});
+        ExprVal initVal = genExpr(declNode->_init, kNoReg, nameHint);
+        bool initIsTemp = false;
+        uint32_t initReg = materializeToReg(initVal, initIsTemp);
+        storeLRef(lref, initReg, /* isDeclInit */ true);
+        if (initIsTemp)
+          freeTemp(initReg);
+        releaseLRef(lref);
+        continue;
+      }
 
       // Destination-driven fast path for uncaptured local registers.
       auto it = declStorage_.find(decl);
@@ -738,12 +779,17 @@ void DirectFuncEmitter::genForInStatement(ESTree::ForInStatementNode *loop) {
     auto *declarator =
         llvh::cast<ESTree::VariableDeclaratorNode>(&vd->_declarations.front());
     if (declarator->_init) {
-      ExprVal initVal = genExpr(declarator->_init);
+      // Sema accepts an initializer only for an identifier.
+      auto *id = llvh::cast<ESTree::IdentifierNode>(declarator->_id);
+      DirectLRef lref = createLRef(id, LocalMutationSet{});
+      ExprVal initVal = genExpr(
+          declarator->_init, kNoReg, Identifier::getFromPointer(id->_name));
       bool initIsTemp = false;
       uint32_t initReg = materializeToReg(initVal, initIsTemp);
-      emitDestructuringStore(declarator->_id, initReg, /* isDeclInit */ true);
+      storeLRef(lref, initReg, /* isDeclInit */ true);
       if (initIsTemp)
         freeTemp(initReg);
+      releaseLRef(lref);
     }
   }
 

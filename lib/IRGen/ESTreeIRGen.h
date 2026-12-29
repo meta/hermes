@@ -453,7 +453,8 @@ class LReference {
       Value *base,
       Value *property,
       SMLoc loadLoc,
-      Value *thisVal = nullptr)
+      Value *thisVal = nullptr,
+      Value *withBase = nullptr)
       : kind_(kind),
         irgen_(irgen),
         declInit_(declInit),
@@ -461,6 +462,7 @@ class LReference {
         base_(base),
         property_(property),
         thisValue_(thisVal),
+        withBase_(withBase),
         loadLoc_(loadLoc) {}
 
   /// This constructor is used a destructuring LReference.
@@ -526,12 +528,19 @@ class LReference {
   /// assignments.
   Value *thisValue_;
 
+  /// For a VarOrGlobal behind a `with`, the result of emitWithResolve(),
+  /// otherwise null.
+  Value *withBase_{nullptr};
+
   /// Debug position for loads. Must be outside of the union because it has a
   /// constructor.
   SMLoc loadLoc_;
 
   /// \return a reference to IRGen's builder.
   IRBuilder &getBuilder();
+
+  /// The part of emitStore() for a VarOrGlobal behind a `with`.
+  void emitWithStore(Value *value);
 };
 
 //===----------------------------------------------------------------------===//
@@ -874,6 +883,23 @@ class ESTreeIRGen {
       ESTree::VariableDeclaratorNode *declarator);
 
   void genIfStatement(ESTree::IfStatementNode *IfStmt);
+
+  /// Generate IR for a `with` statement.
+  void genWithStatement(ESTree::WithStatementNode *W);
+
+  /// Search the objects of the `with` statements between the reference \p id
+  /// and its declaration.
+  /// \return the first object having a binding for the name, or undefined if
+  ///   none has it, so \p id refers to its declaration. If \p id is not behind
+  ///   a `with`, return nullptr without generating any code.
+  Value *emitWithResolve(ESTree::IdentifierNode *id);
+
+  /// Load \p id, for which emitWithResolve() returned the non-null
+  /// \p withBase: from \p withBase, or by \p emitDirect if it is undefined.
+  Value *emitWithLoad(
+      ESTree::IdentifierNode *id,
+      Value *withBase,
+      llvh::function_ref<Value *()> emitDirect);
   void genReturnStatement(ESTree::ReturnStatementNode *RetStmt);
   void genForInStatement(ESTree::ForInStatementNode *ForInStmt);
   void genForOfStatement(ESTree::ForOfStatementNode *forOfStmt);
@@ -1944,6 +1970,17 @@ class ESTreeIRGen {
       ESTree::IdentifierNode *Iden,
       bool afterTypeOf);
 
+  /// Generate IR for the identifier \p id, which is behind a `with` and the
+  /// callee of a call.
+  /// \return the callee and the `this` value, which is the object of the `with`
+  ///   if the callee is found in it, and undefined otherwise.
+  std::pair<Value *, Value *> genWithCallee(ESTree::IdentifierNode *id);
+
+  /// Like genIdentifierExpression(), but ignore any `with`.
+  Value *genDirectIdentifierExpression(
+      ESTree::IdentifierNode *Iden,
+      bool afterTypeOf);
+
   /// Generate IR for the value of the private name. For fields, this is just
   /// the value of the name itself. But for methods and accessors, this is the
   /// class brand. The class is the class in which the private name of \p Iden
@@ -2637,8 +2674,11 @@ class ESTreeIRGen {
   ///     GlobalObjectProperty.
   /// \param inhibitThrow  if true, do not throw when loading from missing
   ///     global properties.
+  /// \param conditional the load may not be executed even if the expression is,
+  ///     so don't report a TDZ violation at compile time.
   /// \return the loaded value.
-  Instruction *emitLoad(Value *from, bool inhibitThrow);
+  Instruction *
+  emitLoad(Value *from, bool inhibitThrow, bool conditional = false);
 
   /// Load the variable or global property of \p decl like emitLoad().
   /// \return the loaded value. It is raw if the declared type of the variable
@@ -2658,7 +2698,12 @@ class ESTreeIRGen {
   /// \param declInit whether this is a declaration initializer, so the TDZ
   /// check
   ///     should be skipped.
-  void emitStore(Value *storedValue, Value *ptr, bool declInit);
+  /// \param conditional as in emitLoad().
+  void emitStore(
+      Value *storedValue,
+      Value *ptr,
+      bool declInit,
+      bool conditional = false);
 
   /// Emit IR to load a private name.
   /// \param from value to perform the lookup on.

@@ -999,6 +999,23 @@ void ESTreeIRGen::emitScopeDeclarations(sema::LexicalScope *scope) {
         break;
       }
 
+      case sema::Decl::Kind::WithObject:
+        // It is stored to before anything can read it.
+        assert(
+            ((curFunction()->debugAllowRecompileCounter != 0) ||
+             (decl->customData == nullptr)) &&
+            "customData can be bound only if recompiling AST");
+        if (!decl->customData) {
+          setDeclData(
+              decl,
+              Builder.createVariable(
+                  curFunction()->curScope()->getVariableScope(),
+                  decl->name,
+                  Type::createObject(),
+                  /* hidden */ true));
+        }
+        break;
+
       case sema::Decl::Kind::PrivateField:
       case sema::Decl::Kind::PrivateMethod:
       case sema::Decl::Kind::PrivateGetter:

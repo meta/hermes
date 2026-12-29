@@ -179,6 +179,11 @@ PRIVATE_BUILTIN(objectEntries)
 
 PRIVATE_BUILTIN(functionToClass)
 
+PRIVATE_BUILTIN(toObject)
+PRIVATE_BUILTIN(withResolve)
+PRIVATE_BUILTIN(withGet)
+PRIVATE_BUILTIN(withPut)
+
 JS_BUILTIN(spawnAsync)
 MARK_FIRST_JS_BUILTIN(spawnAsync)
 JS_BUILTIN(makeAsyncIterator)

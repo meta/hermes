@@ -6,6 +6,7 @@
  */
 
 // RUN: (echo "var mode = 'keys';"; cat %s) | %hermes - | %FileCheck --match-full-lines --check-prefix=KEYS %s
+// RUN: (echo "var mode = 'with';"; cat %s) | %hermes - | %FileCheck --match-full-lines --check-prefix=WITH %s
 // RUN: (echo "var mode = 'forin';"; cat %s) | %hermes - | %FileCheck --match-full-lines --check-prefix=FORIN %s
 // RUN: (echo "var mode = 'spread';"; cat %s) | %hermes - | %FileCheck --match-full-lines --check-prefix=SPREAD %s
 // RUN: (echo "var mode = 'json';"; cat %s) | %hermes - | %FileCheck --match-full-lines --check-prefix=JSON %s
@@ -32,6 +33,11 @@ function count() {
     print(Object.getPrototypeOf(u), u.at, u.push);
     var d = Object.getOwnPropertyDescriptor(Array.prototype, Symbol.unscopables);
     print(d.writable, d.enumerable, d.configurable);
+  },
+  with() {
+    var values = 'outer';
+    with ([1, 2]) print(values, length, typeof push);
+    print(count());
   },
   forin() {
     var n = 0;
@@ -77,6 +83,8 @@ function count() {
 // KEYS: at,copyWithin,entries,fill,find,findIndex,findLast,findLastIndex,flat,flatMap,includes,keys,toReversed,toSorted,toSpliced,values
 // KEYS-NEXT: null true undefined
 // KEYS-NEXT: false false true
+// WITH: outer 2 function
+// WITH-NEXT: 16
 // FORIN: 16
 // SPREAD: 16
 // JSON: {"at":true,{{.*}},"values":true}

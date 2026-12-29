@@ -70,12 +70,20 @@ bool scopeHasAllocatableDecls(
   return false;
 }
 
-/// \return true if \p scope contains a FunctionExprName declaration.
-bool scopeHasFunctionExprName(const sema::LexicalScope *scope) {
+/// \return true if \p decl must not be visible in the debugger.
+bool isHiddenDecl(const sema::Decl *decl) {
+  return decl->kind == sema::Decl::Kind::FunctionExprName ||
+      decl->kind == sema::Decl::Kind::WithObject;
+}
+
+/// \return true if \p scope contains a FunctionExprName or the object of a
+/// `with` statement. Both need a separate binding for each evaluation also in
+/// ES5.
+bool scopeNeedsBindingPerEvaluation(const sema::LexicalScope *scope) {
   if (!scope)
     return false;
   for (const sema::Decl *d : scope->decls) {
-    if (d->kind == sema::Decl::Kind::FunctionExprName)
+    if (isHiddenDecl(d))
       return true;
   }
   return false;
@@ -140,6 +148,7 @@ void collectSubtreeScopes(
       ESTree::NodeKind::BlockStatement,
       ESTree::NodeKind::SwitchStatement,
       ESTree::NodeKind::CatchClause,
+      ESTree::NodeKind::WithStatement,
       ESTree::NodeKind::ForStatement,
       ESTree::NodeKind::ForInStatement,
       ESTree::NodeKind::ForOfStatement,
@@ -164,6 +173,9 @@ void collectSubtreeScopes(
             return true;
           case ESTree::NodeKind::CatchClause:
             record(llvh::cast<ESTree::CatchClauseNode>(n)->getScope());
+            return true;
+          case ESTree::NodeKind::WithStatement:
+            record(llvh::cast<ESTree::WithStatementNode>(n)->getScope());
             return true;
           case ESTree::NodeKind::ForStatement:
             record(llvh::cast<ESTree::ForStatementNode>(n)->getScope());
@@ -1084,8 +1096,9 @@ bool DirectFuncEmitter::prepassEnvScopes() {
     auto scopeNeedsEnv =
         [this, es6BlockScoping](const sema::LexicalScope *s) -> bool {
       // ES5 still requires a per-evaluation lexical binding for a named
-      // FunctionExpression even when ES6 block scoping is disabled.
-      if (!es6BlockScoping && !scopeHasFunctionExprName(s))
+      // FunctionExpression and for the object of a `with` even when ES6 block
+      // scoping is disabled.
+      if (!es6BlockScoping && !scopeNeedsBindingPerEvaluation(s))
         return false;
       if (!scopeHasAllocatableDecls(s, kw_))
         return false;
@@ -1121,7 +1134,7 @@ bool DirectFuncEmitter::prepassEnvScopes() {
           for (sema::LexicalScope *s : subScopes) {
             if (scopeOwner_.count(s))
               continue;
-            if (!es6BlockScoping && !scopeHasFunctionExprName(s))
+            if (!es6BlockScoping && !scopeNeedsBindingPerEvaluation(s))
               continue;
             out.push_back(s);
             if (scopeNeedsEnv(s))
@@ -1573,7 +1586,7 @@ bool DirectFuncEmitter::prepassEnvScopes() {
         if (!isAllocatableLocalDecl(decl, kw_))
           continue;
         if (forceAllEnv || decl->captured) {
-          if (decl->kind == sema::Decl::Kind::FunctionExprName) {
+          if (isHiddenDecl(decl)) {
             hiddenEnvDecls.push_back(decl);
           } else {
             visibleEnvDecls.push_back(decl);
@@ -1600,7 +1613,7 @@ bool DirectFuncEmitter::prepassEnvScopes() {
     }
     entry.numVisibleSlots = static_cast<uint32_t>(entry.slotDecls.size());
 
-    // Hidden user Decl slots (FunctionExprName).
+    // Hidden Decl slots (see isHiddenDecl()).
     for (const sema::Decl *decl : hiddenEnvDecls) {
       uint32_t slot = static_cast<uint32_t>(entry.slotDecls.size());
       entry.slotDecls.push_back(decl);
@@ -1795,7 +1808,7 @@ bool DirectFuncEmitter::prepassEnvScopes() {
       for (sema::Decl *decl : forBodyHeadScope->decls) {
         if (!isAllocatableLocalDecl(decl, kw_))
           continue;
-        if (decl->kind == sema::Decl::Kind::FunctionExprName) {
+        if (isHiddenDecl(decl)) {
           headHid.push_back(decl);
         } else {
           headVis.push_back(decl);
@@ -1860,7 +1873,7 @@ bool DirectFuncEmitter::prepassEnvScopes() {
         if (!isAllocatableLocalDecl(decl, kw_))
           continue;
         if (forceAllEnv || decl->captured) {
-          if (decl->kind == sema::Decl::Kind::FunctionExprName) {
+          if (isHiddenDecl(decl)) {
             hidDecls.push_back(decl);
           } else {
             visDecls.push_back(decl);
@@ -2632,6 +2645,7 @@ void DirectFuncEmitter::emitScopeDeclarations(sema::LexicalScope *scope) {
       case sema::Decl::Kind::FunctionExprName:
       case sema::Decl::Kind::ScopedFunction:
       case sema::Decl::Kind::TypedBuiltin:
+      case sema::Decl::Kind::WithObject:
       case sema::Decl::Kind::PrivateField:
       case sema::Decl::Kind::PrivateMethod:
       case sema::Decl::Kind::PrivateGetter:
@@ -3114,7 +3128,7 @@ void DirectFuncEmitter::emitTdzUninitThrow(
     bool isWrite,
     uint32_t dstReg) {
   SMLoc diagLoc = curLoc_.isValid() ? curLoc_ : getFuncSourceRange().Start;
-  if (diagLoc.isValid()) {
+  if (diagLoc.isValid() && !inWithFallback_) {
     stageDiag(
         context_.getCodeGenerationSettings().test262
             ? SourceErrorManager::DK_Warning

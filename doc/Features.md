@@ -23,6 +23,8 @@ Hermes provides broad support for ECMAScript features, including:
     *   Symbols (primitive type, `Symbol()`, well-known symbols)
     *   _And all other ES2015 language constructs (unless listed below)._
 
+*   **`with` Statements** in non-strict code, including `Symbol.unscopables`. Every access to a name declared outside of the statement has to search the object first, and is much slower than an ordinary access. As everywhere else, `eval()` in the body cannot see local names, which include the properties of the object.
+
 *   **Key Post-ES2015 Language Features:**
     *   `async` / `await` (ES2017)
     *   Object Rest/Spread Properties (ES2018)
@@ -66,7 +68,6 @@ Hermes provides broad support for ECMAScript features, including:
 
 Features Hermes intends to support in the future. Active development or implementation hasn't started or completed yet.
 
-*   **`with` Statements:** Support is planned. See "Intentionally Excluded" for the current state.
 *   **ES Modules (`import`/`export`):** A module system is planned. See "Intentionally Excluded" for the current state.
 *   **Other Standard Library Features:** Newer library additions are considered but may be lower priority. Currently absent: `ArrayBuffer.prototype.transfer` and resizable buffers, `SharedArrayBuffer` and `Atomics`, `Array.fromAsync`, explicit resource management (`using`, `Symbol.dispose`, `Symbol.asyncDispose`), `Temporal`.
 
@@ -78,7 +79,6 @@ These features are not supported, often due to incompatibility with Hermes' AOT 
     *   Reading a local from inside `eval` throws `ReferenceError`, in both strict and loose mode.
     *   Writing a local from inside `eval` throws `ReferenceError` in strict mode. In **loose mode it fails silently**: the local is left unchanged and a global of that name is created or overwritten instead.
     *   `eval` sees the global scope, but only `var` and function declarations and properties of the global object. Top-level `let`, `const` and `class` declarations of the running script are **not** visible to it.
-*   **`with` Statements:** Not supported yet. When source is compiled ahead of time this is a **compile-time error** ("with statement is not supported") which fails the build, not a runtime exception. When the VM compiles source lazily (`-lazy`), it surfaces as a thrown `SyntaxError` the first time the enclosing function is called, and the same happens when it is reached through `eval()` or `new Function()`. `with` hinders performance and optimization and is disallowed in strict mode. This is a current limitation rather than a permanent exclusion: support is planned.
 *   **ES Modules (`import`/`export`):** Hermes **does not** currently provide a runtime ES module loader. The parser accepts the full module syntax and builds the corresponding AST, but semantic analysis rejects it ("'import' statement requires module mode"), and dynamic `import()` is not supported. An earlier implementation was removed because the React Native ecosystem relies on bundlers such as Metro, which provide their own module systems. An ES module system is planned.
 *   **`Symbol.species`:** Not supported. The well-known symbol itself does not exist (`Symbol.species` is `undefined`), and no built-in exposes an `@@species` accessor. Hermes does not commit to supporting the pattern, due to its complexity and performance overhead for an AOT-focused engine. Note that the consequences reach beyond `@@species` overrides: subclass propagation is missing outright, so `class Sub extends Array {}` followed by `new Sub().map(f)` yields a plain `Array` rather than a `Sub`. The same applies to TypedArray methods such as `subarray`. `Promise` is the exception, because its polyfill dispatches on `this.constructor`; see "Known Deviations".
 *   **Non-Strict `arguments` Object Behavior:** See "Known Deviations" for details on how Hermes deviates from the spec regarding parameter syncing, assignment, and `var` shadowing for the `arguments` object in non-strict mode. These deviations simplify implementation and improve performance.

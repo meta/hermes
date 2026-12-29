@@ -330,6 +330,24 @@ TEST(ResolverTest, RestrictedGlobalNameInScriptTest) {
   EXPECT_EQ(1, diag.getErrCount());
 }
 
+/// Parse and resolve \p source like hermes-parser.
+/// \return true if there was no error.
+static bool resolveForParser(const char *source) {
+  Context ctx;
+  sema::SemContext semCtx(ctx);
+  DiagContext diag(ctx);
+  JSParser parser(ctx, source);
+  auto parsed = parser.parse();
+  return parsed && sema::resolveASTForParser(ctx, semCtx, *parsed);
+}
+
+/// The parser reports `with` in strict code, also in a nested function.
+TEST(ResolverTest, WithForParserTest) {
+  EXPECT_TRUE(resolveForParser("with (o) { x; }"));
+  EXPECT_FALSE(resolveForParser("'use strict'; with (o) { x; }"));
+  EXPECT_FALSE(resolveForParser("class C { m() { with (o) { x; } } }"));
+}
+
 #ifdef HERMES_ENABLE_DIRECT_BCGEN
 
 /// Find a Decl by name in \p scope, or nullptr if absent.
