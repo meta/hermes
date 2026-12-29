@@ -6,10 +6,13 @@
  */
 
 // RUN: %hermes -O -target=HBC %s | %FileCheck --match-full-lines %s
+// RUN: %hermes -O -target=HBC -direct-eval=0 %s | %FileCheck --match-full-lines %s
 // RUN: %shermes -O -exec %s | %FileCheck --match-full-lines %s
 
 // NewArray reserves at most UINT16_MAX slots, so element 65535 must not use the
-// unchecked dense store.
+// unchecked dense store. The arrays are compiled by eval(). Where both are
+// built in, it uses DirectBCGen by default and the IR compiler with
+// -direct-eval=0.
 
 var x = 1;
 var a = eval("[" + "x,".repeat(65537) + "]");
