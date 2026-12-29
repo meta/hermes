@@ -10,8 +10,10 @@
 #include "gtest/gtest.h"
 #include "hermes/VM/Callable.h"
 #include "hermes/VM/JSError.h"
+#include "hermes/VM/JSGeneratorObject.h"
 #include "hermes/VM/JSNativeFunctions.h"
 #include "hermes/VM/JSTypedArray.h"
+#include "hermes/VM/StaticHUtils.h"
 #include "hermes/VM/static_h.h"
 
 using namespace hermes::vm;
@@ -105,8 +107,10 @@ static SHLegacyValue callInTry(SHRuntime *shr) {
   return result;
 }
 
-/// \return a new function that runs callInTry().
-static PseudoHandle<NativeJSFunction> createCallInTry(Runtime &runtime) {
+/// \return a new function with one parameter that runs \p function.
+static PseudoHandle<NativeJSFunction> createNativeFunction(
+    Runtime &runtime,
+    NativeJSFunctionPtr function) {
   // The stack trace of an error contains the name of the function.
   static SHSymbolID name =
       Predefined::getSymbolID(Predefined::emptyString).unsafeGetRaw();
@@ -124,7 +128,7 @@ static PseudoHandle<NativeJSFunction> createCallInTry(Runtime &runtime) {
       runtime,
       Handle<JSObject>::vmcast(&runtime.functionPrototype),
       Runtime::makeNullHandle<Environment>(),
-      callInTry,
+      function,
       &info,
       &unit);
 }
@@ -146,7 +150,7 @@ TEST_F(NativeFunctionTest, UncatchableErrorInNativeTry) {
   } lv;
   LocalsRAII lraii(runtime, &lv);
 
-  lv.fn = createCallInTry(runtime);
+  lv.fn = createNativeFunction(runtime, callInTry);
 
   const SHJmpBuf *const jmpBuf = runtime.shCurJmpBuf;
   const SHLocals *const locals = runtime.shLocals;
@@ -181,4 +185,163 @@ TEST_F(NativeFunctionTest, UncatchableErrorInNativeTry) {
   EXPECT_TRUE(isUncatchableError(runtime.getThrownValue()));
   runtime.clearThrownValue();
 }
+
+/// The inner function of a generator in natively compiled JavaScript, reduced
+/// to an error in the body.
+static SHLegacyValue throwTimeoutErrorNatively(SHRuntime *shr) {
+  (void)getRuntime(shr).raiseTimeoutError();
+  _sh_throw_current(shr);
+}
+
+// A generator is completed after an uncatchable error has left it, like after
+// any other exception, but none of its `finally` blocks runs.
+TEST_F(NativeFunctionTest, UncatchableErrorInGenerator) {
+  struct : public Locals {
+    PinnedValue<NativeFunction> callback;
+    PinnedValue<Callable> create;
+    PinnedValue<Callable> resume;
+    PinnedValue<NativeJSFunction> innerFunction;
+    PinnedValue<> generator;
+    PinnedValue<StringPrimitive> method;
+  } lv;
+  LocalsRAII lraii(runtime, &lv);
+
+  auto run = [&](const char *code) {
+    auto res = runtime.run(code, "file.js", hermes::hbc::CompileFlags{});
+    EXPECT_EQ(ExecutionStatus::RETURNED, res.getStatus());
+    return *res;
+  };
+  lv.create.castAndSetHermesValue<Callable>(
+      run("(function (callback) {"
+          "  function* g() {"
+          "    try { callback(); yield 1; } finally { yield 2; }"
+          "  }"
+          "  return g();"
+          "})"));
+  lv.resume.castAndSetHermesValue<Callable>(
+      run("(function (generator, method) {"
+          "  var res = generator[method](7);"
+          "  return res.done ? res.value : 'not done';"
+          "})"));
+
+  /// Call the method \p name of the generator with the argument 7.
+  auto resume = [&](const char *name) -> CallResult<PseudoHandle<>> {
+    lv.method = StringPrimitive::createNoThrow(runtime, name);
+    return Callable::executeCall2(
+        lv.resume,
+        runtime,
+        Runtime::getUndefinedValue(),
+        lv.generator.getHermesValue(),
+        lv.method.getHermesValue());
+  };
+  auto test = [&] {
+    ASSERT_EQ(ExecutionStatus::EXCEPTION, resume("next").getStatus());
+    EXPECT_TRUE(isUncatchableError(runtime.getThrownValue()));
+    runtime.clearThrownValue();
+    // Every method works, as often as needed.
+    for (int i = 0; i < 2; ++i) {
+      auto res = resume("next");
+      ASSERT_EQ(ExecutionStatus::RETURNED, res.getStatus());
+      EXPECT_TRUE((*res)->isUndefined());
+      res = resume("return");
+      ASSERT_EQ(ExecutionStatus::RETURNED, res.getStatus());
+      ASSERT_TRUE((*res)->isNumber());
+      EXPECT_EQ(7, (*res)->getNumber());
+      ASSERT_EQ(ExecutionStatus::EXCEPTION, resume("throw").getStatus());
+      ASSERT_TRUE(runtime.getThrownValue().isNumber());
+      EXPECT_EQ(7, runtime.getThrownValue().getNumber());
+      runtime.clearThrownValue();
+    }
+  };
+
+  {
+    SCOPED_TRACE("bytecode");
+    lv.callback = NativeFunction::create(
+        runtime,
+        nullptr,
+        throwTimeoutError,
+        Predefined::getSymbolID(Predefined::emptyString),
+        0);
+    auto res = Callable::executeCall1(
+        lv.create,
+        runtime,
+        Runtime::getUndefinedValue(),
+        lv.callback.getHermesValue());
+    ASSERT_EQ(ExecutionStatus::RETURNED, res.getStatus());
+    lv.generator = std::move(*res);
+    test();
+  }
+  {
+    SCOPED_TRACE("native");
+    lv.innerFunction = createNativeFunction(runtime, throwTimeoutErrorNatively);
+    auto res = JSGeneratorObject::create(
+        runtime,
+        lv.innerFunction,
+        Handle<JSObject>::vmcast(&runtime.generatorPrototype));
+    ASSERT_EQ(ExecutionStatus::RETURNED, res.getStatus());
+    lv.generator = res->getHermesValue();
+    test();
+  }
+}
+
+// An async function is a generator too. If an uncatchable error leaves it after
+// an `await`, it never goes on, and its promise stays pending.
+TEST(AsyncFunctionTest, UncatchableError) {
+  auto runtimePtr = Runtime::create(
+      RuntimeConfig::Builder(kTestRTConfigBuilder)
+          .withMicrotaskQueue(true)
+          .build());
+  Runtime &runtime = *runtimePtr;
+  struct : public Locals {
+    PinnedValue<NativeFunction> callback;
+    PinnedValue<Callable> fn;
+  } lv;
+  LocalsRAII lraii(runtime, &lv);
+
+  auto res = runtime.run(
+      "var log = '';"
+      "(function (callback) {"
+      "  async function f() {"
+      "    try {"
+      "      await null;"
+      "      log += 'f ';"
+      "      callback();"
+      "    } finally {"
+      "      log += 'finally ';"
+      "    }"
+      "  }"
+      "  f().then("
+      "      function () { log += 'resolved '; },"
+      "      function () { log += 'rejected '; });"
+      "  Promise.resolve().then(function () { log += 'job '; });"
+      "})",
+      "file.js",
+      hermes::hbc::CompileFlags{});
+  ASSERT_EQ(ExecutionStatus::RETURNED, res.getStatus());
+  lv.fn.castAndSetHermesValue<Callable>(*res);
+  lv.callback = NativeFunction::create(
+      runtime,
+      nullptr,
+      throwTimeoutError,
+      Predefined::getSymbolID(Predefined::emptyString),
+      0);
+  ASSERT_EQ(
+      ExecutionStatus::RETURNED,
+      Callable::executeCall1(
+          lv.fn,
+          runtime,
+          Runtime::getUndefinedValue(),
+          lv.callback.getHermesValue())
+          .getStatus());
+
+  ASSERT_EQ(ExecutionStatus::EXCEPTION, runtime.drainJobs());
+  EXPECT_TRUE(isUncatchableError(runtime.getThrownValue()));
+  runtime.clearThrownValue();
+  // The other jobs still run.
+  ASSERT_EQ(ExecutionStatus::RETURNED, runtime.drainJobs());
+  res = runtime.run("log === 'f job '", "file.js", hermes::hbc::CompileFlags{});
+  ASSERT_EQ(ExecutionStatus::RETURNED, res.getStatus());
+  EXPECT_TRUE(res->getBool());
+}
+
 } // namespace

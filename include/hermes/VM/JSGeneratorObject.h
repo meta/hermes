@@ -47,6 +47,14 @@ class JSGeneratorObject final : public JSObject {
     return createPseudoHandle(self->innerFunction_.get(runtime));
   }
 
+  /// Replace the inner function with \p innerFunction.
+  static void setInnerFunction(
+      Runtime &runtime,
+      JSGeneratorObject *self,
+      Callable *innerFunction) {
+    self->innerFunction_.set(runtime, innerFunction, runtime.getHeap());
+  }
+
  public:
   JSGeneratorObject(
       Runtime &runtime,

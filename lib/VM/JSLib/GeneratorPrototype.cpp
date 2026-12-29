@@ -13,6 +13,8 @@
 
 #include "hermes/BCGen/GeneratorResumeMethod.h"
 #include "hermes/VM/BuiltinObjectScope.h"
+#include "hermes/VM/Callable.h"
+#include "hermes/VM/JSError.h"
 #include "hermes/VM/JSGeneratorObject.h"
 #include "hermes/VM/Operations.h"
 #include "hermes/VM/Runtime.h"
@@ -82,6 +84,45 @@ static CallResult<Handle<JSGeneratorObject>> generatorValidate(
   return generator;
 }
 
+/// The inner function of a generator that an uncatchable error has left. Does
+/// what the inner function of a generator does if the generator is completed.
+static CallResult<HermesValue> resumeCompletedGenerator(
+    void *,
+    Runtime &runtime) {
+  NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
+  auto value = args.getArgHandle(1);
+  switch ((Action)args.getArg(0).getNumberAs<uint8_t>()) {
+    case Action::Next:
+      return createIterResultObject(
+          runtime, Runtime::getUndefinedValue(), /* done */ true);
+    case Action::Throw:
+      return runtime.setThrownValue(*value);
+    case Action::Return:
+      return createIterResultObject(runtime, value, /* done */ true);
+  }
+  llvm_unreachable("invalid action");
+}
+
+/// Complete \p generator if its inner function has thrown an uncatchable error.
+/// The inner function does that itself for all other exceptions, but its
+/// handler is skipped for this one. Not inlined, to keep it out of the way when
+/// there is no exception.
+LLVM_ATTRIBUTE_NOINLINE
+static void completeAfterUncatchableError(
+    Runtime &runtime,
+    Handle<JSGeneratorObject> generator) {
+  if (!isUncatchableError(runtime.getThrownValue()))
+    return;
+  // This doesn't need to be pinned: nothing is allocated before it is stored.
+  auto innerFunction = NativeFunction::create(
+      runtime,
+      nullptr,
+      resumeCompletedGenerator,
+      Predefined::getSymbolID(Predefined::emptyString),
+      2);
+  JSGeneratorObject::setInnerFunction(runtime, *generator, innerFunction.get());
+}
+
 // The logic for ES6.0 25.3.1.(2|3|4) is handled by the inner
 // function. All we have to do here is give it the proper action and value.
 CallResult<HermesValue> generatorPrototypeResume(void *ctx, Runtime &runtime) {
@@ -107,6 +148,7 @@ CallResult<HermesValue> generatorPrototypeResume(void *ctx, Runtime &runtime) {
       HermesValue::encodeTrustedNumberValue((uint8_t)action),
       value.getHermesValue());
   if (LLVM_UNLIKELY(valueRes == ExecutionStatus::EXCEPTION)) {
+    completeAfterUncatchableError(runtime, *generatorRes);
     return ExecutionStatus::EXCEPTION;
   }
   assert(
