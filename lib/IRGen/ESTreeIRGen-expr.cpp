@@ -43,7 +43,14 @@ Value *ESTreeIRGen::narrowToFlowType(
   if (targetIRType == valueType || tc.isSubsetOf(valueType, targetIRType))
     return value;
 
-  if (!tc.isSubsetOf(targetIRType, valueType)) {
+  // Every number can be cast to every type with numbers, so which integers the
+  // types have does not matter here. For a target with an integer type, the
+  // value can also have fewer types than the target: a number for `?i32`.
+  OptValue<flow::TypeKind> rawKind = integerKindOf(flowType);
+  if (LLVM_UNLIKELY(hasIntegerTypes_))
+    valueType = tc.widenToNumber(valueType);
+  if (!tc.isSubsetOf(targetIRType, valueType) &&
+      !(rawKind && tc.isSubsetOf(valueType, tc.widenToNumber(targetIRType)))) {
     // The FlowChecker accepted a store of a srcFlowType value with
     // tryNarrowType, which requires a checked cast for every pair that does
     // not flow without one (DS2), including a nullable source narrowed to
@@ -73,9 +80,29 @@ Value *ESTreeIRGen::narrowToFlowType(
     }
   }
 
+  if (rawKind) {
+    IRBuilder::ScopedLocationChange slc(Builder, debugLoc);
+    return toJS(castToInteger(value, targetIRType, *rawKind));
+  }
   Instruction *cast = Builder.createCheckedTypeCastInst(value, targetIRType);
   cast->setLocation(debugLoc);
   return cast;
+}
+
+Value *ESTreeIRGen::narrowForVariableSlowPath(
+    MaybeRawValue value,
+    flow::Type *flowType,
+    SMRange errorRange,
+    SMLoc debugLoc,
+    flow::Type *srcFlowType) {
+  OptValue<flow::TypeKind> rawKind = integerKindOf(flowType);
+  if (value.isRaw() && rawKind && value.getRawKind() == *rawKind &&
+      getTypeContext().isSubsetOf(
+          value.getValue()->getType(), rawTypeOf(flowType)))
+    return value.getValue();
+  Value *result = narrowToFlowType(
+      toJS(value), flowType, errorRange, debugLoc, srcFlowType);
+  return rawKind ? toRaw(result) : result;
 }
 
 Value *ESTreeIRGen::enforceExprType(hermes::Value *value, ESTree::Node *expr) {
@@ -83,25 +110,48 @@ Value *ESTreeIRGen::enforceExprType(hermes::Value *value, ESTree::Node *expr) {
 }
 
 Value *ESTreeIRGen::enforceDeclType(
-    hermes::Value *value,
+    MaybeRawValue value,
     ESTree::IdentifierNode *id,
     flow::Type *srcFlowType) {
   if (id->isUnresolvable())
-    return value;
+    return toJS(value);
   sema::Decl *decl = semCtx_.getExpressionDecl(id);
   if (!decl)
-    return value;
-  return narrowToFlowType(
-      value, flowContext_.findDeclType(decl), id, srcFlowType);
+    return toJS(value);
+  return narrowForVariable(
+      value,
+      flowContext_.findDeclType(decl),
+      id->getSourceRange(),
+      id->getDebugLoc(),
+      srcFlowType);
 }
 
 Value *ESTreeIRGen::genExpression(ESTree::Node *expr, Identifier nameHint) {
-  return enforceExprType(_genExpressionImpl(expr, nameHint), expr);
+  if (LLVM_LIKELY(!hasIntegerTypes_)) {
+    return enforceExprType(
+        _genExpressionImpl(expr, nameHint, llvh::None).getValue(), expr);
+  }
+  return genExpressionSlowPath(expr, nameHint);
 }
 
-Value *ESTreeIRGen::_genExpressionImpl(
+MaybeRawValue ESTreeIRGen::genMaybeRawExpressionSlowPath(
     ESTree::Node *expr,
-    Identifier nameHint) {
+    Identifier nameHint,
+    OptValue<flow::TypeKind> rawKind) {
+  flow::Type *type = flowContext_.findNodeType(expr);
+  if (OptValue<flow::TypeKind> ownKind = integerKindOf(type))
+    rawKind = ownKind;
+  MaybeRawValue value = _genExpressionImpl(expr, nameHint, rawKind);
+  // Raw integers are only computed where the types say so.
+  if (value.isRaw())
+    return value;
+  return narrowToFlowType(value.getValue(), type, expr);
+}
+
+MaybeRawValue ESTreeIRGen::_genExpressionImpl(
+    ESTree::Node *expr,
+    Identifier nameHint,
+    OptValue<flow::TypeKind> rawKind) {
   LLVM_DEBUG(
       llvh::dbgs() << "IRGen expression of type " << expr->getNodeName()
                    << "\n");
@@ -109,7 +159,10 @@ Value *ESTreeIRGen::_genExpressionImpl(
 
   // Handle identifiers.
   if (auto *Iden = llvh::dyn_cast<ESTree::IdentifierNode>(expr)) {
-    return genIdentifierExpression(Iden, false);
+    Value *value = genIdentifierExpression(Iden, false);
+    if (LLVM_LIKELY(!hasIntegerTypes_))
+      return value;
+    return withIntegersOf(getIDDecl(Iden), value);
   }
 
   // Handle Null Literals.
@@ -159,7 +212,7 @@ Value *ESTreeIRGen::_genExpressionImpl(
 
   // Handle the assignment expression.
   if (auto Assign = llvh::dyn_cast<ESTree::AssignmentExpressionNode>(expr)) {
-    return genAssignmentExpr(Assign);
+    return genAssignmentExpr(Assign, rawKind);
   }
 
   // Handle Call expressions.
@@ -201,6 +254,8 @@ Value *ESTreeIRGen::_genExpressionImpl(
 
   // Handle logical expressions (short circuiting).
   if (auto *L = llvh::dyn_cast<ESTree::LogicalExpressionNode>(expr)) {
+    if (rawKind)
+      return {genRawLogicalExpression(L, *rawKind), *rawKind};
     return genLogicalExpression(L);
   }
 
@@ -237,11 +292,11 @@ Value *ESTreeIRGen::_genExpressionImpl(
   }
 
   if (auto *C = llvh::dyn_cast<ESTree::ConditionalExpressionNode>(expr)) {
-    return genConditionalExpr(C);
+    return genConditionalExpr(C, rawKind);
   }
 
   if (auto *Sq = llvh::dyn_cast<ESTree::SequenceExpressionNode>(expr)) {
-    return genSequenceExpr(Sq);
+    return genSequenceExpr(Sq, rawKind);
   }
 
   if (auto *Tl = llvh::dyn_cast<ESTree::TemplateLiteralNode>(expr)) {
@@ -265,22 +320,15 @@ Value *ESTreeIRGen::_genExpressionImpl(
   }
 
   if (auto *ICK = llvh::dyn_cast<ESTree::ImplicitCheckedCastNode>(expr)) {
-    // FIXME: emit something.
-    return Builder.createCheckedTypeCastInst(
-        genExpression(ICK->_argument, nameHint),
-        flowTypeToIRType(flowContext_.getNodeTypeOrAny(ICK)));
+    return genCheckedCast(ICK, ICK->_argument, nameHint);
   }
 
 #if HERMES_PARSE_FLOW
   if (auto *TC = llvh::dyn_cast<ESTree::TypeCastExpressionNode>(expr)) {
-    return Builder.createCheckedTypeCastInst(
-        genExpression(TC->_expression, nameHint),
-        flowTypeToIRType(flowContext_.getNodeTypeOrAny(TC)));
+    return genCheckedCast(TC, TC->_expression, nameHint);
   }
   if (auto *TC = llvh::dyn_cast<ESTree::AsExpressionNode>(expr)) {
-    return Builder.createCheckedTypeCastInst(
-        genExpression(TC->_expression, nameHint),
-        flowTypeToIRType(flowContext_.getNodeTypeOrAny(TC)));
+    return genCheckedCast(TC, TC->_expression, nameHint);
   }
 #endif
 
@@ -318,7 +366,7 @@ void ESTreeIRGen::genExpressionBranch(
       ESTree::NodePtr last = nullptr;
       for (auto &ex : e->_expressions) {
         if (last)
-          genExpression(last);
+          genMaybeRawExpression(last);
         last = &ex;
       }
       if (last)
@@ -330,15 +378,21 @@ void ESTreeIRGen::genExpressionBranch(
       break;
   }
 
-  Value *condVal = genExpression(expr);
+  MaybeRawValue value = genMaybeRawExpression(expr);
   if (onNullish) {
     Value *isNullish = Builder.createBinaryOperatorInst(
-        condVal, Builder.getLiteralNull(), ValueKind::BinaryEqualInstKind);
+        value.getValue(),
+        Builder.getLiteralNull(),
+        ValueKind::BinaryEqualInstKind);
     BasicBlock *notNullishBB = Builder.createBasicBlock(Builder.getFunction());
     Builder.createCondBranchInst(isNullish, onNullish, notNullishBB);
     Builder.setInsertionBlock(notNullishBB);
   }
-  Builder.createCondBranchInst(condVal, onTrue, onFalse);
+  Builder.createCondBranchInst(
+      value.isRaw() ? emitRawCondition(value.getValue(), value.getRawKind())
+                    : value.getValue(),
+      onTrue,
+      onFalse);
 }
 
 Value *ESTreeIRGen::genArrayFromElements(ESTree::NodeList &list) {
@@ -646,14 +700,19 @@ ESTreeIRGen::CalleeResult ESTreeIRGen::genCallee(ESTree::Node *callee) {
   if (auto *mem = llvh::dyn_cast<ESTree::MemberExpressionNode>(callee)) {
     MemberExpressionResult memResult =
         genMemberExpression(mem, MemberExpressionOperation::Load);
-    return {memResult.result, memResult.resultFn, memResult.base, funcType};
+    return {
+        toJS(memResult.result), memResult.resultFn, memResult.base, funcType};
   }
   // A parenthesized optional chain, like (a?.b)().
   if (auto *mem =
           llvh::dyn_cast<ESTree::OptionalMemberExpressionNode>(callee)) {
     MemberExpressionResult memResult = genOptionalMemberExpression(
         mem, nullptr, MemberExpressionOperation::Load);
-    return {memResult.result, /* target */ nullptr, memResult.base, funcType};
+    return {
+        toJS(memResult.result),
+        /* target */ nullptr,
+        memResult.base,
+        funcType};
   }
   return {
       genExpression(callee),
@@ -700,7 +759,7 @@ Value *ESTreeIRGen::genOptionalCallExpr(
 
     // Call the callee with obj as the 'this' pointer.
     thisVal = memResult.base;
-    callee = memResult.result;
+    callee = toJS(memResult.result);
   } else if (
       auto *ome =
           llvh::dyn_cast<ESTree::OptionalMemberExpressionNode>(call->_callee)) {
@@ -709,7 +768,7 @@ Value *ESTreeIRGen::genOptionalCallExpr(
 
     // Call the callee with obj as the 'this' pointer.
     thisVal = memResult.base;
-    callee = memResult.result;
+    callee = toJS(memResult.result);
   } else if (
       auto *oce =
           llvh::dyn_cast<ESTree::OptionalCallExpressionNode>(call->_callee)) {
@@ -1362,6 +1421,25 @@ void ESTreeIRGen::emitTypedClassMethodClosureStore(
   }
 }
 
+bool ESTreeIRGen::hasNumberIndex(ESTree::MemberExpressionNode *mem) {
+  flow::TypeKind kind =
+      flowContext_.getNodeTypeOrAny(mem->_property)->info->getKind();
+  return kind == flow::TypeKind::Number || flow::isIntegerKind(kind) ||
+      kind == flow::TypeKind::NumberLiteral;
+}
+
+MaybeRawValue ESTreeIRGen::emitLoadMemberVariable(
+    ESTree::MemberExpressionNode *mem,
+    sema::Decl *decl) {
+  Value *value = emitLoad(getDeclData(decl), false);
+  if (LLVM_LIKELY(!hasIntegerTypes_) ||
+      !getTypeContext().canBeBits32(value->getType()))
+    return value;
+  // Only fields have raw integers, and the type of a member expression is that
+  // of the field.
+  return {value, *integerKindOf(flowContext_.getNodeTypeOrAny(mem))};
+}
+
 ESTreeIRGen::MemberExpressionResult ESTreeIRGen::emitMemberLoad(
     ESTree::MemberExpressionNode *mem,
     Value *baseValue,
@@ -1371,8 +1449,10 @@ ESTreeIRGen::MemberExpressionResult ESTreeIRGen::emitMemberLoad(
   // Getters never have their Decl propagated to the call-site, so they
   // won't be caught here — they are handled below.
   if (sema::Decl *decl = getTypedMemberExpressionDeclIfExists(mem)) {
-    Value *val = emitLoad(getDeclData(decl), false);
-    return MemberExpressionResult{val, declFunctions_.lookup(decl), baseValue};
+    return MemberExpressionResult{
+        emitLoadMemberVariable(mem, decl),
+        declFunctions_.lookup(decl),
+        baseValue};
   }
 
   // Static getter: the Decl is not propagated to the call-site, so
@@ -1404,12 +1484,7 @@ ESTreeIRGen::MemberExpressionResult ESTreeIRGen::emitMemberLoad(
   // a FastArray will simply return undefined if it is out-of-bounds.
   if (flowContext_.isArrayClassType(
           flowContext_.getNodeTypeOrAny(mem->_object))) {
-    flow::TypeInfo *propInfo =
-        flowContext_.getNodeTypeOrAny(mem->_property)->info;
-    // A number or number-literal index uses the typed fast-array path.
-    if (mem->_computed &&
-        (llvh::isa<flow::NumberType>(propInfo) ||
-         llvh::isa<flow::NumberLiteralType>(propInfo))) {
+    if (mem->_computed && hasNumberIndex(mem)) {
       return MemberExpressionResult{
           Builder.createFastArrayLoadInst(
               baseValue,
@@ -1538,16 +1613,14 @@ ESTreeIRGen::MemberExpressionResult ESTreeIRGen::emitMemberLoad(
       }
     }
     // Either a computed access or a dot access with no named field: this is an
-    // indexer read. The dynamic load yields `T | void` (a missing key reads as
-    // `undefined`); narrow it to `T` with a checked cast, so a read of a
-    // missing key throws. The FlowChecker types the member expression as `T`.
+    // indexer read. A missing key reads as `undefined`, and untyped code can
+    // have stored any value. So narrow it to `T` with a checked cast, which
+    // throws for both. The FlowChecker types the member expression as `T`.
     if (const auto &indexer = objType->getIndexer()) {
-      Type valueIRType = flowTypeToIRType(indexer->valueType);
-      auto *loadProp = Builder.createLoadPropertyInst(baseValue, propValue);
-      loadProp->setType(
-          getTypeContext().unionTy(valueIRType, Type::createUndefined()));
       return MemberExpressionResult{
-          Builder.createCheckedTypeCastInst(loadProp, valueIRType),
+          emitCheckedCast(
+              Builder.createLoadPropertyInst(baseValue, propValue),
+              indexer->valueType),
           nullptr,
           baseValue};
     }
@@ -1741,9 +1814,10 @@ ESTreeIRGen::MemberExpressionResult ESTreeIRGen::emitTypedSuperLoad(
   // Decl set on the call-site property by the FlowChecker. Load the
   // closure from the Variable stored in the Decl's data.
   if (auto *decl = semCtx_.getExpressionDecl(property)) {
-    Value *closure = emitLoad(getDeclData(decl), false);
     return MemberExpressionResult{
-        closure, declFunctions_.lookup(decl), thisValue};
+        emitLoadMemberVariable(mem, decl),
+        declFunctions_.lookup(decl),
+        thisValue};
   }
 
   // A static 'super' has no instance to read through: its members are the
@@ -1866,22 +1940,28 @@ void ESTreeIRGen::emitTypedFieldStore(
 
 void ESTreeIRGen::emitMemberStore(
     ESTree::MemberExpressionNode *mem,
-    Value *storedValue,
+    MaybeRawValue value,
     Value *baseValue,
     Value *propValue,
     Value *thisValue,
     flow::Type *srcFlowType) {
-  // Destructuring and for-in/of stores have no ImplicitCheckedCast,
-  // so the stored value is typed wider than it should be, or needs the
-  // checked cast that Flow requires for it (srcFlowType).
-  storedValue = narrowToFlowType(
-      storedValue, flowContext_.findNodeType(mem), mem, srcFlowType);
-
   // Static fields/methods are stored in scope variables, not object properties.
   if (auto *decl = getTypedMemberExpressionDeclIfExists(mem)) {
+    Value *storedValue = narrowForVariable(
+        value,
+        flowContext_.findNodeType(mem),
+        mem->getSourceRange(),
+        mem->getDebugLoc(),
+        srcFlowType);
     emitStore(storedValue, getDeclData(decl), false);
     return;
   }
+
+  // Destructuring and for-in/of stores have no ImplicitCheckedCast,
+  // so the stored value is typed wider than it should be, or needs the
+  // checked cast that Flow requires for it (srcFlowType).
+  Value *storedValue = narrowToFlowType(
+      toJS(value), flowContext_.findNodeType(mem), mem, srcFlowType);
 
   // Static setter case: the Decl is not propagated to the callsite, so
   // look up the setter on the static type and emit the call. The receiver is
@@ -1941,12 +2021,7 @@ void ESTreeIRGen::emitMemberStore(
   // ClassType.
   if (flowContext_.isArrayClassType(
           flowContext_.getNodeTypeOrAny(mem->_object))) {
-    flow::TypeInfo *propInfo =
-        flowContext_.getNodeTypeOrAny(mem->_property)->info;
-    // A number or number-literal index uses the typed fast-array path.
-    if (mem->_computed &&
-        (llvh::isa<flow::NumberType>(propInfo) ||
-         llvh::isa<flow::NumberLiteralType>(propInfo))) {
+    if (mem->_computed && hasNumberIndex(mem)) {
       Builder.createFastArrayStoreInst(storedValue, baseValue, propValue);
       return;
     }
@@ -2050,7 +2125,7 @@ ESTreeIRGen::MemberExpressionResult ESTreeIRGen::genOptionalMemberExpression(
           llvh::dyn_cast<ESTree::OptionalMemberExpressionNode>(mem->_object)) {
     baseValue = genOptionalMemberExpression(
                     ome, shortCircuitBB, MemberExpressionOperation::Load)
-                    .result;
+                    .result.getValue();
   } else if (
       ESTree::OptionalCallExpressionNode *oce =
           llvh::dyn_cast<ESTree::OptionalCallExpressionNode>(mem->_object)) {
@@ -2687,12 +2762,16 @@ Value *ESTreeIRGen::genTypedObjectExpr(
   return Builder.createUnionNarrowTrustedInst(result, flowTypeToIRType(type));
 }
 
-Value *ESTreeIRGen::genSequenceExpr(ESTree::SequenceExpressionNode *Sq) {
-  Value *result = Builder.getLiteralUndefined();
+MaybeRawValue ESTreeIRGen::genSequenceExpr(
+    ESTree::SequenceExpressionNode *Sq,
+    OptValue<flow::TypeKind> rawKind) {
+  MaybeRawValue result = Builder.getLiteralUndefined();
 
   // Generate all expressions in the sequence, but take only the last one.
+  ESTree::Node *last = &Sq->_expressions.back();
   for (auto &Ex : Sq->_expressions) {
-    result = genExpression(&Ex);
+    result = genMaybeRawExpression(
+        &Ex, Identifier{}, &Ex == last ? rawKind : llvh::None);
   }
 
   return result;
@@ -3069,7 +3148,7 @@ Value *ESTreeIRGen::genUnaryExpression(ESTree::UnaryExpressionNode *U) {
       LLVM_DEBUG(llvh::dbgs() << "IRGen delete member expression.\n");
 
       return genMemberExpression(memberExpr, MemberExpressionOperation::Delete)
-          .result;
+          .result.getValue();
     }
 
     if (auto *memberExpr = llvh::dyn_cast<ESTree::OptionalMemberExpressionNode>(
@@ -3078,7 +3157,7 @@ Value *ESTreeIRGen::genUnaryExpression(ESTree::UnaryExpressionNode *U) {
 
       return genOptionalMemberExpression(
                  memberExpr, nullptr, MemberExpressionOperation::Delete)
-          .result;
+          .result.getValue();
     }
 
     // Check for "delete identifier". Note that deleting unqualified identifiers
@@ -3112,11 +3191,13 @@ Value *ESTreeIRGen::genUnaryExpression(ESTree::UnaryExpressionNode *U) {
   }
 
   // Need to handle the special case of "typeof <undefined variable>".
+  // For typeof, a raw integer is a number.
   if (oper == kw_.identTypeof) {
     if (auto *id = llvh::dyn_cast<ESTree::IdentifierNode>(U->_argument)) {
-      Value *argument = genIdentifierExpression(id, true);
-      return Builder.createTypeOfInst(argument);
+      return Builder.createTypeOfInst(genIdentifierExpression(id, true));
     }
+    return Builder.createTypeOfInst(
+        genMaybeRawExpression(U->_argument).getValue());
   }
 
   // Generate the unary operand:
@@ -3124,8 +3205,6 @@ Value *ESTreeIRGen::genUnaryExpression(ESTree::UnaryExpressionNode *U) {
 
   if (oper == kw_.identPlus) {
     return Builder.createAsNumberInst(argument);
-  } else if (oper == kw_.identTypeof) {
-    return Builder.createTypeOfInst(argument);
   } else {
     ValueKind kind = UnaryOperatorInst::parseOperator(oper->str());
 
@@ -3161,7 +3240,8 @@ Value *ESTreeIRGen::genUpdateExpr(ESTree::UpdateExpressionNode *updateExpr) {
   LReference lref = createLRef(updateExpr->_argument, false);
 
   // Load the original value.
-  Value *original = enforceExprType(lref.emitLoad(), updateExpr->_argument);
+  Value *original =
+      enforceExprType(toJS(lref.emitLoad()), updateExpr->_argument);
 
   // Postfix updates need to convert the original value to numeric before
   // Inc/Dec to ensure the updateExpr has the proper result value.
@@ -3200,7 +3280,9 @@ static Identifier extractNameHint(const LReference &lref) {
   return nameHint;
 }
 
-Value *ESTreeIRGen::genAssignmentExpr(ESTree::AssignmentExpressionNode *AE) {
+MaybeRawValue ESTreeIRGen::genAssignmentExpr(
+    ESTree::AssignmentExpressionNode *AE,
+    OptValue<flow::TypeKind> rawKind) {
   LLVM_DEBUG(llvh::dbgs() << "IRGen assignment operator.\n");
 
   auto opStr = AE->_operator->str();
@@ -3216,14 +3298,15 @@ Value *ESTreeIRGen::genAssignmentExpr(ESTree::AssignmentExpressionNode *AE) {
       lrefs.push_back(createLRef(e->_left, false));
     }
 
-    Value *RHS = nullptr;
-    auto lrefIterator = lrefs.end();
+    // The value is generated once, and every store converts it to the form of
+    // its place.
+    auto lrefIterator = lrefs.rbegin();
+    MaybeRawValue RHS = genMaybeRawExpression(
+        list.back()->_right, extractNameHint(*lrefIterator), rawKind);
     for (auto *e : llvh::make_range(list.rbegin(), list.rend())) {
-      --lrefIterator;
-      if (!RHS)
-        RHS = genExpression(e->_right, extractNameHint(*lrefIterator));
       Builder.setLocation(e->getDebugLoc());
       lrefIterator->emitStore(RHS);
+      ++lrefIterator;
     }
 
     return RHS;
@@ -3247,6 +3330,16 @@ Value *ESTreeIRGen::genAssignmentExpr(ESTree::AssignmentExpressionNode *AE) {
           .Case("\?\?=", LogicalAssignmentOp::NullishCoalesceKind)
           .Default(llvh::None);
   if (logicalAssign) {
+    if (rawKind) {
+      return {
+          genRawLogicalOperation(
+              *logicalAssign,
+              toCheckedRaw(lref.emitLoad(), *rawKind),
+              AE->_right,
+              &lref,
+              *rawKind),
+          *rawKind};
+    }
     return genLogicalAssignmentExpr(AE, *logicalAssign, left, lref, nameHint);
   }
 
@@ -3256,21 +3349,20 @@ Value *ESTreeIRGen::genAssignmentExpr(ESTree::AssignmentExpressionNode *AE) {
   // LHS before materializing the RHS. Unlike in C, this
   // code is well defined: "x+= x++".
   // https://es5.github.io/#x11.13.1
-  Value *V = lref.emitLoad();
-  V = enforceExprType(V, left);
+  Value *V = enforceExprType(toJS(lref.emitLoad()), left);
 
   Value *RHS = genExpression(AE->_right, nameHint);
-  Value *result;
-  result = Builder.createBinaryOperatorInst(V, RHS, AssignmentKind);
+  MaybeRawValue result =
+      Builder.createBinaryOperatorInst(V, RHS, AssignmentKind);
 
   // Cast the result of the binary op if it was on the LHS.
   if (optImplicitCast) {
-    result = Builder.createCheckedTypeCastInst(
-        result,
-        flowTypeToIRType(flowContext_.getNodeTypeOrAny(optImplicitCast)));
+    result =
+        emitCheckedCast(result, flowContext_.getNodeTypeOrAny(optImplicitCast));
   }
 
-  result = enforceExprType(result, AE);
+  if (!result.isRaw())
+    result = enforceExprType(result.getValue(), AE);
   lref.emitStore(result);
 
   // Return the value that we stored as the result of the expression.
@@ -3340,7 +3432,7 @@ Value *ESTreeIRGen::genLogicalAssignmentExpr(
   BasicBlock *assignBB = Builder.createBasicBlock(Builder.getFunction());
   // BB which simply continues without performing the assignment.
   BasicBlock *continueBB = Builder.createBasicBlock(Builder.getFunction());
-  auto *lhs = enforceExprType(lref.emitLoad(), left);
+  auto *lhs = enforceExprType(toJS(lref.emitLoad()), left);
 
   PhiInst::ValueListType values;
   PhiInst::BasicBlockListType blocks;
@@ -3380,7 +3472,9 @@ Value *ESTreeIRGen::genLogicalAssignmentExpr(
   return Builder.createPhiInst(std::move(values), std::move(blocks));
 }
 
-Value *ESTreeIRGen::genConditionalExpr(ESTree::ConditionalExpressionNode *C) {
+MaybeRawValue ESTreeIRGen::genConditionalExpr(
+    ESTree::ConditionalExpressionNode *C,
+    OptValue<flow::TypeKind> rawKind) {
   auto parentFunc = Builder.getInsertionBlock()->getParent();
 
   PhiInst::ValueListType values;
@@ -3394,22 +3488,29 @@ Value *ESTreeIRGen::genConditionalExpr(ESTree::ConditionalExpressionNode *C) {
   // flow because the expressions may have side effects.
   genExpressionBranch(C->_test, consequentBlock, alternateBlock, nullptr);
 
+  // A raw integer cannot be merged with a number, so both values have the same
+  // form. As numbers, they keep the sign of their own type.
+  auto genValue = [this, rawKind](ESTree::Node *expr) {
+    return rawKind ? genRawExpression(expr, *rawKind) : genExpression(expr);
+  };
+
   // The 'then' side:
   Builder.setInsertionBlock(consequentBlock);
 
-  values.push_back(genExpression(C->_consequent));
+  values.push_back(genValue(C->_consequent));
   blocks.push_back(Builder.getInsertionBlock());
   Builder.createBranchInst(continueBlock);
 
   // The 'else' side:
   Builder.setInsertionBlock(alternateBlock);
-  values.push_back(genExpression(C->_alternate));
+  values.push_back(genValue(C->_alternate));
   blocks.push_back(Builder.getInsertionBlock());
   Builder.createBranchInst(continueBlock);
 
   // Continue:
   Builder.setInsertionBlock(continueBlock);
-  return Builder.createPhiInst(values, blocks);
+  Value *result = Builder.createPhiInst(values, blocks);
+  return rawKind ? MaybeRawValue{result, *rawKind} : MaybeRawValue{result};
 }
 
 Value *ESTreeIRGen::genIdentifierExpression(

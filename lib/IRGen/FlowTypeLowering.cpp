@@ -206,7 +206,8 @@ class FlowTypeLowering::Walk {
       flow::ExactObjectType *ot,
       llvh::ArrayRef<Type> fieldTypes);
   /// finish for a union: build the union of its lowered arms in one
-  /// normalization (TypeContext::unionOf). The result is cached unless the
+  /// normalization (TypeContext::unionOf), with `number` for i32 and u32
+  /// together. The result is cached unless the
   /// normalization read the payload of an unfilled entry, which may make a
   /// later lowering give an equivalent Type with fewer arms.
   Type finishUnion(flow::UnionType *ut, llvh::ArrayRef<Type> arms);
@@ -593,11 +594,27 @@ Type FlowTypeLowering::Walk::finishExactObject(
   return lowering_.recordStructuralLowering(ot, reserved);
 }
 
+/// \return whether i32 and u32 are both parts of \p ut.
+static bool hasBothIntegerTypes(flow::UnionType *ut) {
+  bool hasInt32 = false;
+  bool hasUInt32 = false;
+  for (flow::Type *arm : ut->getTypes()) {
+    hasInt32 |= llvh::isa<flow::Int32Type>(arm->info);
+    hasUInt32 |= llvh::isa<flow::UInt32Type>(arm->info);
+  }
+  return hasInt32 && hasUInt32;
+}
+
 Type FlowTypeLowering::Walk::finishUnion(
     flow::UnionType *ut,
     llvh::ArrayRef<Type> arms) {
   bool resolved;
-  Type result = lowering_.getTypeContext().unionOf(arms, &resolved);
+  TypeContext &tc = lowering_.getTypeContext();
+  Type result = tc.unionOf(arms, &resolved);
+  // The checker can leave i32 next to u32 if it inferred a type parameter. The
+  // values of such a union are not checked as integers.
+  if (hasBothIntegerTypes(ut))
+    result = tc.widenToNumber(result);
   // A union whose normalization read the payload of an unfilled entry of a
   // recursive type (resolved is false) may keep arms that become related
   // after the fill (DS10): lowering the type again later can give another,

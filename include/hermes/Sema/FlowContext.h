@@ -1506,6 +1506,18 @@ class FlowContext {
     return it != builtinCallTargets_.end() ? it->second : nullptr;
   }
 
+  /// Record that a type annotation names i32 or u32.
+  void setHasIntegerTypes() {
+    hasIntegerTypes_ = true;
+  }
+
+  /// \return whether a type annotation names i32 or u32. If not, no type has
+  ///   them, because an expression only gets one of them from an operand or
+  ///   from the type that its place expects.
+  bool hasIntegerTypes() const {
+    return hasIntegerTypes_;
+  }
+
   /// Record the generic Decl of the builtin Array<T> class (@Hermes.array).
   void setArrayGenericClassDecl(sema::Decl *decl) {
     arrayGenericClassDecl_ = decl;
@@ -1596,6 +1608,9 @@ class FlowContext {
   /// The generic Decl of the builtin Array<T> class (@Hermes.array), or nullptr
   /// before it is discovered. Used to identify Array specializations.
   sema::Decl *arrayGenericClassDecl_ = nullptr;
+
+  /// Whether a type annotation names i32 or u32.
+  bool hasIntegerTypes_ = false;
 
   std::deque<Type> allocTypes_{};
 

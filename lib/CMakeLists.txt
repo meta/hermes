@@ -44,6 +44,7 @@ add_hermes_library(hermesFrontend
   IRGen/IRGen.cpp
   IRGen/ESTreeIRGen.cpp IRGen/ESTreeIRGen.h
   IRGen/ESTreeIRGen-expr.cpp
+  IRGen/ESTreeIRGen-integers.cpp
   IRGen/ESTreeIRGen-stmt.cpp
   IRGen/ESTreeIRGen-func.cpp
   IRGen/ESTreeIRGen-except.cpp

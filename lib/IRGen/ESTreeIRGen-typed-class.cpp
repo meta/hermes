@@ -1068,7 +1068,11 @@ ESTreeIRGen::VariableStorage ESTreeIRGen::getTypedStorage(flow::Type *type) {
   if (!hasDefaultInitValue(type))
     return {
         Builder.getLiteralUninit(), tc.unionTy(irType, Type::createUninit())};
-  return {getDefaultInitValue(type), irType};
+  Value *initValue = getDefaultInitValue(type);
+  // Integers have a default value, and so has every union with them.
+  if (integerKindOf(type))
+    return {toRaw(initValue), tc.numberToBits32(irType)};
+  return {initValue, irType};
 }
 
 ESTreeIRGen::VariableStorage ESTreeIRGen::getVariableStorage(
@@ -1096,7 +1100,7 @@ Type ESTreeIRGen::getAssignedVariableType(sema::Decl *decl) {
   if (decl->kind == sema::Decl::Kind::TypedBuiltin)
     return Type::createObject();
   flow::Type *type = flowContext_.findDeclType(decl);
-  return type ? flowTypeToIRType(type) : Type::createAnyType();
+  return type ? rawTypeOf(type) : Type::createAnyType();
 }
 
 } // namespace irgen

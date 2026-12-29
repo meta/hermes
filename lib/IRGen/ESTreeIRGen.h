@@ -16,6 +16,7 @@
 #include "hermes/Sema/SemContext.h"
 
 #include "llvh/ADT/Optional.h"
+#include "llvh/ADT/PointerIntPair.h"
 #include "llvh/ADT/StringRef.h"
 #include "llvh/Support/Debug.h"
 
@@ -371,6 +372,54 @@ class SurroundingTry {
 };
 
 //===----------------------------------------------------------------------===//
+// MaybeRawValue
+
+/// The value of an expression in the form in which it was computed: a
+/// JavaScript value or, if the expression has the type i32 or u32 or a union
+/// with one of them, possibly a raw integer or a union with one. A raw integer
+/// has no sign, so this has the integer type along with it.
+class MaybeRawValue {
+  /// What the integers in a value are.
+  enum class Form { JS, RawInt32, RawUInt32 };
+
+  /// The value and its form, in one word because every expression returns one.
+  llvh::PointerIntPair<Value *, 2, Form> value_;
+
+ public:
+  /// Create a JavaScript value. This is implicit because most expressions
+  /// always give one.
+  /* implicit */ MaybeRawValue(Value *value) : value_(value, Form::JS) {}
+
+  /// Create a value in which integers are raw.
+  /// \param rawKind the type of the integers, i32 or u32.
+  MaybeRawValue(Value *value, flow::TypeKind rawKind)
+      : value_(
+            value,
+            rawKind == flow::TypeKind::Int32 ? Form::RawInt32
+                                             : Form::RawUInt32) {
+    assert(flow::isIntegerKind(rawKind) && "not an integer type");
+  }
+
+  /// \return whether the integers in the value are raw.
+  bool isRaw() const {
+    return value_.getInt() != Form::JS;
+  }
+
+  /// \return the type of the raw integers in the value, i32 or u32.
+  /// \pre isRaw().
+  flow::TypeKind getRawKind() const {
+    assert(isRaw() && "the integers are not raw");
+    return value_.getInt() == Form::RawInt32 ? flow::TypeKind::Int32
+                                             : flow::TypeKind::UInt32;
+  }
+
+  /// \return the value in the form that it has.
+  Value *getValue() const {
+    return value_.getPointer();
+  }
+};
+
+//===----------------------------------------------------------------------===//
 // LReference
 
 /// This is a utility class that's related to the ES5 Reference type without
@@ -420,15 +469,17 @@ class LReference {
     return kind_ == Kind::Empty;
   }
 
-  Value *emitLoad();
+  /// \return the value of the reference, which is raw if it is a variable
+  ///   that holds raw integers.
+  MaybeRawValue emitLoad();
 
-  /// Store \p value into the reference.
+  /// Store \p value into the reference, in the form that it holds.
   /// \param srcFlowType the Flow type of \p value when the store has no
   ///   ImplicitCheckedCast (destructuring and for-of leaves), so that a flow
   ///   Flow accepts only with a checked cast gets the cast. Null when Flow
   ///   already cast the value, or when its IR type is `any`, which the
   ///   narrow casts anyway.
-  void emitStore(Value *value, flow::Type *srcFlowType = nullptr);
+  void emitStore(MaybeRawValue value, flow::Type *srcFlowType = nullptr);
 
   /// \return the AST node associated with this LReference.
   ESTree::Node *getNode() const {
@@ -538,6 +589,9 @@ class ESTreeIRGen {
   const Keywords &kw_;
   /// Flow types context.
   flow::FlowContext &flowContext_;
+  /// Whether the program has the types i32 or u32. Most have not, and must not
+  /// pay for them.
+  const bool hasIntegerTypes_;
   /// Lowers Flow types to IR types in the Module's TypeContext.
   FlowTypeLowering flowTypeLowering_;
   /// The root of the ESTree.
@@ -1073,7 +1127,8 @@ class ESTreeIRGen {
   /// Return the default init value for the specified type.
   Value *getDefaultInitValue(flow::Type *type);
 
-  /// The IR type of a Variable and the value that it starts with.
+  /// The IR type of a Variable and the value that it starts with. For i32, u32
+  /// and unions with them, both are raw (see rawTypeOf()).
   struct VariableStorage {
     Value *initValue;
     Type type;
@@ -1126,6 +1181,83 @@ class ESTreeIRGen {
 
   /// @}
 
+  /// @name Raw integers
+  /// Values of the types i32 and u32, and of unions with them, are raw in
+  /// variables and while they are computed. Everywhere else they are JavaScript
+  /// values.
+  /// @{
+
+  /// \return i32 or u32 if raw integers represent the numbers of \p type: it is
+  ///   that type, or a union with it in which no other part has a number, not
+  ///   even one that is hidden in `any` or `c_ptr`. Otherwise none, also if
+  ///   \p type is null.
+  OptValue<flow::TypeKind> integerKindOf(flow::Type *type) {
+    if (LLVM_LIKELY(!hasIntegerTypes_)) {
+      assert(
+          !(type && flow::isIntegerKind(type->info->getKind())) &&
+          "the checker has not recorded the integer types");
+      return llvh::None;
+    }
+    return integerKindOfSlowPath(type);
+  }
+
+  /// integerKindOf() for a program with integer types.
+  OptValue<flow::TypeKind> integerKindOfSlowPath(flow::Type *type);
+
+  /// \return whether every number that \p type allows, if any, is in the range
+  ///   of the integer type \p kind: it comes from that type, or from a number
+  ///   literal in its range. A value can still be another number, because a
+  ///   cast from `any` to the type of a literal does not check which one it is.
+  bool onlyHasIntegersOf(flow::Type *type, flow::TypeKind kind);
+
+  /// \return the IR type of a variable of type \p type: with raw integers if
+  ///   integerKindOf() is one, and the usual one otherwise.
+  Type rawTypeOf(flow::Type *type) {
+    Type irType = flowTypeToIRType(type);
+    return integerKindOf(type) ? getTypeContext().numberToBits32(irType)
+                               : irType;
+  }
+
+  /// \return \p value as a JavaScript value.
+  Value *toJS(MaybeRawValue value) {
+    return value.isRaw() ? rawToJS(value.getValue(), value.getRawKind())
+                         : value.getValue();
+  }
+
+  /// \return the JavaScript value of \p value, which is a raw integer of the
+  ///   integer type \p kind, a union with one, or a value that is no number.
+  Value *rawToJS(Value *value, flow::TypeKind kind) {
+    return kind == flow::TypeKind::Int32 ? Builder.createSBitsToNumber(value)
+                                         : Builder.createUBitsToNumber(value);
+  }
+
+  /// \return \p value with raw integers.
+  /// \pre the numbers in \p value are integers. They are not checked.
+  Value *toRaw(MaybeRawValue value) {
+    return value.isRaw() ? value.getValue()
+                         : Builder.createNumberToBits(value.getValue());
+  }
+
+  /// \return \p value with raw integers. Its Flow type only allows integers of
+  ///   type \p kind, see onlyHasIntegersOf(). If the IR type allows other
+  ///   numbers, this checks the value like a cast, which can create blocks.
+  Value *toCheckedRaw(MaybeRawValue value, flow::TypeKind kind);
+
+  /// Cast \p value to a type with the integer type \p kind, and throw a
+  /// TypeError if it does not fit: a value of another type, or a number that is
+  /// no integer in the range. -0 becomes 0.
+  /// This can create blocks, so the insertion block can change.
+  /// \param target the IR type to cast to, for JavaScript values.
+  /// \return the value, in either form.
+  MaybeRawValue
+  castToInteger(MaybeRawValue value, Type target, flow::TypeKind kind);
+
+  /// Throw a TypeError with the message \p message if \p condition is true, and
+  /// continue in a new block otherwise.
+  void emitThrowTypeErrorIf(Value *condition, llvh::StringRef message);
+
+  /// @}
+
  private:
   /// @name expressions
   /// @{
@@ -1136,6 +1268,7 @@ class ESTreeIRGen {
   /// stored without an ImplicitCheckedCast into a slot of type \p flowType:
   /// if Flow accepts that flow only with a checked cast, the value gets the
   /// cast even when its IR type is not a superset of the slot's.
+  /// A cast to an integer type can create blocks (see castToInteger()).
   Value *narrowToFlowType(
       Value *value,
       flow::Type *flowType,
@@ -1145,6 +1278,33 @@ class ESTreeIRGen {
   /// The same for a value that has no AST node of its own.
   Value *narrowToFlowType(
       Value *value,
+      flow::Type *flowType,
+      SMRange errorRange,
+      SMLoc debugLoc,
+      flow::Type *srcFlowType);
+
+  /// Convert \p value to the form in which a variable of type \p flowType holds
+  /// it, and optionally emit a checked cast like narrowToFlowType(), which
+  /// describes the parameters.
+  /// \return a value with raw integers if \p flowType has them, and a
+  ///   JavaScript value otherwise.
+  Value *narrowForVariable(
+      MaybeRawValue value,
+      flow::Type *flowType,
+      SMRange errorRange,
+      SMLoc debugLoc,
+      flow::Type *srcFlowType) {
+    if (LLVM_LIKELY(!hasIntegerTypes_)) {
+      return narrowToFlowType(
+          value.getValue(), flowType, errorRange, debugLoc, srcFlowType);
+    }
+    return narrowForVariableSlowPath(
+        value, flowType, errorRange, debugLoc, srcFlowType);
+  }
+
+  /// narrowForVariable() for a program with integer types.
+  Value *narrowForVariableSlowPath(
+      MaybeRawValue value,
       flow::Type *flowType,
       SMRange errorRange,
       SMLoc debugLoc,
@@ -1161,13 +1321,15 @@ class ESTreeIRGen {
   /// RHS expression node of their own (destructuring, for-in/of), where
   /// enforceExprType has nothing to narrow against. \p srcFlowType is as in
   /// narrowToFlowType.
+  /// \return the value in the form that the variable holds.
   Value *enforceDeclType(
-      Value *value,
+      MaybeRawValue value,
       ESTree::IdentifierNode *id,
       flow::Type *srcFlowType = nullptr);
 
   /// Generate IR for the expression \p Expr. Emit a checked cast if the Flow
   /// type of the expression doesn't match the compiled IR type.
+  /// The result is always a JavaScript value.
   /// \p nameHint is used to provide names for anonymous functions.
   /// We currently provide names for functions that are assigned to a variable,
   /// or functions that are assigned to an object key. These are a subset of
@@ -1177,8 +1339,58 @@ class ESTreeIRGen {
   /// FunctionExpressionNode.
   Value *genExpression(ESTree::Node *expr, Identifier nameHint = Identifier{});
 
-  /// A helper called only from \c genExpression. It performs the actual work.
-  Value *_genExpressionImpl(ESTree::Node *expr, Identifier nameHint);
+  /// genExpression() for a program with integer types.
+  Value *genExpressionSlowPath(ESTree::Node *expr, Identifier nameHint);
+
+  /// Like genExpression(), but the result has the form in which the expression
+  /// computes it. This is for all places that can take either form.
+  /// \param rawKind the integer type of the enclosing expression, for one that
+  ///   passes on the value of \p expr, such as `c ? u : 5`. The numbers in
+  ///   \p expr must be of this type (see onlyHasIntegersOf()). It is used if
+  ///   \p expr has no integer type itself.
+  MaybeRawValue genMaybeRawExpression(
+      ESTree::Node *expr,
+      Identifier nameHint = Identifier{},
+      OptValue<flow::TypeKind> rawKind = llvh::None) {
+    if (LLVM_LIKELY(!hasIntegerTypes_))
+      return genExpression(expr, nameHint);
+    return genMaybeRawExpressionSlowPath(expr, nameHint, rawKind);
+  }
+
+  /// genMaybeRawExpression() for a program with integer types.
+  MaybeRawValue genMaybeRawExpressionSlowPath(
+      ESTree::Node *expr,
+      Identifier nameHint,
+      OptValue<flow::TypeKind> rawKind);
+
+  /// Generate \p expr for a place that needs raw integers of type \p rawKind.
+  /// \pre onlyHasIntegersOf() is true for the type of \p expr.
+  /// \return a raw integer, a union with one, or a value that is no number.
+  Value *genRawExpression(
+      ESTree::Node *expr,
+      flow::TypeKind rawKind,
+      Identifier nameHint = Identifier{}) {
+    return toCheckedRaw(
+        genMaybeRawExpression(expr, nameHint, rawKind), rawKind);
+  }
+
+  /// The part of \c genExpression and \c genMaybeRawExpression that generates
+  /// the expression, without the checked cast. Nothing else calls it.
+  /// \param rawKind the integer type of \p expr or, if it has none, of the
+  ///   enclosing expression.
+  MaybeRawValue _genExpressionImpl(
+      ESTree::Node *expr,
+      Identifier nameHint,
+      OptValue<flow::TypeKind> rawKind);
+
+  /// Generate \p argument, and cast it to the type of the cast node \p node.
+  MaybeRawValue genCheckedCast(
+      ESTree::Node *node,
+      ESTree::Node *argument,
+      Identifier nameHint);
+
+  /// Cast \p value to \p type, and throw a TypeError if it does not fit.
+  MaybeRawValue emitCheckedCast(MaybeRawValue value, flow::Type *type);
 
   /// Generate an expression and perform a conditional branch depending on
   /// whether it evaluates to true or false (or optionally, nullish).
@@ -1340,8 +1552,9 @@ class ESTreeIRGen {
       llvh::ArrayRef<Value *> args);
 
   struct MemberExpressionResult {
-    /// Value of the looked up property.
-    Value *result;
+    /// Value of the looked up property. It is raw if this is a static field
+    /// with raw integers.
+    MaybeRawValue result;
     /// The IR Function if the result is known to be a specific function.
     Function *resultFn;
     /// Object the property is being looked up on.
@@ -1369,6 +1582,18 @@ class ESTreeIRGen {
   sema::Decl *getTypedMemberExpressionDeclIfExists(
       ESTree::MemberExpressionNode *mem);
 
+  /// \return whether the property of the computed member expression \p mem is a
+  ///   number, an integer or a number literal. A typed array then uses the
+  ///   typed fast-array path.
+  bool hasNumberIndex(ESTree::MemberExpressionNode *mem);
+
+  /// Load the scope variable that \p mem, a member of a typed class, was
+  /// lowered to.
+  /// \param decl the declaration of the member, which has the variable.
+  MaybeRawValue emitLoadMemberVariable(
+      ESTree::MemberExpressionNode *mem,
+      sema::Decl *decl);
+
   /// Try to perform a typed member access, if the information is available.
   /// \param thisValue is the value of `this` when the member expression was
   /// first evaluated. This is only populated in `super` references and selects
@@ -1385,7 +1610,7 @@ class ESTreeIRGen {
   /// \param srcFlowType is as in narrowToFlowType.
   void emitMemberStore(
       ESTree::MemberExpressionNode *mem,
-      Value *storedValue,
+      MaybeRawValue value,
       Value *baseValue,
       Value *propValue,
       Value *thisValue,
@@ -1503,7 +1728,11 @@ class ESTreeIRGen {
   Value *genCallEvalExpr(ESTree::CallExpressionNode *call);
 
   Value *genNewExpr(ESTree::NewExpressionNode *N);
-  Value *genAssignmentExpr(ESTree::AssignmentExpressionNode *AE);
+  // In the functions below, \p rawKind is that of _genExpressionImpl().
+
+  MaybeRawValue genAssignmentExpr(
+      ESTree::AssignmentExpressionNode *AE,
+      OptValue<flow::TypeKind> rawKind);
 
   enum class LogicalAssignmentOp : uint8_t {
     ShortCircuitOrKind, // ||=
@@ -1518,8 +1747,40 @@ class ESTreeIRGen {
       ESTree::Node *left,
       LReference lref,
       Identifier nameHint);
-  Value *genConditionalExpr(ESTree::ConditionalExpressionNode *C);
-  Value *genSequenceExpr(ESTree::SequenceExpressionNode *Sq);
+  /// Generate the operator \p op for a result with raw integers of type
+  /// \p rawKind.
+  /// \param left the value of the left operand, in its raw form.
+  /// \param right the right operand, which this generates.
+  /// \param assignTo where the right operand is stored if it is evaluated, or
+  ///   null for `||`, `&&` and `??`.
+  Value *genRawLogicalOperation(
+      LogicalAssignmentOp op,
+      Value *left,
+      ESTree::Node *right,
+      LReference *assignTo,
+      flow::TypeKind rawKind);
+  /// Emit the branch of a short-circuit operator whose left operand \p left has
+  /// raw integers of type \p rawKind: to \p evalRightBlock if the right operand
+  /// has to be evaluated, and to \p continueBlock otherwise.
+  /// \param[out] leftBlock the block from which this goes to \p continueBlock.
+  /// \return the value that the left operand has in \p continueBlock, without
+  ///   null and undefined for `||` and `??`. Null if it never gets there.
+  Value *emitRawShortCircuit(
+      LogicalAssignmentOp op,
+      Value *left,
+      flow::TypeKind rawKind,
+      BasicBlock *evalRightBlock,
+      BasicBlock *continueBlock,
+      BasicBlock *&leftBlock);
+  /// \return a value that can be the condition of a branch for \p value, which
+  ///   has raw integers of type \p rawKind.
+  Value *emitRawCondition(Value *value, flow::TypeKind rawKind);
+  MaybeRawValue genConditionalExpr(
+      ESTree::ConditionalExpressionNode *C,
+      OptValue<flow::TypeKind> rawKind);
+  MaybeRawValue genSequenceExpr(
+      ESTree::SequenceExpressionNode *Sq,
+      OptValue<flow::TypeKind> rawKind);
   Value *genYieldExpr(ESTree::YieldExpressionNode *Y);
   Value *genYieldStarExpr(ESTree::YieldExpressionNode *Y);
   Value *genAwaitExpr(ESTree::AwaitExpressionNode *A);
@@ -1527,6 +1788,10 @@ class ESTreeIRGen {
   Value *genUnaryExpression(ESTree::UnaryExpressionNode *U);
   Value *genUpdateExpr(ESTree::UpdateExpressionNode *updateExpr);
   Value *genLogicalExpression(ESTree::LogicalExpressionNode *logical);
+  /// genLogicalExpression() for a result with raw integers of type \p rawKind.
+  Value *genRawLogicalExpression(
+      ESTree::LogicalExpressionNode *logical,
+      flow::TypeKind rawKind);
   Value *genThisExpression();
 
   /// A helper function to unify the largely same IRGen logic of \c genYieldExpr
@@ -1545,6 +1810,8 @@ class ESTreeIRGen {
   /// Generate IR for the identifier expression.
   /// We need to know whether it's after typeof (\p afterTypeOf),
   /// to help decide whether a load can throw.
+  /// \return the value in the form that the variable holds, see
+  ///   withIntegersOf().
   Value *genIdentifierExpression(
       ESTree::IdentifierNode *Iden,
       bool afterTypeOf);
@@ -2232,6 +2499,7 @@ class ESTreeIRGen {
   /// Emit an instruction to load a value from a specified location. If it is a
   /// variable that can be "empty" or "uninit", also emit a check that throws in
   /// that case.
+  /// See emitLoadDecl() for a variable that can hold raw integers.
   /// \param from location to load from, either a Variable or
   ///     GlobalObjectProperty.
   /// \param inhibitThrow  if true, do not throw when loading from missing
@@ -2239,8 +2507,19 @@ class ESTreeIRGen {
   /// \return the loaded value.
   Instruction *emitLoad(Value *from, bool inhibitThrow);
 
+  /// Load the variable or global property of \p decl like emitLoad().
+  /// \return the loaded value. It is raw if the declared type of the variable
+  ///   has raw integers, also where the type of the identifier is not known.
+  MaybeRawValue emitLoadDecl(sema::Decl *decl, bool inhibitThrow) {
+    return withIntegersOf(decl, emitLoad(getDeclData(decl), inhibitThrow));
+  }
+
+  /// \return \p value, which was loaded from the variable or global property of
+  ///   \p decl, with the integer type of the variable if it is raw.
+  MaybeRawValue withIntegersOf(sema::Decl *decl, Value *value);
+
   /// Emit IR to store a value into the specified location.
-  /// \param storedValue value to store
+  /// \param storedValue value to store, in the form that the location holds
   /// \param ptr location to store into, either a Variable or
   ///     GlobalObjectProperty.
   /// \param declInit whether this is a declaration initializer, so the TDZ

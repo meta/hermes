@@ -58,7 +58,7 @@ IRBuilder &LReference::getBuilder() {
   return irgen_->Builder;
 }
 
-Value *LReference::emitLoad() {
+MaybeRawValue LReference::emitLoad() {
   auto &builder = getBuilder();
   IRBuilder::ScopedLocationChange slc(builder, loadLoc_);
 
@@ -75,7 +75,10 @@ Value *LReference::emitLoad() {
               thisValue_)
           .result;
     case Kind::VarOrGlobal:
-      return irgen_->emitLoad(base_, false);
+      if (LLVM_LIKELY(!irgen_->hasIntegerTypes_))
+        return irgen_->emitLoad(base_, false);
+      return irgen_->emitLoadDecl(
+          irgen_->getIDDecl(llvh::cast<ESTree::IdentifierNode>(ast_)), false);
     case Kind::Destructuring:
       assert(false && "destructuring cannot be loaded");
       return builder.getLiteralUndefined();
@@ -86,7 +89,7 @@ Value *LReference::emitLoad() {
   llvm_unreachable("invalid LReference kind");
 }
 
-void LReference::emitStore(Value *value, flow::Type *srcFlowType) {
+void LReference::emitStore(MaybeRawValue value, flow::Type *srcFlowType) {
   switch (kind_) {
     case Kind::Empty:
       return;
@@ -104,15 +107,19 @@ void LReference::emitStore(Value *value, flow::Type *srcFlowType) {
       // checked cast that Flow requires for it (srcFlowType).
       // Narrow it against the variable's declared type here, like
       // enforceExprType does for expressions.
-      if (auto *id = llvh::dyn_cast_or_null<ESTree::IdentifierNode>(ast_))
-        value = irgen_->enforceDeclType(value, id, srcFlowType);
-      irgen_->emitStore(value, base_, declInit_);
+      irgen_->emitStore(
+          irgen_->enforceDeclType(
+              value, llvh::cast<ESTree::IdentifierNode>(ast_), srcFlowType),
+          base_,
+          declInit_);
       return;
     case Kind::Error:
       return;
     case Kind::Destructuring:
       return irgen_->emitDestructuringAssignment(
-          declInit_, llvh::cast<ESTree::PatternNode>(ast_), value);
+          declInit_,
+          llvh::cast<ESTree::PatternNode>(ast_),
+          irgen_->toJS(value));
   }
 
   llvm_unreachable("invalid LReference kind");
@@ -144,6 +151,7 @@ ESTreeIRGen::ESTreeIRGen(
       semCtx_(semCtx),
       kw_(M->getContext().keywords()),
       flowContext_(flowContext),
+      hasIntegerTypes_(flowContext.hasIntegerTypes()),
       flowTypeLowering_(Mod->getTypeContext(), flowContext),
       Root(root),
       Builder(Mod),
@@ -151,6 +159,8 @@ ESTreeIRGen::ESTreeIRGen(
 #ifndef NDEBUG
   sIRGenEntryCountForTest.fetch_add(1, std::memory_order_relaxed);
 #endif
+  if (hasIntegerTypes_)
+    Mod->setHasRawIntegers(true);
 }
 
 llvh::StringRef ESTreeIRGen::propertyKeyAsString(
@@ -1392,6 +1402,11 @@ void ESTreeIRGen::emitDestructuringTypedObject(
   // and the rest binding copies the remaining keys via copyDataProperties.
   if (const auto &indexer = srcType->getIndexer()) {
     Type valueIRType = flowTypeToIRType(indexer->valueType);
+    OptValue<flow::TypeKind> rawKind = integerKindOf(indexer->valueType);
+    auto castValue = [this, rawKind](Value *value, Type type) {
+      return rawKind ? toJS(castToInteger(value, type, *rawKind))
+                     : Builder.createCheckedTypeCastInst(value, type);
+    };
     llvh::SmallVector<Value *, 4> excludedItems{};
     for (auto &elem : target->_properties) {
       if (auto *rest = llvh::dyn_cast<ESTree::RestElementNode>(&elem)) {
@@ -1424,16 +1439,14 @@ void ESTreeIRGen::emitDestructuringTypedObject(
       // the initializer, whose type may differ from `T`, so only the loaded
       // value is narrowed.
       if (init) {
-        Value *cast = Builder.createCheckedTypeCastInst(
+        Value *cast = castValue(
             loaded,
             getTypeContext().unionTy(valueIRType, Type::createUndefined()));
         lref.emitStore(
             emitOptionalInitialization(cast, init, nameHint),
             indexer->valueType);
       } else {
-        lref.emitStore(
-            Builder.createCheckedTypeCastInst(loaded, valueIRType),
-            indexer->valueType);
+        lref.emitStore(castValue(loaded, valueIRType), indexer->valueType);
       }
     }
     return;

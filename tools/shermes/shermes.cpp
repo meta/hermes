@@ -457,6 +457,15 @@ cl::opt<bool> EnableTDZ(
     cl::desc("UNSUPPORTED: Enable TDZ checks for let/const"),
     cl::cat(CompilerCategory));
 
+cl::opt<bool> CheckIntegerOverflow(
+    "Xcheck-integer-overflow",
+    cl::init(false),
+    cl::Hidden,
+    cl::desc(
+        "Throw a TypeError if arithmetic on the types i32 and u32 overflows. "
+        "The default is true without optimization, and false with it."),
+    cl::cat(CompilerCategory));
+
 cl::opt<bool> StrictMode(
     "strict",
     cl::desc("Enable strict mode."),
@@ -605,6 +614,10 @@ std::shared_ptr<Context> createContext() {
           !cli::EnableTDZ.getNumOccurrences() && !cli::Typed
       ? true
       : cli::EnableTDZ;
+  codeGenOpts.checkIntegerOverflow =
+      cli::CheckIntegerOverflow.getNumOccurrences()
+      ? cli::CheckIntegerOverflow
+      : cli::OptimizationLevel <= OptLevel::Og;
   codeGenOpts.dumpRegisterInterval = cli::DumpRegisterInterval;
   codeGenOpts.dumpUseList = cli::DumpUseList;
   codeGenOpts.dumpSourceLocation =

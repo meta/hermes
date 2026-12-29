@@ -822,6 +822,10 @@ class FlowChecker : public ESTree::RecursionDepthTracker<FlowChecker> {
   Type *parseTupleTypeAnnotation(ESTree::TupleTypeAnnotationNode *node);
   Type *parseObjectTypeAnnotation(ESTree::ObjectTypeAnnotationNode *node);
   Type *parseGenericTypeAnnotation(ESTree::GenericTypeAnnotationNode *node);
+  /// \return the innermost declaration of the type with the name \p id, or null
+  ///   if there is none. Every use of the name of a type calls this, because it
+  ///   records whether the program names an integer type.
+  TypeDecl *findTypeDecl(ESTree::IdentifierNode *id);
   /// Report the error that \p node has type arguments, but refers by the name
   /// \p id to the type that \p typeDecl declares, which is not generic.
   void reportNotGeneric(

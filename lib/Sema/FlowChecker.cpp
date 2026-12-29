@@ -3187,7 +3187,7 @@ class FlowChecker::TypeParameterFinder
   }
   void visit(ESTree::GenericTypeAnnotationNode *node) {
     if (auto *id = llvh::dyn_cast<ESTree::IdentifierNode>(node->_id)) {
-      const TypeDecl *typeDecl = outer_.bindingTable_.find(id->_name);
+      const TypeDecl *typeDecl = outer_.findTypeDecl(id);
       if (typeDecl && typeDecl->astNode &&
           llvh::isa<ESTree::TypeParameterNode>(typeDecl->astNode))
         found_ = true;
@@ -3253,6 +3253,15 @@ Type *FlowChecker::parseObjectTypeAnnotation(
       });
 }
 
+FlowChecker::TypeDecl *FlowChecker::findTypeDecl(ESTree::IdentifierNode *id) {
+  TypeDecl *decl = bindingTable_.find(id->_name);
+  // The declaration of an alias or a class can still be without a TypeInfo.
+  if (decl && decl->type && decl->type->info &&
+      isIntegerKind(decl->type->info->getKind()))
+    flowContext_.setHasIntegerTypes();
+  return decl;
+}
+
 Type *FlowChecker::parseGenericTypeAnnotation(
     ESTree::GenericTypeAnnotationNode *node) {
   auto *id = llvh::dyn_cast<ESTree::IdentifierNode>(node->_id);
@@ -3262,7 +3271,7 @@ Type *FlowChecker::parseGenericTypeAnnotation(
     return flowContext_.getAny();
   }
 
-  TypeDecl *td = bindingTable_.find(id->_name);
+  TypeDecl *td = findTypeDecl(id);
 
   if (!td) {
     sm_.error(id->getSourceRange(), "ft: undefined type " + id->_name->str());

@@ -622,7 +622,7 @@ class FlowChecker::DeclareScopeTypes {
 
       // Is it declared anywhere?
       // If so, find its innermost declaration.
-      TypeDecl *typeDecl = outer.bindingTable_.find(id->_name);
+      TypeDecl *typeDecl = outer.findTypeDecl(id);
       if (!typeDecl) {
         // Not declared anywhere!
         outer.sm_.error(

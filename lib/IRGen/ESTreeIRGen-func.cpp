@@ -1044,8 +1044,8 @@ void ESTreeIRGen::emitScopeDeclarations(sema::LexicalScope *scope) {
             break;
           if (param->name == decl->name) {
             SMLoc loc = Builder.getLocation();
-            initValue = narrowToFlowType(
-                emitLoad(getDeclData(param), false),
+            initValue = narrowForVariable(
+                emitLoadDecl(param, false),
                 flowContext_.findDeclType(decl),
                 SMRange{loc, loc},
                 loc,
@@ -1403,13 +1403,20 @@ Function *ESTreeIRGen::genFieldInitFunction(
       // The property's Flow type is the field's declared type, which bounds
       // the stored value like the type of a member expression does in
       // emitMemberStore.
-      Value *value = narrowToFlowType(
-          genExpression(init, nameHint), flowContext_.findNodeType(&it), &it);
+      MaybeRawValue initValue = genMaybeRawExpression(init, nameHint);
+      flow::Type *fieldType = flowContext_.findNodeType(&it);
       if (staticElements) {
         auto *id = llvh::cast<ESTree::IdentifierNode>(key);
         sema::Decl *decl = semCtx_.getExpressionDecl(id);
+        Value *value = narrowForVariable(
+            initValue,
+            fieldType,
+            it.getSourceRange(),
+            it.getDebugLoc(),
+            /* srcFlowType */ nullptr);
         emitStore(value, getDeclData(decl), false);
       } else {
+        Value *value = narrowToFlowType(toJS(initValue), fieldType, &it);
         emitTypedFieldStore(
             typedClassContext.type,
             getNameFieldFromID(key),

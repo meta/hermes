@@ -42,8 +42,8 @@ return function main() {
 // CHECK-NEXT:       StoreFrameInst %1: environment, %7: object, [%VS1.d]: uninit|object
 // CHECK-NEXT:  %10 = LoadFrameInst (:uninit|object) %1: environment, [%VS1.d]: uninit|object
 // CHECK-NEXT:  %11 = ThrowIfInst (:object) %10: uninit|object, type(uninit)
-// CHECK-NEXT:  %12 = LoadPropertyInst (:undefined|number) %11: object, "x": string
-// CHECK-NEXT:  %13 = CheckedTypeCastInst (:number) %12: undefined|number, type(number)
+// CHECK-NEXT:  %12 = LoadPropertyInst (:any) %11: object, "x": string
+// CHECK-NEXT:  %13 = CheckedTypeCastInst (:number) %12: any, type(number)
 // CHECK-NEXT:        StoreFrameInst %1: environment, %13: number, [%VS1.n]: number
 // CHECK-NEXT:  %15 = LoadFrameInst (:uninit|object) %1: environment, [%VS1.d]: uninit|object
 // CHECK-NEXT:  %16 = ThrowIfInst (:object) %15: uninit|object, type(uninit)
@@ -53,14 +53,14 @@ return function main() {
 // CHECK-NEXT:        StoreFrameInst %1: environment, %19: exactObject(), [%VS1.f]: uninit|object
 // CHECK-NEXT:  %21 = LoadFrameInst (:uninit|object) %1: environment, [%VS1.f]: uninit|object
 // CHECK-NEXT:  %22 = ThrowIfInst (:object) %21: uninit|object, type(uninit)
-// CHECK-NEXT:  %23 = LoadPropertyInst (:undefined|function(() => number)) %22: object, "g": string
-// CHECK-NEXT:  %24 = CheckedTypeCastInst (:function(() => number)) %23: undefined|function(() => number), type(function(() => number))
+// CHECK-NEXT:  %23 = LoadPropertyInst (:any) %22: object, "g": string
+// CHECK-NEXT:  %24 = CheckedTypeCastInst (:function(() => number)) %23: any, type(function(() => number))
 // CHECK-NEXT:  %25 = CallInst [njsf] (:number) %24: function(() => number), empty: any, false: boolean, empty: any, undefined: undefined, %22: object
 // CHECK-NEXT:        StoreFrameInst %1: environment, %25: number, [%VS1.r]: number
 // CHECK-NEXT:  %27 = LoadFrameInst (:uninit|object) %1: environment, [%VS1.d]: uninit|object
 // CHECK-NEXT:  %28 = ThrowIfInst (:object) %27: uninit|object, type(uninit)
-// CHECK-NEXT:  %29 = LoadPropertyInst (:undefined|number) %28: object, "x": string
-// CHECK-NEXT:  %30 = CheckedTypeCastInst (:number) %29: undefined|number, type(number)
+// CHECK-NEXT:  %29 = LoadPropertyInst (:any) %28: object, "x": string
+// CHECK-NEXT:  %30 = CheckedTypeCastInst (:number) %29: any, type(number)
 // CHECK-NEXT:        StoreFrameInst %1: environment, %30: number, [%VS1.dn]: number
 // CHECK-NEXT:  %32 = LoadFrameInst (:uninit|object) %1: environment, [%VS1.d]: uninit|object
 // CHECK-NEXT:  %33 = ThrowIfInst (:object) %32: uninit|object, type(uninit)

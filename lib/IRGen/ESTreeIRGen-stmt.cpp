@@ -228,9 +228,10 @@ void ESTreeIRGen::genStatement(ESTree::Node *stmt) {
 }
 
 void ESTreeIRGen::genExpressionWrapper(ESTree::Node *expr) {
-  Value *val = genExpression(expr);
+  MaybeRawValue val = genMaybeRawExpression(expr);
   if (curFunction()->globalReturnRegister) {
-    Builder.createStoreStackInst(val, curFunction()->globalReturnRegister);
+    Builder.createStoreStackInst(
+        toJS(val), curFunction()->globalReturnRegister);
   }
 }
 
@@ -252,7 +253,7 @@ void ESTreeIRGen::genVariableDeclarator(
     Identifier nameHint{};
     if (llvh::isa<ESTree::IdentifierNode>(declarator->_id))
       nameHint = getNameFieldFromID(declarator->_id);
-    lref.emitStore(genExpression(declarator->_init, nameHint));
+    lref.emitStore(genMaybeRawExpression(declarator->_init, nameHint));
   } else if (kind == kw_.identLet) {
     // "let" declarations without an initializer reset the variable to its
     // initial value, which is undefined if it has no declared type.
@@ -524,7 +525,7 @@ void ESTreeIRGen::genForLoop(ESTree::ForStatementNode *loop) {
     if (llvh::isa<ESTree::VariableDeclarationNode>(loop->_init)) {
       genStatement(loop->_init);
     } else {
-      genExpression(loop->_init);
+      genMaybeRawExpression(loop->_init);
     }
   }
 
@@ -546,7 +547,7 @@ void ESTreeIRGen::genForLoop(ESTree::ForStatementNode *loop) {
   }
 
   if (loop->_update)
-    genExpression(loop->_update);
+    genMaybeRawExpression(loop->_update);
 
   // After executing the content of the body, jump to the post test block.
   Builder.createBranchInst(postTestBlock);
@@ -706,7 +707,7 @@ void ESTreeIRGen::genScopedForLoop(ESTree::ForStatementNode *loop) {
   Builder.setInsertionBlock(notFirstIterBlock);
   if (loop->_update) {
     Builder.setLocation(loop->_update->getDebugLoc());
-    genExpression(loop->_update);
+    genMaybeRawExpression(loop->_update);
   }
 
   Builder.createBranchInst(firstIterBlock);
@@ -787,7 +788,7 @@ void ESTreeIRGen::genForInStatement(ESTree::ForInStatementNode *ForInStmt) {
       // initialization because the loop one must execute inside the loop for
       // cases like "for(a[i++] in ...)".
       LReference initRef = createLRef(VD, true);
-      initRef.emitStore(genExpression(declarator->_init));
+      initRef.emitStore(genMaybeRawExpression(declarator->_init));
     }
   }
 

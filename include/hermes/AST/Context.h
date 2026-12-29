@@ -35,6 +35,9 @@ struct CodeGenerationSettings {
   bool test262{false};
   /// Whether we should emit TDZ checks.
   bool enableTDZ{false};
+  /// Whether arithmetic on the types i32 and u32 throws a TypeError if the
+  /// result is not in the range of the type. Otherwise the result wraps.
+  bool checkIntegerOverflow{false};
   /// Whether we should emit fast (non-compliant) array destructuring.
   bool enableFastDestructure{false};
   /// Dump register liveness intervals.

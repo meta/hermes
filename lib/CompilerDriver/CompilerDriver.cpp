@@ -663,6 +663,15 @@ opt<bool> EnableTDZ(
     desc("UNSUPPORTED: Enable TDZ checks for let/const"),
     cat(CompilerCategory));
 
+static opt<bool> CheckIntegerOverflow(
+    "Xcheck-integer-overflow",
+    init(false),
+    Hidden,
+    desc(
+        "Throw a TypeError if arithmetic on the types i32 and u32 overflows. "
+        "The default is true without optimization, and false with it."),
+    cat(CompilerCategory));
+
 static opt<bool> EnableFastDestructure(
     "Xenable-fast-destructure",
     init(false),
@@ -1214,6 +1223,10 @@ std::shared_ptr<Context> createContext(
   CodeGenerationSettings codeGenOpts;
   codeGenOpts.test262 = cl::compilerRuntimeFlags.Test262;
   codeGenOpts.enableTDZ = !cl::EnableFastNoncompliant && cl::EnableTDZ;
+  codeGenOpts.checkIntegerOverflow =
+      cl::CheckIntegerOverflow.getNumOccurrences()
+      ? cl::CheckIntegerOverflow
+      : cl::OptimizationLevel <= cl::OptLevel::Og;
   codeGenOpts.enableFastDestructure =
       cl::EnableFastNoncompliant || cl::EnableFastDestructure;
   codeGenOpts.dumpRegisterInterval = cl::DumpRegisterInterval;
