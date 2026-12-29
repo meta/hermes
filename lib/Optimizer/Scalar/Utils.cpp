@@ -317,14 +317,21 @@ bool deleteUnusedVariables(Module *M) {
   bool changed = false;
   auto &scopeList = M->getVariableScopes();
   for (auto it = scopeList.begin(); it != scopeList.end();) {
-    // If the scope is unused, delete the whole scope.
-    if (!it->hasUsers()) {
+    // If the scope is unused, delete the whole scope. Its variables can still
+    // be used if the scope was created in dead code of a generator or async
+    // function, before a yield or await: the code after that is reachable for
+    // the compiler, and loads the scope from where the function has saved it.
+    if (!it->hasUsers() &&
+        llvh::none_of(it->getVariables(), [](const Variable *var) {
+          return var->hasUsers();
+        })) {
       // Remove the scope from its parent. Note that its children are also dead,
       // but may still have users in dead functions, so just move them to the
       // parent and leave it to function DCE to eliminate their usage.
       it->removeFromScopeChain();
       VariableScope *varScope = &*it++;
       M->destroyVariableScope(varScope);
+      changed = true;
       continue;
     }
 
