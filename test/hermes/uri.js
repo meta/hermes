@@ -94,3 +94,59 @@ try { print(decodeURIComponent('%c3%f0')); } catch (e) { print('caught', e) }
 // CHECK-NEXT: caught URIError: {{.*}}
 try { print(decodeURIComponent('%c3%NO')); } catch (e) { print('caught', e) }
 // CHECK-NEXT: caught URIError: {{.*}}
+
+print('exhaustive-ascii-and-utf16');
+// CHECK-LABEL: exhaustive-ascii-and-utf16
+(function () {
+  var allAscii = '';
+  for (var i = 0; i < 128; ++i) {
+    allAscii += String.fromCharCode(i);
+  }
+  print(encodeURI(allAscii));
+  // CHECK-NEXT: %00%01%02%03%04%05%06%07%08%09%0A%0B%0C%0D%0E%0F%10%11%12%13%14%15%16%17%18%19%1A%1B%1C%1D%1E%1F%20!%22#$%25&'()*+,-./0123456789:;%3C=%3E?@ABCDEFGHIJKLMNOPQRSTUVWXYZ%5B%5C%5D%5E_%60abcdefghijklmnopqrstuvwxyz%7B%7C%7D~%7F
+  print(encodeURIComponent(allAscii));
+  // CHECK-NEXT: %00%01%02%03%04%05%06%07%08%09%0A%0B%0C%0D%0E%0F%10%11%12%13%14%15%16%17%18%19%1A%1B%1C%1D%1E%1F%20!%22%23%24%25%26'()*%2B%2C-.%2F0123456789%3A%3B%3C%3D%3E%3F%40ABCDEFGHIJKLMNOPQRSTUVWXYZ%5B%5C%5D%5E_%60abcdefghijklmnopqrstuvwxyz%7B%7C%7D~%7F
+
+  // Empty and unchanged strings (fast path, including > 64 bytes).
+  print('empty:', encodeURI('') === '', encodeURIComponent('') === '');
+  // CHECK-NEXT: empty: true true
+  var longClean =
+    'https://example.com/0123456789/abcdefghijklmnopqrstuvwxyz/ABCDEFGHIJKLMNOPQRSTUVWXYZ/-_.!~*\'()#?&=+$,;:';
+  print('longClean:', encodeURI(longClean) === longClean);
+  // CHECK-NEXT: longClean: true
+  var longMixed =
+    'https://example.com/0123456789/abcdefghijklmnopqrstuvwxyz/space here [end]';
+  print(encodeURI(longMixed));
+  // CHECK-NEXT: https://example.com/0123456789/abcdefghijklmnopqrstuvwxyz/space%20here%20%5Bend%5D
+
+  // UTF-8 1/2/3/4-byte boundaries and UTF-16 prefix fast path.
+  var boundaries =
+    'prefix-' +
+    String.fromCharCode(0x0080, 0x07ff, 0x0800, 0xd7ff, 0xe000, 0xffff) +
+    '\ud800\udc00\udbff\udfff' +
+    '-suffix';
+  print(encodeURIComponent(boundaries));
+  // CHECK-NEXT: prefix-%C2%80%DF%BF%E0%A0%80%ED%9F%BF%EE%80%80%EF%BF%BF%F0%90%80%80%F4%8F%BF%BF-suffix
+
+  // UTF-16-backed string sliced to pure unescaped ASCII.
+  var slicedAscii = ('\u0100https://example.com/clean_123').slice(1);
+  print('slicedAscii:', encodeURI(slicedAscii) === 'https://example.com/clean_123');
+  // CHECK-NEXT: slicedAscii: true
+
+  // Trailing high surrogate and malformed surrogates after valid prefix.
+  var badInputs = ['\ud800', 'abc\udbff', 'abc\ud800a', 'abc\ud800\ud800', 'abc\udc00', 'abc\udfff'];
+  var errCount = 0;
+  for (var j = 0; j < badInputs.length; ++j) {
+    try {
+      encodeURI(badInputs[j]);
+    } catch (e) {
+      if (e.name === 'URIError') errCount++;
+    }
+  }
+  print('badSurrogates:', errCount);
+  // CHECK-NEXT: badSurrogates: 6
+
+  // decodeURI preserves all 11 reserved+hash characters and decodes unescaped ones.
+  print(decodeURI('%3B%2F%3F%3A%40%26%3D%2B%24%2C%23%41%2D'));
+  // CHECK-NEXT: %3B%2F%3F%3A%40%26%3D%2B%24%2C%23A-
+})();

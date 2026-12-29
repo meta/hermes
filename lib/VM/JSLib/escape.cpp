@@ -12,6 +12,7 @@
 #include "hermes/VM/SmallXString.h"
 #include "hermes/VM/StringView.h"
 
+#include "llvh/ADT/SmallString.h"
 #include "llvh/Support/ConvertUTF.h"
 
 namespace hermes {
@@ -28,14 +29,22 @@ static inline bool noEscape(char16_t c) {
       c == u'+' || c == u'-' || c == u'.' || c == '/';
 }
 
+/// Uppercase hexadecimal digits for percent-encoding.
+static constexpr char kHexDigits[] = "0123456789ABCDEF";
+
 /// \param x must be between 0 and 15 inclusive.
 /// \return the result of converting x to a hex character.
 static inline char16_t toHexChar(int x) {
   assert(0 <= x && x <= 15 && "toHexChar argument out of bounds");
-  if (0 <= x && x <= 9) {
-    return x + u'0';
-  }
-  return x - 10 + u'A';
+  return static_cast<char16_t>(kHexDigits[x]);
+}
+
+/// Append "%XX" (uppercase hex) for \p byte to \p out.
+static inline void appendPercentEncodedByte(
+    llvh::SmallVectorImpl<char> &out,
+    uint8_t byte) {
+  char buf[3] = {'%', kHexDigits[byte >> 4], kHexDigits[byte & 0xf]};
+  out.append(buf, buf + 3);
 }
 
 /// \return true if c is a valid hex char in the range [0-9a-fA-F].
@@ -143,104 +152,154 @@ CallResult<HermesValue> unescape(void *, Runtime &runtime) {
   return StringPrimitive::create(runtime, R);
 }
 
-/// Removes one character from the end of \p str.
-/// Used to remove the null terminator when UTF16Ref is constructed from
-/// literals.
-static inline UTF16Ref removeNullTerminator(const UTF16Ref str) {
-  return str.slice(0, str.size() - 1);
-}
+/// Bitmask flags for ECMA-262 19.2.6.1.1 URI character sets (ASCII 0..127).
+/// Bit 0 (kUriFlagUnescaped): uriUnescaped = A-Z, a-z, 0-9, -_.!~*'() (71).
+/// Bit 1 (kUriFlagReservedOrHash): uriReserved = ;/?:@&=+$, plus '#' (11).
+static constexpr uint8_t kUriFlagUnescaped = 1u << 0;
+static constexpr uint8_t kUriFlagReservedOrHash = 1u << 1;
+static constexpr uint8_t kUriMaskEncodeURI =
+    kUriFlagUnescaped | kUriFlagReservedOrHash;
+static constexpr uint8_t kUriMaskEncodeURIComponent = kUriFlagUnescaped;
+static constexpr uint8_t kUriMaskDecodeURIReserved = kUriFlagReservedOrHash;
+static constexpr uint8_t kUriMaskEmpty = 0;
 
-/// Function used in place of a set to indicate if \p c is in the unescaped set.
-using CharSetFn = bool (*)(char16_t c);
+/// Lookup table mapping each byte to its ECMA-262 URI character-set bitmask.
+/// Entries 128..255 are 0 so indexing by uint8_t is unconditionally in bounds.
+static constexpr uint8_t kUriCharFlags[256] = {
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, // 0x00..0x0F
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, // 0x10..0x1F
+    0, 1, 0, 2, 2, 0, 2, 1, 1, 1, 1, 2, 2, 1, 1, 2, // 0x20..0x2F
+    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 2, 0, 2, 0, 2, // 0x30..0x3F
+    2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, // 0x40..0x4F
+    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 1, // 0x50..0x5F
+    0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, // 0x60..0x6F
+    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 1, 0, // 0x70..0x7F
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, // 0x80..0x8F
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, // 0x90..0x9F
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, // 0xA0..0xAF
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, // 0xB0..0xBF
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, // 0xC0..0xCF
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, // 0xD0..0xDF
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, // 0xE0..0xEF
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, // 0xF0..0xFF
+};
 
-/// Is a member of uriUnescaped.
-static bool uriUnescaped(char16_t c) {
-  const UTF16Ref marks = removeNullTerminator(u"-_.!~*'()");
-  if (std::find(marks.begin(), marks.end(), c) != marks.end()) {
-    return true;
-  }
-  if (u'0' <= c && c <= u'9') {
-    return true;
-  }
-  // Convert to lowercase and see if it's alphabetic.
-  c |= 32;
-  return u'a' <= c && c <= u'z';
-}
-
-/// Is a member of uriReserved.
-static bool uriReserved(char16_t c) {
-  const UTF16Ref reserved = removeNullTerminator(u";/?:@&=+$,");
-  return std::find(reserved.begin(), reserved.end(), c) != reserved.end();
-}
-
-/// Is a member of uriUnescaped plus '#', or is a member of uriReserved.
-static bool unescapedURISet(char16_t c) {
-  return uriReserved(c) || uriUnescaped(c) || c == '#';
-}
-
-/// Is a member of uriReserved plus '#'.
-static bool reservedURISet(char16_t c) {
-  return uriReserved(c) || c == '#';
+/// \return true if \p c belongs to the URI character set selected by \p mask.
+static inline bool isUriChar(char16_t c, uint8_t mask) {
+  return c < 128 && (kUriCharFlags[c] & mask) != 0;
 }
 
 /// ES 5.1 15.1.3
 /// Encode abstract method, takes a string and URI encodes it.
-/// \param unescapedSet a function indicating which characters to not escape.
-static ExecutionStatus encode(
+/// \param unescapedMask bitmask of kUriFlag* indicating characters not to
+///   escape.
+static CallResult<HermesValue> encode(
     Runtime &runtime,
     Handle<StringPrimitive> strHandle,
-    CharSetFn unescapedSet,
-    MutableHandle<StringPrimitive> result) {
+    uint8_t unescapedMask) {
   auto str = StringPrimitive::createStringView(runtime, strHandle);
-  auto strLen = str.length();
-  SmallU16String<32> R{};
-  R.reserve(strLen);
-  for (auto itr = str.begin(), e = str.end(); itr != e;) {
-    // Use int32_t to allow for arithmetic past 16 bits.
-    uint32_t C = *itr;
-    if (unescapedSet(C)) {
-      R.push_back(C);
+  const size_t strLen = str.length();
+
+  if (LLVM_LIKELY(str.isASCII())) {
+    const char *ptr = str.castToCharPtr();
+    size_t i = 0;
+    while (i < strLen &&
+           (kUriCharFlags[static_cast<uint8_t>(ptr[i])] & unescapedMask) != 0) {
+      ++i;
+    }
+    if (i == strLen) {
+      return strHandle.getHermesValue();
+    }
+
+    // Every character emitted by encode() is strictly 7-bit ASCII.
+    llvh::SmallString<64> R;
+    R.reserve(strLen + 2);
+    R.append(ptr, ptr + i);
+    while (i < strLen) {
+      uint8_t c = static_cast<uint8_t>(ptr[i]);
+      assert(isASCII(c) && "ASCII StringPrimitive must contain 7-bit ASCII");
+      appendPercentEncodedByte(R, c);
+      ++i;
+      size_t runStart = i;
+      while (i < strLen &&
+             (kUriCharFlags[static_cast<uint8_t>(ptr[i])] & unescapedMask) !=
+                 0) {
+        ++i;
+      }
+      if (i > runStart) {
+        R.append(ptr + runStart, ptr + i);
+      }
+    }
+    if (LLVM_UNLIKELY(R.size() > StringPrimitive::MAX_STRING_LENGTH)) {
+      return runtime.raiseRangeError("String length exceeds limit");
+    }
+    return StringPrimitive::create(runtime, ASCIIRef(R.data(), R.size()));
+  }
+
+  const char16_t *ptr = str.castToChar16Ptr();
+  size_t i = 0;
+  while (i < strLen && isUriChar(ptr[i], unescapedMask)) {
+    ++i;
+  }
+  if (i == strLen) {
+    return strHandle.getHermesValue();
+  }
+
+  // Every character emitted by encode() is strictly 7-bit ASCII, even for
+  // UTF-16 inputs.
+  llvh::SmallString<64> R;
+  R.reserve(strLen + 2);
+  for (size_t j = 0; j < i; ++j) {
+    R.push_back(static_cast<char>(ptr[j]));
+  }
+  for (; i < strLen; ++i) {
+    uint32_t C = ptr[i];
+    if (isUriChar(static_cast<char16_t>(C), unescapedMask)) {
+      R.push_back(static_cast<char>(C));
     } else {
       if (C >= 0xdc00 && C <= 0xdfff) {
         return runtime.raiseURIError("Malformed encodeURI input");
       }
-      // Code point to convert to UTF8.
+      // Code point to convert to UTF-8.
       uint32_t V;
       if (C < 0xd800 || C > 0xdbff) {
         V = C;
       } else {
-        ++itr;
-        if (itr == e) {
+        ++i;
+        if (i == strLen) {
           return runtime.raiseURIError("Malformed encodeURI input");
         }
-        uint32_t kChar = *itr;
+        uint32_t kChar = ptr[i];
         if (kChar < 0xdc00 || kChar > 0xdfff) {
           return runtime.raiseURIError("Malformed encodeURI input");
         }
-        V = (C - 0xd800) * 0x400 + (kChar - 0xdc00) + 0x10000;
+        V = (((C - 0xd800) << 10) | (kChar - 0xdc00)) + 0x10000;
       }
-      char octets[UNI_MAX_UTF8_BYTES_PER_CODE_POINT];
-      char *targetStart = octets;
-      hermes::encodeUTF8(targetStart, V);
-      // Length of the octets array.
-      uint32_t L = targetStart - octets;
-      for (uint32_t j = 0; j < L; ++j) {
-        auto jOctet = octets[j];
-        R.push_back(u'%');
-        R.push_back(toHexChar((jOctet >> 4) & 0xf));
-        R.push_back(toHexChar(jOctet & 0xf));
+      if (V <= 0x7f) {
+        appendPercentEncodedByte(R, static_cast<uint8_t>(V));
+      } else if (V <= 0x7ff) {
+        appendPercentEncodedByte(R, static_cast<uint8_t>(0xc0 | (V >> 6)));
+        appendPercentEncodedByte(R, static_cast<uint8_t>(0x80 | (V & 0x3f)));
+      } else if (V <= 0xffff) {
+        appendPercentEncodedByte(R, static_cast<uint8_t>(0xe0 | (V >> 12)));
+        appendPercentEncodedByte(
+            R, static_cast<uint8_t>(0x80 | ((V >> 6) & 0x3f)));
+        appendPercentEncodedByte(R, static_cast<uint8_t>(0x80 | (V & 0x3f)));
+      } else {
+        appendPercentEncodedByte(R, static_cast<uint8_t>(0xf0 | (V >> 18)));
+        appendPercentEncodedByte(
+            R, static_cast<uint8_t>(0x80 | ((V >> 12) & 0x3f)));
+        appendPercentEncodedByte(
+            R, static_cast<uint8_t>(0x80 | ((V >> 6) & 0x3f)));
+        appendPercentEncodedByte(R, static_cast<uint8_t>(0x80 | (V & 0x3f)));
       }
     }
-    ++itr;
   }
 
-  auto finalStr = StringPrimitive::create(runtime, R);
-  if (LLVM_UNLIKELY(finalStr == ExecutionStatus::EXCEPTION)) {
-    return ExecutionStatus::EXCEPTION;
+  if (LLVM_UNLIKELY(R.size() > StringPrimitive::MAX_STRING_LENGTH)) {
+    return runtime.raiseRangeError("String length exceeds limit");
   }
-
-  result.castAndSetHermesValue<StringPrimitive>(*finalStr);
-  return ExecutionStatus::RETURNED;
+  return StringPrimitive::create(runtime, ASCIIRef(R.data(), R.size()));
 }
 
 CallResult<HermesValue> encodeURI(void *, Runtime &runtime) {
@@ -252,19 +311,11 @@ CallResult<HermesValue> encodeURI(void *, Runtime &runtime) {
 
   struct : public Locals {
     PinnedValue<StringPrimitive> strHandle;
-    PinnedValue<StringPrimitive> resultHandle;
   } lv;
   LocalsRAII lraii(runtime, &lv);
 
   lv.strHandle.castAndSetHermesValue<StringPrimitive>(strRes->getHermesValue());
-  if (encode(
-          runtime,
-          lv.strHandle,
-          unescapedURISet,
-          MutableHandle<StringPrimitive>{lv.resultHandle}) ==
-      ExecutionStatus::EXCEPTION)
-    return ExecutionStatus::EXCEPTION;
-  return lv.resultHandle.getHermesValue();
+  return encode(runtime, lv.strHandle, kUriMaskEncodeURI);
 }
 
 CallResult<HermesValue> encodeURIComponent(void *, Runtime &runtime) {
@@ -276,28 +327,21 @@ CallResult<HermesValue> encodeURIComponent(void *, Runtime &runtime) {
 
   struct : public Locals {
     PinnedValue<StringPrimitive> strHandle;
-    PinnedValue<StringPrimitive> resultHandle;
   } lv;
   LocalsRAII lraii(runtime, &lv);
 
   lv.strHandle.castAndSetHermesValue<StringPrimitive>(strRes->getHermesValue());
-  if (encode(
-          runtime,
-          lv.strHandle,
-          uriUnescaped,
-          MutableHandle<StringPrimitive>{lv.resultHandle}) ==
-      ExecutionStatus::EXCEPTION)
-    return ExecutionStatus::EXCEPTION;
-  return lv.resultHandle.getHermesValue();
+  return encode(runtime, lv.strHandle, kUriMaskEncodeURIComponent);
 }
 
 /// ES 5.1 15.1.3
 /// Decode abstract method, takes a string and URI decodes it.
-/// \param reservedSet a function indicating which characters to not escape.
+/// \param reservedMask bitmask of kUriFlag* indicating characters not to
+///   unescape.
 static ExecutionStatus decode(
     Runtime &runtime,
     Handle<StringPrimitive> strHandle,
-    CharSetFn reservedSet,
+    uint8_t reservedMask,
     MutableHandle<StringPrimitive> result) {
   auto str = StringPrimitive::createStringView(runtime, strHandle);
   auto strLen = str.length();
@@ -318,7 +362,7 @@ static ExecutionStatus decode(
       if ((B & 0x80) == 0) {
         // Most significant bit of B is 0.
         C = B;
-        if (!reservedSet(C)) {
+        if (!isUriChar(C, reservedMask)) {
           R.push_back(C);
         } else {
           R.insert(R.end(), start, itr + 1);
@@ -372,7 +416,7 @@ static ExecutionStatus decode(
         if (V < 0x10000) {
           // Safe to cast.
           C = static_cast<char16_t>(V);
-          if (!reservedSet(C)) {
+          if (!isUriChar(C, reservedMask)) {
             R.push_back(C);
           } else {
             R.insert(R.end(), start, itr + 1);
@@ -417,7 +461,7 @@ CallResult<HermesValue> decodeURI(void *, Runtime &runtime) {
   if (decode(
           runtime,
           lv.strHandle,
-          reservedURISet,
+          kUriMaskDecodeURIReserved,
           MutableHandle<StringPrimitive>{lv.resultHandle}) ==
       ExecutionStatus::EXCEPTION)
     return ExecutionStatus::EXCEPTION;
@@ -438,11 +482,10 @@ CallResult<HermesValue> decodeURIComponent(void *, Runtime &runtime) {
   LocalsRAII lraii(runtime, &lv);
 
   lv.strHandle.castAndSetHermesValue<StringPrimitive>(strRes->getHermesValue());
-  auto emptySet = [](char16_t) { return false; };
   if (decode(
           runtime,
           lv.strHandle,
-          emptySet,
+          kUriMaskEmpty,
           MutableHandle<StringPrimitive>{lv.resultHandle}) ==
       ExecutionStatus::EXCEPTION)
     return ExecutionStatus::EXCEPTION;
