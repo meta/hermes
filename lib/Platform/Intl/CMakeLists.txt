@@ -27,11 +27,10 @@ if(HERMES_ENABLE_INTL)
         hermesBCP47Parser
         hermesPublic
     )
-    target_compile_options(hermesPlatformIntl_obj PRIVATE -frtti -fexceptions)
   else()
     # The ICU-backed implementation was deleted along with the ICU dependency.
-    # Apple and Android have native Intl backends; nothing else does.
+    # Apple, Android and HarmonyOS have native Intl backends; nothing else does.
     message(FATAL_ERROR
-      "HERMES_ENABLE_INTL is only supported on Apple and Android platforms.")
+      "HERMES_ENABLE_INTL is only supported on Apple, Android and HarmonyOS platforms.")
   endif()
 endif()

@@ -17,7 +17,6 @@
 #include <unicode/utypes.h>
 
 #include <cstring>
-#include <time.h>
 
 namespace hermes {
 namespace platform_unicode {
@@ -109,25 +108,6 @@ void convertToCase(
     llvh::SmallVectorImpl<char16_t> &buf,
     CaseConversion targetCase,
     bool useCurrentLocale) {
-  if (!useCurrentLocale) {
-    // Mixed ASCII + non-ASCII string. Pre-convert ASCII characters before
-    // calling ICU, to work around HarmonyOS system ICU u_strToLower skipping
-    // ASCII characters after CJK in mixed strings.
-    if (targetCase == CaseConversion::ToUpper) {
-      for (auto &c : buf) {
-        if ('a' <= c && c <= 'z') {
-          c &= ~char16_t(0x20);
-        }
-      }
-    } else {
-      for (auto &c : buf) {
-        if ('A' <= c && c <= 'Z') {
-          c |= char16_t(0x20);
-        }
-      }
-    }
-  }
-
   const UChar *src = (const UChar *)buf.data();
   auto srcLen = buf.size();
 

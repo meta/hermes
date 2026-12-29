@@ -19,12 +19,9 @@
 
 #include <algorithm>
 #include <cstdlib>
-#include <cstring>
 #include <memory>
 #include <string>
 #include <vector>
-
-using namespace ::hermes;
 
 namespace hermes {
 namespace platform_intl {
@@ -152,26 +149,26 @@ vm::CallResult<std::u16string> toLocaleLowerCase(
     const std::u16string& str) {
   std::u16string locale = locales.empty() ? getDefaultLocale() : locales[0];
   std::string icuLocale = bcp47ToICULocale(locale);
-  
+
   int32_t srcLen = static_cast<int32_t>(str.size());
   int32_t destLen = srcLen * 2;
   std::vector<UChar> dest(destLen);
-  
+
   UErrorCode status = U_ZERO_ERROR;
   int32_t resultLen = u_strToLower(
       dest.data(), destLen, toUChar(str), srcLen, icuLocale.c_str(), &status);
-  
+
   if (status == U_BUFFER_OVERFLOW_ERROR) {
     dest.resize(resultLen);
     status = U_ZERO_ERROR;
     resultLen = u_strToLower(
         dest.data(), resultLen, toUChar(str), srcLen, icuLocale.c_str(), &status);
   }
-  
+
   if (U_FAILURE(status)) {
     return runtime.raiseRangeError("toLocaleLowerCase failed");
   }
-  
+
   return fromUChar(dest.data(), resultLen);
 }
 
@@ -182,26 +179,26 @@ vm::CallResult<std::u16string> toLocaleUpperCase(
     const std::u16string& str) {
   std::u16string locale = locales.empty() ? getDefaultLocale() : locales[0];
   std::string icuLocale = bcp47ToICULocale(locale);
-  
+
   int32_t srcLen = static_cast<int32_t>(str.size());
   int32_t destLen = srcLen * 2;
   std::vector<UChar> dest(destLen);
-  
+
   UErrorCode status = U_ZERO_ERROR;
   int32_t resultLen = u_strToUpper(
       dest.data(), destLen, toUChar(str), srcLen, icuLocale.c_str(), &status);
-  
+
   if (status == U_BUFFER_OVERFLOW_ERROR) {
     dest.resize(resultLen);
     status = U_ZERO_ERROR;
     resultLen = u_strToUpper(
         dest.data(), resultLen, toUChar(str), srcLen, icuLocale.c_str(), &status);
   }
-  
+
   if (U_FAILURE(status)) {
     return runtime.raiseRangeError("toLocaleUpperCase failed");
   }
-  
+
   return fromUChar(dest.data(), resultLen);
 }
 
@@ -235,16 +232,16 @@ vm::CallResult<std::vector<std::u16string>> Collator::supportedLocalesOf(
   if (canonicalLocales == vm::ExecutionStatus::EXCEPTION) {
     return vm::ExecutionStatus::EXCEPTION;
   }
-  
+
   const auto& available = getAvailableLocales();
   std::vector<std::u16string> supported;
-  
+
   for (const auto& locale : *canonicalLocales) {
     if (std::find(available.begin(), available.end(), locale) != available.end()) {
       supported.push_back(locale);
     }
   }
-  
+
   return supported;
 }
 
@@ -252,39 +249,39 @@ vm::CallResult<std::unique_ptr<Collator>> Collator::create(
     vm::Runtime& runtime,
     const std::vector<std::u16string>& locales,
     const Options& options) noexcept {
-  
+
   auto canonicalLocales = canonicalizeLocaleList(runtime, locales);
   if (canonicalLocales == vm::ExecutionStatus::EXCEPTION) {
     return vm::ExecutionStatus::EXCEPTION;
   }
-  
+
   auto instance = std::make_unique<CollatorHarmony>();
   instance->locale = resolveLocale(*canonicalLocales);
   std::string icuLocale = bcp47ToICULocale(instance->locale);
-  
+
   UErrorCode status = U_ZERO_ERROR;
   instance->collator = ucol_open(icuLocale.c_str(), &status);
-  
+
   if (U_FAILURE(status)) {
     return runtime.raiseRangeError("Failed to create collator");
   }
-  
+
   // Parse options
   auto usageIt = options.find(u"usage");
   if (usageIt != options.end() && usageIt->second.isString()) {
     instance->usage = usageIt->second.getString();
   }
-  
+
   auto sensitivityIt = options.find(u"sensitivity");
   if (sensitivityIt != options.end() && sensitivityIt->second.isString()) {
     instance->sensitivity = sensitivityIt->second.getString();
   }
-  
+
   auto numericIt = options.find(u"numeric");
   if (numericIt != options.end() && numericIt->second.isBool()) {
     instance->numeric = numericIt->second.getBool();
   }
-  
+
   auto caseFirstIt = options.find(u"caseFirst");
   if (caseFirstIt != options.end() && caseFirstIt->second.isString()) {
     instance->caseFirst = caseFirstIt->second.getString();
@@ -297,11 +294,11 @@ vm::CallResult<std::unique_ptr<Collator>> Collator::create(
 
   // Configure collator
   status = U_ZERO_ERROR;
-  
+
   if (instance->numeric) {
     ucol_setAttribute(instance->collator, UCOL_NUMERIC_COLLATION, UCOL_ON, &status);
   }
-  
+
   if (instance->sensitivity == u"base") {
     ucol_setAttribute(instance->collator, UCOL_STRENGTH, UCOL_PRIMARY, &status);
   } else if (instance->sensitivity == u"accent") {
@@ -312,7 +309,7 @@ vm::CallResult<std::unique_ptr<Collator>> Collator::create(
   } else { // variant
     ucol_setAttribute(instance->collator, UCOL_STRENGTH, UCOL_TERTIARY, &status);
   }
-  
+
   if (instance->caseFirst == u"upper") {
     ucol_setAttribute(instance->collator, UCOL_CASE_FIRST, UCOL_UPPER_FIRST, &status);
   } else if (instance->caseFirst == u"lower") {
@@ -322,13 +319,13 @@ vm::CallResult<std::unique_ptr<Collator>> Collator::create(
   if (instance->ignorePunctuation) {
     ucol_setAttribute(instance->collator, UCOL_ALTERNATE_HANDLING, UCOL_SHIFTED, &status);
   }
-  
+
   if (U_FAILURE(status)) {
     ucol_close(instance->collator);
     instance->collator = nullptr;
     return runtime.raiseRangeError("Failed to configure collator");
   }
-  
+
   return instance;
 }
 
@@ -351,12 +348,12 @@ double Collator::compare(
   if (!self->collator) {
     return static_cast<double>(x.compare(y));
   }
-  
+
   UCollationResult result = ucol_strcoll(
       self->collator,
       toUChar(x), static_cast<int32_t>(x.size()),
       toUChar(y), static_cast<int32_t>(y.size()));
-  
+
   return static_cast<double>(result);
 }
 
@@ -549,16 +546,16 @@ vm::CallResult<std::vector<std::u16string>> DateTimeFormat::supportedLocalesOf(
   if (canonicalLocales == vm::ExecutionStatus::EXCEPTION) {
     return vm::ExecutionStatus::EXCEPTION;
   }
-  
+
   const auto& available = getAvailableLocales();
   std::vector<std::u16string> supported;
-  
+
   for (const auto& locale : *canonicalLocales) {
     if (std::find(available.begin(), available.end(), locale) != available.end()) {
       supported.push_back(locale);
     }
   }
-  
+
   return supported;
 }
 
@@ -566,19 +563,19 @@ vm::CallResult<std::unique_ptr<DateTimeFormat>> DateTimeFormat::create(
     vm::Runtime& runtime,
     const std::vector<std::u16string>& locales,
     const Options& options) noexcept {
-  
+
   auto canonicalLocales = canonicalizeLocaleList(runtime, locales);
   if (canonicalLocales == vm::ExecutionStatus::EXCEPTION) {
     return vm::ExecutionStatus::EXCEPTION;
   }
-  
+
   auto instance = std::make_unique<DateTimeFormatHarmony>();
   instance->locale = resolveLocale(*canonicalLocales);
   std::string icuLocale = bcp47ToICULocale(instance->locale);
-  
+
   // Parse options and build pattern
   std::u16string pattern;
-  
+
   // Helper function to get option value
   auto getOption = [&options](const std::u16string& key) -> std::u16string {
     auto it = options.find(key);
@@ -587,7 +584,7 @@ vm::CallResult<std::unique_ptr<DateTimeFormat>> DateTimeFormat::create(
     }
     return u"";
   };
-  
+
   auto year = getOption(u"year");
   auto month = getOption(u"month");
   auto day = getOption(u"day");
@@ -759,24 +756,24 @@ std::u16string DateTimeFormat::format(double jsTimeValue) noexcept {
   if (!self->formatter) {
     return u"";
   }
-  
+
   UErrorCode status = U_ZERO_ERROR;
   int32_t resultLen = 64;
   std::vector<UChar> result(resultLen);
-  
+
   UDate udate = static_cast<UDate>(jsTimeValue);
   int32_t len = udat_format(self->formatter, udate, result.data(), resultLen, nullptr, &status);
-  
+
   if (status == U_BUFFER_OVERFLOW_ERROR) {
     result.resize(len);
     status = U_ZERO_ERROR;
     len = udat_format(self->formatter, udate, result.data(), len, nullptr, &status);
   }
-  
+
   if (U_FAILURE(status)) {
     return u"";
   }
-  
+
   return fromUChar(result.data(), len);
 }
 
@@ -929,16 +926,16 @@ vm::CallResult<std::vector<std::u16string>> NumberFormat::supportedLocalesOf(
   if (canonicalLocales == vm::ExecutionStatus::EXCEPTION) {
     return vm::ExecutionStatus::EXCEPTION;
   }
-  
+
   const auto& available = getAvailableLocales();
   std::vector<std::u16string> supported;
-  
+
   for (const auto& locale : *canonicalLocales) {
     if (std::find(available.begin(), available.end(), locale) != available.end()) {
       supported.push_back(locale);
     }
   }
-  
+
   return supported;
 }
 
@@ -946,16 +943,16 @@ vm::CallResult<std::unique_ptr<NumberFormat>> NumberFormat::create(
     vm::Runtime& runtime,
     const std::vector<std::u16string>& locales,
     const Options& options) noexcept {
-  
+
   auto canonicalLocales = canonicalizeLocaleList(runtime, locales);
   if (canonicalLocales == vm::ExecutionStatus::EXCEPTION) {
     return vm::ExecutionStatus::EXCEPTION;
   }
-  
+
   auto instance = std::make_unique<NumberFormatHarmony>();
   instance->locale = resolveLocale(*canonicalLocales);
   std::string icuLocale = bcp47ToICULocale(instance->locale);
-  
+
   // Parse style option
   auto styleIt = options.find(u"style");
   if (styleIt != options.end() && styleIt->second.isString()) {
@@ -1068,7 +1065,7 @@ vm::CallResult<std::unique_ptr<NumberFormat>> NumberFormat::create(
     unum_setTextAttribute(instance->formatter, UNUM_CURRENCY_CODE, curUChar,
                          static_cast<int32_t>(instance->currency.size()), &status);
   }
-  
+
   return instance;
 }
 
@@ -1099,23 +1096,23 @@ std::u16string NumberFormat::format(double number) noexcept {
   if (!self->formatter) {
     return u"";
   }
-  
+
   UErrorCode status = U_ZERO_ERROR;
   int32_t resultLen = 64;
   std::vector<UChar> result(resultLen);
-  
+
   int32_t len = unum_formatDouble(self->formatter, number, result.data(), resultLen, nullptr, &status);
-  
+
   if (status == U_BUFFER_OVERFLOW_ERROR) {
     result.resize(len);
     status = U_ZERO_ERROR;
     len = unum_formatDouble(self->formatter, number, result.data(), len, nullptr, &status);
   }
-  
+
   if (U_FAILURE(status)) {
     return u"";
   }
-  
+
   return fromUChar(result.data(), len);
 }
 
