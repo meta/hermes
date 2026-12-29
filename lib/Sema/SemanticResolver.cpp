@@ -1777,10 +1777,12 @@ void SemanticResolver::visitFunctionLike(
       curFunctionInfo()->customDirectives};
 
   bool isArrow = llvh::isa<ArrowFunctionExpressionNode>(node);
-  // Arrow functions should inherit their current super binding. All other
-  // functions can only reference super properties if it was defined as a
-  // method.
-  bool newCanRefSuper = isArrow ? canReferenceSuper_ : node->isMethodDefinition;
+  // Arrow functions should inherit their current super binding, and so do the
+  // functions with the body of an async generator. All other functions can only
+  // reference super properties if it was defined as a method.
+  bool newCanRefSuper = isArrow || node->inheritsSuper
+      ? canReferenceSuper_
+      : node->isMethodDefinition;
   llvh::SaveAndRestore<bool> oldCanRefSuper{canReferenceSuper_, newCanRefSuper};
   // Arrow functions should inherit forbidArgumentsAsIdentifier_, all other
   // functions should reset it to false.
@@ -1788,6 +1790,13 @@ void SemanticResolver::visitFunctionLike(
       forbidArgumentsAsIdentifier_,
       isArrow ? forbidArgumentsAsIdentifier_ : false};
   visitFunctionLikeInFunctionContext(node, id, body, params);
+
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
+  // The function around this one must provide `super`, if it can be used here.
+  sema::FunctionInfo *info = curFunctionInfo();
+  if (node->inheritsSuper && (info->usesSuper || info->containsArrowFunctions))
+    info->parentFunction->usesSuper = true;
+#endif
 }
 
 void SemanticResolver::visitFunctionLikeInFunctionContext(

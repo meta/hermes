@@ -81,7 +81,7 @@ class AsyncGenerator : public TransformationsBase {
       auto *refFunc = transformAsyncGeneratorFunction(
           funcExpr, funcExpr->_params, funcExpr->_body);
 
-      *ppNode = createTransformedNode<ESTree::FunctionExpressionNode>(
+      auto *wrapper = createTransformedNode<ESTree::FunctionExpressionNode>(
           funcExpr,
           funcExpr->_id,
           std::move(funcExpr->_params),
@@ -91,6 +91,8 @@ class AsyncGenerator : public TransformationsBase {
           nullptr,
           false,
           false);
+      wrapper->isMethodDefinition = funcExpr->isMethodDefinition;
+      *ppNode = wrapper;
     } else {
       recurseFunctionBody(funcExpr->_body, false);
     }
@@ -210,6 +212,8 @@ class AsyncGenerator : public TransformationsBase {
         nullptr, // predicate
         true, // generator
         false); // async
+    // The async generator can be a method.
+    refFunc->inheritsSuper = true;
 
     auto *wrappedRef = isBodyEmpty(body)
         ? refFunc

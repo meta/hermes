@@ -294,7 +294,12 @@ MaybeRawValue ESTreeIRGen::_genExpressionImpl(
 
   // Handle function expressions.
   if (auto *FE = llvh::dyn_cast<ESTree::FunctionExpressionNode>(expr)) {
-    return genFunctionExpression(FE, nameHint);
+    return genFunctionExpression(
+        FE,
+        nameHint,
+        /* superClassNode */ nullptr,
+        Function::DefinitionKind::ES5Function,
+        FE->inheritsSuper ? curFunction()->capturedState.homeObject : nullptr);
   }
 
   if (auto *AF = llvh::dyn_cast<ESTree::ArrowFunctionExpressionNode>(expr)) {

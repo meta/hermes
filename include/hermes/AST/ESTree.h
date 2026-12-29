@@ -296,6 +296,11 @@ class FunctionLikeDecoration : public ScopeDecorationBase {
   /// This is used for lazy reparsing of the function.
   bool isMethodDefinition{false};
 
+  /// Whether `super` in this function is that of the function around it, as in
+  /// an arrow function. It is set for the generator function that has the body
+  /// of an async generator, see AsyncGenerator.cpp.
+  bool inheritsSuper{false};
+
   /// Decorations attached to this function via Hermes.decorate(...) calls
   /// in typed mode. Each entry is a DecoratorNode wrapping the decoration
   /// expression (e.g. Hermes.builtin).
