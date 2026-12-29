@@ -16,6 +16,9 @@
 #include "hermes/Optimizer/PassManager/Pass.h"
 #include "hermes/Optimizer/PassManager/PassManager.h"
 
+#include "llvh/ADT/DenseMap.h"
+#include "llvh/ADT/DenseSet.h"
+
 namespace hermes {
 
 /// Eliminates redundant moves by updating the written registers.
@@ -38,6 +41,23 @@ class MovElimination : public FunctionPass {
 
     IRBuilder::InstructionDestroyer destroyer;
 
+    // The innermost try enclosing every basic block. Empty if there is no try.
+    llvh::DenseMap<BasicBlock *, TryStartInst *> enclosingTrys;
+    // Registers of stack variables. If the function has a try, a catch handler
+    // may read them. Empty if there is no try.
+    llvh::DenseSet<Register> stackVarRegs;
+    if (RA_.hasTry()) {
+      if (auto trysOpt = findEnclosingTrysPerBlock(F)) {
+        enclosingTrys = std::move(*trysOpt);
+        for (BasicBlock &BB : *F) {
+          for (Instruction &I : BB) {
+            if (llvh::isa<AllocStackInst>(&I) && RA_.isAllocated(&I))
+              stackVarRegs.insert(RA_.getRegister(&I));
+          }
+        }
+      }
+    }
+
     // For each basic block, do a forward scan and remember when each variable
     // was last assigned. Use this information to remove MOVs.
     auto PO = postOrderAnalysis(F);
@@ -46,6 +66,10 @@ class MovElimination : public FunctionPass {
       unsigned index = 0;
       lastAssignment.clear();
       lastUse.clear();
+      // Whether an exception in this block is caught in this function.
+      const bool inTry = enclosingTrys.lookup(BB) != nullptr;
+      // The index of the last instruction that may throw.
+      unsigned lastThrow = 0;
       for (auto &it : *BB) {
         // Skip basic blocks with unallocated instructions. That would be
         // unreachable blocks, not register allocated. Even though this
@@ -84,8 +108,12 @@ class MovElimination : public FunctionPass {
             // src..dest so we can't remove the MOV. Only if the dest was live
             // before the src can we remove it. Additionally, dest must not have
             // uses in the range (src..dest).
+            // If an instruction in that range throws, the catch handler must
+            // still see the old value of a stack variable.
+            const bool visibleToHandler =
+                inTry && lastThrow > srcIdx && stackVarRegs.count(dest);
             if (destIdx < srcIdx && !llvh::isa<PhiInst>(IOp) &&
-                destUseIdx <= srcIdx) {
+                destUseIdx <= srcIdx && !visibleToHandler) {
               RA_.updateRegister(op, dest);
               destroyer.add(mov);
               mov->replaceAllUsesWith(op);
@@ -98,6 +126,8 @@ class MovElimination : public FunctionPass {
         // Save the current instruction and report the last index where the
         // register was modified.
         lastAssignment[dest] = index;
+        if (inTry && it.getSideEffect().getThrow())
+          lastThrow = index;
 
         // Save the last use point of every register, but skip mov-s which we
         // just eliminated.

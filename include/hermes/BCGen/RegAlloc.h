@@ -489,6 +489,11 @@ class RegisterAllocator {
   /// Marks the value \p as being allocated to \p R.
   void updateRegister(Value *I, Register R);
 
+  /// \return whether the function has a try, also in an unreachable block.
+  bool hasTry() const {
+    return hasTry_;
+  }
+
   /// \return true if the value \p V has been allocated.
   bool isAllocated(Value *I);
 
