@@ -80,7 +80,7 @@ function fibonacci(num) {
 // CHECK-NEXT:    bc 0: line 10 col 1
 // CHECK-NEXT:    bc 14: line 10 col 1
 // CHECK-NEXT:  0x000b  function idx 1, starts at line 10 col 1
-// CHECK-NEXT:    bc 6: line 11 col 3
+// CHECK-NEXT:    bc 6: line 11 col 7
 // CHECK-NEXT:    bc 12: line 13 col 10
 // CHECK-NEXT:    bc 17: line 13 col 20
 // CHECK-NEXT:    bc 23: line 13 col 19

@@ -144,5 +144,5 @@ print(a.join(','));
 // CHECK-NEXT:    bc 43: line 21 col 40
 // CHECK-NEXT:    bc 47: line 21 col 21
 // CHECK-NEXT:    bc 51: line 21 col 19
-// CHECK-NEXT:    bc 62: line 20 col 3
+// CHECK-NEXT:    bc 62: line 20 col 19
 // CHECK-NEXT:  0x0046  end of debug source table

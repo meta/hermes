@@ -474,7 +474,10 @@ bool LowerCondBranch::runOnFunction(Function *F) {
         continue;
 
       builder.setInsertionPoint(cbInst);
-      builder.setLocation(cbInst->getLocation());
+      // An error has to have the location of the comparison.
+      builder.setLocation(
+          binopInst->getSideEffect().getThrow() ? binopInst->getLocation()
+                                                : cbInst->getLocation());
       auto *cmpBranch = builder.createHBCCompareBranchInst(
           LHS,
           RHS,

@@ -144,5 +144,5 @@ print(product(6), product(1), sumTo(5), sumTo(0));
 // CHECK-NEXT:    bc 17: line 19 col 10
 // CHECK-NEXT:  0x003e  function idx 2, starts at line 23 col 1
 // CHECK-NEXT:    bc 5: line 25 col 19
-// CHECK-NEXT:    bc 25: line 25 col 3
+// CHECK-NEXT:    bc 25: line 25 col 19
 // CHECK-NEXT:  0x0049  end of debug source table
