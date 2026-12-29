@@ -903,6 +903,16 @@ class FlowChecker : public ESTree::RecursionDepthTracker<FlowChecker> {
   ///   as an arm if it is a union, or null.
   static Type *findIntegerType(Type *type);
 
+  /// \return whether the numbers in \p type are only those of \p integer, the
+  ///   integer type that findIntegerType() finds in it. Else it is a union in
+  ///   which IRGen keeps JavaScript numbers, like `i32 | c_ptr`.
+  static bool onlyHasNumbersOf(Type *type, Type *integer);
+
+  /// \return \p type without an integer type: null if it is one, and else the
+  ///   union of the other arms if it is a union. The arms are the same objects,
+  ///   so matchConstraintToType() can fill in the placeholders among them.
+  Type *removeIntegerTypes(Type *type);
+
   /// Try to narrow the type of the node into the target type, provided that the
   /// \p targetType is a non-optional arm of the optional \p exprType.
   /// Used for AssignmentExpression or CallExpression arguments, e.g.
@@ -912,7 +922,8 @@ class FlowChecker : public ESTree::RecursionDepthTracker<FlowChecker> {
   /// and cf is the CanFlowResult for exprType into resType. If
   /// exprType has been narrowed to resType, then cf.needCheckedCast is true,
   /// and the caller needs to insert the implicit checked cast.
-  /// resType may be targetType if the checked cast should cast to targetType.
+  /// resType may be targetType if the checked cast should cast to targetType,
+  /// or the integer type in it if exprType is a number literal.
   std::pair<Type *, CanFlowResult> tryNarrowType(
       Type *exprType,
       Type *targetType);
@@ -1037,6 +1048,10 @@ class FlowChecker : public ESTree::RecursionDepthTracker<FlowChecker> {
   ///   method's parameter types (e.g. to make class type params visible for
   ///   TypedLib methods). Restored before visiting call arguments so
   ///   user-defined types remain visible in callbacks.
+  /// \param overloadArgTypes the types of the arguments of a call of an
+  ///   overloaded method, which were already visited without an expected type.
+  ///   No integer type is expected for them, so that the inference for one
+  ///   overload does not change the type of a bit operation for the others.
   /// \return true if all placeholders were resolved.
   bool inferPlaceholdersFromCallArgs(
       ESTree::TypeParameterDeclarationNode *typeParams,
@@ -1047,7 +1062,8 @@ class FlowChecker : public ESTree::RecursionDepthTracker<FlowChecker> {
       ESTree::Node *callNode,
       Type *receiverType = nullptr,
       TypeBindingTableScopePtrTy paramParsingScope =
-          TypeBindingTableScopePtrTy{});
+          TypeBindingTableScopePtrTy{},
+      llvh::ArrayRef<Type *> overloadArgTypes = {});
 
   /// Specialize Array<T> with the given element type.
   /// \return the specialized ClassType (instance type), or nullptr on error.
@@ -1254,13 +1270,15 @@ class FlowChecker : public ESTree::RecursionDepthTracker<FlowChecker> {
   /// \param node the call expression.
   /// \param callee the member expression for the method call.
   /// \param method the MethodDefinitionNode for the generic method.
+  /// \param overloadArgTypes as for inferPlaceholdersFromCallArgs().
   /// \return (didVisitArgs, typeArgs) where didVisitArgs is true when the
   /// arguments were visited. If inference was possible, typeArgs is non-empty.
   std::pair<bool, llvh::SmallVector<Type *, 2>>
   inferTypeArgumentsForGenericMethodCall(
       ESTree::CallExpressionNode *node,
       ESTree::MemberExpressionNode *callee,
-      ESTree::MethodDefinitionNode *method);
+      ESTree::MethodDefinitionNode *method,
+      llvh::ArrayRef<Type *> overloadArgTypes = {});
 
   /// Result of specializing a generic method.
   struct GenericMethodSpecializationResult {

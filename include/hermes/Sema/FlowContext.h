@@ -557,6 +557,19 @@ class NumberLiteralType : public TypeInfo {
   }
 };
 
+/// \return whether \p type is a number literal or a union of number literals,
+///   like the type of `c ? 1 : 0`, and \p pred is true for each value.
+template <typename Pred>
+bool isNumberLiteralWhere(Type *type, Pred pred) {
+  auto isLiteralWhere = [&pred](Type *t) {
+    auto *literal = llvh::dyn_cast<NumberLiteralType>(t->info);
+    return literal && pred(literal->getValue());
+  };
+  if (auto *unionType = llvh::dyn_cast<UnionType>(type->info))
+    return llvh::all_of(unionType->getTypes(), isLiteralWhere);
+  return isLiteralWhere(type);
+}
+
 /// The type of a single boolean literal, i.e. the type true or the type false.
 /// Carries the literal value. A BooleanLiteralType flows into Boolean, and into
 /// another BooleanLiteralType only when the value is identical.

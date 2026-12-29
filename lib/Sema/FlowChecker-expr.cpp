@@ -34,6 +34,8 @@
 
 #include "hermes/Support/Conversions.h"
 
+#include <limits>
+
 #if HERMES_PARSE_FLOW
 #define DEBUG_TYPE "FlowChecker"
 
@@ -971,6 +973,7 @@ class FlowChecker::ExprVisitor {
   bool checkNumberIndex(ESTree::Node *&index) {
     Type *indexType = outer_.getNodeTypeOrAny(index);
     if (llvh::isa<NumberType>(indexType->info) ||
+        isIntegerKind(indexType->info->getKind()) ||
         llvh::isa<NumberLiteralType>(indexType->info) ||
         llvh::isa<AnyType>(indexType->info))
       return true;
@@ -1086,6 +1089,30 @@ class FlowChecker::ExprVisitor {
         outer_.flowContext_.maybeCreateUnion(fieldTypes));
   }
 
+  /// The expected type of an expression in a place that expects \p type, but
+  /// does not pass it down in general. An integer type is still passed, because
+  /// it decides the type of a bit operation.
+  /// \param type the type that the place expects, or null.
+  /// \return \p type if it has an integer type in it, and else null.
+  static Type *integerConstraint(Type *type) {
+    return type && FlowChecker::findIntegerType(type) ? type : nullptr;
+  }
+
+  /// Visit the key of the computed member expression \p node, whose object was
+  /// already visited. The key type of an indexer is its expected type.
+  void visitComputedKey(ESTree::MemberExpressionNode *node) {
+    Type *objType = outer_.getNodeTypeOrAny(node->_object);
+    // The access narrows a nullable object.
+    if (Type *narrowed = FlowChecker::getNonOptionalSingleType(objType))
+      objType = narrowed;
+    Type *keyType = nullptr;
+    if (auto *exactObjType = llvh::dyn_cast<ExactObjectType>(objType->info)) {
+      if (const auto &indexer = exactObjType->getIndexer())
+        keyType = indexer->keyType;
+    }
+    visitESTreeNode(*this, node->_property, node, integerConstraint(keyType));
+  }
+
   void visit(
       ESTree::MemberExpressionNode *node,
       ESTree::Node *parent,
@@ -1095,7 +1122,7 @@ class FlowChecker::ExprVisitor {
     // read. The write path goes through visitAssignmentTarget.
     visitESTreeNode(*this, node->_object, node, nullptr);
     if (node->_computed)
-      visitESTreeNode(*this, node->_property, node, nullptr);
+      visitComputedKey(node);
     resolveMemberExpressionType(node, parent, /*isWrite*/ false);
   }
 
@@ -1113,7 +1140,7 @@ class FlowChecker::ExprVisitor {
     if (auto *mem = llvh::dyn_cast<ESTree::MemberExpressionNode>(target)) {
       visitESTreeNode(*this, mem->_object, mem, nullptr);
       if (mem->_computed)
-        visitESTreeNode(*this, mem->_property, mem, nullptr);
+        visitComputedKey(mem);
       resolveMemberExpressionType(mem, parent, /*isWrite*/ true);
       return;
     }
@@ -1247,9 +1274,10 @@ class FlowChecker::ExprVisitor {
       resType = visitMemberString(node);
     } else if (
         (llvh::isa<NumberType>(objType->info) ||
+         isIntegerKind(objType->info->getKind()) ||
          llvh::isa<NumberLiteralType>(objType->info)) &&
         !node->_computed) {
-      // A number literal type supports all the operations of Number.
+      // Integer and number literal types support all the operations of Number.
       resType = visitMemberNumber(node);
     } else if (auto *unionType = llvh::dyn_cast<UnionType>(objType->info)) {
       resType = visitMemberUnion(node, parent, unionType, isWrite);
@@ -1304,10 +1332,8 @@ class FlowChecker::ExprVisitor {
       return {astContext.getIdentifier("null")};
     if (llvh::isa<VoidType>(keyType->info))
       return {astContext.getIdentifier("undefined")};
-    // The number may also be a union of literals.
-    return {
-        Identifier{},
-        llvh::isa<NumberType>(outer_.widenLiteralType(keyType)->info)};
+    // The number may also be an integer or a union of literals.
+    return {Identifier{}, isNumeric(keyType)};
   }
 
   /// Look up the property \p key of an object of type \p objType, without
@@ -1440,6 +1466,25 @@ class FlowChecker::ExprVisitor {
     }
   }
 
+  /// \return whether an explicit cast from \p from, which does not flow into
+  ///   \p to, is one that checks at run time that a number is an integer. It
+  ///   can be from one integer type to the other, or from a type whose parts
+  ///   flow into \p to or are `number`, if \p to has an integer type.
+  bool castsToInteger(Type *from, Type *to) {
+    if (!FlowChecker::findIntegerType(to))
+      return false;
+    if (isIntegerKind(from->info->getKind()) &&
+        isIntegerKind(to->info->getKind()))
+      return true;
+    auto partCasts = [this, to](Type *part) {
+      return llvh::isa<NumberType>(part->info) ||
+          outer_.canAFlowIntoB(part, to).canFlow;
+    };
+    if (auto *unionType = llvh::dyn_cast<UnionType>(from->info))
+      return llvh::all_of(unionType->getTypes(), partCasts);
+    return partCasts(from);
+  }
+
   void visitExplicitCast(
       ESTree::Node *node,
       ESTree::Node *expression,
@@ -1454,7 +1499,7 @@ class FlowChecker::ExprVisitor {
 
     auto *expTy = outer_.getNodeTypeOrAny(expression);
     auto cf = outer_.canAFlowIntoB(expTy->info, resTy->info);
-    if (!cf.canFlow) {
+    if (!cf.canFlow && !castsToInteger(expTy, resTy)) {
       outer_.sm_.error(
           node->getSourceRange(), "ft: cast from incompatible type");
     }
@@ -1795,23 +1840,29 @@ class FlowChecker::ExprVisitor {
       }
 
       if (prop->_computed) {
-        visitESTreeNode(*this, prop->_key, prop, nullptr);
-        Type *keyType = outer_.getNodeTypeOrAny(prop->_key);
+        // If the result is constrained to an indexer object, the key and value
+        // are checked against the indexer's types.
+        Type *constraintKeyType = nullptr;
         Type *constraintValueType = nullptr;
         if (constraintObjectType) {
-          // If the result is constrained to an indexer object, the key and
-          // value are checked against the indexer's types.
           if (auto optIndexer = constraintObjectType->getIndexer()) {
+            constraintKeyType = optIndexer->keyType;
             constraintValueType = optIndexer->valueType;
-            // Indexer keys must match exactly, so adopt the constraint's key.
-            if (outer_.canAFlowIntoB(keyType, optIndexer->keyType)
-                    .canFlowWithoutCast()) {
-              keyType = optIndexer->keyType;
-            } else {
-              outer_.sm_.error(
-                  prop->_key->getSourceRange(),
-                  "ft: incompatible computed property key type");
-            }
+          }
+        }
+        visitESTreeNode(
+            *this, prop->_key, prop, integerConstraint(constraintKeyType));
+        Type *keyType = outer_.getNodeTypeOrAny(prop->_key);
+        if (constraintKeyType) {
+          // Indexer keys must match exactly, so adopt the constraint's key.
+          if (outer_.canAFlowIntoB(keyType, constraintKeyType)
+                  .canFlowWithoutCast() ||
+              flowsAsIntegerLiteral(keyType, constraintKeyType)) {
+            keyType = constraintKeyType;
+          } else {
+            outer_.sm_.error(
+                prop->_key->getSourceRange(),
+                "ft: incompatible computed property key type");
           }
         }
         visitESTreeNode(*this, prop->_value, prop, constraintValueType);
@@ -2026,9 +2077,13 @@ class FlowChecker::ExprVisitor {
       ESTree::SequenceExpressionNode *node,
       ESTree::Node *parent,
       Type *constraint) {
-    visitESTreeChildren(*this, node, nullptr);
-    // Value is the value of the last expression.
+    // The value is that of the last expression.
+    Type *lastConstraint = integerConstraint(constraint);
     ESTree::Node *last = &node->_expressions.back();
+    for (ESTree::Node &expr : node->_expressions) {
+      visitESTreeNodeNoReplace(
+          *this, &expr, node, &expr == last ? lastConstraint : nullptr);
+    }
     outer_.setNodeType(node, outer_.getNodeTypeOrAny(last));
   }
   void visit(
@@ -2176,8 +2231,9 @@ class FlowChecker::ExprVisitor {
     visitESTreeNode(*this, node->_argument, node, nullptr);
     Type *type = outer_.getNodeTypeOrAny(node->_argument);
     if (llvh::isa<NumberType>(type->info) ||
+        isIntegerKind(type->info->getKind()) ||
         llvh::isa<BigIntType>(type->info)) {
-      // number and bigint don't change.
+      // number, the integer types and bigint don't change.
       outer_.setNodeType(node, type);
       return;
     }
@@ -2267,6 +2323,236 @@ class FlowChecker::ExprVisitor {
         .Case("^=", BinopKind::binXor)
         .Case("&=", BinopKind::binAnd)
         .Case("**=", BinopKind::exp);
+  }
+
+  /// \return whether \p type is a number type: `number`, an integer type, a
+  ///   number literal or a union of number literals.
+  bool isNumeric(Type *type) {
+    TypeKind kind = outer_.widenLiteralType(type)->info->getKind();
+    return kind == TypeKind::Number || isIntegerKind(kind);
+  }
+
+  /// \return whether \p b has an integer type in it, and \p a flows into \p b
+  ///   without a check at run time: either without a cast, or with one that
+  ///   only converts number literals to the integer type, which contains them.
+  bool flowsAsIntegerLiteral(Type *a, Type *b) {
+    Type *integer = FlowChecker::findIntegerType(b);
+    if (!integer)
+      return false;
+    auto partFlows = [this, b, integer](Type *part) {
+      return isOfIntegerKind(part, integer->info->getKind()) ||
+          outer_.canAFlowIntoB(part, b).canFlowWithoutCast();
+    };
+    if (auto *unionType = llvh::dyn_cast<UnionType>(a->info))
+      return llvh::all_of(unionType->getTypes(), partFlows);
+    return partFlows(a);
+  }
+
+  /// \return whether every value of \p type is one of the integer type
+  ///   \p kind: it is that type, a number literal that the type contains, or a
+  ///   union of such literals.
+  static bool isOfIntegerKind(Type *type, TypeKind kind) {
+    return type->info->getKind() == kind ||
+        isNumberLiteralWhere(type, [kind](double value) {
+             return integerKindContains(kind, value);
+           });
+  }
+
+  /// \return whether \p type is a number literal that is an integer in the
+  ///   range from \p min to \p max, which is one in the range of `i32`, or a
+  ///   union of such literals.
+  static bool isIntegerLiteralIn(Type *type, int32_t min, int32_t max) {
+    return isNumberLiteralWhere(type, [min, max](double value) {
+      return integerKindContains(TypeKind::Int32, value) && value >= min &&
+          value <= max;
+    });
+  }
+
+  /// Find the integer types that the operand \p operand of a bit operation is
+  /// computed from. If `+`, `-`, `*` or unary `-` is directly in the operand,
+  /// that is the type of the integers in it: the bit operation only takes the
+  /// low 32 bits of the result, so it does not matter whether that is in the
+  /// range of one of the types.
+  /// \return `i32` or `u32`, or `number` for both. None if there is no integer
+  ///   type, or anything that is neither one nor a number literal, or a union
+  ///   of literals that are not all in the range of one of the types.
+  OptValue<TypeKind> integerKindOfBitOperand(ESTree::Node *operand) {
+    OptValue<TypeKind> result{};
+    llvh::SmallVector<ESTree::Node *, 4> worklist{operand};
+    while (!worklist.empty()) {
+      ESTree::Node *node = worklist.pop_back_val();
+      Type *nodeType = outer_.getNodeTypeOrAny(node);
+      TypeKind kind = nodeType->info->getKind();
+      if (isIntegerKind(kind)) {
+        result = !result || *result == kind ? kind : TypeKind::Number;
+        continue;
+      }
+      if (kind == TypeKind::NumberLiteral)
+        continue;
+      if (kind == TypeKind::Union) {
+        if (!isOfIntegerKind(nodeType, TypeKind::Int32) &&
+            !isOfIntegerKind(nodeType, TypeKind::UInt32))
+          return llvh::None;
+        continue;
+      }
+      if (auto *unary = llvh::dyn_cast<ESTree::UnaryExpressionNode>(node)) {
+        if (unary->_operator != outer_.kw_.identMinus)
+          return llvh::None;
+        worklist.push_back(unary->_argument);
+        continue;
+      }
+      auto *binary = llvh::dyn_cast<ESTree::BinaryExpressionNode>(node);
+      if (!binary ||
+          (binary->_operator != outer_.kw_.identPlus &&
+           binary->_operator != outer_.kw_.identMinus &&
+           binary->_operator != outer_.kw_.identStar))
+        return llvh::None;
+      worklist.push_back(binary->_left);
+      worklist.push_back(binary->_right);
+    }
+    return result;
+  }
+
+  /// \return the type of the operator \p op on \p left and \p right, which were
+  ///   already visited, if the rules for `i32` and `u32` decide it. Null if it
+  ///   is the same as for `number`.
+  /// \param expected the type that the place of the expression expects, if any.
+  Type *integerBinopType(
+      BinopKind op,
+      ESTree::Node *left,
+      ESTree::Node *right,
+      Type *expected) {
+    Type *lt = outer_.getNodeTypeOrAny(left);
+    Type *rt = outer_.getNodeTypeOrAny(right);
+    switch (op) {
+      case BinopKind::plus:
+      case BinopKind::minus:
+      case BinopKind::mul: {
+        // An integer type and the same one, or literals in its range.
+        TypeKind kind = lt->info->getKind();
+        if (!isIntegerKind(kind))
+          kind = rt->info->getKind();
+        return isIntegerKind(kind) && isOfIntegerKind(lt, kind) &&
+                isOfIntegerKind(rt, kind)
+            ? outer_.flowContext_.getSingletonType(kind)
+            : nullptr;
+      }
+      case BinopKind::rem: {
+        // The remainder of a u32 is in its range, except for a divisor of 0.
+        auto *divisor = llvh::dyn_cast<NumberLiteralType>(rt->info);
+        return divisor && divisor->getValue() != 0 &&
+                integerKindContains(TypeKind::UInt32, divisor->getValue()) &&
+                llvh::isa<UInt32Type>(lt->info)
+            ? outer_.flowContext_.getUInt32()
+            : nullptr;
+      }
+      case BinopKind::shl:
+      case BinopKind::sshr:
+      case BinopKind::ushr:
+      case BinopKind::binOr:
+      case BinopKind::binXor:
+      case BinopKind::binAnd:
+        return integerBitBinopType(op, left, right, expected);
+      default:
+        return nullptr;
+    }
+  }
+
+  /// integerBinopType() for a bit operation. Its result is always an integer.
+  /// It has the type \p expected if it fits that in any case, and else an
+  /// integer type if an operand has one.
+  Type *integerBitBinopType(
+      BinopKind op,
+      ESTree::Node *left,
+      ESTree::Node *right,
+      Type *expected) {
+    Type *lt = outer_.getNodeTypeOrAny(left);
+    Type *rt = outer_.getNodeTypeOrAny(right);
+    // An `any` operand can be converted to a number, or the operation throws,
+    // because the other one is no BigInt.
+    bool leftIsNumeric = isNumeric(lt);
+    bool rightIsNumeric = isNumeric(rt);
+    if (!(leftIsNumeric && (rightIsNumeric || llvh::isa<AnyType>(rt->info))) &&
+        !(rightIsNumeric && llvh::isa<AnyType>(lt->info)))
+      return nullptr;
+
+    constexpr int32_t kMaxInt32 = std::numeric_limits<int32_t>::max();
+    bool fitsInt32 = op != BinopKind::ushr || isIntegerLiteralIn(rt, 1, 31);
+    bool fitsUInt32 = op == BinopKind::ushr ||
+        (op == BinopKind::binAnd &&
+         (isIntegerLiteralIn(lt, 0, kMaxInt32) ||
+          isIntegerLiteralIn(rt, 0, kMaxInt32)));
+
+    if (Type *integer =
+            expected ? FlowChecker::findIntegerType(expected) : nullptr) {
+      TypeKind kind = integer->info->getKind();
+      if (kind == TypeKind::Int32 ? fitsInt32 : fitsUInt32)
+        return outer_.flowContext_.getSingletonType(kind);
+    }
+
+    if (!leftIsNumeric || !rightIsNumeric)
+      return nullptr;
+    OptValue<TypeKind> kind = integerKindOfBitOperand(left);
+    if (!kind)
+      kind = integerKindOfBitOperand(right);
+    if (!kind)
+      return nullptr;
+    if (fitsInt32 != fitsUInt32 || *kind == TypeKind::Number) {
+      // The type of the result in JS. It also decides if both types fit, but
+      // the operand has both.
+      return op == BinopKind::ushr ? outer_.flowContext_.getUInt32()
+                                   : outer_.flowContext_.getInt32();
+    }
+    // Both types fit, so one operand has only literals as values, and this is
+    // the type of the other one.
+    return outer_.flowContext_.getSingletonType(*kind);
+  }
+
+  /// Like integerBinopType(), for the unary operator \p op on \p argument.
+  Type *integerUnopType(UnopKind op, ESTree::Node *argument, Type *expected) {
+    Type *argType = outer_.getNodeTypeOrAny(argument);
+    if (op == UnopKind::minus) {
+      return llvh::isa<Int32Type>(argType->info)
+          ? outer_.flowContext_.getInt32()
+          : nullptr;
+    }
+    if (op != UnopKind::tilde || !isNumeric(argType))
+      return nullptr;
+    Type *integer = expected ? FlowChecker::findIntegerType(expected) : nullptr;
+    return (integer && llvh::isa<Int32Type>(integer->info)) ||
+            integerKindOfBitOperand(argument)
+        ? outer_.flowContext_.getInt32()
+        : nullptr;
+  }
+
+  /// \return the type of the operator \p op on \p left and \p right, which were
+  ///   already visited, or nullptr if the operation is not supported.
+  /// \param lt the type of \p left. This is used for every operator, so it is
+  ///   not looked up again.
+  /// \param rt the type of \p right.
+  /// \param expected the type that the place of the expression expects, if any.
+  Type *binopType(
+      BinopKind op,
+      ESTree::Node *left,
+      Type *lt,
+      ESTree::Node *right,
+      Type *rt,
+      Type *expected) {
+    // Unions of literals (e.g. "a" | "b") behave like their base type.
+    TypeKind lk = outer_.widenLiteralType(lt)->info->getKind();
+    TypeKind rk = outer_.widenLiteralType(rt)->info->getKind();
+    bool isBitOperation = (op >= BinopKind::shl && op <= BinopKind::ushr) ||
+        (op >= BinopKind::binOr && op <= BinopKind::binAnd);
+    if (isBitOperation || isIntegerKind(lk) || isIntegerKind(rk)) {
+      if (Type *res = integerBinopType(op, left, right, expected))
+        return res;
+      // For the other rules, an integer is a number.
+      if (isIntegerKind(lk))
+        lk = TypeKind::Number;
+      if (isIntegerKind(rk))
+        rk = TypeKind::Number;
+    }
+    return determineBinopType(op, lk, rk);
   }
 
   /// \return nullptr if the operation is not supported.
@@ -2430,9 +2716,14 @@ class FlowChecker::ExprVisitor {
     // comparisons that are always false, but may also reject overlapping types
     // (e.g. unions sharing an arm) whose values could still be equal at
     // runtime. Still allows `?Foo === null`, subclass vs superclass, etc.
+    // An i32 can be equal to a u32, though neither flows into the other, and
+    // to a literal, which needs a cast that has nothing to check.
     if (op == BinopKind::strictEq || op == BinopKind::strictNe) {
       if (!outer_.canAFlowIntoB(lt->info, rt->info).canFlowWithoutCast() &&
-          !outer_.canAFlowIntoB(rt->info, lt->info).canFlowWithoutCast()) {
+          !outer_.canAFlowIntoB(rt->info, lt->info).canFlowWithoutCast() &&
+          !(isIntegerKind(lt->info->getKind()) &&
+            isIntegerKind(rt->info->getKind())) &&
+          !flowsAsIntegerLiteral(lt, rt) && !flowsAsIntegerLiteral(rt, lt)) {
         outer_.sm_.error(
             node->getSourceRange(),
             llvh::Twine("ft: ") + node->_operator->str() +
@@ -2477,11 +2768,7 @@ class FlowChecker::ExprVisitor {
       return;
     }
 
-    // Unions of literals (e.g. "a" | "b") behave like their base type.
-    Type *res = determineBinopType(
-        op,
-        outer_.widenLiteralType(lt)->info->getKind(),
-        outer_.widenLiteralType(rt)->info->getKind());
+    Type *res = binopType(op, node->_left, lt, node->_right, rt, constraint);
     if (!res) {
       outer_.sm_.error(
           node->getSourceRange(),
@@ -2583,13 +2870,15 @@ class FlowChecker::ExprVisitor {
       return;
     }
 
-    Type *res;
-    if (Type *t = determineUnopType(
-            node,
-            unopKind(node->_operator->str()),
-            outer_.widenLiteralType(argType)->info->getKind())) {
-      res = t;
-    } else {
+    UnopKind op = unopKind(node->_operator->str());
+    Type *res = integerUnopType(op, node->_argument, constraint);
+    if (!res) {
+      TypeKind argKind = outer_.widenLiteralType(argType)->info->getKind();
+      // For the other rules, an integer is a number.
+      res = determineUnopType(
+          node, op, isIntegerKind(argKind) ? TypeKind::Number : argKind);
+    }
+    if (!res) {
       outer_.sm_.error(
           node->getSourceRange(),
           llvh::Twine("ft: incompatible unary operation: ") +
@@ -2729,7 +3018,8 @@ class FlowChecker::ExprVisitor {
         // never wider, so we want to use it as result.
         // This helps with cases like:
         //  let a: number|string, n: number; n = a = 5;
-        res = cf.needCheckedCast ? lt : rt;
+        // The same goes for the type that a checked cast gives it.
+        res = rtNarrow;
       }
 
       // The result is the LHS when the operation short circuits, or the newly
@@ -2745,10 +3035,14 @@ class FlowChecker::ExprVisitor {
       visitESTreeNode(*this, node->_right, node, nullptr);
       Type *rt = outer_.getNodeTypeOrAny(node->_right);
 
-      Type *opResType = determineBinopType(
+      // The result is stored in the target, so its type is the expected one.
+      Type *opResType = binopType(
           assignKind(node->_operator->str()),
-          outer_.widenLiteralType(lt)->info->getKind(),
-          outer_.widenLiteralType(rt)->info->getKind());
+          node->_left,
+          lt,
+          node->_right,
+          rt,
+          lt);
 
       if (!opResType) {
         outer_.sm_.error(
@@ -3464,6 +3758,7 @@ class FlowChecker::ExprVisitor {
     }
     Type *countType = outer_.getNodeTypeOrAny(countArg);
     if (!llvh::isa<NumberType>(countType->info) &&
+        !isIntegerKind(countType->info->getKind()) &&
         !llvh::isa<NumberLiteralType>(countType->info) &&
         !llvh::isa<AnyType>(countType->info)) {
       outer_.sm_.error(
@@ -4533,8 +4828,10 @@ class FlowChecker::ExprVisitor {
     }
 
     // Visit arguments without constraints to determine their types.
+    llvh::SmallVector<Type *, 4> argTypes{};
     for (ESTree::Node &arg : node->_arguments) {
       outer_.visitExpression(&arg, node, nullptr);
+      argTypes.push_back(outer_.getNodeTypeOrAny(&arg));
     }
 
     // Check each overload for type compatibility with the
@@ -4566,7 +4863,7 @@ class FlowChecker::ExprVisitor {
           // Infer type arguments and specialize.
           auto [didVisitArgs, inferred] =
               outer_.inferTypeArgumentsForGenericMethodCall(
-                  node, callee, overloadMethod);
+                  node, callee, overloadMethod, argTypes);
           if (inferred.empty())
             continue;
           typeArgs = std::move(inferred);

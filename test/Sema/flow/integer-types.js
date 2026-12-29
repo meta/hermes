@@ -29,6 +29,13 @@ function decls(
   p: WithPointer,
 ): void {}
 
+// A cast of a literal is one to the integer type, if that is the only type with
+// numbers in the union.
+function literals(p: WithPointer, s: OrString): void {
+  p = -0;
+  s = -0;
+}
+
 // Unions that the checker computes become a number if an integer type is next
 // to another number type, in any order.
 function computed(c: boolean, i: i32, u: u32, n: number, o: ?u32): void {
@@ -109,64 +116,65 @@ i1 = o1;
 // CHECK-NEXT:%union.4 = union(i32 | any)
 // CHECK-NEXT:%union.5 = union(c_ptr | u32)
 // CHECK-NEXT:%class.6 = class(F {
-// CHECK-NEXT:  %homeObject: %class.34
-// CHECK-NEXT:  %staticObject: %class.35
+// CHECK-NEXT:  %homeObject: %class.35
+// CHECK-NEXT:  %staticObject: %class.36
 // CHECK-NEXT:  f: i32
 // CHECK-NEXT:})
 // CHECK-NEXT:%class_constructor.7 = class_constructor(%class.6)
 // CHECK-NEXT:%tuple.8 = tuple(i32, u32)
 // CHECK-NEXT:%object.9 = object({
 // CHECK-NEXT:  x: i32
-// CHECK-NEXT:  y: %object.33
+// CHECK-NEXT:  y: %object.34
 // CHECK-NEXT:})
 // CHECK-NEXT:%object.10 = object({
 // CHECK-NEXT:  [string]: i32
 // CHECK-NEXT:})
 // CHECK-NEXT:%function.11 = function(i: i32, u: u32, n: %union.2, s: %union.3, a: i32, b: u32, w: %union.4, p: %union.5): void
-// CHECK-NEXT:%union.12 = union(void | null | u32)
-// CHECK-NEXT:%function.13 = function(c: boolean, i: i32, u: u32, n: number, o: %union.12): void
-// CHECK-NEXT:%function.14 = function(a: number, b: number, c: u32, d: %union.3, e: u32, f: number): void
-// CHECK-NEXT:%object.15 = object({
+// CHECK-NEXT:%function.12 = function(p: %union.5, s: %union.3): void
+// CHECK-NEXT:%union.13 = union(void | null | u32)
+// CHECK-NEXT:%function.14 = function(c: boolean, i: i32, u: u32, n: number, o: %union.13): void
+// CHECK-NEXT:%function.15 = function(a: number, b: number, c: u32, d: %union.3, e: u32, f: number): void
+// CHECK-NEXT:%object.16 = object({
 // CHECK-NEXT:  +x: i32
 // CHECK-NEXT:})
-// CHECK-NEXT:%function.16 = function(x: number): u32
-// CHECK-NEXT:%function.17 = function(i: i32, u: u32, o: %union.2, t: %object.15, g: %function.16): any
-// CHECK-NEXT:%function.18 = function(i: i32, u?: u32): u32
-// CHECK-NEXT:%union.19 = union(i32 | "a")
-// CHECK-NEXT:%union.20 = union(string | i32)
-// CHECK-NEXT:%union.21 = union(number | "a")
-// CHECK-NEXT:%union.22 = union(string | number)
-// CHECK-NEXT:%union.23 = union(boolean | i32)
-// CHECK-NEXT:%class.24 = class(C {
-// CHECK-NEXT:  %constructor: %function.26
-// CHECK-NEXT:  %homeObject: %class.36
-// CHECK-NEXT:  x: %union.20
-// CHECK-NEXT:})
-// CHECK-NEXT:%class_constructor.25 = class_constructor(%class.24)
-// CHECK-NEXT:%function.26 = function(this: %class.24, x: string): void
-// CHECK-NEXT:%class.27 = class(C {
-// CHECK-NEXT:  %constructor: %function.29
+// CHECK-NEXT:%function.17 = function(x: number): u32
+// CHECK-NEXT:%function.18 = function(i: i32, u: u32, o: %union.2, t: %object.16, g: %function.17): any
+// CHECK-NEXT:%function.19 = function(i: i32, u?: u32): u32
+// CHECK-NEXT:%union.20 = union(i32 | "a")
+// CHECK-NEXT:%union.21 = union(string | i32)
+// CHECK-NEXT:%union.22 = union(number | "a")
+// CHECK-NEXT:%union.23 = union(string | number)
+// CHECK-NEXT:%union.24 = union(boolean | i32)
+// CHECK-NEXT:%class.25 = class(C {
+// CHECK-NEXT:  %constructor: %function.27
 // CHECK-NEXT:  %homeObject: %class.37
+// CHECK-NEXT:  x: %union.21
+// CHECK-NEXT:})
+// CHECK-NEXT:%class_constructor.26 = class_constructor(%class.25)
+// CHECK-NEXT:%function.27 = function(this: %class.25, x: string): void
+// CHECK-NEXT:%class.28 = class(C {
+// CHECK-NEXT:  %constructor: %function.30
+// CHECK-NEXT:  %homeObject: %class.38
 // CHECK-NEXT:  x: number
 // CHECK-NEXT:})
-// CHECK-NEXT:%class_constructor.28 = class_constructor(%class.27)
-// CHECK-NEXT:%function.29 = function(this: %class.27, x: number): void
-// CHECK-NEXT:%union.30 = union(void | null | number)
-// CHECK-NEXT:%object.31 = object({
+// CHECK-NEXT:%class_constructor.29 = class_constructor(%class.28)
+// CHECK-NEXT:%function.30 = function(this: %class.28, x: number): void
+// CHECK-NEXT:%union.31 = union(void | null | number)
+// CHECK-NEXT:%object.32 = object({
 // CHECK-NEXT:  +x: number
 // CHECK-NEXT:})
-// CHECK-NEXT:%function.32 = function(x: i32): number
-// CHECK-NEXT:%object.33 = object({
+// CHECK-NEXT:%function.33 = function(x: i32): number
+// CHECK-NEXT:%object.34 = object({
 // CHECK-NEXT:  z: u32
 // CHECK-NEXT:})
-// CHECK-NEXT:%class.34 = class( {
-// CHECK-NEXT:})
 // CHECK-NEXT:%class.35 = class( {
-// CHECK-NEXT:  g: u32
 // CHECK-NEXT:})
 // CHECK-NEXT:%class.36 = class( {
+// CHECK-NEXT:  g: u32
 // CHECK-NEXT:})
 // CHECK-NEXT:%class.37 = class( {
+// CHECK-NEXT:})
+// CHECK-NEXT:%class.38 = class( {
 // CHECK-NEXT:})
 
 // CHECK:SemContext
@@ -174,113 +182,120 @@ i1 = o1;
 // CHECK-NEXT:    Scope %s.1
 // CHECK-NEXT:        Decl %d.1 'exports' Parameter : any
 // CHECK-NEXT:        Decl %d.2 'decls' Var : %function.11
-// CHECK-NEXT:        Decl %d.3 'computed' Var : %function.13
-// CHECK-NEXT:        Decl %d.4 'generic' Var : %function.14
-// CHECK-NEXT:        Decl %d.5 'C' Class
-// CHECK-NEXT:        Decl %d.6 'flows' Var : %function.17
-// CHECK-NEXT:        Decl %d.7 'i1' Let : i32
-// CHECK-NEXT:        Decl %d.8 'u1' Let : u32
-// CHECK-NEXT:        Decl %d.9 'o1' Let : %union.2
-// CHECK-NEXT:        Decl %d.10 't1' Let : %tuple.8
-// CHECK-NEXT:        Decl %d.11 'r1' Let : %object.9
-// CHECK-NEXT:        Decl %d.12 'k1' Let : %object.10
-// CHECK-NEXT:        Decl %d.13 'call' Var : %function.18
-// CHECK-NEXT:        Decl %d.14 'F' Class : %class_constructor.7
-// CHECK-NEXT:        Decl %d.15 'any1' Let : any
-// CHECK-NEXT:        Decl %d.16 'arguments' Var Arguments
-// CHECK-NEXT:        Decl %d.17 'C' Class : %class_constructor.25
-// CHECK-NEXT:        Decl %d.18 'C' Class : %class_constructor.28
+// CHECK-NEXT:        Decl %d.3 'literals' Var : %function.12
+// CHECK-NEXT:        Decl %d.4 'computed' Var : %function.14
+// CHECK-NEXT:        Decl %d.5 'generic' Var : %function.15
+// CHECK-NEXT:        Decl %d.6 'C' Class
+// CHECK-NEXT:        Decl %d.7 'flows' Var : %function.18
+// CHECK-NEXT:        Decl %d.8 'i1' Let : i32
+// CHECK-NEXT:        Decl %d.9 'u1' Let : u32
+// CHECK-NEXT:        Decl %d.10 'o1' Let : %union.2
+// CHECK-NEXT:        Decl %d.11 't1' Let : %tuple.8
+// CHECK-NEXT:        Decl %d.12 'r1' Let : %object.9
+// CHECK-NEXT:        Decl %d.13 'k1' Let : %object.10
+// CHECK-NEXT:        Decl %d.14 'call' Var : %function.19
+// CHECK-NEXT:        Decl %d.15 'F' Class : %class_constructor.7
+// CHECK-NEXT:        Decl %d.16 'any1' Let : any
+// CHECK-NEXT:        Decl %d.17 'arguments' Var Arguments
+// CHECK-NEXT:        Decl %d.18 'C' Class : %class_constructor.26
+// CHECK-NEXT:        Decl %d.19 'C' Class : %class_constructor.29
 // CHECK-NEXT:        hoistedFunction decls
+// CHECK-NEXT:        hoistedFunction literals
 // CHECK-NEXT:        hoistedFunction computed
 // CHECK-NEXT:        hoistedFunction generic
 // CHECK-NEXT:        hoistedFunction flows
 // CHECK-NEXT:        hoistedFunction call
 // CHECK-NEXT:        Scope %s.2
 // CHECK-NEXT:        Scope %s.3
-// CHECK-NEXT:            Decl %d.19 'g' Const
+// CHECK-NEXT:            Decl %d.20 'g' Const
 // CHECK-NEXT:        Scope %s.4
 // CHECK-NEXT:        Scope %s.5
 // CHECK-NEXT:    Func strict mayReachImplicitReturn
 // CHECK-NEXT:        Scope %s.6
-// CHECK-NEXT:            Decl %d.20 'i' Parameter : i32
-// CHECK-NEXT:            Decl %d.21 'u' Parameter : u32
-// CHECK-NEXT:            Decl %d.22 'n' Parameter : %union.2
-// CHECK-NEXT:            Decl %d.23 's' Parameter : %union.3
-// CHECK-NEXT:            Decl %d.24 'a' Parameter : i32
-// CHECK-NEXT:            Decl %d.25 'b' Parameter : u32
-// CHECK-NEXT:            Decl %d.26 'w' Parameter : %union.4
-// CHECK-NEXT:            Decl %d.27 'p' Parameter : %union.5
-// CHECK-NEXT:            Decl %d.28 'arguments' Var Arguments
+// CHECK-NEXT:            Decl %d.21 'i' Parameter : i32
+// CHECK-NEXT:            Decl %d.22 'u' Parameter : u32
+// CHECK-NEXT:            Decl %d.23 'n' Parameter : %union.2
+// CHECK-NEXT:            Decl %d.24 's' Parameter : %union.3
+// CHECK-NEXT:            Decl %d.25 'a' Parameter : i32
+// CHECK-NEXT:            Decl %d.26 'b' Parameter : u32
+// CHECK-NEXT:            Decl %d.27 'w' Parameter : %union.4
+// CHECK-NEXT:            Decl %d.28 'p' Parameter : %union.5
+// CHECK-NEXT:            Decl %d.29 'arguments' Var Arguments
 // CHECK-NEXT:    Func strict mayReachImplicitReturn
 // CHECK-NEXT:        Scope %s.7
-// CHECK-NEXT:            Decl %d.29 'c' Parameter : boolean
-// CHECK-NEXT:            Decl %d.30 'i' Parameter : i32
-// CHECK-NEXT:            Decl %d.31 'u' Parameter : u32
-// CHECK-NEXT:            Decl %d.32 'n' Parameter : number
-// CHECK-NEXT:            Decl %d.33 'o' Parameter : %union.12
-// CHECK-NEXT:            Decl %d.34 'x1' Let : number
-// CHECK-NEXT:            Decl %d.35 'x2' Let : number
-// CHECK-NEXT:            Decl %d.36 'x3' Let : number
-// CHECK-NEXT:            Decl %d.37 'x4' Let : number
-// CHECK-NEXT:            Decl %d.38 'x5' Let : number
-// CHECK-NEXT:            Decl %d.39 'x6' Let : i32
-// CHECK-NEXT:            Decl %d.40 'x7' Let : u32
-// CHECK-NEXT:            Decl %d.41 'x8' Let : %union.20
-// CHECK-NEXT:            Decl %d.42 'x9' Let : %union.22
-// CHECK-NEXT:            Decl %d.43 'x10' Let : u32
-// CHECK-NEXT:            Decl %d.44 'x11' Let : number
-// CHECK-NEXT:            Decl %d.45 'x12' Let : %union.23
-// CHECK-NEXT:            Decl %d.46 'arguments' Var Arguments
+// CHECK-NEXT:            Decl %d.30 'p' Parameter : %union.5
+// CHECK-NEXT:            Decl %d.31 's' Parameter : %union.3
+// CHECK-NEXT:            Decl %d.32 'arguments' Var Arguments
 // CHECK-NEXT:    Func strict mayReachImplicitReturn
 // CHECK-NEXT:        Scope %s.8
-// CHECK-NEXT:            Decl %d.47 'a' Parameter : number
-// CHECK-NEXT:            Decl %d.48 'b' Parameter : number
-// CHECK-NEXT:            Decl %d.49 'c' Parameter : u32
-// CHECK-NEXT:            Decl %d.50 'd' Parameter : %union.3
-// CHECK-NEXT:            Decl %d.51 'e' Parameter : u32
-// CHECK-NEXT:            Decl %d.52 'f' Parameter : number
-// CHECK-NEXT:            Decl %d.53 'arguments' Var Arguments
+// CHECK-NEXT:            Decl %d.33 'c' Parameter : boolean
+// CHECK-NEXT:            Decl %d.34 'i' Parameter : i32
+// CHECK-NEXT:            Decl %d.35 'u' Parameter : u32
+// CHECK-NEXT:            Decl %d.36 'n' Parameter : number
+// CHECK-NEXT:            Decl %d.37 'o' Parameter : %union.13
+// CHECK-NEXT:            Decl %d.38 'x1' Let : number
+// CHECK-NEXT:            Decl %d.39 'x2' Let : number
+// CHECK-NEXT:            Decl %d.40 'x3' Let : number
+// CHECK-NEXT:            Decl %d.41 'x4' Let : number
+// CHECK-NEXT:            Decl %d.42 'x5' Let : number
+// CHECK-NEXT:            Decl %d.43 'x6' Let : i32
+// CHECK-NEXT:            Decl %d.44 'x7' Let : u32
+// CHECK-NEXT:            Decl %d.45 'x8' Let : %union.21
+// CHECK-NEXT:            Decl %d.46 'x9' Let : %union.23
+// CHECK-NEXT:            Decl %d.47 'x10' Let : u32
+// CHECK-NEXT:            Decl %d.48 'x11' Let : number
+// CHECK-NEXT:            Decl %d.49 'x12' Let : %union.24
+// CHECK-NEXT:            Decl %d.50 'arguments' Var Arguments
 // CHECK-NEXT:    Func strict mayReachImplicitReturn
 // CHECK-NEXT:        Scope %s.9
-// CHECK-NEXT:            Decl %d.54 'x' Parameter
-// CHECK-NEXT:            Decl %d.55 'arguments' Var Arguments
+// CHECK-NEXT:            Decl %d.51 'a' Parameter : number
+// CHECK-NEXT:            Decl %d.52 'b' Parameter : number
+// CHECK-NEXT:            Decl %d.53 'c' Parameter : u32
+// CHECK-NEXT:            Decl %d.54 'd' Parameter : %union.3
+// CHECK-NEXT:            Decl %d.55 'e' Parameter : u32
+// CHECK-NEXT:            Decl %d.56 'f' Parameter : number
+// CHECK-NEXT:            Decl %d.57 'arguments' Var Arguments
 // CHECK-NEXT:    Func strict mayReachImplicitReturn
 // CHECK-NEXT:        Scope %s.10
-// CHECK-NEXT:            Decl %d.56 'i' Parameter : i32
-// CHECK-NEXT:            Decl %d.57 'u' Parameter : u32
-// CHECK-NEXT:            Decl %d.58 'o' Parameter : %union.2
-// CHECK-NEXT:            Decl %d.59 't' Parameter : %object.15
-// CHECK-NEXT:            Decl %d.60 'g' Parameter : %function.16
-// CHECK-NEXT:            Decl %d.61 'n' Let : number
-// CHECK-NEXT:            Decl %d.62 'm' Let : %union.30
-// CHECK-NEXT:            Decl %d.63 's' Let : %union.22
-// CHECK-NEXT:            Decl %d.64 'r' Let : %object.31
-// CHECK-NEXT:            Decl %d.65 'h' Let : %function.32
-// CHECK-NEXT:            Decl %d.66 'z' Let : any
-// CHECK-NEXT:            Decl %d.67 'arguments' Var Arguments
-// CHECK-NEXT:    Func strict noImplicitReturn
-// CHECK-NEXT:        Scope %s.11
-// CHECK-NEXT:            Decl %d.68 'i' Parameter : i32
-// CHECK-NEXT:            Decl %d.69 'u' Parameter : u32
-// CHECK-NEXT:            Decl %d.70 'arguments' Var Arguments
-// CHECK-NEXT:            Scope %s.12
-// CHECK-NEXT:            Scope %s.13
+// CHECK-NEXT:            Decl %d.58 'x' Parameter
+// CHECK-NEXT:            Decl %d.59 'arguments' Var Arguments
 // CHECK-NEXT:    Func strict mayReachImplicitReturn
-// CHECK-NEXT:        Scope %s.14
+// CHECK-NEXT:        Scope %s.11
+// CHECK-NEXT:            Decl %d.60 'i' Parameter : i32
+// CHECK-NEXT:            Decl %d.61 'u' Parameter : u32
+// CHECK-NEXT:            Decl %d.62 'o' Parameter : %union.2
+// CHECK-NEXT:            Decl %d.63 't' Parameter : %object.16
+// CHECK-NEXT:            Decl %d.64 'g' Parameter : %function.17
+// CHECK-NEXT:            Decl %d.65 'n' Let : number
+// CHECK-NEXT:            Decl %d.66 'm' Let : %union.31
+// CHECK-NEXT:            Decl %d.67 's' Let : %union.23
+// CHECK-NEXT:            Decl %d.68 'r' Let : %object.32
+// CHECK-NEXT:            Decl %d.69 'h' Let : %function.33
+// CHECK-NEXT:            Decl %d.70 'z' Let : any
 // CHECK-NEXT:            Decl %d.71 'arguments' Var Arguments
+// CHECK-NEXT:    Func strict noImplicitReturn
+// CHECK-NEXT:        Scope %s.12
+// CHECK-NEXT:            Decl %d.72 'i' Parameter : i32
+// CHECK-NEXT:            Decl %d.73 'u' Parameter : u32
+// CHECK-NEXT:            Decl %d.74 'arguments' Var Arguments
+// CHECK-NEXT:            Scope %s.13
+// CHECK-NEXT:            Scope %s.14
 // CHECK-NEXT:    Func strict mayReachImplicitReturn
 // CHECK-NEXT:        Scope %s.15
-// CHECK-NEXT:            Decl %d.72 'arguments' Var Arguments
+// CHECK-NEXT:            Decl %d.75 'arguments' Var Arguments
 // CHECK-NEXT:    Func strict mayReachImplicitReturn
 // CHECK-NEXT:        Scope %s.16
+// CHECK-NEXT:            Decl %d.76 'arguments' Var Arguments
 // CHECK-NEXT:    Func strict mayReachImplicitReturn
 // CHECK-NEXT:        Scope %s.17
-// CHECK-NEXT:            Decl %d.73 'x' Parameter : string
-// CHECK-NEXT:            Decl %d.74 'arguments' Var Arguments
 // CHECK-NEXT:    Func strict mayReachImplicitReturn
 // CHECK-NEXT:        Scope %s.18
-// CHECK-NEXT:            Decl %d.75 'x' Parameter : number
-// CHECK-NEXT:            Decl %d.76 'arguments' Var Arguments
+// CHECK-NEXT:            Decl %d.77 'x' Parameter : string
+// CHECK-NEXT:            Decl %d.78 'arguments' Var Arguments
+// CHECK-NEXT:    Func strict mayReachImplicitReturn
+// CHECK-NEXT:        Scope %s.19
+// CHECK-NEXT:            Decl %d.79 'x' Parameter : number
+// CHECK-NEXT:            Decl %d.80 'arguments' Var Arguments
 
 // CHECK:FunctionExpression : %untyped_function.1
 // CHECK-NEXT:    Id 'exports' [D:E:%d.1 'exports']
@@ -328,107 +343,122 @@ i1 = o1;
 // CHECK-NEXT:                    Id 'c_ptr'
 // CHECK-NEXT:        FunctionDeclaration : %function.11
 // CHECK-NEXT:            Id 'decls' [D:E:%d.2 'decls']
-// CHECK-NEXT:            Id 'i' [D:E:%d.20 'i']
-// CHECK-NEXT:            Id 'u' [D:E:%d.21 'u']
-// CHECK-NEXT:            Id 'n' [D:E:%d.22 'n']
-// CHECK-NEXT:            Id 's' [D:E:%d.23 's']
-// CHECK-NEXT:            Id 'a' [D:E:%d.24 'a']
-// CHECK-NEXT:            Id 'b' [D:E:%d.25 'b']
-// CHECK-NEXT:            Id 'w' [D:E:%d.26 'w']
-// CHECK-NEXT:            Id 'p' [D:E:%d.27 'p']
+// CHECK-NEXT:            Id 'i' [D:E:%d.21 'i']
+// CHECK-NEXT:            Id 'u' [D:E:%d.22 'u']
+// CHECK-NEXT:            Id 'n' [D:E:%d.23 'n']
+// CHECK-NEXT:            Id 's' [D:E:%d.24 's']
+// CHECK-NEXT:            Id 'a' [D:E:%d.25 'a']
+// CHECK-NEXT:            Id 'b' [D:E:%d.26 'b']
+// CHECK-NEXT:            Id 'w' [D:E:%d.27 'w']
+// CHECK-NEXT:            Id 'p' [D:E:%d.28 'p']
 // CHECK-NEXT:            BlockStatement
-// CHECK-NEXT:        FunctionDeclaration : %function.13
-// CHECK-NEXT:            Id 'computed' [D:E:%d.3 'computed']
-// CHECK-NEXT:            Id 'c' [D:E:%d.29 'c']
-// CHECK-NEXT:            Id 'i' [D:E:%d.30 'i']
-// CHECK-NEXT:            Id 'u' [D:E:%d.31 'u']
-// CHECK-NEXT:            Id 'n' [D:E:%d.32 'n']
-// CHECK-NEXT:            Id 'o' [D:E:%d.33 'o']
+// CHECK-NEXT:        FunctionDeclaration : %function.12
+// CHECK-NEXT:            Id 'literals' [D:E:%d.3 'literals']
+// CHECK-NEXT:            Id 'p' [D:E:%d.30 'p']
+// CHECK-NEXT:            Id 's' [D:E:%d.31 's']
+// CHECK-NEXT:            BlockStatement
+// CHECK-NEXT:                ExpressionStatement
+// CHECK-NEXT:                    AssignmentExpression : %union.5
+// CHECK-NEXT:                        Id 'p' [D:E:%d.30 'p'] : %union.5
+// CHECK-NEXT:                        ImplicitCheckedCast : %union.5
+// CHECK-NEXT:                            NumericLiteral : 0
+// CHECK-NEXT:                ExpressionStatement
+// CHECK-NEXT:                    AssignmentExpression : u32
+// CHECK-NEXT:                        Id 's' [D:E:%d.31 's'] : %union.3
+// CHECK-NEXT:                        ImplicitCheckedCast : u32
+// CHECK-NEXT:                            NumericLiteral : 0
+// CHECK-NEXT:        FunctionDeclaration : %function.14
+// CHECK-NEXT:            Id 'computed' [D:E:%d.4 'computed']
+// CHECK-NEXT:            Id 'c' [D:E:%d.33 'c']
+// CHECK-NEXT:            Id 'i' [D:E:%d.34 'i']
+// CHECK-NEXT:            Id 'u' [D:E:%d.35 'u']
+// CHECK-NEXT:            Id 'n' [D:E:%d.36 'n']
+// CHECK-NEXT:            Id 'o' [D:E:%d.37 'o']
 // CHECK-NEXT:            BlockStatement
 // CHECK-NEXT:                VariableDeclaration
 // CHECK-NEXT:                    VariableDeclarator
 // CHECK-NEXT:                        ConditionalExpression : number
-// CHECK-NEXT:                            Id 'c' [D:E:%d.29 'c'] : boolean
-// CHECK-NEXT:                            Id 'u' [D:E:%d.31 'u'] : u32
-// CHECK-NEXT:                            Id 'i' [D:E:%d.30 'i'] : i32
-// CHECK-NEXT:                        Id 'x1' [D:E:%d.34 'x1']
+// CHECK-NEXT:                            Id 'c' [D:E:%d.33 'c'] : boolean
+// CHECK-NEXT:                            Id 'u' [D:E:%d.35 'u'] : u32
+// CHECK-NEXT:                            Id 'i' [D:E:%d.34 'i'] : i32
+// CHECK-NEXT:                        Id 'x1' [D:E:%d.38 'x1']
 // CHECK-NEXT:                VariableDeclaration
 // CHECK-NEXT:                    VariableDeclarator
 // CHECK-NEXT:                        ConditionalExpression : number
-// CHECK-NEXT:                            Id 'c' [D:E:%d.29 'c'] : boolean
-// CHECK-NEXT:                            Id 'i' [D:E:%d.30 'i'] : i32
-// CHECK-NEXT:                            Id 'u' [D:E:%d.31 'u'] : u32
-// CHECK-NEXT:                        Id 'x2' [D:E:%d.35 'x2']
+// CHECK-NEXT:                            Id 'c' [D:E:%d.33 'c'] : boolean
+// CHECK-NEXT:                            Id 'i' [D:E:%d.34 'i'] : i32
+// CHECK-NEXT:                            Id 'u' [D:E:%d.35 'u'] : u32
+// CHECK-NEXT:                        Id 'x2' [D:E:%d.39 'x2']
 // CHECK-NEXT:                VariableDeclaration
 // CHECK-NEXT:                    VariableDeclarator
 // CHECK-NEXT:                        ConditionalExpression : number
-// CHECK-NEXT:                            Id 'c' [D:E:%d.29 'c'] : boolean
+// CHECK-NEXT:                            Id 'c' [D:E:%d.33 'c'] : boolean
 // CHECK-NEXT:                            NumericLiteral : 0.5
-// CHECK-NEXT:                            Id 'i' [D:E:%d.30 'i'] : i32
-// CHECK-NEXT:                        Id 'x3' [D:E:%d.36 'x3']
+// CHECK-NEXT:                            Id 'i' [D:E:%d.34 'i'] : i32
+// CHECK-NEXT:                        Id 'x3' [D:E:%d.40 'x3']
 // CHECK-NEXT:                VariableDeclaration
 // CHECK-NEXT:                    VariableDeclarator
 // CHECK-NEXT:                        ConditionalExpression : number
-// CHECK-NEXT:                            Id 'c' [D:E:%d.29 'c'] : boolean
-// CHECK-NEXT:                            Id 'u' [D:E:%d.31 'u'] : u32
+// CHECK-NEXT:                            Id 'c' [D:E:%d.33 'c'] : boolean
+// CHECK-NEXT:                            Id 'u' [D:E:%d.35 'u'] : u32
 // CHECK-NEXT:                            NumericLiteral : -1
-// CHECK-NEXT:                        Id 'x4' [D:E:%d.37 'x4']
+// CHECK-NEXT:                        Id 'x4' [D:E:%d.41 'x4']
 // CHECK-NEXT:                VariableDeclaration
 // CHECK-NEXT:                    VariableDeclarator
 // CHECK-NEXT:                        ConditionalExpression : number
-// CHECK-NEXT:                            Id 'c' [D:E:%d.29 'c'] : boolean
-// CHECK-NEXT:                            Id 'n' [D:E:%d.32 'n'] : number
-// CHECK-NEXT:                            Id 'i' [D:E:%d.30 'i'] : i32
-// CHECK-NEXT:                        Id 'x5' [D:E:%d.38 'x5']
+// CHECK-NEXT:                            Id 'c' [D:E:%d.33 'c'] : boolean
+// CHECK-NEXT:                            Id 'n' [D:E:%d.36 'n'] : number
+// CHECK-NEXT:                            Id 'i' [D:E:%d.34 'i'] : i32
+// CHECK-NEXT:                        Id 'x5' [D:E:%d.42 'x5']
 // CHECK-NEXT:                VariableDeclaration
 // CHECK-NEXT:                    VariableDeclarator
 // CHECK-NEXT:                        ConditionalExpression : i32
-// CHECK-NEXT:                            Id 'c' [D:E:%d.29 'c'] : boolean
+// CHECK-NEXT:                            Id 'c' [D:E:%d.33 'c'] : boolean
 // CHECK-NEXT:                            NumericLiteral : 5
-// CHECK-NEXT:                            Id 'i' [D:E:%d.30 'i'] : i32
-// CHECK-NEXT:                        Id 'x6' [D:E:%d.39 'x6']
+// CHECK-NEXT:                            Id 'i' [D:E:%d.34 'i'] : i32
+// CHECK-NEXT:                        Id 'x6' [D:E:%d.43 'x6']
 // CHECK-NEXT:                VariableDeclaration
 // CHECK-NEXT:                    VariableDeclarator
 // CHECK-NEXT:                        ConditionalExpression : u32
-// CHECK-NEXT:                            Id 'c' [D:E:%d.29 'c'] : boolean
-// CHECK-NEXT:                            Id 'u' [D:E:%d.31 'u'] : u32
+// CHECK-NEXT:                            Id 'c' [D:E:%d.33 'c'] : boolean
+// CHECK-NEXT:                            Id 'u' [D:E:%d.35 'u'] : u32
 // CHECK-NEXT:                            NumericLiteral : 5
-// CHECK-NEXT:                        Id 'x7' [D:E:%d.40 'x7']
+// CHECK-NEXT:                        Id 'x7' [D:E:%d.44 'x7']
 // CHECK-NEXT:                VariableDeclaration
 // CHECK-NEXT:                    VariableDeclarator
-// CHECK-NEXT:                        ConditionalExpression : %union.19
-// CHECK-NEXT:                            Id 'c' [D:E:%d.29 'c'] : boolean
+// CHECK-NEXT:                        ConditionalExpression : %union.20
+// CHECK-NEXT:                            Id 'c' [D:E:%d.33 'c'] : boolean
 // CHECK-NEXT:                            StringLiteral : "a"
-// CHECK-NEXT:                            Id 'i' [D:E:%d.30 'i'] : i32
-// CHECK-NEXT:                        Id 'x8' [D:E:%d.41 'x8']
+// CHECK-NEXT:                            Id 'i' [D:E:%d.34 'i'] : i32
+// CHECK-NEXT:                        Id 'x8' [D:E:%d.45 'x8']
 // CHECK-NEXT:                VariableDeclaration
 // CHECK-NEXT:                    VariableDeclarator
-// CHECK-NEXT:                        ConditionalExpression : %union.21
-// CHECK-NEXT:                            Id 'c' [D:E:%d.29 'c'] : boolean
-// CHECK-NEXT:                            Id 'u' [D:E:%d.31 'u'] : u32
-// CHECK-NEXT:                            ConditionalExpression : %union.19
-// CHECK-NEXT:                                Id 'c' [D:E:%d.29 'c'] : boolean
+// CHECK-NEXT:                        ConditionalExpression : %union.22
+// CHECK-NEXT:                            Id 'c' [D:E:%d.33 'c'] : boolean
+// CHECK-NEXT:                            Id 'u' [D:E:%d.35 'u'] : u32
+// CHECK-NEXT:                            ConditionalExpression : %union.20
+// CHECK-NEXT:                                Id 'c' [D:E:%d.33 'c'] : boolean
 // CHECK-NEXT:                                StringLiteral : "a"
-// CHECK-NEXT:                                Id 'i' [D:E:%d.30 'i'] : i32
-// CHECK-NEXT:                        Id 'x9' [D:E:%d.42 'x9']
+// CHECK-NEXT:                                Id 'i' [D:E:%d.34 'i'] : i32
+// CHECK-NEXT:                        Id 'x9' [D:E:%d.46 'x9']
 // CHECK-NEXT:                VariableDeclaration
 // CHECK-NEXT:                    VariableDeclarator
 // CHECK-NEXT:                        LogicalExpression : u32
-// CHECK-NEXT:                            Id 'o' [D:E:%d.33 'o'] : %union.12
+// CHECK-NEXT:                            Id 'o' [D:E:%d.37 'o'] : %union.13
 // CHECK-NEXT:                            NumericLiteral : 7
-// CHECK-NEXT:                        Id 'x10' [D:E:%d.43 'x10']
+// CHECK-NEXT:                        Id 'x10' [D:E:%d.47 'x10']
 // CHECK-NEXT:                VariableDeclaration
 // CHECK-NEXT:                    VariableDeclarator
 // CHECK-NEXT:                        LogicalExpression : number
-// CHECK-NEXT:                            Id 'o' [D:E:%d.33 'o'] : %union.12
+// CHECK-NEXT:                            Id 'o' [D:E:%d.37 'o'] : %union.13
 // CHECK-NEXT:                            NumericLiteral : -1
-// CHECK-NEXT:                        Id 'x11' [D:E:%d.44 'x11']
+// CHECK-NEXT:                        Id 'x11' [D:E:%d.48 'x11']
 // CHECK-NEXT:                VariableDeclaration
 // CHECK-NEXT:                    VariableDeclarator
-// CHECK-NEXT:                        LogicalExpression : %union.23
-// CHECK-NEXT:                            Id 'c' [D:E:%d.29 'c'] : boolean
-// CHECK-NEXT:                            Id 'i' [D:E:%d.30 'i'] : i32
-// CHECK-NEXT:                        Id 'x12' [D:E:%d.45 'x12']
+// CHECK-NEXT:                        LogicalExpression : %union.24
+// CHECK-NEXT:                            Id 'c' [D:E:%d.33 'c'] : boolean
+// CHECK-NEXT:                            Id 'i' [D:E:%d.34 'i'] : i32
+// CHECK-NEXT:                        Id 'x12' [D:E:%d.49 'x12']
 // CHECK-NEXT:        TypeAlias
 // CHECK-NEXT:            Id 'WithU32'
 // CHECK-NEXT:            TypeParameterDeclaration
@@ -438,53 +468,53 @@ i1 = o1;
 // CHECK-NEXT:                    Id 'T'
 // CHECK-NEXT:                GenericTypeAnnotation
 // CHECK-NEXT:                    Id 'u32'
-// CHECK-NEXT:        FunctionDeclaration : %function.14
-// CHECK-NEXT:            Id 'generic' [D:E:%d.4 'generic']
-// CHECK-NEXT:            Id 'a' [D:E:%d.47 'a']
-// CHECK-NEXT:            Id 'b' [D:E:%d.48 'b']
-// CHECK-NEXT:            Id 'c' [D:E:%d.49 'c']
-// CHECK-NEXT:            Id 'd' [D:E:%d.50 'd']
-// CHECK-NEXT:            Id 'e' [D:E:%d.51 'e']
-// CHECK-NEXT:            Id 'f' [D:E:%d.52 'f']
+// CHECK-NEXT:        FunctionDeclaration : %function.15
+// CHECK-NEXT:            Id 'generic' [D:E:%d.5 'generic']
+// CHECK-NEXT:            Id 'a' [D:E:%d.51 'a']
+// CHECK-NEXT:            Id 'b' [D:E:%d.52 'b']
+// CHECK-NEXT:            Id 'c' [D:E:%d.53 'c']
+// CHECK-NEXT:            Id 'd' [D:E:%d.54 'd']
+// CHECK-NEXT:            Id 'e' [D:E:%d.55 'e']
+// CHECK-NEXT:            Id 'f' [D:E:%d.56 'f']
 // CHECK-NEXT:            BlockStatement
 // CHECK-NEXT:        ClassDeclaration Scope %s.4
-// CHECK-NEXT:            Id 'C' [D:E:%d.17 'C']
+// CHECK-NEXT:            Id 'C' [D:E:%d.18 'C']
 // CHECK-NEXT:            TypeParameterDeclaration
 // CHECK-NEXT:                TypeParameter
 // CHECK-NEXT:            ClassBody
-// CHECK-NEXT:                ClassProperty : %union.20
+// CHECK-NEXT:                ClassProperty : %union.21
 // CHECK-NEXT:                    Id 'x'
-// CHECK-NEXT:                MethodDefinition : %function.26
+// CHECK-NEXT:                MethodDefinition : %function.27
 // CHECK-NEXT:                    Id 'constructor'
-// CHECK-NEXT:                    FunctionExpression : %function.26
-// CHECK-NEXT:                        Id 'x' [D:E:%d.73 'x']
+// CHECK-NEXT:                    FunctionExpression : %function.27
+// CHECK-NEXT:                        Id 'x' [D:E:%d.77 'x']
 // CHECK-NEXT:                        BlockStatement
 // CHECK-NEXT:                            ExpressionStatement
 // CHECK-NEXT:                                AssignmentExpression : string
-// CHECK-NEXT:                                    MemberExpression : %union.20
-// CHECK-NEXT:                                        ThisExpression : %class.24
+// CHECK-NEXT:                                    MemberExpression : %union.21
+// CHECK-NEXT:                                        ThisExpression : %class.25
 // CHECK-NEXT:                                        Id 'x'
-// CHECK-NEXT:                                    Id 'x' [D:E:%d.73 'x'] : string
+// CHECK-NEXT:                                    Id 'x' [D:E:%d.77 'x'] : string
 // CHECK-NEXT:        ClassDeclaration Scope %s.5
-// CHECK-NEXT:            Id 'C' [D:E:%d.18 'C']
+// CHECK-NEXT:            Id 'C' [D:E:%d.19 'C']
 // CHECK-NEXT:            TypeParameterDeclaration
 // CHECK-NEXT:                TypeParameter
 // CHECK-NEXT:            ClassBody
 // CHECK-NEXT:                ClassProperty : number
 // CHECK-NEXT:                    Id 'x'
-// CHECK-NEXT:                MethodDefinition : %function.29
+// CHECK-NEXT:                MethodDefinition : %function.30
 // CHECK-NEXT:                    Id 'constructor'
-// CHECK-NEXT:                    FunctionExpression : %function.29
-// CHECK-NEXT:                        Id 'x' [D:E:%d.75 'x']
+// CHECK-NEXT:                    FunctionExpression : %function.30
+// CHECK-NEXT:                        Id 'x' [D:E:%d.79 'x']
 // CHECK-NEXT:                        BlockStatement
 // CHECK-NEXT:                            ExpressionStatement
 // CHECK-NEXT:                                AssignmentExpression : number
 // CHECK-NEXT:                                    MemberExpression : number
-// CHECK-NEXT:                                        ThisExpression : %class.27
+// CHECK-NEXT:                                        ThisExpression : %class.28
 // CHECK-NEXT:                                        Id 'x'
-// CHECK-NEXT:                                    Id 'x' [D:E:%d.75 'x'] : number
+// CHECK-NEXT:                                    Id 'x' [D:E:%d.79 'x'] : number
 // CHECK-NEXT:        ClassDeclaration Scope %s.2
-// CHECK-NEXT:            Id 'C' [D:E:%d.5 'C']
+// CHECK-NEXT:            Id 'C' [D:E:%d.6 'C']
 // CHECK-NEXT:            TypeParameterDeclaration
 // CHECK-NEXT:                TypeParameter
 // CHECK-NEXT:            ClassBody
@@ -493,81 +523,81 @@ i1 = o1;
 // CHECK-NEXT:                MethodDefinition
 // CHECK-NEXT:                    Id 'constructor'
 // CHECK-NEXT:                    FunctionExpression
-// CHECK-NEXT:                        Id 'x' [D:E:%d.54 'x']
+// CHECK-NEXT:                        Id 'x' [D:E:%d.58 'x']
 // CHECK-NEXT:                        BlockStatement
 // CHECK-NEXT:                            ExpressionStatement
 // CHECK-NEXT:                                AssignmentExpression
 // CHECK-NEXT:                                    MemberExpression
 // CHECK-NEXT:                                        ThisExpression
 // CHECK-NEXT:                                        Id 'x'
-// CHECK-NEXT:                                    Id 'x' [D:E:%d.54 'x']
+// CHECK-NEXT:                                    Id 'x' [D:E:%d.58 'x']
 // CHECK-NEXT:        ExpressionStatement
-// CHECK-NEXT:            MemberExpression : %union.20
-// CHECK-NEXT:                NewExpression : %class.24
-// CHECK-NEXT:                    Id 'C' [D:E:%d.17 'C'] : %class_constructor.25
+// CHECK-NEXT:            MemberExpression : %union.21
+// CHECK-NEXT:                NewExpression : %class.25
+// CHECK-NEXT:                    Id 'C' [D:E:%d.18 'C'] : %class_constructor.26
 // CHECK-NEXT:                    TypeParameterInstantiation
 // CHECK-NEXT:                        StringTypeAnnotation
 // CHECK-NEXT:                    StringLiteral : "a"
 // CHECK-NEXT:                Id 'x'
 // CHECK-NEXT:        ExpressionStatement
 // CHECK-NEXT:            MemberExpression : number
-// CHECK-NEXT:                NewExpression : %class.27
-// CHECK-NEXT:                    Id 'C' [D:E:%d.18 'C'] : %class_constructor.28
+// CHECK-NEXT:                NewExpression : %class.28
+// CHECK-NEXT:                    Id 'C' [D:E:%d.19 'C'] : %class_constructor.29
 // CHECK-NEXT:                    TypeParameterInstantiation
 // CHECK-NEXT:                        NumberTypeAnnotation
 // CHECK-NEXT:                    NumericLiteral : 1.5
 // CHECK-NEXT:                Id 'x'
-// CHECK-NEXT:        FunctionDeclaration : %function.17
-// CHECK-NEXT:            Id 'flows' [D:E:%d.6 'flows']
-// CHECK-NEXT:            Id 'i' [D:E:%d.56 'i']
-// CHECK-NEXT:            Id 'u' [D:E:%d.57 'u']
-// CHECK-NEXT:            Id 'o' [D:E:%d.58 'o']
-// CHECK-NEXT:            Id 't' [D:E:%d.59 't']
-// CHECK-NEXT:            Id 'g' [D:E:%d.60 'g']
+// CHECK-NEXT:        FunctionDeclaration : %function.18
+// CHECK-NEXT:            Id 'flows' [D:E:%d.7 'flows']
+// CHECK-NEXT:            Id 'i' [D:E:%d.60 'i']
+// CHECK-NEXT:            Id 'u' [D:E:%d.61 'u']
+// CHECK-NEXT:            Id 'o' [D:E:%d.62 'o']
+// CHECK-NEXT:            Id 't' [D:E:%d.63 't']
+// CHECK-NEXT:            Id 'g' [D:E:%d.64 'g']
 // CHECK-NEXT:            BlockStatement
 // CHECK-NEXT:                VariableDeclaration
 // CHECK-NEXT:                    VariableDeclarator
-// CHECK-NEXT:                        Id 'i' [D:E:%d.56 'i'] : i32
-// CHECK-NEXT:                        Id 'n' [D:E:%d.61 'n']
+// CHECK-NEXT:                        Id 'i' [D:E:%d.60 'i'] : i32
+// CHECK-NEXT:                        Id 'n' [D:E:%d.65 'n']
 // CHECK-NEXT:                ExpressionStatement
 // CHECK-NEXT:                    AssignmentExpression : u32
-// CHECK-NEXT:                        Id 'n' [D:E:%d.61 'n'] : number
-// CHECK-NEXT:                        Id 'u' [D:E:%d.57 'u'] : u32
+// CHECK-NEXT:                        Id 'n' [D:E:%d.65 'n'] : number
+// CHECK-NEXT:                        Id 'u' [D:E:%d.61 'u'] : u32
 // CHECK-NEXT:                VariableDeclaration
 // CHECK-NEXT:                    VariableDeclarator
-// CHECK-NEXT:                        Id 'o' [D:E:%d.58 'o'] : %union.2
-// CHECK-NEXT:                        Id 'm' [D:E:%d.62 'm']
+// CHECK-NEXT:                        Id 'o' [D:E:%d.62 'o'] : %union.2
+// CHECK-NEXT:                        Id 'm' [D:E:%d.66 'm']
 // CHECK-NEXT:                VariableDeclaration
 // CHECK-NEXT:                    VariableDeclarator
-// CHECK-NEXT:                        Id 'u' [D:E:%d.57 'u'] : u32
-// CHECK-NEXT:                        Id 's' [D:E:%d.63 's']
+// CHECK-NEXT:                        Id 'u' [D:E:%d.61 'u'] : u32
+// CHECK-NEXT:                        Id 's' [D:E:%d.67 's']
 // CHECK-NEXT:                VariableDeclaration
 // CHECK-NEXT:                    VariableDeclarator
-// CHECK-NEXT:                        Id 't' [D:E:%d.59 't'] : %object.15
-// CHECK-NEXT:                        Id 'r' [D:E:%d.64 'r']
+// CHECK-NEXT:                        Id 't' [D:E:%d.63 't'] : %object.16
+// CHECK-NEXT:                        Id 'r' [D:E:%d.68 'r']
 // CHECK-NEXT:                VariableDeclaration
 // CHECK-NEXT:                    VariableDeclarator
-// CHECK-NEXT:                        Id 'g' [D:E:%d.60 'g'] : %function.16
-// CHECK-NEXT:                        Id 'h' [D:E:%d.65 'h']
+// CHECK-NEXT:                        Id 'g' [D:E:%d.64 'g'] : %function.17
+// CHECK-NEXT:                        Id 'h' [D:E:%d.69 'h']
 // CHECK-NEXT:                VariableDeclaration
 // CHECK-NEXT:                    VariableDeclarator
-// CHECK-NEXT:                        Id 'i' [D:E:%d.56 'i'] : i32
-// CHECK-NEXT:                        Id 'z' [D:E:%d.66 'z']
+// CHECK-NEXT:                        Id 'i' [D:E:%d.60 'i'] : i32
+// CHECK-NEXT:                        Id 'z' [D:E:%d.70 'z']
 // CHECK-NEXT:        VariableDeclaration
 // CHECK-NEXT:            VariableDeclarator
 // CHECK-NEXT:                ImplicitCheckedCast : i32
 // CHECK-NEXT:                    NumericLiteral : 2147483647
-// CHECK-NEXT:                Id 'i1' [D:E:%d.7 'i1']
+// CHECK-NEXT:                Id 'i1' [D:E:%d.8 'i1']
 // CHECK-NEXT:        VariableDeclaration
 // CHECK-NEXT:            VariableDeclarator
 // CHECK-NEXT:                ImplicitCheckedCast : u32
 // CHECK-NEXT:                    NumericLiteral : 4294967295
-// CHECK-NEXT:                Id 'u1' [D:E:%d.8 'u1']
+// CHECK-NEXT:                Id 'u1' [D:E:%d.9 'u1']
 // CHECK-NEXT:        VariableDeclaration
 // CHECK-NEXT:            VariableDeclarator
-// CHECK-NEXT:                ImplicitCheckedCast : %union.2
+// CHECK-NEXT:                ImplicitCheckedCast : i32
 // CHECK-NEXT:                    NumericLiteral : -2147483648
-// CHECK-NEXT:                Id 'o1' [D:E:%d.9 'o1']
+// CHECK-NEXT:                Id 'o1' [D:E:%d.10 'o1']
 // CHECK-NEXT:        VariableDeclaration
 // CHECK-NEXT:            VariableDeclarator
 // CHECK-NEXT:                ArrayExpression : %tuple.8
@@ -575,7 +605,7 @@ i1 = o1;
 // CHECK-NEXT:                        NumericLiteral : -1
 // CHECK-NEXT:                    ImplicitCheckedCast : u32
 // CHECK-NEXT:                        NumericLiteral : 0
-// CHECK-NEXT:                Id 't1' [D:E:%d.10 't1']
+// CHECK-NEXT:                Id 't1' [D:E:%d.11 't1']
 // CHECK-NEXT:        VariableDeclaration
 // CHECK-NEXT:            VariableDeclarator
 // CHECK-NEXT:                ObjectExpression : %object.9
@@ -585,12 +615,12 @@ i1 = o1;
 // CHECK-NEXT:                            NumericLiteral : -1
 // CHECK-NEXT:                    Property
 // CHECK-NEXT:                        Id 'y'
-// CHECK-NEXT:                        ObjectExpression : %object.33
+// CHECK-NEXT:                        ObjectExpression : %object.34
 // CHECK-NEXT:                            Property
 // CHECK-NEXT:                                Id 'z'
 // CHECK-NEXT:                                ImplicitCheckedCast : u32
 // CHECK-NEXT:                                    NumericLiteral : 1
-// CHECK-NEXT:                Id 'r1' [D:E:%d.11 'r1']
+// CHECK-NEXT:                Id 'r1' [D:E:%d.12 'r1']
 // CHECK-NEXT:        VariableDeclaration
 // CHECK-NEXT:            VariableDeclarator
 // CHECK-NEXT:                ObjectExpression : %object.10
@@ -598,18 +628,18 @@ i1 = o1;
 // CHECK-NEXT:                        StringLiteral : "a"
 // CHECK-NEXT:                        ImplicitCheckedCast : i32
 // CHECK-NEXT:                            NumericLiteral : -1
-// CHECK-NEXT:                Id 'k1' [D:E:%d.12 'k1']
-// CHECK-NEXT:        FunctionDeclaration : %function.18
-// CHECK-NEXT:            Id 'call' [D:E:%d.13 'call']
-// CHECK-NEXT:            Id 'i' [D:E:%d.68 'i']
+// CHECK-NEXT:                Id 'k1' [D:E:%d.13 'k1']
+// CHECK-NEXT:        FunctionDeclaration : %function.19
+// CHECK-NEXT:            Id 'call' [D:E:%d.14 'call']
+// CHECK-NEXT:            Id 'i' [D:E:%d.72 'i']
 // CHECK-NEXT:            AssignmentPattern
-// CHECK-NEXT:                Id 'u' [D:E:%d.69 'u']
+// CHECK-NEXT:                Id 'u' [D:E:%d.73 'u']
 // CHECK-NEXT:                ImplicitCheckedCast : u32
 // CHECK-NEXT:                    NumericLiteral : 5
 // CHECK-NEXT:            BlockStatement
 // CHECK-NEXT:                ExpressionStatement
 // CHECK-NEXT:                    CallExpression : u32
-// CHECK-NEXT:                        Id 'call' [D:E:%d.13 'call'] : %function.18
+// CHECK-NEXT:                        Id 'call' [D:E:%d.14 'call'] : %function.19
 // CHECK-NEXT:                        ImplicitCheckedCast : i32
 // CHECK-NEXT:                            NumericLiteral : -1
 // CHECK-NEXT:                        ImplicitCheckedCast : u32
@@ -618,45 +648,45 @@ i1 = o1;
 // CHECK-NEXT:                    ImplicitCheckedCast : u32
 // CHECK-NEXT:                        NumericLiteral : 1
 // CHECK-NEXT:        ClassDeclaration Scope %s.3
-// CHECK-NEXT:            Id 'F' [D:E:%d.14 'F']
+// CHECK-NEXT:            Id 'F' [D:E:%d.15 'F']
 // CHECK-NEXT:            ClassBody
 // CHECK-NEXT:                ClassProperty : i32
 // CHECK-NEXT:                    Id 'f'
 // CHECK-NEXT:                    ImplicitCheckedCast : i32
 // CHECK-NEXT:                        NumericLiteral : -1
 // CHECK-NEXT:                ClassProperty : u32
-// CHECK-NEXT:                    Id 'g' [D:E:%d.19 'g']
+// CHECK-NEXT:                    Id 'g' [D:E:%d.20 'g']
 // CHECK-NEXT:                    ImplicitCheckedCast : u32
 // CHECK-NEXT:                        NumericLiteral : 1
 // CHECK-NEXT:        ExpressionStatement
 // CHECK-NEXT:            AssignmentExpression : i32
-// CHECK-NEXT:                Id 'i1' [D:E:%d.7 'i1'] : i32
+// CHECK-NEXT:                Id 'i1' [D:E:%d.8 'i1'] : i32
 // CHECK-NEXT:                ImplicitCheckedCast : i32
 // CHECK-NEXT:                    NumericLiteral : -1
 // CHECK-NEXT:        ExpressionStatement
-// CHECK-NEXT:            AssignmentExpression : %union.2
-// CHECK-NEXT:                Id 'o1' [D:E:%d.9 'o1'] : %union.2
-// CHECK-NEXT:                ImplicitCheckedCast : %union.2
+// CHECK-NEXT:            AssignmentExpression : i32
+// CHECK-NEXT:                Id 'o1' [D:E:%d.10 'o1'] : %union.2
+// CHECK-NEXT:                ImplicitCheckedCast : i32
 // CHECK-NEXT:                    NumericLiteral : 1
 // CHECK-NEXT:        ExpressionStatement
 // CHECK-NEXT:            AssignmentExpression : i32
 // CHECK-NEXT:                MemberExpression : i32
 // CHECK-NEXT:                    NewExpression : %class.6
-// CHECK-NEXT:                        Id 'F' [D:E:%d.14 'F'] : %class_constructor.7
+// CHECK-NEXT:                        Id 'F' [D:E:%d.15 'F'] : %class_constructor.7
 // CHECK-NEXT:                    Id 'f'
 // CHECK-NEXT:                ImplicitCheckedCast : i32
 // CHECK-NEXT:                    NumericLiteral : -2
 // CHECK-NEXT:        VariableDeclaration
 // CHECK-NEXT:            VariableDeclarator
 // CHECK-NEXT:                NumericLiteral : 1
-// CHECK-NEXT:                Id 'any1' [D:E:%d.15 'any1']
+// CHECK-NEXT:                Id 'any1' [D:E:%d.16 'any1']
 // CHECK-NEXT:        ExpressionStatement
 // CHECK-NEXT:            AssignmentExpression : i32
-// CHECK-NEXT:                Id 'i1' [D:E:%d.7 'i1'] : i32
+// CHECK-NEXT:                Id 'i1' [D:E:%d.8 'i1'] : i32
 // CHECK-NEXT:                ImplicitCheckedCast : i32
-// CHECK-NEXT:                    Id 'any1' [D:E:%d.15 'any1'] : any
+// CHECK-NEXT:                    Id 'any1' [D:E:%d.16 'any1'] : any
 // CHECK-NEXT:        ExpressionStatement
 // CHECK-NEXT:            AssignmentExpression : i32
-// CHECK-NEXT:                Id 'i1' [D:E:%d.7 'i1'] : i32
+// CHECK-NEXT:                Id 'i1' [D:E:%d.8 'i1'] : i32
 // CHECK-NEXT:                ImplicitCheckedCast : i32
-// CHECK-NEXT:                    Id 'o1' [D:E:%d.9 'o1'] : %union.2
+// CHECK-NEXT:                    Id 'o1' [D:E:%d.10 'o1'] : %union.2

@@ -3465,6 +3465,44 @@ Type *FlowChecker::findIntegerType(Type *type) {
   return nullptr;
 }
 
+bool FlowChecker::onlyHasNumbersOf(Type *type, Type *integer) {
+  auto *unionType = llvh::dyn_cast<UnionType>(type->info);
+  if (!unionType)
+    return true;
+  return llvh::none_of(unionType->getTypes(), [integer](Type *arm) {
+    switch (arm->info->getKind()) {
+      case TypeKind::Number:
+      case TypeKind::NumberLiteral:
+      case TypeKind::CPtr:
+      case TypeKind::NativeFunction:
+      case TypeKind::Any:
+      case TypeKind::Mixed:
+        return true;
+      case TypeKind::Int32:
+      case TypeKind::UInt32:
+        return arm->info->getKind() != integer->info->getKind();
+      default:
+        return false;
+    }
+  });
+}
+
+Type *FlowChecker::removeIntegerTypes(Type *type) {
+  auto *unionType = llvh::dyn_cast<UnionType>(type->info);
+  if (!unionType)
+    return isIntegerKind(type->info->getKind()) ? nullptr : type;
+  llvh::SmallVector<Type *, 4> arms{};
+  for (Type *arm : unionType->getTypes()) {
+    if (!isIntegerKind(arm->info->getKind()))
+      arms.push_back(arm);
+  }
+  if (arms.empty())
+    return nullptr;
+  return arms.size() == 1
+      ? arms[0]
+      : flowContext_.createType(flowContext_.maybeCreateUnion(arms));
+}
+
 Type *FlowChecker::widenLiteralType(Type *type) {
   if (type->info->isLiteral())
     return flowContext_.getSingletonType(
@@ -3499,16 +3537,36 @@ std::pair<Type *, FlowChecker::CanFlowResult> FlowChecker::tryNarrowType(
   // If the types are already compatible, no need to do anything.
   auto cf = canAFlowIntoB(exprType, targetType);
   if (cf.canFlow) {
+    if (!cf.needCheckedCast)
+      return {exprType, cf};
+    // A cast of number literals converts them to the integer type in the
+    // target, so it does not need the other arms. If one of those also has
+    // numbers, the literals stay as they are.
+    Type *integer = findIntegerType(targetType);
+    if (integer && onlyHasNumbersOf(targetType, integer) &&
+        llvh::isa<NumberType>(widenLiteralType(exprType)->info))
+      return {integer, cf};
     // Signal a cast to the targetType in the caller if necessary.
-    return {cf.needCheckedCast ? targetType : exprType, cf};
+    return {targetType, cf};
   }
 
   // Try to narrow the expression type to a single type.
   Type *narrowType = getNonOptionalSingleType(exprType);
   // Try to widen literal arms and retry, so that e.g.
   // ?("x" | "y") narrows to string.
-  if (!narrowType)
+  if (!narrowType) {
     narrowType = getNonOptionalSingleType(widenLiteralType(exprType));
+    // A number doesn't flow into an integer type, but literals do. So narrow
+    // ?(1 | 2) to 1 | 2 for it.
+    if (narrowType && llvh::isa<NumberType>(narrowType->info) &&
+        findIntegerType(targetType)) {
+      FlowContext::UnionExcludes excludes{};
+      excludes.excludeVoid = true;
+      excludes.excludeNull = true;
+      narrowType = flowContext_.createType(
+          flowContext_.maybeCreateUnion({exprType}, excludes));
+    }
+  }
   // Done if we haven't managed to find a narrower type.
   if (!narrowType)
     return {exprType, cf};
@@ -3793,7 +3851,8 @@ bool FlowChecker::inferPlaceholdersFromCallArgs(
     sema::LexicalScope *bindScope,
     ESTree::Node *callNode,
     Type *receiverType,
-    TypeBindingTableScopePtrTy paramParsingScope) {
+    TypeBindingTableScopePtrTy paramParsingScope,
+    llvh::ArrayRef<Type *> overloadArgTypes) {
   // Build argument constraints by binding type params and parsing param types.
   llvh::SmallVector<Type *, 2> callArgConstraints{};
 
@@ -3904,6 +3963,29 @@ bool FlowChecker::inferPlaceholdersFromCallArgs(
       matchConstraintToType(constraintAt(numFlatArgs++), elemType);
   }
 
+  // Visit the argument with the index argIdx, with the type of its parameter as
+  // the expected one.
+  auto visitArg = [this, callNode, overloadArgTypes](
+                      ESTree::Node &arg, size_t argIdx, Type *constraint) {
+    if (overloadArgTypes.empty()) {
+      visitExpression(&arg, callNode, constraint);
+      return;
+    }
+    Type *original = overloadArgTypes[argIdx];
+    if (constraint && findIntegerType(constraint)) {
+      constraint = removeIntegerTypes(constraint);
+      // Another visit without an expected type would not change anything.
+      if (!constraint && getNodeTypeOrAny(&arg) == original)
+        return;
+    }
+    visitExpression(&arg, callNode, constraint);
+    // A placeholder can become an integer type before the end of the argument.
+    Type *type = getNodeTypeOrAny(&arg);
+    if (type != original &&
+        (findIntegerType(type) || findIntegerType(original)))
+      visitExpression(&arg, callNode, nullptr);
+  };
+
   // Pass 1: visit arguments with simple placeholder constraints (bare T).
   // Resolving these first allows complex constraints referencing the same
   // type params (e.g., T => string) to use the resolved type in pass 2,
@@ -3911,10 +3993,11 @@ bool FlowChecker::inferPlaceholdersFromCallArgs(
   {
     size_t argIdx = 0;
     for (ESTree::Node &arg : callArgs) {
-      size_t paramIdx = firstParamIdx[argIdx++];
+      size_t paramIdx = firstParamIdx[argIdx];
       if (!llvh::isa<ESTree::SpreadElementNode>(&arg) &&
           paramIdx < isSimple.size() && isSimple[paramIdx])
-        visitExpression(&arg, callNode, callArgConstraints[paramIdx]);
+        visitArg(arg, argIdx, callArgConstraints[paramIdx]);
+      ++argIdx;
     }
     // Infer void for simple placeholder params with no corresponding arg.
     for (size_t i = numFlatArgs, e = callArgConstraints.size(); i < e; ++i) {
@@ -3927,10 +4010,11 @@ bool FlowChecker::inferPlaceholdersFromCallArgs(
   {
     size_t argIdx = 0;
     for (ESTree::Node &arg : callArgs) {
-      size_t paramIdx = firstParamIdx[argIdx++];
+      size_t paramIdx = firstParamIdx[argIdx];
       if (!llvh::isa<ESTree::SpreadElementNode>(&arg) &&
           !(paramIdx < isSimple.size() && isSimple[paramIdx]))
-        visitExpression(&arg, callNode, constraintAt(paramIdx));
+        visitArg(arg, argIdx, constraintAt(paramIdx));
+      ++argIdx;
     }
   }
 
@@ -4449,7 +4533,8 @@ std::pair<bool, llvh::SmallVector<Type *, 2>>
 FlowChecker::inferTypeArgumentsForGenericMethodCall(
     ESTree::CallExpressionNode *node,
     ESTree::MemberExpressionNode *callee,
-    ESTree::MethodDefinitionNode *method) {
+    ESTree::MethodDefinitionNode *method,
+    llvh::ArrayRef<Type *> overloadArgTypes) {
   // Retrieve generic info.
   GenericInfo<ESTree::Node> &generic = getGenericMethodInfoMustExist(method);
   auto *methodNode =
@@ -4485,7 +4570,8 @@ FlowChecker::inferTypeArgumentsForGenericMethodCall(
           generic.classScope,
           node,
           objType,
-          generic.bindingTableScope)) {
+          generic.bindingTableScope,
+          overloadArgTypes)) {
     if (node->_typeArguments)
       reportUninferredTypeArg(typeParams, typeArgs, node->_typeArguments);
     return {true, {}};
