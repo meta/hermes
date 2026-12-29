@@ -135,7 +135,10 @@ static bool canHoistFromLoop(
   }
   for (int i = 0, e = inst->getNumOperands(); i < e; ++i) {
     auto *operand = llvh::dyn_cast<Instruction>(inst->getOperand(i));
-    if (operand && !dominance.properlyDominates(operand, branchInst)) {
+    // The branch is the last instruction in its block, so there is no need to
+    // look for the operand in it.
+    if (operand &&
+        !dominance.dominates(operand->getParent(), branchInst->getParent())) {
       return false;
     }
   }
