@@ -2387,47 +2387,63 @@ CallResult<HermesValue> typedArrayPrototypeToLocaleString(
 
 namespace {
 
+/// 256-entry lookup table mapping ASCII hex digits ('0'-'9', 'a'-'f', 'A'-'F')
+/// to their 4-bit values (0..15), or -1 for any other byte.
+constexpr std::array<int8_t, 256> kHexDecTable = [] {
+  std::array<int8_t, 256> table{};
+  for (auto &v : table)
+    v = -1;
+  for (int i = 0; i < 10; ++i)
+    table['0' + i] = static_cast<int8_t>(i);
+  for (int i = 0; i < 6; ++i) {
+    table['a' + i] = static_cast<int8_t>(i + 10);
+    table['A' + i] = static_cast<int8_t>(i + 10);
+  }
+  return table;
+}();
+
 /// Result of a hex decode operation.
 struct HexDecodeResult {
-  uint32_t read;
-  llvh::SmallVector<uint8_t, 64> bytes;
+  /// Number of decoded bytes written. The number of characters consumed is
+  /// always twice this.
+  uint32_t written;
+  /// Whether an invalid hex character was encountered.
   bool error;
-
-  HexDecodeResult() : read(0), error(false) {}
 };
 
-/// Decode a hex digit character to its 4-bit value. Returns -1 if invalid.
-int decodeHexDigit(char16_t c) {
-  if (c >= '0' && c <= '9')
-    return c - '0';
-  if (c >= 'a' && c <= 'f')
-    return c - 'a' + 10;
-  if (c >= 'A' && c <= 'F')
-    return c - 'A' + 10;
-  return -1;
+/// Decode up to \p count pairs of hex digits from \p ptr into \p out.
+template <typename CharT>
+HexDecodeResult fromHexImpl(const CharT *ptr, uint8_t *out, uint32_t count) {
+  const int8_t *const table = kHexDecTable.data();
+  for (size_t i = 0; i < count; ++i) {
+    int hi, lo;
+    if constexpr (sizeof(CharT) == 1) {
+      hi = table[static_cast<unsigned char>(ptr[2 * i])];
+      lo = table[static_cast<unsigned char>(ptr[2 * i + 1])];
+    } else {
+      char16_t c0 = ptr[2 * i];
+      char16_t c1 = ptr[2 * i + 1];
+      if (LLVM_UNLIKELY((c0 | c1) >= 128))
+        return {static_cast<uint32_t>(i), true};
+      hi = table[c0];
+      lo = table[c1];
+    }
+    if (LLVM_UNLIKELY((hi | lo) < 0))
+      return {static_cast<uint32_t>(i), true};
+    out[i] = static_cast<uint8_t>((hi << 4) | lo);
+  }
+  return {count, false};
 }
 
 /// Decode a hex string. Each pair of hex digits produces one byte.
+/// Bytes before an invalid pair are still written, as setFromHex requires.
 /// \p input the input string view.
+/// \p out destination buffer with capacity for at least \p maxLength bytes.
 /// \p maxLength maximum number of bytes to decode.
-HexDecodeResult fromHexImpl(StringView input, uint32_t maxLength) {
-  HexDecodeResult result;
-  uint32_t inputLen = input.length();
-
-  for (uint32_t i = 0; i + 1 < inputLen && result.bytes.size() < maxLength;
-       i += 2) {
-    int hi = decodeHexDigit(input[i]);
-    int lo = decodeHexDigit(input[i + 1]);
-    if (hi < 0 || lo < 0) {
-      result.error = true;
-      result.read = i;
-      return result;
-    }
-    result.bytes.push_back(static_cast<uint8_t>((hi << 4) | lo));
-    result.read = i + 2;
-  }
-
-  return result;
+HexDecodeResult fromHex(StringView input, uint8_t *out, uint32_t maxLength) {
+  const uint32_t count = std::min<uint32_t>(input.length() / 2, maxLength);
+  return input.isASCII() ? fromHexImpl(input.castToCharPtr(), out, count)
+                         : fromHexImpl(input.castToChar16Ptr(), out, count);
 }
 
 /// Raise the SyntaxError for invalid Base64 input at \p index.
@@ -2699,7 +2715,10 @@ CallResult<HermesValue> uint8ArrayPrototypeToHex(void *, Runtime &runtime) {
   }
 
   auto len = self->getLength();
-  auto *data = self->data(runtime);
+  if (len == 0) {
+    return HermesValue::encodeStringValue(
+        runtime.getPredefinedString(Predefined::emptyString));
+  }
 
   // Check output length won't exceed max string length.
   uint64_t outLen = static_cast<uint64_t>(len) * 2;
@@ -2707,17 +2726,35 @@ CallResult<HermesValue> uint8ArrayPrototypeToHex(void *, Runtime &runtime) {
     return runtime.raiseRangeError("hex output exceeds maximum string length");
   }
 
-  static const char hexChars[] = "0123456789abcdef";
-  llvh::SmallVector<char, 256> out;
-  out.reserve(outLen);
+  SafeUInt32 safeOutLen{static_cast<uint32_t>(outLen)};
+  struct : public Locals {
+    PinnedValue<StringPrimitive> result;
+  } lv;
+  LocalsRAII lraii(runtime, &lv);
+  auto builder =
+      StringBuilder::createStringBuilder(runtime, lv.result, safeOutLen, true);
+  if (builder == ExecutionStatus::EXCEPTION)
+    return ExecutionStatus::EXCEPTION;
 
+  /// Lookup table mapping each byte value (0..255) to its two-character
+  /// lowercase hexadecimal representation, high nibble first then low nibble.
+  static constexpr std::array<std::array<char, 2>, 256> kHexPairs = [] {
+    constexpr char kHexChars[] = "0123456789abcdef";
+    std::array<std::array<char, 2>, 256> table{};
+    for (unsigned i = 0; i < 256; ++i) {
+      table[i] = {kHexChars[i >> 4], kHexChars[i & 0x0F]};
+    }
+    return table;
+  }();
+  const uint8_t *data = self->data(runtime);
+  char *out = builder->getASCIIPointerForWrite();
   for (JSTypedArrayBase::size_type i = 0; i < len; ++i) {
-    out.push_back(hexChars[(data[i] >> 4) & 0x0F]);
-    out.push_back(hexChars[data[i] & 0x0F]);
+    std::memcpy(out, kHexPairs[data[i]].data(), 2);
+    out += 2;
   }
+  builder->advance(static_cast<uint32_t>(outLen));
 
-  return StringPrimitive::createEfficient(
-      runtime, ASCIIRef(out.data(), out.size()));
+  return builder->getStringPrimitive().getHermesValue();
 }
 
 /// Uint8Array.fromBase64(string[, options])
@@ -2767,23 +2804,16 @@ CallResult<HermesValue> uint8ArrayFromHex(void *, Runtime &runtime) {
         "Hex string must have an even number of characters");
   }
 
-  auto decoded = fromHexImpl(view, std::numeric_limits<uint32_t>::max());
-
-  if (decoded.error) {
-    return runtime.raiseSyntaxError("Invalid character in hex string");
-  }
-
-  using Uint8Array = JSTypedArray<uint8_t, CellKind::Uint8ArrayKind>;
-  auto arrRes = Uint8Array::allocate(runtime, decoded.bytes.size());
-  if (arrRes == ExecutionStatus::EXCEPTION)
-    return ExecutionStatus::EXCEPTION;
-  auto arr = std::move(*arrRes);
-
-  if (!decoded.bytes.empty()) {
-    std::memcpy(arr->data(runtime), decoded.bytes.data(), decoded.bytes.size());
-  }
-
-  return arr.getHermesValue();
+  return decodeToNewUint8Array(
+      runtime,
+      view,
+      [](StringView in, uint8_t *out, uint32_t maxLen) -> Base64DecodeResult {
+        auto decoded = fromHex(in, out, maxLen);
+        return {decoded.written * 2, decoded.written, decoded.error, 0};
+      },
+      [&](uint32_t) {
+        return runtime.raiseSyntaxError("Invalid character in hex string");
+      });
 }
 
 /// Uint8Array.prototype.setFromBase64(string[, options])
@@ -2860,20 +2890,16 @@ CallResult<HermesValue> uint8ArrayPrototypeSetFromHex(
         "Hex string must have an even number of characters");
   }
 
+  // Decode directly into the Uint8Array (per spec, partial bytes are written
+  // before throwing on error).
   auto maxLen = self->getLength();
-  auto decoded = fromHexImpl(view, maxLen);
-
-  // Per spec: write bytes into the array BEFORE checking for errors.
-  uint32_t written = decoded.bytes.size();
-  if (written > 0) {
-    std::memcpy(self->data(runtime), decoded.bytes.data(), written);
-  }
+  auto decoded = fromHex(view, self->data(runtime), maxLen);
 
   if (decoded.error) {
     return runtime.raiseSyntaxError("Invalid character in hex string");
   }
 
-  return createReadWrittenResult(runtime, decoded.read, written);
+  return createReadWrittenResult(runtime, decoded.written * 2, decoded.written);
 }
 
 } // namespace
