@@ -95,12 +95,11 @@ print(a.join(','));
 // CHECK-NEXT:    LoadParam         r8, 1
 // CHECK-NEXT:    LoadParam         r7, 2
 // CHECK-NEXT:    GetByIndex        r6, r8, 0
-// CHECK-NEXT:    LoadConstZero     r1
-// CHECK-NEXT:    Less              r5, r1, r7
 // CHECK-NEXT:    LoadConstUInt8    r3, 1
-// CHECK-NEXT:    LoadConstZero     r0
+// CHECK-NEXT:    LoadConstZero     r1
 // CHECK-NEXT:    Mov               r2, r3
-// CHECK-NEXT:    JmpFalse          L1, r5
+// CHECK-NEXT:    LoadConstZero     r0
+// CHECK-NEXT:    JNotLess          L1, r0, r7
 // CHECK-NEXT:L2:
 // CHECK-NEXT:    AddN              r4, r2, r3
 // CHECK-NEXT:    GetByVal          r9, r8, r4
@@ -138,11 +137,11 @@ print(a.join(','));
 // CHECK-NEXT:    bc 83: line 27 col 6
 // CHECK-NEXT:  0x0029  function idx 1, starts at line 18 col 1
 // CHECK-NEXT:    bc 6: line 19 col 32
-// CHECK-NEXT:    bc 12: line 20 col 19
-// CHECK-NEXT:    bc 31: line 21 col 29
-// CHECK-NEXT:    bc 35: line 21 col 21
-// CHECK-NEXT:    bc 43: line 21 col 40
-// CHECK-NEXT:    bc 47: line 21 col 21
-// CHECK-NEXT:    bc 51: line 21 col 19
-// CHECK-NEXT:    bc 62: line 20 col 19
+// CHECK-NEXT:    bc 20: line 20 col 19
+// CHECK-NEXT:    bc 28: line 21 col 29
+// CHECK-NEXT:    bc 32: line 21 col 21
+// CHECK-NEXT:    bc 40: line 21 col 40
+// CHECK-NEXT:    bc 44: line 21 col 21
+// CHECK-NEXT:    bc 48: line 21 col 19
+// CHECK-NEXT:    bc 59: line 20 col 19
 // CHECK-NEXT:  0x0046  end of debug source table

@@ -463,11 +463,19 @@ bool LowerCondBranch::runOnFunction(Function *F) {
       auto *LHS = binopInst->getLeftHandSide();
       auto *RHS = binopInst->getRightHandSide();
 
-      // The condition must either be side-effect free, or it must be the
-      // previous instruction.
-      if (binopInst->getSideEffect().mayReadOrWorse())
-        if (cbInst->getPrevNode() != binopInst)
+      // The condition moves down to the branch. Unless it is side-effect free,
+      // everything that it moves past must be pure, and must not depend on the
+      // instructions before it. That is usually nothing, or constants for the
+      // phis of the next blocks.
+      if (binopInst->getSideEffect().mayReadOrWorse()) {
+        Instruction *prev = cbInst->getPrevNode();
+        while (prev && prev != binopInst && prev->getSideEffect().isPure() &&
+               !prev->getSideEffect().getUnhoistable()) {
+          prev = prev->getPrevNode();
+        }
+        if (prev != binopInst)
           continue;
+      }
 
       // Only certain operators are supported.
       if (!isOperatorSupported(binopInst->getKind()))

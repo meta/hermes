@@ -77,30 +77,29 @@ swapPrint('A', 'B', 2);
 // CHECK-NEXT:  {r3}      %1 = LoadParamInst (:any) %b: any
 // CHECK-NEXT:  {r2}      %2 = LoadParamInst (:any) %n: any
 // CHECK-NEXT:  {n1}      %3 = LIRLoadConstInst (:uint31) 0: uint31
-// CHECK-NEXT:  {np1}     %4 = BinaryLessThanInst (:boolean) {n1} %3: uint31, {r2} %2: any
-// CHECK-NEXT:  {r1}      %5 = LIRGetGlobalObjectInst (:object)
-// CHECK-NEXT:  {r0}      %6 = LIRLoadConstInst (:string) ",": string
-// CHECK-NEXT:  {np0}     %7 = LIRLoadConstInst (:undefined) undefined: undefined
-// CHECK-NEXT:  {n0}      %8 = LIRLoadConstInst (:uint31) 1: uint31
-// CHECK-NEXT:  {n1}      %9 = MovInst (:uint31) {n1} %3: uint31
-// CHECK-NEXT:  {r3}     %10 = MovInst (:any) {r3} %1: any
-// CHECK-NEXT:  {r4}     %11 = MovInst (:any) {r4} %0: any
-// CHECK-NEXT:                 CondBranchInst {np1} %4: boolean, %BB1, %BB2
+// CHECK-NEXT:  {r1}      %4 = LIRGetGlobalObjectInst (:object)
+// CHECK-NEXT:  {r0}      %5 = LIRLoadConstInst (:string) ",": string
+// CHECK-NEXT:  {np0}     %6 = LIRLoadConstInst (:undefined) undefined: undefined
+// CHECK-NEXT:  {n0}      %7 = LIRLoadConstInst (:uint31) 1: uint31
+// CHECK-NEXT:  {r3}      %8 = MovInst (:any) {r3} %1: any
+// CHECK-NEXT:  {r4}      %9 = MovInst (:any) {r4} %0: any
+// CHECK-NEXT:  {n1}     %10 = MovInst (:uint31) {n1} %3: uint31
+// CHECK-NEXT:                 CmpBrLessThanInst {n1} %10: uint31, {r2} %2: any, %BB1, %BB2
 // CHECK-NEXT:%BB1:
-// CHECK-NEXT:  {n1}     %13 = PhiInst (:number) {n1} %9: uint31, %BB0, {n1} %25: number, %BB1
-// CHECK-NEXT:  {r3}     %14 = PhiInst (:any) {r3} %10: any, %BB0, {r3} %23: any, %BB1
-// CHECK-NEXT:  {r4}     %15 = PhiInst (:any) {r4} %11: any, %BB0, {r4} %24: any, %BB1
-// CHECK-NEXT:  {r6}     %16 = TryLoadGlobalPropertyInst (:any) {r1} %5: object, "print": string
-// CHECK-NEXT:  {r5}     %17 = BinaryAddInst (:string) {r3} %14: any, {r0} %6: string
-// CHECK-NEXT:  {r5}     %18 = BinaryAddInst (:string) {r5} %17: string, {r4} %15: any
-// CHECK-NEXT:  {r5}     %19 = HBCCallNInst (:any) {r6} %16: any, empty: any, false: boolean, empty: any, undefined: undefined, {np0} %7: undefined, {r5} %18: string
-// CHECK-NEXT:  {n1}     %20 = FAddInst (:number) {n1} %13: number, {n0} %8: uint31
-// CHECK-NEXT:  {r5}     %21 = MovInst (:any) {r3} %14: any
-// CHECK-NEXT:  {r4}     %22 = MovInst (:any) {r4} %15: any
-// CHECK-NEXT:  {r3}     %23 = MovInst (:any) {r4} %22: any
-// CHECK-NEXT:  {r4}     %24 = MovInst (:any) {r5} %21: any
-// CHECK-NEXT:  {n1}     %25 = MovInst (:number) {n1} %20: number
-// CHECK-NEXT:                 CmpBrLessThanInst {n1} %25: number, {r2} %2: any, %BB1, %BB2
+// CHECK-NEXT:  {n1}     %12 = PhiInst (:number) {n1} %10: uint31, %BB0, {n1} %24: number, %BB1
+// CHECK-NEXT:  {r3}     %13 = PhiInst (:any) {r3} %8: any, %BB0, {r3} %22: any, %BB1
+// CHECK-NEXT:  {r4}     %14 = PhiInst (:any) {r4} %9: any, %BB0, {r4} %23: any, %BB1
+// CHECK-NEXT:  {r6}     %15 = TryLoadGlobalPropertyInst (:any) {r1} %4: object, "print": string
+// CHECK-NEXT:  {r5}     %16 = BinaryAddInst (:string) {r3} %13: any, {r0} %5: string
+// CHECK-NEXT:  {r5}     %17 = BinaryAddInst (:string) {r5} %16: string, {r4} %14: any
+// CHECK-NEXT:  {r5}     %18 = HBCCallNInst (:any) {r6} %15: any, empty: any, false: boolean, empty: any, undefined: undefined, {np0} %6: undefined, {r5} %17: string
+// CHECK-NEXT:  {n1}     %19 = FAddInst (:number) {n1} %12: number, {n0} %7: uint31
+// CHECK-NEXT:  {r5}     %20 = MovInst (:any) {r3} %13: any
+// CHECK-NEXT:  {r4}     %21 = MovInst (:any) {r4} %14: any
+// CHECK-NEXT:  {r3}     %22 = MovInst (:any) {r4} %21: any
+// CHECK-NEXT:  {r4}     %23 = MovInst (:any) {r5} %20: any
+// CHECK-NEXT:  {n1}     %24 = MovInst (:number) {n1} %19: number
+// CHECK-NEXT:                 CmpBrLessThanInst {n1} %24: number, {r2} %2: any, %BB1, %BB2
 // CHECK-NEXT:%BB2:
-// CHECK-NEXT:                 ReturnInst {np0} %7: undefined
+// CHECK-NEXT:                 ReturnInst {np0} %6: undefined
 // CHECK-NEXT:function_end

@@ -101,18 +101,17 @@ print(product(6), product(1), sumTo(5), sumTo(0));
 // CHECK-NEXT:L1:
 // CHECK-NEXT:    Ret               r1
 
-// CHECK:Function<sumTo>(2 params, 5 registers, 3 numbers, 1 non-pointers):
+// CHECK:Function<sumTo>(2 params, 4 registers, 3 numbers, 0 non-pointers):
 // CHECK-NEXT:Offset in debug table: source 0x003e
-// CHECK-NEXT:    LoadParam         r4, 1
-// CHECK-NEXT:    LoadConstZero     r1
-// CHECK-NEXT:    Less              r3, r1, r4
+// CHECK-NEXT:    LoadParam         r3, 1
 // CHECK-NEXT:    LoadConstUInt8    r2, 1
+// CHECK-NEXT:    LoadConstZero     r1
 // CHECK-NEXT:    LoadConstZero     r0
-// CHECK-NEXT:    JmpFalse          L1, r3
+// CHECK-NEXT:    JNotLess          L1, r0, r3
 // CHECK-NEXT:L2:
 // CHECK-NEXT:    AddN              r0, r0, r1
 // CHECK-NEXT:    AddN              r1, r1, r2
-// CHECK-NEXT:    JLess             L2, r1, r4
+// CHECK-NEXT:    JLess             L2, r1, r3
 // CHECK-NEXT:L1:
 // CHECK-NEXT:    Ret               r0
 
@@ -143,6 +142,6 @@ print(product(6), product(1), sumTo(5), sumTo(0));
 // CHECK-NEXT:    bc 13: line 19 col 21
 // CHECK-NEXT:    bc 17: line 19 col 10
 // CHECK-NEXT:  0x003e  function idx 2, starts at line 23 col 1
-// CHECK-NEXT:    bc 5: line 25 col 19
-// CHECK-NEXT:    bc 25: line 25 col 19
+// CHECK-NEXT:    bc 10: line 25 col 19
+// CHECK-NEXT:    bc 22: line 25 col 19
 // CHECK-NEXT:  0x0049  end of debug source table
