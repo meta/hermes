@@ -690,6 +690,53 @@ LiteralNumber *hermes::evalToUint32(IRBuilder &builder, Literal *operand) {
   return builder.getLiteralNumber(truncateToUInt32(val));
 }
 
+uint32_t hermes::evalBitsBinary(ValueKind kind, uint32_t left, uint32_t right) {
+  switch (kind) {
+    case ValueKind::BAddInstKind:
+      return left + right;
+    case ValueKind::BSubInstKind:
+      return left - right;
+    case ValueKind::BMulInstKind:
+      return left * right;
+    case ValueKind::BAndInstKind:
+      return left & right;
+    case ValueKind::BOrInstKind:
+      return left | right;
+    case ValueKind::BXorInstKind:
+      return left ^ right;
+    case ValueKind::BShlInstKind:
+      return left << (right & 31);
+    case ValueKind::SShrInstKind:
+      return static_cast<uint32_t>(static_cast<int32_t>(left) >> (right & 31));
+    case ValueKind::UShrInstKind:
+      return left >> (right & 31);
+    case ValueKind::UModInstKind:
+      assert(right != 0 && "the divisor of UModInst cannot be 0");
+      return left % right;
+    default:
+      hermes_fatal("not an operation on raw integers");
+  }
+}
+
+bool hermes::evalBitsCompare(ValueKind kind, uint32_t left, uint32_t right) {
+  switch (kind) {
+    case ValueKind::BEqInstKind:
+      return left == right;
+    case ValueKind::BNeqInstKind:
+      return left != right;
+    case ValueKind::SLessInstKind:
+      return static_cast<int32_t>(left) < static_cast<int32_t>(right);
+    case ValueKind::SLessEqInstKind:
+      return static_cast<int32_t>(left) <= static_cast<int32_t>(right);
+    case ValueKind::ULessInstKind:
+      return left < right;
+    case ValueKind::ULessEqInstKind:
+      return left <= right;
+    default:
+      hermes_fatal("not a comparison of raw integers");
+  }
+}
+
 LiteralBool *hermes::evalToBoolean(IRBuilder &builder, Value *operand) {
   if (auto *L = llvh::dyn_cast<Literal>(operand)) {
     return evalToBoolean(builder, L);

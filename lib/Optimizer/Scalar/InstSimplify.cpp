@@ -25,6 +25,7 @@
 #include "hermes/IR/CFG.h"
 #include "hermes/IR/IRBuilder.h"
 #include "hermes/IR/IREval.h"
+#include "hermes/IR/IRUtils.h"
 #include "hermes/IR/Instrs.h"
 #include "hermes/Optimizer/PassManager/Pass.h"
 #include "hermes/Optimizer/Scalar/Utils.h"
@@ -43,7 +44,10 @@ const Type kNullOrUndef = Type::createNullOrUndef();
 class InstSimplifyImpl {
  public:
   InstSimplifyImpl(Function *F)
-      : F_(F), builder_(F_), typeCtx_(builder_.getTypeContext()) {}
+      : F_(F),
+        builder_(F_),
+        typeCtx_(builder_.getTypeContext()),
+        hasRawIntegers_(F->getParent()->hasRawIntegers()) {}
 
   bool run() {
     bool changed = false;
@@ -201,7 +205,345 @@ class InstSimplifyImpl {
     return nullptr;
   }
 
+  // Conversions between numbers and raw integers.
+  //
+  // A conversion to a number is moved down to the instructions that need the
+  // number, and never up:
+  // - An instruction that can take the raw integer instead gets it: a
+  //   comparison, a branch, a test of the tag.
+  // - A bit operation, a phi and a cast do the same with raw integers, and
+  //   their result is converted instead.
+  // So the form without the conversion, or with it later, is final. Nothing
+  // here makes an operation on numbers, so this ends if the pass is repeated
+  // until nothing changes.
+
+  /// If operand \p index of \p I is a number that was converted from a raw
+  /// integer, or a union with one, let \p I use the value from before that
+  /// conversion.
+  /// \param I an instruction which only looks at the tag, that is the same for
+  ///   numbers and raw integers.
+  /// \return whether the operand was changed.
+  bool useUnconverted(Instruction *I, unsigned index) {
+    auto *conversion = llvh::dyn_cast<BitsToNumberInst>(I->getOperand(index));
+    if (!conversion)
+      return false;
+    I->setOperand(conversion->getSingleOperand(), index);
+    return true;
+  }
+
+  /// \return the raw integer that ToInt32 makes of \p value, if that is known
+  ///   without another conversion: for a literal, and a number that was
+  ///   converted from a raw integer. Otherwise null.
+  Value *getBits(Value *value) {
+    if (auto *conversion = llvh::dyn_cast<BitsToNumberInst>(value)) {
+      Value *bits = conversion->getSingleOperand();
+      return bits->getType().isBits32Type() ? bits : nullptr;
+    }
+    if (auto *literal = llvh::dyn_cast<Literal>(value)) {
+      if (LiteralNumber *number = evalToInt32(builder_, literal))
+        return builder_.getLiteralBits32(number->truncateToUInt32());
+    }
+    return nullptr;
+  }
+
+  /// \return the raw integer, or union with one, that a conversion of kind
+  ///   \p conversionKind makes a number equal to \p value, if it is known: for
+  ///   the result of such a conversion, and a literal in its range. Otherwise
+  ///   null.
+  /// \param conversionKind the kind of the BitsToNumberInst.
+  Value *getBitsBefore(ValueKind conversionKind, Value *value) {
+    if (value->getKind() == conversionKind)
+      return llvh::cast<BitsToNumberInst>(value)->getSingleOperand();
+    // -0 is not in the range.
+    auto *literal = llvh::dyn_cast<LiteralNumber>(value);
+    if (literal &&
+        (conversionKind == ValueKind::SBitsToNumberInstKind
+             ? literal->isInt32Representible()
+             : literal->isUInt32Representible()))
+      return builder_.getLiteralBits32(literal->truncateToUInt32());
+    return nullptr;
+  }
+
+  /// \return whether a narrow or cast of a converted number to \p type can be
+  ///   done before the conversion, to that type with a raw integer instead of
+  ///   the number. There is no such type for empty and uninit (see
+  ///   Type::createBits32()). In code that is never reached, \p type can have a
+  ///   raw integer already.
+  bool canConvertTypeToBits(Type type) const {
+    return !typeCtx_.canBeEmpty(type) && !typeCtx_.canBeUninit(type) &&
+        !typeCtx_.canBeBits32(type);
+  }
+
+  /// Convert \p value to a number.
+  /// \param conversionKind the kind of the BitsToNumberInst.
+  /// \param value a new instruction that can return a raw integer or a union
+  ///   with one, but does not have to.
+  /// \param type a type that contains the result. It can say more than the
+  ///   type of \p value does.
+  /// \return the result of the conversion, or \p value if it cannot be a raw
+  ///   integer. It has a type within \p type.
+  Value *
+  createBitsToNumber(ValueKind conversionKind, Instruction *value, Type type) {
+    Value *number = builder_.createBitsToNumber(conversionKind, value);
+    if (number == value)
+      return value;
+    // The result of intersectTy() is always within the first type.
+    Type resType = typeCtx_.intersectTy(type, number->getType());
+    // In code that is never reached, no value has the type of the result.
+    if (resType.isNoType())
+      return builder_.createUnionNarrowTrustedInst(number, type);
+    number->setType(resType);
+    return number;
+  }
+
+  /// Convert \p value to a number in the same way as \p conversion did, whose
+  /// operand it is after a narrow or cast.
+  ///
+  /// The narrow or cast of the number can have known more about it than
+  /// \p conversion did. The type of the result does not say that. It is only
+  /// true in this place, but the new conversion can be merged with an equal one
+  /// or be moved out of a branch.
+  /// \return the number, or \p value if it cannot be a raw integer.
+  Value *convertAsBefore(BitsToNumberInst *conversion, Instruction *value) {
+    Value *number = builder_.createBitsToNumber(conversion->getKind(), value);
+    if (number == value)
+      return value;
+    Type type = typeCtx_.intersectTy(number->getType(), conversion->getType());
+    // In code that is never reached, there can be nothing left.
+    if (!type.isNoType())
+      number->setType(type);
+    return number;
+  }
+
+  /// Do \p inst, a bit operation on numbers, on raw integers instead, if each
+  /// operand was converted from one or is a literal, and at least one was
+  /// converted. Then only the result has to be converted. `x | 0`, `x >>> 0`
+  /// and Math.imul are such operations too.
+  /// \return the result as a number, or nullptr.
+  Value *simplifyOperationOnBits(Instruction *inst) {
+    if (!hasRawIntegers_)
+      return nullptr;
+    ValueKind kind;
+    ValueKind conversionKind = ValueKind::SBitsToNumberInstKind;
+    // The second operand, if the instruction has only one.
+    Value *right = nullptr;
+    switch (inst->getKind()) {
+      case ValueKind::BinaryOrInstKind:
+        kind = ValueKind::BOrInstKind;
+        break;
+      case ValueKind::BinaryAndInstKind:
+        kind = ValueKind::BAndInstKind;
+        break;
+      case ValueKind::BinaryXorInstKind:
+        kind = ValueKind::BXorInstKind;
+        break;
+      case ValueKind::BinaryLeftShiftInstKind:
+        kind = ValueKind::BShlInstKind;
+        break;
+      case ValueKind::BinaryRightShiftInstKind:
+        kind = ValueKind::SShrInstKind;
+        break;
+      case ValueKind::BinaryUnsignedRightShiftInstKind:
+        kind = ValueKind::UShrInstKind;
+        conversionKind = ValueKind::UBitsToNumberInstKind;
+        break;
+      case ValueKind::ImulInstKind:
+        kind = ValueKind::BMulInstKind;
+        break;
+      case ValueKind::UnaryTildeInstKind:
+        kind = ValueKind::BXorInstKind;
+        right = builder_.getLiteralBits32(-1);
+        break;
+      case ValueKind::AsUint32InstKind:
+        conversionKind = ValueKind::UBitsToNumberInstKind;
+        LLVM_FALLTHROUGH;
+      case ValueKind::AsInt32InstKind:
+        // The bits stay the same.
+        kind = ValueKind::BOrInstKind;
+        right = builder_.getLiteralBits32(0);
+        break;
+      default:
+        return nullptr;
+    }
+
+    if (!llvh::isa<BitsToNumberInst>(inst->getOperand(0)) &&
+        (right || !llvh::isa<BitsToNumberInst>(inst->getOperand(1))))
+      return nullptr;
+    Value *left = getBits(inst->getOperand(0));
+    if (!right)
+      right = getBits(inst->getOperand(1));
+    if (!left || !right)
+      return nullptr;
+    return createBitsToNumber(
+        conversionKind,
+        builder_.createBitsBinaryInst(kind, left, right),
+        inst->getType());
+  }
+
+  /// Try to simplify BitsBinaryInst, for example if an operand is a literal.
+  /// \return the value that replaces it, or nullptr.
+  Value *simplifyBitsBinary(BitsBinaryInst *inst) {
+    ValueKind kind = inst->getKind();
+    Value *left = inst->getLeft();
+    Value *right = inst->getRight();
+    auto *leftLiteral = llvh::dyn_cast<LiteralBits32>(left);
+    auto *rightLiteral = llvh::dyn_cast<LiteralBits32>(right);
+    if (leftLiteral && rightLiteral) {
+      return builder_.getLiteralBits32(evalBitsBinary(
+          kind, leftLiteral->getData(), rightLiteral->getData()));
+    }
+
+    // The value of a literal for which the operation returns the other operand.
+    uint32_t neutral;
+    switch (kind) {
+      case ValueKind::BSubInstKind:
+        return rightLiteral && rightLiteral->getData() == 0 ? left : nullptr;
+      case ValueKind::BShlInstKind:
+      case ValueKind::SShrInstKind:
+      case ValueKind::UShrInstKind:
+        return rightLiteral && rightLiteral->getData() % 32 == 0 ? left
+                                                                 : nullptr;
+      case ValueKind::BAddInstKind:
+      case ValueKind::BOrInstKind:
+      case ValueKind::BXorInstKind:
+        neutral = 0;
+        break;
+      case ValueKind::BMulInstKind:
+        neutral = 1;
+        break;
+      case ValueKind::BAndInstKind:
+        neutral = -1;
+        break;
+      default:
+        return nullptr;
+    }
+    // The other operations are commutative and associative.
+    LiteralBits32 *literal = rightLiteral ? rightLiteral : leftLiteral;
+    Value *other = rightLiteral ? left : right;
+    if (!literal)
+      return nullptr;
+    if (literal->getData() == neutral)
+      return other;
+
+    // Compute (x + literal1) + literal2 as x + (literal1 + literal2).
+    if (other->getKind() != kind)
+      return nullptr;
+    auto *inner = llvh::cast<BitsBinaryInst>(other);
+    auto *innerLiteral = llvh::dyn_cast<LiteralBits32>(inner->getRight());
+    Value *innerOther = inner->getLeft();
+    if (!innerLiteral) {
+      innerLiteral = llvh::dyn_cast<LiteralBits32>(inner->getLeft());
+      innerOther = inner->getRight();
+    }
+    if (!innerLiteral)
+      return nullptr;
+    return builder_.createBitsBinaryInst(
+        kind,
+        innerOther,
+        builder_.getLiteralBits32(
+            evalBitsBinary(kind, innerLiteral->getData(), literal->getData())));
+  }
+
+  /// Try to simplify BitsCompareInst.
+  /// \return the result of the comparison if it is known, or nullptr.
+  Value *simplifyBitsCompare(BitsCompareInst *inst) {
+    ValueKind kind = inst->getKind();
+    auto *left = llvh::dyn_cast<LiteralBits32>(inst->getLeft());
+    auto *right = llvh::dyn_cast<LiteralBits32>(inst->getRight());
+    if (left && right) {
+      return builder_.getLiteralBool(
+          evalBitsCompare(kind, left->getData(), right->getData()));
+    }
+    // Two equal integers compare like any others.
+    if (inst->getLeft() == inst->getRight())
+      return builder_.getLiteralBool(evalBitsCompare(kind, 0, 0));
+    return nullptr;
+  }
+
+  /// Compare raw integers instead of the numbers that they were converted to.
+  /// \return the new comparison, or null if \p inst does not compare such a
+  ///   number with another one, or a literal, of the same range.
+  Value *simplifyCompareOfBits(FCompareInst *inst) {
+    auto *conversion = llvh::dyn_cast<BitsToNumberInst>(inst->getLeft());
+    if (!conversion)
+      conversion = llvh::dyn_cast<BitsToNumberInst>(inst->getRight());
+    if (!conversion)
+      return nullptr;
+    ValueKind conversionKind = conversion->getKind();
+    Value *left = getBitsBefore(conversionKind, inst->getLeft());
+    Value *right = getBitsBefore(conversionKind, inst->getRight());
+    if (!left || !right || !left->getType().isBits32Type() ||
+        !right->getType().isBits32Type())
+      return nullptr;
+
+    const bool isSigned = conversionKind == ValueKind::SBitsToNumberInstKind;
+    const ValueKind less =
+        isSigned ? ValueKind::SLessInstKind : ValueKind::ULessInstKind;
+    const ValueKind lessEq =
+        isSigned ? ValueKind::SLessEqInstKind : ValueKind::ULessEqInstKind;
+    switch (inst->getKind()) {
+      case ValueKind::FEqualInstKind:
+        return builder_.createBitsCompareInst(
+            ValueKind::BEqInstKind, left, right);
+      case ValueKind::FNotEqualInstKind:
+        return builder_.createBitsCompareInst(
+            ValueKind::BNeqInstKind, left, right);
+      case ValueKind::FLessThanInstKind:
+        return builder_.createBitsCompareInst(less, left, right);
+      case ValueKind::FLessThanOrEqualInstKind:
+        return builder_.createBitsCompareInst(lessEq, left, right);
+      case ValueKind::FGreaterThanInstKind:
+        return builder_.createBitsCompareInst(less, right, left);
+      case ValueKind::FGreaterThanOrEqualInstKind:
+        return builder_.createBitsCompareInst(lessEq, right, left);
+      default:
+        hermes_fatal("invalid FCompareInst");
+    }
+  }
+
+  /// Make \p P a phi of raw integers if all its numbers were converted from
+  /// raw integers in the same way, or are literals in the same range. Its
+  /// other inputs, which are no numbers, stay as they are.
+  /// \return the new phi, converted to a number, or null.
+  Value *simplifyPhiOfBits(PhiInst *P) {
+    BitsToNumberInst *conversion = nullptr;
+    for (unsigned i = 0, e = P->getNumEntries(); i < e && !conversion; ++i)
+      conversion = llvh::dyn_cast<BitsToNumberInst>(P->getEntry(i).first);
+    if (!conversion)
+      return nullptr;
+    ValueKind conversionKind = conversion->getKind();
+
+    PhiInst::ValueListType values;
+    PhiInst::BasicBlockListType blocks;
+    for (unsigned i = 0, e = P->getNumEntries(); i < e; ++i) {
+      auto [value, block] = P->getEntry(i);
+      Type type = value->getType();
+      Value *bits = getBitsBefore(conversionKind, value);
+      if (bits) {
+        // In code that is never reached, there can be nothing to convert.
+        if (!typeCtx_.canBeBits32(bits->getType()) ||
+            !typeCtx_.canBeNumber(type))
+          return nullptr;
+      } else {
+        // A phi of raw integers cannot be empty or uninit (see
+        // Type::createBits32()).
+        if (typeCtx_.canBeNumber(type) || typeCtx_.canBeEmpty(type) ||
+            typeCtx_.canBeUninit(type))
+          return nullptr;
+        bits = value;
+      }
+      values.push_back(bits);
+      blocks.push_back(block);
+    }
+
+    PhiInst *phi = builder_.createPhiInst(values, blocks);
+    movePastFirstInBlock(builder_, P->getParent());
+    return createBitsToNumber(conversionKind, phi, P->getType());
+  }
+
   Value *simplifyTypeOf(TypeOfInst *typeOf) {
+    // This only looks at the tag.
+    bool changed = hasRawIntegers_ && useUnconverted(typeOf, 0);
     auto *op = typeOf->getArgument();
     Type t = op->getType();
     const Keywords &kw = builder_.getModule()->getContext().keywords();
@@ -209,7 +551,7 @@ class InstSimplifyImpl {
       return builder_.getLiteralString(
           Identifier::getFromPointer(kw.identObject));
     }
-    if (t.isNumberType()) {
+    if (t.isNumberType() || t.isBits32Type()) {
       return builder_.getLiteralString(
           Identifier::getFromPointer(kw.identNumber));
     }
@@ -231,7 +573,7 @@ class InstSimplifyImpl {
     }
     // Type is either multiple things or object. We cannot distinguish object
     // from closure yet, so give up.
-    return nullptr;
+    return changed ? typeOf : nullptr;
   }
 
   Value *simplifyUnOp(UnaryOperatorInst *unary) {
@@ -260,7 +602,7 @@ class InstSimplifyImpl {
     if (Instruction *typed = simplifyTypedUnaryExpression(unary))
       return typed;
 
-    return nullptr;
+    return simplifyOperationOnBits(unary);
   }
 
   /// Attempt to simplify \p binary and return a typed instruction if possible.
@@ -403,6 +745,15 @@ class InstSimplifyImpl {
     return nullptr;
   }
 
+  /// As simplifyTypeOfIs(), and also let \p typeOfIs test a raw integer before
+  /// it is converted to a number.
+  Value *simplifyTypeOfIsWithBits(TypeOfIsInst *typeOfIs) {
+    bool changed =
+        hasRawIntegers_ && useUnconverted(typeOfIs, TypeOfIsInst::ArgumentIdx);
+    Value *res = simplifyTypeOfIs(typeOfIs);
+    return res || !changed ? res : typeOfIs;
+  }
+
   /// Simplify a loose equality/inequality comparison where one of the operands
   /// is known to be null or undefined. Such a comparison only checks whether
   /// the other operand is null or undefined (Hermes has no [[IsHTMLDDA]]
@@ -423,6 +774,32 @@ class InstSimplifyImpl {
       types = types.invert();
     return builder_.createTypeOfIsInst(
         other, builder_.getLiteralTypeOfIsTypes(types));
+  }
+
+  /// If \p binary, a strict comparison, compares a value that was converted
+  /// from a union with a raw integer to null or undefined, compare the value
+  /// from before the conversion.
+  /// \param invert whether the comparison is !== instead of ===.
+  /// \return \p binary if it was changed, its result if that is known now, or
+  ///   nullptr.
+  Value *simplifyStrictNullCheckOfBits(
+      BinaryOperatorInst *binary,
+      bool invert) {
+    Value *lhs = binary->getLeftHandSide();
+    Value *rhs = binary->getRightHandSide();
+    bool changed = false;
+    if (typeCtx_.isSubsetOf(rhs->getType(), kNullOrUndef))
+      changed = useUnconverted(binary, BinaryOperatorInst::LeftHandSideIdx);
+    else if (typeCtx_.isSubsetOf(lhs->getType(), kNullOrUndef))
+      changed = useUnconverted(binary, BinaryOperatorInst::RightHandSideIdx);
+    if (!changed)
+      return nullptr;
+    // The type can say more than that of the number did.
+    if (typeCtx_.areDisjoint(
+            binary->getLeftHandSide()->getType(),
+            binary->getRightHandSide()->getType()))
+      return builder_.getLiteralBool(invert);
+    return binary;
   }
 
   /// Replace the operator of \p binary by \p kind, which gives the same result
@@ -549,6 +926,10 @@ class InstSimplifyImpl {
         if (typeCtx_.areDisjoint(leftTy, rightTy)) {
           return builder_.getLiteralBool(false);
         }
+        if (hasRawIntegers_) {
+          if (Value *res = simplifyStrictNullCheckOfBits(binary, false))
+            return res;
+        }
         break;
 
       case ValueKind::BinaryStrictlyNotEqualInstKind: // !===
@@ -560,6 +941,10 @@ class InstSimplifyImpl {
         // See the note on areDisjoint in the === case above.
         if (typeCtx_.areDisjoint(leftTy, rightTy)) {
           return builder_.getLiteralBool(true);
+        }
+        if (hasRawIntegers_) {
+          if (Value *res = simplifyStrictNullCheckOfBits(binary, true))
+            return res;
         }
         break;
 
@@ -657,7 +1042,7 @@ class InstSimplifyImpl {
     if (Instruction *typed = simplifyTypedBinaryExpression(binary))
       return typed;
 
-    return nullptr;
+    return simplifyOperationOnBits(binary);
   }
 
   Value *simplifyPhiInst(PhiInst *P) {
@@ -665,10 +1050,13 @@ class InstSimplifyImpl {
     // the same, by replacing them with that single source value. Note that Phis
     // that have no inputs, or where all inputs are self-edges, must be dead,
     // and will be left untouched.
-    return getSinglePhiValue(P);
+    if (Value *single = getSinglePhiValue(P))
+      return single;
+    return hasRawIntegers_ ? simplifyPhiOfBits(P) : nullptr;
   }
 
   Value *simplifyCondBranchInst(CondBranchInst *CBI) {
+    bool changed = false;
     auto *cond = CBI->getCondition();
 
     // Replace branches where the condition is negation of some expr with the
@@ -692,10 +1080,24 @@ class InstSimplifyImpl {
         Value *BB2 = CBI->getOperand(2);
         CBI->setOperand(BB1, 2);
         CBI->setOperand(BB2, 1);
-        return CBI;
+        cond = CBI->getCondition();
+        changed = true;
       }
     }
-    return nullptr;
+
+    // A number that was converted from a raw integer is true if it is not 0.
+    if (auto *conversion = llvh::dyn_cast<BitsToNumberInst>(cond)) {
+      Value *bits = conversion->getSingleOperand();
+      if (bits->getType().isBits32Type()) {
+        builder_.setInsertionPoint(CBI);
+        CBI->setOperand(
+            builder_.createBitsCompareInst(
+                ValueKind::BNeqInstKind, bits, builder_.getLiteralBits32(0)),
+            CondBranchInst::ConditionIdx);
+        changed = true;
+      }
+    }
+    return changed ? CBI : nullptr;
   }
 
   /// \return the one possible return value for the function \p F
@@ -842,11 +1244,11 @@ class InstSimplifyImpl {
 
   Value *simplifyAsInt32(AsInt32Inst *asInt32) {
     Value *reduced = reduceAsInt32(asInt32);
-    return (reduced == asInt32) ? nullptr : reduced;
+    return (reduced == asInt32) ? simplifyOperationOnBits(asInt32) : reduced;
   }
   Value *simplifyAsUint32(AsUint32Inst *asUint32) {
     Value *reduced = reduceAsUint32(asUint32);
-    return (reduced == asUint32) ? nullptr : reduced;
+    return (reduced == asUint32) ? simplifyOperationOnBits(asUint32) : reduced;
   }
 
   /// Math.imul on two literals is a pure 32-bit multiply, so evaluate it
@@ -861,7 +1263,7 @@ class InstSimplifyImpl {
     auto *left = llvh::dyn_cast<Literal>(imul->getLeft());
     auto *right = llvh::dyn_cast<Literal>(imul->getRight());
     if (!left || !right)
-      return nullptr;
+      return simplifyOperationOnBits(imul);
 
     LiteralNumber *leftInt = evalToInt32(builder_, left);
     LiteralNumber *rightInt = evalToInt32(builder_, right);
@@ -1037,7 +1439,7 @@ class InstSimplifyImpl {
       }
     }
 
-    return nullptr;
+    return hasRawIntegers_ ? simplifyCompareOfBits(inst) : nullptr;
   }
 
   /// Try to simplify StringConcat.
@@ -1121,10 +1523,26 @@ class InstSimplifyImpl {
   ///   - nullptr if the instruction cannot be simplified.
   ///   - a new value to replace the original one
   OptValue<Value *> simplifyUnionNarrowTrusted(UnionNarrowTrustedInst *UNT) {
-    if (typeCtx_.isSubsetOf(UNT->getSingleOperand()->getType(), UNT->getType()))
-      return UNT->getSingleOperand();
+    Value *value = UNT->getSingleOperand();
+    Type type = UNT->getType();
+    if (typeCtx_.isSubsetOf(value->getType(), type))
+      return value;
+    // Narrow a raw integer before it is converted to a number, if that leaves
+    // out anything but numbers.
+    if (auto *conversion = llvh::dyn_cast<BitsToNumberInst>(value)) {
+      Value *bits = conversion->getSingleOperand();
+      if (canConvertTypeToBits(type) &&
+          !typeCtx_.isSubsetOf(
+              bits->getType(), typeCtx_.numberToBits32(type))) {
+        auto *narrow = builder_.createUnionNarrowTrustedInst(
+            bits, typeCtx_.numberToBits32(type));
+        return convertAsBefore(conversion, narrow);
+      }
+    }
     return nullptr;
   }
+
+  /// Try to simplify CheckedTypeCastInst
   /// \returns one of:
   ///   - nullptr if the instruction cannot be simplified.
   ///   - a new value to replace the original one
@@ -1142,6 +1560,17 @@ class InstSimplifyImpl {
     // If the result type is wider than necessary, narrow it.
     if (ctc->getType() != resType)
       ctc->setType(resType);
+
+    // Check a raw integer before it is converted to a number.
+    if (auto *conversion =
+            llvh::dyn_cast<BitsToNumberInst>(ctc->getCheckedValue())) {
+      Type specified = ctc->getSpecifiedType()->getData();
+      if (canConvertTypeToBits(specified)) {
+        auto *cast = builder_.createCheckedTypeCastInst(
+            conversion->getSingleOperand(), typeCtx_.numberToBits32(specified));
+        return convertAsBefore(conversion, cast);
+      }
+    }
 
     // Casting a cast is pointless. Use the first cast's operand as operand.
     if (auto *inputCast =
@@ -1276,13 +1705,24 @@ class InstSimplifyImpl {
       case ValueKind::TypeOfInstKind:
         return simplifyTypeOf(cast<TypeOfInst>(I));
       case ValueKind::TypeOfIsInstKind:
-        return simplifyTypeOfIs(cast<TypeOfIsInst>(I));
+        return simplifyTypeOfIsWithBits(cast<TypeOfIsInst>(I));
       case ValueKind::LoadPropertyInstKind:
         return simplifyLoadProperty(cast<LoadPropertyInst>(I));
       case ValueKind::CreateThisInstKind:
         return simplifyCreateThisInst(cast<CreateThisInst>(I));
+      case ValueKind::NumberToBitsInstKind:
+        return builder_.foldNumberToBits(I->getOperand(0));
+      case ValueKind::SBitsToNumberInstKind:
+      case ValueKind::UBitsToNumberInstKind:
+        return builder_.foldBitsToNumber(I->getKind(), I->getOperand(0));
 
       default:
+        if (hasRawIntegers_) {
+          if (auto *binary = llvh::dyn_cast<BitsBinaryInst>(I))
+            return simplifyBitsBinary(binary);
+          if (auto *compare = llvh::dyn_cast<BitsCompareInst>(I))
+            return simplifyBitsCompare(compare);
+        }
         // TODO: handle other kinds of instructions.
         return nullptr;
     }
@@ -1328,6 +1768,9 @@ class InstSimplifyImpl {
 
   /// IR type context for the module being optimized.
   TypeContext &typeCtx_;
+
+  /// Whether the function can contain raw integers.
+  const bool hasRawIntegers_;
 
   /// Instructions that were merged into the replacement of the instruction that
   /// is being simplified, which was their only user.

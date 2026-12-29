@@ -6,6 +6,7 @@
 set(OptimizerSources
   Scalar/FrameLoadStoreOptsTest.cpp
   Scalar/InstructionEscapeAnalysisTest.cpp
+  Scalar/InstSimplifyBits32Test.cpp
   Scalar/IntegerTypesTest.cpp
   Scalar/LowerBuiltinCallsTest.cpp
   Scalar/Mem2RegTest.cpp

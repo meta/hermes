@@ -49,6 +49,17 @@ LiteralNumber *evalToInt32(IRBuilder &builder, Literal *operand);
 /// Returns a number if the operand can be converted to one, nullptr otherwise.
 LiteralNumber *evalToUint32(IRBuilder &builder, Literal *operand);
 
+/// Evaluate an operation on raw integers.
+/// \param kind the kind of a BitsBinaryInst.
+/// \param right the second operand. It cannot be 0 for UModInst.
+/// \return the result of the operation.
+uint32_t evalBitsBinary(ValueKind kind, uint32_t left, uint32_t right);
+
+/// Evaluate a comparison of raw integers.
+/// \param kind the kind of a BitsCompareInst.
+/// \return the result of the comparison.
+bool evalBitsCompare(ValueKind kind, uint32_t left, uint32_t right);
+
 /// Converts a value to a boolean literal.
 /// Returns a boolean if the operand can be converted to one, nullptr otherwise.
 LiteralBool *evalToBoolean(IRBuilder &builder, Value *operand);
