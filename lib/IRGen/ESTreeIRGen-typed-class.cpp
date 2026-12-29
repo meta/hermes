@@ -769,11 +769,9 @@ CreateFunctionInst *ESTreeIRGen::genTypedImplicitConstructor(
     // class that needs no super call.
     flow::TypedFunctionType *superCtorTypeInfo =
         nearestConstructorType(curFunction()->typedClassContext.type);
-    // Untyped code can pass any number of arguments to a class expression.
-    // TODO: To a class declaration too.
-    bool forwardAll = llvh::isa<ESTree::ClassExpressionNode>(
-                          curFunction()->typedClassContext.node) &&
-        typedConstructorReadsArguments();
+    // Fewer or more arguments than parameters can be passed, by untyped code,
+    // or if a parameter is optional.
+    bool forwardAll = typedConstructorReadsArguments();
 
     func = Builder.createFunction(
         consName,
