@@ -432,32 +432,17 @@ class ClassLikeDecoration : public ScopeDecorationBase {
 
 /// Identifiers keep track of which variable they have been resolved to,
 /// to avoid having to keep looking this up in a side table.
-/// Some identifiers may be marked "unresolvable", so the user must check
-/// prior to getting/setting the declaration itself.
 ///
-/// An identifier is unresolvable in the presence of `eval` or `with`,
-/// for example:
-/// ```
-/// function foo(a) {
-///   eval(a);
-///   return b;
-/// }
-/// ```
-/// in loose mode, results in `b` being unresovable due to the possible
-/// introduction of a local variable called `b` by the `eval` call.
-///
-/// Similarly we can use `with`:
+/// A `with` around a reference doesn't change the declaration, but the name can
+/// also be a property of the object:
 /// ```
 /// with (a) {
 ///   print(b);
 /// }
 /// ```
-/// in which case `b` is unresolvable because we don't know if `a` has a `b`
-/// property or not.
+/// `b` is resolved as if the `with` wasn't there, and marked as "behind" it.
 class IdentifierDecoration {
  private:
-  /// Unable to resolve due to presence of `eval` or `with`.
-  bool unresolvable_{false};
   /// There is at least one `with` between this reference and the declaration it
   /// resolves to, so the objects of those statements must be searched first.
   bool behindWith_{false};
@@ -503,12 +488,6 @@ class IdentifierDecoration {
   /// has been recorded yet.
   void *decl_{nullptr};
 
-  bool isUnresolvable() const {
-    return unresolvable_;
-  }
-  void setUnresolvable() {
-    unresolvable_ = true;
-  }
   bool isBehindWith() const {
     return behindWith_;
   }

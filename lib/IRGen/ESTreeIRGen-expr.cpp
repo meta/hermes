@@ -113,8 +113,6 @@ Value *ESTreeIRGen::enforceDeclType(
     MaybeRawValue value,
     ESTree::IdentifierNode *id,
     flow::Type *srcFlowType) {
-  if (id->isUnresolvable())
-    return toJS(value);
   sema::Decl *decl = semCtx_.getExpressionDecl(id);
   if (!decl)
     return toJS(value);

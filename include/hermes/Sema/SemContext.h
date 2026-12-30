@@ -616,19 +616,16 @@ class SemContext {
   /// `nullptr` if no resolution has been recorded.
   Decl *getDeclarationDecl(ESTree::IdentifierNode *node);
 
-  /// \pre the identifier hasn't been marked "unresolvable".
   /// \return the declaration to which the identifier has been resolved,
   /// `nullptr` if no resolution has been recorded.
   Decl *getExpressionDecl(ESTree::IdentifierNode *node) {
     using ID = ESTree::IdentifierDecoration;
-    assert(
-        !node->isUnresolvable() &&
-        "Attempt to read decl for unresolvable identifier");
     return (node->declState_ & ID::BitHaveExpr) ? (Decl *)node->decl_ : nullptr;
   }
 
   /// Set the "expression decl" of the specified identifier node.
-  /// \pre the identifier hasn't been marked "unresolvable".
+  /// If \p decl is null, do nothing. The identifier must not have an
+  /// "expression decl" yet in that case.
   void setExpressionDecl(ESTree::IdentifierNode *node, Decl *decl);
 
   /// Set the "declaration decl" of the specified identifier node.

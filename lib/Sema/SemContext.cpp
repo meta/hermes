@@ -342,14 +342,9 @@ ESTree::MethodDefinitionNode *SemContext::getConstructor(
 void SemContext::setExpressionDecl(ESTree::IdentifierNode *node, Decl *decl) {
   using ID = ESTree::IdentifierDecoration;
 
-  // Are we setting an "expression decl" or erasing one?
   if (LLVM_LIKELY(decl)) {
     // We are setting a new "expression decl". Update the state
     // correspondingly.
-    assert(
-        !node->isUnresolvable() &&
-        "Attempt to set decl for unresolvable identifier");
-
     switch (node->declState_) {
       // We already have a "declaration decl" and possibly an "expression decl".
       // Depending on whether the new "expression decl" has the same value as
@@ -390,38 +385,10 @@ void SemContext::setExpressionDecl(ESTree::IdentifierNode *node, Decl *decl) {
         break;
     }
   } else {
-    // We are "unsetting" an "expression decl". Update the state for that.
-    switch (node->declState_) {
-      // Unset the existing "expression decl" and clear the pointer.
-      case ID::BitHaveExpr:
-        node->declState_ = 0;
-        node->decl_ = nullptr;
-        break;
-
-      // We have both an "expression decl" and a "declaration decl", sharing
-      // a value. Clear the "have expression bit".
-      case ID::BitHaveExpr | ID::BitHaveDecl:
-        node->declState_ = ID::BitHaveDecl;
-        break;
-
-      // We have "expression decl" and a "declaration decl" with a different
-      // value in a side table. Move the "declaration decl" out of the side
-      // table.
-      case ID::BitHaveExpr | ID::BitSideDecl: {
-        auto it = sideIdentifierDeclarationDecl_.find(node);
-        assert(
-            it != sideIdentifierDeclarationDecl_.end() &&
-            "IdentifierNode with BitSideDecl must be in side table");
-        node->decl_ = it->second;
-        node->declState_ = ID::BitHaveDecl;
-      } break;
-
-      default:
-        assert(
-            (node->declState_ == 0 || node->declState_ == ID::BitHaveDecl) &&
-            "Invalid declState");
-        break;
-    }
+    // The caller found no declaration, for example after an error.
+    assert(
+        !(node->declState_ & ID::BitHaveExpr) &&
+        "an \"expression decl\" is never erased");
   }
 }
 

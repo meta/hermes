@@ -62,7 +62,10 @@ From ES2026 9.1.1.2 (object environment records) and 14.11:
   static TDZ violations (`ESTreeIRGen.cpp:1596`, `:1668`,
   `DirectFuncEmitter.cpp:3125`).
 
-The existing `Unresolver` pass stays for the parser-only mode.
+In parser mode, Sema resolves such identifiers and reports errors and warnings in
+the same way. The old `Unresolver` pass, which erased the declaration of such an
+identifier, is gone. It ran after the body was resolved, when errors that need the
+declaration were already reported, like the one for the assignment to a `const`.
 
 ## Lowering
 

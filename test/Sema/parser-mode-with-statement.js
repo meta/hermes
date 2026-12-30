@@ -6,13 +6,22 @@
  */
 
 // RUN: %hermesc -Xcompile=false -dump-sema %s | %FileCheck %s --match-full-lines
+// RUN: %hermesc -dump-sema %s | %FileCheck %s --match-full-lines
 
-// Identifiers inside 'with' are marked unresolvable when resolving on behalf
-// of a parser. The dumper used to call getExpressionDecl() on them, violating
-// its precondition, which asserted in debug builds while release builds
-// already printed ' UNR'. It must print UNR in both.
+// Identifiers behind a `with` are resolved like others, and marked. This is the
+// same when resolving on behalf of a parser. The assignment to `c` used to be
+// an error there, although it can be a property of the object.
 
-with(o){x;}
+function f(o) {
+  const c = 1;
+  with (o) {
+    let z;
+    c = z;
+  }
+}
 
-// CHECK:            ExpressionStatement
-// CHECK-NEXT:                Id 'x' UNR
+// CHECK:            WithStatement Scope %s.3
+// CHECK-NEXT:                Id 'o' [D:E:%d.{{[0-9]+}} 'o']
+// CHECK:                            Id 'z' [D:E:%d.{{[0-9]+}} 'z']
+// CHECK:                            Id 'c' [D:E:%d.{{[0-9]+}} 'c'] WITH
+// CHECK-NEXT:                            Id 'z' [D:E:%d.{{[0-9]+}} 'z']

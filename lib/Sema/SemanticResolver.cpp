@@ -798,32 +798,20 @@ void SemanticResolver::visit(ESTree::WithStatementNode *node) {
         node->getStartLoc(), "'with' statement is not allowed in strict mode");
   }
 
-  if (compile_) {
-    // The object is outside of the scope of the statement.
-    visitESTreeNode(*this, node->_object, node);
-    if (LLVM_UNLIKELY(recursionDepth_ == 0))
-      return;
-
-    ScopeRAII scope{*this, node};
-    curScope_->innermostWith = curScope_;
-    // The name can't be produced by the lexer, and the declaration is not added
-    // to the binding table.
-    semCtx_.newDeclInScope(
-        astContext_.getIdentifier("?with").getUnderlyingPointer(),
-        Decl::Kind::WithObject,
-        curScope_);
-    visitESTreeNode(*this, node->_body, node);
+  // The object is outside of the scope of the statement.
+  visitESTreeNode(*this, node->_object, node);
+  if (LLVM_UNLIKELY(recursionDepth_ == 0))
     return;
-  }
 
-  visitESTreeChildren(*this, node);
-
-  uint32_t depth = curScope_->depth;
-  // Run the Unresolver to avoid resolving to variables past the depth of the
-  // `with`.
-  // Pass `depth + 1` because variables declared in this scope also cannot be
-  // trusted.
-  Unresolver::run(semCtx_, depth + 1, node->_body);
+  ScopeRAII scope{*this, node};
+  curScope_->innermostWith = curScope_;
+  // The name can't be produced by the lexer, and the declaration is not added
+  // to the binding table.
+  semCtx_.newDeclInScope(
+      astContext_.getIdentifier("?with").getUnderlyingPointer(),
+      Decl::Kind::WithObject,
+      curScope_);
+  visitESTreeNode(*this, node->_body, node);
 }
 
 void SemanticResolver::visit(ESTree::TryStatementNode *tryStatement) {
@@ -2082,15 +2070,6 @@ void SemanticResolver::visitFunctionBodyAfterParamsVisited(
   if (LLVM_UNLIKELY(recursionDepth_ == 0))
     return;
 
-  // Check for local eval and run the unresolver pass in non-strict mode.
-  // TODO: enable this when non-strict direct eval is supported.
-  LexicalScope *lexScope = curFunctionInfo()->getFunctionBodyScope();
-  if ((false))
-    if (lexScope->localEval && !curFunctionInfo()->strict) {
-      uint32_t depth = lexScope->depth;
-      Unresolver::run(semCtx_, depth, node);
-    }
-
   // Determine whether the function can run the implicit return.
   if (!sm_.getErrorCount()) {
     // CheckImplicitReturn relies on break and continue being properly resolved,
@@ -2255,11 +2234,7 @@ Decl *SemanticResolver::resolvePrivateName(IdentifierNode *identifier) {
 
 Decl *SemanticResolver::checkIdentifierResolved(
     ESTree::IdentifierNode *identifier) {
-  // If identifier already resolved or unresolvable,
-  // pick the resolved declaration.
-  if (LLVM_UNLIKELY(identifier->isUnresolvable()))
-    return nullptr;
-
+  // If identifier already resolved, pick the resolved declaration.
   if (sema::Decl *decl = semCtx_.getExpressionDecl(identifier))
     return decl;
 
@@ -3383,35 +3358,6 @@ FunctionInfo *ClassContext::createStaticBlockFunctionInfo(
 
 ClassContext::~ClassContext() {
   resolver_.curClassContext_ = prevContext_;
-}
-
-//===----------------------------------------------------------------------===//
-// Unresolver
-
-/* static */ void
-Unresolver::run(SemContext &semCtx, uint32_t depth, ESTree::Node *root) {
-  Unresolver unresolver{semCtx, depth};
-  visitESTreeNodeNoReplace(unresolver, root);
-}
-
-void Unresolver::visit(ESTree::IdentifierNode *node) {
-  if (node->isUnresolvable()) {
-    return;
-  }
-
-  if (Decl *decl = semCtx_.getExpressionDecl(node)) {
-    LexicalScope *scope = decl->scope;
-
-    // The depth of this identifier's declaration is less than the `eval`/`with`
-    // declaration that could shadow it, so we must declare this identifier as
-    // unresolvable.
-    if (scope->depth < depth_) {
-      semCtx_.setExpressionDecl(node, nullptr);
-      node->setUnresolvable();
-    }
-  }
-
-  visitESTreeChildren(*this, node);
 }
 
 } // namespace sema

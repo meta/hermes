@@ -403,7 +403,7 @@ class SemanticResolver
   /// Look up \p identifier to see if it already has been resolved or has a
   /// binding assigned.
   /// Assigns the associated declaration if it exists.
-  /// \return the declaration, `nullptr` if unresolvable or failed to resolve.
+  /// \return the declaration, `nullptr` if failed to resolve.
   Decl *checkIdentifierResolved(ESTree::IdentifierNode *identifier);
 
   /// Create a new declaration of a private name in the current scope.
@@ -697,40 +697,6 @@ class ClassContext {
   /// The (decorator of) the class of the context.  Will store the
   /// member initializer function info if one is required.
   ESTree::ClassLikeNode *classNode_;
-};
-
-/// Visitor pass for marking variables as Unresolvable based on local `eval()`
-/// or `with`.
-class Unresolver {
- public:
-  /// Mark all declarations that are at a lower depth than \p depth as
-  /// unresolvable, starting at \p root.
-  static void run(SemContext &semCtx, uint32_t depth, ESTree::Node *root);
-
-  void visit(ESTree::Node *node) {
-    visitESTreeChildren(*this, node);
-  }
-
-  void visit(ESTree::IdentifierNode *node);
-
-  /// Needed by RecursiveVisitorDispatch. Optionally can protect against too
-  /// deep nesting.
-  bool incRecursionDepth(ESTree::Node *) {
-    return true;
-  }
-  void decRecursionDepth() {}
-
- private:
-  explicit Unresolver(SemContext &semCtx, uint32_t depth)
-      : semCtx_(semCtx), depth_(depth) {}
-
- private:
-  SemContext &semCtx_;
-
-  /// Depth of the scope which contains the construct which could shadow
-  /// variables dynamically.
-  /// e.g. the depth of the function containing a local `eval()`.
-  uint32_t depth_;
 };
 
 /// Runs a conservative check to determine whether there are any possible paths

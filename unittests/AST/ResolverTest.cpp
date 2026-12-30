@@ -344,6 +344,12 @@ static bool resolveForParser(const char *source) {
 /// The parser reports `with` in strict code, also in a nested function.
 TEST(ResolverTest, WithForParserTest) {
   EXPECT_TRUE(resolveForParser("with (o) { x; }"));
+  // `c` can be a property of `o`.
+  EXPECT_TRUE(resolveForParser("const c = 1; with (o) { c = 2; }"));
+  EXPECT_TRUE(resolveForParser(
+      "(function f() { with (o) { (() => { 'use strict'; f++; })(); } })"));
+  EXPECT_FALSE(resolveForParser("with (o) { const c = 1; c = 2; }"));
+  EXPECT_FALSE(resolveForParser("const c = 1; with (c = 2) {}"));
   EXPECT_FALSE(resolveForParser("'use strict'; with (o) { x; }"));
   EXPECT_FALSE(resolveForParser("class C { m() { with (o) { x; } } }"));
 }
