@@ -59,7 +59,6 @@
 
 using namespace hermes;
 using llvh::dbgs;
-using llvh::SmallPtrSetImpl;
 
 STATISTIC(NumTI, "Number of instructions type inferred");
 
@@ -147,30 +146,6 @@ static Type inferMemoryLocationType(TypeContext &tc, Value *addr) {
   }
 
   return T;
-}
-
-/// Collects all of the values that are used by a tree of PHIs, recursively.
-/// Inputs are stored into \p inputs. Visited PHIs are stored into \p visited.
-static void collectPHIInputs(
-    SmallPtrSetImpl<Value *> &visited,
-    SmallPtrSetImpl<Value *> &inputs,
-    PhiInst *P) {
-  // Return if we already visited this node.
-  if (!visited.insert(P).second)
-    return;
-
-  // For all operands:
-  for (unsigned i = 0, e = P->getNumEntries(); i < e; i++) {
-    auto E = P->getEntry(i);
-
-    // Recursively inspect PHI node operands, and insert non-phis into the input
-    // list.
-    if (auto *PN = llvh::dyn_cast<PhiInst>(E.first)) {
-      collectPHIInputs(visited, inputs, PN);
-    } else {
-      inputs.insert(E.first);
-    }
-  }
 }
 
 /// \return the type of the result of \p BOI, an operator that returns a BigInt
@@ -497,31 +472,45 @@ class TypeInferenceImpl {
 
   /// Phi instructions are to be treated specially by the inference algorithm,
   /// so we put the logic for handling them directly in this function.
+  /// If the type of \p inst changes, the new type is also added to the phis
+  /// that use it, and so on. A function can have long chains of phis, one for
+  /// every loop or branch that changes a variable. Without this, a type could
+  /// take one iteration of inference for every phi on its way through a chain.
   /// \return true if the type changed or we need another iteration of
   ///   inference.
   bool inferPhi(PhiInst *inst) {
-    // Check if the types of all incoming values match and if they do set the
-    // value of the PHI to match the incoming values.
-    unsigned numEntries = inst->getNumEntries();
-    if (numEntries < 1)
-      return false;
-
-    llvh::SmallPtrSet<Value *, 8> visited;
-    llvh::SmallPtrSet<Value *, 8> values;
-    collectPHIInputs(visited, values, inst);
-
     Type originalTy = inst->getType();
-
     Type newTy = originalTy;
 
     // Union all possible incoming values into this phi:
-    for (auto *input : values) {
-      newTy = typeCtx_.unionTy(input->getType(), newTy);
-    }
+    for (unsigned i = 0, e = inst->getNumEntries(); i < e; ++i)
+      newTy = typeCtx_.unionTy(inst->getEntry(i).first->getType(), newTy);
 
     newTy = growTy(originalTy, newTy);
+    if (newTy == originalTy)
+      return false;
     inst->setType(newTy);
-    return newTy != originalTy;
+
+    // Phis with a new type that their users may not have yet. The type of a phi
+    // only grows, so each one is added a small number of times. Only add the
+    // new type to a user, since a phi can have a large number of other entries.
+    llvh::SmallVector<PhiInst *, 8> worklist{inst};
+    while (!worklist.empty()) {
+      PhiInst *phi = worklist.pop_back_val();
+      for (Instruction *user : phi->getUsers()) {
+        auto *userPhi = llvh::dyn_cast<PhiInst>(user);
+        if (!userPhi || userPhi->isTyped())
+          continue;
+        Type userTy = userPhi->getType();
+        Type newUserTy =
+            growTy(userTy, typeCtx_.unionTy(phi->getType(), userTy));
+        if (newUserTy == userTy)
+          continue;
+        userPhi->setType(newUserTy);
+        worklist.push_back(userPhi);
+      }
+    }
+    return true;
   }
 
   /// Run type inference on a the provided set of functions and variables to a
