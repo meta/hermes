@@ -193,6 +193,8 @@ class TS2FlowConverter
   void visitClass(ClassNode *node) {
     node->_typeParameters = convertTSNode(node->_typeParameters);
     node->_superTypeArguments = convertTSNode(node->_superTypeArguments);
+    // The type checker ignores this clause in Flow too.
+    node->_implements.clear();
     visitESTreeChildren(*this, node);
   }
 

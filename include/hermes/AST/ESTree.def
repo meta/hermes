@@ -1364,6 +1364,10 @@ ESTREE_NODE_2_ARGS(
     TSInterfaceHeritage, TS,
     NodePtr, expression, false,
     NodePtr, typeParameters, true)
+ESTREE_NODE_2_ARGS(
+    TSClassImplements, TS,
+    NodePtr, expression, false,
+    NodePtr, typeParameters, true)
 ESTREE_NODE_1_ARGS(
     TSInterfaceBody, TS,
     NodeList, body, false)

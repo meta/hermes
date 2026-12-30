@@ -581,6 +581,26 @@ Optional<ESTree::Node *> JSParserImpl::parseTSTypeAliasDeclaration(
       new (context_) ESTree::TSTypeAliasDeclarationNode(id, typeParams, right));
 }
 
+template <typename HeritageNode>
+Optional<ESTree::Node *> JSParserImpl::parseTSHeritage(
+    const char *where,
+    const char *what,
+    SMLoc whatLoc) {
+  // Reserved words are only allowed after a `.`.
+  if (!need(TokenKind::identifier, where, what, whatLoc))
+    return None;
+  auto optType = parseTSTypeReference();
+  if (!optType)
+    return None;
+  ESTree::TSTypeReferenceNode *type = *optType;
+  // The type arguments belong to the outer node.
+  ESTree::Node *typeArgs = type->_typeParameters;
+  type->_typeParameters = nullptr;
+  setLocation(type->_typeName, type->_typeName, type);
+  return setLocation(
+      type, getPrevTokenEndLoc(), new (context_) HeritageNode(type, typeArgs));
+}
+
 Optional<ESTree::Node *> JSParserImpl::parseTSInterfaceDeclaration() {
   assert(checkN(TokenKind::rw_interface, interfaceIdent_));
   SMLoc start = advance(JSLexer::GrammarContext::Type).Start;
@@ -613,21 +633,11 @@ Optional<ESTree::Node *> JSParserImpl::parseTSInterfaceDeclaration() {
   if (checkAndEat(
           TokenKind::rw_extends, JSLexer::GrammarContext::AllowRegExp)) {
     do {
-      auto optExpr = parseTSTypeReference();
-      if (!optExpr)
+      auto optHeritage = parseTSHeritage<ESTree::TSInterfaceHeritageNode>(
+          "in interface 'extends'", "start of interface", start);
+      if (!optHeritage)
         return None;
-      ESTree::TSTypeReferenceNode *expr = *optExpr;
-
-      ESTree::Node *typeArgs = nullptr;
-      if (expr->_typeParameters) {
-        typeArgs = expr->_typeParameters;
-        expr->_typeParameters = nullptr;
-      }
-
-      extends.push_back(*setLocation(
-          start,
-          getPrevTokenEndLoc(),
-          new (context_) ESTree::TSInterfaceHeritageNode(expr, typeArgs)));
+      extends.push_back(**optHeritage);
 
       if (!checkAndEat(TokenKind::comma, JSLexer::GrammarContext::Type))
         break;
@@ -678,6 +688,21 @@ Optional<ESTree::Node *> JSParserImpl::parseTSInterfaceDeclaration() {
       getPrevTokenEndLoc(),
       new (context_) ESTree::TSInterfaceDeclarationNode(
           id, body, std::move(extends), typeParams));
+}
+
+bool JSParserImpl::parseTSClassImplements(ESTree::NodeList &implements) {
+  assert(check(TokenKind::rw_implements) || check(implementsIdent_));
+  SMLoc start = advance(JSLexer::GrammarContext::Type).Start;
+
+  do {
+    auto optHeritage = parseTSHeritage<ESTree::TSClassImplementsNode>(
+        "in class 'implements'", "start of 'implements'", start);
+    if (!optHeritage)
+      return false;
+    implements.push_back(**optHeritage);
+  } while (checkAndEat(TokenKind::comma, JSLexer::GrammarContext::Type));
+
+  return true;
 }
 
 void JSParserImpl::checkTSNoTypeSpecifiers(ESTree::NodeList &specifiers) {

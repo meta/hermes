@@ -2002,6 +2002,14 @@ function deserializeTSInterfaceHeritage() {
     typeParameters: this.deserializeNode(),
   };
 }
+function deserializeTSClassImplements() {
+  return {
+    type: 'TSClassImplements',
+    loc: this.addEmptyLoc(),
+    expression: this.deserializeNode(),
+    typeParameters: this.deserializeNode(),
+  };
+}
 function deserializeTSInterfaceBody() {
   return {
     type: 'TSInterfaceBody',
@@ -2500,6 +2508,7 @@ module.exports = [
   deserializeTSTypeAliasDeclaration,
   deserializeTSInterfaceDeclaration,
   deserializeTSInterfaceHeritage,
+  deserializeTSClassImplements,
   deserializeTSInterfaceBody,
   deserializeTSEnumDeclaration,
   deserializeTSEnumMember,

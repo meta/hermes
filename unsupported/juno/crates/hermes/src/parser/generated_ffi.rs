@@ -279,6 +279,7 @@ pub enum NodeKind {
     TSTypeAliasDeclaration,
     TSInterfaceDeclaration,
     TSInterfaceHeritage,
+    TSClassImplements,
     TSInterfaceBody,
     TSEnumDeclaration,
     TSEnumMember,
@@ -1009,6 +1010,9 @@ extern "C" {
     // TSInterfaceHeritage
     pub fn hermes_get_TSInterfaceHeritage_expression(node: NodePtr) -> NodePtr;
     pub fn hermes_get_TSInterfaceHeritage_typeParameters(node: NodePtr) -> NodePtrOpt;
+    // TSClassImplements
+    pub fn hermes_get_TSClassImplements_expression(node: NodePtr) -> NodePtr;
+    pub fn hermes_get_TSClassImplements_typeParameters(node: NodePtr) -> NodePtrOpt;
     // TSInterfaceBody
     pub fn hermes_get_TSInterfaceBody_body(node: NodePtr) -> NodeListRef;
     // TSEnumDeclaration

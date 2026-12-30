@@ -6212,9 +6212,8 @@ Optional<ESTree::ClassExpressionNode *> JSParserImpl::parseClassExpression() {
   ESTree::Node *typeParams = nullptr;
 
   if (!check(TokenKind::rw_extends, TokenKind::l_brace) &&
-      !(context_.getParseFlow() &&
-        check(TokenKind::rw_implements, TokenKind::less)) &&
-      !(context_.getParseTS() && check(TokenKind::less))) {
+      !(context_.getParseTypes() &&
+        check(TokenKind::rw_implements, TokenKind::less))) {
     // Try to parse a BindingIdentifier if we did not see a ClassHeritage
     // or a '{'.
     auto optName = parseBindingIdentifier(Param{});
@@ -6313,6 +6312,13 @@ Optional<ESTree::Node *> JSParserImpl::parseClassTail(
         }
       }
     }
+  }
+#endif
+#if HERMES_PARSE_TS
+  if (context_.getParseTS() &&
+      (check(TokenKind::rw_implements) || check(implementsIdent_))) {
+    if (!parseTSClassImplements(implements))
+      return None;
   }
 #endif
 

@@ -2025,6 +2025,17 @@ class JSParserImpl {
   /// Report an error for every import or export specifier in \p specifiers with
   /// `type`. This is for a declaration that starts with `type` itself.
   void checkTSNoTypeSpecifiers(ESTree::NodeList &specifiers);
+  /// Parse a type in the 'extends' clause of an interface or in the
+  /// 'implements' clause of a class.
+  /// \tparam HeritageNode the type of the node to create for it.
+  /// \param where, what, whatLoc describe the clause in error messages, as in
+  ///   errorExpected().
+  template <typename HeritageNode>
+  Optional<ESTree::Node *>
+  parseTSHeritage(const char *where, const char *what, SMLoc whatLoc);
+  /// Parse the 'implements' clause of a class, and add its types to
+  /// \p implements.
+  bool parseTSClassImplements(ESTree::NodeList &implements);
   Optional<ESTree::Node *> parseTSEnumDeclaration();
   Optional<ESTree::Node *> parseTSEnumMember();
   Optional<ESTree::Node *> parseTSNamespaceDeclaration();
