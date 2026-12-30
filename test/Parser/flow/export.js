@@ -113,7 +113,8 @@ export type {type as type};
 // CHECK-NEXT:             "local": {
 // CHECK-NEXT:               "type": "Identifier",
 // CHECK-NEXT:               "name": "type"
-// CHECK-NEXT:             }
+// CHECK-NEXT:             },
+// CHECK-NEXT:             "exportKind": "value"
 // CHECK-NEXT:           }
 // CHECK-NEXT:         ],
 // CHECK-NEXT:         "source": null,
@@ -134,7 +135,8 @@ export {type as type};
 // CHECK-NEXT:             "local": {
 // CHECK-NEXT:               "type": "Identifier",
 // CHECK-NEXT:               "name": "type"
-// CHECK-NEXT:             }
+// CHECK-NEXT:             },
+// CHECK-NEXT:             "exportKind": "value"
 // CHECK-NEXT:           }
 // CHECK-NEXT:         ],
 // CHECK-NEXT:         "source": null,

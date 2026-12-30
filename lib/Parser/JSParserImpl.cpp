@@ -8319,9 +8319,22 @@ Optional<UniqueString *> JSParserImpl::parseImportClause(
   }
 #endif
 
-  if (check(TokenKind::identifier)) {
-    if (check(fromIdent_) && kind == typeIdent_) {
-      // Not actually a type import, just import default with the name 'type'.
+  // Not actually a type import, just import default with the name 'type':
+  //   import type from 'm'
+  //   import type, {x} from 'm'
+  // But in TypeScript, 'from' is the name here:
+  //   import type from from 'm'
+  bool isTypeName =
+      kind == typeIdent_ && (check(fromIdent_) || check(TokenKind::comma));
+#if HERMES_PARSE_TS
+  if (isTypeName && context_.getParseTS() && check(fromIdent_)) {
+    OptValue<TokenKind> optNext = lexer_.lookahead1<false>(None);
+    isTypeName = !(optNext.hasValue() && *optNext == TokenKind::identifier);
+  }
+#endif
+
+  if (isTypeName || check(TokenKind::identifier)) {
+    if (isTypeName) {
       kind = valueIdent_;
       auto *defaultBinding = setLocation(
           kindRange,
@@ -8382,6 +8395,10 @@ Optional<UniqueString *> JSParserImpl::parseImportClause(
 
   if (!parseNamedImports(specifiers))
     return None;
+#if HERMES_PARSE_TS
+  if (context_.getParseTS() && kind == typeIdent_)
+    checkTSNoTypeSpecifiers(specifiers);
+#endif
   return kind;
 }
 
@@ -8455,6 +8472,93 @@ bool JSParserImpl::parseNamedImports(ESTree::NodeList &specifiers) {
   return true;
 }
 
+Optional<JSParserImpl::SpecifierNames> JSParserImpl::parseSpecifierNames(
+    bool allowType,
+    const char *where,
+    const char *what,
+    SMLoc whatLoc) {
+  SpecifierNames res{};
+
+  // Consume the current token and set name and kind to it. If it is not a name,
+  // report an error and return false.
+  auto parseName = [this, where, what, whatLoc](
+                       ESTree::IdentifierNode *&name, TokenKind &kind) {
+    if (!check(TokenKind::identifier) && !tok_->isResWord()) {
+      errorExpected(TokenKind::identifier, where, what, whatLoc);
+      return false;
+    }
+    name = setLocation(
+        tok_,
+        tok_,
+        new (context_) ESTree::IdentifierNode(
+            tok_->getResWordOrIdentifier(), nullptr, false));
+    kind = tok_->getKind();
+    advance();
+    return true;
+  };
+  auto checkEnd = [this]() {
+    return check(TokenKind::r_brace, TokenKind::comma);
+  };
+
+  bool startsWithType = allowType && check(typeIdent_);
+  if (!parseName(res.name, res.nameKind))
+    return None;
+
+  if (startsWithType && !checkEnd()) {
+    if (!check(asIdent_)) {
+      // type IdentifierName
+      // type IdentifierName as IdentifierName
+      //      ^
+      res.isType = true;
+      if (!parseName(res.name, res.nameKind))
+        return None;
+    } else {
+      // Either `as` can be a name.
+      ESTree::IdentifierNode *firstAs;
+      TokenKind firstAsKind;
+      parseName(firstAs, firstAsKind);
+      if (checkEnd()) {
+        // type as
+        //        ^
+        res.isType = true;
+        res.name = firstAs;
+        res.nameKind = firstAsKind;
+      } else if (!check(asIdent_)) {
+        // type as IdentifierName
+        //         ^
+        if (!parseName(res.alias, res.aliasKind))
+          return None;
+        return res;
+      } else {
+        parseName(res.alias, res.aliasKind);
+        if (context_.getParseTS() && checkEnd()) {
+          // type as as
+          //           ^
+          // The name is `type`. Flow doesn't allow this.
+          return res;
+        }
+        // type as as IdentifierName
+        //            ^
+        res.isType = true;
+        res.name = firstAs;
+        res.nameKind = firstAsKind;
+        if (!parseName(res.alias, res.aliasKind))
+          return None;
+        return res;
+      }
+    }
+  }
+
+  if (checkAndEat(asIdent_)) {
+    if (!parseName(res.alias, res.aliasKind))
+      return None;
+  } else {
+    res.alias = res.name;
+    res.aliasKind = res.nameKind;
+  }
+  return res;
+}
+
 Optional<ESTree::ImportSpecifierNode *> JSParserImpl::parseImportSpecifier(
     SMLoc importLoc) {
   // ImportSpecifier:
@@ -8463,9 +8567,6 @@ Optional<ESTree::ImportSpecifierNode *> JSParserImpl::parseImportSpecifier(
   SMLoc startLoc = tok_->getStartLoc();
 
   UniqueString *kind = valueIdent_;
-  ESTree::IdentifierNode *imported = nullptr;
-  ESTree::IdentifierNode *local = nullptr;
-  TokenKind localKind;
 
 #if HERMES_PARSE_FLOW
   if (context_.getParseFlow() && checkAndEat(TokenKind::rw_typeof)) {
@@ -8473,170 +8574,33 @@ Optional<ESTree::ImportSpecifierNode *> JSParserImpl::parseImportSpecifier(
   }
 #endif
 
-  // This isn't wrapped in #if HERMES_PARSE_FLOW, as it is entangled
-  // in the rest of the import specifier parsing code and doesn't actually
-  // depend on JSParserImpl-flow specific code at all.
-  if (HERMES_PARSE_FLOW && context_.getParseFlow() && check(typeIdent_) &&
-      kind == valueIdent_) {
-    // Consume 'type', but make no assumptions about what it means yet.
-    SMRange typeRange = advance();
-    if (check(TokenKind::r_brace, TokenKind::comma)) {
-      // 'type'
-      imported = setLocation(
-          typeRange,
-          typeRange,
-          new (context_) ESTree::IdentifierNode(typeIdent_, nullptr, false));
-      local = imported;
-      localKind = TokenKind::identifier;
-    } else if (check(asIdent_)) {
-      SMRange asRange = advance();
-      if (check(TokenKind::r_brace, TokenKind::comma)) {
-        // 'type' 'as'
-        kind = typeIdent_;
-        imported = setLocation(
-            asRange,
-            asRange,
-            new (context_) ESTree::IdentifierNode(asIdent_, nullptr, false));
-        local = imported;
-        localKind = TokenKind::identifier;
-        advance();
-      } else if (checkAndEat(asIdent_)) {
-        // 'type' 'as' 'as' Identifier
-        //                  ^
-        if (!check(TokenKind::identifier) && !tok_->isResWord()) {
-          errorExpected(
-              TokenKind::identifier,
-              "in import specifier",
-              "specifiers start",
-              importLoc);
-          return None;
-        }
-        kind = typeIdent_;
-        imported = setLocation(
-            asRange,
-            asRange,
-            new (context_) ESTree::IdentifierNode(asIdent_, nullptr, false));
-        local = setLocation(
-            tok_,
-            tok_,
-            new (context_) ESTree::IdentifierNode(
-                tok_->getResWordOrIdentifier(), nullptr, false));
-        localKind = TokenKind::identifier;
-        advance();
-      } else {
-        // 'type' 'as' Identifier
-        //             ^
-        if (!check(TokenKind::identifier) && !tok_->isResWord()) {
-          errorExpected(
-              TokenKind::identifier,
-              "in import specifier",
-              "specifiers start",
-              importLoc);
-          return None;
-        }
-        imported = setLocation(
-            typeRange,
-            typeRange,
-            new (context_) ESTree::IdentifierNode(typeIdent_, nullptr, false));
-        local = setLocation(
-            tok_,
-            tok_,
-            new (context_) ESTree::IdentifierNode(
-                tok_->getResWordOrIdentifier(), nullptr, false));
-        localKind = TokenKind::identifier;
-        advance();
-      }
-    } else {
-      // 'type' Identifier
-      //        ^
-      kind = typeIdent_;
-      if (!check(TokenKind::identifier) && !tok_->isResWord()) {
-        errorExpected(
-            TokenKind::identifier,
-            "in import specifier",
-            "specifiers start",
-            importLoc);
-        return None;
-      }
-      imported = setLocation(
-          tok_,
-          tok_,
-          new (context_) ESTree::IdentifierNode(
-              tok_->getResWordOrIdentifier(), nullptr, false));
-      local = imported;
-      localKind = tok_->getKind();
-      advance();
-      if (checkAndEat(asIdent_)) {
-        // type Identifier 'as' Identifier
-        //                      ^
-        if (!check(TokenKind::identifier) && !tok_->isResWord()) {
-          errorExpected(
-              TokenKind::identifier,
-              "in import specifier",
-              "specifiers start",
-              importLoc);
-          return None;
-        }
-        local = setLocation(
-            tok_,
-            tok_,
-            new (context_) ESTree::IdentifierNode(
-                tok_->getResWordOrIdentifier(), nullptr, false));
-        localKind = tok_->getKind();
-        advance();
-      }
-    }
-  } else {
-    // Not attempting to parse a type identifier.
-    if (!check(TokenKind::identifier) && !tok_->isResWord()) {
-      errorExpected(
-          TokenKind::identifier,
-          "in import specifier",
-          "specifiers start",
-          importLoc);
-      return None;
-    }
-    imported = setLocation(
-        tok_,
-        tok_,
-        new (context_) ESTree::IdentifierNode(
-            tok_->getResWordOrIdentifier(), nullptr, false));
-    local = imported;
-    localKind = tok_->getKind();
-    advance();
-
-    if (checkAndEat(asIdent_)) {
-      if (!check(TokenKind::identifier) && !tok_->isResWord()) {
-        errorExpected(
-            TokenKind::identifier,
-            "in import specifier",
-            "specifiers start",
-            importLoc);
-        return None;
-      }
-      local = setLocation(
-          tok_,
-          tok_,
-          new (context_) ESTree::IdentifierNode(
-              tok_->getResWordOrIdentifier(), nullptr, false));
-      localKind = tok_->getKind();
-      advance();
-    }
-  }
+  auto optNames = parseSpecifierNames(
+      /* allowType */ context_.getParseTypes() && kind == valueIdent_,
+      "in import specifier",
+      "specifiers start",
+      importLoc);
+  if (!optNames)
+    return None;
+  if (optNames->isType)
+    kind = typeIdent_;
+  ESTree::IdentifierNode *local = optNames->alias;
 
   // Only the local name must be parsed as a binding identifier.
   // We need to check for 'as' before knowing what the local name is.
   // Thus, we need to validate the binding identifier for the local name
   // after the fact.
   if (!validateBindingIdentifier(
-          Param{}, local->getSourceRange(), local->_name, localKind)) {
+          Param{},
+          local->getSourceRange(),
+          local->_name,
+          optNames->aliasKind)) {
     error(local->getSourceRange(), "Invalid local name for import");
   }
 
   return setLocation(
       startLoc,
       getPrevTokenEndLoc(),
-      new (context_) ESTree::ImportSpecifierNode(imported, local, kind));
+      new (context_) ESTree::ImportSpecifierNode(optNames->name, local, kind));
 }
 
 Optional<ESTree::Node *> JSParserImpl::parseExportDeclaration() {
@@ -8648,6 +8612,23 @@ Optional<ESTree::Node *> JSParserImpl::parseExportDeclaration() {
 #if HERMES_PARSE_FLOW
   if (context_.getParseFlow() && check(typeIdent_)) {
     return parseExportTypeDeclarationFlow(startLoc);
+  }
+#endif
+
+  UniqueString *kind = valueIdent_;
+#if HERMES_PARSE_TS
+  if (context_.getParseTS() && check(typeIdent_)) {
+    // export type * FromClause;
+    // export type * as IdentifierName FromClause;
+    // export type ExportClause FromClause;
+    // export type ExportClause;
+    // Everything else is the declaration of a type alias.
+    OptValue<TokenKind> optNext = lexer_.lookahead1<false>(None);
+    if (optNext.hasValue() &&
+        (*optNext == TokenKind::star || *optNext == TokenKind::l_brace)) {
+      kind = typeIdent_;
+      advance();
+    }
   }
 #endif
 
@@ -8690,13 +8671,12 @@ Optional<ESTree::Node *> JSParserImpl::parseExportDeclaration() {
           startLoc,
           getPrevTokenEndLoc(),
           new (context_) ESTree::ExportNamedDeclarationNode(
-              nullptr, std::move(specifiers), *optFromClause, valueIdent_));
+              nullptr, std::move(specifiers), *optFromClause, kind));
     }
     return setLocation(
         startLoc,
         getPrevTokenEndLoc(),
-        new (context_)
-            ESTree::ExportAllDeclarationNode(*optFromClause, valueIdent_));
+        new (context_) ESTree::ExportAllDeclarationNode(*optFromClause, kind));
   } else if (checkAndEat(TokenKind::rw_default)) {
     CHECK_RECURSION;
     // export default
@@ -8816,6 +8796,10 @@ Optional<ESTree::Node *> JSParserImpl::parseExportDeclaration() {
     if (!optExportClause) {
       return None;
     }
+#if HERMES_PARSE_TS
+    if (context_.getParseTS() && kind == typeIdent_)
+      checkTSNoTypeSpecifiers(specifiers);
+#endif
 
     ESTree::Node *source = nullptr;
     if (check(fromIdent_)) {
@@ -8843,7 +8827,7 @@ Optional<ESTree::Node *> JSParserImpl::parseExportDeclaration() {
         startLoc,
         getPrevTokenEndLoc(),
         new (context_) ESTree::ExportNamedDeclarationNode(
-            nullptr, std::move(specifiers), source, valueIdent_));
+            nullptr, std::move(specifiers), source, kind));
   } else if (check(TokenKind::rw_var)) {
     // Could find another AssignmentExpression without hitting
     // PrimaryExpression.
@@ -8873,7 +8857,6 @@ Optional<ESTree::Node *> JSParserImpl::parseExportDeclaration() {
   }
   ESTree::Node *decl = *optDecl;
 
-  UniqueString *kind = valueIdent_;
 #if HERMES_PARSE_FLOW
   if (isa<ESTree::TypeAliasNode>(decl) || isa<ESTree::OpaqueTypeNode>(decl) ||
       isa<ESTree::DeclareTypeAliasNode>(decl) ||
@@ -8927,58 +8910,42 @@ Optional<ESTree::Node *> JSParserImpl::parseExportSpecifier(
   // ExportSpecifier:
   //   IdentifierName
   //   IdentifierName as IdentifierName
+  //   type IdentifierName                    (TypeScript)
+  //   type IdentifierName as IdentifierName  (TypeScript)
+  SMLoc startLoc = tok_->getStartLoc();
 
-  if (!check(TokenKind::identifier) && !tok_->isResWord()) {
-    errorExpected(
-        TokenKind::identifier,
-        "in export clause",
-        "location of export clause",
-        exportLoc);
+  auto optNames = parseSpecifierNames(
+      /* allowType */ context_.getParseTS(),
+      "in export clause",
+      "location of export clause",
+      exportLoc);
+  if (!optNames)
     return None;
-  }
+  ESTree::IdentifierNode *local = optNames->name;
 
   // ES9.0 15.2.3.1 Early errors for ReferencedBindings in ExportClause.
   // Add potentially error-raising identifier ranges to the invalids list here,
   // and the owner of the invalids list will report the ranges as errors if
   // necessary.
-  if (tok_->isResWord() || check(implementsIdent_) || check(interfaceIdent_) ||
-      check(letIdent_) || check(packageIdent_) || check(privateIdent_) ||
-      check(protectedIdent_) || check(publicIdent_) || check(staticIdent_)) {
-    invalids.push_back(tok_->getSourceRange());
-  }
-
-  auto *local = setLocation(
-      tok_,
-      tok_,
-      new (context_) ESTree::IdentifierNode(
-          tok_->getResWordOrIdentifier(), nullptr, false));
-  advance();
-  ESTree::Node *exported;
-  if (checkAndEat(asIdent_)) {
-    // IdentifierName as IdentifierName
-    if (!check(TokenKind::identifier) && !tok_->isResWord()) {
-      errorExpected(
-          TokenKind::identifier,
-          "in export clause",
-          "location of export clause",
-          exportLoc);
-      return None;
-    }
-    exported = setLocation(
-        tok_,
-        tok_,
-        new (context_) ESTree::IdentifierNode(
-            tok_->getResWordOrIdentifier(), nullptr, false));
-    advance();
-  } else {
-    // IdentifierName
-    exported = local;
+  if (optNames->nameKind != TokenKind::identifier ||
+      llvh::is_contained(
+          {implementsIdent_,
+           interfaceIdent_,
+           letIdent_,
+           packageIdent_,
+           privateIdent_,
+           protectedIdent_,
+           publicIdent_,
+           staticIdent_},
+          local->_name)) {
+    invalids.push_back(local->getSourceRange());
   }
 
   return setLocation(
-      local,
-      exported,
-      new (context_) ESTree::ExportSpecifierNode(exported, local));
+      startLoc,
+      optNames->alias,
+      new (context_) ESTree::ExportSpecifierNode(
+          optNames->alias, local, optNames->isType ? typeIdent_ : valueIdent_));
 }
 
 ESTree::ExpressionStatementNode *JSParserImpl::parseDirective() {

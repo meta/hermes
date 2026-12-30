@@ -216,6 +216,7 @@ export const EXCLUDE_PROPERTIES_FROM_NODE: ReadonlyMap<
   string,
   ReadonlySet<string>,
 > = new Map([
-  // This property is only needed for TS
+  // These properties are only needed for TS
   ['PropertyDefinition', new Set(['tsModifiers'])],
+  ['ExportSpecifier', new Set(['exportKind'])],
 ]);

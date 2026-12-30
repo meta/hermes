@@ -1536,6 +1536,30 @@ class JSParserImpl {
   bool parseNamedImports(ESTree::NodeList &specifiers);
   Optional<ESTree::ImportSpecifierNode *> parseImportSpecifier(SMLoc importLoc);
 
+  /// The names in an import or export specifier.
+  struct SpecifierNames {
+    /// Whether the specifier starts with the modifier `type`.
+    bool isType;
+    /// The first name.
+    ESTree::IdentifierNode *name;
+    /// The kind of the token of name.
+    TokenKind nameKind;
+    /// The name after `as`, or name if there is none.
+    ESTree::IdentifierNode *alias;
+    /// The kind of the token of alias.
+    TokenKind aliasKind;
+  };
+
+  /// Parse the names in an import or export specifier.
+  /// \param allowType whether `type` can be a modifier.
+  /// \param where, what, whatLoc describe the specifier in error messages, as
+  ///   in errorExpected().
+  Optional<SpecifierNames> parseSpecifierNames(
+      bool allowType,
+      const char *where,
+      const char *what,
+      SMLoc whatLoc);
+
   Optional<ESTree::Node *> parseExportDeclaration();
 
   /// \param[out] specifiers the list of parsed specifiers.
@@ -1985,6 +2009,9 @@ class JSParserImpl {
   Optional<ESTree::Node *> parseTSDeclaration();
   Optional<ESTree::Node *> parseTSTypeAliasDeclaration(SMLoc start);
   Optional<ESTree::Node *> parseTSInterfaceDeclaration();
+  /// Report an error for every import or export specifier in \p specifiers with
+  /// `type`. This is for a declaration that starts with `type` itself.
+  void checkTSNoTypeSpecifiers(ESTree::NodeList &specifiers);
   Optional<ESTree::Node *> parseTSEnumDeclaration();
   Optional<ESTree::Node *> parseTSEnumMember();
   Optional<ESTree::Node *> parseTSNamespaceDeclaration();

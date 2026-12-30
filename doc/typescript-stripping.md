@@ -33,7 +33,10 @@ the AST transformation pass:
 - **Generic type parameters** (`function f<T>(x: T): T`, `class C<T>`)
 - **Type assertions** (`x as T`, `<T>x`)
 - **Type-only imports** (`import type { Foo } from "bar"`)
-- **Type-only exports** (`export type { Foo }`)
+- **Type-only exports** (`export type { Foo }`, `export type * from "bar"`)
+- **Type-only specifiers** (`import { type Foo } from "bar"`,
+  `export { type Foo } from "bar"`). The module is still loaded, even if there
+  are no other specifiers.
 - **`implements` clauses** on classes (`class Foo implements Bar`)
 - **Type arguments** on call/new expressions (`foo<T>(x)`, `new C<T>()`)
 - **TS modifiers** on class properties (`readonly`, access modifiers when used
@@ -63,7 +66,8 @@ in the same pipeline slot as the async generator transform. It operates by:
 2. Nulling out type annotation fields on nodes (identifiers, functions,
    classes, patterns, call expressions).
 3. Removing type-only declaration nodes from statement lists (type aliases,
-   interfaces, type-only imports/exports).
+   interfaces, type-only imports/exports), and type-only specifiers from the
+   others.
 4. Unwrapping type assertion expressions (`x as T` becomes `x`).
 5. Reporting errors for non-erasable constructs.
 
@@ -81,10 +85,9 @@ the parent level makes them unreachable, so no explicit handlers are needed.
 | Namespaces | Error | Error (unless `--experimental-transform-types`) |
 | Parameter properties | Error | Error (unless `--experimental-transform-types`) |
 | `import type` | Stripped | Stripped |
-| Per-specifier `import { type X }` | Not yet supported | Stripped |
+| Per-specifier `import { type X }` | Stripped | Stripped |
 
 ## Future Work
 
-- Per-specifier type import stripping (`import { type X, Y } from "bar"`)
 - Enum lowering (transform enums to JavaScript objects)
 - Namespace lowering (transform namespaces to IIFEs)

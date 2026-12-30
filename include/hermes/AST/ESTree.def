@@ -623,10 +623,11 @@ ESTREE_NODE_4_ARGS(
     NodePtr, source, true,
     NodeLabel, exportKind, false)
 
-ESTREE_NODE_2_ARGS(
+ESTREE_NODE_3_ARGS(
     ExportSpecifier, Base,
     NodePtr, exported, false,
-    NodePtr, local, false)
+    NodePtr, local, false,
+    NodeLabel, exportKind, false)
 ESTREE_NODE_1_ARGS(
     ExportNamespaceSpecifier, Base,
     NodePtr, exported, false)

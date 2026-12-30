@@ -589,6 +589,7 @@ extern "C" {
     // ExportSpecifier
     pub fn hermes_get_ExportSpecifier_exported(node: NodePtr) -> NodePtr;
     pub fn hermes_get_ExportSpecifier_local(node: NodePtr) -> NodePtr;
+    pub fn hermes_get_ExportSpecifier_exportKind(node: NodePtr) -> NodeLabel;
     // ExportNamespaceSpecifier
     pub fn hermes_get_ExportNamespaceSpecifier_exported(node: NodePtr) -> NodePtr;
     // ExportDefaultDeclaration

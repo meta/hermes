@@ -75,6 +75,8 @@ export default class HermesToESTreeAdapter extends HermesASTAdapter {
         return this.mapExportDefaultDeclaration(node);
       case 'ExportNamedDeclaration':
         return this.mapExportNamedDeclaration(node);
+      case 'ExportSpecifier':
+        return this.mapExportSpecifier(node);
       case 'ExportAllDeclaration':
         return this.mapExportAllDeclaration(node);
       case 'FunctionDeclaration':

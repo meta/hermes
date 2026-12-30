@@ -73,6 +73,20 @@ class StripTSTransformer
     visitESTreeChildren(*this, node);
   }
 
+  void visit(ImportSpecifierNode *node, Node **ppNode) {
+    // The declaration stays even if this was the only specifier, because it
+    // loads the module.
+    if (node->_importKind ==
+        context_.getIdentifier("type").getUnderlyingPointer())
+      *ppNode = nullptr;
+  }
+
+  void visit(ExportSpecifierNode *node, Node **ppNode) {
+    if (node->_exportKind ==
+        context_.getIdentifier("type").getUnderlyingPointer())
+      *ppNode = nullptr;
+  }
+
   void visit(ExportNamedDeclarationNode *node, Node **ppNode) {
     if (node->_exportKind ==
         context_.getIdentifier("type").getUnderlyingPointer()) {
@@ -82,8 +96,8 @@ class StripTSTransformer
     // Recurse into children first (the declaration may be a TS node).
     visitESTreeChildren(*this, node);
     // If the declaration was a stripped TS node (type alias/interface),
-    // it will have been set to nullptr. If there are also no specifiers,
-    // remove the entire export.
+    // it will have been set to nullptr. If there are also no specifiers, or
+    // only types, remove the entire export.
     if (!node->_declaration && node->_specifiers.empty() && !node->_source) {
       *ppNode = nullptr;
       return;

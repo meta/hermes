@@ -35,6 +35,7 @@ OMITTED_KEYS = {
         "attributes",
     },
     "ImportSpecifier": {"importKind"},
+    "ExportSpecifier": {"exportKind"},
     "ExportNamedDeclaration": {"exportKind"},
     "ExportAllDeclaration": {"exportKind"},
     # TODO: Flow conditionally outputs "inexact" depending on whether the parent

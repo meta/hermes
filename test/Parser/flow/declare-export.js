@@ -193,7 +193,8 @@ declare export {x as y} from 'foo';
 // CHECK-NEXT:             "local": {
 // CHECK-NEXT:               "type": "Identifier",
 // CHECK-NEXT:               "name": "x"
-// CHECK-NEXT:             }
+// CHECK-NEXT:             },
+// CHECK-NEXT:             "exportKind": "value"
 // CHECK-NEXT:           }
 // CHECK-NEXT:         ],
 // CHECK-NEXT:         "source": {

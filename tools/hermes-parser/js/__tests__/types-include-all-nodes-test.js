@@ -137,6 +137,13 @@ const propertiesThatShouldBeSkipped = new Map([
       'implicit',
     ]),
   ],
+  [
+    'ExportSpecifier',
+    new Set<string>([
+      // This property is only needed for TS.
+      'exportKind',
+    ]),
+  ],
 ]);
 const propertiesWithIncorrectOptionalFlagInHermes = new Map([
   [

@@ -192,7 +192,8 @@ export { x };
 // CHECK-NEXT:             "local": {
 // CHECK-NEXT:               "type": "Identifier",
 // CHECK-NEXT:               "name": "x"
-// CHECK-NEXT:             }
+// CHECK-NEXT:             },
+// CHECK-NEXT:             "exportKind": "value"
 // CHECK-NEXT:           }
 // CHECK-NEXT:         ],
 // CHECK-NEXT:         "source": null,
@@ -213,7 +214,8 @@ export { y , };
 // CHECK-NEXT:             "local": {
 // CHECK-NEXT:               "type": "Identifier",
 // CHECK-NEXT:               "name": "y"
-// CHECK-NEXT:             }
+// CHECK-NEXT:             },
+// CHECK-NEXT:             "exportKind": "value"
 // CHECK-NEXT:           }
 // CHECK-NEXT:         ],
 // CHECK-NEXT:         "source": null,
@@ -234,7 +236,8 @@ export { a as b , c , last };
 // CHECK-NEXT:             "local": {
 // CHECK-NEXT:               "type": "Identifier",
 // CHECK-NEXT:               "name": "a"
-// CHECK-NEXT:             }
+// CHECK-NEXT:             },
+// CHECK-NEXT:             "exportKind": "value"
 // CHECK-NEXT:           },
 // CHECK-NEXT:           {
 // CHECK-NEXT:             "type": "ExportSpecifier",
@@ -245,7 +248,8 @@ export { a as b , c , last };
 // CHECK-NEXT:             "local": {
 // CHECK-NEXT:               "type": "Identifier",
 // CHECK-NEXT:               "name": "c"
-// CHECK-NEXT:             }
+// CHECK-NEXT:             },
+// CHECK-NEXT:             "exportKind": "value"
 // CHECK-NEXT:           },
 // CHECK-NEXT:           {
 // CHECK-NEXT:             "type": "ExportSpecifier",
@@ -256,7 +260,8 @@ export { a as b , c , last };
 // CHECK-NEXT:             "local": {
 // CHECK-NEXT:               "type": "Identifier",
 // CHECK-NEXT:               "name": "last"
-// CHECK-NEXT:             }
+// CHECK-NEXT:             },
+// CHECK-NEXT:             "exportKind": "value"
 // CHECK-NEXT:           }
 // CHECK-NEXT:         ],
 // CHECK-NEXT:         "source": null,

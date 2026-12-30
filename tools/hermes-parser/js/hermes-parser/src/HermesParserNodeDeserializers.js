@@ -755,6 +755,7 @@ function deserializeExportSpecifier() {
     loc: this.addEmptyLoc(),
     exported: this.deserializeNode(),
     local: this.deserializeNode(),
+    exportKind: this.deserializeString(),
   };
 }
 function deserializeExportNamespaceSpecifier() {

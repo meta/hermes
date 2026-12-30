@@ -158,6 +158,12 @@ export default class HermesASTAdapter {
     return this.mapNodeDefault(node);
   }
 
+  mapExportSpecifier(node: HermesNode): HermesNode {
+    // This is always 'value', as only TypeScript has `export {type T}`.
+    delete node.exportKind;
+    return this.mapNodeDefault(node);
+  }
+
   mapExportAllDeclaration(node: HermesNode): HermesNode {
     if (node.exportKind === 'value') {
       this.setModuleSourceType();

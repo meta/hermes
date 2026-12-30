@@ -723,6 +723,19 @@ Optional<ESTree::Node *> JSParserImpl::parseTSInterfaceDeclaration() {
           id, body, std::move(extends), typeParams));
 }
 
+void JSParserImpl::checkTSNoTypeSpecifiers(ESTree::NodeList &specifiers) {
+  for (ESTree::Node &node : specifiers) {
+    auto *import = llvh::dyn_cast<ESTree::ImportSpecifierNode>(&node);
+    auto *exp = llvh::dyn_cast<ESTree::ExportSpecifierNode>(&node);
+    if ((import && import->_importKind == typeIdent_) ||
+        (exp && exp->_exportKind == typeIdent_)) {
+      error(
+          node.getSourceRange(),
+          "'type' is not allowed for a name if the declaration has it");
+    }
+  }
+}
+
 Optional<ESTree::Node *> JSParserImpl::parseTSEnumDeclaration() {
   assert(check(TokenKind::rw_enum));
   SMLoc start = advance(JSLexer::GrammarContext::Type).Start;
