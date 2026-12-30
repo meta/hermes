@@ -390,6 +390,12 @@ void SemanticResolver::visit(ESTree::VariableDeclarationNode *node) {
         continue;
       }
 
+      if (!declInCurFunction(prevName->decl)) {
+        // The 'var' itself was rejected, so an outer function's declaration was
+        // found. It can't conflict with a 'var' in this function.
+        continue;
+      }
+
       // Whether the prevName is the lexical binding for a promoted function
       // which reuses the same Decl.
       // If it is a lexical binding of a promoted function,
