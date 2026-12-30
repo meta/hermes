@@ -1445,7 +1445,10 @@ static inline SHLegacyValue _sh_ljs_left_shift_rjs_inline(
           _sh_ljs_tryfast_truncate_to_int32(*a, &aInt) &&
           _sh_ljs_tryfast_truncate_to_int32(*b, &bInt))) {
     uint32_t bUInt = bInt & 0x1f;
-    return _sh_ljs_double((double)(aInt << bUInt));
+    // Shift the left operand as an unsigned 32-bit value (to avoid the
+    // undefined behavior of shifting a negative value, or of shifting a bit
+    // into or past the sign bit) and reinterpret the result as signed.
+    return _sh_ljs_double((double)(int32_t)((uint32_t)aInt << bUInt));
   }
   return _sh_ljs_left_shift_rjs(shr, a, b);
 }
