@@ -793,6 +793,54 @@ void typedArraySortDirect(
   }
 }
 
+/// Sort the BigInt64Array or BigUint64Array \p self using \p compareFn.
+/// The elements are pointers when read, so copy them once into an
+/// ArrayStorageSmall, sort it with timSort, and write the result back.
+/// \p self is left unmodified if compareFn throws or detaches its buffer.
+ExecutionStatus sortBigIntTypedArray(
+    Runtime &runtime,
+    Handle<JSTypedArrayBase> self,
+    Handle<Callable> compareFn) {
+  assert(
+      isBigIntTypedArrayKind(self->getKind()) &&
+      "Use TypedArrayMerger for non-BigInt typed arrays");
+  struct : public Locals {
+    PinnedValue<ArrayStorageSmall> items;
+    PinnedValue<> value;
+  } lv;
+  LocalsRAII lraii(runtime, &lv);
+
+  const JSTypedArrayBase::size_type len = self->getLength();
+  auto itemsRes = ArrayStorageSmall::create(runtime, len, len);
+  if (LLVM_UNLIKELY(itemsRes == ExecutionStatus::EXCEPTION)) {
+    return ExecutionStatus::EXCEPTION;
+  }
+  lv.items.castAndSetHermesValue<ArrayStorageSmall>(*itemsRes);
+
+  // ES2025 23.1.3.30.1 SortIndexedProperties: snapshot elements before
+  // invoking compareFn.
+  for (JSTypedArrayBase::size_type i = 0; i < len; ++i) {
+    lv.value = JSTypedArrayBase::polyReadMayAlloc(self.get(), runtime, i);
+    auto shv = SmallHermesValue::encodeHermesValue(*lv.value, runtime);
+    lv.items->set(i, shv, runtime.getHeap());
+  }
+  if (LLVM_UNLIKELY(
+          timSort(runtime, lv.items, len, compareFn) ==
+          ExecutionStatus::EXCEPTION))
+    return ExecutionStatus::EXCEPTION;
+
+  if (self->attached(runtime)) {
+    NoAllocScope noAlloc{runtime};
+    auto *items = lv.items.get();
+    auto *ta = self.get();
+    for (JSTypedArrayBase::size_type i = 0; i < len; ++i) {
+      JSTypedArrayBase::polyWriteNoAlloc(
+          ta, runtime, i, items->at(i).unboxToHV(runtime));
+    }
+  }
+  return ExecutionStatus::RETURNED;
+}
+
 } // namespace
 
 // ES7 22.2.3.23.1
@@ -2090,44 +2138,14 @@ CallResult<HermesValue> typedArrayPrototypeSort(void *, Runtime &runtime) {
   }
 
   if (compareFn) {
-    // BigInt64/BigUint64 elements are pointers, so copy them once into an
-    // ArrayStorageSmall and reuse timSort. Other kinds stay in raw byte
-    // buffers via TypedArrayMerger to avoid HV32 boxing and preserve capacity
-    // and raw NaN bit patterns.
-    if (self->getKind() == CellKind::BigUint64ArrayKind ||
-        self->getKind() == CellKind::BigInt64ArrayKind) {
-      struct : public Locals {
-        PinnedValue<ArrayStorageSmall> items;
-        PinnedValue<> value;
-      } lv;
-      LocalsRAII lraii(runtime, &lv);
-
-      auto itemsRes = ArrayStorageSmall::create(runtime, len, len);
-      if (LLVM_UNLIKELY(itemsRes == ExecutionStatus::EXCEPTION)) {
-        return ExecutionStatus::EXCEPTION;
-      }
-      lv.items.castAndSetHermesValue<ArrayStorageSmall>(*itemsRes);
-
-      // ES2025 23.1.3.30.1 SortIndexedProperties: snapshot elements before
-      // invoking compareFn.
-      for (JSTypedArrayBase::size_type i = 0; i < len; ++i) {
-        lv.value = JSTypedArrayBase::polyReadMayAlloc(self.get(), runtime, i);
-        auto shv = SmallHermesValue::encodeHermesValue(*lv.value, runtime);
-        lv.items->set(i, shv, runtime.getHeap());
-      }
+    // BigInt64/BigUint64 elements are pointers, so they are sorted separately.
+    // Other kinds stay in raw byte buffers via TypedArrayMerger to avoid HV32
+    // boxing and preserve capacity and raw NaN bit patterns.
+    if (isBigIntTypedArrayKind(self->getKind())) {
       if (LLVM_UNLIKELY(
-              timSort(runtime, lv.items, len, compareFn) ==
-              ExecutionStatus::EXCEPTION))
+              sortBigIntTypedArray(runtime, self, compareFn) ==
+              ExecutionStatus::EXCEPTION)) {
         return ExecutionStatus::EXCEPTION;
-
-      if (self->attached(runtime)) {
-        NoAllocScope noAlloc{runtime};
-        auto *items = lv.items.get();
-        auto *ta = self.get();
-        for (JSTypedArrayBase::size_type i = 0; i < len; ++i) {
-          JSTypedArrayBase::polyWriteNoAlloc(
-              ta, runtime, i, items->at(i).unboxToHV(runtime));
-        }
       }
     } else {
       struct : public Locals {
