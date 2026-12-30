@@ -28,3 +28,17 @@ try {
 }
 print(atob(btoa("a")));
 // CHECK-NEXT: a
+
+// The low byte of U+0141 is an 'A'.
+["A", "A===", "AB=", "AB=A", "AB==AB==", "ABCD=", "ABCDEF*=", "ABC\u0001", "ABCD\u0141BCD"].forEach(function (s) {
+  try { print(atob(s)); } catch (e) { print(e.message); }
+});
+// CHECK-NEXT: Not a valid base64 encoded string length
+// CHECK-NEXT: Found invalid character when decoding base64 string
+// CHECK-NEXT: Found invalid character when decoding base64 string
+// CHECK-NEXT: Found invalid character when decoding base64 string
+// CHECK-NEXT: Found invalid character when decoding base64 string
+// CHECK-NEXT: Not a valid base64 encoded string length
+// CHECK-NEXT: Found invalid character when decoding base64 string
+// CHECK-NEXT: Found invalid character when decoding base64 string
+// CHECK-NEXT: Found invalid character when decoding base64 string

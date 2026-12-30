@@ -619,6 +619,8 @@ TEST(SourceMap, VLQDecodeInvalids) {
   EXPECT_EQ(none, decode("!"));
   EXPECT_EQ(opt(1024), decode("ggC"));
   EXPECT_EQ(none, decode(" ggC"));
+  const char *nul = ""; // The NUL character is not a digit.
+  EXPECT_EQ(none, base64vlq::decode(nul, nul + 1));
   EXPECT_EQ(none, decode("//")); // too many continuation bits.
   EXPECT_EQ(none, decode("67")); // too many continuation bits.
 

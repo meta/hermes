@@ -22,6 +22,9 @@
 #include "hermes/VM/StringBuilder.h"
 #include "hermes/VM/StringView.h"
 
+#include "llvh/ADT/SmallVector.h"
+
+#include <array>
 #include <type_traits>
 
 namespace hermes {
@@ -2424,66 +2427,79 @@ CallResult<HermesValue> typedArrayPrototypeToLocaleString(
 
 namespace {
 
-/// Result of a hex decode operation.
-struct HexDecodeResult {
-  uint32_t read;
-  llvh::SmallVector<uint8_t, 64> bytes;
-  bool error;
+/// 256-entry lookup table mapping ASCII hex digits ('0'-'9', 'a'-'f', 'A'-'F')
+/// to their 4-bit values (0..15), or -1 for any other byte.
+constexpr std::array<int8_t, 256> kHexDecTable = [] {
+  std::array<int8_t, 256> table{};
+  for (auto &v : table)
+    v = -1;
+  for (int i = 0; i < 10; ++i)
+    table['0' + i] = static_cast<int8_t>(i);
+  for (int i = 0; i < 6; ++i) {
+    table['a' + i] = static_cast<int8_t>(i + 10);
+    table['A' + i] = static_cast<int8_t>(i + 10);
+  }
+  return table;
+}();
 
-  HexDecodeResult() : read(0), error(false) {}
-};
-
-/// Decode a hex digit character to its 4-bit value. Returns -1 if invalid.
-int decodeHexDigit(char16_t c) {
-  if (c >= '0' && c <= '9')
-    return c - '0';
-  if (c >= 'a' && c <= 'f')
-    return c - 'a' + 10;
-  if (c >= 'A' && c <= 'F')
-    return c - 'A' + 10;
-  return -1;
+/// Decode \p count pairs of hex digits from \p str to \p out. Stop at the first
+/// pair with another character.
+/// \return the number of decoded pairs.
+template <typename CharT>
+uint32_t decodeHexImpl(const CharT *str, uint8_t *out, uint32_t count) {
+  using UnsignedCharT = std::make_unsigned_t<CharT>;
+  for (size_t i = 0; i < count; ++i) {
+    const uint32_t c0 = static_cast<UnsignedCharT>(str[2 * i]);
+    const uint32_t c1 = static_cast<UnsignedCharT>(str[2 * i + 1]);
+    // Never true if CharT is char.
+    if (LLVM_UNLIKELY((c0 | c1) > 0xFF))
+      return static_cast<uint32_t>(i);
+    const int hi = kHexDecTable[c0];
+    const int lo = kHexDecTable[c1];
+    if (LLVM_UNLIKELY((hi | lo) < 0))
+      return static_cast<uint32_t>(i);
+    out[i] = static_cast<uint8_t>((hi << 4) | lo);
+  }
+  return count;
 }
 
-/// Decode a hex string. Each pair of hex digits produces one byte.
-/// \p input the input string view.
-/// \p maxLength maximum number of bytes to decode.
-HexDecodeResult fromHexImpl(StringView input, uint32_t maxLength) {
-  HexDecodeResult result;
-  uint32_t inputLen = input.length();
+/// Decode \p count pairs of hex digits from the start of \p str to \p out. If a
+/// pair is not valid, the pairs before it are still written, as setFromHex
+/// requires.
+/// \return true if all pairs are valid.
+bool decodeHex(StringView str, uint8_t *out, uint32_t count) {
+  if (count == 0)
+    return true;
+  const uint32_t decoded = str.isASCII()
+      ? decodeHexImpl(str.castToCharPtr(), out, count)
+      : decodeHexImpl(str.castToChar16Ptr(), out, count);
+  return decoded == count;
+}
 
-  for (uint32_t i = 0; i + 1 < inputLen && result.bytes.size() < maxLength;
-       i += 2) {
-    int hi = decodeHexDigit(input[i]);
-    int lo = decodeHexDigit(input[i + 1]);
-    if (hi < 0 || lo < 0) {
-      result.error = true;
-      result.read = i;
-      return result;
-    }
-    result.bytes.push_back(static_cast<uint8_t>((hi << 4) | lo));
-    result.read = i + 2;
-  }
-
-  return result;
+/// Raise the SyntaxError for invalid Base64 input at \p index.
+ExecutionStatus raiseInvalidBase64(Runtime &runtime, uint32_t index) {
+  return runtime.raiseSyntaxError(TwineChar16(
+      "Invalid character in base64 string at index ",
+      static_cast<int32_t>(index)));
 }
 
 /// Parse the base64 options object.
-/// Returns the alphabet (useBase64url) and lastChunkHandling via output params.
+/// Returns the alphabet (useBase64url), lastChunkHandling and omitPadding via
+/// output params. The caller must initialize them to the defaults (false, Loose
+/// and false), which they keep if the option is not present.
+/// lastChunkHandling and omitPadding are null in methods without this option.
+/// The property is not read then, because a getter could see it.
 /// Returns ExecutionStatus::EXCEPTION on error.
 ExecutionStatus parseBase64Options(
     Runtime &runtime,
     Handle<> options,
     bool &useBase64url,
-    LastChunkHandling &lastChunkHandling,
-    bool &omitPadding) {
+    LastChunkHandling *lastChunkHandling,
+    bool *omitPadding) {
   struct : public Locals {
     PinnedValue<> strVal;
   } lv;
   LocalsRAII lraii(runtime, &lv);
-
-  useBase64url = false;
-  lastChunkHandling = LastChunkHandling::Loose;
-  omitPadding = false;
 
   if (options->isUndefined())
     return ExecutionStatus::RETURNED;
@@ -2519,7 +2535,7 @@ ExecutionStatus parseBase64Options(
   }
 
   // Get 'lastChunkHandling' property.
-  {
+  if (lastChunkHandling) {
     auto propRes = JSObject::getNamed_RJS(
         obj, runtime, Predefined::getSymbolID(Predefined::lastChunkHandling));
     if (propRes == ExecutionStatus::EXCEPTION)
@@ -2535,9 +2551,9 @@ ExecutionStatus parseBase64Options(
       auto strictRef = createASCIIRef("strict");
       auto sbpRef = createASCIIRef("stop-before-partial");
       if (lchView.equals(strictRef)) {
-        lastChunkHandling = LastChunkHandling::Strict;
+        *lastChunkHandling = LastChunkHandling::Strict;
       } else if (lchView.equals(sbpRef)) {
-        lastChunkHandling = LastChunkHandling::StopBeforePartial;
+        *lastChunkHandling = LastChunkHandling::StopBeforePartial;
       } else if (!lchView.equals(looseRef)) {
         return runtime.raiseTypeError(
             "lastChunkHandling must be \"loose\", \"strict\", or \"stop-before-partial\"");
@@ -2546,12 +2562,12 @@ ExecutionStatus parseBase64Options(
   }
 
   // Get 'omitPadding' property.
-  {
+  if (omitPadding) {
     auto propRes = JSObject::getNamed_RJS(
         obj, runtime, Predefined::getSymbolID(Predefined::omitPadding));
     if (propRes == ExecutionStatus::EXCEPTION)
       return ExecutionStatus::EXCEPTION;
-    omitPadding = toBoolean(propRes->get());
+    *omitPadding = toBoolean(propRes->get());
   }
 
   return ExecutionStatus::RETURNED;
@@ -2583,22 +2599,26 @@ CallResult<HermesValue> createReadWrittenResult(
   auto objRes = JSObject::create(runtime);
   lv.resultObj = objRes.get();
 
+  // Define the properties. Storing to them could call a setter that
+  // Object.prototype has.
   lv.tmpVal = HermesValue::encodeTrustedNumberValue(readVal);
-  auto putRes = JSObject::putNamed_RJS(
-      lv.resultObj,
-      runtime,
-      Predefined::getSymbolID(Predefined::read),
-      lv.tmpVal);
-  if (putRes == ExecutionStatus::EXCEPTION)
+  if (LLVM_UNLIKELY(
+          JSObject::defineNewOwnProperty(
+              lv.resultObj,
+              runtime,
+              Predefined::getSymbolID(Predefined::read),
+              PropertyFlags::defaultNewNamedPropertyFlags(),
+              lv.tmpVal) == ExecutionStatus::EXCEPTION))
     return ExecutionStatus::EXCEPTION;
 
   lv.tmpVal = HermesValue::encodeTrustedNumberValue(writtenVal);
-  putRes = JSObject::putNamed_RJS(
-      lv.resultObj,
-      runtime,
-      Predefined::getSymbolID(Predefined::written),
-      lv.tmpVal);
-  if (putRes == ExecutionStatus::EXCEPTION)
+  if (LLVM_UNLIKELY(
+          JSObject::defineNewOwnProperty(
+              lv.resultObj,
+              runtime,
+              Predefined::getSymbolID(Predefined::written),
+              PropertyFlags::defaultNewNamedPropertyFlags(),
+              lv.tmpVal) == ExecutionStatus::EXCEPTION))
     return ExecutionStatus::EXCEPTION;
 
   return lv.resultObj.getHermesValue();
@@ -2614,10 +2634,9 @@ CallResult<HermesValue> uint8ArrayPrototypeToBase64(void *, Runtime &runtime) {
   auto self = *selfRes;
 
   bool useBase64url = false;
-  LastChunkHandling lch = LastChunkHandling::Loose;
   bool omitPadding = false;
   if (parseBase64Options(
-          runtime, args.getArgHandle(0), useBase64url, lch, omitPadding) ==
+          runtime, args.getArgHandle(0), useBase64url, nullptr, &omitPadding) ==
       ExecutionStatus::EXCEPTION)
     return ExecutionStatus::EXCEPTION;
 
@@ -2627,7 +2646,6 @@ CallResult<HermesValue> uint8ArrayPrototypeToBase64(void *, Runtime &runtime) {
   }
 
   auto len = self->getLength();
-  auto *data = self->data(runtime);
 
   // Calculate output length using uint64_t to avoid overflow.
   uint64_t fullChunks = len / 3;
@@ -2653,6 +2671,7 @@ CallResult<HermesValue> uint8ArrayPrototypeToBase64(void *, Runtime &runtime) {
   if (builder == ExecutionStatus::EXCEPTION)
     return ExecutionStatus::EXCEPTION;
 
+  auto *data = self->data(runtime);
   base64Encode(
       llvh::ArrayRef<uint8_t>(data, len), *builder, useBase64url, omitPadding);
 
@@ -2674,7 +2693,10 @@ CallResult<HermesValue> uint8ArrayPrototypeToHex(void *, Runtime &runtime) {
   }
 
   auto len = self->getLength();
-  auto *data = self->data(runtime);
+  if (len == 0) {
+    return HermesValue::encodeStringValue(
+        runtime.getPredefinedString(Predefined::emptyString));
+  }
 
   // Check output length won't exceed max string length.
   uint64_t outLen = static_cast<uint64_t>(len) * 2;
@@ -2682,17 +2704,35 @@ CallResult<HermesValue> uint8ArrayPrototypeToHex(void *, Runtime &runtime) {
     return runtime.raiseRangeError("hex output exceeds maximum string length");
   }
 
-  static const char hexChars[] = "0123456789abcdef";
-  llvh::SmallVector<char, 256> out;
-  out.reserve(outLen);
+  SafeUInt32 safeOutLen{static_cast<uint32_t>(outLen)};
+  struct : public Locals {
+    PinnedValue<StringPrimitive> result;
+  } lv;
+  LocalsRAII lraii(runtime, &lv);
+  auto builder =
+      StringBuilder::createStringBuilder(runtime, lv.result, safeOutLen, true);
+  if (builder == ExecutionStatus::EXCEPTION)
+    return ExecutionStatus::EXCEPTION;
 
+  /// Lookup table mapping each byte value (0..255) to its two-character
+  /// lowercase hexadecimal representation, high nibble first then low nibble.
+  static constexpr std::array<std::array<char, 2>, 256> kHexPairs = [] {
+    constexpr char kHexChars[] = "0123456789abcdef";
+    std::array<std::array<char, 2>, 256> table{};
+    for (unsigned i = 0; i < 256; ++i) {
+      table[i] = {kHexChars[i >> 4], kHexChars[i & 0x0F]};
+    }
+    return table;
+  }();
+  const uint8_t *data = self->data(runtime);
+  char *out = builder->getASCIIPointerForWrite();
   for (JSTypedArrayBase::size_type i = 0; i < len; ++i) {
-    out.push_back(hexChars[(data[i] >> 4) & 0x0F]);
-    out.push_back(hexChars[data[i] & 0x0F]);
+    std::memcpy(out, kHexPairs[data[i]].data(), 2);
+    out += 2;
   }
+  builder->advance(static_cast<uint32_t>(outLen));
 
-  return StringPrimitive::createEfficient(
-      runtime, ASCIIRef(out.data(), out.size()));
+  return builder->getStringPrimitive().getHermesValue();
 }
 
 /// Uint8Array.fromBase64(string[, options])
@@ -2707,35 +2747,35 @@ CallResult<HermesValue> uint8ArrayFromBase64(void *, Runtime &runtime) {
 
   bool useBase64url = false;
   LastChunkHandling lch = LastChunkHandling::Loose;
-  bool omitPadding = false;
   if (parseBase64Options(
-          runtime, args.getArgHandle(1), useBase64url, lch, omitPadding) ==
+          runtime, args.getArgHandle(1), useBase64url, &lch, nullptr) ==
       ExecutionStatus::EXCEPTION)
     return ExecutionStatus::EXCEPTION;
 
   auto str = Handle<StringPrimitive>::vmcast(strArg);
   auto view = StringPrimitive::createStringView(runtime, str);
 
-  // Decode.
-  auto decoded =
-      fromBase64(view, useBase64url, lch, std::numeric_limits<uint32_t>::max());
-
+  // The length of the array is known only after the decoding. Decode to a
+  // buffer which is larger than any result, since 4 characters make 3 bytes. So
+  // the decoding always gets to the end of the string.
+  const uint32_t maxLen = (view.length() / 4 + 1) * 3;
+  llvh::SmallVector<uint8_t, 256> bytes;
+  bytes.reserve(maxLen);
+  auto decoded = fromBase64(view, useBase64url, lch, bytes.data(), maxLen);
   if (decoded.error) {
-    return runtime.raiseSyntaxError(TwineChar16(
-        "Invalid character in base64 string at index ",
-        static_cast<int32_t>(decoded.errorIndex)));
+    return raiseInvalidBase64(runtime, decoded.errorIndex);
   }
 
   // Allocate a new Uint8Array.
   using Uint8Array = JSTypedArray<uint8_t, CellKind::Uint8ArrayKind>;
-  auto arrRes = Uint8Array::allocate(runtime, decoded.bytes.size());
+  auto arrRes = Uint8Array::allocate(runtime, decoded.written);
   if (arrRes == ExecutionStatus::EXCEPTION)
     return ExecutionStatus::EXCEPTION;
   auto arr = std::move(*arrRes);
 
   // Copy decoded bytes.
-  if (!decoded.bytes.empty()) {
-    std::memcpy(arr->data(runtime), decoded.bytes.data(), decoded.bytes.size());
+  if (decoded.written > 0) {
+    std::memcpy(arr->data(runtime), bytes.data(), decoded.written);
   }
 
   return arr.getHermesValue();
@@ -2759,20 +2799,17 @@ CallResult<HermesValue> uint8ArrayFromHex(void *, Runtime &runtime) {
         "Hex string must have an even number of characters");
   }
 
-  auto decoded = fromHexImpl(view, std::numeric_limits<uint32_t>::max());
-
-  if (decoded.error) {
-    return runtime.raiseSyntaxError("Invalid character in hex string");
-  }
-
+  // The length of the array is known, so decode directly to it. If the string
+  // is not valid, no code has seen the array.
+  const uint32_t length = view.length() / 2;
   using Uint8Array = JSTypedArray<uint8_t, CellKind::Uint8ArrayKind>;
-  auto arrRes = Uint8Array::allocate(runtime, decoded.bytes.size());
+  auto arrRes = Uint8Array::allocate(runtime, length);
   if (arrRes == ExecutionStatus::EXCEPTION)
     return ExecutionStatus::EXCEPTION;
   auto arr = std::move(*arrRes);
 
-  if (!decoded.bytes.empty()) {
-    std::memcpy(arr->data(runtime), decoded.bytes.data(), decoded.bytes.size());
+  if (!decodeHex(view, arr->data(runtime), length)) {
+    return runtime.raiseSyntaxError("Invalid character in hex string");
   }
 
   return arr.getHermesValue();
@@ -2796,9 +2833,8 @@ CallResult<HermesValue> uint8ArrayPrototypeSetFromBase64(
 
   bool useBase64url = false;
   LastChunkHandling lch = LastChunkHandling::Loose;
-  bool omitPadding = false;
   if (parseBase64Options(
-          runtime, args.getArgHandle(1), useBase64url, lch, omitPadding) ==
+          runtime, args.getArgHandle(1), useBase64url, &lch, nullptr) ==
       ExecutionStatus::EXCEPTION)
     return ExecutionStatus::EXCEPTION;
 
@@ -2810,23 +2846,17 @@ CallResult<HermesValue> uint8ArrayPrototypeSetFromBase64(
   auto str = Handle<StringPrimitive>::vmcast(strArg);
   auto view = StringPrimitive::createStringView(runtime, str);
 
-  // Decode up to self->getLength() bytes.
+  // Decode directly into the Uint8Array (per spec, partial bytes are written
+  // before throwing on error).
   auto maxLen = self->getLength();
-  auto decoded = fromBase64(view, useBase64url, lch, maxLen);
-
-  // Per spec: write bytes into the array BEFORE checking for errors.
-  uint32_t written = decoded.bytes.size();
-  if (written > 0) {
-    std::memcpy(self->data(runtime), decoded.bytes.data(), written);
-  }
+  auto decoded =
+      fromBase64(view, useBase64url, lch, self->data(runtime), maxLen);
 
   if (decoded.error) {
-    return runtime.raiseSyntaxError(TwineChar16(
-        "Invalid character in base64 string at index ",
-        static_cast<int32_t>(decoded.errorIndex)));
+    return raiseInvalidBase64(runtime, decoded.errorIndex);
   }
 
-  return createReadWrittenResult(runtime, decoded.read, written);
+  return createReadWrittenResult(runtime, decoded.read, decoded.written);
 }
 
 /// Uint8Array.prototype.setFromHex(string)
@@ -2859,20 +2889,15 @@ CallResult<HermesValue> uint8ArrayPrototypeSetFromHex(
         "Hex string must have an even number of characters");
   }
 
-  auto maxLen = self->getLength();
-  auto decoded = fromHexImpl(view, maxLen);
-
-  // Per spec: write bytes into the array BEFORE checking for errors.
-  uint32_t written = decoded.bytes.size();
-  if (written > 0) {
-    std::memcpy(self->data(runtime), decoded.bytes.data(), written);
-  }
-
-  if (decoded.error) {
+  // Decode directly into the Uint8Array (per spec, partial bytes are written
+  // before throwing on error).
+  const uint32_t count =
+      std::min<uint32_t>(view.length() / 2, self->getLength());
+  if (!decodeHex(view, self->data(runtime), count)) {
     return runtime.raiseSyntaxError("Invalid character in hex string");
   }
 
-  return createReadWrittenResult(runtime, decoded.read, written);
+  return createReadWrittenResult(runtime, count * 2, count);
 }
 
 } // namespace

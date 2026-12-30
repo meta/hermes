@@ -12,9 +12,15 @@ print('btoa');
 // CHECK-LABEL: btoa
 print(btoa('123'));
 // CHECK-NEXT: MTIz
-try {
-  btoa('\u03A9');
-} catch (e) {
-  print(e.message);
-  // CHECK-NEXT: Found invalid character when converting to base64
-}
+print(btoa('\xff\xfe\xfd'));
+// CHECK-NEXT: //79
+['\u03A9', 'a\u03A9', 'ab\u03A9'].forEach(function (s) {
+  try {
+    btoa(s);
+  } catch (e) {
+    print(e.message);
+  }
+});
+// CHECK-NEXT: Found invalid character when converting to base64
+// CHECK-NEXT: Found invalid character when converting to base64
+// CHECK-NEXT: Found invalid character when converting to base64

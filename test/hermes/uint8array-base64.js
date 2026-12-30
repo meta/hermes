@@ -259,5 +259,146 @@ arr = new Uint8Array(4);
 try { arr.setFromBase64("AQID!!!"); } catch (e) { print(e.constructor.name, arr[0], arr[1], arr[2]); }
 // CHECK-NEXT: SyntaxError 1 2 3
 
+// setFromBase64 counts trailing whitespace in `read`
+print("trailing whitespace read");
+// CHECK-LABEL: trailing whitespace read
+arr = new Uint8Array(10);
+result = arr.setFromBase64("AQID   ");
+print(result.read, result.written);
+// CHECK-NEXT: 7 3
+result = arr.setFromBase64("   ");
+print(result.read, result.written);
+// CHECK-NEXT: 3 0
+
+// Options property isolation: toBase64 ignores lastChunkHandling;
+// fromBase64 / setFromBase64 ignore omitPadding.
+print("options isolation");
+// CHECK-LABEL: options isolation
+var lchAccessed = false;
+print(new Uint8Array([1]).toBase64({
+  get lastChunkHandling() { lchAccessed = true; return 123; }
+}));
+// CHECK-NEXT: AQ==
+print(lchAccessed);
+// CHECK-NEXT: false
+var omitAccessed = false;
+var omitGetter = {
+  get omitPadding() { omitAccessed = true; return true; }
+};
+print(Uint8Array.fromBase64("AQ==", omitGetter).length, omitAccessed);
+// CHECK-NEXT: 1 false
+print(new Uint8Array(2).setFromBase64("AQ==", omitGetter).read, omitAccessed);
+// CHECK-NEXT: 4 false
+
+/// Print the error that \p f throws.
+function printError(f) {
+  try { f(); print("no error"); } catch (e) { print(e.constructor.name + ": " + e.message); }
+}
+
+// stop-before-partial rejects any character except '=' after the first '='
+print("sbp invalid after pad");
+// CHECK-LABEL: sbp invalid after pad
+["AQ=!", "AQ=A"].forEach(function (s) {
+  printError(function () { Uint8Array.fromBase64(s, {lastChunkHandling: "stop-before-partial"}); });
+});
+// CHECK-NEXT: SyntaxError: Invalid character in base64 string at index 3
+// CHECK-NEXT: SyntaxError: Invalid character in base64 string at index 3
+
+print("invalid strings");
+// CHECK-LABEL: invalid strings
+["A", "=", "A===", "AQ=", "AQI==", "AQ==A", "AQIDA", "AQID=", "AQID!QID", "AQIDA QI!"].forEach(function (s) {
+  printError(function () { Uint8Array.fromBase64(s); });
+});
+// CHECK-NEXT: SyntaxError: Invalid character in base64 string at index 1
+// CHECK-NEXT: SyntaxError: Invalid character in base64 string at index 0
+// CHECK-NEXT: SyntaxError: Invalid character in base64 string at index 1
+// CHECK-NEXT: SyntaxError: Invalid character in base64 string at index 3
+// CHECK-NEXT: SyntaxError: Invalid character in base64 string at index 4
+// CHECK-NEXT: SyntaxError: Invalid character in base64 string at index 4
+// CHECK-NEXT: SyntaxError: Invalid character in base64 string at index 5
+// CHECK-NEXT: SyntaxError: Invalid character in base64 string at index 4
+// CHECK-NEXT: SyntaxError: Invalid character in base64 string at index 4
+// CHECK-NEXT: SyntaxError: Invalid character in base64 string at index 8
+
+// The low byte of the UTF-16 characters is an 'A' or a '0'.
+print("invalid characters");
+// CHECK-LABEL: invalid characters
+["AQID\u0141QID", "AQIDA QI\u0141"].forEach(function (s) {
+  printError(function () { Uint8Array.fromBase64(s); });
+});
+// CHECK-NEXT: SyntaxError: Invalid character in base64 string at index 4
+// CHECK-NEXT: SyntaxError: Invalid character in base64 string at index 8
+["00\u01300", "000g", "00g0"].forEach(function (s) {
+  printError(function () { Uint8Array.fromHex(s); });
+});
+// CHECK-NEXT: SyntaxError: Invalid character in hex string
+// CHECK-NEXT: SyntaxError: Invalid character in hex string
+// CHECK-NEXT: SyntaxError: Invalid character in hex string
+
+// setFromBase64 to targets of all lengths. Do not write outside of the target.
+print("target size");
+// CHECK-LABEL: target size
+for (var len = 0; len <= 6; len++) {
+  arr = new Uint8Array(8).fill(9);
+  result = arr.subarray(1, 1 + len).setFromBase64("AQIDBAU=");
+  print(result.read, result.written, arr.join());
+}
+// CHECK-NEXT: 0 0 9,9,9,9,9,9,9,9
+// CHECK-NEXT: 0 0 9,9,9,9,9,9,9,9
+// CHECK-NEXT: 0 0 9,9,9,9,9,9,9,9
+// CHECK-NEXT: 4 3 9,1,2,3,9,9,9,9
+// CHECK-NEXT: 4 3 9,1,2,3,9,9,9,9
+// CHECK-NEXT: 8 5 9,1,2,3,4,5,9,9
+// CHECK-NEXT: 8 5 9,1,2,3,4,5,9,9
+// The characters after the last chunk that fits are not checked.
+print(new Uint8Array(3).setFromBase64("AQID!").read);
+// CHECK-NEXT: 4
+
+// setFromHex writes partial bytes before throwing on error
+print("hex write before error");
+// CHECK-LABEL: hex write before error
+arr = new Uint8Array(4);
+try { arr.setFromHex("0102zz04"); } catch (e) { print(e.constructor.name, arr.toHex()); }
+// CHECK-NEXT: SyntaxError 01020000
+
+// Round trips of all lengths up to 300, with ASCII and UTF-16 strings, and with
+// whitespace at a place that depends on the length.
+print("round trips");
+// CHECK-LABEL: round trips
+/// \return a UTF-16 string with the ASCII characters of \p s.
+function toUTF16(s) { return (s + "\u0100").slice(0, s.length); }
+var big = new Uint8Array(300);
+for (var i = 0; i < big.length; i++) big[i] = i * 73 + (i >> 8);
+var failed = [];
+for (var n = 0; n <= big.length; n++) {
+  var bytes = big.subarray(0, n), joined = bytes.join();
+  var hex = bytes.toHex(), b64 = bytes.toBase64();
+  var pos = n * 7 % (b64.length + 1);
+  [Uint8Array.fromHex(hex),
+   Uint8Array.fromHex(toUTF16(hex)),
+   Uint8Array.fromBase64(b64),
+   Uint8Array.fromBase64(toUTF16(b64)),
+   Uint8Array.fromBase64(bytes.toBase64({omitPadding: true})),
+   Uint8Array.fromBase64(b64.slice(0, pos) + "\n" + b64.slice(pos))
+  ].forEach(function (res, i) { if (res.join() !== joined) failed.push(n + ":" + i); });
+}
+print("[" + failed + "]");
+// CHECK-NEXT: []
+
+// The result of setFromBase64 and setFromHex has its own properties, also if
+// Object.prototype has a setter or a read-only property with the same name.
+print("result properties");
+// CHECK-LABEL: result properties
+Object.defineProperty(Object.prototype, "read", {
+  set() { print("setter called"); }, configurable: true
+});
+Object.defineProperty(Object.prototype, "written", {value: 7, configurable: true});
+print(JSON.stringify(new Uint8Array(1).setFromBase64("AQ==")));
+// CHECK-NEXT: {"read":4,"written":1}
+print(JSON.stringify(new Uint8Array(1).setFromHex("01")));
+// CHECK-NEXT: {"read":2,"written":1}
+delete Object.prototype.read;
+delete Object.prototype.written;
+
 print("DONE");
 // CHECK-LABEL: DONE

@@ -12,7 +12,7 @@
 #include "hermes/VM/Runtime.h"
 #include "hermes/VM/StringView.h"
 
-#include "llvh/ADT/SmallVector.h"
+#include "llvh/ADT/ArrayRef.h"
 
 namespace hermes {
 namespace vm {
@@ -25,6 +25,7 @@ namespace vm {
 /// Used by both the WHATWG btoa() and TC39 Uint8Array.prototype.toBase64.
 /// \p useBase64url if true, use the base64url alphabet (-_ instead of +/).
 /// \p omitPadding if true, do not emit '=' padding characters.
+/// \pre \p builder is ASCII.
 /// \return true if successful, false otherwise
 template <typename T>
 bool base64Encode(
@@ -49,6 +50,8 @@ OptValue<uint32_t> base64DecodeOutputLength(llvh::ArrayRef<T> str);
 /// forgiving algorithm ignores whitespaces.
 /// \param str string to be decoded
 /// \param builder StringBuilder to store the output in
+/// \pre \p builder is UTF16, and the part that is not filled yet has the length
+///   returned by base64DecodeOutputLength().
 /// \return true if successful, false otherwise
 template <typename T>
 bool base64Decode(llvh::ArrayRef<T> str, StringBuilder &builder);
@@ -65,14 +68,12 @@ enum class LastChunkHandling { Loose, Strict, StopBeforePartial };
 struct Base64DecodeResult {
   /// Number of input characters consumed.
   uint32_t read;
-  /// The decoded bytes.
-  llvh::SmallVector<uint8_t, 64> bytes;
+  /// Number of decoded bytes written to the output buffer.
+  uint32_t written;
   /// Whether an error occurred during decoding.
   bool error;
   /// Index of the character that caused the error (valid only if error==true).
   uint32_t errorIndex;
-
-  Base64DecodeResult() : read(0), error(false), errorIndex(0) {}
 };
 
 /// Implements the TC39 FromBase64 abstract operation (Section 10.3).
@@ -86,11 +87,13 @@ struct Base64DecodeResult {
 /// \p input the input string view.
 /// \p useBase64url whether to use the base64url alphabet.
 /// \p lastChunkHandling how to handle the final partial chunk.
+/// \p out destination buffer with capacity for at least \p maxLength bytes.
 /// \p maxLength maximum number of bytes to decode.
 Base64DecodeResult fromBase64(
     StringView input,
     bool useBase64url,
     LastChunkHandling lastChunkHandling,
+    uint8_t *out,
     uint32_t maxLength);
 
 } // namespace vm

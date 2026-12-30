@@ -22,11 +22,16 @@ static_assert(
 /// Decode a Base64 character.
 /// \return the integer value, or None if not a Base64 character.
 static OptValue<uint32_t> base64Decode(char c) {
-  // This is not very optimal. A 127-byte lookup table would be faster.
-  for (const char &bc : Base64Chars) {
-    if (c == bc)
-      return &bc - &Base64Chars[0];
-  }
+  if (c >= 'A' && c <= 'Z')
+    return c - 'A';
+  if (c >= 'a' && c <= 'z')
+    return c - 'a' + 26;
+  if (c >= '0' && c <= '9')
+    return c - '0' + 52;
+  if (c == '+')
+    return 62;
+  if (c == '/')
+    return 63;
   return llvh::None;
 }
 

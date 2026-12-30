@@ -73,6 +73,26 @@ class StringBuilder {
     return strPrim_->getStringLength();
   }
 
+  /// \return a pointer to the first character that is not filled yet, in a
+  /// string that is ASCII. The caller can write maxLength() - currentLength()
+  /// characters there, and must then call advance(). The pointer is not valid
+  /// after an allocation in the GC heap, which can move the string.
+  char *getASCIIPointerForWrite() {
+    return strPrim_->castToASCIIPointerForWrite() + index_;
+  }
+
+  /// Like getASCIIPointerForWrite(), in a string that is UTF16.
+  char16_t *getUTF16PointerForWrite() {
+    return strPrim_->castToUTF16PointerForWrite() + index_;
+  }
+
+  /// Mark the next \p count characters as filled, after writing them directly.
+  void advance(uint32_t count) {
+    assert(
+        count <= maxLength() - index_ && "StringBuilder advance out of bound");
+    index_ += count;
+  }
+
   /// Append an UTF16Ref \p str. Note that str should not point to a GC-managed
   /// memory, as this function in theory can allocate.
   void appendUTF16Ref(UTF16Ref str) {
