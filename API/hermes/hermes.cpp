@@ -2429,11 +2429,11 @@ jsi::PropNameID HermesRuntimeImpl::createPropNameIDFromAscii(
     vm::PinnedValue<vm::SymbolID> sym;
   } lv;
   vm::LocalsRAII lraii(runtime_, &lv);
+  auto strRes =
+      vm::StringPrimitive::create(runtime_, vm::ASCIIRef(str, length));
+  checkStatus(strRes.getStatus());
   auto status = vm::stringToSymbolID(
-      runtime_,
-      vm::StringPrimitive::createNoThrow(
-          runtime_, llvh::StringRef(str, length)),
-      lv.sym);
+      runtime_, vm::createPseudoHandle(strRes->getString()), lv.sym);
   checkStatus(status);
   return add<jsi::PropNameID>(lv.sym.getHermesValue());
 }

@@ -2590,6 +2590,21 @@ TEST_P(HermesRuntimeTest, BigIntJSITruncation) {
   EXPECT_EQ(toInt64(b), lossy(~0ull));
 }
 
+TEST(HermesRuntimePropNameIDTest, ForAsciiLargerThanHeap) {
+  auto rt = makeHermesRuntime(
+      ::hermes::vm::RuntimeConfig::Builder()
+          .withGCConfig(
+              ::hermes::vm::GCConfig::Builder()
+                  .withInitHeapSize(8 << 20)
+                  .withMaxHeapSize(8 << 20)
+                  .build())
+          .build());
+  // The heap has at least two segments, and their size can be configured. This
+  // is larger than the heap with segments of up to 16 MB (the default is 4 MB).
+  std::string name(64 << 20, 'a');
+  EXPECT_THROW(PropNameID::forAscii(*rt, name), JSError);
+}
+
 #ifdef HERMESVM_EXCEPTION_ON_OOM
 class HermesRuntimeTestSmallHeap : public HermesRuntimeCustomConfigTest {
  public:

@@ -74,3 +74,13 @@ try {
     print(x)
     // CHECK-NEXT: RangeError: Cannot allocate an external string primitive.
 }
+
+// The same limit applies to a string that native code creates from ASCII
+// characters. The input fits in the heap, the output does not.
+try {
+    s = encodeURI(' '.repeat(3000000));
+    print('no exception');
+} catch (x) {
+    print(x)
+    // CHECK-NEXT: RangeError: Cannot allocate an external string primitive.
+}

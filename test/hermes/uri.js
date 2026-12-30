@@ -94,3 +94,58 @@ try { print(decodeURIComponent('%c3%f0')); } catch (e) { print('caught', e) }
 // CHECK-NEXT: caught URIError: {{.*}}
 try { print(decodeURIComponent('%c3%NO')); } catch (e) { print('caught', e) }
 // CHECK-NEXT: caught URIError: {{.*}}
+
+print('ASCII characters');
+// CHECK-LABEL: ASCII characters
+var ascii = '';
+for (var i = 0; i < 128; ++i) ascii += String.fromCharCode(i);
+print(encodeURI(ascii));
+// CHECK-NEXT: %00%01%02%03%04%05%06%07%08%09%0A%0B%0C%0D%0E%0F%10%11%12%13%14%15%16%17%18%19%1A%1B%1C%1D%1E%1F%20!%22#$%25&'()*+,-./0123456789:;%3C=%3E?@ABCDEFGHIJKLMNOPQRSTUVWXYZ%5B%5C%5D%5E_%60abcdefghijklmnopqrstuvwxyz%7B%7C%7D~%7F
+print(encodeURIComponent(ascii));
+// CHECK-NEXT: %00%01%02%03%04%05%06%07%08%09%0A%0B%0C%0D%0E%0F%10%11%12%13%14%15%16%17%18%19%1A%1B%1C%1D%1E%1F%20!%22%23%24%25%26'()*%2B%2C-.%2F0123456789%3A%3B%3C%3D%3E%3F%40ABCDEFGHIJKLMNOPQRSTUVWXYZ%5B%5C%5D%5E_%60abcdefghijklmnopqrstuvwxyz%7B%7C%7D~%7F
+// All characters that decodeURI does not unescape, and two others.
+print(decodeURI('%3B%2F%3F%3A%40%26%3D%2B%24%2C%23%41%2D'));
+// CHECK-NEXT: %3B%2F%3F%3A%40%26%3D%2B%24%2C%23A-
+
+print('positions of escapes');
+// CHECK-LABEL: positions of escapes
+print('[' + encodeURIComponent('') + ']');
+// CHECK-NEXT: []
+print(encodeURIComponent('no-escapes'));
+// CHECK-NEXT: no-escapes
+print(encodeURIComponent('a '));
+// CHECK-NEXT: a%20
+print(encodeURIComponent(' a  b '));
+// CHECK-NEXT: %20a%20%20b%20
+// The slices are ASCII, but stored as UTF-16.
+print('[' + encodeURIComponent('\u0100'.slice(1)) + ']');
+// CHECK-NEXT: []
+print(encodeURIComponent('\u0100no-escapes'.slice(1)));
+// CHECK-NEXT: no-escapes
+print(encodeURIComponent('\u0100 a  b '.slice(1)));
+// CHECK-NEXT: %20a%20%20b%20
+// The result does not fit in the buffer on the stack.
+print(encodeURI('abc '.repeat(40)) === 'abc%20'.repeat(40));
+// CHECK-NEXT: true
+// The characters of the result are outside of the GC heap.
+print(encodeURI(' '.repeat(100000)) === '%20'.repeat(100000));
+// CHECK-NEXT: true
+
+print('UTF-8');
+// CHECK-LABEL: UTF-8
+// The first and the last code point of every length, and those next to the
+// surrogates.
+print(encodeURI('\u007f\u0080\u07ff\u0800\ud7ff\ue000\uffff'));
+// CHECK-NEXT: %7F%C2%80%DF%BF%E0%A0%80%ED%9F%BF%EE%80%80%EF%BF%BF
+print(encodeURI('\ud800\udc00\udbff\udfff'));
+// CHECK-NEXT: %F0%90%80%80%F4%8F%BF%BF
+// Surrogates without a partner, after something that is valid.
+try { print(encodeURI('a b\ud800')); } catch (e) { print('caught', e.name) }
+// CHECK-NEXT: caught URIError
+try { print(encodeURI('a b\ud800\ud800')); } catch (e) { print('caught', e.name) }
+// CHECK-NEXT: caught URIError
+try { print(encodeURI('\ud83d\udcd3\udcd3')); } catch (e) { print('caught', e.name) }
+// CHECK-NEXT: caught URIError
+// An overlong encoding of '#' is an error.
+try { print(decodeURI('%C0%A3')); } catch (e) { print('caught', e.name) }
+// CHECK-NEXT: caught URIError

@@ -262,6 +262,23 @@ StringPrimitive::createExternal(Runtime &runtime, UTF16Ref str, bool isASCII) {
   return *res;
 }
 
+CallResult<HermesValue> StringPrimitive::createExternal(
+    Runtime &runtime,
+    ASCIIRef str) {
+  assert(isExternalLength(str.size()) && "length should be external");
+  // Reject before copying an oversized input.
+  if (LLVM_UNLIKELY(str.size() > MAX_STRING_LENGTH))
+    return runtime.raiseRangeError("String length exceeds limit");
+  std::string contents = arrayToString(str);
+  // The GC counts the capacity, which can be larger than the size.
+  if (LLVM_UNLIKELY(
+          !runtime.getHeap().canAllocExternalMemory(contents.capacity()))) {
+    return runtime.raiseRangeError(
+        "Cannot allocate an external string primitive.");
+  }
+  return ExternalStringPrimitive<char>::create(runtime, std::move(contents));
+}
+
 bool StringPrimitive::sliceEquals(
     uint32_t start,
     uint32_t length,

@@ -103,6 +103,9 @@ class StringPrimitive : public VariableSizeRuntimeCell {
   /// Like the above, storing \p str as ASCII if every code unit is ASCII.
   static CallResult<HermesValue> createExternal(Runtime &runtime, UTF16Ref str);
 
+  /// Like the above, for characters that already are ASCII.
+  static CallResult<HermesValue> createExternal(Runtime &runtime, ASCIIRef str);
+
   /// The following private overloads are to prevent creation of a
   /// StringPrimitive from a string literal. Naively allowing this would invoke
   /// ArrayRef's array template constructor, which would include the terminating
@@ -999,7 +1002,7 @@ inline CallResult<HermesValue> StringPrimitive::create(
   if (LLVM_LIKELY(!isExternalLength(str.size()))) {
     return DynamicASCIIStringPrimitive::create(runtime, str);
   } else {
-    return ExternalStringPrimitive<char>::create(runtime, arrayToString(str));
+    return createExternal(runtime, str);
   }
 }
 
