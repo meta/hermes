@@ -631,13 +631,14 @@ class SemContext {
   /// Set the "declaration decl" of the specified identifier node.
   void setDeclarationDecl(ESTree::IdentifierNode *node, Decl *decl);
 
-  /// Set a promoted "declaration decl" for the specified identifier node.
+  /// Set the declaration in the block for the identifier of a promoted
+  /// function. Its "declaration decl" is the one in the scope of the function.
   void setPromotedDecl(ESTree::IdentifierNode *node, Decl *decl) {
     promotedFunctionDecls_[node] = decl;
   }
 
-  /// \return a global "declaration decl" associated with a promoted function
-  /// identifier if one exists, else nullptr.
+  /// \return the declaration in the block if the identifier is that of a
+  /// promoted function, else nullptr.
   Decl *getPromotedDecl(ESTree::IdentifierNode *node) {
     if (auto it = promotedFunctionDecls_.find(node);
         it != promotedFunctionDecls_.end()) {

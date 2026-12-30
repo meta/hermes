@@ -2390,8 +2390,9 @@ class ESTreeIRGen {
     return getDeclData(getIDDecl(id));
   }
 
-  /// Resolve the identifier node associated with the promoted function
-  /// to the corresponding global variable in expression context.
+  /// Resolve the identifier of a promoted function to its variable in the
+  /// block.
+  /// \return null if it isn't one.
   Value *resolveIdentifierPromoted(ESTree::IdentifierNode *id) {
     auto *declPromoted = getIDDeclPromoted(id);
     return declPromoted ? getDeclData(declPromoted) : nullptr;
@@ -2781,7 +2782,8 @@ class ESTreeIRGen {
     return decl;
   }
 
-  /// Return the global Decl associated with the promoted function identifier.
+  /// \return the Decl in the block for the identifier of a promoted function,
+  /// or nullptr if it isn't one.
   sema::Decl *getIDDeclPromoted(ESTree::IdentifierNode *id) {
     assert(id && "IdentifierNode cannot be null");
     sema::Decl *decl = semCtx_.getPromotedDecl(id);

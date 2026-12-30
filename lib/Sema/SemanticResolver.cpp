@@ -387,10 +387,8 @@ void SemanticResolver::visit(ESTree::VariableDeclarationNode *node) {
 
 void SemanticResolver::validateNestedVar(ESTree::IdentifierNode *ident) {
   const uint32_t functionDepth = functionContext()->bindingTableScopeDepth;
-  Decl *promotedFunc =
-      functionContext()->promotedFuncDecls.lookup(ident->_name);
 
-  auto checkBinding = [this, ident, functionDepth, promotedFunc](
+  auto checkBinding = [this, ident, functionDepth](
                           const Binding &prev, uint32_t depth) -> bool {
     // Only check the scopes between the var and the function. Conflicts in the
     // scope of the function have been reported when the var was declared there.
@@ -400,12 +398,7 @@ void SemanticResolver::validateNestedVar(ESTree::IdentifierNode *ident) {
     // ES10.0 B.3.5: a simple catch parameter doesn't conflict with a var, but
     // the scopes outside of it can.
     const Decl::Kind prevKind = prev.decl->kind;
-    if (prevKind == Decl::Kind::ES5Catch)
-      return true;
-
-    // The lexical binding of a promoted function can share the function-level
-    // declaration, which isn't let-like.
-    if (!Decl::isKindLetLike(prevKind) && prev.decl != promotedFunc)
+    if (prevKind == Decl::Kind::ES5Catch || !Decl::isKindLetLike(prevKind))
       return true;
 
     sm_.error(
@@ -2292,8 +2285,6 @@ void SemanticResolver::processPromotedFuncDecls(
   for (FunctionDeclarationNode *funcDecl : promotedFuncDecls) {
     auto *ident = llvh::cast<IdentifierNode>(funcDecl->_id);
     validateAndDeclareIdentifier(kind, ident);
-    functionContext()->promotedFuncDecls.try_emplace(
-        ident->_name, semCtx_.getDeclarationDecl(ident));
   }
 }
 
@@ -2595,9 +2586,6 @@ void SemanticResolver::validateAndDeclareIdentifier(
 
   Decl *decl = nullptr;
 
-  // Whether to reuse the decl (above) for a new binding when it's not nullptr.
-  bool reuseDeclForNewBinding = false;
-
   // Handle re-declarations, ignoring ambient properties.
   if (prevName.isValid() &&
       prevName.decl->kind != Decl::Kind::UndeclaredGlobalProperty) {
@@ -2701,49 +2689,18 @@ void SemanticResolver::validateAndDeclareIdentifier(
     //   Parameters have their own scope only when there are parameter
     //   expressions, and then a body "var" is a separate binding
     //   (ES2026 10.2.11, step 30.e).
+    // ScopedFunc, ScopedFunc in the same scope -> use prev
+    //   The last function is assigned last, so it wins.
+    // All others -> declare new
+    //   This includes a function in a block if the previous declaration is in
+    //   function scope, also if that comes from promoting the function.
     if (Decl::isKindVarLike(prevKind) && Decl::isKindVarLike(kind) &&
         (prevKind != Decl::Kind::Parameter || sameScope)) {
       decl = prevName.decl;
-    }
-    // Var, ScopedFunc -> if non-param non-strict or same scope, then use prev,
-    //                    else declare new
-    else if (
-        Decl::isKindVarLike(prevKind) && kind == Decl::Kind::ScopedFunction) {
-      decl = nullptr;
-      if (sameScope) {
-        decl = prevName.decl;
-      } else {
-        auto it = functionContext()->promotedFuncDecls.find(ident->_name);
-        if (it != functionContext()->promotedFuncDecls.end()) {
-          // We've already promoted this function, so add a new binding
-          // and point it to the original Decl.
-          reuseDeclForNewBinding = true;
-          decl = it->second;
-        }
-      }
-    }
-    // ES5Catch, ScopedFunc ->
-    //   if promoted, use promoted function, else declare new
-    //   ES5Catch doesn't prevent promotion, so we have to check it specially.
-    else if (
-        prevKind == Decl::Kind::ES5Catch &&
+    } else if (
+        sameScope && prevKind == Decl::Kind::ScopedFunction &&
         kind == Decl::Kind::ScopedFunction) {
-      auto it = functionContext()->promotedFuncDecls.find(ident->_name);
-      if (it != functionContext()->promotedFuncDecls.end()) {
-        // We've already promoted this function, so add a new binding
-        // and point it to the original Decl.
-        reuseDeclForNewBinding = true;
-        decl = it->second;
-      } else {
-        decl = nullptr;
-      }
-    }
-    // ScopedFunc, ScopedFunc same scope -> error
-    // ScopedFunc, ScopedFunc new scope -> declare new
-    else if (
-        prevKind == Decl::Kind::ScopedFunction &&
-        kind == Decl::Kind::ScopedFunction) {
-      decl = nullptr;
+      decl = prevName.decl;
     }
   }
 
@@ -2770,20 +2727,19 @@ void SemanticResolver::validateAndDeclareIdentifier(
             ident->_name->str() + "'");
   }
 
-  // A promoted function involves two declarations: one for the global scope
-  // and one for the block scope.
-  // This statement handles the scenario where an identifier already
-  // has an associated declaration and focuses on creating the promoted
-  // declaration instead.
-  //  1. A block-scoped declaration is created and linked with the identifier.
-  //  2. The binding table is updated to associate the identifier name with
-  //    the correct declaration. It is necessary to use `put` instead
-  //    of `try_emplace` as there could be multiple identifiers with the same
-  //    name, requiring replacement of the previous binding.
-  if (semCtx_.getDeclarationDecl(ident) &&
-      functionContext()->promotedFuncDecls.count(ident->_name)) {
-    decl = semCtx_.newDeclInScope(ident->_name, kind, curScope_);
-    bindingTable_.put(ident->_name, Binding{decl, ident});
+  // A promoted function has two declarations: a Var or GlobalProperty in the
+  // scope of the function, and a ScopedFunction in the block. If the identifier
+  // already has a declaration, it is the first one, which was created by
+  // processPromotedFuncDecls(). Create the second one, or use the one of a
+  // function with the same name in the block.
+  if (semCtx_.getDeclarationDecl(ident)) {
+    assert(
+        kind == Decl::Kind::ScopedFunction &&
+        "only a promoted function is declared twice");
+    if (!decl) {
+      decl = semCtx_.newDeclInScope(ident->_name, kind, curScope_);
+      bindingTable_.put(ident->_name, Binding{decl, ident});
+    }
     semCtx_.setPromotedDecl(ident, decl);
     return;
   }
@@ -2794,8 +2750,6 @@ void SemanticResolver::validateAndDeclareIdentifier(
       decl = semCtx_.newGlobal(ident->_name, kind);
     else
       decl = semCtx_.newDeclInScope(ident->_name, kind, curScope_);
-    bindingTable_.try_emplace(ident->_name, Binding{decl, ident});
-  } else if (reuseDeclForNewBinding) {
     bindingTable_.try_emplace(ident->_name, Binding{decl, ident});
   }
 

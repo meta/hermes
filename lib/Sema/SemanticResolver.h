@@ -435,7 +435,6 @@ class SemanticResolver
 
   /// Declare all the function declarations in \p promotedFuncDecls with
   /// Var in function scope or GlobalProperty in global scope.
-  /// Add the names to the function context's promotedFuncDecls list.
   void processPromotedFuncDecls(
       llvh::ArrayRef<ESTree::FunctionDeclarationNode *> promotedFuncDecls);
 
@@ -450,10 +449,8 @@ class SemanticResolver
   /// Try to create a declaration of the specified kind and name in the current
   /// scope. If the declaration is invalid, print an error message without
   /// creating it.
-  /// \param declKind the semantic declaration kind
-  /// \param idNode the AST node containing the name
-  /// \param declNode the AST node of the declaration. Used for function
-  ///     declarations.
+  /// \param kind the semantic declaration kind
+  /// \param ident the AST node containing the name
   void validateAndDeclareIdentifier(
       Decl::Kind kind,
       ESTree::IdentifierNode *ident);
@@ -581,11 +578,6 @@ class FunctionContext {
 
   /// All declarations in the function.
   std::unique_ptr<DeclCollector> decls;
-
-  /// The map of names that have been promoted to function scope by
-  /// promoteScopedFunctionDecls in this function, mapped to their Var
-  /// declaration in function scope.
-  llvh::DenseMap<UniqueString *, Decl *> promotedFuncDecls{};
 
   /// The depth of the function's scope in the binding table.
   /// Populated when ScopeRAII is created within the function.
