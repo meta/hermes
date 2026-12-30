@@ -1411,6 +1411,10 @@ ESTREE_NODE_1_ARGS(
 ESTREE_NODE_1_ARGS(
     TSTypeQuery, TS,
     NodePtr, exprName, false)
+ESTREE_NODE_2_ARGS(
+    TSTypeOperator, TS,
+    NodeLabel, operator, false,
+    NodePtr, typeAnnotation, false)
 ESTREE_NODE_4_ARGS(
     TSConditionalType, TS,
     NodePtr, checkType, false,

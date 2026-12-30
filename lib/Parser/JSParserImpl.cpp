@@ -88,7 +88,6 @@ void JSParserImpl::initializeIdentifiers() {
 #if HERMES_PARSE_FLOW
 
   typeofIdent_ = kw_.identTypeof;
-  keyofIdent_ = kw_.identKeyof;
   declareIdent_ = kw_.identDeclare;
   protoIdent_ = kw_.identProto;
   opaqueIdent_ = kw_.identOpaque;
@@ -146,9 +145,11 @@ void JSParserImpl::initializeIdentifiers() {
   neverIdent_ = kw_.identNever;
   undefinedIdent_ = kw_.identUndefined;
   unknownIdent_ = kw_.identUnknown;
+  uniqueIdent_ = kw_.identUnique;
 #endif
 
 #if HERMES_PARSE_FLOW || HERMES_PARSE_TS
+  keyofIdent_ = kw_.identKeyof;
   readonlyIdent_ = kw_.identReadonly;
   namespaceIdent_ = kw_.identNamespace;
   isIdent_ = kw_.identIs;
@@ -1308,7 +1309,9 @@ JSParserImpl::parseVariableDeclaration(
       new (context_) ESTree::VariableDeclaratorNode(*expr, target));
 }
 
-Optional<ESTree::Node *> JSParserImpl::parseBindingPattern(Param param) {
+Optional<ESTree::Node *> JSParserImpl::parseBindingPattern(
+    Param param,
+    AllowTypeAnnotation allowTypeAnnotation) {
 #if HERMES_PARSE_FLOW || HERMES_PARSE_TS
   llvh::SaveAndRestore<bool> resetFlowCast(inFlowCastParen_, false);
   llvh::SaveAndRestore<llvh::SmallVector<SpeculativeProbeKey, 8> *>
@@ -1318,12 +1321,12 @@ Optional<ESTree::Node *> JSParserImpl::parseBindingPattern(Param param) {
       check(TokenKind::l_square, TokenKind::l_brace) &&
       "BindingPattern expects '{' or '['");
   if (check(TokenKind::l_square)) {
-    auto optAB = parseArrayBindingPattern(param);
+    auto optAB = parseArrayBindingPattern(param, allowTypeAnnotation);
     if (!optAB)
       return None;
     return *optAB;
   } else {
-    auto optOB = parseObjectBindingPattern(param);
+    auto optOB = parseObjectBindingPattern(param, allowTypeAnnotation);
     if (!optOB)
       return None;
     return *optOB;
@@ -1331,7 +1334,8 @@ Optional<ESTree::Node *> JSParserImpl::parseBindingPattern(Param param) {
 }
 
 Optional<ESTree::ArrayPatternNode *> JSParserImpl::parseArrayBindingPattern(
-    Param param) {
+    Param param,
+    AllowTypeAnnotation allowTypeAnnotation) {
   assert(check(TokenKind::l_square) && "ArrayBindingPattern expects '['");
 
   // Eat the '[', recording the start location.
@@ -1377,7 +1381,8 @@ Optional<ESTree::ArrayPatternNode *> JSParserImpl::parseArrayBindingPattern(
 
   ESTree::Node *type = nullptr;
 #if HERMES_PARSE_FLOW || HERMES_PARSE_TS
-  if (context_.getParseTypes()) {
+  if (context_.getParseTypes() &&
+      allowTypeAnnotation == AllowTypeAnnotation::Yes) {
     if (check(TokenKind::colon)) {
       SMLoc annotStart = advance(JSLexer::GrammarContext::Type).Start;
       auto optType = parseTypeAnnotation(annotStart);
@@ -1440,6 +1445,14 @@ Optional<ESTree::Node *> JSParserImpl::parseBindingRestElement(Param param) {
         "rest elemenent may not have a default initializer");
     return None;
   }
+#if HERMES_PARSE_TS
+  if (context_.getParseTS()) {
+    // Flow allows this.
+    auto *ident = dyn_cast<ESTree::IdentifierNode>(*optElem);
+    if (ident && ident->_optional)
+      error(ident->getSourceRange(), "rest element may not be optional");
+  }
+#endif
 
   return setLocation(
       startLoc,
@@ -1467,7 +1480,8 @@ Optional<ESTree::AssignmentPatternNode *> JSParserImpl::parseBindingInitializer(
 }
 
 Optional<ESTree::ObjectPatternNode *> JSParserImpl::parseObjectBindingPattern(
-    Param param) {
+    Param param,
+    AllowTypeAnnotation allowTypeAnnotation) {
   assert(check(TokenKind::l_brace) && "ObjectBindingPattern expects '{'");
 
   // Eat the '{', recording the start location.
@@ -1508,7 +1522,8 @@ Optional<ESTree::ObjectPatternNode *> JSParserImpl::parseObjectBindingPattern(
 
   ESTree::Node *type = nullptr;
 #if HERMES_PARSE_FLOW || HERMES_PARSE_TS
-  if (context_.getParseTypes()) {
+  if (context_.getParseTypes() &&
+      allowTypeAnnotation == AllowTypeAnnotation::Yes) {
     if (check(TokenKind::colon)) {
       SMLoc annotStart = advance(JSLexer::GrammarContext::Type).Start;
       auto optType = parseTypeAnnotation(annotStart);
@@ -4576,6 +4591,7 @@ Optional<ESTree::Node *> JSParserImpl::parseCallExpression(
     if ((context_.getParseFlowAmbiguous() || context_.getParseTS()) &&
         !typeArgs && check(TokenKind::less)) {
       JSLexer::SavePoint savePoint{&lexer_};
+      uint64_t savedRecHits = recursionLimitHitCount_;
       // Each call in a chain may have type arguments.
       // As such, we must attempt to parse them upon encountering '<',
       // but roll back if it just ended up being a comparison operator.
@@ -4589,6 +4605,7 @@ Optional<ESTree::Node *> JSParserImpl::parseCallExpression(
         // Failed to parse a call expression with type arguments,
         // simply roll back and start again.
         savePoint.restore();
+        recursionLimitHitCount_ = savedRecHits;
       }
     }
 #endif
@@ -4730,6 +4747,7 @@ Optional<ESTree::Node *> JSParserImpl::parseNewExpressionOrOptionalExpression(
   if ((context_.getParseFlowAmbiguous() || context_.getParseTS()) &&
       check(TokenKind::less)) {
     JSLexer::SavePoint savePoint{&lexer_};
+    uint64_t savedRecHits = recursionLimitHitCount_;
     // Attempt to parse type args upon encountering '<',
     // but roll back if it just ended up being a comparison operator.
     CollectMessagesRAII collect{&sm_, /* discardMessages */ true};
@@ -4742,6 +4760,7 @@ Optional<ESTree::Node *> JSParserImpl::parseNewExpressionOrOptionalExpression(
       // Failed to parse a call expression with type arguments,
       // simply roll back and start again.
       savePoint.restore();
+      recursionLimitHitCount_ = savedRecHits;
     }
   }
 #endif
@@ -4804,6 +4823,7 @@ Optional<ESTree::Node *> JSParserImpl::parseLeftHandSideExpressionTail(
        context_.getParseTS()) &&
       check(TokenKind::less)) {
     JSLexer::SavePoint savePoint{&lexer_};
+    uint64_t savedRecHits = recursionLimitHitCount_;
     CollectMessagesRAII collect{&sm_, /* discardMessages */ true};
     auto optTypeArgs = parseTypeArguments();
     if (optTypeArgs && (optional || !collect.hasErrors()) &&
@@ -4818,6 +4838,7 @@ Optional<ESTree::Node *> JSParserImpl::parseLeftHandSideExpressionTail(
       // Failed to parse a call expression with type arguments,
       // simply roll back and start again.
       savePoint.restore();
+      recursionLimitHitCount_ = savedRecHits;
     }
   }
 #endif
@@ -7910,6 +7931,7 @@ Optional<ESTree::Node *> JSParserImpl::parseAssignmentExpression(
         // must be able to handle the lexer errors that would occur if we lexed
         // the inside of the JSX tags as JS.
         CollectMessagesRAII collect{&sm_, true};
+        uint64_t savedRecHits = recursionLimitHitCount_;
         SMLoc annotStart = advance(JSLexer::GrammarContext::Type).Start;
         auto optType = parseTypeAnnotationTS(annotStart);
         if (optType)
@@ -7930,6 +7952,7 @@ Optional<ESTree::Node *> JSParserImpl::parseAssignmentExpression(
           }
         } else {
           savePoint.restore();
+          recursionLimitHitCount_ = savedRecHits;
         }
       }
     }

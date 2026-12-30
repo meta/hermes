@@ -2092,6 +2092,14 @@ function deserializeTSTypeQuery() {
     exprName: this.deserializeNode(),
   };
 }
+function deserializeTSTypeOperator() {
+  return {
+    type: 'TSTypeOperator',
+    loc: this.addEmptyLoc(),
+    operator: this.deserializeString(),
+    typeAnnotation: this.deserializeNode(),
+  };
+}
 function deserializeTSConditionalType() {
   return {
     type: 'TSConditionalType',
@@ -2504,6 +2512,7 @@ module.exports = [
   deserializeTSUnionType,
   deserializeTSIntersectionType,
   deserializeTSTypeQuery,
+  deserializeTSTypeOperator,
   deserializeTSConditionalType,
   deserializeTSTypeLiteral,
   deserializeTSPropertySignature,

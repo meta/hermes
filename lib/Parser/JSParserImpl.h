@@ -300,7 +300,6 @@ class JSParserImpl {
 #if HERMES_PARSE_FLOW
 
   UniqueString *typeofIdent_;
-  UniqueString *keyofIdent_;
   UniqueString *declareIdent_;
   UniqueString *protoIdent_;
   UniqueString *opaqueIdent_;
@@ -348,6 +347,7 @@ class JSParserImpl {
 #endif
 
 #if HERMES_PARSE_FLOW || HERMES_PARSE_TS
+  UniqueString *keyofIdent_;
   UniqueString *readonlyIdent_;
   UniqueString *namespaceIdent_;
   UniqueString *isIdent_;
@@ -356,6 +356,7 @@ class JSParserImpl {
   UniqueString *neverIdent_;
   UniqueString *undefinedIdent_;
   UniqueString *unknownIdent_;
+  UniqueString *uniqueIdent_;
 #endif
 
   /// String representation of all tokens.
@@ -857,15 +858,24 @@ class JSParserImpl {
   void ensureDestructuringInitialized(
       ESTree::VariableDeclarationNode *declNode);
 
-  Optional<ESTree::Node *> parseBindingPattern(Param param);
-  Optional<ESTree::ArrayPatternNode *> parseArrayBindingPattern(Param param);
+  /// Whether a binding pattern includes the type annotation that follows it.
+  enum class AllowTypeAnnotation { No, Yes };
+
+  Optional<ESTree::Node *> parseBindingPattern(
+      Param param,
+      AllowTypeAnnotation allowTypeAnnotation = AllowTypeAnnotation::Yes);
+  Optional<ESTree::ArrayPatternNode *> parseArrayBindingPattern(
+      Param param,
+      AllowTypeAnnotation allowTypeAnnotation);
   Optional<ESTree::Node *> parseBindingElement(Param param);
   Optional<ESTree::Node *> parseBindingRestElement(Param param);
   /// Parse "'=' Initializer" in a binding pattern.
   Optional<ESTree::AssignmentPatternNode *> parseBindingInitializer(
       Param param,
       ESTree::Node *left);
-  Optional<ESTree::ObjectPatternNode *> parseObjectBindingPattern(Param param);
+  Optional<ESTree::ObjectPatternNode *> parseObjectBindingPattern(
+      Param param,
+      AllowTypeAnnotation allowTypeAnnotation);
   Optional<ESTree::PropertyNode *> parseBindingProperty(Param param);
   Optional<ESTree::Node *> parseBindingRestProperty(Param param);
 
@@ -1012,6 +1022,9 @@ class JSParserImpl {
   /// the probe; most speculative/retry passes stop immediately when it changes,
   /// while the Flow+JSX `<` probe still tries `parseTypeParamsFlow()` after a
   /// discarded JSX limit hit and restores this count if type parameters commit.
+  /// Probes for type arguments and for TypeScript return types restore it when
+  /// they roll back, so in TypeScript a change means that the limit was
+  /// reported.
   uint64_t recursionLimitHitCount_{0};
 
   /// Depth of active speculative parses (`parseConditionalExpression`,
@@ -2021,16 +2034,34 @@ class JSParserImpl {
 
   Optional<ESTree::Node *> parseTSUnionType();
   Optional<ESTree::Node *> parseTSIntersectionType();
+  /// Parse a type that can start with `keyof`, `readonly` or `unique`.
+  Optional<ESTree::Node *> parseTSTypeOperator();
   Optional<ESTree::Node *> parseTSTupleType();
-  Optional<ESTree::Node *> parseTSFunctionOrParenthesizedType(
+  /// Parse the parameters and the return type of a function or constructor
+  /// type.
+  /// \param start the start of the type.
+  /// \param typeParams the type parameters, or null.
+  Optional<ESTree::Node *> parseTSFunctionType(
       SMLoc start,
       ESTree::Node *typeParams,
       IsConstructorType isConstructorType);
-  /// \return whether the current token can start the first parameter of a
-  ///   function type. If it is a name, the next token has to be one that can
-  ///   follow a parameter. If not, it starts a type in parentheses.
-  bool checkTSFunctionTypeParam();
+  /// \return whether the current '(' starts the parameters of a function type.
+  ///   If not, it starts a type in parentheses. None if the first parameter is
+  ///   nested too deeply, which has been reported then.
+  Optional<bool> checkTSFunctionType();
+  /// Results of checkTSFunctionType(), by the location of the '(', if a pattern
+  /// follows it. An initializer in the pattern can contain function types too,
+  /// so checking them again each time takes exponential time.
+  llvh::DenseMap<const char *, bool> tsFunctionTypeWithPattern_{};
+  /// Parse the parameters of a function type or of the signature of a method,
+  /// from the '(' to the ')'. The first one can be `this`, and the last one can
+  /// be a rest parameter.
+  /// \param start the start of the type or signature.
+  /// \param[out] params the parameters.
+  /// \return false if there was an error, which has been reported.
   bool parseTSFunctionTypeParams(SMLoc start, ESTree::NodeList &params);
+  /// \return whether the current token is a modifier, and not a parameter name.
+  bool checkTSParameterModifier();
   Optional<ESTree::Node *> parseTSFunctionTypeParam();
 
   Optional<ESTree::Node *> parseTSObjectType();
@@ -2043,9 +2074,6 @@ class JSParserImpl {
   Optional<ESTree::Node *> parseTSQualifiedName();
   Optional<ESTree::Node *> parseTSTypeQuery();
   Optional<ESTree::Node *> parseTSTypeArguments();
-
-  ESTree::Node *reparseIdentifierAsTSTypeAnnotation(
-      ESTree::IdentifierNode *ident);
 
   /// Check if the given token kind may come right after a modifier.
   /// It is often called with a lookahead token to decide whether the current

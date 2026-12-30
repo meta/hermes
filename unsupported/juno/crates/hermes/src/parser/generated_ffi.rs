@@ -291,6 +291,7 @@ pub enum NodeKind {
     TSUnionType,
     TSIntersectionType,
     TSTypeQuery,
+    TSTypeOperator,
     TSConditionalType,
     TSTypeLiteral,
     TSPropertySignature,
@@ -1038,6 +1039,9 @@ extern "C" {
     pub fn hermes_get_TSIntersectionType_types(node: NodePtr) -> NodeListRef;
     // TSTypeQuery
     pub fn hermes_get_TSTypeQuery_exprName(node: NodePtr) -> NodePtr;
+    // TSTypeOperator
+    pub fn hermes_get_TSTypeOperator_operator(node: NodePtr) -> NodeLabel;
+    pub fn hermes_get_TSTypeOperator_typeAnnotation(node: NodePtr) -> NodePtr;
     // TSConditionalType
     pub fn hermes_get_TSConditionalType_checkType(node: NodePtr) -> NodePtr;
     pub fn hermes_get_TSConditionalType_extendsType(node: NodePtr) -> NodePtr;

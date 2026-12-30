@@ -113,7 +113,6 @@ HERMES_KEYWORD(Assert, "assert")
 HERMES_KEYWORD(UseStaticBuiltin, "use static builtin")
 
 #if HERMES_PARSE_FLOW
-HERMES_KEYWORD(Keyof, "keyof")
 HERMES_KEYWORD(Declare, "declare")
 HERMES_KEYWORD(Proto, "proto")
 HERMES_KEYWORD(Opaque, "opaque")
@@ -152,9 +151,11 @@ HERMES_KEYWORD(Out, "out")
 HERMES_KEYWORD(Readonly, "readonly")
 HERMES_KEYWORD(Never, "never")
 HERMES_KEYWORD(Unknown, "unknown")
+HERMES_KEYWORD(Unique, "unique")
 #endif
 
 #if HERMES_PARSE_FLOW || HERMES_PARSE_TS
+HERMES_KEYWORD(Keyof, "keyof")
 HERMES_KEYWORD(Namespace, "namespace")
 HERMES_KEYWORD(Is, "is")
 HERMES_KEYWORD(Infer, "infer")

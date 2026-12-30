@@ -7,8 +7,7 @@
 
 // RUN: %hermes --transform-ts %s | %FileCheck --match-full-lines %s
 
-// Types in parentheses. A union that starts with an object or tuple type is not
-// supported yet.
+// Types in parentheses.
 
 class A { static B = 1; }
 let types: [
@@ -18,6 +17,8 @@ let types: [
   (typeof A), (A extends A ? string : number),
   (new () => A), (new (x: number) => A)[], (<T>(x: T) => T), (() => void)[],
   ((number)), ((number | string)[]), (string), (A),
+  ({x: number} | null), ({x, y}), ([A, A][]), ([A]), (keyof A), (readonly A[]),
+  (unique symbol),
 ];
 // Functions, whose first parameter can have more than a name and a type.
 let functions: [
@@ -33,9 +34,10 @@ function parameter(x: (number | string), y?: (string | null)): (string | null) {
   return `${x} ${y}`;
 }
 const arrow = (x: number): (number | string) => x + 1;
+const object = (x: number): ({x: number} | null) => ({x});
 const curried = (x: number): (Function | null) =>
   (y: number): (number | null) => x + y;
-print(parameter(1, 'a'), arrow(1), curried(1)(2));
-// CHECK: 1 a 2 3
+print(parameter(1, 'a'), arrow(1), curried(1)(2), object(4).x);
+// CHECK: 1 a 2 3 4
 print(((x: any): (number | string)[] => [x])(3)[0]);
 // CHECK-NEXT: 3
