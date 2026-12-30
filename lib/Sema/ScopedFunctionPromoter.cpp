@@ -192,6 +192,16 @@ void ScopedFunctionPromoter::processDeclarations(Node *scope) {
         // We encountered one of the candidate declarations.
         // Add it to the found_decls list and move on.
         foundDecls.push_back(&nodeRef);
+      } else if (
+          (funcDecl->_async || funcDecl->_generator) &&
+          !llvh::isa<FunctionLikeNode>(scope) && funcDecl->_id) {
+        // Async functions and generators declared in a nested scope are never
+        // promoted, so they are lexical declarations like `let`, and prevent
+        // the promotion of functions with the same name in inner scopes.
+        UniqueString *name = cast<IdentifierNode>(funcDecl->_id)->_name;
+        if (funcNames_.count(name)) {
+          bindingTable_.try_emplace(name, true);
+        }
       }
       continue;
     }
