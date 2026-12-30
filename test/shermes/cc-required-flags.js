@@ -5,14 +5,17 @@
  * LICENSE file in the root directory of this source tree.
  */
 
-// The generated code relies on these flags, so the C compiler must get them,
-// also if CFLAGS replace the default flags. Compiling can fail with CFLAGS,
-// because they also replace the include paths.
+// The first of these flags turns off a warning that users can't fix, and the
+// generated code relies on the others. So the C compiler must get them, also if
+// CFLAGS replace the default flags. Compiling can fail with CFLAGS, because they
+// also replace the include paths.
 
 // RUN: %shermes -v -c -o %t.o %s 2>&1 | %FileCheck %s
+// RUN: %shermes -v -c -Wc,-Wtautological-compare -o %t.o %s 2>&1 | %FileCheck --check-prefix=WC %s
 // RUN: (env CFLAGS=-DFROM_CFLAGS %shermes -v -c -o %t.o %s || true) 2>&1 | %FileCheck --check-prefix=CFLAGS %s
 
-// CHECK: -fno-strict-aliasing -fno-strict-overflow -ffp-contract=off
-// CFLAGS: -fno-strict-aliasing -fno-strict-overflow -ffp-contract=off -DFROM_CFLAGS
+// CHECK: -Wno-tautological-compare -fno-strict-aliasing -fno-strict-overflow -ffp-contract=off
+// CFLAGS: -Wno-tautological-compare -fno-strict-aliasing -fno-strict-overflow -ffp-contract=off -DFROM_CFLAGS
+// WC: -Wno-tautological-compare {{.*}} -Wtautological-compare
 
 print("ok");

@@ -238,8 +238,11 @@ bool invokeCC(
       hermes_fatal("unexpected output level");
   }
 
-  // The generated code relies on these flags.
+  // The generated code relies on these flags, except for the warning.
   auto addRequiredFlags = [&args]() {
+    // The last optimizations can leave a comparison of a register with itself.
+    // The user can't do anything about a warning in the generated code.
+    args.emplace_back("-Wno-tautological-compare");
     // We depend on reading/writing certain properties in C++ objects in
     // generated C code through C structs that mirror those C++ objects. This
     // means that unrelated types may alias in our code, and we must disable

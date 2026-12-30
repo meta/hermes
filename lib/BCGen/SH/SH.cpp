@@ -591,14 +591,17 @@ class InstrGen {
   llvh::raw_ostream &genStringComment(llvh::StringRef str) {
     os_ << " /*";
 
-    // Escape */ specially, since we are in a comment.
+    // Escape the slash in "*/", which would end the comment, and in "/*", since
+    // clang warns about that.
     auto escape = [this](llvh::StringRef str) {
       size_t from = 0;
-      size_t pos;
-      while ((pos = str.find("*/", from)) != llvh::StringRef::npos) {
-        // Write the part of the string including the "*" followed by "\/".
-        os_.write_escaped(str.slice(from, pos + 1)) << "\\057";
-        from = pos + 2;
+      for (size_t pos = str.find('/'); pos != llvh::StringRef::npos;
+           pos = str.find('/', pos + 1)) {
+        if ((pos > 0 && str[pos - 1] == '*') ||
+            (pos + 1 < str.size() && str[pos + 1] == '*')) {
+          os_.write_escaped(str.slice(from, pos)) << "\\057";
+          from = pos + 1;
+        }
       }
       os_.write_escaped(str.substr(from));
     };
