@@ -458,6 +458,13 @@ class SemanticResolver
       Decl::Kind kind,
       ESTree::IdentifierNode *ident);
 
+  /// Report an error if a 'var' in a nested scope conflicts with a let-like
+  /// declaration in a scope between it and the scope of the function, where the
+  /// 'var' has been hoisted to.
+  /// \param ident a name declared by the 'var', which must be in the current
+  ///   scope.
+  void validateNestedVar(ESTree::IdentifierNode *ident);
+
   /// Ensure that the specified identifier is valid to be used in a declaration.
   /// Return true if valid, otherwise generate an error and return false.
   bool validateDeclarationName(

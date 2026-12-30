@@ -411,16 +411,20 @@ class PersistentScopedMap {
     return &result->second->second;
   }
 
-  /// \return a pointer to the innermost value for a key along with its depth,
-  /// or (nullptr, 0) if none.
-  std::pair<V *, uint32_t> findWithDepth(const K &key) {
+  /// Call \p cb for each value of a key, from the innermost to the outermost
+  /// scope, including shadowed values, until it returns false.
+  /// \param cb invoked as `bool cb(V &value, uint32_t depth)` with the depth of
+  ///   the scope of the value.
+  template <typename Callback>
+  void forEachWithDepth(const K &key, Callback cb) {
     auto result = map_.find(key);
     if (result == map_.end())
-      return {nullptr, 0};
+      return;
 
-    detail::PersistentScopedMapNode<K, V> *node = result->second;
-
-    return {&node->second, node->depth_};
+    for (Node *node = result->second; node; node = node->nextShadowed_) {
+      if (!cb(node->second, node->depth_))
+        return;
+    }
   }
 
   /// \return a pointer to the value for a key if it exists in the current

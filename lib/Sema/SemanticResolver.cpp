@@ -380,58 +380,43 @@ void SemanticResolver::visit(ESTree::VariableDeclarationNode *node) {
       curScope_ != curScope_->parentFunction->getFunctionBodyScope()) {
     llvh::SmallVector<ESTree::IdentifierNode *, 2> idents;
     extractIdentsFromDecl(node, idents);
-    // Check every identifier declared as a 'var'.
-    for (ESTree::IdentifierNode *ident : idents) {
-      const auto [prevName, prevDepth] =
-          bindingTable_.findWithDepth(ident->_name);
-
-      if (!prevName) {
-        // No existing declaration, move on.
-        continue;
-      }
-
-      if (!declInCurFunction(prevName->decl)) {
-        // The 'var' itself was rejected, so an outer function's declaration was
-        // found. It can't conflict with a 'var' in this function.
-        continue;
-      }
-
-      // Whether the prevName is the lexical binding for a promoted function
-      // which reuses the same Decl.
-      // If it is a lexical binding of a promoted function,
-      // that's an error due to a lexically-scoped and var-scoped naming
-      // conflict.
-      bool prevIsLexicalBindingOfPromotedFunc =
-          functionContext()->promotedFuncDecls.count(ident->_name) &&
-          prevDepth != functionContext()->bindingTableScopeDepth;
-
-      if (prevName->decl->scope ==
-              prevName->decl->scope->parentFunction->getFunctionBodyScope() &&
-          !prevIsLexicalBindingOfPromotedFunc) {
-        // If the previous declaration is in the function scope, the error would
-        // have been reported when validating declarations in the function
-        // scope.
-        continue;
-      }
-
-      // Report an error if the var is trying to override a let-like
-      // declaration.
-      //
-      // ES10.0 B.3.4: ES5Catch (only used for simple binding ident in catch
-      // block) is not an error if it conflicts with VarDeclaredNames in its
-      // body.
-      const Decl::Kind prevKind = prevName->decl->kind;
-      if ((Decl::isKindLetLike(prevKind) && prevKind != Decl::Kind::ES5Catch) ||
-          prevIsLexicalBindingOfPromotedFunc) {
-        sm_.error(
-            ident->getSourceRange(),
-            llvh::Twine("Identifier '") + ident->_name->str() +
-                "' is already declared");
-        if (prevName->ident)
-          sm_.note(prevName->ident->getSourceRange(), "previous declaration");
-      }
-    }
+    for (ESTree::IdentifierNode *ident : idents)
+      validateNestedVar(ident);
   }
+}
+
+void SemanticResolver::validateNestedVar(ESTree::IdentifierNode *ident) {
+  const uint32_t functionDepth = functionContext()->bindingTableScopeDepth;
+  Decl *promotedFunc =
+      functionContext()->promotedFuncDecls.lookup(ident->_name);
+
+  auto checkBinding = [this, ident, functionDepth, promotedFunc](
+                          const Binding &prev, uint32_t depth) -> bool {
+    // Only check the scopes between the var and the function. Conflicts in the
+    // scope of the function have been reported when the var was declared there.
+    if (depth <= functionDepth)
+      return false;
+
+    // ES10.0 B.3.5: a simple catch parameter doesn't conflict with a var, but
+    // the scopes outside of it can.
+    const Decl::Kind prevKind = prev.decl->kind;
+    if (prevKind == Decl::Kind::ES5Catch)
+      return true;
+
+    // The lexical binding of a promoted function can share the function-level
+    // declaration, which isn't let-like.
+    if (!Decl::isKindLetLike(prevKind) && prev.decl != promotedFunc)
+      return true;
+
+    sm_.error(
+        ident->getSourceRange(),
+        llvh::Twine("Identifier '") + ident->_name->str() +
+            "' is already declared");
+    if (prev.ident)
+      sm_.note(prev.ident->getSourceRange(), "previous declaration");
+    return false;
+  };
+  bindingTable_.forEachWithDepth(ident->_name, checkBinding);
 }
 
 void SemanticResolver::visit(

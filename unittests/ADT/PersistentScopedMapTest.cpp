@@ -9,6 +9,8 @@
 
 #include "hermes/ADT/PersistentScopedMap.h"
 
+#include <vector>
+
 namespace {
 
 using Table = hermes::PersistentScopedMap<llvh::StringRef, llvh::StringRef>;
@@ -113,6 +115,38 @@ TEST(PersistentScopedMap, FindInCurrentScope) {
     EXPECT_EQ("true", *table.findInCurrentScope("bar"));
   }
   EXPECT_EQ("true", *table.findInCurrentScope("foo"));
+}
+
+TEST(PersistentScopedMap, ForEachWithDepth) {
+  using Found = std::vector<std::pair<llvh::StringRef, uint32_t>>;
+  Table table;
+  Scope outer(table);
+  table.put("key", "outer");
+  // This scope doesn't have the key.
+  Scope middle(table);
+  Scope inner(table);
+  table.put("key", "inner");
+
+  Found found;
+  auto collect = [&found](llvh::StringRef value, uint32_t depth) {
+    found.emplace_back(value, depth);
+    return true;
+  };
+  table.forEachWithDepth("key", collect);
+  EXPECT_EQ(
+      (Found{{"inner", inner.getDepth()}, {"outer", outer.getDepth()}}), found);
+
+  found.clear();
+  table.forEachWithDepth("missing", collect);
+  EXPECT_TRUE(found.empty());
+
+  // Stop at the first one.
+  int calls = 0;
+  table.forEachWithDepth("key", [&calls](llvh::StringRef, uint32_t) {
+    ++calls;
+    return false;
+  });
+  EXPECT_EQ(1, calls);
 }
 
 TEST(PersistentScopedMap, Activate) {
