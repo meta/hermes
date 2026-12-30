@@ -871,6 +871,34 @@ Optional<ESTree::Node *> JSParserImpl::parseTSTypeParameters() {
       new (context_) ESTree::TSTypeParameterDeclarationNode(std::move(params)));
 }
 
+JSParserImpl::IsTSTypeParameters JSParserImpl::checkTSTypeParameters() {
+  assert(check(TokenKind::less));
+  JSLexer::SavePoint savePoint{&lexer_};
+  CollectMessagesRAII collect{&sm_, /* discardMessages */ true};
+
+  // Without JSX, `<T>(x)` is a type assertion if no arrow follows it.
+  const auto other = context_.getParseJSX() ? IsTSTypeParameters::No
+                                            : IsTSTypeParameters::Maybe;
+  auto result = other;
+  advance(JSLexer::GrammarContext::Type);
+  if (check(TokenKind::identifier)) {
+    advance(JSLexer::GrammarContext::Type);
+    if (check(TokenKind::comma, TokenKind::equal)) {
+      result = IsTSTypeParameters::Yes;
+    } else if (
+        context_.getParseJSX() &&
+        checkAndEat(TokenKind::rw_extends, JSLexer::GrammarContext::Type)) {
+      // `extends` is an attribute in `<a extends>`, `<a extends/>` and
+      // `<a extends="b">`.
+      if (!checkN(TokenKind::greater, TokenKind::slash, TokenKind::equal))
+        result = IsTSTypeParameters::Yes;
+    }
+  }
+
+  savePoint.restore();
+  return result;
+}
+
 Optional<ESTree::Node *> JSParserImpl::parseTSTypeParameter() {
   CHECK_RECURSION;
   SMLoc start = tok_->getStartLoc();

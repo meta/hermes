@@ -5596,7 +5596,7 @@ Optional<ESTree::Node *> JSParserImpl::parseConditionalExpression(
       }
       return true;
     };
-    // When Pass 1's first speculative return-type `:` belonged to a Flow async
+    // When Pass 1's first speculative return-type `:` belonged to an async
     // arrow (e.g. `1 ? async (x): number => (x) : c => 2`,
     // `c ? x => async (y): T => (z) : z => 2`, or
     // `c ? async (x): T => async (y): U => (z) : z => 2`), try AsyncOnly before
@@ -7499,17 +7499,19 @@ Optional<ESTree::Node *> JSParserImpl::reparseObjectAssignmentPattern(
   return OP;
 }
 
-#if HERMES_PARSE_FLOW
-Optional<ESTree::Node *> JSParserImpl::tryParseTypedAsyncArrowFunction(
+#if HERMES_PARSE_FLOW || HERMES_PARSE_TS
+Optional<ESTree::Node *> JSParserImpl::tryParseTypedArrowFunction(
     Param param,
     bool forceEagerly,
     AllowTypedArrowFunction allowTypedArrowFunction,
+    bool mustMatch,
     bool &matched) {
   matched = false;
-  assert(context_.getParseFlow());
-  assert(checkUnescaped(asyncIdent_));
+  assert(context_.getParseTypes());
+  const bool isAsync = checkUnescaped(asyncIdent_);
+  assert(isAsync || (context_.getParseTS() && check(TokenKind::less)));
   JSLexer::SavePoint savePoint{&lexer_};
-  SMLoc start;
+  SMLoc start = tok_->getStartLoc();
 
   ESTree::Node *leftExpr = nullptr;
   bool hasNewLine = false;
@@ -7521,73 +7523,105 @@ Optional<ESTree::Node *> JSParserImpl::tryParseTypedAsyncArrowFunction(
     // the next token is not emitted twice if the probe rolls back.
     uint64_t headerSavedRecHits = recursionLimitHitCount_;
     CollectMessagesRAII collect{&sm_, /* discardMessages */ true};
-    start = advance().Start;
-    if (check(TokenKind::less)) {
-      auto optTypeParams = parseTypeParamsFlow();
-      if (!optTypeParams) {
+    // Return from a probe that hit the recursion limit, and report that.
+    auto failAtLimit = [&]() -> Optional<ESTree::Node *> {
+      collect.setDiscardMessages(false);
+      matched = true;
+      return None;
+    };
+    // Return from a failed probe. If it can only be an arrow function, report
+    // the errors, or that \p expected is missing if there are none.
+    auto fail = [&](TokenKind expected) -> Optional<ESTree::Node *> {
+      if (mustMatch) {
+        if (!collect.hasErrors()) {
+          errorExpected(
+              expected, "in arrow function", "start of arrow function", start);
+        }
+        collect.setDiscardMessages(false);
+        matched = true;
+      } else {
         savePoint.restore();
-        return None;
+        recursionLimitHitCount_ = headerSavedRecHits;
+      }
+      return None;
+    };
+
+    if (isAsync)
+      advance();
+    if (check(TokenKind::less)) {
+      auto optTypeParams = parseTypeParameters();
+      if (!optTypeParams) {
+        // TypeScript types can contain expressions, so parsing them again at
+        // every level would take exponential time.
+        if (context_.getParseTS() &&
+            recursionLimitHitCount_ != headerSavedRecHits)
+          return failAtLimit();
+        return fail(TokenKind::greater);
       }
       typeParams = *optTypeParams;
     }
 
-    if (!check(TokenKind::l_paren)) {
-      savePoint.restore();
-      return None;
-    }
+    if (!check(TokenKind::l_paren))
+      return fail(TokenKind::l_paren);
 
     hasNewLine = lexer_.isNewLineBeforeCurrentToken();
     auto optLeftExpr =
         parseConditionalExpression(param, CoverTypedParameters::Yes);
     if (!optLeftExpr) {
-      if (recursionLimitHitCount_ != headerSavedRecHits) {
-        collect.setDiscardMessages(false);
-        matched = true;
-        return None;
-      }
-      savePoint.restore();
-      return None;
+      if (recursionLimitHitCount_ != headerSavedRecHits)
+        return failAtLimit();
+      return fail(TokenKind::r_paren);
     }
     leftExpr = *optLeftExpr;
     if (leftExpr->getParens() == 0 &&
         !llvh::isa<ESTree::CoverEmptyArgsNode>(leftExpr)) {
-      savePoint.restore();
-      return None;
+      return fail(TokenKind::equalgreater);
     }
 
     const char *colonPtr = nullptr;
-    if (canParseTypedArrowColon(allowTypedArrowFunction, /* isAsync */ true) &&
+    if (canParseTypedArrowColon(allowTypedArrowFunction, isAsync) &&
         check(TokenKind::colon)) {
       SMLoc annotStart = advance(JSLexer::GrammarContext::Type).Start;
       colonPtr = annotStart.getPointer();
-      if (!check(checksIdent_)) {
-        auto optType = parseReturnTypeAnnotationFlow(
-            annotStart, AllowAnonFunctionType::No);
+      // Only Flow has predicates without a type.
+      auto checkPredicate = [this]() {
+#if HERMES_PARSE_FLOW
+        return context_.getParseFlow() && check(checksIdent_);
+#else
+        return false;
+#endif
+      };
+      if (!checkPredicate()) {
+        auto optType =
+            parseReturnTypeAnnotation(annotStart, AllowAnonFunctionType::No);
         if (!optType) {
-          savePoint.restore();
-          return None;
+          // Otherwise, the ':' can also belong to a conditional or a `case`.
+          if (context_.getParseTS() &&
+              allowTypedArrowFunction == AllowTypedArrowFunction::Yes &&
+              recursionLimitHitCount_ != headerSavedRecHits)
+            return failAtLimit();
+          return fail(TokenKind::equalgreater);
         }
         returnType = *optType;
       }
-      if (check(checksIdent_)) {
+#if HERMES_PARSE_FLOW
+      if (checkPredicate()) {
         auto optPredicate = parsePredicateFlow();
-        if (!optPredicate) {
-          savePoint.restore();
-          return None;
-        }
+        if (!optPredicate)
+          return fail(TokenKind::equalgreater);
         predicate = *optPredicate;
       }
+#endif
     }
 
     if (!check(TokenKind::equalgreater) ||
         lexer_.isNewLineBeforeCurrentToken()) {
-      savePoint.restore();
-      return None;
+      return fail(TokenKind::equalgreater);
     }
 
     if (colonPtr &&
         allowTypedArrowFunction == AllowTypedArrowFunction::Speculative) {
-      recordSpeculativeColon(colonPtr, /* isAsync */ true);
+      recordSpeculativeColon(colonPtr, isAsync);
     }
 
     collect.setDiscardMessages(false);
@@ -7604,7 +7638,7 @@ Optional<ESTree::Node *> JSParserImpl::tryParseTypedAsyncArrowFunction(
       predicate,
       start,
       allowTypedArrowFunction,
-      /* forceAsync */ true);
+      /* forceAsync */ isAsync);
 }
 #endif
 
@@ -7676,50 +7710,58 @@ Optional<ESTree::Node *> JSParserImpl::parseAssignmentExpression(
 
     SMLoc startLoc = tok_->getStartLoc();
     bool forceAsync = false;
-#if HERMES_PARSE_FLOW
-    // Keep the speculative cache alive across both the async-arrow header probe
-    // and the fallback CallExpression parse when `async(...)` is not an arrow,
+#if HERMES_PARSE_FLOW || HERMES_PARSE_TS
+    // Keep the speculative cache alive across both the arrow header probe and
+    // the fallback parse when `async(...)` or `<T>(...)` is not an arrow,
     // avoiding exponential reparsing on nested `async(async(...))`.
-    bool mayProbeAsyncArrow = false;
+    bool mayProbeArrow = false;
+    bool mustBeArrow = false;
 #endif
     if (checkUnescaped(asyncIdent_)) {
       OptValue<TokenKind> optNext = lexer_.lookahead1(TokenKind::identifier);
       if (optNext.hasValue() && *optNext == TokenKind::identifier) {
         forceAsync = true;
       }
-#if HERMES_PARSE_FLOW
-      mayProbeAsyncArrow = context_.getParseFlow() && optNext.hasValue() &&
+#if HERMES_PARSE_FLOW || HERMES_PARSE_TS
+      mayProbeArrow = context_.getParseTypes() && optNext.hasValue() &&
           (*optNext == TokenKind::less || *optNext == TokenKind::l_paren);
 #endif
     }
-#if HERMES_PARSE_FLOW
-    SpeculativeScope asyncSpecScope{this, mayProbeAsyncArrow};
-    if (mayProbeAsyncArrow) {
-      auto asyncProbeKey = makeSpeculativeProbeKey(
-          SpeculativeProbeKind::AsyncArrowHeader,
+#if HERMES_PARSE_TS
+    if (LLVM_UNLIKELY(check(TokenKind::less)) && context_.getParseTS()) {
+      IsTSTypeParameters isTypeParams = checkTSTypeParameters();
+      mayProbeArrow = isTypeParams != IsTSTypeParameters::No;
+      mustBeArrow = isTypeParams == IsTSTypeParameters::Yes;
+    }
+#endif
+#if HERMES_PARSE_FLOW || HERMES_PARSE_TS
+    SpeculativeScope arrowSpecScope{this, mayProbeArrow};
+    if (mayProbeArrow) {
+      auto arrowProbeKey = makeSpeculativeProbeKey(
+          SpeculativeProbeKind::TypedArrowHeader,
           startLoc.getPointer(),
           param,
           CoverTypedParameters::Yes,
           allowTypedArrowFunction);
-      if (!failedSpeculativeProbes_.count(asyncProbeKey)) {
-        uint64_t asyncSavedRecHits = recursionLimitHitCount_;
+      if (!failedSpeculativeProbes_.count(arrowProbeKey)) {
+        uint64_t arrowSavedRecHits = recursionLimitHitCount_;
         bool matched = false;
-        auto optAsyncArrow = tryParseTypedAsyncArrowFunction(
-            param, forceEagerly, allowTypedArrowFunction, matched);
+        auto optArrow = tryParseTypedArrowFunction(
+            param, forceEagerly, allowTypedArrowFunction, mustBeArrow, matched);
         if (matched) {
-          return optAsyncArrow;
+          return optArrow;
         }
         if (speculativeDepth_ > 1 &&
-            recursionLimitHitCount_ == asyncSavedRecHits) {
-          failedSpeculativeProbes_.insert(asyncProbeKey);
+            recursionLimitHitCount_ == arrowSavedRecHits) {
+          failedSpeculativeProbes_.insert(arrowProbeKey);
         }
       }
     }
 #endif
 
 #if HERMES_PARSE_FLOW
-    if (context_.getParseFlow() && allowGenericArrow && !typeParams &&
-        check(TokenKind::less)) {
+    if (LLVM_UNLIKELY(check(TokenKind::less)) && context_.getParseFlow() &&
+        allowGenericArrow && !typeParams) {
       SpeculativeScope jsxSpecScope{this, true};
       const char *lessLocPtr = tok_->getStartLoc().getPointer();
       auto jsxUseTypeParamsKey = makeSpeculativeProbeKey(

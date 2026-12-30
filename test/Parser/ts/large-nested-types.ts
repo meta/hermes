@@ -13,8 +13,11 @@
 // RUN: (! echo "let a:" "A extends B?C:/*"{1..5000}"*/" | %hermesc -parse-ts -dump-ast - 2>&1 ) | %FileCheck -match-full-lines %s
 // RUN: (! echo "let a:" "({}:/*"{1..5000}"*/" | %hermesc -parse-ts -dump-ast - 2>&1 ) | %FileCheck -match-full-lines %s
 // RUN: (! echo "let a:" "({a=<T>(x:/*"{1..5000}"*/" | %hermesc -parse-ts -dump-ast - 2>&1 ) | %FileCheck -match-full-lines %s
+// RUN: (! echo "a =" "<T extends {[/*"{1..5000}"*/" | %hermesc -parse-ts -dump-ast - 2>&1 ) | %FileCheck -match-full-lines %s
+// RUN: (! echo "a =" "async <T extends {[/*"{1..5000}"*/" | %hermesc -parse-ts -dump-ast - 2>&1 ) | %FileCheck -match-full-lines %s
 // RUN: (! echo "let a:" "({a:{a:/*"{1..5000}"*/" | %hermesc -parse-ts -dump-ast -ferror-limit=1 - 2>&1 ) | %FileCheck -match-full-lines %s
 // RUN: (! echo "let a: readonly A; let b:" "({a:{a:/*"{1..5000}"*/" | %hermesc -parse-ts -dump-ast -ferror-limit=1 - 2>&1 ) | %FileCheck -match-full-lines --check-prefix=OTHER %s
+// RUN: (! echo "async():" "keyof /*"{1..5000}"*/" | %hermesc -parse-ts -dump-ast - 2>&1 ) | %FileCheck -match-full-lines %s
 // RUN: (! echo "let a:" "keyof /*"{1..5000}"*/" | %hermesc -parse-ts -dump-ast - 2>&1 ) | %FileCheck -match-full-lines %s
 
 // CHECK:<stdin>:{{.*}}: error: Too many nested expressions/statements/declarations

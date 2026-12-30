@@ -1022,14 +1022,15 @@ class JSParserImpl {
   /// the probe; most speculative/retry passes stop immediately when it changes,
   /// while the Flow+JSX `<` probe still tries `parseTypeParamsFlow()` after a
   /// discarded JSX limit hit and restores this count if type parameters commit.
-  /// Probes for type arguments and for TypeScript return types restore it when
-  /// they roll back, so in TypeScript a change means that the limit was
-  /// reported.
+  /// Probes for type arguments, for TypeScript return types and for typed arrow
+  /// functions restore it when they roll back, so in TypeScript a change means
+  /// that the limit was reported.
   uint64_t recursionLimitHitCount_{0};
 
   /// Depth of active speculative parses (`parseConditionalExpression`,
-  /// `parseSwitchStatement` `case`, and `parseAssignmentExpression`'s Flow
-  /// `async(...)` and `<` JSX-vs-generic-arrow probes). When this returns to 0,
+  /// `parseSwitchStatement` `case`, and `parseAssignmentExpression`'s
+  /// `async(...)`, TypeScript `<T>(...)` and Flow `<` JSX-vs-generic-arrow
+  /// probes). When this returns to 0,
   /// all speculative caches are cleared so entries never outlive a single
   /// top-level speculative construct.
   unsigned speculativeDepth_{0};
@@ -1040,7 +1041,7 @@ class JSParserImpl {
     ConditionalUseAsyncOnly = 1,
     SwitchCasePass1 = 2,
     SwitchCaseCommaNo = 3,
-    AsyncArrowHeader = 4,
+    TypedArrowHeader = 4,
     SwitchCaseFailFast = 5,
     ConditionalFailFast = 6,
     FlowJsxLessUseTypeParams = 7,
@@ -1158,8 +1159,8 @@ class JSParserImpl {
   /// switch `case` so an invalid parameter list on a return-typed/predicate
   /// arrow fails cleanly instead of committing a broken arrow over the
   /// enclosing `:`. `AsyncOnly` is used before Pass 2 (`No`) when Pass 1's
-  /// first speculative return-type `:` belonged to a Flow `async` arrow — it
-  /// allows return-type `:` on Flow `async` arrows while disallowing it on
+  /// first speculative return-type `:` belonged to an `async` arrow — it
+  /// allows return-type `:` on `async` arrows while disallowing it on
   /// non-async arrows. Delimited subexpressions (e.g. `(...)`) reset to `Yes`.
   enum class AllowTypedArrowFunction { No, Yes, Speculative, AsyncOnly };
 
@@ -1175,7 +1176,7 @@ class JSParserImpl {
 
   /// Tracks speculative return-type/predicate `:` annotations consumed during a
   /// Speculative probe so the enclosing conditional or `case` can either try
-  /// AsyncOnly (when the first speculative `:` belonged to a Flow async arrow)
+  /// AsyncOnly (when the first speculative `:` belonged to an async arrow)
   /// or walk candidate `:` positions right-to-left via `noTypedArrowAtColon_`
   /// when both Pass 1 and Pass 2 fail.
   struct SpeculativeColonTracker {
@@ -1276,6 +1277,11 @@ class JSParserImpl {
               llvh::dyn_cast<ESTree::ConditionalExpressionNode>(node)) {
         worklist.push_back(cond->_consequent);
         worklist.push_back(cond->_alternate);
+#if HERMES_PARSE_TS
+      } else if (
+          auto *cast = llvh::dyn_cast<ESTree::TSTypeAssertionNode>(node)) {
+        worklist.push_back(cast->_expression);
+#endif
       }
     }
     return false;
@@ -1471,20 +1477,26 @@ class JSParserImpl {
       AllowTypedArrowFunction allowTypedArrowFunction,
       bool forceAsync);
 
-#if HERMES_PARSE_FLOW
-  /// Try to parse a Flow typed async arrow function starting at `async`,
-  /// forwarding \p forceEagerly and \p allowTypedArrowFunction to
-  /// parseArrowFunctionExpression(). Return-type/predicate `:` annotations are
-  /// parsed only when \p allowTypedArrowFunction != No; generic `<T>` headers
-  /// remain enabled so Pass 2 preserves type parameters.
+#if HERMES_PARSE_FLOW || HERMES_PARSE_TS
+  /// Try to parse a typed arrow function starting at `async`, or in TypeScript
+  /// also at the `<` of its type parameters, forwarding \p forceEagerly and
+  /// \p allowTypedArrowFunction to parseArrowFunctionExpression().
+  /// Return-type/predicate `:` annotations are parsed only when
+  /// \p allowTypedArrowFunction != No; generic `<T>` headers remain enabled so
+  /// Pass 2 preserves type parameters.
+  /// \param mustMatch whether it can only be an arrow function, so that all
+  ///   errors are reported.
   /// Sets \p matched to true once committed to the arrow parse, so a None
   /// return is a real parse error rather than a failed probe.
-  Optional<ESTree::Node *> tryParseTypedAsyncArrowFunction(
+  Optional<ESTree::Node *> tryParseTypedArrowFunction(
       Param param,
       bool forceEagerly,
       AllowTypedArrowFunction allowTypedArrowFunction,
+      bool mustMatch,
       bool &matched);
+#endif
 
+#if HERMES_PARSE_FLOW
   /// Attempt to parse a CoverTypedIdentifierNode which consists of a
   /// node which may be an arrow parameter, a colon, and a type.
   /// \param test the LHS of the potential CoverTypedIdentifierNode.
@@ -1662,6 +1674,18 @@ class JSParserImpl {
 #endif
 #if HERMES_PARSE_TS
     return parseTSTypeArguments();
+#endif
+    llvm_unreachable("Must be parsing types");
+  }
+
+  Optional<ESTree::Node *> parseTypeParameters() {
+    assert(context_.getParseFlow() || context_.getParseTS());
+#if HERMES_PARSE_FLOW
+    if (context_.getParseFlow())
+      return parseTypeParamsFlow();
+#endif
+#if HERMES_PARSE_TS
+    return parseTSTypeParameters();
 #endif
     llvm_unreachable("Must be parsing types");
   }
@@ -2041,6 +2065,11 @@ class JSParserImpl {
   Optional<ESTree::Node *> parseTSNamespaceDeclaration();
 
   Optional<ESTree::Node *> parseTSTypeParameters();
+  /// \return whether the current '<' starts the type parameters of an arrow
+  ///   function. Maybe if it can also start a type assertion. With JSX there
+  ///   are no assertions, but No means that it starts an element.
+  enum class IsTSTypeParameters { No, Maybe, Yes };
+  IsTSTypeParameters checkTSTypeParameters();
   Optional<ESTree::Node *> parseTSTypeParameter();
 
   Optional<ESTree::Node *> parseTSUnionType();
