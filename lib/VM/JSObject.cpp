@@ -5164,8 +5164,8 @@ CallResult<PseudoHandle<ArrayStorageSmall>> getForInPropertyNames(
         endIndex = arr->size();
         return createPseudoHandle(arr);
       }
-      // Invalid for this object. We choose to clear the cache since the
-      // changes to the prototype chain probably affect other objects too.
+      // The prototype chain has changed. It is the same for all objects of this
+      // class, so the cache is invalid for all of them.
       clazz->clearForInCache(runtime);
     }
   }
