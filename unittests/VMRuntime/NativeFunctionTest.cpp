@@ -345,16 +345,28 @@ TEST(AsyncFunctionTest, UncatchableError) {
 }
 
 #ifdef HERMES_ENABLE_DEBUGGER
+/// A native function that throws 1.
+static CallResult<HermesValue> throw1(void *, Runtime &runtime) {
+  return runtime.setThrownValue(HermesValue::encodeTrustedNumberValue(1));
+}
+
 // The debugger pauses on an exception after natively compiled JavaScript has
-// caught another one.
+// caught another one with the same value.
 TEST_F(NativeFunctionTest, PauseOnThrowAfterNativeCatch) {
   using namespace facebook::hermes::debugger;
   struct : public Locals {
     PinnedValue<NativeJSFunction> fn;
     PinnedValue<Callable> main;
+    PinnedValue<Callable> throw1;
   } lv;
   LocalsRAII lraii(runtime, &lv);
   lv.fn = createNativeFunction(runtime, callInTry);
+  lv.throw1 = NativeFunction::create(
+      runtime,
+      nullptr,
+      throw1,
+      Predefined::getSymbolID(Predefined::emptyString),
+      0);
 
   std::vector<uint32_t> lines;
   Debugger &debugger = runtime.getDebugger();
@@ -371,11 +383,11 @@ TEST_F(NativeFunctionTest, PauseOnThrowAfterNativeCatch) {
   hermes::hbc::CompileFlags flags;
   flags.debug = true;
   auto res = runtime.run(
-      "(function (callInTry) {\n"
+      "(function (callInTry, throw1) {\n"
       "  callInTry(function () {\n"
       "    throw 1;\n"
       "  });\n"
-      "  throw 2;\n"
+      "  throw1();\n"
       "})",
       "file:///fake.js",
       flags);
@@ -383,13 +395,14 @@ TEST_F(NativeFunctionTest, PauseOnThrowAfterNativeCatch) {
   lv.main.castAndSetHermesValue<Callable>(*res);
   ASSERT_EQ(
       ExecutionStatus::EXCEPTION,
-      Callable::executeCall1(
+      Callable::executeCall2(
           lv.main,
           runtime,
           Runtime::getUndefinedValue(),
-          lv.fn.getHermesValue())
+          lv.fn.getHermesValue(),
+          lv.throw1.getHermesValue())
           .getStatus());
-  EXPECT_EQ(2, runtime.getThrownValue().getNumber());
+  EXPECT_EQ(1, runtime.getThrownValue().getNumber());
   runtime.clearThrownValue();
   EXPECT_EQ((std::vector<uint32_t>{3, 5}), lines);
 }
@@ -431,11 +444,12 @@ static SHUnit *createUnit() {
 }
 
 // The debugger pauses on an exception in a natively compiled script after
-// another exception has left JavaScript.
+// another exception with the same value has left JavaScript.
 TEST_F(NativeFunctionTest, PauseOnThrowInUnit) {
   using namespace facebook::hermes::debugger;
   struct : public Locals {
     PinnedValue<Callable> thrower;
+    PinnedValue<Callable> throw1;
   } lv;
   LocalsRAII lraii(runtime, &lv);
 
@@ -453,9 +467,25 @@ TEST_F(NativeFunctionTest, PauseOnThrowInUnit) {
 
   hermes::hbc::CompileFlags flags;
   flags.debug = true;
-  auto res = runtime.run("(function () { throw 1; })", "file.js", flags);
+  auto res = runtime.run(
+      "(function (throw1) { return function () { throw1(); }; })",
+      "file.js",
+      flags);
   ASSERT_EQ(ExecutionStatus::RETURNED, res.getStatus());
   lv.thrower.castAndSetHermesValue<Callable>(*res);
+  lv.throw1 = NativeFunction::create(
+      runtime,
+      nullptr,
+      throw1,
+      Predefined::getSymbolID(Predefined::emptyString),
+      0);
+  auto throwerRes = Callable::executeCall1(
+      lv.thrower,
+      runtime,
+      Runtime::getUndefinedValue(),
+      lv.throw1.getHermesValue());
+  ASSERT_EQ(ExecutionStatus::RETURNED, throwerRes.getStatus());
+  lv.thrower = PseudoHandle<Callable>::vmcast(std::move(*throwerRes));
   functionToCall = &lv.thrower;
   for (unsigned i = 1; i <= 2; ++i) {
     SHLegacyValue exc;

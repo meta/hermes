@@ -1930,6 +1930,10 @@ ExecutionStatus iteratorClose(
   if (completionStatus == ExecutionStatus::EXCEPTION) {
     // 6. If completion.[[Type]] is throw, return Completion(completion).
     // Note: Overrides the innerResult exception.
+#ifdef HERMES_ENABLE_DEBUGGER
+    if (innerResultIsObject == ExecutionStatus::EXCEPTION)
+      runtime.getDebugger().finishedUnwindingException(*runtime.thrownValue_);
+#endif
     runtime.setThrownValue(*completion);
     return ExecutionStatus::EXCEPTION;
   }
@@ -4186,6 +4190,9 @@ extern "C" void _sh_ljs_iterator_close_rjs(
   if (LLVM_UNLIKELY(res == ExecutionStatus::EXCEPTION)) {
     // Ignore the raised exception if necessary.
     if (ignoreExceptions && !isUncatchableError(*runtime.thrownValue_)) {
+#ifdef HERMES_ENABLE_DEBUGGER
+      runtime.getDebugger().finishedUnwindingException(*runtime.thrownValue_);
+#endif
       runtime.clearThrownValue();
       return;
     }

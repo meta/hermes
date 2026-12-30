@@ -2531,7 +2531,7 @@ inline void Runtime::willCallFromNative() {
 #ifdef HERMES_ENABLE_DEBUGGER
   auto frames = getStackFrames();
   if (frames.begin() == frames.end())
-    debugger_.finishedUnwindingException();
+    debugger_.finishedUnwindingAllExceptions();
 #endif
 }
 

@@ -28,6 +28,7 @@
 #include <atomic>
 #include <cstdint>
 #include <string>
+#include <vector>
 
 namespace hermes {
 namespace vm {
@@ -177,17 +178,21 @@ class Debugger {
   /// What conditions the debugger needs to stop on exceptions.
   PauseOnThrowMode pauseOnThrowMode_{PauseOnThrowMode::None};
 
-  // When true, debugger is moving on after reporting an exception.
-  // This is used to ensure we don't report an exception to the user twice
-  // when pauseOnThrowMode_ is not None. The Interpreter can't distinguish
-  // between exceptions thrown in native functions vs. thrown by users
-  // when there's a native stack frame in the middle, so we need to account for
-  // that by setting this flag to not stop between a caught exception
-  // and its exception handler. If there is no handler, the exception is gone
-  // when no function is running any more.
-  // TODO: Native code can catch an exception while a JavaScript function that
-  // called it is running. The next exception is not reported in that case.
-  bool isUnwindingException_{false};
+  /// The values of the exceptions that were reported to the user, and that no
+  /// JavaScript code has caught since. This is used to not report an exception
+  /// again when it unwinds through native code into a JavaScript function: the
+  /// Interpreter can't distinguish it from one that the native code throws.
+  /// Native code can also catch an exception, and nothing tells the debugger
+  /// about that. So a value can stay here until no function is running any
+  /// more, but it doesn't affect exceptions with other values.
+  /// Different exceptions can have the same value, so it can be here twice. See
+  /// dz `01a2c5ad-ba63` for cases where this is not exact.
+  std::vector<PinnedHermesValue> unwindingExceptions_{};
+
+  /// The maximum size of unwindingExceptions_. It keeps values alive that
+  /// nothing else uses, so this limits the memory that they take. If there are
+  /// more, then the user can see the oldest one a second time.
+  static constexpr size_t kMaxUnwindingExceptions = 64;
 
   /// Whether the Debugger should pause after a script has loaded, before it
   /// begins executing.
@@ -287,6 +292,8 @@ class Debugger {
   void setPauseOnThrowMode(PauseOnThrowMode mode) {
     if (mode != PauseOnThrowMode::None)
       stopUsingJIT();
+    else
+      unwindingExceptions_.clear();
     pauseOnThrowMode_ = mode;
   }
 
@@ -306,12 +313,40 @@ class Debugger {
     return isDebuggerAttached_;
   }
 
-  /// Signal to the debugger that we are done unwinding an exception, because it
-  /// has been caught, or because no function is running any more.
-  /// This means that we can begin reporting exceptions to the user again
-  /// if the user has requested them.
-  void finishedUnwindingException() {
-    isUnwindingException_ = false;
+  /// Signal to the debugger that an exception with the given \p value is not
+  /// unwinding any more, because it has been caught.
+  /// This means that the next exception with this value is reported to the
+  /// user, if the user has requested it.
+  void finishedUnwindingException(HermesValue value) {
+    // Code that the user evaluates while an exception is reported can't affect
+    // that exception.
+    if (LLVM_UNLIKELY(!unwindingExceptions_.empty()) && !isDebugging_)
+      removeUnwindingException(value);
+  }
+
+  /// Signal to the debugger that an exception at \p state is not reported,
+  /// because there is a handler for it.
+  void willCatchException(const InterpreterState &state);
+
+  /// Signal to the debugger that compiled JavaScript throws a new exception
+  /// with the given \p value, so that its first caller in the interpreter
+  /// reports it.
+  void willThrowInCompiledCode(HermesValue value) {
+    // As in finishedUnwindingException().
+    if (LLVM_UNLIKELY(!unwindingExceptions_.empty()) && !isDebugging_)
+      removeAllUnwindingExceptions(value);
+  }
+
+  /// Signal to the debugger that no exceptions are unwinding, because no
+  /// function is running.
+  void finishedUnwindingAllExceptions() {
+    unwindingExceptions_.clear();
+  }
+
+  /// Mark the values that the debugger keeps alive.
+  void markRoots(RootAcceptor &acceptor) {
+    for (PinnedHermesValue &value : unwindingExceptions_)
+      acceptor.accept(value);
   }
 
   /// Request an async pause. This may be called from any thread, or a signal
@@ -449,6 +484,19 @@ class Debugger {
   ExecutionStatus processInstUnderDebuggerOpCode(InterpreterState &state);
 
  private:
+  /// \return the position of \p value in unwindingExceptions_, or its end.
+  std::vector<PinnedHermesValue>::iterator findUnwindingException(
+      HermesValue value);
+
+  /// Add \p value to unwindingExceptions_.
+  void addUnwindingException(HermesValue value);
+
+  /// Remove \p value from unwindingExceptions_ if it is there.
+  void removeUnwindingException(HermesValue value);
+
+  /// Remove all entries of `unwindingExceptions_` with the given \p value.
+  void removeAllUnwindingExceptions(HermesValue value);
+
   /// Leave all functions to the interpreter from now on, because JIT code
   /// supports nothing the debugger does. Call this before the debugger needs to
   /// stop somewhere. It does not affect JIT code that is already running.

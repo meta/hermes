@@ -126,6 +126,48 @@ inst::OpCode Debugger::getRealOpCode(CodeBlock *block, uint32_t offset) const {
   return inst->opCode;
 }
 
+std::vector<PinnedHermesValue>::iterator Debugger::findUnwindingException(
+    HermesValue value) {
+  return llvh::find_if(
+      unwindingExceptions_, [value](const PinnedHermesValue &other) {
+        return other.getRaw() == value.getRaw();
+      });
+}
+
+void Debugger::addUnwindingException(HermesValue value) {
+  if (unwindingExceptions_.size() == kMaxUnwindingExceptions)
+    unwindingExceptions_.erase(unwindingExceptions_.begin());
+  unwindingExceptions_.push_back(value);
+}
+
+void Debugger::willCatchException(const InterpreterState &state) {
+  // The handler removes an exception with this value. If this is a new one,
+  // then add it, so that the handler doesn't remove an older one instead, which
+  // is still unwinding.
+  HermesValue value = runtime_.getThrownValue();
+  if (LLVM_UNLIKELY(!unwindingExceptions_.empty()) &&
+      getRealOpCode(state.codeBlock, state.offset) == OpCode::Throw &&
+      findUnwindingException(value) != unwindingExceptions_.end()) {
+    addUnwindingException(value);
+  }
+}
+
+void Debugger::removeAllUnwindingExceptions(HermesValue value) {
+  unwindingExceptions_.erase(
+      llvh::remove_if(
+          unwindingExceptions_,
+          [value](const PinnedHermesValue &other) {
+            return other.getRaw() == value.getRaw();
+          }),
+      unwindingExceptions_.end());
+}
+
+void Debugger::removeUnwindingException(HermesValue value) {
+  auto it = findUnwindingException(value);
+  if (it != unwindingExceptions_.end())
+    unwindingExceptions_.erase(it);
+}
+
 ExecutionStatus Debugger::runDebugger(
     Debugger::RunReason runReason,
     InterpreterState &state) {
@@ -141,13 +183,17 @@ ExecutionStatus Debugger::runDebugger(
 
   if (runReason == RunReason::Exception) {
     // We hit an exception, report that we broke because of this.
-    if (isUnwindingException_) {
-      // We're currently unwinding an exception, so don't stop here
-      // because we must have already reported the exception.
+    HermesValue thrownValue = runtime_.getThrownValue();
+    // A `throw` statement throws a new exception, even if there is one with the
+    // same value already.
+    if (getRealOpCode(state.codeBlock, state.offset) != OpCode::Throw &&
+        findUnwindingException(thrownValue) != unwindingExceptions_.end()) {
+      // We're currently unwinding this exception, so don't stop here
+      // because we must have already reported it.
       isDebugging_ = false;
       return ExecutionStatus::EXCEPTION;
     }
-    isUnwindingException_ = true;
+    addUnwindingException(thrownValue);
     clearTempBreakpoints();
     pauseReason = PauseReason::Exception;
   } else if (runReason == RunReason::AsyncBreakImplicit) {

@@ -1340,7 +1340,8 @@ void *_jit_find_catch_target(
           codeBlock->getFrameSize() + hbc::StackFrameLayout::FirstLocal);
 #ifdef HERMES_ENABLE_DEBUGGER
       // An interpreted function can have thrown this.
-      runtime.getDebugger().finishedUnwindingException();
+      runtime.getDebugger().finishedUnwindingException(
+          runtime.getThrownValue());
 #endif
       return (void *)((char *)addressTable + addressTable[i]);
     }

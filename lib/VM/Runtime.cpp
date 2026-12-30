@@ -659,6 +659,9 @@ void Runtime::markRoots(RootAcceptorWithNames &acceptor, bool markLongLived) {
     for (auto &rm : runtimeModuleList_)
       rm.markRoots(acceptor, markLongLived);
     jitContext_.markRoots(acceptor, markLongLived);
+#ifdef HERMES_ENABLE_DEBUGGER
+    debugger_.markRoots(acceptor);
+#endif
     acceptor.endRootSection();
   }
 

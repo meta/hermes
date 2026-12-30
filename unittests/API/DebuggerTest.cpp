@@ -204,6 +204,296 @@ TEST_F(DebuggerAPITest, PauseOnUncaughtExceptions) {
   }
 }
 
+// Native code can catch an exception, or throw it on, without telling the
+// debugger. Every exception causes one pause, whatever native code does.
+TEST_F(DebuggerAPITest, PauseOnExceptionsAfterNativeCatch) {
+  using namespace facebook;
+
+  // Install a global function \p name that calls its first argument, and in the
+  // case of an exception calls \p handler with it and the arguments.
+  auto addCaller =
+      [this](
+          const char *name,
+          std::function<void(
+              jsi::Runtime &, jsi::JSError &, const jsi::Value *)> handler) {
+        rt->global().setProperty(
+            *rt,
+            name,
+            jsi::Function::createFromHostFunction(
+                *rt,
+                jsi::PropNameID::forAscii(*rt, name),
+                1,
+                [handler = std::move(handler)](
+                    jsi::Runtime &rt,
+                    const jsi::Value &,
+                    const jsi::Value *args,
+                    size_t) -> jsi::Value {
+                  try {
+                    return args[0].asObject(rt).asFunction(rt).call(rt);
+                  } catch (jsi::JSError &e) {
+                    handler(rt, e, args);
+                  }
+                  return jsi::Value::undefined();
+                }));
+      };
+  addCaller(
+      "ignoreError", [](jsi::Runtime &, jsi::JSError &, const jsi::Value *) {});
+  addCaller("rethrow", [](jsi::Runtime &, jsi::JSError &e, const jsi::Value *) {
+    throw jsi::JSError(e);
+  });
+  addCaller("wrap", [](jsi::Runtime &rt, jsi::JSError &, const jsi::Value *) {
+    throw jsi::JSError(rt, jsi::String::createFromAscii(rt, "wrapped"));
+  });
+  // Call the second argument before throwing the exception on.
+  addCaller(
+      "cleanUp", [](jsi::Runtime &rt, jsi::JSError &e, const jsi::Value *args) {
+        try {
+          args[1].asObject(rt).asFunction(rt).call(rt);
+        } catch (jsi::JSError &) {
+        }
+        throw jsi::JSError(e);
+      });
+  rt->global().setProperty(
+      *rt,
+      "throw2Natively",
+      jsi::Function::createFromHostFunction(
+          *rt,
+          jsi::PropNameID::forAscii(*rt, "throw2Natively"),
+          0,
+          [](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *, size_t)
+              -> jsi::Value { throw jsi::JSError(rt, jsi::Value(2)); }));
+  rt->global().setProperty(
+      *rt,
+      "resetMode",
+      jsi::Function::createFromHostFunction(
+          *rt,
+          jsi::PropNameID::forAscii(*rt, "resetMode"),
+          0,
+          [this](jsi::Runtime &, const jsi::Value &, const jsi::Value *, size_t)
+              -> jsi::Value {
+            rt->getDebugger().setPauseOnThrowMode(PauseOnThrowMode::None);
+            rt->getDebugger().setPauseOnThrowMode(PauseOnThrowMode::All);
+            return {};
+          }));
+  eval(
+      "globalThis.throw1 = function () { throw 1; };"
+      "globalThis.throw2 = function () { throw 2; };"
+      "globalThis.catch2 = function () { try { throw 2; } catch (e) {} };");
+
+  auto run = [this](PauseOnThrowMode mode, const char *code) {
+    rt->getDebugger().setPauseOnThrowMode(mode);
+    observer.thrownValueStrings.clear();
+    try {
+      eval(std::string("(function () {") + code + "})();");
+    } catch (jsi::JSError &) {
+    }
+    return observer.thrownValueStrings;
+  };
+  using Values = std::vector<std::string>;
+  const auto All = PauseOnThrowMode::All;
+
+  EXPECT_EQ(Values({"1", "3"}), run(All, "ignoreError(throw1); throw 3;"));
+  // The same value again.
+  EXPECT_EQ(Values({"1", "1"}), run(All, "ignoreError(throw1); throw 1;"));
+  EXPECT_EQ(
+      Values({"1", "1", "2"}),
+      run(All, "ignoreError(throw1); ignoreError(throw1); throw2();"));
+  EXPECT_EQ(
+      Values({"1", "3"}),
+      run(All, "try { rethrow(throw1); } catch (e) {} throw 3;"));
+  EXPECT_EQ(
+      Values({"1"}), run(All, "rethrow(function () { rethrow(throw1); });"));
+  EXPECT_EQ(Values({"1", "wrapped"}), run(All, "wrap(throw1);"));
+  // An exception that is thrown while another one unwinds.
+  EXPECT_EQ(Values({"1", "2"}), run(All, "cleanUp(throw1, throw2);"));
+  EXPECT_EQ(Values({"1", "2"}), run(All, "cleanUp(throw1, catch2);"));
+  EXPECT_EQ(Values({"1", "1"}), run(All, "cleanUp(throw1, throw1);"));
+  EXPECT_EQ(
+      Values({"1", "1"}),
+      run(All,
+          "cleanUp(throw1, function () { try { throw 1; } catch (e) {} });"));
+  // The VM catches exceptions too: that of return(), and of the getter.
+  EXPECT_EQ(
+      Values({"1", "2", "3"}),
+      run(All,
+          "try {"
+          "  Array.from({"
+          "    [Symbol.iterator]() {"
+          "      return {next() { return {}; }, return: throw2};"
+          "    }"
+          "  }, throw1);"
+          "} catch (e) {}"
+          "throw 3;"));
+  EXPECT_EQ(
+      Values({"1", "3"}),
+      run(All,
+          "var e = new Error();"
+          "Object.defineProperty(e, 'message', {get: throw1});"
+          "e.stack;"
+          "throw 3;"));
+
+  // Array.from() ignores an exception from return().
+  EXPECT_EQ(
+      Values({"1", "2", "2"}),
+      run(All,
+          "try {"
+          "  Array.from({"
+          "    [Symbol.iterator]() {"
+          "      return {next() { return {}; }, return: throw2};"
+          "    }"
+          "  }, throw1);"
+          "} catch (e) {}"
+          "throw2Natively();"));
+  EXPECT_EQ(
+      Values({"2", "2"}),
+      run(All, "ignoreError(throw2); resetMode(); throw2Natively();"));
+
+  // The debugger doesn't know that native code will catch the first one.
+  EXPECT_EQ(
+      Values({"1", "3"}),
+      run(PauseOnThrowMode::Uncaught,
+          "catch2(); ignoreError(throw1); catch2(); throw 3;"));
+  EXPECT_EQ(
+      Values({"1"}),
+      run(PauseOnThrowMode::Uncaught,
+          "cleanUp(throw1, function () { try { throw 1; } catch (e) {} });"));
+  // The loop ignores an exception from return(). Later a native function throws
+  // the same value. The loop also catches the first exception and throws it
+  // again, which causes a second pause (dz `01a2c5a0-0e16`).
+  EXPECT_EQ(
+      Values({"1", "2", "1", "2"}),
+      run(All,
+          "try {"
+          "  for (var x of {[Symbol.iterator]() {"
+          "    return {next() { return {}; }, return: throw2};"
+          "  }}) throw 1;"
+          "} catch (e) {}"
+          "throw2Natively();"));
+}
+
+// The debugger keeps the exceptions alive that it has reported.
+TEST_F(DebuggerAPITest, PauseOnExceptionsWithGC) {
+  using namespace facebook;
+
+  rt->getDebugger().setPauseOnThrowMode(PauseOnThrowMode::All);
+  rt->global().setProperty(
+      *rt,
+      "collectAndRethrow",
+      jsi::Function::createFromHostFunction(
+          *rt,
+          jsi::PropNameID::forAscii(*rt, "collectAndRethrow"),
+          1,
+          [](jsi::Runtime &rt,
+             const jsi::Value &,
+             const jsi::Value *args,
+             size_t) -> jsi::Value {
+            try {
+              return args[0].asObject(rt).asFunction(rt).call(rt);
+            } catch (jsi::JSError &) {
+              rt.instrumentation().collectGarbage("test");
+              throw;
+            }
+          }));
+  EXPECT_THROW(
+      eval(
+          "(function () {"
+          "  collectAndRethrow(function () { throw {toString() { return 'x'; }}; });"
+          "})();"),
+      jsi::JSError);
+  EXPECT_EQ(std::vector<std::string>({"x"}), observer.thrownValueStrings);
+}
+
+// Code that is evaluated during a pause doesn't affect the exception.
+TEST_F(DebuggerAPITest, EvalWhilePausedOnException) {
+  using namespace facebook;
+
+  struct : public EventObserver {
+    std::vector<PauseReason> reasons;
+    Command didPause(Debugger &debugger) override {
+      reasons.push_back(debugger.getProgramState().getPauseReason());
+      return reasons.back() == PauseReason::Exception
+          ? Command::eval("try { throw 1; } catch (e) {}", 0)
+          : Command::continueExecution();
+    }
+  } evaluator;
+  rt->getDebugger().setEventObserver(&evaluator);
+  rt->getDebugger().setPauseOnThrowMode(PauseOnThrowMode::All);
+  rt->global().setProperty(
+      *rt,
+      "call",
+      jsi::Function::createFromHostFunction(
+          *rt,
+          jsi::PropNameID::forAscii(*rt, "call"),
+          1,
+          [](jsi::Runtime &rt,
+             const jsi::Value &,
+             const jsi::Value *args,
+             size_t) -> jsi::Value {
+            return args[0].asObject(rt).asFunction(rt).call(rt);
+          }));
+  EXPECT_THROW(
+      eval("(function () { call(function () { throw 1; }); })();"),
+      jsi::JSError);
+  EXPECT_EQ(
+      std::vector<PauseReason>(
+          {PauseReason::Exception, PauseReason::EvalComplete}),
+      evaluator.reasons);
+}
+
+// The debugger doesn't keep all exceptions alive that native code has caught.
+TEST_F(DebuggerAPITest, PauseOnManyExceptionsAfterNativeCatch) {
+  using namespace facebook;
+
+  std::vector<jsi::WeakObject> objects;
+  auto addFunction = [this](const char *name, jsi::HostFunctionType fn) {
+    rt->global().setProperty(
+        *rt,
+        name,
+        jsi::Function::createFromHostFunction(
+            *rt, jsi::PropNameID::forAscii(*rt, name), 0, std::move(fn)));
+  };
+  addFunction(
+      "create",
+      [&objects](
+          jsi::Runtime &rt, const jsi::Value &, const jsi::Value *, size_t) {
+        jsi::Object object(rt);
+        objects.emplace_back(rt, object);
+        return object;
+      });
+  addFunction(
+      "ignoreError",
+      [](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t)
+          -> jsi::Value {
+        try {
+          args[0].asObject(rt).asFunction(rt).call(rt);
+        } catch (jsi::JSError &) {
+        }
+        return jsi::Value::undefined();
+      });
+  int numAliveAtEnd = 0;
+  addFunction(
+      "collect",
+      [&objects, &numAliveAtEnd](
+          jsi::Runtime &rt, const jsi::Value &, const jsi::Value *, size_t) {
+        rt.instrumentation().collectGarbage("test");
+        for (const auto &object : objects) {
+          if (object.lock(rt).isObject())
+            ++numAliveAtEnd;
+        }
+        return jsi::Value::undefined();
+      });
+
+  rt->getDebugger().setPauseOnThrowMode(PauseOnThrowMode::All);
+  eval(
+      "(function () {"
+      "  for (var i = 0; i < 1000; ++i)"
+      "    ignoreError(function () { throw {toString: String, o: create()}; });"
+      "  collect();"
+      "})();");
+  EXPECT_LT(0, numAliveAtEnd);
+  EXPECT_GT(100, numAliveAtEnd);
+}
+
 TEST_F(DebuggerAPITest, ExceptionDetailsFromDidPauseTest) {
   using namespace facebook;
 
@@ -1465,6 +1755,112 @@ TEST_F(DebuggerCompiledCodeTest, PauseOnThrow) {
   EXPECT_EQ((Pauses{{PauseReason::Exception, 2}}), pauses);
 }
 
+// JIT code that is already running throws a value again after native code has
+// caught it.
+TEST_F(DebuggerCompiledCodeTest, ThrowAfterNativeCatch) {
+  using namespace facebook;
+
+  rt->global().setProperty(
+      *rt,
+      "ignoreError",
+      jsi::Function::createFromHostFunction(
+          *rt,
+          jsi::PropNameID::forAscii(*rt, "ignoreError"),
+          1,
+          [](jsi::Runtime &rt,
+             const jsi::Value &,
+             const jsi::Value *args,
+             size_t) -> jsi::Value {
+            try {
+              args[0].asObject(rt).asFunction(rt).call(rt);
+            } catch (jsi::JSError &) {
+            }
+            return jsi::Value::undefined();
+          }));
+  rt->debugJavaScript(
+      R"(function callback() {
+  if (stop) debugger;
+  throw 1;
+}
+function caller(f) {
+  return f(callback);
+}
+var stop = false;)",
+      "caller.js",
+      {});
+  defineCompiled(
+      "fn",
+      "(function () {"
+      "  ignoreError(x); ignoreError(x); if (stop) throw 1; return 1;"
+      "})()",
+      global("callback"));
+  // JIT code doesn't pause itself, but its caller does.
+  uint32_t line = getJITCode(*rt, "fn") ? 6 : 2;
+  rt->global().setProperty(*rt, "stop", true);
+  pauseOnThrowMode = PauseOnThrowMode::All;
+  EXPECT_THROW(call("caller", global("fn")), jsi::JSError);
+  EXPECT_EQ(
+      (Pauses{
+          {PauseReason::DebuggerStatement, 2},
+          {PauseReason::Exception, 3},
+          {PauseReason::DebuggerStatement, 2},
+          {PauseReason::Exception, 3},
+          {PauseReason::Exception, line}}),
+      pauses);
+}
+
+// JIT code that is already running closes an iterator, and ignores an exception
+// from that. Later native code throws the same value.
+TEST_F(DebuggerCompiledCodeTest, ThrowAfterIteratorClose) {
+  using namespace facebook;
+
+  rt->global().setProperty(
+      *rt,
+      "throw2Natively",
+      jsi::Function::createFromHostFunction(
+          *rt,
+          jsi::PropNameID::forAscii(*rt, "throw2Natively"),
+          0,
+          [](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *, size_t)
+              -> jsi::Value { throw jsi::JSError(rt, jsi::Value(2)); }));
+  rt->debugJavaScript(
+      R"(var stop = false;
+var iterable = {
+  [Symbol.iterator]() { return this; },
+  next() {
+    if (stop) debugger;
+    return {done: !stop};
+  },
+  return() {
+    throw 2;
+  },
+};
+function caller(f) {
+  try {
+    f(iterable);
+  } catch (e) {}
+  throw2Natively();
+})",
+      "caller.js",
+      {});
+  defineCompiled(
+      "fn",
+      "(function () { for (var y of x) throw 1; })()",
+      global("iterable"));
+  if (!getJITCode(*rt, "fn"))
+    return;
+  rt->global().setProperty(*rt, "stop", true);
+  pauseOnThrowMode = PauseOnThrowMode::All;
+  EXPECT_THROW(call("caller", global("fn")), jsi::JSError);
+  EXPECT_EQ(
+      (Pauses{
+          {PauseReason::DebuggerStatement, 5},
+          {PauseReason::Exception, 9},
+          {PauseReason::Exception, 14},
+          {PauseReason::Exception, 16}}),
+      pauses);
+}
+
 TEST_F(DebuggerCompiledCodeTest, DebuggerStatement) {
   // The inner function has been compiled if it can be. The outer one has been.
   defineCompiled("fn", "(function () { debugger; return x; })()", 1);
@@ -1588,6 +1984,17 @@ TEST_F(DebuggerCompiledCodeTest, StepOutToNativeCode) {
 /// and catches an exception that an interpreted function throws after that.
 struct DebuggerCatchInRunningCodeTest : public DebuggerCompiledCodeTest {
   DebuggerCatchInRunningCodeTest() {
+    using namespace facebook;
+
+    rt->global().setProperty(
+        *rt,
+        "throw1Natively",
+        jsi::Function::createFromHostFunction(
+            *rt,
+            jsi::PropNameID::forAscii(*rt, "throw1Natively"),
+            0,
+            [](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *, size_t)
+                -> jsi::Value { throw jsi::JSError(rt, jsi::Value(1)); }));
     rt->debugJavaScript(
         R"(function thrower() {
   if (stop) debugger;
@@ -1599,7 +2006,7 @@ function callback() {
 function caller(f) {
   var result = f(callback);
   try {
-    throw 2;
+    throw1Natively();
   } catch (e) {
     result += e;
   }
@@ -1625,7 +2032,7 @@ var stop = false;)",
     for (int i = 0; i < 2; ++i) {
       pauses.clear();
       this->steps = steps;
-      EXPECT_EQ(3, call("caller", global("fn")));
+      EXPECT_EQ(2, call("caller", global("fn")));
       EXPECT_EQ(expected, pauses);
       EXPECT_EQ(nullptr, getJITCode(*rt, "fn"));
     }

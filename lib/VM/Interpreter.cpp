@@ -1491,7 +1491,7 @@ tailCall:
 #ifdef HERMES_ENABLE_DEBUGGER
         // Signal to the debugger that we're done unwinding an exception,
         // and we can resume normal debugging flow.
-        runtime.debugger_.finishedUnwindingException();
+        runtime.debugger_.finishedUnwindingException(O1REG(Catch));
 #endif
         ip = NEXTINST(Catch);
         DISPATCH;
@@ -3428,6 +3428,9 @@ tailCall:
           if (ip->iIteratorClose.op3 &&
               !isUncatchableError(*runtime.thrownValue_)) {
             // Ignore inner exception.
+#ifdef HERMES_ENABLE_DEBUGGER
+            runtime.debugger_.finishedUnwindingException(*runtime.thrownValue_);
+#endif
             runtime.clearThrownValue();
           } else {
             goto exception;
@@ -3500,6 +3503,9 @@ tailCall:
           assert(
               tmpState == InterpreterState(curCodeBlock, CUROFFSET) &&
               "not allowed to step internally in a pauseOnThrow");
+        } else {
+          runtime.debugger_.willCatchException(
+              InterpreterState(curCodeBlock, CUROFFSET));
         }
       }
     }

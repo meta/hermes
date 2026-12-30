@@ -382,7 +382,7 @@ extern "C" void _sh_catch_no_pop(
   restoreFrameAfterThrow(runtime, locals, frame, stackSize);
 #ifdef HERMES_ENABLE_DEBUGGER
   // An interpreted function can have thrown the exception.
-  runtime.getDebugger().finishedUnwindingException();
+  runtime.getDebugger().finishedUnwindingException(runtime.getThrownValue());
 #endif
 }
 
@@ -412,6 +412,9 @@ LLVM_ATTRIBUTE_NOINLINE
 extern "C" void _sh_throw(SHRuntime *shr, SHLegacyValue value) {
   Runtime &runtime = getRuntime(shr);
   runtime.setThrownValue(HermesValue::fromRaw(value.raw));
+#ifdef HERMES_ENABLE_DEBUGGER
+  runtime.getDebugger().willThrowInCompiledCode(runtime.getThrownValue());
+#endif
   _sh_throw_current(shr);
 }
 
