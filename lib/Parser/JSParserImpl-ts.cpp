@@ -615,7 +615,7 @@ Optional<ESTree::Node *> JSParserImpl::parseTSTypeAliasDeclaration(
     return None;
   ESTree::Node *right = *optRight;
 
-  if (!eatSemi(true))
+  if (!eatSemi())
     return None;
 
   return setLocation(
