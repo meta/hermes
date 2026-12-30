@@ -5,6 +5,7 @@
 
 set(ADTSources
   BitArrayTest.cpp
+  BitVectorTest.cpp
   CompactArrayTest.cpp
   ConsumableRangeTest.cpp
   ManagedChunkedListTest.cpp

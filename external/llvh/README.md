@@ -89,3 +89,10 @@ through the headers the demangler includes, so the demangler includes
 `<exception>` and `<type_traits>`, and spells out the deprecated
 `std::is_pod` as `std::is_trivial` and `std::is_standard_layout`.
 Patch: `patches/demangle-libcxx23.patch`.
+
+## Masks with MSVC for arm64
+
+MSVC 19.52 for arm64 generates wrong code for `maskTrailingOnes()` with
+32-bit types: the mask for 0 bits has all bits set. On this compiler, the
+function shifts twice instead.
+Patch: `patches/mask-trailing-ones-msvc-arm64.patch`.

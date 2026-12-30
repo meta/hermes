@@ -1,0 +1,21 @@
+diff --git a/include/llvh/Support/MathExtras.h b/include/llvh/Support/MathExtras.h
+--- a/include/llvh/Support/MathExtras.h
++++ b/include/llvh/Support/MathExtras.h
+@@ -213,6 +213,17 @@
+   static_assert(std::is_unsigned<T>::value, "Invalid type!");
+   const unsigned Bits = CHAR_BIT * sizeof(T);
+   assert(N <= Bits && "Invalid bit index");
++#if defined(_MSC_VER) && !defined(__clang__) && \
++    (defined(_M_ARM64) || defined(_M_ARM64EC))
++  // Work around a bug of MSVC 19.52 for arm64. For 32-bit types, it removes the
++  // check for zero below, as if a shift by 32 gave 0. But the CPU shifts by the
++  // amount modulo 32, so the mask for N == 0 has all bits set. Two shifts, each
++  // by less than 32, need no check.
++  if (Bits == 32) {
++    const unsigned Shift = Bits - N;
++    return T(T(-1) >> (Shift / 2)) >> (Shift - Shift / 2);
++  }
++#endif
+   return N == 0 ? 0 : (T(-1) >> (Bits - N));
+ }
+ 
