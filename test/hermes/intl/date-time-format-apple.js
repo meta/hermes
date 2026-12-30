@@ -279,7 +279,8 @@ print(JSON.stringify(new Intl.DateTimeFormat('zh-u-ca-chinese', {
   month: 'long',
   day: 'numeric'
 }).formatToParts(date2030)));
-// CHECK-NEXT: [{"value":"2029","type":"relatedYear"},{"value":"己酉","type":"yearName"},{"value":"年","type":"literal"},{"value":"冬月","type":"month"},{"value":"廿九","type":"day"}]
+// macOS 26 formats this day as 29; macOS 27 formats it as 廿九.
+// CHECK-NEXT: [{"value":"2029","type":"relatedYear"},{"value":"己酉","type":"yearName"},{"value":"年","type":"literal"},{"value":"冬月","type":"month"},{"value":"{{29|廿九}}","type":"day"}]
 
 // The first year of a Japanese era is written 元 inside the full pattern but
 // 1 alone, so the year is found without its own text.
