@@ -121,25 +121,6 @@ class ArrayStorageBase final : public VariableSizeRuntimeCell,
   }
 #endif
 
-  /// Create a new long-lived instance with at least the specified \p capacity.
-  static CallResult<HermesValue> createLongLived(
-      Runtime &runtime,
-      size_type capacity) {
-    auto allocSizeRes = checkedAllocationSize(runtime, capacity);
-    if (LLVM_UNLIKELY(allocSizeRes == ExecutionStatus::EXCEPTION))
-      return ExecutionStatus::EXCEPTION;
-    auto *ptr = runtime.makeAVariable<
-        ArrayStorageBase<HVType>,
-        HasFinalizer::No,
-        LongLived::Yes,
-        CanBeLarge::Yes,
-        MayFail::Yes>(*allocSizeRes);
-    if (LLVM_UNLIKELY(!ptr)) {
-      return throwAllocationFailure(runtime, capacity);
-    }
-    return HermesValue::encodeObjectValue(ptr);
-  }
-
   /// Create a new instance with at least the specified \p capacity and a size
   /// of \p size. Requires that \p size <= \p capacity.
   static CallResult<HermesValue>

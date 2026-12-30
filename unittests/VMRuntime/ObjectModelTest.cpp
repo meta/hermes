@@ -1252,4 +1252,44 @@ TEST_F(ObjectModelTest, TryGetOwnNamedDescriptorOfKeyFast) {
   EXPECT_FALSE(res.hasValue());
 }
 
+/// getForInPropertyNames() allocates its array with room for the part that
+/// describes the prototype chain, so it does not grow if no names are
+/// inherited. The array is in the young generation, because an allocation in
+/// the old generation takes the GC lock.
+TEST_F(ObjectModelTest, ForInPropertyNamesStorage) {
+  struct : public Locals {
+    PinnedValue<JSObject> proto;
+    PinnedValue<JSObject> obj;
+    PinnedValue<SymbolID> name;
+  } lv;
+  LocalsRAII lraii{runtime, &lv};
+
+  lv.proto = JSObject::create(runtime);
+  lv.obj = JSObject::create(runtime, lv.proto);
+  for (uint32_t numProps = 0; numProps < 4; ++numProps) {
+    // Empty the young generation, so that no collection moves the array.
+    runtime.collect("test");
+    uint32_t beginIndex;
+    uint32_t endIndex;
+    auto res = getForInPropertyNames(runtime, lv.obj, beginIndex, endIndex);
+    ASSERT_RETURNED(res.getStatus());
+    ArrayStorageSmall *arr = res->get();
+    EXPECT_EQ(numProps, endIndex - beginIndex);
+    EXPECT_EQ(endIndex, arr->size());
+    // There is no unused space, except for the alignment.
+    EXPECT_EQ(
+        heapAlignSize(ArrayStorageSmall::allocationSize(arr->size())),
+        arr->getAllocatedSizeSlow());
+#if HERMESVM_SANITIZE_HANDLES == 0
+    EXPECT_TRUE(runtime.getHeap().inYoungGen(arr));
+#endif
+
+    char16_t ch = u'a' + numProps;
+    SymbolID name =
+        **getSymbolHandleForTest(runtime, UTF16Ref(&ch, 1), lv.name);
+    ASSERT_TRUE(*JSObject::putNamed_RJS(
+        lv.obj, runtime, name, Runtime::getBoolValue(true)));
+  }
+}
+
 } // namespace

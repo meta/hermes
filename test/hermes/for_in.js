@@ -114,6 +114,14 @@ for (var y in x) {
 for (var k in Number(0)) {}
 // 2. This Proxy uses the same hidden cache object internally.
 for (var k in new Proxy({},{})) {}
+// 3. The parent chain of a cacheable object ends at a Proxy.
+x = Object.create(new Proxy({t1: 1}, {}));
+x.t0 = 0;
+for (var y in x) {
+  print(y, x[y]);
+}
+//CHECK: t0 0
+//CHECK: t1 1
 
 // Check that property names are uniqued when
 // travelling through the prototype chain.

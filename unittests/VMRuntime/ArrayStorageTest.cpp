@@ -207,6 +207,11 @@ TEST_F(ArrayStorageTest, AppendRangeWithinCapacityTest) {
   } lv;
   LocalsRAII lraii{runtime, &lv};
 
+  // dst has capacity for 4 elements. Move it to the old generation. The object
+  // below is in the young generation.
+  lv.dst.castAndSetHermesValue<StorageType>(*StorageType::create(runtime, 4));
+  runtime.collect("test");
+
   // src = [0, empty, obj, 3, 4].
   lv.src.castAndSetHermesValue<StorageType>(*StorageType::create(runtime, 5));
   lv.obj = JSObject::create(runtime);
@@ -220,9 +225,7 @@ TEST_F(ArrayStorageTest, AppendRangeWithinCapacityTest) {
   auto v4 = HVType::encodeNumberValue(4, runtime);
   lv.src->pushWithinCapacity(runtime, v4);
 
-  // dst = [9], with capacity for 4 elements.
-  lv.dst.castAndSetHermesValue<StorageType>(
-      *StorageType::createLongLived(runtime, 4));
+  // dst = [9].
   auto v9 = HVType::encodeNumberValue(9, runtime);
   lv.dst->pushWithinCapacity(runtime, v9);
 

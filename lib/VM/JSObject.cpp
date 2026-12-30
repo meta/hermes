@@ -4968,6 +4968,21 @@ CallResult<uint32_t> appendAllPropertyKeys(
   return size;
 }
 
+/// Does not allocate.
+/// \pre \p obj is suitable for caching.
+/// \return the capacity that setProtoClasses() needs for \p obj.
+uint32_t protoClassesSize(Runtime &runtime, JSObject *obj) {
+  // The end index, the number of own properties and the null at the end.
+  uint32_t size = 3;
+  // setProtoClasses() stops at an unsuitable object too. If that is a Proxy,
+  // getParent() must not be called.
+  do {
+    ++size;
+    obj = obj->getParent(runtime);
+  } while (obj && obj->shouldCacheForIn(runtime));
+  return size;
+}
+
 /// Adds the hidden classes of the prototype chain of obj to arr,
 /// starting with the class of obj at index 2, etc., and
 /// terminates with null.
@@ -4989,10 +5004,6 @@ ExecutionStatus setProtoClasses(
   // prop0 is at index numProtos.
   // There are numObjProps properties on obj before the proto properties start.
 
-  if (!obj->shouldCacheForIn(runtime)) {
-    arr->clear(runtime);
-    return ExecutionStatus::RETURNED;
-  }
   struct : public Locals {
     PinnedValue<JSObject> head;
     PinnedValue<> clazz;
@@ -5048,24 +5059,18 @@ ExecutionStatus setProtoClasses(
 /// Assumes that the first elements are the count of HiddenClasses and the count
 /// of the object's own properties, and element 2 is is the object's own
 /// HiddenClass, so it doesn't check those.
+/// Does not allocate.
 ///
 /// \param obj The object whose prototype chain should be verified
 /// \param arr Array previously populated by setProtoClasses
 /// \return The index after the terminating null if everything matches,
 /// otherwise 0.
-uint32_t matchesProtoClasses(
-    Runtime &runtime,
-    Handle<JSObject> obj,
-    Handle<ArrayStorageSmall> arr) {
-  struct : public Locals {
-    PinnedValue<JSObject> head;
-  } lv;
-  LocalsRAII lraii(runtime, &lv);
-  lv.head = obj->getParent(runtime);
-  MutableHandle<JSObject> head{lv.head};
+uint32_t
+matchesProtoClasses(Runtime &runtime, JSObject *obj, ArrayStorageSmall *arr) {
+  JSObject *head = obj->getParent(runtime);
   // Skip the counts and object's own class.
   uint32_t i = 3;
-  while (head.get()) {
+  while (head) {
     auto protoCls = arr->at(i++);
     if (protoCls.isNull() || protoCls.getObject() != head->getClassGCPtr() ||
         head->isProxyObject(runtime)) {
@@ -5081,9 +5086,11 @@ uint32_t matchesProtoClasses(
   return i;
 }
 
-} // namespace
-
-CallResult<PseudoHandle<ArrayStorageSmall>> getForInPropertyNames(
+/// The slow case of getForInPropertyNames(): build the array of properties, and
+/// cache it if possible. Not inlined, to keep the fast case small.
+/// \pre The class of \p obj has no for-in cache.
+LLVM_ATTRIBUTE_NOINLINE
+CallResult<PseudoHandle<ArrayStorageSmall>> buildForInPropertyNames(
     Runtime &runtime,
     Handle<JSObject> obj,
     uint32_t &beginIndex,
@@ -5095,34 +5102,21 @@ CallResult<PseudoHandle<ArrayStorageSmall>> getForInPropertyNames(
   LocalsRAII lraii(runtime, &lv);
   lv.clazz = obj->getClass(runtime);
 
-  // Fast case: Check the cache.
-  if (obj->shouldCacheForIn(runtime)) {
-    lv.arr = lv.clazz->getForInCache(runtime);
-    if (*lv.arr) {
-      beginIndex = matchesProtoClasses(runtime, obj, lv.arr);
-      if (beginIndex) {
-        // Cache is valid for this object, so use it.
-        endIndex = lv.arr->size();
-        return createPseudoHandle(*lv.arr);
-      }
-      // Invalid for this object. We choose to clear the cache since the
-      // changes to the prototype chain probably affect other objects too.
-      lv.clazz->clearForInCache(runtime);
-      // Clear arr to slightly reduce risk of OOM from allocation below.
-      lv.arr = nullptr;
-    }
-  }
-
-  // Slow case: Build the array of properties.
   auto ownPropEstimate = lv.clazz->getNumProperties();
-  auto arrRes = obj->shouldCacheForIn(runtime)
-      ? ArrayStorageSmall::createLongLived(runtime, ownPropEstimate)
-      : ArrayStorageSmall::create(runtime, ownPropEstimate);
+  const bool objCanCache = obj->shouldCacheForIn(runtime);
+  uint32_t capacity = ownPropEstimate;
+  if (objCanCache)
+    capacity += protoClassesSize(runtime, *obj);
+  // Allocate in the young generation, although a cached array lives long. An
+  // allocation in the old generation takes the GC lock, so it may have to wait
+  // for a background collection, also when the array is not cached in the end.
+  auto arrRes = ArrayStorageSmall::create(runtime, capacity);
   if (LLVM_UNLIKELY(arrRes == ExecutionStatus::EXCEPTION)) {
     return ExecutionStatus::EXCEPTION;
   }
   lv.arr.castAndSetHermesValue<ArrayStorageSmall>(*arrRes);
-  if (setProtoClasses(runtime, obj, lv.arr) == ExecutionStatus::EXCEPTION) {
+  if (objCanCache &&
+      setProtoClasses(runtime, obj, lv.arr) == ExecutionStatus::EXCEPTION) {
     return ExecutionStatus::EXCEPTION;
   }
   beginIndex = lv.arr->size();
@@ -5146,11 +5140,36 @@ CallResult<PseudoHandle<ArrayStorageSmall>> getForInPropertyNames(
     assert(beginIndex > 0 && "cached array must start with proto classes");
 #ifdef HERMES_SLOW_DEBUG
     assert(
-        beginIndex == matchesProtoClasses(runtime, obj, lv.arr) && "matches");
+        beginIndex == matchesProtoClasses(runtime, *obj, *lv.arr) && "matches");
 #endif
     lv.clazz->setForInCache(*lv.arr, runtime);
   }
   return createPseudoHandle(*lv.arr);
+}
+
+} // namespace
+
+CallResult<PseudoHandle<ArrayStorageSmall>> getForInPropertyNames(
+    Runtime &runtime,
+    Handle<JSObject> obj,
+    uint32_t &beginIndex,
+    uint32_t &endIndex) {
+  // Fast case: Check the cache. Nothing here allocates.
+  if (obj->shouldCacheForIn(runtime)) {
+    HiddenClass *clazz = obj->getClass(runtime);
+    if (ArrayStorageSmall *arr = clazz->getForInCache(runtime)) {
+      beginIndex = matchesProtoClasses(runtime, *obj, arr);
+      if (beginIndex) {
+        // Cache is valid for this object, so use it.
+        endIndex = arr->size();
+        return createPseudoHandle(arr);
+      }
+      // Invalid for this object. We choose to clear the cache since the
+      // changes to the prototype chain probably affect other objects too.
+      clazz->clearForInCache(runtime);
+    }
+  }
+  return buildForInPropertyNames(runtime, obj, beginIndex, endIndex);
 }
 
 CallResult<PseudoHandle<>> getIndexedWithReceiver_RJS(
