@@ -2153,7 +2153,6 @@
     "test262/test/staging/sm/statements/for-in-with-gc-and-unvisited-deletion.js",
     "test262/test/staging/sm/lexical-environment/block-scoped-functions-annex-b-label.js",
     "test262/test/staging/sm/lexical-environment/block-scoped-functions-annex-b-arguments.js",
-    "test262/test/staging/sm/lexical-environment/block-scoped-functions-annex-b-generators.js",
     "test262/test/staging/sm/lexical-environment/var-in-catch-body-annex-b-eval.js",
     "test262/test/staging/sm/lexical-environment/for-loop.js",
     "test262/test/staging/sm/Map/getter-name.js",

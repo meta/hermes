@@ -451,9 +451,12 @@ class SemanticResolver
   /// creating it.
   /// \param kind the semantic declaration kind
   /// \param ident the AST node containing the name
+  /// \param allowSameFunc allow another function with the same name in the
+  ///     current scope, which must be a block.
   void validateAndDeclareIdentifier(
       Decl::Kind kind,
-      ESTree::IdentifierNode *ident);
+      ESTree::IdentifierNode *ident,
+      bool allowSameFunc = false);
 
   /// Report an error if a 'var' in a nested scope conflicts with a let-like
   /// declaration in a scope between it and the scope of the function, where the

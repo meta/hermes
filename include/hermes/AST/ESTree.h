@@ -300,6 +300,10 @@ class FunctionLikeDecoration : public ScopeDecorationBase {
   /// an arrow function. It is set for the generator function that has the body
   /// of an async generator, see AsyncGenerator.cpp.
   bool inheritsSuper{false};
+  /// Whether this is the ordinary function that the async generator transform
+  /// (AsyncGenerator.cpp) made from an async generator function. Async
+  /// generators that were not transformed, because they are lazy, don't set it.
+  bool isTransformedAsyncGenerator{false};
 
   /// Decorations attached to this function via Hermes.decorate(...) calls
   /// in typed mode. Each entry is a DecoratorNode wrapping the decoration

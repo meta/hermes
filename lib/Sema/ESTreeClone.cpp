@@ -297,6 +297,8 @@ class Cloner {
           func->isMethodDefinition;
       llvh::cast<ESTree::FunctionLikeNode>(newNode)->inheritsSuper =
           func->inheritsSuper;
+      llvh::cast<ESTree::FunctionLikeNode>(newNode)
+          ->isTransformedAsyncGenerator = func->isTransformedAsyncGenerator;
 
       // Clone decorations attached via Hermes.decorate(...) calls.
       auto *oldDeco = ESTree::getDecoration<ESTree::FunctionLikeDecoration>(

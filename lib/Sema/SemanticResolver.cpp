@@ -15,6 +15,7 @@
 #include "hermes/Sema/SemContext.h"
 #include "hermes/Support/sh_tryfast_fp_cvt.h"
 
+#include "llvh/ADT/DenseSet.h"
 #include "llvh/ADT/ScopeExit.h"
 #include "llvh/Support/SaveAndRestore.h"
 
@@ -1625,6 +1626,8 @@ void SemanticResolver::visit(ESTree::ExportDefaultDeclarationNode *node) {
           funcDecl->_generator,
           funcDecl->_async);
       funcExpr->strictness = funcDecl->strictness;
+      funcExpr->isTransformedAsyncGenerator =
+          funcDecl->isTransformedAsyncGenerator;
       funcExpr->copyLocationFrom(funcDecl);
 
       node->_declaration = funcExpr;
@@ -2244,6 +2247,10 @@ void SemanticResolver::processCollectedDeclarations(ESTree::Node *scopeNode) {
 }
 
 void SemanticResolver::processDeclarations(const ScopeDecls &decls) {
+  // The names of the generators and async functions declared so far, if the
+  // scope is a block in loose mode.
+  llvh::SmallDenseSet<UniqueString *, 4> nonPlainFuncNames{};
+
   for (ESTree::Node *decl : decls) {
 #if HERMES_PARSE_FLOW
     if (llvh::isa<ESTree::TypeAliasNode>(decl))
@@ -2270,8 +2277,19 @@ void SemanticResolver::processDeclarations(const ScopeDecls &decls) {
       }
     }
 
+    // In loose mode, functions in a block can have the same name if none of
+    // them is a generator or async (ES10 B.3.3.4).
+    bool allowSameFunc = false;
+    if (kind == Decl::Kind::ScopedFunction && !curFunctionInfo()->strict) {
+      UniqueString *name = idents.front()->_name;
+      if (isPlainFunction(llvh::cast<FunctionDeclarationNode>(decl)))
+        allowSameFunc = !nonPlainFuncNames.count(name);
+      else
+        nonPlainFuncNames.insert(name);
+    }
+
     for (ESTree::IdentifierNode *ident : idents) {
-      validateAndDeclareIdentifier(kind, ident);
+      validateAndDeclareIdentifier(kind, ident, allowSameFunc);
     }
   }
 }
@@ -2555,7 +2573,8 @@ bool SemanticResolver::extractDeclaredIdentsFromID(
 
 void SemanticResolver::validateAndDeclareIdentifier(
     Decl::Kind kind,
-    ESTree::IdentifierNode *ident) {
+    ESTree::IdentifierNode *ident,
+    bool allowSameFunc) {
   if (!validateDeclarationName(kind, ident))
     return;
 
@@ -2638,7 +2657,7 @@ void SemanticResolver::validateAndDeclareIdentifier(
     //          -> valid because scopedFunction is not at top-level
     // scopedFunction, scopedFunction
     //          -> strict mode: valid if not in the same scope
-    //             loose mode: always valid
+    //             loose mode: also valid in the same scope, if both are plain
     //             See ES10.0 13.2.7
     //             scoped function declarations are treated specially
     //             if they're at the top-level of the function/script/module.
@@ -2662,10 +2681,8 @@ void SemanticResolver::validateAndDeclareIdentifier(
         (Decl::isKindLetLike(prevKind) && Decl::isKindLetLike(kind) &&
          sameScope &&
          // ES10.0 B.3.3.4
-         // Annex B exception: non-strict mode ScopedFunctions are OK.
-         !(!curFunctionInfo()->strict &&
-           prevKind == Decl::Kind::ScopedFunction &&
-           kind == Decl::Kind::ScopedFunction)) ||
+         // Annex B exception: non-strict mode plain ScopedFunctions are OK.
+         !(allowSameFunc && prevKind == Decl::Kind::ScopedFunction)) ||
         (prevKind == Decl::Kind::Parameter && Decl::isKindLetLike(kind) &&
          topLevel) ||
         // LexicallyDeclaredNames of CatchBlock are only in the block scope

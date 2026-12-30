@@ -20,6 +20,13 @@ class SemanticResolver;
 /// All the declarations in a scope.
 using ScopeDecls = std::vector<ESTree::Node *>;
 
+/// \return true if \p node is not a generator and not async. The special rules
+/// for functions in blocks in loose mode (ES10 B.3.3) only apply to these.
+inline bool isPlainFunction(ESTree::FunctionDeclarationNode *node) {
+  return !node->_generator && !node->_async &&
+      !node->isTransformedAsyncGenerator;
+}
+
 /// A map storing DeclCollector instances associated with every function.
 using DeclCollectorMapTy =
     llvh::DenseMap<ESTree::FunctionLikeNode *, std::unique_ptr<DeclCollector>>;
@@ -77,7 +84,8 @@ class DeclCollector
     return &it->second;
   }
 
-  /// Return a list of all scoped function declarations in the function.
+  /// Return a list of all scoped function declarations in the function, except
+  /// generators and async functions.
   llvh::ArrayRef<ESTree::Node *> getScopedFuncDecls() const {
     return scopedFuncDecls_;
   }
@@ -168,8 +176,8 @@ class DeclCollector
   /// Associate a ScopeDecls structure with the node that creates the scope.
   llvh::DenseMap<ESTree::Node *, ScopeDecls> scopes_{};
 
-  /// Function declarations in a block scope.
-  /// They have special rules described in Annex B 3.3.
+  /// Function declarations in a block scope, except generators and async
+  /// functions. They have special rules described in Annex B 3.3.
   std::vector<ESTree::Node *> scopedFuncDecls_{};
 
   /// Stack of active scopes.

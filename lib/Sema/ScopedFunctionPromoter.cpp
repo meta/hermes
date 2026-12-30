@@ -192,6 +192,12 @@ void ScopedFunctionPromoter::processDeclarations(Node *scope) {
         // We encountered one of the candidate declarations.
         // Add it to the found_decls list and move on.
         foundDecls.push_back(&nodeRef);
+      } else if (!llvh::isa<FunctionLikeNode>(scope)) {
+        // A generator or async function in a block isn't promoted. Like a let,
+        // it prevents the promotion of functions in nested blocks.
+        UniqueString *name = cast<IdentifierNode>(funcDecl->_id)->_name;
+        if (funcNames_.count(name))
+          bindingTable_.try_emplace(name, true);
       }
       continue;
     }

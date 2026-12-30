@@ -119,7 +119,7 @@ void DeclCollector::visit(ESTree::TSTypeAliasDeclarationNode *node) {
 void DeclCollector::visit(ESTree::FunctionDeclarationNode *node) {
   // Record but don't descend.
   addToCur(node);
-  if (scopeStack_.size() > 1) {
+  if (scopeStack_.size() > 1 && isPlainFunction(node)) {
     scopedFuncDecls_.push_back(node);
   }
 }
