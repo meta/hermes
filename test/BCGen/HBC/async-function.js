@@ -157,79 +157,77 @@ var simpleAsyncFE = async function () {
 
 // CHECK:Function<?anon_0_simpleReturn>(1 params, 17 registers, 0 numbers, 0 non-pointers):
 // CHECK-NEXT:Offset in debug table: source 0x0030
-// CHECK-NEXT:    LoadParam         r3, 2
-// CHECK-NEXT:    LoadParam         r4, 1
-// CHECK-NEXT:    GetParentEnvironment r2, 0
-// CHECK-NEXT:    LoadFromEnvironment r1, r2, 2
+// CHECK-NEXT:    LoadParam         r2, 2
+// CHECK-NEXT:    LoadParam         r3, 1
+// CHECK-NEXT:    GetParentEnvironment r4, 0
+// CHECK-NEXT:    LoadFromEnvironment r1, r4, 2
 // CHECK-NEXT:    LoadConstUInt8    r7, 2
 // CHECK-NEXT:    StrictEq          r1, r1, r7
 // CHECK-NEXT:    JmpTrueLong       L1, r1
-// CHECK-NEXT:    LoadFromEnvironment r1, r2, 2
+// CHECK-NEXT:    LoadFromEnvironment r1, r4, 2
 // CHECK-NEXT:    LoadConstUInt8    r7, 3
 // CHECK-NEXT:    StrictEq          r1, r1, r7
 // CHECK-NEXT:    JmpTrueLong       L2, r1
 // CHECK-NEXT:L8:
 // CHECK-NEXT:    LoadConstUInt8    r1, 2
-// CHECK-NEXT:    StoreNPToEnvironment r2, 2, r1
-// CHECK-NEXT:    LoadFromEnvironment r0, r2, 4
-// CHECK-NEXT:    LoadFromEnvironment r1, r2, 1
+// CHECK-NEXT:    StoreNPToEnvironment r4, 2, r1
+// CHECK-NEXT:    LoadFromEnvironment r0, r4, 4
+// CHECK-NEXT:    LoadFromEnvironment r1, r4, 1
 // CHECK-NEXT:    Mov               r6, r1
 // CHECK-NEXT:    LoadConstUInt8    r1, 1
-// CHECK-NEXT:    StrictEq          r1, r4, r1
+// CHECK-NEXT:    StrictEq          r1, r3, r1
 // CHECK-NEXT:    JmpTrue           L3, r1
-// CHECK-NEXT:    StoreToEnvironment r2, 3, r3
-// CHECK-NEXT:    LoadFromEnvironment r5, r2, 3
+// CHECK-NEXT:    StoreToEnvironment r4, 3, r2
+// CHECK-NEXT:    LoadFromEnvironment r5, r4, 3
 // CHECK-NEXT:    LoadConstUInt8    r1, 2
-// CHECK-NEXT:    StrictEq          r1, r4, r1
+// CHECK-NEXT:    StrictEq          r1, r3, r1
 // CHECK-NEXT:    Mov               r6, r1
 // CHECK-NEXT:    Mov               r1, r6
-// CHECK-NEXT:    StoreNPToEnvironment r2, 1, r1
-// CHECK-NEXT:    LoadFromEnvironment r1, r2, 1
+// CHECK-NEXT:    StoreNPToEnvironment r4, 1, r1
+// CHECK-NEXT:    LoadFromEnvironment r1, r4, 1
 // CHECK-NEXT:    JmpTrue           L4, r1
-// CHECK-NEXT:    GetEnvironment    r1, r2, 1
+// CHECK-NEXT:    GetEnvironment    r1, r4, 1
 // CHECK-NEXT:    CreateEnvironment r0, r1, 0
 // CHECK-NEXT:    LoadConstUInt8    r1, 3
-// CHECK-NEXT:    StoreNPToEnvironment r2, 2, r1
+// CHECK-NEXT:    StoreNPToEnvironment r4, 2, r1
 // CHECK-NEXT:L9:
 // CHECK-NEXT:    NewObjectWithBuffer r1, 1, 4
 // CHECK-NEXT:    Ret               r1
 // CHECK-NEXT:L4:
 // CHECK-NEXT:    LoadConstUInt8    r1, 3
-// CHECK-NEXT:    StoreNPToEnvironment r2, 2, r1
+// CHECK-NEXT:    StoreNPToEnvironment r4, 2, r1
 // CHECK-NEXT:L10:
 // CHECK-NEXT:    NewObjectWithBuffer r1, 1, 0
 // CHECK-NEXT:    PutOwnBySlotIdx   r1, r5, 0
 // CHECK-NEXT:    Ret               r1
 // CHECK-NEXT:L3:
 // CHECK-NEXT:    LoadConstUInt8    r1, 3
-// CHECK-NEXT:    StoreNPToEnvironment r2, 2, r1
-// CHECK-NEXT:    Throw             r3
+// CHECK-NEXT:    StoreNPToEnvironment r4, 2, r1
+// CHECK-NEXT:    Throw             r2
 // CHECK-NEXT:L5:
 // CHECK-NEXT:    Catch             r1
-// CHECK-NEXT:    StoreToEnvironment r2, 5, r1
-// CHECK-NEXT:    LoadFromEnvironment r0, r2, 6
+// CHECK-NEXT:    StoreToEnvironment r4, 5, r1
+// CHECK-NEXT:    LoadFromEnvironment r0, r4, 6
 // CHECK-NEXT:    LoadConstUInt8    r1, 3
-// CHECK-NEXT:    StoreNPToEnvironment r2, 2, r1
-// CHECK-NEXT:    LoadFromEnvironment r1, r2, 5
+// CHECK-NEXT:    StoreNPToEnvironment r4, 2, r1
+// CHECK-NEXT:    LoadFromEnvironment r1, r4, 5
 // CHECK-NEXT:    Throw             r1
 // CHECK-NEXT:L2:
 // CHECK-NEXT:    LoadConstUInt8    r1, 1
-// CHECK-NEXT:    StrictEq          r1, r4, r1
+// CHECK-NEXT:    StrictEq          r1, r3, r1
 // CHECK-NEXT:    JmpTrue           L6, r1
 // CHECK-NEXT:    LoadConstUInt8    r1, 2
-// CHECK-NEXT:    StrictEq          r1, r4, r1
+// CHECK-NEXT:    StrictEq          r1, r3, r1
 // CHECK-NEXT:    JmpTrue           L7, r1
 // CHECK-NEXT:    NewObjectWithBuffer r1, 1, 2
 // CHECK-NEXT:    Ret               r1
 // CHECK-NEXT:L7:
 // CHECK-NEXT:    NewObjectWithBuffer r1, 1, 0
-// CHECK-NEXT:    PutOwnBySlotIdx   r1, r3, 0
+// CHECK-NEXT:    PutOwnBySlotIdx   r1, r2, 0
 // CHECK-NEXT:    Ret               r1
 // CHECK-NEXT:L6:
-// CHECK-NEXT:    Throw             r3
+// CHECK-NEXT:    Throw             r2
 // CHECK-NEXT:L1:
-// CHECK-NEXT:    LoadConstUInt8    r1, 3
-// CHECK-NEXT:    StoreNPToEnvironment r2, 2, r1
 // CHECK-NEXT:    LoadConstString   r1, "Generator functio"...
 // CHECK-NEXT:    Mov               r8, r1
 // CHECK-NEXT:    CallBuiltin       r0, "HermesBuiltin.throwTypeError", 2
@@ -242,122 +240,120 @@ var simpleAsyncFE = async function () {
 
 // CHECK:Function<?anon_0_simpleAwait>(1 params, 21 registers, 0 numbers, 0 non-pointers):
 // CHECK-NEXT:Offset in debug table: source 0x004b
-// CHECK-NEXT:    LoadParam         r3, 2
-// CHECK-NEXT:    LoadParam         r4, 1
-// CHECK-NEXT:    GetParentEnvironment r2, 0
-// CHECK-NEXT:    LoadFromEnvironment r1, r2, 8
+// CHECK-NEXT:    LoadParam         r2, 2
+// CHECK-NEXT:    LoadParam         r3, 1
+// CHECK-NEXT:    GetParentEnvironment r4, 0
+// CHECK-NEXT:    LoadFromEnvironment r1, r4, 8
 // CHECK-NEXT:    LoadConstUInt8    r6, 2
 // CHECK-NEXT:    StrictEq          r1, r1, r6
 // CHECK-NEXT:    JmpTrueLong       L1, r1
-// CHECK-NEXT:    LoadFromEnvironment r1, r2, 8
+// CHECK-NEXT:    LoadFromEnvironment r1, r4, 8
 // CHECK-NEXT:    LoadConstUInt8    r6, 3
 // CHECK-NEXT:    StrictEq          r1, r1, r6
 // CHECK-NEXT:    JmpTrueLong       L2, r1
 // CHECK-NEXT:L11:
 // CHECK-NEXT:    LoadConstUInt8    r1, 2
-// CHECK-NEXT:    StoreNPToEnvironment r2, 8, r1
-// CHECK-NEXT:    LoadFromEnvironment r11, r2, 5
+// CHECK-NEXT:    StoreNPToEnvironment r4, 8, r1
+// CHECK-NEXT:    LoadFromEnvironment r11, r4, 5
 // CHECK-NEXT:    LoadConstZero     r1
 // CHECK-NEXT:    StrictEq          r1, r1, r11
 // CHECK-NEXT:    JmpTrue           L3, r1
-// CHECK-NEXT:    LoadFromEnvironment r1, r2, 2
+// CHECK-NEXT:    LoadFromEnvironment r1, r4, 2
 // CHECK-NEXT:    Mov               r10, r1
 // CHECK-NEXT:    LoadConstUInt8    r1, 1
-// CHECK-NEXT:    StrictEq          r1, r4, r1
+// CHECK-NEXT:    StrictEq          r1, r3, r1
 // CHECK-NEXT:    JmpTrue           L4, r1
-// CHECK-NEXT:    StoreToEnvironment r2, 4, r3
-// CHECK-NEXT:    LoadFromEnvironment r8, r2, 4
+// CHECK-NEXT:    StoreToEnvironment r4, 4, r2
+// CHECK-NEXT:    LoadFromEnvironment r8, r4, 4
 // CHECK-NEXT:    LoadConstUInt8    r1, 2
-// CHECK-NEXT:    StrictEq          r1, r4, r1
+// CHECK-NEXT:    StrictEq          r1, r3, r1
 // CHECK-NEXT:    Mov               r10, r1
 // CHECK-NEXT:    Mov               r1, r10
-// CHECK-NEXT:    StoreNPToEnvironment r2, 2, r1
-// CHECK-NEXT:    LoadFromEnvironment r1, r2, 2
+// CHECK-NEXT:    StoreNPToEnvironment r4, 2, r1
+// CHECK-NEXT:    LoadFromEnvironment r1, r4, 2
 // CHECK-NEXT:    JmpTrue           L5, r1
-// CHECK-NEXT:    LoadFromEnvironment r1, r2, 3
+// CHECK-NEXT:    LoadFromEnvironment r1, r4, 3
 // CHECK-NEXT:    StoreToEnvironment r1, 0, r8
 // CHECK-NEXT:    LoadFromEnvironment r9, r1, 0
 // CHECK-NEXT:    LoadConstUInt8    r1, 3
-// CHECK-NEXT:    StoreNPToEnvironment r2, 8, r1
+// CHECK-NEXT:    StoreNPToEnvironment r4, 8, r1
 // CHECK-NEXT:L12:
 // CHECK-NEXT:    NewObjectWithBuffer r1, 1, 0
 // CHECK-NEXT:    PutOwnBySlotIdx   r1, r9, 0
 // CHECK-NEXT:    Ret               r1
 // CHECK-NEXT:L5:
 // CHECK-NEXT:    LoadConstUInt8    r1, 3
-// CHECK-NEXT:    StoreNPToEnvironment r2, 8, r1
+// CHECK-NEXT:    StoreNPToEnvironment r4, 8, r1
 // CHECK-NEXT:L13:
 // CHECK-NEXT:    NewObjectWithBuffer r1, 1, 0
 // CHECK-NEXT:    PutOwnBySlotIdx   r1, r8, 0
 // CHECK-NEXT:    Ret               r1
 // CHECK-NEXT:L4:
 // CHECK-NEXT:    LoadConstUInt8    r1, 3
-// CHECK-NEXT:    StoreNPToEnvironment r2, 8, r1
-// CHECK-NEXT:    Throw             r3
+// CHECK-NEXT:    StoreNPToEnvironment r4, 8, r1
+// CHECK-NEXT:    Throw             r2
 // CHECK-NEXT:L3:
-// CHECK-NEXT:    LoadFromEnvironment r1, r2, 1
+// CHECK-NEXT:    LoadFromEnvironment r1, r4, 1
 // CHECK-NEXT:    Mov               r7, r1
 // CHECK-NEXT:    LoadConstUInt8    r1, 1
-// CHECK-NEXT:    StrictEq          r1, r4, r1
+// CHECK-NEXT:    StrictEq          r1, r3, r1
 // CHECK-NEXT:    JmpTrue           L6, r1
-// CHECK-NEXT:    StoreToEnvironment r2, 4, r3
-// CHECK-NEXT:    LoadFromEnvironment r5, r2, 4
+// CHECK-NEXT:    StoreToEnvironment r4, 4, r2
+// CHECK-NEXT:    LoadFromEnvironment r5, r4, 4
 // CHECK-NEXT:    LoadConstUInt8    r1, 2
-// CHECK-NEXT:    StrictEq          r1, r4, r1
+// CHECK-NEXT:    StrictEq          r1, r3, r1
 // CHECK-NEXT:    Mov               r7, r1
 // CHECK-NEXT:    Mov               r1, r7
-// CHECK-NEXT:    StoreNPToEnvironment r2, 1, r1
-// CHECK-NEXT:    LoadFromEnvironment r1, r2, 1
+// CHECK-NEXT:    StoreNPToEnvironment r4, 1, r1
+// CHECK-NEXT:    LoadFromEnvironment r1, r4, 1
 // CHECK-NEXT:    JmpTrue           L7, r1
-// CHECK-NEXT:    GetEnvironment    r1, r2, 1
+// CHECK-NEXT:    GetEnvironment    r1, r4, 1
 // CHECK-NEXT:    CreateEnvironment r1, r1, 1
-// CHECK-NEXT:    StoreToEnvironment r2, 3, r1
+// CHECK-NEXT:    StoreToEnvironment r4, 3, r1
 // CHECK-NEXT:    LoadConstUndefined r6
 // CHECK-NEXT:    StoreNPToEnvironment r1, 0, r6
 // CHECK-NEXT:    LoadConstUInt8    r1, 1
-// CHECK-NEXT:    StoreNPToEnvironment r2, 5, r1
+// CHECK-NEXT:    StoreNPToEnvironment r4, 5, r1
 // CHECK-NEXT:    LoadConstUInt8    r1, 1
-// CHECK-NEXT:    StoreNPToEnvironment r2, 8, r1
+// CHECK-NEXT:    StoreNPToEnvironment r4, 8, r1
 // CHECK-NEXT:L14:
 // CHECK-NEXT:    NewObjectWithBuffer r1, 1, 10
 // CHECK-NEXT:    Ret               r1
 // CHECK-NEXT:L7:
 // CHECK-NEXT:    LoadConstUInt8    r1, 3
-// CHECK-NEXT:    StoreNPToEnvironment r2, 8, r1
+// CHECK-NEXT:    StoreNPToEnvironment r4, 8, r1
 // CHECK-NEXT:L15:
 // CHECK-NEXT:    NewObjectWithBuffer r1, 1, 0
 // CHECK-NEXT:    PutOwnBySlotIdx   r1, r5, 0
 // CHECK-NEXT:    Ret               r1
 // CHECK-NEXT:L6:
 // CHECK-NEXT:    LoadConstUInt8    r1, 3
-// CHECK-NEXT:    StoreNPToEnvironment r2, 8, r1
-// CHECK-NEXT:    Throw             r3
+// CHECK-NEXT:    StoreNPToEnvironment r4, 8, r1
+// CHECK-NEXT:    Throw             r2
 // CHECK-NEXT:L8:
 // CHECK-NEXT:    Catch             r1
-// CHECK-NEXT:    StoreToEnvironment r2, 6, r1
-// CHECK-NEXT:    LoadFromEnvironment r0, r2, 7
+// CHECK-NEXT:    StoreToEnvironment r4, 6, r1
+// CHECK-NEXT:    LoadFromEnvironment r0, r4, 7
 // CHECK-NEXT:    LoadConstUInt8    r1, 3
-// CHECK-NEXT:    StoreNPToEnvironment r2, 8, r1
-// CHECK-NEXT:    LoadFromEnvironment r1, r2, 6
+// CHECK-NEXT:    StoreNPToEnvironment r4, 8, r1
+// CHECK-NEXT:    LoadFromEnvironment r1, r4, 6
 // CHECK-NEXT:    Throw             r1
 // CHECK-NEXT:L2:
 // CHECK-NEXT:    LoadConstUInt8    r1, 1
-// CHECK-NEXT:    StrictEq          r1, r4, r1
+// CHECK-NEXT:    StrictEq          r1, r3, r1
 // CHECK-NEXT:    JmpTrue           L9, r1
 // CHECK-NEXT:    LoadConstUInt8    r1, 2
-// CHECK-NEXT:    StrictEq          r1, r4, r1
+// CHECK-NEXT:    StrictEq          r1, r3, r1
 // CHECK-NEXT:    JmpTrue           L10, r1
 // CHECK-NEXT:    NewObjectWithBuffer r1, 1, 2
 // CHECK-NEXT:    Ret               r1
 // CHECK-NEXT:L10:
 // CHECK-NEXT:    NewObjectWithBuffer r1, 1, 0
-// CHECK-NEXT:    PutOwnBySlotIdx   r1, r3, 0
+// CHECK-NEXT:    PutOwnBySlotIdx   r1, r2, 0
 // CHECK-NEXT:    Ret               r1
 // CHECK-NEXT:L9:
-// CHECK-NEXT:    Throw             r3
+// CHECK-NEXT:    Throw             r2
 // CHECK-NEXT:L1:
-// CHECK-NEXT:    LoadConstUInt8    r1, 3
-// CHECK-NEXT:    StoreNPToEnvironment r2, 8, r1
 // CHECK-NEXT:    LoadConstString   r1, "Generator functio"...
 // CHECK-NEXT:    Mov               r12, r1
 // CHECK-NEXT:    CallBuiltin       r0, "HermesBuiltin.throwTypeError", 2
@@ -372,122 +368,120 @@ var simpleAsyncFE = async function () {
 
 // CHECK:Function<?anon_0_simpleAsyncFE>(1 params, 21 registers, 0 numbers, 0 non-pointers):
 // CHECK-NEXT:Offset in debug table: source 0x0070
-// CHECK-NEXT:    LoadParam         r3, 2
-// CHECK-NEXT:    LoadParam         r4, 1
-// CHECK-NEXT:    GetParentEnvironment r2, 0
-// CHECK-NEXT:    LoadFromEnvironment r1, r2, 8
+// CHECK-NEXT:    LoadParam         r2, 2
+// CHECK-NEXT:    LoadParam         r3, 1
+// CHECK-NEXT:    GetParentEnvironment r4, 0
+// CHECK-NEXT:    LoadFromEnvironment r1, r4, 8
 // CHECK-NEXT:    LoadConstUInt8    r6, 2
 // CHECK-NEXT:    StrictEq          r1, r1, r6
 // CHECK-NEXT:    JmpTrueLong       L1, r1
-// CHECK-NEXT:    LoadFromEnvironment r1, r2, 8
+// CHECK-NEXT:    LoadFromEnvironment r1, r4, 8
 // CHECK-NEXT:    LoadConstUInt8    r6, 3
 // CHECK-NEXT:    StrictEq          r1, r1, r6
 // CHECK-NEXT:    JmpTrueLong       L2, r1
 // CHECK-NEXT:L11:
 // CHECK-NEXT:    LoadConstUInt8    r1, 2
-// CHECK-NEXT:    StoreNPToEnvironment r2, 8, r1
-// CHECK-NEXT:    LoadFromEnvironment r11, r2, 5
+// CHECK-NEXT:    StoreNPToEnvironment r4, 8, r1
+// CHECK-NEXT:    LoadFromEnvironment r11, r4, 5
 // CHECK-NEXT:    LoadConstZero     r1
 // CHECK-NEXT:    StrictEq          r1, r1, r11
 // CHECK-NEXT:    JmpTrue           L3, r1
-// CHECK-NEXT:    LoadFromEnvironment r1, r2, 2
+// CHECK-NEXT:    LoadFromEnvironment r1, r4, 2
 // CHECK-NEXT:    Mov               r10, r1
 // CHECK-NEXT:    LoadConstUInt8    r1, 1
-// CHECK-NEXT:    StrictEq          r1, r4, r1
+// CHECK-NEXT:    StrictEq          r1, r3, r1
 // CHECK-NEXT:    JmpTrue           L4, r1
-// CHECK-NEXT:    StoreToEnvironment r2, 4, r3
-// CHECK-NEXT:    LoadFromEnvironment r8, r2, 4
+// CHECK-NEXT:    StoreToEnvironment r4, 4, r2
+// CHECK-NEXT:    LoadFromEnvironment r8, r4, 4
 // CHECK-NEXT:    LoadConstUInt8    r1, 2
-// CHECK-NEXT:    StrictEq          r1, r4, r1
+// CHECK-NEXT:    StrictEq          r1, r3, r1
 // CHECK-NEXT:    Mov               r10, r1
 // CHECK-NEXT:    Mov               r1, r10
-// CHECK-NEXT:    StoreNPToEnvironment r2, 2, r1
-// CHECK-NEXT:    LoadFromEnvironment r1, r2, 2
+// CHECK-NEXT:    StoreNPToEnvironment r4, 2, r1
+// CHECK-NEXT:    LoadFromEnvironment r1, r4, 2
 // CHECK-NEXT:    JmpTrue           L5, r1
-// CHECK-NEXT:    LoadFromEnvironment r1, r2, 3
+// CHECK-NEXT:    LoadFromEnvironment r1, r4, 3
 // CHECK-NEXT:    StoreToEnvironment r1, 0, r8
 // CHECK-NEXT:    LoadFromEnvironment r9, r1, 0
 // CHECK-NEXT:    LoadConstUInt8    r1, 3
-// CHECK-NEXT:    StoreNPToEnvironment r2, 8, r1
+// CHECK-NEXT:    StoreNPToEnvironment r4, 8, r1
 // CHECK-NEXT:L12:
 // CHECK-NEXT:    NewObjectWithBuffer r1, 1, 0
 // CHECK-NEXT:    PutOwnBySlotIdx   r1, r9, 0
 // CHECK-NEXT:    Ret               r1
 // CHECK-NEXT:L5:
 // CHECK-NEXT:    LoadConstUInt8    r1, 3
-// CHECK-NEXT:    StoreNPToEnvironment r2, 8, r1
+// CHECK-NEXT:    StoreNPToEnvironment r4, 8, r1
 // CHECK-NEXT:L13:
 // CHECK-NEXT:    NewObjectWithBuffer r1, 1, 0
 // CHECK-NEXT:    PutOwnBySlotIdx   r1, r8, 0
 // CHECK-NEXT:    Ret               r1
 // CHECK-NEXT:L4:
 // CHECK-NEXT:    LoadConstUInt8    r1, 3
-// CHECK-NEXT:    StoreNPToEnvironment r2, 8, r1
-// CHECK-NEXT:    Throw             r3
+// CHECK-NEXT:    StoreNPToEnvironment r4, 8, r1
+// CHECK-NEXT:    Throw             r2
 // CHECK-NEXT:L3:
-// CHECK-NEXT:    LoadFromEnvironment r1, r2, 1
+// CHECK-NEXT:    LoadFromEnvironment r1, r4, 1
 // CHECK-NEXT:    Mov               r7, r1
 // CHECK-NEXT:    LoadConstUInt8    r1, 1
-// CHECK-NEXT:    StrictEq          r1, r4, r1
+// CHECK-NEXT:    StrictEq          r1, r3, r1
 // CHECK-NEXT:    JmpTrue           L6, r1
-// CHECK-NEXT:    StoreToEnvironment r2, 4, r3
-// CHECK-NEXT:    LoadFromEnvironment r5, r2, 4
+// CHECK-NEXT:    StoreToEnvironment r4, 4, r2
+// CHECK-NEXT:    LoadFromEnvironment r5, r4, 4
 // CHECK-NEXT:    LoadConstUInt8    r1, 2
-// CHECK-NEXT:    StrictEq          r1, r4, r1
+// CHECK-NEXT:    StrictEq          r1, r3, r1
 // CHECK-NEXT:    Mov               r7, r1
 // CHECK-NEXT:    Mov               r1, r7
-// CHECK-NEXT:    StoreNPToEnvironment r2, 1, r1
-// CHECK-NEXT:    LoadFromEnvironment r1, r2, 1
+// CHECK-NEXT:    StoreNPToEnvironment r4, 1, r1
+// CHECK-NEXT:    LoadFromEnvironment r1, r4, 1
 // CHECK-NEXT:    JmpTrue           L7, r1
-// CHECK-NEXT:    GetEnvironment    r1, r2, 1
+// CHECK-NEXT:    GetEnvironment    r1, r4, 1
 // CHECK-NEXT:    CreateEnvironment r1, r1, 1
-// CHECK-NEXT:    StoreToEnvironment r2, 3, r1
+// CHECK-NEXT:    StoreToEnvironment r4, 3, r1
 // CHECK-NEXT:    LoadConstUndefined r6
 // CHECK-NEXT:    StoreNPToEnvironment r1, 0, r6
 // CHECK-NEXT:    LoadConstUInt8    r1, 1
-// CHECK-NEXT:    StoreNPToEnvironment r2, 5, r1
+// CHECK-NEXT:    StoreNPToEnvironment r4, 5, r1
 // CHECK-NEXT:    LoadConstUInt8    r1, 1
-// CHECK-NEXT:    StoreNPToEnvironment r2, 8, r1
+// CHECK-NEXT:    StoreNPToEnvironment r4, 8, r1
 // CHECK-NEXT:L14:
 // CHECK-NEXT:    NewObjectWithBuffer r1, 1, 10
 // CHECK-NEXT:    Ret               r1
 // CHECK-NEXT:L7:
 // CHECK-NEXT:    LoadConstUInt8    r1, 3
-// CHECK-NEXT:    StoreNPToEnvironment r2, 8, r1
+// CHECK-NEXT:    StoreNPToEnvironment r4, 8, r1
 // CHECK-NEXT:L15:
 // CHECK-NEXT:    NewObjectWithBuffer r1, 1, 0
 // CHECK-NEXT:    PutOwnBySlotIdx   r1, r5, 0
 // CHECK-NEXT:    Ret               r1
 // CHECK-NEXT:L6:
 // CHECK-NEXT:    LoadConstUInt8    r1, 3
-// CHECK-NEXT:    StoreNPToEnvironment r2, 8, r1
-// CHECK-NEXT:    Throw             r3
+// CHECK-NEXT:    StoreNPToEnvironment r4, 8, r1
+// CHECK-NEXT:    Throw             r2
 // CHECK-NEXT:L8:
 // CHECK-NEXT:    Catch             r1
-// CHECK-NEXT:    StoreToEnvironment r2, 6, r1
-// CHECK-NEXT:    LoadFromEnvironment r0, r2, 7
+// CHECK-NEXT:    StoreToEnvironment r4, 6, r1
+// CHECK-NEXT:    LoadFromEnvironment r0, r4, 7
 // CHECK-NEXT:    LoadConstUInt8    r1, 3
-// CHECK-NEXT:    StoreNPToEnvironment r2, 8, r1
-// CHECK-NEXT:    LoadFromEnvironment r1, r2, 6
+// CHECK-NEXT:    StoreNPToEnvironment r4, 8, r1
+// CHECK-NEXT:    LoadFromEnvironment r1, r4, 6
 // CHECK-NEXT:    Throw             r1
 // CHECK-NEXT:L2:
 // CHECK-NEXT:    LoadConstUInt8    r1, 1
-// CHECK-NEXT:    StrictEq          r1, r4, r1
+// CHECK-NEXT:    StrictEq          r1, r3, r1
 // CHECK-NEXT:    JmpTrue           L9, r1
 // CHECK-NEXT:    LoadConstUInt8    r1, 2
-// CHECK-NEXT:    StrictEq          r1, r4, r1
+// CHECK-NEXT:    StrictEq          r1, r3, r1
 // CHECK-NEXT:    JmpTrue           L10, r1
 // CHECK-NEXT:    NewObjectWithBuffer r1, 1, 2
 // CHECK-NEXT:    Ret               r1
 // CHECK-NEXT:L10:
 // CHECK-NEXT:    NewObjectWithBuffer r1, 1, 0
-// CHECK-NEXT:    PutOwnBySlotIdx   r1, r3, 0
+// CHECK-NEXT:    PutOwnBySlotIdx   r1, r2, 0
 // CHECK-NEXT:    Ret               r1
 // CHECK-NEXT:L9:
-// CHECK-NEXT:    Throw             r3
+// CHECK-NEXT:    Throw             r2
 // CHECK-NEXT:L1:
-// CHECK-NEXT:    LoadConstUInt8    r1, 3
-// CHECK-NEXT:    StoreNPToEnvironment r2, 8, r1
 // CHECK-NEXT:    LoadConstString   r1, "Generator functio"...
 // CHECK-NEXT:    Mov               r12, r1
 // CHECK-NEXT:    CallBuiltin       r0, "HermesBuiltin.throwTypeError", 2
@@ -526,8 +520,8 @@ var simpleAsyncFE = async function () {
 // CHECK-NEXT:    bc 157: line 10 col 1
 // CHECK-NEXT:    bc 178: line 10 col 1
 // CHECK-NEXT:    bc 220: line 10 col 1
-// CHECK-NEXT:    bc 236: line 10 col 1
-// CHECK-NEXT:    bc 240: line 10 col 1
+// CHECK-NEXT:    bc 229: line 10 col 1
+// CHECK-NEXT:    bc 233: line 10 col 1
 // CHECK-NEXT:  0x004b  function idx 5, starts at line 14 col 1
 // CHECK-NEXT:    bc 43: line 14 col 1
 // CHECK-NEXT:    bc 131: line 16 col 3
@@ -537,8 +531,8 @@ var simpleAsyncFE = async function () {
 // CHECK-NEXT:    bc 291: line 14 col 1
 // CHECK-NEXT:    bc 312: line 14 col 1
 // CHECK-NEXT:    bc 354: line 14 col 1
-// CHECK-NEXT:    bc 370: line 14 col 1
-// CHECK-NEXT:    bc 374: line 14 col 1
+// CHECK-NEXT:    bc 363: line 14 col 1
+// CHECK-NEXT:    bc 367: line 14 col 1
 // CHECK-NEXT:  0x0070  function idx 6, starts at line 19 col 21
 // CHECK-NEXT:    bc 43: line 19 col 21
 // CHECK-NEXT:    bc 131: line 21 col 3
@@ -548,6 +542,6 @@ var simpleAsyncFE = async function () {
 // CHECK-NEXT:    bc 291: line 19 col 21
 // CHECK-NEXT:    bc 312: line 19 col 21
 // CHECK-NEXT:    bc 354: line 19 col 21
-// CHECK-NEXT:    bc 370: line 19 col 21
-// CHECK-NEXT:    bc 374: line 19 col 21
+// CHECK-NEXT:    bc 363: line 19 col 21
+// CHECK-NEXT:    bc 367: line 19 col 21
 // CHECK-NEXT:  0x0095  end of debug source table

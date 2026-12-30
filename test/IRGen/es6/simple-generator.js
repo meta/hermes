@@ -87,42 +87,40 @@ function* simple() {
 // CHECK-NEXT:  %38 = LoadFrameInst (:uint31) %3: environment, [%VS0.idx]: uint31
 // CHECK-NEXT:        SwitchInst %38: uint31, %BB4, 0: uint31, %BB1
 // CHECK-NEXT:%BB13:
-// CHECK-NEXT:        StoreStackInst 3: uint31, %2: uint31
-// CHECK-NEXT:        StoreFrameInst %3: environment, 3: uint31, [%VS0.generator_state]: uint31
 // CHECK-NEXT:        ThrowTypeErrorInst "Generator functions may not be called on executing generators": string
 // CHECK-NEXT:%BB14:
-// CHECK-NEXT:  %43 = LoadStackInst (:uint31) %2: uint31
-// CHECK-NEXT:  %44 = FEqualInst (:boolean) %43: uint31, 3: uint31
-// CHECK-NEXT:        CondBranchInst %44: boolean, %BB15, %BB11
+// CHECK-NEXT:  %41 = LoadStackInst (:uint31) %2: uint31
+// CHECK-NEXT:  %42 = FEqualInst (:boolean) %41: uint31, 3: uint31
+// CHECK-NEXT:        CondBranchInst %42: boolean, %BB15, %BB11
 // CHECK-NEXT:%BB15:
-// CHECK-NEXT:  %46 = FEqualInst (:boolean) %1: uint32, 1: uint31
-// CHECK-NEXT:        CondBranchInst %46: boolean, %BB16, %BB17
+// CHECK-NEXT:  %44 = FEqualInst (:boolean) %1: uint32, 1: uint31
+// CHECK-NEXT:        CondBranchInst %44: boolean, %BB16, %BB17
 // CHECK-NEXT:%BB16:
 // CHECK-NEXT:        ThrowInst %0: any
 // CHECK-NEXT:%BB17:
-// CHECK-NEXT:  %49 = FEqualInst (:boolean) %1: uint32, 2: uint31
-// CHECK-NEXT:        CondBranchInst %49: boolean, %BB18, %BB19
+// CHECK-NEXT:  %47 = FEqualInst (:boolean) %1: uint32, 2: uint31
+// CHECK-NEXT:        CondBranchInst %47: boolean, %BB18, %BB19
 // CHECK-NEXT:%BB18:
-// CHECK-NEXT:  %51 = AllocObjectLiteralInst (:object) empty: any, "value": string, %0: any, "done": string, true: boolean
-// CHECK-NEXT:        ReturnInst %51: object
+// CHECK-NEXT:  %49 = AllocObjectLiteralInst (:object) empty: any, "value": string, %0: any, "done": string, true: boolean
+// CHECK-NEXT:        ReturnInst %49: object
 // CHECK-NEXT:%BB19:
-// CHECK-NEXT:  %53 = AllocObjectLiteralInst (:object) empty: any, "value": string, undefined: undefined, "done": string, true: boolean
-// CHECK-NEXT:        ReturnInst %53: object
+// CHECK-NEXT:  %51 = AllocObjectLiteralInst (:object) empty: any, "value": string, undefined: undefined, "done": string, true: boolean
+// CHECK-NEXT:        ReturnInst %51: object
 // CHECK-NEXT:%BB20:
-// CHECK-NEXT:  %55 = CatchInst (:any)
+// CHECK-NEXT:  %53 = CatchInst (:any)
 // CHECK-NEXT:        StoreStackInst 3: uint31, %2: uint31
 // CHECK-NEXT:        StoreFrameInst %3: environment, 3: uint31, [%VS0.generator_state]: uint31
-// CHECK-NEXT:        ThrowInst %55: any
+// CHECK-NEXT:        ThrowInst %53: any
 // CHECK-NEXT:%BB21:
-// CHECK-NEXT:  %59 = AllocObjectLiteralInst (:object) empty: any, "value": string, 42: uint31, "done": string, false: boolean
-// CHECK-NEXT:        ReturnInst %59: object
+// CHECK-NEXT:  %57 = AllocObjectLiteralInst (:object) empty: any, "value": string, 42: uint31, "done": string, false: boolean
+// CHECK-NEXT:        ReturnInst %57: object
 // CHECK-NEXT:%BB22:
-// CHECK-NEXT:  %61 = AllocObjectLiteralInst (:object) empty: any, "value": string, %0: any, "done": string, true: boolean
-// CHECK-NEXT:        ReturnInst %61: object
+// CHECK-NEXT:  %59 = AllocObjectLiteralInst (:object) empty: any, "value": string, %0: any, "done": string, true: boolean
+// CHECK-NEXT:        ReturnInst %59: object
 // CHECK-NEXT:%BB23:
-// CHECK-NEXT:  %63 = AllocObjectLiteralInst (:object) empty: any, "value": string, undefined: undefined, "done": string, true: boolean
-// CHECK-NEXT:        ReturnInst %63: object
+// CHECK-NEXT:  %61 = AllocObjectLiteralInst (:object) empty: any, "value": string, undefined: undefined, "done": string, true: boolean
+// CHECK-NEXT:        ReturnInst %61: object
 // CHECK-NEXT:%BB24:
-// CHECK-NEXT:  %65 = AllocObjectLiteralInst (:object) empty: any, "value": string, %0: any, "done": string, true: boolean
-// CHECK-NEXT:        ReturnInst %65: object
+// CHECK-NEXT:  %63 = AllocObjectLiteralInst (:object) empty: any, "value": string, %0: any, "done": string, true: boolean
+// CHECK-NEXT:        ReturnInst %63: object
 // CHECK-NEXT:function_end

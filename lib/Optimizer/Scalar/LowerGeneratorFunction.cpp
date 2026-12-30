@@ -670,11 +670,8 @@ void LowerToStateMachine::lowerToSwitch(
     evalDataInst->moveBefore(&newBeginBB->front());
   }
 
+  // The call that is running continues afterwards, so leave the state alone.
   builder_.setInsertionBlock(throwBecauseExecutingBB);
-  builder_.createStoreFrameInst(
-      getParentOuterScope_,
-      builder_.getLiteralNumber((uint8_t)State::Completed),
-      genState);
   builder_.createThrowTypeErrorInst(builder_.getLiteralString(
       "Generator functions may not be called on executing generators"));
 

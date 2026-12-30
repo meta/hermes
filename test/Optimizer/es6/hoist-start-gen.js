@@ -101,51 +101,49 @@ function *foo() {
 // CHECK-NEXT:  %46 = LoadFrameInst (:uint31) %4: environment, [%VS0.idx]: uint31
 // CHECK-NEXT:        SwitchInst %46: uint31, %BB5, 0: uint31, %BB1, 1: uint31, %BB4
 // CHECK-NEXT:%BB14:
-// CHECK-NEXT:        StoreStackInst 3: uint31, %2: uint31
-// CHECK-NEXT:        StoreFrameInst %4: environment, 3: uint31, [%VS0.generator_state]: uint31
 // CHECK-NEXT:        ThrowTypeErrorInst "Generator functions may not be called on executing generators": string
 // CHECK-NEXT:%BB15:
-// CHECK-NEXT:  %51 = LoadStackInst (:uint31) %2: uint31
-// CHECK-NEXT:  %52 = FEqualInst (:boolean) %51: uint31, 3: uint31
-// CHECK-NEXT:        CondBranchInst %52: boolean, %BB16, %BB12
+// CHECK-NEXT:  %49 = LoadStackInst (:uint31) %2: uint31
+// CHECK-NEXT:  %50 = FEqualInst (:boolean) %49: uint31, 3: uint31
+// CHECK-NEXT:        CondBranchInst %50: boolean, %BB16, %BB12
 // CHECK-NEXT:%BB16:
-// CHECK-NEXT:  %54 = FEqualInst (:boolean) %1: uint32, 1: uint31
-// CHECK-NEXT:        CondBranchInst %54: boolean, %BB17, %BB18
+// CHECK-NEXT:  %52 = FEqualInst (:boolean) %1: uint32, 1: uint31
+// CHECK-NEXT:        CondBranchInst %52: boolean, %BB17, %BB18
 // CHECK-NEXT:%BB17:
 // CHECK-NEXT:        ThrowInst %0: any
 // CHECK-NEXT:%BB18:
-// CHECK-NEXT:  %57 = FEqualInst (:boolean) %1: uint32, 2: uint31
-// CHECK-NEXT:        CondBranchInst %57: boolean, %BB19, %BB20
+// CHECK-NEXT:  %55 = FEqualInst (:boolean) %1: uint32, 2: uint31
+// CHECK-NEXT:        CondBranchInst %55: boolean, %BB19, %BB20
 // CHECK-NEXT:%BB19:
-// CHECK-NEXT:  %59 = AllocObjectLiteralInst (:object) empty: any, "value": string, %0: any, "done": string, true: boolean
-// CHECK-NEXT:        ReturnInst %59: object
+// CHECK-NEXT:  %57 = AllocObjectLiteralInst (:object) empty: any, "value": string, %0: any, "done": string, true: boolean
+// CHECK-NEXT:        ReturnInst %57: object
 // CHECK-NEXT:%BB20:
-// CHECK-NEXT:  %61 = AllocObjectLiteralInst (:object) empty: any, "value": string, undefined: undefined, "done": string, true: boolean
-// CHECK-NEXT:        ReturnInst %61: object
+// CHECK-NEXT:  %59 = AllocObjectLiteralInst (:object) empty: any, "value": string, undefined: undefined, "done": string, true: boolean
+// CHECK-NEXT:        ReturnInst %59: object
 // CHECK-NEXT:%BB21:
 // CHECK-NEXT:        StoreStackInst 3: uint31, %2: uint31
 // CHECK-NEXT:        StoreFrameInst %4: environment, 3: uint31, [%VS0.generator_state]: uint31
-// CHECK-NEXT:  %65 = LoadStackInst (:any) %3: any
-// CHECK-NEXT:        ThrowInst %65: any
+// CHECK-NEXT:  %63 = LoadStackInst (:any) %3: any
+// CHECK-NEXT:        ThrowInst %63: any
 // CHECK-NEXT:%BB22:
-// CHECK-NEXT:  %67 = CatchInst (:any)
-// CHECK-NEXT:        StoreStackInst %67: any, %3: any
-// CHECK-NEXT:        StoreFrameInst %4: environment, %67: any, [%VS0.catchVal]: any
-// CHECK-NEXT:  %70 = LoadFrameInst (:uint31) %4: environment, [%VS0.exception_handler_idx]: uint31
-// CHECK-NEXT:        SwitchInst %70: uint31, %BB23, 0: uint31, %BB21
+// CHECK-NEXT:  %65 = CatchInst (:any)
+// CHECK-NEXT:        StoreStackInst %65: any, %3: any
+// CHECK-NEXT:        StoreFrameInst %4: environment, %65: any, [%VS0.catchVal]: any
+// CHECK-NEXT:  %68 = LoadFrameInst (:uint31) %4: environment, [%VS0.exception_handler_idx]: uint31
+// CHECK-NEXT:        SwitchInst %68: uint31, %BB23, 0: uint31, %BB21
 // CHECK-NEXT:%BB23:
 // CHECK-NEXT:        StoreFrameInst %4: environment, 1: uint31, [%VS0.idx]: uint31
 // CHECK-NEXT:        BranchInst %BB12
 // CHECK-NEXT:%BB24:
-// CHECK-NEXT:  %74 = AllocObjectLiteralInst (:object) empty: any, "value": string, %0: any, "done": string, true: boolean
-// CHECK-NEXT:        ReturnInst %74: object
+// CHECK-NEXT:  %72 = AllocObjectLiteralInst (:object) empty: any, "value": string, %0: any, "done": string, true: boolean
+// CHECK-NEXT:        ReturnInst %72: object
 // CHECK-NEXT:%BB25:
-// CHECK-NEXT:  %76 = AllocObjectLiteralInst (:object) empty: any, "value": string, undefined: undefined, "done": string, true: boolean
-// CHECK-NEXT:        ReturnInst %76: object
+// CHECK-NEXT:  %74 = AllocObjectLiteralInst (:object) empty: any, "value": string, undefined: undefined, "done": string, true: boolean
+// CHECK-NEXT:        ReturnInst %74: object
 // CHECK-NEXT:%BB26:
-// CHECK-NEXT:  %78 = AllocObjectLiteralInst (:object) empty: any, "value": string, 0: uint31, "done": string, false: boolean
-// CHECK-NEXT:        ReturnInst %78: object
+// CHECK-NEXT:  %76 = AllocObjectLiteralInst (:object) empty: any, "value": string, 0: uint31, "done": string, false: boolean
+// CHECK-NEXT:        ReturnInst %76: object
 // CHECK-NEXT:%BB27:
-// CHECK-NEXT:  %80 = AllocObjectLiteralInst (:object) empty: any, "value": string, %0: any, "done": string, true: boolean
-// CHECK-NEXT:        ReturnInst %80: object
+// CHECK-NEXT:  %78 = AllocObjectLiteralInst (:object) empty: any, "value": string, %0: any, "done": string, true: boolean
+// CHECK-NEXT:        ReturnInst %78: object
 // CHECK-NEXT:function_end

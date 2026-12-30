@@ -211,8 +211,7 @@ entry:  [ScopedSyntheticGenCode — strictly non-throwing, zero user locations!]
   LoadFromEnv genScratchReg_, rootEnvReg_, $state
 
   // 1. Re-entrancy check: state === Executing (2) -> throw TypeError WITHOUT
-  //    mutating $state (intentional ES2023 §27.5.3.2 fix over
-  //    LowerGeneratorFunction.cpp:673-679).
+  //    mutating $state (ES2023 §27.5.3.2).
   JStrictEqual L_throwExecuting, genScratchReg_, 2
 
   // 2. Completed check: state === Completed (3)
