@@ -525,6 +525,10 @@ class FlowChecker : public ESTree::RecursionDepthTracker<FlowChecker> {
   void visit(ESTree::FunctionExpressionNode *node, Type *superType = nullptr);
   void visit(ESTree::ArrowFunctionExpressionNode *node);
 
+  /// Report components and hooks as unsupported, and don't descend.
+  void visit(ESTree::ComponentDeclarationNode *node);
+  void visit(ESTree::HookDeclarationNode *node);
+
   /// Typecheck an arrow function. Shared by the plain and the
   /// contextually-typed (ExprVisitor) entry points.
   /// \param constraint optional expected function type that drives inference of

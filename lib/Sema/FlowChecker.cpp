@@ -445,6 +445,14 @@ void FlowChecker::visit(ESTree::ArrowFunctionExpressionNode *node) {
   visitArrowFunction(node, /*constraint=*/nullptr);
 }
 
+void FlowChecker::visit(ESTree::ComponentDeclarationNode *node) {
+  sm_.error(node->getSourceRange(), "ft: component declarations unsupported");
+}
+
+void FlowChecker::visit(ESTree::HookDeclarationNode *node) {
+  sm_.error(node->getSourceRange(), "ft: hook declarations unsupported");
+}
+
 void FlowChecker::visitArrowFunction(
     ESTree::ArrowFunctionExpressionNode *node,
     TypedFunctionType *constraint) {

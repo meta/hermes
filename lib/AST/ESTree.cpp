@@ -51,6 +51,8 @@ Node *getTypeParameters(FunctionLikeNode *node) {
 #if HERMES_PARSE_FLOW
     case NodeKind::ComponentDeclaration:
       return cast<ComponentDeclarationNode>(node)->_typeParameters;
+    case NodeKind::HookDeclaration:
+      return cast<HookDeclarationNode>(node)->_typeParameters;
 #endif
   }
 }
@@ -92,6 +94,12 @@ Node *getIdentifier(FunctionLikeNode *node) {
       return nullptr;
     case NodeKind::FunctionDeclaration:
       return cast<FunctionDeclarationNode>(node)->_id;
+#if HERMES_PARSE_FLOW
+    case NodeKind::ComponentDeclaration:
+      return cast<ComponentDeclarationNode>(node)->_id;
+    case NodeKind::HookDeclaration:
+      return cast<HookDeclarationNode>(node)->_id;
+#endif
   }
 }
 

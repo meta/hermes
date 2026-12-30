@@ -534,10 +534,9 @@ void SemanticResolver::visit(
 void SemanticResolver::visit(
     ESTree::BlockStatementNode *node,
     ESTree::Node *parent) {
-  // Some nodes with attached BlockStatement have already dealt with the scope.
-  if (llvh::isa<FunctionDeclarationNode>(parent) ||
-      llvh::isa<FunctionExpressionNode>(parent) ||
-      llvh::isa<ArrowFunctionExpressionNode>(parent)) {
+  // The scope of a function body has already been created. A block directly in
+  // the program is not a function body.
+  if (llvh::isa<FunctionLikeNode>(parent) && !llvh::isa<ProgramNode>(parent)) {
     return visitESTreeChildren(*this, node);
   }
 
@@ -1744,6 +1743,11 @@ void SemanticResolver::visit(
       hookDecl->_body,
       hookDecl->_params,
       parent);
+}
+
+void SemanticResolver::visit(ComponentParameterNode *node) {
+  // The name is the key of a property, not a reference to a variable.
+  visitESTreeNode(*this, node->_local, node);
 }
 
 #endif

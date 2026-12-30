@@ -303,6 +303,7 @@ class SemanticResolver
       ESTree::ComponentDeclarationNode *componentDecl,
       ESTree::Node *parent);
   void visit(ESTree::HookDeclarationNode *hookDecl, ESTree::Node *parent);
+  void visit(ESTree::ComponentParameterNode *node);
 #endif
 #if HERMES_PARSE_TS
   void visit(ESTree::TSTypeAliasDeclarationNode *node);

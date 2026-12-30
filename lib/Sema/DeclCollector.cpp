@@ -62,37 +62,15 @@ std::unique_ptr<DeclCollector> DeclCollector::clone(
 }
 
 void DeclCollector::runImpl() {
-  if (auto *func = llvh::dyn_cast<FunctionDeclarationNode>(root_)) {
-    newScope();
-    // Visit the children of the body, since we don't want to associate a
-    // scope with it.
-    visitESTreeChildren(*this, llvh::cast<BlockStatementNode>(func->_body));
-    closeScope(root_);
-    return;
-  }
-  if (auto *func = llvh::dyn_cast<FunctionExpressionNode>(root_)) {
-    newScope();
-    // Visit the children of the body, since we don't want to associate a
-    // scope with it.
-    visitESTreeChildren(*this, llvh::cast<BlockStatementNode>(func->_body));
-    closeScope(root_);
-    return;
-  }
-
-  if (auto *func = llvh::dyn_cast<ArrowFunctionExpressionNode>(root_)) {
-    newScope();
-    // If there is a BlockStatement, don't visit it, just visit its children.
-    if (auto *block = llvh::dyn_cast<BlockStatementNode>(func->_body)) {
-      visitESTreeChildren(*this, block);
-    } else {
-      visitESTreeChildren(*this, root_);
-    }
-    closeScope(root_);
-    return;
-  }
-
   newScope();
-  visitESTreeChildren(*this, root_);
+  auto *func = llvh::dyn_cast<FunctionLikeNode>(root_);
+  if (auto *body = func ? getBlockStatement(func) : nullptr) {
+    // Visit the children of the body, since we don't want to associate a
+    // scope with it.
+    visitESTreeChildren(*this, body);
+  } else {
+    visitESTreeChildren(*this, root_);
+  }
   closeScope(root_);
 }
 

@@ -107,10 +107,8 @@ class DeclCollector
 
   void visit(ESTree::FunctionDeclarationNode *node);
 
-  /// Don't descend.
-  void visit(ESTree::FunctionExpressionNode *node) {}
-  /// Don't descend.
-  void visit(ESTree::ArrowFunctionExpressionNode *node) {}
+  /// Don't descend into other nested functions, components and hooks.
+  void visit(ESTree::FunctionLikeNode *) {}
 
   void visit(ESTree::BlockStatementNode *node);
   void visit(ESTree::ForStatementNode *node);
