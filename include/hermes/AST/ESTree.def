@@ -1317,11 +1317,12 @@ ESTREE_NODE_3_ARGS(
     NodeList, params, false,
     NodePtr, returnType, false,
     NodePtr, typeParameters, true)
-ESTREE_NODE_3_ARGS(
+ESTREE_NODE_4_ARGS(
     TSConstructorType, TS,
     NodeList, params, false,
     NodePtr, returnType, false,
-    NodePtr, typeParameters, true)
+    NodePtr, typeParameters, true,
+    NodeBoolean, abstract, false)
 ESTREE_NODE_2_ARGS(
     TSTypePredicate, TS,
     NodePtr, parameterName, false,
@@ -1330,6 +1331,17 @@ ESTREE_NODE_2_ARGS(
 ESTREE_NODE_1_ARGS(
     TSTupleType, TS,
     NodeList, elementTypes, false)
+ESTREE_NODE_3_ARGS(
+    TSNamedTupleMember, TS,
+    NodePtr, label, false,
+    NodePtr, elementType, false,
+    NodeBoolean, optional, false)
+ESTREE_NODE_1_ARGS(
+    TSOptionalType, TS,
+    NodePtr, typeAnnotation, false)
+ESTREE_NODE_1_ARGS(
+    TSRestType, TS,
+    NodePtr, typeAnnotation, false)
 
 ESTREE_NODE_2_ARGS(
     TSTypeAssertion, TS,
@@ -1412,9 +1424,24 @@ ESTREE_NODE_1_ARGS(
 ESTREE_NODE_1_ARGS(
     TSIntersectionType, TS,
     NodeList, types, false)
-ESTREE_NODE_1_ARGS(
+ESTREE_NODE_2_ARGS(
     TSTypeQuery, TS,
-    NodePtr, exprName, false)
+    NodePtr, exprName, false,
+    NodePtr, typeParameters, true)
+// import(source, options).qualifier<typeParameters>
+ESTREE_NODE_4_ARGS(
+    TSImportType, TS,
+    NodePtr, source, false,
+    NodePtr, options, true,
+    NodePtr, qualifier, true,
+    NodePtr, typeParameters, true)
+ESTREE_NODE_2_ARGS(
+    TSTemplateLiteralType, TS,
+    NodeList, quasis, false,
+    NodeList, types, false)
+ESTREE_NODE_1_ARGS(
+    TSInferType, TS,
+    NodePtr, typeParameter, false)
 ESTREE_NODE_2_ARGS(
     TSTypeOperator, TS,
     NodeLabel, operator, false,

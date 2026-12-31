@@ -273,6 +273,9 @@ pub enum NodeKind {
     TSConstructorType,
     TSTypePredicate,
     TSTupleType,
+    TSNamedTupleMember,
+    TSOptionalType,
+    TSRestType,
     TSTypeAssertion,
     TSAsExpression,
     TSParameterProperty,
@@ -292,6 +295,9 @@ pub enum NodeKind {
     TSUnionType,
     TSIntersectionType,
     TSTypeQuery,
+    TSImportType,
+    TSTemplateLiteralType,
+    TSInferType,
     TSTypeOperator,
     TSConditionalType,
     TSTypeLiteral,
@@ -983,11 +989,20 @@ extern "C" {
     pub fn hermes_get_TSConstructorType_params(node: NodePtr) -> NodeListRef;
     pub fn hermes_get_TSConstructorType_returnType(node: NodePtr) -> NodePtr;
     pub fn hermes_get_TSConstructorType_typeParameters(node: NodePtr) -> NodePtrOpt;
+    pub fn hermes_get_TSConstructorType_abstract(node: NodePtr) -> bool;
     // TSTypePredicate
     pub fn hermes_get_TSTypePredicate_parameterName(node: NodePtr) -> NodePtr;
     pub fn hermes_get_TSTypePredicate_typeAnnotation(node: NodePtr) -> NodePtr;
     // TSTupleType
     pub fn hermes_get_TSTupleType_elementTypes(node: NodePtr) -> NodeListRef;
+    // TSNamedTupleMember
+    pub fn hermes_get_TSNamedTupleMember_label(node: NodePtr) -> NodePtr;
+    pub fn hermes_get_TSNamedTupleMember_elementType(node: NodePtr) -> NodePtr;
+    pub fn hermes_get_TSNamedTupleMember_optional(node: NodePtr) -> bool;
+    // TSOptionalType
+    pub fn hermes_get_TSOptionalType_typeAnnotation(node: NodePtr) -> NodePtr;
+    // TSRestType
+    pub fn hermes_get_TSRestType_typeAnnotation(node: NodePtr) -> NodePtr;
     // TSTypeAssertion
     pub fn hermes_get_TSTypeAssertion_typeAnnotation(node: NodePtr) -> NodePtr;
     pub fn hermes_get_TSTypeAssertion_expression(node: NodePtr) -> NodePtr;
@@ -1045,6 +1060,17 @@ extern "C" {
     pub fn hermes_get_TSIntersectionType_types(node: NodePtr) -> NodeListRef;
     // TSTypeQuery
     pub fn hermes_get_TSTypeQuery_exprName(node: NodePtr) -> NodePtr;
+    pub fn hermes_get_TSTypeQuery_typeParameters(node: NodePtr) -> NodePtrOpt;
+    // TSImportType
+    pub fn hermes_get_TSImportType_source(node: NodePtr) -> NodePtr;
+    pub fn hermes_get_TSImportType_options(node: NodePtr) -> NodePtrOpt;
+    pub fn hermes_get_TSImportType_qualifier(node: NodePtr) -> NodePtrOpt;
+    pub fn hermes_get_TSImportType_typeParameters(node: NodePtr) -> NodePtrOpt;
+    // TSTemplateLiteralType
+    pub fn hermes_get_TSTemplateLiteralType_quasis(node: NodePtr) -> NodeListRef;
+    pub fn hermes_get_TSTemplateLiteralType_types(node: NodePtr) -> NodeListRef;
+    // TSInferType
+    pub fn hermes_get_TSInferType_typeParameter(node: NodePtr) -> NodePtr;
     // TSTypeOperator
     pub fn hermes_get_TSTypeOperator_operator(node: NodePtr) -> NodeLabel;
     pub fn hermes_get_TSTypeOperator_typeAnnotation(node: NodePtr) -> NodePtr;

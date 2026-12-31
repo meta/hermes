@@ -85,7 +85,8 @@ type A = new (x: number, y: string) => void;
 // CHECK-NEXT:         "returnType": {
 // CHECK-NEXT:           "type": "TSVoidKeyword"
 // CHECK-NEXT:         },
-// CHECK-NEXT:         "typeParameters": null
+// CHECK-NEXT:         "typeParameters": null,
+// CHECK-NEXT:         "abstract": false
 // CHECK-NEXT:       }
 // CHECK-NEXT:     },
 

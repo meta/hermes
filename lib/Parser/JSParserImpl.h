@@ -926,6 +926,21 @@ class JSParserImpl {
   /// \param param [Yield, Tagged]
   Optional<ESTree::Node *> parseTemplateLiteral(Param param);
 
+  /// What the substitutions of a template are.
+  enum class TemplateSpan { Expression, TypeTS };
+
+  /// Parse the parts of a template, up to its last element, which is still the
+  /// current token afterwards.
+  /// \param param [Tagged]
+  /// \param[out] quasis the elements between the substitutions.
+  /// \param[out] substitutions the expressions or types.
+  /// \return false if there was an error, which has been reported.
+  bool parseTemplateSpans(
+      Param param,
+      TemplateSpan span,
+      ESTree::NodeList &quasis,
+      ESTree::NodeList &substitutions);
+
   Optional<ESTree::FunctionExpressionNode *> parseFunctionExpression(
       bool forceEagerly = false);
 
@@ -2141,19 +2156,42 @@ class JSParserImpl {
   IsTSTypeParameters checkTSTypeParameters();
   Optional<ESTree::Node *> parseTSTypeParameter();
 
+  /// Whether the type after the `extends` of a conditional type or of
+  /// `infer U` is being parsed. Another conditional type is only allowed there
+  /// inside of some other type, e.g. in parentheses.
+  bool inExtendsTypeTS_{false};
+  /// The type after an `extends` that has been parsed as the constraint of
+  /// `infer U`, but turned out to belong to a conditional type.
+  /// parseTypeAnnotationTS() continues with it, before anything else is parsed.
+  ESTree::Node *parsedExtendsTypeTS_{nullptr};
+  /// \return the end of a type whose last part is \p last and has just been
+  ///   parsed. It is not the end of the previous token if that belongs to
+  ///   \c parsedExtendsTypeTS_.
+  SMLoc getTypeEndLocTS(ESTree::Node *last) const {
+    return parsedExtendsTypeTS_ ? last->getEndLoc() : getPrevTokenEndLoc();
+  }
+
   Optional<ESTree::Node *> parseTSUnionType();
   Optional<ESTree::Node *> parseTSIntersectionType();
-  /// Parse a type that can start with `keyof`, `readonly` or `unique`.
+  /// Parse a type that can start with `keyof`, `readonly`, `unique` or `infer`.
   Optional<ESTree::Node *> parseTSTypeOperator();
+  /// Parse `infer U` or `infer U extends T`.
+  Optional<ESTree::Node *> parseTSInferType();
   Optional<ESTree::Node *> parseTSTupleType();
+  Optional<ESTree::Node *> parseTSTupleElement();
+  /// \return whether the current token is the name of a tuple element, that is,
+  ///   whether `:` or `?:` follows it.
+  bool checkTSTupleElementName();
   /// Parse the parameters and the return type of a function or constructor
   /// type.
   /// \param start the start of the type.
   /// \param typeParams the type parameters, or null.
+  /// \param isAbstract whether there is an `abstract` before the `new`.
   Optional<ESTree::Node *> parseTSFunctionType(
       SMLoc start,
       ESTree::Node *typeParams,
-      IsConstructorType isConstructorType);
+      IsConstructorType isConstructorType,
+      bool isAbstract = false);
   /// \return whether the current '(' starts the parameters of a function type.
   ///   If not, it starts a type in parentheses. None if the first parameter is
   ///   nested too deeply, which has been reported then.
@@ -2214,6 +2252,8 @@ class JSParserImpl {
   Optional<ESTree::TSTypeReferenceNode *> parseTSTypeReference();
   Optional<ESTree::Node *> parseTSQualifiedName();
   Optional<ESTree::Node *> parseTSTypeQuery();
+  Optional<ESTree::Node *> parseTSImportType();
+  Optional<ESTree::Node *> parseTSTemplateLiteralType();
   Optional<ESTree::Node *> parseTSTypeArguments();
 
   /// Check if the given token kind may come right after a modifier.

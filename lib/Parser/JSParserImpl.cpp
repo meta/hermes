@@ -4090,7 +4090,21 @@ Optional<ESTree::Node *> JSParserImpl::parseTemplateLiteral(Param param) {
 
   ESTree::NodeList quasis;
   ESTree::NodeList expressions;
+  if (!parseTemplateSpans(param, TemplateSpan::Expression, quasis, expressions))
+    return None;
 
+  return setLocation(
+      start,
+      advance(JSLexer::AllowDiv).End,
+      new (context_) ESTree::TemplateLiteralNode(
+          std::move(quasis), std::move(expressions)));
+}
+
+bool JSParserImpl::parseTemplateSpans(
+    Param param,
+    TemplateSpan span,
+    ESTree::NodeList &quasis,
+    ESTree::NodeList &substitutions) {
   /// Push the current TemplateElement onto quasis and advance the lexer.
   /// \param tail true if pushing the last element.
   /// \return false on failure.
@@ -4118,19 +4132,29 @@ Optional<ESTree::Node *> JSParserImpl::parseTemplateLiteral(Param param) {
     // Alternate TemplateMiddle and Expression until TemplateTail.
     if (!check(TokenKind::template_head, TokenKind::template_middle)) {
       error(tok_->getSourceRange(), "expected template literal");
-      return None;
+      return false;
     }
 
     // First, push the TemplateElement.
     if (!pushTemplateElement(false))
-      return None;
-    SMLoc subStart = advance().Start;
+      return false;
 
-    // Parse the next expression and add it to the expressions.
-    auto optExpr = parseExpression(ParamIn);
-    if (!optExpr)
-      return None;
-    expressions.push_back(*optExpr.getValue());
+    // Parse the next expression or type and add it to the substitutions.
+    SMLoc subStart;
+    Optional<ESTree::Node *> optSub;
+#if HERMES_PARSE_TS
+    if (span == TemplateSpan::TypeTS) {
+      subStart = advance(JSLexer::GrammarContext::Type).Start;
+      optSub = parseTypeAnnotationTS();
+    } else
+#endif
+    {
+      subStart = advance().Start;
+      optSub = parseExpression(ParamIn);
+    }
+    if (!optSub)
+      return false;
+    substitutions.push_back(*optSub.getValue());
 
     if (!check(TokenKind::r_brace)) {
       errorExpected(
@@ -4138,7 +4162,7 @@ Optional<ESTree::Node *> JSParserImpl::parseTemplateLiteral(Param param) {
           "at end of substition in template literal",
           "start of substitution",
           subStart);
-      return None;
+      return false;
     }
 
     // The } at the end of the expression must be rescanned as a
@@ -4147,14 +4171,7 @@ Optional<ESTree::Node *> JSParserImpl::parseTemplateLiteral(Param param) {
   }
 
   // TemplateTail or NoSubstitutionTemplate
-  if (!pushTemplateElement(true))
-    return None;
-
-  return setLocation(
-      start,
-      advance(JSLexer::AllowDiv).End,
-      new (context_) ESTree::TemplateLiteralNode(
-          std::move(quasis), std::move(expressions)));
+  return pushTemplateElement(true);
 }
 
 Optional<ESTree::FunctionExpressionNode *>

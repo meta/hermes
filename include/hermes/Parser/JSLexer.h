@@ -755,12 +755,12 @@ class JSLexer {
   }
 
   /// Store state of the lexer and allow rescanning from that point.
-  /// Can only save state when the current token is a punctuator,
-  /// TokenKind::identifier, TokenKind::rw_extends, or TokenKind::rw_case.
+  /// Can only save state when the current token is a punctuator, an identifier
+  /// or a reserved word.
   class SavePoint {
     JSLexer *const lexer_;
 
-    /// Saved token kind (punctuator, identifier, rw_extends, or rw_case).
+    /// Saved token kind (punctuator, identifier, or reserved word).
     TokenKind kind_;
 
     /// Saved identifier, nullptr if kind_ != identifier.
@@ -802,8 +802,8 @@ class JSLexer {
           tokenStorageSize_(lexer_->getStoredTokens().size()) {
       assert(
           (isPunctuatorDbg(kind_) || kind_ == TokenKind::identifier ||
-           kind_ == TokenKind::rw_extends || kind_ == TokenKind::rw_case) &&
-          "SavePoint can only be used for punctuators, identifier, `extends`, or `case`");
+           lexer_->getCurToken()->isResWord()) &&
+          "SavePoint can only be used for punctuators and names");
     }
 
     /// Restore the state of the lexer to the originally saved state.
@@ -811,7 +811,8 @@ class JSLexer {
       if (kind_ == TokenKind::identifier) {
         lexer_->unsafeSetIdentifier(ident_, loc_, range_);
       } else if (
-          kind_ == TokenKind::rw_extends || kind_ == TokenKind::rw_case) {
+          kind_ > TokenKind::_first_resword &&
+          kind_ < TokenKind::_last_resword) {
         lexer_->unsafeSetReservedWord(kind_, loc_, range_);
       } else {
         lexer_->unsafeSetPunctuator(kind_, loc_, range_);

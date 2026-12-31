@@ -152,6 +152,7 @@ HERMES_KEYWORD(Readonly, "readonly")
 HERMES_KEYWORD(Never, "never")
 HERMES_KEYWORD(Unknown, "unknown")
 HERMES_KEYWORD(Unique, "unique")
+HERMES_KEYWORD(Abstract, "abstract")
 #endif
 
 #if HERMES_PARSE_FLOW || HERMES_PARSE_TS

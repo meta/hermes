@@ -170,7 +170,8 @@ type A = typeof B;
 // CHECK-NEXT:         "exprName": {
 // CHECK-NEXT:           "type": "Identifier",
 // CHECK-NEXT:           "name": "B"
-// CHECK-NEXT:         }
+// CHECK-NEXT:         },
+// CHECK-NEXT:         "typeParameters": null
 // CHECK-NEXT:       }
 // CHECK-NEXT:     },
 
@@ -194,7 +195,8 @@ type A = typeof B.C;
 // CHECK-NEXT:             "type": "Identifier",
 // CHECK-NEXT:             "name": "C"
 // CHECK-NEXT:           }
-// CHECK-NEXT:         }
+// CHECK-NEXT:         },
+// CHECK-NEXT:         "typeParameters": null
 // CHECK-NEXT:       }
 // CHECK-NEXT:     }
 

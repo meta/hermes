@@ -81,7 +81,8 @@ let functionType: (a: b, c) => d;
 // CHECK-NEXT:                  },
 // CHECK-NEXT:                  "typeParameters": null
 // CHECK-NEXT:                },
-// CHECK-NEXT:                "typeParameters": null
+// CHECK-NEXT:                "typeParameters": null,
+// CHECK-NEXT:                "abstract": false
 // CHECK-NEXT:              }
 // CHECK-NEXT:            }
 // CHECK-NEXT:          }

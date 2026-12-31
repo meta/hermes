@@ -291,6 +291,16 @@ class TS2FlowConverter
         return createNode<ESTree::BigIntLiteralTypeAnnotationNode>(
             node, lit->_bigint);
       }
+      case ESTree::NodeKind::UnaryExpression: {
+        // -1
+        auto *minus = llvh::cast<ESTree::UnaryExpressionNode>(node->_literal);
+        if (auto *lit =
+                llvh::dyn_cast<ESTree::NumericLiteralNode>(minus->_argument)) {
+          return createNode<ESTree::NumberLiteralTypeAnnotationNode>(
+              node, -lit->_value, getRawString(minus->getSourceRange()));
+        }
+        LLVM_FALLTHROUGH;
+      }
       default:
         sm_.error(
             node->getSourceRange(),

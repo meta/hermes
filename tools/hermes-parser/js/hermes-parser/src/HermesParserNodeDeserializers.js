@@ -1931,6 +1931,7 @@ function deserializeTSConstructorType() {
     params: this.deserializeNodeList(),
     returnType: this.deserializeNode(),
     typeParameters: this.deserializeNode(),
+    abstract: this.deserializeBoolean(),
   };
 }
 function deserializeTSTypePredicate() {
@@ -1946,6 +1947,29 @@ function deserializeTSTupleType() {
     type: 'TSTupleType',
     loc: this.addEmptyLoc(),
     elementTypes: this.deserializeNodeList(),
+  };
+}
+function deserializeTSNamedTupleMember() {
+  return {
+    type: 'TSNamedTupleMember',
+    loc: this.addEmptyLoc(),
+    label: this.deserializeNode(),
+    elementType: this.deserializeNode(),
+    optional: this.deserializeBoolean(),
+  };
+}
+function deserializeTSOptionalType() {
+  return {
+    type: 'TSOptionalType',
+    loc: this.addEmptyLoc(),
+    typeAnnotation: this.deserializeNode(),
+  };
+}
+function deserializeTSRestType() {
+  return {
+    type: 'TSRestType',
+    loc: this.addEmptyLoc(),
+    typeAnnotation: this.deserializeNode(),
   };
 }
 function deserializeTSTypeAssertion() {
@@ -2098,6 +2122,32 @@ function deserializeTSTypeQuery() {
     type: 'TSTypeQuery',
     loc: this.addEmptyLoc(),
     exprName: this.deserializeNode(),
+    typeParameters: this.deserializeNode(),
+  };
+}
+function deserializeTSImportType() {
+  return {
+    type: 'TSImportType',
+    loc: this.addEmptyLoc(),
+    source: this.deserializeNode(),
+    options: this.deserializeNode(),
+    qualifier: this.deserializeNode(),
+    typeParameters: this.deserializeNode(),
+  };
+}
+function deserializeTSTemplateLiteralType() {
+  return {
+    type: 'TSTemplateLiteralType',
+    loc: this.addEmptyLoc(),
+    quasis: this.deserializeNodeList(),
+    types: this.deserializeNodeList(),
+  };
+}
+function deserializeTSInferType() {
+  return {
+    type: 'TSInferType',
+    loc: this.addEmptyLoc(),
+    typeParameter: this.deserializeNode(),
   };
 }
 function deserializeTSTypeOperator() {
@@ -2528,6 +2578,9 @@ module.exports = [
   deserializeTSConstructorType,
   deserializeTSTypePredicate,
   deserializeTSTupleType,
+  deserializeTSNamedTupleMember,
+  deserializeTSOptionalType,
+  deserializeTSRestType,
   deserializeTSTypeAssertion,
   deserializeTSAsExpression,
   deserializeTSParameterProperty,
@@ -2547,6 +2600,9 @@ module.exports = [
   deserializeTSUnionType,
   deserializeTSIntersectionType,
   deserializeTSTypeQuery,
+  deserializeTSImportType,
+  deserializeTSTemplateLiteralType,
+  deserializeTSInferType,
   deserializeTSTypeOperator,
   deserializeTSConditionalType,
   deserializeTSTypeLiteral,

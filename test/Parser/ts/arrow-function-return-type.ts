@@ -252,7 +252,8 @@
 // CHECK-NEXT:              },
 // CHECK-NEXT:              "typeParameters": null
 // CHECK-NEXT:            },
-// CHECK-NEXT:            "typeParameters": null
+// CHECK-NEXT:            "typeParameters": null,
+// CHECK-NEXT:            "abstract": false
 // CHECK-NEXT:          }
 // CHECK-NEXT:        },
 // CHECK-NEXT:        "expression": true,

@@ -430,6 +430,37 @@ x as T
 // CHECK-NEXT:         "type": "ClassBody",
 // CHECK-NEXT:         "body": []
 // CHECK-NEXT:       }
+// CHECK-NEXT:     },
+
+// `<<` starts no type arguments after `typeof x`.
+x as typeof y << 2;
+// CHECK-NEXT:     {
+// CHECK-NEXT:       "type": "ExpressionStatement",
+// CHECK-NEXT:       "expression": {
+// CHECK-NEXT:         "type": "BinaryExpression",
+// CHECK-NEXT:         "left": {
+// CHECK-NEXT:           "type": "TSAsExpression",
+// CHECK-NEXT:           "expression": {
+// CHECK-NEXT:             "type": "Identifier",
+// CHECK-NEXT:             "name": "x"
+// CHECK-NEXT:           },
+// CHECK-NEXT:           "typeAnnotation": {
+// CHECK-NEXT:             "type": "TSTypeQuery",
+// CHECK-NEXT:             "exprName": {
+// CHECK-NEXT:               "type": "Identifier",
+// CHECK-NEXT:               "name": "y"
+// CHECK-NEXT:             },
+// CHECK-NEXT:             "typeParameters": null
+// CHECK-NEXT:           }
+// CHECK-NEXT:         },
+// CHECK-NEXT:         "right": {
+// CHECK-NEXT:           "type": "NumericLiteral",
+// CHECK-NEXT:           "value": 2,
+// CHECK-NEXT:           "raw": "2"
+// CHECK-NEXT:         },
+// CHECK-NEXT:         "operator": "<<"
+// CHECK-NEXT:       },
+// CHECK-NEXT:       "directive": null
 // CHECK-NEXT:     }
 
 // CHECK-NEXT:   ]
