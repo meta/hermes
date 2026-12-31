@@ -82,7 +82,7 @@ print(a.join(','));
 // CHECK-NEXT:    GetByIdShort      r3, r2, 1, "a"
 // CHECK-NEXT:    LoadConstUInt8    r0, 4
 // CHECK-NEXT:    Call3             r3, r4, r1, r3, r0
-// CHECK-NEXT:    TryGetById        r3, r2, 2, "print"
+// CHECK-NEXT:    TryGetByIdShort   r3, r2, 2, "print"
 // CHECK-NEXT:    GetByIdShort      r5, r2, 1, "a"
 // CHECK-NEXT:    GetByIdShort      r4, r5, 3, "join"
 // CHECK-NEXT:    LoadConstString   r2, ","
@@ -131,10 +131,10 @@ print(a.join(','));
 // CHECK-NEXT:    bc 46: line 26 col 9
 // CHECK-NEXT:    bc 54: line 26 col 8
 // CHECK-NEXT:    bc 60: line 27 col 1
-// CHECK-NEXT:    bc 66: line 27 col 7
-// CHECK-NEXT:    bc 71: line 27 col 13
-// CHECK-NEXT:    bc 80: line 27 col 13
-// CHECK-NEXT:    bc 85: line 27 col 6
+// CHECK-NEXT:    bc 65: line 27 col 7
+// CHECK-NEXT:    bc 70: line 27 col 13
+// CHECK-NEXT:    bc 79: line 27 col 13
+// CHECK-NEXT:    bc 84: line 27 col 6
 // CHECK-NEXT:  0x0029  function idx 1, starts at line 18 col 1
 // CHECK-NEXT:    bc 6: line 19 col 32
 // CHECK-NEXT:    bc 20: line 20 col 19

@@ -384,8 +384,10 @@ OPERAND_STRING_ID(GetByIdWithReceiverLong, 5)
 /// Get an object property by string table index, or throw if not found.
 /// This is similar to GetById, but intended for use with global variables
 /// where Arg2 = GetGlobalObject.
+DEFINE_OPCODE_4(TryGetByIdShort, Reg8, Reg8, UInt8, UInt8)
 DEFINE_OPCODE_4(TryGetById, Reg8, Reg8, UInt8, UInt16)
 DEFINE_OPCODE_4(TryGetByIdLong, Reg8, Reg8, UInt8, UInt32)
+OPERAND_STRING_ID(TryGetByIdShort, 4)
 OPERAND_STRING_ID(TryGetById, 4)
 OPERAND_STRING_ID(TryGetByIdLong, 4)
 
@@ -1080,6 +1082,7 @@ OPERAND_FUNCTION_ID(CreateGenerator, 3)
 // same number and type of operands, at the same offsets.
 ASSERT_EQUAL_LAYOUT3(Call, Construct)
 ASSERT_EQUAL_LAYOUT4(GetById, TryGetById)
+ASSERT_EQUAL_LAYOUT3(GetById, TryGetByIdShort)
 ASSERT_EQUAL_LAYOUT4(PutByIdLoose, PutByIdStrict)
 ASSERT_EQUAL_LAYOUT3(PutByIdLoose, TryPutByIdLoose)
 ASSERT_EQUAL_LAYOUT3(PutByIdLoose, TryPutByIdStrict)

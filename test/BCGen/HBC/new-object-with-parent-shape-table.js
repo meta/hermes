@@ -50,10 +50,10 @@ var b = {__proto__: JSON};
 // CHECK-NEXT:    DeclareGlobalVar  "a"
 // CHECK-NEXT:    DeclareGlobalVar  "b"
 // CHECK-NEXT:    GetGlobalObject   r2
-// CHECK-NEXT:    TryGetById        r1, r2, 0, "Math"
+// CHECK-NEXT:    TryGetByIdShort   r1, r2, 0, "Math"
 // CHECK-NEXT:    NewObjectWithParent r1, r1, 1
 // CHECK-NEXT:    PutByIdLoose      r2, r1, 0, "a"
-// CHECK-NEXT:    TryGetById        r1, r2, 1, "JSON"
+// CHECK-NEXT:    TryGetByIdShort   r1, r2, 1, "JSON"
 // CHECK-NEXT:    NewObjectWithParent r1, r1, 2
 // CHECK-NEXT:    PutByIdLoose      r2, r1, 1, "b"
 // CHECK-NEXT:    LoadConstUndefined r0
@@ -70,7 +70,7 @@ var b = {__proto__: JSON};
 // CHECK-NEXT:    bc 0: line 11 col 1
 // CHECK-NEXT:    bc 6: line 11 col 1
 // CHECK-NEXT:    bc 14: line 11 col 21
-// CHECK-NEXT:    bc 27: line 11 col 7
-// CHECK-NEXT:    bc 33: line 12 col 21
-// CHECK-NEXT:    bc 46: line 12 col 7
+// CHECK-NEXT:    bc 26: line 11 col 7
+// CHECK-NEXT:    bc 32: line 12 col 21
+// CHECK-NEXT:    bc 44: line 12 col 7
 // CHECK-NEXT:  0x0017  end of debug source table

@@ -60,7 +60,7 @@ var b = {x: 1, __proto__: Math};
 // CHECK-NEXT:    NewObjectWithBufferAndParent r1, r0, 1, 0
 // CHECK-NEXT:    PutByIdLoose      r2, r1, 0, "a"
 // CHECK-NEXT:    NewObjectWithBuffer r1, 2, 0
-// CHECK-NEXT:    TryGetById        r4, r2, 0, "Math"
+// CHECK-NEXT:    TryGetByIdShort   r4, r2, 0, "Math"
 // CHECK-NEXT:    Mov               r5, r1
 // CHECK-NEXT:    CallBuiltin       r3, "HermesBuiltin.silentSetPrototypeOf", 3
 // CHECK-NEXT:    PutByIdLoose      r2, r1, 1, "b"
@@ -79,6 +79,6 @@ var b = {x: 1, __proto__: Math};
 // CHECK-NEXT:    bc 6: line 11 col 1
 // CHECK-NEXT:    bc 27: line 11 col 7
 // CHECK-NEXT:    bc 39: line 12 col 27
-// CHECK-NEXT:    bc 48: line 12 col 16
-// CHECK-NEXT:    bc 52: line 12 col 7
+// CHECK-NEXT:    bc 47: line 12 col 16
+// CHECK-NEXT:    bc 51: line 12 col 7
 // CHECK-NEXT:  0x0017  end of debug source table

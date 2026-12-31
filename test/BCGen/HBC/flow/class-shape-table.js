@@ -69,10 +69,10 @@ globalThis.b = ({x: 1}: {[string]: number});
 // CHECK-NEXT:    CreateClosure     r1, r0, Function<A>
 // CHECK-NEXT:    PutByIdStrict     r1, r2, 0, "prototype"
 // CHECK-NEXT:    GetGlobalObject   r1
-// CHECK-NEXT:    TryGetById        r3, r1, 0, "globalThis"
+// CHECK-NEXT:    TryGetByIdShort   r3, r1, 0, "globalThis"
 // CHECK-NEXT:    NewTypedObjectWithBuffer r2, r2, 2, 0, 0
 // CHECK-NEXT:    PutByIdStrict     r3, r2, 1, "a"
-// CHECK-NEXT:    TryGetById        r2, r1, 0, "globalThis"
+// CHECK-NEXT:    TryGetByIdShort   r2, r1, 0, "globalThis"
 // CHECK-NEXT:    NewObjectWithBuffer r1, 3, 5
 // CHECK-NEXT:    PutByIdStrict     r2, r1, 2, "b"
 // CHECK-NEXT:    Ret               r0
@@ -91,7 +91,7 @@ globalThis.b = ({x: 1}: {[string]: number});
 // CHECK-NEXT:  0x0000  function idx 0, starts at line 10 col 1
 // CHECK-NEXT:    bc 19: line 10 col 1
 // CHECK-NEXT:    bc 27: line 16 col 1
-// CHECK-NEXT:    bc 45: line 16 col 14
-// CHECK-NEXT:    bc 51: line 17 col 1
-// CHECK-NEXT:    bc 63: line 17 col 14
+// CHECK-NEXT:    bc 44: line 16 col 14
+// CHECK-NEXT:    bc 50: line 17 col 1
+// CHECK-NEXT:    bc 61: line 17 col 14
 // CHECK-NEXT:  0x0014  end of debug source table

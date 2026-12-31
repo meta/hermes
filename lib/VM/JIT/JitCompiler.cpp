@@ -1209,6 +1209,13 @@ inline void JITContext::Compiler::emitTryGetByIdLong(
   em_.tryGetById(FR(inst->op1), idVal, FR(inst->op2), cacheIdx);
 }
 
+inline void JITContext::Compiler::emitTryGetByIdShort(
+    const inst::TryGetByIdShortInst *inst) {
+  auto idVal = ID(inst->op4);
+  auto cacheIdx = inst->op3;
+  em_.tryGetById(FR(inst->op1), idVal, FR(inst->op2), cacheIdx);
+}
+
 inline void JITContext::Compiler::emitTryGetById(
     const inst::TryGetByIdInst *inst) {
   auto idVal = ID(inst->op4);

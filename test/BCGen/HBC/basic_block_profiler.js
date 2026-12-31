@@ -65,7 +65,7 @@ try {
 // CHECK-NEXT:    ProfilePoint      6
 // CHECK-NEXT:L6:
 // CHECK-NEXT:    ProfilePoint      4
-// CHECK-NEXT:    TryGetById        r4, r2, 0, "print"
+// CHECK-NEXT:    TryGetByIdShort   r4, r2, 0, "print"
 // CHECK-NEXT:    GetByIdShort      r5, r2, 1, "condition"
 // CHECK-NEXT:    LoadConstString   r1, "no"
 // CHECK-NEXT:    JmpFalse          L1, r5
@@ -76,21 +76,21 @@ try {
 // CHECK-NEXT:    Call2             r0, r4, r3, r1
 // CHECK-NEXT:L7:
 // CHECK-NEXT:    ProfilePoint      1
-// CHECK-NEXT:    TryGetById        r4, r2, 0, "print"
+// CHECK-NEXT:    TryGetByIdShort   r4, r2, 0, "print"
 // CHECK-NEXT:    LoadConstString   r1, "rethrowing"
 // CHECK-NEXT:    Call2             r0, r4, r3, r1
 // CHECK-NEXT:    Jmp               L3
 // CHECK-NEXT:L2:
 // CHECK-NEXT:    Catch             r1
 // CHECK-NEXT:    ProfilePoint      5
-// CHECK-NEXT:    TryGetById        r5, r2, 0, "print"
+// CHECK-NEXT:    TryGetByIdShort   r5, r2, 0, "print"
 // CHECK-NEXT:    LoadConstString   r4, "rethrowing"
 // CHECK-NEXT:    Call2             r0, r5, r3, r4
 // CHECK-NEXT:    Throw             r1
 // CHECK-NEXT:L4:
 // CHECK-NEXT:    Catch             r1
 // CHECK-NEXT:    ProfilePoint      8
-// CHECK-NEXT:    TryGetById        r2, r2, 0, "print"
+// CHECK-NEXT:    TryGetByIdShort   r2, r2, 0, "print"
 // CHECK-NEXT:    GetByIdShort      r1, r1, 2, "stack"
 // CHECK-NEXT:    Call2             r0, r2, r3, r1
 // CHECK-NEXT:L3:
@@ -114,18 +114,18 @@ try {
 // CHECK-NEXT:    bc 24: line 11 col 1
 // CHECK-NEXT:    bc 28: line 12 col 3
 // CHECK-NEXT:    bc 32: line 13 col 5
-// CHECK-NEXT:    bc 38: line 13 col 11
-// CHECK-NEXT:    bc 62: line 13 col 10
-// CHECK-NEXT:    bc 67: line 14 col 3
-// CHECK-NEXT:    bc 71: line 15 col 5
-// CHECK-NEXT:    bc 81: line 15 col 10
-// CHECK-NEXT:    bc 86: line 17 col 1
-// CHECK-NEXT:    bc 88: line 14 col 13
-// CHECK-NEXT:    bc 94: line 15 col 5
-// CHECK-NEXT:    bc 104: line 15 col 10
-// CHECK-NEXT:    bc 109: line 16 col 3
-// CHECK-NEXT:    bc 111: line 17 col 3
-// CHECK-NEXT:    bc 117: line 18 col 3
-// CHECK-NEXT:    bc 123: line 18 col 10
-// CHECK-NEXT:    bc 128: line 18 col 8
+// CHECK-NEXT:    bc 37: line 13 col 11
+// CHECK-NEXT:    bc 61: line 13 col 10
+// CHECK-NEXT:    bc 66: line 14 col 3
+// CHECK-NEXT:    bc 70: line 15 col 5
+// CHECK-NEXT:    bc 79: line 15 col 10
+// CHECK-NEXT:    bc 84: line 17 col 1
+// CHECK-NEXT:    bc 86: line 14 col 13
+// CHECK-NEXT:    bc 92: line 15 col 5
+// CHECK-NEXT:    bc 101: line 15 col 10
+// CHECK-NEXT:    bc 106: line 16 col 3
+// CHECK-NEXT:    bc 108: line 17 col 3
+// CHECK-NEXT:    bc 114: line 18 col 3
+// CHECK-NEXT:    bc 119: line 18 col 10
+// CHECK-NEXT:    bc 124: line 18 col 8
 // CHECK-NEXT:  0x003e  end of debug source table

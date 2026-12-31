@@ -140,4 +140,4 @@ print(t);
 // BC: GetByIdShort {{.*}}"p"
 // BC-LABEL:Function<warmed>({{.*}}
 // BC: PutByValLoose
-// BC: TryGetById {{.*}}"gp"
+// BC: TryGetByIdShort {{.*}}"gp"

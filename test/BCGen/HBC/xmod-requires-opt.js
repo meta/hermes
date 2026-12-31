@@ -95,8 +95,8 @@ function require(modIdx) {
 // CHECK-NEXT:L2:
 // CHECK-NEXT:    GetGlobalObject   r2
 // CHECK-NEXT:    GetByIdShort      r8, r2, 0, "require"
-// CHECK-NEXT:    TryGetById        r7, r2, 1, "mod"
-// CHECK-NEXT:    TryGetById        r2, r2, 2, "exports"
+// CHECK-NEXT:    TryGetByIdShort   r7, r2, 1, "mod"
+// CHECK-NEXT:    TryGetByIdShort   r2, r2, 2, "exports"
 // CHECK-NEXT:    LoadConstUndefined r1
 // CHECK-NEXT:    CreateClosure     r3, r1, Function<modFact1>
 // CHECK-NEXT:    LoadConstUndefined r10
@@ -107,8 +107,8 @@ function require(modIdx) {
 // CHECK-NEXT:L1:
 // CHECK-NEXT:    GetGlobalObject   r2
 // CHECK-NEXT:    GetByIdShort      r8, r2, 0, "require"
-// CHECK-NEXT:    TryGetById        r7, r2, 1, "mod"
-// CHECK-NEXT:    TryGetById        r2, r2, 2, "exports"
+// CHECK-NEXT:    TryGetByIdShort   r7, r2, 1, "mod"
+// CHECK-NEXT:    TryGetByIdShort   r2, r2, 2, "exports"
 // CHECK-NEXT:    LoadConstUndefined r1
 // CHECK-NEXT:    CreateClosure     r3, r1, Function<modFact0>
 // CHECK-NEXT:    LoadConstUndefined r10
@@ -153,12 +153,12 @@ function require(modIdx) {
 // CHECK-NEXT:  0x000b  function idx 1, starts at line 17 col 1
 // CHECK-NEXT:    bc 22: line 36 col 21
 // CHECK-NEXT:    bc 27: line 36 col 30
-// CHECK-NEXT:    bc 33: line 36 col 35
-// CHECK-NEXT:    bc 53: line 36 col 9
-// CHECK-NEXT:    bc 61: line 28 col 21
-// CHECK-NEXT:    bc 66: line 28 col 30
-// CHECK-NEXT:    bc 72: line 28 col 35
-// CHECK-NEXT:    bc 92: line 28 col 9
+// CHECK-NEXT:    bc 32: line 36 col 35
+// CHECK-NEXT:    bc 51: line 36 col 9
+// CHECK-NEXT:    bc 59: line 28 col 21
+// CHECK-NEXT:    bc 64: line 28 col 30
+// CHECK-NEXT:    bc 69: line 28 col 35
+// CHECK-NEXT:    bc 88: line 28 col 9
 // CHECK-NEXT:  0x0029  function idx 2, starts at line 22 col 7
 // CHECK-NEXT:    bc 10: line 26 col 21
 // CHECK-NEXT:  0x0031  function idx 3, starts at line 33 col 7

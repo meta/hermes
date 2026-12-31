@@ -118,7 +118,7 @@ function stringSwitch(x) {
 // HBC-NEXT:    LoadConstString   r2, "hi"
 // HBC-NEXT:    LoadConstUndefined r1
 // HBC-NEXT:L5:
-// HBC-NEXT:    TryGetById        r5, r3, 0, "print"
+// HBC-NEXT:    TryGetByIdShort   r5, r3, 0, "print"
 // HBC-NEXT:    Call2             r5, r5, r1, r2
 // HBC-NEXT:    StringSwitchImm   r4, 0, 140, L5, 17
 // HBC-NEXT:L17:
@@ -202,7 +202,7 @@ function stringSwitch(x) {
 // HBC-NEXT:    bc 15: line 14 col 1
 // HBC-NEXT:  0x000b  function idx 1, starts at line 14 col 1
 // HBC-NEXT:    bc 11: line 17 col 5
-// HBC-NEXT:    bc 17: line 17 col 10
+// HBC-NEXT:    bc 16: line 17 col 10
 // HBC-NEXT:  0x0016  end of debug source table
 
 // HBCRAW:Bytecode File Information:
@@ -266,41 +266,41 @@ function stringSwitch(x) {
 // HBCRAW-NEXT:[@ 3] GetGlobalObject 3<Reg8>
 // HBCRAW-NEXT:[@ 5] LoadConstString 2<Reg8>, 18<UInt16>
 // HBCRAW-NEXT:[@ 9] LoadConstUndefined 1<Reg8>
-// HBCRAW-NEXT:[@ 11] TryGetById 5<Reg8>, 3<Reg8>, 0<UInt8>, 20<UInt16>
-// HBCRAW-NEXT:[@ 17] Call2 5<Reg8>, 5<Reg8>, 1<Reg8>, 2<Reg8>
-// HBCRAW-NEXT:[@ 22] StringSwitchImm 4<Reg8>, 0<UInt32>, 140<UInt32>, -11<Addr32>, 17<UInt32>
-// HBCRAW-NEXT:[@ 40] LoadConstInt 0<Reg8>, 3352<Imm32>
-// HBCRAW-NEXT:[@ 46] Ret 0<Reg8>
-// HBCRAW-NEXT:[@ 48] LoadConstInt 0<Reg8>, 3523<Imm32>
-// HBCRAW-NEXT:[@ 54] Ret 0<Reg8>
-// HBCRAW-NEXT:[@ 56] LoadConstInt 0<Reg8>, 3342<Imm32>
-// HBCRAW-NEXT:[@ 62] Ret 0<Reg8>
-// HBCRAW-NEXT:[@ 64] LoadConstInt 0<Reg8>, 3254<Imm32>
-// HBCRAW-NEXT:[@ 70] Ret 0<Reg8>
-// HBCRAW-NEXT:[@ 72] LoadConstInt 0<Reg8>, 3243<Imm32>
-// HBCRAW-NEXT:[@ 78] Ret 0<Reg8>
-// HBCRAW-NEXT:[@ 80] LoadConstInt 0<Reg8>, 2332<Imm32>
-// HBCRAW-NEXT:[@ 86] Ret 0<Reg8>
-// HBCRAW-NEXT:[@ 88] LoadConstInt 0<Reg8>, 3211<Imm32>
-// HBCRAW-NEXT:[@ 94] Ret 0<Reg8>
-// HBCRAW-NEXT:[@ 96] LoadConstInt 0<Reg8>, 3642<Imm32>
-// HBCRAW-NEXT:[@ 102] Ret 0<Reg8>
-// HBCRAW-NEXT:[@ 104] LoadConstInt 0<Reg8>, 2332<Imm32>
-// HBCRAW-NEXT:[@ 110] Ret 0<Reg8>
-// HBCRAW-NEXT:[@ 112] LoadConstInt 0<Reg8>, 3234<Imm32>
-// HBCRAW-NEXT:[@ 118] Ret 0<Reg8>
-// HBCRAW-NEXT:[@ 120] LoadConstInt 0<Reg8>, 323<Imm32>
-// HBCRAW-NEXT:[@ 126] Ret 0<Reg8>
-// HBCRAW-NEXT:[@ 128] LoadConstInt 0<Reg8>, 362<Imm32>
-// HBCRAW-NEXT:[@ 134] Ret 0<Reg8>
-// HBCRAW-NEXT:[@ 136] LoadConstUInt8 0<Reg8>, 132<UInt8>
-// HBCRAW-NEXT:[@ 139] Ret 0<Reg8>
-// HBCRAW-NEXT:[@ 141] LoadConstInt 0<Reg8>, 322<Imm32>
-// HBCRAW-NEXT:[@ 147] Ret 0<Reg8>
-// HBCRAW-NEXT:[@ 149] LoadConstInt 0<Reg8>, 342<Imm32>
-// HBCRAW-NEXT:[@ 155] Ret 0<Reg8>
-// HBCRAW-NEXT:[@ 157] LoadConstUInt8 0<Reg8>, 32<UInt8>
-// HBCRAW-NEXT:[@ 160] Ret 0<Reg8>
+// HBCRAW-NEXT:[@ 11] TryGetByIdShort 5<Reg8>, 3<Reg8>, 0<UInt8>, 20<UInt8>
+// HBCRAW-NEXT:[@ 16] Call2 5<Reg8>, 5<Reg8>, 1<Reg8>, 2<Reg8>
+// HBCRAW-NEXT:[@ 21] StringSwitchImm 4<Reg8>, 0<UInt32>, 140<UInt32>, -10<Addr32>, 17<UInt32>
+// HBCRAW-NEXT:[@ 39] LoadConstInt 0<Reg8>, 3352<Imm32>
+// HBCRAW-NEXT:[@ 45] Ret 0<Reg8>
+// HBCRAW-NEXT:[@ 47] LoadConstInt 0<Reg8>, 3523<Imm32>
+// HBCRAW-NEXT:[@ 53] Ret 0<Reg8>
+// HBCRAW-NEXT:[@ 55] LoadConstInt 0<Reg8>, 3342<Imm32>
+// HBCRAW-NEXT:[@ 61] Ret 0<Reg8>
+// HBCRAW-NEXT:[@ 63] LoadConstInt 0<Reg8>, 3254<Imm32>
+// HBCRAW-NEXT:[@ 69] Ret 0<Reg8>
+// HBCRAW-NEXT:[@ 71] LoadConstInt 0<Reg8>, 3243<Imm32>
+// HBCRAW-NEXT:[@ 77] Ret 0<Reg8>
+// HBCRAW-NEXT:[@ 79] LoadConstInt 0<Reg8>, 2332<Imm32>
+// HBCRAW-NEXT:[@ 85] Ret 0<Reg8>
+// HBCRAW-NEXT:[@ 87] LoadConstInt 0<Reg8>, 3211<Imm32>
+// HBCRAW-NEXT:[@ 93] Ret 0<Reg8>
+// HBCRAW-NEXT:[@ 95] LoadConstInt 0<Reg8>, 3642<Imm32>
+// HBCRAW-NEXT:[@ 101] Ret 0<Reg8>
+// HBCRAW-NEXT:[@ 103] LoadConstInt 0<Reg8>, 2332<Imm32>
+// HBCRAW-NEXT:[@ 109] Ret 0<Reg8>
+// HBCRAW-NEXT:[@ 111] LoadConstInt 0<Reg8>, 3234<Imm32>
+// HBCRAW-NEXT:[@ 117] Ret 0<Reg8>
+// HBCRAW-NEXT:[@ 119] LoadConstInt 0<Reg8>, 323<Imm32>
+// HBCRAW-NEXT:[@ 125] Ret 0<Reg8>
+// HBCRAW-NEXT:[@ 127] LoadConstInt 0<Reg8>, 362<Imm32>
+// HBCRAW-NEXT:[@ 133] Ret 0<Reg8>
+// HBCRAW-NEXT:[@ 135] LoadConstUInt8 0<Reg8>, 132<UInt8>
+// HBCRAW-NEXT:[@ 138] Ret 0<Reg8>
+// HBCRAW-NEXT:[@ 140] LoadConstInt 0<Reg8>, 322<Imm32>
+// HBCRAW-NEXT:[@ 146] Ret 0<Reg8>
+// HBCRAW-NEXT:[@ 148] LoadConstInt 0<Reg8>, 342<Imm32>
+// HBCRAW-NEXT:[@ 154] Ret 0<Reg8>
+// HBCRAW-NEXT:[@ 156] LoadConstUInt8 0<Reg8>, 32<UInt8>
+// HBCRAW-NEXT:[@ 159] Ret 0<Reg8>
 
 // HBCRAW: String switch Tables:
 // HBCRAW-NEXT:  offset 140
@@ -308,7 +308,7 @@ function stringSwitch(x) {
 // HBCRAW-NEXT:   1 : 127
 // HBCRAW-NEXT:   2 : 119
 // HBCRAW-NEXT:   3 : 114
-// HBCRAW-NEXT:   4 : -11
+// HBCRAW-NEXT:   4 : -10
 // HBCRAW-NEXT:   5 : 106
 // HBCRAW-NEXT:   6 : 98
 // HBCRAW-NEXT:   7 : 90
@@ -334,5 +334,5 @@ function stringSwitch(x) {
 // HBCRAW-NEXT:    bc 15: line 14 col 1
 // HBCRAW-NEXT:  0x000b  function idx 1, starts at line 14 col 1
 // HBCRAW-NEXT:    bc 11: line 17 col 5
-// HBCRAW-NEXT:    bc 17: line 17 col 10
+// HBCRAW-NEXT:    bc 16: line 17 col 10
 // HBCRAW-NEXT:  0x0016  end of debug source table

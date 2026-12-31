@@ -77,7 +77,7 @@ function test1() {
 // CHECK-NEXT:    AsyncBreakCheck
 // CHECK-NEXT:L3:
 // CHECK-NEXT:    GetGlobalObject   r1
-// CHECK-NEXT:    TryGetById        r1, r1, 0, "Math"
+// CHECK-NEXT:    TryGetByIdShort   r1, r1, 0, "Math"
 // CHECK-NEXT:    GetByIdShort      r4, r1, 1, "random"
 // CHECK-NEXT:    Call1             r4, r4, r1
 // CHECK-NEXT:    LoadConstUInt8    r1, 3
@@ -85,7 +85,7 @@ function test1() {
 // CHECK-NEXT:    AsyncBreakCheck
 // CHECK-NEXT:    JmpTrue           L1, r4
 // CHECK-NEXT:    GetGlobalObject   r4
-// CHECK-NEXT:    TryGetById        r4, r4, 0, "Math"
+// CHECK-NEXT:    TryGetByIdShort   r4, r4, 0, "Math"
 // CHECK-NEXT:    GetByIdShort      r1, r4, 1, "random"
 // CHECK-NEXT:    Call1             r1, r1, r4
 // CHECK-NEXT:    LoadConstUInt8    r4, 5
@@ -116,7 +116,7 @@ function test1() {
 // CHECK-NEXT:    JmpTrue           L5, r1
 // CHECK-NEXT:L4:
 // CHECK-NEXT:    GetGlobalObject   r1
-// CHECK-NEXT:    TryGetById        r1, r1, 2, "print"
+// CHECK-NEXT:    TryGetByIdShort   r1, r1, 2, "print"
 // CHECK-NEXT:    LoadFromEnvironment r4, r2, 0
 // CHECK-NEXT:    LoadConstUndefined r3
 // CHECK-NEXT:    Call2             r0, r1, r3, r4
@@ -145,34 +145,34 @@ function test1() {
 // CHECK-NEXT:    bc 18: line 11 col 13
 // CHECK-NEXT:    bc 24: line 12 col 16
 // CHECK-NEXT:    bc 31: line 13 col 9
-// CHECK-NEXT:    bc 37: line 13 col 20
-// CHECK-NEXT:    bc 42: line 13 col 20
-// CHECK-NEXT:    bc 49: line 13 col 9
-// CHECK-NEXT:    bc 54: line 13 col 5
-// CHECK-NEXT:    bc 59: line 15 col 9
-// CHECK-NEXT:    bc 65: line 15 col 20
-// CHECK-NEXT:    bc 70: line 15 col 20
-// CHECK-NEXT:    bc 77: line 15 col 9
-// CHECK-NEXT:    bc 81: line 15 col 5
-// CHECK-NEXT:    bc 84: line 12 col 22
-// CHECK-NEXT:    bc 88: line 12 col 27
-// CHECK-NEXT:    bc 91: line 12 col 27
-// CHECK-NEXT:    bc 94: line 12 col 27
-// CHECK-NEXT:    bc 98: line 12 col 3
-// CHECK-NEXT:    bc 100: line 16 col 7
-// CHECK-NEXT:    bc 101: line 16 col 7
-// CHECK-NEXT:    bc 103: line 18 col 10
-// CHECK-NEXT:    bc 110: line 18 col 10
-// CHECK-NEXT:    bc 114: line 18 col 3
-// CHECK-NEXT:    bc 117: line 19 col 5
-// CHECK-NEXT:    bc 121: line 19 col 10
-// CHECK-NEXT:    bc 124: line 19 col 10
-// CHECK-NEXT:    bc 127: line 19 col 10
-// CHECK-NEXT:    bc 132: line 18 col 10
-// CHECK-NEXT:    bc 139: line 18 col 10
-// CHECK-NEXT:    bc 143: line 18 col 3
-// CHECK-NEXT:    bc 148: line 20 col 3
-// CHECK-NEXT:    bc 154: line 20 col 9
-// CHECK-NEXT:    bc 160: line 20 col 8
-// CHECK-NEXT:    bc 167: line 21 col 1
+// CHECK-NEXT:    bc 36: line 13 col 20
+// CHECK-NEXT:    bc 41: line 13 col 20
+// CHECK-NEXT:    bc 48: line 13 col 9
+// CHECK-NEXT:    bc 53: line 13 col 5
+// CHECK-NEXT:    bc 58: line 15 col 9
+// CHECK-NEXT:    bc 63: line 15 col 20
+// CHECK-NEXT:    bc 68: line 15 col 20
+// CHECK-NEXT:    bc 75: line 15 col 9
+// CHECK-NEXT:    bc 79: line 15 col 5
+// CHECK-NEXT:    bc 82: line 12 col 22
+// CHECK-NEXT:    bc 86: line 12 col 27
+// CHECK-NEXT:    bc 89: line 12 col 27
+// CHECK-NEXT:    bc 92: line 12 col 27
+// CHECK-NEXT:    bc 96: line 12 col 3
+// CHECK-NEXT:    bc 98: line 16 col 7
+// CHECK-NEXT:    bc 99: line 16 col 7
+// CHECK-NEXT:    bc 101: line 18 col 10
+// CHECK-NEXT:    bc 108: line 18 col 10
+// CHECK-NEXT:    bc 112: line 18 col 3
+// CHECK-NEXT:    bc 115: line 19 col 5
+// CHECK-NEXT:    bc 119: line 19 col 10
+// CHECK-NEXT:    bc 122: line 19 col 10
+// CHECK-NEXT:    bc 125: line 19 col 10
+// CHECK-NEXT:    bc 130: line 18 col 10
+// CHECK-NEXT:    bc 137: line 18 col 10
+// CHECK-NEXT:    bc 141: line 18 col 3
+// CHECK-NEXT:    bc 146: line 20 col 3
+// CHECK-NEXT:    bc 151: line 20 col 9
+// CHECK-NEXT:    bc 157: line 20 col 8
+// CHECK-NEXT:    bc 164: line 21 col 1
 // CHECK-NEXT:  0x00a7  end of debug source table

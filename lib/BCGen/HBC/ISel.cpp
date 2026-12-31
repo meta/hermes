@@ -1336,8 +1336,11 @@ void HBCISel::generateTryLoadGlobalPropertyInst(
   if (id > UINT16_MAX) {
     BCFGen_->emitTryGetByIdLong(
         resultReg, objReg, acquirePropertyReadCacheIndex(Lit->getValue()), id);
-  } else {
+  } else if (id > UINT8_MAX) {
     BCFGen_->emitTryGetById(
+        resultReg, objReg, acquirePropertyReadCacheIndex(Lit->getValue()), id);
+  } else {
+    BCFGen_->emitTryGetByIdShort(
         resultReg, objReg, acquirePropertyReadCacheIndex(Lit->getValue()), id);
   }
 }

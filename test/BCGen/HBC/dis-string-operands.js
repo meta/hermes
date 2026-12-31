@@ -18,7 +18,7 @@ bazz = "const-string";
 //CHECK:    DeclareGlobalVar  "re"
 //CHECK:    NewObjectWithBuffer {{r[0-9]+}}, 1, 0
 //CHECK:    GetGlobalObject   {{r[0-9]+}}
-//CHECK:    TryGetById        {{r[0-9]+}}, {{r[0-9]+}}, 0, "bar"
+//CHECK:    TryGetByIdShort   {{r[0-9]+}}, {{r[0-9]+}}, 0, "bar"
 //CHECK:    LoadConstUndefined {{r[0-9]+}}
 //CHECK:    Call1             {{r[0-9]+}}, {{r[0-9]+}}, {{r[0-9]+}}
 //CHECK:    PutOwnBySlotIdx   {{r[0-9]+}}, {{r[0-9]+}}, 0

@@ -160,9 +160,9 @@ function *args() {
 // CHECK-NEXT:    LoadFromEnvironment r8, r4, 3
 // CHECK-NEXT:    JmpTrue           L5, r8
 // CHECK-NEXT:    GetGlobalObject   r8
-// CHECK-NEXT:    TryGetById        r8, r8, 0, "y"
+// CHECK-NEXT:    TryGetByIdShort   r8, r8, 0, "y"
 // CHECK-NEXT:    JmpTrueLong       L6, r8
-// CHECK-NEXT:    JmpLong           L7
+// CHECK-NEXT:    Jmp               L7
 // CHECK-NEXT:L5:
 // CHECK-NEXT:    LoadConstUInt8    r8, 3
 // CHECK-NEXT:    StoreNPToEnvironment r4, 9, r8
@@ -199,7 +199,7 @@ function *args() {
 // CHECK-NEXT:    LoadConstZero     r1
 // CHECK-NEXT:    StoreNPToEnvironment r8, 1, r1
 // CHECK-NEXT:    GetGlobalObject   r8
-// CHECK-NEXT:    TryGetById        r8, r8, 0, "y"
+// CHECK-NEXT:    TryGetByIdShort   r8, r8, 0, "y"
 // CHECK-NEXT:    JmpTrue           L6, r8
 // CHECK-NEXT:L7:
 // CHECK-NEXT:    LoadConstUInt8    r8, 3
@@ -409,19 +409,19 @@ function *args() {
 // CHECK-NEXT:  0x0011  function idx 3, starts at line 10 col 1
 // CHECK-NEXT:    bc 43: line 10 col 1
 // CHECK-NEXT:    bc 114: line 12 col 10
-// CHECK-NEXT:    bc 138: line 13 col 5
-// CHECK-NEXT:    bc 157: line 13 col 5
-// CHECK-NEXT:    bc 248: line 12 col 10
-// CHECK-NEXT:    bc 264: line 15 col 3
-// CHECK-NEXT:    bc 284: line 13 col 14
-// CHECK-NEXT:    bc 287: line 13 col 14
-// CHECK-NEXT:    bc 294: line 13 col 12
-// CHECK-NEXT:    bc 312: line 13 col 5
-// CHECK-NEXT:    bc 352: line 10 col 1
-// CHECK-NEXT:    bc 373: line 10 col 1
-// CHECK-NEXT:    bc 415: line 10 col 1
-// CHECK-NEXT:    bc 424: line 10 col 1
-// CHECK-NEXT:    bc 428: line 10 col 1
+// CHECK-NEXT:    bc 134: line 13 col 5
+// CHECK-NEXT:    bc 153: line 13 col 5
+// CHECK-NEXT:    bc 244: line 12 col 10
+// CHECK-NEXT:    bc 259: line 15 col 3
+// CHECK-NEXT:    bc 279: line 13 col 14
+// CHECK-NEXT:    bc 282: line 13 col 14
+// CHECK-NEXT:    bc 289: line 13 col 12
+// CHECK-NEXT:    bc 307: line 13 col 5
+// CHECK-NEXT:    bc 347: line 10 col 1
+// CHECK-NEXT:    bc 368: line 10 col 1
+// CHECK-NEXT:    bc 410: line 10 col 1
+// CHECK-NEXT:    bc 419: line 10 col 1
+// CHECK-NEXT:    bc 423: line 10 col 1
 // CHECK-NEXT:  0x0045  function idx 4, starts at line 18 col 1
 // CHECK-NEXT:    bc 43: line 18 col 1
 // CHECK-NEXT:    bc 119: line 20 col 1

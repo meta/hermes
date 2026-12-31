@@ -64,7 +64,7 @@ print(bench(4e6, 100))
 // CHECK-NEXT:    LoadConstUndefined r2
 // CHECK-NEXT:    CreateClosure     r4, r2, Function<bench>
 // CHECK-NEXT:    PutByIdStrict     r3, r4, 0, "bench"
-// CHECK-NEXT:    TryGetById        r4, r3, 0, "print"
+// CHECK-NEXT:    TryGetByIdShort   r4, r3, 0, "print"
 // CHECK-NEXT:    GetByIdShort      r3, r3, 1, "bench"
 // CHECK-NEXT:    LoadConstUInt8    r0, 100
 // CHECK-NEXT:    LoadConstInt      r1, 4000000
@@ -110,9 +110,9 @@ print(bench(4e6, 100))
 // CHECK-NEXT:    bc 0: line 10 col 1
 // CHECK-NEXT:    bc 15: line 10 col 1
 // CHECK-NEXT:    bc 21: line 28 col 1
-// CHECK-NEXT:    bc 27: line 28 col 7
-// CHECK-NEXT:    bc 41: line 28 col 12
-// CHECK-NEXT:    bc 47: line 28 col 6
+// CHECK-NEXT:    bc 26: line 28 col 7
+// CHECK-NEXT:    bc 40: line 28 col 12
+// CHECK-NEXT:    bc 46: line 28 col 6
 // CHECK-NEXT:  0x0018  function idx 1, starts at line 12 col 1
 // CHECK-NEXT:    bc 3: line 14 col 10
 // CHECK-NEXT:    bc 9: line 15 col 10

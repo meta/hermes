@@ -156,7 +156,7 @@ print(foo({a: 10, b: 20, lastKey:30, 5:6}))
 // CHKBC-NEXT:    PutByIdLoose      r1, r2, 1, "shadows"
 // CHKBC-NEXT:    CreateClosure     r2, r0, Function<checkNonStaticBuiltin>
 // CHKBC-NEXT:    PutByIdLoose      r1, r2, 2, "checkNonStaticBui"...
-// CHKBC-NEXT:    TryGetById        r2, r1, 0, "print"
+// CHKBC-NEXT:    TryGetByIdShort   r2, r1, 0, "print"
 // CHKBC-NEXT:    GetByIdShort      r3, r1, 1, "foo"
 // CHKBC-NEXT:    NewObjectWithBuffer r1, 1, 0
 // CHKBC-NEXT:    Call2             r1, r3, r0, r1
@@ -173,7 +173,7 @@ print(foo({a: 10, b: 20, lastKey:30, 5:6}))
 // CHKBC-NEXT:Offset in debug table: source 0x002c
 // CHKBC-NEXT:    NewObjectWithBuffer r3, 2, 17
 // CHKBC-NEXT:    GetGlobalObject   r1
-// CHKBC-NEXT:    TryGetById        r1, r1, 0, "print"
+// CHKBC-NEXT:    TryGetByIdShort   r1, r1, 0, "print"
 // CHKBC-NEXT:    PutOwnBySlotIdx   r3, r1, 0
 // CHKBC-NEXT:    GetByIdShort      r2, r3, 1, "keys"
 // CHKBC-NEXT:    LoadConstString   r1, "evil"
@@ -184,7 +184,7 @@ print(foo({a: 10, b: 20, lastKey:30, 5:6}))
 // CHKBC:Function<checkNonStaticBuiltin>(1 params, 13 registers, 0 numbers, 1 non-pointers):
 // CHKBC-NEXT:Offset in debug table: source 0x003a
 // CHKBC-NEXT:    GetGlobalObject   r1
-// CHKBC-NEXT:    TryGetById        r3, r1, 0, "HermesInternal"
+// CHKBC-NEXT:    TryGetByIdShort   r3, r1, 0, "HermesInternal"
 // CHKBC-NEXT:    GetByIdShort      r2, r3, 1, "concat"
 // CHKBC-NEXT:    LoadConstString   r1, "hello"
 // CHKBC-NEXT:    Call2             r1, r2, r3, r1
@@ -206,17 +206,17 @@ print(foo({a: 10, b: 20, lastKey:30, 5:6}))
 // CHKBC-NEXT:    bc 38: line 12 col 1
 // CHKBC-NEXT:    bc 49: line 12 col 1
 // CHKBC-NEXT:    bc 55: line 26 col 1
-// CHKBC-NEXT:    bc 61: line 26 col 7
-// CHKBC-NEXT:    bc 72: line 26 col 10
-// CHKBC-NEXT:    bc 77: line 26 col 6
+// CHKBC-NEXT:    bc 60: line 26 col 7
+// CHKBC-NEXT:    bc 71: line 26 col 10
+// CHKBC-NEXT:    bc 76: line 26 col 6
 // CHKBC-NEXT:  0x0024  function idx 1, starts at line 12 col 1
 // CHKBC-NEXT:    bc 3: line 13 col 23
 // CHKBC-NEXT:  0x002c  function idx 2, starts at line 17 col 1
 // CHKBC-NEXT:    bc 8: line 18 col 25
-// CHKBC-NEXT:    bc 18: line 19 col 16
-// CHKBC-NEXT:    bc 27: line 19 col 16
+// CHKBC-NEXT:    bc 17: line 19 col 16
+// CHKBC-NEXT:    bc 26: line 19 col 16
 // CHKBC-NEXT:  0x003a  function idx 3, starts at line 22 col 1
 // CHKBC-NEXT:    bc 2: line 23 col 3
-// CHKBC-NEXT:    bc 8: line 23 col 24
-// CHKBC-NEXT:    bc 17: line 23 col 24
+// CHKBC-NEXT:    bc 7: line 23 col 24
+// CHKBC-NEXT:    bc 16: line 23 col 24
 // CHKBC-NEXT:  0x0048  end of debug source table

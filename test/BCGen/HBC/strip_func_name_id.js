@@ -41,7 +41,7 @@ Math['function-name-stripped'] = 123;
 // CHECK:Function<function-name-stripped>(1 params, 2 registers, 1 numbers, 0 non-pointers):
 // CHECK-NEXT:Offset in debug table: source 0x0000
 // CHECK-NEXT:    GetGlobalObject   r1
-// CHECK-NEXT:    TryGetById        r1, r1, 0, "Math"
+// CHECK-NEXT:    TryGetByIdShort   r1, r1, 0, "Math"
 // CHECK-NEXT:    LoadConstUInt8    r0, 123
 // CHECK-NEXT:    PutByIdStrict     r1, r0, 0, "function-name-str"...
 // CHECK-NEXT:    Ret               r0
@@ -55,5 +55,5 @@ Math['function-name-stripped'] = 123;
 // CHECK:Debug source table:
 // CHECK-NEXT:  0x0000  function idx 0, starts at line 10 col 1
 // CHECK-NEXT:    bc 2: line 10 col 1
-// CHECK-NEXT:    bc 11: line 10 col 32
+// CHECK-NEXT:    bc 10: line 10 col 32
 // CHECK-NEXT:  0x000b  end of debug source table

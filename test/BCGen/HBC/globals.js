@@ -49,7 +49,7 @@ y = x;
 // STRICT-NEXT:    GetGlobalObject   r3
 // STRICT-NEXT:    LoadConstUInt8    r0, 5
 // STRICT-NEXT:    PutByIdStrict     r3, r0, 0, "x"
-// STRICT-NEXT:    TryGetById        r4, r3, 0, "foo"
+// STRICT-NEXT:    TryGetByIdShort   r4, r3, 0, "foo"
 // STRICT-NEXT:    GetByIdShort      r2, r3, 1, "x"
 // STRICT-NEXT:    LoadConstUndefined r1
 // STRICT-NEXT:    Call2             r2, r4, r1, r2
@@ -68,10 +68,10 @@ y = x;
 // STRICT-NEXT:    bc 0: line 11 col 1
 // STRICT-NEXT:    bc 11: line 11 col 7
 // STRICT-NEXT:    bc 17: line 12 col 1
-// STRICT-NEXT:    bc 23: line 12 col 5
-// STRICT-NEXT:    bc 30: line 12 col 4
-// STRICT-NEXT:    bc 35: line 13 col 5
-// STRICT-NEXT:    bc 40: line 13 col 3
+// STRICT-NEXT:    bc 22: line 12 col 5
+// STRICT-NEXT:    bc 29: line 12 col 4
+// STRICT-NEXT:    bc 34: line 13 col 5
+// STRICT-NEXT:    bc 39: line 13 col 3
 // STRICT-NEXT:  0x001a  end of debug source table
 
 // NONSTRICT:Bytecode File Information:
@@ -109,7 +109,7 @@ y = x;
 // NONSTRICT-NEXT:    GetGlobalObject   r3
 // NONSTRICT-NEXT:    LoadConstUInt8    r0, 5
 // NONSTRICT-NEXT:    PutByIdLoose      r3, r0, 0, "x"
-// NONSTRICT-NEXT:    TryGetById        r4, r3, 0, "foo"
+// NONSTRICT-NEXT:    TryGetByIdShort   r4, r3, 0, "foo"
 // NONSTRICT-NEXT:    GetByIdShort      r2, r3, 1, "x"
 // NONSTRICT-NEXT:    LoadConstUndefined r1
 // NONSTRICT-NEXT:    Call2             r2, r4, r1, r2
@@ -128,8 +128,8 @@ y = x;
 // NONSTRICT-NEXT:    bc 0: line 11 col 1
 // NONSTRICT-NEXT:    bc 11: line 11 col 7
 // NONSTRICT-NEXT:    bc 17: line 12 col 1
-// NONSTRICT-NEXT:    bc 23: line 12 col 5
-// NONSTRICT-NEXT:    bc 30: line 12 col 4
-// NONSTRICT-NEXT:    bc 35: line 13 col 5
-// NONSTRICT-NEXT:    bc 40: line 13 col 3
+// NONSTRICT-NEXT:    bc 22: line 12 col 5
+// NONSTRICT-NEXT:    bc 29: line 12 col 4
+// NONSTRICT-NEXT:    bc 34: line 13 col 5
+// NONSTRICT-NEXT:    bc 39: line 13 col 3
 // NONSTRICT-NEXT:  0x001a  end of debug source table

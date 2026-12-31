@@ -1853,9 +1853,12 @@ tailCall:
 #define INC_NUMGETBYIDDICT (void)NumGetByIdDict;
 #endif
 
-#define GET_BY_ID_IMPL(name, stringLength)                                    \
+/// \param checkObject whether to check that the operand is an object.
+/// \param stringLength whether to handle the length of a string inline.
+#define GET_BY_ID_IMPL(name, checkObject, stringLength)                       \
   ++NumGetById;                                                               \
-  if (LLVM_LIKELY(O2REG(name).isObject())) {                                  \
+  assert(((checkObject) || O2REG(name).isObject()) && "expected an object");  \
+  if (LLVM_LIKELY(!(checkObject) || O2REG(name).isObject())) {                \
     auto *obj = vmcast<JSObject>(O2REG(name));                                \
     auto cacheIdx = ip->i##name.op3;                                          \
     auto *cacheEntry = curCodeBlock->getReadCacheEntry(cacheIdx);             \
@@ -1912,27 +1915,34 @@ tailCall:
       CASE(TryGetByIdLong) {
         tryProp = true;
         idVal = ip->iTryGetByIdLong.op4;
-        GET_BY_ID_IMPL(TryGetByIdLong, false);
+        GET_BY_ID_IMPL(TryGetByIdLong, true, false);
       }
       CASE(GetByIdLong) {
         tryProp = false;
         idVal = ip->iGetByIdLong.op4;
-        GET_BY_ID_IMPL(GetByIdLong, true);
+        GET_BY_ID_IMPL(GetByIdLong, true, true);
       }
       CASE(GetByIdShort) {
         tryProp = false;
         idVal = ip->iGetByIdShort.op4;
-        GET_BY_ID_IMPL(GetByIdShort, true);
+        GET_BY_ID_IMPL(GetByIdShort, true, true);
+      }
+      CASE(TryGetByIdShort) {
+        tryProp = true;
+        idVal = ip->iTryGetByIdShort.op4;
+        // The operand is the global object. The other two forms are rare, and
+        // without the check in them clang makes GetById slower.
+        GET_BY_ID_IMPL(TryGetByIdShort, false, false);
       }
       CASE(TryGetById) {
         tryProp = true;
         idVal = ip->iTryGetById.op4;
-        GET_BY_ID_IMPL(TryGetById, false);
+        GET_BY_ID_IMPL(TryGetById, true, false);
       }
       CASE(GetById) {
         tryProp = false;
         idVal = ip->iGetById.op4;
-        GET_BY_ID_IMPL(GetById, true);
+        GET_BY_ID_IMPL(GetById, true, true);
       }
 
 #undef INC_NUMGETBYIDDICT

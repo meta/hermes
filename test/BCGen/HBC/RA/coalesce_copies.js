@@ -70,7 +70,7 @@ print(product(6), product(1), sumTo(5), sumTo(0));
 // CHECK-NEXT:    PutByIdLoose      r2, r3, 0, "product"
 // CHECK-NEXT:    CreateClosure     r3, r1, Function<sumTo>
 // CHECK-NEXT:    PutByIdLoose      r2, r3, 1, "sumTo"
-// CHECK-NEXT:    TryGetById        r6, r2, 0, "print"
+// CHECK-NEXT:    TryGetByIdShort   r6, r2, 0, "print"
 // CHECK-NEXT:    GetByIdShort      r3, r2, 1, "product"
 // CHECK-NEXT:    LoadConstUInt8    r0, 6
 // CHECK-NEXT:    Call2             r5, r3, r1, r0
@@ -128,15 +128,15 @@ print(product(6), product(1), sumTo(5), sumTo(0));
 // CHECK-NEXT:    bc 21: line 17 col 1
 // CHECK-NEXT:    bc 32: line 17 col 1
 // CHECK-NEXT:    bc 38: line 29 col 1
-// CHECK-NEXT:    bc 44: line 29 col 7
-// CHECK-NEXT:    bc 52: line 29 col 14
-// CHECK-NEXT:    bc 57: line 29 col 19
-// CHECK-NEXT:    bc 65: line 29 col 26
-// CHECK-NEXT:    bc 70: line 29 col 31
-// CHECK-NEXT:    bc 78: line 29 col 36
-// CHECK-NEXT:    bc 83: line 29 col 41
-// CHECK-NEXT:    bc 90: line 29 col 46
-// CHECK-NEXT:    bc 100: line 29 col 6
+// CHECK-NEXT:    bc 43: line 29 col 7
+// CHECK-NEXT:    bc 51: line 29 col 14
+// CHECK-NEXT:    bc 56: line 29 col 19
+// CHECK-NEXT:    bc 64: line 29 col 26
+// CHECK-NEXT:    bc 69: line 29 col 31
+// CHECK-NEXT:    bc 77: line 29 col 36
+// CHECK-NEXT:    bc 82: line 29 col 41
+// CHECK-NEXT:    bc 89: line 29 col 46
+// CHECK-NEXT:    bc 99: line 29 col 6
 // CHECK-NEXT:  0x0030  function idx 1, starts at line 17 col 1
 // CHECK-NEXT:    bc 3: line 19 col 10
 // CHECK-NEXT:    bc 13: line 19 col 21

@@ -3951,7 +3951,9 @@ void DirectFuncEmitter::emitPropGetById(
     bool tryGet) {
   uint8_t cacheIdx = acquireReadCacheIdx();
   if (tryGet) {
-    if (id <= UINT16_MAX) {
+    if (id <= UINT8_MAX) {
+      emitTryGetByIdShort(dst, obj, cacheIdx, id);
+    } else if (id <= UINT16_MAX) {
       emitTryGetById(dst, obj, cacheIdx, id);
     } else {
       emitTryGetByIdLong(dst, obj, cacheIdx, id);

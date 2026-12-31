@@ -66,7 +66,7 @@ function foo (a) {
 // CHECK-NEXT:    JmpTrue           L2, r2
 // CHECK-NEXT:L1:
 // CHECK-NEXT:    GetGlobalObject   r2
-// CHECK-NEXT:    TryGetById        r3, r2, 0, "print"
+// CHECK-NEXT:    TryGetByIdShort   r3, r2, 0, "print"
 // CHECK-NEXT:    LoadConstString   r2, "This\x0ais \u0435"...
 // CHECK-NEXT:    LoadConstUndefined r1
 // CHECK-NEXT:    Call3             r2, r3, r1, r2, r0
@@ -87,5 +87,5 @@ function foo (a) {
 // CHECK-NEXT:    bc 11: line 13 col 13
 // CHECK-NEXT:    bc 15: line 12 col 12
 // CHECK-NEXT:    bc 23: line 14 col 5
-// CHECK-NEXT:    bc 35: line 14 col 10
+// CHECK-NEXT:    bc 34: line 14 col 10
 // CHECK-NEXT:  0x001f  end of debug source table

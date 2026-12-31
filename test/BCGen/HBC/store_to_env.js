@@ -75,7 +75,7 @@ function foo() {
 // CHECK-NEXT:    LoadConstInt      r0, 1234
 // CHECK-NEXT:    StoreNPToEnvironment r1, 0, r0
 // CHECK-NEXT:    GetGlobalObject   r2
-// CHECK-NEXT:    TryGetById        r2, r2, 0, "Object"
+// CHECK-NEXT:    TryGetByIdShort   r2, r2, 0, "Object"
 // CHECK-NEXT:    CreateThisForNew  r3, r2, 1, 1
 // CHECK-NEXT:    Mov               r4, r3
 // CHECK-NEXT:    Construct         r2, r2, 1
@@ -94,11 +94,11 @@ function foo() {
 // CHECK-NEXT:    AddN              r0, r1, r0
 // CHECK-NEXT:    StoreNPToEnvironment r3, 0, r0
 // CHECK-NEXT:    GetGlobalObject   r4
-// CHECK-NEXT:    TryGetById        r6, r4, 0, "print"
+// CHECK-NEXT:    TryGetByIdShort   r6, r4, 0, "print"
 // CHECK-NEXT:    LoadFromEnvironment r5, r3, 1
 // CHECK-NEXT:    LoadConstUndefined r2
 // CHECK-NEXT:    Call2             r5, r6, r2, r5
-// CHECK-NEXT:    TryGetById        r4, r4, 0, "print"
+// CHECK-NEXT:    TryGetByIdShort   r4, r4, 0, "print"
 // CHECK-NEXT:    LoadFromEnvironment r3, r3, 2
 // CHECK-NEXT:    Call2             r3, r4, r2, r3
 // CHECK-NEXT:    Ret               r2
@@ -122,11 +122,11 @@ function foo() {
 // CHECK-NEXT:    bc 15: line 10 col 1
 // CHECK-NEXT:  0x000b  function idx 1, starts at line 10 col 1
 // CHECK-NEXT:    bc 15: line 14 col 21
-// CHECK-NEXT:    bc 21: line 14 col 27
-// CHECK-NEXT:    bc 30: line 14 col 27
+// CHECK-NEXT:    bc 20: line 14 col 27
+// CHECK-NEXT:    bc 29: line 14 col 27
 // CHECK-NEXT:  0x0019  function idx 2, starts at line 17 col 18
 // CHECK-NEXT:    bc 20: line 21 col 9
-// CHECK-NEXT:    bc 32: line 21 col 14
-// CHECK-NEXT:    bc 37: line 22 col 9
-// CHECK-NEXT:    bc 47: line 22 col 14
+// CHECK-NEXT:    bc 31: line 21 col 14
+// CHECK-NEXT:    bc 36: line 22 col 9
+// CHECK-NEXT:    bc 45: line 22 col 14
 // CHECK-NEXT:  0x002a  end of debug source table

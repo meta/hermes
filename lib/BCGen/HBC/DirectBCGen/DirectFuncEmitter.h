@@ -2452,6 +2452,15 @@ class DirectFuncEmitter {
     emitOut1In1Imm2(
         packOpSpec(GetByIdLongOp, kDbgThrowForce, 1, 4), dst, obj, cache, id);
   }
+  void
+  emitTryGetByIdShort(uint32_t dst, uint32_t obj, uint8_t cache, uint8_t id) {
+    emitOut1In1Imm2(
+        packOpSpec(TryGetByIdShortOp, kDbgThrowForce, 1, 1),
+        dst,
+        obj,
+        cache,
+        id);
+  }
   void emitTryGetById(uint32_t dst, uint32_t obj, uint8_t cache, uint16_t id) {
     emitOut1In1Imm2(
         packOpSpec(TryGetByIdOp, kDbgThrowForce, 1, 2), dst, obj, cache, id);
@@ -2787,7 +2796,7 @@ class DirectFuncEmitter {
   /// constness rules when \p isDeclInit is false.
   void emitDeclStore(const sema::Decl *decl, uint32_t valReg, bool isDeclInit);
 
-  /// Emit GetById[Short|Long] or TryGetById[Long].
+  /// Emit GetById[Short|Long] or TryGetById[Short|Long].
   void emitPropGetById(uint32_t dst, uint32_t obj, uint32_t id, bool tryGet);
 
   /// Emit PutById{Loose,Strict}[Long] or TryPutById{Loose,Strict}.
