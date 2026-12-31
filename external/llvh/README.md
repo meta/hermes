@@ -109,3 +109,7 @@ stored inline and the other one was on the heap, although it was small enough
 to be stored inline. That is possible, since a vector stays on the heap when it
 shrinks. The fixed versions are also from LLVM 17.
 Patch: `patches/small-bit-vector-operators.patch`.
+
+The functions that take a mask, like `setBitsInMask()`, ignored the length of
+the mask for vectors that are stored inline. LLVM 21 still has this bug.
+Patch: `patches/small-bit-vector-mask.patch`.

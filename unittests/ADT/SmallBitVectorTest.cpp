@@ -10,6 +10,7 @@
 #include "gtest/gtest.h"
 
 #include <algorithm>
+#include <cstdint>
 #include <vector>
 
 namespace {
@@ -166,6 +167,56 @@ TEST(SmallBitVectorTest, EqualityTest) {
       }
     }
   }
+}
+
+/// Check a function that takes a mask, for masks that cover all bits of the
+/// vector, more, or less. \p vecOp gets the vector, the mask, and its number of
+/// words. \p bitOp gets a bit of the vector and the one of the mask, if the
+/// mask covers it.
+template <typename VecOp, typename BitOp>
+void checkMask(VecOp vecOp, BitOp bitOp) {
+  for (unsigned size = 0; size <= 70; ++size) {
+    const unsigned sizeInWords = (size + 31) / 32;
+    for (unsigned maskWords : {0u, 1u, 2u, 3u, ~0u}) {
+      // No more words than the function may read.
+      std::vector<uint32_t> mask(std::min(maskWords, sizeInWords));
+      for (unsigned i = 0; i < mask.size(); ++i)
+        mask[i] = 0x9669a55a >> i;
+      std::vector<bool> bits(size), expected(size);
+      for (unsigned i = 0; i < size; ++i) {
+        bits[i] = i % 3 != 0;
+        expected[i] = i / 32 < mask.size()
+            ? bitOp(bits[i], (mask[i / 32] >> (i % 32)) & 1)
+            : bits[i];
+      }
+      for (bool shrunk : {false, true}) {
+        SCOPED_TRACE(
+            ::testing::Message()
+            << size << (shrunk ? " shrunk, " : ", ") << maskWords << " words");
+        llvh::SmallBitVector vec = makeVector(bits, shrunk);
+        vecOp(vec, mask.data(), maskWords);
+        ASSERT_EQ(size, vec.size());
+        for (unsigned i = 0; i < size; ++i)
+          EXPECT_EQ(expected[i], vec.test(i)) << "bit " << i;
+      }
+    }
+  }
+}
+
+TEST(SmallBitVectorTest, MaskTest) {
+  using Vec = llvh::SmallBitVector;
+  checkMask(
+      [](Vec &v, const uint32_t *m, unsigned n) { v.setBitsInMask(m, n); },
+      [](bool bit, bool mask) { return bit || mask; });
+  checkMask(
+      [](Vec &v, const uint32_t *m, unsigned n) { v.clearBitsInMask(m, n); },
+      [](bool bit, bool mask) { return bit && !mask; });
+  checkMask(
+      [](Vec &v, const uint32_t *m, unsigned n) { v.setBitsNotInMask(m, n); },
+      [](bool bit, bool mask) { return bit || !mask; });
+  checkMask(
+      [](Vec &v, const uint32_t *m, unsigned n) { v.clearBitsNotInMask(m, n); },
+      [](bool bit, bool mask) { return bit && mask; });
 }
 
 } // namespace

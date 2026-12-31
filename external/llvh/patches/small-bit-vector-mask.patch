@@ -1,0 +1,21 @@
+diff --git a/include/llvh/ADT/SmallBitVector.h b/include/llvh/ADT/SmallBitVector.h
+--- a/include/llvh/ADT/SmallBitVector.h
++++ b/include/llvh/ADT/SmallBitVector.h
+@@ -667,12 +667,11 @@
+ private:
+   template <bool AddBits, bool InvertMask>
+   void applyMask(const uint32_t *Mask, unsigned MaskWords) {
+-    assert(MaskWords <= sizeof(uintptr_t) && "Mask is larger than base!");
+-    uintptr_t M = Mask[0];
+-    if (NumBaseBits == 64)
+-      M |= uint64_t(Mask[1]) << 32;
+-    if (InvertMask)
+-      M = ~M;
++    // Like BitVector, change only the bits that the mask covers.
++    MaskWords = std::min<size_t>(MaskWords, (size() + 31) / 32);
++    uintptr_t M = 0;
++    for (unsigned i = 0; i != MaskWords; ++i)
++      M |= uintptr_t(InvertMask ? ~Mask[i] : Mask[i]) << (i * 32);
+     if (AddBits)
+       setSmallBits(getSmallBits() | M);
+     else
