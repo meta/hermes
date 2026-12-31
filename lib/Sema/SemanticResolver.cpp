@@ -1848,7 +1848,7 @@ void SemanticResolver::visitFunctionLike(
   // Arrow functions should inherit their current super binding, and so do the
   // functions with the body of an async generator. All other functions can only
   // reference super properties if it was defined as a method.
-  bool newCanRefSuper = isArrow || node->inheritsSuper
+  bool newCanRefSuper = isArrow || node->isAsyncGeneratorBody
       ? canReferenceSuper_
       : node->isMethodDefinition;
   llvh::SaveAndRestore<bool> oldCanRefSuper{canReferenceSuper_, newCanRefSuper};
@@ -1862,9 +1862,15 @@ void SemanticResolver::visitFunctionLike(
   // The function around this one must provide `super`, if it can be used here.
   sema::FunctionInfo *info = curFunctionInfo();
   if ((isArrow && info->usesSuper) ||
-      (node->inheritsSuper &&
+      (node->isAsyncGeneratorBody &&
        (info->usesSuper || info->containsArrowFunctions)))
     info->parentFunction->usesSuper = true;
+}
+
+/// \return whether `await` can't be a name in the parameters and the body of
+/// \p node, because it is an async function in the source.
+static bool isAwaitReserved(FunctionLikeNode *node) {
+  return ESTree::isAsync(node) || node->isAsyncGeneratorBody;
 }
 
 void SemanticResolver::visitFunctionLikeInFunctionContext(
@@ -2012,7 +2018,7 @@ void SemanticResolver::visitFunctionLikeInFunctionContext(
         functionContext()->isFormalParams, true};
 
     // The parameters of all async functions are [+Await].
-    bool forbidAwaitAsIdentifier = ESTree::isAsync(node);
+    bool forbidAwaitAsIdentifier = isAwaitReserved(node);
     if (llvh::isa<ArrowFunctionExpressionNode>(node)) {
       // ES13.0 15.3 and 15.9
       // ArrowFunction:
@@ -2109,7 +2115,7 @@ void SemanticResolver::visitFunctionBodyAfterParamsVisited(
   }
 
   llvh::SaveAndRestore<bool> oldForbidAwait{
-      forbidAwaitAsIdentifier_, ESTree::isAsync(node)};
+      forbidAwaitAsIdentifier_, isAwaitReserved(node)};
 
   processCollectedDeclarations(node);
 
@@ -2214,8 +2220,9 @@ Decl *SemanticResolver::resolveIdentifier(
   // $SHBuiltin is special-cased: it is always resolved as an undeclared global
   // property without a warning, since it is a compiler intrinsic.
   // If there is an enclosing `with`, it may be a property of its object.
+  // Identifiers that ignore `with` were made by a transform.
   if (!inTypeof && curFunctionInfo()->strict && !curScope_->innermostWith &&
-      identifier->_name != kw_.identSHBuiltin) {
+      identifier->_name != kw_.identSHBuiltin && !identifier->ignoresWith()) {
     llvh::StringRef funcName = functionContext()->getFunctionName()
         ? functionContext()->getFunctionName()->str()
         : "";

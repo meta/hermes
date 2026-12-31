@@ -30,6 +30,9 @@ namespace hermes {
  *      };
  * })();
  *
+ * userFunction also gets the directives of the body that are visible from
+ * outside of the function, for example 'use strict'.
+ *
  * and an await call inside the async generator body:
  *  await 1;
  *
@@ -215,8 +218,10 @@ class AsyncGenerator : public TransformationsBase {
         nullptr, // predicate
         true, // generator
         false); // async
-    // The async generator can be a method.
-    refFunc->inheritsSuper = true;
+    refFunc->isAsyncGeneratorBody = true;
+    // The parameters of a method must have different names.
+    refFunc->isMethodDefinition =
+        llvh::cast<ESTree::FunctionLikeNode>(funcNode)->isMethodDefinition;
 
     auto *wrappedRef = isBodyEmpty(body)
         ? refFunc
@@ -224,28 +229,52 @@ class AsyncGenerator : public TransformationsBase {
               funcNode, "_wrapAsyncGenerator", NodeVector{refFunc});
 
     // Create a function body that calls apply on the wrapped function
-    auto appliedBody = createTransformedNode<ESTree::BlockStatementNode>(
+    ESTree::NodeList statements = copyDirectives(body);
+    statements.push_back(*createTransformedNode<ESTree::ReturnStatementNode>(
         funcNode,
-        NodeVector{
-            createTransformedNode<ESTree::ReturnStatementNode>(
+        createTransformedNode<ESTree::CallExpressionNode>(
+            funcNode,
+            createTransformedNode<ESTree::MemberExpressionNode>(
                 funcNode,
-                createTransformedNode<ESTree::CallExpressionNode>(
-                    funcNode,
-                    createTransformedNode<ESTree::MemberExpressionNode>(
-                        funcNode,
-                        wrappedRef,
-                        makeIdentifierNode(funcNode, "apply"),
-                        false),
-                    nullptr,
-                    NodeVector{
-                        createTransformedNode<ESTree::ThisExpressionNode>(
-                            funcNode),
-                        makeIdentifierNode(funcNode, "arguments")}
-                        .toNodeList()))}
-            .toNodeList(),
-        /* implicit */ false);
+                wrappedRef,
+                makeIdentifierNode(funcNode, "apply"),
+                false),
+            nullptr,
+            NodeVector{
+                createTransformedNode<ESTree::ThisExpressionNode>(funcNode),
+                makeIdentifierNode(funcNode, "arguments")}
+                .toNodeList())));
+    auto appliedBody = createTransformedNode<ESTree::BlockStatementNode>(
+        funcNode, std::move(statements), /* implicit */ false);
 
     return appliedBody;
+  }
+
+  /// \return copies of the directives at the start of \p body that the outer
+  /// function needs: those for the strict mode and for the result of
+  /// toString().
+  ESTree::NodeList copyDirectives(ESTree::Node *body) {
+    ESTree::NodeList directives;
+    for (ESTree::Node &statement :
+         llvh::cast<ESTree::BlockStatementNode>(body)->_body) {
+      auto *directive =
+          llvh::dyn_cast<ESTree::ExpressionStatementNode>(&statement);
+      if (!directive || !directive->_directive)
+        break;
+      if (!llvh::is_contained(
+              {"use strict", "show source", "hide source", "sensitive"},
+              directive->_directive->str()))
+        continue;
+      auto *literal =
+          llvh::cast<ESTree::StringLiteralNode>(directive->_expression);
+      directives.push_back(
+          *createTransformedNode<ESTree::ExpressionStatementNode>(
+              directive,
+              createTransformedNode<ESTree::StringLiteralNode>(
+                  literal, literal->_value),
+              directive->_directive));
+    }
+    return directives;
   }
 
   bool isBodyEmpty(ESTree::Node *body) {

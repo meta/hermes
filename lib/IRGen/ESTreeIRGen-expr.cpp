@@ -297,7 +297,8 @@ MaybeRawValue ESTreeIRGen::_genExpressionImpl(
         nameHint,
         /* superClassNode */ nullptr,
         Function::DefinitionKind::ES5Function,
-        FE->inheritsSuper ? curFunction()->capturedState.homeObject : nullptr);
+        FE->isAsyncGeneratorBody ? curFunction()->capturedState.homeObject
+                                 : nullptr);
   }
 
   if (auto *AF = llvh::dyn_cast<ESTree::ArrowFunctionExpressionNode>(expr)) {

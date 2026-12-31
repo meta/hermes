@@ -4027,8 +4027,9 @@ uint32_t DirectFuncEmitter::reserveChildForNode(
   if (fn->getSemInfo()->arrow) {
     childCaptured = curCapturedState_;
   } else {
-    childCaptured.homeObjectSlot =
-        fn->inheritsSuper ? curCapturedState_.homeObjectSlot : homeObjectSlot;
+    childCaptured.homeObjectSlot = fn->isAsyncGeneratorBody
+        ? curCapturedState_.homeObjectSlot
+        : homeObjectSlot;
     childCaptured.clsConstructorSlot = curCapturedState_.clsConstructorSlot;
     childCaptured.clsInstElemInitSlot = curCapturedState_.clsInstElemInitSlot;
   }

@@ -297,10 +297,11 @@ class FunctionLikeDecoration : public ScopeDecorationBase {
   /// `super` and to require parameters with different names.
   bool isMethodDefinition{false};
 
-  /// Whether `super` in this function is that of the function around it, as in
-  /// an arrow function. It is set for the generator function that has the body
-  /// of an async generator, see AsyncGenerator.cpp.
-  bool inheritsSuper{false};
+  /// Whether this is the generator function that the async generator transform
+  /// (AsyncGenerator.cpp) made for the parameters and the body of an async
+  /// generator. `super` in it is that of the function around it, as in an arrow
+  /// function, and `await` is reserved, although it isn't an async function.
+  bool isAsyncGeneratorBody{false};
   /// Whether this is the ordinary function that the async generator transform
   /// (AsyncGenerator.cpp) made from an async generator function. Async
   /// generators that were not transformed, because they are lazy, don't set it.

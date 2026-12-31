@@ -295,8 +295,8 @@ class Cloner {
           func->strictness;
       llvh::cast<ESTree::FunctionLikeNode>(newNode)->isMethodDefinition =
           func->isMethodDefinition;
-      llvh::cast<ESTree::FunctionLikeNode>(newNode)->inheritsSuper =
-          func->inheritsSuper;
+      llvh::cast<ESTree::FunctionLikeNode>(newNode)->isAsyncGeneratorBody =
+          func->isAsyncGeneratorBody;
       llvh::cast<ESTree::FunctionLikeNode>(newNode)
           ->isTransformedAsyncGenerator = func->isTransformedAsyncGenerator;
 
