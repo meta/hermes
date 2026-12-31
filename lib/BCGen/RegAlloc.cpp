@@ -226,19 +226,24 @@ void RegisterAllocator::calculateLocalLiveness(
       }
     }
 
-    // For each one of the operands that are also instructions:
-    for (unsigned opIdx = 0, e = I->getNumOperands(); opIdx != e; ++opIdx) {
-      auto *opInst = llvh::dyn_cast<Instruction>(I->getOperand(opIdx));
+    auto addUse = [this, &livenessInfo](Value *operand) {
+      auto *opInst = llvh::dyn_cast_or_null<Instruction>(operand);
       if (!opInst)
-        continue;
+        return;
       // Skip instructions from unreachable blocks.
       if (!blockLiveness_.count(opInst->getParent()))
-        continue;
+        return;
 
       // Get the index of the operand.
       auto opInstIdx = getInstructionNumber(opInst);
       livenessInfo.gen_.set(opInstIdx);
-    }
+    };
+
+    // For each one of the operands that are also instructions:
+    for (unsigned opIdx = 0, e = I->getNumOperands(); opIdx != e; ++opIdx)
+      addUse(I->getOperand(opIdx));
+    // The debugger needs the environment if it pauses here.
+    addUse(I->getImplicitEnvOperand());
   }
 }
 
