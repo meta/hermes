@@ -71,14 +71,14 @@ declaration:
 All places that initialize a variable use it: the scope prologue, parameters, a `let`
 without an initializer, and loop variables.
 
-**Loop variables.** With `-Xes6-block-scoping`, each iteration has its own variables, so they
-start with their first value in each one. In a `for` loop they are copies of the variables of
-the previous iteration, and only the first copy needs a first value. In `for-of` and `for-in`,
-only expressions in a pattern can read a variable before the loop assigns it, as in
-`for (const {a = b, b} of rows)`. So IRGen stores the first values at the start of an iteration
-if the left side is a pattern. Without block scoping, all iterations share the variables. A
-closure from an earlier iteration can still read them, so they only get their first value
-before the loop, as in untyped code.
+**Loop variables.** With block scoping, which typed mode always has, each iteration has its own
+variables, so they start with their first value in each one. In a `for` loop they are copies of
+the variables of the previous iteration, and only the first copy needs a first value. In
+`for-of` and `for-in`, only expressions in a pattern can read a variable before the loop
+assigns it, as in `for (const {a = b, b} of rows)`. So IRGen stores the first values at the
+start of an iteration if the left side is a pattern. In untyped code without block scoping, all
+iterations share the variables. A closure from an earlier iteration can still read them, so
+they only get their first value before the loop.
 
 **Variables that are never read first.** A function declaration, the name of a function
 expression, and a parameter of a simple parameter list are stored at the start of their scope,

@@ -5,13 +5,13 @@
  * LICENSE file in the root directory of this source tree.
  */
 
-// RUN: %hermes -typed -Xes6-block-scoping -O0 -verify-ir %s | %FileCheck --match-full-lines %s
-// RUN: %hermes -typed -Xes6-block-scoping -O -verify-ir %s | %FileCheck --match-full-lines %s
-// RUN: %shermes -typed -Xes6-block-scoping -O0 -verify-ir -exec %s | %FileCheck --match-full-lines %s
-// RUN: %shermes -typed -Xes6-block-scoping -O -verify-ir -exec %s | %FileCheck --match-full-lines %s
+// RUN: %hermes -typed -O0 -verify-ir %s | %FileCheck --match-full-lines %s
+// RUN: %hermes -typed -O -verify-ir %s | %FileCheck --match-full-lines %s
+// RUN: %shermes -typed -O0 -verify-ir -exec %s | %FileCheck --match-full-lines %s
+// RUN: %shermes -typed -O -verify-ir -exec %s | %FileCheck --match-full-lines %s
 
-// With block scoping, the head of a loop and each iteration have their own
-// variables. A typed class that is created in the head must work in the body.
+// The head of a loop and each iteration have their own variables. A typed class
+// that is created in the head must work in the body.
 
 'use strict';
 

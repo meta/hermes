@@ -292,9 +292,9 @@ o.x = 2; // TypeError
 ```
 * The instances and the prototype of a class expression are frozen to untyped code, like all typed objects: untyped code cannot add, delete or write their properties. In strict mode this throws a TypeError. As with any frozen object, it applies to an assignment to an object that inherits such a property too. The methods of the class can write its fields.
 * An untyped class can extend a class expression. In its class body it can add and override methods, but calls through the type of the class expression, like `this.getX()` in its methods, do not call the overrides. It cannot have public fields, or write to those it inherits. The prototype of its instances is an internal object that inherits from the `prototype` of the untyped class.
-* Typed code can construct and extend a class only in the scope that defines it, which is the function if block scoping is off, and in those nested in it. This holds for class declarations too. Elsewhere, construct a class expression through `any`.
-* A class expression can extend a variable. If the variable does not hold the class that it has by its type, but a subclass of that one, or if that class was evaluated again in the meantime (in a loop), this throws a TypeError. The same check is made for a class declaration that extends a variable, if the class in the type of the variable is a class expression.
-* If a class expression is evaluated several times in one call of a function, for instance in a loop, every evaluation makes a class, but the typed code of all of them uses the methods of the last one, just as closures share the variables of the function.
+* Typed code can construct and extend a class only in the scope that defines it, and in the loops and functions nested in it. The scope is the innermost loop body or function that contains the class. The condition and the update of a `for` loop with `let` or `const` belong to its body. This holds for class declarations too, and for their static members, accessors and final methods. Elsewhere, construct a class expression through `any`.
+* A class expression can extend a variable. If the variable does not hold the class that it has by its type, but a subclass of that one, or if that class was evaluated again in the same scope in the meantime (see below), this throws a TypeError. The same check is made for a class declaration that extends a variable, if the class in the type of the variable is a class expression.
+* If a class expression is evaluated several times in one scope, for instance in the condition of a `while` loop, every evaluation makes a class, but the typed code of all of them uses the methods of the last one. The body of a loop has a new scope in each iteration, so the classes there are independent.
 
 ### Optional Types
 
@@ -377,7 +377,7 @@ let a: Array<number>;
 print(a);                  // ReferenceError
 ```
 
-This also holds for a read that runs before the declaration. There is no temporal dead zone in typed mode, and `-Xenable-tdz` is an error. The iterations of a `for-of` or `for-in` loop share the variables that it declares with `let` or `const`, unless `-Xes6-block-scoping` is used, so in a later iteration such a read finds the value of the previous one.
+This also holds for a read that runs before the declaration, in every iteration of a loop. There is no temporal dead zone in typed mode, and `-Xenable-tdz` is an error.
 
 If the parameters of a function contain expressions, for example default values, a `var` in its body with the name of a parameter is a separate variable that starts with the value of the parameter, as in JS. The types must allow that, like those of a variable and its initializer. If a function declaration in the body has the name, the variable starts with the function instead.
 
@@ -442,6 +442,15 @@ Hermes.decorate(charAt, Hermes.builtin);
 ## JS Language Features
 
 The typed language is a subset of JavaScript. Most common ES2015+ constructs work, with the notable exceptions listed under "Not yet supported" below.
+
+### Block Scoping
+
+Typed mode always has ES6 block scoping, which untyped code only has with `-Xes6-block-scoping`. Disabling it with `-Xes6-block-scoping=false` is an error. Each iteration of a loop has its own `let`, `const` and `class` variables, so closures from different iterations do not share them:
+```
+const fns: Array<() => number> = [];
+for (let i: number = 0; i < 3; i++) fns.push((): number => i);
+print(fns[0](), fns[1](), fns[2]()); // 0 1 2
+```
 
 ### Function Parameters
 

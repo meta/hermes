@@ -100,7 +100,7 @@ Specific behaviors where Hermes differs from the ECMAScript specification or has
 
     With the flag on, a violation the compiler can prove statically becomes a compile-time error rather than a runtime throw. Class declarations follow the same rule: by default a class binding reads as `undefined` before its declaration, so `typeof C` yields `"undefined"` and `new C()` throws a `TypeError` (not a `ReferenceError`).
 
-*   **Block Scoping of Captured Bindings:** A `let`, `const` or `class` binding declared in a block or a loop head should be created anew each time the block is entered or the loop iterates. By default Hermes creates it once per function call instead. Name resolution and shadowing are unaffected; the difference shows only when closures capture the binding (in typed mode also in a read that comes before the assignment, see "Initial Values" in [TypedLanguage.md](TypedLanguage.md)), because closures created in different iterations then share one variable. Pass `-Xes6-block-scoping` to `hermes` or `shermes` to get spec behavior:
+*   **Block Scoping of Captured Bindings:** A `let`, `const` or `class` binding declared in a block or a loop head should be created anew each time the block is entered or the loop iterates. By default Hermes creates it once per function call instead. Name resolution and shadowing are unaffected; the difference shows only when closures capture the binding, because closures created in different iterations then share one variable. Typed mode always has spec behavior. In untyped code, pass `-Xes6-block-scoping` to `hermes` or `shermes` to get it:
 
     ```javascript
     var fns = [];

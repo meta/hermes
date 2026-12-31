@@ -5,7 +5,7 @@
  * LICENSE file in the root directory of this source tree.
  */
 
-// RUN: %hermesc -typed -fno-std-globals -Xes6-block-scoping -O0 -dump-ir %s | %FileCheckOrRegen --match-full-lines %s
+// RUN: %hermesc -typed -fno-std-globals -O0 -dump-ir %s | %FileCheckOrRegen --match-full-lines %s
 
 // Variables of type i32 and u32, and of unions with them, hold raw integers.
 // Parameters, arguments, results, fields and elements, and places of type

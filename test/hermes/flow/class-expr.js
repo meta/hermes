@@ -488,19 +488,13 @@ print('older evaluations');
   }
 // CHECK-NEXT: 3 2 8
 
-  // An older evaluation cannot be extended any more. With -Xenable-tdz, this is
-  // a ReferenceError instead of a TypeError.
+  // Each iteration has its own class, so an older one can still be extended.
   let extend: any = null;
   for (let i: number = 0; i < 2; ++i) {
-    if (i === 1) {
-      try {
-        print(extend());
-      } catch (e) {
-        print('caught');
-      }
-    }
+    if (i === 1)
+      print('older', new (extend())().x);
     class B {
-      x: number = 1;
+      x: number = i;
     }
     const alias = (): any => {
       const C = B;
@@ -509,9 +503,26 @@ print('older evaluations');
     extend = alias();
     print(new (extend())().x);
   }
+// CHECK-NEXT: 0
+// CHECK-NEXT: older 0
 // CHECK-NEXT: 1
-// CHECK-NEXT: caught
+
+  // The condition of a loop is not part of the scope of an iteration, so an
+  // older evaluation cannot be extended any more.
+  const extenders: any[] = [];
+  function keep<T>(C: T): boolean {
+    extenders.push((): any => class extends C {});
+    return extenders.length < 2;
+  }
+  while (keep(class { x: number = 1; })) {}
+  print(new (extenders[1]())().x);
+  try {
+    print(extenders[0]());
+  } catch (e) {
+    print(e.name, e.message);
+  }
 // CHECK-NEXT: 1
+// CHECK-NEXT: TypeError The superclass is not the class in the type of its variable
 }
 
 print('operands');

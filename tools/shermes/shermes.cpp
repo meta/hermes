@@ -699,7 +699,15 @@ std::shared_ptr<Context> createContext() {
   }
   context->setStrictMode(cli::Typed || cli::StrictMode);
   context->setEnableEval(cli::compilerRuntimeFlags.EnableEval);
-  context->setEnableES6BlockScoping(cli::compilerRuntimeFlags.ES6BlockScoping);
+  // Typed mode forces block scoping.
+  if (cli::Typed && !cli::compilerRuntimeFlags.ES6BlockScoping &&
+      cli::compilerRuntimeFlags.ES6BlockScoping.getNumOccurrences()) {
+    llvh::errs()
+        << "error: -Xes6-block-scoping=false is incompatible with typed mode\n";
+    return nullptr;
+  }
+  context->setEnableES6BlockScoping(
+      cli::Typed || cli::compilerRuntimeFlags.ES6BlockScoping);
   context->setEnableAsyncGenerators(
       cli::compilerRuntimeFlags.EnableAsyncGenerators);
   context->getSourceErrorManager().setOutputOptions(guessErrorOutputOptions());

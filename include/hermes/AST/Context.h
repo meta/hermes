@@ -305,7 +305,8 @@ class Context {
   /// Whether to enable support for async generators
   bool enableAsyncGenerators_{false};
 
-  /// Whether to enable support for ES6 block scoping.
+  /// Whether to enable support for ES6 block scoping in untyped code. Typed
+  /// code always has it.
   /// TODO: This is intended to provide a temporary way to configure block
   ///       scoping until we have debugger support for it.
   bool enableES6BlockScoping_{false};

@@ -9,10 +9,6 @@
 // RUN: %hermes -typed -O %s | %FileCheck --match-full-lines %s
 // RUN: %shermes -typed -O0 -exec %s | %FileCheck --match-full-lines %s
 // RUN: %shermes -typed -O -exec %s | %FileCheck --match-full-lines %s
-// RUN: %hermes -typed -Xes6-block-scoping -O0 %s | %FileCheck --match-full-lines %s
-// RUN: %hermes -typed -Xes6-block-scoping -O %s | %FileCheck --match-full-lines %s
-// RUN: %shermes -typed -Xes6-block-scoping -O0 -exec %s | %FileCheck --match-full-lines %s
-// RUN: %shermes -typed -Xes6-block-scoping -O -exec %s | %FileCheck --match-full-lines %s
 
 // Unions with i32 and u32. In variables the integer is raw, and the tag says
 // that it is a number.

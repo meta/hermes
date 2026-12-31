@@ -345,8 +345,7 @@ void ESTreeIRGen::genWhileLoop(ESTree::WhileStatementNode *loop) {
   // If the body captures, create an inner scope for it. Note that unlike for
   // loops, we don't care whether the test expression captures, since the loop
   // does not create variables visible in the test expression.
-  if (Mod->getContext().getEnableES6BlockScoping() &&
-      !treeDoesNotCapture(loop->_body)) {
+  if (blockScoping_ && !treeDoesNotCapture(loop->_body)) {
     auto *bodyVarScope = curFunction()->getOrCreateInnerVariableScope(loop);
     makeNewScope(bodyVarScope, outerScope);
   }
@@ -387,8 +386,7 @@ void ESTreeIRGen::genDoWhileLoop(ESTree::DoWhileStatementNode *loop) {
   // Save the outer scope in case we create an inner scope.
   auto *outerScope = curFunction()->curScope();
 
-  if (Mod->getContext().getEnableES6BlockScoping() &&
-      !treeDoesNotCapture(loop->_body)) {
+  if (blockScoping_ && !treeDoesNotCapture(loop->_body)) {
     auto *bodyVarScope = curFunction()->getOrCreateInnerVariableScope(loop);
     makeNewScope(bodyVarScope, outerScope);
   }
@@ -453,8 +451,7 @@ bool ESTreeIRGen::treeDoesNotCapture(ESTree::Node *tree) {
 void ESTreeIRGen::genForLoop(ESTree::ForStatementNode *loop) {
   // IS this a "scoped" for loop?
   // TODO: check if any of the declared variables are captured.
-  bool enableBlockScoping = Mod->getContext().getEnableES6BlockScoping();
-  if (enableBlockScoping && loop->_init) {
+  if (blockScoping_ && loop->_init) {
     if (auto *VD =
             llvh::dyn_cast<ESTree::VariableDeclarationNode>(loop->_init)) {
       if (VD->_kind != kw_.identVar) {
@@ -472,8 +469,7 @@ void ESTreeIRGen::genForLoop(ESTree::ForStatementNode *loop) {
     }
   }
 
-  bool createInnerScopes =
-      enableBlockScoping && !treeDoesNotCapture(loop->_body);
+  bool createInnerScopes = blockScoping_ && !treeDoesNotCapture(loop->_body);
 
   // Create the basic blocks that make the while structure.
   Function *function = Builder.getInsertionBlock()->getParent();
@@ -807,8 +803,7 @@ void ESTreeIRGen::genForInStatement(ESTree::ForInStatementNode *ForInStmt) {
 
   // If block scoping is enabled, check if anything in the loop might capture,
   // so we know whether to create inner scopes for the loop.
-  bool createInnerScopes = Mod->getContext().getEnableES6BlockScoping() &&
-      !treeDoesNotCapture(ForInStmt);
+  bool createInnerScopes = blockScoping_ && !treeDoesNotCapture(ForInStmt);
 
   // Create an inner scope for the loop init if needed and set it as the top
   // scope. All loop variables will be declared in this scope.
@@ -947,7 +942,7 @@ void ESTreeIRGen::initIterationVariables(
     bool isNewScope) {
   // Without block scoping, all iterations share the variables, and closures
   // from earlier iterations can still use them.
-  if (!Mod->getContext().getEnableES6BlockScoping())
+  if (!blockScoping_)
     return;
   // Only the expressions in a pattern run before the assignment.
   auto *VD = llvh::dyn_cast<ESTree::VariableDeclarationNode>(left);
@@ -980,8 +975,7 @@ void ESTreeIRGen::genForOfStatement(ESTree::ForOfStatementNode *forOfStmt) {
 
   // If block scoping is enabled, check if anything in the loop might capture,
   // so we know whether to create inner scopes for the loop.
-  bool createInnerScopes = Mod->getContext().getEnableES6BlockScoping() &&
-      !treeDoesNotCapture(forOfStmt);
+  bool createInnerScopes = blockScoping_ && !treeDoesNotCapture(forOfStmt);
 
   // Create an inner scope for the loop init if needed and set it as the top
   // scope. All loop variables will be declared in this scope.
@@ -1085,8 +1079,7 @@ void ESTreeIRGen::genAsyncForOfStatement(
 
   // If block scoping is enabled, check if anything in the loop might capture,
   // so we know whether to create inner scopes for the loop.
-  bool createInnerScopes = Mod->getContext().getEnableES6BlockScoping() &&
-      !treeDoesNotCapture(forOfStmt);
+  bool createInnerScopes = blockScoping_ && !treeDoesNotCapture(forOfStmt);
 
   // Create an inner scope for the loop init if needed and set it as the top
   // scope. All loop variables will be declared in this scope.
@@ -1188,7 +1181,7 @@ void ESTreeIRGen::genForOfFastArrayStatement(
 
   // If block scoping is enabled, check if anything in the loop might capture,
   // so we know whether to create inner scopes for the loop.
-  bool createInnerScopes = Mod->getContext().getEnableES6BlockScoping() &&
+  bool createInnerScopes = blockScoping_ &&
       (!treeDoesNotCapture(forOfStmt->_body) ||
        !treeDoesNotCapture(forOfStmt->_left) ||
        !treeDoesNotCapture(forOfStmt->_right));

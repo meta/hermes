@@ -14,6 +14,7 @@ set(BCSources
   DebugInfo.cpp
   InstTest.cpp
   SHBits32Test.cpp
+  TypedModeTest.cpp
   )
 
 if(HERMES_ENABLE_DIRECT_BCGEN)

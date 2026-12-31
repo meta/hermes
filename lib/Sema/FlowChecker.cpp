@@ -201,6 +201,7 @@ bool FlowChecker::run(ESTree::ProgramNode *rootNode) {
     sm_.error(rootNode->getStartLoc(), "ft: strict mode required");
     return false;
   }
+  flowContext_.setTyped();
 
   FunctionContext globalFunc(
       *this, rootNode, nullptr, flowContext_.getAny(), flowContext_.getVoid());

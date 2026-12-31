@@ -1068,6 +1068,10 @@ bool validateFlags() {
   if (cl::Typed && cl::EnableTDZ)
     err("-Xenable-tdz does not work with -typed");
 
+  if (cl::Typed && !cl::compilerRuntimeFlags.ES6BlockScoping &&
+      cl::compilerRuntimeFlags.ES6BlockScoping.getNumOccurrences())
+    err("-Xes6-block-scoping=false does not work with -typed");
+
   if (cl::Xg3 && cl::OptimizationLevel > cl::OptLevel::Og) {
     err("Error! Full debug info is not compatible with full optimization");
   }
@@ -1275,7 +1279,9 @@ std::shared_ptr<Context> createContext(
   // Default is non-strict mode, unless it is typed..
   context->setStrictMode((!cl::NonStrictMode && cl::StrictMode) || cl::Typed);
   context->setEnableEval(cl::compilerRuntimeFlags.EnableEval);
-  context->setEnableES6BlockScoping(cl::compilerRuntimeFlags.ES6BlockScoping);
+  // Typed mode forces block scoping.
+  context->setEnableES6BlockScoping(
+      cl::Typed || cl::compilerRuntimeFlags.ES6BlockScoping);
   context->setEnableAsyncGenerators(
       cl::compilerRuntimeFlags.EnableAsyncGenerators);
   context->setMetroRequireOpt(cl::MetroRequireOpt);

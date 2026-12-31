@@ -1431,6 +1431,17 @@ class FlowContext {
     return it != builtinCallTargets_.end() ? it->second : nullptr;
   }
 
+  /// Record that the program is type checked.
+  void setTyped() {
+    typed_ = true;
+  }
+
+  /// \return whether the program is type checked. An untyped program has a
+  ///   FlowContext too in IRGen, but an empty one.
+  bool isTyped() const {
+    return typed_;
+  }
+
   /// Record that a type annotation names i32 or u32.
   void setHasIntegerTypes() {
     hasIntegerTypes_ = true;
@@ -1525,6 +1536,9 @@ class FlowContext {
   /// The generic Decl of the builtin Array<T> class (@Hermes.array), or nullptr
   /// before it is discovered. Used to identify Array specializations.
   sema::Decl *arrayGenericClassDecl_ = nullptr;
+
+  /// Whether the program is type checked.
+  bool typed_ = false;
 
   /// Whether a type annotation names i32 or u32.
   bool hasIntegerTypes_ = false;

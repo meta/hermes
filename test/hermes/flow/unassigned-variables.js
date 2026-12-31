@@ -5,13 +5,10 @@
  * LICENSE file in the root directory of this source tree.
  */
 
-// RUN: %hermes -typed -O0 %s | %FileCheck --match-full-lines --check-prefixes=CHECK,SHARED %s
-// RUN: %hermes -typed -O %s | %FileCheck --match-full-lines --check-prefixes=CHECK,SHARED %s
-// RUN: %hermes -typed -O0 -Xes6-block-scoping %s | %FileCheck --match-full-lines --check-prefixes=CHECK,SCOPED %s
-// RUN: %hermes -typed -O -Xes6-block-scoping %s | %FileCheck --match-full-lines --check-prefixes=CHECK,SCOPED %s
-// RUN: %shermes -typed -O0 -exec %s | %FileCheck --match-full-lines --check-prefixes=CHECK,SHARED %s
-// RUN: %shermes -typed -O -exec %s | %FileCheck --match-full-lines --check-prefixes=CHECK,SHARED %s
-// RUN: %shermes -typed -O -Xes6-block-scoping -exec %s | %FileCheck --match-full-lines --check-prefixes=CHECK,SCOPED %s
+// RUN: %hermes -typed -O0 %s | %FileCheck --match-full-lines %s
+// RUN: %hermes -typed -O %s | %FileCheck --match-full-lines %s
+// RUN: %shermes -typed -O0 -exec %s | %FileCheck --match-full-lines %s
+// RUN: %shermes -typed -O -exec %s | %FileCheck --match-full-lines %s
 
 // A typed variable starts with the default value of its type, like a field. If
 // its type has none, reading it before it has a value is an error.
@@ -171,8 +168,8 @@
   });
 // CHECK-NEXT:loop copy string error error{{ *}}
 
-  // With block scoping, the closure in the loop header only sees the variables
-  // of the header, and each iteration copies them.
+  // The closure in the loop header only sees the variables of the header, and
+  // each iteration copies them.
   test('loop header', () => {
     let s = '';
     for (let i: number = 0, n: number, o: C, f = (): number => n + o.v; i < 2;
@@ -189,8 +186,7 @@
     }
     return s;
   });
-// SHARED-NEXT:loop header string error 14 9 5
-// SCOPED-NEXT:loop header string error error 9 5
+// CHECK-NEXT:loop header string error error 9 5
 
   // The default value of one loop variable reads another one, which has no value
   // yet in this iteration.
@@ -209,8 +205,7 @@
   });
 // CHECK-NEXT:for-of class ReferenceError accessing an uninitialized variable
 
-  // Each iteration starts with the first value again. Without block scoping,
-  // the iterations share the variables.
+  // Each iteration starts with the first value again.
   type Pair = {a: number | void, b: number};
   const pairs: Array<Pair> = [{a: undefined, b: 7}, {a: undefined, b: 8}];
   test('for-of twice', () => {
@@ -219,8 +214,7 @@
       s += `${a === undefined ? 'none' : a} `;
     return s;
   });
-// SHARED:for-of twice string 0 7{{ *}}
-// SCOPED:for-of twice string 0 0{{ *}}
+// CHECK:for-of twice string 0 0{{ *}}
 
   // The declaration of x resets it on one of the ways to the second read.
   function resetOnOneWay(tag: number): string {

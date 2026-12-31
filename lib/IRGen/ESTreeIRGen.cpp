@@ -181,6 +181,8 @@ ESTreeIRGen::ESTreeIRGen(
       semCtx_(semCtx),
       kw_(M->getContext().keywords()),
       flowContext_(flowContext),
+      blockScoping_(
+          flowContext.isTyped() || M->getContext().getEnableES6BlockScoping()),
       hasIntegerTypes_(flowContext.hasIntegerTypes()),
       flowTypeLowering_(Mod->getTypeContext(), flowContext),
       Root(root),
