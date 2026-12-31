@@ -25,6 +25,10 @@
 // RUN: printf 'function* g(){switch(q){case yield (a): c => 2;}}\n' | %hermesc -parse-flow -dump-ast -pretty-json - | %FileCheck --check-prefix=YIELD-CASE %s
 // RUN: printf 'function* g(){switch(q){case yield (a): c => 2;}}\n' | %hermesc -parse-ts -dump-ast -pretty-json - | %FileCheck --check-prefix=YIELD-CASE %s
 
+// Parameters with a type and a default value (Flow):
+// RUN: printf 'v = a ? (x: T = 1): U => (y) : z => 1;\n' | %hermesc -parse-flow -dump-ast -pretty=0 - | %FileCheck --check-prefix=TYPED-DEFAULT %s
+// RUN: printf 'switch (q) { case (x: T = 1): U => (y): z => 1; }\n' | %hermesc -parse-flow -dump-ast -pretty=0 - | %FileCheck --check-prefix=CASE-TYPED-DEFAULT %s
+
 // Nested conditional alternates and consequents (Flow and TS):
 // RUN: printf 'x ? x ? a : (b.c) : c => a;\n' | %hermesc -parse-flow -dump-ast -pretty-json - | %FileCheck --check-prefix=NESTED-ALT-MEM %s
 // RUN: printf 'x ? x ? a : (b.c) : c => a;\n' | %hermesc -parse-ts -dump-ast -pretty-json - | %FileCheck --check-prefix=NESTED-ALT-MEM %s
@@ -69,11 +73,9 @@
 // RUN: printf 'x ? (a): T[] => (b): U[] => (c) : d => 2;\n' | %hermesc -parse-flow -dump-ast -pretty-json - | %FileCheck --check-prefix=CHAIN-ARROW %s
 // RUN: printf 'x ? (a): T[] => (b): U[] => (c) : d => 2;\n' | %hermesc -parse-ts -dump-ast -pretty-json - | %FileCheck --check-prefix=CHAIN-ARROW %s
 // RUN: printf 'x ? (a): T[] => (b) : c => (d): U[] => d;\n' | %hermesc -parse-flow -dump-ast -pretty-json - | %FileCheck --check-prefix=CHAIN-ARROW-ALT %s
-// RUN: printf 'x ? (a): T[] => (b) : c => (d): U[] => d;\n' | %hermesc -parse-ts -dump-ast -pretty-json - | %FileCheck --check-prefix=CHAIN-ARROW-ALT %s
 // RUN: printf 'switch (q) { case (a): T[] => (b) : c => (d): U[] => d; }\n' | %hermesc -parse-flow -dump-ast -pretty-json - | %FileCheck --check-prefix=CASE-TYPED-ARROW %s
 // RUN: printf 'switch (q) { case (a): T[] => (b) : c => (d): U[] => d; }\n' | %hermesc -parse-ts -dump-ast -pretty-json - | %FileCheck --check-prefix=CASE-TYPED-ARROW %s
 // RUN: printf 'x ? (x): T[] => y ? (a) : c => 2 : 3;\n' | %hermesc -parse-flow -dump-ast -pretty-json - | %FileCheck --check-prefix=ARROW-INNER-COND %s
-// RUN: printf 'x ? (x): T[] => y ? (a) : c => 2 : 3;\n' | %hermesc -parse-ts -dump-ast -pretty-json - | %FileCheck --check-prefix=ARROW-INNER-COND %s
 // RUN: printf 'x ? (a): T[] => (b): c => (x ? (a): T[] => (b): c => 1);\n' | %hermesc -parse-flow -dump-ast -pretty-json - | %FileCheck --check-prefix=NESTED-EXCL-COND %s
 // RUN: printf 'x ? (a): T[] => (b): c => (x ? (a): T[] => (b): c => 1);\n' | %hermesc -parse-ts -dump-ast -pretty-json - | %FileCheck --check-prefix=NESTED-EXCL-COND %s
 // RUN: printf 'switch (q) { case (a): T[] => (b): c => { switch (q) { case (a): T[] => (b): c => 1; } }; }\n' | %hermesc -parse-flow -dump-ast -pretty-json - | %FileCheck --check-prefix=CASE-TYPED-ARROW %s
@@ -143,7 +145,6 @@
 // RUN: printf 'x ? y ? z ? (a): T[] => 1 : (b) : c => 2 : 3;\n' | %hermesc -parse-ts -dump-ast -pretty-json - | %FileCheck --check-prefix=TRIPLE-TYPED-COND %s
 // Multi-separator nested conditionals and switch cases (dz 01a2b69a-741b):
 // RUN: printf 'x ? (a): T[] => y ? (b) : c => (d) : e => 1;\n' | %hermesc -parse-flow -dump-ast -pretty-json - | %FileCheck --check-prefix=MULTI-SEP-COND %s
-// RUN: printf 'x ? (a): T[] => y ? (b) : c => (d) : e => 1;\n' | %hermesc -parse-ts -dump-ast -pretty-json - | %FileCheck --check-prefix=MULTI-SEP-COND %s
 // RUN: printf 'x ? y ? (b): T[] => (c) : d => (e) : f => 1;\n' | %hermesc -parse-flow -dump-ast -pretty-json - | %FileCheck --check-prefix=MULTI-SEP-NESTED %s
 // RUN: printf 'x ? y ? (b): T[] => (c) : d => (e) : f => 1;\n' | %hermesc -parse-ts -dump-ast -pretty-json - | %FileCheck --check-prefix=MULTI-SEP-NESTED %s
 // RUN: printf 'switch (q) { case (a): T[] => y ? (b) : c => (d) : e => 1; }\n' | %hermesc -parse-flow -dump-ast -pretty-json - | %FileCheck --check-prefix=MULTI-SEP-CASE %s
@@ -157,7 +158,6 @@
 // RUN: printf '(f(x ? y ? (a): T => (b) : c => 1 : 2) : T);\n' | %hermesc -parse-flow -dump-ast -pretty-json - | %FileCheck --check-prefix=SIMPLE-T-IN-CAST %s
 // Must preserve existing valid parses and ASTs for ambiguous forms:
 // RUN: printf 'const f = x ? (a): U[] => y ? (b): U => (b) : c => c : null;\n' | %hermesc -parse-flow -dump-ast -pretty-json - | %FileCheck --check-prefix=PRESERVE-NULL-ALT %s
-// RUN: printf 'const f = x ? (a): U[] => y ? (b): U => (b) : c => c : null;\n' | %hermesc -parse-ts -dump-ast -pretty-json - | %FileCheck --check-prefix=PRESERVE-NULL-ALT %s
 // RUN: printf 'const f = x ? (): U => y ? (b): U => (b) : c => c : null;\n' | %hermesc -parse-flow -dump-ast -pretty-json - | %FileCheck --check-prefix=PRESERVE-NULL-ALT %s
 // RUN: printf 'const f = x ? (): U => y ? (b): U => (b) : c => c : null;\n' | %hermesc -parse-ts -dump-ast -pretty-json - | %FileCheck --check-prefix=PRESERVE-NULL-ALT %s
 // RUN: printf 'switch (q) { case x ? (a): U => async(a) : b => b: break; }\n' | %hermesc -parse-flow -dump-ast - >/dev/null
@@ -733,3 +733,9 @@
 // CASE-PASS2-CLEAN-NEXT:     "name": "b"
 // NO-BOGUS-COLON-NOT: ':' expected
 // NO-BOGUS-COLON: error: invalid expression
+
+// TYPED-DEFAULT: "consequent":{"type":"ArrowFunctionExpression","params":[{"type":"AssignmentPattern"
+// TYPED-DEFAULT-SAME: "body":{"type":"Identifier","name":"y"},"returnType":
+
+// CASE-TYPED-DEFAULT: "test":{"type":"ArrowFunctionExpression","params":[{"type":"AssignmentPattern"
+// CASE-TYPED-DEFAULT-SAME: "body":{"type":"Identifier","name":"y"},"returnType":

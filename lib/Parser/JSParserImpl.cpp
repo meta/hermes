@@ -5407,6 +5407,9 @@ Optional<ESTree::Node *> JSParserImpl::parseConditionalExpression(
   bool allowConditionalSpeculative =
       allowTypedArrowFunction != AllowTypedArrowFunction::No &&
       allowTypedArrowFunction != AllowTypedArrowFunction::AsyncOnly;
+  const AllowTypedArrowFunction speculative = context_.getParseTS()
+      ? AllowTypedArrowFunction::BeforeColon
+      : AllowTypedArrowFunction::Speculative;
   if (context_.getParseTypes() && allowConditionalSpeculative) {
     usePass2Key = makeSpeculativeProbeKey(
         SpeculativeProbeKind::ConditionalUsePass2,
@@ -5504,7 +5507,7 @@ Optional<ESTree::Node *> JSParserImpl::parseConditionalExpression(
         optConsequent = parseAssignmentExpression(
             ParamIn,
             /* eagerly */ false,
-            AllowTypedArrowFunction::Speculative,
+            speculative,
             CoverTypedParameters::No);
       }
       if (optConsequent && check(TokenKind::colon) && !isReservedOuterColon()) {
@@ -5576,7 +5579,7 @@ Optional<ESTree::Node *> JSParserImpl::parseConditionalExpression(
       optExcl = parseAssignmentExpression(
           ParamIn,
           /* eagerly */ false,
-          AllowTypedArrowFunction::Speculative,
+          speculative,
           CoverTypedParameters::No);
     }
     if (!optExcl || !check(TokenKind::colon) || isReservedOuterColon() ||
@@ -5767,7 +5770,7 @@ Optional<ESTree::Node *> JSParserImpl::parseConditionalExpression(
                 optExcl = parseAssignmentExpression(
                     ParamIn,
                     /* eagerly */ false,
-                    AllowTypedArrowFunction::Speculative,
+                    speculative,
                     CoverTypedParameters::No);
               }
               if (optExcl && check(TokenKind::colon) &&
@@ -7193,6 +7196,25 @@ Optional<ESTree::Node *> JSParserImpl::parseArrowFunctionExpression(
           startLoc))
     return None;
 
+#if HERMES_PARSE_FLOW || HERMES_PARSE_TS
+  // Under BeforeColon and ValidParams, it can turn out not to be an arrow
+  // function, unless the parameters can't be anything else. After `async` they
+  // can be arguments: `async(x, ...y)`.
+  const bool canReject = returnType &&
+      canRejectTypedArrow(allowTypedArrowFunction) &&
+      (forceAsync || !isCoverOnlyExpression(leftExpr));
+  bool mustPrecedeColon = false;
+  if (LLVM_UNLIKELY(
+          allowTypedArrowFunction == AllowTypedArrowFunction::BeforeColon)) {
+    // In the body of a function that TypeScript recognizes by its parameters,
+    // it accepts return types without a ':' after them.
+    if (!typeParams && startsLikeArrowParameters(leftExpr))
+      allowTypedArrowFunction = AllowTypedArrowFunction::ValidParams;
+    else
+      mustPrecedeColon = canReject;
+  }
+#endif
+
   bool isAsync = forceAsync;
   ESTree::NodeList paramList;
 #if HERMES_PARSE_FLOW || HERMES_PARSE_TS
@@ -7201,6 +7223,8 @@ Optional<ESTree::Node *> JSParserImpl::parseArrowFunctionExpression(
     bool ok = reparseArrowParameters(leftExpr, hasNewLine, paramList, isAsync);
     bool hasParamErr = paramCollect.hasErrors();
     if (!ok || hasParamErr) {
+      if (canReject)
+        return nullptr;
       ++arrowParamErrorCount_;
     }
     if ((returnType || predicate) &&
@@ -7253,6 +7277,11 @@ Optional<ESTree::Node *> JSParserImpl::parseArrowFunctionExpression(
     body = *optConcise;
     expression = true;
   }
+
+#if HERMES_PARSE_FLOW || HERMES_PARSE_TS
+  if (mustPrecedeColon && !check(TokenKind::colon))
+    return nullptr;
+#endif
 
   auto *arrow = setLocation(
       startLoc,
@@ -7571,6 +7600,17 @@ Optional<ESTree::Node *> JSParserImpl::tryParseTypedArrowFunction(
 
     if (isAsync)
       advance();
+#if HERMES_PARSE_TS
+    if (canRejectTypedArrow(allowTypedArrowFunction) &&
+        context_.getParseJSX() && check(TokenKind::less)) {
+      // In a file with JSX, TypeScript recognizes the function by its type
+      // parameters. `async<T>(x)` is always a call.
+      if (checkTSTypeParameters() == IsTSTypeParameters::Yes)
+        allowTypedArrowFunction = AllowTypedArrowFunction::ValidParams;
+      else if (isAsync)
+        return fail(TokenKind::greater);
+    }
+#endif
     if (check(TokenKind::less)) {
       auto optTypeParams = parseTypeParameters();
       if (!optTypeParams) {
@@ -7645,6 +7685,27 @@ Optional<ESTree::Node *> JSParserImpl::tryParseTypedArrowFunction(
     if (colonPtr &&
         allowTypedArrowFunction == AllowTypedArrowFunction::Speculative) {
       recordSpeculativeColon(colonPtr, isAsync);
+    }
+
+    if (colonPtr && canRejectTypedArrow(allowTypedArrowFunction)) {
+      auto optArrow = parseRejectableTypedArrow(colonPtr, isAsync, [&]() {
+        return parseArrowFunctionExpression(
+            param,
+            forceEagerly,
+            leftExpr,
+            hasNewLine,
+            typeParams,
+            returnType,
+            predicate,
+            start,
+            allowTypedArrowFunction,
+            /* forceAsync */ isAsync);
+      });
+      if (optArrow && !*optArrow)
+        return fail(TokenKind::colon);
+      collect.setDiscardMessages(false);
+      matched = true;
+      return optArrow;
     }
 
     collect.setDiscardMessages(false);
@@ -7900,6 +7961,25 @@ Optional<ESTree::Node *> JSParserImpl::parseAssignmentExpression(
     }
 #endif
 
+#if HERMES_PARSE_TS
+    // If this can turn out not to be an arrow function with a return type, this
+    // is where to start again in that case. It isn't set if that is known
+    // already.
+    llvh::Optional<JSLexer::SavePoint> typedArrowSavePoint;
+    const auto typedArrowKey = [&]() {
+      return makeSpeculativeProbeKey(
+          SpeculativeProbeKind::ArrowBeforeColon,
+          startLoc.getPointer(),
+          param,
+          coverTypedParameters,
+          allowTypedArrowFunction);
+    };
+    if (LLVM_UNLIKELY(canRejectTypedArrow(allowTypedArrowFunction)) &&
+        check(TokenKind::l_paren) &&
+        !failedSpeculativeProbes_.count(typedArrowKey()))
+      typedArrowSavePoint.emplace(&lexer_);
+#endif
+
     state.leftStartLoc = tok_->getStartLoc();
     state.hasNewLine = lexer_.isNewLineBeforeCurrentToken();
     state.optLeftExpr = parseConditionalExpression(
@@ -7982,7 +8062,9 @@ Optional<ESTree::Node *> JSParserImpl::parseAssignmentExpression(
     if (context_.getParseTS()) {
       // Separate logic for TS parsing here, because the semantics don't
       // require as much complexity as Flow due to a lack of predicates.
-      if (canParseTypedArrowColon(
+      if ((typedArrowSavePoint ||
+           !canRejectTypedArrow(allowTypedArrowFunction)) &&
+          canParseTypedArrowColon(
               allowTypedArrowFunction, /* isAsync */ false) &&
           ((*state.optLeftExpr)->getParens() != 0 ||
            isa<ESTree::CoverEmptyArgsNode>(*state.optLeftExpr)) &&
@@ -8010,14 +8092,42 @@ Optional<ESTree::Node *> JSParserImpl::parseAssignmentExpression(
         if (optType) {
           if (check(TokenKind::equalgreater)) {
             // Done parsing the return type.
-            // Successful parse, show any messages that the lexer emitted.
-            collect.setDiscardMessages(false);
+            if (!lexer_.isNewLineBeforeCurrentToken() && typedArrowSavePoint) {
+              auto optArrow = parseRejectableTypedArrow(
+                  annotStart.getPointer(), /* isAsync */ false, [&]() {
+                    return parseArrowFunctionExpression(
+                        param,
+                        forceEagerly,
+                        *state.optLeftExpr,
+                        state.hasNewLine,
+                        /* typeParams */ nullptr,
+                        returnType,
+                        /* predicate */ nullptr,
+                        startLoc,
+                        allowTypedArrowFunction,
+                        forceAsync);
+                  });
+              if (!optArrow || *optArrow) {
+                collect.setDiscardMessages(false);
+                return optArrow;
+              }
+              // The ':' belongs to something else. The nodes of the operand
+              // before it were reused for the parameters, so parse it again.
+              // Its messages were reported the first time, so they are
+              // discarded now.
+              failedSpeculativeProbes_.insert(typedArrowKey());
+              typedArrowSavePoint->restore();
+              return parseConditionalExpression(
+                  param, coverTypedParameters, allowTypedArrowFunction);
+            }
             if (!lexer_.isNewLineBeforeCurrentToken() &&
                 allowTypedArrowFunction ==
                     AllowTypedArrowFunction::Speculative) {
               recordSpeculativeColon(
                   annotStart.getPointer(), /* isAsync */ false);
             }
+            // Successful parse, show any messages that the lexer emitted.
+            collect.setDiscardMessages(false);
           } else {
             savePoint.restore();
           }

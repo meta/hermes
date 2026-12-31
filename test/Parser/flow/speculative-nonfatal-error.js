@@ -75,7 +75,7 @@
 // RUN: (! printf 'w ? (x) : y => { switch (q) { case (a = 1.a): T[] => () : c => 1; case 2: new super(); } };\n' | %hermesc -parse-flow -dump-ast - 2>&1) | %FileCheck --check-prefix=CACHE-WINEXCL-FAIL %s
 // RUN: (! printf 'w ? (x) : y => { switch (q) { case (a = 1.a): T[] => () : c => 1; case 2: new super(); } };\n' | %hermesc -parse-ts -dump-ast - 2>&1) | %FileCheck --check-prefix=CACHE-WINEXCL-FAIL %s
 // RUN: (! printf 'w ? (x) : y => { q ? (a = 1.a): T[] => () : c => 1; new super(); };\n' | %hermesc -parse-flow -dump-ast - 2>&1) | %FileCheck --check-prefix=CACHE-WINEXCL-FAIL %s
-// RUN: (! printf 'w ? (x) : y => { q ? (a = 1.a): T[] => () : c => 1; new super(); };\n' | %hermesc -parse-ts -dump-ast - 2>&1) | %FileCheck --check-prefix=CACHE-WINEXCL-FAIL %s
+// RUN: (! printf 'w ? (x) : y => { q ? (a = 1.a): T[] => () : c => 1; new super(); };\n' | %hermesc -parse-ts -dump-ast - 2>&1) | %FileCheck --check-prefix=CACHE-WINEXCL-FAIL-TS %s
 // Cached successful switch suffix exclusion with a cover-only prefix element
 // must preserve the AST so Sema reports the prefix error instead of exiting
 // silently with no diagnostic.
@@ -287,6 +287,10 @@
 // CACHE-WINEXCL-FAIL: error: invalid numeric literal
 // CACHE-WINEXCL-FAIL-NOT: cannot use 'new' with 'super()'
 // CACHE-WINEXCL-FAIL: Emitted 1 errors. exiting.
+// CACHE-WINEXCL-FAIL-TS: error: invalid numeric literal
+// CACHE-WINEXCL-FAIL-TS: :35: error: invalid expression
+// CACHE-WINEXCL-FAIL-TS-NOT: cannot use 'new' with 'super()'
+// CACHE-WINEXCL-FAIL-TS: Emitted 2 errors. exiting.
 // CACHE-SUFFIX-PREFIX-COVER: error: invalid empty parentheses '( )'
 // NESTED-SYNTAX-ERR: error: invalid expression
 // NESTED-SYNTAX-ERR: Emitted 1 errors. exiting.

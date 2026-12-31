@@ -23,6 +23,7 @@
 #include "llvh/ADT/SmallVector.h"
 #include "llvh/ADT/StringRef.h"
 #include "llvh/Support/DataTypes.h"
+#include "llvh/Support/SaveAndRestore.h"
 
 #include <algorithm>
 #include <utility>
@@ -1035,7 +1036,7 @@ class JSParserImpl {
   /// top-level speculative construct.
   unsigned speculativeDepth_{0};
 
-  /// Discriminator for failedSpeculativeProbes_ keys (4 bits: values 0..9).
+  /// Discriminator for failedSpeculativeProbes_ keys (4 bits: values 0..10).
   enum class SpeculativeProbeKind : unsigned {
     ConditionalUsePass2 = 0,
     ConditionalUseAsyncOnly = 1,
@@ -1047,6 +1048,7 @@ class JSParserImpl {
     FlowJsxLessUseTypeParams = 7,
     FlowJsxLessFailFast = 8,
     SwitchCaseTailComma = 9,
+    ArrowBeforeColon = 10,
   };
 
   /// Composite key `((locPtr, effectiveExcludeColon), kindAndContextFlags)` for
@@ -1161,8 +1163,20 @@ class JSParserImpl {
   /// enclosing `:`. `AsyncOnly` is used before Pass 2 (`No`) when Pass 1's
   /// first speculative return-type `:` belonged to an `async` arrow — it
   /// allows return-type `:` on `async` arrows while disallowing it on
-  /// non-async arrows. Delimited subexpressions (e.g. `(...)`) reset to `Yes`.
-  enum class AllowTypedArrowFunction { No, Yes, Speculative, AsyncOnly };
+  /// non-async arrows. `BeforeColon` replaces `Speculative` in a conditional
+  /// consequent in TypeScript: `(x): T => y` is an arrow function with a return
+  /// type only if a `:` follows it. Otherwise its own `:` is the one of the
+  /// conditional. `ValidParams` is used in the body of such a function if it
+  /// can't be anything else: no `:` has to follow, but the parameters must be
+  /// valid. Delimited subexpressions (e.g. `(...)`) reset to `Yes`.
+  enum class AllowTypedArrowFunction {
+    No,
+    Yes,
+    Speculative,
+    AsyncOnly,
+    BeforeColon,
+    ValidParams,
+  };
 
 #if HERMES_PARSE_FLOW || HERMES_PARSE_TS
   /// Monotonic count of speculative return-typed/predicate arrow parameter
@@ -1239,10 +1253,10 @@ class JSParserImpl {
   /// emitting diagnostics or altering `recursionLimitHitCount_`.
   bool canContinueFlowCast();
 
-  /// Return true if \p node is (or wraps in a trailing expression slot) an
-  /// unresolved arrow-parameter cover node (e.g. `()`, `(...a)`, `(a,)`, or a
-  /// TS parameter annotation) that cannot validly appear in expression
-  /// position.
+  /// Return true if \p node is an unresolved arrow-parameter cover node (e.g.
+  /// `()`, `(...a)`, `(a,)`, or a TS parameter annotation) that cannot validly
+  /// appear in expression position, or has one in a trailing expression slot or
+  /// on the left side of an assignment, like `(x: T = 1)`.
   static bool isCoverOnlyExpression(ESTree::Node *root) {
     if (!root)
       return false;
@@ -1264,6 +1278,7 @@ class JSParserImpl {
       } else if (
           auto *assign =
               llvh::dyn_cast<ESTree::AssignmentExpressionNode>(node)) {
+        worklist.push_back(assign->_left);
         worklist.push_back(assign->_right);
       } else if (
           auto *yieldExpr = llvh::dyn_cast<ESTree::YieldExpressionNode>(node)) {
@@ -1285,6 +1300,30 @@ class JSParserImpl {
       }
     }
     return false;
+  }
+
+  /// Return true if a `:` that looks like the start of the return type of an
+  /// arrow function under \p allow can still turn out to be something else when
+  /// parseArrowFunctionExpression() checks the parameters or parses the body.
+  static bool canRejectTypedArrow(AllowTypedArrowFunction allow) {
+    return allow == AllowTypedArrowFunction::BeforeColon ||
+        allow == AllowTypedArrowFunction::ValidParams;
+  }
+
+  /// Return true if TypeScript takes \p leftExpr for the parameters of an arrow
+  /// function without looking at what follows it. It only checks the first
+  /// parameter: `()`, `(...x)`, `(x: T)` and `(x?)`, but not `(x, y: T)`.
+  static bool startsLikeArrowParameters(ESTree::Node *leftExpr) {
+    if (auto *seq = llvh::dyn_cast<ESTree::SequenceExpressionNode>(leftExpr))
+      leftExpr = &seq->_expressions.front();
+    if (auto *assign =
+            llvh::dyn_cast<ESTree::AssignmentExpressionNode>(leftExpr))
+      leftExpr = assign->_left;
+    if (auto *typed =
+            llvh::dyn_cast<ESTree::CoverTypedIdentifierNode>(leftExpr))
+      return llvh::isa<ESTree::IdentifierNode>(typed->_left);
+    return llvh::isa<ESTree::CoverEmptyArgsNode>(leftExpr) ||
+        llvh::isa<ESTree::CoverRestElementNode>(leftExpr);
   }
 
   /// Return true if the current `:` token may start an arrow return-type or
@@ -1361,6 +1400,30 @@ class JSParserImpl {
   }
 #endif
 
+#if HERMES_PARSE_FLOW || HERMES_PARSE_TS
+  /// Call \p parse, which parses an arrow function with parameters and a return
+  /// type that have been parsed already, and returns nullptr if it turns out
+  /// not to be one. In that case the speculative `:` positions in it are
+  /// forgotten.
+  /// \param colonPtr the `:` before the return type.
+  template <typename ParseFn>
+  Optional<ESTree::Node *>
+  parseRejectableTypedArrow(const char *colonPtr, bool isAsync, ParseFn parse) {
+    SpeculativeColonTracker *outer = speculativeColonTracker_;
+    SpeculativeColonTracker tracker{};
+    Optional<ESTree::Node *> optArrow;
+    {
+      llvh::SaveAndRestore<SpeculativeColonTracker *> saveTracker(
+          speculativeColonTracker_, outer ? &tracker : nullptr);
+      recordSpeculativeColon(colonPtr, isAsync);
+      optArrow = parse();
+    }
+    if (!optArrow || *optArrow)
+      appendSpeculativeColons(outer, tracker);
+    return optArrow;
+  }
+#endif
+
   /// Whether to parse CoverTypedIdentifier nodes when seeing a `:`.
   /// These can only be used as typed parameters in certain contexts.
   enum class CoverTypedParameters { No, Yes };
@@ -1368,7 +1431,7 @@ class JSParserImpl {
 #if HERMES_PARSE_FLOW || HERMES_PARSE_TS
   /// Pack a speculative probe key from its kind (bits 0..3), lexer buffer
   /// pointer, effective active excluded colon pointer, and all parser context
-  /// flags that can affect the probe's result (bits 4..15, zero overlap).
+  /// flags that can affect the probe's result (bits 4..16, zero overlap).
   SpeculativeProbeKey makeSpeculativeProbeKey(
       SpeculativeProbeKind kind,
       const char *locPtr,
@@ -1384,10 +1447,10 @@ class JSParserImpl {
         (param.has(ParamIn) ? (1u << 4) : 0u) | (paramYield_ ? (1u << 5) : 0u) |
         (paramAwait_ ? (1u << 6) : 0u) | (static_cast<unsigned>(cover) << 7) |
         (static_cast<unsigned>(allow) << 8) |
-        (isStrictMode() ? (1u << 10) : 0u) | (effReserve ? (1u << 11) : 0u) |
-        (inFlowCastParen_ ? (1u << 12) : 0u) |
-        ((colonExcludeDepth_ & 3u) << 13) |
-        (noTypedArrowAtColon_ ? (1u << 15) : 0u);
+        (isStrictMode() ? (1u << 11) : 0u) | (effReserve ? (1u << 12) : 0u) |
+        (inFlowCastParen_ ? (1u << 13) : 0u) |
+        ((colonExcludeDepth_ & 3u) << 14) |
+        (noTypedArrowAtColon_ ? (1u << 16) : 0u);
     return {{locPtr, effExclude}, flags};
   }
 #endif
@@ -1465,6 +1528,9 @@ class JSParserImpl {
   ///   function expression is 'async'. This occurs when there are no parens
   ///   around the argument list.
   /// \param forceEagerly force any arrow functions to be eagerly parsed.
+  /// \return nullptr if it isn't an arrow function after all. This happens only
+  ///   if canRejectTypedArrow() and \p returnType is set. The caller must
+  ///   discard the messages then.
   Optional<ESTree::Node *> parseArrowFunctionExpression(
       Param param,
       bool forceEagerly,
