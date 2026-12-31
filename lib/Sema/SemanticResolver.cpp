@@ -1045,10 +1045,10 @@ void SemanticResolver::visit(ESTree::ClassPropertyNode *node) {
     sm_.error(node->getSourceRange(), "decorators are not supported");
   }
 
-  // If computed property, the key expression needs to be resolved.
+  // If computed property, the key expression needs to be resolved. It is
+  // evaluated in the function around the class, so `super` is that of the
+  // function.
   if (node->_computed) {
-    // Computed keys cannot reference super.
-    llvh::SaveAndRestore<bool> oldCanRefSuper{canReferenceSuper_, false};
     visitESTreeNode(*this, node->_key, node);
     if (LLVM_UNLIKELY(recursionDepth_ == 0))
       return;

@@ -10,6 +10,7 @@
 #include "hermes/IR/Instrs.h"
 #include "hermes/Support/StringTable.h"
 #include "llvh/ADT/ScopeExit.h"
+#include "llvh/Support/SaveAndRestore.h"
 
 namespace hermes {
 namespace irgen {
@@ -476,6 +477,15 @@ CreateClassInst *ESTreeIRGen::genLegacyClassLike(
         {createClass, computedName, Builder.getLiteralNumber(0)});
   }
 
+  /// Evaluate the computed key \p key of a class element. This happens in the
+  /// function around the class, so `super()` in it is that of the class around
+  /// the function.
+  auto genComputedKey = [this, &savedClsCtx](ESTree::Node *key) {
+    llvh::SaveAndRestore<std::shared_ptr<LegacyClassContext>> saveClsCtx{
+        curFunction()->legacyClassContext, savedClsCtx};
+    return Builder.createToPropertyKeyInst(genExpression(key));
+  };
+
   /// Add a method to a given object \p O. In practice, O should either be the
   /// class itself or the class prototype.
   auto addMethod =
@@ -585,7 +595,7 @@ CreateClassInst *ESTreeIRGen::genLegacyClassLike(
       Value *key;
       Identifier nameHint{};
       if (method->_computed) {
-        key = Builder.createToPropertyKeyInst(genExpression(method->_key));
+        key = genComputedKey(method->_key);
       } else {
         auto propStr = propertyKeyAsString(buffer, method->_key);
         // Getters and setters need the "get "/"set " prefix in the name
@@ -642,9 +652,7 @@ CreateClassInst *ESTreeIRGen::genLegacyClassLike(
         curFunction()->legacyClassContext->classComputedFieldKeys[prop] =
             fieldKeyVar;
         Builder.createStoreFrameInst(
-            curScope,
-            Builder.createToPropertyKeyInst(genExpression(prop->_key)),
-            fieldKeyVar);
+            curScope, genComputedKey(prop->_key), fieldKeyVar);
       }
     }
   }
