@@ -1543,6 +1543,7 @@ Optional<ESTree::ObjectPatternNode *> JSParserImpl::parseObjectBindingPattern(
 Optional<ESTree::PropertyNode *> JSParserImpl::parseBindingProperty(
     Param param) {
   bool computed = check(TokenKind::l_square);
+  TokenKind keyKind = tok_->getKind();
   SMLoc startLoc = tok_->getStartLoc();
   auto optKey = parsePropertyName();
   if (!optKey)
@@ -1569,10 +1570,7 @@ Optional<ESTree::PropertyNode *> JSParserImpl::parseBindingProperty(
     auto *ident = dyn_cast<ESTree::IdentifierNode>(key);
     if (!ident || computed ||
         !validateBindingIdentifier(
-            Param{},
-            ident->getSourceRange(),
-            ident->_name,
-            TokenKind::identifier)) {
+            Param{}, ident->getSourceRange(), ident->_name, keyKind)) {
       error(startLoc, "identifier expected in object binding pattern");
       return None;
     }
@@ -3566,6 +3564,7 @@ Optional<ESTree::Node *> JSParserImpl::parsePropertyAssignment(bool eagerly) {
   bool generator = false;
   bool async = false;
   bool method = false;
+  bool isResWord = false;
 
   if (checkUnescaped(getIdent_)) {
     UniqueString *ident = tok_->getResWordOrIdentifier();
@@ -3573,7 +3572,7 @@ Optional<ESTree::Node *> JSParserImpl::parsePropertyAssignment(bool eagerly) {
     advance();
 
     // This could either be a getter, or a property named 'get'.
-    if (check(TokenKind::colon, TokenKind::l_paren)) {
+    if (checkN(TokenKind::colon, TokenKind::l_paren, TokenKind::equal)) {
       // This is just a property.
       key = setLocation(
           identRng,
@@ -3678,7 +3677,7 @@ Optional<ESTree::Node *> JSParserImpl::parsePropertyAssignment(bool eagerly) {
     advance();
 
     // This could either be a setter, or a property named 'set'.
-    if (check(TokenKind::colon, TokenKind::l_paren)) {
+    if (checkN(TokenKind::colon, TokenKind::l_paren, TokenKind::equal)) {
       // This is just a property.
       key = setLocation(
           identRng,
@@ -3790,7 +3789,7 @@ Optional<ESTree::Node *> JSParserImpl::parsePropertyAssignment(bool eagerly) {
     advance();
 
     // This could either be an async function, or a property named 'async'.
-    if (check(TokenKind::colon, TokenKind::l_paren)) {
+    if (checkN(TokenKind::colon, TokenKind::l_paren, TokenKind::equal)) {
       // This is just a property (or method) called 'async'.
       key = setLocation(
           identRng,
@@ -3861,6 +3860,7 @@ Optional<ESTree::Node *> JSParserImpl::parsePropertyAssignment(bool eagerly) {
   } else {
     generator = checkAndEat(TokenKind::star);
     computed = check(TokenKind::l_square);
+    isResWord = tok_->isResWord();
     auto optKey = parsePropertyName();
     if (!optKey)
       return None;
@@ -3872,7 +3872,7 @@ Optional<ESTree::Node *> JSParserImpl::parsePropertyAssignment(bool eagerly) {
   bool shorthand = false;
 
   if (isa<ESTree::IdentifierNode>(key) && check(TokenKind::equal) &&
-      !computed) {
+      !computed && !generator && !async && !isResWord) {
     // Check for CoverInitializedName: IdentifierReference Initializer
     auto startLoc = advance().Start;
     auto optInit = parseAssignmentExpression();
@@ -3885,10 +3885,11 @@ Optional<ESTree::Node *> JSParserImpl::parsePropertyAssignment(bool eagerly) {
         startLoc,
         getPrevTokenEndLoc(),
         new (context_) ESTree::CoverInitializerNode(*optInit));
-  } else if (check(TokenKind::l_paren, TokenKind::less) || async) {
+  } else if (check(TokenKind::l_paren, TokenKind::less) || async || generator) {
     // Try this branch when we have '(' or '<' to indicate a method
-    // or when we know this is async, because async must also indicate a method,
-    // and we must avoid parsing ordinary properties from ':'.
+    // or when we know this is async or a generator, because that must also
+    // indicate a method, and we must avoid parsing ordinary properties from
+    // ':'.
 
     // Parse the MethodDefinition manually here.
     // Do not use `parseClassElement` because we had to parsePropertyName
