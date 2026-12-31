@@ -15,6 +15,8 @@
 #include <climits>
 #include <iterator>
 #include <random>
+#include <string>
+#include <utility>
 
 #include "gtest/gtest.h"
 
@@ -810,5 +812,83 @@ TEST_F(StringPrimTest, ExternalFromUTF16KeepsASCII) {
   evalToString(runtime, "JSON.stringify('a'.repeat(1 << 17))", lv.str);
   EXPECT_TRUE(lv.str->isASCII());
   EXPECT_EQ((1u << 17) + 2, lv.str->getStringLength());
+}
+
+// Well-formed and malformed UTF-8 are converted by different functions. The
+// second one must continue where the first one stopped, both in the input and
+// in the output. These are different numbers after a character that is not
+// ASCII.
+TEST_F(StringPrimTest, CreateEfficientMalformedUTF8) {
+  struct : public Locals {
+    PinnedValue<StringPrimitive> str;
+    PinnedValue<JSObject> error;
+  } lv;
+  LocalsRAII lraii_lv(runtime, &lv);
+
+  const std::pair<std::string, std::u16string> prefixes[] = {
+      {"", u""},
+      {"ab", u"ab"},
+      {"\xC3\xA9", u"\u00E9"},
+      {"ab\xC3\xA9 \xE4\xBD\xA0 \xF0\x9F\x91\x8D",
+       u"ab\u00E9 \u4F60 \U0001F44D"},
+      {std::string(100, 'a') + "\xE4\xBD\xA0" + std::string(100, 'b'),
+       std::u16string(100, u'a') + u"\u4F60" + std::u16string(100, u'b')},
+  };
+  const char16_t *const illegal = u"Malformed UTF8 input: illegal sequence";
+  const char16_t *const partial =
+      u"Malformed UTF8 input: partial character in input";
+  const std::pair<std::string, const char16_t *> suffixes[] = {
+      {"\xFFuvwxyz", illegal},
+      {"\x80yz", illegal},
+      // Overlong.
+      {"\xC0\x80yz", illegal},
+      // A surrogate.
+      {"\xED\xA0\xBDyz", illegal},
+      // Not complete, in the middle and at the end.
+      {"\xE4\xBDyz", illegal},
+      {"\xE4\xBD", partial},
+      {"\xF0\x9F\x91", partial},
+  };
+
+  for (const auto &[prefix8, prefix16] : prefixes) {
+    auto create = [&](const std::string &utf8, bool ignoreErrors) {
+      return StringPrimitive::createEfficient(
+          runtime,
+          UTF8Ref(reinterpret_cast<const uint8_t *>(utf8.data()), utf8.size()),
+          ignoreErrors);
+    };
+
+    for (bool ignoreErrors : {false, true}) {
+      auto res = create(prefix8, ignoreErrors);
+      ASSERT_EQ(ExecutionStatus::RETURNED, res.getStatus());
+      lv.str.castAndSetHermesValue<StringPrimitive>(*res);
+      EXPECT_TRUE(StringPrimitive::createStringView(runtime, lv.str)
+                      .equals(createUTF16Ref(prefix16.c_str())));
+    }
+
+    for (const auto &[suffix, message] : suffixes) {
+      const std::string utf8 = prefix8 + suffix;
+      SCOPED_TRACE(::testing::PrintToString(utf8));
+
+      // The string ends before the error.
+      auto res = create(utf8, true);
+      ASSERT_EQ(ExecutionStatus::RETURNED, res.getStatus());
+      lv.str.castAndSetHermesValue<StringPrimitive>(*res);
+      EXPECT_TRUE(StringPrimitive::createStringView(runtime, lv.str)
+                      .equals(createUTF16Ref(prefix16.c_str())));
+
+      res = create(utf8, false);
+      ASSERT_EQ(ExecutionStatus::EXCEPTION, res.getStatus());
+      lv.error.castAndSetHermesValue<JSObject>(runtime.getThrownValue());
+      runtime.clearThrownValue();
+      EXPECT_EQ(*runtime.RangeErrorPrototype, lv.error->getParent(runtime));
+      auto messageRes = JSObject::getNamed_RJS(
+          lv.error, runtime, Predefined::getSymbolID(Predefined::message));
+      ASSERT_EQ(ExecutionStatus::RETURNED, messageRes.getStatus());
+      lv.str.castAndSetHermesValue<StringPrimitive>(messageRes->get());
+      EXPECT_TRUE(StringPrimitive::createStringView(runtime, lv.str)
+                      .equals(createUTF16Ref(message)));
+    }
+  }
 }
 } // namespace
