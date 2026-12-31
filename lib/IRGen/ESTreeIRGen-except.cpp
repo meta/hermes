@@ -135,7 +135,9 @@ void ESTreeIRGen::genFinallyBeforeControlChange(
           curFunction()->surroundingTry, sourceTry->outer};
       llvh::SaveAndRestore<bool> inLoopSR{
           curFunction()->inLoop, sourceTry->inLoop};
-      // Restore the surrounding scope of the finally block.
+      // Restore the surrounding scopes of the finally block.
+      Function::ScopedLexicalScopeChange lexScopeChange(
+          curFunction()->function, sourceTry->lexicalScope);
       auto *existingScope = curFunction()->curScope();
       restoreScope(sourceTry->scope);
       sourceTry->genFinalizer(sourceTry->node, cfc, continueTarget);

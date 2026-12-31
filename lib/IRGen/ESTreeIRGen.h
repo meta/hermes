@@ -339,6 +339,8 @@ class SurroundingTry {
   /// The surrounding scope of the try/catch statement. This is used to ensure
   /// that finally blocks execute in the same scope.
   CreateScopeInst *const scope;
+  /// The lexical scope that matches \c scope, for the debugger. May be null.
+  sema::LexicalScope *const lexicalScope;
   /// Whether the try/catch statement is in a loop. A finally block outside of a
   /// loop can also be generated for a statement that leaves the loop.
   bool const inLoop;
@@ -370,6 +372,7 @@ class SurroundingTry {
       : functionContext_(functionContext),
         outer(functionContext->surroundingTry),
         scope(functionContext->curScope()),
+        lexicalScope(*functionContext->function->getLexicalScope()),
         inLoop(functionContext->inLoop),
         node(node),
         catchBlock(catchBlock),
