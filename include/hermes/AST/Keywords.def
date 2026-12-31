@@ -113,7 +113,6 @@ HERMES_KEYWORD(Assert, "assert")
 HERMES_KEYWORD(UseStaticBuiltin, "use static builtin")
 
 #if HERMES_PARSE_FLOW
-HERMES_KEYWORD(Declare, "declare")
 HERMES_KEYWORD(Proto, "proto")
 HERMES_KEYWORD(Opaque, "opaque")
 HERMES_KEYWORD(FlowPlus, "plus")
@@ -151,6 +150,7 @@ HERMES_KEYWORD(Never, "never")
 HERMES_KEYWORD(Unknown, "unknown")
 HERMES_KEYWORD(Unique, "unique")
 HERMES_KEYWORD(Abstract, "abstract")
+HERMES_KEYWORD(Override, "override")
 HERMES_KEYWORD(Satisfies, "satisfies")
 #endif
 
@@ -160,6 +160,7 @@ HERMES_KEYWORD(Namespace, "namespace")
 HERMES_KEYWORD(Is, "is")
 HERMES_KEYWORD(Infer, "infer")
 HERMES_KEYWORD(Asserts, "asserts")
+HERMES_KEYWORD(Declare, "declare")
 HERMES_KEYWORD(Out, "out")
 #endif
 

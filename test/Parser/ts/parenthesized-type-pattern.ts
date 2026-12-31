@@ -470,7 +470,8 @@ let o = (p): ([a: A, b?: B, ...c: C[]]) => p;
 // CHECK-NEXT:                    "accessibility": null,
 // CHECK-NEXT:                    "readonly": true,
 // CHECK-NEXT:                    "static": false,
-// CHECK-NEXT:                    "export": false
+// CHECK-NEXT:                    "export": false,
+// CHECK-NEXT:                    "override": false
 // CHECK-NEXT:                  }
 // CHECK-NEXT:                ],
 // CHECK-NEXT:                "returnType": {
@@ -517,7 +518,8 @@ let o = (p): ([a: A, b?: B, ...c: C[]]) => p;
 // CHECK-NEXT:                    "accessibility": null,
 // CHECK-NEXT:                    "readonly": true,
 // CHECK-NEXT:                    "static": false,
-// CHECK-NEXT:                    "export": false
+// CHECK-NEXT:                    "export": false,
+// CHECK-NEXT:                    "override": false
 // CHECK-NEXT:                  }
 // CHECK-NEXT:                ],
 // CHECK-NEXT:                "returnType": {
@@ -744,7 +746,8 @@ let o = (p): ([a: A, b?: B, ...c: C[]]) => p;
 // CHECK-NEXT:                        "typeParameters": null
 // CHECK-NEXT:                      }
 // CHECK-NEXT:                    },
-// CHECK-NEXT:                    "readonly": false
+// CHECK-NEXT:                    "readonly": false,
+// CHECK-NEXT:                    "static": false
 // CHECK-NEXT:                  }
 // CHECK-NEXT:                ]
 // CHECK-NEXT:              }

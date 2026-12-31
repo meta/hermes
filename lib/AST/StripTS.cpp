@@ -179,6 +179,7 @@ class StripTSTransformer
 
   void visit(IdentifierNode *node) {
     node->_typeAnnotation = nullptr;
+    node->_optional = false;
   }
 
   // --- Erasable: strip type params/return types from functions ---
@@ -222,16 +223,44 @@ class StripTSTransformer
     visitESTreeChildren(*this, node);
   }
 
+  // --- Erasable: members of classes that are only types ---
+
+  void visit(TSDeclareMethodNode *node, Node **ppNode) {
+    auto *modifiers = llvh::cast<TSModifiersNode>(node->_tsModifiers);
+    // Only methods can be overloaded.
+    if (!modifiers->_abstract &&
+        (node->_kind->str() == "get" || node->_kind->str() == "set")) {
+      sm_.error(
+          node->getSourceRange(),
+          "an accessor that isn't abstract must have a body");
+    }
+    checkNoDecorator(node->_decorators);
+    *ppNode = nullptr;
+  }
+
+  void visit(TSIndexSignatureNode *node, Node **ppNode) {
+    *ppNode = nullptr;
+  }
+
   // --- Erasable: strip type annotations from class properties ---
 
-  void visit(ClassPropertyNode *node) {
+  void visit(ClassPropertyNode *node, Node **ppNode) {
+    auto *modifiers = llvh::cast_or_null<TSModifiersNode>(node->_tsModifiers);
+    if (node->_declare || (modifiers && modifiers->_abstract)) {
+      // The property isn't defined here.
+      checkNoDecorator(node->_decorators);
+      *ppNode = nullptr;
+      return;
+    }
     node->_typeAnnotation = nullptr;
+    node->_optional = false;
     node->_tsModifiers = nullptr;
     visitESTreeChildren(*this, node);
   }
 
   void visit(ClassPrivatePropertyNode *node) {
     node->_typeAnnotation = nullptr;
+    node->_optional = false;
     node->_tsModifiers = nullptr;
     visitESTreeChildren(*this, node);
   }
@@ -304,6 +333,16 @@ class StripTSTransformer
   }
 
  private:
+  /// Report an error if there is a decorator in \p decorators. They belong to a
+  /// member that is only a type, but would have an effect at runtime.
+  void checkNoDecorator(NodeList &decorators) {
+    if (!decorators.empty()) {
+      sm_.error(
+          decorators.front().getSourceRange(),
+          "a member that is only a type can't have a decorator");
+    }
+  }
+
   /// Report an error if a value is assigned to \p target, and it has type
   /// arguments, which are about to be removed.
   void checkTarget(Node *target) {

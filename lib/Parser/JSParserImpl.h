@@ -574,7 +574,8 @@ class JSParserImpl {
             TokenKind::rw_const,
             TokenKind::rw_class,
             TokenKind::at) ||
-        (checkUnescaped(asyncIdent_) && checkAsyncFunction())) {
+        (checkUnescaped(asyncIdent_) && checkAsyncFunction()) ||
+        checkTSAbstractClass()) {
       return true;
     }
 
@@ -647,6 +648,29 @@ class JSParserImpl {
     }
 #endif
 
+    return false;
+  }
+
+  /// \return whether the current token shows that `get`, `set` or `async`
+  ///   before it is the name of a class member, only for the tokens that
+  ///   TypeScript allows there: `get?: T`, `get!: T`.
+  bool checkTSNameEnd() const {
+#if HERMES_PARSE_TS
+    return check(TokenKind::question, TokenKind::exclaim) &&
+        context_.getParseTS();
+#else
+    return false;
+#endif
+  }
+
+  /// \return whether an abstract class starts at the current token.
+  bool checkTSAbstractClass() {
+#if HERMES_PARSE_TS
+    if (checkUnescaped(kw_.identAbstract) && context_.getParseTS()) {
+      OptValue<TokenKind> optNext = lexer_.lookahead1(None);
+      return optNext && *optNext == TokenKind::rw_class;
+    }
+#endif
     return false;
   }
 
@@ -1550,12 +1574,16 @@ class JSParserImpl {
       ESTree::Node *&constructor,
       bool eagerly);
 
+  /// \param startRange the first token of the element, or its modifiers.
+  /// \param staticRange the token `static`, if it is the last one before the
+  ///   current token, and can therefore be the name. In TypeScript, it isn't.
+  /// \param tsModifiers a \c TSModifiersNode in TypeScript, otherwise null.
   Optional<ESTree::Node *> parseClassElement(
       bool isStatic,
       SMRange startRange,
+      SMRange staticRange,
       bool declare,
-      bool readonly,
-      ESTree::NodeLabel accessibility,
+      ESTree::Node *tsModifiers,
       ESTree::NodeList &&decorators,
       bool eagerly = false);
 
@@ -2256,7 +2284,9 @@ class JSParserImpl {
   bool parseTSFunctionTypeParams(SMLoc start, ESTree::NodeList &params);
   /// \return whether the current token is a modifier, and not a parameter name.
   bool checkTSParameterModifier();
-  Optional<ESTree::Node *> parseTSFunctionTypeParam();
+  /// Parse a parameter of a function or of a function type. It can have
+  /// modifiers.
+  Optional<ESTree::Node *> parseTSParameter(Param param);
 
   Optional<ESTree::Node *> parseTSObjectType();
   /// \return whether the current '{' starts a mapped type.
@@ -2289,10 +2319,14 @@ class JSParserImpl {
   /// Report an error if \p accessor, a `get` or `set` in an object type, has
   /// the wrong number of parameters or other parts that aren't allowed there.
   void checkTSAccessorSignature(ESTree::TSMethodSignatureNode *accessor);
-  /// Parse an index signature from the name of its parameter.
+  /// If the current '[' starts an index signature, consume it.
+  /// \return whether it does.
+  bool eatTSIndexSignatureStart();
+  /// Parse an index signature after its '['.
   /// \param start the start of the signature.
-  /// \param readonly whether it starts with `readonly`.
-  Optional<ESTree::Node *> parseTSIndexSignature(SMLoc start, bool readonly);
+  /// \param readonly, isStatic whether it has these modifiers.
+  Optional<ESTree::Node *>
+  parseTSIndexSignature(SMLoc start, bool readonly, bool isStatic);
 
   Optional<ESTree::Node *> parseTSPostfixType();
   Optional<ESTree::Node *> parseTSPrimaryType();
@@ -2334,29 +2368,15 @@ class JSParserImpl {
       ESTree::Node *expr,
       ESTree::Node *typeArgs);
 
-  /// Check if the given token kind may come right after a modifier.
-  /// It is often called with a lookahead token to decide whether the current
-  /// token is a modifier or not based on the context.
-  ///
-  /// \param optTokenKind an optional TokenKind value.
-  /// \return true if the given token kind is one of the modifier or identifier
-  /// kinds. false otherwise.
-  static bool canFollowModifierTS(OptValue<TokenKind> optTokenKind) {
-    if (!optTokenKind.hasValue()) {
-      return false;
-    }
-    switch (*optTokenKind) {
-      case TokenKind::identifier:
-      case TokenKind::private_identifier:
-      case TokenKind::rw_private:
-      case TokenKind::rw_protected:
-      case TokenKind::rw_public:
-      case TokenKind::rw_static:
-        return true;
-      default:
-        return false;
-    }
-  }
+  /// Parse the modifiers of a class member, which can have any order. All of
+  /// them can also be the name of the member, and `static` the start of a
+  /// static block.
+  /// \param[out] isStatic set to true if `static` is one of them.
+  /// \param[out] declare set to true if `declare` is one of them.
+  /// \return the other modifiers.
+  ESTree::TSModifiersNode *parseTSClassMemberModifiers(
+      bool &isStatic,
+      bool &declare);
 #endif
 
   /// Check if the given token kind can follow a contextual variance keyword

@@ -719,7 +719,8 @@ type E = {
 // CHECK-NEXT:                 "typeParameters": null
 // CHECK-NEXT:               }
 // CHECK-NEXT:             },
-// CHECK-NEXT:             "readonly": true
+// CHECK-NEXT:             "readonly": true,
+// CHECK-NEXT:             "static": false
 // CHECK-NEXT:           }
 // CHECK-NEXT:         ]
 // CHECK-NEXT:       }

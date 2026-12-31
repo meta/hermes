@@ -2024,6 +2024,20 @@ function deserializeTSDeclareFunction() {
     async: this.deserializeBoolean(),
   };
 }
+function deserializeTSDeclareMethod() {
+  return {
+    type: 'TSDeclareMethod',
+    loc: this.addEmptyLoc(),
+    key: this.deserializeNode(),
+    value: this.deserializeNode(),
+    kind: this.deserializeString(),
+    computed: this.deserializeBoolean(),
+    static: this.deserializeBoolean(),
+    optional: this.deserializeBoolean(),
+    decorators: this.deserializeNodeList(),
+    tsModifiers: this.deserializeNode(),
+  };
+}
 function deserializeTSParameterProperty() {
   return {
     type: 'TSParameterProperty',
@@ -2033,6 +2047,7 @@ function deserializeTSParameterProperty() {
     readonly: this.deserializeBoolean(),
     static: this.deserializeBoolean(),
     export: this.deserializeBoolean(),
+    override: this.deserializeBoolean(),
   };
 }
 function deserializeTSTypeAliasDeclaration() {
@@ -2260,6 +2275,7 @@ function deserializeTSIndexSignature() {
     parameters: this.deserializeNodeList(),
     typeAnnotation: this.deserializeNode(),
     readonly: this.deserializeBoolean(),
+    static: this.deserializeBoolean(),
   };
 }
 function deserializeTSCallSignatureDeclaration() {
@@ -2286,6 +2302,9 @@ function deserializeTSModifiers() {
     loc: this.addEmptyLoc(),
     accessibility: this.deserializeString(),
     readonly: this.deserializeBoolean(),
+    override: this.deserializeBoolean(),
+    abstract: this.deserializeBoolean(),
+    definite: this.deserializeBoolean(),
   };
 }
 function deserializeTSLast() {
@@ -2626,6 +2645,7 @@ module.exports = [
   deserializeTSNonNullExpression,
   deserializeTSInstantiationExpression,
   deserializeTSDeclareFunction,
+  deserializeTSDeclareMethod,
   deserializeTSParameterProperty,
   deserializeTSTypeAliasDeclaration,
   deserializeTSInterfaceDeclaration,

@@ -231,7 +231,8 @@ type E = { readonly [k]: T; [K: string]: U };
 // CHECK-NEXT:                 "typeParameters": null
 // CHECK-NEXT:               }
 // CHECK-NEXT:             },
-// CHECK-NEXT:             "readonly": false
+// CHECK-NEXT:             "readonly": false,
+// CHECK-NEXT:             "static": false
 // CHECK-NEXT:           }
 // CHECK-NEXT:         ]
 // CHECK-NEXT:       }

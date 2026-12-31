@@ -1095,6 +1095,27 @@ TEST(JSLexerTest, LookaheadTest) {
   ASSERT_EQ(TokenKind::eof, lex.advance()->getKind());
 }
 
+// lookahead1() and lookahead2() must not scan a regular expression, which can
+// end far away.
+TEST(JSLexerTest, LookaheadSlashTest) {
+  JSLexer::Allocator alloc;
+  SourceErrorManager sm;
+  DiagContext diag(sm);
+
+  JSLexer lex("a b /c/", sm, alloc);
+
+  ASSERT_EQ(TokenKind::identifier, lex.advance()->getKind());
+  auto optNext = lex.lookahead2(lex.getIdentifier("b"));
+  ASSERT_TRUE(optNext.hasValue());
+  EXPECT_EQ(TokenKind::slash, *optNext);
+
+  ASSERT_EQ(TokenKind::identifier, lex.advance()->getKind());
+  optNext = lex.lookahead1(llvh::None);
+  ASSERT_TRUE(optNext.hasValue());
+  EXPECT_EQ(TokenKind::slash, *optNext);
+  EXPECT_EQ(TokenKind::regexp_literal, lex.advance()->getKind());
+}
+
 TEST(JSLexerTest, RegressConsumeBadHexTest) {
   JSLexer::Allocator alloc;
   SourceErrorManager sm;

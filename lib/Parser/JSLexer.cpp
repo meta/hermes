@@ -1092,7 +1092,9 @@ OptValue<TokenKind> JSLexer::lookahead1(OptValue<TokenKind> expectedToken) {
           commentStorage_.end());
   });
 
-  advance();
+  // The caller doesn't care what a '/' starts. A regular expression would have
+  // to be scanned to its end.
+  advance(GrammarContext::AllowDiv);
   OptValue<TokenKind> kind = token_.getKind();
   if (RequireNoNewLine && isNewLineBeforeCurrentToken()) {
     // Disregard anything after LineTerminator.
@@ -1160,7 +1162,7 @@ OptValue<TokenKind> JSLexer::lookahead2(UniqueString *expectedIdent) {
     seek(SMLoc::getFromPointer(cur));
   });
 
-  advance();
+  advance(GrammarContext::AllowDiv);
   if (RequireNoNewLine && isNewLineBeforeCurrentToken()) {
     return llvh::None;
   }
@@ -1172,7 +1174,7 @@ OptValue<TokenKind> JSLexer::lookahead2(UniqueString *expectedIdent) {
   }
 
   // Advance to the token we're looking ahead to.
-  advance();
+  advance(GrammarContext::AllowDiv);
   if (RequireNoNewLine && isNewLineBeforeCurrentToken()) {
     return llvh::None;
   }

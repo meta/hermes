@@ -282,6 +282,7 @@ pub enum NodeKind {
     TSNonNullExpression,
     TSInstantiationExpression,
     TSDeclareFunction,
+    TSDeclareMethod,
     TSParameterProperty,
     TSTypeAliasDeclaration,
     TSInterfaceDeclaration,
@@ -1029,12 +1030,22 @@ extern "C" {
     pub fn hermes_get_TSDeclareFunction_returnType(node: NodePtr) -> NodePtrOpt;
     pub fn hermes_get_TSDeclareFunction_generator(node: NodePtr) -> bool;
     pub fn hermes_get_TSDeclareFunction_async(node: NodePtr) -> bool;
+    // TSDeclareMethod
+    pub fn hermes_get_TSDeclareMethod_key(node: NodePtr) -> NodePtr;
+    pub fn hermes_get_TSDeclareMethod_value(node: NodePtr) -> NodePtr;
+    pub fn hermes_get_TSDeclareMethod_kind(node: NodePtr) -> NodeLabel;
+    pub fn hermes_get_TSDeclareMethod_computed(node: NodePtr) -> bool;
+    pub fn hermes_get_TSDeclareMethod_static(node: NodePtr) -> bool;
+    pub fn hermes_get_TSDeclareMethod_optional(node: NodePtr) -> bool;
+    pub fn hermes_get_TSDeclareMethod_decorators(node: NodePtr) -> NodeListRef;
+    pub fn hermes_get_TSDeclareMethod_tsModifiers(node: NodePtr) -> NodePtr;
     // TSParameterProperty
     pub fn hermes_get_TSParameterProperty_parameter(node: NodePtr) -> NodePtr;
     pub fn hermes_get_TSParameterProperty_accessibility(node: NodePtr) -> NodeLabelOpt;
     pub fn hermes_get_TSParameterProperty_readonly(node: NodePtr) -> bool;
     pub fn hermes_get_TSParameterProperty_static(node: NodePtr) -> bool;
     pub fn hermes_get_TSParameterProperty_export(node: NodePtr) -> bool;
+    pub fn hermes_get_TSParameterProperty_override(node: NodePtr) -> bool;
     // TSTypeAliasDeclaration
     pub fn hermes_get_TSTypeAliasDeclaration_id(node: NodePtr) -> NodePtr;
     pub fn hermes_get_TSTypeAliasDeclaration_typeParameters(node: NodePtr) -> NodePtrOpt;
@@ -1132,6 +1143,7 @@ extern "C" {
     pub fn hermes_get_TSIndexSignature_parameters(node: NodePtr) -> NodeListRef;
     pub fn hermes_get_TSIndexSignature_typeAnnotation(node: NodePtr) -> NodePtrOpt;
     pub fn hermes_get_TSIndexSignature_readonly(node: NodePtr) -> bool;
+    pub fn hermes_get_TSIndexSignature_static(node: NodePtr) -> bool;
     // TSCallSignatureDeclaration
     pub fn hermes_get_TSCallSignatureDeclaration_typeParameters(node: NodePtr) -> NodePtrOpt;
     pub fn hermes_get_TSCallSignatureDeclaration_params(node: NodePtr) -> NodeListRef;
@@ -1141,8 +1153,11 @@ extern "C" {
     pub fn hermes_get_TSConstructSignatureDeclaration_params(node: NodePtr) -> NodeListRef;
     pub fn hermes_get_TSConstructSignatureDeclaration_returnType(node: NodePtr) -> NodePtrOpt;
     // TSModifiers
-    pub fn hermes_get_TSModifiers_accessibility(node: NodePtr) -> NodeLabel;
+    pub fn hermes_get_TSModifiers_accessibility(node: NodePtr) -> NodeLabelOpt;
     pub fn hermes_get_TSModifiers_readonly(node: NodePtr) -> bool;
+    pub fn hermes_get_TSModifiers_override(node: NodePtr) -> bool;
+    pub fn hermes_get_TSModifiers_abstract(node: NodePtr) -> bool;
+    pub fn hermes_get_TSModifiers_definite(node: NodePtr) -> bool;
     // CoverInitializer
     pub fn hermes_get_CoverInitializer_init(node: NodePtr) -> NodePtr;
     // CoverRestElement

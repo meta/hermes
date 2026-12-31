@@ -48,7 +48,10 @@ class Static {
 // CHECK-NEXT:            "tsModifiers": {
 // CHECK-NEXT:              "type": "TSModifiers",
 // CHECK-NEXT:              "accessibility": null,
-// CHECK-NEXT:              "readonly": false
+// CHECK-NEXT:              "readonly": false,
+// CHECK-NEXT:              "override": false,
+// CHECK-NEXT:              "abstract": false,
+// CHECK-NEXT:              "definite": false
 // CHECK-NEXT:            }
 // CHECK-NEXT:          },
 // CHECK-NEXT:          {
@@ -73,7 +76,10 @@ class Static {
 // CHECK-NEXT:            "tsModifiers": {
 // CHECK-NEXT:              "type": "TSModifiers",
 // CHECK-NEXT:              "accessibility": null,
-// CHECK-NEXT:              "readonly": false
+// CHECK-NEXT:              "readonly": false,
+// CHECK-NEXT:              "override": false,
+// CHECK-NEXT:              "abstract": false,
+// CHECK-NEXT:              "definite": false
 // CHECK-NEXT:            }
 // CHECK-NEXT:          }
 // CHECK-NEXT:        ]
@@ -118,7 +124,10 @@ class ReadOnly {
 // CHECK-NEXT:            "tsModifiers": {
 // CHECK-NEXT:              "type": "TSModifiers",
 // CHECK-NEXT:              "accessibility": null,
-// CHECK-NEXT:              "readonly": false
+// CHECK-NEXT:              "readonly": false,
+// CHECK-NEXT:              "override": false,
+// CHECK-NEXT:              "abstract": false,
+// CHECK-NEXT:              "definite": false
 // CHECK-NEXT:            }
 // CHECK-NEXT:          },
 // CHECK-NEXT:          {
@@ -143,7 +152,10 @@ class ReadOnly {
 // CHECK-NEXT:            "tsModifiers": {
 // CHECK-NEXT:              "type": "TSModifiers",
 // CHECK-NEXT:              "accessibility": null,
-// CHECK-NEXT:              "readonly": true
+// CHECK-NEXT:              "readonly": true,
+// CHECK-NEXT:              "override": false,
+// CHECK-NEXT:              "abstract": false,
+// CHECK-NEXT:              "definite": false
 // CHECK-NEXT:            }
 // CHECK-NEXT:          },
 // CHECK-NEXT:          {
@@ -169,7 +181,10 @@ class ReadOnly {
 // CHECK-NEXT:            "tsModifiers": {
 // CHECK-NEXT:              "type": "TSModifiers",
 // CHECK-NEXT:              "accessibility": null,
-// CHECK-NEXT:              "readonly": true
+// CHECK-NEXT:              "readonly": true,
+// CHECK-NEXT:              "override": false,
+// CHECK-NEXT:              "abstract": false,
+// CHECK-NEXT:              "definite": false
 // CHECK-NEXT:            }
 // CHECK-NEXT:          }
 // CHECK-NEXT:        ]
@@ -216,7 +231,10 @@ class Private {
 // CHECK-NEXT:            "tsModifiers": {
 // CHECK-NEXT:              "type": "TSModifiers",
 // CHECK-NEXT:              "accessibility": null,
-// CHECK-NEXT:              "readonly": false
+// CHECK-NEXT:              "readonly": false,
+// CHECK-NEXT:              "override": false,
+// CHECK-NEXT:              "abstract": false,
+// CHECK-NEXT:              "definite": false
 // CHECK-NEXT:            }
 // CHECK-NEXT:          },
 // CHECK-NEXT:          {
@@ -241,7 +259,10 @@ class Private {
 // CHECK-NEXT:            "tsModifiers": {
 // CHECK-NEXT:              "type": "TSModifiers",
 // CHECK-NEXT:              "accessibility": "private",
-// CHECK-NEXT:              "readonly": false
+// CHECK-NEXT:              "readonly": false,
+// CHECK-NEXT:              "override": false,
+// CHECK-NEXT:              "abstract": false,
+// CHECK-NEXT:              "definite": false
 // CHECK-NEXT:            }
 // CHECK-NEXT:          },
 // CHECK-NEXT:          {
@@ -267,7 +288,10 @@ class Private {
 // CHECK-NEXT:            "tsModifiers": {
 // CHECK-NEXT:              "type": "TSModifiers",
 // CHECK-NEXT:              "accessibility": "private",
-// CHECK-NEXT:              "readonly": true
+// CHECK-NEXT:              "readonly": true,
+// CHECK-NEXT:              "override": false,
+// CHECK-NEXT:              "abstract": false,
+// CHECK-NEXT:              "definite": false
 // CHECK-NEXT:            }
 // CHECK-NEXT:          },
 // CHECK-NEXT:          {
@@ -293,7 +317,10 @@ class Private {
 // CHECK-NEXT:            "tsModifiers": {
 // CHECK-NEXT:              "type": "TSModifiers",
 // CHECK-NEXT:              "accessibility": "private",
-// CHECK-NEXT:              "readonly": false
+// CHECK-NEXT:              "readonly": false,
+// CHECK-NEXT:              "override": false,
+// CHECK-NEXT:              "abstract": false,
+// CHECK-NEXT:              "definite": false
 // CHECK-NEXT:            }
 // CHECK-NEXT:          },
 // CHECK-NEXT:          {
@@ -319,7 +346,10 @@ class Private {
 // CHECK-NEXT:            "tsModifiers": {
 // CHECK-NEXT:              "type": "TSModifiers",
 // CHECK-NEXT:              "accessibility": "private",
-// CHECK-NEXT:              "readonly": true
+// CHECK-NEXT:              "readonly": true,
+// CHECK-NEXT:              "override": false,
+// CHECK-NEXT:              "abstract": false,
+// CHECK-NEXT:              "definite": false
 // CHECK-NEXT:            }
 // CHECK-NEXT:          }
 // CHECK-NEXT:        ]
@@ -366,7 +396,10 @@ class Protected {
 // CHECK-NEXT:            "tsModifiers": {
 // CHECK-NEXT:              "type": "TSModifiers",
 // CHECK-NEXT:              "accessibility": null,
-// CHECK-NEXT:              "readonly": false
+// CHECK-NEXT:              "readonly": false,
+// CHECK-NEXT:              "override": false,
+// CHECK-NEXT:              "abstract": false,
+// CHECK-NEXT:              "definite": false
 // CHECK-NEXT:            }
 // CHECK-NEXT:          },
 // CHECK-NEXT:          {
@@ -391,7 +424,10 @@ class Protected {
 // CHECK-NEXT:            "tsModifiers": {
 // CHECK-NEXT:              "type": "TSModifiers",
 // CHECK-NEXT:              "accessibility": "protected",
-// CHECK-NEXT:              "readonly": false
+// CHECK-NEXT:              "readonly": false,
+// CHECK-NEXT:              "override": false,
+// CHECK-NEXT:              "abstract": false,
+// CHECK-NEXT:              "definite": false
 // CHECK-NEXT:            }
 // CHECK-NEXT:          },
 // CHECK-NEXT:          {
@@ -417,7 +453,10 @@ class Protected {
 // CHECK-NEXT:            "tsModifiers": {
 // CHECK-NEXT:              "type": "TSModifiers",
 // CHECK-NEXT:              "accessibility": "protected",
-// CHECK-NEXT:              "readonly": true
+// CHECK-NEXT:              "readonly": true,
+// CHECK-NEXT:              "override": false,
+// CHECK-NEXT:              "abstract": false,
+// CHECK-NEXT:              "definite": false
 // CHECK-NEXT:            }
 // CHECK-NEXT:          },
 // CHECK-NEXT:          {
@@ -443,7 +482,10 @@ class Protected {
 // CHECK-NEXT:            "tsModifiers": {
 // CHECK-NEXT:              "type": "TSModifiers",
 // CHECK-NEXT:              "accessibility": "protected",
-// CHECK-NEXT:              "readonly": false
+// CHECK-NEXT:              "readonly": false,
+// CHECK-NEXT:              "override": false,
+// CHECK-NEXT:              "abstract": false,
+// CHECK-NEXT:              "definite": false
 // CHECK-NEXT:            }
 // CHECK-NEXT:          },
 // CHECK-NEXT:          {
@@ -469,7 +511,10 @@ class Protected {
 // CHECK-NEXT:            "tsModifiers": {
 // CHECK-NEXT:              "type": "TSModifiers",
 // CHECK-NEXT:              "accessibility": "protected",
-// CHECK-NEXT:              "readonly": true
+// CHECK-NEXT:              "readonly": true,
+// CHECK-NEXT:              "override": false,
+// CHECK-NEXT:              "abstract": false,
+// CHECK-NEXT:              "definite": false
 // CHECK-NEXT:            }
 // CHECK-NEXT:          }
 // CHECK-NEXT:        ]
@@ -516,7 +561,10 @@ class Public {
 // CHECK-NEXT:            "tsModifiers": {
 // CHECK-NEXT:              "type": "TSModifiers",
 // CHECK-NEXT:              "accessibility": null,
-// CHECK-NEXT:              "readonly": false
+// CHECK-NEXT:              "readonly": false,
+// CHECK-NEXT:              "override": false,
+// CHECK-NEXT:              "abstract": false,
+// CHECK-NEXT:              "definite": false
 // CHECK-NEXT:            }
 // CHECK-NEXT:          },
 // CHECK-NEXT:          {
@@ -541,7 +589,10 @@ class Public {
 // CHECK-NEXT:            "tsModifiers": {
 // CHECK-NEXT:              "type": "TSModifiers",
 // CHECK-NEXT:              "accessibility": "public",
-// CHECK-NEXT:              "readonly": false
+// CHECK-NEXT:              "readonly": false,
+// CHECK-NEXT:              "override": false,
+// CHECK-NEXT:              "abstract": false,
+// CHECK-NEXT:              "definite": false
 // CHECK-NEXT:            }
 // CHECK-NEXT:          },
 // CHECK-NEXT:          {
@@ -567,7 +618,10 @@ class Public {
 // CHECK-NEXT:            "tsModifiers": {
 // CHECK-NEXT:              "type": "TSModifiers",
 // CHECK-NEXT:              "accessibility": "public",
-// CHECK-NEXT:              "readonly": true
+// CHECK-NEXT:              "readonly": true,
+// CHECK-NEXT:              "override": false,
+// CHECK-NEXT:              "abstract": false,
+// CHECK-NEXT:              "definite": false
 // CHECK-NEXT:            }
 // CHECK-NEXT:          },
 // CHECK-NEXT:          {
@@ -593,7 +647,10 @@ class Public {
 // CHECK-NEXT:            "tsModifiers": {
 // CHECK-NEXT:              "type": "TSModifiers",
 // CHECK-NEXT:              "accessibility": "public",
-// CHECK-NEXT:              "readonly": false
+// CHECK-NEXT:              "readonly": false,
+// CHECK-NEXT:              "override": false,
+// CHECK-NEXT:              "abstract": false,
+// CHECK-NEXT:              "definite": false
 // CHECK-NEXT:            }
 // CHECK-NEXT:          },
 // CHECK-NEXT:          {
@@ -619,7 +676,10 @@ class Public {
 // CHECK-NEXT:            "tsModifiers": {
 // CHECK-NEXT:              "type": "TSModifiers",
 // CHECK-NEXT:              "accessibility": "public",
-// CHECK-NEXT:              "readonly": true
+// CHECK-NEXT:              "readonly": true,
+// CHECK-NEXT:              "override": false,
+// CHECK-NEXT:              "abstract": false,
+// CHECK-NEXT:              "definite": false
 // CHECK-NEXT:            }
 // CHECK-NEXT:          }
 // CHECK-NEXT:        ]
@@ -658,7 +718,10 @@ class HashPrivate {
 // CHECK-NEXT:            "tsModifiers": {
 // CHECK-NEXT:              "type": "TSModifiers",
 // CHECK-NEXT:              "accessibility": null,
-// CHECK-NEXT:              "readonly": false
+// CHECK-NEXT:              "readonly": false,
+// CHECK-NEXT:              "override": false,
+// CHECK-NEXT:              "abstract": false,
+// CHECK-NEXT:              "definite": false
 // CHECK-NEXT:            }
 // CHECK-NEXT:          },
 // CHECK-NEXT:          {
@@ -677,7 +740,10 @@ class HashPrivate {
 // CHECK-NEXT:            "tsModifiers": {
 // CHECK-NEXT:              "type": "TSModifiers",
 // CHECK-NEXT:              "accessibility": null,
-// CHECK-NEXT:              "readonly": true
+// CHECK-NEXT:              "readonly": true,
+// CHECK-NEXT:              "override": false,
+// CHECK-NEXT:              "abstract": false,
+// CHECK-NEXT:              "definite": false
 // CHECK-NEXT:            }
 // CHECK-NEXT:          },
 // CHECK-NEXT:          {
@@ -696,7 +762,10 @@ class HashPrivate {
 // CHECK-NEXT:            "tsModifiers": {
 // CHECK-NEXT:              "type": "TSModifiers",
 // CHECK-NEXT:              "accessibility": null,
-// CHECK-NEXT:              "readonly": false
+// CHECK-NEXT:              "readonly": false,
+// CHECK-NEXT:              "override": false,
+// CHECK-NEXT:              "abstract": false,
+// CHECK-NEXT:              "definite": false
 // CHECK-NEXT:            }
 // CHECK-NEXT:          },
 // CHECK-NEXT:          {
@@ -715,7 +784,10 @@ class HashPrivate {
 // CHECK-NEXT:            "tsModifiers": {
 // CHECK-NEXT:              "type": "TSModifiers",
 // CHECK-NEXT:              "accessibility": null,
-// CHECK-NEXT:              "readonly": true
+// CHECK-NEXT:              "readonly": true,
+// CHECK-NEXT:              "override": false,
+// CHECK-NEXT:              "abstract": false,
+// CHECK-NEXT:              "definite": false
 // CHECK-NEXT:            }
 // CHECK-NEXT:          }
 // CHECK-NEXT:        ]

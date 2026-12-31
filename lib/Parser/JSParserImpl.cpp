@@ -674,8 +674,14 @@ bool JSParserImpl::parseFormalParameters(
     }
 
     // BindingElement.
+#if HERMES_PARSE_TS
+    auto optElem = context_.getParseTS()
+        ? parseTSParameter(param)
+        : parseBindingElement(param, AllowTypeAnnotation::YesOrOptional);
+#else
     auto optElem =
         parseBindingElement(param, AllowTypeAnnotation::YesOrOptional);
+#endif
     if (!optElem)
       return false;
 
@@ -868,7 +874,7 @@ Optional<ESTree::Node *> JSParserImpl::parseDeclaration(Param param) {
     return *fdecl;
   }
 
-  if (check(TokenKind::at, TokenKind::rw_class)) {
+  if (check(TokenKind::at, TokenKind::rw_class) || checkTSAbstractClass()) {
     auto optClass = parseClassDeclaration(Param{});
     if (!optClass)
       return None;
@@ -6338,9 +6344,6 @@ Optional<ESTree::DecoratorNode *> JSParserImpl::parseDecorator() {
 
 Optional<ESTree::ClassDeclarationNode *> JSParserImpl::parseClassDeclaration(
     Param param) {
-  assert(
-      check(TokenKind::at, TokenKind::rw_class) &&
-      "class must start with '@' or 'class'");
   // NOTE: Class definition is always strict mode code.
   SaveFunctionState saveFunctionState{this};
   setStrictMode(true);
@@ -6351,26 +6354,24 @@ Optional<ESTree::ClassDeclarationNode *> JSParserImpl::parseClassDeclaration(
   if (check(TokenKind::at)) {
     if (!parseDecoratorList(decorators))
       return None;
-
-    if (!eat(
-            TokenKind::rw_class,
-            JSLexer::GrammarContext::AllowRegExp,
-            "in class",
-            "start of class",
-            startLoc)) {
-      return None;
-    }
-  } else {
-    // No decorators, eat the 'class' token.
-    assert(check(TokenKind::rw_class));
+  }
+  // Only the type checker needs to know that the class is abstract.
+  if (checkTSAbstractClass())
     advance();
+  if (!eat(
+          TokenKind::rw_class,
+          JSLexer::GrammarContext::AllowRegExp,
+          "in class",
+          "start of class",
+          startLoc)) {
+    return None;
   }
 
   ESTree::Node *name = nullptr;
   ESTree::Node *typeParams = nullptr;
 
   if (check(TokenKind::identifier)) {
-    auto optName = parseBindingIdentifier(Param{});
+    auto optName = parseBindingIdentifier(Param{}, AllowTypeAnnotation::No);
     if (!optName) {
       errorExpected(
           TokenKind::identifier,
@@ -6455,7 +6456,7 @@ Optional<ESTree::ClassExpressionNode *> JSParserImpl::parseClassExpression() {
         check(TokenKind::rw_implements, TokenKind::less))) {
     // Try to parse a BindingIdentifier if we did not see a ClassHeritage
     // or a '{'.
-    auto optName = parseBindingIdentifier(Param{});
+    auto optName = parseBindingIdentifier(Param{}, AllowTypeAnnotation::No);
     if (!optName) {
       errorExpected(
           TokenKind::identifier,
@@ -6645,6 +6646,7 @@ bool JSParserImpl::parseClassBodyImpl(
     ESTree::Node *&constructor,
     bool eagerly) {
   bool isStatic = false;
+  SMRange staticRange;
   SMRange startRange = tok_->getSourceRange();
 
   ESTree::NodeList decorators{};
@@ -6654,8 +6656,7 @@ bool JSParserImpl::parseClassBodyImpl(
   }
 
   bool declare = false;
-  bool readonly = false;
-  ESTree::NodeLabel accessibility = nullptr;
+  ESTree::Node *tsModifiers = nullptr;
 
 #if HERMES_PARSE_FLOW
   if (context_.getParseFlow() && check(declareIdent_)) {
@@ -6673,33 +6674,8 @@ bool JSParserImpl::parseClassBodyImpl(
 #endif
 
 #if HERMES_PARSE_TS
-  if (context_.getParseTS()) {
-    // In TS, modifiers may appear in this order: accessibility - static -
-    // readonly. And all of them can be used as identifier.
-    if (checkN(
-            TokenKind::rw_private,
-            TokenKind::rw_protected,
-            TokenKind::rw_public)) {
-      if (canFollowModifierTS(lexer_.lookahead1(llvh::None))) {
-        accessibility = tok_->getResWordIdentifier();
-        advance();
-      }
-    }
-
-    if (check(TokenKind::rw_static)) {
-      if (canFollowModifierTS(lexer_.lookahead1(llvh::None))) {
-        isStatic = true;
-        advance();
-      }
-    }
-
-    if (check(readonlyIdent_)) {
-      if (canFollowModifierTS(lexer_.lookahead1(llvh::None))) {
-        readonly = true;
-        advance();
-      }
-    }
-  }
+  if (context_.getParseTS())
+    tsModifiers = parseTSClassMemberModifiers(isStatic, declare);
 #endif
 
   switch (tok_->getKind()) {
@@ -6708,15 +6684,12 @@ bool JSParserImpl::parseClassBodyImpl(
       break;
 
     case TokenKind::rw_static:
-      if (context_.getParseTS() && (readonly || isStatic)) {
-        // Don't advance() when `readonly` or `static` is already seen,
-        // so the current one can be regarded as an identifier.
-        // `static` modifier cannot come after `readonly` in TS.
-      } else {
+      // In TypeScript, `static` is a name here.
+      if (!context_.getParseTS()) {
         // static MethodDefinition
         // static FieldDefinition
         isStatic = true;
-        advance();
+        staticRange = advance();
       }
       LLVM_FALLTHROUGH;
     default: {
@@ -6724,9 +6697,9 @@ bool JSParserImpl::parseClassBodyImpl(
       auto optElem = parseClassElement(
           isStatic,
           startRange,
+          staticRange,
           declare,
-          readonly,
-          accessibility,
+          tsModifiers,
           std::move(decorators),
           eagerly);
       if (!optElem)
@@ -6768,12 +6741,39 @@ bool JSParserImpl::parseClassBodyImpl(
 Optional<ESTree::Node *> JSParserImpl::parseClassElement(
     bool isStatic,
     SMRange startRange,
+    SMRange staticRange,
     bool declare,
-    bool readonly,
-    ESTree::NodeLabel accessibility,
+    ESTree::Node *tsModifiers,
     ESTree::NodeList &&decorators,
     bool eagerly) {
   SMLoc startLoc = tok_->getStartLoc();
+
+#if HERMES_PARSE_TS
+  if (context_.getParseTS() && check(TokenKind::l_square) &&
+      eatTSIndexSignatureStart()) {
+    auto optSignature = parseTSIndexSignature(
+        startRange.Start,
+        llvh::cast<ESTree::TSModifiersNode>(tsModifiers)->_readonly,
+        isStatic);
+    if (!optSignature)
+      return None;
+    if (!checkAndEat(TokenKind::comma) && !eatSemi(true)) {
+      errorExpected(
+          TokenKind::semi,
+          "after index signature",
+          "start of index signature",
+          startRange.Start);
+      return None;
+    }
+    (*optSignature)->setEndLoc(getPrevTokenEndLoc());
+    if (!decorators.empty()) {
+      error(
+          decorators.front().getSourceRange(),
+          "an index signature can't have a decorator");
+    }
+    return *optSignature;
+  }
+#endif
 
   bool optional = false;
   bool isPrivate = false;
@@ -6829,7 +6829,8 @@ Optional<ESTree::Node *> JSParserImpl::parseClassElement(
             TokenKind::equal,
             TokenKind::colon,
             TokenKind::semi,
-            TokenKind::star)) {
+            TokenKind::star) &&
+        !checkTSNameEnd()) {
       // This was actually a getter.
       special = SpecialKind::Get;
     } else {
@@ -6848,7 +6849,8 @@ Optional<ESTree::Node *> JSParserImpl::parseClassElement(
             TokenKind::equal,
             TokenKind::colon,
             TokenKind::semi,
-            TokenKind::star)) {
+            TokenKind::star) &&
+        !checkTSNameEnd()) {
       // If we don't see '(' then this was actually a setter.
       special = SpecialKind::Set;
     } else {
@@ -6867,7 +6869,7 @@ Optional<ESTree::Node *> JSParserImpl::parseClassElement(
             TokenKind::equal,
             TokenKind::colon,
             TokenKind::semi) &&
-        !lexer_.isNewLineBeforeCurrentToken()) {
+        !checkTSNameEnd() && !lexer_.isNewLineBeforeCurrentToken()) {
       // If we don't see '(' then this was actually an async method.
       // Async methods cannot have a newline between 'async' and the name.
       // These can be either Async or AsyncGenerator, so check for that.
@@ -6923,8 +6925,8 @@ Optional<ESTree::Node *> JSParserImpl::parseClassElement(
     // We've already parsed 'static', but it must be used as the
     // PropertyName and not as an indicator for a static function.
     prop = setLocation(
-        startRange,
-        startRange,
+        staticRange,
+        staticRange,
         new (context_) ESTree::IdentifierNode(staticIdent_, nullptr, false));
     isStatic = false;
     doParsePropertyName = false;
@@ -6975,8 +6977,39 @@ Optional<ESTree::Node *> JSParserImpl::parseClassElement(
     propName = str->_value;
   }
 
+#if HERMES_PARSE_TS
+  bool isTSAbstract = false;
+  if (tsModifiers) {
+    auto *modifiers = llvh::cast<ESTree::TSModifiersNode>(tsModifiers);
+    isTSAbstract = modifiers->_abstract;
+    if (isPrivate) {
+      if (modifiers->_accessibility) {
+        error(
+            startRange,
+            "An accessibility modifier cannot be used with a private identifier");
+      } else if (isTSAbstract || declare) {
+        error(
+            startRange,
+            "'abstract' and 'declare' cannot be used with a private identifier");
+      }
+    }
+  }
+#endif
+
   bool isConstructor =
       !isStatic && !computed && propName && propName->str() == "constructor";
+
+#if HERMES_PARSE_TS
+  // `constructor` must be followed by its parameters.
+  bool isConstructorName = !computed && !isPrivate &&
+      propName == constructorIdent_ && llvh::isa<ESTree::IdentifierNode>(prop);
+  if (special != SpecialKind::Get && special != SpecialKind::Set &&
+      !isConstructorName && check(TokenKind::question) &&
+      context_.getParseTS()) {
+    optional = true;
+    advance();
+  }
+#endif
 
   if (special == SpecialKind::None &&
       !check(TokenKind::less, TokenKind::l_paren)) {
@@ -6987,8 +7020,11 @@ Optional<ESTree::Node *> JSParserImpl::parseClassElement(
     //                 ^
     ESTree::Node *typeAnnotation = nullptr;
 #if HERMES_PARSE_TS
-    if (context_.getParseTS() && checkAndEat(TokenKind::question)) {
-      optional = true;
+    if (!optional && check(TokenKind::exclaim) && context_.getParseTS() &&
+        !lexer_.isNewLineBeforeCurrentToken()) {
+      // x!: T
+      llvh::cast<ESTree::TSModifiersNode>(tsModifiers)->_definite = true;
+      advance();
     }
 #endif
 #if HERMES_PARSE_FLOW || HERMES_PARSE_TS
@@ -7014,12 +7050,19 @@ Optional<ESTree::Node *> JSParserImpl::parseClassElement(
       if (!optValue)
         return None;
       value = *optValue;
-      if (declare) {
+      if (declare && !context_.getParseTS()) {
         error(startRange, "Invalid 'declare' with initializer");
       }
+#if HERMES_PARSE_TS
+      if (isTSAbstract) {
+        error(
+            value->getSourceRange(),
+            "an abstract property can't have an initializer");
+      }
+#endif
     }
     // ASI is allowed for separating class elements.
-    if (!eatSemi(true) && !typeAnnotation) {
+    if (!eatSemi(true) && (!typeAnnotation || context_.getParseTS())) {
       errorExpected(
           TokenKind::semi,
           "after class property",
@@ -7032,17 +7075,6 @@ Optional<ESTree::Node *> JSParserImpl::parseClassElement(
           constructorIdent_) {
         error(prop->getSourceRange(), "Private names cannot be '#constructor'");
       }
-      if (accessibility) {
-        error(
-            startRange,
-            "An accessibility modifier cannot be used with a private identifier");
-      }
-      ESTree::Node *modifiers = nullptr;
-#if HERMES_PARSE_TS
-      if (context_.getParseTS()) {
-        modifiers = new (context_) ESTree::TSModifiersNode(nullptr, readonly);
-      }
-#endif
       return setLocation(
           prop,
           getPrevTokenEndLoc(),
@@ -7055,15 +7087,8 @@ Optional<ESTree::Node *> JSParserImpl::parseClassElement(
               optional,
               variance,
               typeAnnotation,
-              modifiers));
+              tsModifiers));
     }
-    ESTree::Node *modifiers = nullptr;
-#if HERMES_PARSE_TS
-    if (context_.getParseTS()) {
-      modifiers =
-          new (context_) ESTree::TSModifiersNode(accessibility, readonly);
-    }
-#endif
     if (isStatic && !computed && propName == prototypeIdent_) {
       error(
           prop->getSourceRange(),
@@ -7082,7 +7107,7 @@ Optional<ESTree::Node *> JSParserImpl::parseClassElement(
             optional,
             variance,
             typeAnnotation,
-            modifiers));
+            tsModifiers));
   }
 
   if (declare) {
@@ -7141,52 +7166,83 @@ Optional<ESTree::Node *> JSParserImpl::parseClassElement(
   }
 #endif
 
-  if (!need(
-          TokenKind::l_brace,
-          "in method definition",
-          "start of method definition",
-          startLoc))
-    return None;
+  // The FunctionExpression or, without a body, the TSDeclareFunction.
+  ESTree::Node *func = nullptr;
+  ESTree::NodeList *params = nullptr;
+#if HERMES_PARSE_TS
+  if (!check(TokenKind::l_brace) && context_.getParseTS() &&
+      eatSemi(/* optional */ true)) {
+    auto *declareFunc = setLocation(
+        funcExprStartLoc,
+        getPrevTokenEndLoc(),
+        new (context_) ESTree::TSDeclareFunctionNode(
+            nullptr,
+            std::move(args),
+            typeParams,
+            returnType,
+            special == SpecialKind::Generator ||
+                special == SpecialKind::AsyncGenerator,
+            special == SpecialKind::Async ||
+                special == SpecialKind::AsyncGenerator));
+    func = declareFunc;
+    params = &declareFunc->_params;
+  }
+#endif
+  if (!func) {
+    if (!need(
+            TokenKind::l_brace,
+            "in method definition",
+            "start of method definition",
+            startLoc))
+      return None;
 
-  auto optBody = parseFunctionBody(
-      ParamReturn,
-      eagerly,
-      saveArgsAndBodyParamYield.get(),
-      saveArgsAndBodyParamAwait.get(),
-      JSLexer::AllowRegExp,
-      true);
-  if (!optBody)
-    return None;
+    auto optBody = parseFunctionBody(
+        ParamReturn,
+        eagerly,
+        saveArgsAndBodyParamYield.get(),
+        saveArgsAndBodyParamAwait.get(),
+        JSLexer::AllowRegExp,
+        true);
+    if (!optBody)
+      return None;
 
-  auto *funcExpr = setLocation(
-      funcExprStartLoc,
-      optBody.getValue(),
-      new (context_) ESTree::FunctionExpressionNode(
-          nullptr,
-          std::move(args),
-          optBody.getValue(),
-          typeParams,
-          returnType,
-          /* predicate */ nullptr,
-          special == SpecialKind::Generator ||
-              special == SpecialKind::AsyncGenerator,
-          special == SpecialKind::Async ||
-              special == SpecialKind::AsyncGenerator));
-  assert(isStrictMode() && "parseClassElement should only be used for classes");
-  funcExpr->isMethodDefinition = true;
+    auto *funcExpr = setLocation(
+        funcExprStartLoc,
+        optBody.getValue(),
+        new (context_) ESTree::FunctionExpressionNode(
+            nullptr,
+            std::move(args),
+            optBody.getValue(),
+            typeParams,
+            returnType,
+            /* predicate */ nullptr,
+            special == SpecialKind::Generator ||
+                special == SpecialKind::AsyncGenerator,
+            special == SpecialKind::Async ||
+                special == SpecialKind::AsyncGenerator));
+    assert(
+        isStrictMode() && "parseClassElement should only be used for classes");
+    funcExpr->isMethodDefinition = true;
+    func = funcExpr;
+    params = &funcExpr->_params;
+#if HERMES_PARSE_TS
+    if (isTSAbstract)
+      error(startRange, "an abstract method can't have a body");
+#endif
+  }
 
-  if (special == SpecialKind::Get && funcExpr->_params.size() != 0) {
+  if (special == SpecialKind::Get && params->size() != 0) {
     error(
-        {startLoc, funcExpr->getEndLoc()},
+        {startLoc, func->getEndLoc()},
         Twine("getter method must no one formal arguments, found ") +
-            Twine(funcExpr->_params.size()));
+            Twine(params->size()));
   }
 
 #if HERMES_PARSE_TS
   if (special == SpecialKind::Set && context_.getParseTS() &&
-      funcExpr->_params.size() == 1) {
+      params->size() == 1) {
     // StripTS removes `this`, and then no parameter would be left.
-    auto *param = dyn_cast<ESTree::IdentifierNode>(&funcExpr->_params.front());
+    auto *param = dyn_cast<ESTree::IdentifierNode>(&params->front());
     if (param && param->_name == thisIdent_) {
       error(
           param->getSourceRange(),
@@ -7195,18 +7251,18 @@ Optional<ESTree::Node *> JSParserImpl::parseClassElement(
   }
 #endif
 
-  if (special == SpecialKind::Set && funcExpr->_params.size() != 1) {
+  if (special == SpecialKind::Set && params->size() != 1) {
     error(
-        {startLoc, funcExpr->getEndLoc()},
+        {startLoc, func->getEndLoc()},
         Twine("setter method must have exactly one formal argument, found ") +
-            Twine(funcExpr->_params.size()));
+            Twine(params->size()));
   }
 
 #if HERMES_PARSE_FLOW || HERMES_PARSE_TS
   if ((special == SpecialKind::Get || special == SpecialKind::Set) &&
       typeParams != nullptr) {
     error(
-        {startLoc, funcExpr->getEndLoc()},
+        {startLoc, func->getEndLoc()},
         "accessor method may not have type parameters");
   }
 #endif
@@ -7214,9 +7270,7 @@ Optional<ESTree::Node *> JSParserImpl::parseClassElement(
   if (isStatic && !isPrivate && !computed && propName == prototypeIdent_) {
     // ClassElement : static MethodDefinition
     // It is a Syntax Error if PropName of MethodDefinition is "prototype".
-    error(
-        {startLoc, funcExpr->getEndLoc()},
-        "prototype method must not be static");
+    error({startLoc, func->getEndLoc()}, "prototype method must not be static");
     return None;
   }
 
@@ -7225,7 +7279,7 @@ Optional<ESTree::Node *> JSParserImpl::parseClassElement(
     // It is a Syntax Error if the StringValue of PrivateIdentifier is
     // "#constructor".
     error(
-        {startLoc, funcExpr->getEndLoc()},
+        {startLoc, func->getEndLoc()},
         "constructor method must not be private");
     return None;
   }
@@ -7237,7 +7291,7 @@ Optional<ESTree::Node *> JSParserImpl::parseClassElement(
       // and SpecialMethod of MethodDefinition is true.
       // TODO: Account for generator methods in SpecialMethod here.
       error(
-          {startLoc, funcExpr->getEndLoc()},
+          {startLoc, func->getEndLoc()},
           "constructor method must not be a getter or setter");
       return None;
     }
@@ -7257,11 +7311,28 @@ Optional<ESTree::Node *> JSParserImpl::parseClassElement(
     error(variance->getSourceRange(), "Unexpected variance sigil");
   }
 
+#if HERMES_PARSE_TS
+  if (llvh::isa<ESTree::TSDeclareFunctionNode>(func)) {
+    return setLocation(
+        startRange,
+        func,
+        new (context_) ESTree::TSDeclareMethodNode(
+            prop,
+            func,
+            kind,
+            computed,
+            isStatic,
+            optional,
+            std::move(decorators),
+            tsModifiers));
+  }
+#endif
+
   return setLocation(
       startRange,
-      optBody.getValue(),
+      func,
       new (context_) ESTree::MethodDefinitionNode(
-          prop, funcExpr, kind, computed, isStatic, std::move(decorators)));
+          prop, func, kind, computed, isStatic, std::move(decorators)));
 }
 
 bool JSParserImpl::reparseArrowParameters(
@@ -9151,7 +9222,8 @@ Optional<ESTree::Node *> JSParserImpl::parseExportDeclaration() {
           startLoc,
           *optFunDecl,
           new (context_) ESTree::ExportDefaultDeclarationNode(*optFunDecl));
-    } else if (check(TokenKind::rw_class, TokenKind::at)) {
+    } else if (
+        check(TokenKind::rw_class, TokenKind::at) || checkTSAbstractClass()) {
       auto optClassDecl = parseClassDeclaration(ParamDefault);
       if (!optClassDecl) {
         return None;

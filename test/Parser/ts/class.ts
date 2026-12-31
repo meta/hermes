@@ -140,7 +140,10 @@ class Foo {
 // CHECK-NEXT:             "tsModifiers": {
 // CHECK-NEXT:               "type": "TSModifiers",
 // CHECK-NEXT:               "accessibility": null,
-// CHECK-NEXT:               "readonly": false
+// CHECK-NEXT:               "readonly": false,
+// CHECK-NEXT:               "override": false,
+// CHECK-NEXT:               "abstract": false,
+// CHECK-NEXT:               "definite": false
 // CHECK-NEXT:             }
 // CHECK-NEXT:           },
 // CHECK-NEXT:           {
@@ -160,7 +163,10 @@ class Foo {
 // CHECK-NEXT:             "tsModifiers": {
 // CHECK-NEXT:               "type": "TSModifiers",
 // CHECK-NEXT:               "accessibility": "private",
-// CHECK-NEXT:               "readonly": false
+// CHECK-NEXT:               "readonly": false,
+// CHECK-NEXT:               "override": false,
+// CHECK-NEXT:               "abstract": false,
+// CHECK-NEXT:               "definite": false
 // CHECK-NEXT:             }
 // CHECK-NEXT:           }
 // CHECK-NEXT:         ]

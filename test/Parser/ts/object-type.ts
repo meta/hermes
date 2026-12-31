@@ -246,7 +246,8 @@ type A = {
 // CHECK-NEXT:                 "type": "TSNumberKeyword"
 // CHECK-NEXT:               }
 // CHECK-NEXT:             },
-// CHECK-NEXT:             "readonly": false
+// CHECK-NEXT:             "readonly": false,
+// CHECK-NEXT:             "static": false
 // CHECK-NEXT:           },
 
   [p10: number, p11: number]: number,
@@ -280,7 +281,8 @@ type A = {
 // CHECK-NEXT:                 "type": "TSNumberKeyword"
 // CHECK-NEXT:               }
 // CHECK-NEXT:             },
-// CHECK-NEXT:             "readonly": false
+// CHECK-NEXT:             "readonly": false,
+// CHECK-NEXT:             "static": false
 // CHECK-NEXT:           }
 
 };

@@ -595,7 +595,7 @@ bool JSParserImpl::parseTSFunctionTypeParams(
       break;
     }
 
-    auto optParam = parseTSFunctionTypeParam();
+    auto optParam = parseTSParameter(Param{});
     if (!optParam)
       return false;
     params.push_back(**optParam);
@@ -613,12 +613,79 @@ bool JSParserImpl::parseTSFunctionTypeParams(
   return true;
 }
 
+ESTree::TSModifiersNode *JSParserImpl::parseTSClassMemberModifiers(
+    bool &isStatic,
+    bool &declare) {
+  auto *modifiers = new (context_)
+      ESTree::TSModifiersNode(nullptr, false, false, false, false);
+  for (;;) {
+    bool isStaticToken = check(TokenKind::rw_static);
+    if (!isStaticToken &&
+        !checkN(
+            TokenKind::rw_public,
+            TokenKind::rw_private,
+            TokenKind::rw_protected,
+            readonlyIdent_,
+            kw_.identOverride,
+            kw_.identAbstract,
+            kw_.identDeclare))
+      return modifiers;
+    // The second `static` is a name.
+    if (isStaticToken && isStatic)
+      return modifiers;
+
+    // As in TypeScript, the next token can be on another line only for
+    // `static`.
+    OptValue<TokenKind> optNext = isStaticToken ? lexer_.lookahead1<false>(None)
+                                                : lexer_.lookahead1<true>(None);
+    if (!optNext)
+      return modifiers;
+    switch (*optNext) {
+      case TokenKind::l_brace:
+        // Only a static block can follow.
+        if (!isStaticToken)
+          return modifiers;
+        break;
+      // The name.
+      case TokenKind::identifier:
+      case TokenKind::private_identifier:
+      case TokenKind::string_literal:
+      case TokenKind::numeric_literal:
+      case TokenKind::bigint_literal:
+      case TokenKind::l_square:
+      // A generator.
+      case TokenKind::star:
+        // Also names or other modifiers.
+#define RESWORD(name) case TokenKind::rw_##name:
+#include "hermes/Parser/TokenKinds.def"
+        break;
+      default:
+        return modifiers;
+    }
+
+    if (isStaticToken)
+      isStatic = true;
+    else if (check(readonlyIdent_))
+      modifiers->_readonly = true;
+    else if (check(kw_.identOverride))
+      modifiers->_override = true;
+    else if (check(kw_.identAbstract))
+      modifiers->_abstract = true;
+    else if (check(kw_.identDeclare))
+      declare = true;
+    else
+      modifiers->_accessibility = tok_->getResWordIdentifier();
+    advance();
+  }
+}
+
 bool JSParserImpl::checkTSParameterModifier() {
   if (!checkN(
           TokenKind::rw_static,
           staticIdent_,
           TokenKind::rw_export,
           readonlyIdent_,
+          kw_.identOverride,
           TokenKind::rw_public,
           publicIdent_,
           TokenKind::rw_private,
@@ -651,13 +718,14 @@ bool JSParserImpl::checkTSParameterModifier() {
   }
 }
 
-Optional<ESTree::Node *> JSParserImpl::parseTSFunctionTypeParam() {
+Optional<ESTree::Node *> JSParserImpl::parseTSParameter(Param param) {
   SMLoc start = tok_->getStartLoc();
 
   ESTree::NodeLabel accessibilityNode = nullptr;
   bool readonlyNode = false;
   bool staticNode = false;
   bool exportNode = false;
+  bool overrideNode = false;
 
   while (checkTSParameterModifier()) {
     if (!staticNode && checkN(TokenKind::rw_static, staticIdent_)) {
@@ -666,6 +734,8 @@ Optional<ESTree::Node *> JSParserImpl::parseTSFunctionTypeParam() {
       exportNode = true;
     } else if (!readonlyNode && check(readonlyIdent_)) {
       readonlyNode = true;
+    } else if (!overrideNode && check(kw_.identOverride)) {
+      overrideNode = true;
     } else if (
         !accessibilityNode && checkN(TokenKind::rw_public, publicIdent_)) {
       accessibilityNode = publicIdent_;
@@ -684,11 +754,12 @@ Optional<ESTree::Node *> JSParserImpl::parseTSFunctionTypeParam() {
   }
 
   auto optParam =
-      parseBindingElement(Param{}, AllowTypeAnnotation::YesOrOptional);
+      parseBindingElement(param, AllowTypeAnnotation::YesOrOptional);
   if (!optParam)
     return None;
 
-  if (accessibilityNode || readonlyNode || staticNode || exportNode) {
+  if (accessibilityNode || readonlyNode || staticNode || exportNode ||
+      overrideNode) {
     return setLocation(
         start,
         getPrevTokenEndLoc(),
@@ -697,7 +768,8 @@ Optional<ESTree::Node *> JSParserImpl::parseTSFunctionTypeParam() {
             accessibilityNode,
             readonlyNode,
             staticNode,
-            exportNode));
+            exportNode,
+            overrideNode));
   }
 
   return *optParam;
@@ -1995,22 +2067,9 @@ Optional<ESTree::Node *> JSParserImpl::parseTSObjectTypeMember() {
     advance(JSLexer::GrammarContext::Type);
   }
 
-  if (kind == methodIdent_ && check(TokenKind::l_square)) {
-    JSLexer::SavePoint savePoint{&lexer_};
-    bool isIndexSignature = false;
-    {
-      CollectMessagesRAII collect{&sm_, /* discardMessages */ true};
-      advance(JSLexer::GrammarContext::Type);
-      if (check(TokenKind::identifier)) {
-        OptValue<TokenKind> optNext = lexer_.lookahead1<false>(None);
-        isIndexSignature = optNext && *optNext == TokenKind::colon;
-      }
-      collect.setDiscardMessages(!isIndexSignature);
-    }
-    if (isIndexSignature)
-      return parseTSIndexSignature(start, readonly);
-    savePoint.restore();
-  }
+  if (kind == methodIdent_ && check(TokenKind::l_square) &&
+      eatTSIndexSignatureStart())
+    return parseTSIndexSignature(start, readonly, /* isStatic */ false);
 
   bool computed = check(TokenKind::l_square);
   auto optKey = parsePropertyName(JSLexer::GrammarContext::Type);
@@ -2141,9 +2200,24 @@ void JSParserImpl::checkTSAccessorSignature(
   }
 }
 
-Optional<ESTree::Node *> JSParserImpl::parseTSIndexSignature(
-    SMLoc start,
-    bool readonly) {
+bool JSParserImpl::eatTSIndexSignatureStart() {
+  assert(check(TokenKind::l_square));
+  JSLexer::SavePoint savePoint{&lexer_};
+  CollectMessagesRAII collect{&sm_, /* discardMessages */ true};
+  advance(JSLexer::GrammarContext::Type);
+  if (check(TokenKind::identifier)) {
+    OptValue<TokenKind> optNext = lexer_.lookahead1<false>(None);
+    if (optNext && *optNext == TokenKind::colon) {
+      collect.setDiscardMessages(false);
+      return true;
+    }
+  }
+  savePoint.restore();
+  return false;
+}
+
+Optional<ESTree::Node *>
+JSParserImpl::parseTSIndexSignature(SMLoc start, bool readonly, bool isStatic) {
   ESTree::NodeList params{};
 
   while (!check(TokenKind::r_square)) {
@@ -2181,7 +2255,7 @@ Optional<ESTree::Node *> JSParserImpl::parseTSIndexSignature(
       start,
       getPrevTokenEndLoc(),
       new (context_) ESTree::TSIndexSignatureNode(
-          std::move(params), returnType, readonly));
+          std::move(params), returnType, readonly, isStatic));
 }
 
 #endif

@@ -43,8 +43,11 @@ the AST transformation pass:
 - **`implements` clauses** on classes (`class Foo implements Bar`)
 - **Type arguments** on call/new expressions (`foo<T>(x)`, `new C<T>()`), and
   without a call (`const g = foo<T>`)
-- **TS modifiers** on class properties (`readonly`, access modifiers when used
-  only as type-level annotations on properties)
+- **TS modifiers** on classes and their members (`abstract`, `override`,
+  `readonly`, access modifiers, `x?`, `x!`)
+- **Class members that are only types**: overloads, abstract members, properties
+  with `declare` and index signatures. A decorator on one of them is an error,
+  because it would have an effect at runtime.
 - **`superTypeArguments`** on classes (`class Foo extends Bar<T>`)
 
 ## Unsupported Non-Erasable Syntax

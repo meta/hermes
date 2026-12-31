@@ -1378,13 +1378,26 @@ ESTREE_NODE_6_ARGS(
     NodePtr, returnType, true,
     NodeBoolean, generator, false,
     NodeBoolean, async, false)
-ESTREE_NODE_5_ARGS(
+// A method without a body: an overload or an abstract method.
+// `value` is a `TSDeclareFunction`.
+ESTREE_NODE_8_ARGS(
+    TSDeclareMethod, TS,
+    NodePtr, key, false,
+    NodePtr, value, false,
+    NodeLabel, kind, false,
+    NodeBoolean, computed, false,
+    NodeBoolean, static, false,
+    NodeBoolean, optional, false,
+    NodeList, decorators, false,
+    NodePtr, tsModifiers, false)
+ESTREE_NODE_6_ARGS(
     TSParameterProperty, TS,
     NodePtr, parameter, false,
     NodeLabel, accessibility, true,
     NodeBoolean, readonly, false,
     NodeBoolean, static, false,
-    NodeBoolean, export, false)
+    NodeBoolean, export, false,
+    NodeBoolean, override, false)
 
 ESTREE_NODE_3_ARGS(
     TSTypeAliasDeclaration, TS,
@@ -1516,11 +1529,12 @@ ESTREE_NODE_7_ARGS(
     NodeLabel, kind, false,
     NodeBoolean, optional, false,
     NodeBoolean, computed, false)
-ESTREE_NODE_3_ARGS(
+ESTREE_NODE_4_ARGS(
     TSIndexSignature, TS,
     NodeList, parameters, false,
     NodePtr, typeAnnotation, true,
-    NodeBoolean, readonly, false)
+    NodeBoolean, readonly, false,
+    NodeBoolean, static, false)
 ESTREE_NODE_3_ARGS(
     TSCallSignatureDeclaration, TS,
     NodePtr, typeParameters, true,
@@ -1532,10 +1546,13 @@ ESTREE_NODE_3_ARGS(
     NodeList, params, false,
     NodePtr, returnType, true)
 
-ESTREE_NODE_2_ARGS(
+ESTREE_NODE_5_ARGS(
     TSModifiers, TS,
-    NodeLabel, accessibility, false,
-    NodeBoolean, readonly, false)
+    NodeLabel, accessibility, true,
+    NodeBoolean, readonly, false,
+    NodeBoolean, override, false,
+    NodeBoolean, abstract, false,
+    NodeBoolean, definite, false)
 
 ESTREE_LAST(TS)
 
