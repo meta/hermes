@@ -133,7 +133,7 @@ Optional<ESTree::Node *> JSParserImpl::parseTypeAnnotationTS(
 Optional<ESTree::Node *> JSParserImpl::parseReturnTypeAnnotationTS(
     Optional<SMLoc> wrappedStart) {
   llvh::SaveAndRestore<bool> saveInExtends(inExtendsTypeTS_, false);
-  if (!check(TokenKind::identifier))
+  if (!checkName())
     return parseTypeAnnotationTS(wrappedStart);
 
   // Check for `x is T`, which requires backtracking.
@@ -142,8 +142,8 @@ Optional<ESTree::Node *> JSParserImpl::parseReturnTypeAnnotationTS(
   ESTree::Node *name = setLocation(
       tok_,
       tok_,
-      new (context_)
-          ESTree::IdentifierNode(tok_->getIdentifier(), nullptr, false));
+      new (context_) ESTree::IdentifierNode(
+          tok_->getResWordOrIdentifier(), nullptr, false));
   {
     // Collect messages, so that an error in the next token isn't reported twice
     // when restoring the save point.
@@ -284,14 +284,15 @@ Optional<ESTree::Node *> JSParserImpl::parseTSInferType() {
   CHECK_RECURSION;
   SMLoc start = advance(JSLexer::GrammarContext::Type).Start;
 
-  if (!need(TokenKind::identifier, "after 'infer'", "start of type", start))
+  if (!checkName() &&
+      !need(TokenKind::identifier, "after 'infer'", "start of type", start))
     return None;
   SMRange nameRange = tok_->getSourceRange();
   ESTree::Node *name = setLocation(
       tok_,
       tok_,
-      new (context_)
-          ESTree::IdentifierNode(tok_->getIdentifier(), nullptr, false));
+      new (context_) ESTree::IdentifierNode(
+          tok_->getResWordOrIdentifier(), nullptr, false));
   advance(JSLexer::GrammarContext::Type);
 
   ESTree::Node *constraint = nullptr;
@@ -518,11 +519,9 @@ Optional<bool> JSParserImpl::checkTSFunctionType() {
       if (!parseBindingPattern(Param{}, AllowTypeAnnotation::No) ||
           collect.hasErrors())
         return false;
-    } else if (checkN(
-                   TokenKind::identifier,
-                   TokenKind::rw_this,
-                   TokenKind::rw_static,
-                   TokenKind::rw_yield)) {
+    } else if (
+        checkName() ||
+        checkN(TokenKind::rw_this, TokenKind::rw_static, TokenKind::rw_yield)) {
       advance(JSLexer::GrammarContext::Type);
     } else {
       return false;
@@ -717,7 +716,7 @@ bool JSParserImpl::checkTSParameterModifier() {
     case TokenKind::rw_protected:
       return true;
     default:
-      return false;
+      return isNameKind(*optNext);
   }
 }
 
@@ -841,6 +840,7 @@ bool JSParserImpl::checkTSAmbientDeclaration() {
   assert(check(kw_.identDeclare));
   JSLexer::SavePoint savePoint{&lexer_};
   CollectMessagesRAII collect{&sm_, /* discardMessages */ true};
+  llvh::SaveAndRestore<bool> saveAmbient{inTSAmbientContext_, true};
   // A regular expression would have to be scanned to its end.
   advance(JSLexer::GrammarContext::AllowDiv);
   bool result = !lexer_.isNewLineBeforeCurrentToken() &&
@@ -852,15 +852,16 @@ bool JSParserImpl::checkTSAmbientDeclaration() {
 
 Optional<ESTree::Node *> JSParserImpl::parseTSTypeAliasDeclaration(
     SMLoc start) {
-  if (!need(
+  if (!checkName() &&
+      !need(
           TokenKind::identifier, "in type alias", "start of type alias", start))
     return None;
 
   ESTree::Node *id = setLocation(
       tok_,
       tok_,
-      new (context_)
-          ESTree::IdentifierNode(tok_->getIdentifier(), nullptr, false));
+      new (context_) ESTree::IdentifierNode(
+          tok_->getResWordOrIdentifier(), nullptr, false));
   advance(JSLexer::GrammarContext::Type);
 
   ESTree::Node *typeParams = nullptr;
@@ -899,7 +900,7 @@ Optional<ESTree::Node *> JSParserImpl::parseTSHeritage(
     const char *what,
     SMLoc whatLoc) {
   // Reserved words are only allowed after a `.`.
-  if (!need(TokenKind::identifier, where, what, whatLoc))
+  if (!checkName() && !need(TokenKind::identifier, where, what, whatLoc))
     return None;
   auto optType = parseTSTypeReference();
   if (!optType)
@@ -1152,24 +1153,6 @@ Optional<ESTree::Node *> JSParserImpl::parseTSModuleDeclaration() {
       new (context_) ESTree::TSModuleDeclarationNode(id, body, kind));
 }
 
-/// \return whether \p kind is a word that is only reserved in strict mode. The
-/// parser of TypeScript accepts these as names.
-static bool isStrictModeReservedWord(TokenKind kind) {
-  switch (kind) {
-    case TokenKind::rw_static:
-    case TokenKind::rw_implements:
-    case TokenKind::rw_interface:
-    case TokenKind::rw_package:
-    case TokenKind::rw_private:
-    case TokenKind::rw_protected:
-    case TokenKind::rw_public:
-    case TokenKind::rw_yield:
-      return true;
-    default:
-      return false;
-  }
-}
-
 Optional<ESTree::Node *> JSParserImpl::parseTSImportEquals(
     SMLoc start,
     ESTree::Node *id,
@@ -1307,7 +1290,7 @@ JSParserImpl::IsTSTypeParameters JSParserImpl::checkTSTypeParameters() {
   auto result = other;
   advance(JSLexer::GrammarContext::Type);
   checkAndEat(TokenKind::rw_const, JSLexer::GrammarContext::Type);
-  if (check(TokenKind::identifier)) {
+  if (checkName()) {
     advance(JSLexer::GrammarContext::Type);
     if (check(TokenKind::comma, TokenKind::equal)) {
       result = IsTSTypeParameters::Yes;
@@ -1341,7 +1324,7 @@ Optional<ESTree::Node *> JSParserImpl::parseTSTypeParameter() {
       // It is the name if no other one follows.
       OptValue<TokenKind> optNext = lexer_.lookahead1<true>(None);
       if (!optNext ||
-          (*optNext != TokenKind::identifier && *optNext != TokenKind::rw_in &&
+          (!isNameKind(*optNext) && *optNext != TokenKind::rw_in &&
            *optNext != TokenKind::rw_const))
         break;
       isOut = true;
@@ -1351,13 +1334,14 @@ Optional<ESTree::Node *> JSParserImpl::parseTSTypeParameter() {
     advance(JSLexer::GrammarContext::Type);
   }
 
-  if (!need(TokenKind::identifier, "in type parameter", nullptr, {}))
+  if (!checkName() &&
+      !need(TokenKind::identifier, "in type parameter", nullptr, {}))
     return None;
   ESTree::IdentifierNode *name = setLocation(
       tok_,
       tok_,
-      new (context_)
-          ESTree::IdentifierNode(tok_->getIdentifier(), nullptr, false));
+      new (context_) ESTree::IdentifierNode(
+          tok_->getResWordOrIdentifier(), nullptr, false));
   advance(JSLexer::GrammarContext::Type);
 
   ESTree::Node *constraint = nullptr;
@@ -1449,8 +1433,6 @@ Optional<ESTree::Node *> JSParserImpl::parseTSPrimaryType() {
     }
     case TokenKind::l_brace:
       return checkTSMappedType() ? parseTSMappedType() : parseTSObjectType();
-    case TokenKind::rw_interface:
-      return parseTSInterfaceDeclaration();
     case TokenKind::rw_typeof:
       return parseTSTypeQuery();
     case TokenKind::rw_import:
@@ -1474,8 +1456,7 @@ Optional<ESTree::Node *> JSParserImpl::parseTSPrimaryType() {
       if (check(assertsIdent_)) {
         OptValue<TokenKind> optNext = lexer_.lookahead1<true>(None);
         if (optNext &&
-            (*optNext == TokenKind::identifier ||
-             *optNext == TokenKind::rw_this)) {
+            (isNameKind(*optNext) || *optNext == TokenKind::rw_this)) {
           // asserts x is T
           //         ^
           advance(JSLexer::GrammarContext::Type);
@@ -1483,7 +1464,7 @@ Optional<ESTree::Node *> JSParserImpl::parseTSPrimaryType() {
               ? static_cast<ESTree::Node *>(new (context_)
                                                 ESTree::TSThisTypeNode())
               : new (context_) ESTree::IdentifierNode(
-                    tok_->getIdentifier(), nullptr, false);
+                    tok_->getResWordOrIdentifier(), nullptr, false);
           setLocation(tok_, tok_, name);
           advance(JSLexer::GrammarContext::Type);
           return parseTSTypePredicate(start, name, /* asserts */ true);
@@ -2061,8 +2042,10 @@ bool JSParserImpl::checkTSMappedType() {
   } else {
     checkAndEat(readonlyIdent_, JSLexer::GrammarContext::Type);
     if (checkAndEat(TokenKind::l_square, JSLexer::GrammarContext::Type) &&
-        checkAndEat(TokenKind::identifier, JSLexer::GrammarContext::Type))
+        checkName()) {
+      advance(JSLexer::GrammarContext::Type);
       result = check(TokenKind::rw_in);
+    }
   }
 
   savePoint.restore();
@@ -2391,7 +2374,7 @@ bool JSParserImpl::eatTSIndexSignatureStart() {
   JSLexer::SavePoint savePoint{&lexer_};
   CollectMessagesRAII collect{&sm_, /* discardMessages */ true};
   advance(JSLexer::GrammarContext::Type);
-  if (check(TokenKind::identifier)) {
+  if (checkName()) {
     OptValue<TokenKind> optNext = lexer_.lookahead1<false>(None);
     if (optNext && *optNext == TokenKind::colon) {
       collect.setDiscardMessages(false);

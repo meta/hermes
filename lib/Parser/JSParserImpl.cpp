@@ -1091,7 +1091,7 @@ void JSParserImpl::checkReservedReference(SMRange range, UniqueString *id) {
   // In strict mode, `yield` and all other reserved words are scanned as such.
   if (id == yieldIdent_ && paramYield_)
     error(range, "Unexpected usage of 'yield' as an identifier reference");
-  else if (id == letIdent_ && isStrictMode())
+  else if (id == letIdent_ && isStrictMode() && !inTSAmbientContext_)
     error(range, "Unexpected usage of 'let' as an identifier reference");
 }
 
@@ -1111,7 +1111,7 @@ bool JSParserImpl::validateBindingIdentifier(
   if (id == yieldIdent_) {
     // yield is permitted as BindingIdentifier in the grammar,
     // and prohibited with static semantics.
-    if (isStrictMode() || paramYield_) {
+    if ((isStrictMode() && !inTSAmbientContext_) || paramYield_) {
       error(range, "Unexpected usage of 'yield' as an identifier");
     }
   }
@@ -1124,7 +1124,7 @@ bool JSParserImpl::validateBindingIdentifier(
     }
   }
 
-  if (isStrictMode() && id == letIdent_) {
+  if (isStrictMode() && id == letIdent_ && !inTSAmbientContext_) {
     // ES9.0 12.1.1
     // BindingIdentifier : Identifier
     // Identifier : IdentifierName (but not ReservedWord)
@@ -1139,7 +1139,7 @@ bool JSParserImpl::validateBindingIdentifier(
         "Invalid use of strict mode reserved word as binding identifier");
   }
 
-  return kind == TokenKind::identifier || kind == TokenKind::rw_yield;
+  return isNameKind(kind) || kind == TokenKind::rw_yield;
 }
 
 Optional<ESTree::IdentifierNode *> JSParserImpl::parseBindingIdentifier(
@@ -1203,12 +1203,7 @@ JSParserImpl::parseLexicalDeclaration(Param param) {
   if (!eatSemi())
     return None;
 
-  bool needsInit = true;
-#if HERMES_PARSE_TS
-  needsInit = !inTSAmbientContext_;
-#endif
-
-  if (isConst && needsInit) {
+  if (isConst && !inTSAmbientContext_) {
     for (const ESTree::Node &decl : declList) {
       const auto *varDecl = cast<ESTree::VariableDeclaratorNode>(&decl);
       if (!varDecl->_init) {
@@ -1232,7 +1227,7 @@ JSParserImpl::parseLexicalDeclaration(Param param) {
       new (context_)
           ESTree::VariableDeclarationNode(kindIdent, std::move(declList)));
 
-  if (needsInit)
+  if (!inTSAmbientContext_)
     ensureDestructuringInitialized(res);
 
   return res;
@@ -3554,6 +3549,18 @@ Optional<ESTree::Node *> JSParserImpl::parsePrimaryExpression() {
 #endif
 
     default:
+      if (checkName()) {
+        // A word that is not reserved here.
+        checkIdentifierReference(
+            tok_->getSourceRange(), tok_->getResWordIdentifier());
+        auto *res = setLocation(
+            tok_,
+            tok_,
+            new (context_) ESTree::IdentifierNode(
+                tok_->getResWordIdentifier(), nullptr, false));
+        advance(JSLexer::AllowDiv);
+        return res;
+      }
       error(tok_->getStartLoc(), "invalid expression");
       return None;
   }
@@ -3974,8 +3981,8 @@ Optional<ESTree::Node *> JSParserImpl::parsePropertyAssignment(bool eagerly) {
 
       key = optKey.getValue();
     }
-  } else if (check(TokenKind::identifier)) {
-    auto *ident = tok_->getIdentifier();
+  } else if (checkName()) {
+    auto *ident = tok_->getResWordOrIdentifier();
     key = setLocation(
         tok_,
         tok_,
@@ -6347,14 +6354,15 @@ Optional<ESTree::DecoratorNode *> JSParserImpl::parseDecorator() {
     expr = *optExpr;
   } else {
     // Must be identifier (start of DecoratorMemberExpression).
-    if (!check(TokenKind::identifier)) {
+    if (!checkName()) {
       errorExpected(
           TokenKind::identifier, "in decorator", "location of '@'", startLoc);
       return None;
     }
 
     SMLoc exprLoc = tok_->getStartLoc();
-    checkIdentifierReference(tok_->getSourceRange(), tok_->getIdentifier());
+    checkIdentifierReference(
+        tok_->getSourceRange(), tok_->getResWordOrIdentifier());
     if (paramAwait_ && check(awaitIdent_)) {
       error(
           tok_->getSourceRange(),
@@ -6363,8 +6371,8 @@ Optional<ESTree::DecoratorNode *> JSParserImpl::parseDecorator() {
     expr = setLocation(
         tok_,
         tok_,
-        new (context_)
-            ESTree::IdentifierNode(tok_->getIdentifier(), nullptr, false));
+        new (context_) ESTree::IdentifierNode(
+            tok_->getResWordOrIdentifier(), nullptr, false));
     advance(JSLexer::AllowDiv);
 
     // Nothing but the parts that TypeScript adds can follow a call.
@@ -6547,7 +6555,7 @@ Optional<ESTree::Node *> JSParserImpl::parseClassDeclaration(
   ESTree::Node *name = nullptr;
   ESTree::Node *typeParams = nullptr;
 
-  if (check(TokenKind::identifier)) {
+  if (checkClassName()) {
     auto optName = parseBindingIdentifier(Param{}, AllowTypeAnnotation::No);
     if (!optName) {
       errorExpected(
@@ -6627,7 +6635,8 @@ Optional<ESTree::ClassExpressionNode *> JSParserImpl::parseClassExpression() {
 
   if (!check(TokenKind::rw_extends, TokenKind::l_brace) &&
       !(context_.getParseTypes() &&
-        check(TokenKind::rw_implements, TokenKind::less))) {
+        (check(TokenKind::less) ||
+         (check(TokenKind::rw_implements) && !checkClassName())))) {
     // Try to parse a BindingIdentifier if we did not see a ClassHeritage
     // or a '{'.
     auto optName = parseBindingIdentifier(Param{}, AllowTypeAnnotation::No);
@@ -6850,6 +6859,9 @@ bool JSParserImpl::parseClassBodyImpl(
 #if HERMES_PARSE_TS
   if (context_.getParseTS())
     tsModifiers = parseTSClassMemberModifiers(isStatic, declare);
+  llvh::SaveAndRestore<bool> saveAmbient{
+      inTSAmbientContext_,
+      inTSAmbientContext_ || (declare && context_.getParseTS())};
 #endif
 
   switch (tok_->getKind()) {
@@ -7085,6 +7097,17 @@ Optional<ESTree::Node *> JSParserImpl::parseClassElement(
           decorators.front().getSourceRange(),
           "a static block can't have a decorator");
     }
+    // Unlike other members with `declare`, its code would run.
+    bool hasModifier = declare;
+#if HERMES_PARSE_TS
+    if (context_.getParseTS()) {
+      auto *modifiers = llvh::cast<ESTree::TSModifiersNode>(tsModifiers);
+      hasModifier |= modifiers->_accessibility || modifiers->_readonly ||
+          modifiers->_override || modifiers->_abstract;
+    }
+#endif
+    if (hasModifier)
+      error(startRange, "a static block can't have modifiers");
     SMLoc braceLoc = tok_->getStartLoc();
     ESTree::NodeList body;
 
@@ -9113,7 +9136,7 @@ Optional<UniqueString *> JSParserImpl::parseImportClause(
     isTypeName = true;
 #endif
 
-  if (isTypeName || check(TokenKind::identifier)) {
+  if (isTypeName || checkName()) {
     if (isTypeName) {
       kind = valueIdent_;
       auto *defaultBinding = setLocation(
@@ -9745,17 +9768,18 @@ Optional<ESTree::Node *> JSParserImpl::parseExportSpecifier(
   // Add potentially error-raising identifier ranges to the invalids list here,
   // and the owner of the invalids list will report the ranges as errors if
   // necessary.
-  if (optNames->nameKind != TokenKind::identifier ||
-      llvh::is_contained(
-          {implementsIdent_,
-           interfaceIdent_,
-           letIdent_,
-           packageIdent_,
-           privateIdent_,
-           protectedIdent_,
-           publicIdent_,
-           staticIdent_},
-          local->_name)) {
+  if (!isNameKind(optNames->nameKind) ||
+      (!inTSAmbientContext_ &&
+       llvh::is_contained(
+           {implementsIdent_,
+            interfaceIdent_,
+            letIdent_,
+            packageIdent_,
+            privateIdent_,
+            protectedIdent_,
+            publicIdent_,
+            staticIdent_},
+           local->_name))) {
     invalids.push_back(local->getSourceRange());
   }
 

@@ -318,6 +318,7 @@ class SemanticResolver
   void visit(ESTree::TSTypeParameterDeclarationNode *node);
   void visit(ESTree::TSTypeParameterInstantiationNode *node);
   void visit(ESTree::TSAsExpressionNode *node);
+  void visit(ESTree::TSAmbientDeclarationNode *node);
 #endif
 
   friend class ClassContext;

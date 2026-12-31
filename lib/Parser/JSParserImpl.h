@@ -216,6 +216,15 @@ class JSParserImpl {
   /// This is used when checking if `await` is a valid Identifier name.
   bool paramAwait_{false};
 
+#if HERMES_PARSE_TS
+  /// Whether this is part of a TypeScript declaration or class member with
+  /// `declare`. There, for example, a constant needs no initializer, and the
+  /// words that are only reserved in strict mode can be names.
+  bool inTSAmbientContext_{false};
+#else
+  static constexpr bool inTSAmbientContext_ = false;
+#endif
+
   /// Appended when the parser has seen an directive being visited in the
   /// current function scope (It's intended to be used with
   /// `SaveStrictModeAndSeenDirectives`).
@@ -540,6 +549,45 @@ class JSParserImpl {
     return tok_->getKind() == TokenKind::identifier &&
         tok_->getIdentifier() == ident;
   }
+  /// \return whether \p kind is a word that is only reserved in strict mode.
+  /// `let` is one too, but is scanned as an identifier.
+  static bool isStrictModeReservedWord(TokenKind kind) {
+    switch (kind) {
+      case TokenKind::rw_static:
+      case TokenKind::rw_implements:
+      case TokenKind::rw_interface:
+      case TokenKind::rw_package:
+      case TokenKind::rw_private:
+      case TokenKind::rw_protected:
+      case TokenKind::rw_public:
+      case TokenKind::rw_yield:
+        return true;
+      default:
+        return false;
+    }
+  }
+  /// \return whether a token of the kind \p kind can be a name here. That is an
+  /// identifier or, in a `declare`, a word that is only reserved in strict
+  /// mode.
+  bool isNameKind(TokenKind kind) const {
+    return kind == TokenKind::identifier ||
+        (inTSAmbientContext_ && isStrictModeReservedWord(kind));
+  }
+  /// \return whether the current token can be a name here, see isNameKind().
+  bool checkName() const {
+    return isNameKind(tok_->getKind());
+  }
+  /// \return whether the current token, which follows `class`, is the name of
+  /// the class.
+  bool checkClassName() {
+    if (!checkName() || !check(TokenKind::rw_implements))
+      return checkName();
+    // In a `declare`, this can be the name or start the interfaces of a class
+    // without a name.
+    OptValue<TokenKind> optNext = lexer_.lookahead1<false>(llvh::None);
+    return optNext &&
+        (*optNext == TokenKind::l_brace || *optNext == TokenKind::less);
+  }
   /// \param range is the source range of the \p ident, must be valid.
   /// \return true if the \p ident is unescaped.
   static bool isUnescaped(UniqueString *ident, SMRange range) {
@@ -649,7 +697,7 @@ class JSParserImpl {
               typeIdent_, interfaceIdent_, namespaceIdent_, kw_.identModule)) {
         auto optNext = lexer_.lookahead1(llvh::None);
         return optNext.hasValue() &&
-            (*optNext == TokenKind::identifier ||
+            (isNameKind(*optNext) ||
              (*optNext == TokenKind::string_literal && check(kw_.identModule)));
       }
       if (check(kw_.identGlobal)) {
@@ -2258,9 +2306,6 @@ class JSParserImpl {
   Optional<ESTree::Node *> parseTSDeclaration();
   /// \return whether the current `declare` starts a declaration.
   bool checkTSAmbientDeclaration();
-  /// Whether this is part of a declaration with `declare`, where for example a
-  /// constant needs no initializer.
-  bool inTSAmbientContext_{false};
   /// \return whether the current `const` starts an enum.
   bool checkTSConstEnum() {
     assert(check(TokenKind::rw_const));

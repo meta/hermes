@@ -1083,6 +1083,13 @@ void SemanticResolver::visit(ClassPrivatePropertyNode *node) {
 }
 
 void SemanticResolver::visit(ESTree::ClassPropertyNode *node) {
+#if HERMES_PARSE_TS
+  if (compile_ && node->_declare && node->_tsModifiers) {
+    // The parser checks less in it, so it must be erased before compilation.
+    sm_.error(node->getSourceRange(), "'declare' is not supported");
+    return;
+  }
+#endif
   if (compile_ && !node->_decorators.empty()) {
     sm_.error(node->getSourceRange(), "decorators are not supported");
   }
@@ -1799,6 +1806,15 @@ void SemanticResolver::visit(ESTree::TSTypeParameterInstantiationNode *node) {
 
 void SemanticResolver::visit(ESTree::TSAsExpressionNode *node) {
   // Do nothing.
+}
+
+void SemanticResolver::visit(ESTree::TSAmbientDeclarationNode *node) {
+  if (compile_) {
+    // The parser checks less in it, so it must be erased before compilation.
+    sm_.error(node->getSourceRange(), "'declare' is not supported");
+    return;
+  }
+  visitESTreeChildren(*this, node);
 }
 
 #endif

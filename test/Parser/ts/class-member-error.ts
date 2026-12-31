@@ -13,6 +13,9 @@
 // RUN: (! printf 'class A { accessor [k: string]: T }' | %hermesc -parse-ts -dump-ast - 2>&1) | %FileCheck %s --check-prefix=ACCESSOR
 // RUN: (! printf 'class A { constructor?() {} }' | %hermesc -parse-ts -dump-ast - 2>&1) | %FileCheck %s --check-prefix=CONSTRUCTOR
 // RUN: (! printf 'class A { m() n() {} }' | %hermesc -parse-ts -dump-ast - 2>&1) | %FileCheck %s --check-prefix=BODY
+// RUN: (! printf 'class A { declare static { let {x}; } }' | %hermesc -parse-ts -dump-ast - 2>&1) | %FileCheck %s --check-prefix=BLOCK
+// RUN: (! printf 'class A { private static {} }' | %hermesc -parse-ts -dump-ast - 2>&1) | %FileCheck %s --check-prefix=BLOCK
+// RUN: (! printf 'class A { declare static {} }' | %hermesc -parse-flow -dump-ast - 2>&1) | %FileCheck %s --check-prefix=BLOCK
 // RUN: (! printf 'class A: T {}' | %hermesc -parse-ts -dump-ast - 2>&1) | %FileCheck %s --check-prefix=NAME
 // RUN: (! printf 'x = abstract class {}' | %hermesc -parse-ts -dump-ast - 2>&1) | %FileCheck %s --check-prefix=EXPRESSION
 // RUN: (! printf 'class A { @d [k: string]: T }' | %hermesc -parse-ts -dump-ast - 2>&1) | %FileCheck %s --check-prefix=DECORATOR
@@ -35,6 +38,7 @@ class A {
 // ACCESSOR: :1:11: error: 'accessor' is only allowed for a property
 // CONSTRUCTOR: :1:22: error: ';' expected after class property
 // BODY: :1:15: error: '{' expected in method definition
+// BLOCK: :1:11: error: a static block can't have modifiers
 // NAME: :1:8: error: '{' expected in class definition
 // EXPRESSION: :1:14: error: unexpected token after assignment expression
 // DECORATOR: :1:11: error: an index signature can't have a decorator
