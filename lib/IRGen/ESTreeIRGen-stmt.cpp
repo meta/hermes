@@ -957,6 +957,74 @@ void ESTreeIRGen::genForInStatement(ESTree::ForInStatementNode *ForInStmt) {
   Builder.setInsertionBlock(exitBlock);
 }
 
+namespace {
+
+/// Finds the variables that the expressions in the pattern of a declaration can
+/// read before the pattern assigns them.
+class EarlyReads : public ESTree::RecursionDepthTracker<EarlyReads> {
+  sema::SemContext &semCtx_;
+  /// Variables that the pattern has assigned at the current point.
+  llvh::SmallPtrSet<sema::Decl *, 4> assigned_{};
+  /// Variables that were read before that. It can contain others too, which the
+  /// pattern doesn't declare.
+  llvh::SmallPtrSet<sema::Decl *, 4> early_{};
+  /// The expressions are nested too deeply, so assume that they read
+  /// everything.
+  bool readsAll_ = false;
+
+ public:
+  EarlyReads(sema::SemContext &semCtx, ESTree::Node *pattern)
+      : semCtx_(semCtx) {
+    visitPattern(pattern);
+  }
+
+  /// \return whether \p decl, which the pattern declares, can be read early.
+  bool contains(sema::Decl *decl) const {
+    return readsAll_ || early_.count(decl);
+  }
+
+  void visit(ESTree::IdentifierNode *id) {
+    sema::Decl *decl = semCtx_.getExpressionDecl(id);
+    if (decl && !assigned_.count(decl))
+      early_.insert(decl);
+  }
+  void visit(ESTree::Node *node) {
+    ESTree::visitESTreeChildren(*this, node);
+  }
+  void recursionDepthExceeded(ESTree::Node *) {
+    readsAll_ = true;
+  }
+
+ private:
+  /// Visit the parts of \p node in the order in which they are evaluated.
+  void visitPattern(ESTree::Node *node) {
+    if (auto *id = llvh::dyn_cast<ESTree::IdentifierNode>(node)) {
+      assigned_.insert(semCtx_.getExpressionDecl(id));
+    } else if (auto *AP = llvh::dyn_cast<ESTree::AssignmentPatternNode>(node)) {
+      ESTree::visitESTreeNodeNoReplace(*this, AP->_right);
+      visitPattern(AP->_left);
+    } else if (auto *rest = llvh::dyn_cast<ESTree::RestElementNode>(node)) {
+      visitPattern(rest->_argument);
+    } else if (auto *array = llvh::dyn_cast<ESTree::ArrayPatternNode>(node)) {
+      for (ESTree::Node &element : array->_elements)
+        visitPattern(&element);
+    } else if (auto *object = llvh::dyn_cast<ESTree::ObjectPatternNode>(node)) {
+      for (ESTree::Node &property : object->_properties)
+        visitPattern(&property);
+    } else if (auto *prop = llvh::dyn_cast<ESTree::PropertyNode>(node)) {
+      if (prop->_computed)
+        ESTree::visitESTreeNodeNoReplace(*this, prop->_key);
+      visitPattern(prop->_value);
+    } else {
+      assert(
+          llvh::isa<ESTree::EmptyNode>(node) &&
+          "unexpected node in the pattern of a declaration");
+    }
+  }
+};
+
+} // namespace
+
 void ESTreeIRGen::initIterationVariables(
     ESTree::Node *left,
     sema::LexicalScope *scope,
@@ -967,18 +1035,25 @@ void ESTreeIRGen::initIterationVariables(
     return;
   // Only the expressions in a pattern run before the assignment.
   auto *VD = llvh::dyn_cast<ESTree::VariableDeclarationNode>(left);
-  if (!VD || !scope ||
-      llvh::isa<ESTree::IdentifierNode>(
-          llvh::cast<ESTree::VariableDeclaratorNode>(VD->_declarations.front())
-              ._id))
+  if (!VD || !scope || scope->decls.empty())
     return;
+  ESTree::Node *pattern =
+      llvh::cast<ESTree::VariableDeclaratorNode>(VD->_declarations.front())._id;
+  if (llvh::isa<ESTree::IdentifierNode>(pattern))
+    return;
+  // The debugger can read all variables while the pattern is evaluated.
+  bool needsAll = isNewScope ||
+      Mod->getContext().getDebugInfoSetting() == DebugInfoSetting::ALL;
+  llvh::Optional<EarlyReads> earlyReads{};
+  if (!needsAll)
+    earlyReads.emplace(semCtx_, pattern);
   for (sema::Decl *decl : scope->decls) {
     auto *var = llvh::cast<Variable>(getDeclData(decl));
-    // Untyped code only needs this if the scope is new. Otherwise no closure
-    // can read the variable early. With TDZ, emitLoad() knows that all other
-    // early reads fail. Without it, they find the value of the previous
-    // iteration, as they do without block scoping.
-    if (flowContext_.findDeclType(decl) || isNewScope)
+    // If the scope isn't new, no closure can read the variable early. With TDZ,
+    // emitLoad() knows that all other early reads fail. Without it, they must
+    // not find the value of the previous iteration.
+    if (needsAll || flowContext_.findDeclType(decl) ||
+        (!var->getObeysTDZ() && earlyReads->contains(decl)))
       Builder.createStoreFrameInst(
           curFunction()->curScope(),
           getVariableStorage(decl, var->getObeysTDZ()).initValue,
