@@ -110,17 +110,17 @@ class BasicBlockRangeVisitor : public hermes::hbc::BytecodeVisitor {
       const uint8_t *operandBuf,
       int operandIndex) {
     switch (operandType) {
-#define DEFINE_OPERAND_TYPE(name, ctype)                         \
-  case OperandType::name: {                                      \
-    if (operandType == OperandType::Addr8 ||                     \
-        operandType == OperandType::Addr32) {                    \
-      ctype operandVal;                                          \
-      decodeOperand(operandBuf, &operandVal);                    \
-      /* operandVal is relative to current ip.*/                 \
-      basicBlockStartAddresses_.insert(ip + (size_t)operandVal); \
-      isBranchInst_ = true;                                      \
-    }                                                            \
-    break;                                                       \
+#define DEFINE_OPERAND_TYPE(name, ctype)                            \
+  case OperandType::name: {                                         \
+    if (operandType == OperandType::Addr8 ||                        \
+        operandType == OperandType::Addr32) {                       \
+      ctype operandVal;                                             \
+      decodeOperand(operandBuf, &operandVal);                       \
+      /* operandVal is relative to current ip.*/                    \
+      basicBlockStartAddresses_.insert(ip + (ptrdiff_t)operandVal); \
+      isBranchInst_ = true;                                         \
+    }                                                               \
+    break;                                                          \
   }
 #include "hermes/BCGen/HBC/BytecodeList.def"
     }
