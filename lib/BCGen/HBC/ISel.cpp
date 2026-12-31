@@ -366,13 +366,20 @@ void HBCISel::resolveRelocations() {
         case Relocation::LongJumpType: {
           int targetLoc = basicBlockMap_[cast<BasicBlock>(pointer)].first;
           int jumpOffset = targetLoc - loc;
-          if (-128 <= jumpOffset && jumpOffset < 128 &&
+          // The offset takes 3 bytes less in the short variant, which also
+          // brings the target of a forward jump closer. The position of that
+          // target is from the previous pass. It can only get closer, so a jump
+          // that fits now also fits in the end.
+          constexpr int kShrinkSize = 3;
+          int shortOffset =
+              jumpOffset > 0 ? jumpOffset - kShrinkSize : jumpOffset;
+          if (llvh::isInt<8>(shortOffset) &&
               BCFGen_->hasShortJumpVariant(loc)) {
             // The jump offset can fit into one byte, and there's a shorter
             // variant of the jump.
-            totalShift += 3;
+            totalShift += kShrinkSize;
             BCFGen_->shrinkJump(loc + 1);
-            BCFGen_->updateJumpTarget(loc + 1, jumpOffset, 1);
+            BCFGen_->updateJumpTarget(loc + 1, shortOffset, 1);
             relocation.type = Relocation::JumpType;
             changed = true;
           } else {
