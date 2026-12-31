@@ -305,11 +305,10 @@ class Context {
   /// Whether to enable support for async generators
   bool enableAsyncGenerators_{false};
 
-  /// Whether to enable support for ES6 block scoping in untyped code. Typed
-  /// code always has it.
-  /// TODO: This is intended to provide a temporary way to configure block
-  ///       scoping until we have debugger support for it.
-  bool enableES6BlockScoping_{false};
+  /// Whether each iteration of a loop has its own variables, as in ES6. Without
+  /// it, untyped code has one variable for all of them. Typed code always has
+  /// block scoping.
+  bool enableES6BlockScoping_{true};
 
   /// If non-null, the resolution table which resolves static require().
   const std::unique_ptr<ResolutionTable> resolutionTable_;

@@ -10,7 +10,7 @@
 // RUN: %hermes -O0 -g %s | %FileCheck --match-full-lines %s
 // RUN: %hermes -Od %s | %FileCheck --match-full-lines %s
 // RUN: %hermes -lazy %s | %FileCheck --match-full-lines %s
-// RUN: %hermes -O -Xes6-block-scoping %s | %FileCheck --match-full-lines %s
+// RUN: %hermes -O -Xes6-block-scoping=false %s | %FileCheck --match-full-lines %s
 // RUN: %shermes -exec %s | %FileCheck --match-full-lines %s
 
 // A finally block and the condition of a loop are compiled more than once, but

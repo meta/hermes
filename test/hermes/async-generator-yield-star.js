@@ -7,8 +7,8 @@
 
 // RUN: %hermes -Xasync-generators %s | %FileCheck --match-full-lines %s
 // RUN: %hermes -Xasync-generators -O0 %s | %FileCheck --match-full-lines %s
-// RUN: %hermes -Xasync-generators -Xes6-block-scoping %s | %FileCheck --match-full-lines %s
-// RUN: %hermes -Xasync-generators -Xes6-block-scoping -O0 %s | %FileCheck --match-full-lines %s
+// RUN: %hermes -Xasync-generators -Xes6-block-scoping=false %s | %FileCheck --match-full-lines %s
+// RUN: %hermes -Xasync-generators -Xes6-block-scoping=false -O0 %s | %FileCheck --match-full-lines %s
 // RUN: %hermes -Xasync-generators -lazy %s | %FileCheck --match-full-lines %s
 
 // Test for `yield*` inside `async function*`.

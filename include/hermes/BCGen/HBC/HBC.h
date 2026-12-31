@@ -69,8 +69,8 @@ struct CompileFlags {
   bool includeLibHermes{true};
   /// Enable generators.
   bool enableGenerator{true};
-  /// Enable ES6 block scoping support
-  bool enableES6BlockScoping{false};
+  /// Whether each iteration of a loop has its own variables, as in ES6.
+  bool enableES6BlockScoping{true};
   /// Enable Temporal Dead Zone (TDZ) checking for let/const.
   bool enableTDZ{false};
   /// Enable async generators support

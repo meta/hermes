@@ -10,8 +10,8 @@
 // RUN: %hermes -Od %s | %FileCheck --match-full-lines %s
 // RUN: %hermes -lazy %s | %FileCheck --match-full-lines %s
 // RUN: %hermes -Od -lazy %s | %FileCheck --match-full-lines %s
-// RUN: %hermes -O -Xes6-block-scoping %s | %FileCheck --match-full-lines %s
-// RUN: %hermes -Od -Xes6-block-scoping %s | %FileCheck --match-full-lines %s
+// RUN: %hermes -O -Xes6-block-scoping=false %s | %FileCheck --match-full-lines %s
+// RUN: %hermes -Od -Xes6-block-scoping=false %s | %FileCheck --match-full-lines %s
 // RUN: %hermes -O0 -Xenable-tdz %s | %FileCheck --match-full-lines %s
 // RUN: %hermes -Od -Xenable-tdz %s | %FileCheck --match-full-lines %s
 // RUN: %hermes -O -fstatic-builtins %s | %FileCheck --match-full-lines %s

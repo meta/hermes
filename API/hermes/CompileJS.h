@@ -82,8 +82,8 @@ struct CompileJSOptions {
   bool emitAsyncBreakCheck{false};
   /// If true, debugging information will be generated in the bytecode.
   bool debug{false};
-  /// Enable ES6 block scoping support.
-  bool enableES6BlockScoping{false};
+  /// Whether each iteration of a loop has its own variables, as in ES6.
+  bool enableES6BlockScoping{true};
   /// Enable async generators support.
   bool enableAsyncGenerators{false};
 };

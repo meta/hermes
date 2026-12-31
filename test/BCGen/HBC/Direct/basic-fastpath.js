@@ -7,7 +7,7 @@
 
 // RUN: %hermes -Od -Xes6-block-scoping -Xenable-tdz -test262 -dump-bytecode %s | %FileCheck --check-prefix=CHKBC %s
 // RUN: %hermes -Od -eager -g1 -Xes6-block-scoping -Xenable-tdz -test262 %s | %FileCheck --check-prefix=CHKOUT %s
-// RUN: %hermes -Od -eager -g1 -test262 %s | %FileCheck --check-prefix=CHKES5 %s
+// RUN: %hermes -Od -eager -g1 -Xes6-block-scoping=false -test262 %s | %FileCheck --check-prefix=CHKES5 %s
 
 // 1. Global var declaration.
 var g;
@@ -505,8 +505,8 @@ print("computedKeyCoerce:", testComputedKeyCoerceOnce());
 // CHKES5: computedKeyCoerce: 2:1:11:object|2:2:1:2:object|rhs,key:99:object|2:3:8:function|3:15:23:101:202:true:true
 
 // 18. ES5 named FunctionExpression self-reference identity inside loops must
-//     allocate a fresh per-iteration Environment even without
-//     -Xes6-block-scoping (C6).
+//     allocate a fresh per-iteration Environment even with
+//     -Xes6-block-scoping=false (C6).
 function testES5NamedFELoops() {
   var outWhile = [];
   var nw = 0;

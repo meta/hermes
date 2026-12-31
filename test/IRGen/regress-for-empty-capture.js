@@ -13,41 +13,61 @@ for (const [] = []; ; class C {}) {
 
 // Auto-generated content below. Please do not modify manually.
 
-// CHECK:scope %VS0 [C: any, ?C.prototype: object, ?C: object]
+// CHECK:scope %VS0 []
+
+// CHECK:scope %VS1 [C: any, ?C.prototype: object, ?C: object]
 
 // CHECK:function global(): any
 // CHECK-NEXT:%BB0:
 // CHECK-NEXT:  %0 = CreateScopeInst (:environment) %VS0: any, empty: any
 // CHECK-NEXT:  %1 = AllocStackInst (:any) $?anon_0_ret: any
 // CHECK-NEXT:       StoreStackInst undefined: undefined, %1: any
-// CHECK-NEXT:  %3 = AllocArrayInst (:object) 0: uint31
-// CHECK-NEXT:  %4 = AllocStackInst (:any) $?anon_1_iter: any
-// CHECK-NEXT:  %5 = AllocStackInst (:any) $?anon_2_sourceOrNext: any
-// CHECK-NEXT:       StoreStackInst %3: object, %5: any
-// CHECK-NEXT:  %7 = IteratorBeginInst (:any) %5: any
-// CHECK-NEXT:       StoreStackInst %7: any, %4: any
-// CHECK-NEXT:  %9 = AllocStackInst (:any) $?anon_3_iterValue: any
-// CHECK-NEXT:  %10 = LoadStackInst (:any) %4: any
+// CHECK-NEXT:  %3 = CreateScopeInst (:environment) %VS1: any, %0: environment
+// CHECK-NEXT:  %4 = AllocArrayInst (:object) 0: uint31
+// CHECK-NEXT:  %5 = AllocStackInst (:any) $?anon_1_iter: any
+// CHECK-NEXT:  %6 = AllocStackInst (:any) $?anon_2_sourceOrNext: any
+// CHECK-NEXT:       StoreStackInst %4: object, %6: any
+// CHECK-NEXT:  %8 = IteratorBeginInst (:any) %6: any
+// CHECK-NEXT:       StoreStackInst %8: any, %5: any
+// CHECK-NEXT:  %10 = AllocStackInst (:any) $?anon_3_iterValue: any
 // CHECK-NEXT:  %11 = LoadStackInst (:any) %5: any
-// CHECK-NEXT:  %12 = IteratorCloseInst (:any) %10: any, %11: any, false: boolean
+// CHECK-NEXT:  %12 = LoadStackInst (:any) %6: any
+// CHECK-NEXT:  %13 = IteratorCloseInst (:any) %11: any, %12: any, false: boolean
+// CHECK-NEXT:  %14 = AllocStackInst (:boolean) $?anon_5_first: any
+// CHECK-NEXT:        StoreStackInst true: boolean, %14: boolean
 // CHECK-NEXT:        BranchInst %BB1
 // CHECK-NEXT:%BB1:
-// CHECK-NEXT:        BranchInst %BB2
+// CHECK-NEXT:  %17 = CreateScopeInst (:environment) %VS1: any, %0: environment
+// CHECK-NEXT:  %18 = LoadStackInst (:boolean) %14: boolean
+// CHECK-NEXT:        CondBranchInst %18: boolean, %BB2, %BB3
 // CHECK-NEXT:%BB2:
-// CHECK-NEXT:  %15 = LoadStackInst (:any) %1: any
-// CHECK-NEXT:        ReturnInst %15: any
+// CHECK-NEXT:        BranchInst %BB4
+// CHECK-NEXT:%BB3:
+// CHECK-NEXT:        StoreFrameInst %17: environment, undefined: undefined, [%VS1.C]: any
+// CHECK-NEXT:  %22 = AllocStackInst (:object) $?anon_6_clsPrototype: any
+// CHECK-NEXT:  %23 = CreateClassInst (:untypedFunction) %17: environment, %VS1: any, %C(): functionCode(untyped), empty: any, %22: object
+// CHECK-NEXT:  %24 = LoadStackInst (:object) %22: object
+// CHECK-NEXT:        StoreFrameInst %17: environment, %23: untypedFunction, [%VS1.C]: any
+// CHECK-NEXT:        StoreFrameInst %17: environment, %23: untypedFunction, [%VS1.?C]: object
+// CHECK-NEXT:        StoreFrameInst %17: environment, %24: object, [%VS1.?C.prototype]: object
+// CHECK-NEXT:        BranchInst %BB2
+// CHECK-NEXT:%BB4:
+// CHECK-NEXT:        BranchInst %BB5
+// CHECK-NEXT:%BB5:
+// CHECK-NEXT:  %30 = LoadStackInst (:any) %1: any
+// CHECK-NEXT:        ReturnInst %30: any
 // CHECK-NEXT:function_end
 
-// CHECK:scope %VS1 [this: object]
+// CHECK:scope %VS2 [this: object]
 
 // CHECK:base constructor C(): object
 // CHECK-NEXT:%BB0:
-// CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
-// CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS1: any, %0: environment
+// CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS1: any, %parentScope: environment
+// CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS2: any, %0: environment
 // CHECK-NEXT:  %2 = GetNewTargetInst (:object) %new.target: object
 // CHECK-NEXT:  %3 = LoadPropertyInst (:any) %2: object, "prototype": string
 // CHECK-NEXT:  %4 = AllocObjectLiteralInst (:object) %3: any
-// CHECK-NEXT:       StoreFrameInst %1: environment, %4: object, [%VS1.this]: object
-// CHECK-NEXT:  %6 = LoadFrameInst (:object) %1: environment, [%VS1.this]: object
+// CHECK-NEXT:       StoreFrameInst %1: environment, %4: object, [%VS2.this]: object
+// CHECK-NEXT:  %6 = LoadFrameInst (:object) %1: environment, [%VS2.this]: object
 // CHECK-NEXT:       ReturnInst %6: object
 // CHECK-NEXT:function_end

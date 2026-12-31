@@ -445,7 +445,7 @@ The typed language is a subset of JavaScript. Most common ES2015+ constructs wor
 
 ### Block Scoping
 
-Typed mode always has ES6 block scoping, which untyped code only has with `-Xes6-block-scoping`. Disabling it with `-Xes6-block-scoping=false` is an error. Each iteration of a loop has its own `let`, `const` and `class` variables, so closures from different iterations do not share them:
+Typed mode always has ES6 block scoping. Untyped code can disable it with `-Xes6-block-scoping=false`, but in typed mode that is an error. Each iteration of a loop has its own `let`, `const` and `class` variables, so closures from different iterations do not share them:
 ```
 const fns: Array<() => number> = [];
 for (let i: number = 0; i < 3; i++) fns.push((): number => i);

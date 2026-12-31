@@ -42,7 +42,7 @@ napi_status hermes_compile_to_bytecode(
   compileFlags.format = EmitBundle;
   compileFlags.includeLibHermes = false;
   compileFlags.enableGenerator = true;
-  compileFlags.enableES6BlockScoping = true;
+  compileFlags.enableES6BlockScoping = runtime.hasES6BlockScoping();
   compileFlags.enableAsyncGenerators = true;
   if (NAPI_HAS_FLAG_FIELD(flags, strict)) {
     compileFlags.strict = flags->strict;

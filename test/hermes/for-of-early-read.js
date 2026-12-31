@@ -5,10 +5,10 @@
  * LICENSE file in the root directory of this source tree.
  */
 
-// RUN: %hermes -Xes6-block-scoping -O0 %s | %FileCheck --match-full-lines %s
-// RUN: %hermes -Xes6-block-scoping -O %s | %FileCheck --match-full-lines %s
-// RUN: %hermes -Xes6-block-scoping -Od %s | %FileCheck --match-full-lines %s
-// RUN: %shermes -Xes6-block-scoping -O -exec %s | %FileCheck --match-full-lines %s
+// RUN: %hermes -O0 %s | %FileCheck --match-full-lines %s
+// RUN: %hermes -O %s | %FileCheck --match-full-lines %s
+// RUN: %hermes -Od %s | %FileCheck --match-full-lines %s
+// RUN: %shermes -O -exec %s | %FileCheck --match-full-lines %s
 
 // Without -Xenable-tdz, a default value that reads a variable before it is
 // assigned gets undefined, not the value of the previous iteration.

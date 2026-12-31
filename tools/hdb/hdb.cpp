@@ -149,7 +149,7 @@ struct Options {
   hermes::vm::CompilationMode compilationMode{
       hermes::vm::ForceEagerCompilation};
   double breakAfterDelay{-1.}; // -1 disables breakAfterDelay
-  bool enableBlockScoping{false};
+  bool enableBlockScoping{true};
   bool directBCGen{false};
   bool directEval{true};
 };
@@ -193,6 +193,8 @@ Options getCommandLineOptions(int argc, char **argv) {
       result.breakAfterDelay = breakAfterDelay;
     } else if (strcmp(arg, "--Xes6-block-scoping") == 0) {
       result.enableBlockScoping = true;
+    } else if (strcmp(arg, "--Xes6-block-scoping=false") == 0) {
+      result.enableBlockScoping = false;
     } else if (strcmp(arg, "-Od") == 0 || strcmp(arg, "--Od") == 0) {
 #ifdef HERMES_ENABLE_DIRECT_BCGEN
       result.directBCGen = true;

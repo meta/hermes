@@ -695,7 +695,7 @@ napi_status hermes_run_script(
   compileFlags.format = hermes::Execute;
   compileFlags.includeLibHermes = false;
   compileFlags.enableGenerator = true;
-  compileFlags.enableES6BlockScoping = true;
+  compileFlags.enableES6BlockScoping = runtime.hasES6BlockScoping();
   compileFlags.enableAsyncGenerators = true;
 #ifdef HERMES_ENABLE_DEBUGGER
   // Include debug info so the debugger can set breakpoints and pause.

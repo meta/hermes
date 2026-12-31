@@ -28,7 +28,7 @@ unsigned countScopesOfLoop(bool typed) {
   auto context = std::make_shared<Context>();
   context->setParseFlow(ParseFlowSetting::ALL);
   context->setStrictMode(true);
-  EXPECT_FALSE(context->getEnableES6BlockScoping());
+  context->setEnableES6BlockScoping(false);
 
   parser::JSParser parser(
       *context, "for (let i: number = 0; i < 2; ++i) { (): number => i; }");
@@ -53,7 +53,7 @@ unsigned countScopesOfLoop(bool typed) {
   return count;
 }
 
-/// Typed code has block scoping, even if the Context doesn't enable it.
+/// Typed code has block scoping, even if the Context disables it.
 TEST(TypedModeTest, AlwaysHasBlockScoping) {
   EXPECT_EQ(1u, countScopesOfLoop(/* typed */ false));
   EXPECT_EQ(2u, countScopesOfLoop(/* typed */ true));

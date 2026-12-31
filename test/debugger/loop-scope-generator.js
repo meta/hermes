@@ -5,8 +5,8 @@
  * LICENSE file in the root directory of this source tree.
  */
 
-// RUN: %hdb --Xes6-block-scoping %s < %s.debug | %FileCheck --match-full-lines %s
-// RUN: %hdb --Xes6-block-scoping --lazy %s < %s.debug | %FileCheck --match-full-lines %s
+// RUN: %hdb %s < %s.debug | %FileCheck --match-full-lines %s
+// RUN: %hdb --lazy %s < %s.debug | %FileCheck --match-full-lines %s
 // REQUIRES: debugger
 
 // Step onto loops in generators and async functions that create a scope for each

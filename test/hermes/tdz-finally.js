@@ -7,7 +7,7 @@
 
 // RUN: %hermes -Xenable-tdz -test262 -O0 %s 2>/dev/null | %FileCheck --match-full-lines %s
 // RUN: %hermes -Xenable-tdz -test262 -O %s 2>/dev/null | %FileCheck --match-full-lines %s
-// RUN: %hermes -Xenable-tdz -test262 -O0 -Xg3 -Xes6-block-scoping %s 2>/dev/null | %FileCheck --match-full-lines %s
+// RUN: %hermes -Xenable-tdz -test262 -O0 -Xg3 %s 2>/dev/null | %FileCheck --match-full-lines %s
 // RUN: %shermes -Xenable-tdz -test262 -O -exec %s 2>/dev/null | %FileCheck --match-full-lines %s
 
 // A finally block is compiled once for each way to leave the try block. All

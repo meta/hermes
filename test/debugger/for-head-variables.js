@@ -7,9 +7,9 @@
 
 // RUN: %hdb %s < %s.debug | %FileCheck --match-full-lines %s
 // RUN: %hdb --lazy %s < %s.debug | %FileCheck --match-full-lines %s
-// RUN: %hdb --Xes6-block-scoping %s < %s.debug | %FileCheck --match-full-lines %s
-// RUN: %hdb --Xes6-block-scoping --lazy %s < %s.debug | %FileCheck --match-full-lines %s
-// RUN: %hdb --Xes6-block-scoping -Od %s < %s.debug | %FileCheck --match-full-lines %s
+// RUN: %hdb --Xes6-block-scoping=false %s < %s.debug | %FileCheck --match-full-lines %s
+// RUN: %hdb --Xes6-block-scoping=false --lazy %s < %s.debug | %FileCheck --match-full-lines %s
+// RUN: %hdb -Od %s < %s.debug | %FileCheck --match-full-lines %s
 // REQUIRES: debugger
 
 // If the body of a loop has a closure, the body and the head of the loop can

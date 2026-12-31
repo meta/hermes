@@ -55,8 +55,8 @@ struct CompilerRuntimeFlags {
   llvh::cl::opt<bool> ES6BlockScoping{
       "Xes6-block-scoping",
       llvh::cl::ZeroOrMore,
-      llvh::cl::init(false),
-      llvh::cl::desc("Enable support for ES6 block scoping"),
+      llvh::cl::init(true),
+      llvh::cl::desc("Give each iteration of a loop its own variables"),
       llvh::cl::Hidden};
 
   llvh::cl::opt<bool> EnableAsyncGenerators{

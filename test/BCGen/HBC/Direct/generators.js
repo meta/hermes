@@ -7,8 +7,8 @@
 
 // RUN: %hermes -Od -eager -Xes6-block-scoping -Xenable-tdz %s | %FileCheck %s
 // RUN: %hermes -Od -lazy -Xes6-block-scoping -Xenable-tdz %s | %FileCheck %s
-// RUN: %hermes -Od -eager %s | %FileCheck --check-prefix=CHECK-ES5 %s
-// RUN: %hermes -Od -lazy %s | %FileCheck --check-prefix=CHECK-ES5 %s
+// RUN: %hermes -Od -eager -Xes6-block-scoping=false %s | %FileCheck --check-prefix=CHECK-ES5 %s
+// RUN: %hermes -Od -lazy -Xes6-block-scoping=false %s | %FileCheck --check-prefix=CHECK-ES5 %s
 // RUN: %hermes -Od -Xg3 -Xes6-block-scoping -Xenable-tdz %s | %FileCheck %s
 // RUN: %hermes -Od -emit-async-break-check -Xes6-block-scoping -Xenable-tdz %s | %FileCheck %s
 // RUN: %hermesc -Od -Xes6-block-scoping -Xenable-tdz -emit-binary -out %t.hbc %s && %hermes -Xes6-block-scoping -Xenable-tdz %t.hbc | %FileCheck %s

@@ -5,14 +5,14 @@
  * LICENSE file in the root directory of this source tree.
  */
 
-// RUN: %hermes -Xenable-tdz -O0 %s | %FileCheck --match-full-lines %s
-// RUN: %hermes -Xenable-tdz -O %s | %FileCheck --match-full-lines %s
-// RUN: %hermes -Xenable-tdz -O4 %s | %FileCheck --match-full-lines %s
-// RUN: %hermesc -Xenable-tdz -O -Xdump-functions=noCall,noGenerator -dump-ir %s | %FileCheck --match-full-lines --check-prefix=IR %s
+// RUN: %hermes -Xenable-tdz -Xes6-block-scoping=false -O0 %s | %FileCheck --match-full-lines %s
+// RUN: %hermes -Xenable-tdz -Xes6-block-scoping=false -O %s | %FileCheck --match-full-lines %s
+// RUN: %hermes -Xenable-tdz -Xes6-block-scoping=false -O4 %s | %FileCheck --match-full-lines %s
+// RUN: %hermesc -Xenable-tdz -Xes6-block-scoping=false -O -Xdump-functions=noCall,noGenerator -dump-ir %s | %FileCheck --match-full-lines --check-prefix=IR %s
 
-// The variable x is shared by all iterations, and each one starts by making it
-// uninitialized. When a function calls the generator between two reads of x,
-// the second one needs its own check.
+// Without block scoping, the variable x is shared by all iterations, and each
+// one starts by making it uninitialized. When a function calls the generator
+// between two reads of x, the second one needs its own check.
 
 'use strict';
 

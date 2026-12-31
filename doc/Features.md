@@ -12,7 +12,7 @@ Hermes aims to support the **latest ECMAScript specification**, prioritizing lan
 Hermes provides broad support for ECMAScript features, including:
 
 *   **Full support for ES2015 (ES6) Language Features:**
-    *   `let` and `const` declarations (Temporal Dead Zone checks and per-iteration bindings are supported but off by default, see "Known Deviations")
+    *   `let` and `const` declarations (Temporal Dead Zone checks are supported but off by default, see "Known Deviations"). The compiler flag `-Xes6-block-scoping=false` disables the per-iteration bindings of loops.
     *   Arrow Functions (`=>`)
     *   Classes (Basic syntax: `class`, `extends`, `static` methods, `super`, `constructor`)
     *   Enhanced Object Literals (shorthand properties, computed names, methods)
@@ -99,14 +99,6 @@ Specific behaviors where Hermes differs from the ECMAScript specification or has
     ```
 
     With the flag on, a violation the compiler can prove statically becomes a compile-time error rather than a runtime throw. Class declarations follow the same rule: by default a class binding reads as `undefined` before its declaration, so `typeof C` yields `"undefined"` and `new C()` throws a `TypeError` (not a `ReferenceError`).
-
-*   **Block Scoping of Captured Bindings:** A `let`, `const` or `class` binding declared in a block or a loop head should be created anew each time the block is entered or the loop iterates. By default Hermes creates it once per function call instead. Name resolution and shadowing are unaffected; the difference shows only when closures capture the binding, because closures created in different iterations then share one variable. Typed mode always has spec behavior. In untyped code, pass `-Xes6-block-scoping` to `hermes` or `shermes` to get it:
-
-    ```javascript
-    var fns = [];
-    for (let i = 0; i < 3; i++) fns.push(() => i);
-    fns.map(f => f());  // [3, 3, 3] by default; [0, 1, 2] with -Xes6-block-scoping
-    ```
 
 *   **`arguments` Object Behavior (Non-Strict Mode):** Hermes simplifies `arguments` object handling in non-strict ("loose") mode compared to the specification:
     *   **No Parameter Syncing:** Assigning to indices of the `arguments` object does **not** dynamically update the corresponding named parameters, and vice-versa (e.g., setting `arguments[0] = x` does not change the value of the first named parameter). This matches strict mode behavior. *(Motivation: High cost and complexity for a rare feature).*

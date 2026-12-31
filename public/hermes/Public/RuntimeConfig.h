@@ -80,7 +80,7 @@ using ThreadRunner = std::function<void(std::function<void()>)>;
   F(constexpr, bool, ES6Proxy, true)                                   \
                                                                        \
   /* Support for ES6 block scoping. */                                 \
-  F(constexpr, bool, ES6BlockScoping, false)                           \
+  F(constexpr, bool, ES6BlockScoping, true)                            \
                                                                        \
   /* Support for async generators in eval. */                          \
   F(constexpr, bool, EnableAsyncGenerators, false)                     \

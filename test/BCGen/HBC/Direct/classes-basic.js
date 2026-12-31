@@ -7,7 +7,7 @@
 
 // RUN: %hermes -Od -eager -Xes6-block-scoping -Xenable-tdz -test262 -dump-bytecode %s | %FileCheck --check-prefix=CHKBC %s
 // RUN: %hermes -Od -eager -Xes6-block-scoping -Xenable-tdz -test262 %s | %FileCheck --check-prefixes=CHKOUT,CHKTDZ %s
-// RUN: %hermes -Od -eager -test262 %s | %FileCheck --check-prefixes=CHKOUT,CHKNOTDZ %s
+// RUN: %hermes -Od -eager -Xes6-block-scoping=false -test262 %s | %FileCheck --check-prefixes=CHKOUT,CHKNOTDZ %s
 
 // 1. Base and derived classes: implicit & explicit constructors, ProhibitInvoke.
 function testBasicAndProhibitInvoke() {

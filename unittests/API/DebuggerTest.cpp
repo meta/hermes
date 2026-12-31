@@ -1077,7 +1077,7 @@ struct CallbackEventObserver : public debugger::EventObserver {
 /// Create a HermesRuntime configured with DirectBCGen enabled.
 std::unique_ptr<HermesRuntime> makeDirectDebugRuntime(
     bool enableTDZ = false,
-    bool enableES6BlockScoping = false) {
+    bool enableES6BlockScoping = true) {
   return makeHermesRuntime(
       hermes::vm::RuntimeConfig::Builder()
           .withDirectBCGen(true)

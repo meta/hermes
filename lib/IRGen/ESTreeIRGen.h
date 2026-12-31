@@ -625,8 +625,8 @@ class ESTreeIRGen {
   const Keywords &kw_;
   /// Flow types context.
   flow::FlowContext &flowContext_;
-  /// Whether each iteration of a loop has its own variables. It is optional in
-  /// untyped code, but typed code always has it, whatever the Context says.
+  /// Whether each iteration of a loop has its own variables. Untyped code can
+  /// disable it, but typed code always has it, whatever the Context says.
   const bool blockScoping_;
   /// Whether the program has the types i32 or u32. Most have not, and must not
   /// pay for them.

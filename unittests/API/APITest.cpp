@@ -71,6 +71,44 @@ class HermesRuntimeCustomConfigTest : public ::testing::Test,
       : HermesRuntimeTestBase(makeHermesRuntime(runtimeConfig)) {}
 };
 
+/// Each iteration of a loop has its own variables, unless that is disabled.
+TEST(BlockScopingTest, OnByDefault) {
+  const std::string source =
+      "(function () {"
+      "  var fs = [];"
+      "  for (let i = 0; i < 3; i++) fs.push(() => i);"
+      "  return fs.map(f => f()).join();"
+      "})()";
+  auto evaluate = [](std::string code,
+                     ::hermes::vm::RuntimeConfig config = {}) {
+    auto runtime = makeHermesRuntime(config);
+    return runtime
+        ->evaluateJavaScript(std::make_shared<StringBuffer>(code), "test.js")
+        .getString(*runtime)
+        .utf8(*runtime);
+  };
+  EXPECT_EQ("0,1,2", evaluate(source));
+  EXPECT_EQ(
+      "3,3,3",
+      evaluate(
+          source,
+          ::hermes::vm::RuntimeConfig::Builder()
+              .withES6BlockScoping(false)
+              .build()));
+
+  std::string bytecode;
+  ::hermes::CompileJSOptions options{};
+  options.optimize = false;
+  ASSERT_TRUE(
+      ::hermes::compileJS(source, "test.js", bytecode, options, nullptr));
+  EXPECT_EQ("0,1,2", evaluate(bytecode));
+  bytecode.clear();
+  options.enableES6BlockScoping = false;
+  ASSERT_TRUE(
+      ::hermes::compileJS(source, "test.js", bytecode, options, nullptr));
+  EXPECT_EQ("3,3,3", evaluate(bytecode));
+}
+
 #if !HERMESVM_SAMPLING_PROFILER_AVAILABLE
 TEST(HermesRuntimeConfigTest, ThrowsWithoutSamplingProfiler) {
   auto runtime = makeHermesRuntime();

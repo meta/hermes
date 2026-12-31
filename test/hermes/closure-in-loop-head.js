@@ -5,9 +5,9 @@
  * LICENSE file in the root directory of this source tree.
  */
 
-// RUN: %hermes -Xes6-block-scoping -O0 %s | %FileCheck --match-full-lines %s
-// RUN: %hermes -Xes6-block-scoping -O %s | %FileCheck --match-full-lines %s
-// RUN: %shermes -Xes6-block-scoping -O -exec %s | %FileCheck --match-full-lines %s
+// RUN: %hermes -O0 %s | %FileCheck --match-full-lines %s
+// RUN: %hermes -O %s | %FileCheck --match-full-lines %s
+// RUN: %shermes -O -exec %s | %FileCheck --match-full-lines %s
 
 // A closure that is created in the head of a loop is copied to the scope of each
 // iteration, but it keeps the scope of the head. The optimizer must not run it
