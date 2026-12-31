@@ -1785,15 +1785,14 @@ Optional<ESTree::Node *> JSParserImpl::parseExpressionOrLabelledStatement(
   }
 
   if (checkUnescaped(letIdent_)) {
-    SMLoc letLoc = advance().Start;
-    if (check(TokenKind::l_square)) {
+    // A `/` after the name is a division, which lookahead1() assumes too.
+    OptValue<TokenKind> optNext = lexer_.lookahead1<false>(None);
+    if (optNext && *optNext == TokenKind::l_square) {
       // let [
       error(
-          {letLoc, tok_->getEndLoc()},
+          tok_->getSourceRange(),
           "ambiguous 'let [': either a 'let' binding or a member expression");
     }
-    lexer_.seek(letLoc);
-    advance();
   }
 
   SMLoc startLoc = tok_->getStartLoc();
@@ -2041,8 +2040,13 @@ Optional<ESTree::Node *> JSParserImpl::parseForStatement(Param param) {
   ESTree::VariableDeclarationNode *decl = nullptr;
   ESTree::NodePtr expr1 = nullptr;
 
+  // Whether the head starts with `let`, but not with a declaration.
+  bool startsWithLetName = false;
+
+  // In loose mode, `let` can be a name: for (let;;), for (let in x).
   if (checkN(TokenKind::rw_var, TokenKind::rw_const) ||
-      checkUnescaped(letIdent_)) {
+      (checkUnescaped(letIdent_) &&
+       (isStrictMode() || lexer_.isLetFollowedByDeclStart()))) {
     // Productions valid here:
     //   for ( var/let/const VariableDeclarationList
     //   for [await] ( var/let/const VariableDeclaration
@@ -2124,6 +2128,7 @@ Optional<ESTree::Node *> JSParserImpl::parseForStatement(Param param) {
             kw_.identAwaitUsing, std::move(declList)));
   } else {
     if (!check(TokenKind::semi)) {
+      startsWithLetName = checkUnescaped(letIdent_);
       llvh::Optional<ESTree::Node *> optExpr1;
       if (await) {
         //   for await ( LeftHandSideExpression
@@ -2137,7 +2142,7 @@ Optional<ESTree::Node *> JSParserImpl::parseForStatement(Param param) {
         //   for ( LeftHandSideExpression
         //         ^
         // Lookahead for LeftHandSideExpression cannot be 'let' or 'async of'.
-        // We've handled `let` above.
+        // Before 'of', `let` is reported below.
         // To distinguish between the two productions here, we let the resolver
         // check that the LHS of the `of` or `in` is valid (the resolver will
         // throw the error instead of the parser).
@@ -2177,6 +2182,11 @@ Optional<ESTree::Node *> JSParserImpl::parseForStatement(Param param) {
 
     if (forInLoop && await)
       error(awaitRng, "unexpected 'await' in for..in loop");
+    if (!forInLoop && startsWithLetName) {
+      error(
+          expr1->getSourceRange(),
+          "the target of a for..of loop can't start with 'let'");
+    }
 
     auto optRightExpr =
         forInLoop ? parseExpression() : parseAssignmentExpression(ParamIn);

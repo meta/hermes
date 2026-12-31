@@ -323,7 +323,6 @@
     },
     {
       "paths": [
-        "mjsunit/es6/block-let-contextual-sloppy.js",
         "mjsunit/harmony/regexp-property-lu-ui.js",
         "mjsunit/es6/regress/regress-2506.js",
         "mjsunit/es6/regress/regress-3938.js",
@@ -568,9 +567,6 @@
     "test262/test/language/statements/generators/scope-name-var-open-non-strict.js",
     "test262/test/language/global-code/script-decl-lex-deletion.js",
     "test262/test/language/global-code/script-decl-lex.js",
-    "test262/test/language/statements/for-in/head-lhs-let.js",
-    "test262/test/language/statements/for-in/identifier-let-allowed-as-lefthandside-expression-not-strict.js",
-    "test262/test/language/statements/for/head-lhs-let.js",
     "test262/test/harness/assert-throws-early-syntaxerror.js",
     "test262/test/language/global-code/script-decl-lex-var.js",
     "test262/test/annexB/built-ins/Object/prototype/__proto__/set-cycle-shadowed.js",
@@ -1303,7 +1299,6 @@
     "esprima/test_fixtures/ES6/for-of/invalid-strict-for-of-let.js",
     "esprima/test_fixtures/ES6/lexical-declaration/let_member.js",
     "esprima/test_fixtures/ES6/lexical-declaration/let_identifier.js",
-    "esprima/test_fixtures/ES6/lexical-declaration/for_let_in.js",
     "esprima/test_fixtures/ES6/lexical-declaration/let_assign.js",
     "esprima/test_fixtures/es2017/async/methods/invalid-async-line-terminator-property.js",
     "esprima/test_fixtures/es2017/async/methods/invalid-async-line-terminator-method.js",

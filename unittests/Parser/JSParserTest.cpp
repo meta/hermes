@@ -284,6 +284,22 @@ TEST(JSParserTest, TestStoredTokens) {
     EXPECT_EQ(TokenKind::eof, toks[7].getKind());
   }
 
+  {
+    // The parser looks at the token after `let`.
+    JSParser parser(context, "let / 2; for (let / 2;;);");
+    parser.setStoreTokens(true);
+    auto parsed = parser.parse();
+    ASSERT_TRUE(parsed.hasValue());
+    auto toks = parser.getStoredTokens();
+    ASSERT_EQ(14, toks.size());
+    EXPECT_EQ(TokenKind::identifier, toks[0].getKind());
+    EXPECT_EQ(TokenKind::slash, toks[1].getKind());
+    EXPECT_EQ(TokenKind::numeric_literal, toks[2].getKind());
+    EXPECT_EQ(TokenKind::rw_for, toks[4].getKind());
+    EXPECT_EQ(TokenKind::identifier, toks[6].getKind());
+    EXPECT_EQ(TokenKind::slash, toks[7].getKind());
+  }
+
 #if HERMES_PARSE_FLOW
   {
     // The type scans `?` as one token, and then the parser scans `??`.
