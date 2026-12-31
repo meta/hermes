@@ -1019,8 +1019,9 @@ void SemanticResolver::visit(ClassPrivatePropertyNode *node) {
     // initializers are not allowed to reference `arguments`. If we didn't do
     // this then a class in the global scope would allow a field initializer to
     // reference `arguments`, since it would treat it as a normal identifier.
-    // This will insert the `arguments` identifer into the binding table scope
-    // which is created by the class declaration / expression node.
+    // Use a new binding table scope, so that the keys after the initializer
+    // don't find it.
+    BindingTableScopeTy bindingScope{bindingTable_};
     declareArguments();
     // Make the initializer function's body scope current, so any scopes
     // created by the initializer expression (e.g. by a class expression) are
@@ -1071,6 +1072,8 @@ void SemanticResolver::visit(ESTree::ClassPropertyNode *node) {
         node->_static
             ? curClassContext_->getOrCreateStaticElementsInitFunctionInfo()
             : curClassContext_->getOrCreateInstanceElementsInitFunctionInfo());
+    // The keys after the initializer must not find its `arguments`.
+    BindingTableScopeTy bindingScope{bindingTable_};
     declareArguments();
     // Make the initializer function's body scope current, so any scopes
     // created by the initializer expression (e.g. by a class expression) are
