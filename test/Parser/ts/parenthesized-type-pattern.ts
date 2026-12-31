@@ -23,6 +23,7 @@ let j: (readonly A) => B;
 let k: (readonly [A]) => B;
 let l: (readonly: A, static, public?: B) => C;
 let m = (p): ({x: A} | null) => p;
+let n = (p): ({x: A, [k: string]: B}) => p;
 
 // Auto-generated content below. Please do not modify manually.
 
@@ -666,6 +667,93 @@ let m = (p): ({x: A} | null) => p;
 // CHECK-NEXT:          "id": {
 // CHECK-NEXT:            "type": "Identifier",
 // CHECK-NEXT:            "name": "m"
+// CHECK-NEXT:          }
+// CHECK-NEXT:        }
+// CHECK-NEXT:      ]
+// CHECK-NEXT:    },
+// CHECK-NEXT:    {
+// CHECK-NEXT:      "type": "VariableDeclaration",
+// CHECK-NEXT:      "kind": "let",
+// CHECK-NEXT:      "declarations": [
+// CHECK-NEXT:        {
+// CHECK-NEXT:          "type": "VariableDeclarator",
+// CHECK-NEXT:          "init": {
+// CHECK-NEXT:            "type": "ArrowFunctionExpression",
+// CHECK-NEXT:            "params": [
+// CHECK-NEXT:              {
+// CHECK-NEXT:                "type": "Identifier",
+// CHECK-NEXT:                "name": "p"
+// CHECK-NEXT:              }
+// CHECK-NEXT:            ],
+// CHECK-NEXT:            "body": {
+// CHECK-NEXT:              "type": "Identifier",
+// CHECK-NEXT:              "name": "p"
+// CHECK-NEXT:            },
+// CHECK-NEXT:            "returnType": {
+// CHECK-NEXT:              "type": "TSTypeAnnotation",
+// CHECK-NEXT:              "typeAnnotation": {
+// CHECK-NEXT:                "type": "TSTypeLiteral",
+// CHECK-NEXT:                "members": [
+// CHECK-NEXT:                  {
+// CHECK-NEXT:                    "type": "TSPropertySignature",
+// CHECK-NEXT:                    "key": {
+// CHECK-NEXT:                      "type": "Identifier",
+// CHECK-NEXT:                      "name": "x"
+// CHECK-NEXT:                    },
+// CHECK-NEXT:                    "typeAnnotation": {
+// CHECK-NEXT:                      "type": "TSTypeAnnotation",
+// CHECK-NEXT:                      "typeAnnotation": {
+// CHECK-NEXT:                        "type": "TSTypeReference",
+// CHECK-NEXT:                        "typeName": {
+// CHECK-NEXT:                          "type": "Identifier",
+// CHECK-NEXT:                          "name": "A"
+// CHECK-NEXT:                        },
+// CHECK-NEXT:                        "typeParameters": null
+// CHECK-NEXT:                      }
+// CHECK-NEXT:                    },
+// CHECK-NEXT:                    "initializer": null,
+// CHECK-NEXT:                    "optional": false,
+// CHECK-NEXT:                    "computed": false,
+// CHECK-NEXT:                    "readonly": false,
+// CHECK-NEXT:                    "static": false,
+// CHECK-NEXT:                    "export": false
+// CHECK-NEXT:                  },
+// CHECK-NEXT:                  {
+// CHECK-NEXT:                    "type": "TSIndexSignature",
+// CHECK-NEXT:                    "parameters": [
+// CHECK-NEXT:                      {
+// CHECK-NEXT:                        "type": "Identifier",
+// CHECK-NEXT:                        "name": "k",
+// CHECK-NEXT:                        "typeAnnotation": {
+// CHECK-NEXT:                          "type": "TSTypeAnnotation",
+// CHECK-NEXT:                          "typeAnnotation": {
+// CHECK-NEXT:                            "type": "TSStringKeyword"
+// CHECK-NEXT:                          }
+// CHECK-NEXT:                        }
+// CHECK-NEXT:                      }
+// CHECK-NEXT:                    ],
+// CHECK-NEXT:                    "typeAnnotation": {
+// CHECK-NEXT:                      "type": "TSTypeAnnotation",
+// CHECK-NEXT:                      "typeAnnotation": {
+// CHECK-NEXT:                        "type": "TSTypeReference",
+// CHECK-NEXT:                        "typeName": {
+// CHECK-NEXT:                          "type": "Identifier",
+// CHECK-NEXT:                          "name": "B"
+// CHECK-NEXT:                        },
+// CHECK-NEXT:                        "typeParameters": null
+// CHECK-NEXT:                      }
+// CHECK-NEXT:                    },
+// CHECK-NEXT:                    "readonly": false
+// CHECK-NEXT:                  }
+// CHECK-NEXT:                ]
+// CHECK-NEXT:              }
+// CHECK-NEXT:            },
+// CHECK-NEXT:            "expression": true,
+// CHECK-NEXT:            "async": false
+// CHECK-NEXT:          },
+// CHECK-NEXT:          "id": {
+// CHECK-NEXT:            "type": "Identifier",
+// CHECK-NEXT:            "name": "n"
 // CHECK-NEXT:          }
 // CHECK-NEXT:        }
 // CHECK-NEXT:      ]

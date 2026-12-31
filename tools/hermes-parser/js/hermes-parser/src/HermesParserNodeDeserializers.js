@@ -2144,8 +2144,11 @@ function deserializeTSMethodSignature() {
     type: 'TSMethodSignature',
     loc: this.addEmptyLoc(),
     key: this.deserializeNode(),
+    typeParameters: this.deserializeNode(),
     params: this.deserializeNodeList(),
     returnType: this.deserializeNode(),
+    kind: this.deserializeString(),
+    optional: this.deserializeBoolean(),
     computed: this.deserializeBoolean(),
   };
 }
@@ -2155,12 +2158,23 @@ function deserializeTSIndexSignature() {
     loc: this.addEmptyLoc(),
     parameters: this.deserializeNodeList(),
     typeAnnotation: this.deserializeNode(),
+    readonly: this.deserializeBoolean(),
   };
 }
 function deserializeTSCallSignatureDeclaration() {
   return {
     type: 'TSCallSignatureDeclaration',
     loc: this.addEmptyLoc(),
+    typeParameters: this.deserializeNode(),
+    params: this.deserializeNodeList(),
+    returnType: this.deserializeNode(),
+  };
+}
+function deserializeTSConstructSignatureDeclaration() {
+  return {
+    type: 'TSConstructSignatureDeclaration',
+    loc: this.addEmptyLoc(),
+    typeParameters: this.deserializeNode(),
     params: this.deserializeNodeList(),
     returnType: this.deserializeNode(),
   };
@@ -2528,6 +2542,7 @@ module.exports = [
   deserializeTSMethodSignature,
   deserializeTSIndexSignature,
   deserializeTSCallSignatureDeclaration,
+  deserializeTSConstructSignatureDeclaration,
   deserializeTSModifiers,
   deserializeTSLast,
   deserializeCoverFirst,

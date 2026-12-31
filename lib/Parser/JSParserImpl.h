@@ -916,7 +916,10 @@ class JSParserImpl {
 
   /// Parse a property key which is a string, number or identifier. If it is
   /// neither, reports an error.
-  Optional<ESTree::Node *> parsePropertyName();
+  /// \param grammarContext the context for the token after the key.
+  Optional<ESTree::Node *> parsePropertyName(
+      JSLexer::GrammarContext grammarContext =
+          JSLexer::GrammarContext::AllowRegExp);
 
   /// Parse a template literal starting at either TemplateHead or
   /// NoSubstitutionTemplate.
@@ -2171,8 +2174,36 @@ class JSParserImpl {
   Optional<ESTree::Node *> parseTSFunctionTypeParam();
 
   Optional<ESTree::Node *> parseTSObjectType();
+  /// Parse the members of an object type or an interface, from the '{' to the
+  /// '}', and add them to \p members.
+  /// \return false if there was an error, which has been reported.
+  bool parseTSObjectTypeMembers(ESTree::NodeList &members);
   Optional<ESTree::Node *> parseTSObjectTypeMember();
-  Optional<ESTree::Node *> parseTSIndexSignature(SMLoc start);
+  /// \pre the current token is `readonly`, `get` or `set`.
+  /// \return whether the name of a property follows it. Otherwise it is a name
+  ///   itself.
+  bool checkTSPropertyNameAfterModifier();
+  /// Parse a call or construct signature from the '<' or '(', and create a
+  /// \p SignatureNode for it.
+  /// \param start the start of the signature.
+  template <typename SignatureNode>
+  Optional<ESTree::Node *> parseTSSignature(SMLoc start);
+  /// Parse the optional type parameters, the parameters and the optional return
+  /// type of any signature in an object type.
+  /// \param start the start of the signature.
+  /// \return false if there was an error, which has been reported.
+  bool parseTSSignatureTypes(
+      SMLoc start,
+      ESTree::Node *&typeParams,
+      ESTree::NodeList &params,
+      ESTree::Node *&returnType);
+  /// Report an error if \p accessor, a `get` or `set` in an object type, has
+  /// the wrong number of parameters or other parts that aren't allowed there.
+  void checkTSAccessorSignature(ESTree::TSMethodSignatureNode *accessor);
+  /// Parse an index signature from the name of its parameter.
+  /// \param start the start of the signature.
+  /// \param readonly whether it starts with `readonly`.
+  Optional<ESTree::Node *> parseTSIndexSignature(SMLoc start, bool readonly);
 
   Optional<ESTree::Node *> parseTSPostfixType();
   Optional<ESTree::Node *> parseTSPrimaryType();

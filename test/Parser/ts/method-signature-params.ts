@@ -35,6 +35,7 @@ interface A {
 // CHECK-NEXT:              "type": "Identifier",
 // CHECK-NEXT:              "name": "m"
 // CHECK-NEXT:            },
+// CHECK-NEXT:            "typeParameters": null,
 // CHECK-NEXT:            "params": [
 // CHECK-NEXT:              {
 // CHECK-NEXT:                "type": "Identifier",
@@ -91,10 +92,13 @@ interface A {
 // CHECK-NEXT:                "type": "TSVoidKeyword"
 // CHECK-NEXT:              }
 // CHECK-NEXT:            },
+// CHECK-NEXT:            "kind": "method",
+// CHECK-NEXT:            "optional": false,
 // CHECK-NEXT:            "computed": false
 // CHECK-NEXT:          },
 // CHECK-NEXT:          {
 // CHECK-NEXT:            "type": "TSCallSignatureDeclaration",
+// CHECK-NEXT:            "typeParameters": null,
 // CHECK-NEXT:            "params": [
 // CHECK-NEXT:              {
 // CHECK-NEXT:                "type": "RestElement",
@@ -119,12 +123,15 @@ interface A {
 // CHECK-NEXT:              }
 // CHECK-NEXT:            ],
 // CHECK-NEXT:            "returnType": {
-// CHECK-NEXT:              "type": "TSTypeReference",
-// CHECK-NEXT:              "typeName": {
-// CHECK-NEXT:                "type": "Identifier",
-// CHECK-NEXT:                "name": "C"
-// CHECK-NEXT:              },
-// CHECK-NEXT:              "typeParameters": null
+// CHECK-NEXT:              "type": "TSTypeAnnotation",
+// CHECK-NEXT:              "typeAnnotation": {
+// CHECK-NEXT:                "type": "TSTypeReference",
+// CHECK-NEXT:                "typeName": {
+// CHECK-NEXT:                  "type": "Identifier",
+// CHECK-NEXT:                  "name": "C"
+// CHECK-NEXT:                },
+// CHECK-NEXT:                "typeParameters": null
+// CHECK-NEXT:              }
 // CHECK-NEXT:            }
 // CHECK-NEXT:          },
 // CHECK-NEXT:          {
@@ -133,6 +140,7 @@ interface A {
 // CHECK-NEXT:              "type": "Identifier",
 // CHECK-NEXT:              "name": "n"
 // CHECK-NEXT:            },
+// CHECK-NEXT:            "typeParameters": null,
 // CHECK-NEXT:            "params": [
 // CHECK-NEXT:              {
 // CHECK-NEXT:                "type": "Identifier",
@@ -158,6 +166,8 @@ interface A {
 // CHECK-NEXT:                "typeParameters": null
 // CHECK-NEXT:              }
 // CHECK-NEXT:            },
+// CHECK-NEXT:            "kind": "method",
+// CHECK-NEXT:            "optional": false,
 // CHECK-NEXT:            "computed": false
 // CHECK-NEXT:          }
 // CHECK-NEXT:        ]

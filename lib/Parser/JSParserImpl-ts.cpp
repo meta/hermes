@@ -35,7 +35,7 @@ Optional<ESTree::Node *> JSParserImpl::parseTypeAnnotationTS(
     {
       CollectMessagesRAII collect{&sm_, /* discardMessages */ true};
       advance(JSLexer::GrammarContext::Type);
-      if (check(isIdent_)) {
+      if (check(isIdent_) && !lexer_.isNewLineBeforeCurrentToken()) {
         collect.setDiscardMessages(false);
         isPredicate = true;
       } else {
@@ -104,7 +104,8 @@ Optional<ESTree::Node *> JSParserImpl::parseTypeAnnotationTS(
     }
   }
 
-  if (checkAndEat(TokenKind::rw_extends, JSLexer::GrammarContext::Type)) {
+  if (!lexer_.isNewLineBeforeCurrentToken() &&
+      checkAndEat(TokenKind::rw_extends, JSLexer::GrammarContext::Type)) {
     CHECK_RECURSION;
     // Parse a conditional type.
     auto optCheck = parseTypeAnnotationTS();
@@ -143,7 +144,7 @@ Optional<ESTree::Node *> JSParserImpl::parseTypeAnnotationTS(
   if (wrappedStart)
     return setLocation(
         *wrappedStart,
-        result,
+        getPrevTokenEndLoc(),
         new (context_) ESTree::TSTypeAnnotationNode(result));
 
   return result;
@@ -652,37 +653,15 @@ Optional<ESTree::Node *> JSParserImpl::parseTSInterfaceDeclaration() {
   }
 
   SMLoc bodyStart = tok_->getStartLoc();
-
-  if (!eat(
+  if (!need(
           TokenKind::l_brace,
-          JSLexer::GrammarContext::Type,
           "in interface declaration",
           "start of interface",
           start))
     return None;
 
   ESTree::NodeList members{};
-
-  while (!check(TokenKind::r_brace)) {
-    auto optMember = parseTSObjectTypeMember();
-    if (!optMember)
-      return None;
-    members.push_back(**optMember);
-
-    bool hasNext = check(TokenKind::comma, TokenKind::semi);
-    if (hasNext) {
-      advance(JSLexer::GrammarContext::Type);
-    } else {
-      break;
-    }
-  }
-
-  if (!eat(
-          TokenKind::r_brace,
-          JSLexer::GrammarContext::Type,
-          "at end of object type",
-          "start of object type",
-          start))
+  if (!parseTSObjectTypeMembers(members))
     return None;
 
   ESTree::Node *body = setLocation(
@@ -1289,30 +1268,10 @@ Optional<ESTree::Node *> JSParserImpl::parseTSTypeArguments() {
 
 Optional<ESTree::Node *> JSParserImpl::parseTSObjectType() {
   assert(check(TokenKind::l_brace));
-  SMLoc start = advance(JSLexer::GrammarContext::Type).Start;
+  SMLoc start = tok_->getStartLoc();
 
   ESTree::NodeList members{};
-
-  while (!check(TokenKind::r_brace)) {
-    auto optMember = parseTSObjectTypeMember();
-    if (!optMember)
-      return None;
-    members.push_back(**optMember);
-
-    bool hasNext = check(TokenKind::comma, TokenKind::semi);
-    if (hasNext) {
-      advance(JSLexer::GrammarContext::Type);
-    } else {
-      break;
-    }
-  }
-
-  if (!eat(
-          TokenKind::r_brace,
-          JSLexer::GrammarContext::Type,
-          "at end of object type",
-          "start of object type",
-          start))
+  if (!parseTSObjectTypeMembers(members))
     return None;
 
   return setLocation(
@@ -1321,129 +1280,141 @@ Optional<ESTree::Node *> JSParserImpl::parseTSObjectType() {
       new (context_) ESTree::TSTypeLiteralNode(std::move(members)));
 }
 
+bool JSParserImpl::parseTSObjectTypeMembers(ESTree::NodeList &members) {
+  assert(check(TokenKind::l_brace));
+  SMLoc start = advance(JSLexer::GrammarContext::Type).Start;
+
+  while (!check(TokenKind::r_brace) && !check(TokenKind::eof)) {
+    auto optMember = parseTSObjectTypeMember();
+    if (!optMember)
+      return false;
+    members.push_back(**optMember);
+
+    // A new line separates members too.
+    if (check(TokenKind::comma, TokenKind::semi))
+      advance(JSLexer::GrammarContext::Type);
+    else if (!lexer_.isNewLineBeforeCurrentToken())
+      break;
+  }
+
+  return eat(
+      TokenKind::r_brace,
+      JSLexer::GrammarContext::Type,
+      "at end of object type",
+      "start of object type",
+      start);
+}
+
+bool JSParserImpl::checkTSPropertyNameAfterModifier() {
+  assert(check(TokenKind::identifier));
+  // The property name of `get` and `set` can be on another line.
+  OptValue<TokenKind> optNext = check(readonlyIdent_)
+      ? lexer_.lookahead1<true>(None)
+      : lexer_.lookahead1<false>(None);
+  if (!optNext)
+    return false;
+  switch (*optNext) {
+    case TokenKind::identifier:
+    case TokenKind::string_literal:
+    case TokenKind::numeric_literal:
+    case TokenKind::bigint_literal:
+    case TokenKind::l_square:
+      return true;
+    default:
+      return *optNext > TokenKind::_first_resword &&
+          *optNext < TokenKind::_last_resword;
+  }
+}
+
 Optional<ESTree::Node *> JSParserImpl::parseTSObjectTypeMember() {
   SMLoc start = tok_->getStartLoc();
 
-  if (check(TokenKind::l_paren)) {
-    ESTree::NodeList params{};
-    if (!parseTSFunctionTypeParams(start, params))
-      return None;
-    ESTree::Node *returnType = nullptr;
-    if (checkAndEat(TokenKind::colon, JSLexer::GrammarContext::Type)) {
-      auto optType = parseTypeAnnotationTS();
-      if (!optType)
-        return None;
-      returnType = *optType;
+  if (check(TokenKind::l_paren, TokenKind::less))
+    return parseTSSignature<ESTree::TSCallSignatureDeclarationNode>(start);
+
+  if (check(TokenKind::rw_new)) {
+    OptValue<TokenKind> optNext = lexer_.lookahead1<false>(None);
+    if (optNext &&
+        (*optNext == TokenKind::l_paren || *optNext == TokenKind::less)) {
+      advance(JSLexer::GrammarContext::Type);
+      return parseTSSignature<ESTree::TSConstructSignatureDeclarationNode>(
+          start);
     }
-    return setLocation(
-        start,
-        getPrevTokenEndLoc(),
-        new (context_) ESTree::TSCallSignatureDeclarationNode(
-            std::move(params), returnType));
   }
 
-  bool optional = false;
-  bool computed = false;
-
-  // TODO: Parse modifiers.
   bool readonly = false;
-  bool isStatic = false;
-  bool isExport = false;
+  SMRange readonlyRange;
+  if (check(readonlyIdent_) && checkTSPropertyNameAfterModifier()) {
+    readonly = true;
+    readonlyRange = advance(JSLexer::GrammarContext::Type);
+  }
 
-  ESTree::Node *key = nullptr;
-
-  // TODO: Parse initializer.
-  ESTree::Node *init = nullptr;
-
-  if (checkAndEat(TokenKind::l_square, JSLexer::GrammarContext::Type)) {
-    computed = true;
-
-    if (check(TokenKind::identifier)) {
-      auto optNext = lexer_.lookahead1(llvh::None);
-      if (optNext.hasValue() && *optNext == TokenKind::colon) {
-        // Unambiguously an index signature.
-        return parseTSIndexSignature(start);
-      }
-    }
-
-    auto optExpr = parseAssignmentExpression(ParamIn);
-    if (!optExpr)
-      return None;
-    key = *optExpr;
-
-    if (!eat(
-            TokenKind::r_square,
-            JSLexer::GrammarContext::Type,
-            "at end of computed property type",
-            "start of property",
-            start))
-      return None;
-
-    if (checkAndEat(TokenKind::question, JSLexer::GrammarContext::Type)) {
-      optional = true;
-    }
-  } else {
-    if (!need(TokenKind::identifier, "in property", "start of property", start))
-      return None;
-    key = setLocation(
-        tok_,
-        tok_,
-        new (context_)
-            ESTree::IdentifierNode(tok_->getIdentifier(), nullptr, false));
+  UniqueString *kind = methodIdent_;
+  if (checkN(getIdent_, setIdent_) && checkTSPropertyNameAfterModifier()) {
+    kind = tok_->getIdentifier();
     advance(JSLexer::GrammarContext::Type);
+  }
 
-    if (checkAndEat(TokenKind::question, JSLexer::GrammarContext::Type)) {
-      optional = true;
+  if (kind == methodIdent_ && check(TokenKind::l_square)) {
+    JSLexer::SavePoint savePoint{&lexer_};
+    bool isIndexSignature = false;
+    {
+      CollectMessagesRAII collect{&sm_, /* discardMessages */ true};
+      advance(JSLexer::GrammarContext::Type);
+      if (check(TokenKind::identifier)) {
+        OptValue<TokenKind> optNext = lexer_.lookahead1<false>(None);
+        isIndexSignature = optNext && *optNext == TokenKind::colon;
+      }
+      collect.setDiscardMessages(!isIndexSignature);
     }
+    if (isIndexSignature)
+      return parseTSIndexSignature(start, readonly);
+    savePoint.restore();
   }
 
-  if (check(TokenKind::colon)) {
-    SMLoc annotStart = advance(JSLexer::GrammarContext::Type).Start;
-    auto optType = parseTypeAnnotationTS(annotStart);
-    if (!optType)
-      return None;
-    return setLocation(
-        start,
-        getPrevTokenEndLoc(),
-        new (context_) ESTree::TSPropertySignatureNode(
-            key,
-            *optType,
-            init,
-            optional,
-            computed,
-            readonly,
-            isStatic,
-            isExport));
-  }
+  bool computed = check(TokenKind::l_square);
+  auto optKey = parsePropertyName(JSLexer::GrammarContext::Type);
+  if (!optKey)
+    return None;
+  ESTree::Node *key = *optKey;
 
-  if (check(TokenKind::l_paren)) {
+  bool optional = kind == methodIdent_ &&
+      checkAndEat(TokenKind::question, JSLexer::GrammarContext::Type);
+
+  if (kind != methodIdent_ || check(TokenKind::l_paren, TokenKind::less)) {
+    if (readonly) {
+      error(
+          readonlyRange,
+          "'readonly' is only allowed for properties and index signatures");
+    }
+    ESTree::Node *typeParams = nullptr;
     ESTree::NodeList params{};
-    if (!parseTSFunctionTypeParams(start, params))
-      return None;
-
     ESTree::Node *returnType = nullptr;
-    if (check(TokenKind::colon)) {
-      SMLoc annotStart = advance(JSLexer::GrammarContext::Type).Start;
-      auto optType = parseTypeAnnotationTS(annotStart);
-      if (!optType)
-        return None;
-      returnType = *optType;
-    }
-
-    return setLocation(
+    if (!parseTSSignatureTypes(start, typeParams, params, returnType))
+      return None;
+    auto *method = setLocation(
         start,
         getPrevTokenEndLoc(),
         new (context_) ESTree::TSMethodSignatureNode(
-            key, std::move(params), returnType, computed));
+            key,
+            typeParams,
+            std::move(params),
+            returnType,
+            kind,
+            optional,
+            computed));
+    if (kind != methodIdent_)
+      checkTSAccessorSignature(method);
+    return method;
   }
 
-  ESTree::Node *returnType = nullptr;
+  ESTree::Node *type = nullptr;
   if (check(TokenKind::colon)) {
     SMLoc annotStart = advance(JSLexer::GrammarContext::Type).Start;
     auto optType = parseTypeAnnotationTS(annotStart);
     if (!optType)
       return None;
-    returnType = *optType;
+    type = *optType;
   }
 
   return setLocation(
@@ -1451,16 +1422,88 @@ Optional<ESTree::Node *> JSParserImpl::parseTSObjectTypeMember() {
       getPrevTokenEndLoc(),
       new (context_) ESTree::TSPropertySignatureNode(
           key,
-          returnType,
-          init,
+          type,
+          /* initializer */ nullptr,
           optional,
           computed,
           readonly,
-          isStatic,
-          isExport));
+          /* isStatic */ false,
+          /* isExport */ false));
 }
 
-Optional<ESTree::Node *> JSParserImpl::parseTSIndexSignature(SMLoc start) {
+template <typename SignatureNode>
+Optional<ESTree::Node *> JSParserImpl::parseTSSignature(SMLoc start) {
+  ESTree::Node *typeParams = nullptr;
+  ESTree::NodeList params{};
+  ESTree::Node *returnType = nullptr;
+  if (!parseTSSignatureTypes(start, typeParams, params, returnType))
+    return None;
+  return setLocation(
+      start,
+      getPrevTokenEndLoc(),
+      new (context_) SignatureNode(typeParams, std::move(params), returnType));
+}
+
+bool JSParserImpl::parseTSSignatureTypes(
+    SMLoc start,
+    ESTree::Node *&typeParams,
+    ESTree::NodeList &params,
+    ESTree::Node *&returnType) {
+  if (check(TokenKind::less)) {
+    auto optTypeParams = parseTSTypeParameters();
+    if (!optTypeParams)
+      return false;
+    typeParams = *optTypeParams;
+  }
+
+  if (!need(TokenKind::l_paren, "in signature", "start of signature", start))
+    return false;
+  if (!parseTSFunctionTypeParams(start, params))
+    return false;
+
+  if (check(TokenKind::colon)) {
+    SMLoc annotStart = advance(JSLexer::GrammarContext::Type).Start;
+    auto optType = parseTypeAnnotationTS(annotStart);
+    if (!optType)
+      return false;
+    returnType = *optType;
+  }
+  return true;
+}
+
+void JSParserImpl::checkTSAccessorSignature(
+    ESTree::TSMethodSignatureNode *accessor) {
+  if (accessor->_typeParameters) {
+    error(
+        accessor->_typeParameters->getSourceRange(),
+        "an accessor can't have type parameters");
+  }
+  if (accessor->_kind == getIdent_) {
+    if (!accessor->_params.empty())
+      error(accessor->getSourceRange(), "a getter can't have parameters");
+    return;
+  }
+  // It can't be `this`, optional, a rest parameter or have an initializer.
+  auto isValueParam = [this](ESTree::Node &param) {
+    if (auto *id = llvh::dyn_cast<ESTree::IdentifierNode>(&param))
+      return !id->_optional && id->_name != thisIdent_;
+    return llvh::isa<ESTree::ObjectPatternNode>(&param) ||
+        llvh::isa<ESTree::ArrayPatternNode>(&param);
+  };
+  if (accessor->_params.size() != 1 || !isValueParam(accessor->_params.front()))
+    error(
+        accessor->getSourceRange(),
+        "a setter must have one required parameter");
+  if (accessor->_returnType) {
+    error(
+        accessor->_returnType->getSourceRange(),
+        "a setter can't have a return type");
+  }
+}
+
+Optional<ESTree::Node *> JSParserImpl::parseTSIndexSignature(
+    SMLoc start,
+    bool readonly) {
   ESTree::NodeList params{};
 
   while (!check(TokenKind::r_square)) {
@@ -1497,8 +1540,8 @@ Optional<ESTree::Node *> JSParserImpl::parseTSIndexSignature(SMLoc start) {
   return setLocation(
       start,
       getPrevTokenEndLoc(),
-      new (context_)
-          ESTree::TSIndexSignatureNode(std::move(params), returnType));
+      new (context_) ESTree::TSIndexSignatureNode(
+          std::move(params), returnType, readonly));
 }
 
 #endif

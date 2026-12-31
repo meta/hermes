@@ -1439,18 +1439,29 @@ ESTREE_NODE_8_ARGS(
     NodeBoolean, readonly, false,
     NodeBoolean, static, false,
     NodeBoolean, export, false)
-ESTREE_NODE_4_ARGS(
+// kind is "method", "get" or "set".
+ESTREE_NODE_7_ARGS(
     TSMethodSignature, TS,
     NodePtr, key, false,
+    NodePtr, typeParameters, true,
     NodeList, params, false,
     NodePtr, returnType, true,
+    NodeLabel, kind, false,
+    NodeBoolean, optional, false,
     NodeBoolean, computed, false)
-ESTREE_NODE_2_ARGS(
+ESTREE_NODE_3_ARGS(
     TSIndexSignature, TS,
     NodeList, parameters, false,
-    NodePtr, typeAnnotation, true)
-ESTREE_NODE_2_ARGS(
+    NodePtr, typeAnnotation, true,
+    NodeBoolean, readonly, false)
+ESTREE_NODE_3_ARGS(
     TSCallSignatureDeclaration, TS,
+    NodePtr, typeParameters, true,
+    NodeList, params, false,
+    NodePtr, returnType, true)
+ESTREE_NODE_3_ARGS(
+    TSConstructSignatureDeclaration, TS,
+    NodePtr, typeParameters, true,
     NodeList, params, false,
     NodePtr, returnType, true)
 

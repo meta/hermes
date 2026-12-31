@@ -299,6 +299,7 @@ pub enum NodeKind {
     TSMethodSignature,
     TSIndexSignature,
     TSCallSignatureDeclaration,
+    TSConstructSignatureDeclaration,
     TSModifiers,
     _TSLast,
     _CoverFirst,
@@ -1064,15 +1065,24 @@ extern "C" {
     pub fn hermes_get_TSPropertySignature_export(node: NodePtr) -> bool;
     // TSMethodSignature
     pub fn hermes_get_TSMethodSignature_key(node: NodePtr) -> NodePtr;
+    pub fn hermes_get_TSMethodSignature_typeParameters(node: NodePtr) -> NodePtrOpt;
     pub fn hermes_get_TSMethodSignature_params(node: NodePtr) -> NodeListRef;
     pub fn hermes_get_TSMethodSignature_returnType(node: NodePtr) -> NodePtrOpt;
+    pub fn hermes_get_TSMethodSignature_kind(node: NodePtr) -> NodeLabel;
+    pub fn hermes_get_TSMethodSignature_optional(node: NodePtr) -> bool;
     pub fn hermes_get_TSMethodSignature_computed(node: NodePtr) -> bool;
     // TSIndexSignature
     pub fn hermes_get_TSIndexSignature_parameters(node: NodePtr) -> NodeListRef;
     pub fn hermes_get_TSIndexSignature_typeAnnotation(node: NodePtr) -> NodePtrOpt;
+    pub fn hermes_get_TSIndexSignature_readonly(node: NodePtr) -> bool;
     // TSCallSignatureDeclaration
+    pub fn hermes_get_TSCallSignatureDeclaration_typeParameters(node: NodePtr) -> NodePtrOpt;
     pub fn hermes_get_TSCallSignatureDeclaration_params(node: NodePtr) -> NodeListRef;
     pub fn hermes_get_TSCallSignatureDeclaration_returnType(node: NodePtr) -> NodePtrOpt;
+    // TSConstructSignatureDeclaration
+    pub fn hermes_get_TSConstructSignatureDeclaration_typeParameters(node: NodePtr) -> NodePtrOpt;
+    pub fn hermes_get_TSConstructSignatureDeclaration_params(node: NodePtr) -> NodeListRef;
+    pub fn hermes_get_TSConstructSignatureDeclaration_returnType(node: NodePtr) -> NodePtrOpt;
     // TSModifiers
     pub fn hermes_get_TSModifiers_accessibility(node: NodePtr) -> NodeLabel;
     pub fn hermes_get_TSModifiers_readonly(node: NodePtr) -> bool;

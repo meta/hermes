@@ -3996,14 +3996,15 @@ Optional<ESTree::Node *> JSParserImpl::parsePropertyAssignment(bool eagerly) {
           key, value, initIdent_, computed, method, shorthand));
 }
 
-Optional<ESTree::Node *> JSParserImpl::parsePropertyName() {
+Optional<ESTree::Node *> JSParserImpl::parsePropertyName(
+    JSLexer::GrammarContext grammarContext) {
   switch (tok_->getKind()) {
     case TokenKind::string_literal: {
       auto *res = setLocation(
           tok_,
           tok_,
           new (context_) ESTree::StringLiteralNode(tok_->getStringLiteral()));
-      advance();
+      advance(grammarContext);
       return res;
     }
 
@@ -4012,7 +4013,7 @@ Optional<ESTree::Node *> JSParserImpl::parsePropertyName() {
           tok_,
           tok_,
           new (context_) ESTree::NumericLiteralNode(tok_->getNumericLiteral()));
-      advance();
+      advance(grammarContext);
       return res;
     }
 
@@ -4021,7 +4022,7 @@ Optional<ESTree::Node *> JSParserImpl::parsePropertyName() {
           tok_,
           tok_,
           new (context_) ESTree::BigIntLiteralNode(tok_->getBigIntLiteral()));
-      advance();
+      advance(grammarContext);
       return res;
     }
 
@@ -4031,7 +4032,7 @@ Optional<ESTree::Node *> JSParserImpl::parsePropertyName() {
           tok_,
           new (context_)
               ESTree::IdentifierNode(tok_->getIdentifier(), nullptr, false));
-      advance();
+      advance(grammarContext);
       return res;
     }
 
@@ -4051,7 +4052,11 @@ Optional<ESTree::Node *> JSParserImpl::parsePropertyName() {
               start)) {
         return llvh::None;
       }
-      advance();
+#if HERMES_PARSE_FLOW || HERMES_PARSE_TS
+      if (context_.getParseTypes() && isCoverOnlyExpression(*optExpr))
+        error((*optExpr)->getSourceRange(), "invalid property name");
+#endif
+      advance(grammarContext);
       return *optExpr;
     }
 
@@ -4062,7 +4067,7 @@ Optional<ESTree::Node *> JSParserImpl::parsePropertyName() {
             tok_,
             new (context_) ESTree::IdentifierNode(
                 tok_->getResWordIdentifier(), nullptr, false));
-        advance();
+        advance(grammarContext);
         return res;
       } else {
         error(

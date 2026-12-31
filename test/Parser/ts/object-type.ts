@@ -67,6 +67,7 @@ type A = {
 // CHECK-NEXT:               "type": "Identifier",
 // CHECK-NEXT:               "name": "p3"
 // CHECK-NEXT:             },
+// CHECK-NEXT:             "typeParameters": null,
 // CHECK-NEXT:             "params": [
 // CHECK-NEXT:               {
 // CHECK-NEXT:                 "type": "Identifier",
@@ -80,12 +81,15 @@ type A = {
 // CHECK-NEXT:               }
 // CHECK-NEXT:             ],
 // CHECK-NEXT:             "returnType": null,
+// CHECK-NEXT:             "kind": "method",
+// CHECK-NEXT:             "optional": false,
 // CHECK-NEXT:             "computed": false
 // CHECK-NEXT:           },
 
   (a1: number): number,
 // CHECK-NEXT:           {
 // CHECK-NEXT:             "type": "TSCallSignatureDeclaration",
+// CHECK-NEXT:             "typeParameters": null,
 // CHECK-NEXT:             "params": [
 // CHECK-NEXT:               {
 // CHECK-NEXT:                 "type": "Identifier",
@@ -99,7 +103,10 @@ type A = {
 // CHECK-NEXT:               }
 // CHECK-NEXT:             ],
 // CHECK-NEXT:             "returnType": {
-// CHECK-NEXT:               "type": "TSNumberKeyword"
+// CHECK-NEXT:               "type": "TSTypeAnnotation",
+// CHECK-NEXT:               "typeAnnotation": {
+// CHECK-NEXT:                 "type": "TSNumberKeyword"
+// CHECK-NEXT:               }
 // CHECK-NEXT:             }
 // CHECK-NEXT:           },
 
@@ -147,6 +154,7 @@ type A = {
 // CHECK-NEXT:               "type": "Identifier",
 // CHECK-NEXT:               "name": "p6"
 // CHECK-NEXT:             },
+// CHECK-NEXT:             "typeParameters": null,
 // CHECK-NEXT:             "params": [
 // CHECK-NEXT:               {
 // CHECK-NEXT:                 "type": "Identifier",
@@ -160,6 +168,8 @@ type A = {
 // CHECK-NEXT:               }
 // CHECK-NEXT:             ],
 // CHECK-NEXT:             "returnType": null,
+// CHECK-NEXT:             "kind": "method",
+// CHECK-NEXT:             "optional": false,
 // CHECK-NEXT:             "computed": true
 // CHECK-NEXT:           },
 
@@ -170,6 +180,7 @@ type A = {
 // CHECK-NEXT:               "type": "Identifier",
 // CHECK-NEXT:               "name": "p7"
 // CHECK-NEXT:             },
+// CHECK-NEXT:             "typeParameters": null,
 // CHECK-NEXT:             "params": [
 // CHECK-NEXT:               {
 // CHECK-NEXT:                 "type": "Identifier",
@@ -188,6 +199,8 @@ type A = {
 // CHECK-NEXT:                 "type": "TSNumberKeyword"
 // CHECK-NEXT:               }
 // CHECK-NEXT:             },
+// CHECK-NEXT:             "kind": "method",
+// CHECK-NEXT:             "optional": false,
 // CHECK-NEXT:             "computed": true
 // CHECK-NEXT:           },
 
@@ -232,7 +245,8 @@ type A = {
 // CHECK-NEXT:               "typeAnnotation": {
 // CHECK-NEXT:                 "type": "TSNumberKeyword"
 // CHECK-NEXT:               }
-// CHECK-NEXT:             }
+// CHECK-NEXT:             },
+// CHECK-NEXT:             "readonly": false
 // CHECK-NEXT:           },
 
   [p10: number, p11: number]: number,
@@ -265,7 +279,8 @@ type A = {
 // CHECK-NEXT:               "typeAnnotation": {
 // CHECK-NEXT:                 "type": "TSNumberKeyword"
 // CHECK-NEXT:               }
-// CHECK-NEXT:             }
+// CHECK-NEXT:             },
+// CHECK-NEXT:             "readonly": false
 // CHECK-NEXT:           }
 
 };
