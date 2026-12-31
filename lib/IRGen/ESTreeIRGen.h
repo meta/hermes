@@ -21,6 +21,8 @@
 #include "llvh/ADT/StringRef.h"
 #include "llvh/Support/Debug.h"
 
+#include <unordered_map>
+
 // Use this value to enable debug logging from the command line.
 #define DEBUG_TYPE "irgen"
 
@@ -790,8 +792,11 @@ class ESTreeIRGen {
         : classVar(cls), prototypeVar(proto) {}
   };
 
-  /// Map from a class AST node to its internal variables.
-  llvh::DenseMap<ESTree::ClassLikeNode *, LegacyClassVars> legacyClassVars_{};
+  /// Map from a class AST node to its internal variables. References to these
+  /// must stay valid when classes in the class, for example in a computed key,
+  /// are added.
+  std::unordered_map<ESTree::ClassLikeNode *, LegacyClassVars>
+      legacyClassVars_{};
 
   /// Map from an object literal with methods or accessors to the variable that
   /// holds the object, which is their home object. Like in a class, it has to
