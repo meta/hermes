@@ -123,8 +123,8 @@ class JSParserImpl {
     return seenDirectives_;
   }
 
-  /// Copy the seen directives from a vector of \c UniqueString* into a vector
-  /// of \c SmallString to be stored in \c PreParseFunctionInfo safely.
+  /// \return copies of the directives of the current function, to be stored in
+  /// \c PreParsedFunctionInfo safely.
   llvh::SmallVector<llvh::SmallString<24>, 1> copySeenDirectives() const;
 
   Optional<ESTree::ProgramNode *> parse();
@@ -227,10 +227,13 @@ class JSParserImpl {
 
   /// Appended when the parser has seen an directive being visited in the
   /// current function scope (It's intended to be used with
-  /// `SaveStrictModeAndSeenDirectives`).
+  /// `SaveFunctionState`).
   /// This is used to store directives for lazy functions in the preParse pass,
   /// so we can recover directive nodes back in the lazyParse pass.
   llvh::SmallVector<UniqueString *, 1> seenDirectives_{};
+  /// Index in seenDirectives_ of the first directive of the current function.
+  /// Those before it belong to the functions around it.
+  unsigned firstFunctionDirective_{0};
 
   /// Whether the current function is an arrow function.
   /// Only set/restored by SaveFunctionState when entering/exiting a new
@@ -2560,6 +2563,23 @@ class JSParserImpl {
     }
   }
 
+  /// RAII for a class. All of it is strict mode code, but except for the
+  /// methods, initializers and static blocks, it is a part of the function
+  /// around it.
+  class ClassStrictModeRAII {
+    JSParserImpl *const parser_;
+    const bool oldStrictMode_;
+
+   public:
+    explicit ClassStrictModeRAII(JSParserImpl *parser)
+        : parser_(parser), oldStrictMode_(parser->isStrictMode()) {
+      parser->setStrictMode(true);
+    }
+    ~ClassStrictModeRAII() {
+      parser_->setStrictMode(oldStrictMode_);
+    }
+  };
+
   /// RAII to save and restore the current setting of fields that are used on a
   /// per-function basis.
   /// Handles arrow functions differently than non-arrow functions because they
@@ -2572,6 +2592,7 @@ class JSParserImpl {
     JSParserImpl *const parser_;
     const bool oldStrictMode_;
     const unsigned oldSeenDirectiveSize_;
+    const unsigned oldFirstFunctionDirective_;
     const bool oldIsArrowFunction_;
     const bool oldContainsArrowFunctions_;
 
@@ -2583,8 +2604,10 @@ class JSParserImpl {
         : parser_(parser),
           oldStrictMode_(parser->isStrictMode()),
           oldSeenDirectiveSize_(parser->getSeenDirectives().size()),
+          oldFirstFunctionDirective_(parser->firstFunctionDirective_),
           oldIsArrowFunction_(parser->isArrowFunction_),
           oldContainsArrowFunctions_(parser->containsArrowFunctions_) {
+      parser->firstFunctionDirective_ = oldSeenDirectiveSize_;
       parser->isArrowFunction_ = isArrowFunction;
       if (isArrowFunction) {
         parser->containsArrowFunctions_ = true;
@@ -2596,6 +2619,7 @@ class JSParserImpl {
     ~SaveFunctionState() {
       parser_->setStrictMode(oldStrictMode_);
       parser_->getSeenDirectives().resize(oldSeenDirectiveSize_);
+      parser_->firstFunctionDirective_ = oldFirstFunctionDirective_;
       if (!parser_->isArrowFunction_) {
         // Restore the state when leaving non-arrow functions,
         // but this information must be propagated for arrow functions.

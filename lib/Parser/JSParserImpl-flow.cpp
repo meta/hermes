@@ -270,6 +270,7 @@ Optional<ESTree::Node *> JSParserImpl::parseComponentDeclarationFlow(
     return None;
   }
 
+  SaveFunctionState saveFunctionState{this};
   ESTree::NodeList paramList;
   ESTree::Node *rest = nullptr;
 
@@ -311,7 +312,6 @@ Optional<ESTree::Node *> JSParserImpl::parseComponentDeclarationFlow(
   }
 
   llvh::SaveAndRestore<bool> saveParamAwait(paramAwait_, isAsync);
-  SaveFunctionState saveFunctionState{this};
 
   auto parsedBody = parseFunctionBody(
       Param{}, false, false, isAsync, JSLexer::AllowRegExp, true);
@@ -818,6 +818,7 @@ Optional<ESTree::Node *> JSParserImpl::parseHookDeclarationFlow(
 
   ESTree::NodeList paramList;
 
+  SaveFunctionState saveFunctionState{this};
   llvh::SaveAndRestore<bool> saveParamAwait(paramAwait_, isAsync);
 
   if (!parseFormalParameters(Param{}, paramList))
@@ -846,8 +847,6 @@ Optional<ESTree::Node *> JSParserImpl::parseHookDeclarationFlow(
           start)) {
     return None;
   }
-
-  SaveFunctionState saveFunctionState{this};
 
   auto parsedBody = parseFunctionBody(
       Param{}, false, false, isAsync, JSLexer::AllowRegExp, true);
@@ -1838,6 +1837,7 @@ Optional<ESTree::Node *> JSParserImpl::parseRecordDeclarationFlow(SMLoc start) {
         return None;
       }
 
+      SaveFunctionState saveFunctionState{this};
       ESTree::NodeList paramList;
       if (!parseFormalParameters(Param{}, paramList))
         return None;
@@ -1863,7 +1863,6 @@ Optional<ESTree::Node *> JSParserImpl::parseRecordDeclarationFlow(SMLoc start) {
       llvh::SaveAndRestore<bool> oldParamYield(paramYield_, isGenerator);
       llvh::SaveAndRestore<bool> oldParamAwait(paramAwait_, isAsync);
 
-      SaveFunctionState saveFunctionState{this};
       auto parsedBody = parseFunctionBody(
           Param{},
           false,
@@ -2434,8 +2433,7 @@ Optional<ESTree::Node *> JSParserImpl::parseDeclareClassFlow(SMLoc start) {
   advance(JSLexer::GrammarContext::Type);
 
   // NOTE: Class definition is always strict mode code.
-  SaveFunctionState saveStrictMode{this};
-  setStrictMode(true);
+  ClassStrictModeRAII strictMode{this};
 
   if (!need(
           TokenKind::identifier,

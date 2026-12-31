@@ -467,6 +467,7 @@ Optional<ESTree::Node *> JSParserImpl::parseFunctionHelper(
 
   ESTree::NodeList paramList;
 
+  SaveFunctionState saveFunctionState{this};
   llvh::SaveAndRestore<bool> saveArgsAndBodyParamYield(
       paramYield_, isGenerator);
   llvh::SaveAndRestore<bool> saveArgsAndBodyParamAwait(paramAwait_, isAsync);
@@ -526,8 +527,6 @@ Optional<ESTree::Node *> JSParserImpl::parseFunctionHelper(
           startLoc)) {
     return None;
   }
-
-  SaveFunctionState saveFunctionState{this};
 
   // Grammar context to be used when lexing the closing brace.
   auto grammarContext =
@@ -783,7 +782,8 @@ Optional<ESTree::Node *> JSParserImpl::parseStatement(Param param) {
 llvh::SmallVector<llvh::SmallString<24>, 1> JSParserImpl::copySeenDirectives()
     const {
   llvh::SmallVector<llvh::SmallString<24>, 1> copies;
-  for (UniqueString *directive : seenDirectives_) {
+  for (UniqueString *directive : llvh::ArrayRef<UniqueString *>(seenDirectives_)
+                                     .drop_front(firstFunctionDirective_)) {
     copies.emplace_back(directive->str());
   }
   return copies;
@@ -3694,8 +3694,6 @@ Optional<ESTree::Node *> JSParserImpl::parsePropertyAssignment(bool eagerly) {
   SMLoc startLoc = tok_->getStartLoc();
   ESTree::NodePtr key = nullptr;
 
-  SaveFunctionState saveFunctionState{this};
-
   bool computed = false;
   bool generator = false;
   bool async = false;
@@ -3746,6 +3744,7 @@ Optional<ESTree::Node *> JSParserImpl::parsePropertyAssignment(bool eagerly) {
       if (!optKey)
         return None;
 
+      SaveFunctionState saveFunctionState{this};
       SMLoc parenLoc = tok_->getStartLoc();
       if (!eat(
               TokenKind::l_paren,
@@ -3851,6 +3850,7 @@ Optional<ESTree::Node *> JSParserImpl::parsePropertyAssignment(bool eagerly) {
       if (!optKey)
         return None;
 
+      SaveFunctionState saveFunctionState{this};
       llvh::SaveAndRestore<bool> oldParamYield(paramYield_, false);
       llvh::SaveAndRestore<bool> oldParamAwait(paramAwait_, false);
       // `arguments` in the parameter is that of the setter.
@@ -4047,6 +4047,7 @@ Optional<ESTree::Node *> JSParserImpl::parsePropertyAssignment(bool eagerly) {
     // MethodDefinition:
     // PropertyName "(" UniqueFormalParameters ")" "{" FunctionBody "}"
     //               ^
+    SaveFunctionState saveFunctionState{this};
     llvh::SaveAndRestore<bool> oldParamYield(paramYield_, generator);
     llvh::SaveAndRestore<bool> oldParamAwait(paramAwait_, async);
 
@@ -6468,8 +6469,7 @@ Optional<ESTree::Node *> JSParserImpl::parseDecoratedDeclaration(
   ESTree::NodeList decorators{};
   {
     // The decorators are a part of the class, which is always strict mode code.
-    SaveFunctionState saveFunctionState{this};
-    setStrictMode(true);
+    ClassStrictModeRAII strictMode{this};
     if (!parseDecoratorList(decorators))
       return None;
   }
@@ -6537,8 +6537,7 @@ Optional<ESTree::Node *> JSParserImpl::parseClassDeclaration(
     SMLoc startLoc,
     ESTree::NodeList &&decorators) {
   // NOTE: Class definition is always strict mode code.
-  SaveFunctionState saveFunctionState{this};
-  setStrictMode(true);
+  ClassStrictModeRAII strictMode{this};
 
   // Only the type checker needs to know that the class is abstract.
   if (checkTSAbstractClass())
@@ -6606,8 +6605,7 @@ Optional<ESTree::ClassExpressionNode *> JSParserImpl::parseClassExpression() {
       check(TokenKind::at, TokenKind::rw_class) &&
       "class must start with '@' or 'class'");
   // NOTE: A class definition is always strict mode code.
-  SaveFunctionState saveFunctionState{this};
-  setStrictMode(true);
+  ClassStrictModeRAII strictMode{this};
 
   SMLoc start = tok_->getStartLoc();
   ESTree::NodeList decorators{};
@@ -7115,6 +7113,7 @@ Optional<ESTree::Node *> JSParserImpl::parseClassElement(
       // ClassStaticBlockStatementList :
       //   StatementList[~Yield, +Await, ~Return]opt
       //   ^
+      SaveFunctionState saveFunctionState{this};
       llvh::SaveAndRestore oldParamYield{paramYield_, false};
       llvh::SaveAndRestore oldParamAwait{paramAwait_, true};
       if (!parseStatementList(
@@ -7186,6 +7185,10 @@ Optional<ESTree::Node *> JSParserImpl::parseClassElement(
       prop = *optProp;
     }
   }
+
+  // The key is a part of the code around the class, but the rest is a method or
+  // the initializer of a field, which has its own state.
+  SaveFunctionState saveFunctionState{this};
 
   // Store the propName for comparisons, used for SyntaxErrors.
   UniqueString *propName = nullptr;

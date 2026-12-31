@@ -372,12 +372,9 @@ TEST(JSParserTest, TestStoredCommentsAndTokensInSwitchCaseExclusion) {
 
 /// \param body how the body of a function in \p src starts. The last one
 /// counts.
-/// \return whether the pre-parser found that it is an arrow function that might
-///   use the `arguments` of the function around it.
-bool lazyArrowMayUseArguments(
-    Context &context,
-    llvh::StringRef src,
-    llvh::StringRef body = "{}") {
+/// \return what the pre-parser found out about that function.
+PreParsedFunctionInfo
+preParseFunction(Context &context, llvh::StringRef src, llvh::StringRef body) {
   uint32_t bufId = context.getSourceErrorManager().addNewSourceBuffer(
       llvh::MemoryBuffer::getMemBuffer(src, "lazy"));
   EXPECT_NE(nullptr, JSParser::preParseBuffer(context, bufId)) << src.str();
@@ -387,9 +384,19 @@ bool lazyArrowMayUseArguments(
       functionInfo.find(SMLoc::getFromPointer(src.data() + src.rfind(body)));
   if (it == functionInfo.end()) {
     ADD_FAILURE() << "no function body found in " << src.str();
-    return false;
+    return {};
   }
-  return it->second.mayUseOuterArguments;
+  return it->second;
+}
+
+/// \return whether the pre-parser found that the function with the last \p body
+///   in \p src is an arrow function that might use the `arguments` of the
+///   function around it.
+bool lazyArrowMayUseArguments(
+    Context &context,
+    llvh::StringRef src,
+    llvh::StringRef body = "{}") {
+  return preParseFunction(context, src, body).mayUseOuterArguments;
 }
 
 TEST(JSParserTest, LazyArrowUsesArguments) {
@@ -446,6 +453,55 @@ TEST(JSParserTest, LazyArrowDoesNotUseArguments) {
       context, "function f() { return () => arguments; }", "{ return"));
 }
 
+/// The key of a method or field is a part of the function around the class or
+/// object, but the rest isn't.
+TEST(JSParserTest, LazyFunctionContainsArrowFunctions) {
+  Context context;
+  for (const char *src : {
+           "function f() { return class { [() => 1]() {} } }",
+           "function f() { return class { get [() => 1]() {} } }",
+           "function f() { return class { static [() => 1] = 1; m() {} } }",
+           "function f() { return {[() => 1]() {}} }",
+           "function f() { return {get [() => 1]() {}} }",
+           "function f() { return {set [() => 1](x) {}} }",
+           "function f() { return {async *[() => 1]() {}} }",
+           "function f() { return {x: () => 1, m() {}} }",
+           "function f() { return class extends (() => 1)() { m() {} } }",
+       }) {
+    EXPECT_TRUE(
+        preParseFunction(context, src, "{ return").containsArrowFunctions)
+        << src;
+    EXPECT_FALSE(preParseFunction(context, src, "{}").containsArrowFunctions)
+        << src;
+  }
+  for (const char *src : {
+           "function f() { return class { m(x = () => 1) { () => 1; } } }",
+           "function f() { return class { x = () => 1; } }",
+           "function f() { return class { static { () => 1; } } }",
+           "function f() { return {m(x = () => 1) { () => 1; }} }",
+           "function f() { return {get x() { () => 1; }} }",
+           "function f() { return {set x(y = () => 1) { () => 1; }} }",
+       })
+    EXPECT_FALSE(
+        preParseFunction(context, src, "{ return").containsArrowFunctions)
+        << src;
+
+  // The parameters are a part of the function.
+  for (const char *src : {
+           "function f() { return function(x = () => 1) {} }",
+           "function f() { return function(x = {y: () => 1}) {} }",
+           "function f() { return {m(x = () => 1) {}} }",
+           "function f() { return {set x(y = () => 1) {}} }",
+           "function f() { return class { m(x = () => 1) {} } }",
+       }) {
+    EXPECT_FALSE(
+        preParseFunction(context, src, "{ return").containsArrowFunctions)
+        << src;
+    EXPECT_TRUE(preParseFunction(context, src, "{}").containsArrowFunctions)
+        << src;
+  }
+}
+
 #if HERMES_PARSE_FLOW || HERMES_PARSE_TS
 /// With types, `(x): y => {}` in a conditional can be an arrow function, so
 /// some of these are parsed more than once.
@@ -470,6 +526,24 @@ void testLazyTypedArrowArguments(Context &context) {
 #endif
 
 #if HERMES_PARSE_FLOW
+TEST(JSParserTest, LazyFlowFunctionContainsArrowFunctions) {
+  Context context;
+  context.setParseFlow(ParseFlowSetting::ALL);
+  context.setParseFlowComponentSyntax(true);
+  context.setParseFlowRecords(true);
+  for (const char *src : {
+           "function f() { return; component C(x = () => 1) {} }",
+           "function f() { return; hook useH(x = () => 1) {} }",
+           "function f() { return; record R { m(x = () => 1) {} } }",
+       }) {
+    EXPECT_FALSE(
+        preParseFunction(context, src, "{ return").containsArrowFunctions)
+        << src;
+    EXPECT_TRUE(preParseFunction(context, src, "{}").containsArrowFunctions)
+        << src;
+  }
+}
+
 TEST(JSParserTest, LazyFlowArrowArguments) {
   Context context;
   context.setParseFlow(ParseFlowSetting::ALL);
