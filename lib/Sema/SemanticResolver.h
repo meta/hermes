@@ -97,7 +97,8 @@ class SemanticResolver
   /// True if we are forbidding await expressions.
   bool forbidAwaitExpression_{false};
 
-  /// True if we are forbidding the reference to the special 'arguments' object.
+  /// True if we are forbidding references to 'arguments', also if the special
+  /// object isn't declared.
   bool forbidSpecialArgumentsReference_{false};
 
   /// True if 'arguments' cannot be used as any identifier.
@@ -317,6 +318,10 @@ class SemanticResolver
   friend class ESTree::RecursionDepthTracker<SemanticResolver>;
 
  private:
+  /// Forbid the uses of 'arguments' that aren't allowed in \p semInfo, before
+  /// code is compiled that is nested in it, or the function itself.
+  void restoreForbiddenArguments(sema::FunctionInfo *semInfo);
+
   /// A RAII object automatic scopes.
   /// On construction it creates a new binding table scope and a new
   /// semantic scope, setting curScope_.

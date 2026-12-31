@@ -34,6 +34,7 @@ FunctionInfo::FunctionInfo(
       containsArrowFunctionsUsingArguments(
           function->containsArrowFunctionsUsingArguments),
       mayReachImplicitReturn(function->mayReachImplicitReturn),
+      isElementsInit(function->isElementsInit),
       hasLazyChildren(function->hasLazyChildren),
       usesSuper(function->usesSuper),
 #ifdef HERMES_ENABLE_DIRECT_BCGEN

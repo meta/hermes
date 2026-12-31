@@ -127,10 +127,7 @@ bool SemanticResolver::runLazy(
       (llvh::isa<ESTree::ArrowFunctionExpressionNode>(rootNode) &&
        parentHadSuperBinding);
 
-  // If we restarting compilation in an arrow function nested in a static block,
-  // ban all usages of `arguments` as an identifier.
-  forbidArgumentsAsIdentifier_ =
-      semCtx_.nearestNonArrow(semInfo)->isStaticBlock;
+  restoreForbiddenArguments(semInfo);
 
   // Run the resolver on the function body.
   FunctionContext newFuncCtx{
@@ -144,6 +141,15 @@ bool SemanticResolver::runLazy(
       ESTree::getParams(rootNode));
 
   return sm_.getErrorCount() == 0;
+}
+
+void SemanticResolver::restoreForbiddenArguments(sema::FunctionInfo *semInfo) {
+  // An arrow function uses the `arguments` of the nearest function that isn't
+  // one. They are forbidden in a static block, where `arguments` isn't allowed
+  // as an identifier either, and in the initializer of a field.
+  const FunctionInfo *nonArrow = semCtx_.nearestNonArrow(semInfo);
+  forbidArgumentsAsIdentifier_ = nonArrow->isStaticBlock;
+  forbidSpecialArgumentsReference_ = nonArrow->isElementsInit;
 }
 
 bool SemanticResolver::runInScope(
@@ -166,6 +172,7 @@ bool SemanticResolver::runInScope(
   llvh::SaveAndRestore<LexicalScope *> setCurScope(curScope_, lexScope);
 
   canReferenceSuper_ = parentHadSuperBinding;
+  restoreForbiddenArguments(semInfo);
 
   // Run the resolver on the function body.
   FunctionContext newFuncCtx{
@@ -1014,11 +1021,8 @@ void SemanticResolver::visit(ClassPrivatePropertyNode *node) {
         node->_static
             ? curClassContext_->getOrCreateStaticElementsInitFunctionInfo()
             : curClassContext_->getOrCreateInstanceElementsInitFunctionInfo());
-    // We need to make sure that the special `arguments` object is declared so
-    // that we can detect usages of it, and correctly error out since field
-    // initializers are not allowed to reference `arguments`. If we didn't do
-    // this then a class in the global scope would allow a field initializer to
-    // reference `arguments`, since it would treat it as a normal identifier.
+    // Declare the special `arguments` object. resolveIdentifier() reports each
+    // use of it, but would also warn about an undeclared variable without this.
     // Use a new binding table scope, so that the keys after the initializer
     // don't find it.
     BindingTableScopeTy bindingScope{bindingTable_};
@@ -2096,10 +2100,15 @@ Decl *SemanticResolver::resolveIdentifier(
   Decl *decl = checkIdentifierResolved(identifier);
 
   // Is this the "arguments" object?
-  if (decl && decl->special == Decl::Special::Arguments) {
-    if (forbidSpecialArgumentsReference_)
-      sm_.error(identifier->getSourceRange(), "invalid use of 'arguments'");
+  if (decl && decl->special == Decl::Special::Arguments)
     curFunctionInfo()->usesArguments = true;
+
+  // Check the name, because the debugger doesn't find the special declaration
+  // when it is paused in the initializer of a field itself. Such code is
+  // strict, so it can't declare another variable with this name.
+  if (LLVM_UNLIKELY(identifier->_name == kw_.identArguments) &&
+      forbidSpecialArgumentsReference_) {
+    sm_.error(identifier->getSourceRange(), "invalid use of 'arguments'");
   }
 
   if (LLVM_UNLIKELY(identifier->_name == kw_.identAwait) &&
@@ -3270,6 +3279,7 @@ FunctionInfo *ClassContext::getOrCreateInstanceElementsInitFunctionInfo() {
         resolver_.curScope_,
         /*strict*/ true,
         CustomDirectives{});
+    fieldInitFunc->isElementsInit = true;
     // This is called for the side effect of associating the new scope with
     // fieldInitFunc. We don't need the value now, but we will later. Treat this
     // new scope as the function body scope.
@@ -3294,6 +3304,7 @@ FunctionInfo *ClassContext::getOrCreateStaticElementsInitFunctionInfo() {
         resolver_.curScope_,
         /*strict*/ true,
         CustomDirectives{});
+    staticFieldInitFunc->isElementsInit = true;
     // This is called for the side effect of associating the new scope with
     // staticFieldInitFunc. We don't need the value now, but we will later.
     // Treat this new scope as the function body scope.

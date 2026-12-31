@@ -1,0 +1,24 @@
+exec typeof arguments
+exec (() => arguments)()
+exec (function() { return arguments.length; })(1, 2)
+continue
+frame 1
+exec typeof arguments
+exec (() => arguments)()
+exec (function() { return arguments.length; })(1, 2)
+continue
+frame 1
+exec typeof arguments
+exec (() => arguments)()
+exec (function() { return arguments.length; })(1, 2)
+continue
+frame 0
+exec typeof arguments
+exec (() => arguments)()
+exec (function() { return arguments.length; })(1, 2)
+continue
+frame 0
+exec typeof arguments
+exec (() => arguments)()
+exec (function() { return arguments.length; })(1, 2)
+continue

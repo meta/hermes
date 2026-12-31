@@ -405,6 +405,11 @@ class FunctionInfo {
   /// True if this function came from a static block node.
   bool isStaticBlock = false;
 
+  /// True if this function initializes the instance or static elements of a
+  /// class. It contains the initializers of the fields, where "arguments" isn't
+  /// allowed, but not the static blocks, which have their own functions.
+  bool isElementsInit = false;
+
   /// True if this function contains any lazily parsed child function (directly
   /// or transitively within the same parse unit).
   bool hasLazyChildren = false;
