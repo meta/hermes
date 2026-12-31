@@ -4265,10 +4265,14 @@ void DirectFuncEmitter::emitJmpTypeOfIsTo(
   if (target.offset != DirectLabel::kUnbound) {
     int32_t rel = static_cast<int32_t>(target.offset) -
         static_cast<int32_t>(getCurrentLocation());
-    bcGen_.emitJmpTypeOfIs(rel, s1, typesRaw);
+    if (rel >= INT8_MIN && rel <= INT8_MAX) {
+      bcGen_.emitJmpTypeOfIs(rel, s1, typesRaw);
+    } else {
+      bcGen_.emitJmpTypeOfIsLong(rel, s1, typesRaw);
+    }
     return;
   }
-  uint32_t instLoc = bcGen_.emitJmpTypeOfIs(0, s1, typesRaw);
+  uint32_t instLoc = bcGen_.emitJmpTypeOfIsLong(0, s1, typesRaw);
   target.patchList.push_back(instLoc);
 }
 

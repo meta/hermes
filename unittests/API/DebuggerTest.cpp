@@ -4190,7 +4190,7 @@ TEST(DirectDebuggerTest, StepOverJmpTypeOfIs) {
 
   SourceLocation bpLoc;
   bpLoc.fileName = "jmp_typeof_is.js";
-  bpLoc.line = 2; // `if (typeof x === "symbol")` emits a taken JmpTypeOfIs
+  bpLoc.line = 2; // `if (typeof x === "symbol")` emits a taken jump
   BreakpointID bpId = rt->getDebugger().setBreakpoint(bpLoc);
   ASSERT_NE(bpId, kInvalidBreakpoint);
   ASSERT_TRUE(rt->getDebugger().getBreakpointInfo(bpId).resolved);
@@ -4224,8 +4224,15 @@ TEST(DirectDebuggerTest, StepOverJmpTypeOfIs) {
 
 #endif // HERMES_ENABLE_DIRECT_BCGEN
 
-TEST_F(DebuggerAPITest, StepOverJmpTypeOfIsOptimized) {
-  eval("function sink(v) { return v; }");
+/// Compile a function with the optimizer that contains one branch on typeof,
+/// check that the branch is \p expected, and step over it in \p rt with an
+/// argument that makes it jump.
+/// \param skipped statements that the jump goes over, on a single line.
+static void stepOverOptimizedJmpTypeOfIs(
+    HermesRuntime &rt,
+    const std::string &skipped,
+    hermes::inst::OpCode expected) {
+  using hermes::inst::OpCode;
 
   const std::string src =
       "function testJmpTypeOfIsOpt(x) {\n" // line 1
@@ -4233,7 +4240,9 @@ TEST_F(DebuggerAPITest, StepOverJmpTypeOfIsOptimized) {
       "  if (typeof x === \"number\") {\n" // line 3
       "    y = 1;\n" // line 4
       "  } else {\n" // line 5
-      "    y = 2;\n" // line 6
+      "    y = 2; " +
+      skipped +
+      "\n" // line 6
       "  }\n" // line 7
       "  sink(y);\n" // line 8
       "  return y;\n" // line 9
@@ -4261,42 +4270,39 @@ TEST_F(DebuggerAPITest, StepOverJmpTypeOfIsOptimized) {
   auto *bm = bcProvider->getBytecodeModule();
   ASSERT_NE(bm, nullptr);
 
-  // Verify the IR optimizer + HBC ISel actually emitted OpCode::JmpTypeOfIs
-  // in testJmpTypeOfIsOpt so stepping over line 3 exercises
-  // Debugger::findJumpTarget's OpCode::JmpTypeOfIs branch even when
-  // HERMES_ENABLE_DIRECT_BCGEN is OFF.
-  bool foundJmpTypeOfIs = false;
+  // Verify that the IR optimizer and HBC ISel emitted the expected jump, so
+  // that stepping over line 3 exercises Debugger::findJumpTarget for it even
+  // when HERMES_ENABLE_DIRECT_BCGEN is OFF.
+  std::vector<OpCode> typeOfJumps;
   for (uint32_t i = 0, e = bm->getNumFunctions(); i < e; ++i) {
     auto opcodes = bm->getFunction(i).getOpcodeArray();
     for (size_t off = 0; off < opcodes.size();) {
       const auto *ip =
           reinterpret_cast<const hermes::inst::Inst *>(&opcodes[off]);
-      if (ip->opCode == hermes::inst::OpCode::JmpTypeOfIs) {
-        foundJmpTypeOfIs = true;
-        break;
+      if (ip->opCode == OpCode::JmpTypeOfIs ||
+          ip->opCode == OpCode::JmpTypeOfIsLong) {
+        typeOfJumps.push_back(ip->opCode);
       }
       off += hermes::inst::getInstSize(ip->opCode);
     }
-    if (foundJmpTypeOfIs)
-      break;
   }
-  ASSERT_TRUE(foundJmpTypeOfIs);
+  ASSERT_EQ(typeOfJumps, std::vector<OpCode>{expected});
 
   std::string bytecode;
   llvh::raw_string_ostream bcStream{bytecode};
   hermes::hbc::serializeBytecodeModule(*bm, {}, bcStream, opts);
   bcStream.flush();
 
-  rt->evaluateJavaScript(
+  rt.evaluateJavaScript(
       std::make_shared<facebook::jsi::StringBuffer>(std::move(bytecode)),
       "jmp_typeof_is_opt.js");
 
   SourceLocation bpLoc;
   bpLoc.fileName = "jmp_typeof_is_opt.js";
-  bpLoc.line = 3; // `if (typeof x === "number")` -> JmpTypeOfIs
-  BreakpointID bpId = rt->getDebugger().setBreakpoint(bpLoc);
+  bpLoc.line = 3; // `if (typeof x === "number")`
+  BreakpointID bpId = rt.getDebugger().setBreakpoint(bpLoc);
   ASSERT_NE(bpId, kInvalidBreakpoint);
-  ASSERT_TRUE(rt->getDebugger().getBreakpointInfo(bpId).resolved);
+  ASSERT_TRUE(rt.getDebugger().getBreakpointInfo(bpId).resolved);
 
   std::vector<PauseReason> reasons;
   std::vector<uint32_t> lines;
@@ -4310,14 +4316,14 @@ TEST_F(DebuggerAPITest, StepOverJmpTypeOfIsOptimized) {
     }
     return Command::continueExecution();
   });
-  rt->getDebugger().setEventObserver(&obs);
+  rt.getDebugger().setEventObserver(&obs);
   auto restoreObserver = llvh::make_scope_exit(
-      [&]() { rt->getDebugger().setEventObserver(nullptr); });
+      [&]() { rt.getDebugger().setEventObserver(nullptr); });
 
-  // Pass a number so JmpTypeOfIs takes the jump directly to line 8 (`sink(y)`).
-  double res = rt->global()
-                   .getPropertyAsFunction(*rt, "testJmpTypeOfIsOpt")
-                   .call(*rt, 42)
+  // Pass a number so the jump goes directly to line 8 (`sink(y)`).
+  double res = rt.global()
+                   .getPropertyAsFunction(rt, "testJmpTypeOfIsOpt")
+                   .call(rt, 42)
                    .asNumber();
   EXPECT_EQ(res, 1.0);
 
@@ -4326,6 +4332,21 @@ TEST_F(DebuggerAPITest, StepOverJmpTypeOfIsOptimized) {
   const std::vector<uint32_t> expectedLines{3u, 8u};
   EXPECT_EQ(reasons, expectedReasons);
   EXPECT_EQ(lines, expectedLines);
+}
+
+TEST_F(DebuggerAPITest, StepOverJmpTypeOfIsOptimized) {
+  eval("function sink(v) { return v; }");
+  stepOverOptimizedJmpTypeOfIs(*rt, "", hermes::inst::OpCode::JmpTypeOfIs);
+}
+
+TEST_F(DebuggerAPITest, StepOverJmpTypeOfIsLongOptimized) {
+  eval("function sink(v) { return v; }");
+  // More than 127 bytes of bytecode.
+  std::string skipped;
+  for (int i = 0; i < 20; ++i)
+    skipped += "sink(x); ";
+  stepOverOptimizedJmpTypeOfIs(
+      *rt, skipped, hermes::inst::OpCode::JmpTypeOfIsLong);
 }
 
 TEST(DebuggerTest, EvalNestedArrowThisInArrowFrame) {

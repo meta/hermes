@@ -32,7 +32,7 @@ print("leafFast:", leafFast([10, 20, 30], 3, 5), leafFast([1, 2, 3], 1, "hi"));
 // CHKBC: ToInt32
 // CHKBC: ToInt32
 // CHKBC: ToUint32
-// CHKBC: JmpTypeOfIs
+// CHKBC: JmpTypeOfIsLong
 
 // Also verify NaN-safe negation in fused compare-branches (`NaN < 5` is false!).
 function testNaNBranch(v) {

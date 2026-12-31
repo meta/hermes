@@ -1041,13 +1041,18 @@ EMIT_JMP_NO_COND(Jmp)
 
 #undef EMIT_JMP_NO_COND
 
-inline void JITContext::Compiler::emitJmpTypeOfIs(
-    const inst::JmpTypeOfIsInst *inst) {
-  em_.jmpTypeOfIs(
-      bbLabelFromInst(inst, inst->op1),
-      FR(inst->op2),
-      TypeOfIsTypes(inst->op3));
-}
+#define EMIT_JMP_TYPE_OF_IS(name)                                              \
+  inline void JITContext::Compiler::emit##name(const inst::name##Inst *inst) { \
+    em_.jmpTypeOfIs(                                                           \
+        bbLabelFromInst(inst, inst->op1),                                      \
+        FR(inst->op2),                                                         \
+        TypeOfIsTypes(inst->op3));                                             \
+  }
+
+EMIT_JMP_TYPE_OF_IS(JmpTypeOfIs)
+EMIT_JMP_TYPE_OF_IS(JmpTypeOfIsLong)
+
+#undef EMIT_JMP_TYPE_OF_IS
 
 inline void JITContext::Compiler::emitTypeOfIs(const inst::TypeOfIsInst *inst) {
   em_.typeOfIs(FR(inst->op1), FR(inst->op2), TypeOfIsTypes(inst->op3));

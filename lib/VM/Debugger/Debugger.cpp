@@ -77,9 +77,6 @@ llvh::Optional<uint32_t> Debugger::findJumpTarget(
 
   switch (ip->opCode) {
 #include "hermes/BCGen/HBC/BytecodeList.def"
-    case OpCode::JmpTypeOfIs: {
-      return offset + ip->iJmpTypeOfIs.op1;
-    }
     default:
       return llvh::None;
   }

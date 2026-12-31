@@ -947,6 +947,8 @@ DEFINE_OPCODE_2(TypedLoadParent, Reg8, Reg8)
 // The macros will automatically generate two opcodes for each definition,
 // one short jump that takes Addr8 as target and one long jump that takes
 // Addr32 as target. The address is relative to the offset of the instruction.
+// A jump with other operand types is defined as two opcodes, with Addr8 and
+// Addr32 as the first operand, and DEFINE_JUMP_LONG_VARIANT.
 #ifndef DEFINE_JUMP_1
 #define DEFINE_JUMP_1(name)           \
   DEFINE_OPCODE_1(name, Addr8)        \
@@ -980,7 +982,9 @@ DEFINE_JUMP_2(JmpUndefined)
 /// Arg1 is the target.
 /// Arg2 is the value to test.
 /// Arg3 is the TypeOfIsTypes (see Typeof.h).
-DEFINE_OPCODE_3(JmpTypeOfIs, Addr32, Reg8, UInt16)
+DEFINE_OPCODE_3(JmpTypeOfIs, Addr8, Reg8, UInt16)
+DEFINE_OPCODE_3(JmpTypeOfIsLong, Addr32, Reg8, UInt16)
+DEFINE_JUMP_LONG_VARIANT(JmpTypeOfIs, JmpTypeOfIsLong)
 
 /// Conditional branches to Arg1 based on Arg2 and Arg3.
 /// The *N branches assume numbers and are illegal for other types.

@@ -1785,7 +1785,8 @@ void HBCISel::generateHBCCmpBrTypeOfIsInst(
     types = types.invert();
     std::swap(trueBlock, falseBlock);
   }
-  registerLongJump(BCFGen_->emitJmpTypeOfIs(0, arg, types.getRaw()), trueBlock);
+  registerLongJump(
+      BCFGen_->emitJmpTypeOfIsLong(0, arg, types.getRaw()), trueBlock);
   if (next != falseBlock) {
     registerLongJump(BCFGen_->emitJmpLong(0), falseBlock);
   }

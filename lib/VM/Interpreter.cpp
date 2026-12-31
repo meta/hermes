@@ -3304,6 +3304,15 @@ tailCall:
         }
         DISPATCH;
       }
+      CASE(JmpTypeOfIsLong) {
+        TypeOfIsTypes types(ip->iJmpTypeOfIsLong.op3);
+        if (matchTypeOfIs(O2REG(JmpTypeOfIsLong), types)) {
+          ip = IPADD(ip->iJmpTypeOfIsLong.op1);
+        } else {
+          ip = NEXTINST(JmpTypeOfIsLong);
+        }
+        DISPATCH;
+      }
 
       CASE(AddOwnPrivateBySym) {
         CAPTURE_IP_ASSIGN(

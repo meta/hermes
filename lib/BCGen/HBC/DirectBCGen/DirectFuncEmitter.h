@@ -2859,7 +2859,7 @@ class DirectFuncEmitter {
       uint32_t r1,
       uint32_t r2);
 
-  /// Emit JmpTypeOfIs to \p target.
+  /// Emit JmpTypeOfIs or JmpTypeOfIsLong to \p target.
   void emitJmpTypeOfIsTo(DirectLabel &target, uint32_t reg, uint16_t typesRaw);
 
   /// Emit JStrictEqual / JStrictEqualLong to \p target.
