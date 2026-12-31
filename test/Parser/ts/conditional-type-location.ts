@@ -66,6 +66,9 @@ type F = (G) extends H ? I : J;
 // CHECK-NEXT:                  },
 // CHECK-NEXT:                  "constraint": null,
 // CHECK-NEXT:                  "default": null,
+// CHECK-NEXT:                  "const": false,
+// CHECK-NEXT:                  "in": false,
+// CHECK-NEXT:                  "out": false,
 // CHECK-NEXT:                  "range": [
 // CHECK-NEXT:                    379,
 // CHECK-NEXT:                    380

@@ -117,7 +117,6 @@ void JSParserImpl::initializeIdentifiers() {
   mappedTypeMinusOptionalIdent_ = kw_.identMappedTypeMinusOptional;
 
   checksIdent_ = kw_.identChecks;
-  assertsIdent_ = kw_.identFlowAsserts;
   impliesIdent_ = kw_.identImplies;
 
   // Flow Component syntax
@@ -136,9 +135,6 @@ void JSParserImpl::initializeIdentifiers() {
 
   // Flow `writeonly` variance modifier (Flow-only counterpart to readonly).
   writeonlyIdent_ = kw_.identWriteonly;
-
-  // Flow `out` type-parameter variance modifier (long-form spelling of `+T`).
-  outIdent_ = kw_.identOut;
 #endif
 
 #if HERMES_PARSE_TS
@@ -155,6 +151,8 @@ void JSParserImpl::initializeIdentifiers() {
   namespaceIdent_ = kw_.identNamespace;
   isIdent_ = kw_.identIs;
   inferIdent_ = kw_.identInfer;
+  assertsIdent_ = kw_.identAsserts;
+  outIdent_ = kw_.identOut;
   constIdent_ = kw_.identConst;
 #endif
 
@@ -329,8 +327,16 @@ bool JSParserImpl::eatSemi(bool optional) {
   }
 
   if (tok_->getKind() == TokenKind::r_brace ||
-      tok_->getKind() == TokenKind::eof ||
-      lexer_.isNewLineBeforeCurrentToken()) {
+      tok_->getKind() == TokenKind::eof) {
+    return true;
+  }
+  if (lexer_.isNewLineBeforeCurrentToken()) {
+#if HERMES_PARSE_FLOW || HERMES_PARSE_TS
+    // If the statement ends with a type, the next token was scanned as a part
+    // of that type.
+    if (context_.getParseTypes())
+      lexer_.rescanTokenAfterType(JSLexer::GrammarContext::AllowRegExp);
+#endif
     return true;
   }
 
@@ -377,15 +383,13 @@ Optional<ESTree::ProgramNode *> JSParserImpl::parseProgram() {
   return program;
 }
 
-Optional<ESTree::FunctionDeclarationNode *>
-JSParserImpl::parseFunctionDeclaration(Param param, bool forceEagerly) {
-  auto optRes = parseFunctionHelper(param, true, forceEagerly);
-  if (!optRes)
-    return None;
-  return cast<ESTree::FunctionDeclarationNode>(*optRes);
+Optional<ESTree::Node *> JSParserImpl::parseFunctionDeclaration(
+    Param param,
+    bool forceEagerly) {
+  return parseFunctionHelper(param, true, forceEagerly);
 }
 
-Optional<ESTree::FunctionLikeNode *> JSParserImpl::parseFunctionHelper(
+Optional<ESTree::Node *> JSParserImpl::parseFunctionHelper(
     Param param,
     bool isDeclaration,
     bool forceEagerly) {
@@ -418,7 +422,7 @@ Optional<ESTree::FunctionLikeNode *> JSParserImpl::parseFunctionHelper(
   llvh::SaveAndRestore<bool> saveNameParamAwait(paramAwait_, nameParamAwait);
 
   // identifier
-  auto optId = parseBindingIdentifier(Param{});
+  auto optId = parseBindingIdentifier(Param{}, AllowTypeAnnotation::No);
   // If this is a default function declaration, then we can match
   // [+Default] function ( FormalParameters ) { FunctionBody }
   // so the identifier is optional and we can make it nullptr.
@@ -493,12 +497,23 @@ Optional<ESTree::FunctionLikeNode *> JSParserImpl::parseFunctionHelper(
 #if HERMES_PARSE_TS
   if (context_.getParseTS() && check(TokenKind::colon)) {
     SMLoc annotStart = advance(JSLexer::GrammarContext::Type).Start;
-    if (!check(checksIdent_)) {
-      auto optRet = parseTypeAnnotationTS(annotStart);
-      if (!optRet)
-        return None;
-      returnType = *optRet;
-    }
+    auto optRet = parseReturnTypeAnnotationTS(annotStart);
+    if (!optRet)
+      return None;
+    returnType = *optRet;
+  }
+  if (isDeclaration && !check(TokenKind::l_brace) && context_.getParseTS() &&
+      eatSemi(/* optional */ true)) {
+    return setLocation(
+        startLoc,
+        getPrevTokenEndLoc(),
+        new (context_) ESTree::TSDeclareFunctionNode(
+            optId ? *optId : nullptr,
+            std::move(paramList),
+            typeParams,
+            returnType,
+            isGenerator,
+            isAsync));
   }
 #endif
 
@@ -614,35 +629,41 @@ bool JSParserImpl::parseFormalParameters(
   // (
   SMLoc lparenLoc = advance().Start;
 
+  bool hasNext = true;
 #if HERMES_PARSE_FLOW || HERMES_PARSE_TS
   // The first parameter can be 'this' in Flow and TypeScript.
   if (context_.getParseTypes() && check(TokenKind::rw_this)) {
     auto *name = tok_->getResWordIdentifier();
     SMLoc thisParamStart = advance().Start;
 
-    SMLoc annotStart = tok_->getStartLoc();
-    if (!eat(
-            TokenKind::colon,
-            JSLexer::GrammarContext::Type,
-            "in 'this' type annotation",
-            "start of 'this'",
-            thisParamStart))
-      return false;
+    ESTree::Node *type = nullptr;
+    // Only Flow requires a type.
+    if (!context_.getParseTS() ||
+        !checkN(TokenKind::comma, TokenKind::r_paren)) {
+      SMLoc annotStart = tok_->getStartLoc();
+      if (!eat(
+              TokenKind::colon,
+              JSLexer::GrammarContext::Type,
+              "in 'this' type annotation",
+              "start of 'this'",
+              thisParamStart))
+        return false;
 
-    auto optType = parseTypeAnnotation(annotStart);
-    if (!optType)
-      return false;
-    ESTree::Node *type = *optType;
+      auto optType = parseTypeAnnotation(annotStart);
+      if (!optType)
+        return false;
+      type = *optType;
+    }
     paramList.push_back(*setLocation(
         thisParamStart,
         getPrevTokenEndLoc(),
         new (context_) ESTree::IdentifierNode(name, type, false)));
 
-    checkAndEat(TokenKind::comma);
+    hasNext = checkAndEat(TokenKind::comma);
   }
 #endif
 
-  while (!check(TokenKind::r_paren)) {
+  while (hasNext && !check(TokenKind::r_paren)) {
     if (check(TokenKind::dotdotdot)) {
       // BindingRestElement.
       auto optRestElem = parseBindingRestElement(param);
@@ -653,14 +674,14 @@ bool JSParserImpl::parseFormalParameters(
     }
 
     // BindingElement.
-    auto optElem = parseBindingElement(param);
+    auto optElem =
+        parseBindingElement(param, AllowTypeAnnotation::YesOrOptional);
     if (!optElem)
       return false;
 
     paramList.push_back(*optElem.getValue());
 
-    if (!checkAndEat(TokenKind::comma))
-      break;
+    hasNext = checkAndEat(TokenKind::comma);
   }
 
   // )
@@ -1077,7 +1098,8 @@ bool JSParserImpl::validateBindingIdentifier(
 }
 
 Optional<ESTree::IdentifierNode *> JSParserImpl::parseBindingIdentifier(
-    Param param) {
+    Param param,
+    AllowTypeAnnotation allowTypeAnnotation) {
   if (!check(TokenKind::identifier) && !tok_->isResWord()) {
     return None;
   }
@@ -1095,7 +1117,8 @@ Optional<ESTree::IdentifierNode *> JSParserImpl::parseBindingIdentifier(
   ESTree::Node *type = nullptr;
   bool optional = false;
 #if HERMES_PARSE_FLOW || HERMES_PARSE_TS
-  if (context_.getParseTypes()) {
+  if (allowTypeAnnotation != AllowTypeAnnotation::No &&
+      context_.getParseTypes()) {
     if (check(TokenKind::question)) {
       optional = true;
       advance(JSLexer::GrammarContext::Type);
@@ -1338,6 +1361,9 @@ Optional<ESTree::ArrayPatternNode *> JSParserImpl::parseArrayBindingPattern(
     Param param,
     AllowTypeAnnotation allowTypeAnnotation) {
   assert(check(TokenKind::l_square) && "ArrayBindingPattern expects '['");
+  AllowTypeAnnotation allowElementType =
+      allowTypeAnnotation == AllowTypeAnnotation::No ? AllowTypeAnnotation::No
+                                                     : AllowTypeAnnotation::Yes;
 
   // Eat the '[', recording the start location.
   auto startLoc = advance().Start;
@@ -1352,14 +1378,14 @@ Optional<ESTree::ArrayPatternNode *> JSParserImpl::parseArrayBindingPattern(
             *setLocation(tok_, tok_, new (context_) ESTree::EmptyNode()));
       } else if (check(TokenKind::dotdotdot)) {
         // BindingRestElement.
-        auto optRestElem = parseBindingRestElement(param);
+        auto optRestElem = parseBindingRestElement(param, allowElementType);
         if (!optRestElem)
           return None;
         elemList.push_back(*optRestElem.getValue());
         break;
       } else {
         // BindingElement.
-        auto optElem = parseBindingElement(param);
+        auto optElem = parseBindingElement(param, allowElementType);
         if (!optElem)
           return None;
         elemList.push_back(*optElem.getValue());
@@ -1383,7 +1409,14 @@ Optional<ESTree::ArrayPatternNode *> JSParserImpl::parseArrayBindingPattern(
   ESTree::Node *type = nullptr;
 #if HERMES_PARSE_FLOW || HERMES_PARSE_TS
   if (context_.getParseTypes() &&
-      allowTypeAnnotation == AllowTypeAnnotation::Yes) {
+      allowTypeAnnotation != AllowTypeAnnotation::No) {
+#if HERMES_PARSE_TS
+    if (allowTypeAnnotation == AllowTypeAnnotation::YesOrOptional &&
+        context_.getParseTS()) {
+      // `({x}?: T)`. A pattern has no field for this.
+      checkAndEat(TokenKind::question, JSLexer::GrammarContext::Type);
+    }
+#endif
     if (check(TokenKind::colon)) {
       SMLoc annotStart = advance(JSLexer::GrammarContext::Type).Start;
       auto optType = parseTypeAnnotation(annotStart);
@@ -1400,17 +1433,19 @@ Optional<ESTree::ArrayPatternNode *> JSParserImpl::parseArrayBindingPattern(
       new (context_) ESTree::ArrayPatternNode(std::move(elemList), type));
 }
 
-Optional<ESTree::Node *> JSParserImpl::parseBindingElement(Param param) {
+Optional<ESTree::Node *> JSParserImpl::parseBindingElement(
+    Param param,
+    AllowTypeAnnotation allowTypeAnnotation) {
   CHECK_RECURSION;
   ESTree::Node *elem;
 
   if (check(TokenKind::l_square, TokenKind::l_brace)) {
-    auto optPat = parseBindingPattern(param);
+    auto optPat = parseBindingPattern(param, allowTypeAnnotation);
     if (!optPat)
       return None;
     elem = *optPat;
   } else {
-    auto optIdent = parseBindingIdentifier(param);
+    auto optIdent = parseBindingIdentifier(param, allowTypeAnnotation);
     if (!optIdent) {
       error(
           tok_->getStartLoc(),
@@ -1430,14 +1465,16 @@ Optional<ESTree::Node *> JSParserImpl::parseBindingElement(Param param) {
   return *optInit;
 }
 
-Optional<ESTree::Node *> JSParserImpl::parseBindingRestElement(Param param) {
+Optional<ESTree::Node *> JSParserImpl::parseBindingRestElement(
+    Param param,
+    AllowTypeAnnotation allowTypeAnnotation) {
   assert(
       check(TokenKind::dotdotdot) &&
       "BindingRestElement expected to start with '...'");
 
   auto startLoc = advance().Start;
 
-  auto optElem = parseBindingElement(param);
+  auto optElem = parseBindingElement(param, allowTypeAnnotation);
   if (!optElem)
     return None;
   if (isa<ESTree::AssignmentPatternNode>(*optElem)) {
@@ -1484,6 +1521,9 @@ Optional<ESTree::ObjectPatternNode *> JSParserImpl::parseObjectBindingPattern(
     Param param,
     AllowTypeAnnotation allowTypeAnnotation) {
   assert(check(TokenKind::l_brace) && "ObjectBindingPattern expects '{'");
+  AllowTypeAnnotation allowElementType =
+      allowTypeAnnotation == AllowTypeAnnotation::No ? AllowTypeAnnotation::No
+                                                     : AllowTypeAnnotation::Yes;
 
   // Eat the '{', recording the start location.
   auto startLoc = advance().Start;
@@ -1494,13 +1534,13 @@ Optional<ESTree::ObjectPatternNode *> JSParserImpl::parseObjectBindingPattern(
     for (;;) {
       if (check(TokenKind::dotdotdot)) {
         // BindingRestProperty.
-        auto optRestElem = parseBindingRestProperty(param);
+        auto optRestElem = parseBindingRestProperty(param, allowElementType);
         if (!optRestElem)
           return None;
         propList.push_back(*optRestElem.getValue());
         break;
       }
-      auto optProp = parseBindingProperty(param);
+      auto optProp = parseBindingProperty(param, allowElementType);
       if (!optProp)
         return None;
 
@@ -1524,7 +1564,14 @@ Optional<ESTree::ObjectPatternNode *> JSParserImpl::parseObjectBindingPattern(
   ESTree::Node *type = nullptr;
 #if HERMES_PARSE_FLOW || HERMES_PARSE_TS
   if (context_.getParseTypes() &&
-      allowTypeAnnotation == AllowTypeAnnotation::Yes) {
+      allowTypeAnnotation != AllowTypeAnnotation::No) {
+#if HERMES_PARSE_TS
+    if (allowTypeAnnotation == AllowTypeAnnotation::YesOrOptional &&
+        context_.getParseTS()) {
+      // `({x}?: T)`. A pattern has no field for this.
+      checkAndEat(TokenKind::question, JSLexer::GrammarContext::Type);
+    }
+#endif
     if (check(TokenKind::colon)) {
       SMLoc annotStart = advance(JSLexer::GrammarContext::Type).Start;
       auto optType = parseTypeAnnotation(annotStart);
@@ -1542,7 +1589,8 @@ Optional<ESTree::ObjectPatternNode *> JSParserImpl::parseObjectBindingPattern(
 }
 
 Optional<ESTree::PropertyNode *> JSParserImpl::parseBindingProperty(
-    Param param) {
+    Param param,
+    AllowTypeAnnotation allowTypeAnnotation) {
   bool computed = check(TokenKind::l_square);
   TokenKind keyKind = tok_->getKind();
   SMLoc startLoc = tok_->getStartLoc();
@@ -1557,7 +1605,7 @@ Optional<ESTree::PropertyNode *> JSParserImpl::parseBindingProperty(
   if (checkAndEat(TokenKind::colon)) {
     // PropertyName ":" BindingElement
     //               ^
-    auto optElement = parseBindingElement(Param{});
+    auto optElement = parseBindingElement(Param{}, allowTypeAnnotation);
     if (!optElement)
       return None;
     value = optElement.getValue();
@@ -1610,7 +1658,8 @@ Optional<ESTree::PropertyNode *> JSParserImpl::parseBindingProperty(
 }
 
 Optional<ESTree::Node *> JSParserImpl::parseBindingRestProperty(
-    hermes::parser::detail::Param param) {
+    Param param,
+    AllowTypeAnnotation allowTypeAnnotation) {
   assert(
       check(TokenKind::dotdotdot) &&
       "BindingRestProperty expected to start with '...'");
@@ -1620,9 +1669,9 @@ Optional<ESTree::Node *> JSParserImpl::parseBindingRestProperty(
   // NOTE: the spec says that this cannot be another pattern, even though it
   // would make sense.
 #if 0
-  auto optElem = parseBindingElement(param);
+  auto optElem = parseBindingElement(param, allowTypeAnnotation);
 #else
-  auto optElem = parseBindingIdentifier(param);
+  auto optElem = parseBindingIdentifier(param, allowTypeAnnotation);
 #endif
   if (!optElem) {
     error(
@@ -1766,7 +1815,15 @@ Optional<ESTree::IfStatementNode *> JSParserImpl::parseIfStatement(
             (*optFunction)->getStartLoc(),
             "In strict mode, functions cannot be declared in if statements");
       }
-      if ((*optFunction)->_generator || (*optFunction)->_async) {
+      auto *function =
+          llvh::dyn_cast<ESTree::FunctionDeclarationNode>(*optFunction);
+      if (!function) {
+        error(
+            (*optFunction)->getSourceRange(),
+            "a function without a body cannot be declared in an if statement");
+        return None;
+      }
+      if (function->_generator || function->_async) {
         error(
             (*optFunction)->getStartLoc(),
             "Functions in if statements cannot be generator/async");
@@ -3732,6 +3789,12 @@ Optional<ESTree::Node *> JSParserImpl::parsePropertyAssignment(bool eagerly) {
       if (!optParam)
         return None;
       params.push_back(**optParam);
+
+#if HERMES_PARSE_TS
+      // Only TypeScript allows a trailing comma here.
+      if (check(TokenKind::comma) && context_.getParseTS())
+        advance();
+#endif
 
       if (!eat(
               TokenKind::r_paren,
@@ -7119,6 +7182,19 @@ Optional<ESTree::Node *> JSParserImpl::parseClassElement(
             Twine(funcExpr->_params.size()));
   }
 
+#if HERMES_PARSE_TS
+  if (special == SpecialKind::Set && context_.getParseTS() &&
+      funcExpr->_params.size() == 1) {
+    // StripTS removes `this`, and then no parameter would be left.
+    auto *param = dyn_cast<ESTree::IdentifierNode>(&funcExpr->_params.front());
+    if (param && param->_name == thisIdent_) {
+      error(
+          param->getSourceRange(),
+          "a setter must have another parameter than 'this'");
+    }
+  }
+#endif
+
   if (special == SpecialKind::Set && funcExpr->_params.size() != 1) {
     error(
         {startLoc, funcExpr->getEndLoc()},
@@ -8226,7 +8302,8 @@ Optional<ESTree::Node *> JSParserImpl::parseAssignmentExpression(
 #if HERMES_PARSE_TS
     if (context_.getParseTS()) {
       // Separate logic for TS parsing here, because the semantics don't
-      // require as much complexity as Flow due to a lack of predicates.
+      // require as much complexity as Flow: a predicate is a part of the return
+      // type.
       if ((typedArrowSavePoint ||
            !canRejectTypedArrow(allowTypedArrowFunction)) &&
           canParseTypedArrowColon(
@@ -8251,7 +8328,7 @@ Optional<ESTree::Node *> JSParserImpl::parseAssignmentExpression(
         CollectMessagesRAII collect{&sm_, true};
         uint64_t savedRecHits = recursionLimitHitCount_;
         SMLoc annotStart = advance(JSLexer::GrammarContext::Type).Start;
-        auto optType = parseTypeAnnotationTS(annotStart);
+        auto optType = parseReturnTypeAnnotationTS(annotStart);
         if (optType)
           returnType = *optType;
         if (optType) {

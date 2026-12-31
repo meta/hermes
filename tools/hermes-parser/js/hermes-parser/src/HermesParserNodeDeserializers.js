@@ -1940,6 +1940,7 @@ function deserializeTSTypePredicate() {
     loc: this.addEmptyLoc(),
     parameterName: this.deserializeNode(),
     typeAnnotation: this.deserializeNode(),
+    asserts: this.deserializeBoolean(),
   };
 }
 function deserializeTSTupleType() {
@@ -2009,6 +2010,18 @@ function deserializeTSInstantiationExpression() {
     loc: this.addEmptyLoc(),
     expression: this.deserializeNode(),
     typeParameters: this.deserializeNode(),
+  };
+}
+function deserializeTSDeclareFunction() {
+  return {
+    type: 'TSDeclareFunction',
+    loc: this.addEmptyLoc(),
+    id: this.deserializeNode(),
+    params: this.deserializeNodeList(),
+    typeParameters: this.deserializeNode(),
+    returnType: this.deserializeNode(),
+    generator: this.deserializeBoolean(),
+    async: this.deserializeBoolean(),
   };
 }
 function deserializeTSParameterProperty() {
@@ -2117,6 +2130,9 @@ function deserializeTSTypeParameter() {
     name: this.deserializeNode(),
     constraint: this.deserializeNode(),
     default: this.deserializeNode(),
+    const: this.deserializeBoolean(),
+    in: this.deserializeBoolean(),
+    out: this.deserializeBoolean(),
   };
 }
 function deserializeTSTypeParameterInstantiation() {
@@ -2609,6 +2625,7 @@ module.exports = [
   deserializeTSSatisfiesExpression,
   deserializeTSNonNullExpression,
   deserializeTSInstantiationExpression,
+  deserializeTSDeclareFunction,
   deserializeTSParameterProperty,
   deserializeTSTypeAliasDeclaration,
   deserializeTSInterfaceDeclaration,

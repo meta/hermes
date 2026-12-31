@@ -1323,10 +1323,12 @@ ESTREE_NODE_4_ARGS(
     NodePtr, returnType, false,
     NodePtr, typeParameters, true,
     NodeBoolean, abstract, false)
-ESTREE_NODE_2_ARGS(
+// [asserts] parameterName [is typeAnnotation]
+ESTREE_NODE_3_ARGS(
     TSTypePredicate, TS,
     NodePtr, parameterName, false,
-    NodePtr, typeAnnotation, false)
+    NodePtr, typeAnnotation, true,
+    NodeBoolean, asserts, false)
 
 ESTREE_NODE_1_ARGS(
     TSTupleType, TS,
@@ -1367,6 +1369,15 @@ ESTREE_NODE_2_ARGS(
     NodePtr, expression, false,
     NodePtr, typeParameters, false)
 
+// A function declaration without a body, for example an overload.
+ESTREE_NODE_6_ARGS(
+    TSDeclareFunction, TS,
+    NodePtr, id, true,
+    NodeList, params, false,
+    NodePtr, typeParameters, true,
+    NodePtr, returnType, true,
+    NodeBoolean, generator, false,
+    NodeBoolean, async, false)
 ESTREE_NODE_5_ARGS(
     TSParameterProperty, TS,
     NodePtr, parameter, false,
@@ -1423,11 +1434,14 @@ ESTREE_NODE_2_ARGS(
 ESTREE_NODE_1_ARGS(
     TSTypeParameterDeclaration, TS,
     NodeList, params, false)
-ESTREE_NODE_3_ARGS(
+ESTREE_NODE_6_ARGS(
     TSTypeParameter, TS,
     NodePtr, name, false,
     NodePtr, constraint, true,
-    NodePtr, default, true)
+    NodePtr, default, true,
+    NodeBoolean, const, false,
+    NodeBoolean, in, false,
+    NodeBoolean, out, false)
 
 ESTREE_NODE_1_ARGS(
     TSTypeParameterInstantiation, TS,

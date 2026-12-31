@@ -27,6 +27,20 @@ class Private {
 print(Private.make().sum());
 // CHECK: 3
 
+// A `this` parameter without a type.
+class Receiver {
+  x: number = 4;
+  get4(this): number { return this.x; }
+}
+function second<T>(this, x: number, y: T): T { return y; }
+print(new Receiver().get4(), second(1, 'b').length);
+// CHECK-NEXT: 4 1
+type ThisWithoutType = (this) => number;
+const thisWithoutType: ThisWithoutType = () => 5;
+const noThis: () => number = thisWithoutType;
+print(noThis());
+// CHECK-NEXT: 5
+
 // Return types of all kinds of functions.
 const expression = function (x: number): number { return x + 1; };
 const arrow = (x: number): number => x + 2;

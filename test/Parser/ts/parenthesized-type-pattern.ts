@@ -24,6 +24,7 @@ let k: (readonly [A]) => B;
 let l: (readonly: A, static, public?: B) => C;
 let m = (p): ({x: A} | null) => p;
 let n = (p): ({x: A, [k: string]: B}) => p;
+let o = (p): ([a: A, b?: B, ...c: C[]]) => p;
 
 // Auto-generated content below. Please do not modify manually.
 
@@ -754,6 +755,96 @@ let n = (p): ({x: A, [k: string]: B}) => p;
 // CHECK-NEXT:          "id": {
 // CHECK-NEXT:            "type": "Identifier",
 // CHECK-NEXT:            "name": "n"
+// CHECK-NEXT:          }
+// CHECK-NEXT:        }
+// CHECK-NEXT:      ]
+// CHECK-NEXT:    },
+// CHECK-NEXT:    {
+// CHECK-NEXT:      "type": "VariableDeclaration",
+// CHECK-NEXT:      "kind": "let",
+// CHECK-NEXT:      "declarations": [
+// CHECK-NEXT:        {
+// CHECK-NEXT:          "type": "VariableDeclarator",
+// CHECK-NEXT:          "init": {
+// CHECK-NEXT:            "type": "ArrowFunctionExpression",
+// CHECK-NEXT:            "params": [
+// CHECK-NEXT:              {
+// CHECK-NEXT:                "type": "Identifier",
+// CHECK-NEXT:                "name": "p"
+// CHECK-NEXT:              }
+// CHECK-NEXT:            ],
+// CHECK-NEXT:            "body": {
+// CHECK-NEXT:              "type": "Identifier",
+// CHECK-NEXT:              "name": "p"
+// CHECK-NEXT:            },
+// CHECK-NEXT:            "returnType": {
+// CHECK-NEXT:              "type": "TSTypeAnnotation",
+// CHECK-NEXT:              "typeAnnotation": {
+// CHECK-NEXT:                "type": "TSTupleType",
+// CHECK-NEXT:                "elementTypes": [
+// CHECK-NEXT:                  {
+// CHECK-NEXT:                    "type": "TSNamedTupleMember",
+// CHECK-NEXT:                    "label": {
+// CHECK-NEXT:                      "type": "Identifier",
+// CHECK-NEXT:                      "name": "a"
+// CHECK-NEXT:                    },
+// CHECK-NEXT:                    "elementType": {
+// CHECK-NEXT:                      "type": "TSTypeReference",
+// CHECK-NEXT:                      "typeName": {
+// CHECK-NEXT:                        "type": "Identifier",
+// CHECK-NEXT:                        "name": "A"
+// CHECK-NEXT:                      },
+// CHECK-NEXT:                      "typeParameters": null
+// CHECK-NEXT:                    },
+// CHECK-NEXT:                    "optional": false
+// CHECK-NEXT:                  },
+// CHECK-NEXT:                  {
+// CHECK-NEXT:                    "type": "TSNamedTupleMember",
+// CHECK-NEXT:                    "label": {
+// CHECK-NEXT:                      "type": "Identifier",
+// CHECK-NEXT:                      "name": "b"
+// CHECK-NEXT:                    },
+// CHECK-NEXT:                    "elementType": {
+// CHECK-NEXT:                      "type": "TSTypeReference",
+// CHECK-NEXT:                      "typeName": {
+// CHECK-NEXT:                        "type": "Identifier",
+// CHECK-NEXT:                        "name": "B"
+// CHECK-NEXT:                      },
+// CHECK-NEXT:                      "typeParameters": null
+// CHECK-NEXT:                    },
+// CHECK-NEXT:                    "optional": true
+// CHECK-NEXT:                  },
+// CHECK-NEXT:                  {
+// CHECK-NEXT:                    "type": "TSRestType",
+// CHECK-NEXT:                    "typeAnnotation": {
+// CHECK-NEXT:                      "type": "TSNamedTupleMember",
+// CHECK-NEXT:                      "label": {
+// CHECK-NEXT:                        "type": "Identifier",
+// CHECK-NEXT:                        "name": "c"
+// CHECK-NEXT:                      },
+// CHECK-NEXT:                      "elementType": {
+// CHECK-NEXT:                        "type": "TSArrayType",
+// CHECK-NEXT:                        "elementType": {
+// CHECK-NEXT:                          "type": "TSTypeReference",
+// CHECK-NEXT:                          "typeName": {
+// CHECK-NEXT:                            "type": "Identifier",
+// CHECK-NEXT:                            "name": "C"
+// CHECK-NEXT:                          },
+// CHECK-NEXT:                          "typeParameters": null
+// CHECK-NEXT:                        }
+// CHECK-NEXT:                      },
+// CHECK-NEXT:                      "optional": false
+// CHECK-NEXT:                    }
+// CHECK-NEXT:                  }
+// CHECK-NEXT:                ]
+// CHECK-NEXT:              }
+// CHECK-NEXT:            },
+// CHECK-NEXT:            "expression": true,
+// CHECK-NEXT:            "async": false
+// CHECK-NEXT:          },
+// CHECK-NEXT:          "id": {
+// CHECK-NEXT:            "type": "Identifier",
+// CHECK-NEXT:            "name": "o"
 // CHECK-NEXT:          }
 // CHECK-NEXT:        }
 // CHECK-NEXT:      ]

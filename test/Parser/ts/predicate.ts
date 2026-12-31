@@ -36,7 +36,8 @@ function foo(): T is number {}
 // CHECK-NEXT:             "typeAnnotation": {
 // CHECK-NEXT:               "type": "TSNumberKeyword"
 // CHECK-NEXT:             }
-// CHECK-NEXT:           }
+// CHECK-NEXT:           },
+// CHECK-NEXT:           "asserts": false
 // CHECK-NEXT:         }
 // CHECK-NEXT:       },
 // CHECK-NEXT:       "generator": false,

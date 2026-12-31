@@ -647,7 +647,10 @@ class JSLexer {
   /// Scan the current token again as part of an expression. Call it if the
   /// token follows a type, and was therefore scanned with GrammarContext::Type,
   /// where for example `??` is two tokens.
-  const Token *rescanTokenAfterType();
+  /// \param grammarContext AllowDiv if the expression before the type can go
+  ///   on, or AllowRegExp if a new one starts.
+  const Token *rescanTokenAfterType(
+      GrammarContext grammarContext = GrammarContext::AllowDiv);
 
   /// Replace the current token `<<` with its first character. This can be
   /// undone with a SavePoint.

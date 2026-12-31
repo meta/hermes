@@ -31,7 +31,10 @@ type A = infer U extends B ? C : D;
 // CHECK-NEXT:               "name": "U"
 // CHECK-NEXT:             },
 // CHECK-NEXT:             "constraint": null,
-// CHECK-NEXT:             "default": null
+// CHECK-NEXT:             "default": null,
+// CHECK-NEXT:             "const": false,
+// CHECK-NEXT:             "in": false,
+// CHECK-NEXT:             "out": false
 // CHECK-NEXT:           }
 // CHECK-NEXT:         },
 // CHECK-NEXT:         "extendsType": {
@@ -96,7 +99,10 @@ type B = T extends infer U extends C ? D : E;
 // CHECK-NEXT:               },
 // CHECK-NEXT:               "typeParameters": null
 // CHECK-NEXT:             },
-// CHECK-NEXT:             "default": null
+// CHECK-NEXT:             "default": null,
+// CHECK-NEXT:             "const": false,
+// CHECK-NEXT:             "in": false,
+// CHECK-NEXT:             "out": false
 // CHECK-NEXT:           }
 // CHECK-NEXT:         },
 // CHECK-NEXT:         "trueType": {
@@ -148,7 +154,10 @@ type C = T extends (infer U extends B ? C : D) ? E : F;
 // CHECK-NEXT:                 "name": "U"
 // CHECK-NEXT:               },
 // CHECK-NEXT:               "constraint": null,
-// CHECK-NEXT:               "default": null
+// CHECK-NEXT:               "default": null,
+// CHECK-NEXT:               "const": false,
+// CHECK-NEXT:               "in": false,
+// CHECK-NEXT:               "out": false
 // CHECK-NEXT:             }
 // CHECK-NEXT:           },
 // CHECK-NEXT:           "extendsType": {
@@ -232,7 +241,10 @@ type D = T extends [infer U extends B, infer V] ? C : D;
 // CHECK-NEXT:                   },
 // CHECK-NEXT:                   "typeParameters": null
 // CHECK-NEXT:                 },
-// CHECK-NEXT:                 "default": null
+// CHECK-NEXT:                 "default": null,
+// CHECK-NEXT:                 "const": false,
+// CHECK-NEXT:                 "in": false,
+// CHECK-NEXT:                 "out": false
 // CHECK-NEXT:               }
 // CHECK-NEXT:             },
 // CHECK-NEXT:             {
@@ -244,7 +256,10 @@ type D = T extends [infer U extends B, infer V] ? C : D;
 // CHECK-NEXT:                   "name": "V"
 // CHECK-NEXT:                 },
 // CHECK-NEXT:                 "constraint": null,
-// CHECK-NEXT:                 "default": null
+// CHECK-NEXT:                 "default": null,
+// CHECK-NEXT:                 "const": false,
+// CHECK-NEXT:                 "in": false,
+// CHECK-NEXT:                 "out": false
 // CHECK-NEXT:               }
 // CHECK-NEXT:             }
 // CHECK-NEXT:           ]

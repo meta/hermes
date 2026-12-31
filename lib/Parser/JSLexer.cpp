@@ -1036,13 +1036,16 @@ const Token *JSLexer::rescanRBraceInTemplateLiteral() {
   return &token_;
 }
 
-const Token *JSLexer::rescanTokenAfterType() {
+const Token *JSLexer::rescanTokenAfterType(GrammarContext grammarContext) {
   const char *start = token_.getStartLoc().getPointer();
   // Only tokens that start with one of these characters, and names that contain
   // a `@`, are different in a type.
   if (!llvh::is_contained({'<', '>', '?', '{', '|', '%', '@'}, *start) &&
       !(token_.getKind() == TokenKind::identifier &&
-        llvh::StringRef(start, curCharPtr_ - start).contains('@')))
+        llvh::StringRef(start, curCharPtr_ - start).contains('@')) &&
+      !(grammarContext == GrammarContext::AllowRegExp &&
+        (token_.getKind() == TokenKind::slash ||
+         token_.getKind() == TokenKind::slashequal)))
     return &token_;
 
   // Undo the storage for the token.
@@ -1052,7 +1055,7 @@ const Token *JSLexer::rescanTokenAfterType() {
   const bool savedNewLine = newLineBeforeCurrentToken_;
   const SMLoc savedPrevTokenEndLoc = prevTokenEndLoc_;
   curCharPtr_ = start;
-  advance(GrammarContext::AllowDiv);
+  advance(grammarContext);
   newLineBeforeCurrentToken_ = savedNewLine;
   prevTokenEndLoc_ = savedPrevTokenEndLoc;
   return &token_;

@@ -330,7 +330,6 @@ class JSParserImpl {
   UniqueString *mappedTypeMinusOptionalIdent_;
 
   UniqueString *checksIdent_;
-  UniqueString *assertsIdent_;
   UniqueString *impliesIdent_;
 
   UniqueString *componentIdent_;
@@ -344,7 +343,6 @@ class JSParserImpl {
 
   UniqueString *recordIdent_;
   UniqueString *writeonlyIdent_;
-  UniqueString *outIdent_;
 #endif
 
 #if HERMES_PARSE_FLOW || HERMES_PARSE_TS
@@ -353,6 +351,8 @@ class JSParserImpl {
   UniqueString *namespaceIdent_;
   UniqueString *isIdent_;
   UniqueString *inferIdent_;
+  UniqueString *assertsIdent_;
+  UniqueString *outIdent_;
   UniqueString *constIdent_;
   UniqueString *neverIdent_;
   UniqueString *undefinedIdent_;
@@ -720,7 +720,9 @@ class JSParserImpl {
   /// Parse a function declaration, and optionally force an eager parse.
   /// Otherwise, the function will be skipped in lazy mode and a dummy returned.
   /// \param param [Yield]
-  Optional<ESTree::FunctionDeclarationNode *> parseFunctionDeclaration(
+  /// \return a FunctionDeclarationNode, or in TypeScript a
+  ///   TSDeclareFunctionNode if there is no body.
+  Optional<ESTree::Node *> parseFunctionDeclaration(
       Param param,
       bool forceEagerly = false);
 
@@ -728,7 +730,7 @@ class JSParserImpl {
   /// parse. Otherwise, the function will be skipped in lazy mode and a dummy
   /// returned.
   /// \param param [Yield, Default]
-  Optional<ESTree::FunctionLikeNode *> parseFunctionHelper(
+  Optional<ESTree::Node *> parseFunctionHelper(
       Param param,
       bool isDeclaration,
       bool forceEagerly = false);
@@ -813,10 +815,19 @@ class JSParserImpl {
       UniqueString *id,
       TokenKind kind);
 
+  /// Whether a binding pattern includes the type annotation that follows it.
+  /// YesOrOptional also allows a `?` before the ':' in TypeScript. With No, the
+  /// elements of the pattern can't have one either.
+  enum class AllowTypeAnnotation { No, Yes, YesOrOptional };
+
   /// ES 2015 12.1
   /// Does not generate an error. It is expected that the caller will do it.
   /// \param param [Yield]
-  Optional<ESTree::IdentifierNode *> parseBindingIdentifier(Param param);
+  /// \param allowTypeAnnotation whether a type can follow. `Yes` also allows a
+  ///   `?` here.
+  Optional<ESTree::IdentifierNode *> parseBindingIdentifier(
+      Param param,
+      AllowTypeAnnotation allowTypeAnnotation = AllowTypeAnnotation::Yes);
   /// Parse a VariableStatement or LexicalDeclaration.
   /// \param param [In, Yield]
   Optional<ESTree::VariableDeclarationNode *> parseLexicalDeclaration(
@@ -860,17 +871,18 @@ class JSParserImpl {
   void ensureDestructuringInitialized(
       ESTree::VariableDeclarationNode *declNode);
 
-  /// Whether a binding pattern includes the type annotation that follows it.
-  enum class AllowTypeAnnotation { No, Yes };
-
   Optional<ESTree::Node *> parseBindingPattern(
       Param param,
       AllowTypeAnnotation allowTypeAnnotation = AllowTypeAnnotation::Yes);
   Optional<ESTree::ArrayPatternNode *> parseArrayBindingPattern(
       Param param,
       AllowTypeAnnotation allowTypeAnnotation);
-  Optional<ESTree::Node *> parseBindingElement(Param param);
-  Optional<ESTree::Node *> parseBindingRestElement(Param param);
+  Optional<ESTree::Node *> parseBindingElement(
+      Param param,
+      AllowTypeAnnotation allowTypeAnnotation = AllowTypeAnnotation::Yes);
+  Optional<ESTree::Node *> parseBindingRestElement(
+      Param param,
+      AllowTypeAnnotation allowTypeAnnotation = AllowTypeAnnotation::Yes);
   /// Parse "'=' Initializer" in a binding pattern.
   Optional<ESTree::AssignmentPatternNode *> parseBindingInitializer(
       Param param,
@@ -878,8 +890,12 @@ class JSParserImpl {
   Optional<ESTree::ObjectPatternNode *> parseObjectBindingPattern(
       Param param,
       AllowTypeAnnotation allowTypeAnnotation);
-  Optional<ESTree::PropertyNode *> parseBindingProperty(Param param);
-  Optional<ESTree::Node *> parseBindingRestProperty(Param param);
+  Optional<ESTree::PropertyNode *> parseBindingProperty(
+      Param param,
+      AllowTypeAnnotation allowTypeAnnotation);
+  Optional<ESTree::Node *> parseBindingRestProperty(
+      Param param,
+      AllowTypeAnnotation allowTypeAnnotation);
 
   Optional<ESTree::EmptyStatementNode *> parseEmptyStatement();
   /// \param param [Yield, Return]
@@ -1762,7 +1778,7 @@ class JSParserImpl {
       return parseReturnTypeAnnotationFlow(wrappedStart, allowAnonFunctionType);
 #endif
 #if HERMES_PARSE_TS
-    return parseTypeAnnotationTS(wrappedStart);
+    return parseReturnTypeAnnotationTS(wrappedStart);
 #endif
     llvm_unreachable("Must be parsing types");
   }
@@ -2187,6 +2203,20 @@ class JSParserImpl {
   SMLoc getTypeEndLocTS(ESTree::Node *last) const {
     return parsedExtendsTypeTS_ ? last->getEndLoc() : getPrevTokenEndLoc();
   }
+
+  /// Parse the return type of a function, which can be a type predicate like
+  /// `x is T`.
+  /// \param wrappedStart if set, the type is wrapped in a TSTypeAnnotationNode
+  ///   that starts there.
+  Optional<ESTree::Node *> parseReturnTypeAnnotationTS(
+      Optional<SMLoc> wrappedStart = None);
+  /// Parse a type predicate from the `is`, which must be the current token
+  /// unless \p asserts is set.
+  /// \param start the start of the predicate.
+  /// \param name the parameter.
+  /// \param asserts whether it starts with `asserts`.
+  Optional<ESTree::Node *>
+  parseTSTypePredicate(SMLoc start, ESTree::Node *name, bool asserts);
 
   Optional<ESTree::Node *> parseTSUnionType();
   Optional<ESTree::Node *> parseTSIntersectionType();

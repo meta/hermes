@@ -15,6 +15,7 @@ class C<T> extends D<T> {
 }
 new C<number>();
 f<number, string>();
+type G<in T, out U, in out V, const W> = T;
 
 // Auto-generated content below. Please do not modify manually.
 
@@ -259,6 +260,61 @@ f<number, string>();
 // CHECK-NEXT:        "arguments": []
 // CHECK-NEXT:      },
 // CHECK-NEXT:      "directive": null
+// CHECK-NEXT:    },
+// CHECK-NEXT:    {
+// CHECK-NEXT:      "type": "TypeAlias",
+// CHECK-NEXT:      "id": {
+// CHECK-NEXT:        "type": "Identifier",
+// CHECK-NEXT:        "name": "G"
+// CHECK-NEXT:      },
+// CHECK-NEXT:      "typeParameters": {
+// CHECK-NEXT:        "type": "TypeParameterDeclaration",
+// CHECK-NEXT:        "params": [
+// CHECK-NEXT:          {
+// CHECK-NEXT:            "type": "TypeParameter",
+// CHECK-NEXT:            "name": "T",
+// CHECK-NEXT:            "bound": null,
+// CHECK-NEXT:            "variance": {
+// CHECK-NEXT:              "type": "Variance",
+// CHECK-NEXT:              "kind": "in"
+// CHECK-NEXT:            },
+// CHECK-NEXT:            "default": null
+// CHECK-NEXT:          },
+// CHECK-NEXT:          {
+// CHECK-NEXT:            "type": "TypeParameter",
+// CHECK-NEXT:            "name": "U",
+// CHECK-NEXT:            "bound": null,
+// CHECK-NEXT:            "variance": {
+// CHECK-NEXT:              "type": "Variance",
+// CHECK-NEXT:              "kind": "out"
+// CHECK-NEXT:            },
+// CHECK-NEXT:            "default": null
+// CHECK-NEXT:          },
+// CHECK-NEXT:          {
+// CHECK-NEXT:            "type": "TypeParameter",
+// CHECK-NEXT:            "name": "V",
+// CHECK-NEXT:            "bound": null,
+// CHECK-NEXT:            "variance": null,
+// CHECK-NEXT:            "default": null
+// CHECK-NEXT:          },
+// CHECK-NEXT:          {
+// CHECK-NEXT:            "type": "TypeParameter",
+// CHECK-NEXT:            "name": "W",
+// CHECK-NEXT:            "const": true,
+// CHECK-NEXT:            "bound": null,
+// CHECK-NEXT:            "variance": null,
+// CHECK-NEXT:            "default": null
+// CHECK-NEXT:          }
+// CHECK-NEXT:        ]
+// CHECK-NEXT:      },
+// CHECK-NEXT:      "right": {
+// CHECK-NEXT:        "type": "GenericTypeAnnotation",
+// CHECK-NEXT:        "id": {
+// CHECK-NEXT:          "type": "Identifier",
+// CHECK-NEXT:          "name": "T"
+// CHECK-NEXT:        },
+// CHECK-NEXT:        "typeParameters": null
+// CHECK-NEXT:      }
 // CHECK-NEXT:    }
 // CHECK-NEXT:  ]
 // CHECK-NEXT:}

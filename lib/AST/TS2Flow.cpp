@@ -183,6 +183,13 @@ class TS2FlowConverter
   /// Convert the TS nodes in \p node, a function of any kind.
   template <typename FunctionNode>
   void visitFunction(FunctionNode *node) {
+    if (!node->_params.empty()) {
+      // A `this` parameter without a type says nothing.
+      auto *id = llvh::dyn_cast<ESTree::IdentifierNode>(&node->_params.front());
+      if (id && !id->_typeAnnotation &&
+          Identifier::getFromPointer(id->_name) == thisIdent_)
+        node->_params.pop_front();
+    }
     node->_typeParameters = convertTSNode(node->_typeParameters);
     node->_returnType = convertTSNode(node->_returnType);
     visitESTreeChildren(*this, node);
@@ -344,12 +351,20 @@ class TS2FlowConverter
       bound = createNode<ESTree::TypeAnnotationNode>(
           node->_constraint, convertTSNode(node->_constraint));
     }
+    // `in out` is the default in Flow.
+    ESTree::Node *variance = nullptr;
+    if (node->_in != node->_out) {
+      variance = createNode<ESTree::VarianceNode>(
+          node,
+          context_.getIdentifier(node->_in ? "in" : "out")
+              .getUnderlyingPointer());
+    }
     return createNode<ESTree::TypeParameterNode>(
         node,
         llvh::cast<ESTree::IdentifierNode>(node->_name)->_name,
-        /* const */ false,
+        node->_const,
         bound,
-        /* variance */ nullptr,
+        variance,
         convertTSNode(node->_default),
         /* usesExtendsBound */ bound != nullptr);
   }
@@ -382,7 +397,9 @@ class TS2FlowConverter
       auto &firstArg = node->_params.front();
       if (auto *id = llvh::dyn_cast<ESTree::IdentifierNode>(&firstArg)) {
         if (Identifier::getFromPointer(id->_name) == thisIdent_) {
-          thisNode = convertIdentifierToFunctionTypeParam(*id);
+          // Without a type, it says nothing.
+          if (id->_typeAnnotation)
+            thisNode = convertIdentifierToFunctionTypeParam(*id);
           node->_params.pop_front();
         }
       }

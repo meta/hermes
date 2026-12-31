@@ -281,6 +281,7 @@ pub enum NodeKind {
     TSSatisfiesExpression,
     TSNonNullExpression,
     TSInstantiationExpression,
+    TSDeclareFunction,
     TSParameterProperty,
     TSTypeAliasDeclaration,
     TSInterfaceDeclaration,
@@ -995,7 +996,8 @@ extern "C" {
     pub fn hermes_get_TSConstructorType_abstract(node: NodePtr) -> bool;
     // TSTypePredicate
     pub fn hermes_get_TSTypePredicate_parameterName(node: NodePtr) -> NodePtr;
-    pub fn hermes_get_TSTypePredicate_typeAnnotation(node: NodePtr) -> NodePtr;
+    pub fn hermes_get_TSTypePredicate_typeAnnotation(node: NodePtr) -> NodePtrOpt;
+    pub fn hermes_get_TSTypePredicate_asserts(node: NodePtr) -> bool;
     // TSTupleType
     pub fn hermes_get_TSTupleType_elementTypes(node: NodePtr) -> NodeListRef;
     // TSNamedTupleMember
@@ -1020,6 +1022,13 @@ extern "C" {
     // TSInstantiationExpression
     pub fn hermes_get_TSInstantiationExpression_expression(node: NodePtr) -> NodePtr;
     pub fn hermes_get_TSInstantiationExpression_typeParameters(node: NodePtr) -> NodePtr;
+    // TSDeclareFunction
+    pub fn hermes_get_TSDeclareFunction_id(node: NodePtr) -> NodePtrOpt;
+    pub fn hermes_get_TSDeclareFunction_params(node: NodePtr) -> NodeListRef;
+    pub fn hermes_get_TSDeclareFunction_typeParameters(node: NodePtr) -> NodePtrOpt;
+    pub fn hermes_get_TSDeclareFunction_returnType(node: NodePtr) -> NodePtrOpt;
+    pub fn hermes_get_TSDeclareFunction_generator(node: NodePtr) -> bool;
+    pub fn hermes_get_TSDeclareFunction_async(node: NodePtr) -> bool;
     // TSParameterProperty
     pub fn hermes_get_TSParameterProperty_parameter(node: NodePtr) -> NodePtr;
     pub fn hermes_get_TSParameterProperty_accessibility(node: NodePtr) -> NodeLabelOpt;
@@ -1063,6 +1072,9 @@ extern "C" {
     pub fn hermes_get_TSTypeParameter_name(node: NodePtr) -> NodePtr;
     pub fn hermes_get_TSTypeParameter_constraint(node: NodePtr) -> NodePtrOpt;
     pub fn hermes_get_TSTypeParameter_default(node: NodePtr) -> NodePtrOpt;
+    pub fn hermes_get_TSTypeParameter_const(node: NodePtr) -> bool;
+    pub fn hermes_get_TSTypeParameter_in(node: NodePtr) -> bool;
+    pub fn hermes_get_TSTypeParameter_out(node: NodePtr) -> bool;
     // TSTypeParameterInstantiation
     pub fn hermes_get_TSTypeParameterInstantiation_params(node: NodePtr) -> NodeListRef;
     // TSUnionType

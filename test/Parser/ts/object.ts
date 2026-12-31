@@ -108,7 +108,10 @@
 // CHECK-NEXT:                       "name": "T"
 // CHECK-NEXT:                     },
 // CHECK-NEXT:                     "constraint": null,
-// CHECK-NEXT:                     "default": null
+// CHECK-NEXT:                     "default": null,
+// CHECK-NEXT:                     "const": false,
+// CHECK-NEXT:                     "in": false,
+// CHECK-NEXT:                     "out": false
 // CHECK-NEXT:                   }
 // CHECK-NEXT:                 ]
 // CHECK-NEXT:               },
@@ -146,7 +149,10 @@
 // CHECK-NEXT:                       "name": "T"
 // CHECK-NEXT:                     },
 // CHECK-NEXT:                     "constraint": null,
-// CHECK-NEXT:                     "default": null
+// CHECK-NEXT:                     "default": null,
+// CHECK-NEXT:                     "const": false,
+// CHECK-NEXT:                     "in": false,
+// CHECK-NEXT:                     "out": false
 // CHECK-NEXT:                   }
 // CHECK-NEXT:                 ]
 // CHECK-NEXT:               },

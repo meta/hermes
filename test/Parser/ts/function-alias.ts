@@ -135,7 +135,10 @@ type A = <T>(x: number, y: string) => void;
 // CHECK-NEXT:                 "name": "T"
 // CHECK-NEXT:               },
 // CHECK-NEXT:               "constraint": null,
-// CHECK-NEXT:               "default": null
+// CHECK-NEXT:               "default": null,
+// CHECK-NEXT:               "const": false,
+// CHECK-NEXT:               "in": false,
+// CHECK-NEXT:               "out": false
 // CHECK-NEXT:             }
 // CHECK-NEXT:           ]
 // CHECK-NEXT:         }
@@ -309,7 +312,10 @@ type A = (this: string) => void;
 // CHECK-NEXT:             "type": "Identifier",
 // CHECK-NEXT:             "name": "this",
 // CHECK-NEXT:             "typeAnnotation": {
-// CHECK-NEXT:               "type": "TSStringKeyword"
+// CHECK-NEXT:               "type": "TSTypeAnnotation",
+// CHECK-NEXT:               "typeAnnotation": {
+// CHECK-NEXT:                 "type": "TSStringKeyword"
+// CHECK-NEXT:               }
 // CHECK-NEXT:             }
 // CHECK-NEXT:           }
 // CHECK-NEXT:         ],

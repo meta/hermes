@@ -23,95 +23,56 @@ Optional<ESTree::Node *> JSParserImpl::parseTypeAnnotationTS(
   SMLoc start = tok_->getStartLoc();
   ESTree::Node *result = nullptr;
 
-  if (check(TokenKind::identifier)) {
-    // Need to check if this is a predicate, which requires backtracking.
-    // Collect messages before advancing so a lexer error on the lookahead token
-    // is not emitted twice when restoring the save point.
-    JSLexer::SavePoint savePoint{&lexer_};
-    ESTree::Node *id = setLocation(
-        tok_,
-        tok_,
-        new (context_)
-            ESTree::IdentifierNode(tok_->getIdentifier(), nullptr, false));
-    bool isPredicate = false;
-    {
-      CollectMessagesRAII collect{&sm_, /* discardMessages */ true};
+  bool isAbstract = false;
+  if (check(kw_.identAbstract)) {
+    OptValue<TokenKind> optNext = lexer_.lookahead1<false>(None);
+    if (optNext && *optNext == TokenKind::rw_new) {
+      isAbstract = true;
       advance(JSLexer::GrammarContext::Type);
-      if (check(isIdent_) && !lexer_.isNewLineBeforeCurrentToken()) {
-        collect.setDiscardMessages(false);
-        isPredicate = true;
-      } else {
-        savePoint.restore();
-      }
-    }
-    if (isPredicate) {
-      SMLoc wrappedStart = advance(JSLexer::GrammarContext::Type).Start;
-      CHECK_RECURSION;
-      auto optType = parseTypeAnnotationTS(wrappedStart);
-      if (!optType)
-        return None;
-      result = setLocation(
-          start,
-          getPrevTokenEndLoc(),
-          new (context_) ESTree::TSTypePredicateNode(id, *optType));
     }
   }
-
-  if (!result) {
-    bool isAbstract = false;
-    if (check(kw_.identAbstract)) {
-      OptValue<TokenKind> optNext = lexer_.lookahead1<false>(None);
-      if (optNext && *optNext == TokenKind::rw_new) {
-        isAbstract = true;
-        advance(JSLexer::GrammarContext::Type);
-      }
-    }
-    if (check(TokenKind::rw_new)) {
-      advance(JSLexer::GrammarContext::Type);
-      ESTree::Node *typeParams = nullptr;
-      if (check(TokenKind::less)) {
-        auto optTypeParams = parseTSTypeParameters();
-        if (!optTypeParams)
-          return None;
-        typeParams = *optTypeParams;
-      }
-      if (!need(
-              TokenKind::l_paren,
-              "in constructor type",
-              "start of type",
-              start))
-        return None;
-      auto optResult = parseTSFunctionType(
-          start, typeParams, IsConstructorType::Yes, isAbstract);
-      if (!optResult)
-        return None;
-      result = *optResult;
-    } else if (check(TokenKind::less)) {
+  if (check(TokenKind::rw_new)) {
+    advance(JSLexer::GrammarContext::Type);
+    ESTree::Node *typeParams = nullptr;
+    if (check(TokenKind::less)) {
       auto optTypeParams = parseTSTypeParameters();
       if (!optTypeParams)
         return None;
-      if (!need(TokenKind::l_paren, "in function type", "start of type", start))
-        return None;
-      auto optResult =
-          parseTSFunctionType(start, *optTypeParams, IsConstructorType::No);
-      if (!optResult)
-        return None;
-      result = *optResult;
-    } else {
-      bool isFunction = false;
-      if (check(TokenKind::l_paren)) {
-        Optional<bool> optIsFunction = checkTSFunctionType();
-        if (!optIsFunction)
-          return None;
-        isFunction = *optIsFunction;
-      }
-      auto optResult = isFunction
-          ? parseTSFunctionType(start, nullptr, IsConstructorType::No)
-          : parseTSUnionType();
-      if (!optResult)
-        return None;
-      result = *optResult;
+      typeParams = *optTypeParams;
     }
+    if (!need(
+            TokenKind::l_paren, "in constructor type", "start of type", start))
+      return None;
+    auto optResult = parseTSFunctionType(
+        start, typeParams, IsConstructorType::Yes, isAbstract);
+    if (!optResult)
+      return None;
+    result = *optResult;
+  } else if (check(TokenKind::less)) {
+    auto optTypeParams = parseTSTypeParameters();
+    if (!optTypeParams)
+      return None;
+    if (!need(TokenKind::l_paren, "in function type", "start of type", start))
+      return None;
+    auto optResult =
+        parseTSFunctionType(start, *optTypeParams, IsConstructorType::No);
+    if (!optResult)
+      return None;
+    result = *optResult;
+  } else {
+    bool isFunction = false;
+    if (check(TokenKind::l_paren)) {
+      Optional<bool> optIsFunction = checkTSFunctionType();
+      if (!optIsFunction)
+        return None;
+      isFunction = *optIsFunction;
+    }
+    auto optResult = isFunction
+        ? parseTSFunctionType(start, nullptr, IsConstructorType::No)
+        : parseTSUnionType();
+    if (!optResult)
+      return None;
+    result = *optResult;
   }
 
   ESTree::Node *extendsType = parsedExtendsTypeTS_;
@@ -167,6 +128,64 @@ Optional<ESTree::Node *> JSParserImpl::parseTypeAnnotationTS(
         new (context_) ESTree::TSTypeAnnotationNode(result));
 
   return result;
+}
+
+Optional<ESTree::Node *> JSParserImpl::parseReturnTypeAnnotationTS(
+    Optional<SMLoc> wrappedStart) {
+  llvh::SaveAndRestore<bool> saveInExtends(inExtendsTypeTS_, false);
+  if (!check(TokenKind::identifier))
+    return parseTypeAnnotationTS(wrappedStart);
+
+  // Check for `x is T`, which requires backtracking.
+  JSLexer::SavePoint savePoint{&lexer_};
+  SMLoc start = tok_->getStartLoc();
+  ESTree::Node *name = setLocation(
+      tok_,
+      tok_,
+      new (context_)
+          ESTree::IdentifierNode(tok_->getIdentifier(), nullptr, false));
+  {
+    // Collect messages, so that an error in the next token isn't reported twice
+    // when restoring the save point.
+    CollectMessagesRAII collect{&sm_, /* discardMessages */ true};
+    advance(JSLexer::GrammarContext::Type);
+    if (check(isIdent_) && !lexer_.isNewLineBeforeCurrentToken()) {
+      collect.setDiscardMessages(false);
+    } else {
+      savePoint.restore();
+      name = nullptr;
+    }
+  }
+  if (!name)
+    return parseTypeAnnotationTS(wrappedStart);
+
+  auto optPredicate = parseTSTypePredicate(start, name, /* asserts */ false);
+  if (!optPredicate || !wrappedStart)
+    return optPredicate;
+  return setLocation(
+      *wrappedStart,
+      getPrevTokenEndLoc(),
+      new (context_) ESTree::TSTypeAnnotationNode(*optPredicate));
+}
+
+Optional<ESTree::Node *> JSParserImpl::parseTSTypePredicate(
+    SMLoc start,
+    ESTree::Node *name,
+    bool asserts) {
+  assert((asserts || check(isIdent_)) && "the predicate has no 'is'");
+  CHECK_RECURSION;
+  ESTree::Node *type = nullptr;
+  if (check(isIdent_)) {
+    SMLoc isLoc = advance(JSLexer::GrammarContext::Type).Start;
+    auto optType = parseTypeAnnotationTS(isLoc);
+    if (!optType)
+      return None;
+    type = *optType;
+  }
+  return setLocation(
+      start,
+      getPrevTokenEndLoc(),
+      new (context_) ESTree::TSTypePredicateNode(name, type, asserts));
 }
 
 Optional<ESTree::Node *> JSParserImpl::parseTSUnionType() {
@@ -307,8 +326,8 @@ Optional<ESTree::Node *> JSParserImpl::parseTSInferType() {
       new (context_) ESTree::TSInferTypeNode(setLocation(
           nameRange,
           end,
-          new (context_)
-              ESTree::TSTypeParameterNode(name, constraint, nullptr))));
+          new (context_) ESTree::TSTypeParameterNode(
+              name, constraint, nullptr, false, false, false))));
 }
 
 Optional<ESTree::Node *> JSParserImpl::parseTSTupleType() {
@@ -438,7 +457,6 @@ Optional<ESTree::Node *> JSParserImpl::parseTSFunctionType(
     bool isAbstract) {
   assert(check(TokenKind::l_paren));
   CHECK_RECURSION;
-  llvh::SaveAndRestore<bool> saveInExtends(inExtendsTypeTS_, false);
 
   // ( ParamList ) => Type
   // ^
@@ -454,7 +472,7 @@ Optional<ESTree::Node *> JSParserImpl::parseTSFunctionType(
           start))
     return None;
 
-  auto optReturnType = parseTypeAnnotationTS();
+  auto optReturnType = parseReturnTypeAnnotationTS();
   if (!optReturnType)
     return None;
 
@@ -546,24 +564,25 @@ bool JSParserImpl::parseTSFunctionTypeParams(
 
   bool hasNext = true;
   if (check(TokenKind::rw_this)) {
-    OptValue<TokenKind> optNext = lexer_.lookahead1<false>(None);
-    if (optNext.hasValue() && *optNext == TokenKind::colon) {
-      SMLoc thisStart = advance(JSLexer::GrammarContext::Type).Start;
-      advance(JSLexer::GrammarContext::Type);
-      auto typeAnnotation = parseTypeAnnotationTS();
-      if (!typeAnnotation)
-        return false;
-
-      params.push_back(*setLocation(
-          thisStart,
-          getPrevTokenEndLoc(),
-          new (context_) ESTree::IdentifierNode(
-              thisIdent_, *typeAnnotation, /* optional */ false)));
-      hasNext = checkAndEat(TokenKind::comma, JSLexer::GrammarContext::Type);
-    } else if (optNext.hasValue() && *optNext == TokenKind::question) {
-      error(tok_->getSourceRange(), "'this' constraint may not be optional");
+    SMRange thisRange = advance(JSLexer::GrammarContext::Type);
+    if (check(TokenKind::question)) {
+      error(thisRange, "'this' constraint may not be optional");
       return false;
     }
+    ESTree::Node *type = nullptr;
+    if (check(TokenKind::colon)) {
+      SMLoc annotStart = advance(JSLexer::GrammarContext::Type).Start;
+      auto optType = parseTypeAnnotationTS(annotStart);
+      if (!optType)
+        return false;
+      type = *optType;
+    }
+    params.push_back(*setLocation(
+        thisRange,
+        getPrevTokenEndLoc(),
+        new (context_)
+            ESTree::IdentifierNode(thisIdent_, type, /* optional */ false)));
+    hasNext = checkAndEat(TokenKind::comma, JSLexer::GrammarContext::Type);
   }
 
   while (hasNext && !check(TokenKind::r_paren)) {
@@ -664,7 +683,8 @@ Optional<ESTree::Node *> JSParserImpl::parseTSFunctionTypeParam() {
     advance(JSLexer::GrammarContext::Type);
   }
 
-  auto optParam = parseBindingElement(Param{});
+  auto optParam =
+      parseBindingElement(Param{}, AllowTypeAnnotation::YesOrOptional);
   if (!optParam)
     return None;
 
@@ -1032,6 +1052,7 @@ JSParserImpl::IsTSTypeParameters JSParserImpl::checkTSTypeParameters() {
                                             : IsTSTypeParameters::Maybe;
   auto result = other;
   advance(JSLexer::GrammarContext::Type);
+  checkAndEat(TokenKind::rw_const, JSLexer::GrammarContext::Type);
   if (check(TokenKind::identifier)) {
     advance(JSLexer::GrammarContext::Type);
     if (check(TokenKind::comma, TokenKind::equal)) {
@@ -1053,6 +1074,28 @@ JSParserImpl::IsTSTypeParameters JSParserImpl::checkTSTypeParameters() {
 Optional<ESTree::Node *> JSParserImpl::parseTSTypeParameter() {
   CHECK_RECURSION;
   SMLoc start = tok_->getStartLoc();
+
+  bool isConst = false;
+  bool isIn = false;
+  bool isOut = false;
+  for (;;) {
+    if (check(TokenKind::rw_const)) {
+      isConst = true;
+    } else if (check(TokenKind::rw_in)) {
+      isIn = true;
+    } else if (check(outIdent_)) {
+      // It is the name if no other one follows.
+      OptValue<TokenKind> optNext = lexer_.lookahead1<true>(None);
+      if (!optNext ||
+          (*optNext != TokenKind::identifier && *optNext != TokenKind::rw_in &&
+           *optNext != TokenKind::rw_const))
+        break;
+      isOut = true;
+    } else {
+      break;
+    }
+    advance(JSLexer::GrammarContext::Type);
+  }
 
   if (!need(TokenKind::identifier, "in type parameter", nullptr, {}))
     return None;
@@ -1082,7 +1125,8 @@ Optional<ESTree::Node *> JSParserImpl::parseTSTypeParameter() {
   return setLocation(
       start,
       getPrevTokenEndLoc(),
-      new (context_) ESTree::TSTypeParameterNode(name, constraint, init));
+      new (context_) ESTree::TSTypeParameterNode(
+          name, constraint, init, isConst, isIn, isOut));
 }
 
 Optional<ESTree::Node *> JSParserImpl::parseTSPostfixType() {
@@ -1162,13 +1206,35 @@ Optional<ESTree::Node *> JSParserImpl::parseTSPrimaryType() {
       return parseTSTemplateLiteralType();
     case TokenKind::l_square:
       return parseTSTupleType();
-    case TokenKind::rw_this:
-      return setLocation(
+    case TokenKind::rw_this: {
+      auto *thisType = setLocation(
           start,
           advance(JSLexer::GrammarContext::Type).End,
           new (context_) ESTree::TSThisTypeNode());
+      if (check(isIdent_) && !lexer_.isNewLineBeforeCurrentToken())
+        return parseTSTypePredicate(start, thisType, /* asserts */ false);
+      return thisType;
+    }
     case TokenKind::rw_static:
     case TokenKind::identifier:
+      if (check(assertsIdent_)) {
+        OptValue<TokenKind> optNext = lexer_.lookahead1<true>(None);
+        if (optNext &&
+            (*optNext == TokenKind::identifier ||
+             *optNext == TokenKind::rw_this)) {
+          // asserts x is T
+          //         ^
+          advance(JSLexer::GrammarContext::Type);
+          ESTree::Node *name = check(TokenKind::rw_this)
+              ? static_cast<ESTree::Node *>(new (context_)
+                                                ESTree::TSThisTypeNode())
+              : new (context_) ESTree::IdentifierNode(
+                    tok_->getIdentifier(), nullptr, false);
+          setLocation(tok_, tok_, name);
+          advance(JSLexer::GrammarContext::Type);
+          return parseTSTypePredicate(start, name, /* asserts */ true);
+        }
+      }
       if (tok_->getResWordOrIdentifier() == anyIdent_) {
         return setLocation(
             start,
@@ -2037,7 +2103,7 @@ bool JSParserImpl::parseTSSignatureTypes(
 
   if (check(TokenKind::colon)) {
     SMLoc annotStart = advance(JSLexer::GrammarContext::Type).Start;
-    auto optType = parseTypeAnnotationTS(annotStart);
+    auto optType = parseReturnTypeAnnotationTS(annotStart);
     if (!optType)
       return false;
     returnType = *optType;

@@ -41,12 +41,15 @@ interface A {
 // CHECK-NEXT:                "type": "Identifier",
 // CHECK-NEXT:                "name": "this",
 // CHECK-NEXT:                "typeAnnotation": {
-// CHECK-NEXT:                  "type": "TSTypeReference",
-// CHECK-NEXT:                  "typeName": {
-// CHECK-NEXT:                    "type": "Identifier",
-// CHECK-NEXT:                    "name": "B"
-// CHECK-NEXT:                  },
-// CHECK-NEXT:                  "typeParameters": null
+// CHECK-NEXT:                  "type": "TSTypeAnnotation",
+// CHECK-NEXT:                  "typeAnnotation": {
+// CHECK-NEXT:                    "type": "TSTypeReference",
+// CHECK-NEXT:                    "typeName": {
+// CHECK-NEXT:                      "type": "Identifier",
+// CHECK-NEXT:                      "name": "B"
+// CHECK-NEXT:                    },
+// CHECK-NEXT:                    "typeParameters": null
+// CHECK-NEXT:                  }
 // CHECK-NEXT:                }
 // CHECK-NEXT:              },
 // CHECK-NEXT:              {
@@ -146,12 +149,15 @@ interface A {
 // CHECK-NEXT:                "type": "Identifier",
 // CHECK-NEXT:                "name": "this",
 // CHECK-NEXT:                "typeAnnotation": {
-// CHECK-NEXT:                  "type": "TSTypeReference",
-// CHECK-NEXT:                  "typeName": {
-// CHECK-NEXT:                    "type": "Identifier",
-// CHECK-NEXT:                    "name": "B"
-// CHECK-NEXT:                  },
-// CHECK-NEXT:                  "typeParameters": null
+// CHECK-NEXT:                  "type": "TSTypeAnnotation",
+// CHECK-NEXT:                  "typeAnnotation": {
+// CHECK-NEXT:                    "type": "TSTypeReference",
+// CHECK-NEXT:                    "typeName": {
+// CHECK-NEXT:                      "type": "Identifier",
+// CHECK-NEXT:                      "name": "B"
+// CHECK-NEXT:                    },
+// CHECK-NEXT:                    "typeParameters": null
+// CHECK-NEXT:                  }
 // CHECK-NEXT:                }
 // CHECK-NEXT:              }
 // CHECK-NEXT:            ],

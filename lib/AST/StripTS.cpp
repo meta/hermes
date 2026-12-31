@@ -112,6 +112,11 @@ class StripTSTransformer
     *ppNode = nullptr;
   }
 
+  void visit(TSDeclareFunctionNode *node, Node **ppNode) {
+    // Remove the entire node from its parent list.
+    *ppNode = nullptr;
+  }
+
   // --- Erasable: type-only imports/exports removed ---
 
   void visit(ImportDeclarationNode *node, Node **ppNode) {
@@ -154,6 +159,13 @@ class StripTSTransformer
     }
   }
 
+  void visit(ExportDefaultDeclarationNode *node, Node **ppNode) {
+    visitESTreeChildren(*this, node);
+    // The declaration was only a type.
+    if (!node->_declaration)
+      *ppNode = nullptr;
+  }
+
   void visit(ExportAllDeclarationNode *node, Node **ppNode) {
     if (node->_exportKind ==
         context_.getIdentifier("type").getUnderlyingPointer()) {
@@ -175,6 +187,7 @@ class StripTSTransformer
     node->_typeParameters = nullptr;
     node->_returnType = nullptr;
     node->_predicate = nullptr;
+    stripThisParameter(node->_params);
     visitESTreeChildren(*this, node);
   }
 
@@ -182,6 +195,7 @@ class StripTSTransformer
     node->_typeParameters = nullptr;
     node->_returnType = nullptr;
     node->_predicate = nullptr;
+    stripThisParameter(node->_params);
     visitESTreeChildren(*this, node);
   }
 
@@ -311,6 +325,16 @@ class StripTSTransformer
       else
         return;
     }
+  }
+
+  /// Remove a parameter `this: T` from the start of \p params, which is only a
+  /// type.
+  void stripThisParameter(NodeList &params) {
+    if (params.empty())
+      return;
+    auto *id = llvh::dyn_cast<IdentifierNode>(&params.front());
+    if (id && id->_name->str() == "this")
+      params.pop_front();
   }
 
   Context &context_;

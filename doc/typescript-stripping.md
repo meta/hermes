@@ -28,6 +28,9 @@ the AST transformation pass:
 
 - **Type annotations** on variables, parameters, and return types
   (`let x: number`, `function f(a: string): void`)
+- **Overloads**, which are functions without a body
+  (`function f(x: string): void;`)
+- **`this` parameters** (`function f(this: Foo)`)
 - **Type aliases** (`type Foo = string`)
 - **Interfaces** (`interface Bar { ... }`)
 - **Generic type parameters** (`function f<T>(x: T): T`, `class C<T>`)

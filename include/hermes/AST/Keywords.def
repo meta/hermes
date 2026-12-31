@@ -133,7 +133,6 @@ HERMES_KEYWORD(MappedTypeOptional, "Optional")
 HERMES_KEYWORD(MappedTypePlusOptional, "PlusOptional")
 HERMES_KEYWORD(MappedTypeMinusOptional, "MinusOptional")
 HERMES_KEYWORD(Checks, "%checks")
-HERMES_KEYWORD(FlowAsserts, "asserts")
 HERMES_KEYWORD(Implies, "implies")
 HERMES_KEYWORD(Component, "component")
 HERMES_KEYWORD(Renders, "renders")
@@ -144,7 +143,6 @@ HERMES_KEYWORD(Match, "match")
 HERMES_KEYWORD(Underscore, "_")
 HERMES_KEYWORD(Record, "record")
 HERMES_KEYWORD(Writeonly, "writeonly")
-HERMES_KEYWORD(Out, "out")
 #endif
 
 #if HERMES_PARSE_TS
@@ -161,6 +159,8 @@ HERMES_KEYWORD(Keyof, "keyof")
 HERMES_KEYWORD(Namespace, "namespace")
 HERMES_KEYWORD(Is, "is")
 HERMES_KEYWORD(Infer, "infer")
+HERMES_KEYWORD(Asserts, "asserts")
+HERMES_KEYWORD(Out, "out")
 #endif
 
 #undef HERMES_KEYWORD
