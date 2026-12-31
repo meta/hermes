@@ -153,9 +153,9 @@ void emit_shv_encode_or_slow(
   // isNumberOrCompressible(): etag <= LastNumberOrCompressible read as
   // unsigned, which is exactly the comparison the runtime makes. Every
   // double's ETag is either a small non-negative number or below
-  // HVETag_Empty; the tags this excludes -- Symbol, RawHV32 and the three
-  // pointer tags -- are precisely the ones that sort ABOVE it once the
-  // negative ETags are read as unsigned.
+  // HVETag_Empty; the tags this excludes -- Symbol and the three pointer
+  // tags -- are precisely the ones that sort ABOVE it once the negative ETags
+  // are read as unsigned.
   //
   // arm64: the ETags are negative, and negating one makes it a small positive
   // that encodes as an ADD/SUB immediate, so this is `cmn` against its
@@ -190,6 +190,7 @@ void emit_shv_encode_or_slow(
   (void)boxLab;
   a.b(slowLab);
 #else
+  (void)slowLab;
   // canInlineCompressibleOrNumberHV64(): the value is inline-representable
   // exactly when its low 64 - kShvValueBits bits are zero.
   //
@@ -220,12 +221,16 @@ void emit_shv_encode_or_slow(
 #endif
 
   a.bind(ptrLab);
-  // Symbol and RawHV32 are the only ETags left below the pointers, so one
-  // more unsigned compare separates the pointer cases from them. Same `cmn`
-  // form as above; b.lo is `jb`.
+  // Symbol is the only ETag in use that is left below the pointers, so one more
+  // unsigned compare separates the pointer cases from it. Same `cmn` form as
+  // above; b.lo is `jb`.
   static_assert(
       (int16_t)HVETag_FirstPointer == (int16_t)(-6),
       "HVETag_FirstPointer must be -6");
+  static_assert(
+      HVTag_Unused == HVTag_BoolSymbol + 1 &&
+          HVTag_Unused + 1 == HVTag_FirstPointer,
+      "HVTag_Unused must be the only tag between Symbol and the pointers");
   a.cmn(xOut, -HVETag_FirstPointer);
   a.b_lo(symLab);
   // encodePointerImpl(): a compressed pointer with the tag or-ed into its low
@@ -247,14 +252,6 @@ void emit_shv_encode_or_slow(
   a.b(doneLab);
 
   a.bind(symLab);
-  // encodeHermesValue() asserts at this point that what is left is a symbol.
-  // An assert is not available here, and RawHV32 -- the one other ETag that
-  // reaches this branch -- has no SmallHermesValue encoding at all, so
-  // anything that is not a symbol is declined instead.
-  static_assert(
-      (int16_t)HVETag_Symbol == (int16_t)(-9), "HVETag_Symbol must be -9");
-  a.cmn(xOut, -HVETag_Symbol);
-  a.b_ne(slowLab);
   // fromTagAndValue(Tag::Symbol, id): a SymbolID is a uint32 held in the low
   // half of the HermesValue, so the 32-bit move both extracts it and clears
   // the upper half.
@@ -918,8 +915,8 @@ void Emitter::emitPutByIdAddThunk() {
 
   a.bind(storeLab);
   // Nothing has changed yet, and from here only a full push chunk, the
-  // encode and a full young generation can still decline, each before the
-  // first store.
+  // encode (with Handle-San) and a full young generation can still decline,
+  // each before the first store.
   //
   // Reading a weak reference while the old generation is being marked hands
   // its cell to the marker (HadesGC::weakRefReadBarrier()), unless it is
@@ -1293,13 +1290,12 @@ void Emitter::emitSafeStoreOrSlow(
   // The join. Live: loc, value and t1, the segment start; t2 and t3 are
   // free, and nothing is live in a vector temp or xScratch, which is
   // what allocInYoung() below needs under ASan. The structural guards and
-  // the barrier checks have run; the declines left are the encode's RawHV32
-  // and Handle-San rejections, inside it, and the box arm's full young
-  // generation, which branches from the bump before the new level is
-  // stored. Each precedes the slot store and the publication of a box. The
-  // slot is one SmallHermesValue wide -- four bytes under compressed
-  // pointers, eight otherwise -- which is why the stores go through
-  // emit_store_shv() rather than a bare str.
+  // the barrier checks have run; the declines left are the encode's Handle-San
+  // rejection, inside it, and the box arm's full young generation, which
+  // branches from the bump before the new level is stored. Each precedes the
+  // slot store and the publication of a box. The slot is one SmallHermesValue
+  // wide -- four bytes under compressed pointers, eight otherwise -- which is
+  // why the stores go through emit_store_shv() rather than a bare str.
   a.bind(joinLab);
   emit_shv_encode_or_slow(a, t2, value, t3, slowLab, boxLab);
   emit_store_shv(a, t2, a64::Mem(loc));

@@ -163,9 +163,8 @@ print(o.p);
 // inline ("compressed HV64") case, the three pointer tags and Symbol. arm64
 // dispatches with `cmn` against the negated ETag and tests
 // inline-representability with one `tst` against a mask of low ones. A
-// double whose low bits are not zero goes to the box arm; only a value with
-// no SmallHermesValue encoding (RawHV32) still declines. Nothing at all is
-// emitted for this in HV64, not even the comment.
+// double whose low bits are not zero goes to the box arm, and no value
+// declines. Nothing at all is emitted for this in HV64, not even the comment.
 // SPEC-HV32: {{^}}[[YOUNG]]:
 // SPEC-HV32-NEXT: // Encode the value as a SmallHermesValue
 // SPEC-HV32-NEXT: asr {{x[0-9]+}}, {{x[0-9]+}}, 0x2F
@@ -185,11 +184,9 @@ print(o.p);
 // SPEC-HV32: sub {{x[0-9]+}}, {{x[0-9]+}}, x19
 // SPEC-HV32: orr {{x[0-9]+}}, {{x[0-9]+}}, {{x[0-9]+}}
 // SPEC-HV32: {{^}}[[SYM]]:
-// SPEC-HV32: cmn {{x[0-9]+}}, 9
-// SPEC-HV32: b.ne [[SLOW]]
 // The symbol tag goes in with an `add`, not an `orr`: the shift has just
 // cleared the low three bits and 0b101 is not an AArch64 logical immediate.
-// SPEC-HV32: mov {{w[0-9]+}}, {{w[0-9]+}}
+// SPEC-HV32-NEXT: mov {{w[0-9]+}}, {{w[0-9]+}}
 // SPEC-HV32: lsl {{x[0-9]+}}, {{x[0-9]+}}, 3
 // SPEC-HV32: add {{x[0-9]+}}, {{x[0-9]+}}, 5
 //
@@ -212,9 +209,7 @@ print(o.p);
 // SPEC-BOXED: add {{x[0-9]+}}, {{x[0-9]+}}, 4
 // SPEC-BOXED: orr {{x[0-9]+}}, {{x[0-9]+}}, {{x[0-9]+}}
 // SPEC-BOXED: {{^}}[[SYM]]:
-// SPEC-BOXED: cmn {{x[0-9]+}}, 9
-// SPEC-BOXED: b.ne [[SLOW]]
-// SPEC-BOXED: mov {{w[0-9]+}}, {{w[0-9]+}}
+// SPEC-BOXED-NEXT: mov {{w[0-9]+}}, {{w[0-9]+}}
 // SPEC-BOXED: lsl {{x[0-9]+}}, {{x[0-9]+}}, 3
 // SPEC-BOXED: add {{x[0-9]+}}, {{x[0-9]+}}, 5
 //

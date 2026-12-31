@@ -48,14 +48,12 @@ class FinalizationRecord : public GCCell {
 
   FinalizationRecord(
       Runtime &runtime,
-      const PinnedValue<SmallHermesValue> &targetPV,
+      const PinnedSmallHermesValue &target,
       Handle<> heldValue,
-      const PinnedValue<SmallHermesValue> &unregisterTokenPV)
-      : target(runtime, targetPV.getSmallHermesValue()),
-        heldValue(*heldValue, runtime.getHeap()) {
-    auto unregisterTokenSHV = unregisterTokenPV.getSmallHermesValue();
-    if (!unregisterTokenSHV.isUndefined()) {
-      this->unregisterToken = WeakRefObjOrSym{runtime, unregisterTokenSHV};
+      const PinnedSmallHermesValue &unregisterToken)
+      : target(runtime, target), heldValue(*heldValue, runtime.getHeap()) {
+    if (!unregisterToken.isUndefined()) {
+      this->unregisterToken = WeakRefObjOrSym{runtime, unregisterToken};
     }
   }
 

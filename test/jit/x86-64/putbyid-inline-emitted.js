@@ -141,9 +141,8 @@ print(o.p);
 // declining check, where the value is encoded into a SmallHermesValue,
 // mirroring HermesValue32::encodeHermesValue(): the ETag selects between
 // the inline ("compressed HV64") case, the three pointer tags and Symbol. A
-// double whose low bits are not zero goes to the box arm; only a value with
-// no SmallHermesValue encoding (RawHV32) still declines. Nothing at all is
-// emitted for this in HV64, not even the comment.
+// double whose low bits are not zero goes to the box arm, and no value
+// declines. Nothing at all is emitted for this in HV64, not even the comment.
 // SPEC-HV32: {{^}}[[YOUNG]]:
 // SPEC-HV32-NEXT: // Encode the value as a SmallHermesValue
 // SPEC-HV32: sar {{.*}}, 0x2F
@@ -163,9 +162,8 @@ print(o.p);
 // SPEC-HV32: sub {{.*}}, r15
 // SPEC-HV32: or {{.*}}
 // SPEC-HV32: {{^}}[[SYM]]:
-// SPEC-HV32: cmp {{.*}}, 0xFFFFFFFFFFFFFFF7
-// SPEC-HV32: jne [[SLOW]]
-// SPEC-HV32: shl {{.*}}, 3
+// SPEC-HV32-NEXT: mov {{.*}}
+// SPEC-HV32-NEXT: shl {{.*}}, 3
 // SPEC-HV32: or {{.*}}, 5
 //
 // The same dispatch in the boxed build without compressed pointers: a slot
@@ -186,9 +184,8 @@ print(o.p);
 // SPEC-BOXED: add {{.*}}, 4
 // SPEC-BOXED: or {{.*}}
 // SPEC-BOXED: {{^}}[[SYM]]:
-// SPEC-BOXED: cmp {{.*}}, 0xFFFFFFFFFFFFFFF7
-// SPEC-BOXED: jne [[SLOW]]
-// SPEC-BOXED: shl {{.*}}, 3
+// SPEC-BOXED-NEXT: mov {{.*}}
+// SPEC-BOXED-NEXT: shl {{.*}}, 3
 // SPEC-BOXED: or {{.*}}, 5
 //
 // The store itself: one slot wide, which is four bytes only under

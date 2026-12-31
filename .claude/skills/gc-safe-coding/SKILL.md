@@ -32,7 +32,9 @@ by `freeUnmarkedSymbols` during sweep. Pin via `PinnedValue<SymbolID>`.
 
 ## Rooting local values: use Locals + PinnedValue (required for new code)
 
-All code uses `Locals` + `PinnedValue<T>`. `GCScope`, `makeHandle()`,
+All code uses `Locals` + `PinnedValue<T>`; the rare code that must keep a
+`SmallHermesValue` in its encoded form uses `SmallHermesValueRoots<N>` (see
+"Keeping a SmallHermesValue" in the full doc). `GCScope`, `makeHandle()`,
 `makeMutableHandle()` and the `Handle<>`/`MutableHandle<>` constructors that
 allocated a slot no longer exist. `Handle<T>` is only a view of a pinned slot.
 One `Locals` per function, declared at function scope (a lambda may have its
@@ -123,11 +125,12 @@ A `Handle` must never outlive the slot it views.
    before calling `castAndSetHermesValue`.
 6. **Loops are safe with Locals.** `PinnedValue` fields are reused each
    iteration — no unbounded growth.
-7. **Native backend (`StaticH.cpp`, `StaticHUnit.cpp`): no `LocalsRAII` may
-   be live across ANY call that can reach `_sh_throw_current`, including
-   transitively through helpers (e.g. `getById_RJS`, `putById_RJS`, the
-   getByVal helpers).** It `longjmp`s, skipping destructors, and the catch
-   side restores only `shLocals`, so `runtime.vmLocals` would be left
+7. **Native backend (`StaticH.cpp`, `StaticHUnit.cpp`): no `LocalsRAII` or
+   `SmallHermesValueRoots` may be live across ANY call that can reach
+   `_sh_throw_current`, including transitively through helpers (e.g.
+   `getById_RJS`, `putById_RJS`, the getByVal helpers).** It `longjmp`s,
+   skipping destructors, and the catch side restores only `shLocals`, so
+   `runtime.vmLocals` or `runtime.smallHermesValueRoots` would be left
    dangling. Split such a helper into a non-throwing core returning a status
    plus a throwing wrapper; call the core inside the Locals scope, record the
    failure in a `bool`, end the block, then throw (or return from inside the

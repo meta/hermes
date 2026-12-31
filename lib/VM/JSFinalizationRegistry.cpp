@@ -74,18 +74,13 @@ HermesValue FinalizationRecord::create(
     Handle<> target,
     Handle<> heldValue,
     Handle<> unregisterToken) {
-  struct : Locals {
-    PinnedValue<SmallHermesValue> targetSHV;
-    PinnedValue<SmallHermesValue> unregisterTokenSHV;
-  } lv;
-  LocalsRAII lraii{runtime, &lv};
-
-  // This may allocate when Handle Sanitizer is ON and target is a Symbol.
-  lv.targetSHV = SmallHermesValue::encodeHermesValue(*target, runtime);
-  lv.unregisterTokenSHV =
-      SmallHermesValue::encodeHermesValue(*unregisterToken, runtime);
+  SmallHermesValueRoots<2> roots{runtime};
+  // Allocating the record can move the values. With Handle Sanitizer, encoding
+  // a Symbol or undefined allocates too.
+  roots[0] = SmallHermesValue::encodeHermesValue(*target, runtime);
+  roots[1] = SmallHermesValue::encodeHermesValue(*unregisterToken, runtime);
   auto *record = runtime.makeAFixed<FinalizationRecord, HasFinalizer::Yes>(
-      runtime, lv.targetSHV, heldValue, lv.unregisterTokenSHV);
+      runtime, roots[0], heldValue, roots[1]);
   return HermesValue::encodeObjectValue(record);
 }
 

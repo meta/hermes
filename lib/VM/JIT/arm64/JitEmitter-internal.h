@@ -738,16 +738,17 @@ inline void emit_sh_shv_decode(
 /// double whose bits do not fit an inline "compressed HV64" has to be boxed
 /// in a heap-allocated BoxedDouble, which this function does not allocate.
 /// Such a value jumps to \p boxLab with nothing stored, where the caller
-/// allocates the box. A value this code produces no encoding for -- a
-/// RawHV32, or under HERMESVM_SANITIZE_HANDLES any number -- jumps to
-/// \p slowLab, with nothing stored either.
+/// allocates the box. Under HERMESVM_SANITIZE_HANDLES this code produces no
+/// encoding for a number or a compressible value, which jumps to \p slowLab,
+/// with nothing stored either.
 ///
 /// Declared only under HERMESVM_BOXED_DOUBLES, unlike Emit_sh_shv_decode
 /// which is always declared and emits nothing in the default build. The
 /// decode can afford that because it works in place; an encode that produced
 /// nothing would still owe its caller a register, so the caller selects
 /// between this and using the HermesValue itself with the same #ifdef. Its
-/// one caller is Emitter::emitSafeStoreOrSlow().
+/// callers are Emitter::emitSafeStoreOrSlow(), emitYoungStoreOrSlow() and
+/// emitPutByIdAddThunk().
 ///
 /// \param xOut receives the SmallHermesValue. Must differ from \p xIn.
 /// \param xIn the HermesValue to encode; preserved.

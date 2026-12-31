@@ -615,21 +615,12 @@ void Runtime::markRoots(RootAcceptorWithNames &acceptor, bool markLongLived) {
     MarkRootsPhaseTimer timer(*this, RootAcceptor::Section::Locals);
     acceptor.beginRootSection(RootAcceptor::Section::Locals);
     for (Locals *locals = vmLocals; locals; locals = locals->prev) {
-      for (size_t i = 0, e = locals->numLocals; i < e; ++i) {
-        auto &phv = locals->locals()[i];
-#ifdef HERMESVM_BOXED_DOUBLES
-        if (LLVM_UNLIKELY(phv.isRawHV32())) {
-          PinnedSmallHermesValue sphv{
-              SmallHermesValue::decodeFromHermesValue(phv)};
-          // The encoded HV32 can't be null pointer.
-          acceptor.accept(sphv);
-          phv = sphv.encodeAsHermesValue();
-        } else
-#endif
-        {
-          acceptor.acceptNullable(phv);
-        }
-      }
+      for (size_t i = 0, e = locals->numLocals; i < e; ++i)
+        acceptor.acceptNullable(locals->locals()[i]);
+    }
+    for (auto *roots = smallHermesValueRoots; roots; roots = roots->prev) {
+      for (size_t i = 0, e = roots->count; i < e; ++i)
+        acceptor.accept(roots->values[i]);
     }
     acceptor.endRootSection();
   }

@@ -107,6 +107,7 @@ class CodeCoverageProfiler;
 #endif
 struct StackTracesTree;
 struct Locals;
+struct SmallHermesValueRootsBase;
 template <CellKind C>
 class JSMapImpl;
 struct SerializationManagedValue;
@@ -1016,6 +1017,9 @@ class Runtime : public RuntimeBase, public HandleRootOwner {
 
   /// Head of the locals list used for VM operations.
   Locals *vmLocals{};
+
+  /// Head of the list of SmallHermesValueRoots that are in scope.
+  SmallHermesValueRootsBase *smallHermesValueRoots{};
 
   /// Raw pointers to prototypes.
   JSObject *objectPrototypeRawPtr{};
@@ -1941,6 +1945,58 @@ class [[nodiscard]] LocalsRAII {
         runtime_.vmLocals == locals_ &&
         "LocalsRAII must be destroyed in the reverse order of creation");
     runtime_.vmLocals = locals_->prev;
+  }
+};
+
+/// An element of the list of SmallHermesValueRoots, for the GC, which does not
+/// know the number of values at compile time.
+struct SmallHermesValueRootsBase {
+  /// The previous element of the list, or nullptr.
+  SmallHermesValueRootsBase *prev;
+  /// The values to mark.
+  PinnedSmallHermesValue *values;
+  /// The number of values.
+  size_t count;
+};
+
+/// N SmallHermesValues that are GC roots while this object is in scope. They
+/// are initialized to undefined.
+///
+/// Prefer PinnedValue. This is for code that has to keep a SmallHermesValue
+/// across a safepoint: converting it to a HermesValue and back would allocate
+/// another BoxedDouble if it is a boxed double.
+///
+/// The rules of LocalsRAII apply: destroy in the reverse order of creation, and
+/// do not skip the destructor with a longjmp.
+template <size_t N>
+class [[nodiscard]] SmallHermesValueRoots : private SmallHermesValueRootsBase {
+  static_assert(N > 0, "there must be at least one value");
+
+  Runtime &runtime_;
+  PinnedSmallHermesValue array_[N];
+
+ public:
+  explicit SmallHermesValueRoots(Runtime &runtime)
+      : SmallHermesValueRootsBase{runtime.smallHermesValueRoots, array_, N},
+        runtime_(runtime) {
+    runtime.smallHermesValueRoots = this;
+  }
+  ~SmallHermesValueRoots() {
+    assert(
+        runtime_.smallHermesValueRoots == this &&
+        "SmallHermesValueRoots must be destroyed in the reverse order of "
+        "creation");
+    runtime_.smallHermesValueRoots = prev;
+  }
+
+  SmallHermesValueRoots(const SmallHermesValueRoots &) = delete;
+  SmallHermesValueRoots &operator=(const SmallHermesValueRoots &) = delete;
+
+  /// \return the value at \p index. The reference stays valid for the lifetime
+  ///   of this object. A copy of the value is not a root.
+  PinnedSmallHermesValue &operator[](size_t index) & {
+    assert(index < N && "index out of range");
+    return array_[index];
   }
 };
 

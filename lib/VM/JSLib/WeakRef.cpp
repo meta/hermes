@@ -85,7 +85,6 @@ CallResult<HermesValue> weakRefConstructor(void *, Runtime &runtime) {
   // Find the prototype of the new JSWeakRef.
   struct : public Locals {
     PinnedValue<JSObject> selfParent;
-    PinnedValue<SmallHermesValue> targetSHV;
     PinnedValue<JSWeakRef> self;
   } lv;
   LocalsRAII lraii(runtime, &lv);
@@ -114,11 +113,12 @@ CallResult<HermesValue> weakRefConstructor(void *, Runtime &runtime) {
   }
 
   // 5. Set weakRef.[[WeakRefTarget]] to target.
-  // Encoding may allocate when Handle Sanitizer is ON and target is a Symbol,
-  // so that also comes before creating the JSWeakRef.
-  lv.targetSHV = SmallHermesValue::encodeHermesValue(*target, runtime);
+  // Nothing may allocate between create() and setTarget(). target is an Object
+  // or a Symbol, so it can be encoded without allocating.
   lv.self = JSWeakRef::create(runtime, lv.selfParent);
-  lv.self->setTarget(runtime, lv.targetSHV.getSmallHermesValue());
+  lv.self->setTarget(
+      runtime,
+      *SmallHermesValue::tryEncodeHermesValueNoAlloc(*target, runtime));
 
   // 6. Return weakRef.
   return lv.self.getHermesValue();

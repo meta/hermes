@@ -230,9 +230,6 @@ TEST_F(
 
   struct : Locals {
     PinnedValue<StringPrimitive> str;
-#ifdef HERMESVM_BOXED_DOUBLES
-    PinnedValue<SmallHermesValue> boxedDouble;
-#endif
   } lv;
   LocalsRAII lraii{runtime, &lv};
 
@@ -255,14 +252,14 @@ TEST_F(
 
 #ifdef HERMESVM_BOXED_DOUBLES
   constexpr double kBoxedDoubleValue = std::numeric_limits<double>::max();
-  lv.boxedDouble =
-      SmallHermesValue::encodeNumberValue(kBoxedDoubleValue, runtime);
-  ASSERT_TRUE(lv.boxedDouble.getSmallHermesValue().isBoxedDouble());
-  weakValue->set(lv.boxedDouble.getSmallHermesValue());
+  SmallHermesValueRoots<1> roots{runtime};
+  roots[0] = SmallHermesValue::encodeNumberValue(kBoxedDoubleValue, runtime);
+  ASSERT_TRUE(roots[0].isBoxedDouble());
+  weakValue->set(roots[0]);
 
   runtime.collect("test");
 
-  const auto boxedDouble = lv.boxedDouble.getSmallHermesValue();
+  const SmallHermesValue boxedDouble = roots[0];
   ASSERT_TRUE(boxedDouble.isBoxedDouble());
   EXPECT_EQ(
       weakValue->getPointerNoBarrierUnsafe(runtime),
@@ -396,152 +393,5 @@ TEST_F(SmallHermesValueRuntimeTest, TryEncodeNoAllocNoneForBoxed) {
       SmallHermesValue::encodeHermesValue(hv, runtime).getRaw());
 #endif
 }
-
-#ifdef HERMESVM_BOXED_DOUBLES
-#ifdef HERMESVM_COMPRESSED_POINTERS
-TEST_F(SmallHermesValueRuntimeTest, EncodeDecodeAsHV64) {
-  struct : public Locals {
-    PinnedValue<StringPrimitive> str;
-  } lv;
-  LocalsRAII lraii_lv(runtime, &lv);
-  // SHV of compressible non-Number, e.g., Undefined
-  {
-    SmallHermesValue SHV = SmallHermesValue::encodeUndefinedValue();
-    HermesValue HV = SHV.encodeAsHermesValue();
-    EXPECT_TRUE(HV.isRawHV32());
-    SmallHermesValue decodedSHV = SmallHermesValue::decodeFromHermesValue(HV);
-    ASSERT_EQ(SHV.getRaw(), decodedSHV.getRaw());
-  }
-
-  // SHV of compressible Number
-  {
-    SmallHermesValue SHV = SmallHermesValue::encodeNumberValue(0.0, runtime);
-#if HERMESVM_SANITIZE_HANDLES == 0
-    ASSERT_TRUE(SHV.isInlinedDouble());
-#endif
-    HermesValue HV = SHV.encodeAsHermesValue();
-    EXPECT_TRUE(HV.isRawHV32());
-    SmallHermesValue decodedSHV = SmallHermesValue::decodeFromHermesValue(HV);
-    ASSERT_EQ(SHV.getRaw(), decodedSHV.getRaw());
-  }
-
-  // SHV of non-compressible Number
-  {
-    double d = std::numeric_limits<double>::max();
-    SmallHermesValue SHV = SmallHermesValue::encodeNumberValue(d, runtime);
-    ASSERT_TRUE(SHV.isBoxedDouble());
-    HermesValue HV = SHV.encodeAsHermesValue();
-    EXPECT_TRUE(HV.isRawHV32());
-    SmallHermesValue decodedSHV = SmallHermesValue::decodeFromHermesValue(HV);
-    ASSERT_EQ(SHV.getRaw(), decodedSHV.getRaw());
-  }
-
-  // SHV of Object
-  {
-    auto obj = JSObject::create(runtime);
-    SmallHermesValue SHV =
-        SmallHermesValue::encodeObjectValue(obj.get(), runtime);
-    HermesValue HV = SHV.encodeAsHermesValue();
-    EXPECT_TRUE(HV.isRawHV32());
-    SmallHermesValue decodedSHV = SmallHermesValue::decodeFromHermesValue(HV);
-    ASSERT_EQ(SHV.getRaw(), decodedSHV.getRaw());
-  }
-
-  // SHV of Symbol
-  {
-    auto sym = SymbolID::unsafeCreate(42);
-    SmallHermesValue SHV = SmallHermesValue::encodeSymbolValue(sym);
-    HermesValue HV = SHV.encodeAsHermesValue();
-    EXPECT_TRUE(HV.isRawHV32());
-    SmallHermesValue decodedSHV = SmallHermesValue::decodeFromHermesValue(HV);
-    ASSERT_EQ(SHV.getRaw(), decodedSHV.getRaw());
-  }
-
-  // SHV of String
-  {
-    auto str =
-        createNoThrowForTest(runtime, createUTF16Ref(u"I'm a string"), lv.str);
-    SmallHermesValue SHV = SmallHermesValue::encodeStringValue(*str, runtime);
-    HermesValue HV = SHV.encodeAsHermesValue();
-    EXPECT_TRUE(HV.isRawHV32());
-    SmallHermesValue decodedSHV = SmallHermesValue::decodeFromHermesValue(HV);
-    ASSERT_EQ(SHV.getRaw(), decodedSHV.getRaw());
-  }
-}
-#else
-TEST_F(SmallHermesValueRuntimeTest, EncodeDecodeAsHV64) {
-  struct : public Locals {
-    PinnedValue<StringPrimitive> str;
-  } lv;
-  LocalsRAII lraii_lv(runtime, &lv);
-  // SHV of compressible non-Number, e.g., Undefined
-  {
-    SmallHermesValue SHV = SmallHermesValue::encodeUndefinedValue();
-    HermesValue HV = SHV.encodeAsHermesValue();
-    EXPECT_TRUE(HV.isUndefined());
-    SmallHermesValue decodedSHV = SmallHermesValue::decodeFromHermesValue(HV);
-    ASSERT_EQ(SHV.getRaw(), decodedSHV.getRaw());
-  }
-
-  // SHV of compressible Number
-  {
-    SmallHermesValue SHV = SmallHermesValue::encodeNumberValue(0.0, runtime);
-    HermesValue HV = SHV.encodeAsHermesValue();
-#if HERMESVM_SANITIZE_HANDLES == 0
-    ASSERT_TRUE(SHV.isInlinedDouble());
-    EXPECT_TRUE(HV.isNumber());
-#else
-    ASSERT_TRUE(SHV.isBoxedDouble());
-    ASSERT_TRUE(HV.isRawHV32());
-#endif
-    SmallHermesValue decodedSHV = SmallHermesValue::decodeFromHermesValue(HV);
-    ASSERT_EQ(SHV.getRaw(), decodedSHV.getRaw());
-  }
-
-  // SHV of non-compressible Number
-  {
-    double d = std::numeric_limits<double>::max();
-    SmallHermesValue SHV = SmallHermesValue::encodeNumberValue(d, runtime);
-    ASSERT_TRUE(SHV.isBoxedDouble());
-    HermesValue HV = SHV.encodeAsHermesValue();
-    EXPECT_TRUE(HV.isRawHV32());
-    SmallHermesValue decodedSHV = SmallHermesValue::decodeFromHermesValue(HV);
-    ASSERT_EQ(SHV.getRaw(), decodedSHV.getRaw());
-  }
-
-  // SHV of Object
-  {
-    auto obj = JSObject::create(runtime);
-    SmallHermesValue SHV =
-        SmallHermesValue::encodeObjectValue(obj.get(), runtime);
-    HermesValue HV = SHV.encodeAsHermesValue();
-    EXPECT_TRUE(HV.isRawHV32());
-    SmallHermesValue decodedSHV = SmallHermesValue::decodeFromHermesValue(HV);
-    ASSERT_EQ(SHV.getRaw(), decodedSHV.getRaw());
-  }
-
-  // SHV of Symbol
-  {
-    auto sym = SymbolID::unsafeCreate(42);
-    SmallHermesValue SHV = SmallHermesValue::encodeSymbolValue(sym);
-    HermesValue HV = SHV.encodeAsHermesValue();
-    EXPECT_TRUE(HV.isRawHV32());
-    SmallHermesValue decodedSHV = SmallHermesValue::decodeFromHermesValue(HV);
-    ASSERT_EQ(SHV.getRaw(), decodedSHV.getRaw());
-  }
-
-  // SHV of String
-  {
-    auto str =
-        createNoThrowForTest(runtime, createUTF16Ref(u"I'm a string"), lv.str);
-    SmallHermesValue SHV = SmallHermesValue::encodeStringValue(*str, runtime);
-    HermesValue HV = SHV.encodeAsHermesValue();
-    EXPECT_TRUE(HV.isRawHV32());
-    SmallHermesValue decodedSHV = SmallHermesValue::decodeFromHermesValue(HV);
-    ASSERT_EQ(SHV.getRaw(), decodedSHV.getRaw());
-  }
-}
-#endif
-#endif
 
 } // anonymous namespace.

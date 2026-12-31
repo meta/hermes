@@ -61,6 +61,8 @@ the GC heap, in locations the GC is explicitly told about. Roots include:
 
 - The **register stack** — the VM's operand stack used by the bytecode interpreter.
 - **Locals** — stack-allocated `PinnedValue<>` fields registered via `LocalsRAII`.
+- **SmallHermesValueRoots** — the same for the rare code that must keep a
+  `SmallHermesValue`.
 - **Runtime fields** — `PinnedHermesValue` fields inside the `Runtime` object
   itself, such as well-known prototypes (`arrayPrototype`, `objectPrototype`, etc.).
 
@@ -105,7 +107,8 @@ the GC heap and is registered with the GC as a root (through `Locals` or
 "root-ness".
 
 `PinnedHermesValue` is essential for writing GC-safe code. The "locations known to
-the GC" mentioned in the first section are all `PinnedHermesValue` roots.
+the GC" mentioned in the first section are `PinnedHermesValue` roots, except for the
+`PinnedSmallHermesValue` roots in a `SmallHermesValueRoots`.
 Conceptually, C++ code stores all pointers to GC objects it needs into
 `PinnedHermesValue` instances before a safepoint and reloads them after. In
 practice, there are convenient C++ abstractions built on top of
@@ -174,7 +177,8 @@ value, and must store the value into a root before the next GC safepoint.
 
 ## Locals and PinnedValue\<T\>
 
-**All code must use `Locals` + `PinnedValue<T>` for rooting local GC values.**
+**All code must use `Locals` + `PinnedValue<T>` for rooting local GC values.** The
+only exception is [keeping a SmallHermesValue](#keeping-a-smallhermesvalue).
 `GCScope` and `makeHandle()` no longer exist.
 
 `Locals` with `PinnedValue<T>` is the way to create rooted storage for
@@ -248,6 +252,20 @@ lv.obj->someMethod();
 
 // Get as HermesValue:
 HermesValue hv = lv.obj.getHermesValue();
+```
+
+### Keeping a SmallHermesValue
+
+A `PinnedValue` holds a `HermesValue`. Code that has a `SmallHermesValue` should
+normally convert it with `unboxToHV()` and pin the result. The exception is code that
+must keep the encoded form across a safepoint, because encoding it again could
+allocate, for example another `BoxedDouble`. Use `SmallHermesValueRoots<N>`, which is
+an array of `N` values that are roots while it is in scope:
+
+```cpp
+SmallHermesValueRoots<2> roots{runtime};
+roots[0] = SmallHermesValue::encodeHermesValue(*a, runtime);
+roots[1] = SmallHermesValue::encodeHermesValue(*b, runtime); // roots[0] is safe.
 ```
 
 ### Template functions

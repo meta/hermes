@@ -1687,9 +1687,9 @@ class Emitter {
   /// anything is written. With no compactee the compactee start
   /// holds kHadesNoCompactee, which is no segment's start, so neither
   /// compare against it matches. In the default heap-value mode nothing
-  /// declines after the snapshot. Under boxed doubles the encode's own
-  /// rejection and a full young generation still can; the helper then
-  /// appends the same cell again, and the marker marks it once. Every
+  /// declines after the snapshot. Under boxed doubles the encode's
+  /// Handle-San rejection and a full young generation still can; the helper
+  /// then appends the same cell again, and the marker marks it once. Every
   /// decline precedes the slot store and the publication of a successful
   /// box allocation, so a box is never allocated and then abandoned.
   ///

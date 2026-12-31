@@ -56,8 +56,8 @@ bool toBoolean(HermesValue value);
 /// - by extended tag: undefined and null are false, a bool is its value, a
 ///   symbol and an object are true (bool and symbol share a tag, so the
 ///   payload is read as a bool only after the extended tag says it is one);
-/// - anything else (strings, BigInts, and Empty, Invalid and RawHV32, which
-///   are not JS values) goes to toBoolean().
+/// - anything else (strings, BigInts, and Empty and Invalid, which are not JS
+///   values) goes to toBoolean().
 inline bool toBooleanInline(HermesValue v) {
   if (v.isDouble()) {
     double m = v.getDouble();

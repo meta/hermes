@@ -797,9 +797,9 @@ the box arm of `emitSafeStoreOrSlow` allocates the box in the young
 generation (`allocInYoung`), writes the double, and stores the tagged
 compressed pointer. Only a full young generation declines it, to the
 helper; under `-Xjit-emit-counters` through an out-of-line block that
-counts `NumStoreBoxFallbacks`. A RawHV32 still declines to the helper, and
-so, under `HERMESVM_SANITIZE_HANDLES`, does every value except a pointer
-or a symbol: numbers, undefined, null and booleans.
+counts `NumStoreBoxFallbacks`. Under `HERMESVM_SANITIZE_HANDLES`, every
+value except a pointer or a symbol declines to the helper: numbers,
+undefined, null and booleans.
 
 **The encode runs inside the predicate, after its declining checks**
 (doc/superpowers/specs/2026-10-29-jit-inline-boxed-double-store-design.md).
@@ -810,14 +810,13 @@ halved Box2D's regression. Once a box no longer declines, the early encode
 has nothing cheap left to reject, and every decline must precede the slot
 store and the publication of a successful box allocation, so that a box is
 never allocated and abandoned and nothing is stored before a decline: the
-structural and barrier checks precede the encode for an old target, the
-encode's RawHV32 rejection precedes the box arm, and a full young
-generation branches from the bump before the new level is stored. The cost:
-a box store declined for marking or compaction now runs the tier's guards
-first, every store under boxed doubles repeats the young-target compare
-after storing, and an inline (non-box) store of a young pointer into an old
-target takes one more unconditional `jmp` (`b` on arm64) to reach the card
-block, which the box arm shares.
+structural and barrier checks precede the encode for an old target, and a
+full young generation branches from the bump before the new level is stored.
+The cost: a box store declined for marking or compaction now runs the tier's
+guards first, every store under boxed doubles repeats the young-target
+compare after storing, and an inline (non-box) store of a young pointer into
+an old target takes one more unconditional `jmp` (`b` on arm64) to reach the
+card block, which the box arm shares.
 
 Under boxed doubles the predicate takes a third temporary, `t3`, which
 each tier picks in its prologue beside the others (no code is emitted for
@@ -2433,11 +2432,10 @@ of them.
     pointer tags start at 0xfc while `HVTag_FirstPointer` is −3 (0xfd) —
     the emitted code uses the enum and is correct.
 
-    **Status: all FIXED.** 0xfc is `HVTag_Unused` (or `HVTag_RawHV32`
-    under boxed doubles); `HVTag_First` is 0xf9 and `HVTag_FirstPointer`
-    is the fifth, 0xfd. The dead duplicate was the weaker of the two
-    syncs, so removing it changes nothing. No tests: none of these
-    affect emitted code.
+    **Status: all FIXED.** 0xfc is `HVTag_Unused`; `HVTag_First` is 0xf9
+    and `HVTag_FirstPointer` is the fifth, 0xfd. The dead duplicate was the
+    weaker of the two syncs, so removing it changes nothing. No tests: none
+    of these affect emitted code.
 
 ### Found later, while reviewing the fixes
 
