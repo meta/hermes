@@ -354,4 +354,106 @@ TEST(JSParserTest, TestStoredCommentsAndTokensInSwitchCaseExclusion) {
 }
 #endif
 
+/// \param body how the body of a function in \p src starts. The last one
+/// counts.
+/// \return whether the pre-parser found that it is an arrow function that might
+///   use the `arguments` of the function around it.
+bool lazyArrowMayUseArguments(
+    Context &context,
+    llvh::StringRef src,
+    llvh::StringRef body = "{}") {
+  uint32_t bufId = context.getSourceErrorManager().addNewSourceBuffer(
+      llvh::MemoryBuffer::getMemBuffer(src, "lazy"));
+  EXPECT_NE(nullptr, JSParser::preParseBuffer(context, bufId)) << src.str();
+  const auto &functionInfo =
+      context.getPreParsedBufferInfo(bufId)->functionInfo;
+  auto it =
+      functionInfo.find(SMLoc::getFromPointer(src.data() + src.rfind(body)));
+  if (it == functionInfo.end()) {
+    ADD_FAILURE() << "no function body found in " << src.str();
+    return false;
+  }
+  return it->second.mayUseOuterArguments;
+}
+
+TEST(JSParserTest, LazyArrowUsesArguments) {
+  Context context;
+  for (const char *src : {
+           "(x = arguments) => {}",
+           "async (x = arguments) => {}",
+           "({[arguments]: x}) => {}",
+           "(x = {y: arguments}) => {}",
+           "(x = {arguments}) => {}",
+           "(x = class extends arguments {}) => {}",
+           "(x = () => arguments) => {}",
+           "(x = () => { arguments; }) => {}",
+           "(x = (y = arguments) => y) => {}",
+           "(x = arguments, y = function() { arguments; }) => {}",
+           "(x = arguments, y = function(z = arguments) { z; }) => {}",
+           "(x = arguments, y = {set p(z = arguments) { z; }}) => {}",
+           "(x = {set [arguments](y = arguments) { y; }}) => {}",
+           "(...[x = arguments]) => {}",
+       })
+    EXPECT_TRUE(lazyArrowMayUseArguments(context, src)) << src;
+}
+
+/// If the pre-parser is wrong about these, the function around them saves its
+/// `arguments` without a need. That only takes time, so other tests can't fail.
+TEST(JSParserTest, LazyArrowDoesNotUseArguments) {
+  Context context;
+  for (const char *src : {
+           "arguments => {}",
+           "(arguments), (x) => {}",
+           "f(arguments, (x = 1) => {})",
+           "g = [arguments, () => arguments, x => {}]",
+           "(x = function() { arguments; }) => {}",
+           "(x = function(y = arguments) { y; }) => {}",
+           "(x = {m(y = arguments) { arguments; }}) => {}",
+           "(x = {get p() { arguments; }}) => {}",
+           "(x = {set p(y = arguments) { arguments; }}) => {}",
+           "(x = class { m(y = arguments) { arguments; } }) => {}",
+       })
+    EXPECT_FALSE(lazyArrowMayUseArguments(context, src)) << src;
+
+  // The function around the arrow function is not one: Sema finds the uses in
+  // it when it compiles the function.
+  EXPECT_FALSE(lazyArrowMayUseArguments(
+      context, "function f() { return () => arguments; }", "{ return"));
+}
+
+#if HERMES_PARSE_FLOW || HERMES_PARSE_TS
+/// With types, `(x): y => {}` in a conditional can be an arrow function, so
+/// some of these are parsed more than once.
+void testLazyTypedArrowArguments(Context &context) {
+  EXPECT_TRUE(lazyArrowMayUseArguments(context, "(x: T = arguments): T => {}"));
+  EXPECT_TRUE(
+      lazyArrowMayUseArguments(context, "<T>(x: T = arguments): T => {}"));
+  EXPECT_TRUE(lazyArrowMayUseArguments(
+      context, "async <T>(x: T = arguments): T => {}"));
+  EXPECT_TRUE(
+      lazyArrowMayUseArguments(context, "a ? (b) : (x = arguments) => {}"));
+  EXPECT_TRUE(
+      lazyArrowMayUseArguments(context, "a ? (x = arguments): T => {} : c"));
+  EXPECT_FALSE(lazyArrowMayUseArguments(context, "a ? (arguments) : x => {}"));
+  EXPECT_FALSE(
+      lazyArrowMayUseArguments(context, "a ? (arguments) : (x) => {}"));
+}
+#endif
+
+#if HERMES_PARSE_FLOW
+TEST(JSParserTest, LazyFlowArrowArguments) {
+  Context context;
+  context.setParseFlow(ParseFlowSetting::ALL);
+  testLazyTypedArrowArguments(context);
+}
+#endif
+
+#if HERMES_PARSE_TS
+TEST(JSParserTest, LazyTSArrowArguments) {
+  Context context;
+  context.setParseTS(true);
+  testLazyTypedArrowArguments(context);
+}
+#endif
+
 }; // anonymous namespace

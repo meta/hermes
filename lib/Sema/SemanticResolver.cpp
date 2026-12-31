@@ -1856,7 +1856,7 @@ void SemanticResolver::visitFunctionLikeInFunctionContext(
     node->getSemInfo()->containsArrowFunctions =
         blockBody->containsArrowFunctions;
     node->getSemInfo()->containsArrowFunctionsUsingArguments =
-        blockBody->mayContainArrowFunctionsUsingArguments;
+        blockBody->mayUseOuterArguments;
     for (FunctionContext *ctx = curFunctionContext_->prevContext(); ctx;
          ctx = ctx->prevContext()) {
       ctx->semInfo->hasLazyChildren = true;
