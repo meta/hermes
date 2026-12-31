@@ -1569,6 +1569,115 @@ Optional<ESTree::Node *> JSParserImpl::parseTSTemplateLiteralType() {
           std::move(quasis), std::move(types)));
 }
 
+bool JSParserImpl::canFollowTSTypeArgumentsInExpression() {
+  // These are the rules of TypeScript.
+  if (check(TokenKind::l_paren) || checkTemplateLiteral())
+    return true;
+
+  switch (*tok_->getStartLoc().getPointer()) {
+    case '>':
+      return false;
+    case '=':
+      // `a<b>=c` has the operator `>=`.
+      if (tok_->getStartLoc() == getPrevTokenEndLoc())
+        return false;
+      break;
+  }
+
+  if (check(TokenKind::less))
+    return false;
+  // These are unary operators here.
+  if (check(TokenKind::plus, TokenKind::minus))
+    return false;
+
+  if (lexer_.isNewLineBeforeCurrentToken())
+    return true;
+
+  // Otherwise nothing can follow that starts an operand of the '>'.
+  switch (tok_->getKind()) {
+    case TokenKind::identifier:
+      return checkN(asIdent_, satisfiesIdent_);
+    case TokenKind::private_identifier:
+    case TokenKind::numeric_literal:
+    case TokenKind::bigint_literal:
+    case TokenKind::string_literal:
+    case TokenKind::l_square:
+    case TokenKind::l_brace:
+    case TokenKind::exclaim:
+    case TokenKind::tilde:
+    case TokenKind::plusplus:
+    case TokenKind::minusminus:
+    case TokenKind::at:
+    case TokenKind::rw_this:
+    case TokenKind::rw_super:
+    case TokenKind::rw_null:
+    case TokenKind::rw_true:
+    case TokenKind::rw_false:
+    case TokenKind::rw_function:
+    case TokenKind::rw_class:
+    case TokenKind::rw_new:
+    case TokenKind::rw_delete:
+    case TokenKind::rw_typeof:
+    case TokenKind::rw_void:
+    case TokenKind::rw_import:
+    // A regular expression.
+    case TokenKind::slashequal:
+      return false;
+    default:
+      return true;
+  }
+}
+
+ESTree::Node *JSParserImpl::tryParseTSTypeArgumentsInExpression() {
+  assert(checkTSTypeArgumentsStart());
+  const char *start = tok_->getStartLoc().getPointer();
+  auto it = notTSTypeArguments_.find(start);
+  if (it != notTSTypeArguments_.end() && recursionDepth_ >= it->second)
+    return nullptr;
+
+  JSLexer::SavePoint savePoint{&lexer_};
+  uint64_t savedRecHits = recursionLimitHitCount_;
+  CollectMessagesRAII collect{&sm_, /* discardMessages */ true};
+
+  if (check(TokenKind::lessless))
+    lexer_.splitLessLess();
+  auto optTypeArgs = parseTSTypeArguments();
+  if (optTypeArgs && !collect.hasErrors()) {
+    lexer_.rescanTokenAfterType();
+    if (!collect.hasErrors() && canFollowTSTypeArgumentsInExpression()) {
+      collect.setDiscardMessages(false);
+      return *optTypeArgs;
+    }
+  }
+
+  savePoint.restore();
+  // If it hit the limit for the nesting, it could succeed at a lower depth. But
+  // trying that for every depth would take too long.
+  notTSTypeArguments_[start] = recursionLimitHitCount_ == savedRecHits
+      ? 0
+      : recursionDepth_ - recursionDepth_ / 4;
+  recursionLimitHitCount_ = savedRecHits;
+  return nullptr;
+}
+
+ESTree::Node *JSParserImpl::parseTSNonNull(SMLoc startLoc, ESTree::Node *expr) {
+  assert(checkTSNonNull(expr));
+  return setLocation(
+      startLoc,
+      advance(JSLexer::GrammarContext::AllowDiv).End,
+      new (context_) ESTree::TSNonNullExpressionNode(expr));
+}
+
+ESTree::Node *JSParserImpl::createTSInstantiationExpression(
+    SMLoc startLoc,
+    ESTree::Node *expr,
+    ESTree::Node *typeArgs) {
+  return setLocation(
+      startLoc,
+      typeArgs,
+      new (context_) ESTree::TSInstantiationExpressionNode(expr, typeArgs));
+}
+
 Optional<ESTree::Node *> JSParserImpl::parseTSTypeArguments() {
   assert(check(TokenKind::less));
   SMLoc start = advance(JSLexer::GrammarContext::Type).Start;

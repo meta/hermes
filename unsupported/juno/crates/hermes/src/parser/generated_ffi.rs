@@ -278,6 +278,9 @@ pub enum NodeKind {
     TSRestType,
     TSTypeAssertion,
     TSAsExpression,
+    TSSatisfiesExpression,
+    TSNonNullExpression,
+    TSInstantiationExpression,
     TSParameterProperty,
     TSTypeAliasDeclaration,
     TSInterfaceDeclaration,
@@ -1009,6 +1012,14 @@ extern "C" {
     // TSAsExpression
     pub fn hermes_get_TSAsExpression_expression(node: NodePtr) -> NodePtr;
     pub fn hermes_get_TSAsExpression_typeAnnotation(node: NodePtr) -> NodePtr;
+    // TSSatisfiesExpression
+    pub fn hermes_get_TSSatisfiesExpression_expression(node: NodePtr) -> NodePtr;
+    pub fn hermes_get_TSSatisfiesExpression_typeAnnotation(node: NodePtr) -> NodePtr;
+    // TSNonNullExpression
+    pub fn hermes_get_TSNonNullExpression_expression(node: NodePtr) -> NodePtr;
+    // TSInstantiationExpression
+    pub fn hermes_get_TSInstantiationExpression_expression(node: NodePtr) -> NodePtr;
+    pub fn hermes_get_TSInstantiationExpression_typeParameters(node: NodePtr) -> NodePtr;
     // TSParameterProperty
     pub fn hermes_get_TSParameterProperty_parameter(node: NodePtr) -> NodePtr;
     pub fn hermes_get_TSParameterProperty_accessibility(node: NodePtr) -> NodeLabelOpt;

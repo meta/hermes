@@ -161,6 +161,7 @@ PUNCTUATOR(equalgreater,        "=>")
 PUNCTUATOR(at,                  "@")
 
 IDENT_OP(as_operator,           "as",   8)
+IDENT_OP(satisfies_operator,    "satisfies", 8)
 
 TOK(numeric_literal, "number")
 TOK(string_literal, "string")

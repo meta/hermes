@@ -31,14 +31,15 @@ the AST transformation pass:
 - **Type aliases** (`type Foo = string`)
 - **Interfaces** (`interface Bar { ... }`)
 - **Generic type parameters** (`function f<T>(x: T): T`, `class C<T>`)
-- **Type assertions** (`x as T`, `<T>x`)
+- **Type assertions** (`x as T`, `<T>x`, `x satisfies T`, `x!`)
 - **Type-only imports** (`import type { Foo } from "bar"`)
 - **Type-only exports** (`export type { Foo }`, `export type * from "bar"`)
 - **Type-only specifiers** (`import { type Foo } from "bar"`,
   `export { type Foo } from "bar"`). The module is still loaded, even if there
   are no other specifiers.
 - **`implements` clauses** on classes (`class Foo implements Bar`)
-- **Type arguments** on call/new expressions (`foo<T>(x)`, `new C<T>()`)
+- **Type arguments** on call/new expressions (`foo<T>(x)`, `new C<T>()`), and
+  without a call (`const g = foo<T>`)
 - **TS modifiers** on class properties (`readonly`, access modifiers when used
   only as type-level annotations on properties)
 - **`superTypeArguments`** on classes (`class Foo extends Bar<T>`)

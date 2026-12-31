@@ -358,6 +358,7 @@ class JSParserImpl {
   UniqueString *undefinedIdent_;
   UniqueString *unknownIdent_;
   UniqueString *uniqueIdent_;
+  UniqueString *satisfiesIdent_;
 #endif
 
   /// String representation of all tokens.
@@ -1034,6 +1035,22 @@ class JSParserImpl {
   /// Called after each parseUnaryExpression to change identifiers that might be
   /// operators into their corresponding IDENT_OP tokens.
   inline void convertIdentOpIfPossible();
+
+  /// \return whether type arguments start at the current token, after `?.`.
+  bool checkOptionalCallTypeArguments() const {
+#if HERMES_PARSE_TS
+    // It can be `<<`.
+    if (checkTSTypeArgumentsStart())
+      return true;
+#endif
+    return check(TokenKind::less) && context_.getParseTypes();
+  }
+
+#if HERMES_PARSE_FLOW || HERMES_PARSE_TS
+  /// \pre the current token is `async`.
+  /// \return whether a cast like `async as T` starts here.
+  bool checkCastOfAsync();
+#endif
 
 #if HERMES_PARSE_FLOW || HERMES_PARSE_TS
   /// Count of `recursionDepthExceeded()` hits. Speculative failure memoization
@@ -2255,6 +2272,37 @@ class JSParserImpl {
   Optional<ESTree::Node *> parseTSImportType();
   Optional<ESTree::Node *> parseTSTemplateLiteralType();
   Optional<ESTree::Node *> parseTSTypeArguments();
+  /// Parse the type arguments after an expression, if there are any. If the
+  /// '<' is a comparison, don't consume it.
+  /// \return the type arguments or null.
+  ESTree::Node *tryParseTSTypeArgumentsInExpression();
+  /// Locations of a '<' for which tryParseTSTypeArgumentsInExpression() has
+  /// returned null, with the lowest recursion depth at which it isn't tried
+  /// again. Types can contain expressions, so doing that again each time takes
+  /// exponential time.
+  llvh::DenseMap<const char *, unsigned> notTSTypeArguments_{};
+  /// \return whether type arguments can start at the current token. It is `<<`
+  ///   in `f<<T>() => T>(x)`.
+  bool checkTSTypeArgumentsStart() const {
+    return check(TokenKind::less, TokenKind::lessless) && context_.getParseTS();
+  }
+  /// \return whether the current token can follow type arguments that belong to
+  ///   an expression. If not, the '<' and '>' around them are comparisons.
+  bool canFollowTSTypeArgumentsInExpression();
+  /// \return whether the current '!' belongs to \p expr, which precedes it.
+  bool checkTSNonNull(ESTree::Node *expr) const {
+    return LLVM_UNLIKELY(check(TokenKind::exclaim)) && context_.getParseTS() &&
+        !lexer_.isNewLineBeforeCurrentToken() &&
+        !llvh::isa<ESTree::SuperNode>(expr);
+  }
+  /// Parse the '!' after \p expr, which starts at \p startLoc.
+  ESTree::Node *parseTSNonNull(SMLoc startLoc, ESTree::Node *expr);
+  /// \return \p expr with the type arguments \p typeArgs, which have just been
+  ///   parsed. \p expr starts at \p startLoc.
+  ESTree::Node *createTSInstantiationExpression(
+      SMLoc startLoc,
+      ESTree::Node *expr,
+      ESTree::Node *typeArgs);
 
   /// Check if the given token kind may come right after a modifier.
   /// It is often called with a lookahead token to decide whether the current

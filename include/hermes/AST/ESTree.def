@@ -1351,6 +1351,21 @@ ESTREE_NODE_2_ARGS(
     TSAsExpression, TS,
     NodePtr, expression, false,
     NodePtr, typeAnnotation, false)
+ESTREE_NODE_2_ARGS(
+    TSSatisfiesExpression, TS,
+    NodePtr, expression, false,
+    NodePtr, typeAnnotation, false)
+// expression!
+ESTREE_NODE_1_ARGS(
+    TSNonNullExpression, TS,
+    NodePtr, expression, false)
+// expression<typeParameters>, if it isn't the callee of a call or of `new`, or
+// the superclass of a class, without parentheses. It can be the tag of a
+// TaggedTemplateExpression.
+ESTREE_NODE_2_ARGS(
+    TSInstantiationExpression, TS,
+    NodePtr, expression, false,
+    NodePtr, typeParameters, false)
 
 ESTREE_NODE_5_ARGS(
     TSParameterProperty, TS,

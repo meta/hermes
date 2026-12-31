@@ -50,6 +50,56 @@ class StripTSTransformer
     *ppNode = node->_expression;
   }
 
+  void visit(TSSatisfiesExpressionNode *node, Node **ppNode) {
+    visitESTreeChildren(*this, node);
+    // Replace `x satisfies T` with just `x`.
+    *ppNode = node->_expression;
+  }
+
+  void visit(TSNonNullExpressionNode *node, Node **ppNode) {
+    visitESTreeChildren(*this, node);
+    // Replace `x!` with just `x`.
+    *ppNode = node->_expression;
+  }
+
+  void visit(TSInstantiationExpressionNode *node, Node **ppNode) {
+    visitESTreeChildren(*this, node);
+    // Replace `x<T>` with just `x`.
+    *ppNode = node->_expression;
+  }
+
+  // --- Assignments: `f<T>` can't be a target, but `f` can ---
+
+  void visit(AssignmentExpressionNode *node) {
+    checkTarget(node->_left);
+    visitESTreeChildren(*this, node);
+  }
+
+  void visit(AssignmentPatternNode *node) {
+    checkTarget(node->_left);
+    visitESTreeChildren(*this, node);
+  }
+
+  void visit(UpdateExpressionNode *node) {
+    checkTarget(node->_argument);
+    visitESTreeChildren(*this, node);
+  }
+
+  void visit(ForInStatementNode *node) {
+    checkTarget(node->_left);
+    visitESTreeChildren(*this, node);
+  }
+
+  void visit(ForOfStatementNode *node) {
+    checkTarget(node->_left);
+    visitESTreeChildren(*this, node);
+  }
+
+  void visit(RestElementNode *node) {
+    checkTarget(node->_argument);
+    visitESTreeChildren(*this, node);
+  }
+
   // --- Erasable: type-only declarations removed from body ---
 
   void visit(TSTypeAliasDeclarationNode *node, Node **ppNode) {
@@ -193,11 +243,17 @@ class StripTSTransformer
 
   void visit(ObjectPatternNode *node) {
     node->_typeAnnotation = nullptr;
+    for (Node &property : node->_properties) {
+      if (auto *prop = llvh::dyn_cast<PropertyNode>(&property))
+        checkTarget(prop->_value);
+    }
     visitESTreeChildren(*this, node);
   }
 
   void visit(ArrayPatternNode *node) {
     node->_typeAnnotation = nullptr;
+    for (Node &element : node->_elements)
+      checkTarget(&element);
     visitESTreeChildren(*this, node);
   }
 
@@ -234,6 +290,29 @@ class StripTSTransformer
   }
 
  private:
+  /// Report an error if a value is assigned to \p target, and it has type
+  /// arguments, which are about to be removed.
+  void checkTarget(Node *target) {
+    for (;;) {
+      if (llvh::isa<TSInstantiationExpressionNode>(target)) {
+        sm_.error(
+            target->getSourceRange(), "invalid assignment left-hand side");
+        return;
+      }
+      // These are allowed, and can be around it.
+      if (auto *nonNull = llvh::dyn_cast<TSNonNullExpressionNode>(target))
+        target = nonNull->_expression;
+      else if (auto *as = llvh::dyn_cast<TSAsExpressionNode>(target))
+        target = as->_expression;
+      else if (auto *sat = llvh::dyn_cast<TSSatisfiesExpressionNode>(target))
+        target = sat->_expression;
+      else if (auto *assertion = llvh::dyn_cast<TSTypeAssertionNode>(target))
+        target = assertion->_expression;
+      else
+        return;
+    }
+  }
+
   Context &context_;
   SourceErrorManager &sm_;
 };

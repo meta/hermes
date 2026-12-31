@@ -649,6 +649,19 @@ class JSLexer {
   /// where for example `??` is two tokens.
   const Token *rescanTokenAfterType();
 
+  /// Replace the current token `<<` with its first character. This can be
+  /// undone with a SavePoint.
+  void splitLessLess() {
+    assert(token_.getKind() == TokenKind::lessless && "the token must be '<<'");
+    curCharPtr_ = token_.getStartLoc().getPointer() + 1;
+    token_.setPunctuator(TokenKind::less);
+    token_.setEnd(curCharPtr_);
+    if (LLVM_UNLIKELY(storeTokens_)) {
+      tokenStorage_.pop_back();
+      storeCurrentToken();
+    }
+  }
+
   /// Skip over any whitespace and return the kind of the next token.
   /// Does not report any error messages during lookahead.
   /// For example, this is used to determine whether we're in the
@@ -834,6 +847,10 @@ class JSLexer {
             lexer_->tokenStorage_.begin() + tokenStorageSize_,
             lexer_->tokenStorage_.end());
       }
+      // splitLessLess() can have changed the current token.
+      if (LLVM_UNLIKELY(lexer_->getStoreTokens()) &&
+          !lexer_->tokenStorage_.empty())
+        lexer_->tokenStorage_.back() = StoredToken(kind_, range_);
     }
   };
 

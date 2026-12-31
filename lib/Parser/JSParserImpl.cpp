@@ -146,6 +146,7 @@ void JSParserImpl::initializeIdentifiers() {
   undefinedIdent_ = kw_.identUndefined;
   unknownIdent_ = kw_.identUnknown;
   uniqueIdent_ = kw_.identUnique;
+  satisfiesIdent_ = kw_.identSatisfies;
 #endif
 
 #if HERMES_PARSE_FLOW || HERMES_PARSE_TS
@@ -4321,12 +4322,22 @@ Optional<ESTree::Node *> JSParserImpl::parseOptionalExpressionExceptNew_tail(
       recursionDepth_, recursionDepth_};
   while (
       checkN(TokenKind::l_square, TokenKind::period, TokenKind::questiondot) ||
+#if HERMES_PARSE_TS
+      checkTSNonNull(expr) ||
+#endif
       checkTemplateLiteral()) {
     ++recursionDepth_;
     if (LLVM_UNLIKELY(recursionDepthCheck())) {
       return None;
     }
     SMLoc nextObjectLoc = tok_->getStartLoc();
+#if HERMES_PARSE_TS
+    if (LLVM_UNLIKELY(check(TokenKind::exclaim))) {
+      expr = parseTSNonNull(startLoc, expr);
+      objectLoc = nextObjectLoc;
+      continue;
+    }
+#endif
     if (checkN(
             TokenKind::l_square, TokenKind::period, TokenKind::questiondot)) {
       if (check(TokenKind::questiondot)) {
@@ -4492,8 +4503,16 @@ Optional<ESTree::Node *> JSParserImpl::parseMemberSelect(
   } else if (
       checkAndEat(TokenKind::period) ||
       (optional &&
-       !(check(TokenKind::l_paren) ||
-         (context_.getParseFlow() && check(TokenKind::less))))) {
+       !(check(TokenKind::l_paren) || checkOptionalCallTypeArguments()))) {
+#if HERMES_PARSE_TS
+    if (llvh::isa<ESTree::TSInstantiationExpressionNode>(expr) &&
+        expr->getParens() == 0) {
+      error(
+          {puncLoc, getPrevTokenEndLoc()},
+          "a property access is not allowed after type arguments");
+      return None;
+    }
+#endif
     if (!check(TokenKind::identifier, TokenKind::private_identifier) &&
         !tok_->isResWord()) {
       // Just use the pattern here, even though we know it will fail.
@@ -4536,14 +4555,11 @@ Optional<ESTree::Node *> JSParserImpl::parseMemberSelect(
   } else {
     assert(
         optional &&
-        (check(TokenKind::l_paren) ||
-         (context_.getParseFlow() && check(TokenKind::less))) &&
+        (check(TokenKind::l_paren) || checkOptionalCallTypeArguments()) &&
         "must be ?.() at this point");
     // ?. Arguments :
     // ?. ( ArgumentList )
     //      ^
-    auto debugLoc = tok_->getStartLoc();
-
     ESTree::NodePtr typeArgs = nullptr;
 #if HERMES_PARSE_FLOW
     if (context_.getParseFlow() && check(TokenKind::less)) {
@@ -4563,7 +4579,9 @@ Optional<ESTree::Node *> JSParserImpl::parseMemberSelect(
     }
 #endif
 #if HERMES_PARSE_TS
-    if (context_.getParseTS() && check(TokenKind::less)) {
+    if (checkTSTypeArgumentsStart()) {
+      if (check(TokenKind::lessless))
+        lexer_.splitLessLess();
       auto optTypeArgs = parseTSTypeArguments();
       if (!optTypeArgs) {
         return None;
@@ -4580,6 +4598,7 @@ Optional<ESTree::Node *> JSParserImpl::parseMemberSelect(
     }
 #endif
 
+    SMLoc debugLoc = tok_->getStartLoc();
     ESTree::NodeList argList;
     SMLoc endLoc;
     if (!parseArguments(argList, endLoc))
@@ -4602,17 +4621,26 @@ Optional<ESTree::Node *> JSParserImpl::parseCallExpression(
     ESTree::NodePtr typeArgs,
     bool seenOptionalChain,
     bool optional) {
-  assert(checkN(
-      TokenKind::l_paren,
-      TokenKind::no_substitution_template,
-      TokenKind::template_head));
-
   SMLoc objectLoc = startLoc;
 
   for (;;) {
-#if HERMES_PARSE_FLOW || HERMES_PARSE_TS
-    if ((context_.getParseFlowAmbiguous() || context_.getParseTS()) &&
-        !typeArgs && check(TokenKind::less)) {
+#if HERMES_PARSE_TS
+    if (checkTSTypeArgumentsStart()) {
+      assert(!typeArgs && "'<' can't follow type arguments");
+      typeArgs = tryParseTSTypeArgumentsInExpression();
+      if (typeArgs && !check(TokenKind::l_paren)) {
+        expr = createTSInstantiationExpression(startLoc, expr, typeArgs);
+        typeArgs = nullptr;
+      }
+    }
+    if (checkTSNonNull(expr)) {
+      expr = parseTSNonNull(startLoc, expr);
+      continue;
+    }
+#endif
+#if HERMES_PARSE_FLOW
+    if (context_.getParseFlowAmbiguous() && !typeArgs &&
+        check(TokenKind::less)) {
       JSLexer::SavePoint savePoint{&lexer_};
       uint64_t savedRecHits = recursionLimitHitCount_;
       // Each call in a chain may have type arguments.
@@ -4760,15 +4788,36 @@ Optional<ESTree::Node *> JSParserImpl::parseNewExpressionOrOptionalExpression(
   }
 
   CHECK_RECURSION;
+#if HERMES_PARSE_TS
+  SMLoc exprStartLoc = tok_->getStartLoc();
+#endif
   auto optExpr = parseNewExpressionOrOptionalExpression(IsConstructorCall::Yes);
   if (!optExpr)
     return None;
   ESTree::NodePtr expr = optExpr.getValue();
 
   ESTree::Node *typeArgs = nullptr;
-#if HERMES_PARSE_FLOW || HERMES_PARSE_TS
-  if ((context_.getParseFlowAmbiguous() || context_.getParseTS()) &&
-      check(TokenKind::less)) {
+#if HERMES_PARSE_TS
+  while (checkTSTypeArgumentsStart()) {
+    typeArgs = tryParseTSTypeArgumentsInExpression();
+    // Both continue the callee. `[` can only follow on a new line.
+    // new a<T>`b`
+    // new a<T>
+    // [b]
+    if (!typeArgs || !(checkTemplateLiteral() || check(TokenKind::l_square)))
+      break;
+    optExpr = parseOptionalExpressionExceptNew_tail(
+        IsConstructorCall::Yes,
+        exprStartLoc,
+        createTSInstantiationExpression(exprStartLoc, expr, typeArgs));
+    if (!optExpr)
+      return None;
+    expr = *optExpr;
+    typeArgs = nullptr;
+  }
+#endif
+#if HERMES_PARSE_FLOW
+  if (context_.getParseFlowAmbiguous() && check(TokenKind::less)) {
     JSLexer::SavePoint savePoint{&lexer_};
     uint64_t savedRecHits = recursionLimitHitCount_;
     // Attempt to parse type args upon encountering '<',
@@ -4791,6 +4840,13 @@ Optional<ESTree::Node *> JSParserImpl::parseNewExpressionOrOptionalExpression(
   // Do we have arguments to a child MemberExpression? If yes, then it really
   // was a 'new MemberExpression(args)', otherwise it is a NewExpression
   if (!check(TokenKind::l_paren)) {
+    if (check(TokenKind::questiondot)) {
+      // Only possible after type arguments.
+      error(
+          tok_->getSourceRange(),
+          "Constructor calls may not contain an optional chain");
+      return None;
+    }
     return setLocation(
         newRange,
         getPrevTokenEndLoc(),
@@ -4831,19 +4887,47 @@ Optional<ESTree::Node *> JSParserImpl::parseLeftHandSideExpressionTail(
     SMLoc startLoc,
     ESTree::Node *expr,
     IsClassHeritageArgument isClassHeritageArgument) {
+  // Most expressions end here. The '{' is for Flow records.
+  if (!checkN(
+          TokenKind::l_paren,
+          TokenKind::less,
+          TokenKind::lessless,
+          TokenKind::l_brace,
+          TokenKind::questiondot) &&
+      !checkTemplateLiteral())
+    return expr;
+
   bool optional = checkAndEat(TokenKind::questiondot);
+  ESTree::Node *chain = expr;
+#if HERMES_PARSE_TS
+  // A '!' doesn't end the optional chain.
+  while (chain->getParens() == 0 &&
+         llvh::isa<ESTree::TSNonNullExpressionNode>(chain))
+    chain = llvh::cast<ESTree::TSNonNullExpressionNode>(chain)->_expression;
+#endif
   bool seenOptionalChain = optional ||
-      (expr->getParens() == 0 &&
-       (llvh::isa<ESTree::OptionalMemberExpressionNode>(expr) ||
-        llvh::isa<ESTree::OptionalCallExpressionNode>(expr)));
+      (chain->getParens() == 0 &&
+       (llvh::isa<ESTree::OptionalMemberExpressionNode>(chain) ||
+        llvh::isa<ESTree::OptionalCallExpressionNode>(chain)));
 
   ESTree::Node *typeArgs = nullptr;
-#if HERMES_PARSE_FLOW || HERMES_PARSE_TS
+#if HERMES_PARSE_TS
+  if (checkTSTypeArgumentsStart()) {
+    typeArgs = tryParseTSTypeArgumentsInExpression();
+    if (typeArgs && !check(TokenKind::l_paren)) {
+      return parseCallExpression(
+          startLoc,
+          createTSInstantiationExpression(startLoc, expr, typeArgs),
+          nullptr,
+          seenOptionalChain,
+          false);
+    }
+  }
+#endif
+#if HERMES_PARSE_FLOW
   // If the less than sign is immediately following a question dot then it
   // cannot be a binary expression and is unambiguously Flow type syntax.
-  if (((optional ? context_.getParseFlow()
-                 : context_.getParseFlowAmbiguous()) ||
-       context_.getParseTS()) &&
+  if ((optional ? context_.getParseFlow() : context_.getParseFlowAmbiguous()) &&
       check(TokenKind::less)) {
     JSLexer::SavePoint savePoint{&lexer_};
     uint64_t savedRecHits = recursionLimitHitCount_;
@@ -5059,8 +5143,6 @@ inline bool isLeftAssoc(TokenKind kind) {
 
 /// Return the precedence of \p token unless it happens to be equal to \p
 /// except, in which case return 0.
-/// \param asIdent if not null, the "as" UniqueString used to parse TS
-///   AsExpressions.
 inline unsigned getPrecedenceExcept(const Token *token, TokenKind except) {
   const TokenKind kind = token->getKind();
   return LLVM_LIKELY(kind != except) ? getPrecedence(kind) : 0;
@@ -5072,12 +5154,37 @@ inline void JSParserImpl::convertIdentOpIfPossible() {
   if (LLVM_UNLIKELY(tok_->getKind() == TokenKind::identifier) &&
       context_.getParseTypes()) {
     // On a new line, it is the name that starts the next statement.
-    if (tok_->getIdentifier() == asIdent_ &&
-        !lexer_.isNewLineBeforeCurrentToken())
+    if (lexer_.isNewLineBeforeCurrentToken())
+      return;
+    if (tok_->getIdentifier() == asIdent_)
       lexer_.convertCurTokenToIdentOp(TokenKind::as_operator);
+#if HERMES_PARSE_TS
+    else if (tok_->getIdentifier() == satisfiesIdent_ && context_.getParseTS())
+      lexer_.convertCurTokenToIdentOp(TokenKind::satisfies_operator);
+#endif
   }
 #endif
 };
+
+#if HERMES_PARSE_FLOW || HERMES_PARSE_TS
+bool JSParserImpl::checkCastOfAsync() {
+  assert(checkUnescaped(asyncIdent_));
+  if (!context_.getParseTypes())
+    return false;
+  JSLexer::SavePoint savePoint{&lexer_};
+  CollectMessagesRAII collect{&sm_, /* discardMessages */ true};
+  advance(JSLexer::GrammarContext::AllowDiv);
+  convertIdentOpIfPossible();
+  bool result = false;
+  if (check(TokenKind::as_operator, TokenKind::satisfies_operator)) {
+    advance(JSLexer::GrammarContext::Type);
+    // In `async as => x`, it is the name of the parameter.
+    result = !check(TokenKind::equalgreater);
+  }
+  savePoint.restore();
+  return result;
+}
+#endif
 
 Optional<ESTree::Node *> JSParserImpl::parseBinaryExpression(Param param) {
   // The stack can never go deeper than the number of precedence levels,
@@ -5145,11 +5252,14 @@ Optional<ESTree::Node *> JSParserImpl::parseBinaryExpression(Param param) {
   };
 
 #if HERMES_PARSE_TS || HERMES_PARSE_FLOW
-  /// Parse the rest of a cast after \p left, from the `as`.
+  /// Parse the rest of a cast after \p left, from the `as` or `satisfies`.
   /// \return the cast, or null if there was an error, which has been reported.
   const auto parseAsExpression =
       [this](ESTree::NodePtr left, SMLoc startLoc) -> ESTree::NodePtr {
-    assert(check(TokenKind::as_operator));
+    assert(check(TokenKind::as_operator, TokenKind::satisfies_operator));
+#if HERMES_PARSE_TS
+    const bool isSatisfies = check(TokenKind::satisfies_operator);
+#endif
     advance(JSLexer::GrammarContext::Type);
 #if HERMES_PARSE_FLOW
     if (context_.getParseFlow() && check(TokenKind::rw_const)) {
@@ -5167,6 +5277,12 @@ Optional<ESTree::Node *> JSParserImpl::parseBinaryExpression(Param param) {
     SMLoc endLoc = getPrevTokenEndLoc();
     lexer_.rescanTokenAfterType();
 #if HERMES_PARSE_TS
+    if (isSatisfies) {
+      return setLocation(
+          startLoc,
+          endLoc,
+          new (context_) ESTree::TSSatisfiesExpressionNode(left, *optType));
+    }
     if (context_.getParseTS()) {
       return setLocation(
           startLoc,
@@ -5248,7 +5364,8 @@ Optional<ESTree::Node *> JSParserImpl::parseBinaryExpression(Param param) {
     }
 
 #if HERMES_PARSE_TS || HERMES_PARSE_FLOW
-    if (LLVM_UNLIKELY(check(TokenKind::as_operator))) {
+    if (LLVM_UNLIKELY(
+            check(TokenKind::as_operator, TokenKind::satisfies_operator))) {
       // The type can't be an operand of the next operator, even if that has a
       // higher precedence. So don't push `as`.
       topExpr = parseAsExpression(topExpr, topExprStartLoc);
@@ -6123,6 +6240,17 @@ Optional<ESTree::DecoratorNode *> JSParserImpl::parseDecorator() {
           new (context_) ESTree::MemberExpressionNode(expr, property, false));
     }
 
+    ESTree::Node *typeArgs = nullptr;
+#if HERMES_PARSE_TS
+    if (checkTSTypeArgumentsStart()) {
+      typeArgs = tryParseTSTypeArgumentsInExpression();
+      if (typeArgs && !check(TokenKind::l_paren)) {
+        expr = createTSInstantiationExpression(startLoc, expr, typeArgs);
+        typeArgs = nullptr;
+      }
+    }
+#endif
+
     // DecoratorCallExpression:
     // DecoratorMemberExpression Arguments
     //                           ^
@@ -6135,7 +6263,7 @@ Optional<ESTree::DecoratorNode *> JSParserImpl::parseDecorator() {
           startLoc,
           endLoc,
           new (context_)
-              ESTree::CallExpressionNode(expr, nullptr, std::move(argList)));
+              ESTree::CallExpressionNode(expr, typeArgs, std::move(argList)));
     }
   }
 
@@ -6321,6 +6449,14 @@ Optional<ESTree::Node *> JSParserImpl::parseClassTail(
     if (!optSuperClass)
       return None;
     superClass = *optSuperClass;
+#if HERMES_PARSE_TS
+    if (auto *inst =
+            llvh::dyn_cast<ESTree::TSInstantiationExpressionNode>(superClass);
+        inst && inst->getParens() == 0) {
+      superClass = inst->_expression;
+      superTypeParams = inst->_typeParameters;
+    }
+#endif
 #if HERMES_PARSE_FLOW
     if (context_.getParseFlow() && check(TokenKind::less)) {
       auto optParams = parseTypeArgsFlow();
@@ -6330,7 +6466,9 @@ Optional<ESTree::Node *> JSParserImpl::parseClassTail(
     }
 #endif
 #if HERMES_PARSE_TS
-    if (context_.getParseTS() && check(TokenKind::less)) {
+    if (!superTypeParams && checkTSTypeArgumentsStart()) {
+      if (check(TokenKind::lessless))
+        lexer_.splitLessLess();
       auto optParams = parseTSTypeArguments();
       if (!optParams)
         return None;
@@ -7082,7 +7220,8 @@ bool JSParserImpl::reparseArrowParameters(
     auto *callee = dyn_cast<ESTree::IdentifierNode>(callNode->_callee);
     if (!isAsync && callNode->getParens() == 0 && callee &&
         callee->_name == asyncIdent_ &&
-        isUnescaped(callee->_name, callee->getSourceRange()) && !hasNewLine) {
+        isUnescaped(callee->_name, callee->getSourceRange()) && !hasNewLine &&
+        !callNode->_typeArguments) {
       nodeList = std::move(callNode->_arguments);
       isAsync = true;
     } else {
@@ -7824,7 +7963,11 @@ Optional<ESTree::Node *> JSParserImpl::parseAssignmentExpression(
     bool mustBeArrow = false;
 #endif
     if (checkUnescaped(asyncIdent_)) {
-      OptValue<TokenKind> optNext = lexer_.lookahead1(TokenKind::identifier);
+      OptValue<TokenKind> optNext;
+#if HERMES_PARSE_FLOW || HERMES_PARSE_TS
+      if (!checkCastOfAsync())
+#endif
+        optNext = lexer_.lookahead1(TokenKind::identifier);
       if (optNext.hasValue() && *optNext == TokenKind::identifier) {
         forceAsync = true;
       }
@@ -8197,9 +8340,10 @@ Optional<ESTree::Node *> JSParserImpl::parseAssignmentExpression(
       return *state.optLeftExpr;
 
 #if HERMES_PARSE_TS
-    // This is only valid in parentheses. StripTS removes both, so Sema can't
+    // This is only valid in parentheses. StripTS removes them, so Sema can't
     // check it.
     if ((isa<ESTree::TSAsExpressionNode>(*state.optLeftExpr) ||
+         isa<ESTree::TSSatisfiesExpressionNode>(*state.optLeftExpr) ||
          isa<ESTree::TSTypeAssertionNode>(*state.optLeftExpr)) &&
         (*state.optLeftExpr)->getParens() == 0) {
       error(

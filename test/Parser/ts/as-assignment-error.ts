@@ -10,6 +10,7 @@
 // These are valid.
 (x as any) = 1;
 [x as any] = y;
+x! = 1;
 
 x as any = 1;
 // CHECK: {{.*}}as-assignment-error.ts:[[@LINE-1]]:1: error: invalid assignment left-hand side
@@ -26,4 +27,9 @@ x as any = 1;
 // CHECK-NEXT: [x as any = 1] = y;
 // CHECK-NEXT:  ^~~~~~~~
 
-// CHECK-NEXT: Emitted 3 errors. exiting.
+x satisfies any = 1;
+// CHECK-NEXT: {{.*}}as-assignment-error.ts:[[@LINE-1]]:1: error: invalid assignment left-hand side
+// CHECK-NEXT: x satisfies any = 1;
+// CHECK-NEXT: ^~~~~~~~~~~~~~~
+
+// CHECK-NEXT: Emitted 4 errors. exiting.

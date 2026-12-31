@@ -1988,6 +1988,29 @@ function deserializeTSAsExpression() {
     typeAnnotation: this.deserializeNode(),
   };
 }
+function deserializeTSSatisfiesExpression() {
+  return {
+    type: 'TSSatisfiesExpression',
+    loc: this.addEmptyLoc(),
+    expression: this.deserializeNode(),
+    typeAnnotation: this.deserializeNode(),
+  };
+}
+function deserializeTSNonNullExpression() {
+  return {
+    type: 'TSNonNullExpression',
+    loc: this.addEmptyLoc(),
+    expression: this.deserializeNode(),
+  };
+}
+function deserializeTSInstantiationExpression() {
+  return {
+    type: 'TSInstantiationExpression',
+    loc: this.addEmptyLoc(),
+    expression: this.deserializeNode(),
+    typeParameters: this.deserializeNode(),
+  };
+}
 function deserializeTSParameterProperty() {
   return {
     type: 'TSParameterProperty',
@@ -2583,6 +2606,9 @@ module.exports = [
   deserializeTSRestType,
   deserializeTSTypeAssertion,
   deserializeTSAsExpression,
+  deserializeTSSatisfiesExpression,
+  deserializeTSNonNullExpression,
+  deserializeTSInstantiationExpression,
   deserializeTSParameterProperty,
   deserializeTSTypeAliasDeclaration,
   deserializeTSInterfaceDeclaration,
