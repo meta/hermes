@@ -266,8 +266,8 @@ void Builder::reseedFromBaseBytecode() {
   } emptyVisitor;
 
   /// Process the usage of a <offset, numElements> usage from a bytecode
-  /// instruction. If this pair has not been seen before, we add an entry to \c
-  /// valueStrTable which describes the layout of the base bytecode value
+  /// instruction. If no equal literal has been seen before, we add an entry to
+  /// \c valueStrTable which describes the layout of the base bytecode value
   /// buffer.
   auto processValueUserOp = [this,
                              &valueBuf,
@@ -277,14 +277,17 @@ void Builder::reseedFromBaseBytecode() {
                                 uint32_t valBufOffset, uint16_t numElements) {
     auto sizeInBytes = SerializedLiteralParser::parseValueBuffer(
         valueBuf.slice(valBufOffset), numElements, emptyVisitor);
-    auto [_, inserted] =
-        seenValueBufferEntries.insert({valBufOffset, sizeInBytes});
-    if (inserted) {
+    // Don't hash a literal again for every instruction that uses it.
+    if (!seenValueBufferEntries.insert({valBufOffset, sizeInBytes}).second)
+      return;
+    // Equal literals can also be at several offsets. valueStorage_ must have
+    // one entry for each literal in the set of values_, in the same order, like
+    // keyStorage_ below.
+    if (values_.push_back(
+            llvh::StringRef{
+                reinterpret_cast<const char *>(valueBuf.data() + valBufOffset),
+                sizeInBytes})) {
       valueStrTable.push_back({valBufOffset, (uint32_t)sizeInBytes, false});
-      values_.push_back(
-          llvh::StringRef{
-              reinterpret_cast<const char *>(valueBuf.data() + valBufOffset),
-              sizeInBytes});
     }
   };
 
