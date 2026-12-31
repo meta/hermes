@@ -336,6 +336,9 @@ bool JSParserImpl::parseComponentParametersFlow(
     ESTree::NodeList &paramList) {
   assert(
       check(TokenKind::l_paren) && "ComponentParameters must start with '('");
+  // `arguments` in the parameters is that of the component.
+  llvh::SaveAndRestore<SMLoc> saveArgumentsLoc(lastArgumentsLoc_);
+
   // (
   SMLoc lparenLoc = advance().Start;
 

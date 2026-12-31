@@ -395,6 +395,15 @@ TEST(JSParserTest, LazyArrowUsesArguments) {
            "(...[x = arguments]) => {}",
        })
     EXPECT_TRUE(lazyArrowMayUseArguments(context, src)) << src;
+
+  // In the body.
+  for (const char *src : {
+           "() => { return arguments; }",
+           "() => { return {arguments}; }",
+           "() => { return {x: arguments}; }",
+           "() => { return class { [arguments]() {} }; }",
+       })
+    EXPECT_TRUE(lazyArrowMayUseArguments(context, src, "{ return")) << src;
 }
 
 /// If the pre-parser is wrong about these, the function around them saves its
@@ -437,6 +446,10 @@ void testLazyTypedArrowArguments(Context &context) {
   EXPECT_FALSE(lazyArrowMayUseArguments(context, "a ? (arguments) : x => {}"));
   EXPECT_FALSE(
       lazyArrowMayUseArguments(context, "a ? (arguments) : (x) => {}"));
+  // The first arrow function is parsed twice.
+  llvh::StringRef twice = "a ? (x => { return arguments; }) : y => {}";
+  EXPECT_TRUE(lazyArrowMayUseArguments(context, twice, "{ return"));
+  EXPECT_FALSE(lazyArrowMayUseArguments(context, twice));
 }
 #endif
 
@@ -445,6 +458,13 @@ TEST(JSParserTest, LazyFlowArrowArguments) {
   Context context;
   context.setParseFlow(ParseFlowSetting::ALL);
   testLazyTypedArrowArguments(context);
+
+  // A component has its own `arguments`, also in its parameters.
+  context.setParseFlowComponentSyntax(true);
+  EXPECT_FALSE(lazyArrowMayUseArguments(
+      context,
+      "() => { component C(x: T = arguments) { arguments; } }",
+      "{ component"));
 }
 #endif
 

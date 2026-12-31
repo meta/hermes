@@ -248,12 +248,13 @@ class JSParserImpl {
   ///   * Restored to previous value after the parameters and after the body of
   ///     a non-arrow function, which has its own `arguments`.
   ///   * Sometimes set although the arrow function doesn't use the object. That
-  ///     only costs an allocation. It happens for a parameter with this name,
-  ///     for the predicate of a Flow function in it (`%checks(arguments)`), and
-  ///     for uses after the arrow function, because this isn't restored when
-  ///     the parser returns to a SavePoint.
-  ///   * Not set in four places that can't be compiled anyway: the name of a
-  ///     JSX element (`<arguments.X />`), the start of a decorator
+  ///     only costs an allocation. It happens for a parameter, a variable or a
+  ///     label with this name, for an expression in a type or in a declaration
+  ///     that has no code, for the predicate of a Flow function in it
+  ///     (`%checks(arguments)`), and for uses after the arrow function, because
+  ///     this isn't restored when the parser returns to a SavePoint.
+  ///   * Not set in four places where Hermes can't use the object: the name of
+  ///     a JSX element (`<arguments.X />`), the start of a decorator
   ///     (`@arguments.x`), a pattern of `match`, and the target in
   ///     `({arguments = x} = y)`.
   SMLoc lastArgumentsLoc_{};
