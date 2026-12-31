@@ -1571,6 +1571,15 @@ DECL_* macro tables in JitEmitter.h) with per-op fast-path callbacks:
   replaces a `CallBuiltin` -- frame construction, builtin-table dispatch,
   and argument marshalling -- with one multiply instruction on both
   backends, and in the interpreter and shermes as well.
+- Raw 32-bit integers (`Add32`, `JLessI32`, `ToBits32`, `FastArrayLoad32`...,
+  see BytecodeList.def) are kept in GP registers, extended with zeros to 64
+  bits, exactly as in the frame. Every emitter that writes one must clear the
+  upper half, and every one that reads one relies on it: on x86-64 a 32-bit
+  operation does that, on arm64 one on a W register. The frame register has the
+  type `Number`, because that is what the tag of such a value says;
+  `TypePred::IsBits32` checks the upper half. The arithmetic and the branches
+  have no slow path, and that of `ToBits32` makes no call, so the temps stay
+  valid.
 - `strictEqualImpl` is a three-tier pipeline: raw 64-bit compare when a side
   is statically Bool/OtherNonPtr; `fcmp` alone when a side is statically
   Number; otherwise `fcmp`, and on unordered a tag-dispatch chain (double

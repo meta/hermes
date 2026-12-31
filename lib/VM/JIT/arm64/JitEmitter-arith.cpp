@@ -177,6 +177,117 @@ void Emitter::toInt32(FR frRes, FR frInput, bool isSigned) {
       });
 }
 
+void Emitter::toBits32(FR frRes, FR frInput) {
+  comment("// ToBits32 r%u, r%u", frRes.index(), frInput.index());
+
+  // A value that is not a number is a NaN as a double, so it becomes 0.
+  static_assert(HERMESVALUE_VERSION == 2, "Non-numbers must be NaN");
+  HWReg hwInput = getOrAllocFRInVecD(frInput, true);
+  HWReg hwRes = getOrAllocFRInGpX(frRes, false);
+  frUpdatedWithHW(frRes, hwRes, FRType::Number);
+
+  asmjit::Label slowPathLab = newSlowPathLabel();
+  asmjit::Label contLab = newContLabel();
+  const a64::GpX xRes = hwRes.a64GpX();
+
+  // If the number fits in 64 bits after truncation, the result is the low half
+  // of that integer. If not, the CPU returns INT64_MIN or INT64_MAX. They are
+  // the only values from which subtracting one or to which adding one
+  // overflows. For NaN it returns zero, which is right.
+  a.fcvtzs(xRes, hwInput.a64VecD());
+  a.cmp(xRes, 1);
+  // The flags for the case that the first test failed: only V.
+  a.ccmn(xRes, 1, 1, a64::CondCode::kVC);
+  a.b_vs(slowPathLab);
+  // Clear the upper half.
+  a.mov(xRes.w(), xRes.w());
+  a.bind(contLab);
+
+  slowPaths_.emplace_back(
+      slowPathLab,
+      contLab,
+      emittingIP,
+      [frRes, frInput, hwRes, hwInput](Emitter &em, SlowPath &sp) {
+        em.comment(
+            "// Slow path: ToBits32 r%u, r%u", frRes.index(), frInput.index());
+        em.a.bind(sp.slowPathLab);
+        // The number is an integer of at least 2^63 or infinite. An integer is
+        // its mantissa shifted left by the exponent minus 1075, the bias plus
+        // the size of the mantissa. The shift is at least 11, so the low half
+        // of the result depends only on the low half of the double. This needs
+        // no call, so the other registers keep their values.
+        asmjit::Label positiveLab = em.a.newLabel();
+        asmjit::Label negativeLab = em.a.newLabel();
+        const a64::GpW wRes = hwRes.a64GpX().w();
+        const a64::GpW wBits = xScratch.w();
+        const a64::GpW wCount = xScratch2.w();
+        em.a.fmov(xScratch, hwInput.a64VecD());
+        // The sign and the exponent.
+        em.a.lsr(xScratch2, xScratch, 52);
+        em.a.sub(wCount, wCount, 1075);
+        em.a.cmp(wCount, 31);
+        em.a.b_ls(positiveLab);
+        // The same without the sign.
+        em.a.sub(wCount, wCount, 1 << 11);
+        em.a.cmp(wCount, 31);
+        em.a.b_ls(negativeLab);
+        // All low bits are zero, or it is infinite.
+        em.a.mov(wRes, a64::wzr);
+        em.a.b(sp.contLab);
+        em.a.bind(negativeLab);
+        em.a.neg(wBits, wBits);
+        em.a.bind(positiveLab);
+        em.a.lsl(wRes, wBits, wCount);
+        em.a.b(sp.contLab);
+      });
+}
+
+void Emitter::bits32ToNumber(FR frRes, FR frInput, bool isSigned) {
+  comment(
+      "// %s r%u, r%u",
+      isSigned ? "I32ToN" : "U32ToN",
+      frRes.index(),
+      frInput.index());
+
+  HWReg hwInput = getOrAllocFRInGpX(frInput, true);
+  emitTypeAssert(frInput, hwInput, TypePred::IsBits32);
+  HWReg hwRes = getOrAllocFRInVecD(frRes, false);
+  frUpdatedWithHW(frRes, hwRes, FRType::Number);
+
+  if (isSigned)
+    a.scvtf(hwRes.a64VecD(), hwInput.a64GpX().w());
+  else
+    a.ucvtf(hwRes.a64VecD(), hwInput.a64GpX().w());
+}
+
+void Emitter::bits32BinOp(
+    FR frRes,
+    FR frLeft,
+    FR frRight,
+    const char *name,
+    void (*op)(
+        a64::Assembler &a,
+        const a64::GpW &res,
+        const a64::GpW &left,
+        const a64::GpW &right)) {
+  comment(
+      "// %s r%u, r%u, r%u",
+      name,
+      frRes.index(),
+      frLeft.index(),
+      frRight.index());
+
+  HWReg hwLeft = getOrAllocFRInGpX(frLeft, true);
+  HWReg hwRight = getOrAllocFRInGpX(frRight, true);
+  emitTypeAssert(frLeft, hwLeft, TypePred::IsBits32);
+  emitTypeAssert(frRight, hwRight, TypePred::IsBits32);
+  HWReg hwRes = getOrAllocFRInGpX(frRes, false);
+  frUpdatedWithHW(frRes, hwRes, FRType::Number);
+
+  // A 32-bit operation clears the upper half of its result.
+  op(a, hwRes.a64GpX().w(), hwLeft.a64GpX().w(), hwRight.a64GpX().w());
+}
+
 void Emitter::addEmptyString(FR frRes, FR frInput) {
   comment("// AddEmptyString r%u, r%u", frRes.index(), frInput.index());
 

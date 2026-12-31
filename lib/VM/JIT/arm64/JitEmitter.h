@@ -610,6 +610,54 @@ class Emitter {
   void toNumber(FR frRes, FR frInput);
   void toNumeric(FR frRes, FR frInput);
   void toInt32(FR frRes, FR frInput, bool isSigned);
+
+  // Raw 32-bit integers. In a GP register they are extended with zeros to 64
+  // bits, exactly as in the frame, and every emitter below relies on that. The
+  // frame registers have the type Number, because that is what the tag says.
+
+  /// frRes = the bits of ToInt32(frInput) if that is a number, else 0.
+  void toBits32(FR frRes, FR frInput);
+  /// frRes = the number with the bits \p frInput.
+  void bits32ToNumber(FR frRes, FR frInput, bool isSigned);
+  void loadConstBits32(FR frRes, uint32_t val);
+
+  // The CPU takes the count of a shift modulo 32.
+#define DECL_BITS32_BINOP(methodName, commentStr, a64body) \
+  void methodName(FR rRes, FR rLeft, FR rRight) {          \
+    bits32BinOp(                                           \
+        rRes,                                              \
+        rLeft,                                             \
+        rRight,                                            \
+        commentStr,                                        \
+        [](a64::Assembler & as,                            \
+           const a64::GpW &res,                            \
+           const a64::GpW &dl,                             \
+           const a64::GpW &dr) a64body);                   \
+  }
+
+  DECL_BITS32_BINOP(add32, "add32", { as.add(res, dl, dr); })
+  DECL_BITS32_BINOP(sub32, "sub32", { as.sub(res, dl, dr); })
+  DECL_BITS32_BINOP(mul32, "mul32", { as.mul(res, dl, dr); })
+  DECL_BITS32_BINOP(and32, "and32", { as.and_(res, dl, dr); })
+  DECL_BITS32_BINOP(or32, "or32", { as.orr(res, dl, dr); })
+  DECL_BITS32_BINOP(xor32, "xor32", { as.eor(res, dl, dr); })
+  DECL_BITS32_BINOP(shl32, "shl32", { as.lsl(res, dl, dr); })
+  DECL_BITS32_BINOP(shrI32, "shr_i32", { as.asr(res, dl, dr); })
+  DECL_BITS32_BINOP(shrU32, "shr_u32", { as.lsr(res, dl, dr); })
+#undef DECL_BITS32_BINOP
+
+#define DECL_BITS32_JCOND(methodName, commentStr, condCode)                  \
+  void methodName(                                                           \
+      bool invert, const asmjit::Label &target, FR rLeft, FR rRight) {       \
+    jCondBits32(                                                             \
+        invert, target, rLeft, rRight, commentStr, a64::CondCode::condCode); \
+  }
+
+  DECL_BITS32_JCOND(jLessI32, "less_i32", kLT)
+  DECL_BITS32_JCOND(jLessU32, "less_u32", kLO)
+  DECL_BITS32_JCOND(jEqual32, "eq32", kEQ)
+#undef DECL_BITS32_JCOND
+
   void addEmptyString(FR frRes, FR frInput);
 
   void addS(FR frRes, FR frLeft, FR frRight);
@@ -950,6 +998,10 @@ class Emitter {
   void fastArrayLength(FR frRes, FR arr);
   void fastArrayLoad(FR frRes, FR arr, FR idx);
   void fastArrayStore(FR arr, FR idx, FR val);
+  /// Like fastArrayLoad() and fastArrayStore(), but \p idx is a raw 32-bit
+  /// integer, read as unsigned.
+  void fastArrayLoad32(FR frRes, FR arr, FR idx);
+  void fastArrayStore32(FR arr, FR idx, FR val);
   void fastArrayPush(FR arr, FR val);
   void fastArrayAppend(FR arr, FR other);
 
@@ -1481,6 +1533,18 @@ class Emitter {
           const a64::GpX &dl,
           const a64::GpX &dr));
 
+  /// Emit frRes = frLeft OP frRight on raw 32-bit integers.
+  void bits32BinOp(
+      FR frRes,
+      FR frLeft,
+      FR frRight,
+      const char *name,
+      void (*op)(
+          a64::Assembler &a,
+          const a64::GpW &res,
+          const a64::GpW &left,
+          const a64::GpW &right));
+
   void compareImpl(
       FR frRes,
       FR frLeft,
@@ -1507,6 +1571,19 @@ class Emitter {
       const asmjit::Label &falsyLab,
       const asmjit::Label &numLab,
       const asmjit::Label &slowPathLab);
+
+  /// Emit a jump to \p target if the raw 32-bit integers \p frLeft and \p
+  /// frRight compare as \p condCode says, or if they do not for \p invert.
+  void jCondBits32(
+      bool invert,
+      const asmjit::Label &target,
+      FR frLeft,
+      FR frRight,
+      const char *name,
+      a64::CondCode condCode);
+
+  /// Emit FastArrayLoad, or FastArrayLoad32 if \p isRawIndex.
+  void fastArrayLoadImpl(FR frRes, FR frArr, FR frIdx, bool isRawIndex);
 
   void jCond(
       bool forceNumber,

@@ -982,6 +982,47 @@ EMIT_UNARY_OP(TypeOf, typeOf)
         FR(inst->op3));                                                        \
   }
 
+#define EMIT_BITS32_BINOP(NAME, op)                                            \
+  inline void JITContext::Compiler::emit##NAME(const inst::NAME##Inst *inst) { \
+    em_.op(FR(inst->op1), FR(inst->op2), FR(inst->op3));                       \
+  }
+
+EMIT_BITS32_BINOP(Add32, add32)
+EMIT_BITS32_BINOP(Sub32, sub32)
+EMIT_BITS32_BINOP(Mul32, mul32)
+EMIT_BITS32_BINOP(And32, and32)
+EMIT_BITS32_BINOP(Or32, or32)
+EMIT_BITS32_BINOP(Xor32, xor32)
+EMIT_BITS32_BINOP(Shl32, shl32)
+EMIT_BITS32_BINOP(ShrI32, shrI32)
+EMIT_BITS32_BINOP(ShrU32, shrU32)
+
+#undef EMIT_BITS32_BINOP
+
+inline void JITContext::Compiler::emitToBits32(const inst::ToBits32Inst *inst) {
+  em_.toBits32(FR(inst->op1), FR(inst->op2));
+}
+
+inline void JITContext::Compiler::emitI32ToN(const inst::I32ToNInst *inst) {
+  em_.bits32ToNumber(FR(inst->op1), FR(inst->op2), /* isSigned */ true);
+}
+
+inline void JITContext::Compiler::emitU32ToN(const inst::U32ToNInst *inst) {
+  em_.bits32ToNumber(FR(inst->op1), FR(inst->op2), /* isSigned */ false);
+}
+
+inline void JITContext::Compiler::emitLoadConstBits32(
+    const inst::LoadConstBits32Inst *inst) {
+  em_.loadConstBits32(FR(inst->op1), static_cast<uint32_t>(inst->op2));
+}
+
+EMIT_JCOND(JLessI32, jLessI32, false)
+EMIT_JCOND(JNotLessI32, jLessI32, true)
+EMIT_JCOND(JLessU32, jLessU32, false)
+EMIT_JCOND(JNotLessU32, jLessU32, true)
+EMIT_JCOND(JEqual32, jEqual32, false)
+EMIT_JCOND(JNotEqual32, jEqual32, true)
+
 EMIT_JCOND(JLessEqual, jLessEqual, false)
 EMIT_JCOND(JLessEqualN, jLessEqualN, false)
 EMIT_JCOND(JNotLessEqual, jLessEqual, true)
@@ -1626,6 +1667,16 @@ inline void JITContext::Compiler::emitFastArrayStore(
     const inst::FastArrayStoreInst *inst) {
   em_.fastArrayStore(FR(inst->op1), FR(inst->op2), FR(inst->op3));
 }
+inline void JITContext::Compiler::emitFastArrayLoad32(
+    const inst::FastArrayLoad32Inst *inst) {
+  em_.fastArrayLoad32(FR(inst->op1), FR(inst->op2), FR(inst->op3));
+}
+
+inline void JITContext::Compiler::emitFastArrayStore32(
+    const inst::FastArrayStore32Inst *inst) {
+  em_.fastArrayStore32(FR(inst->op1), FR(inst->op2), FR(inst->op3));
+}
+
 inline void JITContext::Compiler::emitFastArrayPush(
     const inst::FastArrayPushInst *inst) {
   em_.fastArrayPush(FR(inst->op1), FR(inst->op2));

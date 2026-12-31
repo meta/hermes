@@ -166,6 +166,11 @@ DEFINE_OPCODE_3(FastArrayLoad, Reg8, Reg8, Reg8)
 /// Arg1[Arg2] = Arg3
 DEFINE_OPCODE_3(FastArrayStore, Reg8, Reg8, Reg8)
 
+/// FastArrayLoad and FastArrayStore with an index that is a raw 32-bit integer,
+/// see "Raw integers" below. It is read as unsigned.
+DEFINE_OPCODE_3(FastArrayLoad32, Reg8, Reg8, Reg8)
+DEFINE_OPCODE_3(FastArrayStore32, Reg8, Reg8, Reg8)
+
 /// Push an element onto the end of a FastArray.
 /// Arg1.push(Arg2)
 DEFINE_OPCODE_2(FastArrayPush, Reg8, Reg8)
@@ -731,6 +736,35 @@ DEFINE_OPCODE_2(ToInt32, Reg8, Reg8)
 /// Arg1 = Arg2 >>> 0
 DEFINE_OPCODE_2(ToUint32, Reg8, Reg8)
 
+/// Raw integers.
+/// The register holds the 32 bits of an integer, extended with zeros to 64
+/// bits. That is no JS value, but everything that only looks at the tag, such
+/// as the GC and TypeOfIs, takes it for a number. Apart from such instructions,
+/// only these ones, moves, and loads and stores of environments may use it.
+/// "32" in the name of an instruction means the bits, "I32" bits that are read
+/// as signed, and "U32" bits that are read as unsigned.
+
+/// Arg1 = the bits of ToInt32(Arg2) if Arg2 is a number, or 0 for any other
+/// value. The optimizer can convert a variable where it still is undefined.
+DEFINE_OPCODE_2(ToBits32, Reg8, Reg8)
+/// Arg1 = the number with the bits Arg2.
+DEFINE_OPCODE_2(I32ToN, Reg8, Reg8)
+DEFINE_OPCODE_2(U32ToN, Reg8, Reg8)
+/// Arg1 = the bits Arg2.
+DEFINE_OPCODE_2(LoadConstBits32, Reg8, Imm32)
+/// Arg1 = Arg2 OP Arg3, modulo 2^32.
+DEFINE_OPCODE_3(Add32, Reg8, Reg8, Reg8)
+DEFINE_OPCODE_3(Sub32, Reg8, Reg8, Reg8)
+DEFINE_OPCODE_3(Mul32, Reg8, Reg8, Reg8)
+DEFINE_OPCODE_3(And32, Reg8, Reg8, Reg8)
+DEFINE_OPCODE_3(Or32, Reg8, Reg8, Reg8)
+DEFINE_OPCODE_3(Xor32, Reg8, Reg8, Reg8)
+/// Arg1 = Arg2 shifted by Arg3 modulo 32: to the left, to the right copying the
+/// sign, and to the right filling with zeros.
+DEFINE_OPCODE_3(Shl32, Reg8, Reg8, Reg8)
+DEFINE_OPCODE_3(ShrI32, Reg8, Reg8, Reg8)
+DEFINE_OPCODE_3(ShrU32, Reg8, Reg8, Reg8)
+
 /// Convert a value to a string as if evaluating the expression:
 ///     Arg1 = "" + Arg2
 /// In practice this means
@@ -905,6 +939,14 @@ DEFINE_JUMP_3(JEqual)
 DEFINE_JUMP_3(JNotEqual)
 DEFINE_JUMP_3(JStrictEqual)
 DEFINE_JUMP_3(JStrictNotEqual)
+
+/// Conditional branches to Arg1 based on the raw integers Arg2 and Arg3.
+DEFINE_JUMP_3(JLessI32)
+DEFINE_JUMP_3(JNotLessI32)
+DEFINE_JUMP_3(JLessU32)
+DEFINE_JUMP_3(JNotLessU32)
+DEFINE_JUMP_3(JEqual32)
+DEFINE_JUMP_3(JNotEqual32)
 
 DEFINE_OPCODE_3(JmpBuiltinIs, Addr8, UInt8, Reg8)
 DEFINE_OPCODE_3(JmpBuiltinIsLong, Addr32, UInt8, Reg8)

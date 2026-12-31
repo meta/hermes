@@ -34,6 +34,13 @@ void Emitter::loadConstDouble(FR frRes, double val, const char *name) {
   frUpdatedWithHW(frRes, hwRes, FRType::Number);
 }
 
+void Emitter::loadConstBits32(FR frRes, uint32_t val) {
+  comment("// LoadConstBits32 r%u, %u", frRes.index(), val);
+  HWReg hwRes = getOrAllocFRInGpX(frRes, false);
+  a.mov(hwRes.gpq().r32(), asmjit::Imm(val));
+  frUpdatedWithHW(frRes, hwRes, FRType::Number);
+}
+
 void Emitter::loadSmallHermesValueInGpX(
     const x86::Gp &dest,
     SmallHermesValue shv,

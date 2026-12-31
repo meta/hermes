@@ -220,6 +220,166 @@ void Emitter::toInt32(FR frRes, FR frInput, bool isSigned) {
       });
 }
 
+void Emitter::toBits32(FR frRes, FR frInput) {
+  comment("// ToBits32 r%u, r%u", frRes.index(), frInput.index());
+
+  // A value that is not a number is a NaN as a double, so it becomes 0.
+  static_assert(HERMESVALUE_VERSION == 2, "Non-numbers must be NaN");
+  HWReg hwInput = getOrAllocFRInVecD(frInput, true);
+  HWReg hwRes = getOrAllocFRInGpX(frRes, false);
+  frUpdatedWithHW(frRes, hwRes, FRType::Number);
+
+  asmjit::Label slowPathLab = newSlowPathLabel();
+  asmjit::Label contLab = newContLabel();
+  const x86::Gp res = hwRes.gpq();
+
+  // If the number fits in 64 bits after truncation, the result is the low half
+  // of that integer. If not, or for NaN, the CPU returns INT64_MIN, the only
+  // value from which subtracting one overflows.
+  a.vcvttsd2si(res, hwInput.xmm());
+  a.cmp(res, 1);
+  a.jo(slowPathLab);
+  // Clear the upper half.
+  a.mov(res.r32(), res.r32());
+  a.bind(contLab);
+
+  slowPaths_.emplace_back(
+      slowPathLab,
+      contLab,
+      emittingIP,
+      [frRes, frInput, hwRes, hwInput](Emitter &em, SlowPath &sp) {
+        em.comment(
+            "// Slow path: ToBits32 r%u, r%u", frRes.index(), frInput.index());
+        em.a.bind(sp.slowPathLab);
+        // The number is an integer of at least 2^63, infinite or NaN. An
+        // integer is its mantissa shifted left by the exponent minus 1075, the
+        // bias plus the size of the mantissa. The shift is at least 11, so the
+        // low half of the result depends only on the low half of the double.
+        // This needs no call, so the other registers keep their values.
+        asmjit::Label positiveLab = em.a.newLabel();
+        asmjit::Label negativeLab = em.a.newLabel();
+        asmjit::Label doneLab = em.a.newLabel();
+        const x86::Gp bits = xScratch.r32();
+        const x86::Gp count = x86::ecx;
+        // x86-64: cl is the only register for the count of a shift. Keep its
+        // value in the result, which is not written yet. If the result is rcx,
+        // there is nothing to keep.
+        em.a.mov(hwRes.gpq(), x86::rcx);
+        em.a.vmovq(xScratch, hwInput.xmm());
+        em.a.mov(x86::rcx, xScratch);
+        // The sign and the exponent.
+        em.a.shr(x86::rcx, 52);
+        em.a.sub(count, 1075);
+        em.a.cmp(count, 31);
+        em.a.jbe(positiveLab);
+        // The same without the sign.
+        em.a.sub(count, 1 << 11);
+        em.a.cmp(count, 31);
+        em.a.jbe(negativeLab);
+        // All low bits are zero, or it is infinite or NaN.
+        em.a.xor_(bits, bits);
+        em.a.jmp(doneLab);
+        em.a.bind(negativeLab);
+        em.a.neg(bits);
+        em.a.bind(positiveLab);
+        em.a.shl(bits, x86::cl);
+        em.a.bind(doneLab);
+        em.a.mov(x86::rcx, hwRes.gpq());
+        // This clears the upper half.
+        em.a.mov(hwRes.gpq().r32(), bits);
+        em.a.jmp(sp.contLab);
+      });
+}
+
+void Emitter::bits32ToNumber(FR frRes, FR frInput, bool isSigned) {
+  comment(
+      "// %s r%u, r%u",
+      isSigned ? "I32ToN" : "U32ToN",
+      frRes.index(),
+      frInput.index());
+
+  HWReg hwInput = getOrAllocFRInGpX(frInput, true);
+  emitTypeAssert(frInput, hwInput, TypePred::IsBits32);
+  HWReg hwRes = getOrAllocFRInVecD(frRes, false);
+  frUpdatedWithHW(frRes, hwRes, FRType::Number);
+
+  // x86-64: the conversion keeps the upper half of the register, so without
+  // this it would wait for whatever wrote the register last.
+  a.vpxor(hwRes.xmm(), hwRes.xmm(), hwRes.xmm());
+  // All 64 bits are the unsigned number, because the upper half is zero.
+  a.vcvtsi2sd(
+      hwRes.xmm(), hwRes.xmm(), isSigned ? hwInput.gpq().r32() : hwInput.gpq());
+}
+
+void Emitter::bits32BinOp(
+    FR frRes,
+    FR frLeft,
+    FR frRight,
+    const char *name,
+    void (*op)(x86::Assembler &a, const x86::Gp &res, const x86::Gp &right)) {
+  comment(
+      "// %s r%u, r%u, r%u",
+      name,
+      frRes.index(),
+      frLeft.index(),
+      frRight.index());
+
+  HWReg hwLeft = getOrAllocFRInGpX(frLeft, true);
+  HWReg hwRight = getOrAllocFRInGpX(frRight, true);
+  emitTypeAssert(frLeft, hwLeft, TypePred::IsBits32);
+  emitTypeAssert(frRight, hwRight, TypePred::IsBits32);
+  HWReg hwRes = getOrAllocFRInGpX(frRes, false);
+  frUpdatedWithHW(frRes, hwRes, FRType::Number);
+
+  // A 32-bit operation clears the upper half of its result.
+  const x86::Gp res = hwRes.gpq().r32();
+  x86::Gp right = hwRight.gpq().r32();
+  if (hwRes != hwLeft) {
+    if (hwRes == hwRight) {
+      right = xScratch.r32();
+      a.mov(right, res);
+    }
+    a.mov(res, hwLeft.gpq().r32());
+  }
+  op(a, res, right);
+}
+
+void Emitter::bits32Shift(
+    FR frRes,
+    FR frLeft,
+    FR frRight,
+    const char *name,
+    void (*op)(x86::Assembler &a, const x86::Gp &res)) {
+  comment(
+      "// %s r%u, r%u, r%u",
+      name,
+      frRes.index(),
+      frLeft.index(),
+      frRight.index());
+
+  // The count must be in cl. See bitBinOp() for the order and for the check.
+  syncAndFreeTempReg(HWReg(x86::rcx));
+  HWReg hwCount = allocTempGpX(HWReg(x86::rcx));
+  if (hwCount != HWReg(x86::rcx))
+    unsupported("shift count not in rcx");
+
+  HWReg hwLeft = getOrAllocFRInGpX(frLeft, true);
+  emitTypeAssert(frLeft, hwLeft, TypePred::IsBits32);
+  emitTypeAssertFR(frRight, TypePred::IsBits32);
+  // This is the last read of frRight, so frRes can be the same register.
+  movHWFromFR(hwCount, frRight);
+  HWReg hwRes = getOrAllocFRInGpX(frRes, false);
+  frUpdatedWithHW(frRes, hwRes, FRType::Number);
+  freeReg(hwCount);
+
+  // A 32-bit operation clears the upper half of its result, also if the count
+  // is zero.
+  const x86::Gp res = hwRes.gpq().r32();
+  if (hwRes != hwLeft)
+    a.mov(res, hwLeft.gpq().r32());
+  op(a, res);
+}
+
 void Emitter::addEmptyString(FR frRes, FR frInput) {
   comment("// AddEmptyString r%u, r%u", frRes.index(), frInput.index());
 

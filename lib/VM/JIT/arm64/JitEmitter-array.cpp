@@ -106,22 +106,41 @@ void Emitter::fastArrayLength(FR frRes, FR frArr) {
 }
 
 void Emitter::fastArrayLoad(FR frRes, FR frArr, FR frIdx) {
+  fastArrayLoadImpl(frRes, frArr, frIdx, /* isRawIndex */ false);
+}
+
+void Emitter::fastArrayLoad32(FR frRes, FR frArr, FR frIdx) {
+  fastArrayLoadImpl(frRes, frArr, frIdx, /* isRawIndex */ true);
+}
+
+void Emitter::fastArrayLoadImpl(FR frRes, FR frArr, FR frIdx, bool isRawIndex) {
   comment(
-      "// FastArrayLoad r%u, r%u, r%u",
+      "// FastArrayLoad%s r%u, r%u, r%u",
+      isRawIndex ? "32" : "",
       frRes.index(),
       frArr.index(),
       frIdx.index());
 #if defined(HERMESVM_COMPRESSED_POINTERS) || defined(HERMESVM_BOXED_DOUBLES)
+  if (isRawIndex)
+    emitTypeAssertFR(frIdx, TypePred::IsBits32);
   syncAllFRTempExcept(frRes != frArr && frRes != frIdx ? frRes : FR());
   syncToFrame(frArr);
   freeAllFRTempExcept({});
   a.mov(a64::x0, xRuntime);
   loadFrameAddr(a64::x1, frArr);
-  movHWFromFR(HWReg::vecD(0), frIdx);
-  EMIT_RUNTIME_CALL(
-      *this,
-      SHLegacyValue (*)(SHRuntime *, SHLegacyValue *, double idx),
-      _sh_fastarray_load);
+  if (isRawIndex) {
+    movHWFromFR(HWReg::gpX(2), frIdx);
+    EMIT_RUNTIME_CALL(
+        *this,
+        SHLegacyValue (*)(SHRuntime *, SHLegacyValue *, uint32_t idx),
+        _sh_fastarray_load_u32);
+  } else {
+    movHWFromFR(HWReg::vecD(0), frIdx);
+    EMIT_RUNTIME_CALL(
+        *this,
+        SHLegacyValue (*)(SHRuntime *, SHLegacyValue *, double idx),
+        _sh_fastarray_load);
+  }
   HWReg hwRes = getOrAllocFRInAnyReg(frRes, false, HWReg::gpX(0));
   movHWFromHW<false>(hwRes, HWReg::gpX(0));
   frUpdatedWithHW(frRes, hwRes);
@@ -131,15 +150,21 @@ void Emitter::fastArrayLoad(FR frRes, FR frArr, FR frIdx) {
   // the result register in case the result has a VecD allocated for it.
   HWReg hwTmpStorage = allocTempGpX();
   HWReg hwTmpSize = allocTempGpX();
-  HWReg hwTmpIdxGpX = allocTempGpX();
-  HWReg hwTmpIdxVecD = allocTempVecD();
+  // An index that is a number is converted with these.
+  HWReg hwTmpIdxGpX = isRawIndex ? HWReg() : allocTempGpX();
+  HWReg hwTmpIdxVecD = isRawIndex ? HWReg() : allocTempVecD();
   HWReg hwArr = getOrAllocFRInGpX(frArr, true);
-  HWReg hwIdx = getOrAllocFRInVecD(frIdx, true);
+  HWReg hwIdx = isRawIndex ? getOrAllocFRInGpX(frIdx, true)
+                           : getOrAllocFRInVecD(frIdx, true);
   // Done allocating, free the temps so they can be reused for the result.
   freeReg(hwTmpStorage);
   freeReg(hwTmpSize);
-  freeReg(hwTmpIdxGpX);
-  freeReg(hwTmpIdxVecD);
+  if (!isRawIndex) {
+    freeReg(hwTmpIdxGpX);
+    freeReg(hwTmpIdxVecD);
+  }
+  if (isRawIndex)
+    emitTypeAssert(frIdx, hwIdx, TypePred::IsBits32);
 
   // Retrieve the FastArray pointer and use it to load the indexed storage
   // pointer.
@@ -153,13 +178,19 @@ void Emitter::fastArrayLoad(FR frRes, FR frArr, FR frIdx) {
       hwTmpSize.a64GpX().w(),
       a64::Mem(hwTmpStorage.a64GpX(), offsetof(SHArrayStorageSmall, size)));
 
-  // Check if the index is a uint32.
-  emit_double_is_uint32(
-      a, hwTmpIdxGpX.a64GpX().w(), hwTmpIdxVecD.a64VecD(), hwIdx.a64VecD());
-  // If the conversion was successful, compare the size against the index.
-  // Otherwise, set the flags to zero to force the subsequent b_ls to be taken.
-  a.ccmp(
-      hwTmpSize.a64GpX().w(), hwTmpIdxGpX.a64GpX().w(), 0, a64::CondCode::kEQ);
+  // The index, extended with zeros to 64 bits.
+  const a64::GpX index = isRawIndex ? hwIdx.a64GpX() : hwTmpIdxGpX.a64GpX();
+  if (isRawIndex) {
+    a.cmp(hwTmpSize.a64GpX().w(), index.w());
+  } else {
+    // Check if the index is a uint32.
+    emit_double_is_uint32(
+        a, index.w(), hwTmpIdxVecD.a64VecD(), hwIdx.a64VecD());
+    // If the conversion was successful, compare the size against the index.
+    // Otherwise, set the flags to zero to force the subsequent b_ls to be
+    // taken.
+    a.ccmp(hwTmpSize.a64GpX().w(), index.w(), 0, a64::CondCode::kEQ);
+  }
   // If the index is out-of-bounds jump to the failure path.
   // We will have to sync registers when the access is inside a try region
   // because we could read from the FRs again in this function.
@@ -174,17 +205,16 @@ void Emitter::fastArrayLoad(FR frRes, FR frArr, FR frIdx) {
       offsetof(SHArrayStorageSmall, storage));
 
   HWReg hwRes = getOrAllocFRInAnyReg(frRes, false);
-  movHWFromMem(
-      hwRes,
-      a64::Mem(hwTmpStorage.a64GpX(), hwTmpIdxGpX.a64GpX(), a64::lsl(3)));
+  movHWFromMem(hwRes, a64::Mem(hwTmpStorage.a64GpX(), index, a64::lsl(3)));
   frUpdatedWithHW(frRes, hwRes);
 
   slowPaths_.emplace_back(
       slowPathLab,
       emittingIP,
-      [frRes, frArr, frIdx](Emitter &em, SlowPath &sp) {
+      [frRes, frArr, frIdx, isRawIndex](Emitter &em, SlowPath &sp) {
         em.comment(
-            "// Slow path: FastArrayLoad r%u, r%u, r%u",
+            "// Slow path: FastArrayLoad%s r%u, r%u, r%u",
+            isRawIndex ? "32" : "",
             frRes.index(),
             frArr.index(),
             frIdx.index());
@@ -214,6 +244,28 @@ void Emitter::fastArrayStore(FR frArr, FR frIdx, FR frVal) {
       *this,
       void (*)(SHRuntime *, const SHLegacyValue *, SHLegacyValue *, double idx),
       _sh_fastarray_store);
+}
+
+void Emitter::fastArrayStore32(FR frArr, FR frIdx, FR frVal) {
+  comment(
+      "// FastArrayStore32 r%u, r%u, r%u",
+      frArr.index(),
+      frIdx.index(),
+      frVal.index());
+  emitTypeAssertFR(frIdx, TypePred::IsBits32);
+  syncAllFRTempExcept({});
+  syncToFrame(frArr);
+  syncToFrame(frVal);
+  freeAllFRTempExcept({});
+  a.mov(a64::x0, xRuntime);
+  loadFrameAddr(a64::x1, frVal);
+  loadFrameAddr(a64::x2, frArr);
+  movHWFromFR(HWReg::gpX(3), frIdx);
+  EMIT_RUNTIME_CALL(
+      *this,
+      void (*)(
+          SHRuntime *, const SHLegacyValue *, SHLegacyValue *, uint32_t idx),
+      _sh_fastarray_store_u32);
 }
 
 void Emitter::fastArrayPush(FR frArr, FR frVal) {

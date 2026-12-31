@@ -45,6 +45,27 @@ static void appendArrayToBytecode(
       reinterpret_cast<const uint8_t *>(data.end()));
 }
 
+FunctionHeader SimpleBytecodeBuilder::makeHeader(
+    const SimpleFunction &function) const {
+  uint32_t opcodeSize = function.opcodes.size();
+  FunctionHeader header{
+      opcodeSize,
+      function.paramCount,
+      /* loopDepth */ 0,
+      function.frameSize,
+      function.numberRegCount,
+      function.nonPtrRegCount,
+      0,
+      function.readCacheSize,
+      function.writeCacheSize,
+      function.privateNameCacheSize};
+  header.setOffset(function.offset);
+  header.flags.setStrictMode(true);
+  header.flags.setHasExceptionHandler(!function.exceptionHandlers.empty());
+  header.flags.setHasDebugInfo(debugInfo_);
+  return header;
+}
+
 std::unique_ptr<Buffer> SimpleBytecodeBuilder::generateBytecodeBuffer() {
   // TODO: There is a fair amount of logic duplication between this function
   // and the BytecodeSerializer. We should consider merging some of them.
@@ -58,12 +79,22 @@ std::unique_ptr<Buffer> SimpleBytecodeBuilder::generateBytecodeBuffer() {
     functions_[i].offset = currentSize;
     currentSize += functions_[i].opcodes.size();
   }
-  if (debugInfo_) {
-    // Account for the full FunctionHeaders when there's DebugInfo.
-    for (uint32_t i = 0; i < functionCount; ++i) {
+  // Account for the full FunctionHeaders. Only these can have exception
+  // handlers, debug info, and values that do not fit in a small one.
+  for (SimpleFunction &function : functions_) {
+    function.infoOffset = 0;
+    if (!debugInfo_ && function.exceptionHandlers.empty() &&
+        SmallFuncHeader::canFitInSmallHeader(makeHeader(function)))
+      continue;
+    currentSize = llvh::alignTo(currentSize, 4);
+    function.infoOffset = currentSize;
+    currentSize += sizeof(FunctionHeader);
+    if (!function.exceptionHandlers.empty()) {
       currentSize = llvh::alignTo(currentSize, 4);
-      functions_[i].infoOffset = currentSize;
-      currentSize += sizeof(FunctionHeader);
+      currentSize += sizeof(ExceptionHandlerTableHeader) +
+          function.exceptionHandlers.size() * sizeof(HBCExceptionHandlerInfo);
+    }
+    if (debugInfo_) {
       currentSize = llvh::alignTo(currentSize, 4);
       currentSize += sizeof(DebugOffsets);
     }
@@ -111,32 +142,15 @@ std::unique_ptr<Buffer> SimpleBytecodeBuilder::generateBytecodeBuffer() {
   // Write BytecodeFileHeader to the buffer.
   appendStructToBytecode(bytecode, header);
   // Write all function headers to the buffer.
-  if (debugInfo_) {
-    // When there's DebugInfo, use large FunctionHeaders which are appended
-    // after the opcodes.
-    // Write the offset to the FunctionHeaders using SmallFuncHeader here.
-    for (uint32_t i = 0; i < functionCount; ++i) {
-      SmallFuncHeader small(functions_[i].infoOffset);
+  for (const SimpleFunction &function : functions_) {
+    if (function.infoOffset) {
+      // The large FunctionHeader is appended after the opcodes. Write the
+      // offset of it here.
+      SmallFuncHeader small(function.infoOffset);
       assert(small.flags.getOverflowed());
       appendStructToBytecode(bytecode, small);
-    }
-  } else {
-    for (uint32_t i = 0; i < functionCount; ++i) {
-      uint32_t opcodeSize = functions_[i].opcodes.size();
-      FunctionHeader funcHeader{
-          opcodeSize,
-          functions_[i].paramCount,
-          /* loopDepth */ 0,
-          functions_[i].frameSize,
-          /* numberRegCount */ 0,
-          /* nonPtrRegCount */ 0,
-          0,
-          functions_[i].readCacheSize,
-          functions_[i].writeCacheSize,
-          functions_[i].privateNameCacheSize};
-      funcHeader.setOffset(functions_[i].offset);
-      funcHeader.flags.setStrictMode(true);
-      SmallFuncHeader small(funcHeader);
+    } else {
+      SmallFuncHeader small(makeHeader(function));
       assert(!small.flags.getOverflowed());
       appendStructToBytecode(bytecode, small);
     }
@@ -150,34 +164,27 @@ std::unique_ptr<Buffer> SimpleBytecodeBuilder::generateBytecodeBuffer() {
         functions_[i].opcodes.end());
   }
 
-  if (debugInfo_) {
-    // Write all full FunctionHeaders to the buffer when necessary.
-    // Pad by 4 bytes.
+  // Write all full FunctionHeaders to the buffer when necessary, and what
+  // belongs to them. Pad all of it by 4 bytes.
+  for (const SimpleFunction &function : functions_) {
+    if (!function.infoOffset)
+      continue;
     bytecode.resize(llvh::alignTo(bytecode.size(), 4));
-    for (uint32_t i = 0; i < functionCount; ++i) {
-      assert(
-          functions_[i].infoOffset == bytecode.size() &&
-          "Function offset mismatch");
-      uint32_t opcodeSize = functions_[i].opcodes.size();
-      FunctionHeader funcHeader{
-          opcodeSize,
-          functions_[i].paramCount,
-          /* loopDepth */ 0,
-          functions_[i].frameSize,
-          /* numberRegCount */ 0,
-          /* nonPtrRegCount */ 0,
-          0,
-          functions_[i].readCacheSize,
-          functions_[i].writeCacheSize,
-          functions_[i].privateNameCacheSize};
-      funcHeader.setOffset(functions_[i].offset);
-      funcHeader.flags.setStrictMode(true);
-      funcHeader.flags.setHasDebugInfo(true);
-      DebugOffsets offsets{0};
+    assert(
+        function.infoOffset == bytecode.size() && "Function offset mismatch");
+    appendStructToBytecode(bytecode, makeHeader(function));
+    if (!function.exceptionHandlers.empty()) {
       bytecode.resize(llvh::alignTo(bytecode.size(), 4));
-      appendStructToBytecode(bytecode, funcHeader);
+      appendStructToBytecode(
+          bytecode,
+          ExceptionHandlerTableHeader{
+              (uint32_t)function.exceptionHandlers.size()});
+      appendArrayToBytecode<HBCExceptionHandlerInfo>(
+          bytecode, function.exceptionHandlers);
+    }
+    if (debugInfo_) {
       bytecode.resize(llvh::alignTo(bytecode.size(), 4));
-      appendStructToBytecode(bytecode, offsets);
+      appendStructToBytecode(bytecode, DebugOffsets{0});
     }
   }
 

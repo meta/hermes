@@ -867,6 +867,11 @@ void Emitter::emitTypeAssertGpX(FR fr, const x86::Gp &val, TypePred pred) {
       emit_sh_ljs_is_object(a, xScratch, val);
       a.jne(failLab);
       break;
+    case TypePred::IsBits32:
+      a.mov(xScratch, val);
+      a.shr(xScratch, 32);
+      a.jnz(failLab);
+      break;
   }
 
   slowPaths_.emplace_back(

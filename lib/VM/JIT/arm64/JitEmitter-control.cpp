@@ -838,6 +838,32 @@ void Emitter::jmpBuiltinIs(
     a.b_ne(target);
 }
 
+void Emitter::jCondBits32(
+    bool invert,
+    const asmjit::Label &target,
+    FR frLeft,
+    FR frRight,
+    const char *name,
+    a64::CondCode condCode) {
+  comment(
+      "// j_%s_%s Lx, r%u, r%u",
+      invert ? "not" : "",
+      name,
+      frLeft.index(),
+      frRight.index());
+
+  // Do this always, since this could be the end of the BB.
+  syncAllFRTempExcept(FR());
+
+  HWReg hwLeft = getOrAllocFRInGpX(frLeft, true);
+  HWReg hwRight = getOrAllocFRInGpX(frRight, true);
+  emitTypeAssert(frLeft, hwLeft, TypePred::IsBits32);
+  emitTypeAssert(frRight, hwRight, TypePred::IsBits32);
+
+  a.cmp(hwLeft.a64GpX().w(), hwRight.a64GpX().w());
+  a.b(invert ? a64::negateCond(condCode) : condCode, target);
+}
+
 void Emitter::jCond(
     bool forceNumber,
     bool invert,

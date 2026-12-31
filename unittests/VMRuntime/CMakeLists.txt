@@ -65,6 +65,7 @@ set(RTSources
   PredefinedStringsTest.cpp
   PropertyCacheTest.cpp
   ProfileGeneratorTest.cpp
+  RawIntegerOpcodesTest.cpp
   RegExpBytecodeTest.cpp
   RuntimeConfigTest.cpp
   SamplingHeapProfilerTest.cpp

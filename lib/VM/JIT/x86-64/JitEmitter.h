@@ -662,6 +662,54 @@ class Emitter {
   void toNumber(FR frRes, FR frInput);
   void toNumeric(FR frRes, FR frInput);
   void toInt32(FR frRes, FR frInput, bool isSigned);
+
+  // Raw 32-bit integers. In a GP register they are extended with zeros to 64
+  // bits, exactly as in the frame, and every emitter below relies on that. The
+  // frame registers have the type Number, because that is what the tag says.
+
+  /// frRes = the bits of ToInt32(frInput) if that is a number, else 0.
+  void toBits32(FR frRes, FR frInput);
+  /// frRes = the number with the bits \p frInput.
+  void bits32ToNumber(FR frRes, FR frInput, bool isSigned);
+  void loadConstBits32(FR frRes, uint32_t val);
+
+  // x86-64: \p res already holds the left operand. The shifts take their count
+  // from cl, so bits32Shift() puts it there. The CPU takes it modulo 32.
+#define DECL_BITS32_BINOP(methodName, commentStr, x86body)                  \
+  void methodName(FR rRes, FR rLeft, FR rRight) {                           \
+    bits32BinOp(rRes, rLeft, rRight, commentStr, [                          \
+    ](x86::Assembler & as, const x86::Gp &res, const x86::Gp &dr) x86body); \
+  }
+#define DECL_BITS32_SHIFT(methodName, commentStr, x86body) \
+  void methodName(FR rRes, FR rLeft, FR rRight) {          \
+    bits32Shift(rRes, rLeft, rRight, commentStr, [         \
+    ](x86::Assembler & as, const x86::Gp &res) x86body);   \
+  }
+
+  DECL_BITS32_BINOP(add32, "add32", { as.add(res, dr); })
+  DECL_BITS32_BINOP(sub32, "sub32", { as.sub(res, dr); })
+  DECL_BITS32_BINOP(mul32, "mul32", { as.imul(res, dr); })
+  DECL_BITS32_BINOP(and32, "and32", { as.and_(res, dr); })
+  DECL_BITS32_BINOP(or32, "or32", { as.or_(res, dr); })
+  DECL_BITS32_BINOP(xor32, "xor32", { as.xor_(res, dr); })
+  DECL_BITS32_SHIFT(shl32, "shl32", { as.shl(res, x86::cl); })
+  DECL_BITS32_SHIFT(shrI32, "shr_i32", { as.sar(res, x86::cl); })
+  DECL_BITS32_SHIFT(shrU32, "shr_u32", { as.shr(res, x86::cl); })
+#undef DECL_BITS32_BINOP
+#undef DECL_BITS32_SHIFT
+
+#define DECL_BITS32_JCOND(methodName, commentStr, condCode)                  \
+  void methodName(                                                           \
+      bool invert, const asmjit::Label &target, FR rLeft, FR rRight) {       \
+    jCondBits32(                                                             \
+        invert, target, rLeft, rRight, commentStr, x86::CondCode::condCode); \
+  }
+
+  DECL_BITS32_JCOND(jLessI32, "less_i32", kL)
+  DECL_BITS32_JCOND(jLessU32, "less_u32", kB)
+  DECL_BITS32_JCOND(jEqual32, "eq32", kE)
+#undef DECL_BITS32_JCOND
+
   void addEmptyString(FR frRes, FR frInput);
 
   void addS(FR frRes, FR frLeft, FR frRight);
@@ -1081,6 +1129,10 @@ class Emitter {
   void fastArrayLength(FR frRes, FR arr);
   void fastArrayLoad(FR frRes, FR arr, FR idx);
   void fastArrayStore(FR arr, FR idx, FR val);
+  /// Like fastArrayLoad() and fastArrayStore(), but \p idx is a raw 32-bit
+  /// integer, read as unsigned.
+  void fastArrayLoad32(FR frRes, FR arr, FR idx);
+  void fastArrayStore32(FR arr, FR idx, FR val);
   void fastArrayPush(FR arr, FR val);
   void fastArrayAppend(FR arr, FR other);
 
@@ -1544,6 +1596,22 @@ class Emitter {
       const char *slowCallName,
       void (
           *fast)(x86::Assembler &a, const x86::Gp &res, const x86::Gp &right));
+
+  /// Emit frRes = frLeft OP frRight on raw 32-bit integers. \p op computes it
+  /// in place: its first register holds the left operand.
+  void bits32BinOp(
+      FR frRes,
+      FR frLeft,
+      FR frRight,
+      const char *name,
+      void (*op)(x86::Assembler &a, const x86::Gp &res, const x86::Gp &right));
+  /// The same for a shift, whose count is in cl.
+  void bits32Shift(
+      FR frRes,
+      FR frLeft,
+      FR frRight,
+      const char *name,
+      void (*op)(x86::Assembler &a, const x86::Gp &res));
 
   /// x86-64 helper with no arm64 counterpart: materialize the boolean result
   /// of a preceding \c vucomisd into \p res as 0 or 1.
@@ -2362,6 +2430,19 @@ class Emitter {
   void reifyArgumentsImpl(FR frLazyReg, bool strict, const char *name);
 
   void throwIfEmptyUndefinedImpl(FR frRes, FR frInput, bool empty);
+
+  /// Emit a jump to \p target if the raw 32-bit integers \p frLeft and \p
+  /// frRight compare as \p condCode says, or if they do not for \p invert.
+  void jCondBits32(
+      bool invert,
+      const asmjit::Label &target,
+      FR frLeft,
+      FR frRight,
+      const char *name,
+      x86::CondCode condCode);
+
+  /// Emit FastArrayLoad, or FastArrayLoad32 if \p isRawIndex.
+  void fastArrayLoadImpl(FR frRes, FR frArr, FR frIdx, bool isRawIndex);
 
   // x86-64: \p condCode and \p swapOperands together are arm64's single
   // condCode; see DECL_JCOND.

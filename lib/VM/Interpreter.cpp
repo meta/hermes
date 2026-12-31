@@ -1108,6 +1108,41 @@ tailCall:
       NEXTINST(JNot##name##Long),             \
       IPADD(ip->iJNot##name##Long.op1));
 
+/// Implement an instruction whose operands and result are raw 32-bit integers.
+/// \param name the name of the instruction.
+/// \param expr the result, computed from the uint32_t `left` and `right`.
+#define BITS32OP(name, expr)                              \
+  CASE(name) {                                            \
+    const uint32_t left = O2REG(name).getNativeUInt32();  \
+    const uint32_t right = O3REG(name).getNativeUInt32(); \
+    O1REG(name) = HermesValue::encodeNativeUInt32(expr);  \
+    ip = NEXTINST(name);                                  \
+    DISPATCH;                                             \
+  }
+
+/// Implement the long or short form of a conditional jump on raw 32-bit
+/// integers.
+/// \param name the name of the instruction, with the suffix of the long form.
+/// \param cond the condition for the jump, computed from the uint32_t `left`
+///     and `right`.
+#define JCOND_BITS32_IMPL(name, cond)                     \
+  CASE(name) {                                            \
+    const uint32_t left = O2REG(name).getNativeUInt32();  \
+    const uint32_t right = O3REG(name).getNativeUInt32(); \
+    if (cond) {                                           \
+      ip = IPADD(ip->i##name.op1);                        \
+      DISPATCH;                                           \
+    }                                                     \
+    ip = NEXTINST(name);                                  \
+    DISPATCH;                                             \
+  }
+
+/// Implement the long and short forms of a conditional jump on raw 32-bit
+/// integers.
+#define JCOND_BITS32(name, cond) \
+  JCOND_BITS32_IMPL(name, cond)  \
+  JCOND_BITS32_IMPL(name##Long, cond)
+
 /// Load a constant.
 /// \param value is the value to store in the output register.
 #define LOAD_CONST(name, value) \
@@ -2077,20 +2112,33 @@ tailCall:
               ++NumGetByValTAInd;
           }
 
-          if (auto optRes = tryFastGetComputedNoAlloc(
-                  runtime, vmcast<JSObject>(O2REG(GetByVal)), index)) {
+          // Handle an array first and on its own. If its value shares the end
+          // of this handler with that of a typed array, Clang can keep it in a
+          // register that it has to spill.
+          JSObject *obj = vmcast<JSObject>(O2REG(GetByVal));
+          if (LLVM_LIKELY(vmisa<ArrayImpl>(obj))) {
+            // Make sure it is a valid array index (< 0xFFFF'FFFFu).
+            if (index < 0xFFFF'FFFFu) {
+              const SmallHermesValue shv =
+                  vmcast<ArrayImpl>(obj)->at(runtime, index);
+              if (LLVM_LIKELY(!shv.isEmpty())) {
+                ++NumGetByValObjIndFast;
+                O1REG(GetByVal) = shv.unboxToHV(runtime);
+                ip = NEXTINST(GetByVal);
+                DISPATCH;
+              }
+              CAPTURE_IP_ASSIGN(
+                  ExecutionStatus res,
+                  caseGetByValNonDense(runtime, frameRegs, ip, index));
+              if (LLVM_UNLIKELY(res == ExecutionStatus::EXCEPTION))
+                goto exception;
+              ip = NEXTINST(GetByVal);
+              DISPATCH;
+            }
+          } else if (
+              auto optRes = tryFastGetComputedNoAlloc(runtime, obj, index)) {
             ++NumGetByValObjIndFast;
             O1REG(GetByVal) = *optRes;
-            ip = NEXTINST(GetByVal);
-            DISPATCH;
-          }
-
-          if (vmisa<ArrayImpl>(O2REG(GetByVal)) && index < 0xFFFF'FFFFu) {
-            CAPTURE_IP_ASSIGN(
-                ExecutionStatus res,
-                caseGetByValNonDense(runtime, frameRegs, ip, index));
-            if (LLVM_UNLIKELY(res == ExecutionStatus::EXCEPTION))
-              goto exception;
             ip = NEXTINST(GetByVal);
             DISPATCH;
           }
@@ -2656,6 +2704,35 @@ tailCall:
         ip = NEXTINST(FastArrayStore);
         DISPATCH;
       }
+      CASE(FastArrayLoad32) {
+        const uint32_t index = O3REG(FastArrayLoad32).getNativeUInt32();
+        auto *storage = vmcast<FastArray>(O2REG(FastArrayLoad32))
+                            ->unsafeGetIndexedStorage(runtime);
+
+        if (LLVM_UNLIKELY(index >= storage->size())) {
+          CAPTURE_IP(runtime.raiseRangeError("array load index out of range"));
+          goto exception;
+        }
+
+        O1REG(FastArrayLoad32) = storage->at(index).unboxToHV(runtime);
+        ip = NEXTINST(FastArrayLoad32);
+        DISPATCH;
+      }
+      CASE(FastArrayStore32) {
+        const uint32_t index = O2REG(FastArrayStore32).getNativeUInt32();
+        ENCODE_HV_AS_SHV(shv, O3REG(FastArrayStore32));
+        auto *storage = vmcast<FastArray>(O1REG(FastArrayStore32))
+                            ->unsafeGetIndexedStorage(runtime);
+
+        if (LLVM_UNLIKELY(index >= storage->size())) {
+          CAPTURE_IP(runtime.raiseRangeError("array store index out of range"));
+          goto exception;
+        }
+
+        storage->set(index, shv, runtime.getHeap());
+        ip = NEXTINST(FastArrayStore32);
+        DISPATCH;
+      }
       CASE(FastArrayPush) {
         CAPTURE_IP_ASSIGN(
             auto res,
@@ -3020,6 +3097,10 @@ tailCall:
       LOAD_CONST(LoadConstTrue, HermesValue::encodeBoolValue(true));
       LOAD_CONST(LoadConstFalse, HermesValue::encodeBoolValue(false));
       LOAD_CONST(LoadConstZero, HermesValue::encodeTrustedNumberValue(0));
+      LOAD_CONST(
+          LoadConstBits32,
+          HermesValue::encodeNativeUInt32(
+              static_cast<uint32_t>(ip->iLoadConstBits32.op2)));
       BINOP(Sub);
       BINOP(Mul);
       BINOP(Div);
@@ -3050,6 +3131,47 @@ tailCall:
         ip = NEXTINST(Imul);
         DISPATCH;
       }
+      CASE(ToBits32) {
+        // A value that is not a number is a NaN as a double, so it becomes 0.
+        static_assert(HERMESVALUE_VERSION == 2, "Non-numbers must be NaN");
+        O1REG(ToBits32) = HermesValue::encodeNativeUInt32(
+            hermes::truncateToUInt32(
+                llvh::BitsToDouble(O2REG(ToBits32).getRaw())));
+        ip = NEXTINST(ToBits32);
+        DISPATCH;
+      }
+      CASE(I32ToN) {
+        O1REG(I32ToN) = HermesValue::encodeTrustedNumberValue(
+            static_cast<int32_t>(O2REG(I32ToN).getNativeUInt32()));
+        ip = NEXTINST(I32ToN);
+        DISPATCH;
+      }
+      CASE(U32ToN) {
+        O1REG(U32ToN) = HermesValue::encodeTrustedNumberValue(
+            O2REG(U32ToN).getNativeUInt32());
+        ip = NEXTINST(U32ToN);
+        DISPATCH;
+      }
+      BITS32OP(Add32, left + right);
+      BITS32OP(Sub32, left - right);
+      BITS32OP(Mul32, left * right);
+      BITS32OP(And32, left & right);
+      BITS32OP(Or32, left | right);
+      BITS32OP(Xor32, left ^ right);
+      BITS32OP(Shl32, left << (right & 31));
+      BITS32OP(
+          ShrI32,
+          static_cast<uint32_t>(static_cast<int32_t>(left) >> (right & 31)));
+      BITS32OP(ShrU32, left >> (right & 31));
+      JCOND_BITS32(
+          JLessI32, static_cast<int32_t>(left) < static_cast<int32_t>(right));
+      JCOND_BITS32(
+          JNotLessI32,
+          static_cast<int32_t>(left) >= static_cast<int32_t>(right));
+      JCOND_BITS32(JLessU32, left < right);
+      JCOND_BITS32(JNotLessU32, left >= right);
+      JCOND_BITS32(JEqual32, left == right);
+      JCOND_BITS32(JNotEqual32, left != right);
       SHIFTOP(LShift);
       SHIFTOP(RShift);
       SHIFTOP(URshift);

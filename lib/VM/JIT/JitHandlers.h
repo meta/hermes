@@ -494,6 +494,8 @@ enum class TypePred : uint8_t {
   BitComparable,
   /// Tag == HVTag_Object.
   IsObject,
+  /// The upper 32 bits are zero: a raw 32-bit integer.
+  IsBits32,
 };
 
 /// \return a human-readable name for \p pred, for diagnostics.

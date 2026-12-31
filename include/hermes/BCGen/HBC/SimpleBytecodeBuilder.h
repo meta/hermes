@@ -40,7 +40,14 @@ class SimpleBytecodeBuilder {
     uint8_t writeCacheSize;
     /// Header field for number of private name cache slots.
     uint8_t privateNameCacheSize;
-    /// Offset of the debug info, if not 0.
+    /// Number of registers that only hold numbers. They come first.
+    uint32_t numberRegCount;
+    /// Number of other registers that never hold pointers. They come next.
+    uint32_t nonPtrRegCount;
+    /// The exception handlers.
+    std::vector<HBCExceptionHandlerInfo> exceptionHandlers{};
+    /// Offset of the full header, if not 0. The exception handlers and the
+    /// debug offsets follow it.
     uint32_t infoOffset = 0;
 
     SimpleFunction(
@@ -49,13 +56,17 @@ class SimpleBytecodeBuilder {
         std::vector<opcode_atom_t> &&opcodes,
         uint8_t readCacheSize = 0,
         uint8_t writeCacheSize = 0,
-        uint8_t privateNameCacheSize = 0)
+        uint8_t privateNameCacheSize = 0,
+        uint32_t numberRegCount = 0,
+        uint32_t nonPtrRegCount = 0)
         : paramCount(paramCount),
           frameSize(frameSize),
           opcodes(std::move(opcodes)),
           readCacheSize(readCacheSize),
           writeCacheSize(writeCacheSize),
-          privateNameCacheSize(privateNameCacheSize) {
+          privateNameCacheSize(privateNameCacheSize),
+          numberRegCount(numberRegCount),
+          nonPtrRegCount(nonPtrRegCount) {
       assert(paramCount > 0 && "paramCount must include 'this'");
     }
   };
@@ -88,6 +99,31 @@ class SimpleBytecodeBuilder {
         highestWriteCacheIndex);
   }
 
+  /// Add a function whose first \p numberRegCount registers only hold numbers,
+  /// and whose next \p nonPtrRegCount registers never hold pointers. The JIT
+  /// can keep these in machine registers.
+  void addFunctionWithRegCounts(
+      uint32_t paramCount,
+      uint32_t frameSize,
+      std::vector<opcode_atom_t> &&opcodes,
+      uint32_t numberRegCount,
+      uint32_t nonPtrRegCount) {
+    functions_.emplace_back(
+        paramCount,
+        frameSize,
+        std::move(opcodes),
+        0,
+        0,
+        0,
+        numberRegCount,
+        nonPtrRegCount);
+  }
+
+  /// Set the exception handlers of the function that was added last.
+  void setExceptionHandlers(std::vector<HBCExceptionHandlerInfo> &&handlers) {
+    functions_.back().exceptionHandlers = std::move(handlers);
+  }
+
   /// Set the debug info for the builder.
   void setDebugInfo(DebugInfo *debugInfo) {
     debugInfo_ = debugInfo;
@@ -95,6 +131,10 @@ class SimpleBytecodeBuilder {
 
   /// Generate the bytecode buffer given the list of functions in the builder.
   std::unique_ptr<Buffer> generateBytecodeBuffer();
+
+ private:
+  /// \return the header of \p function, whose offset is known.
+  FunctionHeader makeHeader(const SimpleFunction &function) const;
 };
 } // namespace hbc
 } // namespace hermes

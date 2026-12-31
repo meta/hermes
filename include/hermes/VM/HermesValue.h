@@ -385,6 +385,7 @@ class HermesValue : public HermesValueBase {
   /// there is no corresponding tag (it just looks like a double).
   inline uint32_t getNativeUInt32() const {
     assert(isDouble() && "Native uint32 must look like a double.");
+    assert((this->raw >> 32) == 0 && "Not a native uint32.");
     return (uint32_t)this->raw;
   }
 

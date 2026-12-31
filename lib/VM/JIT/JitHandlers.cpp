@@ -1529,6 +1529,8 @@ const char *typePredName(TypePred pred) {
       return "non-pointer non-number";
     case TypePred::IsObject:
       return "object";
+    case TypePred::IsBits32:
+      return "raw 32-bit integer";
   }
   return "<invalid>";
 }
