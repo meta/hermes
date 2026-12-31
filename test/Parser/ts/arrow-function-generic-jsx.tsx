@@ -12,6 +12,9 @@
 (<T, U>(x: T): U => x);
 (<T extends A>(x: T) => x);
 (<T = A>(x: T) => x);
+(async <T,>(x: T) => x);
+(async <T extends A>(x: T) => x);
+(async <T = A>(x: T): T => x);
 
 // Elements with an attribute called `extends`.
 (<a extends>(x)</a>);
@@ -246,6 +249,172 @@
 // CHECK-NEXT:        },
 // CHECK-NEXT:        "expression": true,
 // CHECK-NEXT:        "async": false
+// CHECK-NEXT:      },
+// CHECK-NEXT:      "directive": null
+// CHECK-NEXT:    },
+// CHECK-NEXT:    {
+// CHECK-NEXT:      "type": "ExpressionStatement",
+// CHECK-NEXT:      "expression": {
+// CHECK-NEXT:        "type": "ArrowFunctionExpression",
+// CHECK-NEXT:        "params": [
+// CHECK-NEXT:          {
+// CHECK-NEXT:            "type": "Identifier",
+// CHECK-NEXT:            "name": "x",
+// CHECK-NEXT:            "typeAnnotation": {
+// CHECK-NEXT:              "type": "TSTypeAnnotation",
+// CHECK-NEXT:              "typeAnnotation": {
+// CHECK-NEXT:                "type": "TSTypeReference",
+// CHECK-NEXT:                "typeName": {
+// CHECK-NEXT:                  "type": "Identifier",
+// CHECK-NEXT:                  "name": "T"
+// CHECK-NEXT:                },
+// CHECK-NEXT:                "typeParameters": null
+// CHECK-NEXT:              }
+// CHECK-NEXT:            }
+// CHECK-NEXT:          }
+// CHECK-NEXT:        ],
+// CHECK-NEXT:        "body": {
+// CHECK-NEXT:          "type": "Identifier",
+// CHECK-NEXT:          "name": "x"
+// CHECK-NEXT:        },
+// CHECK-NEXT:        "typeParameters": {
+// CHECK-NEXT:          "type": "TSTypeParameterDeclaration",
+// CHECK-NEXT:          "params": [
+// CHECK-NEXT:            {
+// CHECK-NEXT:              "type": "TSTypeParameter",
+// CHECK-NEXT:              "name": {
+// CHECK-NEXT:                "type": "Identifier",
+// CHECK-NEXT:                "name": "T"
+// CHECK-NEXT:              },
+// CHECK-NEXT:              "constraint": null,
+// CHECK-NEXT:              "default": null,
+// CHECK-NEXT:              "const": false,
+// CHECK-NEXT:              "in": false,
+// CHECK-NEXT:              "out": false
+// CHECK-NEXT:            }
+// CHECK-NEXT:          ]
+// CHECK-NEXT:        },
+// CHECK-NEXT:        "expression": true,
+// CHECK-NEXT:        "async": true
+// CHECK-NEXT:      },
+// CHECK-NEXT:      "directive": null
+// CHECK-NEXT:    },
+// CHECK-NEXT:    {
+// CHECK-NEXT:      "type": "ExpressionStatement",
+// CHECK-NEXT:      "expression": {
+// CHECK-NEXT:        "type": "ArrowFunctionExpression",
+// CHECK-NEXT:        "params": [
+// CHECK-NEXT:          {
+// CHECK-NEXT:            "type": "Identifier",
+// CHECK-NEXT:            "name": "x",
+// CHECK-NEXT:            "typeAnnotation": {
+// CHECK-NEXT:              "type": "TSTypeAnnotation",
+// CHECK-NEXT:              "typeAnnotation": {
+// CHECK-NEXT:                "type": "TSTypeReference",
+// CHECK-NEXT:                "typeName": {
+// CHECK-NEXT:                  "type": "Identifier",
+// CHECK-NEXT:                  "name": "T"
+// CHECK-NEXT:                },
+// CHECK-NEXT:                "typeParameters": null
+// CHECK-NEXT:              }
+// CHECK-NEXT:            }
+// CHECK-NEXT:          }
+// CHECK-NEXT:        ],
+// CHECK-NEXT:        "body": {
+// CHECK-NEXT:          "type": "Identifier",
+// CHECK-NEXT:          "name": "x"
+// CHECK-NEXT:        },
+// CHECK-NEXT:        "typeParameters": {
+// CHECK-NEXT:          "type": "TSTypeParameterDeclaration",
+// CHECK-NEXT:          "params": [
+// CHECK-NEXT:            {
+// CHECK-NEXT:              "type": "TSTypeParameter",
+// CHECK-NEXT:              "name": {
+// CHECK-NEXT:                "type": "Identifier",
+// CHECK-NEXT:                "name": "T"
+// CHECK-NEXT:              },
+// CHECK-NEXT:              "constraint": {
+// CHECK-NEXT:                "type": "TSTypeReference",
+// CHECK-NEXT:                "typeName": {
+// CHECK-NEXT:                  "type": "Identifier",
+// CHECK-NEXT:                  "name": "A"
+// CHECK-NEXT:                },
+// CHECK-NEXT:                "typeParameters": null
+// CHECK-NEXT:              },
+// CHECK-NEXT:              "default": null,
+// CHECK-NEXT:              "const": false,
+// CHECK-NEXT:              "in": false,
+// CHECK-NEXT:              "out": false
+// CHECK-NEXT:            }
+// CHECK-NEXT:          ]
+// CHECK-NEXT:        },
+// CHECK-NEXT:        "expression": true,
+// CHECK-NEXT:        "async": true
+// CHECK-NEXT:      },
+// CHECK-NEXT:      "directive": null
+// CHECK-NEXT:    },
+// CHECK-NEXT:    {
+// CHECK-NEXT:      "type": "ExpressionStatement",
+// CHECK-NEXT:      "expression": {
+// CHECK-NEXT:        "type": "ArrowFunctionExpression",
+// CHECK-NEXT:        "params": [
+// CHECK-NEXT:          {
+// CHECK-NEXT:            "type": "Identifier",
+// CHECK-NEXT:            "name": "x",
+// CHECK-NEXT:            "typeAnnotation": {
+// CHECK-NEXT:              "type": "TSTypeAnnotation",
+// CHECK-NEXT:              "typeAnnotation": {
+// CHECK-NEXT:                "type": "TSTypeReference",
+// CHECK-NEXT:                "typeName": {
+// CHECK-NEXT:                  "type": "Identifier",
+// CHECK-NEXT:                  "name": "T"
+// CHECK-NEXT:                },
+// CHECK-NEXT:                "typeParameters": null
+// CHECK-NEXT:              }
+// CHECK-NEXT:            }
+// CHECK-NEXT:          }
+// CHECK-NEXT:        ],
+// CHECK-NEXT:        "body": {
+// CHECK-NEXT:          "type": "Identifier",
+// CHECK-NEXT:          "name": "x"
+// CHECK-NEXT:        },
+// CHECK-NEXT:        "typeParameters": {
+// CHECK-NEXT:          "type": "TSTypeParameterDeclaration",
+// CHECK-NEXT:          "params": [
+// CHECK-NEXT:            {
+// CHECK-NEXT:              "type": "TSTypeParameter",
+// CHECK-NEXT:              "name": {
+// CHECK-NEXT:                "type": "Identifier",
+// CHECK-NEXT:                "name": "T"
+// CHECK-NEXT:              },
+// CHECK-NEXT:              "constraint": null,
+// CHECK-NEXT:              "default": {
+// CHECK-NEXT:                "type": "TSTypeReference",
+// CHECK-NEXT:                "typeName": {
+// CHECK-NEXT:                  "type": "Identifier",
+// CHECK-NEXT:                  "name": "A"
+// CHECK-NEXT:                },
+// CHECK-NEXT:                "typeParameters": null
+// CHECK-NEXT:              },
+// CHECK-NEXT:              "const": false,
+// CHECK-NEXT:              "in": false,
+// CHECK-NEXT:              "out": false
+// CHECK-NEXT:            }
+// CHECK-NEXT:          ]
+// CHECK-NEXT:        },
+// CHECK-NEXT:        "returnType": {
+// CHECK-NEXT:          "type": "TSTypeAnnotation",
+// CHECK-NEXT:          "typeAnnotation": {
+// CHECK-NEXT:            "type": "TSTypeReference",
+// CHECK-NEXT:            "typeName": {
+// CHECK-NEXT:              "type": "Identifier",
+// CHECK-NEXT:              "name": "T"
+// CHECK-NEXT:            },
+// CHECK-NEXT:            "typeParameters": null
+// CHECK-NEXT:          }
+// CHECK-NEXT:        },
+// CHECK-NEXT:        "expression": true,
+// CHECK-NEXT:        "async": true
 // CHECK-NEXT:      },
 // CHECK-NEXT:      "directive": null
 // CHECK-NEXT:    },

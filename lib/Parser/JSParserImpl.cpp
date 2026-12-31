@@ -7965,14 +7965,15 @@ Optional<ESTree::Node *> JSParserImpl::tryParseTypedArrowFunction(
     if (isAsync)
       advance();
 #if HERMES_PARSE_TS
-    if (canRejectTypedArrow(allowTypedArrowFunction) &&
-        context_.getParseJSX() && check(TokenKind::less)) {
+    if (context_.getParseTS() && context_.getParseJSX() &&
+        check(TokenKind::less)) {
       // In a file with JSX, TypeScript recognizes the function by its type
-      // parameters. `async<T>(x)` is always a call.
-      if (checkTSTypeParameters() == IsTSTypeParameters::Yes)
-        allowTypedArrowFunction = AllowTypedArrowFunction::ValidParams;
-      else if (isAsync)
+      // parameters. `async<T>(x)` is always a call. Without `async`, the caller
+      // has checked them.
+      if (isAsync && checkTSTypeParameters() != IsTSTypeParameters::Yes)
         return fail(TokenKind::greater);
+      if (canRejectTypedArrow(allowTypedArrowFunction))
+        allowTypedArrowFunction = AllowTypedArrowFunction::ValidParams;
     }
 #endif
     if (check(TokenKind::less)) {
