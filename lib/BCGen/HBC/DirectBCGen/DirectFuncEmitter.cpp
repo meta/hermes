@@ -2806,7 +2806,7 @@ std::vector<opcode_atom_t> DirectFuncEmitter::buildConstPrologue() const {
 
   // 3. Non-allocating
   // LoadConst{Undefined,Null,True,False,Zero,UInt8,Int,Double}
-  //    NEVER LoadConstString* (GC safepoint!) or LoadConstBigInt*!
+  //    NEVER LoadConstString* (GC safepoint!) or LoadConstBigInt!
   for (const auto &[key, reg] : constPrologueEntries_) {
     assert(reg <= UINT8_MAX && "cached constant reg must be < 256");
     uint8_t dst = static_cast<uint8_t>(reg);
@@ -3967,17 +3967,9 @@ void DirectFuncEmitter::emitPropPutById(
   uint8_t cacheIdx = acquireWriteCacheIdx();
   if (tryPut) {
     if (strictMode_) {
-      if (id <= UINT16_MAX) {
-        emitTryPutByIdStrict(obj, val, cacheIdx, id);
-      } else {
-        emitTryPutByIdStrictLong(obj, val, cacheIdx, id);
-      }
+      emitTryPutByIdStrict(obj, val, cacheIdx, id);
     } else {
-      if (id <= UINT16_MAX) {
-        emitTryPutByIdLoose(obj, val, cacheIdx, id);
-      } else {
-        emitTryPutByIdLooseLong(obj, val, cacheIdx, id);
-      }
+      emitTryPutByIdLoose(obj, val, cacheIdx, id);
     }
   } else {
     if (strictMode_) {
@@ -4835,11 +4827,7 @@ void DirectFuncEmitter::emitCreateBaseClass(
   uint8_t rHome = shortOut(homeObjOut, s, spHome);
   uint8_t rEnv = shortIn(envReg, s);
   recordDebugLoc(/* canThrow */ true, /* forceValid */ true);
-  if (funcID <= UINT16_MAX) {
-    bcGen_.emitCreateBaseClass(rCls, rHome, rEnv, funcID);
-  } else {
-    bcGen_.emitCreateBaseClassLongIndex(rCls, rHome, rEnv, funcID);
-  }
+  bcGen_.emitCreateBaseClass(rCls, rHome, rEnv, funcID);
   flushSpill(spHome);
   flushSpill(spCls);
 }
@@ -4857,11 +4845,7 @@ void DirectFuncEmitter::emitCreateDerivedClass(
   uint8_t rEnv = shortIn(envReg, s);
   uint8_t rSuper = shortIn(superClsReg, s);
   recordDebugLoc(/* canThrow */ true, /* forceValid */ true);
-  if (funcID <= UINT16_MAX) {
-    bcGen_.emitCreateDerivedClass(rCls, rHome, rEnv, rSuper, funcID);
-  } else {
-    bcGen_.emitCreateDerivedClassLongIndex(rCls, rHome, rEnv, rSuper, funcID);
-  }
+  bcGen_.emitCreateDerivedClass(rCls, rHome, rEnv, rSuper, funcID);
   flushSpill(spHome);
   flushSpill(spCls);
 }

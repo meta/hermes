@@ -46,6 +46,7 @@ SHLegacyValue _sh_ljs_create_bytecode_closure(
     uint32_t functionID);
 
 /// Create a generator from bytecode.
+/// \param env the parent environment, a register that can contain undefined.
 SHLegacyValue _interpreter_create_generator(
     SHRuntime *shr,
     SHLegacyValue *frame,

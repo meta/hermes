@@ -394,14 +394,10 @@ OPERAND_STRING_ID(PutByIdStrictLong, 4)
 /// Set an object property by string index, or throw if undeclared.
 /// This is similar to PutById, but intended for use with global variables
 /// where Arg1 = GetGlobalObject.
-DEFINE_OPCODE_4(TryPutByIdLoose, Reg8, Reg8, UInt8, UInt16)
-DEFINE_OPCODE_4(TryPutByIdStrict, Reg8, Reg8, UInt8, UInt16)
-DEFINE_OPCODE_4(TryPutByIdLooseLong, Reg8, Reg8, UInt8, UInt32)
-DEFINE_OPCODE_4(TryPutByIdStrictLong, Reg8, Reg8, UInt8, UInt32)
+DEFINE_OPCODE_4(TryPutByIdLoose, Reg8, Reg8, UInt8, UInt32)
+DEFINE_OPCODE_4(TryPutByIdStrict, Reg8, Reg8, UInt8, UInt32)
 OPERAND_STRING_ID(TryPutByIdLoose, 4)
 OPERAND_STRING_ID(TryPutByIdStrict, 4)
-OPERAND_STRING_ID(TryPutByIdLooseLong, 4)
-OPERAND_STRING_ID(TryPutByIdStrictLong, 4)
 
 /// Set an existing own property identified at a slot index.
 /// Arg1 is the destination object.
@@ -430,8 +426,7 @@ OPERAND_STRING_ID(DefineOwnByIdLong, 4)
 /// enumerable. This is used (potentially in conjunction with
 /// NewArrayWithBuffer) for arr=[foo,bar] initializations.
 /// Arg1[Arg3] = Arg2;
-DEFINE_OPCODE_3(DefineOwnByIndex, Reg8, Reg8, UInt8)
-DEFINE_OPCODE_3(DefineOwnByIndexL, Reg8, Reg8, UInt32)
+DEFINE_OPCODE_3(DefineOwnByIndex, Reg8, Reg8, UInt32)
 
 /// Define an own property in a dense JavaScript array at a specific index.
 /// Requires that the array is dense and that the ArrayStorage
@@ -701,8 +696,7 @@ DEFINE_OPCODE_1(ProfilePoint, UInt16)
 /// Arg2 is the output register for the home object.
 /// Arg3 is the current environment.
 /// Arg4 is index in the function table.
-DEFINE_OPCODE_4(CreateBaseClass, Reg8, Reg8, Reg8, UInt16)
-DEFINE_OPCODE_4(CreateBaseClassLongIndex, Reg8, Reg8, Reg8, UInt32)
+DEFINE_OPCODE_4(CreateBaseClass, Reg8, Reg8, Reg8, UInt32)
 
 /// Create a derived class.
 /// Arg1 is the output register for the the closure.
@@ -710,8 +704,7 @@ DEFINE_OPCODE_4(CreateBaseClassLongIndex, Reg8, Reg8, Reg8, UInt32)
 /// Arg3 is the current environment.
 /// Arg4 is the superClass.
 /// Arg5 is index in the function table.
-DEFINE_OPCODE_5(CreateDerivedClass, Reg8, Reg8, Reg8, Reg8, UInt16)
-DEFINE_OPCODE_5(CreateDerivedClassLongIndex, Reg8, Reg8, Reg8, Reg8, UInt32)
+DEFINE_OPCODE_5(CreateDerivedClass, Reg8, Reg8, Reg8, Reg8, UInt32)
 
 /// Create a closure.
 /// Arg1 is the register in which to store the closure.
@@ -763,10 +756,8 @@ DEFINE_OPCODE_2(LoadConstInt, Reg8, Imm32)
 DEFINE_OPCODE_2(LoadConstDouble, Reg8, Double)
 
 /// Load a constant BigInt value by bigint table index.
-DEFINE_OPCODE_2(LoadConstBigInt, Reg8, UInt16)
-DEFINE_OPCODE_2(LoadConstBigIntLongIndex, Reg8, UInt32)
+DEFINE_OPCODE_2(LoadConstBigInt, Reg8, UInt32)
 OPERAND_BIGINT_ID(LoadConstBigInt, 2)
-OPERAND_BIGINT_ID(LoadConstBigIntLongIndex, 2)
 
 /// Load a constant string value by string table index.
 DEFINE_OPCODE_2(LoadConstString, Reg8, UInt16)
@@ -899,10 +890,8 @@ DEFINE_OPCODE_5(StringSwitchImm, Reg8, UInt32, UInt32, Addr32, UInt32)
 /// Arg1 is the register in which to store the generator.
 /// Arg2 is the parent environment of the generator, or undefined.
 /// Arg3 is index in the function table.
-DEFINE_OPCODE_3(CreateGenerator, Reg8, Reg8, UInt16)
-DEFINE_OPCODE_3(CreateGeneratorLongIndex, Reg8, Reg8, UInt32)
+DEFINE_OPCODE_3(CreateGenerator, Reg8, Reg8, UInt32)
 OPERAND_FUNCTION_ID(CreateGenerator, 3)
-OPERAND_FUNCTION_ID(CreateGeneratorLongIndex, 3)
 
 /// Arg1 [out] is the result iterator or index.
 /// Arg2 [in/out] is the source. Output for either the source or next method.
@@ -1023,12 +1012,10 @@ DEFINE_JUMP_LONG_VARIANT(JmpBuiltinIsNot, JmpBuiltinIsNotLong)
 ASSERT_EQUAL_LAYOUT3(Call, Construct)
 ASSERT_EQUAL_LAYOUT4(GetById, TryGetById)
 ASSERT_EQUAL_LAYOUT4(PutByIdLoose, PutByIdStrict)
-ASSERT_EQUAL_LAYOUT4(PutByIdLoose, TryPutByIdLoose)
-ASSERT_EQUAL_LAYOUT4(PutByIdLoose, TryPutByIdStrict)
+ASSERT_EQUAL_LAYOUT3(PutByIdLoose, TryPutByIdLoose)
+ASSERT_EQUAL_LAYOUT3(PutByIdLoose, TryPutByIdStrict)
 ASSERT_EQUAL_LAYOUT3(PutByIdLoose, PutByIdLooseLong)
 ASSERT_EQUAL_LAYOUT3(PutByIdLoose, PutByIdStrictLong)
-ASSERT_EQUAL_LAYOUT3(PutByIdLoose, TryPutByIdLooseLong)
-ASSERT_EQUAL_LAYOUT3(PutByIdLoose, TryPutByIdStrictLong)
 ASSERT_EQUAL_LAYOUT3(Add, AddN)
 ASSERT_EQUAL_LAYOUT3(Sub, SubN)
 ASSERT_EQUAL_LAYOUT3(Mul, MulN)

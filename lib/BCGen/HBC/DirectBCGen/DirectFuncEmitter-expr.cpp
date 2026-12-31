@@ -3592,7 +3592,7 @@ uint32_t DirectFuncEmitter::genArrayFromNodeList(
         } else if (count < UINT16_MAX) {
           emitDefineOwnInDenseArrayL(arrReg, elemReg, count);
         } else {
-          emitDefineOwnByIndexL(arrReg, elemReg, count);
+          emitDefineOwnByIndex(arrReg, elemReg, count);
         }
       } else {
         emitDefineOwnByVal(arrReg, elemReg, nextIdxReg, /* enumerable */ 1);
@@ -3973,11 +3973,7 @@ ExprVal DirectFuncEmitter::genObjectExpr(
         emitPutOwnBySlotIdxLong(objReg, vReg, patch.slotIdx);
       }
     } else if (patch.isNumericKey) {
-      if (patch.numIdx <= UINT8_MAX) {
-        emitDefineOwnByIndex(objReg, vReg, patch.numIdx);
-      } else {
-        emitDefineOwnByIndexL(objReg, vReg, patch.numIdx);
-      }
+      emitDefineOwnByIndex(objReg, vReg, patch.numIdx);
     } else {
       emitPropPutById(
           objReg,
@@ -4113,11 +4109,7 @@ ExprVal DirectFuncEmitter::genObjectExpr(
     PropInfo &info = segmentMaps[segIdx][keyStr];
     auto defineOwnKey = [&](uint32_t vReg) {
       if (auto arrIdx = toArrayIndex(keyStr)) {
-        if (*arrIdx <= UINT8_MAX) {
-          emitDefineOwnByIndex(objReg, vReg, *arrIdx);
-        } else {
-          emitDefineOwnByIndexL(objReg, vReg, *arrIdx);
-        }
+        emitDefineOwnByIndex(objReg, vReg, *arrIdx);
       } else {
         emitPropDefineOwnById(
             objReg, vReg, modCtx_.getOrAddIdentifierID(keyStr));
@@ -4247,11 +4239,7 @@ ExprVal DirectFuncEmitter::genRegExpLiteral(
       }
 
       if (auto arrIdx = toArrayIndex(converted)) {
-        if (*arrIdx <= UINT8_MAX) {
-          emitDefineOwnByIndex(mapObj, valReg, *arrIdx);
-        } else {
-          emitDefineOwnByIndexL(mapObj, valReg, *arrIdx);
-        }
+        emitDefineOwnByIndex(mapObj, valReg, *arrIdx);
       } else {
         emitPropDefineOwnById(
             mapObj, valReg, modCtx_.getOrAddIdentifierID(converted));
@@ -4291,11 +4279,7 @@ ExprVal DirectFuncEmitter::genBigIntLiteral(
   uint32_t idx = modCtx_.bm.addBigInt(std::move(*parsedBigInt));
   bool dstIsTemp = false;
   uint32_t dst = chooseDst(dstReg, dstIsTemp);
-  if (idx <= UINT16_MAX) {
-    emitLoadConstBigInt(dst, idx);
-  } else {
-    emitLoadConstBigIntLongIndex(dst, idx);
-  }
+  emitLoadConstBigInt(dst, idx);
   return ExprVal::makeReg(dst, dstIsTemp);
 }
 
@@ -4964,11 +4948,7 @@ void DirectFuncEmitter::emitDestructuringObject(
         for (const ExcludedKey &ek : excludedKeys) {
           if (ek.isStatic) {
             if (auto arrIdx = toArrayIndex(ek.staticStr)) {
-              if (*arrIdx <= UINT8_MAX) {
-                emitDefineOwnByIndex(excludedObj, zeroReg, *arrIdx);
-              } else {
-                emitDefineOwnByIndexL(excludedObj, zeroReg, *arrIdx);
-              }
+              emitDefineOwnByIndex(excludedObj, zeroReg, *arrIdx);
             } else {
               emitPropDefineOwnById(
                   excludedObj,

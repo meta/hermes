@@ -509,11 +509,11 @@ var simpleAsyncFE = async function () {
 // CHECK-NEXT:    bc 41: line 10 col 1
 // CHECK-NEXT:    bc 59: line 19 col 19
 // CHECK-NEXT:  0x0018  function idx 1, starts at line 10 col 1
-// CHECK-NEXT:    bc 48: line 10 col 1
+// CHECK-NEXT:    bc 50: line 10 col 1
 // CHECK-NEXT:  0x0020  function idx 2, starts at line 14 col 1
-// CHECK-NEXT:    bc 48: line 14 col 1
+// CHECK-NEXT:    bc 50: line 14 col 1
 // CHECK-NEXT:  0x0028  function idx 3, starts at line 19 col 21
-// CHECK-NEXT:    bc 48: line 19 col 21
+// CHECK-NEXT:    bc 50: line 19 col 21
 // CHECK-NEXT:  0x0030  function idx 4, starts at line 10 col 1
 // CHECK-NEXT:    bc 43: line 10 col 1
 // CHECK-NEXT:    bc 121: line 11 col 3

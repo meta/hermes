@@ -2059,12 +2059,8 @@ class DirectFuncEmitter {
   void emitLoadConstStringLongIndex(uint32_t dst, uint32_t id) {
     emitOut1Imm(packOpSpec(LoadConstStringLongIndexOp, kDbgNone, 4), dst, id);
   }
-  void emitLoadConstBigInt(uint32_t dst, uint16_t id) {
-    emitOut1Imm(packOpSpec(LoadConstBigIntOp, kDbgThrowForce, 2), dst, id);
-  }
-  void emitLoadConstBigIntLongIndex(uint32_t dst, uint32_t id) {
-    emitOut1Imm(
-        packOpSpec(LoadConstBigIntLongIndexOp, kDbgThrowForce, 4), dst, id);
+  void emitLoadConstBigInt(uint32_t dst, uint32_t id) {
+    emitOut1Imm(packOpSpec(LoadConstBigIntOp, kDbgThrowForce, 4), dst, id);
   }
   void emitLoadParam(uint32_t dst, uint8_t idx) {
     emitOut1Imm(packOpSpec(LoadParamOp, kDbgNone, 1), dst, idx);
@@ -2114,19 +2110,8 @@ class DirectFuncEmitter {
         packOpSpec(CreateClosureLongIndexOp, kDbgNone, 4), dst, env, funcID);
   }
   void emitCreateGenerator(uint32_t dst, uint32_t envReg, uint32_t funcID) {
-    if (funcID <= UINT16_MAX) {
-      emitOut1In1Imm(
-          packOpSpec(CreateGeneratorOp, kDbgThrowForce, 2),
-          dst,
-          envReg,
-          funcID);
-    } else {
-      emitOut1In1Imm(
-          packOpSpec(CreateGeneratorLongIndexOp, kDbgThrowForce, 4),
-          dst,
-          envReg,
-          funcID);
-    }
+    emitOut1In1Imm(
+        packOpSpec(CreateGeneratorOp, kDbgThrowForce, 4), dst, envReg, funcID);
   }
   void emitCreateBaseClass(
       uint32_t clsOut,
@@ -2528,42 +2513,18 @@ class DirectFuncEmitter {
         id);
   }
   void
-  emitTryPutByIdLoose(uint32_t obj, uint32_t val, uint8_t cache, uint16_t id) {
+  emitTryPutByIdLoose(uint32_t obj, uint32_t val, uint8_t cache, uint32_t id) {
     emitIn2Imm2(
-        packOpSpec(TryPutByIdLooseOp, kDbgThrowForce, 1, 2),
+        packOpSpec(TryPutByIdLooseOp, kDbgThrowForce, 1, 4),
         obj,
         val,
         cache,
         id);
   }
   void
-  emitTryPutByIdStrict(uint32_t obj, uint32_t val, uint8_t cache, uint16_t id) {
+  emitTryPutByIdStrict(uint32_t obj, uint32_t val, uint8_t cache, uint32_t id) {
     emitIn2Imm2(
-        packOpSpec(TryPutByIdStrictOp, kDbgThrowForce, 1, 2),
-        obj,
-        val,
-        cache,
-        id);
-  }
-  void emitTryPutByIdLooseLong(
-      uint32_t obj,
-      uint32_t val,
-      uint8_t cache,
-      uint32_t id) {
-    emitIn2Imm2(
-        packOpSpec(TryPutByIdLooseLongOp, kDbgThrowForce, 1, 4),
-        obj,
-        val,
-        cache,
-        id);
-  }
-  void emitTryPutByIdStrictLong(
-      uint32_t obj,
-      uint32_t val,
-      uint8_t cache,
-      uint32_t id) {
-    emitIn2Imm2(
-        packOpSpec(TryPutByIdStrictLongOp, kDbgThrowForce, 1, 4),
+        packOpSpec(TryPutByIdStrictOp, kDbgThrowForce, 1, 4),
         obj,
         val,
         cache,
@@ -2594,13 +2555,9 @@ class DirectFuncEmitter {
     emitIn2Imm(
         packOpSpec(PutOwnBySlotIdxLongOp, kDbgThrowForce, 4), obj, val, slot);
   }
-  void emitDefineOwnByIndex(uint32_t obj, uint32_t val, uint8_t idx) {
+  void emitDefineOwnByIndex(uint32_t obj, uint32_t val, uint32_t idx) {
     emitIn2Imm(
-        packOpSpec(DefineOwnByIndexOp, kDbgThrowForce, 1), obj, val, idx);
-  }
-  void emitDefineOwnByIndexL(uint32_t obj, uint32_t val, uint32_t idx) {
-    emitIn2Imm(
-        packOpSpec(DefineOwnByIndexLOp, kDbgThrowForce, 4), obj, val, idx);
+        packOpSpec(DefineOwnByIndexOp, kDbgThrowForce, 4), obj, val, idx);
   }
   void emitDefineOwnInDenseArray(uint32_t arr, uint32_t val, uint8_t idx) {
     emitIn2Imm(
@@ -2812,7 +2769,7 @@ class DirectFuncEmitter {
   /// Emit GetById[Short|Long] or TryGetById[Long].
   void emitPropGetById(uint32_t dst, uint32_t obj, uint32_t id, bool tryGet);
 
-  /// Emit PutById{Loose,Strict}[Long] or TryPutById{Loose,Strict}[Long].
+  /// Emit PutById{Loose,Strict}[Long] or TryPutById{Loose,Strict}.
   void emitPropPutById(uint32_t obj, uint32_t val, uint32_t id, bool tryPut);
 
   /// Emit DefineOwnById or DefineOwnByIdLong.

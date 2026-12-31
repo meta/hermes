@@ -876,16 +876,10 @@ inline void JITContext::Compiler::emitLoadConstString(
   em_.loadConstString(FR(inst->op1), codeBlock_->getRuntimeModule(), inst->op2);
 }
 
-#define EMIT_LOAD_CONST_BIGINT(name)                                           \
-  inline void JITContext::Compiler::emit##name(const inst::name##Inst *inst) { \
-    em_.loadConstBigInt(                                                       \
-        FR(inst->op1), codeBlock_->getRuntimeModule(), inst->op2);             \
-  }
-
-EMIT_LOAD_CONST_BIGINT(LoadConstBigInt);
-EMIT_LOAD_CONST_BIGINT(LoadConstBigIntLongIndex);
-
-#undef EMIT_LOAD_CONST_BIGINT
+inline void JITContext::Compiler::emitLoadConstBigInt(
+    const inst::LoadConstBigIntInst *inst) {
+  em_.loadConstBigInt(FR(inst->op1), codeBlock_->getRuntimeModule(), inst->op2);
+}
 
 inline void JITContext::Compiler::emitLoadConstStringLongIndex(
     const inst::LoadConstStringLongIndexInst *inst) {
@@ -1215,25 +1209,11 @@ inline void JITContext::Compiler::emitGetByValWithReceiver(
       FR(inst->op1), FR(inst->op2), FR(inst->op3), FR(inst->op4));
 }
 
-inline void JITContext::Compiler::emitTryPutByIdLooseLong(
-    const inst::TryPutByIdLooseLongInst *inst) {
-  auto idVal = ID(inst->op4);
-  auto cacheIdx = inst->op3;
-  em_.tryPutByIdLoose(FR(inst->op1), idVal, FR(inst->op2), cacheIdx);
-}
-
 inline void JITContext::Compiler::emitTryPutByIdLoose(
     const inst::TryPutByIdLooseInst *inst) {
   auto idVal = ID(inst->op4);
   auto cacheIdx = inst->op3;
   em_.tryPutByIdLoose(FR(inst->op1), idVal, FR(inst->op2), cacheIdx);
-}
-
-inline void JITContext::Compiler::emitTryPutByIdStrictLong(
-    const inst::TryPutByIdStrictLongInst *inst) {
-  auto idVal = ID(inst->op4);
-  auto cacheIdx = inst->op3;
-  em_.tryPutByIdStrict(FR(inst->op1), idVal, FR(inst->op2), cacheIdx);
 }
 
 inline void JITContext::Compiler::emitTryPutByIdStrict(
@@ -1338,11 +1318,6 @@ EMIT_DEFINE_OWN_IN_DENSE_ARRAY(DefineOwnInDenseArrayL)
 
 inline void JITContext::Compiler::emitDefineOwnByIndex(
     const inst::DefineOwnByIndexInst *inst) {
-  em_.defineOwnByIndex(FR(inst->op1), FR(inst->op2), inst->op3);
-}
-
-inline void JITContext::Compiler::emitDefineOwnByIndexL(
-    const inst::DefineOwnByIndexLInst *inst) {
   em_.defineOwnByIndex(FR(inst->op1), FR(inst->op2), inst->op3);
 }
 
@@ -1572,36 +1547,22 @@ EMIT_CREATE_CLOSURE(CreateClosureLongIndex)
 
 #undef EMIT_CREATE_CLOSURE
 
-#define EMIT_CREATE_BASE_CLASS(name)                                           \
-  inline void JITContext::Compiler::emit##name(const inst::name##Inst *inst) { \
-    em_.createBaseClass(FR(inst->op1), FR(inst->op2), FR(inst->op3));          \
-  }
-EMIT_CREATE_BASE_CLASS(CreateBaseClass)
-EMIT_CREATE_BASE_CLASS(CreateBaseClassLongIndex)
-#undef EMIT_CREATE_BASE_CLASS
+inline void JITContext::Compiler::emitCreateBaseClass(
+    const inst::CreateBaseClassInst *inst) {
+  em_.createBaseClass(FR(inst->op1), FR(inst->op2), FR(inst->op3));
+}
 
-#define EMIT_CREATE_DERIVED_CLASS(name)                                        \
-  inline void JITContext::Compiler::emit##name(const inst::name##Inst *inst) { \
-    em_.createDerivedClass(                                                    \
-        FR(inst->op1), FR(inst->op2), FR(inst->op3), FR(inst->op4));           \
-  }
-EMIT_CREATE_DERIVED_CLASS(CreateDerivedClass)
-EMIT_CREATE_DERIVED_CLASS(CreateDerivedClassLongIndex)
-#undef EMIT_CREATE_DERIVED_CLASS
+inline void JITContext::Compiler::emitCreateDerivedClass(
+    const inst::CreateDerivedClassInst *inst) {
+  em_.createDerivedClass(
+      FR(inst->op1), FR(inst->op2), FR(inst->op3), FR(inst->op4));
+}
 
-#define EMIT_CREATE_GENERATOR(name)                                            \
-  inline void JITContext::Compiler::emit##name(const inst::name##Inst *inst) { \
-    em_.createGenerator(                                                       \
-        FR(inst->op1),                                                         \
-        FR(inst->op2),                                                         \
-        codeBlock_->getRuntimeModule(),                                        \
-        inst->op3);                                                            \
-  }
-
-EMIT_CREATE_GENERATOR(CreateGenerator)
-EMIT_CREATE_GENERATOR(CreateGeneratorLongIndex)
-
-#undef EMIT_CREATE_GENERATOR
+inline void JITContext::Compiler::emitCreateGenerator(
+    const inst::CreateGeneratorInst *inst) {
+  em_.createGenerator(
+      FR(inst->op1), FR(inst->op2), codeBlock_->getRuntimeModule(), inst->op3);
+}
 
 inline void JITContext::Compiler::emitNewObject(
     const inst::NewObjectInst *inst) {

@@ -587,9 +587,9 @@ void DirectFuncEmitter::emitClassFieldInit(
   uint32_t valReg = materializeToReg(val, valIsTemp);
 
   if (toArrayIndex(propStr)) {
-    // DefineOwnByIndex[L] does not propagate VM exceptions (intended only for
-    // freshly allocated literals); class fields can target frozen objects or
-    // Proxies returned by `super()`, so use DefineOwnByVal for array indices.
+    // DefineOwnByIndex is intended only for freshly allocated literals. Class
+    // fields can target frozen objects or Proxies returned by `super()`, so use
+    // DefineOwnByVal for array indices.
     uint32_t keyReg = allocTemp();
     emitLoadConstStringByID(keyReg, modCtx_.getOrAddStringID(propStr));
     emitDefineOwnByVal(targetReg, valReg, keyReg, /* enumerable */ 1);

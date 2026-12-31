@@ -73,8 +73,8 @@ SHLegacyValue _interpreter_create_generator(
         runtime,
         runtimeModule,
         functionID,
-        env ? Handle<Environment>::vmcast(toPHV(env))
-            : Runtime::makeNullHandle<Environment>(),
+        _sh_ljs_is_undefined(*env) ? Runtime::makeNullHandle<Environment>()
+                                   : Handle<Environment>::vmcast(toPHV(env)),
         framePtr.getNativeArgs());
   }
   if (LLVM_UNLIKELY(res == ExecutionStatus::EXCEPTION)) {

@@ -1647,14 +1647,6 @@ tailCall:
         nextIP = NEXTINST(CreateBaseClass);
         goto createClass;
       }
-      CASE(CreateBaseClassLongIndex) {
-        nextIP = NEXTINST(CreateBaseClassLongIndex);
-        goto createClass;
-      }
-      CASE(CreateDerivedClassLongIndex) {
-        nextIP = NEXTINST(CreateDerivedClassLongIndex);
-        goto createClass;
-      }
       CASE(CreateDerivedClass) {
         nextIP = NEXTINST(CreateDerivedClass);
         goto createClass;
@@ -1716,23 +1708,6 @@ tailCall:
         O1REG(CreateGenerator) = res->getHermesValue();
         res->invalidate();
         ip = NEXTINST(CreateGenerator);
-        DISPATCH;
-      }
-      CASE(CreateGeneratorLongIndex) {
-        CAPTURE_IP_ASSIGN(
-            auto res,
-            createGenerator_RJS(
-                runtime,
-                curCodeBlock->getRuntimeModule(),
-                ip->iCreateGeneratorLongIndex.op3,
-                Handle<Environment>::vmcast(&O2REG(CreateGeneratorLongIndex)),
-                FRAME.getNativeArgs()));
-        if (LLVM_UNLIKELY(res == ExecutionStatus::EXCEPTION)) {
-          goto exception;
-        }
-        O1REG(CreateGeneratorLongIndex) = res->getHermesValue();
-        res->invalidate();
-        ip = NEXTINST(CreateGeneratorLongIndex);
         DISPATCH;
       }
 
@@ -2019,20 +1994,6 @@ tailCall:
         DISPATCH;
       }
 
-      CASE(TryPutByIdLooseLong) {
-        tryProp = true;
-        strictMode = false;
-        idVal = ip->iTryPutByIdLooseLong.op4;
-        nextIP = NEXTINST(TryPutByIdLooseLong);
-        goto putById;
-      }
-      CASE(TryPutByIdStrictLong) {
-        tryProp = true;
-        strictMode = true;
-        idVal = ip->iTryPutByIdStrictLong.op4;
-        nextIP = NEXTINST(TryPutByIdStrictLong);
-        goto putById;
-      }
       CASE(PutByIdLooseLong) {
         tryProp = false;
         strictMode = false;
@@ -2276,32 +2237,24 @@ tailCall:
 
       CASE_OUTOFLINE(PutByValWithReceiver);
 
-      CASE(DefineOwnByIndexL) {
-        nextIP = NEXTINST(DefineOwnByIndexL);
-        idVal = ip->iDefineOwnByIndexL.op3;
-        goto DefineOwnByIndex;
-      }
       CASE(DefineOwnByIndex) {
-        nextIP = NEXTINST(DefineOwnByIndex);
-        idVal = ip->iDefineOwnByIndex.op3;
+        lv.tmp =
+            HermesValue::encodeTrustedNumberValue(ip->iDefineOwnByIndex.op3);
+        CAPTURE_IP_ASSIGN(
+            auto defineRes,
+            JSObject::defineOwnComputedPrimitive(
+                Handle<JSObject>::vmcast(&O1REG(DefineOwnByIndex)),
+                runtime,
+                lv.tmp,
+                DefinePropertyFlags::getDefaultNewPropertyFlags(),
+                Handle<>(&O2REG(DefineOwnByIndex)),
+                PropOpFlags().plusThrowOnError()));
+        lv.tmp.clear();
+        if (LLVM_UNLIKELY(defineRes == ExecutionStatus::EXCEPTION))
+          goto exception;
+        ip = NEXTINST(DefineOwnByIndex);
+        DISPATCH;
       }
-    DefineOwnByIndex: {
-      lv.tmp = HermesValue::encodeTrustedNumberValue(idVal);
-      CAPTURE_IP_ASSIGN(
-          auto defineRes,
-          JSObject::defineOwnComputedPrimitive(
-              Handle<JSObject>::vmcast(&O1REG(DefineOwnByIndex)),
-              runtime,
-              lv.tmp,
-              DefinePropertyFlags::getDefaultNewPropertyFlags(),
-              Handle<>(&O2REG(DefineOwnByIndex)),
-              PropOpFlags().plusThrowOnError()));
-      lv.tmp.clear();
-      if (LLVM_UNLIKELY(defineRes == ExecutionStatus::EXCEPTION))
-        goto exception;
-      ip = nextIP;
-      DISPATCH;
-    }
 
       CASE(DefineOwnInDenseArray) {
         // This instruction only makes sense if we know that the ArrayStorage is
@@ -3194,33 +3147,19 @@ tailCall:
       LOAD_CONST(LoadConstFalse, HermesValue::encodeBoolValue(false));
       LOAD_CONST(LoadConstZero, HermesValue::encodeTrustedNumberValue(0));
       CASE(LoadConstBigInt) {
-        idVal = ip->iLoadConstBigInt.op2;
-        nextIP = NEXTINST(LoadConstBigInt);
-        goto doLoadConstBigInt;
+        CAPTURE_IP_ASSIGN(
+            auto res,
+            BigIntPrimitive::fromBytes(
+                runtime,
+                curCodeBlock->getRuntimeModule()->getBigIntBytesFromBigIntId(
+                    ip->iLoadConstBigInt.op2)));
+        if (LLVM_UNLIKELY(res == ExecutionStatus::EXCEPTION)) {
+          goto exception;
+        }
+        O1REG(LoadConstBigInt) = std::move(*res);
+        ip = NEXTINST(LoadConstBigInt);
+        DISPATCH;
       }
-      CASE(LoadConstBigIntLongIndex) {
-        idVal = ip->iLoadConstBigIntLongIndex.op2;
-        nextIP = NEXTINST(LoadConstBigIntLongIndex);
-        goto doLoadConstBigInt;
-      }
-    doLoadConstBigInt: {
-      CAPTURE_IP_ASSIGN(
-          auto res,
-          BigIntPrimitive::fromBytes(
-              runtime,
-              curCodeBlock->getRuntimeModule()->getBigIntBytesFromBigIntId(
-                  idVal)));
-      if (LLVM_UNLIKELY(res == ExecutionStatus::EXCEPTION)) {
-        goto exception;
-      }
-      // It is safe to access O1REG(LoadConstBigInt) or
-      // O1REG(LoadConstBigIntLongIndex) here as both instructions' O1 operands
-      // are the same size and live in the same offset w.r.t. the start of the
-      // instruction.
-      O1REG(LoadConstBigInt) = std::move(*res);
-      ip = nextIP;
-      DISPATCH;
-    }
       BINOP(Sub);
       BINOP(Mul);
       BINOP(Div);

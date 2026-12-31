@@ -1093,12 +1093,8 @@ void HBCISel::generateTryStoreGlobalPropertyLooseInst(
   auto *Lit = cast<LiteralString>(prop);
 
   auto id = BCFGen_->getIdentifierID(Lit);
-  if (id <= UINT16_MAX)
-    BCFGen_->emitTryPutByIdLoose(
-        objReg, valueReg, acquirePropertyWriteCacheIndex(Lit->getValue()), id);
-  else
-    BCFGen_->emitTryPutByIdLooseLong(
-        objReg, valueReg, acquirePropertyWriteCacheIndex(Lit->getValue()), id);
+  BCFGen_->emitTryPutByIdLoose(
+      objReg, valueReg, acquirePropertyWriteCacheIndex(Lit->getValue()), id);
 }
 
 void HBCISel::generateTryStoreGlobalPropertyStrictInst(
@@ -1111,12 +1107,8 @@ void HBCISel::generateTryStoreGlobalPropertyStrictInst(
   auto *Lit = cast<LiteralString>(prop);
 
   auto id = BCFGen_->getIdentifierID(Lit);
-  if (id <= UINT16_MAX)
-    BCFGen_->emitTryPutByIdStrict(
-        objReg, valueReg, acquirePropertyWriteCacheIndex(Lit->getValue()), id);
-  else
-    BCFGen_->emitTryPutByIdStrictLong(
-        objReg, valueReg, acquirePropertyWriteCacheIndex(Lit->getValue()), id);
+  BCFGen_->emitTryPutByIdStrict(
+      objReg, valueReg, acquirePropertyWriteCacheIndex(Lit->getValue()), id);
 }
 
 void HBCISel::generateDefineOwnPropertyInst(
@@ -1135,11 +1127,7 @@ void HBCISel::generateDefineOwnPropertyInst(
         Inst->getIsEnumerable() &&
         "Non-enumerable properties with literal keys should be handled by LoadConstants");
     uint32_t index = numProp->convertToArrayIndex().getValue();
-    if (index <= UINT8_MAX) {
-      BCFGen_->emitDefineOwnByIndex(objReg, valueReg, index);
-    } else {
-      BCFGen_->emitDefineOwnByIndexL(objReg, valueReg, index);
-    }
+    BCFGen_->emitDefineOwnByIndex(objReg, valueReg, index);
     return;
   }
 
@@ -1186,7 +1174,7 @@ void HBCISel::generateDefineOwnInDenseArrayInst(
     BCFGen_->emitDefineOwnInDenseArrayL(objReg, valueReg, index);
   } else {
     // Fallback: use DefineOwnByIndex.
-    BCFGen_->emitDefineOwnByIndexL(objReg, valueReg, index);
+    BCFGen_->emitDefineOwnByIndex(objReg, valueReg, index);
   }
 }
 
@@ -1625,12 +1613,7 @@ void HBCISel::generateCreateGeneratorInst(
   auto env = encodeValue(Inst->getScope());
   auto output = encodeValue(Inst);
   auto code = BCFGen_->getFunctionID(Inst->getFunctionCode());
-  if (LLVM_LIKELY(code <= UINT16_MAX)) {
-    // Most of the cases, function index will be less than 2^16.
-    BCFGen_->emitCreateGenerator(output, env, code);
-  } else {
-    BCFGen_->emitCreateGeneratorLongIndex(output, env, code);
-  }
+  BCFGen_->emitCreateGenerator(output, env, code);
 }
 void HBCISel::generateResumeGeneratorInst(
     ResumeGeneratorInst *Inst,
@@ -2045,11 +2028,7 @@ void HBCISel::generateLIRLoadConstInst(
                 "is referenced.");
       }
       auto idx = BCFGen_->addBigInt(std::move(*parsedBigInt));
-      if (idx <= UINT16_MAX) {
-        BCFGen_->emitLoadConstBigInt(output, idx);
-      } else {
-        BCFGen_->emitLoadConstBigIntLongIndex(output, idx);
-      }
+      BCFGen_->emitLoadConstBigInt(output, idx);
       break;
     }
     case ValueKind::LiteralStringKind: {
@@ -2251,19 +2230,10 @@ void HBCISel::generateCreateClassInst(CreateClassInst *Inst, BasicBlock *next) {
   auto code = BCFGen_->getFunctionID(Inst->getFunctionCode());
   bool isBaseClass = llvh::isa<EmptySentinel>(Inst->getSuperClass());
   if (isBaseClass) {
-    if (LLVM_LIKELY(code <= UINT16_MAX)) {
-      BCFGen_->emitCreateBaseClass(classOut, homeObjOut, env, code);
-    } else {
-      BCFGen_->emitCreateBaseClassLongIndex(classOut, homeObjOut, env, code);
-    }
+    BCFGen_->emitCreateBaseClass(classOut, homeObjOut, env, code);
   } else {
     auto super = encodeValue(Inst->getSuperClass());
-    if (LLVM_LIKELY(code <= UINT16_MAX)) {
-      BCFGen_->emitCreateDerivedClass(classOut, homeObjOut, env, super, code);
-    } else {
-      BCFGen_->emitCreateDerivedClassLongIndex(
-          classOut, homeObjOut, env, super, code);
-    }
+    BCFGen_->emitCreateDerivedClass(classOut, homeObjOut, env, super, code);
   }
 }
 

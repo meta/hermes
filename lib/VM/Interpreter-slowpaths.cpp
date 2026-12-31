@@ -85,18 +85,10 @@ ExecutionStatus Interpreter::caseCreateClass(
     switch (ip->opCode) {
       case inst::OpCode::CreateBaseClass:
         return {toRValue(ip->iCreateBaseClass.op4), Runtime::getEmptyValue()};
-      case inst::OpCode::CreateBaseClassLongIndex:
-        return {
-            toRValue(ip->iCreateBaseClassLongIndex.op4),
-            Runtime::getEmptyValue()};
       case inst::OpCode::CreateDerivedClass:
         return {
             toRValue(ip->iCreateDerivedClass.op5),
             Handle<>{&O4REG(CreateDerivedClass)}};
-      case inst::OpCode::CreateDerivedClassLongIndex:
-        return {
-            toRValue(ip->iCreateDerivedClassLongIndex.op5),
-            Handle<>{&O4REG(CreateDerivedClassLongIndex)}};
       default:
         llvm_unreachable("called caseCreateClass on a non-CreateClass opcode");
     }
