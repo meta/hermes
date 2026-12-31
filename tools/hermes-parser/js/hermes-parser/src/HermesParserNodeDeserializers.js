@@ -2345,6 +2345,7 @@ function deserializeTSModifiers() {
     override: this.deserializeBoolean(),
     abstract: this.deserializeBoolean(),
     definite: this.deserializeBoolean(),
+    accessor: this.deserializeBoolean(),
   };
 }
 function deserializeTSLast() {

@@ -20,8 +20,8 @@ using namespace ESTree;
 
 /// Visitor that strips erasable TypeScript syntax from the AST.
 /// Non-erasable constructs (enums, namespaces with values, parameter
-/// properties, decorators of parameters, `export =`, and `import =` without
-/// `type`) produce errors.
+/// properties, decorators of parameters, `accessor`, `export =`, and
+/// `import =` without `type`) produce errors.
 class StripTSTransformer
     : public ESTree::RecursionDepthTracker<StripTSTransformer> {
  public:
@@ -265,6 +265,7 @@ class StripTSTransformer
       *ppNode = nullptr;
       return;
     }
+    checkNoAccessor(node, modifiers);
     node->_typeAnnotation = nullptr;
     node->_optional = false;
     node->_tsModifiers = nullptr;
@@ -272,6 +273,8 @@ class StripTSTransformer
   }
 
   void visit(ClassPrivatePropertyNode *node) {
+    checkNoAccessor(
+        node, llvh::cast_or_null<TSModifiersNode>(node->_tsModifiers));
     node->_typeAnnotation = nullptr;
     node->_optional = false;
     node->_tsModifiers = nullptr;
@@ -398,6 +401,17 @@ class StripTSTransformer
     }
     return llvh::isa<TSInterfaceDeclarationNode>(statement) ||
         llvh::isa<TSTypeAliasDeclarationNode>(statement);
+  }
+
+  /// Report an error if the property \p node has the modifier `accessor`, which
+  /// has an effect at runtime.
+  /// \param modifiers can be null.
+  void checkNoAccessor(Node *node, TSModifiersNode *modifiers) {
+    if (modifiers && modifiers->_accessor) {
+      sm_.error(
+          node->getStartLoc(),
+          "accessor properties are not supported with --transform-ts");
+    }
   }
 
   /// Report an error if there is a decorator in \p decorators. They belong to a

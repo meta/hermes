@@ -1178,6 +1178,7 @@ extern "C" {
     pub fn hermes_get_TSModifiers_override(node: NodePtr) -> bool;
     pub fn hermes_get_TSModifiers_abstract(node: NodePtr) -> bool;
     pub fn hermes_get_TSModifiers_definite(node: NodePtr) -> bool;
+    pub fn hermes_get_TSModifiers_accessor(node: NodePtr) -> bool;
     // CoverInitializer
     pub fn hermes_get_CoverInitializer_init(node: NodePtr) -> NodePtr;
     // CoverRestElement

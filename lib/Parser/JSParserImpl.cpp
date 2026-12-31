@@ -6856,6 +6856,14 @@ bool JSParserImpl::parseClassBodyImpl(
           eagerly);
       if (!optElem)
         return false;
+#if HERMES_PARSE_TS
+      if (tsModifiers &&
+          cast<ESTree::TSModifiersNode>(tsModifiers)->_accessor &&
+          !isa<ESTree::ClassPropertyNode>(*optElem) &&
+          !isa<ESTree::ClassPrivatePropertyNode>(*optElem)) {
+        error(startRange, "'accessor' is only allowed for a property");
+      }
+#endif
       if (auto *method = dyn_cast<ESTree::MethodDefinitionNode>(*optElem)) {
         if (method->_kind == constructorIdent_) {
           if (constructor) {

@@ -211,7 +211,8 @@ declare global {}
 // CHECK-NEXT:                 "readonly": false,
 // CHECK-NEXT:                 "override": false,
 // CHECK-NEXT:                 "abstract": false,
-// CHECK-NEXT:                 "definite": false
+// CHECK-NEXT:                 "definite": false,
+// CHECK-NEXT:                 "accessor": false
 // CHECK-NEXT:               }
 // CHECK-NEXT:             }
 // CHECK-NEXT:           ]

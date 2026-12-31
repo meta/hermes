@@ -170,11 +170,12 @@ class TS2FlowConverter
     node->_typeAnnotation = convertTSNode(node->_typeAnnotation);
     if (auto *mods =
             llvh::cast_or_null<ESTree::TSModifiersNode>(node->_tsModifiers)) {
-      if (mods->_readonly || mods->_accessibility || mods->_abstract) {
+      if (mods->_readonly || mods->_accessibility || mods->_abstract ||
+          mods->_accessor) {
         sm_.error(
             node->getSourceRange(),
-            "ts2flow: accessibility, readonly and abstract modifiers are not "
-            "supported yet.");
+            "ts2flow: accessibility, readonly, abstract and accessor modifiers "
+            "are not supported yet.");
       }
       node->_tsModifiers = nullptr;
     }

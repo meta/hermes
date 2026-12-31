@@ -8,6 +8,9 @@
 // RUN: (! %hermesc -parse-ts -dump-ast %s 2>&1) | %FileCheck %s --match-full-lines
 // RUN: (! printf 'class A { x: T y: U }' | %hermesc -parse-ts -dump-ast - 2>&1) | %FileCheck %s --check-prefix=SEMI
 // RUN: (! printf 'class A { x!() {} }' | %hermesc -parse-ts -dump-ast - 2>&1) | %FileCheck %s --check-prefix=DEFINITE
+// RUN: (! printf 'class A { accessor m() {} }' | %hermesc -parse-ts -dump-ast - 2>&1) | %FileCheck %s --check-prefix=ACCESSOR
+// RUN: (! printf 'class A { accessor static {} }' | %hermesc -parse-ts -dump-ast - 2>&1) | %FileCheck %s --check-prefix=ACCESSOR
+// RUN: (! printf 'class A { accessor [k: string]: T }' | %hermesc -parse-ts -dump-ast - 2>&1) | %FileCheck %s --check-prefix=ACCESSOR
 // RUN: (! printf 'class A { constructor?() {} }' | %hermesc -parse-ts -dump-ast - 2>&1) | %FileCheck %s --check-prefix=CONSTRUCTOR
 // RUN: (! printf 'class A { m() n() {} }' | %hermesc -parse-ts -dump-ast - 2>&1) | %FileCheck %s --check-prefix=BODY
 // RUN: (! printf 'class A: T {}' | %hermesc -parse-ts -dump-ast - 2>&1) | %FileCheck %s --check-prefix=NAME
@@ -29,6 +32,7 @@ class A {
 
 // SEMI: :1:16: error: ';' expected after class property
 // DEFINITE: :1:13: error: ';' expected after class property
+// ACCESSOR: :1:11: error: 'accessor' is only allowed for a property
 // CONSTRUCTOR: :1:22: error: ';' expected after class property
 // BODY: :1:15: error: '{' expected in method definition
 // NAME: :1:8: error: '{' expected in class definition

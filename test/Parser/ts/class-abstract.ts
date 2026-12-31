@@ -54,7 +54,8 @@ abstract class A {
 // CHECK-NEXT:               "readonly": false,
 // CHECK-NEXT:               "override": false,
 // CHECK-NEXT:               "abstract": true,
-// CHECK-NEXT:               "definite": false
+// CHECK-NEXT:               "definite": false,
+// CHECK-NEXT:               "accessor": false
 // CHECK-NEXT:             }
 // CHECK-NEXT:           },
 // CHECK-NEXT:           {
@@ -85,7 +86,8 @@ abstract class A {
 // CHECK-NEXT:               "readonly": true,
 // CHECK-NEXT:               "override": false,
 // CHECK-NEXT:               "abstract": true,
-// CHECK-NEXT:               "definite": false
+// CHECK-NEXT:               "definite": false,
+// CHECK-NEXT:               "accessor": false
 // CHECK-NEXT:             }
 // CHECK-NEXT:           },
 // CHECK-NEXT:           {
@@ -124,7 +126,8 @@ abstract class A {
 // CHECK-NEXT:               "readonly": false,
 // CHECK-NEXT:               "override": false,
 // CHECK-NEXT:               "abstract": true,
-// CHECK-NEXT:               "definite": false
+// CHECK-NEXT:               "definite": false,
+// CHECK-NEXT:               "accessor": false
 // CHECK-NEXT:             }
 // CHECK-NEXT:           },
 // CHECK-NEXT:           {
@@ -163,7 +166,8 @@ abstract class A {
 // CHECK-NEXT:               "readonly": false,
 // CHECK-NEXT:               "override": false,
 // CHECK-NEXT:               "abstract": true,
-// CHECK-NEXT:               "definite": false
+// CHECK-NEXT:               "definite": false,
+// CHECK-NEXT:               "accessor": false
 // CHECK-NEXT:             }
 // CHECK-NEXT:           }
 // CHECK-NEXT:         ]

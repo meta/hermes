@@ -9,5 +9,7 @@
 
 abstract class A {
   abstract x: number;
-// CHECK: :[[@LINE-1]]:3: error: ts2flow: accessibility, readonly and abstract modifiers are not supported yet.
+// CHECK: :[[@LINE-1]]:3: error: ts2flow: accessibility, readonly, abstract and accessor modifiers are not supported yet.
+  accessor y: number = 1;
+// CHECK: :[[@LINE-1]]:3: error: ts2flow: accessibility, readonly, abstract and accessor modifiers are not supported yet.
 }

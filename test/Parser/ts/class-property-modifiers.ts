@@ -51,7 +51,8 @@ class Static {
 // CHECK-NEXT:              "readonly": false,
 // CHECK-NEXT:              "override": false,
 // CHECK-NEXT:              "abstract": false,
-// CHECK-NEXT:              "definite": false
+// CHECK-NEXT:              "definite": false,
+// CHECK-NEXT:              "accessor": false
 // CHECK-NEXT:            }
 // CHECK-NEXT:          },
 // CHECK-NEXT:          {
@@ -79,7 +80,8 @@ class Static {
 // CHECK-NEXT:              "readonly": false,
 // CHECK-NEXT:              "override": false,
 // CHECK-NEXT:              "abstract": false,
-// CHECK-NEXT:              "definite": false
+// CHECK-NEXT:              "definite": false,
+// CHECK-NEXT:              "accessor": false
 // CHECK-NEXT:            }
 // CHECK-NEXT:          }
 // CHECK-NEXT:        ]
@@ -127,7 +129,8 @@ class ReadOnly {
 // CHECK-NEXT:              "readonly": false,
 // CHECK-NEXT:              "override": false,
 // CHECK-NEXT:              "abstract": false,
-// CHECK-NEXT:              "definite": false
+// CHECK-NEXT:              "definite": false,
+// CHECK-NEXT:              "accessor": false
 // CHECK-NEXT:            }
 // CHECK-NEXT:          },
 // CHECK-NEXT:          {
@@ -155,7 +158,8 @@ class ReadOnly {
 // CHECK-NEXT:              "readonly": true,
 // CHECK-NEXT:              "override": false,
 // CHECK-NEXT:              "abstract": false,
-// CHECK-NEXT:              "definite": false
+// CHECK-NEXT:              "definite": false,
+// CHECK-NEXT:              "accessor": false
 // CHECK-NEXT:            }
 // CHECK-NEXT:          },
 // CHECK-NEXT:          {
@@ -184,7 +188,8 @@ class ReadOnly {
 // CHECK-NEXT:              "readonly": true,
 // CHECK-NEXT:              "override": false,
 // CHECK-NEXT:              "abstract": false,
-// CHECK-NEXT:              "definite": false
+// CHECK-NEXT:              "definite": false,
+// CHECK-NEXT:              "accessor": false
 // CHECK-NEXT:            }
 // CHECK-NEXT:          }
 // CHECK-NEXT:        ]
@@ -234,7 +239,8 @@ class Private {
 // CHECK-NEXT:              "readonly": false,
 // CHECK-NEXT:              "override": false,
 // CHECK-NEXT:              "abstract": false,
-// CHECK-NEXT:              "definite": false
+// CHECK-NEXT:              "definite": false,
+// CHECK-NEXT:              "accessor": false
 // CHECK-NEXT:            }
 // CHECK-NEXT:          },
 // CHECK-NEXT:          {
@@ -262,7 +268,8 @@ class Private {
 // CHECK-NEXT:              "readonly": false,
 // CHECK-NEXT:              "override": false,
 // CHECK-NEXT:              "abstract": false,
-// CHECK-NEXT:              "definite": false
+// CHECK-NEXT:              "definite": false,
+// CHECK-NEXT:              "accessor": false
 // CHECK-NEXT:            }
 // CHECK-NEXT:          },
 // CHECK-NEXT:          {
@@ -291,7 +298,8 @@ class Private {
 // CHECK-NEXT:              "readonly": true,
 // CHECK-NEXT:              "override": false,
 // CHECK-NEXT:              "abstract": false,
-// CHECK-NEXT:              "definite": false
+// CHECK-NEXT:              "definite": false,
+// CHECK-NEXT:              "accessor": false
 // CHECK-NEXT:            }
 // CHECK-NEXT:          },
 // CHECK-NEXT:          {
@@ -320,7 +328,8 @@ class Private {
 // CHECK-NEXT:              "readonly": false,
 // CHECK-NEXT:              "override": false,
 // CHECK-NEXT:              "abstract": false,
-// CHECK-NEXT:              "definite": false
+// CHECK-NEXT:              "definite": false,
+// CHECK-NEXT:              "accessor": false
 // CHECK-NEXT:            }
 // CHECK-NEXT:          },
 // CHECK-NEXT:          {
@@ -349,7 +358,8 @@ class Private {
 // CHECK-NEXT:              "readonly": true,
 // CHECK-NEXT:              "override": false,
 // CHECK-NEXT:              "abstract": false,
-// CHECK-NEXT:              "definite": false
+// CHECK-NEXT:              "definite": false,
+// CHECK-NEXT:              "accessor": false
 // CHECK-NEXT:            }
 // CHECK-NEXT:          }
 // CHECK-NEXT:        ]
@@ -399,7 +409,8 @@ class Protected {
 // CHECK-NEXT:              "readonly": false,
 // CHECK-NEXT:              "override": false,
 // CHECK-NEXT:              "abstract": false,
-// CHECK-NEXT:              "definite": false
+// CHECK-NEXT:              "definite": false,
+// CHECK-NEXT:              "accessor": false
 // CHECK-NEXT:            }
 // CHECK-NEXT:          },
 // CHECK-NEXT:          {
@@ -427,7 +438,8 @@ class Protected {
 // CHECK-NEXT:              "readonly": false,
 // CHECK-NEXT:              "override": false,
 // CHECK-NEXT:              "abstract": false,
-// CHECK-NEXT:              "definite": false
+// CHECK-NEXT:              "definite": false,
+// CHECK-NEXT:              "accessor": false
 // CHECK-NEXT:            }
 // CHECK-NEXT:          },
 // CHECK-NEXT:          {
@@ -456,7 +468,8 @@ class Protected {
 // CHECK-NEXT:              "readonly": true,
 // CHECK-NEXT:              "override": false,
 // CHECK-NEXT:              "abstract": false,
-// CHECK-NEXT:              "definite": false
+// CHECK-NEXT:              "definite": false,
+// CHECK-NEXT:              "accessor": false
 // CHECK-NEXT:            }
 // CHECK-NEXT:          },
 // CHECK-NEXT:          {
@@ -485,7 +498,8 @@ class Protected {
 // CHECK-NEXT:              "readonly": false,
 // CHECK-NEXT:              "override": false,
 // CHECK-NEXT:              "abstract": false,
-// CHECK-NEXT:              "definite": false
+// CHECK-NEXT:              "definite": false,
+// CHECK-NEXT:              "accessor": false
 // CHECK-NEXT:            }
 // CHECK-NEXT:          },
 // CHECK-NEXT:          {
@@ -514,7 +528,8 @@ class Protected {
 // CHECK-NEXT:              "readonly": true,
 // CHECK-NEXT:              "override": false,
 // CHECK-NEXT:              "abstract": false,
-// CHECK-NEXT:              "definite": false
+// CHECK-NEXT:              "definite": false,
+// CHECK-NEXT:              "accessor": false
 // CHECK-NEXT:            }
 // CHECK-NEXT:          }
 // CHECK-NEXT:        ]
@@ -564,7 +579,8 @@ class Public {
 // CHECK-NEXT:              "readonly": false,
 // CHECK-NEXT:              "override": false,
 // CHECK-NEXT:              "abstract": false,
-// CHECK-NEXT:              "definite": false
+// CHECK-NEXT:              "definite": false,
+// CHECK-NEXT:              "accessor": false
 // CHECK-NEXT:            }
 // CHECK-NEXT:          },
 // CHECK-NEXT:          {
@@ -592,7 +608,8 @@ class Public {
 // CHECK-NEXT:              "readonly": false,
 // CHECK-NEXT:              "override": false,
 // CHECK-NEXT:              "abstract": false,
-// CHECK-NEXT:              "definite": false
+// CHECK-NEXT:              "definite": false,
+// CHECK-NEXT:              "accessor": false
 // CHECK-NEXT:            }
 // CHECK-NEXT:          },
 // CHECK-NEXT:          {
@@ -621,7 +638,8 @@ class Public {
 // CHECK-NEXT:              "readonly": true,
 // CHECK-NEXT:              "override": false,
 // CHECK-NEXT:              "abstract": false,
-// CHECK-NEXT:              "definite": false
+// CHECK-NEXT:              "definite": false,
+// CHECK-NEXT:              "accessor": false
 // CHECK-NEXT:            }
 // CHECK-NEXT:          },
 // CHECK-NEXT:          {
@@ -650,7 +668,8 @@ class Public {
 // CHECK-NEXT:              "readonly": false,
 // CHECK-NEXT:              "override": false,
 // CHECK-NEXT:              "abstract": false,
-// CHECK-NEXT:              "definite": false
+// CHECK-NEXT:              "definite": false,
+// CHECK-NEXT:              "accessor": false
 // CHECK-NEXT:            }
 // CHECK-NEXT:          },
 // CHECK-NEXT:          {
@@ -679,7 +698,8 @@ class Public {
 // CHECK-NEXT:              "readonly": true,
 // CHECK-NEXT:              "override": false,
 // CHECK-NEXT:              "abstract": false,
-// CHECK-NEXT:              "definite": false
+// CHECK-NEXT:              "definite": false,
+// CHECK-NEXT:              "accessor": false
 // CHECK-NEXT:            }
 // CHECK-NEXT:          }
 // CHECK-NEXT:        ]
@@ -721,7 +741,8 @@ class HashPrivate {
 // CHECK-NEXT:              "readonly": false,
 // CHECK-NEXT:              "override": false,
 // CHECK-NEXT:              "abstract": false,
-// CHECK-NEXT:              "definite": false
+// CHECK-NEXT:              "definite": false,
+// CHECK-NEXT:              "accessor": false
 // CHECK-NEXT:            }
 // CHECK-NEXT:          },
 // CHECK-NEXT:          {
@@ -743,7 +764,8 @@ class HashPrivate {
 // CHECK-NEXT:              "readonly": true,
 // CHECK-NEXT:              "override": false,
 // CHECK-NEXT:              "abstract": false,
-// CHECK-NEXT:              "definite": false
+// CHECK-NEXT:              "definite": false,
+// CHECK-NEXT:              "accessor": false
 // CHECK-NEXT:            }
 // CHECK-NEXT:          },
 // CHECK-NEXT:          {
@@ -765,7 +787,8 @@ class HashPrivate {
 // CHECK-NEXT:              "readonly": false,
 // CHECK-NEXT:              "override": false,
 // CHECK-NEXT:              "abstract": false,
-// CHECK-NEXT:              "definite": false
+// CHECK-NEXT:              "definite": false,
+// CHECK-NEXT:              "accessor": false
 // CHECK-NEXT:            }
 // CHECK-NEXT:          },
 // CHECK-NEXT:          {
@@ -787,7 +810,8 @@ class HashPrivate {
 // CHECK-NEXT:              "readonly": true,
 // CHECK-NEXT:              "override": false,
 // CHECK-NEXT:              "abstract": false,
-// CHECK-NEXT:              "definite": false
+// CHECK-NEXT:              "definite": false,
+// CHECK-NEXT:              "accessor": false
 // CHECK-NEXT:            }
 // CHECK-NEXT:          }
 // CHECK-NEXT:        ]

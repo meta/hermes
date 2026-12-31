@@ -61,6 +61,8 @@ simply erased. Using them with `--transform-ts` produces an error:
 - **Namespaces / modules** that contain values (`namespace Foo { let x = 1; }`)
 - **Parameter properties** (`constructor(public x: number)`)
 - **Decorators of parameters** (`constructor(@d x: number)`)
+- **`accessor` properties** (`class A { accessor x = 1 }`), which are a proposal
+  for JavaScript
 - **CommonJS imports and exports** (`import x = require("m")`, `export = x`) and
   import aliases (`import x = a.b`). `import type x = require("m")` is erased.
 

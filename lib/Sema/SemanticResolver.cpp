@@ -1019,9 +1019,23 @@ void SemanticResolver::visit(PrivateNameNode *node) {
   visitESTreeChildren(*this, node);
 }
 
+/// \param modifiers the TSModifiers of a property of a class, or null.
+/// \return whether the property has the modifier `accessor`.
+static bool isAccessorProperty(const Node *modifiers) {
+#if HERMES_PARSE_TS
+  auto *tsModifiers = llvh::cast_or_null<TSModifiersNode>(modifiers);
+  return tsModifiers && tsModifiers->_accessor;
+#else
+  return false;
+#endif
+}
+
 void SemanticResolver::visit(ClassPrivatePropertyNode *node) {
   if (compile_ && !node->_decorators.empty()) {
     sm_.error(node->getSourceRange(), "decorators are not supported");
+  }
+  if (compile_ && isAccessorProperty(node->_tsModifiers)) {
+    sm_.error(node->getSourceRange(), "accessor properties are not supported");
   }
 
   // Visit the init expression, since it needs to be resolved.
@@ -1071,6 +1085,9 @@ void SemanticResolver::visit(ClassPrivatePropertyNode *node) {
 void SemanticResolver::visit(ESTree::ClassPropertyNode *node) {
   if (compile_ && !node->_decorators.empty()) {
     sm_.error(node->getSourceRange(), "decorators are not supported");
+  }
+  if (compile_ && isAccessorProperty(node->_tsModifiers)) {
+    sm_.error(node->getSourceRange(), "accessor properties are not supported");
   }
 
   // If computed property, the key expression needs to be resolved. It is

@@ -617,7 +617,7 @@ ESTree::TSModifiersNode *JSParserImpl::parseTSClassMemberModifiers(
     bool &isStatic,
     bool &declare) {
   auto *modifiers = new (context_)
-      ESTree::TSModifiersNode(nullptr, false, false, false, false);
+      ESTree::TSModifiersNode(nullptr, false, false, false, false, false);
   for (;;) {
     bool isStaticToken = check(TokenKind::rw_static);
     if (!isStaticToken &&
@@ -628,6 +628,7 @@ ESTree::TSModifiersNode *JSParserImpl::parseTSClassMemberModifiers(
             readonlyIdent_,
             kw_.identOverride,
             kw_.identAbstract,
+            kw_.identAccessor,
             kw_.identDeclare))
       return modifiers;
     // The second `static` is a name.
@@ -671,6 +672,8 @@ ESTree::TSModifiersNode *JSParserImpl::parseTSClassMemberModifiers(
       modifiers->_override = true;
     else if (check(kw_.identAbstract))
       modifiers->_abstract = true;
+    else if (check(kw_.identAccessor))
+      modifiers->_accessor = true;
     else if (check(kw_.identDeclare))
       declare = true;
     else

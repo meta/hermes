@@ -1577,13 +1577,16 @@ ESTREE_NODE_3_ARGS(
     NodeList, params, false,
     NodePtr, returnType, true)
 
-ESTREE_NODE_5_ARGS(
+// `accessor` is a proposal for JavaScript. It makes a property a getter and a
+// setter for a private field.
+ESTREE_NODE_6_ARGS(
     TSModifiers, TS,
     NodeLabel, accessibility, true,
     NodeBoolean, readonly, false,
     NodeBoolean, override, false,
     NodeBoolean, abstract, false,
-    NodeBoolean, definite, false)
+    NodeBoolean, definite, false,
+    NodeBoolean, accessor, false)
 
 ESTREE_LAST(TS)
 
