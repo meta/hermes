@@ -1060,6 +1060,9 @@ class TypeInferenceImpl {
   Type inferHBCFCompareBranchInst(HBCFCompareBranchInst *inst) {
     hermes_fatal("typed instruction");
   }
+  Type inferHBCBitsCompareBranchInst(HBCBitsCompareBranchInst *inst) {
+    hermes_fatal("typed instruction");
+  }
   Type inferStringConcatInst(StringConcatInst *inst) {
     hermes_fatal("typed instruction");
   }

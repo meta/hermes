@@ -1,6 +1,6 @@
 # Raw integers in HBC and the JIT, step 1: declared `i32` and `u32`
 
-Date: 2026-12-29. Status: approved by the owner on 2026-12-30, being implemented. Line numbers
+Date: 2026-12-29. Status: approved by the owner on 2026-12-30, and implemented. Line numbers
 are at 239e7df21984, paths relative to `xplat/static_h`. This is item 5 of "What comes next" in
 `doc/superpowers/specs/2026-12-26-ir-integer-ops-design.md` ("the integer design").
 
@@ -29,7 +29,8 @@ A prototype of this design, with typed programs at `-O` (ns per iteration):
 | field | 3.0 | 8.5 | 6.4 |
 | `fib(33)`, whole run | 88 ms | 111-114 ms | 118 ms |
 
-One x86-64 container (EPYC 9D64), best of 5 to 7 runs. The programs are at the end.
+One x86-64 container (EPYC 9D64), best of 5 to 7 runs. The programs are at the end, with the
+results of the final version, also for arm64.
 
 Locals and arrays gain. Fields gain over today, but stay slower than `number`: the optimizer
 keeps this one in a register, so what is left are the conversions. Calls lose; see "Costs".
@@ -128,10 +129,11 @@ These have no opcode and are lowered to what exists:
 
 - **A new pass `LegalizeBits32`** does the lowerings of the second table if integers are raw.
   It runs after `LowerGeneratorFunction`, as in SH, because that one can turn a condition into
-  a value that is stored. `LowerBits32` stays unchanged for the other case.
+  a value that is stored. `LowerBits32` stays unchanged for the other case. It also removes
+  conversions of phis; see "Results".
 - **A comparison with a branch and other users** is split: the branches keep the raw one, and
-  all other users get one on numbers. So no raw comparison is left after `LowerCondBranch`,
-  and `ISel` never sees one.
+  all other users get one on numbers. So `ISel` never sees a raw comparison: `LowerCondBranch`
+  makes it a part of each branch, and DCE removes one that had several.
 - **`LowerCondBranch`** also fuses a `BitsCompareInst` with its branch. That needs a
   terminator `HBCBitsCompareBranchInst` with one kind for each kind of comparison. 225 of the 256 values of
   `ValueKind` are in use, so there is room.
@@ -245,6 +247,42 @@ tests, in the interpreter and in the x86-64 JIT with type asserts.
 3. The four unsigned branches are in step 1 too, because there is space. That makes 30 opcodes
    for steps 1 and 2.
 
+## Results
+
+The final version, in ns per iteration, `fib(33)` in ms. In each cell: `number`, `i32` before,
+`i32` now.
+
+| | x86-64 interpreter | x86-64 JIT | arm64 interpreter | arm64 JIT |
+|---|---|---|---|---|
+| `loop` | 4.2 / 14.3 / 3.1 | 3.0 / 8.5 / 0.6 | 2.9 / 5.1 / 1.5 | 0.5 / 4.4 / 0.2 |
+| `hash` | 15.2 / 15.0 / 5.3 | 12.1 / 12.4 / 1.0 | 8.8 / 9.1 / 2.2 | 7.7 / 7.7 / 0.4 |
+| `arraySum` | 5.8 / 15.3 / 5.3 | 3.7 / 8.0 / 3.0 | 2.5 / 7.8 / 2.4 | 0.6 / 4.5 / 0.5 |
+| `captured` | 6.7 / 20.0 / 6.4 | 3.0 / 8.5 / 1.4 | 4.2 / 9.1 / 2.8 | 3.4 / 6.8 / 1.3 |
+| `field` | 12.4 / 15.3 / 4.6 | 3.0 / 8.5 / 0.7 | 1.7 / 6.2 / 1.7 | 0.5 / 4.5 / 0.2 |
+| `keptField` | 8.0 / 17.6 / 14.1 | 3.0 / 8.5 / 6.4 | 5.0 / 9.3 / 9.4 | 3.4 / 6.7 / 6.6 |
+| `fib` | 213 / 253 / 287 | 90 / 111 / 113 | 90 / 116 / 145 | 54 / 72 / 68 |
+| `fibCasts` | 209 / 253 / 286 | 90 / 112 / 113 | 89 / 116 / 145 | 54 / 72 / 69 |
+
+EPYC 9D64 and Apple M4 Max, best of 3 runs. 32-bit heap values give the same on x86-64. Loops this
+small depend on where the compiler puts the code: some of these numbers change by a factor of two
+from one program to another, like `field` with `number`, which took 4.6 in another one.
+
+`keptField` and `fib` stay slower than `number`, because a field, an argument and a result are
+numbers. Two optimizations keep other conversions out:
+- `InstSimplify` runs once more at the end if the program declares integers, and always in SH,
+  which also infers them. Only then are the fields of a removed object phis, which can be raw.
+  This took `field` from 11.3 to 4.6 in the interpreter, and from 6.4 to 0.7 in the JIT.
+- `LegalizeBits32` makes a raw phi one of numbers if it is only needed as a number, and all but
+  one of its inputs are known as numbers. So `n < 2 ? n : ...` returns the parameter itself. This
+  took `fib` from 311 to 287 in the interpreter. A conversion is only added if the number is needed
+  in the same block, because `CodeMotion` could have moved the old one out of a loop.
+
+Untyped code has the same bytecode: 903 programs, among them Octane, were compared.
+
+22,000 random typed programs of the integer design give the output that their exact model computes,
+raw and as numbers, in the interpreter and in both JITs. The only exception passes a wrong value
+through `any` to a constant of a literal type, and gives the same result as before.
+
 ## The programs of the tables
 
 With `number` instead of `i32` for the first column:
@@ -287,12 +325,25 @@ function captured(n: i32): i32 {
   for (let i: i32 = 0; i < n; ++i) bump();
   return cap;
 }
+const kept = new P(0, 1);
+globalThis.kept = kept;
+// The same as in the next function, with an object that the optimizer cannot remove.
+function keptField(n: i32): i32 {
+  const p = kept;
+  for (let i: i32 = 0; i < n; ++i) p.x = p.x + p.y;
+  return p.x;
+}
 function field(n: i32): i32 {
   const p = new P(0, 1);
   for (let i: i32 = 0; i < n; ++i) p.x = p.x + p.y;
   return p.x;
 }
 function fib(n: i32): i32 { return n < 2 ? n : fib(n - 1) + fib(n - 2); }
+// The same with a parameter and a result that stay numbers.
+function fibCasts(m: number): number {
+  const n = (m: i32);
+  return n < 2 ? n : (fibCasts(n - 1): i32) + (fibCasts(n - 2): i32);
+}
 
 function time(name: string, n: number, f: any): void {
   let best = 1e9;
@@ -309,6 +360,8 @@ time('hash', 1e7, hash);
 time('arraySum', 1e7, arraySum);
 time('captured', 1e7, captured);
 time('field', 1e7, field);
+time('keptField', 1e7, keptField);
 time('fib', 33, fib);
+time('fibCasts', 33, fibCasts);
 })();
 ```

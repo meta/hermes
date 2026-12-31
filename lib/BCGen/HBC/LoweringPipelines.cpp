@@ -25,17 +25,37 @@
 namespace hermes {
 namespace hbc {
 
+/// \return whether the frame registers and variables of \p M can hold raw
+///   integers. This must be the same for all functions, because they share the
+///   variables.
+static bool canKeepRawIntegers(
+    Module *M,
+    const BytecodeGenerationOptions &options) {
+  const Context &context = M->getContext();
+  return options.optimizationEnabled &&
+      // The debugger reads and writes variables as JS values.
+      context.getDebugInfoSetting() != DebugInfoSetting::ALL &&
+      // A check compares with the exact result, which is a number, so each
+      // operation would need several conversions.
+      !context.getCodeGenerationSettings().checkIntegerOverflow;
+}
+
 void lowerModuleIR(Module *M, const BytecodeGenerationOptions &options) {
   if (M->isLowered())
     return;
 
   PassManager PM("HBC Lowering");
-  // The other passes expect numbers instead of raw integers, so this has to be
-  // the first one.
-  PM.addPass(createLowerBits32());
+  const bool rawIntegers = canKeepRawIntegers(M, options);
+  // If there are no raw integers after this, no other pass has to expect them.
+  if (!rawIntegers)
+    PM.addPass(createLowerBits32());
   // LowerGeneratorFunction produces ThrowTypeErrorInst, so it should run before
   // PeepholeLowering.
   PM.addLowerGeneratorFunction();
+  // LowerGeneratorFunction can store the condition of a branch in a variable,
+  // so only now it is known which comparisons need a result.
+  if (rawIntegers)
+    PM.addPass(createLegalizeBits32());
 
   // Scope lowering must run before OptParentEnvironment because it operates on
   // LIRResolveScopeInst.

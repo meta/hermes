@@ -818,10 +818,23 @@ bool Verifier::verifyBeforeVisitInstruction(const Instruction &Inst) {
   return true;
 }
 
+/// \return whether \p Inst calls the builtin for a CheckedTypeCastInst.
+static bool isCheckedTypeCastCall(const Instruction &Inst) {
+  auto *call = llvh::dyn_cast<CallBuiltinInst>(&Inst);
+  return call &&
+      call->getBuiltinIndex() == BuiltinMethod::HermesBuiltin_checkedTypeCast;
+}
+
+/// The operand of such a call that is the checked value, its first argument.
+static constexpr unsigned kCheckedTypeCastValueIdx =
+    CallBuiltinInst::ThisIdx + 1;
+
 Verifier::RawOperand Verifier::getRawOperand(
     const Instruction &Inst,
     unsigned index) const {
   if (llvh::isa<BitsBinaryInst>(Inst) || llvh::isa<BitsCompareInst>(Inst))
+    return RawOperand::Plain;
+  if (llvh::isa<HBCBitsCompareBranchInst>(Inst))
     return RawOperand::Plain;
   if (llvh::isa<BitsToNumberInst>(Inst))
     return RawOperand::PlainOrUnion;
@@ -830,6 +843,7 @@ Verifier::RawOperand Verifier::getRawOperand(
     case ValueKind::PhiInstKind:
     case ValueKind::MovInstKind:
     case ValueKind::ImplicitMovInstKind:
+    case ValueKind::LIRSpillMovInstKind:
     case ValueKind::LIRLoadConstInstKind:
     case ValueKind::LoadFrameInstKind:
     case ValueKind::StoreFrameInstKind:
@@ -840,6 +854,7 @@ Verifier::RawOperand Verifier::getRawOperand(
     case ValueKind::UnionNarrowTrustedInstKind:
     case ValueKind::TypeOfInstKind:
     case ValueKind::TypeOfIsInstKind:
+    case ValueKind::HBCCmpBrTypeOfIsInstKind:
       return RawOperand::PlainOrUnion;
 
     // So do these if the value is compared with null or undefined. That is
@@ -848,9 +863,19 @@ Verifier::RawOperand Verifier::getRawOperand(
     case ValueKind::BinaryNotEqualInstKind:
     case ValueKind::BinaryStrictlyEqualInstKind:
     case ValueKind::BinaryStrictlyNotEqualInstKind:
+    case ValueKind::CmpBrEqualInstKind:
+    case ValueKind::CmpBrNotEqualInstKind:
+    case ValueKind::CmpBrStrictlyEqualInstKind:
+    case ValueKind::CmpBrStrictlyNotEqualInstKind:
       return typeCtx_.isSubsetOf(
                  Inst.getOperand(1 - index)->getType(),
                  Type::createNullOrUndef())
+          ? RawOperand::PlainOrUnion
+          : RawOperand::None;
+
+    // What the HBC lowering makes of CheckedTypeCastInst.
+    case ValueKind::CallBuiltinInstKind:
+      return isCheckedTypeCastCall(Inst) && index == kCheckedTypeCastValueIdx
           ? RawOperand::PlainOrUnion
           : RawOperand::None;
 
@@ -874,6 +899,7 @@ bool Verifier::canReturnRaw(const Instruction &Inst) {
     case ValueKind::PhiInstKind:
     case ValueKind::MovInstKind:
     case ValueKind::ImplicitMovInstKind:
+    case ValueKind::LIRSpillMovInstKind:
     case ValueKind::LIRLoadConstInstKind:
     case ValueKind::AllocStackInstKind:
     case ValueKind::LoadFrameInstKind:
@@ -884,6 +910,8 @@ bool Verifier::canReturnRaw(const Instruction &Inst) {
     case ValueKind::NumberToBitsInstKind:
     case ValueKind::LIRBitsToUnionInstKind:
       return true;
+    case ValueKind::CallBuiltinInstKind:
+      return isCheckedTypeCastCall(Inst);
     default:
       return false;
   }
@@ -1334,6 +1362,18 @@ bool Verifier::visitCallBuiltinInst(CallBuiltinInst const &Inst) {
   assert(
       isNativeBuiltin(Inst.getBuiltinIndex()) &&
       "CallBuiltin must take a native builtin.");
+  if (isCheckedTypeCastCall(Inst)) {
+    AssertIWithMsg(
+        Inst,
+        Inst.getNumArguments() == 3,
+        "checkedTypeCast must have two arguments besides 'this'");
+    // It returns its argument.
+    return verifySameRepresentation(
+        Inst,
+        static_cast<const Instruction &>(Inst).getOperand(
+            kCheckedTypeCastValueIdx),
+        Inst.getType());
+  }
   return true;
 }
 
@@ -1937,7 +1977,7 @@ bool Verifier::visitGetConstructedObjectInst(
 }
 
 bool Verifier::visitLIRSpillMovInst(const LIRSpillMovInst &Inst) {
-  return true;
+  return verifyRawPassedOn(Inst, Inst.getSingleOperand());
 }
 bool Verifier::visitUnreachableInst(const UnreachableInst &Inst) {
   return true;
@@ -2164,6 +2204,15 @@ bool Verifier::visitBitsCompareInst(const BitsCompareInst &Inst) {
           Inst.getType().isBooleanType(),
       "BitsCompareInst wrong type");
   return true;
+}
+bool Verifier::visitHBCBitsCompareBranchInst(
+    const HBCBitsCompareBranchInst &Inst) {
+  AssertIWithMsg(
+      Inst,
+      Inst.getLeft()->getType().isBits32Type() &&
+          Inst.getRight()->getType().isBits32Type(),
+      "HBCBitsCompareBranchInst wrong type");
+  return visitCondBranchLikeInst(Inst);
 }
 bool Verifier::visitLIRBitsToUnionInst(const LIRBitsToUnionInst &Inst) {
   AssertIWithMsg(

@@ -1998,6 +1998,15 @@ void HBCISel::generateLIRLoadConstInst(
       }
       break;
     }
+    case ValueKind::LiteralBits32Kind: {
+      const uint32_t bits = cast<LiteralBits32>(literal)->getData();
+      // A raw 0 is the same value as the number 0.
+      if (bits == 0)
+        BCFGen_->emitLoadConstZero(output);
+      else
+        BCFGen_->emitLoadConstBits32(output, static_cast<int32_t>(bits));
+      break;
+    }
     case ValueKind::LiteralNumberKind: {
       auto *litNum = cast<LiteralNumber>(literal);
       // Check for +0.0.
@@ -2468,10 +2477,13 @@ void HBCISel::generateLIRDeadValueInst(LIRDeadValueInst *, BasicBlock *) {
   hermes_fatal("LIRDeadValueInst not supported.");
 }
 void HBCISel::generateFastArrayLoadInst(FastArrayLoadInst *inst, BasicBlock *) {
-  BCFGen_->emitFastArrayLoad(
-      encodeValue(inst),
-      encodeValue(inst->getArray()),
-      encodeValue(inst->getIndex()));
+  auto res = encodeValue(inst);
+  auto array = encodeValue(inst->getArray());
+  auto index = encodeValue(inst->getIndex());
+  if (inst->getIndex()->getType().isBits32Type())
+    BCFGen_->emitFastArrayLoad32(res, array, index);
+  else
+    BCFGen_->emitFastArrayLoad(res, array, index);
 }
 void HBCISel::generateFastArrayPushInst(FastArrayPushInst *inst, BasicBlock *) {
   BCFGen_->emitFastArrayPush(
@@ -2488,10 +2500,13 @@ void HBCISel::generateAllocFastArrayInst(
 void HBCISel::generateFastArrayStoreInst(
     FastArrayStoreInst *inst,
     BasicBlock *) {
-  BCFGen_->emitFastArrayStore(
-      encodeValue(inst->getArray()),
-      encodeValue(inst->getIndex()),
-      encodeValue(inst->getStoredValue()));
+  auto array = encodeValue(inst->getArray());
+  auto index = encodeValue(inst->getIndex());
+  auto value = encodeValue(inst->getStoredValue());
+  if (inst->getIndex()->getType().isBits32Type())
+    BCFGen_->emitFastArrayStore32(array, index, value);
+  else
+    BCFGen_->emitFastArrayStore(array, index, value);
 }
 void HBCISel::generateThrowTypeErrorInst(ThrowTypeErrorInst *, BasicBlock *) {
   hermes_fatal("ThrowTypeErrorInst should have been lowered.");
@@ -2511,17 +2526,117 @@ void HBCISel::generateFastArrayLengthInst(
   BCFGen_->emitFastArrayLength(
       encodeValue(inst), encodeValue(inst->getArray()));
 }
-void HBCISel::generateNumberToBitsInst(NumberToBitsInst *, BasicBlock *) {
-  hermes_fatal("NumberToBitsInst should have been lowered.");
+void HBCISel::generateNumberToBitsInst(NumberToBitsInst *Inst, BasicBlock *) {
+  if (LLVM_UNLIKELY(!Inst->getSingleOperand()->getType().isNumberType()))
+    hermes_fatal("NumberToBitsInst of a union should have been lowered.");
+  BCFGen_->emitToBits32(
+      encodeValue(Inst), encodeValue(Inst->getSingleOperand()));
 }
-void HBCISel::generateBitsToNumberInst(BitsToNumberInst *, BasicBlock *) {
-  hermes_fatal("BitsToNumberInst should have been lowered.");
+void HBCISel::generateBitsToNumberInst(BitsToNumberInst *Inst, BasicBlock *) {
+  if (LLVM_UNLIKELY(!Inst->getSingleOperand()->getType().isBits32Type()))
+    hermes_fatal("BitsToNumberInst of a union should have been lowered.");
+  auto res = encodeValue(Inst);
+  auto bits = encodeValue(Inst->getSingleOperand());
+  if (Inst->getKind() == ValueKind::SBitsToNumberInstKind)
+    BCFGen_->emitI32ToN(res, bits);
+  else
+    BCFGen_->emitU32ToN(res, bits);
 }
-void HBCISel::generateBitsBinaryInst(BitsBinaryInst *, BasicBlock *) {
-  hermes_fatal("BitsBinaryInst should have been lowered.");
+void HBCISel::generateBitsBinaryInst(BitsBinaryInst *Inst, BasicBlock *) {
+  auto res = encodeValue(Inst);
+  auto left = encodeValue(Inst->getLeft());
+  auto right = encodeValue(Inst->getRight());
+  switch (Inst->getKind()) {
+    case ValueKind::BAddInstKind:
+      BCFGen_->emitAdd32(res, left, right);
+      break;
+    case ValueKind::BSubInstKind:
+      BCFGen_->emitSub32(res, left, right);
+      break;
+    case ValueKind::BMulInstKind:
+      BCFGen_->emitMul32(res, left, right);
+      break;
+    case ValueKind::BAndInstKind:
+      BCFGen_->emitAnd32(res, left, right);
+      break;
+    case ValueKind::BOrInstKind:
+      BCFGen_->emitOr32(res, left, right);
+      break;
+    case ValueKind::BXorInstKind:
+      BCFGen_->emitXor32(res, left, right);
+      break;
+    case ValueKind::BShlInstKind:
+      BCFGen_->emitShl32(res, left, right);
+      break;
+    case ValueKind::SShrInstKind:
+      BCFGen_->emitShrI32(res, left, right);
+      break;
+    case ValueKind::UShrInstKind:
+      BCFGen_->emitShrU32(res, left, right);
+      break;
+    default:
+      hermes_fatal("BitsBinaryInst without a bytecode instruction.");
+  }
 }
 void HBCISel::generateBitsCompareInst(BitsCompareInst *, BasicBlock *) {
   hermes_fatal("BitsCompareInst should have been lowered.");
+}
+void HBCISel::generateHBCBitsCompareBranchInst(
+    HBCBitsCompareBranchInst *Inst,
+    BasicBlock *next) {
+  auto left = encodeValue(Inst->getLeft());
+  auto right = encodeValue(Inst->getRight());
+
+  BasicBlock *trueBlock = Inst->getTrueDest();
+  BasicBlock *falseBlock = Inst->getFalseDest();
+
+  bool invert = false;
+
+  // If we need to fall-through to the "true" case, invert the condition and
+  // the jump targets.
+  if (next == trueBlock) {
+    invert = true;
+    std::swap(trueBlock, falseBlock);
+  }
+
+  offset_t loc;
+  switch (Inst->getKind()) {
+    case ValueKind::HBCBitsCmpBrEqInstKind:
+      loc = invert ? BCFGen_->emitJNotEqual32Long(0, left, right)
+                   : BCFGen_->emitJEqual32Long(0, left, right);
+      break;
+    case ValueKind::HBCBitsCmpBrNeqInstKind:
+      loc = invert ? BCFGen_->emitJEqual32Long(0, left, right)
+                   : BCFGen_->emitJNotEqual32Long(0, left, right);
+      break;
+    case ValueKind::HBCBitsCmpBrSLessInstKind:
+      loc = invert ? BCFGen_->emitJNotLessI32Long(0, left, right)
+                   : BCFGen_->emitJLessI32Long(0, left, right);
+      break;
+    // left <= right is !(right < left).
+    case ValueKind::HBCBitsCmpBrSLessEqInstKind:
+      loc = invert ? BCFGen_->emitJLessI32Long(0, right, left)
+                   : BCFGen_->emitJNotLessI32Long(0, right, left);
+      break;
+    case ValueKind::HBCBitsCmpBrULessInstKind:
+      loc = invert ? BCFGen_->emitJNotLessU32Long(0, left, right)
+                   : BCFGen_->emitJLessU32Long(0, left, right);
+      break;
+    case ValueKind::HBCBitsCmpBrULessEqInstKind:
+      loc = invert ? BCFGen_->emitJLessU32Long(0, right, left)
+                   : BCFGen_->emitJNotLessU32Long(0, right, left);
+      break;
+    default:
+      hermes_fatal("invalid kind for HBCBitsCompareBranchInst");
+  }
+
+  registerLongJump(loc, trueBlock);
+
+  if (next == falseBlock)
+    return;
+
+  loc = BCFGen_->emitJmpLong(0);
+  registerLongJump(loc, falseBlock);
 }
 void HBCISel::generateLIRBitsToUnionInst(LIRBitsToUnionInst *, BasicBlock *) {
   hermes_fatal("LIRBitsToUnionInst is not used in HBC.");

@@ -110,8 +110,18 @@ Plain only: the index of FastArrayLoad and FastArrayStore.
 
 The remaining ones are described below, from NumberToBits on.
 
-HBC has no instructions for raw integers. The first pass of its lowering
-replaces each of them by the `int32` with the same bits.
+In optimized HBC, a frame register holds a raw integer extended with zeros to 64
+bits, so it looks like a small number to everything that only reads the tag. A
+pass of the lowering, LegalizeBits32, replaces the few operations that have no
+bytecode instruction, and makes a raw phi one of numbers where that saves a
+conversion. The lowering makes other instructions of some of those
+above, and these accept raw integers too: LIRSpillMov, HBCCmpBrTypeOfIs, the
+branches on an equality with `null` or `undefined`, and the call of the builtin
+`checkedTypeCast`.
+
+Without optimization, with full debug info, and if overflow is checked, the
+first pass of the lowering, LowerBits32, replaces each raw integer in the module
+by the `int32` with the same bits.
 
 ### Example:
 
@@ -377,6 +387,16 @@ Description | Performs a binary comparison of the two numbers and a conditional 
 Example |  %0 = HBCFCompareBranch %x, %y, %BB1, %BB2
 Arguments | %x and %y are the operands of the binary operation, %BB1 is the 'True' block, %BB2 is the 'False' block.
 Semantics | Performs a numeric comparison on the two doubles. If the condition is evaluated as 'True' the program jumps to the 'True' block. Otherwise the program jumps to the 'False' block.
+Effects | Does not read or write to memory.
+
+### HBCBitsCompareBranchInst
+
+HBCBitsCompareBranchInst | _
+--- | --- |
+Description | Performs a comparison of two raw integers and a conditional branch depending on the result.
+Example |  %0 = HBCBitsCmpBrSLess %x (:bits32), %y (:bits32), %BB1, %BB2
+Arguments | %x and %y are the raw integers, %BB1 is the 'True' block, %BB2 is the 'False' block.
+Semantics | Compares like the instruction of the class BitsCompare with the same name. If the condition is evaluated as 'True' the program jumps to the 'True' block. Otherwise the program jumps to the 'False' block.
 Effects | Does not read or write to memory.
 
 ### HBCCmpBrTypeOfIsInst

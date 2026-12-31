@@ -753,6 +753,49 @@ TEST(IRVerifierTest, RawIntegerOperandsPlainOrUnion) {
                V, RM.value(Type::createNullOrUndef()), kind);
          }
        }},
+      {"LIRSpillMovInst",
+       [](RawIntegersModule &RM, Value *V) {
+         RM.builder.createLIRSpillMovInst(llvh::cast<Instruction>(V));
+       }},
+      {"HBCCmpBrTypeOfIsInst",
+       [](RawIntegersModule &RM, Value *V) {
+         auto *trueDest = RM.returnBlock();
+         RM.builder.createHBCCmpBrTypeOfIsInst(
+             V,
+             RM.builder.getLiteralTypeOfIsTypes(
+                 TypeOfIsTypes{}.withNumber(true)),
+             trueDest,
+             RM.returnBlock());
+       }},
+      {"branches on comparisons with null and undefined",
+       [](RawIntegersModule &RM, Value *V) {
+         for (ValueKind kind :
+              {ValueKind::CmpBrEqualInstKind,
+               ValueKind::CmpBrNotEqualInstKind,
+               ValueKind::CmpBrStrictlyEqualInstKind,
+               ValueKind::CmpBrStrictlyNotEqualInstKind}) {
+           for (bool isLeft : {true, false}) {
+             Value *other = RM.builder.getLiteralNull();
+             auto *trueDest = RM.returnBlock();
+             auto *falseDest = RM.builder.createBasicBlock(RM.F);
+             RM.builder.createHBCCompareBranchInst(
+                 isLeft ? V : other,
+                 isLeft ? other : V,
+                 kind,
+                 trueDest,
+                 falseDest);
+             RM.builder.setInsertionBlock(falseDest);
+           }
+         }
+       }},
+      {"value and result of the builtin checkedTypeCast",
+       [](RawIntegersModule &RM, Value *V) {
+         RM.builder
+             .createCallBuiltinInst(
+                 BuiltinMethod::HermesBuiltin_checkedTypeCast,
+                 {V, RM.builder.getLiteralNumber(1)})
+             ->setType(V->getType());
+       }},
   };
   for (const RawIntegersUser &user : users) {
     for (RawIntegersType t :
@@ -798,6 +841,26 @@ TEST(IRVerifierTest, RawIntegerOperandsPlain) {
          RM.builder.createBitsCompareInst(
              ValueKind::BEqInstKind, RM.builder.getLiteralBits32(1), V);
        }},
+      {"left operand of HBCBitsCompareBranchInst",
+       [](RawIntegersModule &RM, Value *V) {
+         auto *trueDest = RM.returnBlock();
+         RM.builder.createHBCBitsCompareBranchInst(
+             ValueKind::HBCBitsCmpBrEqInstKind,
+             V,
+             RM.builder.getLiteralBits32(1),
+             trueDest,
+             RM.returnBlock());
+       }},
+      {"right operand of HBCBitsCompareBranchInst",
+       [](RawIntegersModule &RM, Value *V) {
+         auto *trueDest = RM.returnBlock();
+         RM.builder.createHBCBitsCompareBranchInst(
+             ValueKind::HBCBitsCmpBrULessInstKind,
+             RM.builder.getLiteralBits32(1),
+             V,
+             trueDest,
+             RM.returnBlock());
+       }},
       {"LIRBitsToUnionInst",
        [](RawIntegersModule &RM, Value *V) {
          RM.builder.createLIRBitsToUnionInst(
@@ -821,7 +884,7 @@ TEST(IRVerifierTest, RawIntegerOperandsPlain) {
         << user.name << " with a union";
   }
   // The operations, which come first, take nothing else either.
-  for (unsigned i = 0; i < 6; ++i) {
+  for (unsigned i = 0; i < 8; ++i) {
     EXPECT_FALSE(acceptsOperand(users[i], &RM::bits32, &RM::int32))
         << users[i].name << " with a number";
     EXPECT_FALSE(acceptsOperand(users[i], &RM::bits32, &RM::null))
@@ -1099,6 +1162,41 @@ TEST(IRVerifierTest, RawIntegerOperandsRejected) {
               ValueKind::BinaryNotEqualInstKind);
         }},
        any},
+      {{"branch on an equality with a string",
+        [](RawIntegersModule &RM, Value *V) {
+          auto *trueDest = RM.returnBlock();
+          RM.builder.createHBCCompareBranchInst(
+              V,
+              RM.builder.getLiteralString("s"),
+              ValueKind::CmpBrStrictlyEqualInstKind,
+              trueDest,
+              RM.returnBlock());
+        }},
+       any},
+      {{"branch on a comparison with null",
+        [](RawIntegersModule &RM, Value *V) {
+          auto *trueDest = RM.returnBlock();
+          RM.builder.createHBCCompareBranchInst(
+              V,
+              RM.builder.getLiteralNull(),
+              ValueKind::CmpBrLessThanInstKind,
+              trueDest,
+              RM.returnBlock());
+        }},
+       any},
+      {{"argument of another builtin than checkedTypeCast",
+        [](RawIntegersModule &RM, Value *V) {
+          RM.builder.createCallBuiltinInst(
+              BuiltinMethod::HermesBuiltin_throwTypeError, {V});
+        }},
+       any},
+      {{"second argument of the builtin checkedTypeCast",
+        [](RawIntegersModule &RM, Value *V) {
+          RM.builder.createCallBuiltinInst(
+              BuiltinMethod::HermesBuiltin_checkedTypeCast,
+              {RM.builder.getLiteralNull(), V});
+        }},
+       any},
       {{"FUnaryMathInst",
         [](RawIntegersModule &RM, Value *V) {
           RM.builder.createFUnaryMathInst(ValueKind::FNegateKind, V);
@@ -1213,6 +1311,33 @@ TEST(IRVerifierTest, RawIntegerResults) {
   }
 }
 
+/// The builtin checkedTypeCast returns its argument, so it does not change a
+/// number to a raw integer or the reverse.
+TEST(IRVerifierTest, RawIntegersInCastCalls) {
+  using RM = RawIntegersModule;
+  auto isValidCall = [](RawIntegersType from, RawIntegersType to) {
+    RawIntegersModule RM;
+    RM.builder
+        .createCallBuiltinInst(
+            BuiltinMethod::HermesBuiltin_checkedTypeCast,
+            {RM.value(RM.*from), RM.builder.getLiteralNumber(1)})
+        ->setType(RM.*to);
+    return RM.isValid();
+  };
+  EXPECT_TRUE(isValidCall(&RM::bitsOrString, &RM::bits32));
+  EXPECT_TRUE(isValidCall(&RM::bitsOrString, &RM::string));
+  EXPECT_TRUE(isValidCall(&RM::string, &RM::bits32));
+  EXPECT_TRUE(isValidCall(&RM::any, &RM::number));
+  EXPECT_FALSE(isValidCall(&RM::number, &RM::bits32));
+  EXPECT_FALSE(isValidCall(&RM::any, &RM::bitsOrString));
+  EXPECT_FALSE(isValidCall(&RM::bitsOrString, &RM::number));
+
+  RawIntegersModule module;
+  module.builder.createCallBuiltinInst(
+      BuiltinMethod::HermesBuiltin_checkedTypeCast, {});
+  EXPECT_FALSE(module.isValid());
+}
+
 /// Untyped code can call every function, so its parameters and its result are
 /// JavaScript values.
 TEST(IRVerifierTest, RawIntegerParametersAndResults) {
@@ -1279,6 +1404,9 @@ TEST(IRVerifierTest, RawIntegersPassedOn) {
       },
       [](RawIntegersModule &RM, Value *V) -> Instruction * {
         return RM.builder.createImplicitMovInst(V);
+      },
+      [](RawIntegersModule &RM, Value *V) -> Instruction * {
+        return RM.builder.createLIRSpillMovInst(llvh::cast<Instruction>(V));
       },
   };
   struct Case {

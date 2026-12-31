@@ -17,12 +17,15 @@
 #include "hermes/BCGen/HBC/HBC.h"
 #include "hermes/BCGen/HBC/Passes/LowerBits32.h"
 #include "hermes/IR/IREval.h"
+#include "hermes/Optimizer/PassManager/Pass.h"
 #include "hermes/Optimizer/PassManager/Pipeline.h"
 
 #include "llvh/Support/Format.h"
 
+#include <algorithm>
 #include <cstring>
 #include <functional>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
@@ -32,8 +35,20 @@ using namespace hermes::vm;
 
 namespace {
 
-/// The optimization levels of the compiler.
-enum class Level { O0, Og, O, O4 };
+/// How to compile a module. The last three keep raw integers in bytecode.
+enum class Level {
+  /// The optimization levels O0 and Og.
+  O0,
+  Og,
+  /// The level O if overflow is checked.
+  OChecked,
+  /// The lowering of the level O without the optimizer before it, so that it
+  /// sees all instructions, and generators.
+  OLoweringOnly,
+  /// The levels O and O4.
+  O,
+  O4
+};
 
 /// A module with functions that JavaScript code can call.
 class CallableModule : public RawIntegersModule {
@@ -48,6 +63,9 @@ class CallableModule : public RawIntegersModule {
   VariableScope *const globalVarScope = builder.createVariableScope(nullptr);
   CreateScopeInst *const globalScope =
       builder.createCreateScopeInst(globalVarScope, builder.getEmptySentinel());
+
+  explicit CallableModule(CodeGenerationSettings settings = verifyingSettings())
+      : RawIntegersModule(OptimizationSettings{}, std::move(settings)) {}
 
   /// Some types.
   const Type undefined = Type::createUndefined();
@@ -187,6 +205,8 @@ class CallableModule : public RawIntegersModule {
       os << "p" << param->getParam()->getIndexInParamList() - 1;
     } else if (auto *number = llvh::dyn_cast<LiteralNumber>(value)) {
       os << llvh::format("%.17g", number->getValue());
+    } else if (auto *literal = llvh::dyn_cast<LiteralBits32>(value)) {
+      os << static_cast<int32_t>(literal->getData()) << ":bits32";
     } else if (auto *type = llvh::dyn_cast<LiteralIRType>(value)) {
       os << tc.fmt(type->getData());
     } else if (auto *inst = llvh::dyn_cast<Instruction>(value)) {
@@ -211,6 +231,19 @@ class CallableModule : public RawIntegersModule {
   void lower() {
     run([](PassManager &PM) { PM.addPass(hbc::createLowerBits32()); });
     EXPECT_FALSE(M.hasRawIntegers());
+    verify();
+  }
+
+  /// Run the pass for bytecode with raw integers alone.
+  void legalize() {
+    run([](PassManager &PM) { PM.addPass(hbc::createLegalizeBits32()); });
+    EXPECT_TRUE(M.hasRawIntegers());
+    verify();
+  }
+
+ private:
+  /// Check that the module is valid in every mode of the verifier.
+  void verify() {
     for (auto mode :
          {VerificationMode::IR_VALID,
           VerificationMode::IR_OPTIMIZED,
@@ -219,7 +252,6 @@ class CallableModule : public RawIntegersModule {
     }
   }
 
- private:
   /// \return a location for whether next() or return() was called.
   AllocStackInst *isReturnSlot() {
     return builder.createAllocStackInst("isReturn", Type::createBoolean());
@@ -246,6 +278,9 @@ using Build = llvh::function_ref<void(CallableModule &)>;
 /// Compiles and runs modules with raw integers.
 class LowerBits32Test : public LargeHeapRuntimeTestFixture {
  protected:
+  /// The largest frame size of a function in the module that was loaded last.
+  uint32_t maxFrameSize_ = 0;
+
   LowerBits32Test() {
     runSource(R"(
 /// Describe the result of `f`.
@@ -295,11 +330,13 @@ var numbers = [
   void load(CallableModule &CM, Level level) {
     switch (level) {
       case Level::O0:
+      case Level::OLoweringOnly:
         runNoOptimizationPasses(CM.M);
         break;
       case Level::Og:
         runDebugOptimizationPasses(CM.M);
         break;
+      case Level::OChecked:
       case Level::O:
         runFullOptimizationPasses(CM.M);
         break;
@@ -313,6 +350,12 @@ var numbers = [
     auto BM =
         hbc::generateBytecodeModule(&CM.M, CM.M.getTopLevelFunction(), options);
     ASSERT_TRUE(BM);
+    EXPECT_EQ(CM.M.hasRawIntegers(), level >= Level::OLoweringOnly);
+    maxFrameSize_ = 0;
+    for (uint32_t i = 0; i < BM->getNumFunctions(); ++i) {
+      maxFrameSize_ = std::max<uint32_t>(
+          maxFrameSize_, BM->getFunction(i).getHeader().getFrameSize());
+    }
     std::string bytecode;
     llvh::raw_string_ostream os(bytecode);
     hbc::serializeBytecodeModule(*BM, SHA1{}, os, options);
@@ -334,9 +377,17 @@ var numbers = [
   void expectResults(
       Build build,
       llvh::ArrayRef<std::pair<std::string, std::string>> expected) {
-    for (Level level : {Level::O0, Level::Og, Level::O, Level::O4}) {
+    for (Level level :
+         {Level::O0,
+          Level::Og,
+          Level::OChecked,
+          Level::OLoweringOnly,
+          Level::O,
+          Level::O4}) {
       SCOPED_TRACE("level " + std::to_string(static_cast<int>(level)));
-      CallableModule CM;
+      auto settings = CallableModule::verifyingSettings();
+      settings.checkIntegerOverflow = level == Level::OChecked;
+      CallableModule CM{std::move(settings)};
       build(CM);
       CM.finishModule();
       load(CM, level);
@@ -472,6 +523,39 @@ class LowerBits32OperationsTest : public LowerBits32Test {
         expected);
   }
 };
+
+/// Bytecode keeps raw integers, except if something needs them as JavaScript
+/// values.
+TEST_F(LowerBits32Test, WhenRaw) {
+  auto isRaw =
+      [](bool optimize, bool checkOverflow, DebugInfoSetting debugInfo) {
+        // Optimized code cannot have full debug information: the verifier wants
+        // every scope then, and the optimizer removes some.
+        const bool verify = !optimize || debugInfo != DebugInfoSetting::ALL;
+        CodeGenerationSettings settings;
+        settings.verifyIRBetweenPasses = verify;
+        settings.checkIntegerOverflow = checkOverflow;
+        CallableModule CM{std::move(settings)};
+        CM.start("test");
+        CM.ret(CM.fromSigned(
+            CM.binary(ValueKind::BAddInstKind, CM.raw(CM.number), CM.bits(1))));
+        CM.finishModule();
+        CM.M.getContext().setDebugInfoSetting(debugInfo);
+        auto options = BytecodeGenerationOptions::defaults();
+        options.optimizationEnabled = optimize;
+        options.verifyIR = verify;
+        EXPECT_TRUE(
+            hbc::generateBytecodeModule(
+                &CM.M, CM.M.getTopLevelFunction(), options));
+        return CM.M.hasRawIntegers();
+      };
+  EXPECT_TRUE(isRaw(true, false, DebugInfoSetting::THROWING));
+  EXPECT_TRUE(isRaw(true, false, DebugInfoSetting::SOURCE_MAP));
+  // The debugger reads and writes variables.
+  EXPECT_FALSE(isRaw(true, false, DebugInfoSetting::ALL));
+  EXPECT_FALSE(isRaw(true, true, DebugInfoSetting::THROWING));
+  EXPECT_FALSE(isRaw(false, false, DebugInfoSetting::THROWING));
+}
 
 /// Every operation gives the result that InstSimplify computes for literals,
 /// read as a signed and as an unsigned integer.
@@ -734,8 +818,22 @@ TEST_F(LowerBits32Test, NarrowerTypes) {
             CM.ret(builder.createLoadStackInst(slot));
           }
         }
+        // The remainder is computed as a number, which has a wider type.
+        CM.start("remainder");
+        auto *slot = builder.createAllocStackInst("s", CM.uint31);
+        builder.createStoreStackInst(
+            CM.convert(
+                ValueKind::UBitsToNumberInstKind,
+                CM.binary(
+                    ValueKind::UModInstKind,
+                    CM.raw(CM.number),
+                    CM.bits(0xffffffff)),
+                CM.uint31),
+            slot);
+        CM.ret(builder.createLoadStackInst(slot));
       },
       {
+          {"[0, 2147483647].map(remainder)", "0,2147483647"},
           {"[0, 2147483647].map(signed)", "0,2147483647"},
           {"[0, 2147483647].map(unsigned)", "0,2147483647"},
           {"[0, 2147483647, 'a'].map(signedOrString)", "0,2147483647,a"},
@@ -985,6 +1083,146 @@ TEST_F(LowerBits32Test, Generators) {
       });
 }
 
+/// The result of a comparison can be a value, the condition of branches, or
+/// both. In a generator, a condition can become a value: it lives in a variable
+/// if there is a yield before the branch.
+TEST_F(LowerBits32OperationsTest, CompareInBranchesAndValues) {
+  /// End the current block with a branch, and start the block at the end of the
+  /// function. Bytecode has the block for false directly after the branch.
+  /// \return \p ifTrue or \p ifFalse, depending on \p condition.
+  auto branch =
+      [](CallableModule &CM, Value *condition, Value *ifTrue, Value *ifFalse) {
+        BasicBlock *trueDest = CM.block();
+        BasicBlock *falseDest = CM.block();
+        CM.builder.createCondBranchInst(condition, trueDest, falseDest);
+        CM.builder.setInsertionBlock(trueDest);
+        CM.ret(ifTrue);
+        CM.builder.setInsertionBlock(falseDest);
+        return ifFalse;
+      };
+  /// The same, but the block for true comes first, and the one for false after
+  /// it. So the jump is taken if the condition is false.
+  auto invertedBranch = [](CallableModule &CM,
+                           Value *condition,
+                           Value *ifTrue,
+                           Value *ifFalse) -> Value * {
+    BasicBlock *entry = CM.builder.getInsertionBlock();
+    BasicBlock *trueDest = CM.block();
+    BasicBlock *exit = CM.block();
+    CM.builder.createCondBranchInst(condition, trueDest, exit);
+    CM.builder.setInsertionBlock(trueDest);
+    CM.use(ifTrue);
+    CM.builder.createBranchInst(exit);
+    CM.builder.setInsertionBlock(exit);
+    return CM.builder.createPhiInst({ifTrue, ifFalse}, {trueDest, entry});
+  };
+  std::vector<TestOperation> operations;
+  std::vector<std::pair<std::string, std::string>> generators;
+  for (ValueKind kind : compareKinds()) {
+    auto result = [kind](uint32_t left, uint32_t right) {
+      return evalBitsCompare(kind, left, right);
+    };
+    for (bool inverted : {false, true}) {
+      operations.push_back(
+          {nameOf(kind) + (inverted ? "InvertedBranch" : "Branch"),
+           false,
+           [=](CallableModule &CM, Value *left, Value *right) {
+             Value *condition = CM.compare(kind, left, right);
+             Value *one = CM.builder.getLiteralNumber(1);
+             Value *two = CM.builder.getLiteralNumber(2);
+             return inverted ? invertedBranch(CM, condition, one, two)
+                             : branch(CM, condition, one, two);
+           },
+           [=](uint32_t left, uint32_t right) {
+             return result(left, right) ? "1" : "2";
+           }});
+    }
+    operations.push_back(
+        {nameOf(kind) + "TwoBranches",
+         false,
+         [=](CallableModule &CM, Value *left, Value *right) {
+           Value *condition = CM.compare(kind, left, right);
+           Value *one = CM.builder.getLiteralNumber(1);
+           Value *two = CM.builder.getLiteralNumber(2);
+           // If only the second branch is wrong, the result is 3.
+           Value *first = invertedBranch(
+               CM, condition, one, CM.builder.getLiteralNumber(3));
+           return branch(CM, condition, first, two);
+         },
+         [=](uint32_t left, uint32_t right) {
+           return result(left, right) ? "1" : "2";
+         }});
+    operations.push_back(
+        {nameOf(kind) + "BranchAndValue",
+         false,
+         [=](CallableModule &CM, Value *left, Value *right) {
+           Value *condition = CM.compare(kind, left, right);
+           return branch(
+               CM, condition, condition, CM.builder.getLiteralNumber(2));
+         },
+         [=](uint32_t left, uint32_t right) {
+           return result(left, right) ? "true" : "2";
+         }});
+    std::string expected;
+    for (uint32_t value : kIntegers)
+      expected += std::string(",") + (result(value, 5) ? "1" : "2");
+    generators.emplace_back(
+        "integers.map(x => { var g = generator" + nameOf(kind) +
+            "(x); g.next(); return g.next().value; })",
+        expected.substr(1));
+  }
+  check(operations);
+
+  expectResults(
+      [&](CallableModule &CM) {
+        for (ValueKind kind : compareKinds()) {
+          CM.startGenerator("generator" + nameOf(kind));
+          Value *condition = CM.compare(kind, CM.raw(CM.number), CM.bits(5));
+          CM.yield(CM.builder.getLiteralNull());
+          CM.endGenerator(branch(
+              CM,
+              condition,
+              CM.builder.getLiteralNumber(1),
+              CM.builder.getLiteralNumber(2)));
+        }
+      },
+      generators);
+}
+
+/// More raw integers are live than an instruction can name registers.
+TEST_F(LowerBits32Test, ManyRegisters) {
+  expectResults(
+      [](CallableModule &CM) {
+        CM.start("sums");
+        Value *raw = CM.raw(CM.number);
+        std::vector<Value *> values;
+        for (uint32_t i = 0; i < 300; ++i)
+          values.push_back(CM.binary(ValueKind::BMulInstKind, raw, CM.bits(i)));
+        // The first sum needs the first values first, and the second one needs
+        // them last, so all are live in between.
+        auto add = [&CM](Value *sum, Value *value) {
+          return CM.binary(
+              ValueKind::BAddInstKind,
+              CM.binary(ValueKind::BMulInstKind, sum, CM.bits(3)),
+              value);
+        };
+        Value *sum = CM.bits(0);
+        for (Value *value : values)
+          sum = add(sum, value);
+        for (Value *value : llvh::reverse(values))
+          sum = add(sum, value);
+        CM.ret(CM.fromUnsigned(sum));
+      },
+      {{"[1, -1, 0x12345678].map(x => { var sum = 0; "
+        "for (var i = 0; i < 300; ++i) "
+        "sum = Math.imul(sum, 3) + Math.imul(x, i) | 0; "
+        "for (var i = 300; i-- > 0;) "
+        "sum = Math.imul(sum, 3) + Math.imul(x, i) | 0; "
+        "return sum >>> 0 === sums(x); })",
+        "true,true,true"}});
+  EXPECT_GT(maxFrameSize_, 300u);
+}
+
 /// LowerGeneratorFunction needs the block that starts a try before the blocks
 /// in the try, also if the conversion of a union splits the first one.
 TEST_F(LowerBits32Test, GeneratorWithTry) {
@@ -1221,6 +1459,575 @@ TEST_F(LowerBits32Test, Instructions) {
 #undef EXPECT_COMPARE
 #undef EXPECT_BINARY
 #undef EXPECT_INSTRUCTIONS
+}
+
+/// Bytecode has instructions for most operations on raw integers. The others
+/// become operations on numbers.
+TEST_F(LowerBits32Test, Legalize) {
+  /// Check the instructions for the result of \p build, which gets two raw
+  /// integers from `p0` and `p1`.
+  auto check =
+      [](const std::string &expected,
+         llvh::function_ref<Value *(CallableModule & CM, Value * a, Value * b)>
+             build) {
+        CallableModule CM;
+        CM.start("test");
+        Value *a = CM.raw(CM.number);
+        Value *b = CM.raw(CM.number);
+        auto *user = CM.builder.createReturnInst(build(CM, a, b));
+        CM.finishModule();
+        CM.legalize();
+        EXPECT_EQ(CM.expr(user->getValue()), expected);
+      };
+  const std::string a = "NumberToBits(p0):bits32";
+  const std::string b = "NumberToBits(p1):bits32";
+  const std::string signedA = "SBitsToNumber(" + a + "):int32";
+  const std::string signedB = "SBitsToNumber(" + b + "):int32";
+  const std::string unsignedA = "UBitsToNumber(" + a + "):uint32";
+  const std::string unsignedB = "UBitsToNumber(" + b + "):uint32";
+
+  check(signedA, [](CallableModule &CM, Value *a, Value *) {
+    return CM.fromSigned(a);
+  });
+  for (ValueKind kind : binaryKinds()) {
+    if (kind == ValueKind::UModInstKind)
+      continue;
+    const std::string name = nameOf(kind);
+    check(
+        "UBitsToNumber(" + name.substr(0, name.size() - strlen("Inst")) + "(" +
+            a + ", -1:bits32):bits32):uint32",
+        [kind](CallableModule &CM, Value *a, Value *) {
+          return CM.fromUnsigned(CM.binary(kind, a, CM.bits(-1)));
+        });
+  }
+  // The remainder is a number first. If it is used as one, that is all.
+  const std::string mod = "FModulo(" + unsignedA + ", 4294967295):uint32";
+  check(mod, [](CallableModule &CM, Value *a, Value *) {
+    return CM.fromUnsigned(CM.binary(ValueKind::UModInstKind, a, CM.bits(-1)));
+  });
+  check(
+      "SBitsToNumber(NumberToBits(" + mod + "):bits32):int32",
+      [](CallableModule &CM, Value *a, Value *) {
+        return CM.fromSigned(
+            CM.binary(ValueKind::UModInstKind, a, CM.bits(-1)));
+      });
+
+  // A comparison whose result is a value.
+  const std::pair<ValueKind, std::string> comparisons[] = {
+      {ValueKind::BEqInstKind, "FEqual(" + signedA + ", " + signedB},
+      {ValueKind::BNeqInstKind, "FNotEqual(" + signedA + ", " + signedB},
+      {ValueKind::SLessInstKind, "FLessThan(" + signedA + ", " + signedB},
+      {ValueKind::SLessEqInstKind,
+       "FLessThanOrEqual(" + signedA + ", " + signedB},
+      {ValueKind::ULessInstKind, "FLessThan(" + unsignedA + ", " + unsignedB},
+      {ValueKind::ULessEqInstKind,
+       "FLessThanOrEqual(" + unsignedA + ", " + unsignedB}};
+  ASSERT_EQ(llvh::array_lengthof(comparisons), compareKinds().size());
+  for (auto &entry : comparisons) {
+    check(
+        entry.second + "):boolean",
+        [&entry](CallableModule &CM, Value *a, Value *b) {
+          return CM.compare(entry.first, a, b);
+        });
+  }
+
+  // The conversion of a union only converts the numbers in it.
+  const std::string rawUnion =
+      "Phi(NumberToBits(UnionNarrowTrusted(p2):number):bits32, "
+      "UnionNarrowTrusted(p2):string):string|bits32";
+  check(
+      "Phi(UBitsToNumber(UnionNarrowTrusted(" + rawUnion +
+          "):bits32):uint32, UnionNarrowTrusted(" + rawUnion +
+          "):string):string|uint32",
+      [](CallableModule &CM, Value *, Value *) {
+        return CM.fromUnsigned(CM.raw(CM.either(CM.number, CM.string)));
+      });
+
+  // There can be nothing to convert, in code that is never reached.
+  check("p2", [](CallableModule &CM, Value *, Value *) {
+    return CM.convert(
+        ValueKind::SBitsToNumberInstKind, CM.param(CM.string), CM.string);
+  });
+  check("p2", [](CallableModule &CM, Value *, Value *) {
+    return CM.convert(
+        ValueKind::NumberToBitsInstKind, CM.param(CM.string), CM.string);
+  });
+}
+
+/// A function with `p2 ? x : y`, where `x` and `y` are raw integers. Only `x`
+/// has a block of its own.
+class Selection : public CallableModule {
+ public:
+  /// A raw integer that is known as the number `p0`, and one that is not.
+  Value *known;
+  Value *unknown;
+  BasicBlock *entry;
+  BasicBlock *ifTrue;
+  /// The block of the phi, where instructions are inserted now.
+  BasicBlock *exit;
+  /// Whether the pass says that it changed something.
+  bool changed = false;
+
+  Selection() {
+    start("test");
+    known = toBits(param(int32));
+    unknown = binary(ValueKind::BMulInstKind, known, raw(number));
+    entry = builder.getInsertionBlock();
+    ifTrue = block();
+    exit = block();
+    builder.createCondBranchInst(param(Type::createBoolean()), ifTrue, exit);
+    builder.setInsertionBlock(ifTrue);
+    use(builder.getLiteralNull());
+    builder.createBranchInst(exit);
+    builder.setInsertionBlock(exit);
+  }
+
+  /// \return the phi of \p x and \p y.
+  PhiInst *phi(Value *x, Value *y) {
+    return builder.createPhiInst({x, y}, {ifTrue, entry});
+  }
+
+  /// End the function with the result \p value, and run the pass.
+  /// \return the new result, as expr() prints it.
+  std::string legalized(Value *value) {
+    auto *user = builder.createReturnInst(value);
+    Function *test = F;
+    finishModule();
+    std::unique_ptr<Pass> pass{hbc::createLegalizeBits32()};
+    changed = llvh::cast<FunctionPass>(pass.get())->runOnFunction(test);
+    // It has nothing left to do, and the module is valid.
+    EXPECT_FALSE(llvh::cast<FunctionPass>(pass.get())->runOnFunction(test));
+    legalize();
+    return expr(user->getValue());
+  }
+};
+
+/// A phi of raw integers that is only needed as a number is a phi of numbers,
+/// if that removes a conversion and adds at most one.
+TEST_F(LowerBits32Test, LegalizePhis) {
+  const std::string converted =
+      "SBitsToNumber(BMul(NumberToBits(p0):bits32, "
+      "NumberToBits(p1):bits32):bits32):int32";
+  {
+    Selection S;
+    EXPECT_EQ(
+        S.legalized(S.fromSigned(S.phi(S.unknown, S.known))),
+        "Phi(" + converted + ", p0):int32");
+    EXPECT_TRUE(S.changed);
+  }
+  {
+    Selection S;
+    EXPECT_EQ(
+        S.legalized(S.fromSigned(S.phi(S.unknown, S.bits(-1)))),
+        "Phi(" + converted + ", -1):int32");
+  }
+  {
+    Selection S;
+    EXPECT_EQ(
+        S.legalized(S.fromUnsigned(S.phi(S.bits(3), S.bits(-1)))),
+        "Phi(3, 4294967295):uint32");
+  }
+  {
+    Selection S;
+    S.builder.setInsertionPoint(S.entry->getTerminator());
+    Value *number = S.param(S.uint32);
+    Value *raw = S.toBits(number);
+    S.builder.setInsertionBlock(S.exit);
+    EXPECT_EQ(
+        S.legalized(S.fromUnsigned(S.phi(S.unknown, raw))),
+        "Phi(UBitsToNumber(BMul(NumberToBits(p0):bits32, "
+        "NumberToBits(p1):bits32):bits32):uint32, p3):uint32");
+  }
+  {
+    // The number is only needed for the condition of the branch.
+    Selection S;
+    PhiInst *phi = S.phi(S.unknown, S.known);
+    auto *condition = S.builder.createFCompareInst(
+        ValueKind::FLessThanInstKind,
+        S.fromSigned(phi),
+        S.builder.getLiteralNumber(0.5));
+    BasicBlock *next = S.block();
+    BasicBlock *end = S.block();
+    auto *branch = S.builder.createCondBranchInst(condition, next, end);
+    S.builder.setInsertionBlock(next);
+    S.ret(S.builder.getLiteralNull());
+    S.builder.setInsertionBlock(end);
+    S.legalized(S.builder.getLiteralNull());
+    EXPECT_EQ(
+        S.expr(branch->getCondition()),
+        "FLessThan(Phi(" + converted + ", p0):int32, 0.5):boolean");
+  }
+  {
+    // Both conversions are replaced.
+    Selection S;
+    PhiInst *phi = S.phi(S.unknown, S.known);
+    S.use(S.fromSigned(phi));
+    EXPECT_EQ(
+        S.legalized(S.fromSigned(phi)), "Phi(" + converted + ", p0):int32");
+  }
+  {
+    // A conversion that comes before the branch is used again.
+    Selection S;
+    S.builder.setInsertionPoint(S.entry->getTerminator());
+    Value *number = S.fromSigned(S.unknown);
+    S.use(number);
+    S.builder.setInsertionBlock(S.exit);
+    PhiInst *phi = S.phi(S.bits(1), S.unknown);
+    Value *result = S.fromSigned(phi);
+    auto *user = S.use(result);
+    S.legalized(result);
+    auto *newPhi = llvh::dyn_cast<PhiInst>(
+        user->getOperand(StorePropertyInst::StoredValueIdx));
+    ASSERT_TRUE(newPhi);
+    EXPECT_EQ(newPhi->getEntry(1).first, number);
+  }
+  {
+    // The phi before it is only converted now, too.
+    Selection S;
+    PhiInst *first = S.phi(S.known, S.bits(1));
+    BasicBlock *last = S.block();
+    BasicBlock *other = S.block();
+    S.builder.createCondBranchInst(
+        S.param(Type::createBoolean()), other, S.block());
+    BasicBlock *next =
+        llvh::cast<CondBranchInst>(S.exit->getTerminator())->getFalseDest();
+    S.builder.setInsertionBlock(next);
+    S.use(S.builder.getLiteralNull());
+    S.builder.createBranchInst(last);
+    S.builder.setInsertionBlock(other);
+    S.builder.createBranchInst(last);
+    S.builder.setInsertionBlock(last);
+    PhiInst *second =
+        S.builder.createPhiInst({first, S.bits(2)}, {next, other});
+    // The conversion of the first phi is in another block, so that one stays.
+    EXPECT_EQ(
+        S.legalized(S.fromSigned(second)),
+        "Phi(SBitsToNumber(Phi(NumberToBits(p0):bits32, 1:bits32):bits32)"
+        ":int32, 2):int32");
+  }
+  {
+    Selection S;
+    PhiInst *first = S.phi(S.known, S.bits(1));
+    BasicBlock *last = S.block();
+    S.builder.createBranchInst(last);
+    S.builder.setInsertionBlock(last);
+    BasicBlock *loop = S.block();
+    PhiInst *second =
+        S.builder.createPhiInst({first, S.bits(2)}, {S.exit, loop});
+    Value *number = S.fromSigned(second);
+    auto *user = S.use(number);
+    BasicBlock *end = S.block();
+    S.builder.createCondBranchInst(S.param(Type::createBoolean()), loop, end);
+    S.builder.setInsertionBlock(loop);
+    S.builder.createBranchInst(last);
+    S.builder.setInsertionBlock(end);
+    S.legalized(S.builder.getLiteralNull());
+    EXPECT_EQ(
+        S.expr(user->getOperand(StorePropertyInst::StoredValueIdx)),
+        "Phi(Phi(p0, 1):int32, 2):int32");
+  }
+  {
+    // The conversion can have a narrower type, on which a store relies.
+    Selection S;
+    PhiInst *phi = S.phi(S.known, S.bits(1));
+    Value *result = S.convert(ValueKind::SBitsToNumberInstKind, phi, S.uint31);
+    auto *slot = S.builder.createAllocStackInst("s", S.uint31);
+    S.builder.createStoreStackInst(result, slot);
+    EXPECT_EQ(
+        S.legalized(result), "UnionNarrowTrusted(Phi(p0, 1):int32):uint31");
+  }
+
+  /// Check that the phi which \p build returns stays raw.
+  auto expectRaw = [](int line,
+                      llvh::function_ref<PhiInst *(Selection &)> build) {
+    SCOPED_TRACE("line " + std::to_string(line));
+    Selection S;
+    PhiInst *phi = build(S);
+    S.legalized(S.builder.getLiteralNull());
+    EXPECT_FALSE(S.changed);
+    // If the phi was replaced, it does not exist any more.
+    std::vector<Instruction *> phis;
+    for (BasicBlock &BB : *S.F) {
+      for (Instruction &I : BB) {
+        if (llvh::isa<PhiInst>(&I) && I.getType().isBits32Type())
+          phis.push_back(&I);
+      }
+    }
+    EXPECT_EQ(phis, std::vector<Instruction *>{phi});
+  };
+  // Nothing is known.
+  expectRaw(__LINE__, [](Selection &S) {
+    PhiInst *phi = S.phi(S.unknown, S.unknown);
+    S.use(S.fromSigned(phi));
+    return phi;
+  });
+  // The conversion would be done before the branch, for both ways.
+  expectRaw(__LINE__, [](Selection &S) {
+    PhiInst *phi = S.phi(S.known, S.unknown);
+    S.use(S.fromSigned(phi));
+    return phi;
+  });
+  // `p0` is negative, so it is not the unsigned number.
+  expectRaw(__LINE__, [](Selection &S) {
+    PhiInst *phi = S.phi(S.unknown, S.known);
+    S.use(S.fromUnsigned(phi));
+    return phi;
+  });
+  // It is needed as a raw integer.
+  expectRaw(__LINE__, [](Selection &S) {
+    PhiInst *phi = S.phi(S.unknown, S.known);
+    S.use(S.fromSigned(phi));
+    S.use(S.fromSigned(S.binary(ValueKind::BAddInstKind, phi, S.bits(1))));
+    return phi;
+  });
+  // It is needed as two different numbers.
+  expectRaw(__LINE__, [](Selection &S) {
+    PhiInst *phi = S.phi(S.bits(1), S.bits(2));
+    S.use(S.fromSigned(phi));
+    S.use(S.fromUnsigned(phi));
+    return phi;
+  });
+  // The conversion is in a block that need not be reached.
+  expectRaw(__LINE__, [](Selection &S) {
+    PhiInst *phi = S.phi(S.unknown, S.known);
+    BasicBlock *next = S.block();
+    BasicBlock *end = S.block();
+    S.builder.createCondBranchInst(S.param(Type::createBoolean()), next, end);
+    S.builder.setInsertionBlock(next);
+    S.use(S.fromSigned(phi));
+    S.builder.createBranchInst(end);
+    S.builder.setInsertionBlock(end);
+    return phi;
+  });
+  // The conversion that is there makes the other number.
+  expectRaw(__LINE__, [](Selection &S) {
+    PhiInst *phi = S.phi(S.bits(1), S.unknown);
+    S.use(S.fromSigned(phi));
+    S.builder.setInsertionPoint(S.entry->getTerminator());
+    S.use(S.fromUnsigned(S.unknown));
+    S.builder.setInsertionBlock(S.exit);
+    return phi;
+  });
+  // Another block needs the number, so CodeMotion can move the conversion
+  // there.
+  expectRaw(__LINE__, [](Selection &S) {
+    PhiInst *phi = S.phi(S.unknown, S.known);
+    Value *number = S.fromSigned(phi);
+    BasicBlock *next = S.block();
+    BasicBlock *end = S.block();
+    S.builder.createCondBranchInst(S.param(Type::createBoolean()), next, end);
+    S.builder.setInsertionBlock(next);
+    S.use(number);
+    S.builder.createBranchInst(end);
+    S.builder.setInsertionBlock(end);
+    return phi;
+  });
+  // The same with a number that is computed from it, which can move too.
+  expectRaw(__LINE__, [](Selection &S) {
+    PhiInst *phi = S.phi(S.unknown, S.known);
+    Value *third = S.builder.createFBinaryMathInst(
+        ValueKind::FDivideInstKind,
+        S.fromSigned(phi),
+        S.builder.getLiteralNumber(3));
+    BasicBlock *next = S.block();
+    BasicBlock *end = S.block();
+    S.builder.createCondBranchInst(S.param(Type::createBoolean()), next, end);
+    S.builder.setInsertionBlock(next);
+    S.use(third);
+    S.builder.createBranchInst(end);
+    S.builder.setInsertionBlock(end);
+    return phi;
+  });
+  // The same with more paths to the last one than can be followed.
+  expectRaw(__LINE__, [](Selection &S) {
+    PhiInst *phi = S.phi(S.unknown, S.known);
+    Value *product = S.fromSigned(phi);
+    for (unsigned i = 0; i < 64; ++i) {
+      product = S.builder.createFBinaryMathInst(
+          ValueKind::FMultiplyInstKind, product, product);
+    }
+    BasicBlock *next = S.block();
+    BasicBlock *end = S.block();
+    S.builder.createCondBranchInst(S.param(Type::createBoolean()), next, end);
+    S.builder.setInsertionBlock(next);
+    S.use(product);
+    S.builder.createBranchInst(end);
+    S.builder.setInsertionBlock(end);
+    return phi;
+  });
+  // The conversion that is there is only needed on another path.
+  expectRaw(__LINE__, [](Selection &S) {
+    S.builder.setInsertionPoint(S.entry->getTerminator());
+    Value *number = S.fromSigned(S.unknown);
+    S.builder.setInsertionBlock(S.exit);
+    PhiInst *phi = S.phi(S.bits(1), S.unknown);
+    S.use(S.fromSigned(phi));
+    BasicBlock *next = S.block();
+    BasicBlock *end = S.block();
+    S.builder.createCondBranchInst(S.param(Type::createBoolean()), next, end);
+    S.builder.setInsertionBlock(next);
+    S.use(number);
+    S.builder.createBranchInst(end);
+    S.builder.setInsertionBlock(end);
+    return phi;
+  });
+  // The same with a loop, and the number is only needed after it.
+  expectRaw(__LINE__, [](Selection &S) {
+    BasicBlock *header = S.block();
+    BasicBlock *latch = S.block();
+    BasicBlock *end = S.block();
+    S.builder.createBranchInst(header);
+    S.builder.setInsertionBlock(header);
+    PhiInst *phi = S.builder.createPhiInst();
+    phi->setType(S.bits32);
+    Value *number = S.fromSigned(phi);
+    S.builder.createCondBranchInst(S.param(Type::createBoolean()), latch, end);
+    S.builder.setInsertionBlock(latch);
+    Value *next = S.binary(ValueKind::BAddInstKind, S.unknown, S.raw(S.number));
+    S.builder.createBranchInst(header);
+    phi->addEntry(S.bits(0), S.exit);
+    phi->addEntry(next, latch);
+    S.builder.setInsertionBlock(end);
+    S.use(number);
+    return phi;
+  });
+  // The same if only another phi in the same block needs it, in the next
+  // iteration.
+  expectRaw(__LINE__, [](Selection &S) {
+    BasicBlock *header = S.block();
+    BasicBlock *latch = S.block();
+    BasicBlock *end = S.block();
+    S.builder.createBranchInst(header);
+    S.builder.setInsertionBlock(header);
+    PhiInst *phi = S.builder.createPhiInst();
+    phi->setType(S.bits32);
+    PhiInst *previous = S.builder.createPhiInst();
+    previous->setType(S.int32);
+    Value *number = S.fromSigned(phi);
+    S.builder.createCondBranchInst(S.param(Type::createBoolean()), latch, end);
+    S.builder.setInsertionBlock(latch);
+    Value *next = S.binary(ValueKind::BAddInstKind, S.unknown, S.raw(S.number));
+    S.builder.createBranchInst(header);
+    phi->addEntry(S.bits(0), S.exit);
+    phi->addEntry(next, latch);
+    previous->addEntry(S.builder.getLiteralNumber(0), S.exit);
+    previous->addEntry(number, latch);
+    S.builder.setInsertionBlock(end);
+    S.use(previous);
+    return phi;
+  });
+  // Nothing uses it.
+  expectRaw(__LINE__, [](Selection &S) { return S.phi(S.unknown, S.known); });
+  // It has only one input, so nothing would be saved.
+  expectRaw(__LINE__, [](Selection &S) {
+    BasicBlock *next = S.block();
+    BasicBlock *before = S.builder.getInsertionBlock();
+    S.builder.createBranchInst(next);
+    S.builder.setInsertionBlock(next);
+    PhiInst *phi = S.builder.createPhiInst({S.unknown}, {before});
+    S.use(S.fromSigned(phi));
+    return phi;
+  });
+  // The other conversion is not done on the way here.
+  expectRaw(__LINE__, [](Selection &S) {
+    PhiInst *phi = S.phi(S.bits(1), S.unknown);
+    S.use(S.fromSigned(phi));
+    S.builder.setInsertionPoint(S.ifTrue->getTerminator());
+    S.use(S.fromSigned(S.unknown));
+    S.builder.setInsertionBlock(S.exit);
+    return phi;
+  });
+  // Two conversions would be needed for the one that is there.
+  expectRaw(__LINE__, [](Selection &S) {
+    BasicBlock *next = S.block();
+    BasicBlock *left = S.block();
+    BasicBlock *right = S.block();
+    BasicBlock *end = S.block();
+    S.builder.createCondBranchInst(S.param(Type::createBoolean()), end, next);
+    S.builder.setInsertionBlock(next);
+    S.builder.createCondBranchInst(S.param(Type::createBoolean()), left, right);
+    for (BasicBlock *BB : {left, right}) {
+      S.builder.setInsertionBlock(BB);
+      S.builder.createBranchInst(end);
+    }
+    S.builder.setInsertionBlock(end);
+    PhiInst *phi = S.builder.createPhiInst(
+        {S.known, S.unknown, S.unknown}, {S.exit, left, right});
+    S.use(S.fromSigned(phi));
+    return phi;
+  });
+}
+
+/// The same with values that show which conversion is done.
+TEST_F(LowerBits32Test, PhisOfNumbers) {
+  expectResults(
+      [](CallableModule &CM) {
+        IRBuilder &builder = CM.builder;
+        for (bool isSigned : {false, true}) {
+          CM.start(isSigned ? "signed" : "unsigned");
+          Value *number = CM.param(isSigned ? CM.int32 : CM.uint32);
+          Value *raw = CM.toBits(number);
+          BasicBlock *entry = builder.getInsertionBlock();
+          BasicBlock *next = CM.block();
+          BasicBlock *exit = CM.block();
+          builder.createCondBranchInst(
+              CM.compare(
+                  isSigned ? ValueKind::SLessInstKind
+                           : ValueKind::ULessInstKind,
+                  raw,
+                  CM.bits(2)),
+              exit,
+              next);
+          builder.setInsertionBlock(next);
+          Value *product =
+              CM.binary(ValueKind::BMulInstKind, raw, CM.bits(0x40000001));
+          builder.createBranchInst(exit);
+          builder.setInsertionBlock(exit);
+          PhiInst *phi = builder.createPhiInst({raw, product}, {entry, next});
+          CM.ret(isSigned ? CM.fromSigned(phi) : CM.fromUnsigned(phi));
+        }
+      },
+      {{"[0, 1, 2, 3, -1, -(2 ** 31), 2 ** 31 - 1].map(signed)",
+        "0,1,-2147483646,-1073741821,-1,-2147483648,1073741823"},
+       {"[0, 1, 2, 3, 2 ** 31, 2 ** 32 - 1].map(unsigned)",
+        "0,1,2147483650,3221225475,2147483648,3221225471"}});
+}
+
+/// A branch keeps the comparison of raw integers, also if the result has other
+/// users.
+TEST_F(LowerBits32Test, LegalizeBranches) {
+  CallableModule CM;
+  IRBuilder &builder = CM.builder;
+  CM.start("test");
+  Value *raw = CM.raw(CM.number);
+  Value *condition = CM.compare(ValueKind::SLessInstKind, raw, CM.bits(3));
+  Value *onlyBranch = CM.compare(ValueKind::ULessInstKind, raw, CM.bits(4));
+  BasicBlock *first = CM.block();
+  BasicBlock *second = CM.block();
+  auto *branch = builder.createCondBranchInst(condition, first, second);
+  builder.setInsertionBlock(first);
+  auto *user = CM.use(condition);
+  CM.ret(condition);
+  builder.setInsertionBlock(second);
+  BasicBlock *third = CM.block();
+  BasicBlock *fourth = CM.block();
+  auto *secondBranch = builder.createCondBranchInst(onlyBranch, third, fourth);
+  for (BasicBlock *BB : {third, fourth}) {
+    builder.setInsertionBlock(BB);
+    CM.ret(builder.getLiteralNull());
+  }
+  CM.finishModule();
+  CM.legalize();
+  EXPECT_EQ(branch->getCondition(), condition);
+  EXPECT_TRUE(condition->hasOneUser());
+  EXPECT_EQ(secondBranch->getCondition(), onlyBranch);
+  const char *value =
+      "FLessThan(SBitsToNumber(NumberToBits(p0):bits32):int32, 3):boolean";
+  EXPECT_EQ(
+      CM.expr(user->getOperand(StorePropertyInst::StoredValueIdx)), value);
+  EXPECT_EQ(
+      CM.expr(llvh::cast<ReturnInst>(first->getTerminator())->getValue()),
+      value);
 }
 
 /// A branch on `x !== 0` tests the number itself, if it is the only user of the

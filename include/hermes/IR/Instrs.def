@@ -208,6 +208,16 @@ DEF_TAG(HBCFCmpBrGreaterThanInst, HBCFCompareBranchInst)
 DEF_TAG(HBCFCmpBrGreaterThanOrEqualInst, HBCFCompareBranchInst)
 END_VALUE(HBCFCompareBranchInst)
 
+BEGIN_TERMINATOR(HBCBitsCompareBranchInst, TerminatorInst)
+// NOTE: the ordering here matches BitsCompareInst!
+DEF_TAG(HBCBitsCmpBrEqInst, HBCBitsCompareBranchInst)
+DEF_TAG(HBCBitsCmpBrNeqInst, HBCBitsCompareBranchInst)
+DEF_TAG(HBCBitsCmpBrSLessInst, HBCBitsCompareBranchInst)
+DEF_TAG(HBCBitsCmpBrSLessEqInst, HBCBitsCompareBranchInst)
+DEF_TAG(HBCBitsCmpBrULessInst, HBCBitsCompareBranchInst)
+DEF_TAG(HBCBitsCmpBrULessEqInst, HBCBitsCompareBranchInst)
+END_TERMINATOR(HBCBitsCompareBranchInst)
+
 BEGIN_TERMINATOR(BaseSwitchImmInst, TerminatorInst)
 DEF_VALUE(UIntSwitchImmInst, BaseSwitchImmInst)
 DEF_VALUE(StringSwitchImmInst, BaseSwitchImmInst)

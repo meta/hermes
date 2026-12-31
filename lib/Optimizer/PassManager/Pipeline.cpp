@@ -117,6 +117,15 @@ void hermes::runFullOptimizationPasses(Module &M) {
   PM.addSimplifyCFG();
   PM.addFrameLoadStoreOpts();
   addMem2Reg();
+  // The fields of a promoted object are phis only now, and can be raw if they
+  // are integers. That needs a backend that infers integers, or a program that
+  // declares them.
+  if (M.hasRawIntegers() ||
+      M.getContext().getOptimizationSettings().bits32Costs) {
+    PM.addInstSimplify();
+    PM.addDCE();
+    PM.addSimplifyCFG();
+  }
   PM.addAuditor();
 
   PM.addTypeInference();

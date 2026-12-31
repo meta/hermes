@@ -1406,6 +1406,18 @@ HBCFCompareBranchInst *IRBuilder::createHBCFCompareBranchInst(
   return inst;
 }
 
+HBCBitsCompareBranchInst *IRBuilder::createHBCBitsCompareBranchInst(
+    ValueKind kind,
+    Value *left,
+    Value *right,
+    BasicBlock *trueBlock,
+    BasicBlock *falseBlock) {
+  auto *inst =
+      new HBCBitsCompareBranchInst(kind, left, right, trueBlock, falseBlock);
+  insert(inst);
+  return inst;
+}
+
 StringConcatInst *IRBuilder::createStringConcatInst(
     llvh::ArrayRef<Value *> operands) {
   auto *inst = new StringConcatInst(operands);

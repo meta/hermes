@@ -779,6 +779,12 @@ class IRBuilder {
       ValueKind kind,
       BasicBlock *trueBlock,
       BasicBlock *falseBlock);
+  HBCBitsCompareBranchInst *createHBCBitsCompareBranchInst(
+      ValueKind kind,
+      Value *left,
+      Value *right,
+      BasicBlock *trueBlock,
+      BasicBlock *falseBlock);
 
   StringConcatInst *createStringConcatInst(llvh::ArrayRef<Value *> operands);
   HBCStringConcatInst *createHBCStringConcatInst(Value *left, Value *right);

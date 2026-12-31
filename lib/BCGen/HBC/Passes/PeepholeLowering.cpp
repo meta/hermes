@@ -28,7 +28,8 @@ static TypeOfIsTypes irTypeToTypeOfIsTypes(TypeContext &tc, Type type) {
     result = result.withBoolean(true);
   if (tc.canBeString(type))
     result = result.withString(true);
-  if (tc.canBeNumber(type))
+  // A raw integer has the tag of a number.
+  if (tc.canBeNumber(type) || tc.canBeBits32(type))
     result = result.withNumber(true);
   if (tc.canBeBigInt(type))
     result = result.withBigint(true);

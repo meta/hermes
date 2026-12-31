@@ -7,14 +7,21 @@
 
 //===----------------------------------------------------------------------===//
 /// \file
-/// Replace raw integers with numbers. A bits32 becomes the int32 with the same
-/// bits, also in variables, stack locations and unions, and an operation on raw
-/// integers becomes one on numbers that converts its result to an int32.
+/// Two passes, for bytecode without raw integers and for bytecode with them.
+///
+/// LowerBits32 replaces raw integers with numbers. A bits32 becomes the int32
+/// with the same bits, also in variables, stack locations and unions, and an
+/// operation on raw integers becomes one on numbers that converts its result to
+/// an int32.
 ///
 /// The types and literals of a function are changed before its instructions
 /// are. So the types of all operands are those of numbers when an instruction
 /// is replaced, and a phi whose type is computed again never joins raw integers
 /// and numbers, which have no union.
+///
+/// LegalizeBits32 replaces only what has no bytecode instruction: conversions
+/// of unions, comparisons whose result is a value, and the remainder. Before
+/// that, it removes conversions that InstSimplify cannot remove.
 //===----------------------------------------------------------------------===//
 
 #include "hermes/BCGen/HBC/Passes/LowerBits32.h"
@@ -27,7 +34,9 @@
 #include "hermes/Optimizer/PassManager/Pass.h"
 #include "hermes/Optimizer/Scalar/Utils.h"
 
+#include "llvh/ADT/Optional.h"
 #include "llvh/ADT/STLExtras.h"
+#include "llvh/ADT/SmallPtrSet.h"
 #include "llvh/ADT/SmallVector.h"
 
 #include <iterator>
@@ -41,6 +50,74 @@ constexpr Type kInt32 = Type::createInt32();
 constexpr Type kUint32 = Type::createUint32();
 constexpr Type kUInt31 = Type::createUInt31();
 constexpr Type kNumber = Type::createNumber();
+
+/// \return the kind of FCompareInst that corresponds to \p kind, a kind of
+///   BitsCompareInst.
+ValueKind toFCompareKind(ValueKind kind) {
+  switch (kind) {
+    case ValueKind::BEqInstKind:
+      return ValueKind::FEqualInstKind;
+    case ValueKind::BNeqInstKind:
+      return ValueKind::FNotEqualInstKind;
+    case ValueKind::SLessInstKind:
+    case ValueKind::ULessInstKind:
+      return ValueKind::FLessThanInstKind;
+    case ValueKind::SLessEqInstKind:
+    case ValueKind::ULessEqInstKind:
+      return ValueKind::FLessThanOrEqualInstKind;
+    default:
+      llvm_unreachable("invalid BitsCompareInst");
+  }
+}
+
+/// \return whether \p kind, a kind of BitsCompareInst, reads its operands as
+///   unsigned.
+bool isUnsignedCompare(ValueKind kind) {
+  return kind == ValueKind::ULessInstKind || kind == ValueKind::ULessEqInstKind;
+}
+
+/// Convert only the numbers or raw integers in \p value, whose type is a union,
+/// with a branch on the tag. This splits the block before \p I, the
+/// conversion that is replaced.
+/// \param part number, or bits32 if the numbers in the union are raw.
+/// \param convert creates the conversion of a value that is no union.
+/// \return the result, which is \p value if it is something else.
+Value *convertPart(
+    IRBuilder &builder,
+    Instruction *I,
+    Value *value,
+    Type part,
+    llvh::function_ref<Value *(Value *)> convert) {
+  TypeContext &typeCtx = builder.getTypeContext();
+  const Type type = value->getType();
+  Function *F = I->getFunction();
+  BasicBlock *BB = I->getParent();
+  BasicBlock *next = splitBasicBlock(BB, I->getIterator());
+  // A block that starts a try has to stay before those in the try, because
+  // LowerGeneratorFunction, which can come later, relies on that order.
+  auto &blocks = F->getBasicBlockList();
+  blocks.splice(std::next(BB->getIterator()), blocks, next->getIterator());
+  BasicBlock *numberBB = builder.createBasicBlock(F);
+  BasicBlock *otherBB = builder.createBasicBlock(F);
+
+  builder.setInsertionBlock(BB);
+  auto *isNumber = builder.createTypeOfIsInst(
+      value, builder.getLiteralTypeOfIsTypes(TypeOfIsTypes{}.withNumber(true)));
+  builder.createCondBranchInst(isNumber, numberBB, otherBB);
+
+  builder.setInsertionBlock(numberBB);
+  Value *converted = convert(builder.createUnionNarrowTrustedInst(
+      value, typeCtx.intersectTy(type, part)));
+  builder.createBranchInst(next);
+
+  builder.setInsertionBlock(otherBB);
+  Value *other = builder.createUnionNarrowTrustedInst(
+      value, typeCtx.subtractTy(type, part));
+  builder.createBranchInst(next);
+
+  builder.setInsertionPoint(I);
+  return builder.createPhiInst({converted, other}, {numberBB, otherBB});
+}
 
 /// Replaces the raw integers of one function.
 class LowerBits32 {
@@ -232,35 +309,9 @@ class LowerBits32 {
     if (numbersFit(type, numberType))
       return value;
 
-    BasicBlock *BB = I->getParent();
-    BasicBlock *next = splitBasicBlock(BB, I->getIterator());
-    // A block that starts a try has to stay before those in the try, because
-    // LowerGeneratorFunction, which can come later, relies on that order.
-    auto &blocks = F_->getBasicBlockList();
-    blocks.splice(std::next(BB->getIterator()), blocks, next->getIterator());
-    BasicBlock *numberBB = builder_.createBasicBlock(F_);
-    BasicBlock *otherBB = builder_.createBasicBlock(F_);
-
-    builder_.setInsertionBlock(BB);
-    auto *isNumber = builder_.createTypeOfIsInst(
-        value,
-        builder_.getLiteralTypeOfIsTypes(TypeOfIsTypes{}.withNumber(true)));
-    builder_.createCondBranchInst(isNumber, numberBB, otherBB);
-
-    builder_.setInsertionBlock(numberBB);
-    Value *number = toInteger(
-        builder_.createUnionNarrowTrustedInst(
-            value, typeCtx_.intersectTy(type, kNumber)),
-        numberType);
-    builder_.createBranchInst(next);
-
-    builder_.setInsertionBlock(otherBB);
-    Value *other = builder_.createUnionNarrowTrustedInst(
-        value, typeCtx_.subtractTy(type, kNumber));
-    builder_.createBranchInst(next);
-
-    builder_.setInsertionPoint(I);
-    return builder_.createPhiInst({number, other}, {numberBB, otherBB});
+    return convertPart(builder_, I, value, kNumber, [&](Value *number) {
+      return toInteger(number, numberType);
+    });
   }
 
   /// \return the result of the JS operator \p kind for the numbers \p left and
@@ -345,32 +396,260 @@ class LowerBits32 {
 
   /// \return the result of \p I, a comparison, for the operands as numbers.
   Value *lowerCompare(BitsCompareInst *I) {
-    const ValueKind kind = I->getKind();
     Value *left = I->getLeft();
     Value *right = I->getRight();
-    if (kind == ValueKind::ULessInstKind ||
-        kind == ValueKind::ULessEqInstKind) {
+    if (isUnsignedCompare(I->getKind())) {
       left = toInteger(left, kUint32);
       right = toInteger(right, kUint32);
     }
-    switch (kind) {
-      case ValueKind::BEqInstKind:
-        return builder_.createFCompareInst(
-            ValueKind::FEqualInstKind, left, right);
-      case ValueKind::BNeqInstKind:
-        return builder_.createFCompareInst(
-            ValueKind::FNotEqualInstKind, left, right);
-      case ValueKind::SLessInstKind:
-      case ValueKind::ULessInstKind:
-        return builder_.createFCompareInst(
-            ValueKind::FLessThanInstKind, left, right);
-      case ValueKind::SLessEqInstKind:
-      case ValueKind::ULessEqInstKind:
-        return builder_.createFCompareInst(
-            ValueKind::FLessThanOrEqualInstKind, left, right);
-      default:
-        llvm_unreachable("invalid BitsCompareInst");
+    return builder_.createFCompareInst(
+        toFCompareKind(I->getKind()), left, right);
+  }
+};
+
+/// Replaces the operations on raw integers in one function that have no
+/// bytecode instruction.
+class LegalizeBits32 {
+  /// The function.
+  Function *const F_;
+  /// Inserts the new instructions.
+  IRBuilder builder_;
+  /// The types of the module.
+  TypeContext &typeCtx_;
+  /// Computed when it is first needed. It is only used by replacePhis(), which
+  /// adds no blocks.
+  llvh::Optional<DominanceInfo> dominance_{};
+
+ public:
+  explicit LegalizeBits32(Function *F)
+      : F_(F), builder_(F), typeCtx_(builder_.getTypeContext()) {}
+
+  /// \return whether something was replaced.
+  bool run() {
+    const bool changed = replacePhis();
+    llvh::SmallVector<Instruction *, 16> insts;
+    for (BasicBlock &BB : *F_) {
+      for (Instruction &I : BB) {
+        if (!isLegal(&I))
+          insts.push_back(&I);
+      }
     }
+    // A conversion of a union moves the rest of the block. Starting with the
+    // last one, no instruction is moved more than once.
+    for (Instruction *I : llvh::reverse(insts)) {
+      builder_.setInsertionPoint(I);
+      builder_.setLocation(I->getLocation());
+      if (auto *compare = llvh::dyn_cast<BitsCompareInst>(I))
+        replaceComparison(compare);
+      else if (I->getKind() == ValueKind::UModInstKind)
+        replaceRemainder(I);
+      else
+        replaceConversion(I);
+    }
+    return changed || !insts.empty();
+  }
+
+ private:
+  /// Replace the phis of raw integers that are better phis of numbers.
+  /// \return whether there is one.
+  bool replacePhis() {
+    llvh::SmallVector<PhiInst *, 8> phis;
+    // Successors come first, because a phi that is replaced can leave another
+    // one before it with nothing but a conversion.
+    for (BasicBlock *BB : postOrderAnalysis(F_)) {
+      for (Instruction &I : *BB) {
+        if (auto *phi = llvh::dyn_cast<PhiInst>(&I))
+          phis.push_back(phi);
+      }
+    }
+    bool changed = false;
+    for (PhiInst *phi : phis)
+      changed |= replacePhi(phi);
+    return changed;
+  }
+
+  /// Make \p phi a phi of numbers if it is only converted to a number, and all
+  /// of its inputs but at most one are known as that number. An example is the
+  /// result of `n < 2 ? n : f(n)`, where `n` is a parameter. So at most one
+  /// conversion is added, and only if the number is needed in the block of the
+  /// phi. Otherwise CodeMotion can move the conversion that is there out of a
+  /// loop, or to the only path that needs it, but not the new one.
+  ///
+  /// InstSimplify does the reverse, so it cannot run after this.
+  /// \return whether \p phi was replaced.
+  bool replacePhi(PhiInst *phi) {
+    if (!phi->getType().isBits32Type() || !phi->hasUsers())
+      return false;
+    const ValueKind kind = (*phi->users_begin())->getKind();
+    if (!llvh::all_of(phi->getUsers(), [phi, kind](Instruction *user) {
+          return llvh::isa<BitsToNumberInst>(user) && user->getKind() == kind &&
+              user->getParent() == phi->getParent();
+        }))
+      return false;
+
+    PhiInst::ValueListType numbers;
+    PhiInst::BasicBlockListType blocks;
+    llvh::Optional<unsigned> unknown;
+    for (unsigned i = 0, e = phi->getNumEntries(); i < e; ++i) {
+      auto [bits, BB] = phi->getEntry(i);
+      Value *number = findNumber(kind, bits, BB);
+      if (!number) {
+        if (unknown || BB->getTerminator()->getNumSuccessors() != 1)
+          return false;
+        unknown = i;
+      }
+      numbers.push_back(number);
+      blocks.push_back(BB);
+    }
+    if (unknown) {
+      if (numbers.size() == 1 ||
+          llvh::none_of(phi->getUsers(), isNeededInBlock))
+        return false;
+      builder_.setInsertionPoint(blocks[*unknown]->getTerminator());
+      builder_.setLocation((*phi->users_begin())->getLocation());
+      numbers[*unknown] =
+          builder_.createBitsToNumber(kind, phi->getEntry(*unknown).first);
+    }
+
+    builder_.setInsertionPoint(phi);
+    builder_.setLocation(phi->getLocation());
+    PhiInst *numberPhi = builder_.createPhiInst(numbers, blocks);
+    llvh::SmallVector<Instruction *, 4> conversions{
+        phi->getUsers().begin(), phi->getUsers().end()};
+    for (Instruction *conversion : conversions) {
+      builder_.setInsertionPoint(conversion);
+      conversion->replaceAllUsesWith(
+          narrowForUsers(builder_, conversion, numberPhi));
+      conversion->eraseFromParent();
+    }
+    phi->eraseFromParent();
+    return true;
+  }
+
+  /// \return whether \p I, which has no side effects, has to stay in its block
+  ///   because something else there needs its result. If not, CodeMotion can
+  ///   move it to where it is needed, together with its users.
+  static bool isNeededInBlock(Instruction *I) {
+    // Many paths can lead to the same user, so visit each one only once.
+    llvh::SmallPtrSet<Instruction *, 8> visited{I};
+    llvh::SmallVector<Instruction *, 8> worklist{I};
+    while (!worklist.empty()) {
+      for (Instruction *user : worklist.pop_back_val()->getUsers()) {
+        // A phi uses its input at the end of another block.
+        if (user->getParent() != I->getParent() || llvh::isa<PhiInst>(user))
+          continue;
+        if (llvh::isa<TerminatorInst>(user) || !user->getSideEffect().isPure())
+          return true;
+        if (visited.insert(user).second)
+          worklist.push_back(user);
+      }
+    }
+    return false;
+  }
+
+  /// \return the number that a conversion of kind \p kind makes of \p bits, if
+  ///   it is there at the end of \p BB without another conversion, or null.
+  Value *findNumber(ValueKind kind, Value *bits, BasicBlock *BB) {
+    if (Value *number = builder_.foldBitsToNumber(kind, bits))
+      return number;
+    for (Instruction *user : bits->getUsers()) {
+      // With another user, one that is not needed there could not be moved to
+      // the only path that needs it.
+      if (user->getKind() != kind || !isNeededInBlock(user))
+        continue;
+      if (!dominance_)
+        dominance_.emplace(F_);
+      if (dominance_->dominates(user->getParent(), BB))
+        return user;
+    }
+    return nullptr;
+  }
+
+  /// \return whether there is a bytecode instruction for \p I, if it is an
+  ///   operation on raw integers.
+  static bool isLegal(Instruction *I) {
+    if (llvh::isa<NumberToBitsInst>(I))
+      return I->getOperand(0)->getType().isNumberType();
+    if (llvh::isa<BitsToNumberInst>(I))
+      return I->getOperand(0)->getType().isBits32Type();
+    // LowerCondBranch makes one instruction of a comparison and its branch.
+    if (llvh::isa<BitsCompareInst>(I))
+      return llvh::all_of(I->getUsers(), llvh::isa<CondBranchInst, Value *>);
+    return I->getKind() != ValueKind::UModInstKind;
+  }
+
+  /// Replace \p I, a conversion of a value that need not be a number, by one of
+  /// only the numbers.
+  void replaceConversion(Instruction *I) {
+    Value *value = I->getOperand(0);
+    const bool toBits = llvh::isa<NumberToBitsInst>(I);
+    const Type part = toBits ? kNumber : Type::createBits32();
+    // Without a number, there is nothing to convert.
+    if (!typeCtx_.intersectTy(value->getType(), part).isNoType()) {
+      value = convertPart(builder_, I, value, part, [&](Value *number) {
+        return toBits ? builder_.createNumberToBits(number)
+                      : builder_.createBitsToNumber(I->getKind(), number);
+      });
+    }
+    I->replaceAllUsesWith(narrowForUsers(builder_, I, value));
+    I->eraseFromParent();
+  }
+
+  /// Replace \p I, a UModInst, by the remainder of two numbers.
+  void replaceRemainder(Instruction *I) {
+    Value *left = toNumber(I->getOperand(0), /* isUnsigned */ true);
+    Value *right = toNumber(I->getOperand(1), /* isUnsigned */ true);
+    Value *remainder =
+        builder_.createFBinaryMathInst(ValueKind::FModuloInstKind, left, right);
+    // A user that only converts the raw integer to this number again is not
+    // needed.
+    llvh::SmallVector<Instruction *, 4> users{
+        I->getUsers().begin(), I->getUsers().end()};
+    for (Instruction *user : users) {
+      if (!llvh::isa<BitsToNumberInst>(user) ||
+          !typeCtx_.isSubsetOf(
+              remainder->getType(),
+              BitsToNumberInst::getNumberType(user->getKind())))
+        continue;
+      builder_.setInsertionPoint(user);
+      user->replaceAllUsesWith(narrowForUsers(builder_, user, remainder));
+      user->eraseFromParent();
+    }
+    if (I->hasUsers()) {
+      builder_.setInsertionPoint(I);
+      I->replaceAllUsesWith(builder_.createNumberToBits(remainder));
+    }
+    I->eraseFromParent();
+  }
+
+  /// Give the users of \p I the result of a comparison of numbers, except for
+  /// the branches.
+  void replaceComparison(BitsCompareInst *I) {
+    const bool isUnsigned = isUnsignedCompare(I->getKind());
+    Value *left = toNumber(I->getLeft(), isUnsigned);
+    Value *right = toNumber(I->getRight(), isUnsigned);
+    auto *compare =
+        builder_.createFCompareInst(toFCompareKind(I->getKind()), left, right);
+    llvh::SmallVector<Instruction *, 4> users{
+        I->getUsers().begin(), I->getUsers().end()};
+    for (Instruction *user : users) {
+      if (llvh::isa<CondBranchInst>(user))
+        continue;
+      for (unsigned i = 0, e = user->getNumOperands(); i < e; ++i) {
+        if (user->getOperand(i) == I)
+          user->setOperand(compare, i);
+      }
+    }
+    if (!I->hasUsers())
+      I->eraseFromParent();
+  }
+
+  /// \return the number for \p bits, a raw integer.
+  Value *toNumber(Value *bits, bool isUnsigned) {
+    return builder_.createBitsToNumber(
+        isUnsigned ? ValueKind::UBitsToNumberInstKind
+                   : ValueKind::SBitsToNumberInstKind,
+        bits);
   }
 };
 
@@ -398,6 +677,18 @@ Pass *createLowerBits32() {
       // The verifier reports every raw integer that is left.
       M->setHasRawIntegers(false);
       return true;
+    }
+  };
+  return new ThisPass();
+}
+
+Pass *createLegalizeBits32() {
+  class ThisPass : public FunctionPass {
+   public:
+    explicit ThisPass() : FunctionPass("LegalizeBits32") {}
+
+    bool runOnFunction(Function *F) override {
+      return F->getParent()->hasRawIntegers() && LegalizeBits32(F).run();
     }
   };
   return new ThisPass();

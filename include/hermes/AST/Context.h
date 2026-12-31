@@ -114,7 +114,7 @@ struct OptimizationSettings {
   bool limitRecursiveInlining{false};
 
   /// If set, compute on raw integers instead of numbers where that is cheaper.
-  /// None for a backend that has no instructions for raw integers.
+  /// If None, only integers that the program declares are raw.
   OptValue<Bits32Costs> bits32Costs{llvh::None};
 };
 

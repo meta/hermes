@@ -598,6 +598,11 @@ bool RecreateCheapValues::runOnFunction(Function *F) {
             break;
           }
           continue;
+        case ValueKind::LiteralBits32Kind:
+          // This is the same instruction as for the number.
+          if (cast<LiteralBits32>(literal)->getData() == 0)
+            break;
+          continue;
         default:
           continue;
       }

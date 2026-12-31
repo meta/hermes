@@ -520,6 +520,23 @@ bool LowerCondBranch::runOnFunction(Function *F) {
       if (!fcompare->hasUsers())
         destroyer.add(fcompare);
       changed = true;
+    } else if (auto *compare = llvh::dyn_cast<BitsCompareInst>(cond)) {
+      const bool isOnlyUser = compare->hasOneUser();
+      builder.setInsertionPoint(cbInst);
+      builder.setLocation(cbInst->getLocation());
+      auto *cmpBranch = builder.createHBCBitsCompareBranchInst(
+          HBCBitsCompareBranchInst::fromBitsCompareValueKind(
+              compare->getKind()),
+          compare->getLeft(),
+          compare->getRight(),
+          cbInst->getTrueDest(),
+          cbInst->getFalseDest());
+
+      cbInst->replaceAllUsesWith(cmpBranch);
+      destroyer.add(cbInst);
+      if (isOnlyUser)
+        destroyer.add(compare);
+      changed = true;
     } else if (auto *typeOfIs = llvh::dyn_cast<TypeOfIsInst>(cond)) {
       builder.setInsertionPoint(cbInst);
       builder.setLocation(cbInst->getLocation());

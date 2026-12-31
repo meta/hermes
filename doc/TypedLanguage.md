@@ -24,7 +24,7 @@ The TypeScript type syntax is partially supported (use `-parse-ts` to convert TS
 
 They are subtypes of `number`, so an integer can be used wherever a `number` is expected. Neither is a subtype of the other. The compiler keeps variables of these types as 32-bit integers. Parameters, results, fields and array elements still hold ordinary numbers, because untyped code can see them.
 
-In native code, loops that count, hash or manipulate bits become many times faster. Code that only loads numbers from fields or arrays, adds a few of them and stores the result does not get faster, and can get slower. Neither does bytecode, which has no integer instructions.
+In native code and in optimized bytecode, loops that count, hash or manipulate bits become many times faster. Code that only loads numbers from fields or arrays, adds a few of them and stores the result does not get faster, and can get slower.
 
 ```
 function hash(s: string): u32 {

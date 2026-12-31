@@ -29,14 +29,6 @@ namespace hermes {
 
 /// A module with raw integers, for tests that build IR and run passes on it.
 class RawIntegersModule {
-  /// \return a context for modules that are verified after each pass.
-  static std::shared_ptr<Context> createContext(
-      OptimizationSettings optSettings) {
-    CodeGenerationSettings settings;
-    settings.verifyIRBetweenPasses = true;
-    return std::make_shared<Context>(std::move(settings), optSettings);
-  }
-
  public:
   /// The module.
   Module M;
@@ -56,9 +48,19 @@ class RawIntegersModule {
   const Type null = Type::createNull();
   const Type any = Type::createAnyType();
 
+  /// \return the default settings, but the module is verified after each pass.
+  static CodeGenerationSettings verifyingSettings() {
+    CodeGenerationSettings settings;
+    settings.verifyIRBetweenPasses = true;
+    return settings;
+  }
+
   /// \param optSettings the settings for the optimizer.
-  explicit RawIntegersModule(OptimizationSettings optSettings = {})
-      : M(createContext(optSettings)) {
+  /// \param settings the other settings of the context.
+  explicit RawIntegersModule(
+      OptimizationSettings optSettings = {},
+      CodeGenerationSettings settings = verifyingSettings())
+      : M(std::make_shared<Context>(std::move(settings), optSettings)) {
     M.setHasRawIntegers(true);
     startFunction("f");
     M.setTopLevelFunction(F);

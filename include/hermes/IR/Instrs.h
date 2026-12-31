@@ -6359,6 +6359,84 @@ class BitsCompareInst : public Instruction {
   }
 };
 
+class HBCBitsCompareBranchInst : public TerminatorInst {
+  HBCBitsCompareBranchInst(const HBCBitsCompareBranchInst &) = delete;
+  void operator=(const HBCBitsCompareBranchInst &) = delete;
+
+ public:
+  enum { LeftIdx, RightIdx, TrueBlockIdx, FalseBlockIdx };
+
+  Value *getLeft() const {
+    return getOperand(LeftIdx);
+  }
+  Value *getRight() const {
+    return getOperand(RightIdx);
+  }
+  BasicBlock *getTrueDest() const {
+    return cast<BasicBlock>(getOperand(TrueBlockIdx));
+  }
+  BasicBlock *getFalseDest() const {
+    return cast<BasicBlock>(getOperand(FalseBlockIdx));
+  }
+
+  explicit HBCBitsCompareBranchInst(
+      ValueKind kind,
+      Value *left,
+      Value *right,
+      BasicBlock *trueBlock,
+      BasicBlock *falseBlock)
+      : TerminatorInst(kind) {
+    assert(
+        HERMES_IR_KIND_IN_CLASS(kind, HBCBitsCompareBranchInst) &&
+        "invalid kind");
+    pushOperand(left);
+    pushOperand(right);
+    pushOperand(trueBlock);
+    pushOperand(falseBlock);
+  }
+  explicit HBCBitsCompareBranchInst(
+      const HBCBitsCompareBranchInst *src,
+      llvh::ArrayRef<Value *> operands)
+      : TerminatorInst(src, operands) {}
+
+  static bool hasOutput() {
+    return false;
+  }
+  static bool isTyped() {
+    return true;
+  }
+
+  /// \return the kind for a branch on the result of a comparison of kind
+  ///   \p kind.
+  static ValueKind fromBitsCompareValueKind(ValueKind kind) {
+    int ofs = HERMES_IR_KIND_TO_OFFSET(BitsCompareInst, kind);
+    assert(
+        ofs >= 0 && ofs < HERMES_IR_CLASS_LENGTH(HBCBitsCompareBranchInst) &&
+        "invalid kind of comparison");
+    return HERMES_IR_OFFSET_TO_KIND(HBCBitsCompareBranchInst, ofs);
+  }
+
+  SideEffect getSideEffectImpl() const {
+    return {};
+  }
+
+  static bool classof(const Value *V) {
+    return HERMES_IR_KIND_IN_CLASS(V->getKind(), HBCBitsCompareBranchInst);
+  }
+
+  unsigned getNumSuccessorsImpl() const {
+    return 2;
+  }
+  BasicBlock *getSuccessorImpl(unsigned idx) const {
+    assert(idx <= 1 && "HBCBitsCompareBranchInst only has 2 successors!");
+    return idx == 0 ? getTrueDest() : getFalseDest();
+  }
+  void setSuccessorImpl(unsigned idx, BasicBlock *B) {
+    assert(idx <= 1 && "HBCBitsCompareBranchInst only has 2 successors!");
+    setOperand(B, idx + TrueBlockIdx);
+  }
+};
+
 class LIRBitsToUnionInst : public SingleOperandInst {
   LIRBitsToUnionInst(const LIRBitsToUnionInst &) = delete;
   void operator=(const LIRBitsToUnionInst &) = delete;

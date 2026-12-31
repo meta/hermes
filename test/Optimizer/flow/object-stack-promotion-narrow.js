@@ -132,16 +132,14 @@ print(storeSelf(3), storeOther(4).o.x, storePropSelf(5), defineOther(6, 'k').x.x
 // CHECK-NEXT:       ReturnInst %1: number
 // CHECK-NEXT:function_end
 
-// CHECK:scope %VS0 [sink: function((exactObject(x: number)) => number), ?P.prototype: classInstance()]
-
 // CHECK:function cls(n: uint31): number [allCallsitesKnownInStrictMode,typed]
 // CHECK-NEXT:%BB0:
-// CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
-// CHECK-NEXT:  %1 = LoadParamInst (:uint31) %n: uint31
-// CHECK-NEXT:  %2 = LoadFrameInst (:classInstance()) %0: environment, [%VS0.?P.prototype]: classInstance()
-// CHECK-NEXT:  %3 = FAddInst (:number) %1: uint31, 2: uint31
-// CHECK-NEXT:       ReturnInst %3: number
+// CHECK-NEXT:  %0 = LoadParamInst (:uint31) %n: uint31
+// CHECK-NEXT:  %1 = FAddInst (:number) %0: uint31, 2: uint31
+// CHECK-NEXT:       ReturnInst %1: number
 // CHECK-NEXT:function_end
+
+// CHECK:scope %VS0 [sink: function((exactObject(x: number)) => number), ?P.prototype: classInstance()]
 
 // CHECK:function escapes(n: uint31): number [allCallsitesKnownInStrictMode,typed]
 // CHECK-NEXT:%BB0:
@@ -158,15 +156,11 @@ print(storeSelf(3), storeOther(4).o.x, storePropSelf(5), defineOther(6, 'k').x.x
 
 // CHECK:function chain(n: uint31): number [allCallsitesKnownInStrictMode,typed]
 // CHECK-NEXT:%BB0:
-// CHECK-NEXT:  %0 = LoadParamInst (:uint31) %n: uint31
-// CHECK-NEXT:  %1 = FEqualInst (:boolean) %0: uint31, %0: uint31
-// CHECK-NEXT:       CondBranchInst %1: boolean, %BB1, %BB2
+// CHECK-NEXT:       BranchInst %BB1
 // CHECK-NEXT:%BB1:
-// CHECK-NEXT:       BranchInst %BB2
-// CHECK-NEXT:%BB2:
-// CHECK-NEXT:  %4 = PhiInst (:uint31) 100: uint31, %BB1, 0: uint31, %BB0
-// CHECK-NEXT:  %5 = FAddInst (:number) 2: uint31, %4: uint31
-// CHECK-NEXT:       ReturnInst %5: number
+// CHECK-NEXT:  %1 = PhiInst (:uint31) 100: uint31, %BB0
+// CHECK-NEXT:  %2 = FAddInst (:number) 2: uint31, %1: uint31
+// CHECK-NEXT:       ReturnInst %2: number
 // CHECK-NEXT:function_end
 
 // CHECK:function storeSelf(n: uint31): number [allCallsitesKnownInStrictMode,typed]

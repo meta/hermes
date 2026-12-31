@@ -1798,6 +1798,9 @@ class InstrGen {
   void generateHBCFCompareBranchInst(HBCFCompareBranchInst &inst) {
     hermes_fatal("HBCFCompareBranchInst not generated in native backend");
   }
+  void generateHBCBitsCompareBranchInst(HBCBitsCompareBranchInst &inst) {
+    hermes_fatal("HBCBitsCompareBranchInst not generated in native backend");
+  }
   void generateStringConcatInst(StringConcatInst &inst) {
     os_.indent(2);
     generateRegister(inst);
