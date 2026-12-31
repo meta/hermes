@@ -28,7 +28,8 @@ enum E {
 // CHECK-NEXT:             "type": "Identifier",
 // CHECK-NEXT:             "name": "foo"
 // CHECK-NEXT:           },
-// CHECK-NEXT:           "initializer": null
+// CHECK-NEXT:           "initializer": null,
+// CHECK-NEXT:           "computed": false
 // CHECK-NEXT:         },
 // CHECK-NEXT:         {
 // CHECK-NEXT:           "type": "TSEnumMember",
@@ -40,9 +41,11 @@ enum E {
 // CHECK-NEXT:             "type": "NumericLiteral",
 // CHECK-NEXT:             "value": 1,
 // CHECK-NEXT:             "raw": "1"
-// CHECK-NEXT:           }
+// CHECK-NEXT:           },
+// CHECK-NEXT:           "computed": false
 // CHECK-NEXT:         }
-// CHECK-NEXT:       ]
+// CHECK-NEXT:       ],
+// CHECK-NEXT:       "const": false
 // CHECK-NEXT:     }
 
 // CHECK-NEXT:   ]

@@ -117,7 +117,6 @@ HERMES_KEYWORD(Proto, "proto")
 HERMES_KEYWORD(Opaque, "opaque")
 HERMES_KEYWORD(FlowPlus, "plus")
 HERMES_KEYWORD(FlowMinus, "minus")
-HERMES_KEYWORD(Module, "module")
 HERMES_KEYWORD(Exports, "exports")
 HERMES_KEYWORD(ES, "ES")
 HERMES_KEYWORD(CommonJS, "CommonJS")
@@ -152,6 +151,8 @@ HERMES_KEYWORD(Unique, "unique")
 HERMES_KEYWORD(Abstract, "abstract")
 HERMES_KEYWORD(Override, "override")
 HERMES_KEYWORD(Satisfies, "satisfies")
+HERMES_KEYWORD(Global, "global")
+HERMES_KEYWORD(Require, "require")
 #endif
 
 #if HERMES_PARSE_FLOW || HERMES_PARSE_TS
@@ -161,6 +162,7 @@ HERMES_KEYWORD(Is, "is")
 HERMES_KEYWORD(Infer, "infer")
 HERMES_KEYWORD(Asserts, "asserts")
 HERMES_KEYWORD(Declare, "declare")
+HERMES_KEYWORD(Module, "module")
 HERMES_KEYWORD(Out, "out")
 #endif
 

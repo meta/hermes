@@ -13,12 +13,12 @@
 
 namespace Foo {
 // CHECK-NEXT:     {
-// CHECK-NEXT:       "type": "TSModuleMember",
+// CHECK-NEXT:       "type": "TSModuleDeclaration",
 // CHECK-NEXT:       "id": {
 // CHECK-NEXT:         "type": "Identifier",
 // CHECK-NEXT:         "name": "Foo"
 // CHECK-NEXT:       },
-// CHECK-NEXT:       "initializer": {
+// CHECK-NEXT:       "body": {
 // CHECK-NEXT:         "type": "TSModuleBlock",
 // CHECK-NEXT:         "body": [
 
@@ -66,7 +66,8 @@ export function bar() {}
 
 }
 // CHECK-NEXT:         ]
-// CHECK-NEXT:       }
+// CHECK-NEXT:       },
+// CHECK-NEXT:       "kind": "namespace"
 // CHECK-NEXT:     }
 
 // CHECK-NEXT:   ]

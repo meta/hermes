@@ -293,7 +293,11 @@ pub enum NodeKind {
     TSEnumMember,
     TSModuleDeclaration,
     TSModuleBlock,
-    TSModuleMember,
+    TSAmbientDeclaration,
+    TSImportEqualsDeclaration,
+    TSExternalModuleReference,
+    TSExportAssignment,
+    TSNamespaceExportDeclaration,
     TSTypeParameterDeclaration,
     TSTypeParameter,
     TSTypeParameterInstantiation,
@@ -1066,17 +1070,29 @@ extern "C" {
     // TSEnumDeclaration
     pub fn hermes_get_TSEnumDeclaration_id(node: NodePtr) -> NodePtr;
     pub fn hermes_get_TSEnumDeclaration_members(node: NodePtr) -> NodeListRef;
+    pub fn hermes_get_TSEnumDeclaration_const(node: NodePtr) -> bool;
     // TSEnumMember
     pub fn hermes_get_TSEnumMember_id(node: NodePtr) -> NodePtr;
     pub fn hermes_get_TSEnumMember_initializer(node: NodePtr) -> NodePtrOpt;
+    pub fn hermes_get_TSEnumMember_computed(node: NodePtr) -> bool;
     // TSModuleDeclaration
     pub fn hermes_get_TSModuleDeclaration_id(node: NodePtr) -> NodePtr;
-    pub fn hermes_get_TSModuleDeclaration_body(node: NodePtr) -> NodePtr;
+    pub fn hermes_get_TSModuleDeclaration_body(node: NodePtr) -> NodePtrOpt;
+    pub fn hermes_get_TSModuleDeclaration_kind(node: NodePtr) -> NodeLabel;
     // TSModuleBlock
     pub fn hermes_get_TSModuleBlock_body(node: NodePtr) -> NodeListRef;
-    // TSModuleMember
-    pub fn hermes_get_TSModuleMember_id(node: NodePtr) -> NodePtr;
-    pub fn hermes_get_TSModuleMember_initializer(node: NodePtr) -> NodePtrOpt;
+    // TSAmbientDeclaration
+    pub fn hermes_get_TSAmbientDeclaration_declaration(node: NodePtr) -> NodePtr;
+    // TSImportEqualsDeclaration
+    pub fn hermes_get_TSImportEqualsDeclaration_id(node: NodePtr) -> NodePtr;
+    pub fn hermes_get_TSImportEqualsDeclaration_moduleReference(node: NodePtr) -> NodePtr;
+    pub fn hermes_get_TSImportEqualsDeclaration_importKind(node: NodePtr) -> NodeLabel;
+    // TSExternalModuleReference
+    pub fn hermes_get_TSExternalModuleReference_expression(node: NodePtr) -> NodePtr;
+    // TSExportAssignment
+    pub fn hermes_get_TSExportAssignment_expression(node: NodePtr) -> NodePtr;
+    // TSNamespaceExportDeclaration
+    pub fn hermes_get_TSNamespaceExportDeclaration_id(node: NodePtr) -> NodePtr;
     // TSTypeParameterDeclaration
     pub fn hermes_get_TSTypeParameterDeclaration_params(node: NodePtr) -> NodeListRef;
     // TSTypeParameter

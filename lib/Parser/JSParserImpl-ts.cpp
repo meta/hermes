@@ -788,12 +788,41 @@ Optional<ESTree::Node *> JSParserImpl::parseTSDeclaration() {
     return parseTSTypeAliasDeclaration(start);
   }
 
-  if (check(namespaceIdent_)) {
-    return parseTSNamespaceDeclaration();
+  if (checkN(namespaceIdent_, kw_.identModule, kw_.identGlobal))
+    return parseTSModuleDeclaration();
+
+  if (checkAndEat(kw_.identDeclare)) {
+    llvh::SaveAndRestore<bool> saveAmbient{inTSAmbientContext_, true};
+    ESTree::Node *decl;
+    if (check(TokenKind::rw_var)) {
+      auto optVar = parseVariableStatement(Param{});
+      if (!optVar)
+        return None;
+      decl = *optVar;
+    } else {
+      auto optDecl = parseDeclaration(Param{});
+      if (!optDecl)
+        return None;
+      decl = *optDecl;
+    }
+    return setLocation(
+        start, decl, new (context_) ESTree::TSAmbientDeclarationNode(decl));
   }
 
-  assert(check(TokenKind::rw_enum));
   return parseTSEnumDeclaration();
+}
+
+bool JSParserImpl::checkTSAmbientDeclaration() {
+  assert(check(kw_.identDeclare));
+  JSLexer::SavePoint savePoint{&lexer_};
+  CollectMessagesRAII collect{&sm_, /* discardMessages */ true};
+  // A regular expression would have to be scanned to its end.
+  advance(JSLexer::GrammarContext::AllowDiv);
+  bool result = !lexer_.isNewLineBeforeCurrentToken() &&
+      !checkN(kw_.identDeclare, TokenKind::at) &&
+      (check(TokenKind::rw_var) || checkDeclaration());
+  savePoint.restore();
+  return result;
 }
 
 Optional<ESTree::Node *> JSParserImpl::parseTSTypeAliasDeclaration(
@@ -925,6 +954,8 @@ Optional<ESTree::Node *> JSParserImpl::parseTSInterfaceDeclaration() {
       bodyStart,
       getPrevTokenEndLoc(),
       new (context_) ESTree::TSInterfaceBodyNode(std::move(members)));
+  // The '}' was parsed as a part of a type, but a new statement can start.
+  lexer_.rescanTokenAfterType(JSLexer::GrammarContext::AllowRegExp);
 
   return setLocation(
       start,
@@ -962,10 +993,13 @@ void JSParserImpl::checkTSNoTypeSpecifiers(ESTree::NodeList &specifiers) {
 }
 
 Optional<ESTree::Node *> JSParserImpl::parseTSEnumDeclaration() {
+  assert(check(TokenKind::rw_enum, TokenKind::rw_const));
+  SMLoc start = tok_->getStartLoc();
+  bool isConst = checkAndEat(TokenKind::rw_const);
   assert(check(TokenKind::rw_enum));
-  SMLoc start = advance(JSLexer::GrammarContext::Type).Start;
+  advance();
 
-  auto optName = parseBindingIdentifier(Param{});
+  auto optName = parseBindingIdentifier(Param{}, AllowTypeAnnotation::No);
   if (!optName) {
     errorExpected(
         TokenKind::identifier, "in enum declaration", "start of enum", start);
@@ -975,7 +1009,7 @@ Optional<ESTree::Node *> JSParserImpl::parseTSEnumDeclaration() {
 
   if (!eat(
           TokenKind::l_brace,
-          JSLexer::GrammarContext::Type,
+          JSLexer::GrammarContext::AllowRegExp,
           "in enum declaration",
           "start of enum",
           start))
@@ -989,13 +1023,13 @@ Optional<ESTree::Node *> JSParserImpl::parseTSEnumDeclaration() {
       return None;
     members.push_back(**optMember);
 
-    if (!checkAndEat(TokenKind::comma, JSLexer::GrammarContext::Type))
+    if (!checkAndEat(TokenKind::comma))
       break;
   }
 
   if (!eat(
           TokenKind::r_brace,
-          JSLexer::GrammarContext::Type,
+          JSLexer::GrammarContext::AllowRegExp,
           "in enum declaration",
           "start of enum",
           start))
@@ -1004,18 +1038,17 @@ Optional<ESTree::Node *> JSParserImpl::parseTSEnumDeclaration() {
   return setLocation(
       start,
       getPrevTokenEndLoc(),
-      new (context_) ESTree::TSEnumDeclarationNode(name, std::move(members)));
+      new (context_)
+          ESTree::TSEnumDeclarationNode(name, std::move(members), isConst));
 }
 
 Optional<ESTree::Node *> JSParserImpl::parseTSEnumMember() {
   SMLoc start = tok_->getStartLoc();
 
-  auto optName = parseBindingIdentifier(Param{});
-  if (!optName) {
-    errorExpected(
-        TokenKind::identifier, "in enum member", "start of member", start);
+  bool computed = check(TokenKind::l_square);
+  auto optName = parsePropertyName();
+  if (!optName)
     return None;
-  }
   ESTree::Node *name = *optName;
 
   ESTree::Node *init = nullptr;
@@ -1029,58 +1062,182 @@ Optional<ESTree::Node *> JSParserImpl::parseTSEnumMember() {
   return setLocation(
       start,
       getPrevTokenEndLoc(),
-      new (context_) ESTree::TSEnumMemberNode(name, init));
+      new (context_) ESTree::TSEnumMemberNode(name, init, computed));
 }
 
-Optional<ESTree::Node *> JSParserImpl::parseTSNamespaceDeclaration() {
-  assert(check(namespaceIdent_));
-  SMLoc start = advance(JSLexer::GrammarContext::Type).Start;
+Optional<ESTree::Node *> JSParserImpl::parseTSModuleDeclaration() {
+  assert(checkN(namespaceIdent_, kw_.identModule, kw_.identGlobal));
+  SMLoc start = tok_->getStartLoc();
+  UniqueString *kind = tok_->getIdentifier();
 
-  auto optName = parseTSQualifiedName();
-  if (!optName) {
-    errorExpected(
-        TokenKind::identifier,
-        "in namespace declaration",
-        "start of namespace",
-        start);
-    return None;
-  }
-  ESTree::Node *name = *optName;
-
-  if (!eat(
-          TokenKind::l_brace,
-          JSLexer::GrammarContext::Type,
-          "in namespace declaration",
-          "start of namespace",
-          start))
-    return None;
-
-  ESTree::NodeList members{};
-
-  while (!check(TokenKind::r_brace)) {
-    auto optMember =
-        parseStatementListItem(Param{}, AllowImportExport::Yes, members);
-    if (!optMember)
+  ESTree::Node *id;
+  // The name of `global` is `global`.
+  if (!check(kw_.identGlobal))
+    advance();
+  if (check(TokenKind::string_literal)) {
+    id = setLocation(
+        tok_,
+        tok_,
+        new (context_) ESTree::StringLiteralNode(tok_->getStringLiteral()));
+    advance();
+  } else {
+    auto optId = parseTSQualifiedName();
+    if (!optId)
       return None;
+    id = *optId;
   }
 
-  if (!eat(
-          TokenKind::r_brace,
-          JSLexer::GrammarContext::Type,
-          "in namespace declaration",
-          "start of namespace",
-          start))
-    return None;
+  ESTree::Node *body = nullptr;
+  if (check(TokenKind::l_brace) || !llvh::isa<ESTree::StringLiteralNode>(id)) {
+    SMLoc bodyStart = tok_->getStartLoc();
+    if (!eat(
+            TokenKind::l_brace,
+            JSLexer::GrammarContext::AllowRegExp,
+            "in namespace declaration",
+            "start of namespace",
+            start))
+      return None;
 
-  ESTree::Node *body = setLocation(
-      start,
-      getPrevTokenEndLoc(),
-      new (context_) ESTree::TSModuleBlockNode(std::move(members)));
+    ESTree::NodeList members{};
+    while (!check(TokenKind::r_brace)) {
+      if (!parseStatementListItem(Param{}, AllowImportExport::Yes, members))
+        return None;
+    }
+
+    if (!eat(
+            TokenKind::r_brace,
+            JSLexer::GrammarContext::AllowRegExp,
+            "in namespace declaration",
+            "start of namespace",
+            start))
+      return None;
+
+    body = setLocation(
+        bodyStart,
+        getPrevTokenEndLoc(),
+        new (context_) ESTree::TSModuleBlockNode(std::move(members)));
+  } else if (!eatSemi()) {
+    // declare module "m";
+    return None;
+  }
 
   return setLocation(
       start,
       getPrevTokenEndLoc(),
-      new (context_) ESTree::TSModuleMemberNode(name, body));
+      new (context_) ESTree::TSModuleDeclarationNode(id, body, kind));
+}
+
+/// \return whether \p kind is a word that is only reserved in strict mode. The
+/// parser of TypeScript accepts these as names.
+static bool isStrictModeReservedWord(TokenKind kind) {
+  switch (kind) {
+    case TokenKind::rw_static:
+    case TokenKind::rw_implements:
+    case TokenKind::rw_interface:
+    case TokenKind::rw_package:
+    case TokenKind::rw_private:
+    case TokenKind::rw_protected:
+    case TokenKind::rw_public:
+    case TokenKind::rw_yield:
+      return true;
+    default:
+      return false;
+  }
+}
+
+Optional<ESTree::Node *> JSParserImpl::parseTSImportEquals(
+    SMLoc start,
+    ESTree::Node *id,
+    UniqueString *kind) {
+  assert(check(TokenKind::equal));
+  advance();
+  if (!isStrictModeReservedWord(tok_->getKind()) &&
+      !need(
+          TokenKind::identifier,
+          "after '=' in import declaration",
+          "start of import declaration",
+          start))
+    return None;
+
+  OptValue<TokenKind> optNext = lexer_.lookahead1<false>(None);
+  ESTree::Node *reference;
+  if (check(kw_.identRequire) && optNext && *optNext == TokenKind::l_paren) {
+    SMLoc requireLoc = advance().Start;
+    SMLoc parenLoc = advance().Start;
+    if (!need(
+            TokenKind::string_literal,
+            "in 'require' of import declaration",
+            "start of 'require'",
+            requireLoc))
+      return None;
+    ESTree::Node *source = setLocation(
+        tok_,
+        tok_,
+        new (context_) ESTree::StringLiteralNode(tok_->getStringLiteral()));
+    advance();
+    if (!eat(
+            TokenKind::r_paren,
+            JSLexer::GrammarContext::AllowRegExp,
+            "at end of 'require'",
+            "location of '('",
+            parenLoc))
+      return None;
+    reference = setLocation(
+        requireLoc,
+        getPrevTokenEndLoc(),
+        new (context_) ESTree::TSExternalModuleReferenceNode(source));
+  } else {
+    auto optName = parseTSQualifiedName(/* allowReservedWords */ false);
+    if (!optName)
+      return None;
+    reference = *optName;
+  }
+
+  if (!eatSemi())
+    return None;
+  return setLocation(
+      start,
+      getPrevTokenEndLoc(),
+      new (context_)
+          ESTree::TSImportEqualsDeclarationNode(id, reference, kind));
+}
+
+Optional<ESTree::Node *> JSParserImpl::parseTSExportAssignment(SMLoc start) {
+  assert(check(TokenKind::equal));
+  advance();
+  auto optExpr = parseAssignmentExpression(ParamIn);
+  if (!optExpr)
+    return None;
+  if (!eatSemi())
+    return None;
+  return setLocation(
+      start,
+      getPrevTokenEndLoc(),
+      new (context_) ESTree::TSExportAssignmentNode(*optExpr));
+}
+
+Optional<ESTree::Node *> JSParserImpl::parseTSNamespaceExport(SMLoc start) {
+  assert(check(asIdent_));
+  advance();
+  if (!checkAndEat(namespaceIdent_)) {
+    error(tok_->getSourceRange(), "'namespace' expected after 'export as'");
+    return None;
+  }
+  auto optName = parseBindingIdentifier(Param{}, AllowTypeAnnotation::No);
+  if (!optName) {
+    errorExpected(
+        TokenKind::identifier,
+        "after 'export as namespace'",
+        "start of export",
+        start);
+    return None;
+  }
+  if (!eatSemi())
+    return None;
+  return setLocation(
+      start,
+      getPrevTokenEndLoc(),
+      new (context_) ESTree::TSNamespaceExportDeclarationNode(*optName));
 }
 
 Optional<ESTree::Node *> JSParserImpl::parseTSTypeParameters() {
@@ -1493,7 +1650,8 @@ Optional<ESTree::TSTypeReferenceNode *> JSParserImpl::parseTSTypeReference() {
       new (context_) ESTree::TSTypeReferenceNode(typeName, typeParams));
 }
 
-Optional<ESTree::Node *> JSParserImpl::parseTSQualifiedName() {
+Optional<ESTree::Node *> JSParserImpl::parseTSQualifiedName(
+    bool allowReservedWords) {
   SMLoc start = tok_->getStartLoc();
   ESTree::Node *typeName = setLocation(
       tok_,
@@ -1503,7 +1661,9 @@ Optional<ESTree::Node *> JSParserImpl::parseTSQualifiedName() {
   advance(JSLexer::GrammarContext::Type);
 
   while (checkAndEat(TokenKind::period, JSLexer::GrammarContext::Type)) {
-    if (!check(TokenKind::identifier) && !tok_->isResWord()) {
+    if (!check(TokenKind::identifier) &&
+        !(allowReservedWords && tok_->isResWord()) &&
+        !isStrictModeReservedWord(tok_->getKind())) {
       errorExpected(
           TokenKind::identifier,
           "in qualified type name",

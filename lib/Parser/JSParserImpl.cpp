@@ -882,7 +882,12 @@ Optional<ESTree::Node *> JSParserImpl::parseDeclaration(Param param) {
     return *optClass;
   }
 
-  if (check(TokenKind::rw_const) || checkUnescaped(letIdent_)) {
+  bool isLexical = check(TokenKind::rw_const) || checkUnescaped(letIdent_);
+#if HERMES_PARSE_TS
+  if (check(TokenKind::rw_const) && checkTSConstEnum())
+    isLexical = false;
+#endif
+  if (isLexical) {
     auto optLexDecl = parseLexicalDeclaration(ParamIn);
     if (!optLexDecl)
       return None;
@@ -1164,7 +1169,12 @@ JSParserImpl::parseLexicalDeclaration(Param param) {
   if (!eatSemi())
     return None;
 
-  if (isConst) {
+  bool needsInit = true;
+#if HERMES_PARSE_TS
+  needsInit = !inTSAmbientContext_;
+#endif
+
+  if (isConst && needsInit) {
     for (const ESTree::Node &decl : declList) {
       const auto *varDecl = cast<ESTree::VariableDeclaratorNode>(&decl);
       if (!varDecl->_init) {
@@ -1188,7 +1198,8 @@ JSParserImpl::parseLexicalDeclaration(Param param) {
       new (context_)
           ESTree::VariableDeclarationNode(kindIdent, std::move(declList)));
 
-  ensureDestructuringInitialized(res);
+  if (needsInit)
+    ensureDestructuringInitialized(res);
 
   return res;
 }
@@ -1311,6 +1322,22 @@ JSParserImpl::parseVariableDeclaration(
     }
 
     target = *optIdent;
+#if HERMES_PARSE_TS
+    if (check(TokenKind::exclaim) && context_.getParseTS() &&
+        param.has(ParamIn) && !(*optIdent)->_typeAnnotation &&
+        !(*optIdent)->_optional && !lexer_.isNewLineBeforeCurrentToken()) {
+      // x!: T
+      advance();
+      if (check(TokenKind::colon)) {
+        SMLoc annotStart = advance(JSLexer::GrammarContext::Type).Start;
+        auto optType = parseTypeAnnotationTS(annotStart);
+        if (!optType)
+          return None;
+        (*optIdent)->_typeAnnotation = *optType;
+        target->setEndLoc(getPrevTokenEndLoc());
+      }
+    }
+#endif
   }
 
   // No initializer?
@@ -8764,8 +8791,7 @@ bool JSParserImpl::parseWithClause(ESTree::NodeList &attributes) {
   return true;
 }
 
-Optional<ESTree::ImportDeclarationNode *>
-JSParserImpl::parseImportDeclaration() {
+Optional<ESTree::Node *> JSParserImpl::parseImportDeclaration() {
   assert(
       check(TokenKind::rw_import) &&
       "import declaration must start with 'import'");
@@ -8803,6 +8829,16 @@ JSParserImpl::parseImportDeclaration() {
   if (!optKind)
     return None;
   UniqueString *kind = *optKind;
+
+#if HERMES_PARSE_TS
+  if (check(TokenKind::equal) && context_.getParseTS() &&
+      specifiers.size() == 1 &&
+      specifiers.front().getEndLoc() == getPrevTokenEndLoc()) {
+    if (auto *specifier =
+            dyn_cast<ESTree::ImportDefaultSpecifierNode>(&specifiers.front()))
+      return parseTSImportEquals(startLoc, specifier->_local, kind);
+  }
+#endif
 
   auto optFromClause = parseFromClause();
   if (!optFromClause) {
@@ -8852,15 +8888,22 @@ Optional<UniqueString *> JSParserImpl::parseImportClause(
   // Not actually a type import, just import default with the name 'type':
   //   import type from 'm'
   //   import type, {x} from 'm'
+  // Or in TypeScript:
+  //   import type = require('m')
   // But in TypeScript, 'from' is the name here:
   //   import type from from 'm'
+  //   import type from = require('m')
   bool isTypeName =
       kind == typeIdent_ && (check(fromIdent_) || check(TokenKind::comma));
 #if HERMES_PARSE_TS
   if (isTypeName && context_.getParseTS() && check(fromIdent_)) {
     OptValue<TokenKind> optNext = lexer_.lookahead1<false>(None);
-    isTypeName = !(optNext.hasValue() && *optNext == TokenKind::identifier);
+    isTypeName =
+        !(optNext.hasValue() &&
+          (*optNext == TokenKind::identifier || *optNext == TokenKind::equal));
   }
+  if (kind == typeIdent_ && check(TokenKind::equal) && context_.getParseTS())
+    isTypeName = true;
 #endif
 
   if (isTypeName || check(TokenKind::identifier)) {
@@ -8878,7 +8921,8 @@ Optional<UniqueString *> JSParserImpl::parseImportClause(
       // ImportedDefaultBinding
       // ImportedDefaultBinding , NameSpaceImport
       // ImportedDefaultBinding , NamedImports
-      auto optDefaultBinding = parseBindingIdentifier(Param{});
+      auto optDefaultBinding =
+          parseBindingIdentifier(Param{}, AllowTypeAnnotation::No);
       if (!optDefaultBinding) {
         errorExpected(
             TokenKind::identifier,
@@ -8941,7 +8985,7 @@ Optional<ESTree::Node *> JSParserImpl::parseNameSpaceImport() {
     return None;
   }
 
-  auto optLocal = parseBindingIdentifier(Param{});
+  auto optLocal = parseBindingIdentifier(Param{}, AllowTypeAnnotation::No);
   if (!optLocal) {
     errorExpected(
         TokenKind::identifier,
@@ -9160,6 +9204,28 @@ Optional<ESTree::Node *> JSParserImpl::parseExportDeclaration() {
       advance();
     }
   }
+  if (context_.getParseTS()) {
+    if (check(TokenKind::equal))
+      return parseTSExportAssignment(startLoc);
+    if (check(asIdent_))
+      return parseTSNamespaceExport(startLoc);
+    if (check(TokenKind::rw_import)) {
+      // export import x = ...
+      auto optImport = parseImportDeclaration();
+      if (!optImport)
+        return None;
+      if (!llvh::isa<ESTree::TSImportEqualsDeclarationNode>(*optImport)) {
+        error(
+            (*optImport)->getSourceRange(),
+            "an import declaration can't be exported");
+      }
+      return setLocation(
+          startLoc,
+          *optImport,
+          new (context_) ESTree::ExportNamedDeclarationNode(
+              *optImport, {}, nullptr, valueIdent_));
+    }
+  }
 #endif
 
   if (checkAndEat(TokenKind::star)) {
@@ -9302,6 +9368,18 @@ Optional<ESTree::Node *> JSParserImpl::parseExportDeclaration() {
           startLoc,
           *optRecord,
           new (context_) ESTree::ExportDefaultDeclarationNode(*optRecord));
+#endif
+#if HERMES_PARSE_TS
+    } else if (
+        context_.getParseTS() &&
+        checkN(TokenKind::rw_interface, interfaceIdent_)) {
+      auto optInterface = parseTSInterfaceDeclaration();
+      if (!optInterface)
+        return None;
+      return setLocation(
+          startLoc,
+          *optInterface,
+          new (context_) ESTree::ExportDefaultDeclarationNode(*optInterface));
 #endif
     } else {
       // export default AssignmentExpression ;

@@ -635,10 +635,19 @@ class JSParserImpl {
 
 #if HERMES_PARSE_TS
     if (context_.getParseTS()) {
-      if (checkN(typeIdent_, interfaceIdent_, namespaceIdent_)) {
+      if (checkN(
+              typeIdent_, interfaceIdent_, namespaceIdent_, kw_.identModule)) {
         auto optNext = lexer_.lookahead1(llvh::None);
-        return optNext.hasValue() && *optNext == TokenKind::identifier;
+        return optNext.hasValue() &&
+            (*optNext == TokenKind::identifier ||
+             (*optNext == TokenKind::string_literal && check(kw_.identModule)));
       }
+      if (check(kw_.identGlobal)) {
+        auto optNext = lexer_.lookahead1<false>(llvh::None);
+        return optNext.hasValue() && *optNext == TokenKind::l_brace;
+      }
+      if (check(kw_.identDeclare))
+        return checkTSAmbientDeclaration();
       if (check(TokenKind::rw_interface)) {
         return true;
       }
@@ -1697,7 +1706,7 @@ class JSParserImpl {
 
   bool parseWithClause(ESTree::NodeList &attributes);
 
-  Optional<ESTree::ImportDeclarationNode *> parseImportDeclaration();
+  Optional<ESTree::Node *> parseImportDeclaration();
 
   /// \return the kind of the import.
   Optional<UniqueString *> parseImportClause(ESTree::NodeList &specifiers);
@@ -2189,6 +2198,19 @@ class JSParserImpl {
       Optional<SMLoc> wrappedStart = None);
 
   Optional<ESTree::Node *> parseTSDeclaration();
+  /// \return whether the current `declare` starts a declaration.
+  bool checkTSAmbientDeclaration();
+  /// Whether this is part of a declaration with `declare`, where for example a
+  /// constant needs no initializer.
+  bool inTSAmbientContext_{false};
+  /// \return whether the current `const` starts an enum.
+  bool checkTSConstEnum() {
+    assert(check(TokenKind::rw_const));
+    if (!context_.getParseTS())
+      return false;
+    OptValue<TokenKind> optNext = lexer_.lookahead1<false>(None);
+    return optNext && *optNext == TokenKind::rw_enum;
+  }
   Optional<ESTree::Node *> parseTSTypeAliasDeclaration(SMLoc start);
   Optional<ESTree::Node *> parseTSInterfaceDeclaration();
   /// Report an error for every import or export specifier in \p specifiers with
@@ -2207,7 +2229,15 @@ class JSParserImpl {
   bool parseTSClassImplements(ESTree::NodeList &implements);
   Optional<ESTree::Node *> parseTSEnumDeclaration();
   Optional<ESTree::Node *> parseTSEnumMember();
-  Optional<ESTree::Node *> parseTSNamespaceDeclaration();
+  /// Parse a declaration with `namespace`, `module` or `global`.
+  Optional<ESTree::Node *> parseTSModuleDeclaration();
+  /// Parse the rest of `import id = ...`, from the '='.
+  Optional<ESTree::Node *>
+  parseTSImportEquals(SMLoc start, ESTree::Node *id, UniqueString *kind);
+  /// Parse the rest of `export = x`, from the '='.
+  Optional<ESTree::Node *> parseTSExportAssignment(SMLoc start);
+  /// Parse the rest of `export as namespace A`, from the `as`.
+  Optional<ESTree::Node *> parseTSNamespaceExport(SMLoc start);
 
   Optional<ESTree::Node *> parseTSTypeParameters();
   /// \return whether the current '<' starts the type parameters of an arrow
@@ -2331,7 +2361,10 @@ class JSParserImpl {
   Optional<ESTree::Node *> parseTSPostfixType();
   Optional<ESTree::Node *> parseTSPrimaryType();
   Optional<ESTree::TSTypeReferenceNode *> parseTSTypeReference();
-  Optional<ESTree::Node *> parseTSQualifiedName();
+  /// Parse a name like `a.b.c`.
+  /// \param allowReservedWords whether any reserved word can follow a '.', and
+  ///   not only those of strict mode.
+  Optional<ESTree::Node *> parseTSQualifiedName(bool allowReservedWords = true);
   Optional<ESTree::Node *> parseTSTypeQuery();
   Optional<ESTree::Node *> parseTSImportType();
   Optional<ESTree::Node *> parseTSTemplateLiteralType();

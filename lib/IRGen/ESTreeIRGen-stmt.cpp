@@ -1555,12 +1555,17 @@ void ESTreeIRGen::genExportNamedDeclaration(
       Builder.getModule()->getContext().getSourceErrorManager().error(
           exportDecl->getSourceRange(),
           Twine("class declaration exports are unsupported"));
-    } else {
-      auto *funDecl = llvh::dyn_cast<ESTree::FunctionDeclarationNode>(decl);
+    } else if (
+        auto *funDecl = llvh::dyn_cast<ESTree::FunctionDeclarationNode>(decl)) {
       // export function x() {}
       auto *fun = emitLoad(resolveIdentifierFromID(funDecl->_id), false);
       Builder.createStorePropertyInst(
           fun, exports, getNameFieldFromID(funDecl->_id));
+    } else {
+      // For example, a type.
+      Builder.getModule()->getContext().getSourceErrorManager().error(
+          exportDecl->getSourceRange(),
+          Twine("this declaration cannot be exported"));
     }
 
     return;

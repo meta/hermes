@@ -2098,6 +2098,7 @@ function deserializeTSEnumDeclaration() {
     loc: this.addEmptyLoc(),
     id: this.deserializeNode(),
     members: this.deserializeNodeList(),
+    const: this.deserializeBoolean(),
   };
 }
 function deserializeTSEnumMember() {
@@ -2106,6 +2107,7 @@ function deserializeTSEnumMember() {
     loc: this.addEmptyLoc(),
     id: this.deserializeNode(),
     initializer: this.deserializeNode(),
+    computed: this.deserializeBoolean(),
   };
 }
 function deserializeTSModuleDeclaration() {
@@ -2114,6 +2116,7 @@ function deserializeTSModuleDeclaration() {
     loc: this.addEmptyLoc(),
     id: this.deserializeNode(),
     body: this.deserializeNode(),
+    kind: this.deserializeString(),
   };
 }
 function deserializeTSModuleBlock() {
@@ -2123,12 +2126,41 @@ function deserializeTSModuleBlock() {
     body: this.deserializeNodeList(),
   };
 }
-function deserializeTSModuleMember() {
+function deserializeTSAmbientDeclaration() {
   return {
-    type: 'TSModuleMember',
+    type: 'TSAmbientDeclaration',
+    loc: this.addEmptyLoc(),
+    declaration: this.deserializeNode(),
+  };
+}
+function deserializeTSImportEqualsDeclaration() {
+  return {
+    type: 'TSImportEqualsDeclaration',
     loc: this.addEmptyLoc(),
     id: this.deserializeNode(),
-    initializer: this.deserializeNode(),
+    moduleReference: this.deserializeNode(),
+    importKind: this.deserializeString(),
+  };
+}
+function deserializeTSExternalModuleReference() {
+  return {
+    type: 'TSExternalModuleReference',
+    loc: this.addEmptyLoc(),
+    expression: this.deserializeNode(),
+  };
+}
+function deserializeTSExportAssignment() {
+  return {
+    type: 'TSExportAssignment',
+    loc: this.addEmptyLoc(),
+    expression: this.deserializeNode(),
+  };
+}
+function deserializeTSNamespaceExportDeclaration() {
+  return {
+    type: 'TSNamespaceExportDeclaration',
+    loc: this.addEmptyLoc(),
+    id: this.deserializeNode(),
   };
 }
 function deserializeTSTypeParameterDeclaration() {
@@ -2656,7 +2688,11 @@ module.exports = [
   deserializeTSEnumMember,
   deserializeTSModuleDeclaration,
   deserializeTSModuleBlock,
-  deserializeTSModuleMember,
+  deserializeTSAmbientDeclaration,
+  deserializeTSImportEqualsDeclaration,
+  deserializeTSExternalModuleReference,
+  deserializeTSExportAssignment,
+  deserializeTSNamespaceExportDeclaration,
   deserializeTSTypeParameterDeclaration,
   deserializeTSTypeParameter,
   deserializeTSTypeParameterInstantiation,

@@ -7,8 +7,14 @@
 
 // RUN: (! %hermesc --transform-ts --dump-transformed-ast %s 2>&1) | %FileCheck %s
 
-// CHECK: {{.*}}:12:1: error: TypeScript enums are not supported with --transform-ts
-// CHECK: {{.*}}:14:1: error: TypeScript namespaces/modules are not supported with --transform-ts
+// CHECK: {{.*}}:14:1: error: TypeScript enums are not supported with --transform-ts
+// CHECK: {{.*}}:16:1: error: TypeScript namespaces/modules are not supported with --transform-ts
+// CHECK: {{.*}}:18:1: error: TypeScript namespaces/modules are not supported with --transform-ts
+// CHECK: {{.*}}:20:1: error: TypeScript namespaces/modules are not supported with --transform-ts
 enum Color { Red, Green, Blue }
 
 namespace Foo { const x = 1; }
+
+namespace Outer { namespace Inner { let x; } }
+
+namespace Alias { export import D = B.C; }

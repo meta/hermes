@@ -41,6 +41,8 @@ the AST transformation pass:
   `export { type Foo } from "bar"`). The module is still loaded, even if there
   are no other specifiers.
 - **`implements` clauses** on classes (`class Foo implements Bar`)
+- **Ambient declarations** (`declare let x: T`, `declare module "m" { ... }`)
+- **Namespaces that contain only types** (`namespace Foo { type T = string }`)
 - **Type arguments** on call/new expressions (`foo<T>(x)`, `new C<T>()`), and
   without a call (`const g = foo<T>`)
 - **TS modifiers** on classes and their members (`abstract`, `override`,
@@ -56,8 +58,10 @@ The following TypeScript constructs have runtime semantics and cannot be
 simply erased. Using them with `--transform-ts` produces an error:
 
 - **Enums** (`enum Color { Red, Green, Blue }`)
-- **Namespaces / modules** (`namespace Foo { ... }`)
+- **Namespaces / modules** that contain values (`namespace Foo { let x = 1; }`)
 - **Parameter properties** (`constructor(public x: number)`)
+- **CommonJS imports and exports** (`import x = require("m")`, `export = x`) and
+  import aliases (`import x = a.b`). `import type x = require("m")` is erased.
 
 ## Restrictions
 
@@ -72,9 +76,9 @@ in the same pipeline slot as the async generator transform. It operates by:
 1. Walking the AST using the recursive visitor framework.
 2. Nulling out type annotation fields on nodes (identifiers, functions,
    classes, patterns, call expressions).
-3. Removing type-only declaration nodes from statement lists (type aliases,
-   interfaces, type-only imports/exports), and type-only specifiers from the
-   others.
+3. Removing type-only nodes from statement lists and class bodies (type aliases,
+   interfaces, type-only imports/exports, declarations with `declare`, functions
+   without a body), and type-only specifiers from the other imports/exports.
 4. Unwrapping type assertion expressions (`x as T` becomes `x`).
 5. Reporting errors for non-erasable constructs.
 
@@ -89,7 +93,8 @@ the parent level makes them unreachable, so no explicit handlers are needed.
 | Type annotations | Stripped | Stripped |
 | Interfaces / type aliases | Stripped | Stripped |
 | Enums | Error | Error (unless `--experimental-transform-types`) |
-| Namespaces | Error | Error (unless `--experimental-transform-types`) |
+| Namespaces with values | Error | Error (unless `--experimental-transform-types`) |
+| Namespaces with only types | Stripped | Stripped |
 | Parameter properties | Error | Error (unless `--experimental-transform-types`) |
 | `import type` | Stripped | Stripped |
 | Per-specifier `import { type X }` | Stripped | Stripped |

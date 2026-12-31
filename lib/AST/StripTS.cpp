@@ -19,8 +19,8 @@ namespace {
 using namespace ESTree;
 
 /// Visitor that strips erasable TypeScript syntax from the AST.
-/// Non-erasable constructs (enum, namespace, parameter properties) produce
-/// errors.
+/// Non-erasable constructs (enums, namespaces with values, parameter
+/// properties, `export =`, and `import =` without `type`) produce errors.
 class StripTSTransformer
     : public ESTree::RecursionDepthTracker<StripTSTransformer> {
  public:
@@ -108,6 +108,16 @@ class StripTSTransformer
   }
 
   void visit(TSInterfaceDeclarationNode *node, Node **ppNode) {
+    // Remove the entire node from its parent list.
+    *ppNode = nullptr;
+  }
+
+  void visit(TSAmbientDeclarationNode *node, Node **ppNode) {
+    // Remove the entire node from its parent list.
+    *ppNode = nullptr;
+  }
+
+  void visit(TSNamespaceExportDeclarationNode *node, Node **ppNode) {
     // Remove the entire node from its parent list.
     *ppNode = nullptr;
   }
@@ -302,19 +312,34 @@ class StripTSTransformer
 
   // --- Non-erasable: produce errors ---
 
+  void visit(TSImportEqualsDeclarationNode *node, Node **ppNode) {
+    if (node->_importKind ==
+        context_.getIdentifier("type").getUnderlyingPointer()) {
+      *ppNode = nullptr;
+      return;
+    }
+    sm_.error(
+        node->getSourceRange(),
+        "TypeScript `import =` is not supported with --transform-ts");
+  }
+
+  void visit(TSExportAssignmentNode *node) {
+    sm_.error(
+        node->getSourceRange(),
+        "TypeScript `export =` is not supported with --transform-ts");
+  }
+
   void visit(TSEnumDeclarationNode *node) {
     sm_.error(
         node->getStartLoc(),
         "TypeScript enums are not supported with --transform-ts");
   }
 
-  void visit(TSModuleDeclarationNode *node) {
-    sm_.error(
-        node->getStartLoc(),
-        "TypeScript namespaces/modules are not supported with --transform-ts");
-  }
-
-  void visit(TSModuleMemberNode *node) {
+  void visit(TSModuleDeclarationNode *node, Node **ppNode) {
+    if (isTypeOnly(node)) {
+      *ppNode = nullptr;
+      return;
+    }
     sm_.error(
         node->getStartLoc(),
         "TypeScript namespaces/modules are not supported with --transform-ts");
@@ -333,6 +358,38 @@ class StripTSTransformer
   }
 
  private:
+  /// \return whether \p statement, which is in a namespace, is only a type or a
+  ///   namespace with nothing but types. TypeScript creates no object for a
+  ///   namespace that contains only these.
+  static bool isTypeOnly(Node *statement) {
+    // An alias that isn't exported. If the namespace uses it at runtime,
+    // another statement isn't only a type.
+    if (llvh::isa<TSImportEqualsDeclarationNode>(statement))
+      return true;
+    if (auto *exportNode =
+            llvh::dyn_cast<ExportNamedDeclarationNode>(statement)) {
+      if (!exportNode->_declaration)
+        return exportNode->_exportKind->str() == "type";
+      statement = exportNode->_declaration;
+    }
+    // `declare` before a type changes nothing.
+    if (auto *ambient = llvh::dyn_cast<TSAmbientDeclarationNode>(statement)) {
+      statement = ambient->_declaration;
+    }
+    if (auto *module = llvh::dyn_cast<TSModuleDeclarationNode>(statement)) {
+      auto *block = llvh::cast_or_null<TSModuleBlockNode>(module->_body);
+      if (!block)
+        return true;
+      for (Node &member : block->_body) {
+        if (!isTypeOnly(&member))
+          return false;
+      }
+      return true;
+    }
+    return llvh::isa<TSInterfaceDeclarationNode>(statement) ||
+        llvh::isa<TSTypeAliasDeclarationNode>(statement);
+  }
+
   /// Report an error if there is a decorator in \p decorators. They belong to a
   /// member that is only a type, but would have an effect at runtime.
   void checkNoDecorator(NodeList &decorators) {

@@ -1423,26 +1423,51 @@ ESTREE_NODE_1_ARGS(
     TSInterfaceBody, TS,
     NodeList, body, false)
 
-ESTREE_NODE_2_ARGS(
+ESTREE_NODE_3_ARGS(
     TSEnumDeclaration, TS,
     NodePtr, id, false,
-    NodeList, members, false)
-ESTREE_NODE_2_ARGS(
+    NodeList, members, false,
+    NodeBoolean, const, false)
+ESTREE_NODE_3_ARGS(
     TSEnumMember, TS,
     NodePtr, id, false,
-    NodePtr, initializer, true)
+    NodePtr, initializer, true,
+    NodeBoolean, computed, false)
 
-ESTREE_NODE_2_ARGS(
+// `kind` is "namespace", "module" or "global".
+// The body is null in `declare module "m";`.
+ESTREE_NODE_3_ARGS(
     TSModuleDeclaration, TS,
     NodePtr, id, false,
-    NodePtr, body, false)
+    NodePtr, body, true,
+    NodeLabel, kind, false)
 ESTREE_NODE_1_ARGS(
     TSModuleBlock, TS,
     NodeList, body, false)
-ESTREE_NODE_2_ARGS(
-    TSModuleMember, TS,
+
+// `declare` before any declaration.
+ESTREE_NODE_1_ARGS(
+    TSAmbientDeclaration, TS,
+    NodePtr, declaration, false)
+
+// `import x = require("m")` or `import x = a.b`
+ESTREE_NODE_3_ARGS(
+    TSImportEqualsDeclaration, TS,
     NodePtr, id, false,
-    NodePtr, initializer, true)
+    NodePtr, moduleReference, false,
+    NodeLabel, importKind, false)
+// `require("m")`
+ESTREE_NODE_1_ARGS(
+    TSExternalModuleReference, TS,
+    NodePtr, expression, false)
+// `export = x`
+ESTREE_NODE_1_ARGS(
+    TSExportAssignment, TS,
+    NodePtr, expression, false)
+// `export as namespace A`
+ESTREE_NODE_1_ARGS(
+    TSNamespaceExportDeclaration, TS,
+    NodePtr, id, false)
 
 ESTREE_NODE_1_ARGS(
     TSTypeParameterDeclaration, TS,
