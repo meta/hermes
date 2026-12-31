@@ -1577,6 +1577,15 @@ ESTREE_NODE_3_ARGS(
     NodeList, params, false,
     NodePtr, returnType, true)
 
+// import defer * as ns from "m"
+// import.defer("m")
+// `import` is the ImportDeclaration or the ImportExpression without the `defer`.
+// This is a proposal for JavaScript. It evaluates the module at the first access
+// to one of its exports.
+ESTREE_NODE_1_ARGS(
+    TSDeferredImport, TS,
+    NodePtr, import, false)
+
 // `accessor` is a proposal for JavaScript. It makes a property a getter and a
 // setter for a private field.
 ESTREE_NODE_6_ARGS(

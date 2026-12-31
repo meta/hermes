@@ -971,7 +971,7 @@ bool JSParserImpl::parseStatementListItem(
     // Statement begins with a call to `import()`, so do a lookahead to see if
     // the next token is '('.
     // It can also be import.meta, so check for '.'.
-    auto optNext = lexer_.lookahead1(None);
+    auto optNext = lexer_.lookahead1<false>(None);
     if (optNext.hasValue() &&
         (*optNext == TokenKind::l_paren || *optNext == TokenKind::period)) {
       auto stmt = parseStatement(param.get(ParamReturn));
@@ -4350,7 +4350,18 @@ Optional<ESTree::Node *> JSParserImpl::parseOptionalExpressionExceptNew(
     }
   } else if (check(TokenKind::rw_import)) {
     SMRange importRange = advance();
-    if (checkAndEat(TokenKind::period)) {
+    bool isMeta = checkAndEat(TokenKind::period);
+    bool isDeferred = false;
+#if HERMES_PARSE_TS
+    if (isMeta && context_.getParseTS() && check(kw_.identDefer)) {
+      // import . defer ( AssignmentExpression [, AssignmentExpression] )
+      //          ^
+      isDeferred = true;
+      isMeta = false;
+      advance();
+    }
+#endif
+    if (isMeta) {
       // ImportMeta: import . meta
       //                      ^
       if (!check(metaIdent_)) {
@@ -4367,13 +4378,13 @@ Optional<ESTree::Node *> JSParserImpl::parseOptionalExpressionExceptNew(
           tok_,
           tok_,
           new (context_) ESTree::IdentifierNode(metaIdent_, nullptr, false));
-      advance();
+      advance(JSLexer::AllowDiv);
       expr = setLocation(
           meta,
           getPrevTokenEndLoc(),
           new (context_) ESTree::MetaPropertyNode(meta, prop));
     } else if (isConstructorCall == IsConstructorCall::Yes) {
-      if (check(TokenKind::l_paren)) {
+      if (isDeferred || check(TokenKind::l_paren)) {
         error(importRange, "cannot use 'new' with 'import()'");
       } else {
         errorExpected(
@@ -4407,10 +4418,8 @@ Optional<ESTree::Node *> JSParserImpl::parseOptionalExpressionExceptNew(
         return None;
       ESTree::Node *source = *optSource;
 
-      checkAndEat(TokenKind::comma);
-
       ESTree::Node *attributes = nullptr;
-      if (!check(TokenKind::r_paren)) {
+      if (checkAndEat(TokenKind::comma) && !check(TokenKind::r_paren)) {
         auto optAttributes = parseAssignmentExpression();
         if (!optAttributes)
           return None;
@@ -4421,7 +4430,7 @@ Optional<ESTree::Node *> JSParserImpl::parseOptionalExpressionExceptNew(
       SMLoc endLoc = tok_->getEndLoc();
       if (!eat(
               TokenKind::r_paren,
-              JSLexer::AllowRegExp,
+              JSLexer::AllowDiv,
               "in import call",
               "location of 'import'",
               startLoc))
@@ -4431,6 +4440,14 @@ Optional<ESTree::Node *> JSParserImpl::parseOptionalExpressionExceptNew(
           startLoc,
           endLoc,
           new (context_) ESTree::ImportExpressionNode(source, attributes));
+#if HERMES_PARSE_TS
+      if (isDeferred) {
+        expr = setLocation(
+            startLoc,
+            endLoc,
+            new (context_) ESTree::TSDeferredImportNode(expr));
+      }
+#endif
     }
   } else {
     auto primExpr = parsePrimaryExpression();
@@ -8978,6 +8995,20 @@ Optional<ESTree::Node *> JSParserImpl::parseImportDeclaration() {
             {}, source, std::move(attributes), valueIdent_));
   }
 
+#if HERMES_PARSE_TS
+  // import defer * as ns from 'm'
+  //        ^
+  // Without the '*', `defer` is a name.
+  bool isDeferred = false;
+  if (context_.getParseTS() && check(kw_.identDefer)) {
+    OptValue<TokenKind> optNext = lexer_.lookahead1<false>(None);
+    if (optNext && *optNext == TokenKind::star) {
+      isDeferred = true;
+      advance();
+    }
+  }
+#endif
+
   ESTree::NodeList specifiers;
   auto optKind = parseImportClause(specifiers);
   if (!optKind)
@@ -9009,11 +9040,18 @@ Optional<ESTree::Node *> JSParserImpl::parseImportDeclaration() {
     return None;
   }
 
-  return setLocation(
+  ESTree::Node *decl = setLocation(
       startLoc,
       getPrevTokenEndLoc(),
       new (context_) ESTree::ImportDeclarationNode(
           std::move(specifiers), *optFromClause, std::move(attributes), kind));
+#if HERMES_PARSE_TS
+  if (isDeferred) {
+    decl = setLocation(
+        decl, decl, new (context_) ESTree::TSDeferredImportNode(decl));
+  }
+#endif
+  return decl;
 }
 
 Optional<UniqueString *> JSParserImpl::parseImportClause(

@@ -63,6 +63,8 @@ simply erased. Using them with `--transform-ts` produces an error:
 - **Decorators of parameters** (`constructor(@d x: number)`)
 - **`accessor` properties** (`class A { accessor x = 1 }`), which are a proposal
   for JavaScript
+- **Deferred imports** (`import defer * as ns from "m"`, `import.defer("m")`),
+  which are a proposal for JavaScript
 - **CommonJS imports and exports** (`import x = require("m")`, `export = x`) and
   import aliases (`import x = a.b`). `import type x = require("m")` is erased.
 

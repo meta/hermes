@@ -20,8 +20,8 @@ using namespace ESTree;
 
 /// Visitor that strips erasable TypeScript syntax from the AST.
 /// Non-erasable constructs (enums, namespaces with values, parameter
-/// properties, decorators of parameters, `accessor`, `export =`, and
-/// `import =` without `type`) produce errors.
+/// properties, decorators of parameters, `accessor`, `import defer`,
+/// `export =`, and `import =` without `type`) produce errors.
 class StripTSTransformer
     : public ESTree::RecursionDepthTracker<StripTSTransformer> {
  public:
@@ -356,6 +356,12 @@ class StripTSTransformer
         node->getStartLoc(),
         "TypeScript parameter properties are not supported "
         "with --transform-ts");
+  }
+
+  void visit(TSDeferredImportNode *node) {
+    sm_.error(
+        node->getSourceRange(),
+        "`import defer` is not supported with --transform-ts");
   }
 
   void visit(TSDecoratedParameterNode *node) {

@@ -2336,6 +2336,13 @@ function deserializeTSConstructSignatureDeclaration() {
     returnType: this.deserializeNode(),
   };
 }
+function deserializeTSDeferredImport() {
+  return {
+    type: 'TSDeferredImport',
+    loc: this.addEmptyLoc(),
+    import: this.deserializeNode(),
+  };
+}
 function deserializeTSModifiers() {
   return {
     type: 'TSModifiers',
@@ -2721,6 +2728,7 @@ module.exports = [
   deserializeTSIndexSignature,
   deserializeTSCallSignatureDeclaration,
   deserializeTSConstructSignatureDeclaration,
+  deserializeTSDeferredImport,
   deserializeTSModifiers,
   deserializeTSLast,
   deserializeCoverFirst,

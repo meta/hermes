@@ -317,6 +317,7 @@ pub enum NodeKind {
     TSIndexSignature,
     TSCallSignatureDeclaration,
     TSConstructSignatureDeclaration,
+    TSDeferredImport,
     TSModifiers,
     _TSLast,
     _CoverFirst,
@@ -1172,6 +1173,8 @@ extern "C" {
     pub fn hermes_get_TSConstructSignatureDeclaration_typeParameters(node: NodePtr) -> NodePtrOpt;
     pub fn hermes_get_TSConstructSignatureDeclaration_params(node: NodePtr) -> NodeListRef;
     pub fn hermes_get_TSConstructSignatureDeclaration_returnType(node: NodePtr) -> NodePtrOpt;
+    // TSDeferredImport
+    pub fn hermes_get_TSDeferredImport_import(node: NodePtr) -> NodePtr;
     // TSModifiers
     pub fn hermes_get_TSModifiers_accessibility(node: NodePtr) -> NodeLabelOpt;
     pub fn hermes_get_TSModifiers_readonly(node: NodePtr) -> bool;
