@@ -33,6 +33,8 @@ check('(function(static, implements) {})(); (function package() {})();');
 // CHECK-NEXT: valid
 check('"use strict"; ({yield: 1, let: 2, static: 3}).let;');
 // CHECK-NEXT: valid
+check('class C { x = ({await}) => 1; }');
+// CHECK-NEXT: valid
 
 print('yield');
 // CHECK-LABEL: yield

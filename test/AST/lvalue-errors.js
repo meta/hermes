@@ -27,3 +27,13 @@ for (x + 1 of x);
 //CHECK: {{.*}}lvalue-errors.js:26:3: error: invalid operand in update operation
 //CHECK-NEXT: ++0;
 //CHECK-NEXT:   ^
+
+({a: (x = 1)} = x);
+//CHECK: {{.*}}lvalue-errors.js:[[@LINE-1]]:7: error: invalid assignment left-hand side
+//CHECK-NEXT: ({a: (x = 1)} = x);
+//CHECK-NEXT:       ^~~~~
+
+for ({a: (x = 1)} of x);
+//CHECK: {{.*}}lvalue-errors.js:[[@LINE-1]]:11: error: invalid assignment left-hand side
+//CHECK-NEXT: for ({a: (x = 1)} of x);
+//CHECK-NEXT:           ^~~~~

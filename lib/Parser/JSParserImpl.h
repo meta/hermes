@@ -1704,6 +1704,13 @@ class JSParserImpl {
       ESTree::ObjectExpressionNode *OEN,
       bool inDecl);
 
+  /// Report an error if an element of the pattern \p node can't be declared.
+  /// It was converted as the target of an assignment, like `[(x), y.z] = 1`,
+  /// where other elements are allowed than in the parameters of an arrow
+  /// function. A pattern that was parsed as a binding pattern is only checked
+  /// for `await`.
+  void checkBindingPattern(ESTree::Node *node);
+
   /// Reparse an ArrayExpression or ObjectExpression into ArrayPattern or
   /// ObjectPattern.
   /// \param inDecl whether this is a declaration context or assignment.

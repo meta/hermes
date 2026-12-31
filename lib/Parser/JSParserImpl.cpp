@@ -7452,8 +7452,11 @@ bool JSParserImpl::reparseArrowParameters(
     if (auto *CRE = dyn_cast<ESTree::CoverRestElementNode>(expr)) {
       if (it != e)
         error(expr->getSourceRange(), "rest parameter must be last");
-      else
+      else {
+        // It was parsed before it was known that `await` is reserved.
+        checkBindingPattern(CRE->_rest);
         paramList.push_back(*CRE->_rest);
+      }
       continue;
     }
 
@@ -7645,6 +7648,26 @@ Optional<ESTree::Node *> JSParserImpl::parseArrowFunctionExpression(
   return arrow;
 }
 
+void JSParserImpl::checkBindingPattern(ESTree::Node *node) {
+  if (auto *array = dyn_cast<ESTree::ArrayPatternNode>(node)) {
+    for (ESTree::Node &element : array->_elements)
+      checkBindingPattern(&element);
+  } else if (auto *object = dyn_cast<ESTree::ObjectPatternNode>(node)) {
+    for (ESTree::Node &property : object->_properties)
+      checkBindingPattern(&property);
+  } else if (auto *property = dyn_cast<ESTree::PropertyNode>(node)) {
+    checkBindingPattern(property->_value);
+  } else if (auto *rest = dyn_cast<ESTree::RestElementNode>(node)) {
+    checkBindingPattern(rest->_argument);
+  } else if (auto *assignment = dyn_cast<ESTree::AssignmentPatternNode>(node)) {
+    checkBindingPattern(assignment->_left);
+  } else if (isa<ESTree::IdentifierNode>(node) && !node->getParens()) {
+    checkReparsedIdentifier(cast<ESTree::IdentifierNode>(node));
+  } else if (!isa<ESTree::EmptyNode>(node)) {
+    error(node->getSourceRange(), "identifier or pattern expected");
+  }
+}
+
 Optional<ESTree::Node *> JSParserImpl::reparseAssignmentPattern(
     ESTree::Node *node,
     bool inDecl) {
@@ -7662,8 +7685,9 @@ Optional<ESTree::Node *> JSParserImpl::reparseAssignmentPattern(
       return node;
     }
     if (isa<ESTree::PatternNode>(node)) {
-      // Pattern nodes validate their binding identifiers when they are
-      // initially parsed, no work to do here.
+      // `[x] = y` has been converted to an assignment pattern already.
+      if (inDecl)
+        checkBindingPattern(node);
       return node;
     }
 #if HERMES_PARSE_FLOW
@@ -7807,12 +7831,23 @@ Optional<ESTree::Node *> JSParserImpl::reparseObjectAssignmentPattern(
       node = *optSubPattern;
 #else
       node = spread->_argument;
-      if (inDecl) {
-        if (!isa<ESTree::IdentifierNode>(node)) {
-          error(
-              node->getSourceRange(), "identifier expected in parameter list");
+      ESTree::Node *target = node;
+#if HERMES_PARSE_FLOW
+      // {...x: T}
+      if (context_.getParseFlow()) {
+        if (auto *cover = dyn_cast<ESTree::CoverTypedIdentifierNode>(node))
+          target = cover->_left;
+      }
+#endif
+      if (isa<ESTree::IdentifierNode>(target) && !target->getParens() &&
+          !node->getParens()) {
+        auto optIdent = reparseAssignmentPattern(node, inDecl);
+        if (!optIdent)
           continue;
-        }
+        node = *optIdent;
+      } else if (inDecl) {
+        error(node->getSourceRange(), "identifier expected in parameter list");
+        continue;
       }
 #endif
       node = setLocation(
@@ -7834,7 +7869,8 @@ Optional<ESTree::Node *> JSParserImpl::reparseObjectAssignmentPattern(
 
       // If we encounter an initializer, unpack it.
       if (auto *asn = dyn_cast<ESTree::AssignmentExpressionNode>(value)) {
-        if (asn->_operator == getTokenIdent(TokenKind::equal)) {
+        if (asn->_operator == getTokenIdent(TokenKind::equal) &&
+            !asn->getParens()) {
           value = asn->_left;
           init = asn->_right;
         }
