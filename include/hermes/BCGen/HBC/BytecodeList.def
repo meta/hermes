@@ -424,6 +424,7 @@ DEFINE_OPCODE_3(GetOwnBySlotIdxLong, Reg8, Reg8, UInt32)
 /// Arg3 is a cache index.
 DEFINE_OPCODE_4(DefineOwnById, Reg8, Reg8, UInt8, UInt16)
 DEFINE_OPCODE_4(DefineOwnByIdLong, Reg8, Reg8, UInt8, UInt32)
+OPERAND_STRING_ID(DefineOwnById, 4)
 OPERAND_STRING_ID(DefineOwnByIdLong, 4)
 
 /// Define an own property in a dense JavaScript array at a specific index.
@@ -987,6 +988,7 @@ DEFINE_OPCODE_1(ProfilePoint, UInt16)
 /// Arg3 is the current environment.
 /// Arg4 is index in the function table.
 DEFINE_OPCODE_4(CreateBaseClass, Reg8, Reg8, Reg8, UInt32)
+OPERAND_FUNCTION_ID(CreateBaseClass, 4)
 
 /// Create a derived class.
 /// Arg1 is the output register for the the closure.
@@ -995,6 +997,7 @@ DEFINE_OPCODE_4(CreateBaseClass, Reg8, Reg8, Reg8, UInt32)
 /// Arg4 is the superClass.
 /// Arg5 is index in the function table.
 DEFINE_OPCODE_5(CreateDerivedClass, Reg8, Reg8, Reg8, Reg8, UInt32)
+OPERAND_FUNCTION_ID(CreateDerivedClass, 5)
 
 /// Like LoadParam, but allows accessing arguments >= 255.
 DEFINE_OPCODE_2(LoadParamLong, Reg8, UInt32)

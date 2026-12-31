@@ -176,9 +176,9 @@ function classes(k, v) {
 }
 // CHKBC-LABEL: Function<classes>(
 // CHKBC: CreatePrivateName
-// CHKBC: CreateBaseClass
+// CHKBC: CreateBaseClass {{.*}}, Constructor<Base>
 // CHKBC: ToPropertyKey
-// CHKBC: CreateDerivedClass
+// CHKBC: CreateDerivedClass {{.*}}, Constructor<Derived>
 // CHKBC-LABEL: Function<byVal>(
 // CHKBC: GetByValWithReceiver
 // CHKBC-LABEL: Function<put>(

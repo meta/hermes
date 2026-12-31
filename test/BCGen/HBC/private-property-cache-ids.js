@@ -944,7 +944,7 @@
 // CHECK-NEXT:    StoreToEnvironmentL r2, 256, r1
 // CHECK-NEXT:    CreatePrivateName r1, "#f257"
 // CHECK-NEXT:    StoreToEnvironmentL r2, 257, r1
-// CHECK-NEXT:    CreateBaseClass   r1, r3, r2, 1
+// CHECK-NEXT:    CreateBaseClass   r1, r3, r2, Constructor<ManyPrivateProperties>
 // CHECK-NEXT:    Mov               r4, r3
 // CHECK-NEXT:    LoadConstString   r3, "sum"
 // CHECK-NEXT:    CreateClosure     r2, r2, NCFunction<sum>
