@@ -271,6 +271,14 @@ void Emitter::freeAllFRTempExcept(FR exceptFR) {
   }
 }
 
+void Emitter::discardAllFRTemp() {
+  freeAllFRTempExcept({});
+  for (FRState &frState : frameRegs_) {
+    frState.globalRegUpToDate = frState.globalReg.isValid();
+    frState.frameUpToDate = !frState.globalReg.isValid();
+  }
+}
+
 void Emitter::freeFRTemp(FR fr) {
   auto &frState = frameRegs_[fr.index()];
   if (frState.localGpX) {

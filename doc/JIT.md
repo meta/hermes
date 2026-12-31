@@ -122,9 +122,11 @@ Key operations: `getOrAllocFRInGpX/InVecD/InAnyReg(fr, load)` (get a register
 holding the FR, optionally loading the current value), `frUpdatedWithHW`
 (declare that a register now holds the FR's new value), `syncAllFRTempExcept`
 + `freeAllFRTempExcept` (spill/drop all temps — required before any C++ call
-since temps are caller-saved), `syncToFrame` (make the memory slot valid so
-its address can be passed to a helper), `syncFrameOutParam` (a helper wrote
-the frame slot in memory; reload global reg from it).
+since temps are caller-saved), `discardAllFRTemp` (at a throw: drop all
+temps, and set the state for the code emitted next, which is reached from
+elsewhere), `syncToFrame` (make the memory slot valid so its address can be
+passed to a helper), `syncFrameOutParam` (a helper wrote the frame slot in
+memory; reload global reg from it).
 
 At every basic-block boundary (`newBasicBlock`) all temps are synced and
 freed, so cross-BB state lives only in the frame and global regs. Note the
@@ -326,7 +328,7 @@ That rule accounts for all four shapes in the emitter:
 | Emitter | Shape | Why |
 |---|---|---|
 | `throwIfThisInitialized`, `fastArrayLoad` (`#else` arm) | in-try sync, no free | only call is a non-returning throw, out of line |
-| `throwInst` | in-try sync, unconditional free | emits its `_sh_throw` call inline |
+| `throwInst` | in-try sync, unconditional `discardAllFRTemp` | emits its `_sh_throw` call inline |
 | `asyncBreakCheck` | no sync, no free | same as the first row, and `_jit_find_catch_target` skips the handlers for the timeout error, so none reads the frame |
 | `fastArrayLoad` (`HERMESVM_COMPRESSED_POINTERS` / `HERMESVM_BOXED_DOUBLES` arm) | unconditional sync + free, no `isInTry()` | emits an unconditional `_sh_fastarray_load` call |
 

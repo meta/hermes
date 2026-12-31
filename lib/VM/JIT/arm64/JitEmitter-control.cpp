@@ -45,7 +45,7 @@ void Emitter::throwInst(FR frInput) {
   if (isInTry())
     syncAllFRTempExcept({});
   movHWFromFR(HWReg::gpX(1), frInput);
-  freeAllFRTempExcept({});
+  discardAllFRTemp();
 
   a.mov(a64::x0, xRuntime);
   EMIT_RUNTIME_CALL(*this, void (*)(SHRuntime *, SHLegacyValue), _sh_throw);

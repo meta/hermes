@@ -1238,6 +1238,13 @@ class Emitter {
   /// Free all temporary registers associated with FRs except \p exceptFR.
   void freeAllFRTempExcept(FR exceptFR);
 
+  /// Free all temporary registers associated with FRs at the end of a path of
+  /// the generated code, without storing their values. If a handler can read
+  /// the FRs, the caller must have stored them. What is emitted next is reached
+  /// from elsewhere or not at all, so it starts with each FR up to date in its
+  /// global register or in the frame.
+  void discardAllFRTemp();
+
   /// Free any temporary register associated with \p FR.
   void freeFRTemp(FR fr);
 

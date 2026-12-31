@@ -59,7 +59,7 @@ void Emitter::throwInst(FR frInput) {
   // (r15) is neither an argument register nor a temp, so loading rdi after
   // frInput cannot disturb it.
   movHWFromFR(HWReg(x86::rsi), frInput);
-  freeAllFRTempExcept({});
+  discardAllFRTemp();
 
   a.mov(x86::rdi, xRuntime);
   EMIT_RUNTIME_CALL(*this, void (*)(SHRuntime *, SHLegacyValue), _sh_throw);
