@@ -1082,6 +1082,9 @@ void ESTreeIRGen::emitScopeDeclarations(sema::LexicalScope *scope) {
         }
       }
       Builder.createStoreFrameInst(curFunction()->curScope(), initValue, var);
+      // An earlier copy of this code, for example of a finally block, can have
+      // recorded that the variable is initialized.
+      curFunction()->initializedTDZVars.erase(var);
     }
 
     // A typed class's static elements and non-virtual methods live in
