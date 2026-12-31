@@ -338,10 +338,13 @@ class FunctionInfo {
   /// Whether this function contains arrow functions.
   bool containsArrowFunctions = false;
 
-  /// This is a logical or of the \c usesArguments flags of all contained
-  /// arrow functions. This will be used as a conservative estimate of
-  /// whether a non-arrow function needs to eagerly create and capture its
+  /// Whether any contained arrow function uses "arguments", or might use it if
+  /// it hasn't been compiled yet. This will be used as a conservative estimate
+  /// of whether a non-arrow function needs to eagerly create and capture its
   /// Arguments object.
+  /// Before a lazy function is compiled, this is only set if it is an arrow
+  /// function, and includes its own uses of "arguments". It stays set when the
+  /// arrow function is compiled, but is not used for one.
   bool containsArrowFunctionsUsingArguments = false;
 
   /// Whether the function might execute the implicit 'undefined' return at the

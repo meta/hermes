@@ -594,6 +594,8 @@ Optional<ESTree::FunctionLikeNode *> JSParserImpl::parseFunctionHelper(
 bool JSParserImpl::parseFormalParameters(
     Param param,
     ESTree::NodeList &paramList) {
+  // `arguments` in the parameters of a non-arrow function is its own.
+  llvh::SaveAndRestore<SMLoc> saveArgumentsLoc(lastArgumentsLoc_);
   assert(check(TokenKind::l_paren) && "FormalParameters must start with '('");
   // (
   SMLoc lparenLoc = advance().Start;
@@ -784,23 +786,26 @@ Optional<ESTree::BlockStatementNode *> JSParserImpl::parseFunctionBody(
       body->paramAwait = paramAwait;
       body->bufferId = lexer_.getBufferId();
       body->containsArrowFunctions = functionInfo.containsArrowFunctions;
-      body->mayContainArrowFunctionsUsingArguments =
-          functionInfo.mayContainArrowFunctionsUsingArguments;
+      body->mayUseOuterArguments = functionInfo.mayUseOuterArguments;
       return setLocation(startLoc, endLoc, body);
     }
   }
 
+  const SMLoc oldArgumentsLoc = lastArgumentsLoc_;
   auto body = parseBlock(ParamReturn, grammarContext, parseDirectives);
   if (!body)
     return None;
+
+  // `arguments` in the body of a non-arrow function is its own.
+  if (!isArrowFunction_)
+    lastArgumentsLoc_ = oldArgumentsLoc;
 
   if (pass_ == PreParse) {
     preParsed_->functionInfo[(*body)->getStartLoc()] = PreParsedFunctionInfo{
         (*body)->getEndLoc(),
         isStrictMode(),
         copySeenDirectives(),
-        containsArrowFunctions_,
-        mayContainArrowFunctionsUsingArguments_};
+        containsArrowFunctions_};
   }
 
   return body;
@@ -2491,11 +2496,6 @@ Optional<ESTree::Node *> JSParserImpl::parsePrimaryExpression() {
           return None;
         return func.getValue();
       }
-      if (isArrowFunction_ && LLVM_UNLIKELY(check(argumentsIdent_))) {
-        // Found an identifier 'arguments', so set this flag to conservatively
-        // assume that the function uses 'arguments'.
-        mayContainArrowFunctionsUsingArguments_ = true;
-      }
 #if HERMES_PARSE_FLOW
       if (context_.getParseFlow() && context_.getParseFlowMatch() &&
           checkMaybeFlowMatch()) {
@@ -2507,6 +2507,8 @@ Optional<ESTree::Node *> JSParserImpl::parsePrimaryExpression() {
           tok_,
           new (context_)
               ESTree::IdentifierNode(tok_->getIdentifier(), nullptr, false));
+      if (LLVM_UNLIKELY(res->_name == argumentsIdent_))
+        lastArgumentsLoc_ = res->getStartLoc();
       advance(JSLexer::AllowDiv);
       return res;
     }
@@ -2974,6 +2976,8 @@ Optional<ESTree::Node *> JSParserImpl::parsePropertyAssignment(bool eagerly) {
 
       llvh::SaveAndRestore<bool> oldParamYield(paramYield_, false);
       llvh::SaveAndRestore<bool> oldParamAwait(paramAwait_, false);
+      // `arguments` in the parameter is that of the setter.
+      llvh::SaveAndRestore<SMLoc> saveArgumentsLoc(lastArgumentsLoc_);
 
       ESTree::NodeList params;
       SMLoc parenLoc = tok_->getStartLoc();
@@ -3103,6 +3107,8 @@ Optional<ESTree::Node *> JSParserImpl::parsePropertyAssignment(bool eagerly) {
     advance();
     // If the next token is "," or "}", this is a shorthand property definition.
     if (check(TokenKind::comma, TokenKind::r_brace)) {
+      if (LLVM_UNLIKELY(ident == argumentsIdent_))
+        lastArgumentsLoc_ = startLoc;
       auto *value = setLocation(
           key,
           key,
@@ -5845,6 +5851,12 @@ Optional<ESTree::Node *> JSParserImpl::parseArrowFunctionExpression(
       return None;
     body = *optBody;
     expression = false;
+
+    // Uses in the parameters count too, so this isn't known in
+    // parseFunctionBody(). At the start itself, it is a parameter.
+    if (pass_ == PreParse && lastArgumentsLoc_.isValid() &&
+        lastArgumentsLoc_.getPointer() > startLoc.getPointer())
+      preParsed_->functionInfo[body->getStartLoc()].mayUseOuterArguments = true;
   } else {
     // It's possible to recurse onto parseAssignmentExpression directly
     // and get stuck without a depth check if we don't have one here.
@@ -5872,20 +5884,6 @@ Optional<ESTree::Node *> JSParserImpl::parseArrowFunctionExpression(
           predicate,
           expression,
           isAsync));
-
-  if (pass_ == PreParse) {
-    auto [it, inserted] = preParsed_->functionInfo.try_emplace(
-        startLoc,
-        PreParsedFunctionInfo{
-            body->getEndLoc(),
-            isStrictMode(),
-            copySeenDirectives(),
-            containsArrowFunctions_,
-            mayContainArrowFunctionsUsingArguments_,
-        });
-    (void)it;
-    assert(inserted);
-  }
 
   return arrow;
 }

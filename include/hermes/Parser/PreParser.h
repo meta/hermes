@@ -51,11 +51,13 @@ struct PreParsedFunctionInfo {
   /// Whether or not the function contains an arrow function.
   bool containsArrowFunctions;
 
-  /// Whether this function might contain an arrow function using arguments.
-  /// This will be used as a conservative estimate of whether a non-arrow
-  /// function needs to eagerly create and capture its Arguments object.
+  /// Whether this is an arrow function that might use `arguments` in its
+  /// parameters or its body, including the arrow functions nested in them.
+  /// This will be used as a conservative estimate of whether the nearest
+  /// enclosing non-arrow function needs to eagerly create and capture its
+  /// Arguments object.
   /// Used for lazy compilation to populate the FunctionInfo.
-  bool mayContainArrowFunctionsUsingArguments;
+  bool mayUseOuterArguments{false};
 };
 
 /// Per buffer information from preparsing.

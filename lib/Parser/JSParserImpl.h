@@ -235,15 +235,24 @@ class JSParserImpl {
   ///   * Restored to previous value when leaving a non-arrow function.
   bool containsArrowFunctions_ = false;
 
-  /// Whether the nearest enclosing non-arrow function may contain an arrow
-  /// function using arguments.
-  /// Used only in PreParse phase to send information to SemanticResolver
-  /// for from the LazyParse phase.
-  /// Only set by SaveFunctionState or when parsing a primary expression as
-  /// 'arguments' IdentifierNode.
+  /// Where `arguments` was last used as an expression, or an invalid location.
+  /// An arrow function may use it if this is after the start of the function.
+  /// A flag for that would come too late for the parameters: they are parsed
+  /// before it is known that they belong to an arrow function.
+  /// Used only in PreParse phase to send information to SemanticResolver.
   ///   * Unchanged when leaving an arrow function.
-  ///   * Restored to previous value when leaving a non-arrow function.
-  bool mayContainArrowFunctionsUsingArguments_ = false;
+  ///   * Restored to previous value after the parameters and after the body of
+  ///     a non-arrow function, which has its own `arguments`.
+  ///   * Sometimes set although the arrow function doesn't use the object. That
+  ///     only costs an allocation. It happens for a parameter with this name,
+  ///     for the predicate of a Flow function in it (`%checks(arguments)`), and
+  ///     for uses after the arrow function, because this isn't restored when
+  ///     the parser returns to a SavePoint.
+  ///   * Not set in four places that can't be compiled anyway: the name of a
+  ///     JSX element (`<arguments.X />`), the start of a decorator
+  ///     (`@arguments.x`), a pattern of `match`, and the target in
+  ///     `({arguments = x} = y)`.
+  SMLoc lastArgumentsLoc_{};
 
 #if HERMES_PARSE_JSX
   /// Incremented when inside a JSX tag and decremented when leaving it.
@@ -1666,8 +1675,8 @@ class JSParserImpl {
   /// Handles arrow functions differently than non-arrow functions because they
   /// shouldn't restore the information about nested arrow functions (that info
   /// needs to be sent to the nearest non-arrow function).
-  /// Sets containsArrowFunctions_ and mayContainArrowFunctionsUsingArguments_
-  /// to false if we're entering a non-arrow function.
+  /// Sets containsArrowFunctions_ to false if we're entering a non-arrow
+  /// function.
   /// Sets isArrowFunction_ based on the constructor.
   class SaveFunctionState {
     JSParserImpl *const parser_;
@@ -1675,7 +1684,6 @@ class JSParserImpl {
     const unsigned oldSeenDirectiveSize_;
     const bool oldIsArrowFunction_;
     const bool oldContainsArrowFunctions_;
-    const bool oldMayContainArrowFunctionsUsingArguments_;
 
    public:
     /// \param isArrowFunction whether we're about to enter an arrow function.
@@ -1686,16 +1694,13 @@ class JSParserImpl {
           oldStrictMode_(parser->isStrictMode()),
           oldSeenDirectiveSize_(parser->getSeenDirectives().size()),
           oldIsArrowFunction_(parser->isArrowFunction_),
-          oldContainsArrowFunctions_(parser->containsArrowFunctions_),
-          oldMayContainArrowFunctionsUsingArguments_(
-              parser->mayContainArrowFunctionsUsingArguments_) {
+          oldContainsArrowFunctions_(parser->containsArrowFunctions_) {
       parser->isArrowFunction_ = isArrowFunction;
       if (isArrowFunction) {
         parser->containsArrowFunctions_ = true;
       } else {
-        // Set flags to false when entering non-arrow functions.
+        // Set the flag to false when entering non-arrow functions.
         parser->containsArrowFunctions_ = false;
-        parser->mayContainArrowFunctionsUsingArguments_ = false;
       }
     }
     ~SaveFunctionState() {
@@ -1705,8 +1710,6 @@ class JSParserImpl {
         // Restore the state when leaving non-arrow functions,
         // but this information must be propagated for arrow functions.
         parser_->containsArrowFunctions_ = oldContainsArrowFunctions_;
-        parser_->mayContainArrowFunctionsUsingArguments_ =
-            oldMayContainArrowFunctionsUsingArguments_;
       }
       parser_->isArrowFunction_ = oldIsArrowFunction_;
     }

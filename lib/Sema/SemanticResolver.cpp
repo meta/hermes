@@ -1728,7 +1728,7 @@ void SemanticResolver::visitFunctionLikeInFunctionContext(
     node->getSemInfo()->containsArrowFunctions =
         blockBody->containsArrowFunctions;
     node->getSemInfo()->containsArrowFunctionsUsingArguments =
-        blockBody->mayContainArrowFunctionsUsingArguments;
+        blockBody->mayUseOuterArguments;
     return;
   }
 
