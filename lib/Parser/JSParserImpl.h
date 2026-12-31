@@ -2174,6 +2174,10 @@ class JSParserImpl {
   Optional<ESTree::Node *> parseTSFunctionTypeParam();
 
   Optional<ESTree::Node *> parseTSObjectType();
+  /// \return whether the current '{' starts a mapped type.
+  bool checkTSMappedType();
+  /// Parse a mapped type from the '{' to the '}'.
+  Optional<ESTree::Node *> parseTSMappedType();
   /// Parse the members of an object type or an interface, from the '{' to the
   /// '}', and add them to \p members.
   /// \return false if there was an error, which has been reported.

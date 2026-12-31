@@ -1429,6 +1429,17 @@ ESTREE_NODE_4_ARGS(
 ESTREE_NODE_1_ARGS(
     TSTypeLiteral, TS,
     NodeList, members, false)
+// {readonly [key in constraint as nameType]?: typeAnnotation}
+// optional and readonly are "+" or "-" (the sign), "true" (no sign), or null (no
+// modifier).
+ESTREE_NODE_6_ARGS(
+    TSMappedType, TS,
+    NodePtr, key, false,
+    NodePtr, constraint, false,
+    NodePtr, nameType, true,
+    NodeLabel, optional, true,
+    NodeLabel, readonly, true,
+    NodePtr, typeAnnotation, true)
 ESTREE_NODE_8_ARGS(
     TSPropertySignature, TS,
     NodePtr, key, false,

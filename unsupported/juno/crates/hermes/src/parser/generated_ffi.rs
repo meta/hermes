@@ -295,6 +295,7 @@ pub enum NodeKind {
     TSTypeOperator,
     TSConditionalType,
     TSTypeLiteral,
+    TSMappedType,
     TSPropertySignature,
     TSMethodSignature,
     TSIndexSignature,
@@ -1054,6 +1055,13 @@ extern "C" {
     pub fn hermes_get_TSConditionalType_falseType(node: NodePtr) -> NodePtr;
     // TSTypeLiteral
     pub fn hermes_get_TSTypeLiteral_members(node: NodePtr) -> NodeListRef;
+    // TSMappedType
+    pub fn hermes_get_TSMappedType_key(node: NodePtr) -> NodePtr;
+    pub fn hermes_get_TSMappedType_constraint(node: NodePtr) -> NodePtr;
+    pub fn hermes_get_TSMappedType_nameType(node: NodePtr) -> NodePtrOpt;
+    pub fn hermes_get_TSMappedType_optional(node: NodePtr) -> NodeLabelOpt;
+    pub fn hermes_get_TSMappedType_readonly(node: NodePtr) -> NodeLabelOpt;
+    pub fn hermes_get_TSMappedType_typeAnnotation(node: NodePtr) -> NodePtrOpt;
     // TSPropertySignature
     pub fn hermes_get_TSPropertySignature_key(node: NodePtr) -> NodePtr;
     pub fn hermes_get_TSPropertySignature_typeAnnotation(node: NodePtr) -> NodePtrOpt;

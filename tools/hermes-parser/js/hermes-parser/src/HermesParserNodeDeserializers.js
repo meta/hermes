@@ -2125,6 +2125,18 @@ function deserializeTSTypeLiteral() {
     members: this.deserializeNodeList(),
   };
 }
+function deserializeTSMappedType() {
+  return {
+    type: 'TSMappedType',
+    loc: this.addEmptyLoc(),
+    key: this.deserializeNode(),
+    constraint: this.deserializeNode(),
+    nameType: this.deserializeNode(),
+    optional: this.deserializeString(),
+    readonly: this.deserializeString(),
+    typeAnnotation: this.deserializeNode(),
+  };
+}
 function deserializeTSPropertySignature() {
   return {
     type: 'TSPropertySignature',
@@ -2538,6 +2550,7 @@ module.exports = [
   deserializeTSTypeOperator,
   deserializeTSConditionalType,
   deserializeTSTypeLiteral,
+  deserializeTSMappedType,
   deserializeTSPropertySignature,
   deserializeTSMethodSignature,
   deserializeTSIndexSignature,

@@ -984,7 +984,7 @@ Optional<ESTree::Node *> JSParserImpl::parseTSPrimaryType() {
       return *optType;
     }
     case TokenKind::l_brace:
-      return parseTSObjectType();
+      return checkTSMappedType() ? parseTSMappedType() : parseTSObjectType();
     case TokenKind::rw_interface:
       return parseTSInterfaceDeclaration();
     case TokenKind::rw_typeof:
@@ -1278,6 +1278,136 @@ Optional<ESTree::Node *> JSParserImpl::parseTSObjectType() {
       start,
       getPrevTokenEndLoc(),
       new (context_) ESTree::TSTypeLiteralNode(std::move(members)));
+}
+
+bool JSParserImpl::checkTSMappedType() {
+  assert(check(TokenKind::l_brace));
+  JSLexer::SavePoint savePoint{&lexer_};
+  CollectMessagesRAII collect{&sm_, /* discardMessages */ true};
+  bool result = false;
+
+  advance(JSLexer::GrammarContext::Type);
+  if (check(TokenKind::plus, TokenKind::minus)) {
+    advance(JSLexer::GrammarContext::Type);
+    result = check(readonlyIdent_);
+  } else {
+    checkAndEat(readonlyIdent_, JSLexer::GrammarContext::Type);
+    if (checkAndEat(TokenKind::l_square, JSLexer::GrammarContext::Type) &&
+        checkAndEat(TokenKind::identifier, JSLexer::GrammarContext::Type))
+      result = check(TokenKind::rw_in);
+  }
+
+  savePoint.restore();
+  return result;
+}
+
+Optional<ESTree::Node *> JSParserImpl::parseTSMappedType() {
+  assert(check(TokenKind::l_brace));
+  SMLoc start = advance(JSLexer::GrammarContext::Type).Start;
+
+  // Consume the sign of a modifier, if there is one, and return the label for
+  // the modifier.
+  auto parseSign = [this]() -> UniqueString * {
+    if (!check(TokenKind::plus, TokenKind::minus))
+      return getTokenIdent(TokenKind::rw_true);
+    UniqueString *sign = getTokenIdent(tok_->getKind());
+    advance(JSLexer::GrammarContext::Type);
+    return sign;
+  };
+
+  // { readonly [K in T as N]?: U; }
+  //   ^
+  ESTree::NodeLabel readonly = nullptr;
+  if (checkN(TokenKind::plus, TokenKind::minus, readonlyIdent_)) {
+    readonly = parseSign();
+    if (!checkAndEat(readonlyIdent_, JSLexer::GrammarContext::Type)) {
+      // checkTSMappedType() has seen it, so the lexer must have given up.
+      assert(sm_.isErrorLimitReached() && "'readonly' must follow the sign");
+      return None;
+    }
+  }
+
+  if (!eat(
+          TokenKind::l_square,
+          JSLexer::GrammarContext::Type,
+          "in mapped type",
+          "start of type",
+          start))
+    return None;
+  // After a sign, TypeScript accepts any word.
+  if (!check(TokenKind::identifier) && !tok_->isResWord()) {
+    errorExpected(
+        TokenKind::identifier, "in mapped type", "start of type", start);
+    return None;
+  }
+  ESTree::Node *key = setLocation(
+      tok_,
+      tok_,
+      new (context_) ESTree::IdentifierNode(
+          tok_->getResWordOrIdentifier(), nullptr, false));
+  advance(JSLexer::GrammarContext::Type);
+  if (!eat(
+          TokenKind::rw_in,
+          JSLexer::GrammarContext::Type,
+          "in mapped type",
+          "start of type",
+          start))
+    return None;
+
+  auto optConstraint = parseTypeAnnotationTS();
+  if (!optConstraint)
+    return None;
+
+  ESTree::Node *nameType = nullptr;
+  if (checkAndEat(asIdent_, JSLexer::GrammarContext::Type)) {
+    auto optName = parseTypeAnnotationTS();
+    if (!optName)
+      return None;
+    nameType = *optName;
+  }
+
+  if (!eat(
+          TokenKind::r_square,
+          JSLexer::GrammarContext::Type,
+          "in mapped type",
+          "start of type",
+          start))
+    return None;
+
+  ESTree::NodeLabel optional = nullptr;
+  if (checkN(TokenKind::question, TokenKind::plus, TokenKind::minus)) {
+    optional = parseSign();
+    if (!eat(
+            TokenKind::question,
+            JSLexer::GrammarContext::Type,
+            "in mapped type",
+            "start of type",
+            start))
+      return None;
+  }
+
+  ESTree::Node *type = nullptr;
+  if (checkAndEat(TokenKind::colon, JSLexer::GrammarContext::Type)) {
+    auto optType = parseTypeAnnotationTS();
+    if (!optType)
+      return None;
+    type = *optType;
+  }
+
+  checkAndEat(TokenKind::semi, JSLexer::GrammarContext::Type);
+  if (!eat(
+          TokenKind::r_brace,
+          JSLexer::GrammarContext::Type,
+          "at end of mapped type",
+          "start of type",
+          start))
+    return None;
+
+  return setLocation(
+      start,
+      getPrevTokenEndLoc(),
+      new (context_) ESTree::TSMappedTypeNode(
+          key, *optConstraint, nameType, optional, readonly, type));
 }
 
 bool JSParserImpl::parseTSObjectTypeMembers(ESTree::NodeList &members) {
