@@ -865,7 +865,9 @@ Optional<ESTree::BlockStatementNode *> JSParserImpl::parseFunctionBody(
   return body;
 }
 
-Optional<ESTree::Node *> JSParserImpl::parseDeclaration(Param param) {
+Optional<ESTree::Node *> JSParserImpl::parseDeclaration(
+    Param param,
+    AllowImportExport allowExport) {
   CHECK_RECURSION;
 
   assert(checkDeclaration() && "invalid start for declaration");
@@ -879,13 +881,11 @@ Optional<ESTree::Node *> JSParserImpl::parseDeclaration(Param param) {
     return *fdecl;
   }
 
-  if (check(TokenKind::at, TokenKind::rw_class) || checkTSAbstractClass()) {
-    auto optClass = parseClassDeclaration(Param{});
-    if (!optClass)
-      return None;
+  if (check(TokenKind::at))
+    return parseDecoratedDeclaration(Param{}, allowExport);
 
-    return *optClass;
-  }
+  if (check(TokenKind::rw_class) || checkTSAbstractClass())
+    return parseClassDeclaration(Param{}, tok_->getStartLoc(), {});
 
   bool isLexical = check(TokenKind::rw_const) || checkUnescaped(letIdent_);
 #if HERMES_PARSE_TS
@@ -939,7 +939,7 @@ bool JSParserImpl::parseStatementListItem(
     AllowImportExport allowImportExport,
     ESTree::NodeList &stmtList) {
   if (checkDeclaration()) {
-    auto decl = parseDeclaration(Param{});
+    auto decl = parseDeclaration(Param{}, allowImportExport);
     if (!decl)
       return false;
 
@@ -1755,10 +1755,15 @@ Optional<ESTree::Node *> JSParserImpl::parseExpressionOrLabelledStatement(
 
   // ES9.0 13.5
   // Lookahead cannot be any of: {, function, async function, class, let [
+  // A class can also start with a decorator.
   // Allow execution to continue because the expression may be parsed,
   // but report an error because it will be ambiguous whether the parse was
   // correct.
-  if (checkN(TokenKind::l_brace, TokenKind::rw_function, TokenKind::rw_class) ||
+  if (checkN(
+          TokenKind::l_brace,
+          TokenKind::rw_function,
+          TokenKind::rw_class,
+          TokenKind::at) ||
       (checkUnescaped(asyncIdent_) && checkAsyncFunction())) {
     // There's no need to stop reporting errors.
     error(
@@ -4618,13 +4623,8 @@ Optional<ESTree::Node *> JSParserImpl::parseMemberSelect(
       (optional &&
        !(check(TokenKind::l_paren) || checkOptionalCallTypeArguments()))) {
 #if HERMES_PARSE_TS
-    if (llvh::isa<ESTree::TSInstantiationExpressionNode>(expr) &&
-        expr->getParens() == 0) {
-      error(
-          {puncLoc, getPrevTokenEndLoc()},
-          "a property access is not allowed after type arguments");
+    if (!checkTSPropertyAccess(expr, {puncLoc, getPrevTokenEndLoc()}))
       return None;
-    }
 #endif
     if (!check(TokenKind::identifier, TokenKind::private_identifier) &&
         !tok_->isResWord()) {
@@ -6307,76 +6307,102 @@ Optional<ESTree::DecoratorNode *> JSParserImpl::parseDecorator() {
     expr = *optExpr;
   } else {
     // Must be identifier (start of DecoratorMemberExpression).
-    if (!check(TokenKind::identifier) && !tok_->isResWord()) {
+    if (!check(TokenKind::identifier)) {
       errorExpected(
           TokenKind::identifier, "in decorator", "location of '@'", startLoc);
       return None;
     }
 
+    SMLoc exprLoc = tok_->getStartLoc();
+    checkIdentifierReference(tok_->getSourceRange(), tok_->getIdentifier());
+    if (paramAwait_ && check(awaitIdent_)) {
+      error(
+          tok_->getSourceRange(),
+          "Unexpected usage of 'await' as an identifier reference");
+    }
     expr = setLocation(
         tok_,
         tok_,
-        new (context_) ESTree::IdentifierNode(
-            tok_->getResWordOrIdentifier(), nullptr, false));
+        new (context_)
+            ESTree::IdentifierNode(tok_->getIdentifier(), nullptr, false));
     advance(JSLexer::AllowDiv);
 
-    // Parse member chain:
-    // DecoratorMemberExpression . IdentifierName
-    //                           ^
-    while (checkAndEat(TokenKind::period)) {
-      ESTree::Node *property = nullptr;
-
-      if (check(TokenKind::private_identifier)) {
-        auto optPrivate = parsePrivateName();
-        if (!optPrivate)
-          return None;
-        property = *optPrivate;
-      } else if (check(TokenKind::identifier) || tok_->isResWord()) {
-        property = setLocation(
-            tok_,
-            tok_,
-            new (context_) ESTree::IdentifierNode(
-                tok_->getResWordOrIdentifier(), nullptr, false));
-        advance(JSLexer::AllowDiv);
-      } else {
-        errorExpected(
-            TokenKind::identifier,
-            "after '.' in decorator",
-            "location of '@'",
-            startLoc);
+    // Nothing but the parts that TypeScript adds can follow a call.
+    bool isCall = false;
+    llvh::SaveAndRestore<unsigned> savedRecursionDepth{
+        recursionDepth_, recursionDepth_};
+    for (;;) {
+      ++recursionDepth_;
+      if (LLVM_UNLIKELY(recursionDepthCheck()))
         return None;
-      }
-
-      expr = setLocation(
-          startLoc,
-          property,
-          new (context_) ESTree::MemberExpressionNode(expr, property, false));
-    }
-
-    ESTree::Node *typeArgs = nullptr;
+      if (!isCall && check(TokenKind::period)) {
+        // DecoratorMemberExpression . IdentifierName
+        //                           ^
 #if HERMES_PARSE_TS
-    if (checkTSTypeArgumentsStart()) {
-      typeArgs = tryParseTSTypeArgumentsInExpression();
-      if (typeArgs && !check(TokenKind::l_paren)) {
-        expr = createTSInstantiationExpression(startLoc, expr, typeArgs);
-        typeArgs = nullptr;
+        if (!checkTSPropertyAccess(expr, tok_->getSourceRange()))
+          return None;
+#endif
+        advance();
+        ESTree::Node *property = nullptr;
+
+        if (check(TokenKind::private_identifier)) {
+          auto optPrivate = parsePrivateName();
+          if (!optPrivate)
+            return None;
+          property = *optPrivate;
+        } else if (check(TokenKind::identifier) || tok_->isResWord()) {
+          property = setLocation(
+              tok_,
+              tok_,
+              new (context_) ESTree::IdentifierNode(
+                  tok_->getResWordOrIdentifier(), nullptr, false));
+          advance(JSLexer::AllowDiv);
+        } else {
+          errorExpected(
+              TokenKind::identifier,
+              "after '.' in decorator",
+              "location of '@'",
+              startLoc);
+          return None;
+        }
+
+        expr = setLocation(
+            exprLoc,
+            property,
+            new (context_) ESTree::MemberExpressionNode(expr, property, false));
+        continue;
       }
-    }
+
+      ESTree::Node *typeArgs = nullptr;
+#if HERMES_PARSE_TS
+      if (checkTSNonNull(expr)) {
+        expr = parseTSNonNull(exprLoc, expr);
+        continue;
+      }
+      if (checkTSTypeArgumentsStart()) {
+        typeArgs = tryParseTSTypeArgumentsInExpression();
+        if (typeArgs && (isCall || !check(TokenKind::l_paren))) {
+          expr = createTSInstantiationExpression(exprLoc, expr, typeArgs);
+          continue;
+        }
+      }
 #endif
 
-    // DecoratorCallExpression:
-    // DecoratorMemberExpression Arguments
-    //                           ^
-    if (check(TokenKind::l_paren)) {
+      // DecoratorCallExpression:
+      // DecoratorMemberExpression Arguments
+      //                           ^
+      if (isCall || !check(TokenKind::l_paren))
+        break;
       ESTree::NodeList argList;
       SMLoc endLoc;
       if (!parseArguments(argList, endLoc))
         return None;
       expr = setLocation(
-          startLoc,
+          exprLoc,
           endLoc,
           new (context_)
               ESTree::CallExpressionNode(expr, typeArgs, std::move(argList)));
+      isCall = true;
     }
   }
 
@@ -6386,19 +6412,86 @@ Optional<ESTree::DecoratorNode *> JSParserImpl::parseDecorator() {
       new (context_) ESTree::DecoratorNode(expr));
 }
 
-Optional<ESTree::ClassDeclarationNode *> JSParserImpl::parseClassDeclaration(
-    Param param) {
+Optional<ESTree::Node *> JSParserImpl::parseDecoratedDeclaration(
+    Param param,
+    AllowImportExport allowExport) {
+  assert(check(TokenKind::at));
+  SMLoc startLoc = tok_->getStartLoc();
+  ESTree::NodeList decorators{};
+  {
+    // The decorators are a part of the class, which is always strict mode code.
+    SaveFunctionState saveFunctionState{this};
+    setStrictMode(true);
+    if (!parseDecoratorList(decorators))
+      return None;
+  }
+
+  // Add the decorators to the class in a declaration that has been parsed.
+  auto addDecorators = [this, &decorators](ESTree::Node *decl) {
+#if HERMES_PARSE_TS
+    if (auto *ambient =
+            llvh::dyn_cast_or_null<ESTree::TSAmbientDeclarationNode>(decl))
+      decl = ambient->_declaration;
+#endif
+    auto *classDecl =
+        llvh::dyn_cast_or_null<ESTree::ClassDeclarationNode>(decl);
+    if (!classDecl) {
+      error(
+          decorators.front().getSourceRange(),
+          "only a class can have decorators");
+    } else if (!classDecl->_decorators.empty()) {
+      error(
+          classDecl->_decorators.front().getSourceRange(),
+          "decorators can't be both before and after 'export'");
+    } else {
+      classDecl->_decorators = std::move(decorators);
+    }
+  };
+
+  if (check(TokenKind::rw_export) && !param.has(ParamDefault)) {
+    // @d export class A {}
+    auto optExport = parseExportDeclaration();
+    if (!optExport)
+      return None;
+    if (allowExport == AllowImportExport::No) {
+      error(
+          (*optExport)->getSourceRange(),
+          "export declaration must be at top level of module");
+    }
+    ESTree::Node *decl = nullptr;
+    if (auto *named = dyn_cast<ESTree::ExportNamedDeclarationNode>(*optExport))
+      decl = named->_declaration;
+    else if (
+        auto *def = dyn_cast<ESTree::ExportDefaultDeclarationNode>(*optExport))
+      decl = def->_declaration;
+    addDecorators(decl);
+    return *optExport;
+  }
+
+#if HERMES_PARSE_TS
+  if (context_.getParseTS() && check(kw_.identDeclare) &&
+      !param.has(ParamDefault) && checkTSAmbientDeclaration()) {
+    // @d declare class A {}
+    auto optDecl = parseTSDeclaration();
+    if (!optDecl)
+      return None;
+    addDecorators(*optDecl);
+    (*optDecl)->setStartLoc(startLoc);
+    return *optDecl;
+  }
+#endif
+
+  return parseClassDeclaration(param, startLoc, std::move(decorators));
+}
+
+Optional<ESTree::Node *> JSParserImpl::parseClassDeclaration(
+    Param param,
+    SMLoc startLoc,
+    ESTree::NodeList &&decorators) {
   // NOTE: Class definition is always strict mode code.
   SaveFunctionState saveFunctionState{this};
   setStrictMode(true);
 
-  SMLoc startLoc = tok_->getStartLoc();
-  ESTree::NodeList decorators{};
-
-  if (check(TokenKind::at)) {
-    if (!parseDecoratorList(decorators))
-      return None;
-  }
   // Only the type checker needs to know that the class is abstract.
   if (checkTSAbstractClass())
     advance();
@@ -6452,15 +6545,12 @@ Optional<ESTree::ClassDeclarationNode *> JSParserImpl::parseClassDeclaration(
   }
 #endif
 
-  auto optClass = parseClassTail(
+  return parseClassTail(
       startLoc,
       name,
       typeParams,
       ClassParseKind::Declaration,
       std::move(decorators));
-  if (!optClass)
-    return None;
-  return llvh::cast<ESTree::ClassDeclarationNode>(*optClass);
 }
 
 Optional<ESTree::ClassExpressionNode *> JSParserImpl::parseClassExpression() {
@@ -6724,6 +6814,11 @@ bool JSParserImpl::parseClassBodyImpl(
 
   switch (tok_->getKind()) {
     case TokenKind::semi:
+      if (!decorators.empty()) {
+        error(
+            decorators.front().getSourceRange(),
+            "a class member must follow a decorator");
+      }
       advance();
       break;
 
@@ -6852,7 +6947,8 @@ Optional<ESTree::Node *> JSParserImpl::parseClassElement(
             TokenKind::l_paren,
             TokenKind::equal,
             TokenKind::r_brace,
-            TokenKind::semi)) {
+            TokenKind::semi,
+            TokenKind::at)) {
       return true;
     }
 #if HERMES_PARSE_FLOW || HERMES_PARSE_TS
@@ -6873,7 +6969,8 @@ Optional<ESTree::Node *> JSParserImpl::parseClassElement(
             TokenKind::equal,
             TokenKind::colon,
             TokenKind::semi,
-            TokenKind::star) &&
+            TokenKind::star,
+            TokenKind::at) &&
         !checkTSNameEnd()) {
       // This was actually a getter.
       special = SpecialKind::Get;
@@ -6893,7 +6990,8 @@ Optional<ESTree::Node *> JSParserImpl::parseClassElement(
             TokenKind::equal,
             TokenKind::colon,
             TokenKind::semi,
-            TokenKind::star) &&
+            TokenKind::star,
+            TokenKind::at) &&
         !checkTSNameEnd()) {
       // If we don't see '(' then this was actually a setter.
       special = SpecialKind::Set;
@@ -6934,6 +7032,11 @@ Optional<ESTree::Node *> JSParserImpl::parseClassElement(
     // ClassStaticBlock :
     //   static { ClassStaticBlockBody }
     //          ^
+    if (!decorators.empty()) {
+      error(
+          decorators.front().getSourceRange(),
+          "a static block can't have a decorator");
+    }
     SMLoc braceLoc = tok_->getStartLoc();
     ESTree::NodeList body;
 
@@ -9320,7 +9423,9 @@ Optional<ESTree::Node *> JSParserImpl::parseExportDeclaration() {
           new (context_) ESTree::ExportDefaultDeclarationNode(*optFunDecl));
     } else if (
         check(TokenKind::rw_class, TokenKind::at) || checkTSAbstractClass()) {
-      auto optClassDecl = parseClassDeclaration(ParamDefault);
+      auto optClassDecl = check(TokenKind::at)
+          ? parseDecoratedDeclaration(ParamDefault, AllowImportExport::No)
+          : parseClassDeclaration(ParamDefault, tok_->getStartLoc(), {});
       if (!optClassDecl) {
         return None;
       }

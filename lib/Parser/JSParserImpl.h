@@ -842,7 +842,10 @@ class JSParserImpl {
 
   /// Parse a declaration.
   /// \param param [Yield]
-  Optional<ESTree::Node *> parseDeclaration(Param param);
+  /// \param allowExport whether an `export` is allowed after decorators.
+  Optional<ESTree::Node *> parseDeclaration(
+      Param param,
+      AllowImportExport allowExport = AllowImportExport::No);
 
   /// Report an error if an identifier can't be a reference to a variable here,
   /// because it is `yield` or `let` and reserved.
@@ -1580,7 +1583,21 @@ class JSParserImpl {
   bool parseDecoratorList(ESTree::NodeList &list);
   Optional<ESTree::DecoratorNode *> parseDecorator();
 
-  Optional<ESTree::ClassDeclarationNode *> parseClassDeclaration(Param param);
+  /// Parse a class declaration that starts with decorators. They can also be
+  /// before an `export`, or before a `declare` in TypeScript.
+  /// \param param [Default], which allows only a class after the decorators.
+  /// \param allowExport whether an `export` is allowed here.
+  Optional<ESTree::Node *> parseDecoratedDeclaration(
+      Param param,
+      AllowImportExport allowExport);
+
+  /// Parse a class declaration after its decorators.
+  /// \param param [Default]
+  /// \param startLoc the start of the declaration, with the decorators.
+  Optional<ESTree::Node *> parseClassDeclaration(
+      Param param,
+      SMLoc startLoc,
+      ESTree::NodeList &&decorators);
   Optional<ESTree::ClassExpressionNode *> parseClassExpression();
 
   enum class ClassParseKind { Declaration, Expression };
@@ -2429,6 +2446,18 @@ class JSParserImpl {
   }
   /// Parse the '!' after \p expr, which starts at \p startLoc.
   ESTree::Node *parseTSNonNull(SMLoc startLoc, ESTree::Node *expr);
+  /// Report an error if a property of \p expr is accessed, but it ends with
+  /// type arguments, like `f<T>.x`.
+  /// \param range the source range of the `.` or `?.`.
+  /// \return false if there was an error.
+  bool checkTSPropertyAccess(ESTree::Node *expr, SMRange range) {
+    if (LLVM_LIKELY(
+            !llvh::isa<ESTree::TSInstantiationExpressionNode>(expr) ||
+            expr->getParens() != 0))
+      return true;
+    error(range, "a property access is not allowed after type arguments");
+    return false;
+  }
   /// \return \p expr with the type arguments \p typeArgs, which have just been
   ///   parsed. \p expr starts at \p startLoc.
   ESTree::Node *createTSInstantiationExpression(

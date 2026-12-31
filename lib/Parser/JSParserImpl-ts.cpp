@@ -1922,7 +1922,8 @@ bool JSParserImpl::canFollowTSTypeArgumentsInExpression() {
     case TokenKind::slashequal:
       return false;
     default:
-      return true;
+      // TypeScript scans these as names, also in strict mode.
+      return !isStrictModeReservedWord(tok_->getKind());
   }
 }
 

@@ -11,6 +11,7 @@
 // Everything after `declare` is only a type.
 declare const undefinedConstant: number;
 declare class Missing { constructor(private x: number); }
+@undefinedDecorator declare class Missing1 {}
 declare namespace Missing2 { const x: number; }
 declare enum Missing3 { a }
 declare var undefinedVar: number;
