@@ -477,6 +477,10 @@ class SemanticResolver
   ///   scope.
   void validateNestedVar(ESTree::IdentifierNode *ident);
 
+  /// Report an error if the name \p idNode is only reserved in strict mode.
+  /// This is for names of a strict function that were scanned in loose mode.
+  void checkNotReservedInStrictMode(const ESTree::IdentifierNode *idNode) const;
+
   /// Ensure that the specified identifier is valid to be used in a declaration.
   /// Return true if valid, otherwise generate an error and return false.
   bool validateDeclarationName(

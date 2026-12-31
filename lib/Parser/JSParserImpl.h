@@ -844,6 +844,24 @@ class JSParserImpl {
   /// \param param [Yield]
   Optional<ESTree::Node *> parseDeclaration(Param param);
 
+  /// Report an error if an identifier can't be a reference to a variable here,
+  /// because it is `yield` or `let` and reserved.
+  /// `await` in an async function is only checked in Sema.
+  /// \param range the source range of the identifier.
+  /// \param id the name, which was not scanned as a reserved word.
+  void checkIdentifierReference(SMRange range, UniqueString *id) {
+    if (LLVM_UNLIKELY(id == yieldIdent_ || id == letIdent_))
+      checkReservedReference(range, id);
+  }
+  /// The same, if \p id is one of these words.
+  void checkReservedReference(SMRange range, UniqueString *id);
+
+  /// Report an error if \p ident, which was parsed as an expression, can't be a
+  /// name in a pattern or a parameter. `yield` and `let` were checked when it
+  /// was parsed. But it was not known then that `await` is reserved in the
+  /// parameters of an async arrow function.
+  void checkReparsedIdentifier(ESTree::IdentifierNode *ident);
+
   /// Check if the provided string is a valid binding identifier.
   /// Can be used to validate identifiers after we've passed lexing them.
   /// The caller must report any errors if this function returns false.

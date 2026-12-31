@@ -1074,6 +1074,22 @@ Optional<ESTree::BlockStatementNode *> JSParserImpl::parseBlock(
   return body;
 }
 
+void JSParserImpl::checkReservedReference(SMRange range, UniqueString *id) {
+  // In strict mode, `yield` and all other reserved words are scanned as such.
+  if (id == yieldIdent_ && paramYield_)
+    error(range, "Unexpected usage of 'yield' as an identifier reference");
+  else if (id == letIdent_ && isStrictMode())
+    error(range, "Unexpected usage of 'let' as an identifier reference");
+}
+
+void JSParserImpl::checkReparsedIdentifier(ESTree::IdentifierNode *ident) {
+  if (paramAwait_ && ident->_name == awaitIdent_) {
+    error(
+        ident->getSourceRange(),
+        "Unexpected usage of 'await' as an identifier");
+  }
+}
+
 bool JSParserImpl::validateBindingIdentifier(
     Param param,
     SMRange range,
@@ -3304,15 +3320,7 @@ Optional<ESTree::Node *> JSParserImpl::parsePrimaryExpression() {
     }
 
     case TokenKind::identifier: {
-      if (check(yieldIdent_)) {
-        // yield is only allowed as an IdentifierReference when ParamYield is
-        // false.
-        if (paramYield_) {
-          error(
-              tok_->getSourceRange(),
-              "Unexpected usage of 'yield' as an identifier reference");
-        }
-      }
+      checkIdentifierReference(tok_->getSourceRange(), tok_->getIdentifier());
       if (checkUnescaped(asyncIdent_) && checkAsyncFunction()) {
         auto func = parseFunctionExpression();
         if (!func)
@@ -3947,6 +3955,7 @@ Optional<ESTree::Node *> JSParserImpl::parsePropertyAssignment(bool eagerly) {
     advance();
     // If the next token is "," or "}", this is a shorthand property definition.
     if (check(TokenKind::comma, TokenKind::r_brace)) {
+      checkIdentifierReference(key->getSourceRange(), ident);
       if (LLVM_UNLIKELY(ident == argumentsIdent_))
         lastArgumentsLoc_ = startLoc;
       auto *value = setLocation(
@@ -3977,6 +3986,8 @@ Optional<ESTree::Node *> JSParserImpl::parsePropertyAssignment(bool eagerly) {
   if (isa<ESTree::IdentifierNode>(key) && check(TokenKind::equal) &&
       !computed && !generator && !async && !isResWord) {
     // Check for CoverInitializedName: IdentifierReference Initializer
+    checkIdentifierReference(
+        key->getSourceRange(), cast<ESTree::IdentifierNode>(key)->_name);
     auto startLoc = advance().Start;
     auto optInit = parseAssignmentExpression();
     if (!optInit)
@@ -7380,11 +7391,8 @@ bool JSParserImpl::reparseArrowParameters(
   // A single identifier without parens.
   if (node->getParens() == 0 && isa<ESTree::IdentifierNode>(node)) {
     paramList.push_back(*node);
-    return validateBindingIdentifier(
-        Param{},
-        node->getSourceRange(),
-        cast<ESTree::IdentifierNode>(node)->_name,
-        TokenKind::identifier);
+    checkReparsedIdentifier(cast<ESTree::IdentifierNode>(node));
+    return true;
   }
 
   ESTree::NodeList nodeList{};
@@ -7495,14 +7503,6 @@ bool JSParserImpl::reparseArrowParameters(
     if (init) {
       expr = setLocation(
           asn, asn, new (context_) ESTree::AssignmentPatternNode(expr, init));
-    }
-
-    if (auto *ident = dyn_cast<ESTree::IdentifierNode>(expr)) {
-      validateBindingIdentifier(
-          Param{},
-          ident->getSourceRange(),
-          ident->_name,
-          TokenKind::identifier);
     }
 
     paramList.push_back(*expr);
@@ -7658,13 +7658,7 @@ Optional<ESTree::Node *> JSParserImpl::reparseAssignmentPattern(
     if (auto *ident = dyn_cast<ESTree::IdentifierNode>(node)) {
       // Validate in this function to avoid validating in each branch of
       // the conditions within the other reparse functions.
-      // Validation does not prevent progress of the parse here, so we can
-      // return node regardless of whether we failed to validate.
-      validateBindingIdentifier(
-          Param{},
-          ident->getSourceRange(),
-          ident->_name,
-          TokenKind::identifier);
+      checkReparsedIdentifier(ident);
       return node;
     }
     if (isa<ESTree::PatternNode>(node)) {

@@ -10,6 +10,6 @@
 function *obj() {
   1, {yield} = {};
 }
-// CHECK: {{.*}}:11:7: error: Unexpected usage of 'yield' as an identifier
+// CHECK: {{.*}}:11:7: error: Unexpected usage of 'yield' as an identifier reference
 // CHECK:   1, {yield} = {};
 // CHECK:       ^~~~~

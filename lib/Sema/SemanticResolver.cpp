@@ -1031,6 +1031,9 @@ void SemanticResolver::visit(ClassPrivatePropertyNode *node) {
     // Field initializers can always reference super.
     llvh::SaveAndRestore<bool> oldCanRefSuper{canReferenceSuper_, true};
     llvh::SaveAndRestore<bool> oldForbidAwait{forbidAwaitExpression_, true};
+    // Initializer[~Await]
+    llvh::SaveAndRestore<bool> oldForbidAwaitIdent{
+        forbidAwaitAsIdentifier_, false};
     // ES14.0 15.7.1
     // It is a Syntax Error if Initializer is present and ContainsArguments of
     // Initializer is true.
@@ -1086,6 +1089,9 @@ void SemanticResolver::visit(ESTree::ClassPropertyNode *node) {
     // Field initializers can always reference super.
     llvh::SaveAndRestore<bool> oldCanRefSuper{canReferenceSuper_, true};
     llvh::SaveAndRestore<bool> oldForbidAwait{forbidAwaitExpression_, true};
+    // Initializer[~Await]
+    llvh::SaveAndRestore<bool> oldForbidAwaitIdent{
+        forbidAwaitAsIdentifier_, false};
     // ES14.0 15.7.1
     // It is a Syntax Error if Initializer is present and ContainsArguments of
     // Initializer is true.
@@ -1873,6 +1879,9 @@ void SemanticResolver::visitFunctionLikeInFunctionContext(
     // Set the expression decl of the id.
     semCtx_.setExpressionDecl(id, semCtx_.getDeclarationDecl(id));
     validateDeclarationName(Decl::Kind::FunctionExprName, id);
+    // The name was scanned before the 'use strict'.
+    if (directives.useStrictNode)
+      checkNotReservedInStrictMode(id);
   }
 
   if (blockBody && blockBody->isLazyFunctionBody) {
@@ -1902,6 +1911,12 @@ void SemanticResolver::visitFunctionLikeInFunctionContext(
   }
   curFunctionInfo()->simpleParameterList = simpleParameterList;
   curFunctionInfo()->hasParameterExpressions = hasParameterExpressions;
+
+  // The names were scanned before the 'use strict'.
+  if (directives.useStrictNode) {
+    for (const IdentifierNode *paramId : paramIds)
+      checkNotReservedInStrictMode(paramId);
+  }
 
   if (!simpleParameterList && directives.useStrictNode) {
     sm_.error(
@@ -1959,8 +1974,9 @@ void SemanticResolver::visitFunctionLikeInFunctionContext(
     llvh::SaveAndRestore<bool> oldIsFormalParams{
         functionContext()->isFormalParams, true};
 
-    bool forbidAwaitAsIdentifier = false;
-    if (auto *arrow = llvh::dyn_cast<ArrowFunctionExpressionNode>(node)) {
+    // The parameters of all async functions are [+Await].
+    bool forbidAwaitAsIdentifier = ESTree::isAsync(node);
+    if (llvh::isa<ArrowFunctionExpressionNode>(node)) {
       // ES13.0 15.3 and 15.9
       // ArrowFunction:
       //  ArrowParameters[?Yield, ?Await]
@@ -1969,7 +1985,7 @@ void SemanticResolver::visitFunctionLikeInFunctionContext(
       // 'await' is forbidden as an identifier in arrow params when:
       //  - It's already forbidden in a normal arrow function.
       //  - The function is an async arrow function.
-      if (forbidAwaitAsIdentifier_ || arrow->_async)
+      if (forbidAwaitAsIdentifier_)
         forbidAwaitAsIdentifier = true;
     }
 
@@ -2803,6 +2819,20 @@ void SemanticResolver::validateAndDeclareIdentifier(
   semCtx_.setDeclarationDecl(ident, decl);
 }
 
+void SemanticResolver::checkNotReservedInStrictMode(
+    const ESTree::IdentifierNode *idNode) const {
+  const UniqueString *name = idNode->_name;
+  if (name == kw_.identImplements || name == kw_.identInterface ||
+      name == kw_.identLet || name == kw_.identPackage ||
+      name == kw_.identPrivate || name == kw_.identProtected ||
+      name == kw_.identPublic || name == kw_.identStatic ||
+      name == kw_.identYield) {
+    sm_.error(
+        idNode->getSourceRange(),
+        "'" + name->str() + "' is a reserved word in strict mode");
+  }
+}
+
 bool SemanticResolver::validateDeclarationName(
     Decl::Kind declKind,
     const ESTree::IdentifierNode *idNode) const {
@@ -2814,14 +2844,6 @@ bool SemanticResolver::validateDeclarationName(
           idNode->getSourceRange(),
           "cannot declare '" + cast<IdentifierNode>(idNode)->_name->str() +
               "' in strict mode");
-      return false;
-    }
-
-    // Parameter cannot be named "let".
-    if (declKind == Decl::Kind::Parameter && idNode->_name == kw_.identLet) {
-      sm_.error(
-          idNode->getSourceRange(),
-          "invalid parameter name 'let' in strict mode");
       return false;
     }
   }
