@@ -782,8 +782,14 @@ class JSParserImpl {
   /// the trailing ')'.
   /// \pre the current token must be '('.
   /// \param[out] paramList populated with the FormalParameters.
+  /// \param outerParamAwait the value of paramAwait_ around the function. The
+  ///   decorators of the parameters are evaluated there. Only TypeScript has
+  ///   them.
   /// \return true on success, false on failure.
-  bool parseFormalParameters(Param param, ESTree::NodeList &paramList);
+  bool parseFormalParameters(
+      Param param,
+      ESTree::NodeList &paramList,
+      bool outerParamAwait = false);
 
   /// \param param [Yield, Return]
   Optional<ESTree::Node *> parseStatement(Param param);
@@ -2369,6 +2375,11 @@ class JSParserImpl {
   /// Parse a parameter of a function or of a function type. It can have
   /// modifiers.
   Optional<ESTree::Node *> parseTSParameter(Param param);
+  /// Parse a parameter that starts with decorators. It can be a rest parameter.
+  /// \param outerParamAwait see parseFormalParameters().
+  Optional<ESTree::TSDecoratedParameterNode *> parseTSDecoratedParameter(
+      Param param,
+      bool outerParamAwait);
 
   Optional<ESTree::Node *> parseTSObjectType();
   /// \return whether the current '{' starts a mapped type.

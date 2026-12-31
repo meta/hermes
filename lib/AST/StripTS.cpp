@@ -20,7 +20,8 @@ using namespace ESTree;
 
 /// Visitor that strips erasable TypeScript syntax from the AST.
 /// Non-erasable constructs (enums, namespaces with values, parameter
-/// properties, `export =`, and `import =` without `type`) produce errors.
+/// properties, decorators of parameters, `export =`, and `import =` without
+/// `type`) produce errors.
 class StripTSTransformer
     : public ESTree::RecursionDepthTracker<StripTSTransformer> {
  public:
@@ -123,6 +124,7 @@ class StripTSTransformer
   }
 
   void visit(TSDeclareFunctionNode *node, Node **ppNode) {
+    checkNoDecoratedParameter(node);
     // Remove the entire node from its parent list.
     *ppNode = nullptr;
   }
@@ -245,6 +247,7 @@ class StripTSTransformer
           "an accessor that isn't abstract must have a body");
     }
     checkNoDecorator(node->_decorators);
+    checkNoDecoratedParameter(llvh::cast<TSDeclareFunctionNode>(node->_value));
     *ppNode = nullptr;
   }
 
@@ -352,6 +355,13 @@ class StripTSTransformer
         "with --transform-ts");
   }
 
+  void visit(TSDecoratedParameterNode *node) {
+    sm_.error(
+        node->getStartLoc(),
+        "TypeScript parameter decorators are not supported "
+        "with --transform-ts");
+  }
+
   void recursionDepthExceeded(Node *n) {
     sm_.error(
         n->getEndLoc(), "Too many nested expressions/statements/declarations");
@@ -397,6 +407,17 @@ class StripTSTransformer
       sm_.error(
           decorators.front().getSourceRange(),
           "a member that is only a type can't have a decorator");
+    }
+  }
+
+  /// Report an error for each parameter of \p node that has a decorator.
+  void checkNoDecoratedParameter(TSDeclareFunctionNode *node) {
+    for (Node &param : node->_params) {
+      if (llvh::isa<TSDecoratedParameterNode>(&param)) {
+        sm_.error(
+            param.getStartLoc(),
+            "a parameter of a function without a body can't have a decorator");
+      }
     }
   }
 

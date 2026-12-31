@@ -2050,6 +2050,14 @@ function deserializeTSParameterProperty() {
     override: this.deserializeBoolean(),
   };
 }
+function deserializeTSDecoratedParameter() {
+  return {
+    type: 'TSDecoratedParameter',
+    loc: this.addEmptyLoc(),
+    decorators: this.deserializeNodeList(),
+    parameter: this.deserializeNode(),
+  };
+}
 function deserializeTSTypeAliasDeclaration() {
   return {
     type: 'TSTypeAliasDeclaration',
@@ -2679,6 +2687,7 @@ module.exports = [
   deserializeTSDeclareFunction,
   deserializeTSDeclareMethod,
   deserializeTSParameterProperty,
+  deserializeTSDecoratedParameter,
   deserializeTSTypeAliasDeclaration,
   deserializeTSInterfaceDeclaration,
   deserializeTSInterfaceHeritage,

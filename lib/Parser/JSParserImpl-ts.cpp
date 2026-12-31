@@ -718,6 +718,28 @@ bool JSParserImpl::checkTSParameterModifier() {
   }
 }
 
+Optional<ESTree::TSDecoratedParameterNode *>
+JSParserImpl::parseTSDecoratedParameter(Param param, bool outerParamAwait) {
+  assert(check(TokenKind::at));
+  SMLoc start = tok_->getStartLoc();
+  ESTree::NodeList decorators{};
+  {
+    // `yield` still belongs to the function, as in TypeScript.
+    llvh::SaveAndRestore<bool> saveParamAwait(paramAwait_, outerParamAwait);
+    if (!parseDecoratorList(decorators))
+      return None;
+  }
+  auto optParam = check(TokenKind::dotdotdot) ? parseBindingRestElement(param)
+                                              : parseTSParameter(param);
+  if (!optParam)
+    return None;
+  return setLocation(
+      start,
+      getPrevTokenEndLoc(),
+      new (context_)
+          ESTree::TSDecoratedParameterNode(std::move(decorators), *optParam));
+}
+
 Optional<ESTree::Node *> JSParserImpl::parseTSParameter(Param param) {
   SMLoc start = tok_->getStartLoc();
 

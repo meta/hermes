@@ -60,6 +60,7 @@ simply erased. Using them with `--transform-ts` produces an error:
 - **Enums** (`enum Color { Red, Green, Blue }`)
 - **Namespaces / modules** that contain values (`namespace Foo { let x = 1; }`)
 - **Parameter properties** (`constructor(public x: number)`)
+- **Decorators of parameters** (`constructor(@d x: number)`)
 - **CommonJS imports and exports** (`import x = require("m")`, `export = x`) and
   import aliases (`import x = a.b`). `import type x = require("m")` is erased.
 

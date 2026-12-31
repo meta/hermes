@@ -1398,6 +1398,12 @@ ESTREE_NODE_6_ARGS(
     NodeBoolean, static, false,
     NodeBoolean, export, false,
     NodeBoolean, override, false)
+// @decorator parameter
+// It can also be around a TSParameterProperty or a RestElement.
+ESTREE_NODE_2_ARGS(
+    TSDecoratedParameter, TS,
+    NodeList, decorators, false,
+    NodePtr, parameter, false)
 
 ESTREE_NODE_3_ARGS(
     TSTypeAliasDeclaration, TS,

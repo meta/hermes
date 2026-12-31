@@ -284,6 +284,7 @@ pub enum NodeKind {
     TSDeclareFunction,
     TSDeclareMethod,
     TSParameterProperty,
+    TSDecoratedParameter,
     TSTypeAliasDeclaration,
     TSInterfaceDeclaration,
     TSInterfaceHeritage,
@@ -1050,6 +1051,9 @@ extern "C" {
     pub fn hermes_get_TSParameterProperty_static(node: NodePtr) -> bool;
     pub fn hermes_get_TSParameterProperty_export(node: NodePtr) -> bool;
     pub fn hermes_get_TSParameterProperty_override(node: NodePtr) -> bool;
+    // TSDecoratedParameter
+    pub fn hermes_get_TSDecoratedParameter_decorators(node: NodePtr) -> NodeListRef;
+    pub fn hermes_get_TSDecoratedParameter_parameter(node: NodePtr) -> NodePtr;
     // TSTypeAliasDeclaration
     pub fn hermes_get_TSTypeAliasDeclaration_id(node: NodePtr) -> NodePtr;
     pub fn hermes_get_TSTypeAliasDeclaration_typeParameters(node: NodePtr) -> NodePtrOpt;

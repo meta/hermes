@@ -471,7 +471,7 @@ Optional<ESTree::Node *> JSParserImpl::parseFunctionHelper(
       paramYield_, isGenerator);
   llvh::SaveAndRestore<bool> saveArgsAndBodyParamAwait(paramAwait_, isAsync);
 
-  if (!parseFormalParameters(param, paramList))
+  if (!parseFormalParameters(param, paramList, saveNameParamAwait.get()))
     return None;
 
   ESTree::Node *returnType = nullptr;
@@ -570,7 +570,7 @@ Optional<ESTree::Node *> JSParserImpl::parseFunctionHelper(
         Param{},
         false,
         saveArgsAndBodyParamYield.get(),
-        saveArgsAndBodyParamAwait.get(),
+        saveNameParamAwait.get(),
         grammarContext,
         true);
     if (!body)
@@ -583,7 +583,7 @@ Optional<ESTree::Node *> JSParserImpl::parseFunctionHelper(
       Param{},
       forceEagerly,
       saveArgsAndBodyParamYield.get(),
-      saveArgsAndBodyParamAwait.get(),
+      saveNameParamAwait.get(),
       grammarContext,
       true);
   if (!parsedBody)
@@ -619,7 +619,8 @@ Optional<ESTree::Node *> JSParserImpl::parseFunctionHelper(
 
 bool JSParserImpl::parseFormalParameters(
     Param param,
-    ESTree::NodeList &paramList) {
+    ESTree::NodeList &paramList,
+    bool outerParamAwait) {
 #if HERMES_PARSE_FLOW || HERMES_PARSE_TS
   llvh::SaveAndRestore<bool> resetFlowCast(inFlowCastParen_, false);
   llvh::SaveAndRestore<llvh::SmallVector<SpeculativeProbeKey, 8> *>
@@ -666,6 +667,18 @@ bool JSParserImpl::parseFormalParameters(
 #endif
 
   while (hasNext && !check(TokenKind::r_paren)) {
+#if HERMES_PARSE_TS
+    if (check(TokenKind::at) && context_.getParseTS()) {
+      auto optDecorated = parseTSDecoratedParameter(param, outerParamAwait);
+      if (!optDecorated)
+        return false;
+      paramList.push_back(**optDecorated);
+      if (isa<ESTree::RestElementNode>((*optDecorated)->_parameter))
+        break;
+      hasNext = checkAndEat(TokenKind::comma);
+      continue;
+    }
+#endif
     if (check(TokenKind::dotdotdot)) {
       // BindingRestElement.
       auto optRestElem = parseBindingRestElement(param);
@@ -4050,7 +4063,7 @@ Optional<ESTree::Node *> JSParserImpl::parsePropertyAssignment(bool eagerly) {
       return None;
 
     ESTree::NodeList args{};
-    if (!parseFormalParameters(Param{}, args))
+    if (!parseFormalParameters(Param{}, args, oldParamAwait.get()))
       return None;
 
     ESTree::Node *returnType = nullptr;
@@ -7299,7 +7312,7 @@ Optional<ESTree::Node *> JSParserImpl::parseClassElement(
       paramAwait_,
       special == SpecialKind::Async || special == SpecialKind::AsyncGenerator);
 
-  if (!parseFormalParameters(Param{}, args))
+  if (!parseFormalParameters(Param{}, args, saveArgsAndBodyParamAwait.get()))
     return None;
 
   ESTree::Node *returnType = nullptr;
