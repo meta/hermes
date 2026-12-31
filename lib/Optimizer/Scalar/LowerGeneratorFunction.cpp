@@ -987,10 +987,16 @@ void LowerToStateMachine::moveCrossingValuesToOuter() {
       // Another Phi can follow a Phi, and only Phis can precede it.
       if (llvh::isa<PhiInst>(I))
         movePastFirstInBlock(builder_, &BB);
-      builder_.createStoreFrameInst(getParentOuterScope_, &I, storedValueOfI);
+      auto *store = builder_.createStoreFrameInst(
+          getParentOuterScope_, &I, storedValueOfI);
       // If this is a CreateScopeInst in the Function's environment list, we
       // must update the value there to be the spilled Variable.
       if (llvh::isa<CreateScopeInst>(I)) {
+        // The debugger can't use the new scope before it is stored, so the
+        // store has the same environment and statement as the CreateScopeInst.
+        store->setEnvironmentID(I.getEnvironmentID());
+        store->setLexicalScope(I.getLexicalScope());
+        store->setStatementIndex(I.getStatementIndex());
         auto &envs = inner_->environments();
         std::replace(
             envs.begin(),
