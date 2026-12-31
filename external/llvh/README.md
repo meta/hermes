@@ -96,3 +96,10 @@ MSVC 19.52 for arm64 generates wrong code for `maskTrailingOnes()` with
 32-bit types: the mask for 0 bits has all bits set. On this compiler, the
 function shifts twice instead.
 Patch: `patches/mask-trailing-ones-msvc-arm64.patch`.
+
+## SmallBitVector
+
+`find_last()`, `find_last_unset()` and `find_next_unset()` returned wrong
+indices for vectors that are stored inline. The fixed versions are from
+LLVM 17.
+Patch: `patches/small-bit-vector-search.patch`.

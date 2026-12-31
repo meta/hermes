@@ -10,6 +10,7 @@ set(ADTSources
   ConsumableRangeTest.cpp
   ManagedChunkedListTest.cpp
   SafeIntTest.cpp
+  SmallBitVectorTest.cpp
   ScopedHashTable.cpp
   PersistentScopedMapTest.cpp
   WordBitSet.cpp
