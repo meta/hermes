@@ -138,6 +138,12 @@ class TS2FlowConverter
     visitCall(node);
   }
 
+  /// Convert an assertion stored directly in a parent's expression field.
+  void visit(ESTree::TSAsExpressionNode *node, ESTree::Node **replacement) {
+    if (auto *converted = convertTSNode(node))
+      *replacement = converted;
+  }
+
   /// Iterate over the given list and convert any TS nodes in the list.
   void visit(ESTree::NodeList &list, ESTree::Node *parent) {
     for (auto iter = list.begin(), end = list.end(); iter != end; ++iter) {
@@ -240,6 +246,7 @@ class TS2FlowConverter
       CASE(TSBigIntKeyword)
       CASE(TSLiteralType)
       CASE(TSArrayType)
+      CASE(TSAsExpression)
       CASE(TSTypeReference)
       CASE(TSTypeAliasDeclaration)
       CASE(TSFunctionType)
@@ -322,6 +329,25 @@ class TS2FlowConverter
   ESTree::Node *convertTSNode(ESTree::TSArrayTypeNode *node) {
     return createNode<ESTree::ArrayTypeAnnotationNode>(
         node, convertTSNode(node->_elementType));
+  }
+
+  /// Convert an ordinary TS `as` assertion to the Flow explicit cast.
+  ESTree::Node *convertTSNode(ESTree::TSAsExpressionNode *node) {
+    if (auto *ref =
+            llvh::dyn_cast<ESTree::TSTypeReferenceNode>(node->_typeAnnotation);
+        ref && !ref->_typeParameters && ref->getParens() == 0) {
+      if (auto *ident = llvh::dyn_cast<ESTree::IdentifierNode>(ref->_typeName);
+          ident && ident->_name->str() == "const") {
+        sm_.error(node->getSourceRange(), "ts2flow: 'as const' is unsupported");
+        return nullptr;
+      }
+    }
+
+    auto *type = convertTSNode(node->_typeAnnotation);
+    if (!type)
+      return nullptr;
+    ESTree::visitESTreeNode(*this, node->_expression, node);
+    return createNode<ESTree::AsExpressionNode>(node, node->_expression, type);
   }
 
   ESTree::Node *convertTSNode(ESTree::TSTypeReferenceNode *node) {
