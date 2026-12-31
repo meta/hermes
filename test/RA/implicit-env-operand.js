@@ -71,11 +71,13 @@
 
 // CHECK:scope %VS2 []
 
-// CHECK:scope %VS3 [B: any, v3: any, B#1: any, ?B.prototype: object, ?B: object]
+// CHECK:scope %VS3 [B: any, v3: any]
+
+// CHECK:scope %VS4 [B: any, ?B.prototype: object, ?B: object]
 
 // CHECK:function foo(): any
 // CHECK-NEXT:%BB0:
-// CHECK-NEXT:  {r0}      %0 = EvalCompilationDataInst empty: any, undefined: undefined, empty: any, empty: any, empty: any, empty: any, %VS0: any, %VS1: any, %VS2: any, %VS3: any
+// CHECK-NEXT:  {r0}      %0 = EvalCompilationDataInst empty: any, undefined: undefined, empty: any, empty: any, empty: any, empty: any, %VS0: any, %VS1: any, %VS2: any, %VS3: any, %VS4: any
 // CHECK-NEXT:  {r6}      %1 = GetParentScopeInst (:environment) %VS1: any, %parentScope: environment
 // CHECK-NEXT:  {r2}      %2 = CreateScopeInst (:environment) %VS0: any, {r6} %1: environment
 // CHECK-NEXT:  {r5}      %3 = LIRLoadConstInst (:undefined) undefined: undefined
@@ -90,64 +92,67 @@
 // CHECK-NEXT:  {r0}     %11 = StoreFrameInst {r5} %9: environment, {r4} %10: undefined, [%VS3.B]: any
 // CHECK-NEXT:  {r4}     %12 = LIRLoadConstInst (:undefined) undefined: undefined
 // CHECK-NEXT:  {r0}     %13 = StoreFrameInst {r5} %9: environment, {r4} %12: undefined, [%VS3.v3]: any
-// CHECK-NEXT:  {r4}     %14 = LIRLoadConstInst (:undefined) undefined: undefined
-// CHECK-NEXT:  {r0}     %15 = StoreFrameInst {r5} %9: environment, {r4} %14: undefined, [%VS3.B#1]: any
-// CHECK-NEXT:  {r4}     %16 = AllocStackInst (:object) $?anon_0_clsPrototype: any
-// CHECK-NEXT:  {r1}     %17 = CreateClassInst (:untypedFunction) {r5} %9: environment, %VS3: any, %B(): functionCode(untyped), empty: any, {r4} %16: object
-// CHECK-NEXT:  {r4}     %18 = LoadStackInst (:object) {r4} %16: object
-// CHECK-NEXT:  {r0}     %19 = StoreFrameInst {r5} %9: environment, {r1} %17: untypedFunction, [%VS3.B#1]: any
-// CHECK-NEXT:  {r0}     %20 = StoreFrameInst {r5} %9: environment, {r1} %17: untypedFunction, [%VS3.?B]: object
-// CHECK-NEXT:  {r0}     %21 = StoreFrameInst {r5} %9: environment, {r4} %18: object, [%VS3.?B.prototype]: object
-// CHECK-NEXT:  {r0}     %22 = StoreFrameInst {r5} %9: environment, {r1} %17: untypedFunction, [%VS3.B]: any
-// CHECK-NEXT:  {r1}     %23 = LIRLoadConstInst (:uint31) 42: uint31
-// CHECK-NEXT:  {r0}     %24 = StoreFrameInst {r5} %9: environment, {r1} %23: uint31, [%VS3.v3]: any
-// CHECK-NEXT:  {r1}     %25 = LIRGetGlobalObjectInst (:object)
-// CHECK-NEXT:  {r1}     %26 = TryLoadGlobalPropertyInst (:any) {r1} %25: object, "print": string
-// CHECK-NEXT:  {r4}     %27 = LoadFrameInst (:any) {r5} %9: environment, [%VS3.v3]: any
-// CHECK-NEXT:  {r3}     %28 = LIRLoadConstInst (:undefined) undefined: undefined
-// CHECK-NEXT:  {r8}     %29 = ImplicitMovInst (:undefined) {r3} %28: undefined
-// CHECK-NEXT:  {r7}     %30 = ImplicitMovInst (:any) {r4} %27: any
-// CHECK-NEXT:  {r0}     %31 = HBCCallNInst (:any) {r1} %26: any, empty: any, false: boolean, empty: any, undefined: undefined, {r3} %28: undefined, {r4} %27: any
-// CHECK-NEXT:  {r1}     %32 = LIRGetGlobalObjectInst (:object)
-// CHECK-NEXT:  {r1}     %33 = TryLoadGlobalPropertyInst (:any) {r1} %32: object, "print": string
-// CHECK-NEXT:  {r3}     %34 = LoadFrameInst (:any) {r2} %2: environment, [%VS0.v2]: any
-// CHECK-NEXT:  {r4}     %35 = LIRLoadConstInst (:uint31) 10: uint31
-// CHECK-NEXT:  {r3}     %36 = BinaryAddInst (:any) {r3} %34: any, {r4} %35: uint31
-// CHECK-NEXT:  {r4}     %37 = LIRLoadConstInst (:undefined) undefined: undefined
-// CHECK-NEXT:  {r8}     %38 = ImplicitMovInst (:undefined) {r4} %37: undefined
-// CHECK-NEXT:  {r7}     %39 = ImplicitMovInst (:any) {r3} %36: any
-// CHECK-NEXT:  {r0}     %40 = HBCCallNInst (:any) {r1} %33: any, empty: any, false: boolean, empty: any, undefined: undefined, {r4} %37: undefined, {r3} %36: any
-// CHECK-NEXT:  {r1}     %41 = LIRGetGlobalObjectInst (:object)
-// CHECK-NEXT:  {r1}     %42 = TryLoadGlobalPropertyInst (:any) {r1} %41: object, "print": string
-// CHECK-NEXT:  {r4}     %43 = LoadFrameInst (:any) {r6} %1: environment, [%VS1.v1]: any
-// CHECK-NEXT:  {r3}     %44 = LIRLoadConstInst (:uint31) 20: uint31
-// CHECK-NEXT:  {r4}     %45 = BinaryAddInst (:any) {r4} %43: any, {r3} %44: uint31
-// CHECK-NEXT:  {r3}     %46 = LIRLoadConstInst (:undefined) undefined: undefined
-// CHECK-NEXT:  {r8}     %47 = ImplicitMovInst (:undefined) {r3} %46: undefined
-// CHECK-NEXT:  {r7}     %48 = ImplicitMovInst (:any) {r4} %45: any
-// CHECK-NEXT:  {r0}     %49 = HBCCallNInst (:any) {r1} %42: any, empty: any, false: boolean, empty: any, undefined: undefined, {r3} %46: undefined, {r4} %45: any
-// CHECK-NEXT:  {r0}     %50 = BranchInst %BB3
+// CHECK-NEXT:  {r4}     %14 = CreateScopeInst (:environment) %VS4: any, {r5} %9: environment
+// CHECK-NEXT:  {r3}     %15 = LIRLoadConstInst (:undefined) undefined: undefined
+// CHECK-NEXT:  {r0}     %16 = StoreFrameInst {r4} %14: environment, {r3} %15: undefined, [%VS4.B]: any
+// CHECK-NEXT:  {r3}     %17 = AllocStackInst (:object) $?anon_0_clsPrototype: any
+// CHECK-NEXT:  {r1}     %18 = CreateClassInst (:untypedFunction) {r4} %14: environment, %VS4: any, %B(): functionCode(untyped), empty: any, {r3} %17: object
+// CHECK-NEXT:  {r3}     %19 = LoadStackInst (:object) {r3} %17: object
+// CHECK-NEXT:  {r0}     %20 = StoreFrameInst {r4} %14: environment, {r1} %18: untypedFunction, [%VS4.B]: any
+// CHECK-NEXT:  {r0}     %21 = StoreFrameInst {r4} %14: environment, {r1} %18: untypedFunction, [%VS4.?B]: object
+// CHECK-NEXT:  {r0}     %22 = StoreFrameInst {r4} %14: environment, {r3} %19: object, [%VS4.?B.prototype]: object
+// CHECK-NEXT:  {r0}     %23 = StoreFrameInst {r5} %9: environment, {r1} %18: untypedFunction, [%VS3.B]: any
+// CHECK-NEXT:  {r1}     %24 = LIRLoadConstInst (:uint31) 42: uint31
+// CHECK-NEXT:  {r0}     %25 = StoreFrameInst {r5} %9: environment, {r1} %24: uint31, [%VS3.v3]: any
+// CHECK-NEXT:  {r1}     %26 = LIRGetGlobalObjectInst (:object)
+// CHECK-NEXT:  {r1}     %27 = TryLoadGlobalPropertyInst (:any) {r1} %26: object, "print": string
+// CHECK-NEXT:  {r4}     %28 = LoadFrameInst (:any) {r5} %9: environment, [%VS3.v3]: any
+// CHECK-NEXT:  {r3}     %29 = LIRLoadConstInst (:undefined) undefined: undefined
+// CHECK-NEXT:  {r8}     %30 = ImplicitMovInst (:undefined) {r3} %29: undefined
+// CHECK-NEXT:  {r7}     %31 = ImplicitMovInst (:any) {r4} %28: any
+// CHECK-NEXT:  {r0}     %32 = HBCCallNInst (:any) {r1} %27: any, empty: any, false: boolean, empty: any, undefined: undefined, {r3} %29: undefined, {r4} %28: any
+// CHECK-NEXT:  {r1}     %33 = LIRGetGlobalObjectInst (:object)
+// CHECK-NEXT:  {r1}     %34 = TryLoadGlobalPropertyInst (:any) {r1} %33: object, "print": string
+// CHECK-NEXT:  {r3}     %35 = LoadFrameInst (:any) {r2} %2: environment, [%VS0.v2]: any
+// CHECK-NEXT:  {r4}     %36 = LIRLoadConstInst (:uint31) 10: uint31
+// CHECK-NEXT:  {r3}     %37 = BinaryAddInst (:any) {r3} %35: any, {r4} %36: uint31
+// CHECK-NEXT:  {r4}     %38 = LIRLoadConstInst (:undefined) undefined: undefined
+// CHECK-NEXT:  {r8}     %39 = ImplicitMovInst (:undefined) {r4} %38: undefined
+// CHECK-NEXT:  {r7}     %40 = ImplicitMovInst (:any) {r3} %37: any
+// CHECK-NEXT:  {r0}     %41 = HBCCallNInst (:any) {r1} %34: any, empty: any, false: boolean, empty: any, undefined: undefined, {r4} %38: undefined, {r3} %37: any
+// CHECK-NEXT:  {r1}     %42 = LIRGetGlobalObjectInst (:object)
+// CHECK-NEXT:  {r1}     %43 = TryLoadGlobalPropertyInst (:any) {r1} %42: object, "print": string
+// CHECK-NEXT:  {r4}     %44 = LoadFrameInst (:any) {r6} %1: environment, [%VS1.v1]: any
+// CHECK-NEXT:  {r3}     %45 = LIRLoadConstInst (:uint31) 20: uint31
+// CHECK-NEXT:  {r4}     %46 = BinaryAddInst (:any) {r4} %44: any, {r3} %45: uint31
+// CHECK-NEXT:  {r3}     %47 = LIRLoadConstInst (:undefined) undefined: undefined
+// CHECK-NEXT:  {r8}     %48 = ImplicitMovInst (:undefined) {r3} %47: undefined
+// CHECK-NEXT:  {r7}     %49 = ImplicitMovInst (:any) {r4} %46: any
+// CHECK-NEXT:  {r0}     %50 = HBCCallNInst (:any) {r1} %43: any, empty: any, false: boolean, empty: any, undefined: undefined, {r3} %47: undefined, {r4} %46: any
+// CHECK-NEXT:  {r0}     %51 = BranchInst %BB3
 // CHECK-NEXT:%BB2:
-// CHECK-NEXT:  {r1}     %51 = LIRLoadConstInst (:undefined) undefined: undefined
-// CHECK-NEXT:  {r0}     %52 = ReturnInst {r1} %51: undefined
+// CHECK-NEXT:  {r1}     %52 = LIRLoadConstInst (:undefined) undefined: undefined
+// CHECK-NEXT:  {r0}     %53 = ReturnInst {r1} %52: undefined
 // CHECK-NEXT:%BB3:
-// CHECK-NEXT:  {r1}     %53 = LIRLoadConstInst (:boolean) true: boolean
-// CHECK-NEXT:  {r0}     %54 = CondBranchInst {r1} %53: boolean, %BB1, %BB2
+// CHECK-NEXT:  {r1}     %54 = LIRLoadConstInst (:boolean) true: boolean
+// CHECK-NEXT:  {r0}     %55 = CondBranchInst {r1} %54: boolean, %BB1, %BB2
 // CHECK-NEXT:function_end
 
 // CHECK:scope %VS0 [this: object]
 
-// CHECK:scope %VS1 [B: any, v3: any, B#1: any, ?B.prototype: object, ?B: object]
+// CHECK:scope %VS1 [B: any, ?B.prototype: object, ?B: object]
 
-// CHECK:scope %VS2 [v2: any]
+// CHECK:scope %VS2 [B: any, v3: any]
 
-// CHECK:scope %VS3 [v1: any, foo: any]
+// CHECK:scope %VS3 [v2: any]
 
-// CHECK:scope %VS4 []
+// CHECK:scope %VS4 [v1: any, foo: any]
+
+// CHECK:scope %VS5 []
 
 // CHECK:base constructor B(): object
 // CHECK-NEXT:%BB0:
-// CHECK-NEXT:  {r0}      %0 = EvalCompilationDataInst [%VS0.this]: object, undefined: undefined, empty: any, empty: any, [%VS1.?B]: object, empty: any, %VS0: any, %VS1: any, %VS2: any, %VS3: any, %VS4: any
+// CHECK-NEXT:  {r0}      %0 = EvalCompilationDataInst [%VS0.this]: object, undefined: undefined, empty: any, empty: any, [%VS1.?B]: object, empty: any, %VS0: any, %VS1: any, %VS2: any, %VS3: any, %VS4: any, %VS5: any
 // CHECK-NEXT:  {r2}      %1 = GetParentScopeInst (:environment) %VS1: any, %parentScope: environment
 // CHECK-NEXT:  {r2}      %2 = CreateScopeInst (:environment) %VS0: any, {r2} %1: environment
 // CHECK-NEXT:  {r1}      %3 = GetNewTargetInst (:object) %new.target: object

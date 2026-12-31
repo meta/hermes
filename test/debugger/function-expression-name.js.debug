@@ -1,0 +1,15 @@
+exec typeof self + " " + self.name + " " + param + " " + value
+frame 1
+exec self + " " + param
+frame 0
+continue
+exec self + " " + param
+continue
+exec named.name + " " + value + " " + self + " " + param
+continue
+exec named.name + " " + value + " " + self + " " + param
+continue
+exec genName.name + " " + self + " " + param
+continue
+exec genName.name + " " + self + " " + param
+continue

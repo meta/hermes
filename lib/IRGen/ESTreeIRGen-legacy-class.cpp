@@ -327,8 +327,6 @@ Value *ESTreeIRGen::genLegacyClassExpression(
     ESTree::ClassExpressionNode *node,
     Identifier nameHint,
     Value *computedName) {
-  // This is the possibly empty scope containing the class expression name.
-  emitScopeDeclarations(node->getScope());
   return genLegacyClassLike(node, nameHint, computedName);
 }
 
@@ -345,7 +343,6 @@ Value *ESTreeIRGen::genComputedNameClassExpression(
 
 void ESTreeIRGen::genLegacyClassDeclaration(
     ESTree::ClassDeclarationNode *node) {
-  emitScopeDeclarations(node->getScope());
   auto *CCI = genLegacyClassLike(node, Identifier{});
   // Legacy class declarations have two variables that are created. One for
   // after the class body, and one that is only visible inside the class body.
@@ -367,6 +364,19 @@ CreateClassInst *ESTreeIRGen::genLegacyClassLike(
                             : Builder.createIdentifier("");
   auto *superClassNode = getSuperClass(classNode);
   auto *classBody = getClassBody(classNode);
+
+  // In a loop, the class can be evaluated again while an earlier one is still
+  // alive, so each needs its own name, home objects, private names etc.
+  // Don't use makeNewScope(), because the lexical scope doesn't change. The
+  // debugger only sees the scope around the class while it is evaluated.
+  auto *outerScope = curFunction()->curScope();
+  if (curFunction()->inLoop) {
+    curFunction()->setCurScope(Builder.createCreateScopeInst(
+        curFunction()->getOrCreateInnerVariableScope(classNode), outerScope));
+  }
+  // This is the possibly empty scope containing the name of the class.
+  emitScopeDeclarations(classNode->getScope());
+
   Value *superCls = superClassNode ? genExpression(superClassNode)
                                    : Builder.getEmptySentinel();
 
@@ -401,6 +411,9 @@ CreateClassInst *ESTreeIRGen::genLegacyClassLike(
     cachedVars.classVar = classVar;
     cachedVars.prototypeVar = clsPrototypeVar;
   }
+  assert(
+      classVar->getParent() == curVarScope &&
+      "all copies of a class must use the same kind of scope");
 
   std::shared_ptr<LegacyClassContext> savedClsCtx =
       curFunction()->legacyClassContext;
@@ -696,6 +709,7 @@ CreateClassInst *ESTreeIRGen::genLegacyClassLike(
         /*args*/ {});
   }
 
+  curFunction()->setCurScope(outerScope);
   return createClass;
 }
 

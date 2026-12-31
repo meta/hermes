@@ -137,8 +137,8 @@ Value *ESTreeIRGen::genFunctionExpression(
     Variable *homeObject,
     ESTree::Node *parentNode) {
   // This is the possibly empty scope containing the function expression name.
-  Function::ScopedLexicalScopeChange lexScopeChange(
-      curFunction()->function, FE->getScope());
+  // The name isn't visible here, so the lexical scope of the function that is
+  // being compiled doesn't change.
   emitScopeDeclarations(FE->getScope());
 
   auto *id = llvh::cast_or_null<ESTree::IdentifierNode>(FE->_id);
