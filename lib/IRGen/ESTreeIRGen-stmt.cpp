@@ -31,6 +31,10 @@ void ESTreeIRGen::genStatement(ESTree::Node *stmt) {
 
   Builder.getFunction()->incrementStatementCount();
 
+  llvh::SaveAndRestore<bool> saveInLoop{
+      curFunction()->inLoop,
+      curFunction()->inLoop || llvh::isa<ESTree::LoopStatementNode>(stmt)};
+
   if (/* auto *FD = */ llvh::dyn_cast<ESTree::FunctionDeclarationNode>(stmt)) {
     // It has already been hoisted. Do nothing.  But, keep this to
     // match the AST structure, and we may want to do something in the

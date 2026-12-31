@@ -1126,8 +1126,8 @@ void SemanticResolver::visit(StaticBlockNode *node) {
 void SemanticResolver::visit(ESTree::SuperNode *node, ESTree::Node *parent) {
 #ifdef HERMES_ENABLE_DIRECT_BCGEN
   curFunctionInfo()->usesThis = true;
-  curFunctionInfo()->usesSuper = true;
 #endif
+  curFunctionInfo()->usesSuper = true;
   // Error if we try to reference super but there is currently no valid binding
   // to it.
   if (llvh::isa<MemberExpressionLikeNode>(parent) && !canReferenceSuper_) {
@@ -1793,12 +1793,12 @@ void SemanticResolver::visitFunctionLike(
       isArrow ? forbidArgumentsAsIdentifier_ : false};
   visitFunctionLikeInFunctionContext(node, id, body, params);
 
-#ifdef HERMES_ENABLE_DIRECT_BCGEN
   // The function around this one must provide `super`, if it can be used here.
   sema::FunctionInfo *info = curFunctionInfo();
-  if (node->inheritsSuper && (info->usesSuper || info->containsArrowFunctions))
+  if ((isArrow && info->usesSuper) ||
+      (node->inheritsSuper &&
+       (info->usesSuper || info->containsArrowFunctions)))
     info->parentFunction->usesSuper = true;
-#endif
 }
 
 void SemanticResolver::visitFunctionLikeInFunctionContext(
@@ -1857,12 +1857,10 @@ void SemanticResolver::visitFunctionLikeInFunctionContext(
         blockBody->containsArrowFunctions;
     node->getSemInfo()->containsArrowFunctionsUsingArguments =
         blockBody->mayContainArrowFunctionsUsingArguments;
-#ifdef HERMES_ENABLE_DIRECT_BCGEN
     for (FunctionContext *ctx = curFunctionContext_->prevContext(); ctx;
          ctx = ctx->prevContext()) {
       ctx->semInfo->hasLazyChildren = true;
     }
-#endif
     return;
   }
 

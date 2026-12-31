@@ -635,12 +635,10 @@ class FunctionContext {
     return this == resolver_.globalFunctionContext_;
   }
 
-#ifdef HERMES_ENABLE_DIRECT_BCGEN
   /// \return the enclosing FunctionContext in the current parse unit, or null.
   FunctionContext *prevContext() const {
     return prevContext_;
   }
-#endif
 
   /// \return the optional function name, or nullptr.
   UniqueString *getFunctionName() const;

@@ -786,7 +786,8 @@ TEST(ResolverTest, UsesSuperTest) {
   EXPECT_TRUE(usesSuperMethod->getSemInfo()->usesThis);
   EXPECT_FALSE(usesThisOnly->getSemInfo()->usesSuper);
   EXPECT_TRUE(usesThisOnly->getSemInfo()->usesThis);
-  EXPECT_FALSE(arrowUsesSuper->getSemInfo()->usesSuper);
+  // `super` in an arrow function is that of the function around it.
+  EXPECT_TRUE(arrowUsesSuper->getSemInfo()->usesSuper);
   EXPECT_TRUE(arrowUsesSuper->getSemInfo()->containsArrowFunctions);
 
   auto *arrowBlock =

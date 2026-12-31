@@ -170,6 +170,9 @@ class FunctionContext {
   /// TODO: Allow branches with super() calls.
   bool calledSuperConstructor_ = false;
 
+  /// Whether the code being generated is in a loop, including its head.
+  bool inLoop = false;
+
   /// The number of nested contexts in which we are compiling a given AST for
   /// after it has already been compiled. We compile an AST twice when it is
   /// the body of a "finally" handler, or when it is a loop pre-condition.
@@ -334,6 +337,9 @@ class SurroundingTry {
   /// The surrounding scope of the try/catch statement. This is used to ensure
   /// that finally blocks execute in the same scope.
   CreateScopeInst *const scope;
+  /// Whether the try/catch statement is in a loop. A finally block outside of a
+  /// loop can also be generated for a statement that leaves the loop.
+  bool const inLoop;
   /// The ESTree node defining the try/catch. This is usually a
   /// TryStatementNode, but in some cases that require internal try/catch
   /// statements, it can be something different.
@@ -362,6 +368,7 @@ class SurroundingTry {
       : functionContext_(functionContext),
         outer(functionContext->surroundingTry),
         scope(functionContext->curScope()),
+        inLoop(functionContext->inLoop),
         node(node),
         catchBlock(catchBlock),
         tryEndLoc(tryEndLoc),
@@ -785,6 +792,15 @@ class ESTreeIRGen {
 
   /// Map from a class AST node to its internal variables.
   llvh::DenseMap<ESTree::ClassLikeNode *, LegacyClassVars> legacyClassVars_{};
+
+  /// Map from an object literal with methods or accessors to the variable that
+  /// holds the object, which is their home object. Like in a class, it has to
+  /// be reused if the literal is compiled multiple times (e.g., in a finally
+  /// block or a loop condition), because the methods are only compiled once.
+  /// The variable is in a scope of the literal if it is in a loop and a method
+  /// may use `super`.
+  llvh::DenseMap<ESTree::ObjectExpressionNode *, Variable *>
+      objectLiteralVars_{};
 
   /// A queue of "entities" that have been forward declared and mapped in
   /// \c compiledEntities_, but need to be actually compiled. This makes the

@@ -133,6 +133,8 @@ void ESTreeIRGen::genFinallyBeforeControlChange(
       // Recreate the state of the try stack on entrance to the finally block.
       llvh::SaveAndRestore<SurroundingTry *> trySR{
           curFunction()->surroundingTry, sourceTry->outer};
+      llvh::SaveAndRestore<bool> inLoopSR{
+          curFunction()->inLoop, sourceTry->inLoop};
       // Restore the surrounding scope of the finally block.
       auto *existingScope = curFunction()->curScope();
       restoreScope(sourceTry->scope);

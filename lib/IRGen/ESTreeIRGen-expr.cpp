@@ -2367,6 +2367,21 @@ Value *ESTreeIRGen::genCallEvalExpr(ESTree::CallExpressionNode *call) {
   return result;
 }
 
+/// \return whether \p method, a method or accessor of an object literal, may
+/// use `super`. This is conservative if it isn't known yet, because the method
+/// or an arrow function in it is lazy, or the debugger can evaluate code in it.
+static bool mayUseSuper(
+    Context &context,
+    ESTree::FunctionExpressionNode *method) {
+  if (context.getDebugInfoSetting() == DebugInfoSetting::ALL)
+    return true;
+  if (ESTree::getBlockStatement(method)->isLazyFunctionBody)
+    return true;
+  const sema::FunctionInfo *info = method->getSemInfo();
+  return info->usesSuper ||
+      (info->containsArrowFunctions && info->hasLazyChildren);
+}
+
 Value *ESTreeIRGen::genObjectExpr(ESTree::ObjectExpressionNode *Expr) {
   LLVM_DEBUG(llvh::dbgs() << "Initializing a new object\n");
 
@@ -2444,6 +2459,9 @@ Value *ESTreeIRGen::genObjectExpr(ESTree::ObjectExpressionNode *Expr) {
   // True if we need to capture the object literal being built into a Variable.
   // This is in order to support the `super` references.
   bool shouldCaptureObjForHomeObject = false;
+  // True if each evaluation of the literal needs its own home object, because
+  // it can be evaluated again while a method that uses `super` is still alive.
+  bool needsOwnScope = false;
   // True if a computed key or a spread may define a property between two
   // accessors with the same name, so they cannot be merged.
   bool hasComputedOrSpread = false;
@@ -2459,8 +2477,13 @@ Value *ESTreeIRGen::genObjectExpr(ESTree::ObjectExpressionNode *Expr) {
     stringStorage.clear();
 
     auto *prop = cast<ESTree::PropertyNode>(&P);
-    shouldCaptureObjForHomeObject |= prop->_method ||
-        prop->_kind == kw_.identSet || prop->_kind == kw_.identGet;
+    if (prop->_method || prop->_kind == kw_.identSet ||
+        prop->_kind == kw_.identGet) {
+      shouldCaptureObjForHomeObject = true;
+      needsOwnScope |= curFunction()->inLoop &&
+          mayUseSuper(Mod->getContext(),
+                      llvh::cast<ESTree::FunctionExpressionNode>(prop->_value));
+    }
     if (prop->_computed) {
       // Can't store any useful information if the name is computed.
       // Just generate the code in the next loop.
@@ -2529,16 +2552,42 @@ Value *ESTreeIRGen::genObjectExpr(ESTree::ObjectExpressionNode *Expr) {
   // Allocate a new javascript object on the heap.
   auto Obj = Builder.createAllocObjectLiteralInst({}, objectParent);
   Variable *capturedObj = nullptr;
+  auto *outerScope = curFunction()->curScope();
+  auto *methodScope = outerScope;
   if (shouldCaptureObjForHomeObject) {
     // Capture the value of this object literal, which will become the home
     // object for any methods/accessors defined in this literal.
-    capturedObj = Builder.createVariable(
-        curFunction()->curScope()->getVariableScope(),
-        "?obj",
-        Type::createObject(),
-        true);
-    Builder.createStoreFrameInst(curFunction()->curScope(), Obj, capturedObj);
+    // An own scope of the literal never becomes the current scope, because
+    // everything except for the methods is evaluated in the scope around it.
+    if (needsOwnScope) {
+      methodScope = Builder.createCreateScopeInst(
+          curFunction()->getOrCreateInnerVariableScope(Expr), outerScope);
+    }
+    Variable *&cachedVar = objectLiteralVars_[Expr];
+    if (!cachedVar) {
+      cachedVar = Builder.createVariable(
+          methodScope->getVariableScope(), "?obj", Type::createObject(), true);
+    }
+    capturedObj = cachedVar;
+    assert(
+        capturedObj->getParent() == methodScope->getVariableScope() &&
+        "all copies of a literal must use the same kind of scope");
+    Builder.createStoreFrameInst(methodScope, Obj, capturedObj);
   }
+
+  /// Create the closure of a method or accessor defined by \p prop.
+  auto genMethod = [&](ESTree::PropertyNode *prop, Identifier name) {
+    curFunction()->setCurScope(methodScope);
+    Value *closure = genFunctionExpression(
+        llvh::cast<ESTree::FunctionExpressionNode>(prop->_value),
+        name,
+        /* superClassNode */ nullptr,
+        Function::DefinitionKind::ES6Method,
+        /* homeObject */ capturedObj,
+        /* parentNode */ prop);
+    curFunction()->setCurScope(outerScope);
+    return closure;
+  };
 
   // Initialize all properties. We check whether the value of each property
   // will be overwritten (by comparing against what we have saved in propMap).
@@ -2588,22 +2637,9 @@ Value *ESTreeIRGen::genObjectExpr(ESTree::ObjectExpressionNode *Expr) {
           needsSetFunctionName ? Builder.createToPropertyKeyInst(key) : key;
 
       Value *value;
-      if (prop->_method) {
-        value = genFunctionExpression(
-            llvh::cast<ESTree::FunctionExpressionNode>(prop->_value),
-            Identifier{},
-            nullptr,
-            Function::DefinitionKind::ES6Method,
-            capturedObj,
-            prop);
-      } else if (prop->_kind == kw_.identSet || prop->_kind == kw_.identGet) {
-        value = genFunctionExpression(
-            llvh::cast<ESTree::FunctionExpressionNode>(prop->_value),
-            Identifier{},
-            /* superClassNode */ nullptr,
-            Function::DefinitionKind::ES6Method,
-            /* homeObject */ capturedObj,
-            /* parentNode */ prop);
+      if (prop->_method || prop->_kind == kw_.identSet ||
+          prop->_kind == kw_.identGet) {
+        value = genMethod(prop, Identifier{});
       } else if (auto *ce =
                      llvh::dyn_cast<ESTree::ClassExpressionNode>(prop->_value);
                  ce && !ce->_id) {
@@ -2684,13 +2720,9 @@ Value *ESTreeIRGen::genObjectExpr(ESTree::ObjectExpressionNode *Expr) {
         // Define each accessor where it appears, so that a property defined
         // in between by a computed key or a spread is replaced in order.
         bool isGet = prop->_kind == kw_.identGet;
-        Value *fn = genFunctionExpression(
-            llvh::cast<ESTree::FunctionExpressionNode>(prop->_value),
-            Builder.createIdentifier((isGet ? "get " : "set ") + keyStr.str()),
-            /* superClassNode */ nullptr,
-            Function::DefinitionKind::ES6Method,
-            /* homeObject */ capturedObj,
-            /* parentNode */ prop);
+        Value *fn = genMethod(
+            prop,
+            Builder.createIdentifier((isGet ? "get " : "set ") + keyStr.str()));
         Value *undef = Builder.getLiteralUndefined();
         Builder.createDefineOwnGetterSetterInst(
             isGet ? fn : undef,
@@ -2717,24 +2749,16 @@ Value *ESTreeIRGen::genObjectExpr(ESTree::ObjectExpressionNode *Expr) {
 
       if (propValue->getterNode) {
         assert(propValue->getterProp && "PropertyNode must exist");
-        getter = genFunctionExpression(
-            propValue->getterNode,
-            Builder.createIdentifier("get " + keyStr.str()),
-            /* superClassNode */ nullptr,
-            Function::DefinitionKind::ES6Method,
-            /* homeObject */ capturedObj,
-            /* parentNode */ propValue->getterProp);
+        getter = genMethod(
+            propValue->getterProp,
+            Builder.createIdentifier("get " + keyStr.str()));
       }
 
       if (propValue->setterNode) {
         assert(propValue->setterProp && "PropertyNode must exist");
-        setter = genFunctionExpression(
-            propValue->setterNode,
-            Builder.createIdentifier("set " + keyStr.str()),
-            /* superClassNode */ nullptr,
-            Function::DefinitionKind::ES6Method,
-            /* homeObject */ capturedObj,
-            /* parentNode */ propValue->setterProp);
+        setter = genMethod(
+            propValue->setterProp,
+            Builder.createIdentifier("set " + keyStr.str()));
       }
 
       Builder.createDefineOwnGetterSetterInst(
@@ -2748,15 +2772,8 @@ Value *ESTreeIRGen::genObjectExpr(ESTree::ObjectExpressionNode *Expr) {
     // Always generate the values, even if we don't need it, for the side
     // effects.
     auto nameHint = Builder.createIdentifier(keyStr);
-    auto *value = prop->_method
-        ? genFunctionExpression(
-              llvh::cast<ESTree::FunctionExpressionNode>(prop->_value),
-              nameHint,
-              nullptr,
-              Function::DefinitionKind::ES6Method,
-              capturedObj,
-              prop)
-        : genExpression(prop->_value, nameHint);
+    auto *value = prop->_method ? genMethod(prop, nameHint)
+                                : genExpression(prop->_value, nameHint);
 
     // Only store the value if it won't be overwritten. With computed keys or
     // spreads, accessors are defined in place, so every data property must be

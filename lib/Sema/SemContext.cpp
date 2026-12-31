@@ -34,10 +34,10 @@ FunctionInfo::FunctionInfo(
       containsArrowFunctionsUsingArguments(
           function->containsArrowFunctionsUsingArguments),
       mayReachImplicitReturn(function->mayReachImplicitReturn),
-#ifdef HERMES_ENABLE_DIRECT_BCGEN
       hasLazyChildren(function->hasLazyChildren),
-      usesThis(function->usesThis),
       usesSuper(function->usesSuper),
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
+      usesThis(function->usesThis),
       maxLoopDepth(function->maxLoopDepth),
 #endif
       numLabels(function->numLabels) {

@@ -402,16 +402,17 @@ class FunctionInfo {
   /// True if this function came from a static block node.
   bool isStaticBlock = false;
 
-#ifdef HERMES_ENABLE_DIRECT_BCGEN
   /// True if this function contains any lazily parsed child function (directly
   /// or transitively within the same parse unit).
   bool hasLazyChildren = false;
 
+  /// True if this function, or an arrow function in it that isn't lazy,
+  /// references `super`.
+  bool usesSuper : 1;
+
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
   /// True if this function references `this` or `super`.
   bool usesThis = false;
-
-  /// True if this function references `super`.
-  bool usesSuper : 1;
 
   /// Maximum loop nesting depth within this function, saturated at
   /// kMaxFunctionLoopDepth before narrowing to uint8_t.
@@ -445,13 +446,8 @@ class FunctionInfo {
         strict(strict),
         customDirectives(customDirectives),
         arrow(isArrowFunctionExpression == FuncIsArrow::Yes),
-        constructorKind(consKind)
-#ifdef HERMES_ENABLE_DIRECT_BCGEN
-        ,
-        usesSuper(false)
-#endif
-  {
-  }
+        constructorKind(consKind),
+        usesSuper(false) {}
 
   /// Partial cloning constructor.
   /// Called only from ESTreeClone via prepareClonedFunction.

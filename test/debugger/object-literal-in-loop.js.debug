@@ -1,0 +1,9 @@
+frame 1
+exec local
+exec param
+continue
+frame 0
+exec local
+exec param
+exec super.x
+continue
