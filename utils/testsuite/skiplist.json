@@ -1309,7 +1309,6 @@
     "esprima/test_fixtures/ES6/object-initialiser/invalid-proto-identifier-literal.js",
     "esprima/test_fixtures/ES6/object-initialiser/invalid-proto-literal-identifier.js",
     "esprima/test_fixtures/ES6/object-initialiser/invalid-proto-setter-literal-identifier.js",
-    "esprima/test_fixtures/ES6/class/invalid-setter-method-rest.js",
     "esprima/test_fixtures/invalid-syntax/migrated_0250.js",
     "esprima/test_fixtures/directive-prolog/migrated_0000.js",
     "esprima/test_fixtures/JSX/attribute-element.js",

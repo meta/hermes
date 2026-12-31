@@ -7433,24 +7433,29 @@ Optional<ESTree::Node *> JSParserImpl::parseClassElement(
             Twine(params->size()));
   }
 
-#if HERMES_PARSE_TS
-  if (special == SpecialKind::Set && context_.getParseTS() &&
-      params->size() == 1) {
-    // StripTS removes `this`, and then no parameter would be left.
-    auto *param = dyn_cast<ESTree::IdentifierNode>(&params->front());
-    if (param && param->_name == thisIdent_) {
-      error(
-          param->getSourceRange(),
-          "a setter must have another parameter than 'this'");
-    }
-  }
-#endif
-
   if (special == SpecialKind::Set && params->size() != 1) {
     error(
         {startLoc, func->getEndLoc()},
         Twine("setter method must have exactly one formal argument, found ") +
             Twine(params->size()));
+  } else if (special == SpecialKind::Set) {
+    ESTree::Node *param = &params->front();
+#if HERMES_PARSE_TS
+    if (auto *decorated = dyn_cast<ESTree::TSDecoratedParameterNode>(param))
+      param = decorated->_parameter;
+    // StripTS removes `this`, and then no parameter would be left.
+    auto *ident = dyn_cast<ESTree::IdentifierNode>(param);
+    if (context_.getParseTS() && ident && ident->_name == thisIdent_) {
+      error(
+          param->getSourceRange(),
+          "a setter must have another parameter than 'this'");
+    }
+#endif
+    if (isa<ESTree::RestElementNode>(param)) {
+      error(
+          param->getSourceRange(),
+          "the parameter of a setter can't be a rest parameter");
+    }
   }
 
 #if HERMES_PARSE_FLOW || HERMES_PARSE_TS
