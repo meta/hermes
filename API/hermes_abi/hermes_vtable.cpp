@@ -219,6 +219,7 @@ class HermesABIRuntimeImpl : public HermesABIRuntime {
             runtimeConfig.getGCConfig().getOccupancyTarget(),
             0.5) {
     compileFlags.emitAsyncBreakCheck = runtimeConfig.getAsyncBreakCheckInEval();
+    compileFlags.enableES6BlockScoping = runtimeConfig.getES6BlockScoping();
     // Add custom roots functions to the runtime to expose references retained
     // through the API as roots.
     rt->addCustomRootsFunction([this](vm::GC *, vm::RootAcceptor &acceptor) {

@@ -459,10 +459,12 @@ TraceInterpreter::getSourceHashToBundleMap(
   } else {
     // Some portions of even the default config must agree with the trace
     // config, because the contents of the trace assume a given shape for
-    // runtime data structures during replay.  So far, we know of only one such
-    // parameter: EnableSampledStats.
-    rtConfigBuilder.withEnableSampledStats(
-        rtConfigBuilderIn.build().getEnableSampledStats());
+    // runtime data structures during replay, or a given behavior of the code
+    // that is compiled during replay.  So far, we know of two such parameters:
+    // EnableSampledStats and ES6BlockScoping.
+    const ::hermes::vm::RuntimeConfig traceConfig = rtConfigBuilderIn.build();
+    rtConfigBuilder.withEnableSampledStats(traceConfig.getEnableSampledStats());
+    rtConfigBuilder.withES6BlockScoping(traceConfig.getES6BlockScoping());
   }
 
   if (options.bytecodeWarmupPercent) {

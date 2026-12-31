@@ -138,6 +138,7 @@ int main(int argc, char **argv) {
           .withGCConfig(gcConfigBuilder.build())
           .withMaxNumRegisters(flags.MaxNumRegisters)
           .withES6Proxy(flags.ES6Proxy)
+          .withES6BlockScoping(flags.ES6BlockScoping)
           .withIntl(flags.Intl)
           .withMicrotaskQueue(flags.MicrotaskQueue)
           .withTrackIO(flags.TrackBytecodeIO)

@@ -186,6 +186,8 @@ uint64_t jsonStringToUint64(const ::hermes::parser::JSONValue *val) {
 
 ::hermes::vm::RuntimeConfig::Builder getRuntimeConfig(JSONObject *rtConfig) {
   ::hermes::vm::RuntimeConfig::Builder conf;
+  // Older traces don't have this setting. It was off by default then.
+  conf.withES6BlockScoping(false);
   if (!rtConfig) {
     // If the config doesn't exist, return some default values.
     return conf;
@@ -196,6 +198,9 @@ uint64_t jsonStringToUint64(const ::hermes::parser::JSONValue *val) {
   }
   if (auto *proxy = rtConfig->get("ES6Proxy")) {
     conf.withES6Proxy(llvh::cast<JSONBoolean>(proxy)->getValue());
+  }
+  if (auto *blockScoping = rtConfig->get("ES6BlockScoping")) {
+    conf.withES6BlockScoping(llvh::cast<JSONBoolean>(blockScoping)->getValue());
   }
   if (auto *intl = rtConfig->get("Intl")) {
     conf.withIntl(llvh::cast<JSONBoolean>(intl)->getValue());

@@ -1135,6 +1135,19 @@ bool compileFromCommandLineOptions() {
                                   : ShermesCompileParams::KeepTemp::off;
   params.verbosity = cli::Verbose.getNumOccurrences();
 
+  // eval() and Function() compile code when the program runs. They must use the
+  // same block scoping. The arguments for the runtime can still change it,
+  // because the last value of an option counts.
+  std::vector<std::string> execArgs{};
+  if (cli::OutputLevel == OutputLevelKind::Run &&
+      cli::compilerRuntimeFlags.ES6BlockScoping.getNumOccurrences()) {
+    execArgs.push_back(
+        cli::compilerRuntimeFlags.ES6BlockScoping
+            ? "-Xes6-block-scoping"
+            : "-Xes6-block-scoping=false");
+  }
+  execArgs.insert(execArgs.end(), cli::ExecArgs.begin(), cli::ExecArgs.end());
+
   return shermesCompile(
       context.get(),
       M,
@@ -1142,7 +1155,7 @@ bool compileFromCommandLineOptions() {
       cli::OutputLevel,
       cli::InputFilenames[cli::InputFilenames.size() - 1],
       cli::OutputFilename,
-      cli::ExecArgs);
+      execArgs);
 }
 
 } // namespace

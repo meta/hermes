@@ -37,6 +37,7 @@ vm::RuntimeConfig buildRuntimeConfig(const RuntimeFlags &flags) {
       .withAsyncBreakCheckInEval(flags.EmitAsyncBreakCheck)
       .withVMExperimentFlags(flags.VMExperimentFlags)
       .withES6Proxy(flags.ES6Proxy)
+      .withES6BlockScoping(flags.ES6BlockScoping)
       .withIntl(flags.Intl)
       .withMicrotaskQueue(flags.MicrotaskQueue)
       .withEnableSampleProfiling(

@@ -39,6 +39,7 @@ TEST_F(SynthTraceParserTest, ParseHeader) {
     },
     "maxNumRegisters": 100,
     "ES6Proxy": false,
+    "ES6BlockScoping": true,
     "Intl": false,
     "enableSampledStats": true,
     "vmExperimentFlags": 123
@@ -64,6 +65,7 @@ TEST_F(SynthTraceParserTest, ParseHeader) {
 
   EXPECT_EQ(rtconf.getMaxNumRegisters(), 100);
   EXPECT_FALSE(rtconf.getES6Proxy());
+  EXPECT_TRUE(rtconf.getES6BlockScoping());
   EXPECT_FALSE(rtconf.getIntl());
   EXPECT_TRUE(rtconf.getEnableSampledStats());
   EXPECT_EQ(rtconf.getVMExperimentFlags(), 123);
@@ -84,6 +86,8 @@ TEST_F(SynthTraceParserTest, RuntimeConfigDefaults) {
   EXPECT_EQ(rtconf.getGCConfig().getInitHeapSize(), 33554432);
   EXPECT_EQ(rtconf.getGCConfig().getMaxHeapSize(), 3221225472);
   EXPECT_FALSE(rtconf.getEnableSampledStats());
+  // It was off by default when traces didn't have the setting yet.
+  EXPECT_FALSE(rtconf.getES6BlockScoping());
 }
 
 TEST_F(SynthTraceParserTest, SynthVersionMismatch) {

@@ -142,6 +142,7 @@ SynthTrace::SynthTrace(
     }
     json_->emitKeyValue("maxNumRegisters", conf.getMaxNumRegisters());
     json_->emitKeyValue("ES6Proxy", conf.getES6Proxy());
+    json_->emitKeyValue("ES6BlockScoping", conf.getES6BlockScoping());
     json_->emitKeyValue("Intl", conf.getIntl());
     json_->emitKeyValue("MicrotasksQueue", conf.getMicrotaskQueue());
     json_->emitKeyValue("enableSampledStats", conf.getEnableSampledStats());

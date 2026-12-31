@@ -50,8 +50,11 @@ struct CompilerRuntimeFlags {
           "and default N-API run_script"),
       llvh::cl::init(true)};
 
+  /// The last value counts, so that arguments for the runtime can override the
+  /// one that `shermes -exec` passes on.
   llvh::cl::opt<bool> ES6BlockScoping{
       "Xes6-block-scoping",
+      llvh::cl::ZeroOrMore,
       llvh::cl::init(false),
       llvh::cl::desc("Enable support for ES6 block scoping"),
       llvh::cl::Hidden};
