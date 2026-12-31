@@ -683,6 +683,8 @@ void ESTreeIRGen::genScopedForLoop(ESTree::ForStatementNode *loop) {
   auto *initScope = makeNewScope(loopVarScope, outerScope);
 
   // Declarations created by the init statement.
+  sema::LexicalScope *outerLexScope =
+      *curFunction()->function->getLexicalScope();
   Function::ScopedLexicalScopeChange lexScopeChange(
       curFunction()->function, loop->getScope());
   emitScopeDeclarations(loop->getScope());
@@ -712,12 +714,21 @@ void ESTreeIRGen::genScopedForLoop(ESTree::ForStatementNode *loop) {
   Builder.createStoreStackInst(Builder.getLiteralBool(true), firstStack);
   Builder.createBranchInst(loopBlock);
 
-  // The loop starts here.
+  // The loop starts here. The code that prepares an iteration has no location,
+  // so that the debugger doesn't pause there. The loop variables don't have
+  // their new values yet.
   Builder.setInsertionBlock(loopBlock);
-  Builder.setLocation(loop->_body->getDebugLoc());
+  Builder.clearLocation();
 
-  // Create a scope for the loop body.
-  auto *bodyScope = makeNewScope(loopVarScope, outerScope);
+  // Create a scope for the loop body. Until it exists, the debugger must not
+  // find the scope of the init statement, which only has the initial values.
+  restoreScope(outerScope);
+  CreateScopeInst *bodyScope;
+  {
+    Function::ScopedLexicalScopeChange outerLexScopeChange(
+        curFunction()->function, outerLexScope);
+    bodyScope = makeNewScope(loopVarScope, outerScope);
+  }
 
   // Restore the vars from the stack locations.
   for (const auto &var : vars) {
@@ -1065,11 +1076,12 @@ void ESTreeIRGen::genAsyncForOfStatement(
   // Create an inner scope for the loop init if needed and set it as the top
   // scope. All loop variables will be declared in this scope.
   if (createInnerScopes) {
-    auto *initScope = Builder.createCreateScopeInst(
+    makeNewScope(
         curFunction()->getOrCreateInnerVariableScope(forOfStmt), outerScope);
-    curFunction()->setCurScope(initScope);
   }
 
+  Function::ScopedLexicalScopeChange lexScopeChange(
+      curFunction()->function, forOfStmt->getScope());
   emitScopeDeclarations(forOfStmt->getScope());
 
   auto *function = Builder.getInsertionBlock()->getParent();
@@ -1099,9 +1111,7 @@ void ESTreeIRGen::genAsyncForOfStatement(
 
   // Create a scope for the body if needed.
   if (createInnerScopes) {
-    auto *innerScope = Builder.createCreateScopeInst(
-        curFunction()->curScope()->getVariableScope(), outerScope);
-    curFunction()->setCurScope(innerScope);
+    makeNewScope(curFunction()->curScope()->getVariableScope(), outerScope);
   }
   initIterationVariables(
       forOfStmt->_left, forOfStmt->getScope(), createInnerScopes);
@@ -1151,7 +1161,7 @@ void ESTreeIRGen::genAsyncForOfStatement(
       });
 
   // Restore the outer scope for subsequent code.
-  curFunction()->setCurScope(outerScope);
+  restoreScope(outerScope);
 
   Builder.setInsertionBlock(exitBlock);
 }

@@ -1091,6 +1091,63 @@ std::unique_ptr<HermesRuntime> makeDirectDebugRuntime(
 
 } // namespace
 
+TEST(DebuggerScopeTest, EvalInForAwait) {
+  // With block scoping, the loop has a scope for its head and one for each
+  // iteration. Code evaluated in a paused frame finds the variables in these
+  // and around the loop, also after the function was suspended.
+  auto rt = makeHermesRuntime(
+      hermes::vm::RuntimeConfig::Builder()
+          .withES6BlockScoping(true)
+          .withEnableAsyncGenerators(true)
+          .withMicrotaskQueue(true)
+          .build());
+  const std::string src = R"JS(
+    function pause(value) {
+      debugger;
+      return value;
+    }
+    async function f(param) {
+      let outer = "outer";
+      for await (let item of pause([1, 2])) {
+        let local = "local" + item;
+        let capture = () => local + item;
+        pause();
+        await 0;
+        pause();
+      }
+      pause();
+    }
+    f("param");
+  )JS";
+
+  std::vector<std::string> results;
+  CallbackEventObserver observer([&](Debugger &dbg) {
+    const auto &state = dbg.getProgramState();
+    if (state.getPauseReason() == PauseReason::EvalComplete) {
+      const EvalResult result = state.getEvalResult();
+      results.push_back(
+          result.isException ? result.exceptionDetails.text
+                             : result.value.asString(*rt).utf8(*rt));
+      return Command::continueExecution();
+    }
+    return Command::eval(
+        "[param, outer, typeof item, typeof local == 'string' && local].join()",
+        1);
+  });
+  rt->getDebugger().setEventObserver(&observer);
+  rt->debugJavaScript(src, "for_await.js", {});
+  rt->drainMicrotasks();
+
+  const std::vector<std::string> expected{
+      "param,outer,undefined,false",
+      "param,outer,number,local1",
+      "param,outer,number,local1",
+      "param,outer,number,local2",
+      "param,outer,number,local2",
+      "param,outer,undefined,false"};
+  EXPECT_EQ(results, expected);
+}
+
 TEST_F(DebuggerAPITest, StepOutOfUnloadedScriptTest) {
   // Step over the last statement of a script. The step continues past the end
   // of the script, so it finishes in the next script that runs, even if the

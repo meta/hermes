@@ -53,6 +53,8 @@
 #include "hermes/Optimizer/PassManager/Pass.h"
 #include "hermes/Optimizer/Scalar/Utils.h"
 
+#include <algorithm>
+
 namespace hermes {
 namespace {
 /// Set the insertion point of \p builder to \p I, and set its location to \p I.
@@ -986,12 +988,15 @@ void LowerToStateMachine::moveCrossingValuesToOuter() {
       if (llvh::isa<PhiInst>(I))
         movePastFirstInBlock(builder_, &BB);
       builder_.createStoreFrameInst(getParentOuterScope_, &I, storedValueOfI);
-      // If this is a CreateScopeInst and the create scope has a valid ID
-      // associated with it, we must update the value in the Function's
-      // environment list to be the spilled Variable.
-      if (llvh::isa<CreateScopeInst>(I) &&
-          I.getEnvironmentID() >= Instruction::kFirstScopeCreationIdIndex) {
-        inner_->environments()[I.getEnvironmentIDAsIndex()] = storedValueOfI;
+      // If this is a CreateScopeInst in the Function's environment list, we
+      // must update the value there to be the spilled Variable.
+      if (llvh::isa<CreateScopeInst>(I)) {
+        auto &envs = inner_->environments();
+        std::replace(
+            envs.begin(),
+            envs.end(),
+            static_cast<Value *>(&I),
+            static_cast<Value *>(storedValueOfI));
       }
       for (const auto &user : illegalUsers) {
         auto *userBB = user->getParent();

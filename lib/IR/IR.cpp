@@ -494,17 +494,10 @@ void Instruction::eraseFromParent() {
   // dangling pointer. Indices are preserved by writing nullptr instead of
   // shifting elements.
   if (llvh::isa<CreateScopeInst>(this)) {
-    auto &envs = getFunction()->environments();
-    if (environmentId_ >= kFirstScopeCreationIdIndex) {
-      auto idx = getEnvironmentIDAsIndex();
-      if (idx < envs.size() && envs[idx] == this)
-        envs[idx] = nullptr;
-    } else if (!envs.empty()) {
-      for (Value *&env : envs) {
-        if (env == this) {
-          env = nullptr;
-          break;
-        }
+    for (Value *&env : getFunction()->environments()) {
+      if (env == this) {
+        env = nullptr;
+        break;
       }
     }
   }

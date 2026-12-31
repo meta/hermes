@@ -63,24 +63,34 @@ Identifier FunctionContext::genAnonymousLabelName(const llvh::Twine &hint) {
 CreateScopeInst *ESTreeIRGen::makeNewScope(
     VariableScope *varScope,
     Value *parentScope) {
+  // The instruction keeps the ID of the environment around it, because the new
+  // one doesn't exist yet if the debugger pauses there.
   auto *newScope = Builder.createCreateScopeInst(varScope, parentScope);
   curFunction()->setCurScope(newScope);
   if (Mod->getContext().getDebugInfoSetting() == DebugInfoSetting::ALL) {
     auto &envs = curFunction()->function->environments();
-    auto idxOfNewScope = envs.size();
+    curFunction()->function->setEnvironmentID(
+        envs.size() + Instruction::kFirstScopeCreationIdIndex);
     envs.push_back(newScope);
-    auto newEnvID = idxOfNewScope + Instruction::kFirstScopeCreationIdIndex;
-    newScope->setEnvironmentID(newEnvID);
-    curFunction()->function->setEnvironmentID(newEnvID);
   }
   return newScope;
 }
 
 /// Set the curScope of the function context, and update the Builder's current
-/// scope creation ID to match the ID from \p scope.
+/// scope creation ID to match \p scope.
 void ESTreeIRGen::restoreScope(CreateScopeInst *scope) {
   curFunction()->setCurScope(scope);
-  curFunction()->function->setEnvironmentID(scope->getEnvironmentID());
+  // A scope that isn't in the list is not visible to the debugger. It has the
+  // ID of the environment around it.
+  uint32_t envID = scope->getEnvironmentID();
+  const auto &envs = curFunction()->function->environments();
+  for (size_t i = envs.size(); i-- > 0;) {
+    if (envs[i] == scope) {
+      envID = i + Instruction::kFirstScopeCreationIdIndex;
+      break;
+    }
+  }
+  curFunction()->function->setEnvironmentID(envID);
 }
 
 void ESTreeIRGen::genFunctionDeclaration(

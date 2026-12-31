@@ -478,10 +478,6 @@ class FixupEnvIDStackNode : public DomTreeDFS::StackNode {
 /// The "correct" solution would be for this never to happen in the first place,
 /// but we haven't figured out how yet.
 ///
-/// In practice this also clears up the environment ID of the instructions
-/// creating each environment, because they are tagged with their own
-/// environment when they arrive at this stage.
-///
 /// Implemented as a DFS dominator tree visitor, keeping the currently
 /// dominating environments in a ScopedHashTable.
 class FixupEnvIDVisitor
@@ -557,6 +553,13 @@ class FixupEnvIDVisitor
       EnvSet *const envSet = &it->second;
 
       for (auto &I : *BB) {
+        // If this instruction creates an environment, record it as dominating
+        // the rest of the instructions in this BB (and lower dominated BBs).
+        // The environment ID of the instruction itself is that of the
+        // environment around it, if there is one.
+        if (envSet->count(&I))
+          envs_.try_emplace(&I, {});
+
         if (I.getEnvironmentID() < Instruction::kFirstScopeCreationIdIndex)
           continue;
         Value *implicitEnv = I.getImplicitEnvOperand();
@@ -580,11 +583,6 @@ class FixupEnvIDVisitor
           incCleared();
           I.clearEnvironmentID();
         }
-
-        // If this instruction creates an environment, record it as dominating
-        // the rest of the instructions in this BB (and lower dominated BBs).
-        if (envSet->count(&I))
-          envs_.try_emplace(&I, {});
       }
     } else {
       // No environments created in this BB.
