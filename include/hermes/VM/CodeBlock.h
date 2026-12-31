@@ -435,7 +435,8 @@ class CodeBlock final : private llvh::TrailingObjects<
   void installBreakpointAtOffset(uint32_t offset);
 
   /// Uninstalls the debugger instruction from the opcode stream
-  /// at location \p offset, replacing it with \p opCode.
+  /// at location \p offset, replacing it with \p opCode, the first byte of the
+  /// original instruction.
   /// Requires the opcodes at \p offset is DebuggerInst.
   /// Requires that a breakpoint has been set at \p offset.
   void uninstallBreakpointAtOffset(uint32_t offset, uint8_t opCode);

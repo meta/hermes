@@ -53,7 +53,7 @@ inline uint64_t rdtsc() {
   unsigned curOpcode = (unsigned)OpCode::Call;
 
 #define RECORD_OPCODE_START_TIME               \
-  curOpcode = (unsigned)ip->opCode;            \
+  curOpcode = (unsigned)ip->getOpCode();       \
   runtime.opcodeExecuteFrequency[curOpcode]++; \
   startTime = hermes::rdtsc();
 

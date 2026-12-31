@@ -50,14 +50,14 @@ function bar() {
 // CHECK:Function<global>(1 params, 3 registers, 0 numbers, 1 non-pointers):
 // CHECK-NEXT:Offset in debug table: source 0x0000
 // CHECK-NEXT:[@ 0] DeclareGlobalVar 2<UInt32>
-// CHECK-NEXT:[@ 5] DeclareGlobalVar 1<UInt32>
-// CHECK-NEXT:[@ 10] GetGlobalObject 2<Reg8>
-// CHECK-NEXT:[@ 12] LoadConstUndefined 0<Reg8>
-// CHECK-NEXT:[@ 14] CreateClosure 1<Reg8>, 0<Reg8>, 1<UInt16>
-// CHECK-NEXT:[@ 19] PutByIdLoose 2<Reg8>, 1<Reg8>, 0<UInt8>, 2<UInt16>
-// CHECK-NEXT:[@ 25] CreateClosure 1<Reg8>, 0<Reg8>, 2<UInt16>
-// CHECK-NEXT:[@ 30] PutByIdLoose 2<Reg8>, 1<Reg8>, 1<UInt8>, 1<UInt16>
-// CHECK-NEXT:[@ 36] Ret 0<Reg8>
+// CHECK-NEXT:[@ 6] DeclareGlobalVar 1<UInt32>
+// CHECK-NEXT:[@ 12] GetGlobalObject 2<Reg8>
+// CHECK-NEXT:[@ 14] LoadConstUndefined 0<Reg8>
+// CHECK-NEXT:[@ 16] CreateClosure 1<Reg8>, 0<Reg8>, 1<UInt16>
+// CHECK-NEXT:[@ 21] PutByIdLoose 2<Reg8>, 1<Reg8>, 0<UInt8>, 2<UInt16>
+// CHECK-NEXT:[@ 27] CreateClosure 1<Reg8>, 0<Reg8>, 2<UInt16>
+// CHECK-NEXT:[@ 32] PutByIdLoose 2<Reg8>, 1<Reg8>, 1<UInt8>, 1<UInt16>
+// CHECK-NEXT:[@ 38] Ret 0<Reg8>
 
 // CHECK:Function<foo>(2 params, 3 registers, 0 numbers, 1 non-pointers):
 // CHECK-NEXT:Offset in debug table: source 0x0011
@@ -87,9 +87,9 @@ function bar() {
 // CHECK:Debug source table:
 // CHECK-NEXT:  0x0000  function idx 0, starts at line 10 col 1
 // CHECK-NEXT:    bc 0: line 10 col 1
-// CHECK-NEXT:    bc 5: line 10 col 1
-// CHECK-NEXT:    bc 19: line 10 col 1
-// CHECK-NEXT:    bc 30: line 10 col 1
+// CHECK-NEXT:    bc 6: line 10 col 1
+// CHECK-NEXT:    bc 21: line 10 col 1
+// CHECK-NEXT:    bc 32: line 10 col 1
 // CHECK-NEXT:  0x0011  function idx 1, starts at line 10 col 1
 // CHECK-NEXT:    bc 5: line 11 col 10
 // CHECK-NEXT:  0x0019  function idx 2, starts at line 14 col 1

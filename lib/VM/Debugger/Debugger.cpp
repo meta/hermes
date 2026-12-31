@@ -75,7 +75,7 @@ llvh::Optional<uint32_t> Debugger::findJumpTarget(
     return offset + ip->i##nameLong.op1;         \
   }
 
-  switch (ip->opCode) {
+  switch (ip->getOpCode()) {
 #include "hermes/BCGen/HBC/BytecodeList.def"
     default:
       return llvh::None;
@@ -110,17 +110,15 @@ void Debugger::breakAtPossibleNextInstructions(const InterpreterState &state) {
 }
 
 inst::OpCode Debugger::getRealOpCode(CodeBlock *block, uint32_t offset) const {
-  auto breakpointOpt = getBreakpointLocation(block, offset);
-  if (breakpointOpt) {
-    const auto *inst =
-        reinterpret_cast<const inst::Inst *>(&(breakpointOpt->opCode));
-    return inst->opCode;
-  }
-
   auto opcodes = block->getOpcodeArray();
   assert(offset < opcodes.size() && "opCode offset out of bounds");
-  const auto *inst = reinterpret_cast<const inst::Inst *>(&opcodes[offset]);
-  return inst->opCode;
+  // A breakpoint has replaced the first byte of the instruction. If that was
+  // ExtPrefix, the second byte is still in the bytecode.
+  auto breakpointOpt = getBreakpointLocation(block, offset);
+  uint8_t firstByte = breakpointOpt ? breakpointOpt->opCode : opcodes[offset];
+  if (firstByte == (uint8_t)OpCode::ExtPrefix)
+    return inst::decodeExtOpCode(opcodes[offset + 1]);
+  return (OpCode)firstByte;
 }
 
 std::vector<PinnedHermesValue>::iterator Debugger::findUnwindingException(

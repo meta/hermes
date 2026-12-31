@@ -22,6 +22,7 @@
 #include "hermes/IR/IR.h"
 #include "hermes/IR/IRBuilder.h"
 #include "hermes/IRGen/IRGen.h"
+#include "hermes/Inst/InstDecode.h"
 #include "hermes/Parser/JSParser.h"
 #include "hermes/Sema/SemContext.h"
 #include "hermes/Sema/SemResolve.h"
@@ -1571,22 +1572,20 @@ TEST(DirectInfraTest, NativeGeneratorHeadersRetriesAndSlotBounds) {
     // Inspect outer `seq`'s environment creation size
     // (CreateTopLevelEnvironment or CreateFunctionEnvironment).
     const BytecodeFunction &seqOuter = seqBm.getFunction(1);
-    const auto &ops = seqOuter.getOpcodeArray();
+    const auto &ops = seqOuter.getOpcodesOnly();
     uint32_t seqEnvSize = UINT32_MAX;
-    for (size_t pc = 0; pc + 2 < ops.size(); ++pc) {
-      if (ops[pc] ==
-          static_cast<uint8_t>(
-              hermes::inst::OpCode::CreateFunctionEnvironment)) {
-        seqEnvSize = ops[pc + 2];
+    for (size_t pc = 0; pc < ops.size();) {
+      const auto *ip = reinterpret_cast<const hermes::inst::Inst *>(&ops[pc]);
+      const auto opCode = ip->getOpCode();
+      if (opCode == hermes::inst::OpCode::CreateFunctionEnvironment) {
+        seqEnvSize = ip->iCreateFunctionEnvironment.op2;
         break;
       }
-      if (ops[pc] ==
-              static_cast<uint8_t>(
-                  hermes::inst::OpCode::CreateTopLevelEnvironment) &&
-          pc + 5 < ops.size()) {
-        seqEnvSize = llvh::support::endian::read32le(&ops[pc + 2]);
+      if (opCode == hermes::inst::OpCode::CreateTopLevelEnvironment) {
+        seqEnvSize = ip->iCreateTopLevelEnvironment.op2;
         break;
       }
+      pc += hermes::inst::getInstSize(opCode);
     }
     // 4 fixed hidden slots ($this, $state, $resumeIdx, $handoffVal) + at most
     // O(1) spill slots across 30 sequential yields (never >= 30!).

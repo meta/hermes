@@ -238,21 +238,21 @@ function o5() {
 // CHECK:Debug source table:
 // CHECK-NEXT:  0x0000  function idx 0, starts at line 22 col 1
 // CHECK-NEXT:    bc 0: line 22 col 1
-// CHECK-NEXT:    bc 5: line 22 col 1
-// CHECK-NEXT:    bc 10: line 22 col 1
-// CHECK-NEXT:    bc 15: line 22 col 1
-// CHECK-NEXT:    bc 20: line 22 col 1
-// CHECK-NEXT:    bc 25: line 22 col 1
+// CHECK-NEXT:    bc 6: line 22 col 1
+// CHECK-NEXT:    bc 12: line 22 col 1
+// CHECK-NEXT:    bc 18: line 22 col 1
+// CHECK-NEXT:    bc 24: line 22 col 1
 // CHECK-NEXT:    bc 30: line 22 col 1
-// CHECK-NEXT:    bc 35: line 22 col 1
-// CHECK-NEXT:    bc 40: line 22 col 1
-// CHECK-NEXT:    bc 54: line 22 col 1
-// CHECK-NEXT:    bc 65: line 22 col 1
-// CHECK-NEXT:    bc 76: line 22 col 1
-// CHECK-NEXT:    bc 87: line 22 col 1
-// CHECK-NEXT:    bc 98: line 22 col 1
-// CHECK-NEXT:    bc 109: line 22 col 1
-// CHECK-NEXT:    bc 120: line 22 col 1
-// CHECK-NEXT:    bc 131: line 22 col 1
-// CHECK-NEXT:    bc 142: line 22 col 1
+// CHECK-NEXT:    bc 36: line 22 col 1
+// CHECK-NEXT:    bc 42: line 22 col 1
+// CHECK-NEXT:    bc 48: line 22 col 1
+// CHECK-NEXT:    bc 63: line 22 col 1
+// CHECK-NEXT:    bc 74: line 22 col 1
+// CHECK-NEXT:    bc 85: line 22 col 1
+// CHECK-NEXT:    bc 96: line 22 col 1
+// CHECK-NEXT:    bc 107: line 22 col 1
+// CHECK-NEXT:    bc 118: line 22 col 1
+// CHECK-NEXT:    bc 129: line 22 col 1
+// CHECK-NEXT:    bc 140: line 22 col 1
+// CHECK-NEXT:    bc 151: line 22 col 1
 // CHECK-NEXT:  0x003b  end of debug source table

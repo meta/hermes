@@ -302,7 +302,7 @@ void Builder::reseedFromBaseBytecode() {
     const uint8_t *cursor = bytecodeStart;
     while (cursor < bytecodeEnd) {
       auto *ip = reinterpret_cast<const inst::Inst *>(cursor);
-      switch (ip->opCode) {
+      switch (ip->getOpCode()) {
         case inst::OpCode::NewArrayWithBuffer:
           processValueUserOp(
               ip->iNewArrayWithBuffer.op4, ip->iNewArrayWithBuffer.op3);
@@ -331,15 +331,15 @@ void Builder::reseedFromBaseBytecode() {
         }
         default:
 #ifndef NDEBUG
-#define DEFINE_VALUE_BUFFER_USER(name)    \
-  assert(                                 \
-      ip->opCode != inst::OpCode::name && \
+#define DEFINE_VALUE_BUFFER_USER(name)         \
+  assert(                                      \
+      ip->getOpCode() != inst::OpCode::name && \
       "Value buffer user " #name " not handled");
 #include "hermes/BCGen/HBC/BytecodeList.def"
 #endif
           break;
       }
-      cursor += inst::getInstSize(ip->opCode);
+      cursor += inst::getInstSize(ip->getOpCode());
     }
   }
   valueStorage_ =

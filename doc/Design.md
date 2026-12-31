@@ -87,6 +87,9 @@ one). We believe that we are able to avoid opcode explosion by generating the
 code smartly. A full list of Hermes bytecode opcodes can be found in
 BytecodeList.def. There are a few interesting design decisions worth mentioning
 here:
+- Opcodes: the opcode of an instruction is one byte, except for rare ones, which
+have a prefix byte followed by a second opcode byte. The order in
+BytecodeList.def decides which ones these are.
 - Registers: We discovered that in all of the Facebook mobile JS code as well as
 majority of external benchmarks, no function ever uses more than 256 registers.
 Hence we always use 1-byte to represent register index, which will be most

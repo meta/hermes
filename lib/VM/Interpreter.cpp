@@ -374,7 +374,7 @@ static void printDebugInfo(
 /// call-type instruction.
 LLVM_ATTRIBUTE_ALWAYS_INLINE
 static inline const Inst *nextInstCall(const Inst *ip) {
-  HERMES_SLOW_ASSERT(isCallType(ip->opCode) && "ip is not of call type");
+  HERMES_SLOW_ASSERT(isCallType(ip->getOpCode()) && "ip is not of call type");
 
   // To avoid needing a large lookup table or switchcase, the following packs
   // information about the size of each call opcode into a uint32_t. Each call
@@ -418,7 +418,7 @@ static inline const Inst *nextInstCall(const Inst *ip) {
       ;
 #undef DEFINE_RET_TARGET
 
-  const uint8_t offset = static_cast<uint8_t>(ip->opCode) - firstCall;
+  const uint8_t offset = ip->opCodeByte - firstCall;
   return IPADD(((callSizes >> (offset * W)) & mask) + minSize);
 }
 
@@ -657,7 +657,6 @@ CallResult<HermesValue> Interpreter::interpretFunction(
   LocalsRAII lvraii(runtime, &lv);
   CallResult<HermesValue> res{ExecutionStatus::EXCEPTION};
   CallResult<PseudoHandle<>> resPH{ExecutionStatus::EXCEPTION};
-  CallResult<PseudoHandle<Arguments>> resArgs{ExecutionStatus::EXCEPTION};
   CallResult<bool> boolRes{ExecutionStatus::EXCEPTION};
   // Start of the bytecode file, used to calculate IP offset in crash traces.
   const uint8_t *bytecodeFileStart;
@@ -727,15 +726,22 @@ tailCall:
     INC_OPCODE_COUNT;                                                        \
     if (EnableCrashTrace) {                                                  \
       runtime.crashTrace_.recordInst(                                        \
-          (uint32_t)((const uint8_t *)ip - bytecodeFileStart), ip->opCode);  \
+          (uint32_t)((const uint8_t *)ip - bytecodeFileStart),               \
+          ip->opCodeByte);                                                   \
     }                                                                        \
   }
 
 #ifdef HERMESVM_INDIRECT_THREADING
   static void *opcodeDispatch[] = {
+#define FIRST_LEVEL_OPCODES_ONLY
 #define DEFINE_OPCODE(name) &&case_##name,
+#define DEFINE_EXT_PREFIX(name) &&case_##name,
 #include "hermes/BCGen/HBC/BytecodeList.def"
       &&case__last};
+  static_assert(
+      sizeof(opcodeDispatch) / sizeof(opcodeDispatch[0]) ==
+          (size_t)OpCode::ExtPrefix + 2,
+      "opcodeDispatch must have an entry for every first byte");
 
 #define CASE(name) case_##name:
 // For indirect threading, there is no way to specify a default, leave it as
@@ -749,7 +755,7 @@ tailCall:
     state.offset = CUROFFSET;                   \
     return HermesValue::encodeUndefinedValue(); \
   }                                             \
-  goto *opcodeDispatch[(unsigned)ip->opCode]
+  goto *opcodeDispatch[ip->opCodeByte]
 // Execute the instruction at ip as \p op, whatever its opcode is.
 #define DISPATCH_AS(op) goto *opcodeDispatch[(unsigned)(op)]
 
@@ -823,13 +829,13 @@ tailCall:
     BEFORE_OP_CODE;
 
 #ifdef HERMESVM_INDIRECT_THREADING
-    goto *opcodeDispatch[(unsigned)ip->opCode];
+    goto *opcodeDispatch[ip->opCodeByte];
 #elif defined(HERMES_ENABLE_DEBUGGER)
-    OpCode curOpCode = ip->opCode;
+    OpCode curOpCode = (OpCode)ip->opCodeByte;
   dispatchAs:
     switch (curOpCode)
 #else
-    switch (ip->opCode)
+    switch ((OpCode)ip->opCodeByte)
 #endif
     {
       const Inst *nextIP;
@@ -1142,19 +1148,6 @@ tailCall:
         DISPATCH;
       }
 
-      CASE(LoadParamLong) {
-        if (LLVM_LIKELY(ip->iLoadParamLong.op2 <= FRAME.getArgCount())) {
-          // index 0 must load 'this'. Index 1 the first argument, etc.
-          O1REG(LoadParamLong) =
-              FRAME.getArgRef((int32_t)ip->iLoadParamLong.op2 - 1);
-          ip = NEXTINST(LoadParamLong);
-          DISPATCH;
-        }
-        O1REG(LoadParamLong) = HermesValue::encodeUndefinedValue();
-        ip = NEXTINST(LoadParamLong);
-        DISPATCH;
-      }
-
       CASE(CoerceThisNS) {
         if (LLVM_LIKELY(O2REG(CoerceThisNS).isObject())) {
           O1REG(CoerceThisNS) = O2REG(CoerceThisNS);
@@ -1202,7 +1195,7 @@ tailCall:
         goto doCall;
       }
       CASE(CallWithNewTargetLong) {
-        callArgCount = O4REG(CallWithNewTarget).getNumber();
+        callArgCount = O4REG(CallWithNewTargetLong).getNumber();
         nextIP = NEXTINST(CallWithNewTargetLong);
         callNewTarget = O3REG(CallWithNewTargetLong).getRaw();
         goto doCall;
@@ -1273,7 +1266,7 @@ tailCall:
       if (uint8_t asyncFlags =
               runtime.testAndClearDebuggerAsyncBreakRequest()) {
         const Inst *const breakIP = ip;
-        const bool hadBreakpoint = ip->opCode == OpCode::Debugger;
+        const bool hadBreakpoint = ip->opCodeByte == (uint8_t)OpCode::Debugger;
         RUN_DEBUGGER_ASYNC_BREAK(asyncFlags);
         DISPATCH_AFTER_ASYNC_BREAK(breakIP, hadBreakpoint);
       }
@@ -1395,14 +1388,6 @@ tailCall:
         DISPATCH;
       }
 
-      CASE(GetBuiltinClosure) {
-        uint8_t methodIndex = ip->iCallBuiltin.op2;
-        Callable *closure = runtime.getBuiltinCallable(methodIndex);
-        O1REG(GetBuiltinClosure) = HermesValue::encodeObjectValue(closure);
-        ip = NEXTINST(GetBuiltinClosure);
-        DISPATCH;
-      }
-
       CASE(CallBuiltin) {
         CAPTURE_IP_ASSIGN(
             auto cres,
@@ -1430,7 +1415,8 @@ tailCall:
         if (uint8_t asyncFlags =
                 runtime.testAndClearDebuggerAsyncBreakRequest()) {
           const Inst *const breakIP = ip;
-          const bool hadBreakpoint = ip->opCode == OpCode::Debugger;
+          const bool hadBreakpoint =
+              ip->opCodeByte == (uint8_t)OpCode::Debugger;
           RUN_DEBUGGER_ASYNC_BREAK(asyncFlags);
           DISPATCH_AFTER_ASYNC_BREAK(breakIP, hadBreakpoint);
         }
@@ -1467,7 +1453,7 @@ tailCall:
 #ifdef HERMES_ENABLE_DEBUGGER
         // Only look for the opcode of the call in the debugger (in
         // getRealOpCode) if there is a breakpoint on it.
-        if (LLVM_UNLIKELY(ip->opCode == OpCode::Debugger)) {
+        if (LLVM_UNLIKELY(ip->opCodeByte == (uint8_t)OpCode::Debugger)) {
           ip = IPADD(
               inst::getInstSize(
                   runtime.debugger_.getRealOpCode(curCodeBlock, CUROFFSET)));
@@ -1623,14 +1609,12 @@ tailCall:
         DISPATCH;
       }
 
-      CASE(ProfilePoint) {
-#ifdef HERMESVM_PROFILER_BB
-        auto pointIndex = ip->iProfilePoint.op1;
-        SLOW_DEBUG(llvh::dbgs() << "ProfilePoint: " << pointIndex << "\n");
-        CAPTURE_IP(runtime.getBasicBlockExecutionInfo().executeBlock(
-            curCodeBlock, pointIndex));
-#endif
-        ip = NEXTINST(ProfilePoint);
+      CASE(ExtPrefix) {
+        CAPTURE_IP(
+            nextIP = executeExtInst(runtime, curCodeBlock, frameRegs, ip));
+        if (LLVM_UNLIKELY(!nextIP))
+          goto exception;
+        ip = nextIP;
         DISPATCH;
       }
 
@@ -1642,23 +1626,6 @@ tailCall:
         // The fatal call doesn't return, no need to set the IP differently and
         // dispatch.
       }
-
-      CASE(CreateBaseClass) {
-        nextIP = NEXTINST(CreateBaseClass);
-        goto createClass;
-      }
-      CASE(CreateDerivedClass) {
-        nextIP = NEXTINST(CreateDerivedClass);
-        goto createClass;
-      }
-    createClass: {
-      CAPTURE_IP_ASSIGN(auto res, caseCreateClass(runtime, frameRegs));
-      if (LLVM_UNLIKELY(res == ExecutionStatus::EXCEPTION)) {
-        goto exception;
-      }
-      ip = nextIP;
-      DISPATCH;
-    }
 
       CASE(CreateClosure) {
         idVal = ip->iCreateClosure.op3;
@@ -1690,26 +1657,6 @@ tailCall:
       ip = nextIP;
       DISPATCH;
     }
-
-      CASE(CreateGenerator) {
-        CAPTURE_IP_ASSIGN(
-            auto res,
-            createGenerator_RJS(
-                runtime,
-                curCodeBlock->getRuntimeModule(),
-                ip->iCreateGenerator.op3,
-                O2REG(CreateGenerator).isUndefined()
-                    ? Runtime::makeNullHandle<Environment>()
-                    : Handle<Environment>::vmcast(&O2REG(CreateGenerator)),
-                FRAME.getNativeArgs()));
-        if (LLVM_UNLIKELY(res == ExecutionStatus::EXCEPTION)) {
-          goto exception;
-        }
-        O1REG(CreateGenerator) = res->getHermesValue();
-        res->invalidate();
-        ip = NEXTINST(CreateGenerator);
-        DISPATCH;
-      }
 
       CASE(GetEnvironment) {
         Environment *curEnv = vmcast<Environment>(O2REG(GetEnvironment));
@@ -1860,16 +1807,6 @@ tailCall:
             ? HermesValue::encodeObjectValue(parent)
             : HermesValue::encodeNullValue();
         ip = NEXTINST(LoadParentNoTraps);
-        DISPATCH;
-      }
-
-      CASE(DeclareGlobalVar) {
-        CAPTURE_IP_ASSIGN(
-            auto res, declareGlobalVarImpl(runtime, curCodeBlock, ip));
-        if (LLVM_UNLIKELY(res == ExecutionStatus::EXCEPTION)) {
-          goto exception;
-        }
-        ip = NEXTINST(DeclareGlobalVar);
         DISPATCH;
       }
 
@@ -2167,8 +2104,6 @@ tailCall:
         DISPATCH;
       }
 
-      CASE_OUTOFLINE(GetByValWithReceiver);
-
       CASE(DefineOwnById) {
         assert(
             O1REG(DefineOwnById).isObject() &&
@@ -2235,27 +2170,6 @@ tailCall:
         DISPATCH;
       }
 
-      CASE_OUTOFLINE(PutByValWithReceiver);
-
-      CASE(DefineOwnByIndex) {
-        lv.tmp =
-            HermesValue::encodeTrustedNumberValue(ip->iDefineOwnByIndex.op3);
-        CAPTURE_IP_ASSIGN(
-            auto defineRes,
-            JSObject::defineOwnComputedPrimitive(
-                Handle<JSObject>::vmcast(&O1REG(DefineOwnByIndex)),
-                runtime,
-                lv.tmp,
-                DefinePropertyFlags::getDefaultNewPropertyFlags(),
-                Handle<>(&O2REG(DefineOwnByIndex)),
-                PropOpFlags().plusThrowOnError()));
-        lv.tmp.clear();
-        if (LLVM_UNLIKELY(defineRes == ExecutionStatus::EXCEPTION))
-          goto exception;
-        ip = NEXTINST(DefineOwnByIndex);
-        DISPATCH;
-      }
-
       CASE(DefineOwnInDenseArray) {
         // This instruction only makes sense if we know that the ArrayStorage is
         // the same size as it was when it was created.
@@ -2285,20 +2199,6 @@ tailCall:
 
       CASE_OUTOFLINE(GetPNameList);
       CASE_OUTOFLINE(GetNextPName);
-
-      CASE(ToPropertyKey) {
-        {
-          CAPTURE_IP_ASSIGN(
-              auto res,
-              toPropertyKey(runtime, Handle<>(&O2REG(ToPropertyKey))));
-          if (LLVM_UNLIKELY(res == ExecutionStatus::EXCEPTION)) {
-            goto exception;
-          }
-          O1REG(ToPropertyKey) = res->getHermesValue();
-        }
-        ip = NEXTINST(ToPropertyKey);
-        DISPATCH;
-      }
 
       CASE(ToNumber) {
         if (LLVM_LIKELY(O2REG(ToNumber).isNumber())) {
@@ -2382,8 +2282,6 @@ tailCall:
         }
         DISPATCH;
       }
-
-      CASE_OUTOFLINE(CreatePrivateName);
 
       CASE(Jmp) {
         ip = IPADD(ip->iJmp.op1);
@@ -2588,34 +2486,12 @@ tailCall:
                 &O3REG(GetArgumentsPropByValLoose),
                 &O2REG(GetArgumentsPropByValLoose),
                 FRAME.getCalleeClosureHandleUnsafe(),
-                ip->opCode == OpCode::GetArgumentsPropByValStrict));
+                ip->getOpCode() == OpCode::GetArgumentsPropByValStrict));
         if (res == ExecutionStatus::EXCEPTION) {
           goto exception;
         }
         O1REG(GetArgumentsPropByValLoose) = res->getHermesValue();
         ip = NEXTINST(GetArgumentsPropByValLoose);
-        DISPATCH;
-      }
-      CASE(ReifyArgumentsLoose)
-      CASE(ReifyArgumentsStrict) {
-        // If the arguments object was already created, do nothing.
-        if (!O1REG(ReifyArgumentsLoose).isUndefined()) {
-          assert(
-              O1REG(ReifyArgumentsLoose).isObject() &&
-              "arguments lazy register is not an object");
-          ip = NEXTINST(ReifyArgumentsLoose);
-          DISPATCH;
-        }
-        CAPTURE_IP(
-            resArgs = reifyArgumentsSlowPath(
-                runtime,
-                FRAME.getCalleeClosureHandleUnsafe(),
-                ip->opCode == OpCode::ReifyArgumentsStrict));
-        if (LLVM_UNLIKELY(resArgs == ExecutionStatus::EXCEPTION)) {
-          goto exception;
-        }
-        O1REG(ReifyArgumentsLoose) = resArgs->getHermesValue();
-        ip = NEXTINST(ReifyArgumentsLoose);
         DISPATCH;
       }
 
@@ -2896,7 +2772,7 @@ tailCall:
           goto exception;
         }
         O1REG(Eq) = HermesValue::encodeBoolValue(
-            ip->opCode == OpCode::Eq ? *eqRes : !*eqRes);
+            ip->getOpCode() == OpCode::Eq ? *eqRes : !*eqRes);
         ip = NEXTINST(Eq);
         DISPATCH;
       }
@@ -3070,8 +2946,6 @@ tailCall:
         DISPATCH;
       }
 
-      CASE_OUTOFLINE(DelByVal);
-
       CASE(CreateRegExp) {
         CAPTURE_IP(caseCreateRegExp(runtime, frameRegs, curCodeBlock, ip));
         ip = NEXTINST(CreateRegExp);
@@ -3146,20 +3020,6 @@ tailCall:
       LOAD_CONST(LoadConstTrue, HermesValue::encodeBoolValue(true));
       LOAD_CONST(LoadConstFalse, HermesValue::encodeBoolValue(false));
       LOAD_CONST(LoadConstZero, HermesValue::encodeTrustedNumberValue(0));
-      CASE(LoadConstBigInt) {
-        CAPTURE_IP_ASSIGN(
-            auto res,
-            BigIntPrimitive::fromBytes(
-                runtime,
-                curCodeBlock->getRuntimeModule()->getBigIntBytesFromBigIntId(
-                    ip->iLoadConstBigInt.op2)));
-        if (LLVM_UNLIKELY(res == ExecutionStatus::EXCEPTION)) {
-          goto exception;
-        }
-        O1REG(LoadConstBigInt) = std::move(*res);
-        ip = NEXTINST(LoadConstBigInt);
-        DISPATCH;
-      }
       BINOP(Sub);
       BINOP(Mul);
       BINOP(Div);
@@ -3347,8 +3207,6 @@ tailCall:
       }
 
       CASE_OUTOFLINE(DefineOwnByVal);
-      CASE_OUTOFLINE(DefineOwnGetterSetterByVal);
-      CASE_OUTOFLINE(DirectEval);
 
       CASE_OUTOFLINE(IteratorBegin);
       CASE_OUTOFLINE(IteratorNext);
@@ -3498,7 +3356,7 @@ tailCall:
           "return address is not Call-type instruction");
 #else
       assert(
-          isCallType(ip->opCode) &&
+          isCallType(ip->getOpCode()) &&
           "return address is not Call-type instruction");
 #endif
     }

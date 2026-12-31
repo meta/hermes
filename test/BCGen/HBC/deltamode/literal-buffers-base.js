@@ -193,17 +193,17 @@ function o5() {
 // CHECK:Debug source table:
 // CHECK-NEXT:  0x0000  function idx 0, starts at line 15 col 1
 // CHECK-NEXT:    bc 0: line 15 col 1
-// CHECK-NEXT:    bc 5: line 15 col 1
-// CHECK-NEXT:    bc 10: line 15 col 1
-// CHECK-NEXT:    bc 15: line 15 col 1
-// CHECK-NEXT:    bc 20: line 15 col 1
-// CHECK-NEXT:    bc 25: line 15 col 1
+// CHECK-NEXT:    bc 6: line 15 col 1
+// CHECK-NEXT:    bc 12: line 15 col 1
+// CHECK-NEXT:    bc 18: line 15 col 1
+// CHECK-NEXT:    bc 24: line 15 col 1
 // CHECK-NEXT:    bc 30: line 15 col 1
-// CHECK-NEXT:    bc 44: line 15 col 1
-// CHECK-NEXT:    bc 55: line 15 col 1
-// CHECK-NEXT:    bc 66: line 15 col 1
-// CHECK-NEXT:    bc 77: line 15 col 1
-// CHECK-NEXT:    bc 88: line 15 col 1
-// CHECK-NEXT:    bc 99: line 15 col 1
-// CHECK-NEXT:    bc 110: line 15 col 1
+// CHECK-NEXT:    bc 36: line 15 col 1
+// CHECK-NEXT:    bc 51: line 15 col 1
+// CHECK-NEXT:    bc 62: line 15 col 1
+// CHECK-NEXT:    bc 73: line 15 col 1
+// CHECK-NEXT:    bc 84: line 15 col 1
+// CHECK-NEXT:    bc 95: line 15 col 1
+// CHECK-NEXT:    bc 106: line 15 col 1
+// CHECK-NEXT:    bc 117: line 15 col 1
 // CHECK-NEXT:  0x002f  end of debug source table

@@ -4190,17 +4190,17 @@ void DirectFuncEmitter::emitCondJmp1(
     int32_t rel = static_cast<int32_t>(target.offset) -
         static_cast<int32_t>(getCurrentLocation());
     if (rel >= INT8_MIN && rel <= INT8_MAX) {
-      bcGen_.emitOpcode(shortOp);
+      bcGen_.emitJumpOpCode(shortOp);
       bcGen_.emitAddr8(rel);
       bcGen_.emitReg8(s1);
     } else {
-      bcGen_.emitOpcode(longOp);
+      bcGen_.emitJumpOpCode(longOp);
       bcGen_.emitAddr32(rel);
       bcGen_.emitReg8(s1);
     }
     return;
   }
-  uint32_t instLoc = bcGen_.emitOpcode(longOp);
+  uint32_t instLoc = bcGen_.emitJumpOpCode(longOp);
   bcGen_.emitAddr32(0);
   bcGen_.emitReg8(s1);
   target.patchList.push_back(instLoc);
@@ -4225,19 +4225,19 @@ void DirectFuncEmitter::emitCondJmp2(
     int32_t rel = static_cast<int32_t>(target.offset) -
         static_cast<int32_t>(getCurrentLocation());
     if (rel >= INT8_MIN && rel <= INT8_MAX) {
-      bcGen_.emitOpcode(shortOp);
+      bcGen_.emitJumpOpCode(shortOp);
       bcGen_.emitAddr8(rel);
       bcGen_.emitReg8(s1);
       bcGen_.emitReg8(s2);
     } else {
-      bcGen_.emitOpcode(longOp);
+      bcGen_.emitJumpOpCode(longOp);
       bcGen_.emitAddr32(rel);
       bcGen_.emitReg8(s1);
       bcGen_.emitReg8(s2);
     }
     return;
   }
-  uint32_t instLoc = bcGen_.emitOpcode(longOp);
+  uint32_t instLoc = bcGen_.emitJumpOpCode(longOp);
   bcGen_.emitAddr32(0);
   bcGen_.emitReg8(s1);
   bcGen_.emitReg8(s2);
@@ -4470,6 +4470,9 @@ void DirectFuncEmitter::emitMov(uint32_t dst, uint32_t src) {
     return;
   recordDebugLoc(/* canThrow */ false);
   if (dst <= UINT8_MAX && src <= UINT8_MAX) {
+    static_assert(
+        !inst::isExtOpCode(inst::OpCode::Mov),
+        "Mov must be in the first level");
     uint8_t buf[3] = {
         static_cast<uint8_t>(MovOp),
         static_cast<uint8_t>(dst),
@@ -4481,7 +4484,7 @@ void DirectFuncEmitter::emitMov(uint32_t dst, uint32_t src) {
 }
 
 void DirectFuncEmitter::emitOp0(uint32_t spec) {
-  recordSpecDebugLoc(spec);
+  startInst(spec);
   uint8_t buf[1] = {static_cast<uint8_t>(spec)};
   bcGen_.appendBytes(buf, 1);
 }
@@ -4489,7 +4492,7 @@ void DirectFuncEmitter::emitOp0(uint32_t spec) {
 void DirectFuncEmitter::emitIn1(uint32_t spec, uint32_t r1) {
   uint8_t s = 0;
   uint8_t s1 = shortIn(r1, s);
-  recordSpecDebugLoc(spec);
+  startInst(spec);
   uint8_t buf[2] = {static_cast<uint8_t>(spec), s1};
   bcGen_.appendBytes(buf, 2);
 }
@@ -4498,7 +4501,7 @@ void DirectFuncEmitter::emitOut1(uint32_t spec, uint32_t dst) {
   uint8_t s = 0;
   PendingSpill spDst;
   uint8_t rDst = shortOut(dst, s, spDst);
-  recordSpecDebugLoc(spec);
+  startInst(spec);
   uint8_t buf[2] = {static_cast<uint8_t>(spec), rDst};
   bcGen_.appendBytes(buf, 2);
   flushSpill(spDst);
@@ -4508,7 +4511,7 @@ void DirectFuncEmitter::emitOut1Imm(uint32_t spec, uint32_t dst, uint32_t a1) {
   uint8_t s = 0;
   PendingSpill spDst;
   uint8_t rDst = shortOut(dst, s, spDst);
-  recordSpecDebugLoc(spec);
+  startInst(spec);
   uint8_t buf[16];
   buf[0] = static_cast<uint8_t>(spec);
   buf[1] = rDst;
@@ -4527,7 +4530,7 @@ void DirectFuncEmitter::emitOut1Imm2(
   uint8_t s = 0;
   PendingSpill spDst;
   uint8_t rDst = shortOut(dst, s, spDst);
-  recordSpecDebugLoc(spec);
+  startInst(spec);
   uint8_t buf[16];
   buf[0] = static_cast<uint8_t>(spec);
   buf[1] = rDst;
@@ -4549,7 +4552,7 @@ void DirectFuncEmitter::emitOut1Imm3(
   uint8_t s = 0;
   PendingSpill spDst;
   uint8_t rDst = shortOut(dst, s, spDst);
-  recordSpecDebugLoc(spec);
+  startInst(spec);
   uint8_t buf[16];
   buf[0] = static_cast<uint8_t>(spec);
   buf[1] = rDst;
@@ -4569,7 +4572,7 @@ void DirectFuncEmitter::emitOut1In1(uint32_t spec, uint32_t dst, uint32_t src) {
   PendingSpill spDst;
   uint8_t rDst = shortOut(dst, s, spDst);
   uint8_t rSrc = shortIn(src, s);
-  recordSpecDebugLoc(spec);
+  startInst(spec);
   uint8_t buf[3] = {static_cast<uint8_t>(spec), rDst, rSrc};
   bcGen_.appendBytes(buf, 3);
   flushSpill(spDst);
@@ -4584,7 +4587,7 @@ void DirectFuncEmitter::emitOut1In1Imm(
   PendingSpill spDst;
   uint8_t rDst = shortOut(dst, s, spDst);
   uint8_t rSrc = shortIn(src, s);
-  recordSpecDebugLoc(spec);
+  startInst(spec);
   uint8_t buf[16];
   buf[0] = static_cast<uint8_t>(spec);
   buf[1] = rDst;
@@ -4606,7 +4609,7 @@ void DirectFuncEmitter::emitOut1In1Imm2(
   PendingSpill spDst;
   uint8_t rDst = shortOut(dst, s, spDst);
   uint8_t rSrc = shortIn(src, s);
-  recordSpecDebugLoc(spec);
+  startInst(spec);
   uint8_t buf[16];
   buf[0] = static_cast<uint8_t>(spec);
   buf[1] = rDst;
@@ -4630,7 +4633,7 @@ void DirectFuncEmitter::emitOut1In2(
   uint8_t rDst = shortOut(dst, s, spDst);
   uint8_t rA = shortIn(a, s);
   uint8_t rB = shortIn(b, s);
-  recordSpecDebugLoc(spec);
+  startInst(spec);
   uint8_t buf[4] = {static_cast<uint8_t>(spec), rDst, rA, rB};
   bcGen_.appendBytes(buf, 4);
   flushSpill(spDst);
@@ -4647,7 +4650,7 @@ void DirectFuncEmitter::emitOut1In2Imm(
   uint8_t rDst = shortOut(dst, s, spDst);
   uint8_t rA = shortIn(a, s);
   uint8_t rB = shortIn(b, s);
-  recordSpecDebugLoc(spec);
+  startInst(spec);
   uint8_t buf[16];
   buf[0] = static_cast<uint8_t>(spec);
   buf[1] = rDst;
@@ -4672,7 +4675,7 @@ void DirectFuncEmitter::emitOut1In3(
   uint8_t rA = shortIn(a, s);
   uint8_t rB = shortIn(b, s);
   uint8_t rC = shortIn(c, s);
-  recordSpecDebugLoc(spec);
+  startInst(spec);
   uint8_t buf[5] = {static_cast<uint8_t>(spec), rDst, rA, rB, rC};
   bcGen_.appendBytes(buf, 5);
   flushSpill(spDst);
@@ -4686,7 +4689,7 @@ void DirectFuncEmitter::emitIn2Imm(
   uint8_t s = 0;
   uint8_t s1 = shortIn(r1, s);
   uint8_t s2 = shortIn(r2, s);
-  recordSpecDebugLoc(spec);
+  startInst(spec);
   uint8_t buf[16];
   buf[0] = static_cast<uint8_t>(spec);
   buf[1] = s1;
@@ -4706,7 +4709,7 @@ void DirectFuncEmitter::emitIn2Imm2(
   uint8_t s = 0;
   uint8_t s1 = shortIn(r1, s);
   uint8_t s2 = shortIn(r2, s);
-  recordSpecDebugLoc(spec);
+  startInst(spec);
   uint8_t buf[16];
   buf[0] = static_cast<uint8_t>(spec);
   buf[1] = s1;
@@ -4728,7 +4731,7 @@ void DirectFuncEmitter::emitIn3(
   uint8_t s1 = shortIn(r1, s);
   uint8_t s2 = shortIn(r2, s);
   uint8_t s3 = shortIn(r3, s);
-  recordSpecDebugLoc(spec);
+  startInst(spec);
   uint8_t buf[4] = {static_cast<uint8_t>(spec), s1, s2, s3};
   bcGen_.appendBytes(buf, 4);
 }
@@ -4745,7 +4748,7 @@ void DirectFuncEmitter::emitIn4Imm(
   uint8_t s2 = shortIn(r2, s);
   uint8_t s3 = shortIn(r3, s);
   uint8_t s4 = shortIn(r4, s);
-  recordSpecDebugLoc(spec);
+  startInst(spec);
   uint8_t buf[16];
   buf[0] = static_cast<uint8_t>(spec);
   buf[1] = s1;
@@ -4766,6 +4769,7 @@ void DirectFuncEmitter::emitStoreToEnvSized(
   uint8_t s = 0;
   uint8_t rEnv = shortIn(env, s);
   uint8_t rVal = shortIn(val, s);
+  assert(!(spec & kExtOpSpec) && "must be in the first level");
   recordDebugLoc(/* canThrow */ false);
   uint8_t buf[16];
   buf[0] = static_cast<uint8_t>(spec);

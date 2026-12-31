@@ -87,8 +87,8 @@ function foo() {
 // CHKBC:Debug source table:
 // CHKBC-NEXT:  0x0000  function idx 0, starts at line 11 col 1
 // CHKBC-NEXT:    bc 0: line 11 col 1
-// CHKBC-NEXT:    bc 5: line 11 col 1
-// CHKBC-NEXT:    bc 19: line 11 col 1
+// CHKBC-NEXT:    bc 6: line 11 col 1
+// CHKBC-NEXT:    bc 21: line 11 col 1
 // CHKBC-NEXT:  0x000e  function idx 1, starts at line 13 col 1
 // CHKBC-NEXT:    bc 2: line 14 col 10
 // CHKBC-NEXT:  0x0016  end of debug source table

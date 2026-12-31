@@ -27,6 +27,7 @@ static const struct {
   /// The type of each operand.
   OperandType operandType[INST_MAX_OPERANDS];
 } meta[] = {
+#define DEFINE_EXT_PREFIX(name) {0, 0, {}},
 #define DEFINE_OPCODE_0(name) {sizeof(inst::name##Inst), 0, {}},
 #define DEFINE_OPCODE_1(name, t1) \
   {sizeof(inst::name##Inst), 1, {OperandType::t1}},
@@ -60,9 +61,14 @@ static const struct {
 
 #include "hermes/BCGen/HBC/BytecodeList.def"
 };
+static_assert(
+    sizeof(meta) / sizeof(meta[0]) == (size_t)OpCode::_last,
+    "meta must have an entry for every OpCode");
 
 InstMetaData getInstMetaData(OpCode opCode) {
-  assert(opCode < OpCode::_last && "invalid OpCode");
+  assert(
+      opCode < OpCode::_last && opCode != OpCode::ExtPrefix &&
+      "invalid OpCode");
 
   const auto *pm = meta + (int)opCode;
   InstMetaData res;
@@ -77,7 +83,9 @@ InstMetaData getInstMetaData(OpCode opCode) {
 }
 
 uint8_t getInstSize(OpCode opCode) {
-  assert(opCode < OpCode::_last && "invalid OpCode");
+  assert(
+      opCode < OpCode::_last && opCode != OpCode::ExtPrefix &&
+      "invalid OpCode");
   return meta[(unsigned)opCode].size;
 }
 
@@ -93,9 +101,10 @@ uint8_t getOperandSize(OperandType type) {
 
 DecodedInstruction decodeInstruction(const Inst *inst) {
   DecodedInstruction decoded;
-  decoded.meta = getInstMetaData(inst->opCode);
+  OpCode opCode = inst->getOpCode();
+  decoded.meta = getInstMetaData(opCode);
 
-  switch (inst->opCode) {
+  switch (opCode) {
 #define DEFINE_OPCODE_0(name) \
   case OpCode::name:          \
     break;

@@ -76,9 +76,9 @@ var b = {x: 1, __proto__: Math};
 // CHECK:Debug source table:
 // CHECK-NEXT:  0x0000  function idx 0, starts at line 11 col 1
 // CHECK-NEXT:    bc 0: line 11 col 1
-// CHECK-NEXT:    bc 5: line 11 col 1
-// CHECK-NEXT:    bc 25: line 11 col 7
-// CHECK-NEXT:    bc 37: line 12 col 27
-// CHECK-NEXT:    bc 46: line 12 col 16
-// CHECK-NEXT:    bc 50: line 12 col 7
+// CHECK-NEXT:    bc 6: line 11 col 1
+// CHECK-NEXT:    bc 27: line 11 col 7
+// CHECK-NEXT:    bc 39: line 12 col 27
+// CHECK-NEXT:    bc 48: line 12 col 16
+// CHECK-NEXT:    bc 52: line 12 col 7
 // CHECK-NEXT:  0x0017  end of debug source table

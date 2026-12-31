@@ -121,11 +121,11 @@ function foo() { return; }
 // CHECK:Debug source table:
 // CHECK-NEXT:  0x0000  function idx 0, starts at line 32 col 1
 // CHECK-NEXT:    bc 0: line 32 col 1
-// CHECK-NEXT:    bc 5: line 32 col 1
-// CHECK-NEXT:    bc 10: line 32 col 1
-// CHECK-NEXT:    bc 24: line 32 col 1
-// CHECK-NEXT:    bc 35: line 32 col 1
-// CHECK-NEXT:    bc 46: line 32 col 1
+// CHECK-NEXT:    bc 6: line 32 col 1
+// CHECK-NEXT:    bc 12: line 32 col 1
+// CHECK-NEXT:    bc 27: line 32 col 1
+// CHECK-NEXT:    bc 38: line 32 col 1
+// CHECK-NEXT:    bc 49: line 32 col 1
 // CHECK-NEXT:  0x0017  function idx 1, starts at line 32 col 1
 // CHECK-NEXT:    bc 2: line 33 col 11
 // CHECK-NEXT:    bc 9: line 33 col 14

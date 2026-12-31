@@ -33,6 +33,13 @@
 #ifndef DEFINE_OPCODE
 #define DEFINE_OPCODE(...)
 #endif
+// The boundary between the two levels of opcodes. Tables that are indexed by
+// OpCode need an entry for it. If FIRST_LEVEL_OPCODES_ONLY is defined, there
+// are no instructions after it, and if SECOND_LEVEL_OPCODES_ONLY is defined,
+// there are none before it.
+#ifndef DEFINE_EXT_PREFIX
+#define DEFINE_EXT_PREFIX(...)
+#endif
 #ifndef DEFINE_JUMP_LONG_VARIANT
 #define DEFINE_JUMP_LONG_VARIANT(...)
 #endif
@@ -78,6 +85,8 @@ DEFINE_OPERAND_TYPE(Addr8, int8_t)
 DEFINE_OPERAND_TYPE(Addr32, int32_t)
 DEFINE_OPERAND_TYPE(Imm32, int32_t)
 DEFINE_OPERAND_TYPE(Double, double)
+
+#ifndef SECOND_LEVEL_OPCODES_ONLY
 
 /// Unreachable opcode for stubs and similar. This is first so that it has the
 /// value zero.
@@ -347,11 +356,6 @@ DEFINE_OPCODE_2(CreateTopLevelEnvironment, Reg8, UInt32)
 /// Arg3 is the size of the new environment.
 DEFINE_OPCODE_3(CreateEnvironment, Reg8, Reg8, UInt32)
 
-/// Declare a global variable by string table index.
-/// The variable will be set to undefined.
-DEFINE_OPCODE_1(DeclareGlobalVar, UInt32)
-OPERAND_STRING_ID(DeclareGlobalVar, 1)
-
 /// Get an object property by string table index.
 /// Arg1 = Arg2[stringtable[Arg4]]
 /// Arg3 is a cache index used to speed up the above operation.
@@ -422,12 +426,6 @@ DEFINE_OPCODE_4(DefineOwnById, Reg8, Reg8, UInt8, UInt16)
 DEFINE_OPCODE_4(DefineOwnByIdLong, Reg8, Reg8, UInt8, UInt32)
 OPERAND_STRING_ID(DefineOwnByIdLong, 4)
 
-/// Assign a value to a constant integer own property which will be created as
-/// enumerable. This is used (potentially in conjunction with
-/// NewArrayWithBuffer) for arr=[foo,bar] initializations.
-/// Arg1[Arg3] = Arg2;
-DEFINE_OPCODE_3(DefineOwnByIndex, Reg8, Reg8, UInt32)
-
 /// Define an own property in a dense JavaScript array at a specific index.
 /// Requires that the array is dense and that the ArrayStorage
 /// underlying it has a size which is greater than the arrayIndex operand.
@@ -456,31 +454,12 @@ DEFINE_OPCODE_3(GetByVal, Reg8, Reg8, Reg8)
 /// numeric literal that is a uint8_t integer. Arg1 = Arg2[Arg3]
 DEFINE_OPCODE_3(GetByIndex, Reg8, Reg8, UInt8)
 
-/// Get a property by value with a specified receiver.
-/// Arg1 = Arg2[Arg3]
-/// Arg1 is the destination register.
-/// Arg2 is the object to begin the property look up. It must be an object.
-/// Arg3 is the property key.
-/// Arg4 is the receiver.
-DEFINE_OPCODE_4(GetByValWithReceiver, Reg8, Reg8, Reg8, Reg8)
-
 /// Set a property by value. Constant string values should instead use GetById
 /// (unless they are array indices according to ES5.1 section 15.4, in which
 /// case this is still the right opcode).
 /// Arg1[Arg2] = Arg3
 DEFINE_OPCODE_3(PutByValLoose, Reg8, Reg8, Reg8)
 DEFINE_OPCODE_3(PutByValStrict, Reg8, Reg8, Reg8)
-
-/// Set a property by value, with a specified receiver.
-/// Arg1[Arg2] = Arg3
-/// Arg4 is the receiver
-/// Arg5 is true if this operation is strict, false for loose.
-DEFINE_OPCODE_5(PutByValWithReceiver, Reg8, Reg8, Reg8, Reg8, UInt8)
-
-/// Delete a property by value (when the value is not known at compile time).
-/// Arg1 = delete Arg2[Arg3]
-/// Arg4 : Integer value set to 1 for strict mode semantics, 0 for loose.
-DEFINE_OPCODE_4(DelByVal, Reg8, Reg8, Reg8, UInt8)
 
 /// Add a private property to an object. This must be a new property.
 /// The property will be added with the privateName flag set on the PropertyFlags.
@@ -502,15 +481,6 @@ DEFINE_OPCODE_4(GetOwnPrivateBySym, Reg8, Reg8, UInt8, Reg8)
 /// Arg3 is a private name cache index used to speed up the above operation.
 /// Arg4 is the symbol value of the private name.
 DEFINE_OPCODE_4(PutOwnPrivateBySym, Reg8, Reg8, UInt8, Reg8)
-
-/// Add a getter and a setter for a property by value.
-/// Object.defineProperty(Arg1, Arg2, { get: Arg3, set: Arg4 }).
-/// Arg1 is the target object which will have a property defined.
-/// Arg2 is the property name
-/// Arg3 is the getter closure or undefined
-/// Arg4 is the setter closure or undefined
-/// Arg5 : boolean - if true, the property will be enumerable.
-DEFINE_OPCODE_5(DefineOwnGetterSetterByVal, Reg8, Reg8, Reg8, Reg8, UInt8)
 
 /// Get the list of properties from an object to implement for..in loop.
 /// Returns Arg1, which is the register that holds array of properties.
@@ -639,11 +609,6 @@ DEFINE_OPCODE_3(CallBuiltin, Reg8, UInt8, UInt8)
 /// thisArg is set to "undefined".
 DEFINE_OPCODE_3(CallBuiltinLong, Reg8, UInt8, UInt32)
 
-/// Get a closure from a builtin function.
-/// Arg1 is the destination of the return value.
-/// Arg2 is the builtin number.
-DEFINE_OPCODE_2(GetBuiltinClosure, Reg8, UInt8)
-
 ///
 ///!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 
@@ -654,12 +619,6 @@ DEFINE_OPCODE_1(Ret, Reg8)
 /// Catch an exception (the first instruction in an exception handler).
 /// } catch(Arg1) {
 DEFINE_OPCODE_1(Catch, Reg8)
-
-/// ES6 18.2.1.1 PerformEval(Arg2, evalRealm, strictCaller=true, direct=true)
-/// Arg1 is the destination of the return value.
-/// Arg2 is the eval text
-/// Arg3 is a bool indicating strictCaller
-DEFINE_OPCODE_3(DirectEval, Reg8, Reg8, UInt8)
 
 /// Throw an exception.
 /// throw Arg1;
@@ -684,27 +643,6 @@ DEFINE_OPCODE_0(Debugger)
 
 /// Fast check for an async interrupt request.
 DEFINE_OPCODE_0(AsyncBreakCheck)
-
-/// Define a profile point.
-/// Arg1 is the function local profile point index. The first one will have the
-/// largest index. If there are more than 2^16 profile points in the function,
-/// all the overflowed profile points have index zero.
-DEFINE_OPCODE_1(ProfilePoint, UInt16)
-
-/// Create a base class.
-/// Arg1 is the output register for the the closure.
-/// Arg2 is the output register for the home object.
-/// Arg3 is the current environment.
-/// Arg4 is index in the function table.
-DEFINE_OPCODE_4(CreateBaseClass, Reg8, Reg8, Reg8, UInt32)
-
-/// Create a derived class.
-/// Arg1 is the output register for the the closure.
-/// Arg2 is the output register for the home object.
-/// Arg3 is the current environment.
-/// Arg4 is the superClass.
-/// Arg5 is index in the function table.
-DEFINE_OPCODE_5(CreateDerivedClass, Reg8, Reg8, Reg8, Reg8, UInt32)
 
 /// Create a closure.
 /// Arg1 is the register in which to store the closure.
@@ -745,19 +683,12 @@ DEFINE_OPCODE_3(SelectObject, Reg8, Reg8, Reg8)
 /// Arg1 = Arg2 == 0 ? this : arguments[Arg2 - 1];
 DEFINE_OPCODE_2(LoadParam, Reg8, UInt8)
 
-/// Like LoadParam, but allows accessing arguments >= 255.
-DEFINE_OPCODE_2(LoadParamLong, Reg8, UInt32)
-
 /// Load a constant integer value.
 DEFINE_OPCODE_2(LoadConstUInt8, Reg8, UInt8)
 DEFINE_OPCODE_2(LoadConstInt, Reg8, Imm32)
 
 /// Load a constant double value.
 DEFINE_OPCODE_2(LoadConstDouble, Reg8, Double)
-
-/// Load a constant BigInt value by bigint table index.
-DEFINE_OPCODE_2(LoadConstBigInt, Reg8, UInt32)
-OPERAND_BIGINT_ID(LoadConstBigInt, 2)
 
 /// Load a constant string value by string table index.
 DEFINE_OPCODE_2(LoadConstString, Reg8, UInt16)
@@ -806,15 +737,6 @@ DEFINE_OPCODE_2(ToUint32, Reg8, Reg8)
 /// with ToPrimitive (ES5.1 9.1) and ToString (ES5.1 9.8).
 DEFINE_OPCODE_2(AddEmptyString, Reg8, Reg8)
 
-/// Create a new primitive symbol, taking in a string description as input.
-/// This is almost equivalent to the following JS, with the important distinction
-/// an object is not computed- just the raw SymbolID.
-///   Arg1 is the result.
-///   Arg2 is the string id for the symbol description.
-///   Arg1 = new Symbol(Arg2)
-DEFINE_OPCODE_2(CreatePrivateName, Reg8, UInt32)
-OPERAND_STRING_ID(CreatePrivateName, 2)
-
 // `arguments` opcodes all work with a lazy register that contains either
 // undefined or a reified array. On the first ReifyArguments, the register
 // will be populated and the rest of the instruction will access it directly.
@@ -834,16 +756,6 @@ DEFINE_OPCODE_3(GetArgumentsPropByValStrict, Reg8, Reg8, Reg8)
 /// Arg2 is the lazy loaded register.
 /// Arg1 = arguments.length
 DEFINE_OPCODE_2(GetArgumentsLength, Reg8, Reg8)
-
-/// Create an actual 'arguments' array, if get-by-index and length isn't enough.
-/// Arg1 is the lazy loaded register, which afterwards will contain a proper
-///      object that can be used by non-*Arguments* opcodes like Return.
-DEFINE_OPCODE_1(ReifyArgumentsStrict, Reg8)
-DEFINE_OPCODE_1(ReifyArgumentsLoose, Reg8)
-
-/// Convert a value to a property key, used to evaluate a ComputedPropertyName.
-/// Arg1 = ToPropertyKey(Arg2)
-DEFINE_OPCODE_2(ToPropertyKey, Reg8, Reg8)
 
 /// Create a regular expression.
 /// Arg1 is the result.
@@ -885,13 +797,6 @@ DEFINE_OPCODE_5(UIntSwitchImm, Reg8, UInt32, Addr32, UInt32, UInt32)
 /// is located at offset ip + arg3.  Note that Arg3 is *unaligned*; it is
 /// dynamically aligned at runtime.
 DEFINE_OPCODE_5(StringSwitchImm, Reg8, UInt32, UInt32, Addr32, UInt32)
-
-/// Create a generator.
-/// Arg1 is the register in which to store the generator.
-/// Arg2 is the parent environment of the generator, or undefined.
-/// Arg3 is index in the function table.
-DEFINE_OPCODE_3(CreateGenerator, Reg8, Reg8, UInt32)
-OPERAND_FUNCTION_ID(CreateGenerator, 3)
 
 /// Arg1 [out] is the result iterator or index.
 /// Arg2 [in/out] is the source. Output for either the source or next method.
@@ -1007,8 +912,127 @@ DEFINE_OPCODE_3(JmpBuiltinIsNot, Addr8, UInt8, Reg8)
 DEFINE_OPCODE_3(JmpBuiltinIsNotLong, Addr32, UInt8, Reg8)
 DEFINE_JUMP_LONG_VARIANT(JmpBuiltinIsNot, JmpBuiltinIsNotLong)
 
+#endif // SECOND_LEVEL_OPCODES_ONLY
+
+// All instructions defined after this point are in the second level. They are
+// encoded as the byte ExtPrefix, followed by a byte that selects the
+// instruction, so they are one byte longer. The interpreter executes them in
+// Interpreter::executeExtInst(). This is for rare instructions: see
+// doc/superpowers/specs/2026-12-30-hbc-opcode-cleanup-design.md.
+// Jumps, switches, calls, Ret, Debugger and MovLong must be in the first level.
+// ExtPrefix is not an instruction.
+DEFINE_EXT_PREFIX(ExtPrefix)
+
+#ifndef FIRST_LEVEL_OPCODES_ONLY
+
+/// Declare a global variable by string table index.
+/// The variable will be set to undefined.
+DEFINE_OPCODE_1(DeclareGlobalVar, UInt32)
+OPERAND_STRING_ID(DeclareGlobalVar, 1)
+
+/// Assign a value to a constant integer own property which will be created as
+/// enumerable. This is used (potentially in conjunction with
+/// NewArrayWithBuffer) for arr=[foo,bar] initializations.
+/// Arg1[Arg3] = Arg2;
+DEFINE_OPCODE_3(DefineOwnByIndex, Reg8, Reg8, UInt32)
+
+/// Get a property by value with a specified receiver.
+/// Arg1 = Arg2[Arg3]
+/// Arg1 is the destination register.
+/// Arg2 is the object to begin the property look up. It must be an object.
+/// Arg3 is the property key.
+/// Arg4 is the receiver.
+DEFINE_OPCODE_4(GetByValWithReceiver, Reg8, Reg8, Reg8, Reg8)
+
+/// Set a property by value, with a specified receiver.
+/// Arg1[Arg2] = Arg3
+/// Arg4 is the receiver
+/// Arg5 is true if this operation is strict, false for loose.
+DEFINE_OPCODE_5(PutByValWithReceiver, Reg8, Reg8, Reg8, Reg8, UInt8)
+
+/// Delete a property by value (when the value is not known at compile time).
+/// Arg1 = delete Arg2[Arg3]
+/// Arg4 : Integer value set to 1 for strict mode semantics, 0 for loose.
+DEFINE_OPCODE_4(DelByVal, Reg8, Reg8, Reg8, UInt8)
+
+/// Add a getter and a setter for a property by value.
+/// Object.defineProperty(Arg1, Arg2, { get: Arg3, set: Arg4 }).
+/// Arg1 is the target object which will have a property defined.
+/// Arg2 is the property name
+/// Arg3 is the getter closure or undefined
+/// Arg4 is the setter closure or undefined
+/// Arg5 : boolean - if true, the property will be enumerable.
+DEFINE_OPCODE_5(DefineOwnGetterSetterByVal, Reg8, Reg8, Reg8, Reg8, UInt8)
+
+/// Get a closure from a builtin function.
+/// Arg1 is the destination of the return value.
+/// Arg2 is the builtin number.
+DEFINE_OPCODE_2(GetBuiltinClosure, Reg8, UInt8)
+
+/// ES6 18.2.1.1 PerformEval(Arg2, evalRealm, strictCaller=true, direct=true)
+/// Arg1 is the destination of the return value.
+/// Arg2 is the eval text
+/// Arg3 is a bool indicating strictCaller
+DEFINE_OPCODE_3(DirectEval, Reg8, Reg8, UInt8)
+
+/// Define a profile point.
+/// Arg1 is the function local profile point index. The first one will have the
+/// largest index. If there are more than 2^16 profile points in the function,
+/// all the overflowed profile points have index zero.
+DEFINE_OPCODE_1(ProfilePoint, UInt16)
+
+/// Create a base class.
+/// Arg1 is the output register for the the closure.
+/// Arg2 is the output register for the home object.
+/// Arg3 is the current environment.
+/// Arg4 is index in the function table.
+DEFINE_OPCODE_4(CreateBaseClass, Reg8, Reg8, Reg8, UInt32)
+
+/// Create a derived class.
+/// Arg1 is the output register for the the closure.
+/// Arg2 is the output register for the home object.
+/// Arg3 is the current environment.
+/// Arg4 is the superClass.
+/// Arg5 is index in the function table.
+DEFINE_OPCODE_5(CreateDerivedClass, Reg8, Reg8, Reg8, Reg8, UInt32)
+
+/// Like LoadParam, but allows accessing arguments >= 255.
+DEFINE_OPCODE_2(LoadParamLong, Reg8, UInt32)
+
+/// Load a constant BigInt value by bigint table index.
+DEFINE_OPCODE_2(LoadConstBigInt, Reg8, UInt32)
+OPERAND_BIGINT_ID(LoadConstBigInt, 2)
+
+/// Create a new primitive symbol, taking in a string description as input.
+/// This is almost equivalent to the following JS, with the important distinction
+/// an object is not computed- just the raw SymbolID.
+///   Arg1 is the result.
+///   Arg2 is the string id for the symbol description.
+///   Arg1 = new Symbol(Arg2)
+DEFINE_OPCODE_2(CreatePrivateName, Reg8, UInt32)
+OPERAND_STRING_ID(CreatePrivateName, 2)
+
+/// Create an actual 'arguments' array, if get-by-index and length isn't enough.
+/// Arg1 is the lazy loaded register, which afterwards will contain a proper
+///      object that can be used by non-*Arguments* opcodes like Return.
+DEFINE_OPCODE_1(ReifyArgumentsStrict, Reg8)
+DEFINE_OPCODE_1(ReifyArgumentsLoose, Reg8)
+
+/// Convert a value to a property key, used to evaluate a ComputedPropertyName.
+/// Arg1 = ToPropertyKey(Arg2)
+DEFINE_OPCODE_2(ToPropertyKey, Reg8, Reg8)
+
+/// Create a generator.
+/// Arg1 is the register in which to store the generator.
+/// Arg2 is the parent environment of the generator, or undefined.
+/// Arg3 is index in the function table.
+DEFINE_OPCODE_3(CreateGenerator, Reg8, Reg8, UInt32)
+OPERAND_FUNCTION_ID(CreateGenerator, 3)
+
+#endif // FIRST_LEVEL_OPCODES_ONLY
+
 // Implementations can rely on the following pairs of instructions having the
-// same number and type of operands.
+// same number and type of operands, at the same offsets.
 ASSERT_EQUAL_LAYOUT3(Call, Construct)
 ASSERT_EQUAL_LAYOUT4(GetById, TryGetById)
 ASSERT_EQUAL_LAYOUT4(PutByIdLoose, PutByIdStrict)
@@ -1020,6 +1044,10 @@ ASSERT_EQUAL_LAYOUT3(Add, AddN)
 ASSERT_EQUAL_LAYOUT3(Sub, SubN)
 ASSERT_EQUAL_LAYOUT3(Mul, MulN)
 ASSERT_EQUAL_LAYOUT1(ReifyArgumentsLoose, ReifyArgumentsStrict)
+ASSERT_EQUAL_LAYOUT1(LoadThisNS, CoerceThisNS)
+ASSERT_EQUAL_LAYOUT3(DefineOwnById, DefineOwnByIdLong)
+ASSERT_EQUAL_LAYOUT2(CallBuiltin, CallBuiltinLong)
+ASSERT_EQUAL_LAYOUT3(CreateBaseClass, CreateDerivedClass)
 ASSERT_EQUAL_LAYOUT3(GetArgumentsPropByValLoose, GetArgumentsPropByValStrict)
 
 // CallWithNewTarget and CallWithNewTargetLong must agree on the first 2
@@ -1040,6 +1068,9 @@ ASSERT_EQUAL_LAYOUT2(CallWithNewTarget, CallWithNewTargetLong)
 #undef DEFINE_OPCODE_5
 #undef DEFINE_OPCODE_6
 #undef DEFINE_OPCODE
+#undef DEFINE_EXT_PREFIX
+#undef FIRST_LEVEL_OPCODES_ONLY
+#undef SECOND_LEVEL_OPCODES_ONLY
 #undef DEFINE_JUMP_LONG_VARIANT
 #undef DEFINE_RET_TARGET
 #undef DEFINE_VALUE_BUFFER_USER

@@ -28,12 +28,16 @@
     addr;                                                                    \
   }))
 #endif
-#define O1REG(name) REG(ip->i##name.op1)
-#define O2REG(name) REG(ip->i##name.op2)
-#define O3REG(name) REG(ip->i##name.op3)
-#define O4REG(name) REG(ip->i##name.op4)
-#define O5REG(name) REG(ip->i##name.op5)
-#define O6REG(name) REG(ip->i##name.op6)
+// The number of the register in operand \p op of the instruction at ip, which
+// has the layout of instruction \p name.
+#define OP_REG_INDEX(name, op) \
+  (checkInstLevel(ip, inst::OpCode::name), ip->i##name.op)
+#define O1REG(name) REG(OP_REG_INDEX(name, op1))
+#define O2REG(name) REG(OP_REG_INDEX(name, op2))
+#define O3REG(name) REG(OP_REG_INDEX(name, op3))
+#define O4REG(name) REG(OP_REG_INDEX(name, op4))
+#define O5REG(name) REG(OP_REG_INDEX(name, op5))
+#define O6REG(name) REG(OP_REG_INDEX(name, op6))
 
 /// Get a StackFramePtr from the current frameRegs.
 #define FRAME StackFramePtr(frameRegs - StackFrameLayout::FirstLocal)
@@ -60,6 +64,18 @@
 
 namespace hermes {
 namespace vm {
+
+/// Check in debug builds that the instruction at \p ip is in the same level of
+/// opcodes as \p op. Otherwise its operands are not where the ones of \p op
+/// are. There is no check if the instruction has a breakpoint, which can be set
+/// while it executes JavaScript.
+inline void checkInstLevel(const inst::Inst *ip, inst::OpCode op) {
+  assert(
+      (ip->opCodeByte == (uint8_t)inst::OpCode::Debugger ||
+       (ip->opCodeByte == (uint8_t)inst::OpCode::ExtPrefix) ==
+           inst::isExtOpCode(op)) &&
+      "operand read through an instruction of the other level");
+}
 
 /// \return the quotient of x divided by y.
 double doDiv(double x, double y) LLVM_NO_SANITIZE("float-divide-by-zero");

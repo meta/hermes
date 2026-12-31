@@ -124,17 +124,17 @@ print(a.join(','));
 // CHECK:Debug source table:
 // CHECK-NEXT:  0x0000  function idx 0, starts at line 18 col 1
 // CHECK-NEXT:    bc 0: line 18 col 1
-// CHECK-NEXT:    bc 5: line 18 col 1
-// CHECK-NEXT:    bc 19: line 18 col 1
-// CHECK-NEXT:    bc 33: line 25 col 7
-// CHECK-NEXT:    bc 39: line 26 col 1
-// CHECK-NEXT:    bc 44: line 26 col 9
-// CHECK-NEXT:    bc 52: line 26 col 8
-// CHECK-NEXT:    bc 58: line 27 col 1
-// CHECK-NEXT:    bc 64: line 27 col 7
-// CHECK-NEXT:    bc 69: line 27 col 13
-// CHECK-NEXT:    bc 78: line 27 col 13
-// CHECK-NEXT:    bc 83: line 27 col 6
+// CHECK-NEXT:    bc 6: line 18 col 1
+// CHECK-NEXT:    bc 21: line 18 col 1
+// CHECK-NEXT:    bc 35: line 25 col 7
+// CHECK-NEXT:    bc 41: line 26 col 1
+// CHECK-NEXT:    bc 46: line 26 col 9
+// CHECK-NEXT:    bc 54: line 26 col 8
+// CHECK-NEXT:    bc 60: line 27 col 1
+// CHECK-NEXT:    bc 66: line 27 col 7
+// CHECK-NEXT:    bc 71: line 27 col 13
+// CHECK-NEXT:    bc 80: line 27 col 13
+// CHECK-NEXT:    bc 85: line 27 col 6
 // CHECK-NEXT:  0x0029  function idx 1, starts at line 18 col 1
 // CHECK-NEXT:    bc 6: line 19 col 32
 // CHECK-NEXT:    bc 20: line 20 col 19

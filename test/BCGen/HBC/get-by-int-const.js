@@ -72,7 +72,7 @@ function foo(a) {
 // CHECK:Debug source table:
 // CHECK-NEXT:  0x0000  function idx 0, starts at line 12 col 1
 // CHECK-NEXT:    bc 6: line 12 col 1
-// CHECK-NEXT:    bc 18: line 12 col 1
+// CHECK-NEXT:    bc 19: line 12 col 1
 // CHECK-NEXT:  0x000b  function idx 1, starts at line 12 col 1
 // CHECK-NEXT:    bc 21: line 13 col 13
 // CHECK-NEXT:  0x0013  end of debug source table

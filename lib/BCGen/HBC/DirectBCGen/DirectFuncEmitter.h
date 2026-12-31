@@ -722,6 +722,14 @@ class DirectFuncEmitter {
       p[2] = static_cast<uint8_t>(v >> 16);
       p[3] = static_cast<uint8_t>(v >> 24);
     }
+    /// Emit the opcode of the jump \p op. Jumps always have one byte.
+    /// \return the location of the instruction.
+    offset_t emitJumpOpCode(Operator op) {
+      assert(!inst::isExtOpCode(static_cast<inst::OpCode>(op)) && "not a jump");
+      offset_t loc = getCurrentLocation();
+      emitUInt8(static_cast<uint8_t>(op));
+      return loc;
+    }
     static size_t putSizedUInt(uint8_t *p, uint32_t val, uint8_t size) {
       assert((size == 1 || size == 2 || size == 4) && "invalid operand width");
       assert(
@@ -1958,25 +1966,38 @@ class DirectFuncEmitter {
     kDbgThrowForce = 3,
   };
 
+  /// Bit of the result of packOpSpec that is set for an instruction in the
+  /// second level of opcodes.
+  static constexpr uint32_t kExtOpSpec = 1u << 8;
+
   /// Pack opcode, debug flags, and up to three immediate operand byte widths
   /// (1/2/4) into one uint32_t so every shape-generic emitter stays <= 6 args.
+  /// Bits 0-7 are the last byte of the encoded opcode, and kExtOpSpec is set if
+  /// the prefix comes before it. The callers evaluate this at compile time.
   static constexpr uint32_t packOpSpec(
       Operator op,
       uint8_t dbgFlags,
       uint8_t s1 = 0,
       uint8_t s2 = 0,
       uint8_t s3 = 0) {
-    return static_cast<uint32_t>(op) | (static_cast<uint32_t>(dbgFlags) << 16) |
+    uint8_t opCode[inst::kMaxOpCodeSize]{};
+    const unsigned size =
+        inst::encodeOpCode(static_cast<inst::OpCode>(op), opCode);
+    return opCode[size - 1] | (size == 2 ? kExtOpSpec : 0) |
+        (static_cast<uint32_t>(dbgFlags) << 16) |
         (static_cast<uint32_t>(s1) << 20) | (static_cast<uint32_t>(s2) << 24) |
         (static_cast<uint32_t>(s3) << 28);
   }
 
   /// Shape-generic wide-mode-safe instruction emitters.
-  void recordSpecDebugLoc(uint32_t spec) {
-    assert((spec & 0xFFFF) <= UINT8_MAX && "opcode must fit in uint8_t");
+  /// Record the debug location of the instruction with \p spec, which has to be
+  /// emitted next, and emit the prefix of its opcode if it has one.
+  void startInst(uint32_t spec) {
     recordDebugLoc(
         (spec & (static_cast<uint32_t>(kDbgThrow) << 16)) != 0,
         (spec & (static_cast<uint32_t>(kDbgForce) << 16)) != 0);
+    if (LLVM_UNLIKELY(spec & kExtOpSpec))
+      bcGen_.emitUInt8(static_cast<uint8_t>(inst::OpCode::ExtPrefix));
   }
   void emitOp0(uint32_t spec);
   void emitIn1(uint32_t spec, uint32_t r1);

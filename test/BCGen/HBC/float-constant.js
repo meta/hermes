@@ -76,13 +76,13 @@ var n = -0.0;
 // CHECK:Debug source table:
 // CHECK-NEXT:  0x0000  function idx 0, starts at line 10 col 1
 // CHECK-NEXT:    bc 0: line 10 col 1
-// CHECK-NEXT:    bc 5: line 10 col 1
-// CHECK-NEXT:    bc 10: line 10 col 1
-// CHECK-NEXT:    bc 15: line 10 col 1
-// CHECK-NEXT:    bc 20: line 10 col 1
-// CHECK-NEXT:    bc 37: line 10 col 7
-// CHECK-NEXT:    bc 53: line 11 col 7
-// CHECK-NEXT:    bc 69: line 12 col 7
-// CHECK-NEXT:    bc 77: line 13 col 7
-// CHECK-NEXT:    bc 93: line 14 col 7
+// CHECK-NEXT:    bc 6: line 10 col 1
+// CHECK-NEXT:    bc 12: line 10 col 1
+// CHECK-NEXT:    bc 18: line 10 col 1
+// CHECK-NEXT:    bc 24: line 10 col 1
+// CHECK-NEXT:    bc 42: line 10 col 7
+// CHECK-NEXT:    bc 58: line 11 col 7
+// CHECK-NEXT:    bc 74: line 12 col 7
+// CHECK-NEXT:    bc 82: line 13 col 7
+// CHECK-NEXT:    bc 98: line 14 col 7
 // CHECK-NEXT:  0x0023  end of debug source table

@@ -4279,11 +4279,11 @@ static void stepOverOptimizedJmpTypeOfIs(
     for (size_t off = 0; off < opcodes.size();) {
       const auto *ip =
           reinterpret_cast<const hermes::inst::Inst *>(&opcodes[off]);
-      if (ip->opCode == OpCode::JmpTypeOfIs ||
-          ip->opCode == OpCode::JmpTypeOfIsLong) {
-        typeOfJumps.push_back(ip->opCode);
+      if (ip->getOpCode() == OpCode::JmpTypeOfIs ||
+          ip->getOpCode() == OpCode::JmpTypeOfIsLong) {
+        typeOfJumps.push_back(ip->getOpCode());
       }
-      off += hermes::inst::getInstSize(ip->opCode);
+      off += hermes::inst::getInstSize(ip->getOpCode());
     }
   }
   ASSERT_EQ(typeOfJumps, std::vector<OpCode>{expected});
@@ -5642,7 +5642,7 @@ TEST(DirectDebuggerTest, GeneratorDetailedStepColumnBraceArrowAndAsyncBreak) {
                 ? bc->getDebugInfo()->getLocationForAddress(
                       *dbgOff, state.offset)
                 : llvh::None;
-            if (op->opCode == hermes::inst::OpCode::AsyncBreakCheck &&
+            if (op->getOpCode() == hermes::inst::OpCode::AsyncBreakCheck &&
                 loc.hasValue() && loc->statement == 0) {
               if (!requestedRoutedPause) {
                 sawDispatchAsyncBreak = true;

@@ -66,12 +66,12 @@ y = x;
 // STRICT:Debug source table:
 // STRICT-NEXT:  0x0000  function idx 0, starts at line 11 col 1
 // STRICT-NEXT:    bc 0: line 11 col 1
-// STRICT-NEXT:    bc 10: line 11 col 7
-// STRICT-NEXT:    bc 16: line 12 col 1
-// STRICT-NEXT:    bc 22: line 12 col 5
-// STRICT-NEXT:    bc 29: line 12 col 4
-// STRICT-NEXT:    bc 34: line 13 col 5
-// STRICT-NEXT:    bc 39: line 13 col 3
+// STRICT-NEXT:    bc 11: line 11 col 7
+// STRICT-NEXT:    bc 17: line 12 col 1
+// STRICT-NEXT:    bc 23: line 12 col 5
+// STRICT-NEXT:    bc 30: line 12 col 4
+// STRICT-NEXT:    bc 35: line 13 col 5
+// STRICT-NEXT:    bc 40: line 13 col 3
 // STRICT-NEXT:  0x001a  end of debug source table
 
 // NONSTRICT:Bytecode File Information:
@@ -126,10 +126,10 @@ y = x;
 // NONSTRICT:Debug source table:
 // NONSTRICT-NEXT:  0x0000  function idx 0, starts at line 11 col 1
 // NONSTRICT-NEXT:    bc 0: line 11 col 1
-// NONSTRICT-NEXT:    bc 10: line 11 col 7
-// NONSTRICT-NEXT:    bc 16: line 12 col 1
-// NONSTRICT-NEXT:    bc 22: line 12 col 5
-// NONSTRICT-NEXT:    bc 29: line 12 col 4
-// NONSTRICT-NEXT:    bc 34: line 13 col 5
-// NONSTRICT-NEXT:    bc 39: line 13 col 3
+// NONSTRICT-NEXT:    bc 11: line 11 col 7
+// NONSTRICT-NEXT:    bc 17: line 12 col 1
+// NONSTRICT-NEXT:    bc 23: line 12 col 5
+// NONSTRICT-NEXT:    bc 30: line 12 col 4
+// NONSTRICT-NEXT:    bc 35: line 13 col 5
+// NONSTRICT-NEXT:    bc 40: line 13 col 3
 // NONSTRICT-NEXT:  0x001a  end of debug source table

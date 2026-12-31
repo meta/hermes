@@ -109,23 +109,23 @@ try {
 
 // CHECK:Debug source table:
 // CHECK-NEXT:  0x0000  function idx 0, starts at line 10 col 1
-// CHECK-NEXT:    bc 3: line 10 col 1
-// CHECK-NEXT:    bc 16: line 10 col 15
-// CHECK-NEXT:    bc 22: line 11 col 1
-// CHECK-NEXT:    bc 25: line 12 col 3
-// CHECK-NEXT:    bc 28: line 13 col 5
-// CHECK-NEXT:    bc 34: line 13 col 11
-// CHECK-NEXT:    bc 56: line 13 col 10
-// CHECK-NEXT:    bc 61: line 14 col 3
-// CHECK-NEXT:    bc 64: line 15 col 5
-// CHECK-NEXT:    bc 74: line 15 col 10
-// CHECK-NEXT:    bc 79: line 17 col 1
-// CHECK-NEXT:    bc 81: line 14 col 13
-// CHECK-NEXT:    bc 86: line 15 col 5
-// CHECK-NEXT:    bc 96: line 15 col 10
-// CHECK-NEXT:    bc 101: line 16 col 3
-// CHECK-NEXT:    bc 103: line 17 col 3
-// CHECK-NEXT:    bc 108: line 18 col 3
-// CHECK-NEXT:    bc 114: line 18 col 10
-// CHECK-NEXT:    bc 119: line 18 col 8
+// CHECK-NEXT:    bc 4: line 10 col 1
+// CHECK-NEXT:    bc 18: line 10 col 15
+// CHECK-NEXT:    bc 24: line 11 col 1
+// CHECK-NEXT:    bc 28: line 12 col 3
+// CHECK-NEXT:    bc 32: line 13 col 5
+// CHECK-NEXT:    bc 38: line 13 col 11
+// CHECK-NEXT:    bc 62: line 13 col 10
+// CHECK-NEXT:    bc 67: line 14 col 3
+// CHECK-NEXT:    bc 71: line 15 col 5
+// CHECK-NEXT:    bc 81: line 15 col 10
+// CHECK-NEXT:    bc 86: line 17 col 1
+// CHECK-NEXT:    bc 88: line 14 col 13
+// CHECK-NEXT:    bc 94: line 15 col 5
+// CHECK-NEXT:    bc 104: line 15 col 10
+// CHECK-NEXT:    bc 109: line 16 col 3
+// CHECK-NEXT:    bc 111: line 17 col 3
+// CHECK-NEXT:    bc 117: line 18 col 3
+// CHECK-NEXT:    bc 123: line 18 col 10
+// CHECK-NEXT:    bc 128: line 18 col 8
 // CHECK-NEXT:  0x003e  end of debug source table

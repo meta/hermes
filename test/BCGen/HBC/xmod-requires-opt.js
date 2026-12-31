@@ -149,7 +149,7 @@ function require(modIdx) {
 // CHECK:Debug source table:
 // CHECK-NEXT:  0x0000  function idx 0, starts at line 17 col 1
 // CHECK-NEXT:    bc 0: line 17 col 1
-// CHECK-NEXT:    bc 14: line 17 col 1
+// CHECK-NEXT:    bc 15: line 17 col 1
 // CHECK-NEXT:  0x000b  function idx 1, starts at line 17 col 1
 // CHECK-NEXT:    bc 22: line 36 col 21
 // CHECK-NEXT:    bc 27: line 36 col 30

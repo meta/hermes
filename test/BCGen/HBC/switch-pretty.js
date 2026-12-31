@@ -272,9 +272,9 @@ function f(x) {
 // CHECK:Debug source table:
 // CHECK-NEXT:  0x0000  function idx 0, starts at line 10 col 1
 // CHECK-NEXT:    bc 0: line 10 col 1
-// CHECK-NEXT:    bc 5: line 10 col 1
-// CHECK-NEXT:    bc 19: line 10 col 1
-// CHECK-NEXT:    bc 30: line 10 col 1
+// CHECK-NEXT:    bc 6: line 10 col 1
+// CHECK-NEXT:    bc 21: line 10 col 1
+// CHECK-NEXT:    bc 32: line 10 col 1
 // CHECK-NEXT:  0x0011  function idx 2, starts at line 12 col 1
 // CHECK-NEXT:    bc 119: line 23 col 13
 // CHECK-NEXT:    bc 126: line 23 col 14

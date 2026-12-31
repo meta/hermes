@@ -66,7 +66,7 @@ foo(0,0,1);
 // CHECK:Debug source table:
 // CHECK-NEXT:  0x0000  function idx 0, starts at line 9 col 1
 // CHECK-NEXT:    bc 0: line 9 col 1
-// CHECK-NEXT:    bc 14: line 9 col 1
-// CHECK-NEXT:    bc 20: line 12 col 1
-// CHECK-NEXT:    bc 30: line 12 col 4
+// CHECK-NEXT:    bc 15: line 9 col 1
+// CHECK-NEXT:    bc 21: line 12 col 1
+// CHECK-NEXT:    bc 31: line 12 col 4
 // CHECK-NEXT:  0x0011  end of debug source table

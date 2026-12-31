@@ -97,7 +97,10 @@ static void validateInstructions(
   for (OperandAddr32 ip = 0; ip != listSize;) {
     assert(ip < listSize);
     auto *inst = reinterpret_cast<const Inst *>(&list[ip]);
-    switch (inst->opCode) {
+    assert(
+        (inst->opCodeByte != (uint8_t)OpCode::ExtPrefix || ip + 1 < listSize) &&
+        "ExtPrefix without a second byte");
+    switch (inst->getOpCode()) {
 #define DEFINE_OPCODE_0(name)    \
   case OpCode::name:             \
     ip += sizeof(inst->i##name); \

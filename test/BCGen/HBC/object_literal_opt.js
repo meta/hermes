@@ -78,13 +78,13 @@ function foo(p) {
 // CHECK:Function<global>(1 params, 11 registers, 0 numbers, 1 non-pointers):
 // CHECK-NEXT:Offset in debug table: source 0x0000
 // CHECK-NEXT:[@ 0] DeclareGlobalVar 5<UInt32>
-// CHECK-NEXT:[@ 5] GetGlobalObject 2<Reg8>
-// CHECK-NEXT:[@ 7] LoadConstUndefined 0<Reg8>
-// CHECK-NEXT:[@ 9] CreateClosure 1<Reg8>, 0<Reg8>, 1<UInt16>
-// CHECK-NEXT:[@ 14] PutByIdLoose 2<Reg8>, 1<Reg8>, 0<UInt8>, 5<UInt16>
-// CHECK-NEXT:[@ 20] CreateClosure 1<Reg8>, 0<Reg8>, 2<UInt16>
-// CHECK-NEXT:[@ 25] Call1 1<Reg8>, 1<Reg8>, 0<Reg8>
-// CHECK-NEXT:[@ 29] Ret 1<Reg8>
+// CHECK-NEXT:[@ 6] GetGlobalObject 2<Reg8>
+// CHECK-NEXT:[@ 8] LoadConstUndefined 0<Reg8>
+// CHECK-NEXT:[@ 10] CreateClosure 1<Reg8>, 0<Reg8>, 1<UInt16>
+// CHECK-NEXT:[@ 15] PutByIdLoose 2<Reg8>, 1<Reg8>, 0<UInt8>, 5<UInt16>
+// CHECK-NEXT:[@ 21] CreateClosure 1<Reg8>, 0<Reg8>, 2<UInt16>
+// CHECK-NEXT:[@ 26] Call1 1<Reg8>, 1<Reg8>, 0<Reg8>
+// CHECK-NEXT:[@ 30] Ret 1<Reg8>
 
 // CHECK:Function<foo>(2 params, 1 registers, 0 numbers, 0 non-pointers):
 // CHECK-NEXT:[@ 0] NewObjectWithBuffer 0<Reg8>, 1<UInt16>, 0<UInt16>
@@ -105,6 +105,6 @@ function foo(p) {
 // CHECK:Debug source table:
 // CHECK-NEXT:  0x0000  function idx 0, starts at line 10 col 1
 // CHECK-NEXT:    bc 0: line 10 col 1
-// CHECK-NEXT:    bc 14: line 10 col 1
-// CHECK-NEXT:    bc 25: line 25 col 2
+// CHECK-NEXT:    bc 15: line 10 col 1
+// CHECK-NEXT:    bc 26: line 25 col 2
 // CHECK-NEXT:  0x000f  end of debug source table

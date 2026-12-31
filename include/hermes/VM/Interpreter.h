@@ -222,14 +222,6 @@ class Interpreter {
       SymbolID flagsID,
       uint32_t regexpId);
 
-  /// Implements global variable declaration as per ES2023 16.1.7.10.a.i.
-  /// \return ExecutionStatus::EXCEPTION if the global object cannot be
-  /// expanded.
-  static ExecutionStatus declareGlobalVarImpl(
-      Runtime &runtime,
-      CodeBlock *curCodeBlock,
-      const Inst *ip);
-
 #ifdef HERMES_ENABLE_DEBUGGER
   /// Wrapper around runDebugger() that reapplies the interpreter state.
   /// Constructs an interpreter state from the given \p codeBlock and \p ip.
@@ -262,20 +254,16 @@ class Interpreter {
   //===========================================================================
   // Out-of-line implementations of entire instructions.
 
-  /// Partial implementation of ES6 18.2.1.1
-  /// `PerformEval(x, evalRealm, strictCaller=true, direct=true)`.
-  /// The difference is that we don't support actual lexical scope, of course.
-  static ExecutionStatus caseDirectEval(
+  /// Execute the instruction at \p ip, which is in the second level of opcodes.
+  /// The current IP in \p runtime must be \p ip.
+  /// \return the next instruction, or nullptr if an exception was thrown.
+  static const inst::Inst *executeExtInst(
       Runtime &runtime,
+      CodeBlock *curCodeBlock,
       PinnedHermesValue *frameRegs,
       const inst::Inst *ip);
 
   static ExecutionStatus caseDefineOwnByVal(
-      Runtime &runtime,
-      PinnedHermesValue *frameRegs,
-      const inst::Inst *ip);
-
-  static ExecutionStatus caseDefineOwnGetterSetterByVal(
       Runtime &runtime,
       PinnedHermesValue *frameRegs,
       const inst::Inst *ip);
@@ -303,11 +291,6 @@ class Interpreter {
       PinnedHermesValue *frameRegs,
       const Inst *ip);
 
-  static ExecutionStatus caseDelByVal(
-      Runtime &runtime,
-      PinnedHermesValue *frameRegs,
-      const inst::Inst *ip);
-
   /// The part of GetByVal for an element \p index of an array that is not in
   /// its dense storage.
   static ExecutionStatus caseGetByValNonDense(
@@ -320,20 +303,10 @@ class Interpreter {
       Runtime &runtime,
       PinnedHermesValue *frameRegs,
       const inst::Inst *ip);
-  static ExecutionStatus caseGetByValWithReceiver(
-      Runtime &runtime,
-      PinnedHermesValue *frameRegs,
-      const inst::Inst *ip);
-
   static ExecutionStatus casePutByVal(
       Runtime &runtime,
       PinnedHermesValue *frameRegs,
       const inst::Inst *ip);
-  static ExecutionStatus casePutByValWithReceiver(
-      Runtime &runtime,
-      PinnedHermesValue *frameRegs,
-      const inst::Inst *ip);
-
   static ExecutionStatus caseNewObjectWithBufferAndParent(
       Runtime &runtime,
       PinnedHermesValue *frameRegs,
@@ -373,12 +346,6 @@ class Interpreter {
       CodeBlock *curCodeBlock,
       PinnedHermesValue *frameRegs,
       const inst::Inst *ip);
-
-  /// Create a unique symbol value.
-  static ExecutionStatus caseCreatePrivateName(
-      Runtime &runtime,
-      PinnedHermesValue *frameRegs,
-      const Inst *ip);
 
   /// Create a unique symbol value.
   static ExecutionStatus casePrivateIsIn(

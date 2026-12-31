@@ -8,6 +8,7 @@
 #ifndef HERMES_BCGEN_HBC_BYTECODELIST_H
 #define HERMES_BCGEN_HBC_BYTECODELIST_H
 
+#include "hermes/Inst/Inst.h"
 #include "hermes/Support/Conversions.h"
 #include "hermes/Support/HermesSafeMath.h"
 
@@ -29,11 +30,11 @@ using offset_t = uint32_t;
 using opcode_atom_t = uint8_t;
 
 enum Operator {
-// Generate enums for each opcode:
+// Generate enums for each opcode, with the values of inst::OpCode:
 // JmpOp,
 // MovOp,
 // ...
-#define DEFINE_OPCODE(name) name##Op,
+#define DEFINE_OPCODE(name) name##Op = static_cast<int>(inst::OpCode::name),
 #include "hermes/BCGen/HBC/BytecodeList.def"
 };
 
@@ -62,7 +63,10 @@ class BytecodeInstructionGenerator {
 
   offset_t emitOpcode(Operator op) {
     auto loc = getCurrentLocation();
-    emitUInt8(op);
+    uint8_t buf[inst::kMaxOpCodeSize];
+    unsigned size = inst::encodeOpCode(static_cast<inst::OpCode>(op), buf);
+    for (unsigned i = 0; i < size; ++i)
+      emitUInt8(buf[i]);
     return loc;
   }
   /// Encode the parameter \p t in little-endian using \p size number of bytes.

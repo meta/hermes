@@ -1227,9 +1227,9 @@ function manyPutByIds(o, o2, val) {
 // CHECK:Debug source table:
 // CHECK-NEXT:  0x0000  function idx 0, starts at line 10 col 1
 // CHECK-NEXT:    bc 0: line 10 col 1
-// CHECK-NEXT:    bc 5: line 10 col 1
-// CHECK-NEXT:    bc 19: line 10 col 1
-// CHECK-NEXT:    bc 30: line 10 col 1
+// CHECK-NEXT:    bc 6: line 10 col 1
+// CHECK-NEXT:    bc 21: line 10 col 1
+// CHECK-NEXT:    bc 32: line 10 col 1
 // CHECK-NEXT:  0x0011  function idx 1, starts at line 10 col 1
 // CHECK-NEXT:    bc 3: line 14 col 6
 // CHECK-NEXT:    bc 8: line 14 col 13

@@ -66,6 +66,137 @@ HERMES_SLOW_STATISTIC(NumPutByVal, "NumPutByVal: Number of PutByVal");
 namespace hermes {
 namespace vm {
 
+/// Define the function that executes instruction \p name, which is in the
+/// second level of opcodes. It returns the next instruction, or nullptr if an
+/// exception was thrown. These functions are not inlined in executeExtInst(),
+/// so that each of them only saves the registers that it needs.
+#define EXT_INST(name)                                   \
+  LLVM_ATTRIBUTE_NOINLINE static const Inst *exec##name( \
+      Runtime &runtime,                                  \
+      CodeBlock *curCodeBlock,                           \
+      PinnedHermesValue *frameRegs,                      \
+      const Inst *ip)
+
+EXT_INST(CreateBaseClass) {
+  auto status = Interpreter::caseCreateClass(runtime, frameRegs);
+  if (LLVM_UNLIKELY(status == ExecutionStatus::EXCEPTION))
+    return nullptr;
+  return NEXTINST(CreateBaseClass);
+}
+
+EXT_INST(CreateDerivedClass) {
+  auto status = Interpreter::caseCreateClass(runtime, frameRegs);
+  if (LLVM_UNLIKELY(status == ExecutionStatus::EXCEPTION))
+    return nullptr;
+  return NEXTINST(CreateDerivedClass);
+}
+
+EXT_INST(CreateGenerator) {
+  auto res = Interpreter::createGenerator_RJS(
+      runtime,
+      curCodeBlock->getRuntimeModule(),
+      ip->iCreateGenerator.op3,
+      O2REG(CreateGenerator).isUndefined()
+          ? Runtime::makeNullHandle<Environment>()
+          : Handle<Environment>::vmcast(&O2REG(CreateGenerator)),
+      FRAME.getNativeArgs());
+  if (LLVM_UNLIKELY(res == ExecutionStatus::EXCEPTION))
+    return nullptr;
+  O1REG(CreateGenerator) = res->getHermesValue();
+  return NEXTINST(CreateGenerator);
+}
+
+EXT_INST(DefineOwnByIndex) {
+  struct : public Locals {
+    PinnedValue<> index;
+  } lv;
+  LocalsRAII lraii(runtime, &lv);
+  lv.index = HermesValue::encodeTrustedNumberValue(ip->iDefineOwnByIndex.op3);
+  auto res = JSObject::defineOwnComputedPrimitive(
+      Handle<JSObject>::vmcast(&O1REG(DefineOwnByIndex)),
+      runtime,
+      lv.index,
+      DefinePropertyFlags::getDefaultNewPropertyFlags(),
+      Handle<>(&O2REG(DefineOwnByIndex)),
+      PropOpFlags().plusThrowOnError());
+  if (LLVM_UNLIKELY(res == ExecutionStatus::EXCEPTION))
+    return nullptr;
+  return NEXTINST(DefineOwnByIndex);
+}
+
+EXT_INST(GetBuiltinClosure) {
+  O1REG(GetBuiltinClosure) = HermesValue::encodeObjectValue(
+      runtime.getBuiltinCallable(ip->iGetBuiltinClosure.op2));
+  return NEXTINST(GetBuiltinClosure);
+}
+
+EXT_INST(LoadConstBigInt) {
+  auto res = BigIntPrimitive::fromBytes(
+      runtime,
+      curCodeBlock->getRuntimeModule()->getBigIntBytesFromBigIntId(
+          ip->iLoadConstBigInt.op2));
+  if (LLVM_UNLIKELY(res == ExecutionStatus::EXCEPTION))
+    return nullptr;
+  O1REG(LoadConstBigInt) = *res;
+  return NEXTINST(LoadConstBigInt);
+}
+
+EXT_INST(LoadParamLong) {
+  if (ip->iLoadParamLong.op2 <= FRAME.getArgCount()) {
+    // index 0 must load 'this'. Index 1 the first argument, etc.
+    O1REG(LoadParamLong) = FRAME.getArgRef((int32_t)ip->iLoadParamLong.op2 - 1);
+  } else {
+    O1REG(LoadParamLong) = HermesValue::encodeUndefinedValue();
+  }
+  return NEXTINST(LoadParamLong);
+}
+
+EXT_INST(ProfilePoint) {
+#ifdef HERMESVM_PROFILER_BB
+  auto pointIndex = ip->iProfilePoint.op1;
+  SLOW_DEBUG(llvh::dbgs() << "ProfilePoint: " << pointIndex << "\n");
+  runtime.getBasicBlockExecutionInfo().executeBlock(curCodeBlock, pointIndex);
+#endif
+  return NEXTINST(ProfilePoint);
+}
+
+/// Both ReifyArguments instructions. They have the same layout.
+/// \param strictMode whether the instruction is ReifyArgumentsStrict.
+static inline const Inst *reifyArguments(
+    Runtime &runtime,
+    PinnedHermesValue *frameRegs,
+    const Inst *ip,
+    bool strictMode) {
+  // If the arguments object was already created, do nothing.
+  if (O1REG(ReifyArgumentsLoose).isUndefined()) {
+    auto res = Interpreter::reifyArgumentsSlowPath(
+        runtime, FRAME.getCalleeClosureHandleUnsafe(), strictMode);
+    if (LLVM_UNLIKELY(res == ExecutionStatus::EXCEPTION))
+      return nullptr;
+    O1REG(ReifyArgumentsLoose) = res->getHermesValue();
+  }
+  assert(
+      O1REG(ReifyArgumentsLoose).isObject() &&
+      "arguments lazy register is not an object");
+  return NEXTINST(ReifyArgumentsLoose);
+}
+
+EXT_INST(ReifyArgumentsLoose) {
+  return reifyArguments(runtime, frameRegs, ip, false);
+}
+
+EXT_INST(ReifyArgumentsStrict) {
+  return reifyArguments(runtime, frameRegs, ip, true);
+}
+
+EXT_INST(ToPropertyKey) {
+  auto res = toPropertyKey(runtime, Handle<>(&O2REG(ToPropertyKey)));
+  if (LLVM_UNLIKELY(res == ExecutionStatus::EXCEPTION))
+    return nullptr;
+  O1REG(ToPropertyKey) = res->getHermesValue();
+  return NEXTINST(ToPropertyKey);
+}
+
 ExecutionStatus Interpreter::caseCreateClass(
     Runtime &runtime,
     PinnedHermesValue *frameRegs) {
@@ -82,7 +213,7 @@ ExecutionStatus Interpreter::caseCreateClass(
     // the process, the "packed" attribute is lost and it would throw an error
     // in sanitization mode when trying to read. Don't allow it to take a
     // reference by converting it to an rvalue.
-    switch (ip->opCode) {
+    switch (ip->getOpCode()) {
       case inst::OpCode::CreateBaseClass:
         return {toRValue(ip->iCreateBaseClass.op4), Runtime::getEmptyValue()};
       case inst::OpCode::CreateDerivedClass:
@@ -125,11 +256,7 @@ ExecutionStatus Interpreter::caseCreateClass(
   return ExecutionStatus::RETURNED;
 }
 
-ExecutionStatus Interpreter::caseCreatePrivateName(
-    Runtime &runtime,
-    PinnedHermesValue *frameRegs,
-    const Inst *ip) {
-  CodeBlock *curCodeBlock = runtime.getCurrentFrame().getCalleeCodeBlock();
+EXT_INST(CreatePrivateName) {
   auto *descStr = runtime.getIdentifierTable().getStringPrim(
       runtime, ID(ip->iCreatePrivateName.op2));
   struct : public Locals {
@@ -140,9 +267,9 @@ ExecutionStatus Interpreter::caseCreatePrivateName(
   auto symbolRes =
       runtime.getIdentifierTable().createNotUniquedSymbol(runtime, lv.desc);
   if (LLVM_UNLIKELY(symbolRes == ExecutionStatus::EXCEPTION))
-    return ExecutionStatus::EXCEPTION;
+    return nullptr;
   O1REG(CreatePrivateName) = HermesValue::encodeSymbolValue(*symbolRes);
-  return ExecutionStatus::RETURNED;
+  return NEXTINST(CreatePrivateName);
 }
 
 ExecutionStatus Interpreter::casePrivateIsIn(
@@ -181,17 +308,17 @@ ExecutionStatus Interpreter::casePrivateIsIn(
   return ExecutionStatus::RETURNED;
 }
 
-ExecutionStatus Interpreter::caseDirectEval(
-    Runtime &runtime,
-    PinnedHermesValue *frameRegs,
-    const Inst *ip) {
+/// Partial implementation of ES6 18.2.1.1
+/// `PerformEval(x, evalRealm, strictCaller=true, direct=true)`.
+/// The difference is that we don't support actual lexical scope, of course.
+EXT_INST(DirectEval) {
   auto *result = &O1REG(DirectEval);
   auto *evalText = &O2REG(DirectEval);
   bool strictCaller = ip->iDirectEval.op3;
 
   if (!evalText->isString()) {
     *result = *evalText;
-    return ExecutionStatus::RETURNED;
+    return NEXTINST(DirectEval);
   }
 
   auto cr = vm::directEval(
@@ -201,10 +328,10 @@ ExecutionStatus Interpreter::caseDirectEval(
       nullptr,
       false);
   if (cr == ExecutionStatus::EXCEPTION)
-    return ExecutionStatus::EXCEPTION;
+    return nullptr;
 
   *result = *cr;
-  return ExecutionStatus::RETURNED;
+  return NEXTINST(DirectEval);
 }
 
 ExecutionStatus Interpreter::defineOwnByIdSlowPath(
@@ -214,11 +341,11 @@ ExecutionStatus Interpreter::defineOwnByIdSlowPath(
     PinnedHermesValue *frameRegs,
     const inst::Inst *ip) {
   uint32_t idVal;
-  if (ip->opCode == inst::OpCode::DefineOwnByIdLong) {
+  if (ip->getOpCode() == inst::OpCode::DefineOwnByIdLong) {
     idVal = ip->iDefineOwnByIdLong.op4;
   } else {
     assert(
-        ip->opCode == inst::OpCode::DefineOwnById &&
+        ip->getOpCode() == inst::OpCode::DefineOwnById &&
         "unrecognized opcode in defineOwnById slow path");
     idVal = ip->iDefineOwnById.op4;
   }
@@ -249,11 +376,11 @@ ExecutionStatus Interpreter::defineOwnByIdSlowPath(
   }
 
   auto putRes = JSObject::defineOwnProperty(
-      Handle<JSObject>::vmcast(&O1REG(PutByIdLoose)),
+      Handle<JSObject>::vmcast(&O1REG(DefineOwnById)),
       runtime,
       id,
       DefinePropertyFlags::getDefaultNewPropertyFlags(),
-      Handle<>(&O2REG(PutByIdLoose)),
+      Handle<>(&O2REG(DefineOwnById)),
       DEFAULT_PROP_OP_FLAGS(true));
   if (LLVM_UNLIKELY(putRes == ExecutionStatus::EXCEPTION)) {
     return ExecutionStatus::EXCEPTION;
@@ -277,10 +404,7 @@ ExecutionStatus Interpreter::caseDefineOwnByVal(
       .getStatus();
 }
 
-ExecutionStatus Interpreter::caseDefineOwnGetterSetterByVal(
-    Runtime &runtime,
-    PinnedHermesValue *frameRegs,
-    const inst::Inst *ip) {
+EXT_INST(DefineOwnGetterSetterByVal) {
   DefinePropertyFlags dpFlags{};
   dpFlags.setConfigurable = 1;
   dpFlags.configurable = 1;
@@ -307,14 +431,16 @@ ExecutionStatus Interpreter::caseDefineOwnGetterSetterByVal(
 
   lv.accessor = PropertyAccessor::create(runtime, lv.getter, lv.setter);
 
-  return JSObject::defineOwnComputed(
-             Handle<JSObject>::vmcast(&O1REG(DefineOwnGetterSetterByVal)),
-             runtime,
-             Handle<>(&O2REG(DefineOwnGetterSetterByVal)),
-             dpFlags,
-             lv.accessor,
-             PropOpFlags().plusThrowOnError())
-      .getStatus();
+  auto res = JSObject::defineOwnComputed(
+      Handle<JSObject>::vmcast(&O1REG(DefineOwnGetterSetterByVal)),
+      runtime,
+      Handle<>(&O2REG(DefineOwnGetterSetterByVal)),
+      dpFlags,
+      lv.accessor,
+      PropOpFlags().plusThrowOnError());
+  if (LLVM_UNLIKELY(res == ExecutionStatus::EXCEPTION))
+    return nullptr;
+  return NEXTINST(DefineOwnGetterSetterByVal);
 }
 
 ExecutionStatus Interpreter::caseIteratorBegin(
@@ -635,10 +761,7 @@ void Interpreter::caseCreateRegExp(
           .getHermesValue();
 }
 
-ExecutionStatus Interpreter::caseDelByVal(
-    Runtime &runtime,
-    PinnedHermesValue *frameRegs,
-    const inst::Inst *ip) {
+EXT_INST(DelByVal) {
   const PropOpFlags defaultPropOpFlags =
       DEFAULT_PROP_OP_FLAGS(ip->iDelByVal.op4 != 0);
   if (LLVM_LIKELY(O2REG(DelByVal).isObject())) {
@@ -648,13 +771,13 @@ ExecutionStatus Interpreter::caseDelByVal(
         Handle<>(&O3REG(DelByVal)),
         defaultPropOpFlags);
     if (LLVM_UNLIKELY(status == ExecutionStatus::EXCEPTION))
-      return ExecutionStatus::EXCEPTION;
+      return nullptr;
     O1REG(DelByVal) = HermesValue::encodeBoolValue(status.getValue());
   } else {
     // This is the "slow path".
     auto res = toObject(runtime, Handle<>(&O2REG(DelByVal)));
     if (LLVM_UNLIKELY(res == ExecutionStatus::EXCEPTION))
-      return ExecutionStatus::EXCEPTION;
+      return nullptr;
 
     struct : Locals {
       PinnedValue<> obj;
@@ -668,10 +791,10 @@ ExecutionStatus Interpreter::caseDelByVal(
         Handle<>(&O3REG(DelByVal)),
         defaultPropOpFlags);
     if (LLVM_UNLIKELY(status == ExecutionStatus::EXCEPTION))
-      return ExecutionStatus::EXCEPTION;
+      return nullptr;
     O1REG(DelByVal) = HermesValue::encodeBoolValue(status.getValue());
   }
-  return ExecutionStatus::RETURNED;
+  return NEXTINST(DelByVal);
 }
 
 /// Fast path for getByValTransient() -- avoid boxing for \p base if it is
@@ -772,19 +895,16 @@ ExecutionStatus Interpreter::caseGetByVal(
   return ExecutionStatus::RETURNED;
 }
 
-ExecutionStatus Interpreter::caseGetByValWithReceiver(
-    Runtime &runtime,
-    PinnedHermesValue *frameRegs,
-    const Inst *ip) {
+EXT_INST(GetByValWithReceiver) {
   CallResult<PseudoHandle<HermesValue>> resPH{ExecutionStatus::EXCEPTION};
-  if (LLVM_LIKELY(O2REG(GetByIdWithReceiverLong).isObject())) {
+  if (LLVM_LIKELY(O2REG(GetByValWithReceiver).isObject())) {
     resPH = JSObject::getComputedWithReceiver_RJS(
         Handle<JSObject>::vmcast(&O2REG(GetByValWithReceiver)),
         runtime,
         Handle<>(&O3REG(GetByValWithReceiver)),
         Handle<>(&O4REG(GetByValWithReceiver)));
     if (LLVM_UNLIKELY(resPH == ExecutionStatus::EXCEPTION)) {
-      return ExecutionStatus::EXCEPTION;
+      return nullptr;
     }
   } else {
     resPH = Interpreter::getByValTransientWithReceiver_RJS(
@@ -793,11 +913,11 @@ ExecutionStatus Interpreter::caseGetByValWithReceiver(
         Handle<>(&O3REG(GetByValWithReceiver)),
         Handle<>(&O4REG(GetByValWithReceiver)));
     if (LLVM_UNLIKELY(resPH == ExecutionStatus::EXCEPTION)) {
-      return ExecutionStatus::EXCEPTION;
+      return nullptr;
     }
   }
   O1REG(GetByValWithReceiver) = resPH->get();
-  return ExecutionStatus::RETURNED;
+  return NEXTINST(GetByValWithReceiver);
 }
 
 ExecutionStatus Interpreter::putByValTransient_RJS(
@@ -821,7 +941,7 @@ ExecutionStatus Interpreter::casePutByVal(
     PinnedHermesValue *frameRegs,
     const inst::Inst *ip) {
   ++NumPutByVal;
-  bool strictMode = (ip->opCode == inst::OpCode::PutByValStrict);
+  bool strictMode = (ip->getOpCode() == inst::OpCode::PutByValStrict);
   if (LLVM_LIKELY(O1REG(PutByValLoose).isObject())) {
     auto defaultPropOpFlags = DEFAULT_PROP_OP_FLAGS(strictMode);
     auto putRes = JSObject::putComputed_RJS(
@@ -848,10 +968,7 @@ ExecutionStatus Interpreter::casePutByVal(
   return ExecutionStatus::RETURNED;
 }
 
-ExecutionStatus Interpreter::casePutByValWithReceiver(
-    Runtime &runtime,
-    PinnedHermesValue *frameRegs,
-    const inst::Inst *ip) {
+EXT_INST(PutByValWithReceiver) {
   auto defaultPropOpFlags =
       DEFAULT_PROP_OP_FLAGS(ip->iPutByValWithReceiver.op5);
   if (LLVM_LIKELY(O1REG(PutByValWithReceiver).isObject())) {
@@ -863,20 +980,20 @@ ExecutionStatus Interpreter::casePutByValWithReceiver(
         Handle<>(&O4REG(PutByValWithReceiver)),
         defaultPropOpFlags);
     if (LLVM_UNLIKELY(res == ExecutionStatus::EXCEPTION)) {
-      return ExecutionStatus::EXCEPTION;
+      return nullptr;
     }
   } else {
     auto retStatus = Interpreter::putByValTransient_RJS(
         runtime,
-        Handle<>(&O1REG(PutByValLoose)),
-        Handle<>(&O2REG(PutByValLoose)),
-        Handle<>(&O3REG(PutByValLoose)),
+        Handle<>(&O1REG(PutByValWithReceiver)),
+        Handle<>(&O2REG(PutByValWithReceiver)),
+        Handle<>(&O3REG(PutByValWithReceiver)),
         ip->iPutByValWithReceiver.op5);
     if (LLVM_UNLIKELY(retStatus == ExecutionStatus::EXCEPTION)) {
-      return ExecutionStatus::EXCEPTION;
+      return nullptr;
     }
   }
-  return ExecutionStatus::RETURNED;
+  return NEXTINST(PutByValWithReceiver);
 }
 
 CallResult<HermesValue> Interpreter::createThisImpl(
@@ -1043,10 +1160,8 @@ ExecutionStatus Interpreter::implCallBuiltin(
   return ExecutionStatus::RETURNED;
 }
 
-ExecutionStatus Interpreter::declareGlobalVarImpl(
-    Runtime &runtime,
-    CodeBlock *curCodeBlock,
-    const Inst *ip) {
+/// Implements global variable declaration as per ES2023 16.1.7.10.a.i.
+EXT_INST(DeclareGlobalVar) {
   DefinePropertyFlags dpf = DefinePropertyFlags::getDefaultNewPropertyFlags();
   dpf.configurable = 0;
   // Do not overwrite existing globals with undefined.
@@ -1075,11 +1190,11 @@ ExecutionStatus Interpreter::declareGlobalVarImpl(
             runtime,
             ID(ip->iDeclareGlobalVar.op1),
             desc)) {
-      return ExecutionStatus::EXCEPTION;
+      return nullptr;
     }
     runtime.clearThrownValue();
   }
-  return ExecutionStatus::RETURNED;
+  return NEXTINST(DeclareGlobalVar);
 }
 
 using BigIntBinaryOp = CallResult<HermesValue>(
@@ -2107,9 +2222,9 @@ ExecutionStatus Interpreter::caseNewObjectWithBufferAndParent(
     PinnedHermesValue *frameRegs,
     CodeBlock *curCodeBlock,
     const inst::Inst *ip) {
-  Handle<JSObject> parent = O2REG(NewObjectWithParent).isObject()
-      ? Handle<JSObject>::vmcast(&O2REG(NewObjectWithParent))
-      : O2REG(NewObjectWithParent).isNull()
+  Handle<JSObject> parent = O2REG(NewObjectWithBufferAndParent).isObject()
+      ? Handle<JSObject>::vmcast(&O2REG(NewObjectWithBufferAndParent))
+      : O2REG(NewObjectWithBufferAndParent).isNull()
       ? Runtime::makeNullHandle<JSObject>()
       : Handle<JSObject>::vmcast(&runtime.objectPrototype);
   auto res = createObjectFromBuffer(
@@ -2216,6 +2331,23 @@ const Inst *doStringSwitchImm(
   }
   // Wrong type or not found, jump to default.
   return IPADD(ip->iStringSwitchImm.op4);
+}
+
+const Inst *Interpreter::executeExtInst(
+    Runtime &runtime,
+    CodeBlock *curCodeBlock,
+    PinnedHermesValue *frameRegs,
+    const Inst *ip) {
+  assert(runtime.getCurrentIP() == ip && "the current IP must be saved");
+  switch (ip->getExtOpCode()) {
+#define SECOND_LEVEL_OPCODES_ONLY
+#define DEFINE_OPCODE(name) \
+  case inst::OpCode::name:  \
+    return exec##name(runtime, curCodeBlock, frameRegs, ip);
+#include "hermes/BCGen/HBC/BytecodeList.def"
+    default:
+      hermes_fatal("Invalid opcode in the second level");
+  }
 }
 
 } // namespace vm

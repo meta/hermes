@@ -403,9 +403,9 @@ function *args() {
 // CHECK:Debug source table:
 // CHECK-NEXT:  0x0000  function idx 0, starts at line 10 col 1
 // CHECK-NEXT:    bc 6: line 10 col 1
-// CHECK-NEXT:    bc 11: line 10 col 1
-// CHECK-NEXT:    bc 23: line 10 col 1
-// CHECK-NEXT:    bc 36: line 10 col 1
+// CHECK-NEXT:    bc 12: line 10 col 1
+// CHECK-NEXT:    bc 25: line 10 col 1
+// CHECK-NEXT:    bc 38: line 10 col 1
 // CHECK-NEXT:  0x0011  function idx 3, starts at line 10 col 1
 // CHECK-NEXT:    bc 43: line 10 col 1
 // CHECK-NEXT:    bc 114: line 12 col 10

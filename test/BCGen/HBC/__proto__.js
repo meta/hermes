@@ -104,9 +104,9 @@ function dynamicProto(func, getProto) {
 // CHECK:Debug source table:
 // CHECK-NEXT:  0x0000  function idx 0, starts at line 11 col 1
 // CHECK-NEXT:    bc 0: line 11 col 1
-// CHECK-NEXT:    bc 5: line 11 col 1
-// CHECK-NEXT:    bc 19: line 11 col 1
-// CHECK-NEXT:    bc 30: line 11 col 1
+// CHECK-NEXT:    bc 6: line 11 col 1
+// CHECK-NEXT:    bc 21: line 11 col 1
+// CHECK-NEXT:    bc 32: line 11 col 1
 // CHECK-NEXT:  0x0011  function idx 2, starts at line 15 col 1
 // CHECK-NEXT:    bc 11: line 16 col 18
 // CHECK-NEXT:    bc 22: line 16 col 48

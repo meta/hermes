@@ -118,7 +118,8 @@ class Debugger {
 
   /// Physical breakpoint location.
   struct BreakpointLocation {
-    /// Opcode that was replaced.
+    /// First byte of the instruction, which was replaced. For an instruction
+    /// in the second level of opcodes this is the prefix.
     hbc::opcode_atom_t opCode;
 
     /// If this location has user breakpoint(s) set, their IDs are stored here

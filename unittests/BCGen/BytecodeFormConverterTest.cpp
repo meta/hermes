@@ -7,7 +7,9 @@
 
 #include "hermes/BCGen/HBC/BytecodeFormConverter.h"
 #include "TestHelpers.h"
+#include "hermes/BCGen/HBC/BCProvider.h"
 #include "hermes/BCGen/HBC/BytecodeFileFormat.h"
+#include "hermes/Inst/InstDecode.h"
 #include "llvh/ADT/SmallVector.h"
 
 #include "gtest/gtest.h"
@@ -35,6 +37,51 @@ TEST(BytecodeFormConverterTest, RoundtripTest) {
   EXPECT_TRUE(converted2);
   EXPECT_EQ(fields.header->magic, MAGIC);
   EXPECT_EQ(savedBytecode, bytecode);
+}
+
+/// \return the operands of all DeclareGlobalVar instructions in the global
+/// function of a file, whose code is \p size bytes at \p offset in \p bytecode.
+std::vector<uint32_t> declareGlobalVarOperands(
+    const std::vector<uint8_t> &bytecode,
+    uint32_t offset,
+    uint32_t size) {
+  std::vector<uint32_t> operands{};
+  for (uint32_t pos = offset; pos < offset + size;) {
+    auto *ip = reinterpret_cast<const inst::Inst *>(&bytecode[pos]);
+    if (ip->getOpCode() == inst::OpCode::DeclareGlobalVar)
+      // The operand is unaligned, so push_back() can't take a reference to it.
+      operands.push_back(uint32_t{ip->iDeclareGlobalVar.op1});
+    pos += inst::getInstSize(ip->getOpCode());
+  }
+  return operands;
+}
+
+// DeclareGlobalVar is in the second level of opcodes. Its operand is relative
+// to the previous one in delta form.
+TEST(BytecodeFormConverterTest, ExtendedOpCodeTest) {
+  auto bytecode =
+      bytecodeForSource("var bbb, aaa; var ccc; print(aaa, bbb, ccc);");
+  auto provider =
+      BCProviderFromBuffer::createBCProviderFromBuffer(
+          std::make_unique<Buffer>(bytecode.data(), bytecode.size()))
+          .first;
+  ASSERT_TRUE(provider);
+  auto header = provider->getFunctionHeader(provider->getGlobalFunctionIndex());
+  const uint32_t offset = header.getOffset();
+  const uint32_t size = header.getBytecodeSizeInBytes();
+
+  const auto ids = declareGlobalVarOperands(bytecode, offset, size);
+  ASSERT_EQ(3u, ids.size());
+  const std::vector<uint32_t> expectedDeltas{
+      ids[0], ids[1] - ids[0], ids[2] - ids[1]};
+  ASSERT_NE(ids, expectedDeltas);
+
+  ASSERT_TRUE(convertBytecodeToForm(bytecode, BytecodeForm::Delta, nullptr));
+  EXPECT_EQ(expectedDeltas, declareGlobalVarOperands(bytecode, offset, size));
+
+  ASSERT_TRUE(
+      convertBytecodeToForm(bytecode, BytecodeForm::Execution, nullptr));
+  EXPECT_EQ(ids, declareGlobalVarOperands(bytecode, offset, size));
 }
 
 TEST(BytecodeFormConverterTest, SourceHashTest) {

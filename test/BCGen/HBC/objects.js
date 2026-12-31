@@ -58,11 +58,11 @@ function foo(p) {
 // CHECK:Function<global>(1 params, 3 registers, 0 numbers, 1 non-pointers):
 // CHECK-NEXT:Offset in debug table: source 0x0000
 // CHECK-NEXT:[@ 0] DeclareGlobalVar 3<UInt32>
-// CHECK-NEXT:[@ 5] GetGlobalObject 2<Reg8>
-// CHECK-NEXT:[@ 7] LoadConstUndefined 0<Reg8>
-// CHECK-NEXT:[@ 9] CreateClosure 1<Reg8>, 0<Reg8>, 1<UInt16>
-// CHECK-NEXT:[@ 14] PutByIdLoose 2<Reg8>, 1<Reg8>, 0<UInt8>, 3<UInt16>
-// CHECK-NEXT:[@ 20] Ret 0<Reg8>
+// CHECK-NEXT:[@ 6] GetGlobalObject 2<Reg8>
+// CHECK-NEXT:[@ 8] LoadConstUndefined 0<Reg8>
+// CHECK-NEXT:[@ 10] CreateClosure 1<Reg8>, 0<Reg8>, 1<UInt16>
+// CHECK-NEXT:[@ 15] PutByIdLoose 2<Reg8>, 1<Reg8>, 0<UInt8>, 3<UInt16>
+// CHECK-NEXT:[@ 21] Ret 0<Reg8>
 
 // CHECK:Function<foo>(2 params, 5 registers, 1 numbers, 1 non-pointers):
 // CHECK-NEXT:Offset in debug table: source 0x000b
@@ -78,9 +78,9 @@ function foo(p) {
 // CHECK-NEXT:[@ 40] PutByValLoose 2<Reg8>, 0<Reg8>, 4<Reg8>
 // CHECK-NEXT:[@ 44] LoadConstString 4<Reg8>, 2<UInt16>
 // CHECK-NEXT:[@ 48] DelByVal 1<Reg8>, 2<Reg8>, 4<Reg8>, 0<UInt8>
-// CHECK-NEXT:[@ 53] DelByVal 1<Reg8>, 2<Reg8>, 3<Reg8>, 0<UInt8>
-// CHECK-NEXT:[@ 58] LoadConstUndefined 1<Reg8>
-// CHECK-NEXT:[@ 60] Ret 1<Reg8>
+// CHECK-NEXT:[@ 54] DelByVal 1<Reg8>, 2<Reg8>, 3<Reg8>, 0<UInt8>
+// CHECK-NEXT:[@ 60] LoadConstUndefined 1<Reg8>
+// CHECK-NEXT:[@ 62] Ret 1<Reg8>
 
 // CHECK:Debug filename table:
 // CHECK-NEXT:  0: {{.*}}objects.js
@@ -91,7 +91,7 @@ function foo(p) {
 // CHECK:Debug source table:
 // CHECK-NEXT:  0x0000  function idx 0, starts at line 10 col 1
 // CHECK-NEXT:    bc 0: line 10 col 1
-// CHECK-NEXT:    bc 14: line 10 col 1
+// CHECK-NEXT:    bc 15: line 10 col 1
 // CHECK-NEXT:  0x000b  function idx 1, starts at line 10 col 1
 // CHECK-NEXT:    bc 12: line 12 col 9
 // CHECK-NEXT:    bc 18: line 13 col 10
@@ -100,5 +100,5 @@ function foo(p) {
 // CHECK-NEXT:    bc 33: line 15 col 17
 // CHECK-NEXT:    bc 40: line 15 col 12
 // CHECK-NEXT:    bc 48: line 16 col 3
-// CHECK-NEXT:    bc 53: line 17 col 3
+// CHECK-NEXT:    bc 54: line 17 col 3
 // CHECK-NEXT:  0x0028  end of debug source table

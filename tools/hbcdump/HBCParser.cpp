@@ -163,8 +163,8 @@ class ProfileIndexVisitor : public hermes::hbc::BytecodeVisitor {
       hasSeenProfileInst_ = false;
     }
     if (opcode == OpCode::ProfilePoint) {
-      uint16_t profileIndex = 0;
-      decodeOperand(ip + sizeof(opcode), &profileIndex);
+      uint16_t profileIndex =
+          reinterpret_cast<const inst::Inst *>(ip)->iProfilePoint.op1;
 
       // Profile instruction inside basic block starts a new basic block from
       // profiler trace's point of view.

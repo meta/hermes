@@ -214,15 +214,15 @@ function foo5(f) { f(1, 2, 3, 4); }
 // BCGEN:Debug source table:
 // BCGEN-NEXT:  0x0000  function idx 0, starts at line 13 col 1
 // BCGEN-NEXT:    bc 0: line 13 col 1
-// BCGEN-NEXT:    bc 5: line 13 col 1
-// BCGEN-NEXT:    bc 10: line 13 col 1
-// BCGEN-NEXT:    bc 15: line 13 col 1
-// BCGEN-NEXT:    bc 20: line 13 col 1
-// BCGEN-NEXT:    bc 34: line 13 col 1
-// BCGEN-NEXT:    bc 45: line 13 col 1
-// BCGEN-NEXT:    bc 56: line 13 col 1
-// BCGEN-NEXT:    bc 67: line 13 col 1
-// BCGEN-NEXT:    bc 78: line 13 col 1
+// BCGEN-NEXT:    bc 6: line 13 col 1
+// BCGEN-NEXT:    bc 12: line 13 col 1
+// BCGEN-NEXT:    bc 18: line 13 col 1
+// BCGEN-NEXT:    bc 24: line 13 col 1
+// BCGEN-NEXT:    bc 39: line 13 col 1
+// BCGEN-NEXT:    bc 50: line 13 col 1
+// BCGEN-NEXT:    bc 61: line 13 col 1
+// BCGEN-NEXT:    bc 72: line 13 col 1
+// BCGEN-NEXT:    bc 83: line 13 col 1
 // BCGEN-NEXT:  0x0023  function idx 1, starts at line 13 col 1
 // BCGEN-NEXT:    bc 5: line 13 col 21
 // BCGEN-NEXT:  0x002b  function idx 2, starts at line 15 col 1

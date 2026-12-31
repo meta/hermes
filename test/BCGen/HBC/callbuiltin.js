@@ -200,15 +200,15 @@ print(foo({a: 10, b: 20, lastKey:30, 5:6}))
 // CHKBC:Debug source table:
 // CHKBC-NEXT:  0x0000  function idx 0, starts at line 12 col 1
 // CHKBC-NEXT:    bc 0: line 12 col 1
-// CHKBC-NEXT:    bc 5: line 12 col 1
-// CHKBC-NEXT:    bc 10: line 12 col 1
-// CHKBC-NEXT:    bc 24: line 12 col 1
-// CHKBC-NEXT:    bc 35: line 12 col 1
-// CHKBC-NEXT:    bc 46: line 12 col 1
-// CHKBC-NEXT:    bc 52: line 26 col 1
-// CHKBC-NEXT:    bc 58: line 26 col 7
-// CHKBC-NEXT:    bc 69: line 26 col 10
-// CHKBC-NEXT:    bc 74: line 26 col 6
+// CHKBC-NEXT:    bc 6: line 12 col 1
+// CHKBC-NEXT:    bc 12: line 12 col 1
+// CHKBC-NEXT:    bc 27: line 12 col 1
+// CHKBC-NEXT:    bc 38: line 12 col 1
+// CHKBC-NEXT:    bc 49: line 12 col 1
+// CHKBC-NEXT:    bc 55: line 26 col 1
+// CHKBC-NEXT:    bc 61: line 26 col 7
+// CHKBC-NEXT:    bc 72: line 26 col 10
+// CHKBC-NEXT:    bc 77: line 26 col 6
 // CHKBC-NEXT:  0x0024  function idx 1, starts at line 12 col 1
 // CHKBC-NEXT:    bc 3: line 13 col 23
 // CHKBC-NEXT:  0x002c  function idx 2, starts at line 17 col 1

@@ -12,6 +12,7 @@ set(BCSources
   TestHelpers.cpp
   HBC.cpp
   DebugInfo.cpp
+  InstTest.cpp
   SHBits32Test.cpp
   )
 

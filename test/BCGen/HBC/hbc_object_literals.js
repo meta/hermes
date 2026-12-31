@@ -415,17 +415,17 @@ function obj7() {
 // BCGEN:Debug source table:
 // BCGEN-NEXT:  0x0000  function idx 0, starts at line 11 col 1
 // BCGEN-NEXT:    bc 0: line 11 col 1
-// BCGEN-NEXT:    bc 5: line 11 col 1
-// BCGEN-NEXT:    bc 10: line 11 col 1
-// BCGEN-NEXT:    bc 15: line 11 col 1
-// BCGEN-NEXT:    bc 20: line 11 col 1
-// BCGEN-NEXT:    bc 25: line 11 col 1
+// BCGEN-NEXT:    bc 6: line 11 col 1
+// BCGEN-NEXT:    bc 12: line 11 col 1
+// BCGEN-NEXT:    bc 18: line 11 col 1
+// BCGEN-NEXT:    bc 24: line 11 col 1
 // BCGEN-NEXT:    bc 30: line 11 col 1
-// BCGEN-NEXT:    bc 44: line 11 col 1
-// BCGEN-NEXT:    bc 55: line 11 col 1
-// BCGEN-NEXT:    bc 66: line 11 col 1
-// BCGEN-NEXT:    bc 77: line 11 col 1
-// BCGEN-NEXT:    bc 88: line 11 col 1
-// BCGEN-NEXT:    bc 99: line 11 col 1
-// BCGEN-NEXT:    bc 110: line 11 col 1
+// BCGEN-NEXT:    bc 36: line 11 col 1
+// BCGEN-NEXT:    bc 51: line 11 col 1
+// BCGEN-NEXT:    bc 62: line 11 col 1
+// BCGEN-NEXT:    bc 73: line 11 col 1
+// BCGEN-NEXT:    bc 84: line 11 col 1
+// BCGEN-NEXT:    bc 95: line 11 col 1
+// BCGEN-NEXT:    bc 106: line 11 col 1
+// BCGEN-NEXT:    bc 117: line 11 col 1
 // BCGEN-NEXT:  0x002f  end of debug source table

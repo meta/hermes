@@ -133,11 +133,11 @@ function test1() {
 // CHECK-NEXT:  0x0000  function idx 0, starts at line 10 col 1
 // CHECK-NEXT:    bc 0: line 10 col 1
 // CHECK-NEXT:    bc 6: line 10 col 1
-// CHECK-NEXT:    bc 11: line 10 col 1
-// CHECK-NEXT:    bc 18: line 10 col 1
-// CHECK-NEXT:    bc 24: line 10 col 1
-// CHECK-NEXT:    bc 29: line 10 col 1
-// CHECK-NEXT:    bc 30: line 21 col 1
+// CHECK-NEXT:    bc 12: line 10 col 1
+// CHECK-NEXT:    bc 19: line 10 col 1
+// CHECK-NEXT:    bc 25: line 10 col 1
+// CHECK-NEXT:    bc 30: line 10 col 1
+// CHECK-NEXT:    bc 31: line 21 col 1
 // CHECK-NEXT:  0x001e  function idx 1, starts at line 10 col 1
 // CHECK-NEXT:    bc 0: line 10 col 1
 // CHECK-NEXT:    bc 3: line 10 col 1

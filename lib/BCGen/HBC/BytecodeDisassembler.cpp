@@ -493,7 +493,8 @@ namespace {
 template <typename F>
 void switchJumpTableForEach(const inst::Inst *inst, F f) {
   assert(
-      inst->opCode == inst::OpCode::UIntSwitchImm && "expected UIntSwitchImm");
+      inst->getOpCode() == inst::OpCode::UIntSwitchImm &&
+      "expected UIntSwitchImm");
   unsigned start = inst->iUIntSwitchImm.op4;
   unsigned end = inst->iUIntSwitchImm.op5;
   assert(start <= end);
@@ -519,7 +520,7 @@ void switchJumpTableForEach(const inst::Inst *inst, F f) {
 template <typename F>
 void stringSwitchTableForEach(const inst::Inst *inst, F f) {
   assert(
-      inst->opCode == inst::OpCode::StringSwitchImm &&
+      inst->getOpCode() == inst::OpCode::StringSwitchImm &&
       "expected StringSwitchImm");
   unsigned size = inst->iStringSwitchImm.op5;
   /// Get the current StringSwitchImm instruction's subview [start,
@@ -566,7 +567,7 @@ void BytecodeVisitor::visitInstructionsInBody(
   auto ip = bytecodeStart;
   while (ip < bytecodeEnd) {
     const auto md = inst::getInstMetaData(
-        (reinterpret_cast<const inst::Inst *>(ip))->opCode);
+        (reinterpret_cast<const inst::Inst *>(ip))->getOpCode());
     OpCode op = md.opCode;
     auto instLength = md.size;
     preVisitInstruction(md.opCode, ip, instLength);
@@ -592,7 +593,7 @@ void BytecodeVisitor::visitInstructionsInBody(
       }
     }
 
-    const uint8_t *operandBuf = ip + sizeof(op);
+    const uint8_t *operandBuf = ip + inst::getOpCodeSize(op);
     int operandCount = md.numOperands;
     for (int operandIndex = 0; operandIndex < operandCount; operandIndex++) {
       auto operandType = md.operandType[operandIndex];
@@ -610,12 +611,12 @@ class BytecodeHasher : public BytecodeVisitor {
   JenkinsHash hash_{JenkinsHashInit};
   bool useStrings_;
   bool useIntConstants_;
-  uint8_t opcode_{0xff};
+  OpCode opcode_{OpCode::_last};
 
   void preVisitInstruction(OpCode opcode, const uint8_t *ip, int length)
       override {
     hash_ = updateJenkinsHash(hash_, opcode);
-    opcode_ = static_cast<uint8_t>(opcode);
+    opcode_ = opcode;
   }
 
   void visitOperand(
@@ -623,22 +624,21 @@ class BytecodeHasher : public BytecodeVisitor {
       OperandType operandType,
       const uint8_t *operandBuf,
       int operandIndex) override {
-    const bool isStringID =
-        isOperandStringID(static_cast<OpCode>(opcode_), operandIndex);
+    const bool isStringID = isOperandStringID(opcode_, operandIndex);
     switch (operandType) {
-#define DEFINE_OPERAND_TYPE(name, ctype)                \
-  case OperandType::name: {                             \
-    ctype operandVal;                                   \
-    decodeOperand(operandBuf, &operandVal);             \
-    if (useStrings_ && isStringID) {                    \
-      hashOperandString(operandVal);                    \
-    } else if (                                         \
-        useIntConstants_ &&                             \
-        (operandType == OperandType::Imm32 ||           \
-         opcode_ == (uint8_t)OpCode::LoadConstUInt8)) { \
-      hashImmediate(operandVal);                        \
-    }                                                   \
-    break;                                              \
+#define DEFINE_OPERAND_TYPE(name, ctype)       \
+  case OperandType::name: {                    \
+    ctype operandVal;                          \
+    decodeOperand(operandBuf, &operandVal);    \
+    if (useStrings_ && isStringID) {           \
+      hashOperandString(operandVal);           \
+    } else if (                                \
+        useIntConstants_ &&                    \
+        (operandType == OperandType::Imm32 ||  \
+         opcode_ == OpCode::LoadConstUInt8)) { \
+      hashImmediate(operandVal);               \
+    }                                          \
+    break;                                     \
   }
 
 #include "hermes/BCGen/HBC/BytecodeList.def"
@@ -1118,17 +1118,11 @@ class RegexStringTableVisitor : public BytecodeVisitor {
  protected:
   void preVisitInstruction(OpCode opcode, const uint8_t *ip, int length) {
     if (opcode == OpCode::CreateRegExp) {
-      assert(
-          getInstMetaData(OpCode::CreateRegExp).numOperands == 4 &&
-          "CreateRegExp should have 4 operands.");
-      uint32_t patternStringId, flagStringId, regexId;
-      auto patternOperandBuffer = ip + sizeof(opcode) + sizeof(uint8_t);
-      decodeOperand(patternOperandBuffer, &patternStringId);
-      decodeOperand(
-          patternOperandBuffer + sizeof(patternStringId), &flagStringId);
-      decodeOperand(
-          patternOperandBuffer + sizeof(patternStringId) + sizeof(flagStringId),
-          &regexId);
+      const auto &createRegExp =
+          reinterpret_cast<const inst::Inst *>(ip)->iCreateRegExp;
+      uint32_t patternStringId = createRegExp.op2;
+      uint32_t flagStringId = createRegExp.op3;
+      uint32_t regexId = createRegExp.op4;
       assert(regexId < regexStringIDMap_.size() && "Invalid regex id");
       regexStringIDMap_[regexId].first = patternStringId;
       regexStringIDMap_[regexId].second = flagStringId;
@@ -1355,11 +1349,14 @@ class ObjdumpDisassembleVisitor : public BytecodeVisitor {
 
     // Synthesize the function body.
     std::vector<uint8_t> bytecode;
-    for (uint8_t op = 0; op < (uint8_t)inst::OpCode::_last; ++op) {
-      bytecode.push_back(op);
-      auto instLength =
-          inst::getInstMetaData(static_cast<inst::OpCode>(op)).size;
-      bytecode.resize(bytecode.size() + instLength - 1);
+    for (unsigned i = 0; i < (unsigned)inst::OpCode::_last; ++i) {
+      auto op = static_cast<inst::OpCode>(i);
+      if (op == inst::OpCode::ExtPrefix)
+        continue;
+      uint8_t opBytes[inst::kMaxOpCodeSize];
+      unsigned opSize = inst::encodeOpCode(op, opBytes);
+      bytecode.insert(bytecode.end(), opBytes, opBytes + opSize);
+      bytecode.resize(bytecode.size() + inst::getInstSize(op) - opSize);
     }
 
     bytecodeStart_ = bytecode.data();

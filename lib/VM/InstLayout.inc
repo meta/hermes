@@ -8,7 +8,8 @@
 //===----------------------------------------------------------------------===//
 /// \file
 /// Check at compile time that instructions declared as having the same layout
-/// actually do.
+/// actually do. This includes that both are in the same level of opcodes, since
+/// that determines where the operands start.
 //===----------------------------------------------------------------------===//
 
 namespace hermes {
@@ -61,8 +62,12 @@ enum InstOperands {
 #include "hermes/BCGen/HBC/BytecodeList.def"
 };
 
-#define ASSERT_LAYOUT(a, b, cond) \
-  static_assert(cond, #a " and " #b " must have the same layout")
+#define ASSERT_LAYOUT(a, b, cond)                          \
+  static_assert(                                           \
+      (cond) &&                                            \
+          inst::isExtOpCode(inst::OpCode::a) ==            \
+              inst::isExtOpCode(inst::OpCode::b),          \
+      #a " and " #b " must have the same layout")
 
 #define ASSERT_EQUAL_LAYOUT1(a, b) \
   ASSERT_LAYOUT(a, b, a##_len >= 1 && b##_len >= 1 && a##_1 == b##_1);

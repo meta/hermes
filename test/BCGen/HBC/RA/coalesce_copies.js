@@ -124,19 +124,19 @@ print(product(6), product(1), sumTo(5), sumTo(0));
 // CHECK:Debug source table:
 // CHECK-NEXT:  0x0000  function idx 0, starts at line 17 col 1
 // CHECK-NEXT:    bc 0: line 17 col 1
-// CHECK-NEXT:    bc 5: line 17 col 1
-// CHECK-NEXT:    bc 19: line 17 col 1
-// CHECK-NEXT:    bc 30: line 17 col 1
-// CHECK-NEXT:    bc 36: line 29 col 1
-// CHECK-NEXT:    bc 42: line 29 col 7
-// CHECK-NEXT:    bc 50: line 29 col 14
-// CHECK-NEXT:    bc 55: line 29 col 19
-// CHECK-NEXT:    bc 63: line 29 col 26
-// CHECK-NEXT:    bc 68: line 29 col 31
-// CHECK-NEXT:    bc 76: line 29 col 36
-// CHECK-NEXT:    bc 81: line 29 col 41
-// CHECK-NEXT:    bc 88: line 29 col 46
-// CHECK-NEXT:    bc 98: line 29 col 6
+// CHECK-NEXT:    bc 6: line 17 col 1
+// CHECK-NEXT:    bc 21: line 17 col 1
+// CHECK-NEXT:    bc 32: line 17 col 1
+// CHECK-NEXT:    bc 38: line 29 col 1
+// CHECK-NEXT:    bc 44: line 29 col 7
+// CHECK-NEXT:    bc 52: line 29 col 14
+// CHECK-NEXT:    bc 57: line 29 col 19
+// CHECK-NEXT:    bc 65: line 29 col 26
+// CHECK-NEXT:    bc 70: line 29 col 31
+// CHECK-NEXT:    bc 78: line 29 col 36
+// CHECK-NEXT:    bc 83: line 29 col 41
+// CHECK-NEXT:    bc 90: line 29 col 46
+// CHECK-NEXT:    bc 100: line 29 col 6
 // CHECK-NEXT:  0x0030  function idx 1, starts at line 17 col 1
 // CHECK-NEXT:    bc 3: line 19 col 10
 // CHECK-NEXT:    bc 13: line 19 col 21

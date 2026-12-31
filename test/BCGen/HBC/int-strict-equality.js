@@ -246,13 +246,13 @@ function test_could_be_int(func) {
 // CHKBC:Debug source table:
 // CHKBC-NEXT:  0x0000  function idx 0, starts at line 12 col 1
 // CHKBC-NEXT:    bc 0: line 12 col 1
-// CHKBC-NEXT:    bc 5: line 12 col 1
-// CHKBC-NEXT:    bc 10: line 12 col 1
-// CHKBC-NEXT:    bc 15: line 12 col 1
-// CHKBC-NEXT:    bc 29: line 12 col 1
-// CHKBC-NEXT:    bc 40: line 12 col 1
-// CHKBC-NEXT:    bc 51: line 12 col 1
-// CHKBC-NEXT:    bc 62: line 12 col 1
+// CHKBC-NEXT:    bc 6: line 12 col 1
+// CHKBC-NEXT:    bc 12: line 12 col 1
+// CHKBC-NEXT:    bc 18: line 12 col 1
+// CHKBC-NEXT:    bc 33: line 12 col 1
+// CHKBC-NEXT:    bc 44: line 12 col 1
+// CHKBC-NEXT:    bc 55: line 12 col 1
+// CHKBC-NEXT:    bc 66: line 12 col 1
 // CHKBC-NEXT:  0x001d  function idx 1, starts at line 12 col 1
 // CHKBC-NEXT:    bc 3: line 13 col 7
 // CHKBC-NEXT:    bc 9: line 14 col 7

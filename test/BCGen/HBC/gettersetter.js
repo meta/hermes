@@ -94,8 +94,8 @@ var obj = {
 // CHECK:Debug source table:
 // CHECK-NEXT:  0x0000  function idx 0, starts at line 10 col 1
 // CHECK-NEXT:    bc 0: line 10 col 1
-// CHECK-NEXT:    bc 23: line 10 col 11
-// CHECK-NEXT:    bc 38: line 10 col 11
-// CHECK-NEXT:    bc 53: line 10 col 11
-// CHECK-NEXT:    bc 61: line 10 col 9
+// CHECK-NEXT:    bc 24: line 10 col 11
+// CHECK-NEXT:    bc 40: line 10 col 11
+// CHECK-NEXT:    bc 56: line 10 col 11
+// CHECK-NEXT:    bc 65: line 10 col 9
 // CHECK-NEXT:  0x0014  end of debug source table

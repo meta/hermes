@@ -68,9 +68,9 @@ var b = {__proto__: JSON};
 // CHECK:Debug source table:
 // CHECK-NEXT:  0x0000  function idx 0, starts at line 11 col 1
 // CHECK-NEXT:    bc 0: line 11 col 1
-// CHECK-NEXT:    bc 5: line 11 col 1
-// CHECK-NEXT:    bc 12: line 11 col 21
-// CHECK-NEXT:    bc 25: line 11 col 7
-// CHECK-NEXT:    bc 31: line 12 col 21
-// CHECK-NEXT:    bc 44: line 12 col 7
+// CHECK-NEXT:    bc 6: line 11 col 1
+// CHECK-NEXT:    bc 14: line 11 col 21
+// CHECK-NEXT:    bc 27: line 11 col 7
+// CHECK-NEXT:    bc 33: line 12 col 21
+// CHECK-NEXT:    bc 46: line 12 col 7
 // CHECK-NEXT:  0x0017  end of debug source table

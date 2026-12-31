@@ -218,7 +218,7 @@ class JITContext::Compiler {
   /// Compile a single instruction by dispatching to its emitter method.
   /// \return the instruction pointer for the next instruction.
   JIT_INLINE const inst::Inst *dispatch(const inst::Inst *ip) {
-    switch (ip->opCode) {
+    switch (ip->getOpCode()) {
 #define DEFINE_OPCODE(name)   \
   case inst::OpCode::name:    \
     emit##name(&ip->i##name); \

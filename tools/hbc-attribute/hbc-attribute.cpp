@@ -359,7 +359,7 @@ class UsageCounter : public BytecodeVisitor {
   }
 
   void visitUIntSwitchImm(const inst::Inst *inst) {
-    assert(inst->opCode == inst::OpCode::UIntSwitchImm);
+    assert(inst->getOpCode() == inst::OpCode::UIntSwitchImm);
 
     const auto *curJmpTableView =
         reinterpret_cast<const uint32_t *>(llvh::alignAddr(

@@ -85,12 +85,12 @@ var z = [{}];
 // CHECK:Debug source table:
 // CHECK-NEXT:  0x0000  function idx 0, starts at line 10 col 1
 // CHECK-NEXT:    bc 0: line 10 col 1
-// CHECK-NEXT:    bc 5: line 10 col 1
-// CHECK-NEXT:    bc 10: line 10 col 1
-// CHECK-NEXT:    bc 25: line 10 col 9
-// CHECK-NEXT:    bc 34: line 10 col 9
-// CHECK-NEXT:    bc 43: line 10 col 7
-// CHECK-NEXT:    bc 60: line 11 col 9
-// CHECK-NEXT:    bc 66: line 11 col 7
-// CHECK-NEXT:    bc 82: line 12 col 7
+// CHECK-NEXT:    bc 6: line 10 col 1
+// CHECK-NEXT:    bc 12: line 10 col 1
+// CHECK-NEXT:    bc 28: line 10 col 9
+// CHECK-NEXT:    bc 38: line 10 col 9
+// CHECK-NEXT:    bc 48: line 10 col 7
+// CHECK-NEXT:    bc 65: line 11 col 9
+// CHECK-NEXT:    bc 71: line 11 col 7
+// CHECK-NEXT:    bc 87: line 12 col 7
 // CHECK-NEXT:  0x0020  end of debug source table

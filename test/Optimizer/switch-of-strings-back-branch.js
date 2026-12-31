@@ -199,7 +199,7 @@ function stringSwitch(x) {
 // HBC:Debug source table:
 // HBC-NEXT:  0x0000  function idx 0, starts at line 14 col 1
 // HBC-NEXT:    bc 0: line 14 col 1
-// HBC-NEXT:    bc 14: line 14 col 1
+// HBC-NEXT:    bc 15: line 14 col 1
 // HBC-NEXT:  0x000b  function idx 1, starts at line 14 col 1
 // HBC-NEXT:    bc 11: line 17 col 5
 // HBC-NEXT:    bc 17: line 17 col 10
@@ -254,11 +254,11 @@ function stringSwitch(x) {
 // HBCRAW:Function<global>(1 params, 3 registers, 0 numbers, 1 non-pointers):
 // HBCRAW-NEXT:Offset in debug table: source 0x0000
 // HBCRAW-NEXT:[@ 0] DeclareGlobalVar 19<UInt32>
-// HBCRAW-NEXT:[@ 5] GetGlobalObject 2<Reg8>
-// HBCRAW-NEXT:[@ 7] LoadConstUndefined 0<Reg8>
-// HBCRAW-NEXT:[@ 9] CreateClosure 1<Reg8>, 0<Reg8>, 1<UInt16>
-// HBCRAW-NEXT:[@ 14] PutByIdLoose 2<Reg8>, 1<Reg8>, 0<UInt8>, 19<UInt16>
-// HBCRAW-NEXT:[@ 20] Ret 0<Reg8>
+// HBCRAW-NEXT:[@ 6] GetGlobalObject 2<Reg8>
+// HBCRAW-NEXT:[@ 8] LoadConstUndefined 0<Reg8>
+// HBCRAW-NEXT:[@ 10] CreateClosure 1<Reg8>, 0<Reg8>, 1<UInt16>
+// HBCRAW-NEXT:[@ 15] PutByIdLoose 2<Reg8>, 1<Reg8>, 0<UInt8>, 19<UInt16>
+// HBCRAW-NEXT:[@ 21] Ret 0<Reg8>
 
 // HBCRAW:Function<stringSwitch>(2 params, 15 registers, 1 numbers, 1 non-pointers):
 // HBCRAW-NEXT:Offset in debug table: source 0x000b
@@ -331,7 +331,7 @@ function stringSwitch(x) {
 // HBCRAW:Debug source table:
 // HBCRAW-NEXT:  0x0000  function idx 0, starts at line 14 col 1
 // HBCRAW-NEXT:    bc 0: line 14 col 1
-// HBCRAW-NEXT:    bc 14: line 14 col 1
+// HBCRAW-NEXT:    bc 15: line 14 col 1
 // HBCRAW-NEXT:  0x000b  function idx 1, starts at line 14 col 1
 // HBCRAW-NEXT:    bc 11: line 17 col 5
 // HBCRAW-NEXT:    bc 17: line 17 col 10

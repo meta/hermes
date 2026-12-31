@@ -20,8 +20,12 @@ llvh::StringRef getOpCodeString(OpCode opCode) {
 
   static const char *opCodeStrings[] = {
 #define DEFINE_OPCODE(name) #name,
+#define DEFINE_EXT_PREFIX(name) #name,
 #include "hermes/BCGen/HBC/BytecodeList.def"
   };
+  static_assert(
+      sizeof(opCodeStrings) / sizeof(opCodeStrings[0]) == (size_t)OpCode::_last,
+      "opCodeStrings must have an entry for every OpCode");
 
   return opCodeStrings[(unsigned)opCode];
 };

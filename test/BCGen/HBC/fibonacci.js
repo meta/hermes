@@ -45,11 +45,11 @@ function fibonacci(num) {
 // CHECK:Function<global>(1 params, 3 registers, 0 numbers, 1 non-pointers):
 // CHECK-NEXT:Offset in debug table: source 0x0000
 // CHECK-NEXT:[@ 0] DeclareGlobalVar 1<UInt32>
-// CHECK-NEXT:[@ 5] GetGlobalObject 2<Reg8>
-// CHECK-NEXT:[@ 7] LoadConstUndefined 0<Reg8>
-// CHECK-NEXT:[@ 9] CreateClosure 1<Reg8>, 0<Reg8>, 1<UInt16>
-// CHECK-NEXT:[@ 14] PutByIdLoose 2<Reg8>, 1<Reg8>, 0<UInt8>, 1<UInt16>
-// CHECK-NEXT:[@ 20] Ret 0<Reg8>
+// CHECK-NEXT:[@ 6] GetGlobalObject 2<Reg8>
+// CHECK-NEXT:[@ 8] LoadConstUndefined 0<Reg8>
+// CHECK-NEXT:[@ 10] CreateClosure 1<Reg8>, 0<Reg8>, 1<UInt16>
+// CHECK-NEXT:[@ 15] PutByIdLoose 2<Reg8>, 1<Reg8>, 0<UInt8>, 1<UInt16>
+// CHECK-NEXT:[@ 21] Ret 0<Reg8>
 
 // CHECK:Function<fibonacci>(2 params, 15 registers, 2 numbers, 1 non-pointers):
 // CHECK-NEXT:Offset in debug table: source 0x000b
@@ -78,7 +78,7 @@ function fibonacci(num) {
 // CHECK:Debug source table:
 // CHECK-NEXT:  0x0000  function idx 0, starts at line 10 col 1
 // CHECK-NEXT:    bc 0: line 10 col 1
-// CHECK-NEXT:    bc 14: line 10 col 1
+// CHECK-NEXT:    bc 15: line 10 col 1
 // CHECK-NEXT:  0x000b  function idx 1, starts at line 10 col 1
 // CHECK-NEXT:    bc 6: line 11 col 7
 // CHECK-NEXT:    bc 12: line 13 col 10

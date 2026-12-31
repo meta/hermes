@@ -20,7 +20,7 @@ namespace std {
 template <>
 struct hash<hermes::inst::OpCode> {
   size_t operator()(const hermes::inst::OpCode &v) const {
-    return hash<uint8_t>()(static_cast<uint8_t>(v));
+    return hash<unsigned>()(static_cast<unsigned>(v));
   }
 };
 } // namespace std

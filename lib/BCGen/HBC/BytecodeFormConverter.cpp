@@ -80,7 +80,7 @@ class BytecodeFormConverter {
       uint8_t *cursor = bytecodeStart;
       while (cursor < bytecodeEnd) {
         auto *ip = reinterpret_cast<inst::Inst *>(cursor);
-        switch (ip->opCode) {
+        switch (ip->getOpCode()) {
           case OpCode::NewArrayWithBuffer:
             ADJUST(adjNewArrayWithBuffer, ip->iNewArrayWithBuffer.op4);
             break;
@@ -99,7 +99,7 @@ class BytecodeFormConverter {
           default:
             break;
         }
-        cursor += getInstSize(ip->opCode);
+        cursor += getInstSize(ip->getOpCode());
       }
 #undef ADJUST
     }

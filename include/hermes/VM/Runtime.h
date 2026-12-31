@@ -45,6 +45,9 @@
 #include "hermes/VM/TimeLimitMonitor.h"
 #include "hermes/VM/TwineChar16.h"
 #include "hermes/VM/VMExperiments.h"
+#ifdef HERMESVM_PROFILER_OPCODE
+#include "hermes/Inst/Inst.h"
+#endif
 
 #include "llvh/ADT/DenseMap.h"
 #include "llvh/ADT/SmallVector.h"
@@ -74,7 +77,7 @@ class JSONEmitter;
 
 namespace inst {
 struct Inst;
-enum class OpCode : uint8_t;
+enum class OpCode : uint16_t;
 } // namespace inst
 
 namespace hbc {
@@ -174,8 +177,9 @@ class CrashTraceImpl {
   struct Record {
     /// Offset from start of bytecode file.
     uint32_t ipOffset;
-    /// Opcode of last executed instruction.
-    inst::OpCode opCode;
+    /// First byte of the last executed instruction. For an instruction in the
+    /// second level of opcodes this is the prefix.
+    uint8_t opCodeByte;
   };
 
  public:
@@ -187,7 +191,7 @@ class CrashTraceImpl {
       llvh::StringRef sourceHash);
 
   /// Add a record to the circular trace buffer.
-  void recordInst(uint32_t ipOffset, inst::OpCode opCode) {
+  void recordInst(uint32_t ipOffset, uint8_t opCodeByte) {
     static_assert(
         kTraceLength && (kTraceLength & (kTraceLength - 1)) == 0,
         "kTraceLength must be a power of 2");
@@ -195,7 +199,7 @@ class CrashTraceImpl {
     last_ = n;
     Record *p = trace_ + n;
     p->ipOffset = ipOffset;
-    p->opCode = opCode;
+    p->opCodeByte = opCodeByte;
   }
 
  private:
@@ -236,7 +240,7 @@ class CrashTraceNoop {
       llvh::StringRef sourceHash) {}
 
   /// Add a record to the circular trace buffer.
-  void recordInst(uint32_t ipOffset, inst::OpCode opCode) {}
+  void recordInst(uint32_t ipOffset, uint8_t opCodeByte) {}
 };
 
 #ifndef HERMESVM_CRASH_TRACE
@@ -1059,10 +1063,10 @@ class Runtime : public RuntimeBase, public HandleRootOwner {
 
 #ifdef HERMESVM_PROFILER_OPCODE
   /// Track the frequency of each opcode in the interpreter.
-  uint32_t opcodeExecuteFrequency[256] = {0};
+  uint32_t opcodeExecuteFrequency[(size_t)inst::OpCode::_last] = {0};
 
   /// Track time spent of each opcode in the interpreter, in CPU cycles.
-  uint64_t timeSpent[256] = {0};
+  uint64_t timeSpent[(size_t)inst::OpCode::_last] = {0};
 
   /// Dump opcode stats to a stream.
   void dumpOpcodeStats(llvh::raw_ostream &os) const;
