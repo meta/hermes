@@ -347,6 +347,10 @@ MaybeRawValue ESTreeIRGen::_genExpressionImpl(
   if (auto *TC = llvh::dyn_cast<ESTree::AsExpressionNode>(expr)) {
     return genCheckedCast(TC, TC->_expression, nameHint);
   }
+  if (auto *TC = llvh::dyn_cast<ESTree::AsConstExpressionNode>(expr)) {
+    // The node has the type of its operand, so there is nothing to check.
+    return genExpression(TC->_expression, nameHint);
+  }
 #endif
 
   Builder.getModule()->getContext().getSourceErrorManager().error(

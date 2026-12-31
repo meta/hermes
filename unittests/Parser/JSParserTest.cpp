@@ -284,6 +284,25 @@ TEST(JSParserTest, TestStoredTokens) {
     EXPECT_EQ(TokenKind::eof, toks[7].getKind());
   }
 
+#if HERMES_PARSE_FLOW
+  {
+    // The type scans `?` as one token, and then the parser scans `??`.
+    JSParser parser(context, "x as T ?? y");
+    parser.setStoreTokens(true);
+    auto parsed = parser.parse();
+    ASSERT_TRUE(parsed.hasValue());
+    auto toks = parser.getStoredTokens();
+    ASSERT_EQ(6, toks.size());
+    EXPECT_EQ(TokenKind::identifier, toks[2].getKind());
+    EXPECT_EQ(TokenKind::questionquestion, toks[3].getKind());
+    EXPECT_EQ(
+        2,
+        toks[3].getSourceRange().End.getPointer() -
+            toks[3].getSourceRange().Start.getPointer());
+    EXPECT_EQ(TokenKind::identifier, toks[4].getKind());
+  }
+#endif
+
 #if HERMES_PARSE_FLOW && HERMES_PARSE_JSX
   {
     JSParser parser(context, "async < 3");

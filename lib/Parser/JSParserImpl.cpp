@@ -4933,6 +4933,14 @@ Optional<ESTree::Node *> JSParserImpl::parseUnaryExpression() {
       auto expr = parseUnaryExpression();
       if (!expr)
         return None;
+#if HERMES_PARSE_TS
+      if (llvh::isa<ESTree::TSTypeAssertionNode>(*expr) &&
+          !(*expr)->getParens()) {
+        // This is only valid in parentheses. StripTS removes the assertion, so
+        // Sema can't check it.
+        error((*expr)->getSourceRange(), "invalid operand in update operation");
+      }
+#endif
 
       return setLocation(
           startLoc,
@@ -4963,6 +4971,11 @@ Optional<ESTree::Node *> JSParserImpl::parseUnaryExpression() {
         auto optExpr = parseUnaryExpression();
         if (!optExpr)
           return None;
+        if (check(TokenKind::starstar)) {
+          error(
+              {startLoc, tok_->getEndLoc()},
+              "Type assertion before ** must use parens to disambiguate");
+        }
         return setLocation(
             startLoc,
             getPrevTokenEndLoc(),
@@ -5035,7 +5048,9 @@ inline void JSParserImpl::convertIdentOpIfPossible() {
 #if HERMES_PARSE_TS || HERMES_PARSE_FLOW
   if (LLVM_UNLIKELY(tok_->getKind() == TokenKind::identifier) &&
       context_.getParseTypes()) {
-    if (tok_->getIdentifier() == asIdent_)
+    // On a new line, it is the name that starts the next statement.
+    if (tok_->getIdentifier() == asIdent_ &&
+        !lexer_.isNewLineBeforeCurrentToken())
       lexer_.convertCurTokenToIdentOp(TokenKind::as_operator);
   }
 #endif
@@ -5098,40 +5113,6 @@ Optional<ESTree::Node *> JSParserImpl::parseBinaryExpression(Param param) {
           startLoc,
           endLoc,
           new (context_) ESTree::LogicalExpressionNode(left, right, opIdent));
-#if HERMES_PARSE_TS || HERMES_PARSE_FLOW
-    } else if (LLVM_UNLIKELY(opKind == TokenKind::as_operator)) {
-#if HERMES_PARSE_TS
-      if (context_.getParseTS()) {
-        return setLocation(
-            startLoc,
-            endLoc,
-            new (context_) ESTree::TSAsExpressionNode(left, right));
-      }
-#endif
-#if HERMES_PARSE_FLOW
-      assert(context_.getParseFlow() && "must be parsing types");
-      if (auto *gen = llvh::dyn_cast<ESTree::GenericTypeAnnotationNode>(right);
-          gen && !gen->_typeParameters && gen->getParens() == 0) {
-        if (auto *ident = llvh::dyn_cast<ESTree::IdentifierNode>(gen->_id)) {
-          if (ident->_name == constIdent_ && !ident->_optional &&
-              !ident->_typeAnnotation) {
-            // Special case for `x as const`,
-            // which only is used when the `const` type has no parens
-            // (otherwise, it's just a GenericTypeAnnotationNode).
-            return setLocation(
-                startLoc,
-                endLoc,
-                new (context_) ESTree::AsConstExpressionNode(left));
-          }
-        }
-      }
-      return setLocation(
-          startLoc,
-          endLoc,
-          new (context_) ESTree::AsExpressionNode(left, right));
-#endif
-      llvm_unreachable("Must be parsing types");
-#endif
     } else {
       return setLocation(
           startLoc,
@@ -5139,6 +5120,46 @@ Optional<ESTree::Node *> JSParserImpl::parseBinaryExpression(Param param) {
           new (context_) ESTree::BinaryExpressionNode(left, right, opIdent));
     }
   };
+
+#if HERMES_PARSE_TS || HERMES_PARSE_FLOW
+  /// Parse the rest of a cast after \p left, from the `as`.
+  /// \return the cast, or null if there was an error, which has been reported.
+  const auto parseAsExpression =
+      [this](ESTree::NodePtr left, SMLoc startLoc) -> ESTree::NodePtr {
+    assert(check(TokenKind::as_operator));
+    advance(JSLexer::GrammarContext::Type);
+#if HERMES_PARSE_FLOW
+    if (context_.getParseFlow() && check(TokenKind::rw_const)) {
+      // This is no type, so nothing that follows it can belong to a type.
+      // TypeScript reads `x as const | y` as a union type.
+      return setLocation(
+          startLoc,
+          advance(JSLexer::GrammarContext::AllowDiv).End,
+          new (context_) ESTree::AsConstExpressionNode(left));
+    }
+#endif
+    auto optType = parseTypeAnnotation();
+    if (!optType)
+      return nullptr;
+    SMLoc endLoc = getPrevTokenEndLoc();
+    lexer_.rescanTokenAfterType();
+#if HERMES_PARSE_TS
+    if (context_.getParseTS()) {
+      return setLocation(
+          startLoc,
+          endLoc,
+          new (context_) ESTree::TSAsExpressionNode(left, *optType));
+    }
+#endif
+#if HERMES_PARSE_FLOW
+    return setLocation(
+        startLoc,
+        endLoc,
+        new (context_) ESTree::AsExpressionNode(left, *optType));
+#endif
+    llvm_unreachable("Must be parsing types");
+  };
+#endif
 
   /// Parse a private identifier, which can only be used as LHS in an `in`.
   /// If it's not in a valid position, report an error.
@@ -5203,6 +5224,19 @@ Optional<ESTree::Node *> JSParserImpl::parseBinaryExpression(Param param) {
       stack.pop_back();
     }
 
+#if HERMES_PARSE_TS || HERMES_PARSE_FLOW
+    if (LLVM_UNLIKELY(check(TokenKind::as_operator))) {
+      // The type can't be an operand of the next operator, even if that has a
+      // higher precedence. So don't push `as`.
+      topExpr = parseAsExpression(topExpr, topExprStartLoc);
+      if (!topExpr)
+        return None;
+      topExprEndLoc = getPrevTokenEndLoc();
+      convertIdentOpIfPossible();
+      continue;
+    }
+#endif
+
     // The next operator has a higher precedence than the previous one (or there
     // is no previous one). The situation looks something like this:
     //    .... + topExpr * rightExpr ....
@@ -5211,27 +5245,15 @@ Optional<ESTree::Node *> JSParserImpl::parseBinaryExpression(Param param) {
     // Push topExpr and the '*', so we can parse rightExpr.
     stack.emplace_back(topExpr, tok_->getKind(), topExprStartLoc);
 
-#if HERMES_PARSE_TS || HERMES_PARSE_FLOW
-    if (LLVM_UNLIKELY(stack.back().opKind == TokenKind::as_operator)) {
-      advance(JSLexer::GrammarContext::Type);
-      topExprStartLoc = tok_->getStartLoc();
-      auto optRightExpr = parseTypeAnnotation();
+    advance();
+    topExprStartLoc = tok_->getStartLoc();
+    if (LLVM_UNLIKELY(check(TokenKind::private_identifier))) {
+      topExpr = consumePrivateIdentifier();
+    } else {
+      auto optRightExpr = parseUnaryExpression();
       if (!optRightExpr)
         return None;
       topExpr = optRightExpr.getValue();
-    } else
-#endif
-    {
-      advance();
-      topExprStartLoc = tok_->getStartLoc();
-      if (LLVM_UNLIKELY(check(TokenKind::private_identifier))) {
-        topExpr = consumePrivateIdentifier();
-      } else {
-        auto optRightExpr = parseUnaryExpression();
-        if (!optRightExpr)
-          return None;
-        topExpr = optRightExpr.getValue();
-      }
     }
 
     topExprEndLoc = getPrevTokenEndLoc();
@@ -8040,6 +8062,18 @@ Optional<ESTree::Node *> JSParserImpl::parseAssignmentExpression(
 
     if (!checkAssign())
       return *state.optLeftExpr;
+
+#if HERMES_PARSE_TS
+    // This is only valid in parentheses. StripTS removes both, so Sema can't
+    // check it.
+    if ((isa<ESTree::TSAsExpressionNode>(*state.optLeftExpr) ||
+         isa<ESTree::TSTypeAssertionNode>(*state.optLeftExpr)) &&
+        (*state.optLeftExpr)->getParens() == 0) {
+      error(
+          (*state.optLeftExpr)->getSourceRange(),
+          "invalid assignment left-hand side");
+    }
+#endif
 
     // Check for destructuring assignment.
     if (check(TokenKind::equal) &&

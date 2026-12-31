@@ -577,7 +577,9 @@ const Token *JSLexer::advance(GrammarContext grammarContext) {
       case '<':
         token_.setStart(curCharPtr_);
         if (HERMES_PARSE_FLOW &&
-            LLVM_UNLIKELY(grammarContext == JSLexer::GrammarContext::Type)) {
+            LLVM_UNLIKELY(grammarContext == JSLexer::GrammarContext::Type) &&
+            curCharPtr_[1] != '=') {
+          // No type starts with `=`, so `<=` is an operator after a type.
           token_.setPunctuator(TokenKind::less);
           curCharPtr_ += 1;
         } else if (curCharPtr_[1] == '=') {
@@ -1031,6 +1033,28 @@ const Token *JSLexer::rescanRBraceInTemplateLiteral() {
   token_.setStart(curCharPtr_);
   scanTemplateLiteral();
   finishToken(curCharPtr_);
+  return &token_;
+}
+
+const Token *JSLexer::rescanTokenAfterType() {
+  const char *start = token_.getStartLoc().getPointer();
+  // Only tokens that start with one of these characters, and names that contain
+  // a `@`, are different in a type.
+  if (!llvh::is_contained({'<', '>', '?', '{', '|', '%', '@'}, *start) &&
+      !(token_.getKind() == TokenKind::identifier &&
+        llvh::StringRef(start, curCharPtr_ - start).contains('@')))
+    return &token_;
+
+  // Undo the storage for the token.
+  if (LLVM_UNLIKELY(storeTokens_)) {
+    tokenStorage_.pop_back();
+  }
+  const bool savedNewLine = newLineBeforeCurrentToken_;
+  const SMLoc savedPrevTokenEndLoc = prevTokenEndLoc_;
+  curCharPtr_ = start;
+  advance(GrammarContext::AllowDiv);
+  newLineBeforeCurrentToken_ = savedNewLine;
+  prevTokenEndLoc_ = savedPrevTokenEndLoc;
   return &token_;
 }
 

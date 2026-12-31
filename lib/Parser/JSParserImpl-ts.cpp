@@ -596,6 +596,13 @@ Optional<ESTree::Node *> JSParserImpl::parseTSHeritage(
   // The type arguments belong to the outer node.
   ESTree::Node *typeArgs = type->_typeParameters;
   type->_typeParameters = nullptr;
+  if (!typeArgs && check(TokenKind::less)) {
+    // Here they can be on a new line.
+    auto optTypeArgs = parseTSTypeArguments();
+    if (!optTypeArgs)
+      return None;
+    typeArgs = *optTypeArgs;
+  }
   setLocation(type->_typeName, type->_typeName, type);
   return setLocation(
       type, getPrevTokenEndLoc(), new (context_) HeritageNode(type, typeArgs));
@@ -1145,14 +1152,20 @@ Optional<ESTree::Node *> JSParserImpl::parseTSPrimaryType() {
 Optional<ESTree::TSTypeReferenceNode *> JSParserImpl::parseTSTypeReference() {
   assert(check(TokenKind::identifier) || tok_->isResWord());
   SMLoc start = tok_->getStartLoc();
+  bool startsWithObject = check(kw_.identObject);
 
   auto optName = parseTSQualifiedName();
   if (!optName)
     return None;
   ESTree::Node *typeName = *optName;
+  // The type `object` is a keyword in TypeScript, and has no type arguments.
+  bool isObject =
+      startsWithObject && llvh::isa<ESTree::IdentifierNode>(typeName);
 
   ESTree::Node *typeParams = nullptr;
-  if (check(TokenKind::less)) {
+  // On a new line, it is an operator, or starts the next statement.
+  if (check(TokenKind::less) && !lexer_.isNewLineBeforeCurrentToken() &&
+      !isObject) {
     auto optTypeParams = parseTSTypeArguments();
     if (!optTypeParams)
       return None;

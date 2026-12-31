@@ -2169,11 +2169,18 @@ bool JSParserImpl::parseInterfaceExtends(
   if (!optGeneric)
     return false;
   ESTree::GenericTypeAnnotationNode *generic = *optGeneric;
+  ESTree::Node *typeArgs = generic->_typeParameters;
+  if (!typeArgs && check(TokenKind::less)) {
+    // Here they can be on a new line.
+    auto optTypeArgs = parseTypeArgsFlow();
+    if (!optTypeArgs)
+      return false;
+    typeArgs = *optTypeArgs;
+  }
   extends.push_back(*setLocation(
       generic,
-      generic,
-      new (context_) ESTree::InterfaceExtendsNode(
-          generic->_id, generic->_typeParameters)));
+      getPrevTokenEndLoc(),
+      new (context_) ESTree::InterfaceExtendsNode(generic->_id, typeArgs)));
   return true;
 }
 
@@ -5063,7 +5070,8 @@ JSParserImpl::parseGenericTypeFlow() {
   }
 
   ESTree::Node *typeParams = nullptr;
-  if (check(TokenKind::less)) {
+  // On a new line, it is an operator, or starts the next statement.
+  if (check(TokenKind::less) && !lexer_.isNewLineBeforeCurrentToken()) {
     auto optTypeParams = parseTypeArgsFlow();
     if (!optTypeParams)
       return None;

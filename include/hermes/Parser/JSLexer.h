@@ -644,6 +644,11 @@ class JSLexer {
   /// Should be called in the middle of parsing a template literal.
   const Token *rescanRBraceInTemplateLiteral();
 
+  /// Scan the current token again as part of an expression. Call it if the
+  /// token follows a type, and was therefore scanned with GrammarContext::Type,
+  /// where for example `??` is two tokens.
+  const Token *rescanTokenAfterType();
+
   /// Skip over any whitespace and return the kind of the next token.
   /// Does not report any error messages during lookahead.
   /// For example, this is used to determine whether we're in the
