@@ -1942,8 +1942,12 @@ void SemanticResolver::visitFunctionLikeInFunctionContext(
   }
 
   // Whether parameters must be unique.
-  bool const uniqueParams = !simpleParameterList || curFunctionInfo()->strict ||
-      llvh::isa<ArrowFunctionExpressionNode>(node);
+  bool uniqueParams = !simpleParameterList || curFunctionInfo()->strict ||
+      llvh::isa<ArrowFunctionExpressionNode>(node) || node->isMethodDefinition;
+#if HERMES_PARSE_FLOW
+  // The parameters of a component are the properties of one object pattern.
+  uniqueParams |= llvh::isa<ComponentDeclarationNode>(node);
+#endif
 
   // Do we have a parameter named "arguments".
   bool hasParameterNamedArguments = false;

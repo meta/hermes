@@ -293,7 +293,8 @@ class FunctionLikeDecoration : public ScopeDecorationBase {
   /// Whether this function was a method definition rather than using
   /// 'function'. Note that getters and setters are also considered method
   /// definitions, as they do not use the keyword 'function'.
-  /// This is used for lazy reparsing of the function.
+  /// This is used for lazy reparsing of the function, and by Sema to allow
+  /// `super` and to require parameters with different names.
   bool isMethodDefinition{false};
 
   /// Whether `super` in this function is that of the function around it, as in

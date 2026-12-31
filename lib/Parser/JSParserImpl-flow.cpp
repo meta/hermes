@@ -1887,6 +1887,7 @@ Optional<ESTree::Node *> JSParserImpl::parseRecordDeclarationFlow(SMLoc start) {
               nullptr,
               isGenerator,
               isAsync));
+      funcExpr->isMethodDefinition = true;
 
       auto *method = setLocation(
           propStartLoc,
