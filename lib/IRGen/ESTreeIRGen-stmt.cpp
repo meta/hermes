@@ -350,7 +350,12 @@ void ESTreeIRGen::genWhileLoop(ESTree::WhileStatementNode *loop) {
     makeNewScope(bodyVarScope, outerScope);
   }
 
-  genStatement(loop->_body);
+  {
+    Function::ScopedLexicalScopeChange lexScopeChange(
+        curFunction()->function, loop->getScope());
+    emitScopeDeclarations(loop->getScope());
+    genStatement(loop->_body);
+  }
 
   // Restore the outer scope.
   restoreScope(outerScope);
@@ -391,7 +396,12 @@ void ESTreeIRGen::genDoWhileLoop(ESTree::DoWhileStatementNode *loop) {
     makeNewScope(bodyVarScope, outerScope);
   }
 
-  genStatement(loop->_body);
+  {
+    Function::ScopedLexicalScopeChange lexScopeChange(
+        curFunction()->function, loop->getScope());
+    emitScopeDeclarations(loop->getScope());
+    genStatement(loop->_body);
+  }
 
   // Restore the outer scope.
   restoreScope(outerScope);
@@ -458,10 +468,16 @@ void ESTreeIRGen::genForLoop(ESTree::ForStatementNode *loop) {
         bool testExprCaptures = !treeDoesNotCapture(loop->_test);
         bool updateExprCaptures = !treeDoesNotCapture(loop->_update);
         bool initExprCaptures = !treeDoesNotCapture(loop->_init);
+        // Without a scoped loop, the init, test and update use other Variables
+        // than a body that captures. The debugger only finds those of the body.
+        bool needsSameVariables =
+            Mod->getContext().getDebugInfoSetting() == DebugInfoSetting::ALL &&
+            !treeDoesNotCapture(loop->_body);
 
         // Invoke the scoped loop generation only if the init, test, or update
-        // capture.
-        if (testExprCaptures || updateExprCaptures || initExprCaptures) {
+        // capture, or for the debugger.
+        if (testExprCaptures || updateExprCaptures || initExprCaptures ||
+            needsSameVariables) {
           genScopedForLoop(loop);
           return;
         }
@@ -508,6 +524,8 @@ void ESTreeIRGen::genForLoop(ESTree::ForStatementNode *loop) {
   }
 
   // Declarations created by the init statement.
+  sema::LexicalScope *outerLexScope =
+      *curFunction()->function->getLexicalScope();
   Function::ScopedLexicalScopeChange lexScopeChange(
       curFunction()->function, loop->getScope());
   emitScopeDeclarations(loop->getScope());
@@ -517,8 +535,10 @@ void ESTreeIRGen::genForLoop(ESTree::ForStatementNode *loop) {
   // while the outer vars hold the value between iterations, and during the
   // init, test, and update.
   if (createInnerScopes) {
-    // Restore the starting scope and block for emitting the outer vars.
+    // Restore the starting scope and block for emitting the outer vars. The
+    // scope of the loop only exists in the body.
     restoreScope(outerScope);
+    curFunction()->function->setLexicalScope(outerLexScope);
     Builder.setInsertionBlock(startingBlock);
 
     for (auto *decl : loop->getScope()->decls) {
@@ -597,6 +617,7 @@ void ESTreeIRGen::genForLoop(ESTree::ForStatementNode *loop) {
   // TODO: Determine if they should each also incrementStatementCount.
   Builder.setInsertionBlock(bodyBlock);
   restoreScope(bodyScope);
+  curFunction()->function->setLexicalScope(loop->getScope());
   for (const auto &var : vars) {
     // Copy the outer var into the inner one. We can load directly from the
     // outer var since it is never empty in the body, but we have to use

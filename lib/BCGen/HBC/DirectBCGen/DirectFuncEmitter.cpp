@@ -149,6 +149,8 @@ void collectSubtreeScopes(
       ESTree::NodeKind::SwitchStatement,
       ESTree::NodeKind::CatchClause,
       ESTree::NodeKind::WithStatement,
+      ESTree::NodeKind::WhileStatement,
+      ESTree::NodeKind::DoWhileStatement,
       ESTree::NodeKind::ForStatement,
       ESTree::NodeKind::ForInStatement,
       ESTree::NodeKind::ForOfStatement,
@@ -176,6 +178,12 @@ void collectSubtreeScopes(
             return true;
           case ESTree::NodeKind::WithStatement:
             record(llvh::cast<ESTree::WithStatementNode>(n)->getScope());
+            return true;
+          case ESTree::NodeKind::WhileStatement:
+            record(llvh::cast<ESTree::WhileStatementNode>(n)->getScope());
+            return true;
+          case ESTree::NodeKind::DoWhileStatement:
+            record(llvh::cast<ESTree::DoWhileStatementNode>(n)->getScope());
             return true;
           case ESTree::NodeKind::ForStatement:
             record(llvh::cast<ESTree::ForStatementNode>(n)->getScope());

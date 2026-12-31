@@ -636,6 +636,21 @@ void SemanticResolver::visit(ESTree::ForStatementNode *node) {
   visitESTreeChildren(*this, node);
 }
 
+void SemanticResolver::visitWhileLoopBody(
+    ESTree::LoopStatementNode *loop,
+    ESTree::ScopeDecorationBase *scopeDeco,
+    ESTree::Node *&body) {
+  // A block has a scope of its own. Other statements only need one for the
+  // debugger, because they can't declare anything directly.
+  if (astContext_.getDebugInfoSetting() != DebugInfoSetting::ALL ||
+      llvh::isa<BlockStatementNode>(body)) {
+    visitESTreeNode(*this, body, loop);
+    return;
+  }
+  ScopeRAII bodyScope{*this, scopeDeco};
+  visitESTreeNode(*this, body, loop);
+}
+
 void SemanticResolver::visit(ESTree::DoWhileStatementNode *node) {
   node->setLabelIndex(curFunctionInfo()->allocateLabel());
 #ifdef HERMES_ENABLE_DIRECT_BCGEN
@@ -647,8 +662,10 @@ void SemanticResolver::visit(ESTree::DoWhileStatementNode *node) {
   llvh::SaveAndRestore<StatementNode *> saveSwitch(
       functionContext()->currentLoopOrSwitch, node);
 
-  visitESTreeChildren(*this, node);
+  visitWhileLoopBody(node, node, node->_body);
+  visitESTreeNode(*this, node->_test, node);
 }
+
 void SemanticResolver::visit(ESTree::WhileStatementNode *node) {
   node->setLabelIndex(curFunctionInfo()->allocateLabel());
 #ifdef HERMES_ENABLE_DIRECT_BCGEN
@@ -660,7 +677,10 @@ void SemanticResolver::visit(ESTree::WhileStatementNode *node) {
   llvh::SaveAndRestore<StatementNode *> saveSwitch(
       functionContext()->currentLoopOrSwitch, node);
 
-  visitESTreeChildren(*this, node);
+  visitESTreeNode(*this, node->_test, node);
+  if (LLVM_UNLIKELY(recursionDepth_ == 0))
+    return;
+  visitWhileLoopBody(node, node, node->_body);
 }
 
 void SemanticResolver::visit(ESTree::LabeledStatementNode *node) {

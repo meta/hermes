@@ -3273,6 +3273,10 @@ class DirectFuncEmitter {
   /// Emit an IfStatementNode (with Annex-B-safe constant branch elimination).
   void genIfStatement(ESTree::IfStatementNode *ifStmt);
 
+  /// Emit the body of a while or do-while loop.
+  /// \param scope the scope of the body, or null if it needs none.
+  void genWhileLoopBody(sema::LexicalScope *scope, ESTree::Node *body);
+
   /// Emit a WhileStatementNode (including per-iteration block-scoped env).
   void genWhileStatement(ESTree::WhileStatementNode *loop);
 

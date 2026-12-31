@@ -1,0 +1,51 @@
+frame 1
+exec param + " " + n
+continue
+frame 1
+exec param + " " + n
+continue
+frame 1
+exec param + " " + n
+continue
+frame 1
+exec param + " " + n
+continue
+frame 1
+exec param + " " + n + " " + inner
+continue
+frame 1
+exec param + " " + n + " " + i
+continue
+frame 1
+exec param + " " + n
+continue
+frame 1
+exec param + " " + n
+continue
+frame 1
+exec param + " " + n
+continue
+frame 1
+exec param + " " + n
+continue
+frame 1
+exec param + " " + n + " " + i
+continue
+frame 1
+exec param + " " + n + " " + i
+continue
+frame 1
+exec param + " " + n + " " + i
+continue
+frame 1
+exec param + " " + n
+continue
+frame 1
+exec param + " " + n
+continue
+frame 1
+exec param + " " + n
+continue
+frame 1
+exec param + " " + n
+continue

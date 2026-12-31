@@ -238,6 +238,13 @@ class SemanticResolver
 
   void visit(ESTree::ForStatementNode *node);
 
+  /// Visit the body of a while or do-while loop, and create a scope for it if
+  /// it needs one.
+  /// \param scopeDeco the decoration of \p loop, which gets the scope.
+  void visitWhileLoopBody(
+      ESTree::LoopStatementNode *loop,
+      ESTree::ScopeDecorationBase *scopeDeco,
+      ESTree::Node *&body);
   void visit(ESTree::DoWhileStatementNode *node);
   void visit(ESTree::WhileStatementNode *node);
 

@@ -1,0 +1,24 @@
+frame 1
+exec param + " " + local + " " + i + " " + j
+continue
+frame 1
+exec param + " " + local + " " + i + " " + j
+continue
+frame 1
+exec param + " " + local + " " + i + " " + j
+continue
+frame 1
+exec param + " " + i
+continue
+frame 1
+exec param + " " + i
+continue
+frame 1
+exec param + " " + i
+continue
+frame 1
+exec param + " " + i
+continue
+frame 1
+exec param + " " + i
+continue

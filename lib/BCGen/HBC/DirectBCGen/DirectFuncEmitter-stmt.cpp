@@ -356,6 +356,24 @@ void DirectFuncEmitter::genIfStatement(ESTree::IfStatementNode *ifStmt) {
   bindLabel(endLabel);
 }
 
+void DirectFuncEmitter::genWhileLoopBody(
+    sema::LexicalScope *scope,
+    ESTree::Node *body) {
+  if (!scope) {
+    genStatement(body);
+    return;
+  }
+  // The scope has no declarations. It is only for the debugger.
+  sema::LexicalScope *prevScope = curLexScope_;
+  curLexScope_ = scope;
+  recordScopeTransitionDebugLoc();
+  emitScopeDeclarations(scope);
+  genStatement(body);
+  curLexScope_ = prevScope;
+  if (!hitWideModeLimit_)
+    recordScopeTransitionDebugLoc();
+}
+
 void DirectFuncEmitter::genWhileStatement(ESTree::WhileStatementNode *loop) {
   DirectLabel testLabel;
   DirectLabel bodyLabel;
@@ -398,7 +416,7 @@ void DirectFuncEmitter::genWhileStatement(ESTree::WhileStatementNode *loop) {
     ScopedActiveFixedReg activeBodyEnv(
         *this, (envDesc && !envBeforeTest) ? envRegs->envReg : kInvalidReg);
 
-    genStatement(loop->_body);
+    genWhileLoopBody(loop->getScope(), loop->_body);
 
     if (envDesc) {
       popActiveEnv();
@@ -441,7 +459,7 @@ void DirectFuncEmitter::genDoWhileStatement(
           envDesc->iterEnvDepth, envRegs->envReg, envDesc->iterScopeID);
     }
 
-    genStatement(loop->_body);
+    genWhileLoopBody(loop->getScope(), loop->_body);
 
     if (envDesc && !envCoversTest) {
       popActiveEnv();

@@ -401,6 +401,10 @@ class StaticBlockDecoration : public ScopeDecorationBase {
   sema::FunctionInfo *functionInfo{};
 };
 
+/// A while or do-while loop whose body isn't a block has a scope for the body
+/// with full debug info. Without it, the debugger can't describe the scope that
+/// IRGen creates for each iteration.
+class WhileStatementDecoration : public ScopeDecorationBase {};
 class ForStatementDecoration : public ScopeDecorationBase {};
 class ForInStatementDecoration : public ScopeDecorationBase {};
 class ForOfStatementDecoration : public ScopeDecorationBase {};
@@ -546,6 +550,14 @@ struct DecoratorTrait<StaticBlockNode> {
 template <>
 struct DecoratorTrait<BreakStatementNode> {
   using Type = BreakStatementDecoration;
+};
+template <>
+struct DecoratorTrait<WhileStatementNode> {
+  using Type = WhileStatementDecoration;
+};
+template <>
+struct DecoratorTrait<DoWhileStatementNode> {
+  using Type = WhileStatementDecoration;
 };
 template <>
 struct DecoratorTrait<ForStatementNode> {

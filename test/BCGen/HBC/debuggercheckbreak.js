@@ -175,4 +175,4 @@ function test1() {
 // CHECK-NEXT:    bc 154: line 20 col 9
 // CHECK-NEXT:    bc 160: line 20 col 8
 // CHECK-NEXT:    bc 167: line 21 col 1
-// CHECK-NEXT:  0x00a5  end of debug source table
+// CHECK-NEXT:  0x00a7  end of debug source table
