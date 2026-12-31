@@ -1,0 +1,82 @@
+diff --git a/include/llvh/ADT/SmallBitVector.h b/include/llvh/ADT/SmallBitVector.h
+--- a/include/llvh/ADT/SmallBitVector.h
++++ b/include/llvh/ADT/SmallBitVector.h
+@@ -489,10 +489,17 @@
+   bool operator==(const SmallBitVector &RHS) const {
+     if (size() != RHS.size())
+       return false;
+-    if (isSmall())
++    if (isSmall() && RHS.isSmall())
+       return getSmallBits() == RHS.getSmallBits();
+-    else
++    else if (!isSmall() && !RHS.isSmall())
+       return *getPointer() == *RHS.getPointer();
++    else {
++      for (unsigned i = 0, e = size(); i != e; ++i) {
++        if ((*this)[i] != RHS[i])
++          return false;
++      }
++      return true;
++    }
+   }
+ 
+   bool operator!=(const SmallBitVector &RHS) const {
+@@ -502,14 +509,16 @@
+   // Intersection, union, disjoint union.
+   SmallBitVector &operator&=(const SmallBitVector &RHS) {
+     resize(std::max(size(), RHS.size()));
+-    if (isSmall())
++    if (isSmall() && RHS.isSmall())
+       setSmallBits(getSmallBits() & RHS.getSmallBits());
+-    else if (!RHS.isSmall())
++    else if (!isSmall() && !RHS.isSmall())
+       getPointer()->operator&=(*RHS.getPointer());
+     else {
+-      SmallBitVector Copy = RHS;
+-      Copy.resize(size());
+-      getPointer()->operator&=(*Copy.getPointer());
++      unsigned i, e;
++      for (i = 0, e = std::min(size(), RHS.size()); i != e; ++i)
++        (*this)[i] = test(i) && RHS.test(i);
++      for (e = size(); i != e; ++i)
++        reset(i);
+     }
+     return *this;
+   }
+@@ -549,28 +558,26 @@
+ 
+   SmallBitVector &operator|=(const SmallBitVector &RHS) {
+     resize(std::max(size(), RHS.size()));
+-    if (isSmall())
++    if (isSmall() && RHS.isSmall())
+       setSmallBits(getSmallBits() | RHS.getSmallBits());
+-    else if (!RHS.isSmall())
++    else if (!isSmall() && !RHS.isSmall())
+       getPointer()->operator|=(*RHS.getPointer());
+     else {
+-      SmallBitVector Copy = RHS;
+-      Copy.resize(size());
+-      getPointer()->operator|=(*Copy.getPointer());
++      for (unsigned i = 0, e = RHS.size(); i != e; ++i)
++        (*this)[i] = test(i) || RHS.test(i);
+     }
+     return *this;
+   }
+ 
+   SmallBitVector &operator^=(const SmallBitVector &RHS) {
+     resize(std::max(size(), RHS.size()));
+-    if (isSmall())
++    if (isSmall() && RHS.isSmall())
+       setSmallBits(getSmallBits() ^ RHS.getSmallBits());
+-    else if (!RHS.isSmall())
++    else if (!isSmall() && !RHS.isSmall())
+       getPointer()->operator^=(*RHS.getPointer());
+     else {
+-      SmallBitVector Copy = RHS;
+-      Copy.resize(size());
+-      getPointer()->operator^=(*Copy.getPointer());
++      for (unsigned i = 0, e = RHS.size(); i != e; ++i)
++        (*this)[i] = test(i) != RHS.test(i);
+     }
+     return *this;
+   }

@@ -9,6 +9,7 @@
 
 #include "gtest/gtest.h"
 
+#include <algorithm>
 #include <vector>
 
 namespace {
@@ -85,6 +86,85 @@ TEST(SmallBitVectorTest, SearchTest) {
       everyThird[i] = i % 3 == 0;
     }
     checkSearch(everyThird);
+  }
+}
+
+/// Check a binary operator with operands of all kinds: of the same size or not,
+/// and stored inline or on the heap. \p vecOp applies it to the vector on the
+/// left, and \p bitOp to two bits.
+template <typename VecOp, typename BitOp>
+void checkOperator(VecOp vecOp, BitOp bitOp) {
+  // 26 and 57 are the largest sizes that are stored inline, on platforms with
+  // 32 and with 64 bits.
+  const unsigned sizes[] = {0, 1, 10, 26, 27, 57, 58, 70};
+  for (unsigned sizeA : sizes) {
+    for (unsigned sizeB : sizes) {
+      std::vector<bool> a(sizeA), b(sizeB);
+      for (unsigned i = 0; i < sizeA; ++i)
+        a[i] = i % 3 != 0;
+      for (unsigned i = 0; i < sizeB; ++i)
+        b[i] = i % 2 == 0;
+      // The result has the larger size, and missing bits are not set.
+      std::vector<bool> expected(std::max(sizeA, sizeB));
+      for (unsigned i = 0; i < expected.size(); ++i)
+        expected[i] = bitOp(i < sizeA && a[i], i < sizeB && b[i]);
+
+      for (bool shrunkA : {false, true}) {
+        for (bool shrunkB : {false, true}) {
+          SCOPED_TRACE(
+              ::testing::Message() << sizeA << (shrunkA ? " shrunk, " : ", ")
+                                   << sizeB << (shrunkB ? " shrunk" : ""));
+          llvh::SmallBitVector result = makeVector(a, shrunkA);
+          vecOp(result, makeVector(b, shrunkB));
+          ASSERT_EQ(expected.size(), result.size());
+          for (unsigned i = 0; i < expected.size(); ++i)
+            EXPECT_EQ(expected[i], result.test(i)) << "bit " << i;
+        }
+      }
+    }
+  }
+}
+
+TEST(SmallBitVectorTest, AndTest) {
+  checkOperator(
+      [](llvh::SmallBitVector &a, const llvh::SmallBitVector &b) { a &= b; },
+      [](bool a, bool b) { return a && b; });
+}
+
+TEST(SmallBitVectorTest, OrTest) {
+  checkOperator(
+      [](llvh::SmallBitVector &a, const llvh::SmallBitVector &b) { a |= b; },
+      [](bool a, bool b) { return a || b; });
+}
+
+TEST(SmallBitVectorTest, XorTest) {
+  checkOperator(
+      [](llvh::SmallBitVector &a, const llvh::SmallBitVector &b) { a ^= b; },
+      [](bool a, bool b) { return a != b; });
+}
+
+TEST(SmallBitVectorTest, EqualityTest) {
+  for (unsigned size = 0; size <= 70; ++size) {
+    std::vector<bool> bits(size);
+    for (unsigned i = 0; i < size; ++i)
+      bits[i] = i % 3 != 0;
+    std::vector<bool> longer = bits;
+    longer.push_back(false);
+    std::vector<bool> other = bits;
+    if (size != 0)
+      other.back() = !other.back();
+
+    for (bool shrunkA : {false, true}) {
+      for (bool shrunkB : {false, true}) {
+        SCOPED_TRACE(
+            ::testing::Message() << size << (shrunkA ? " shrunk, " : ", ")
+                                 << (shrunkB ? "other shrunk" : ""));
+        const llvh::SmallBitVector vec = makeVector(bits, shrunkA);
+        EXPECT_TRUE(vec == makeVector(bits, shrunkB));
+        EXPECT_FALSE(vec == makeVector(longer, shrunkB));
+        EXPECT_EQ(size == 0, vec == makeVector(other, shrunkB));
+      }
+    }
   }
 }
 

@@ -103,3 +103,9 @@ Patch: `patches/mask-trailing-ones-msvc-arm64.patch`.
 indices for vectors that are stored inline. The fixed versions are from
 LLVM 17.
 Patch: `patches/small-bit-vector-search.patch`.
+
+`==`, `&=`, `|=` and `^=` crashed or gave a wrong result if one vector was
+stored inline and the other one was on the heap, although it was small enough
+to be stored inline. That is possible, since a vector stays on the heap when it
+shrinks. The fixed versions are also from LLVM 17.
+Patch: `patches/small-bit-vector-operators.patch`.
