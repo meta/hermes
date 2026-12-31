@@ -237,6 +237,11 @@ class FunctionContext {
   /// Information about the current enclosing typed class.
   TypedClassContext typedClassContext{};
 
+  /// The scope for the internal variables of the typed classes that are created
+  /// at the moment, or null if it is the current scope. Code that uses a class
+  /// must be able to reach it.
+  CreateScopeInst *typedClassScope{};
+
   /// Information about the current enclosing legacy class. We make this a
   /// shared_ptr so that we don't copy it by value when we need to enqueue
   /// contained methods for compilation. It is initialized to nullptr here, and
@@ -291,6 +296,11 @@ class FunctionContext {
   }
   void setCurScope(CreateScopeInst *scope) {
     currentScope_ = scope;
+  }
+
+  /// \return the scope for the internal variables of a typed class.
+  CreateScopeInst *getTypedClassScope() const {
+    return typedClassScope ? typedClassScope : currentScope_;
   }
 
   /// Generate a unique string that represents a temporary value. The string
@@ -925,6 +935,12 @@ class ESTreeIRGen {
       Value *withBase,
       llvh::function_ref<Value *()> emitDirect);
   void genReturnStatement(ESTree::ReturnStatementNode *RetStmt);
+  /// Generate the right side of a for-in or for-of loop. It has another
+  /// environment than the iterations, but they can use the typed classes that
+  /// it creates. So put the internal variables of these classes in \p
+  /// outerScope, the scope around the loop.
+  Value *genLoopHeadExpression(ESTree::Node *expr, CreateScopeInst *outerScope);
+
   void genForInStatement(ESTree::ForInStatementNode *ForInStmt);
   void genForOfStatement(ESTree::ForOfStatementNode *forOfStmt);
   void genForOfFastArrayStatement(

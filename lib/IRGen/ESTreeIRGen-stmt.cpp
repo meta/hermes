@@ -9,6 +9,8 @@
 
 #include "hermes/AST/RecursiveVisitor.h"
 
+#include "llvh/Support/SaveAndRestore.h"
+
 namespace hermes {
 namespace irgen {
 
@@ -693,7 +695,12 @@ void ESTreeIRGen::genScopedForLoop(ESTree::ForStatementNode *loop) {
   assert(
       loop->_init && llvh::isa<ESTree::VariableDeclarationNode>(loop->_init) &&
       "A scoped for-loop must have an init declaration");
-  genStatement(loop->_init);
+  {
+    // See genLoopHeadExpression().
+    llvh::SaveAndRestore<CreateScopeInst *> saveClassScope{
+        curFunction()->typedClassScope, outerScope};
+    genStatement(loop->_init);
+  }
 
   Builder.setLocation(loop->_init->getDebugLoc());
 
@@ -787,6 +794,14 @@ void ESTreeIRGen::genScopedForLoop(ESTree::ForStatementNode *loop) {
   Builder.setInsertionBlock(exitBlock);
 }
 
+Value *ESTreeIRGen::genLoopHeadExpression(
+    ESTree::Node *expr,
+    CreateScopeInst *outerScope) {
+  llvh::SaveAndRestore<CreateScopeInst *> saveClassScope{
+      curFunction()->typedClassScope, outerScope};
+  return genExpression(expr);
+}
+
 void ESTreeIRGen::genForInStatement(ESTree::ForInStatementNode *ForInStmt) {
   auto *outerScope = curFunction()->curScope();
 
@@ -839,7 +854,7 @@ void ESTreeIRGen::genForInStatement(ESTree::ForInStatementNode *ForInStmt) {
   // Generate the right hand side of the for-in loop. The result of this
   // expression is the object we iterate on. We use this object as the 'base'
   // of the enumerator.
-  Value *object = genExpression(ForInStmt->_right);
+  Value *object = genLoopHeadExpression(ForInStmt->_right, outerScope);
   Builder.createStoreStackInst(object, baseStorage);
 
   // The storage for the property name that the enumerator loads:
@@ -987,7 +1002,7 @@ void ESTreeIRGen::genForOfStatement(ESTree::ForOfStatementNode *forOfStmt) {
   // Initialize the goto labels.
   curFunction()->initLabel(forOfStmt, exitBlock, getNextBlock);
 
-  auto *exprValue = genExpression(forOfStmt->_right);
+  auto *exprValue = genLoopHeadExpression(forOfStmt->_right, outerScope);
   const IteratorRecord iteratorRecord = emitGetIterator(exprValue);
 
   Builder.createBranchInst(getNextBlock);
@@ -1092,7 +1107,7 @@ void ESTreeIRGen::genAsyncForOfStatement(
   // Initialize the goto labels.
   curFunction()->initLabel(forOfStmt, exitBlock, getNextBlock);
 
-  auto *exprValue = genExpression(forOfStmt->_right);
+  auto *exprValue = genLoopHeadExpression(forOfStmt->_right, outerScope);
   const IteratorRecordSlow iteratorRecord = emitGetAsyncIteratorSlow(exprValue);
 
   Builder.createBranchInst(getNextBlock);
@@ -1204,7 +1219,7 @@ void ESTreeIRGen::genForOfFastArrayStatement(
   curFunction()->initLabel(forOfStmt, exitBlock, incrementBlock);
 
   // RHS expression.
-  auto *exprValue = genExpression(forOfStmt->_right);
+  auto *exprValue = genLoopHeadExpression(forOfStmt->_right, outerScope);
   // Index for iteration.
   auto *idx = Builder.createAllocStackInst(
       genAnonymousLabelName("forOfIndex"), Type::createNumber());

@@ -283,7 +283,7 @@ Value *ESTreeIRGen::genTypedClassLike(
           createTypedClassVar(".super", superConstructor->getType());
     }
   }
-  CreateScopeInst *scope = curFunction()->curScope();
+  CreateScopeInst *scope = curFunction()->getTypedClassScope();
   Builder.createStoreFrameInst(scope, homeObject, homeObjectVar);
   if (superConstructor)
     Builder.createStoreFrameInst(scope, superConstructor, superConstructorVar);
@@ -531,7 +531,7 @@ void ESTreeIRGen::emitSuperClassCheck(
 
 Variable *ESTreeIRGen::createTypedClassVar(llvh::StringRef suffix, Type type) {
   return Builder.createVariable(
-      curFunction()->curScope()->getVariableScope(),
+      curFunction()->getTypedClassScope()->getVariableScope(),
       Builder.createIdentifier(
           llvh::Twine("?") + curFunction()->typedClassContext.name.str() +
           suffix),
