@@ -892,6 +892,9 @@ ESTree::Node *JSParserImpl::reparseArgumentsAsMatchArgumentFlow(
 }
 
 Optional<ESTree::Node *> JSParserImpl::tryParseMatchStatementFlow(Param param) {
+  if (hasAttemptFailed(tok_->getStartLoc()))
+    return nullptr;
+
   SMLoc startLoc;
   SMLoc argsStartLoc;
   SMLoc argsEndLoc;
@@ -905,6 +908,7 @@ Optional<ESTree::Node *> JSParserImpl::tryParseMatchStatementFlow(Param param) {
     // `parseArguments` are not reported twice if we roll back and re-parse as
     // an expression.
     JSLexer::SavePoint savePoint{&lexer_};
+    uint64_t savedRecHits = recursionLimitHitCount_;
     CollectMessagesRAII collect{&sm_, /* discardMessages */ true};
 
     // Checked already by `checkMaybeFlowMatch`
@@ -922,6 +926,7 @@ Optional<ESTree::Node *> JSParserImpl::tryParseMatchStatementFlow(Param param) {
     if (lexer_.isNewLineBeforeCurrentToken() || !check(TokenKind::l_brace)) {
       // This is not a match statement.
       savePoint.restore();
+      recordFailedAttempt(startLoc, savedRecHits);
       return nullptr;
     }
     collect.setDiscardMessages(false);
@@ -3494,7 +3499,8 @@ Optional<ESTree::Node *> JSParserImpl::parsePrimaryTypeAnnotationFlow() {
         advance(JSLexer::GrammarContext::Type);
 
         ESTree::Node *bound = nullptr;
-        if (check(TokenKind::rw_extends)) {
+        if (check(TokenKind::rw_extends) &&
+            !(allowConditionalType_ && hasAttemptFailed(tok_->getStartLoc()))) {
           // When we see an extends keyword,
           // we enter the parsing logic that might need backtracking.
           //
@@ -3505,8 +3511,9 @@ Optional<ESTree::Node *> JSParserImpl::parsePrimaryTypeAnnotationFlow() {
           // We don't know, so we assume it's part of the infer type for now,
           // and later backtrack if the assumption is wrong.
           JSLexer::SavePoint savePoint{&lexer_};
+          uint64_t savedRecHits = recursionLimitHitCount_;
           CollectMessagesRAII collect{&sm_, /* discardMessages */ true};
-          advance(JSLexer::GrammarContext::Type);
+          SMLoc extendsLoc = advance(JSLexer::GrammarContext::Type).Start;
           auto parsedBound = parseUnionTypeAnnotationFlow();
           if (!parsedBound && !allowConditionalType_) {
             collect.setDiscardMessages(false);
@@ -3523,6 +3530,7 @@ Optional<ESTree::Node *> JSParserImpl::parsePrimaryTypeAnnotationFlow() {
             // Of course, if we fail to parse the type after extends, we also
             // need to backtrack.
             savePoint.restore();
+            recordFailedAttempt(extendsLoc, savedRecHits);
           } else {
             collect.setDiscardMessages(false);
             bound = *parsedBound;

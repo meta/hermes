@@ -494,8 +494,8 @@ Optional<ESTree::Node *> JSParserImpl::parseTSFunctionType(
 
 Optional<bool> JSParserImpl::checkTSFunctionType() {
   assert(check(TokenKind::l_paren));
-  const char *parenLoc = tok_->getStartLoc().getPointer();
-  auto it = tsFunctionTypeWithPattern_.find(parenLoc);
+  AttemptKey key = makeAttemptKey(tok_->getStartLoc());
+  auto it = tsFunctionTypeWithPattern_.find(key);
   if (it != tsFunctionTypeWithPattern_.end())
     return it->second;
 
@@ -550,7 +550,7 @@ Optional<bool> JSParserImpl::checkTSFunctionType() {
   }
   savePoint.restore();
   if (hasPattern)
-    tsFunctionTypeWithPattern_.try_emplace(parenLoc, result);
+    tsFunctionTypeWithPattern_.try_emplace(key, result);
   return result;
 }
 
@@ -1934,9 +1934,8 @@ bool JSParserImpl::canFollowTSTypeArgumentsInExpression() {
 
 ESTree::Node *JSParserImpl::tryParseTSTypeArgumentsInExpression() {
   assert(checkTSTypeArgumentsStart());
-  const char *start = tok_->getStartLoc().getPointer();
-  auto it = notTSTypeArguments_.find(start);
-  if (it != notTSTypeArguments_.end() && recursionDepth_ >= it->second)
+  SMLoc start = tok_->getStartLoc();
+  if (hasAttemptFailed(start))
     return nullptr;
 
   JSLexer::SavePoint savePoint{&lexer_};
@@ -1955,12 +1954,7 @@ ESTree::Node *JSParserImpl::tryParseTSTypeArgumentsInExpression() {
   }
 
   savePoint.restore();
-  // If it hit the limit for the nesting, it could succeed at a lower depth. But
-  // trying that for every depth would take too long.
-  notTSTypeArguments_[start] = recursionLimitHitCount_ == savedRecHits
-      ? 0
-      : recursionDepth_ - recursionDepth_ / 4;
-  recursionLimitHitCount_ = savedRecHits;
+  recordFailedAttempt(start, savedRecHits);
   return nullptr;
 }
 

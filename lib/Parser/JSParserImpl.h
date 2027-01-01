@@ -1222,9 +1222,10 @@ class JSParserImpl {
   /// the probe; most speculative/retry passes stop immediately when it changes,
   /// while the Flow+JSX `<` probe still tries `parseTypeParamsFlow()` after a
   /// discarded JSX limit hit and restores this count if type parameters commit.
-  /// Probes for type arguments, for TypeScript return types and for typed arrow
-  /// functions restore it when they roll back, so in TypeScript a change means
-  /// that the limit was reported.
+  /// Probes for type arguments, for TypeScript return types, for typed arrow
+  /// functions and for Flow's `infer A extends` and `match` restore it when
+  /// they roll back, so in TypeScript a change means that the limit was
+  /// reported.
   uint64_t recursionLimitHitCount_{0};
 
   /// Depth of active speculative parses (`parseConditionalExpression`,
@@ -1256,6 +1257,43 @@ class JSParserImpl {
   /// probes stay memoized even inside an active candidate-colon exclusion.
   using SpeculativeProbeKey =
       std::pair<std::pair<const char *, const char *>, unsigned>;
+
+  /// Key for the result of an attempt to parse something: the location, and the
+  /// flags that decide how it is parsed. The parser can read the same location
+  /// in different contexts, for example as the body of an async function first
+  /// and then as the one of a normal function.
+  using AttemptKey = std::pair<const char *, unsigned>;
+  /// \return the key of \p loc for the current context.
+  AttemptKey makeAttemptKey(SMLoc loc) const {
+    unsigned flags = (paramAwait_ ? 1 : 0) | (paramYield_ ? 2 : 0) |
+        (isStrictMode() ? 4 : 0);
+#if HERMES_PARSE_FLOW
+    flags |= allowAnonFunctionType_ ? 8 : 0;
+#endif
+#if HERMES_PARSE_TS
+    flags |= inExtendsTypeTS_ ? 16 : 0;
+#endif
+    return {loc.getPointer(), flags};
+  }
+
+  /// Locations where an attempt to parse something else failed, with the lowest
+  /// recursion depth at which it isn't tried again. These constructs can
+  /// contain each other, so trying them again at every level would take
+  /// exponential time. The locations are those of:
+  /// - TypeScript: a '<' that doesn't start type arguments, and a ':' that
+  ///   doesn't start a return type.
+  /// - Flow: an `extends` after `infer A` that belongs to a conditional type,
+  ///   and a `match` that doesn't start a statement.
+  llvh::DenseMap<AttemptKey, unsigned> failedAttempts_{};
+  /// \return whether an attempt at \p loc has failed before in this context.
+  bool hasAttemptFailed(SMLoc loc) const {
+    auto it = failedAttempts_.find(makeAttemptKey(loc));
+    return it != failedAttempts_.end() && recursionDepth_ >= it->second;
+  }
+  /// Record that an attempt at \p loc failed in this context.
+  /// \param savedRecHits the value of recursionLimitHitCount_ before it. This
+  ///   restores it.
+  void recordFailedAttempt(SMLoc loc, uint64_t savedRecHits);
 
   /// Keys for speculative probes whose outcome is already known during the
   /// active speculative parse (without hitting recursion limits).
@@ -1630,7 +1668,7 @@ class JSParserImpl {
 #if HERMES_PARSE_FLOW || HERMES_PARSE_TS
   /// Pack a speculative probe key from its kind (bits 0..3), lexer buffer
   /// pointer, effective active excluded colon pointer, and all parser context
-  /// flags that can affect the probe's result (bits 4..16, zero overlap).
+  /// flags that can affect the probe's result (bits 4..17, zero overlap).
   SpeculativeProbeKey makeSpeculativeProbeKey(
       SpeculativeProbeKind kind,
       const char *locPtr,
@@ -1650,6 +1688,9 @@ class JSParserImpl {
         (inFlowCastParen_ ? (1u << 13) : 0u) |
         ((colonExcludeDepth_ & 3u) << 14) |
         (noTypedArrowAtColon_ ? (1u << 16) : 0u);
+#if HERMES_PARSE_TS
+    flags |= inExtendsTypeTS_ ? (1u << 17) : 0u;
+#endif
     return {{locPtr, effExclude}, flags};
   }
 #endif
@@ -2466,10 +2507,11 @@ class JSParserImpl {
   ///   If not, it starts a type in parentheses. None if the first parameter is
   ///   nested too deeply, which has been reported then.
   Optional<bool> checkTSFunctionType();
-  /// Results of checkTSFunctionType(), by the location of the '(', if a pattern
-  /// follows it. An initializer in the pattern can contain function types too,
-  /// so checking them again each time takes exponential time.
-  llvh::DenseMap<const char *, bool> tsFunctionTypeWithPattern_{};
+  /// Results of checkTSFunctionType(), by the location of the '(' and the
+  /// context, if a pattern follows it. An initializer in the pattern can
+  /// contain function types too, so checking them again each time takes
+  /// exponential time.
+  llvh::DenseMap<AttemptKey, bool> tsFunctionTypeWithPattern_{};
   /// Parse the parameters of a function type or of the signature of a method,
   /// from the '(' to the ')'. The first one can be `this`, and the last one can
   /// be a rest parameter.
@@ -2549,11 +2591,6 @@ class JSParserImpl {
   /// '<' is a comparison, don't consume it.
   /// \return the type arguments or null.
   ESTree::Node *tryParseTSTypeArgumentsInExpression();
-  /// Locations of a '<' for which tryParseTSTypeArgumentsInExpression() has
-  /// returned null, with the lowest recursion depth at which it isn't tried
-  /// again. Types can contain expressions, so doing that again each time takes
-  /// exponential time.
-  llvh::DenseMap<const char *, unsigned> notTSTypeArguments_{};
   /// \return whether type arguments can start at the current token. It is `<<`
   ///   in `f<<T>() => T>(x)`.
   bool checkTSTypeArgumentsStart() const {

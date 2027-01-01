@@ -5376,6 +5376,15 @@ bool JSParserImpl::reportEscapedTypeName() {
   return isBuiltin;
 }
 
+void JSParserImpl::recordFailedAttempt(SMLoc loc, uint64_t savedRecHits) {
+  // If it hit the limit for the nesting, it could succeed at a lower depth. But
+  // trying that for every depth would take too long.
+  failedAttempts_[makeAttemptKey(loc)] = recursionLimitHitCount_ == savedRecHits
+      ? 0
+      : recursionDepth_ - recursionDepth_ / 4;
+  recursionLimitHitCount_ = savedRecHits;
+}
+
 void JSParserImpl::checkNumberInType() {
   if (!check(TokenKind::numeric_literal) || isStrictMode() ||
       !lexer_.isNewLineBeforeCurrentToken())
@@ -8711,8 +8720,9 @@ Optional<ESTree::Node *> JSParserImpl::parseAssignmentExpression(
               allowTypedArrowFunction, /* isAsync */ false) &&
           ((*state.optLeftExpr)->getParens() != 0 ||
            isa<ESTree::CoverEmptyArgsNode>(*state.optLeftExpr)) &&
-          check(TokenKind::colon)) {
+          check(TokenKind::colon) && !hasAttemptFailed(tok_->getStartLoc())) {
         JSLexer::SavePoint savePoint{&lexer_};
+        SMLoc colon = tok_->getStartLoc();
         // Defer our decision on whether to show or suppress messages for this
         // next section.
         // If we are unsuccessful during the parse, it can mean that we need to
@@ -8730,11 +8740,10 @@ Optional<ESTree::Node *> JSParserImpl::parseAssignmentExpression(
         uint64_t savedRecHits = recursionLimitHitCount_;
         SMLoc annotStart = advance(JSLexer::GrammarContext::Type).Start;
         auto optType = parseReturnTypeAnnotationTS(annotStart);
-        if (optType)
-          returnType = *optType;
         if (optType) {
           if (check(TokenKind::equalgreater)) {
             // Done parsing the return type.
+            returnType = *optType;
             if (!lexer_.isNewLineBeforeCurrentToken() && typedArrowSavePoint) {
               auto optArrow = parseRejectableTypedArrow(
                   annotStart.getPointer(), /* isAsync */ false, [&]() {
@@ -8773,10 +8782,11 @@ Optional<ESTree::Node *> JSParserImpl::parseAssignmentExpression(
             collect.setDiscardMessages(false);
           } else {
             savePoint.restore();
+            recordFailedAttempt(colon, savedRecHits);
           }
         } else {
           savePoint.restore();
-          recursionLimitHitCount_ = savedRecHits;
+          recordFailedAttempt(colon, savedRecHits);
         }
       }
     }
