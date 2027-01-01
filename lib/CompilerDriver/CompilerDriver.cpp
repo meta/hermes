@@ -2522,8 +2522,28 @@ bool shouldUseDirectBCGen() {
 #endif
 }
 
-bool isTypedMode() {
-  return cl::Typed;
+llvh::StringRef getOptionUnsupportedByREPL() {
+  const cl::opt<bool> *options[] = {
+      &cl::StrictMode,
+      &cl::BytecodeMode,
+      &cl::CommonJS,
+#if HERMES_PARSE_JSX
+      &cl::JSX,
+#endif
+#if HERMES_PARSE_FLOW
+      &cl::Typed,
+      &cl::ParseFlow,
+#endif
+#if HERMES_PARSE_TS
+      &cl::ParseTS,
+      &cl::TransformTS,
+#endif
+  };
+  for (const cl::opt<bool> *option : options) {
+    if (*option)
+      return option->ArgStr;
+  }
+  return {};
 }
 
 CompileResult compileFromCommandLineOptions() {

@@ -92,8 +92,10 @@ OutputFormatKind outputFormatFromCommandLineOptions();
 /// baseline compiler.
 bool shouldUseDirectBCGen();
 
-/// Return whether the current command-line flags enable typed mode.
-bool isTypedMode();
+/// The REPL compiles each input with `eval`, as loose, untyped JavaScript.
+/// \return the name, without the dash, of an option that is set and that the
+///   REPL can't follow, for example `parse-ts`. Otherwise it is empty.
+llvh::StringRef getOptionUnsupportedByREPL();
 
 /// Drive the Hermes compiler according to the command line options.
 /// \return an exit status.

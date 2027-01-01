@@ -299,10 +299,16 @@ int main(int argc, char **argv) {
   }
 
   if (cl::InputFilenames.size() == 0) {
-    if (driver::isTypedMode()) {
-      // The REPL compiles each input as untyped code.
-      llvh::errs()
-          << "error: -typed needs a file, or - for the standard input\n";
+    llvh::StringRef option = driver::getOptionUnsupportedByREPL();
+    if (!option.empty()) {
+      llvh::errs() << "error: -" << option
+                   << " needs a file, or - for the standard input\n";
+      return 1;
+    }
+    if (driver::outputFormatFromCommandLineOptions() !=
+        OutputFormatKind::Execute) {
+      llvh::errs() << "error: options for the output need a file, or - for the "
+                      "standard input\n";
       return 1;
     }
     return repl(getReplRuntimeConfig());
