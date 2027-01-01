@@ -7140,7 +7140,7 @@ Optional<ESTree::Node *> JSParserImpl::parseClassElement(
       return None;
 
     return setLocation(
-        startLoc,
+        startRange,
         getPrevTokenEndLoc(),
         new (context_) ESTree::StaticBlockNode(std::move(body)));
   } else if (isStatic && staticIsPropertyName()) {
@@ -7303,7 +7303,7 @@ Optional<ESTree::Node *> JSParserImpl::parseClassElement(
         error(prop->getSourceRange(), "Private names cannot be '#constructor'");
       }
       return setLocation(
-          prop,
+          startRange,
           getPrevTokenEndLoc(),
           new (context_) ESTree::ClassPrivatePropertyNode(
               prop,
@@ -7535,8 +7535,8 @@ Optional<ESTree::Node *> JSParserImpl::parseClassElement(
   }
 
   if (isPrivate) {
-    prop = setLocation(
-        startLoc, prop, new (context_) ESTree::PrivateNameNode(prop));
+    prop =
+        setLocation(prop, prop, new (context_) ESTree::PrivateNameNode(prop));
   }
 
   if (variance) {

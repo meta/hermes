@@ -11,7 +11,7 @@ class A {
   accessor x = 1;
 // CHECK: {{.*}}:[[@LINE-1]]:3: error: accessor properties are not supported
   accessor #y;
-// CHECK: {{.*}}:[[@LINE-1]]:12: error: accessor properties are not supported
+// CHECK: {{.*}}:[[@LINE-1]]:3: error: accessor properties are not supported
   z = 1;
 }
 // CHECK: Emitted 2 errors. exiting.

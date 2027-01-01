@@ -1047,6 +1047,7 @@ NormalFunction *ESTreeIRGen::genStaticElementsInitFunction(
     // class.
     size_t staticBlockIdx = 0;
     for (ESTree::Node &it : classBody->_body) {
+      IRBuilder::ScopedLocationChange slc(Builder, it.getDebugLoc());
       if (auto *prop = llvh::dyn_cast<ESTree::ClassPropertyNode>(&it)) {
         if (!prop->_static)
           continue;
@@ -1260,6 +1261,7 @@ NormalFunction *ESTreeIRGen::genLegacyInstanceElementsInit(
     // access these private methods, e.g. the expression of a private field
     // initializer.
     if (auto *method = LC->firstInstancePrivateMethod) {
+      IRBuilder::ScopedLocationChange slc(Builder, method->getDebugLoc());
       auto *privateName = llvh::cast<ESTree::PrivateNameNode>(method->_key);
       auto *instanceBrand = genPrivateNameValue(
           llvh::cast<ESTree::IdentifierNode>(privateName->_id));
@@ -1273,6 +1275,7 @@ NormalFunction *ESTreeIRGen::genLegacyInstanceElementsInit(
     // Emit a store to the constructor object for each instance property on the
     // class.
     for (ESTree::Node &it : classBody->_body) {
+      IRBuilder::ScopedLocationChange slc(Builder, it.getDebugLoc());
       if (auto *prop = llvh::dyn_cast<ESTree::ClassPropertyNode>(&it)) {
         if (prop->_static)
           continue;

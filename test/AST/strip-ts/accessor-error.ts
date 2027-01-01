@@ -11,7 +11,7 @@ abstract class A {
   accessor x = 1;
 // CHECK: {{.*}}:[[@LINE-1]]:3: error: accessor properties are not supported with --transform-ts
   static accessor #y;
-// CHECK: {{.*}}:[[@LINE-1]]:19: error: accessor properties are not supported with --transform-ts
+// CHECK: {{.*}}:[[@LINE-1]]:3: error: accessor properties are not supported with --transform-ts
   // These are only types. The type checker of TypeScript rejects the second one.
   abstract accessor z: number;
   declare accessor w: number;

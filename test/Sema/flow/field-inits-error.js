@@ -21,7 +21,7 @@ class A {
 // CHECK-NEXT:{{.*}}field-inits-error.js:12:3: error: ft: incompatible initialization type
 // CHECK-NEXT:  #y: number = 's';
 // CHECK-NEXT:  ^~~~~~~~~~~~~~~~~
-// CHECK-NEXT:{{.*}}field-inits-error.js:13:10: error: ft: incompatible initialization type
+// CHECK-NEXT:{{.*}}field-inits-error.js:13:3: error: ft: incompatible initialization type
 // CHECK-NEXT:  static #z: number = 's';
-// CHECK-NEXT:         ^~~~~~~~~~~~~~~~~
+// CHECK-NEXT:  ^~~~~~~~~~~~~~~~~~~~~~~~
 // CHECK-NEXT:Emitted 3 errors. exiting.
