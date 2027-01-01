@@ -1416,12 +1416,14 @@ Optional<ESTree::Node *> JSParserImpl::parseMatchSubpatternFlow() {
 Optional<ESTree::IdentifierNode *>
 JSParserImpl::parseMatchBindingIdentifierFlow() {
   UniqueString *id = tok_->getResWordOrIdentifier();
-  TokenKind kind = tok_->getKind();
-  if (!validateBindingIdentifier(Param{}, tok_->getSourceRange(), id, kind))
+  SMRange range = tok_->getSourceRange();
+  if (!validateBindingIdentifier(Param{}, range, id, tok_->getKind())) {
+    error(range, "'identifier' expected in match pattern");
     return None;
+  }
   advance();
   return setLocation(
-      tok_, tok_, new (context_) ESTree::IdentifierNode(id, nullptr, false));
+      range, range, new (context_) ESTree::IdentifierNode(id, nullptr, false));
 }
 
 Optional<ESTree::MatchBindingPatternNode *>
