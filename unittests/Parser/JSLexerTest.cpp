@@ -432,13 +432,13 @@ TEST(JSLexerTest, OctalLiteralTest) {
     ASSERT_EQ(tok->getNumericLiteral(), 8.11);
     ASSERT_EQ(diag.getWarnCountClear(), 1);
 
-    tok = lex.advance();
-    ASSERT_EQ(tok->getKind(), TokenKind::numeric_literal);
-    ASSERT_EQ(diag.getErrCountClear(), 1);
-
-    tok = lex.advance();
-    ASSERT_EQ(tok->getKind(), TokenKind::numeric_literal);
-    ASSERT_EQ(diag.getErrCountClear(), 1);
+    // An octal number ends before the period.
+    for (double expected : {7.0, 0.11, 7.0, 0.9}) {
+      tok = lex.advance();
+      ASSERT_EQ(tok->getKind(), TokenKind::numeric_literal);
+      ASSERT_EQ(tok->getNumericLiteral(), expected);
+      ASSERT_EQ(diag.getErrCountClear(), 0);
+    }
 
     tok = lex.advance();
     ASSERT_EQ(tok->getKind(), TokenKind::numeric_literal);
@@ -456,13 +456,12 @@ TEST(JSLexerTest, OctalLiteralTest) {
     ASSERT_EQ(tok->getKind(), TokenKind::numeric_literal);
     ASSERT_EQ(diag.getErrCountClear(), 1);
 
-    tok = lex.advance();
-    ASSERT_EQ(tok->getKind(), TokenKind::numeric_literal);
-    ASSERT_EQ(diag.getErrCountClear(), 1);
-
-    tok = lex.advance();
-    ASSERT_EQ(tok->getKind(), TokenKind::numeric_literal);
-    ASSERT_EQ(diag.getErrCountClear(), 1);
+    // There is no error for the fraction, which is a number of its own.
+    for (int errors : {1, 0, 1, 0}) {
+      tok = lex.advance();
+      ASSERT_EQ(tok->getKind(), TokenKind::numeric_literal);
+      ASSERT_EQ(diag.getErrCountClear(), errors);
+    }
 
     tok = lex.advance();
     ASSERT_EQ(tok->getKind(), TokenKind::numeric_literal);

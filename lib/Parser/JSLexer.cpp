@@ -15,6 +15,8 @@
 #include "llvh/ADT/ScopeExit.h"
 #include "llvh/ADT/StringSwitch.h"
 
+#include <algorithm>
+
 namespace hermes {
 namespace parser {
 
@@ -1712,16 +1714,24 @@ void JSLexer::scanNumber(GrammarContext grammarContext) {
     ++curCharPtr_;
   }
 
-  if (radix == 10 || legacyOctal) {
+  // A number like 010 is an integer, so a period after it is not a part of it:
+  // `010.x` is valid. But with an 8 or 9, the number is decimal.
+  if (radix == 10 ||
+      (legacyOctal && std::any_of(start, curCharPtr_, [](char c) {
+         return c == '8' || c == '9';
+       }))) {
     // It is not necessarily an integer.
     // We could have interpreted as legacyOctal initially but will have to
     // change to decimal later.
+    // The integer part can't contain a separator then, unlike in `1_0.5`.
     if (*curCharPtr_ == '.') {
+      ok = !(legacyOctal && seenSeparator);
       ++curCharPtr_;
       goto fraction;
     }
 
     if ((*curCharPtr_ | 32) == 'e') {
+      ok = !(legacyOctal && seenSeparator);
       ++curCharPtr_;
       goto exponent;
     }
@@ -1813,9 +1823,6 @@ end:
         "updateLegacyOctalRadix can only be called in legacyOctal mode");
     (void)legacyOctal;
     for (auto *scanPtr = start; scanPtr != curCharPtr_; ++scanPtr) {
-      if (*scanPtr == '.' || *scanPtr == 'e') {
-        break;
-      }
       if (LLVM_UNLIKELY(*scanPtr >= '8') && LLVM_LIKELY(*scanPtr != '_')) {
         sm_.warning(
             SMRange(token_.getStartLoc(), SMLoc::getFromPointer(curCharPtr_)),
@@ -1849,17 +1856,9 @@ end:
           goto done;
         }
       } else {
-        // Check to see if we can actually scan this as radix 10.
-        // Non-integer numbers must be in base 10, otherwise we error.
+        // This only warns, because the number has a digit that isn't octal.
         updateLegacyOctalRadix();
-        if (LLVM_LIKELY(radix != 10)) {
-          if (!errorRange(
-                  token_.getStartLoc(),
-                  "Octal numeric literals must be integers")) {
-            val = std::numeric_limits<double>::quiet_NaN();
-            goto done;
-          }
-        }
+        assert(radix == 10 && "an octal number must be an integer");
       }
     }
 
