@@ -75,6 +75,7 @@ static bool tagNamesMatch(
 }
 
 Optional<ESTree::Node *> JSParserImpl::parseJSXElement(SMLoc start) {
+  CHECK_RECURSION;
   llvh::SaveAndRestore<uint32_t> saveDepth(jsxDepth_, jsxDepth_ + 1);
   auto optOpening = parseJSXOpeningElement(start);
   if (!optOpening)
@@ -173,6 +174,7 @@ Optional<ESTree::Node *> JSParserImpl::parseJSXFragment(SMLoc start) {
   // JSXFragment:
   // < > JSXChildren[opt] < / >
   //   ^
+  CHECK_RECURSION;
   llvh::SaveAndRestore<uint32_t> saveDepth(jsxDepth_, jsxDepth_ + 1);
   ESTree::Node *opening =
       setLocation(start, tok_, new (context_) ESTree::JSXOpeningFragmentNode());
@@ -463,10 +465,16 @@ Optional<ESTree::Node *> JSParserImpl::parseJSXElementName(
         new (context_) ESTree::JSXNamespacedNameNode(name, child));
   }
 
+  // Each name nests the ones before it deeper in the AST.
+  llvh::SaveAndRestore<unsigned> savedRecursionDepth{
+      recursionDepth_, recursionDepth_};
   while (check(TokenKind::period)) {
     // JSXNamespacedName:
     // JSXMemberExpression . JSXIdentifier
     // ^
+    ++recursionDepth_;
+    if (LLVM_UNLIKELY(recursionDepthCheck()))
+      return None;
     advance(JSLexer::GrammarContext::AllowJSXIdentifier);
     if (!check(TokenKind::identifier) && !tok_->isResWord()) {
       errorExpected(
