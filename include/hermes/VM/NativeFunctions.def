@@ -18,6 +18,8 @@ NATIVE_FUNCTION(arrayBufferIsView)
 NATIVE_FUNCTION(arrayBufferPrototypeByteLength)
 NATIVE_FUNCTION(arrayBufferPrototypeDetached)
 NATIVE_FUNCTION(arrayBufferPrototypeSlice)
+NATIVE_FUNCTION(arrayBufferPrototypeTransfer)
+NATIVE_FUNCTION(arrayBufferPrototypeTransferToFixedLength)
 
 NATIVE_FUNCTION(arrayConstructor)
 NATIVE_FUNCTION(arrayIsArray)
