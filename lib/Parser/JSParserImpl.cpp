@@ -4676,7 +4676,7 @@ Optional<ESTree::Node *> JSParserImpl::parseMemberSelect(
         new (context_)
             ESTree::MemberExpressionNode(expr, propExpr.getValue(), true));
   } else if (
-      checkAndEat(TokenKind::period) ||
+      (!optional && checkAndEat(TokenKind::period)) ||
       (optional &&
        !(check(TokenKind::l_paren) || checkOptionalCallTypeArguments()))) {
 #if HERMES_PARSE_TS
