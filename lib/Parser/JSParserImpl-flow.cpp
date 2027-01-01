@@ -2946,7 +2946,8 @@ Optional<ESTree::Node *> JSParserImpl::parseReturnTypeAnnotationFlow(
     if (!optType)
       return None;
 
-    if (check(TokenKind::identifier) && !lexer_.isNewLineBeforeCurrentToken()) {
+    if (check(TokenKind::identifier, TokenKind::rw_this) &&
+        !lexer_.isNewLineBeforeCurrentToken()) {
       // Validate the "asserts" token was an identifier not a more complex type.
       auto optId = reparseTypeAnnotationAsIdentifierFlow(*optType);
       if (!optId)
@@ -2954,8 +2955,8 @@ Optional<ESTree::Node *> JSParserImpl::parseReturnTypeAnnotationFlow(
       ESTree::Node *id = setLocation(
           tok_,
           tok_,
-          new (context_)
-              ESTree::IdentifierNode(tok_->getIdentifier(), nullptr, false));
+          new (context_) ESTree::IdentifierNode(
+              tok_->getResWordOrIdentifier(), nullptr, false));
       advance(JSLexer::GrammarContext::Type);
       ESTree::Node *typeAnnotation = nullptr;
       if (checkAndEat(isIdent_, JSLexer::GrammarContext::Type)) {
@@ -3033,10 +3034,16 @@ Optional<ESTree::Node *> JSParserImpl::parseReturnTypeAnnotationFlow(
     //   IdentifierName is TypeAnnotation
 
     // `component is A` is a predicate, and not the start of a component type.
-    // `renders is` is the type `is` rendered.
+    // The same is true for the other words here, but not for `typeof`.
     Optional<ESTree::Node *> optType;
-    if ((checkN(interfaceIdent_, TokenKind::rw_interface) ||
-         (checkComponentTypeWordFlow() && !check(rendersIdent_))) &&
+    if ((checkN(
+             keyofIdent_,
+             inferIdent_,
+             interfaceIdent_,
+             TokenKind::rw_interface,
+             TokenKind::rw_true,
+             TokenKind::rw_false) ||
+         checkComponentTypeWordFlow()) &&
         lexer_.lookahead1(None) && lexer_.lookahead2<false>(isIdent_))
       optType = parseTypeOperatorAsNameFlow();
     else
@@ -4357,9 +4364,12 @@ bool JSParserImpl::parsePropertyTypeAnnotationFlow(
       // or `:`, we call `parseTypeAnnotation`, check for the next token
       // and then convert the TypeAnnotation to the appropriate node.
       Optional<ESTree::Node *> optLeft;
-      if ((check(inferIdent_) || checkComponentTypeWordFlow()) &&
-          lexer_.lookahead1<false>(None) ==
-              OptValue<TokenKind>(TokenKind::rw_in))
+      if (((check(inferIdent_) || checkComponentTypeWordFlow()) &&
+           lexer_.lookahead1<false>(None) ==
+               OptValue<TokenKind>(TokenKind::rw_in)) ||
+          (check(TokenKind::rw_true, TokenKind::rw_false) &&
+           lexer_.lookahead1<false>(None) ==
+               OptValue<TokenKind>(TokenKind::colon)))
         optLeft = parseTypeOperatorAsNameFlow();
       else
         optLeft = parseTypeAnnotationBeforeColonFlow(AllowReservedName::Yes);

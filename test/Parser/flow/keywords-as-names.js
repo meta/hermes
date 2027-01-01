@@ -73,3 +73,26 @@ type G = [(A): B];
 // CHECK-SAME: "label":{"type":"Identifier","name":"A"}
 type N = component(...void: T);
 // CHECK-SAME: {"type":"ComponentTypeParameter","name":{"type":"Identifier","name":"void"}
+
+// These words can be the parameter of a predicate.
+type P = (keyof: T) => keyof is U;
+// CHECK-SAME: {"type":"TypePredicate","parameterName":{"type":"Identifier","name":"keyof"}
+type Q = (infer: T) => infer is U;
+// CHECK-SAME: {"type":"TypePredicate","parameterName":{"type":"Identifier","name":"infer"}
+function i(renders: T): renders is U {}
+// CHECK-SAME: {"type":"TypePredicate","parameterName":{"type":"Identifier","name":"renders"}
+type R = (this: T) => asserts this is U;
+// CHECK-SAME: {"type":"TypePredicate","parameterName":{"type":"Identifier","name":"this"},"typeAnnotation":{"type":"GenericTypeAnnotation"
+type S = {[true: T]: U, [false: T]: U, [true]: U};
+// CHECK-SAME: "id":{"type":"Identifier","name":"true"}
+// CHECK-SAME: "id":{"type":"Identifier","name":"false"}
+// CHECK-SAME: "id":null,"key":{"type":"BooleanLiteralTypeAnnotation"
+type V = (x: T) => true is U;
+// CHECK-SAME: {"type":"TypePredicate","parameterName":{"type":"Identifier","name":"true"}
+type X = (x: T) => false is U;
+// CHECK-SAME: {"type":"TypePredicate","parameterName":{"type":"Identifier","name":"false"}
+
+// This is the type `is`, because of the new line.
+type W = () => keyof
+is;
+// CHECK-SAME: {"type":"KeyofTypeAnnotation","argument":{"type":"GenericTypeAnnotation","id":{"type":"Identifier","name":"is"}

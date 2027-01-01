@@ -2083,7 +2083,8 @@ class JSParserImpl {
   ///   it is the name of a type.
   /// \pre the current token is `hook`.
   bool checkHookTypeFlow();
-  /// Consume a word that starts a type, like `component`, as a name.
+  /// Consume a word that is or starts a type, like `true` or `component`, as a
+  /// name.
   /// \return a type for reparseTypeAnnotationAsIdentifierFlow().
   ESTree::Node *parseTypeOperatorAsNameFlow();
   /// \param wrappedStart if set, the type annotation should be wrapped in a
