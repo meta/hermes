@@ -949,9 +949,19 @@ class JSParserImpl {
       TokenKind kind);
 
   /// Whether a binding pattern includes the type annotation that follows it.
-  /// YesOrOptional also allows a `?` before the ':' in TypeScript. With No, the
-  /// elements of the pattern can't have one either.
+  /// YesOrOptional also allows a `?` before the ':' in TypeScript.
   enum class AllowTypeAnnotation { No, Yes, YesOrOptional };
+
+  /// \param allowTypeAnnotation the value for a binding pattern.
+  /// \return the value for the elements of that pattern. They can only have a
+  ///   type in Flow.
+  AllowTypeAnnotation allowPatternElementType(
+      AllowTypeAnnotation allowTypeAnnotation) const {
+    return allowTypeAnnotation == AllowTypeAnnotation::No ||
+            context_.getParseTS()
+        ? AllowTypeAnnotation::No
+        : AllowTypeAnnotation::Yes;
+  }
 
   /// ES 2015 12.1
   /// Does not generate an error. It is expected that the caller will do it.
@@ -1783,6 +1793,12 @@ class JSParserImpl {
       ESTree::Node *test,
       bool optional);
 #endif
+
+  /// Reparse an element of an array or object pattern, without its initializer.
+  /// \param inDecl whether this is a declaration context or assignment.
+  Optional<ESTree::Node *> reparsePatternElement(
+      ESTree::Node *node,
+      bool inDecl);
 
   /// Reparse an ArrayExpression into an ArrayPattern.
   /// \param inDecl whether this is a declaration context or assignment.

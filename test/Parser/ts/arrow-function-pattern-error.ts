@@ -33,7 +33,7 @@ async (...[x, {await}]): T => 1;
 
 // Types of the rest property are only allowed in Flow.
 ({...x: T}) => 1;
-// CHECK-NEXT: {{.*}}:[[@LINE-1]]:6: error: identifier expected in parameter list
+// CHECK-NEXT: {{.*}}:[[@LINE-1]]:6: error: an element of a pattern can't have a type or a '?'
 // CHECK-NEXT: ({...x: T}) => 1;
 // CHECK-NEXT:      ^~~~
 // CHECK-NEXT: Emitted 5 errors. exiting.

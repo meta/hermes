@@ -38,7 +38,7 @@ let x: number = 3;
 // CHECK-NEXT:       ]
 // CHECK-NEXT:     },
 
-let [x: number] = 3;
+let [x]: number[] = 3;
 // CHECK-NEXT:     {
 // CHECK-NEXT:       "type": "VariableDeclaration",
 // CHECK-NEXT:       "kind": "let",
@@ -55,15 +55,18 @@ let [x: number] = 3;
 // CHECK-NEXT:             "elements": [
 // CHECK-NEXT:               {
 // CHECK-NEXT:                 "type": "Identifier",
-// CHECK-NEXT:                 "name": "x",
-// CHECK-NEXT:                 "typeAnnotation": {
-// CHECK-NEXT:                   "type": "TSTypeAnnotation",
-// CHECK-NEXT:                   "typeAnnotation": {
-// CHECK-NEXT:                     "type": "TSNumberKeyword"
-// CHECK-NEXT:                   }
+// CHECK-NEXT:                 "name": "x"
+// CHECK-NEXT:               }
+// CHECK-NEXT:             ],
+// CHECK-NEXT:             "typeAnnotation": {
+// CHECK-NEXT:               "type": "TSTypeAnnotation",
+// CHECK-NEXT:               "typeAnnotation": {
+// CHECK-NEXT:                 "type": "TSArrayType",
+// CHECK-NEXT:                 "elementType": {
+// CHECK-NEXT:                   "type": "TSNumberKeyword"
 // CHECK-NEXT:                 }
 // CHECK-NEXT:               }
-// CHECK-NEXT:             ]
+// CHECK-NEXT:             }
 // CHECK-NEXT:           }
 // CHECK-NEXT:         }
 // CHECK-NEXT:       ]

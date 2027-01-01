@@ -1427,8 +1427,7 @@ Optional<ESTree::ArrayPatternNode *> JSParserImpl::parseArrayBindingPattern(
     AllowTypeAnnotation allowTypeAnnotation) {
   assert(check(TokenKind::l_square) && "ArrayBindingPattern expects '['");
   AllowTypeAnnotation allowElementType =
-      allowTypeAnnotation == AllowTypeAnnotation::No ? AllowTypeAnnotation::No
-                                                     : AllowTypeAnnotation::Yes;
+      allowPatternElementType(allowTypeAnnotation);
 
   // Eat the '[', recording the start location.
   auto startLoc = advance().Start;
@@ -1587,8 +1586,7 @@ Optional<ESTree::ObjectPatternNode *> JSParserImpl::parseObjectBindingPattern(
     AllowTypeAnnotation allowTypeAnnotation) {
   assert(check(TokenKind::l_brace) && "ObjectBindingPattern expects '{'");
   AllowTypeAnnotation allowElementType =
-      allowTypeAnnotation == AllowTypeAnnotation::No ? AllowTypeAnnotation::No
-                                                     : AllowTypeAnnotation::Yes;
+      allowPatternElementType(allowTypeAnnotation);
 
   // Eat the '{', recording the start location.
   auto startLoc = advance().Start;
@@ -7977,6 +7975,21 @@ Optional<ESTree::Node *> JSParserImpl::reparseAssignmentPattern(
   return node;
 }
 
+Optional<ESTree::Node *> JSParserImpl::reparsePatternElement(
+    ESTree::Node *node,
+    bool inDecl) {
+#if HERMES_PARSE_TS
+  if (LLVM_UNLIKELY(isa<ESTree::CoverTypedIdentifierNode>(node)) &&
+      context_.getParseTS()) {
+    error(
+        node->getSourceRange(),
+        "an element of a pattern can't have a type or a '?'");
+    return None;
+  }
+#endif
+  return reparseAssignmentPattern(node, inDecl);
+}
+
 Optional<ESTree::Node *> JSParserImpl::reparseArrayAsignmentPattern(
     ESTree::ArrayExpressionNode *AEN,
     bool inDecl) {
@@ -7999,7 +8012,7 @@ Optional<ESTree::Node *> JSParserImpl::reparseArrayAsignmentPattern(
         continue;
       }
 
-      auto optSubPattern = reparseAssignmentPattern(spread->_argument, inDecl);
+      auto optSubPattern = reparsePatternElement(spread->_argument, inDecl);
       if (!optSubPattern)
         continue;
       elem = setLocation(
@@ -8021,7 +8034,7 @@ Optional<ESTree::Node *> JSParserImpl::reparseArrayAsignmentPattern(
       }
 
       // Reparse {...} or [...]
-      auto optSubPattern = reparseAssignmentPattern(elem, inDecl);
+      auto optSubPattern = reparsePatternElement(elem, inDecl);
       if (!optSubPattern)
         continue;
       elem = *optSubPattern;
@@ -8069,11 +8082,15 @@ Optional<ESTree::Node *> JSParserImpl::reparseObjectAssignmentPattern(
 #else
       node = spread->_argument;
       ESTree::Node *target = node;
-#if HERMES_PARSE_FLOW
+#if HERMES_PARSE_FLOW || HERMES_PARSE_TS
       // {...x: T}
-      if (context_.getParseFlow()) {
-        if (auto *cover = dyn_cast<ESTree::CoverTypedIdentifierNode>(node))
-          target = cover->_left;
+      if (auto *cover = dyn_cast<ESTree::CoverTypedIdentifierNode>(node)) {
+        if (context_.getParseTS()) {
+          // This reports the type.
+          reparsePatternElement(node, inDecl);
+          continue;
+        }
+        target = cover->_left;
       }
 #endif
       if (isa<ESTree::IdentifierNode>(target) && !target->getParens() &&
@@ -8127,7 +8144,7 @@ Optional<ESTree::Node *> JSParserImpl::reparseObjectAssignmentPattern(
       }
 
       // Reparse {...} or [...]
-      auto optSubPattern = reparseAssignmentPattern(value, inDecl);
+      auto optSubPattern = reparsePatternElement(value, inDecl);
       if (!optSubPattern)
         continue;
       value = *optSubPattern;
