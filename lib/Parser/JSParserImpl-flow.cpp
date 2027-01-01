@@ -1086,7 +1086,7 @@ Optional<ESTree::Node *> JSParserImpl::parseMatchExpressionFlow(
   SMLoc endLoc = tok_->getEndLoc();
   if (!eat(
           TokenKind::r_brace,
-          JSLexer::AllowRegExp,
+          JSLexer::AllowDiv,
           "at end of 'match' expression",
           "location of '{'",
           lbraceLoc))

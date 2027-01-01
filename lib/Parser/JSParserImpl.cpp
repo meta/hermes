@@ -6761,7 +6761,11 @@ Optional<ESTree::Node *> JSParserImpl::parseClassTail(
     return None;
   }
 
-  auto optBody = parseClassBody(startLoc);
+  // An operator can follow an expression, but not a declaration.
+  auto optBody = parseClassBody(
+      startLoc,
+      kind == ClassParseKind::Declaration ? JSLexer::AllowRegExp
+                                          : JSLexer::AllowDiv);
   if (!optBody)
     return None;
 
@@ -6791,7 +6795,9 @@ Optional<ESTree::Node *> JSParserImpl::parseClassTail(
           *optBody));
 }
 
-Optional<ESTree::ClassBodyNode *> JSParserImpl::parseClassBody(SMLoc startLoc) {
+Optional<ESTree::ClassBodyNode *> JSParserImpl::parseClassBody(
+    SMLoc startLoc,
+    JSLexer::GrammarContext grammarContext) {
 #if HERMES_PARSE_FLOW || HERMES_PARSE_TS
   llvh::SaveAndRestore<bool> resetFlowCast(inFlowCastParen_, false);
 #endif
@@ -6818,7 +6824,7 @@ Optional<ESTree::ClassBodyNode *> JSParserImpl::parseClassBody(SMLoc startLoc) {
 
   return setLocation(
       braceLoc,
-      advance().End,
+      advance(grammarContext).End,
       new (context_) ESTree::ClassBodyNode(std::move(body)));
 }
 
@@ -7777,12 +7783,13 @@ Optional<ESTree::Node *> JSParserImpl::parseArrowFunctionExpression(
   llvh::SaveAndRestore<bool> oldParamYield(paramYield_, false);
   llvh::SaveAndRestore<bool> bodyParamAwait(paramAwait_, isAsync);
   if (check(TokenKind::l_brace)) {
+    // No operator can follow the '}'.
     auto optBody = parseFunctionBody(
         Param{},
         forceEagerly,
         oldParamYield.get(),
         argsParamAwait.get(),
-        JSLexer::AllowDiv,
+        JSLexer::AllowRegExp,
         true);
     if (!optBody)
       return None;

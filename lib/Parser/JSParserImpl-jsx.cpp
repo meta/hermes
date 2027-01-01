@@ -155,7 +155,7 @@ Optional<ESTree::JSXOpeningElementNode *> JSParserImpl::parseJSXOpeningElement(
 
   if (selfClosing && jsxDepth_ <= 1) {
     // Done with JSX for now, return to standard JS mode.
-    advance();
+    advance(JSLexer::GrammarContext::AllowDiv);
   } else {
     // Still in JSX, children after this element.
     lexer_.advanceInJSXChild();
@@ -393,7 +393,7 @@ Optional<ESTree::Node *> JSParserImpl::parseJSXClosing(SMLoc start) {
       lexer_.advanceInJSXChild();
     } else {
       // Done with JSX, advance normally.
-      advance();
+      advance(JSLexer::GrammarContext::AllowDiv);
     }
     return setLocation(
         start, end, new (context_) ESTree::JSXClosingFragmentNode());
@@ -415,7 +415,7 @@ Optional<ESTree::Node *> JSParserImpl::parseJSXClosing(SMLoc start) {
     lexer_.advanceInJSXChild();
   } else {
     // Done with JSX, advance normally.
-    advance();
+    advance(JSLexer::GrammarContext::AllowDiv);
   }
 
   return setLocation(

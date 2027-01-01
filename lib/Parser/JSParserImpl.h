@@ -1672,7 +1672,12 @@ class JSParserImpl {
       ClassParseKind kind,
       ESTree::NodeList &&decorators);
 
-  Optional<ESTree::ClassBodyNode *> parseClassBody(SMLoc startLoc);
+  /// Parse the body of a class.
+  /// \param startLoc the start of the class, for errors.
+  /// \param grammarContext context to use when consuming the closing brace.
+  Optional<ESTree::ClassBodyNode *> parseClassBody(
+      SMLoc startLoc,
+      JSLexer::GrammarContext grammarContext);
 
   /// Inner loop of parsing the class body.
   /// \param body is the output list of class element nodes.
