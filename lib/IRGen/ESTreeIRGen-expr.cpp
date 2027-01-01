@@ -3437,17 +3437,6 @@ MaybeRawValue ESTreeIRGen::genUpdateExpr(
   return (isPrefix ? result : original);
 }
 
-/// Extract a name hint from a LReference.
-static Identifier extractNameHint(const LReference &lref) {
-  Identifier nameHint{};
-  if (auto *var = lref.castAsVariable()) {
-    nameHint = var->getName();
-  } else if (auto *globProp = lref.castAsGlobalObjectProperty()) {
-    nameHint = globProp->getName()->getValue();
-  }
-  return nameHint;
-}
-
 MaybeRawValue ESTreeIRGen::genAssignmentExpr(
     ESTree::AssignmentExpressionNode *AE,
     OptValue<flow::TypeKind> rawKind) {
@@ -3470,7 +3459,10 @@ MaybeRawValue ESTreeIRGen::genAssignmentExpr(
     // its place.
     auto lrefIterator = lrefs.rbegin();
     MaybeRawValue RHS = genMaybeRawExpression(
-        list.back()->_right, extractNameHint(*lrefIterator), rawKind);
+        list.back()->_right,
+        Identifier::getFromPointer(
+            ESTree::getNameForAssignedFunction(list.back()->_left)),
+        rawKind);
     for (auto *e : llvh::make_range(list.rbegin(), list.rend())) {
       Builder.setLocation(e->getDebugLoc());
       lrefIterator->emitStore(RHS);
@@ -3489,8 +3481,6 @@ MaybeRawValue ESTreeIRGen::genAssignmentExpr(
   ESTree::Node *left = optImplicitCast ? optImplicitCast->_argument : AE->_left;
 
   LReference lref = createLRef(left, false);
-  Identifier nameHint = extractNameHint(lref);
-
   auto logicalAssign =
       llvh::StringSwitch<OptValue<LogicalAssignmentOp>>(opStr)
           .Case("||=", LogicalAssignmentOp::ShortCircuitOrKind)
@@ -3508,7 +3498,12 @@ MaybeRawValue ESTreeIRGen::genAssignmentExpr(
               *rawKind),
           *rawKind};
     }
-    return genLogicalAssignmentExpr(AE, *logicalAssign, left, lref, nameHint);
+    return genLogicalAssignmentExpr(
+        AE,
+        *logicalAssign,
+        left,
+        lref,
+        Identifier::getFromPointer(ESTree::getNameForAssignedFunction(left)));
   }
 
   auto AssignmentKind = BinaryOperatorInst::parseAssignmentOperator(opStr);
@@ -3529,7 +3524,7 @@ MaybeRawValue ESTreeIRGen::genAssignmentExpr(
 
   Value *RHS = LLVM_UNLIKELY(hasIntegerTypes_) && isBitOperation(AssignmentKind)
       ? genNumberBitOperand(AE->_right)
-      : genExpression(AE->_right, nameHint);
+      : genExpression(AE->_right);
   MaybeRawValue result =
       Builder.createBinaryOperatorInst(V, RHS, AssignmentKind);
 

@@ -792,10 +792,8 @@ void DirectFuncEmitter::emitAsyncInnerParameters() {
     emitLoadFromEnv(valReg, rootEnvReg_, genLayout_->rawParamSlots[paramIndex]);
 
     if (init) {
-      Identifier nameHint{};
-      if (auto *idNode = llvh::dyn_cast<ESTree::IdentifierNode>(param)) {
-        nameHint = Identifier::getFromPointer(idNode->_name);
-      }
+      Identifier nameHint =
+          Identifier::getFromPointer(ESTree::getNameForAssignedFunction(param));
       emitOptionalInit(valReg, init, nameHint);
     }
 

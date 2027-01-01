@@ -41,32 +41,32 @@ class StripTSTransformer
     // First recurse into the expression child.
     visitESTreeChildren(*this, node);
     // Replace `x as T` with just `x`.
-    *ppNode = node->_expression;
+    replaceWithExpression(node, ppNode, node->_expression);
   }
 
   void visit(TSTypeAssertionNode *node, Node **ppNode) {
     // First recurse into the expression child.
     visitESTreeChildren(*this, node);
     // Replace `<T>x` with just `x`.
-    *ppNode = node->_expression;
+    replaceWithExpression(node, ppNode, node->_expression);
   }
 
   void visit(TSSatisfiesExpressionNode *node, Node **ppNode) {
     visitESTreeChildren(*this, node);
     // Replace `x satisfies T` with just `x`.
-    *ppNode = node->_expression;
+    replaceWithExpression(node, ppNode, node->_expression);
   }
 
   void visit(TSNonNullExpressionNode *node, Node **ppNode) {
     visitESTreeChildren(*this, node);
     // Replace `x!` with just `x`.
-    *ppNode = node->_expression;
+    replaceWithExpression(node, ppNode, node->_expression);
   }
 
   void visit(TSInstantiationExpressionNode *node, Node **ppNode) {
     visitESTreeChildren(*this, node);
     // Replace `x<T>` with just `x`.
-    *ppNode = node->_expression;
+    replaceWithExpression(node, ppNode, node->_expression);
   }
 
   // --- Assignments: `f<T>` can't be a target, but `f` can ---
@@ -384,6 +384,14 @@ class StripTSTransformer
   }
 
  private:
+  /// Replace \p node with \p expr, which is a part of it. The parentheses stay,
+  /// because a function doesn't get the name `a` in `(a!) = () => {}`.
+  static void replaceWithExpression(Node *node, Node **ppNode, Node *expr) {
+    for (unsigned i = 0, e = node->getParens(); i != e; ++i)
+      expr->incParens();
+    *ppNode = expr;
+  }
+
   /// \return whether \p statement, which is in a namespace, is only a type or a
   ///   namespace with nothing but types. TypeScript creates no object for a
   ///   namespace that contains only these.

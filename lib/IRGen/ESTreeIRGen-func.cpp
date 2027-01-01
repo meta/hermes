@@ -1222,8 +1222,11 @@ void ESTreeIRGen::emitParameters(ESTree::FunctionLikeNode *funcNode) {
     Instruction *formalParam = Builder.createLoadParamInst(jsParam);
     curFunction()->jsParams.push_back(formalParam);
     createLRef(param, true)
-        .emitStore(
-            emitOptionalInitialization(formalParam, init, formalParamName));
+        .emitStore(emitOptionalInitialization(
+            formalParam,
+            init,
+            Identifier::getFromPointer(
+                ESTree::getNameForAssignedFunction(param))));
   }
 }
 

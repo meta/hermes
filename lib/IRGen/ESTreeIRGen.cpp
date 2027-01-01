@@ -1085,9 +1085,8 @@ void ESTreeIRGen::emitDestructuringArray(
           storeBlock,
           getDefaultBlock);
 
-      Identifier nameHint = llvh::isa<ESTree::IdentifierNode>(target)
-          ? getNameFieldFromID(target)
-          : Identifier{};
+      Identifier nameHint = Identifier::getFromPointer(
+          ESTree::getNameForAssignedFunction(target));
 
       // getDefaultBlock:
       Builder.setInsertionBlock(getDefaultBlock);
@@ -1374,9 +1373,8 @@ void ESTreeIRGen::emitDestructuringObject(
       init = assign->_right;
     }
 
-    Identifier nameHint = llvh::isa<ESTree::IdentifierNode>(valueNode)
-        ? getNameFieldFromID(valueNode)
-        : Identifier{};
+    Identifier nameHint = Identifier::getFromPointer(
+        ESTree::getNameForAssignedFunction(valueNode));
 
     if (llvh::isa<ESTree::IdentifierNode>(propNode->_key) &&
         !propNode->_computed) {
@@ -1481,9 +1479,8 @@ void ESTreeIRGen::emitDestructuringTypedObject(
         init = assign->_right;
       }
 
-      Identifier nameHint = llvh::isa<ESTree::IdentifierNode>(valueNode)
-          ? getNameFieldFromID(valueNode)
-          : Identifier{};
+      Identifier nameHint = Identifier::getFromPointer(
+          ESTree::getNameForAssignedFunction(valueNode));
 
       // FlowChecker validated the key is a non-computed identifier.
       Identifier key = getNameFieldFromID(
@@ -1560,9 +1557,8 @@ void ESTreeIRGen::emitDestructuringTypedObject(
       init = assign->_right;
     }
 
-    Identifier nameHint = llvh::isa<ESTree::IdentifierNode>(valueNode)
-        ? getNameFieldFromID(valueNode)
-        : Identifier{};
+    Identifier nameHint = Identifier::getFromPointer(
+        ESTree::getNameForAssignedFunction(valueNode));
 
     // FlowChecker already validated that the key is a non-computed identifier
     // and that the field exists in srcType.

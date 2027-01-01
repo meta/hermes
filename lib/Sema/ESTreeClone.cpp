@@ -243,6 +243,8 @@ class Cloner {
   void cloneSemaPost(Node *oldNode, Node *newNode) {
     newNode->setSourceRange(oldNode->getSourceRange());
     newNode->setDebugLoc(oldNode->getDebugLoc());
+    for (unsigned i = 0, e = oldNode->getParens(); i != e; ++i)
+      newNode->incParens();
 
     // If we finished cloning a function, we pop the last clonedNodes map.
     // We also have to insert the old->new mapping into two maps, because

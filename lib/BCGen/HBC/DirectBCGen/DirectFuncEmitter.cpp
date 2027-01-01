@@ -2595,10 +2595,8 @@ void DirectFuncEmitter::emitParameters() {
     }
 
     if (init) {
-      Identifier nameHint{};
-      if (auto *idNode = llvh::dyn_cast<ESTree::IdentifierNode>(param)) {
-        nameHint = Identifier::getFromPointer(idNode->_name);
-      }
+      Identifier nameHint =
+          Identifier::getFromPointer(ESTree::getNameForAssignedFunction(param));
       emitOptionalInit(valReg, init, nameHint);
     }
 

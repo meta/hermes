@@ -1497,6 +1497,14 @@ inline bool isTypeKind(NodeLabel kind) {
   return kind && (kind->str() == "type" || kind->str() == "typeof");
 }
 
+/// \return the name that an anonymous function or class gets if it is assigned
+///   to \p target, or null if it gets none. A variable in parentheses has no
+///   such name (see IsIdentifierRef in the standard).
+inline NodeLabel getNameForAssignedFunction(Node *target) {
+  auto *id = llvh::dyn_cast<IdentifierNode>(target);
+  return id && id->getParens() == 0 ? id->_name : nullptr;
+}
+
 /// Convert a recursive expression of the form (a = (b = (c = d))) into a list
 /// `a, b, c, d`. This description of the list is for exposition purposes, but
 /// the actual list contains pointers to each node:

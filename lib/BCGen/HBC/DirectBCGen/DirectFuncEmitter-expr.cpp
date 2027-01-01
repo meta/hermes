@@ -2250,13 +2250,9 @@ ExprVal DirectFuncEmitter::genLongAssignmentChain(
     }
   }
 
-  // Preserve function-name inference from the innermost target (matching
-  // ESTreeIRGen-expr.cpp:3174-3175).
-  Identifier nameHint{};
-  if (auto *innerId =
-          llvh::dyn_cast<ESTree::IdentifierNode>(chain.back()->_left)) {
-    nameHint = Identifier::getFromPointer(innerId->_name);
-  }
+  // An anonymous function gets the name of the innermost target.
+  Identifier nameHint = Identifier::getFromPointer(
+      ESTree::getNameForAssignedFunction(chain.back()->_left));
 
   ExprVal rhsVal = genExpr(chain.back()->_right, kNoReg, nameHint);
   if (rhsVal.isMutableLocal()) {
@@ -2354,7 +2350,8 @@ ExprVal DirectFuncEmitter::genAssignmentExpr(
     if (auto *id = llvh::dyn_cast<ESTree::IdentifierNode>(ae->_left)) {
       const sema::Decl *decl = semCtx_.getExpressionDecl(id);
       assert(decl && "assignment LHS identifier must have resolved Decl");
-      Identifier nameHint = Identifier::getFromPointer(id->_name);
+      Identifier nameHint =
+          Identifier::getFromPointer(ESTree::getNameForAssignedFunction(id));
 
       const uint32_t localReg =
           id->isBehindWith() ? kInvalidReg : directStoreLocalReg(decl);
@@ -2373,9 +2370,8 @@ ExprVal DirectFuncEmitter::genAssignmentExpr(
     }
 
     DirectLRef lref = createLRef(ae->_left, rhsMutationsFor());
-    Identifier nameHint = lref.identName
-        ? Identifier::getFromPointer(lref.identName)
-        : Identifier{};
+    Identifier nameHint = Identifier::getFromPointer(
+        ESTree::getNameForAssignedFunction(ae->_left));
     const uint32_t rhsDst =
         (dstReg != kNoReg && !isUserLocalReg(dstReg)) ? dstReg : kNoReg;
     ExprVal rhsVal = genExpr(ae->_right, rhsDst, nameHint);
@@ -2395,9 +2391,8 @@ ExprVal DirectFuncEmitter::genAssignmentExpr(
   // Logical assignment: &&=, ||=, ??=.
   if (opStr == "&&=" || opStr == "||=" || opStr == "\?\?=") {
     DirectLRef lref = createLRef(ae->_left, rhsMutationsFor());
-    Identifier nameHint = lref.identName
-        ? Identifier::getFromPointer(lref.identName)
-        : Identifier{};
+    Identifier nameHint = Identifier::getFromPointer(
+        ESTree::getNameForAssignedFunction(ae->_left));
 
     const bool useTempRes = (dstReg == kNoReg || isUserLocalReg(dstReg));
     uint32_t resReg = useTempRes ? allocTemp() : dstReg;
@@ -4814,10 +4809,8 @@ void DirectFuncEmitter::emitDestructuringArray(
     emitUnprotectedNext(valReg);
 
     if (init) {
-      Identifier nameHint{};
-      if (auto *idNode = llvh::dyn_cast<ESTree::IdentifierNode>(target)) {
-        nameHint = Identifier::getFromPointer(idNode->_name);
-      }
+      Identifier nameHint = Identifier::getFromPointer(
+          ESTree::getNameForAssignedFunction(target));
       emitOptionalInit(valReg, init, nameHint);
     }
 
@@ -4990,10 +4983,8 @@ void DirectFuncEmitter::emitDestructuringObject(
       init = assign->_right;
     }
 
-    Identifier nameHint{};
-    if (auto *idNode = llvh::dyn_cast<ESTree::IdentifierNode>(valueTarget)) {
-      nameHint = Identifier::getFromPointer(idNode->_name);
-    }
+    Identifier nameHint = Identifier::getFromPointer(
+        ESTree::getNameForAssignedFunction(valueTarget));
 
     if (!prop->_computed) {
       stringStorage.clear();
