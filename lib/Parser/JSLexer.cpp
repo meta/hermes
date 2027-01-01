@@ -1400,16 +1400,16 @@ void JSLexer::consumeIdentifierParts() {
   }
 }
 
+bool JSLexer::recordLegacyEscape() {
+  legacyEscapeLoc_ = SMLoc::getFromPointer(curCharPtr_ - 1);
+  return !strictMode_ || legacyEscapeError(legacyEscapeLoc_);
+}
+
 unsigned char JSLexer::consumeOctal(unsigned maxLen) {
   assert(*curCharPtr_ >= '0' && *curCharPtr_ <= '7');
 
-  if (strictMode_) {
-    if (!error(
-            SMLoc::getFromPointer(curCharPtr_ - 1),
-            "octals not allowed in strict mode")) {
-      return 0;
-    }
-  }
+  if (!recordLegacyEscape())
+    return 0;
 
   auto res = (unsigned char)(*curCharPtr_++ - '0');
   while (--maxLen && *curCharPtr_ >= '0' && *curCharPtr_ <= '7')
@@ -2129,6 +2129,9 @@ void JSLexer::scanString() {
         case '0':
           // '\0' is not an octal so handle it separately.
           if (!(curCharPtr_[1] >= '0' && curCharPtr_[1] <= '7')) {
+            if ((curCharPtr_[1] == '8' || curCharPtr_[1] == '9') &&
+                !recordLegacyEscape())
+              goto breakLoop;
             ++curCharPtr_;
             appendUnicodeToStorage(0);
             break;
@@ -2144,6 +2147,12 @@ void JSLexer::scanString() {
         case '6':
         case '7':
           appendUnicodeToStorage(consumeOctal(2));
+          break;
+        case '8':
+        case '9':
+          if (!recordLegacyEscape())
+            goto breakLoop;
+          tmpStorage_.push_back((unsigned char)*curCharPtr_++);
           break;
 
         case 'x': {

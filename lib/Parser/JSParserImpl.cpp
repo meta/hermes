@@ -1027,9 +1027,10 @@ Optional<bool> JSParserImpl::parseStatementList(
     ESTree::NodeList &stmtList,
     Tail... otherUntil) {
   if (parseDirectives) {
+    const SMLoc prologueLoc = tok_->getStartLoc();
     ESTree::ExpressionStatementNode *dirStmt;
     while (check(TokenKind::string_literal) &&
-           (dirStmt = parseDirective()) != nullptr) {
+           (dirStmt = parseDirective(prologueLoc)) != nullptr) {
       stmtList.push_back(*dirStmt);
     }
   }
@@ -9822,7 +9823,8 @@ Optional<ESTree::Node *> JSParserImpl::parseExportSpecifier(
           optNames->alias, local, optNames->isType ? typeIdent_ : valueIdent_));
 }
 
-ESTree::ExpressionStatementNode *JSParserImpl::parseDirective() {
+ESTree::ExpressionStatementNode *JSParserImpl::parseDirective(
+    SMLoc prologueLoc) {
   // Is the current token a directive?
   if (!lexer_.isCurrentTokenADirective())
     return nullptr;
@@ -9845,6 +9847,17 @@ ESTree::ExpressionStatementNode *JSParserImpl::parseDirective() {
         llvh::StringRef(
             rng.Start.getPointer() + 1,
             rng.End.getPointer() - rng.Start.getPointer() - 2));
+  }
+
+  // The strings before "use strict" were scanned in loose mode, but must also
+  // be valid in strict mode. The last escape can also be after the directive,
+  // if the parser went back to a save point.
+  if (rawDirective == useStrictIdent_ && !isStrictMode()) {
+    SMLoc escapeLoc = lexer_.getLegacyEscapeLoc();
+    if (escapeLoc.isValid() &&
+        escapeLoc.getPointer() > prologueLoc.getPointer() &&
+        escapeLoc.getPointer() < tok_->getStartLoc().getPointer())
+      lexer_.legacyEscapeError(escapeLoc);
   }
 
   // Actually process the directive. Note that we want to do that before we

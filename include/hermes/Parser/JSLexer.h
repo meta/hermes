@@ -433,6 +433,9 @@ class JSLexer {
 
   bool newLineBeforeCurrentToken_ = false;
 
+  /// The last escape in a string that strict code can't contain, if any.
+  SMLoc legacyEscapeLoc_{};
+
   llvh::SmallString<256> tmpStorage_;
 
   /// Storage used for the Template Raw Value when scanning template literals.
@@ -560,6 +563,19 @@ class JSLexer {
   /// missing semicolons.
   bool isNewLineBeforeCurrentToken() const {
     return newLineBeforeCurrentToken_;
+  }
+
+  /// \return the location of the last escape in a string that strict code can't
+  /// contain: an octal one, `\8` or `\9`. It is invalid if there was none.
+  SMLoc getLegacyEscapeLoc() const {
+    return legacyEscapeLoc_;
+  }
+
+  /// Report that an escape at \p loc isn't allowed in strict mode.
+  /// \return false if too many errors were reported.
+  bool legacyEscapeError(SMLoc loc) {
+    return error(
+        loc, "octal escapes, '\\8' and '\\9' are not allowed in strict mode");
   }
 
   /// \return the current token.
@@ -963,6 +979,11 @@ class JSLexer {
   /// character was a backslash or not an IdentifierPart.
   template <IdentifierMode Mode>
   bool consumeOneIdentifierPartNoEscape();
+
+  /// Record the escape at the current character, which follows the backslash,
+  /// in legacyEscapeLoc_, and report an error in strict mode.
+  /// \return false if too many errors were reported.
+  bool recordLegacyEscape();
 
   /// Scan an octal number after the first character has been recognized
   /// (but not consumed yet). \p maxLen is the maximum length including the

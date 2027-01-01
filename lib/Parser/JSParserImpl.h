@@ -1879,9 +1879,10 @@ class JSParserImpl {
   /// If the current token can be recognised as a directive (ES5.1 14.1),
   /// process the directive and return the allocated directive statement.
   /// Note that this function never needs to returns an error.
+  /// \param prologueLoc the start of the first directive.
   /// \return the allocated directive statement if this is a directive, or
   ///    null if it isn't.
-  ESTree::ExpressionStatementNode *parseDirective();
+  ESTree::ExpressionStatementNode *parseDirective(SMLoc prologueLoc);
 
 #if HERMES_PARSE_JSX
   Optional<ESTree::Node *> parseJSX();
