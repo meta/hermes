@@ -13,7 +13,7 @@ NOTE: All of the below currently only works when executing from source, as it re
 
 The parser has 3 phases when running lazy compilation:
 
-* `PreParse`: Run the parser over the whole file, but discard the AST. The only information retained is `PreParsedData`, which has information on function locations and metadata (arrow functions, strict mode, etc.).
+* `PreParse`: Run the parser over the whole file, but discard the AST. The only information retained is `PreParsedData`, which has information on function locations and metadata (arrow functions, directives, etc.).
 * `LazyParse`: Run the parser using the `PreParsedData` to skip over sufficiently large function bodies. The function bodies are stubbed out and the `isLazyFunctionBody` flag on their `BlockStatementNode` is set to `true`.
 * `FullParse`: A regular parse. Produces a full AST for the input JS source.
 

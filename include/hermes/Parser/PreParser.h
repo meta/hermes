@@ -40,9 +40,6 @@ struct PreParsedFunctionInfo {
   /// The end location of the function.
   SMLoc end;
 
-  /// Whether or not the function is strict.
-  bool strictMode;
-
   /// List of directives.
   /// Note that we can't use \c UniqueString* here since they are
   /// arena-allocated and reclaimed between parse passes.

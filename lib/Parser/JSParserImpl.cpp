@@ -828,9 +828,6 @@ Optional<ESTree::BlockStatementNode *> JSParserImpl::parseFunctionBody(
       // correct source range (for "show source").
       lexer_.setPrevTokenEndLoc(endLoc);
 
-      // Emulate parsing the "use strict" directive in parseBlock.
-      setStrictMode(functionInfo.strictMode);
-
       // PreParse collected directives idents into \c PreParsedFunctionInfo,
       // iterate on them and fabricate directive nodes into the body node so
       // the semantic validator can scan them back.
@@ -863,7 +860,11 @@ Optional<ESTree::BlockStatementNode *> JSParserImpl::parseFunctionBody(
   }
 
   const SMLoc oldArgumentsLoc = lastArgumentsLoc_;
-  auto body = parseBlock(ParamReturn, grammarContext, parseDirectives);
+  auto body = parseBlock(
+      ParamReturn,
+      grammarContext,
+      parseDirectives,
+      /* isFunctionBody */ true);
   if (!body)
     return None;
 
@@ -873,10 +874,7 @@ Optional<ESTree::BlockStatementNode *> JSParserImpl::parseFunctionBody(
 
   if (pass_ == PreParse) {
     preParsed_->functionInfo[(*body)->getStartLoc()] = PreParsedFunctionInfo{
-        (*body)->getEndLoc(),
-        isStrictMode(),
-        copySeenDirectives(),
-        containsArrowFunctions_};
+        (*body)->getEndLoc(), copySeenDirectives(), containsArrowFunctions_};
   }
 
   return body;
@@ -1049,7 +1047,8 @@ Optional<bool> JSParserImpl::parseStatementList(
 Optional<ESTree::BlockStatementNode *> JSParserImpl::parseBlock(
     Param param,
     JSLexer::GrammarContext grammarContext,
-    bool parseDirectives) {
+    bool parseDirectives,
+    bool isFunctionBody) {
 #if HERMES_PARSE_FLOW || HERMES_PARSE_TS
   llvh::SaveAndRestore<const char *> resetNoColon(
       noTypedArrowAtColon_, nullptr);
@@ -1081,6 +1080,9 @@ Optional<ESTree::BlockStatementNode *> JSParserImpl::parseBlock(
       startLoc,
       tok_,
       new (context_) ESTree::BlockStatementNode(std::move(stmtList), false));
+  // The next token isn't a part of the function.
+  if (isFunctionBody)
+    setStrictMode(outerStrictMode_);
   if (!eat(
           TokenKind::r_brace,
           grammarContext,
@@ -6896,6 +6898,8 @@ Optional<ESTree::ClassBodyNode *> JSParserImpl::parseClassBody(
     return None;
   }
 
+  // The class is strict, but the next token isn't a part of it.
+  setStrictMode(outerStrictMode_);
   return setLocation(
       braceLoc,
       advance(grammarContext).End,

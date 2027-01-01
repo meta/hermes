@@ -210,8 +210,9 @@ class JSParserImpl {
   /// Set when the parser sees the 'use static builtin' directive in any scope.
   bool useStaticBuiltin_{false};
 
-  /// Whether the code around the current function is strict. A lazy function
-  /// must be parsed again in that mode. Only set by SaveFunctionState.
+  /// Whether the code around the current function or class is strict. The token
+  /// after its `}` must be scanned in that mode, and a lazy function must be
+  /// parsed again in it. Only set by SaveFunctionState and ClassStrictModeRAII.
   bool outerStrictMode_{false};
 
   /// Set when the parser is inside a generator function.
@@ -902,10 +903,14 @@ class JSParserImpl {
   /// \param parseDirectives if true, recognize directives in the beginning of
   ///   the block. Specifically, it will recognize "use strict" and enable
   ///   strict mode.
+  /// \param isFunctionBody whether this is the body of a function. If so, go
+  ///   back to the mode of the code around it before scanning the token after
+  ///   the block.
   Optional<ESTree::BlockStatementNode *> parseBlock(
       Param param,
       JSLexer::GrammarContext grammarContext = JSLexer::AllowRegExp,
-      bool parseDirectives = false);
+      bool parseDirectives = false,
+      bool isFunctionBody = false);
 
   /// Parse a function body. This is a wrapper around parseBlock for the
   /// purposes of lazy parsing.
@@ -2218,8 +2223,8 @@ class JSParserImpl {
       Optional<SMLoc> declareStart = None);
 
   /// What an object type is the end of. The token after it is scanned as a part
-  /// of a type or of the next statement.
-  enum class ObjectTypeEnds { Type, Statement };
+  /// of a type or of the next statement, in the mode of the code around it.
+  enum class ObjectTypeEnds { Type, Statement, DeclareClass };
 
   /// \pre current token is 'extends' or '{'.
   /// \param[out] extends the super-interfaces for the parsed interface.
@@ -2695,14 +2700,19 @@ class JSParserImpl {
   class ClassStrictModeRAII {
     JSParserImpl *const parser_;
     const bool oldStrictMode_;
+    const bool oldOuterStrictMode_;
 
    public:
     explicit ClassStrictModeRAII(JSParserImpl *parser)
-        : parser_(parser), oldStrictMode_(parser->isStrictMode()) {
+        : parser_(parser),
+          oldStrictMode_(parser->isStrictMode()),
+          oldOuterStrictMode_(parser->outerStrictMode_) {
+      parser->outerStrictMode_ = oldStrictMode_;
       parser->setStrictMode(true);
     }
     ~ClassStrictModeRAII() {
       parser_->setStrictMode(oldStrictMode_);
+      parser_->outerStrictMode_ = oldOuterStrictMode_;
     }
   };
 

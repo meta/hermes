@@ -2531,7 +2531,7 @@ Optional<ESTree::Node *> JSParserImpl::parseDeclareClassFlow(SMLoc start) {
       AllowProtoProperty::Yes,
       AllowStaticProperty::Yes,
       AllowSpreadProperty::No,
-      ObjectTypeEnds::Statement);
+      ObjectTypeEnds::DeclareClass);
   if (!optBody)
     return None;
 
@@ -4143,6 +4143,10 @@ Optional<ESTree::Node *> JSParserImpl::parseObjectTypeAnnotationFlow(
         start,
         "Explicit inexact syntax cannot appear inside an explicit exact object type");
   }
+
+  // The class is strict, but the next token isn't a part of it.
+  if (ends == ObjectTypeEnds::DeclareClass)
+    setStrictMode(outerStrictMode_);
 
   SMLoc end = tok_->getEndLoc();
   if (!eat(
