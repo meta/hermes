@@ -575,7 +575,7 @@ const Token *JSLexer::advance(GrammarContext grammarContext) {
       // <  <= << <<=
       case '<':
         token_.setStart(curCharPtr_);
-        if (HERMES_PARSE_FLOW &&
+        if ((HERMES_PARSE_FLOW || HERMES_PARSE_TS) &&
             LLVM_UNLIKELY(grammarContext == JSLexer::GrammarContext::Type) &&
             curCharPtr_[1] != '=') {
           // No type starts with `=`, so `<=` is an operator after a type.
@@ -601,7 +601,7 @@ const Token *JSLexer::advance(GrammarContext grammarContext) {
       // > >= >> >>> >>= >>>=
       case '>':
         token_.setStart(curCharPtr_);
-        if ((HERMES_PARSE_FLOW &&
+        if (((HERMES_PARSE_FLOW || HERMES_PARSE_TS) &&
              LLVM_UNLIKELY(grammarContext == JSLexer::GrammarContext::Type)) ||
             (HERMES_PARSE_JSX &&
              LLVM_UNLIKELY(

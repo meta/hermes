@@ -468,17 +468,17 @@ class Context {
     parseJSX_ = parseJSX;
   }
   bool getParseJSX() const {
-    return parseJSX_;
+    return HERMES_PARSE_JSX && parseJSX_;
   }
 
   void setParseFlow(ParseFlowSetting parseFlow) {
     parseFlow_ = parseFlow;
   }
   bool getParseFlow() const {
-    return parseFlow_ != ParseFlowSetting::NONE;
+    return HERMES_PARSE_FLOW && parseFlow_ != ParseFlowSetting::NONE;
   }
   bool getParseFlowAmbiguous() const {
-    return parseFlow_ == ParseFlowSetting::ALL;
+    return HERMES_PARSE_FLOW && parseFlow_ == ParseFlowSetting::ALL;
   }
 
   void setParseFlowComponentSyntax(bool parseFlowComponentSyntax) {
@@ -506,7 +506,7 @@ class Context {
     parseTS_ = parseTS;
   }
   bool getParseTS() const {
-    return parseTS_;
+    return HERMES_PARSE_TS && parseTS_;
   }
 
   /// Parse embedded Flow sources such as TypedLib independently of the input

@@ -1409,11 +1409,6 @@ Optional<ESTree::Node *> JSParserImpl::parseTSPrimaryType() {
   CHECK_RECURSION;
   SMLoc start = tok_->getStartLoc();
   switch (tok_->getKind()) {
-    case TokenKind::star:
-      return setLocation(
-          start,
-          advance(JSLexer::GrammarContext::Type).End,
-          new (context_) ESTree::ExistsTypeAnnotationNode());
     case TokenKind::l_paren: {
       // ( Type )
       // ^

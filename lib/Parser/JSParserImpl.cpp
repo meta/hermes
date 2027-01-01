@@ -101,19 +101,12 @@ void JSParserImpl::initializeIdentifiers() {
   esIdent_ = kw_.identES;
   commonJSIdent_ = kw_.identCommonJS;
   mixinsIdent_ = kw_.identMixins;
-  thisIdent_ = kw_.identThis;
 
-  anyIdent_ = kw_.identAny;
   mixedIdent_ = kw_.identMixed;
   emptyIdent_ = kw_.identEmpty;
-  booleanIdent_ = kw_.identBoolean;
   boolIdent_ = kw_.identBool;
-  numberIdent_ = kw_.identNumber;
-  stringIdent_ = kw_.identString;
   voidIdent_ = kw_.identVoid;
   nullIdent_ = kw_.identNull;
-  symbolIdent_ = kw_.identSymbol;
-  bigintIdent_ = kw_.identBigint;
 
   mappedTypeOptionalIdent_ = kw_.identMappedTypeOptional;
   mappedTypePlusOptionalIdent_ = kw_.identMappedTypePlusOptional;
@@ -141,14 +134,21 @@ void JSParserImpl::initializeIdentifiers() {
 #endif
 
 #if HERMES_PARSE_TS
-  neverIdent_ = kw_.identNever;
-  undefinedIdent_ = kw_.identUndefined;
-  unknownIdent_ = kw_.identUnknown;
   uniqueIdent_ = kw_.identUnique;
   satisfiesIdent_ = kw_.identSatisfies;
 #endif
 
 #if HERMES_PARSE_FLOW || HERMES_PARSE_TS
+  thisIdent_ = kw_.identThis;
+  anyIdent_ = kw_.identAny;
+  booleanIdent_ = kw_.identBoolean;
+  numberIdent_ = kw_.identNumber;
+  stringIdent_ = kw_.identString;
+  symbolIdent_ = kw_.identSymbol;
+  bigintIdent_ = kw_.identBigint;
+  neverIdent_ = kw_.identNever;
+  undefinedIdent_ = kw_.identUndefined;
+  unknownIdent_ = kw_.identUnknown;
   keyofIdent_ = kw_.identKeyof;
   readonlyIdent_ = kw_.identReadonly;
   namespaceIdent_ = kw_.identNamespace;
@@ -7942,7 +7942,7 @@ Optional<ESTree::Node *> JSParserImpl::reparseAssignmentPattern(
         checkBindingPattern(node);
       return node;
     }
-#if HERMES_PARSE_FLOW
+#if HERMES_PARSE_FLOW || HERMES_PARSE_TS
     if (auto *cover = dyn_cast<ESTree::CoverTypedIdentifierNode>(node)) {
       auto optAssn = reparseAssignmentPattern(cover->_left, inDecl);
       // type may be nullptr, but the patterns may have null typeAnnotation.
@@ -7963,6 +7963,8 @@ Optional<ESTree::Node *> JSParserImpl::reparseAssignmentPattern(
         return setLocation(cover, cover, id);
       }
     }
+#endif
+#if HERMES_PARSE_FLOW
     if (auto *typecast = dyn_cast<ESTree::TypeCastExpressionNode>(node)) {
       auto optAssn = reparseAssignmentPattern(typecast->_expression, inDecl);
       auto *type = typecast->_typeAnnotation;

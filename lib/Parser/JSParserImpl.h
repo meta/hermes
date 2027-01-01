@@ -342,19 +342,12 @@ class JSParserImpl {
   UniqueString *esIdent_;
   UniqueString *commonJSIdent_;
   UniqueString *mixinsIdent_;
-  UniqueString *thisIdent_;
 
-  UniqueString *anyIdent_;
   UniqueString *mixedIdent_;
   UniqueString *emptyIdent_;
-  UniqueString *booleanIdent_;
   UniqueString *boolIdent_;
-  UniqueString *numberIdent_;
-  UniqueString *stringIdent_;
   UniqueString *voidIdent_;
   UniqueString *nullIdent_;
-  UniqueString *symbolIdent_;
-  UniqueString *bigintIdent_;
 
   UniqueString *mappedTypeOptionalIdent_;
   UniqueString *mappedTypePlusOptionalIdent_;
@@ -377,6 +370,13 @@ class JSParserImpl {
 #endif
 
 #if HERMES_PARSE_FLOW || HERMES_PARSE_TS
+  UniqueString *thisIdent_;
+  UniqueString *anyIdent_;
+  UniqueString *booleanIdent_;
+  UniqueString *numberIdent_;
+  UniqueString *stringIdent_;
+  UniqueString *symbolIdent_;
+  UniqueString *bigintIdent_;
   UniqueString *keyofIdent_;
   UniqueString *readonlyIdent_;
   UniqueString *namespaceIdent_;
@@ -388,6 +388,8 @@ class JSParserImpl {
   UniqueString *neverIdent_;
   UniqueString *undefinedIdent_;
   UniqueString *unknownIdent_;
+#endif
+#if HERMES_PARSE_TS
   UniqueString *uniqueIdent_;
   UniqueString *satisfiesIdent_;
 #endif
@@ -1783,7 +1785,7 @@ class JSParserImpl {
       bool &matched);
 #endif
 
-#if HERMES_PARSE_FLOW
+#if HERMES_PARSE_FLOW || HERMES_PARSE_TS
   /// Attempt to parse a CoverTypedIdentifierNode which consists of a
   /// node which may be an arrow parameter, a colon, and a type.
   /// \param test the LHS of the potential CoverTypedIdentifierNode.

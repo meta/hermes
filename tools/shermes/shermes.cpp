@@ -754,6 +754,13 @@ std::shared_ptr<Context> createContext() {
     llvh::errs() << "error: no typed dialect parser is configured\n";
     return nullptr;
   }
+#if !HERMES_PARSE_FLOW
+  // The type checker needs it, also for TypeScript.
+  if (cli::Typed) {
+    llvh::errs() << "error: -typed needs a build with HERMES_PARSE_FLOW\n";
+    return nullptr;
+  }
+#endif
 
   if (cli::DebugInfoLevel >= DebugLevel::g3) {
     context->setDebugInfoSetting(DebugInfoSetting::ALL);

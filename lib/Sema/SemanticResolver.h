@@ -298,8 +298,8 @@ class SemanticResolver
   void visit(ESTree::CoverTrailingCommaNode *node);
   void visit(ESTree::CoverInitializerNode *node);
   void visit(ESTree::CoverRestElementNode *node);
-#if HERMES_PARSE_FLOW
   void visit(ESTree::CoverTypedIdentifierNode *node);
+#if HERMES_PARSE_FLOW
   void visit(ESTree::TypeAliasNode *node);
   void visit(ESTree::TypeParameterDeclarationNode *node);
   void visit(ESTree::TypeParameterInstantiationNode *node);

@@ -121,7 +121,6 @@ HERMES_KEYWORD(Exports, "exports")
 HERMES_KEYWORD(ES, "ES")
 HERMES_KEYWORD(CommonJS, "CommonJS")
 HERMES_KEYWORD(Mixins, "mixins")
-HERMES_KEYWORD(Any, "any")
 HERMES_KEYWORD(Mixed, "mixed")
 HERMES_KEYWORD(Empty, "empty")
 HERMES_KEYWORD(Void, "void")
@@ -144,9 +143,6 @@ HERMES_KEYWORD(Writeonly, "writeonly")
 #endif
 
 #if HERMES_PARSE_TS
-HERMES_KEYWORD(Readonly, "readonly")
-HERMES_KEYWORD(Never, "never")
-HERMES_KEYWORD(Unknown, "unknown")
 HERMES_KEYWORD(Unique, "unique")
 HERMES_KEYWORD(Abstract, "abstract")
 HERMES_KEYWORD(Accessor, "accessor")
@@ -158,6 +154,10 @@ HERMES_KEYWORD(Require, "require")
 #endif
 
 #if HERMES_PARSE_FLOW || HERMES_PARSE_TS
+HERMES_KEYWORD(Any, "any")
+HERMES_KEYWORD(Readonly, "readonly")
+HERMES_KEYWORD(Never, "never")
+HERMES_KEYWORD(Unknown, "unknown")
 HERMES_KEYWORD(Keyof, "keyof")
 HERMES_KEYWORD(Namespace, "namespace")
 HERMES_KEYWORD(Is, "is")

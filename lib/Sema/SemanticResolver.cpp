@@ -1723,11 +1723,11 @@ void SemanticResolver::visit(CoverRestElementNode *node) {
   sm_.error(node->getSourceRange(), "'...' not allowed in this context");
 }
 
-#if HERMES_PARSE_FLOW
 void SemanticResolver::visit(CoverTypedIdentifierNode *node) {
   sm_.error(node->getSourceRange(), "typecast not allowed in this context");
 }
 
+#if HERMES_PARSE_FLOW
 void SemanticResolver::visit(TypeAliasNode *node) {
   // Do nothing.
 }

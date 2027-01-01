@@ -913,7 +913,7 @@ ESTree::NodePtr parseJS(
     return parsedAST;
   }
 
-#if HERMES_PARSE_TS
+#if HERMES_PARSE_TS && HERMES_PARSE_FLOW
   // Convert TS AST to Flow AST as an intermediate step until we have a
   // separate TS type checker.
   if (flowContext && context->getParseTS()) {
