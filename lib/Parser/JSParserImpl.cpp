@@ -4958,7 +4958,7 @@ Optional<ESTree::Node *> JSParserImpl::parseNewExpressionOrOptionalExpression(
         tok_,
         tok_,
         new (context_) ESTree::IdentifierNode(targetIdent_, nullptr, false));
-    advance();
+    advance(JSLexer::GrammarContext::AllowDiv);
     auto *expr = setLocation(
         meta, prop, new (context_) ESTree::MetaPropertyNode(meta, prop));
     return parseOptionalExpressionExceptNew_tail(
