@@ -1250,6 +1250,8 @@ Optional<ESTree::VariableDeclarationNode *> JSParserImpl::parseUsingDeclaration(
   if (isAwaitUsing) {
     // await using Identifier
     //       ^
+    if (isAtErrorLimit())
+      return None;
     assert(checkUnescaped(kw_.identUsing));
     advance();
     kindIdent = kw_.identAwaitUsing;

@@ -645,6 +645,14 @@ class JSParserImpl {
   /// Check whether the current token is an assignment operator.
   bool checkAssign() const;
 
+  /// The functions for a lookahead ignore errors, and advance() reports them.
+  /// At the error limit, the lexer goes to the end of the source, except in a
+  /// comment. Then the token that the lookahead has seen doesn't follow.
+  /// \return whether the limit has been reached. The parser should stop.
+  bool isAtErrorLimit() const {
+    return sm_.isErrorLimitReached();
+  }
+
   /// Check whether the current token begins a Declaration.
   bool checkDeclaration() {
     if (checkN(

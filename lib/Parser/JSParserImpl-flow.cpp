@@ -237,6 +237,8 @@ Optional<ESTree::Node *> JSParserImpl::parseComponentDeclarationFlow(
     bool declare,
     bool isAsync) {
   // component
+  if (isAtErrorLimit())
+    return None;
   assert(check(componentIdent_));
   advance();
 
@@ -786,6 +788,8 @@ Optional<ESTree::Node *> JSParserImpl::parseHookDeclarationFlow(
     SMLoc start,
     bool isAsync) {
   // hook
+  if (isAtErrorLimit())
+    return None;
   assert(check(hookIdent_));
   advance();
 
@@ -1014,6 +1018,8 @@ Optional<ESTree::Node *> JSParserImpl::parseMatchCallOrMatchExpressionFlow() {
       new (context_)
           ESTree::IdentifierNode(tok_->getIdentifier(), nullptr, false));
   advance();
+  if (isAtErrorLimit())
+    return None;
 
   auto parenLoc = tok_->getStartLoc();
   ESTree::NodeList argList;
@@ -2306,6 +2312,8 @@ Optional<ESTree::Node *> JSParserImpl::parseDeclareFunctionFlow(SMLoc start) {
 }
 
 Optional<ESTree::Node *> JSParserImpl::parseDeclareHookFlow(SMLoc start) {
+  if (isAtErrorLimit())
+    return None;
   assert(check(hookIdent_));
   return parseDeclareFunctionOrHookFlow(start, true);
 }

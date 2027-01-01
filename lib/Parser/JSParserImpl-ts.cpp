@@ -817,6 +817,8 @@ Optional<ESTree::Node *> JSParserImpl::parseTSDeclaration() {
     return parseTSModuleDeclaration();
 
   if (checkAndEat(kw_.identDeclare)) {
+    if (isAtErrorLimit())
+      return None;
     llvh::SaveAndRestore<bool> saveAmbient{inTSAmbientContext_, true};
     ESTree::Node *decl;
     if (check(TokenKind::rw_var)) {
@@ -1022,6 +1024,8 @@ Optional<ESTree::Node *> JSParserImpl::parseTSEnumDeclaration() {
   assert(check(TokenKind::rw_enum, TokenKind::rw_const));
   SMLoc start = tok_->getStartLoc();
   bool isConst = checkAndEat(TokenKind::rw_const);
+  if (isAtErrorLimit())
+    return None;
   assert(check(TokenKind::rw_enum));
   advance();
 
@@ -1100,6 +1104,8 @@ Optional<ESTree::Node *> JSParserImpl::parseTSModuleDeclaration() {
   // The name of `global` is `global`.
   if (!check(kw_.identGlobal))
     advance();
+  if (isAtErrorLimit())
+    return None;
   if (check(TokenKind::string_literal)) {
     id = setLocation(
         tok_,
@@ -1455,6 +1461,8 @@ Optional<ESTree::Node *> JSParserImpl::parseTSPrimaryType() {
           // asserts x is T
           //         ^
           advance(JSLexer::GrammarContext::Type);
+          if (isAtErrorLimit())
+            return None;
           ESTree::Node *name = check(TokenKind::rw_this)
               ? static_cast<ESTree::Node *>(new (context_)
                                                 ESTree::TSThisTypeNode())
