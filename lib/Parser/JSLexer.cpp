@@ -795,6 +795,17 @@ const Token *JSLexer::advanceInJSXChild() {
                 getStringLiteral(rawStorage_.str()));
             break;
           }
+          // JSXTextCharacter is any character except for {, <, > and }. Flow
+          // accepts the last two in almost all texts.
+          if (LLVM_UNLIKELY(c == '>' || c == '}') && !isFlow_) {
+            // At the error limit, this goes to the end of the source.
+            if (!error(
+                    SMLoc::getFromPointer(curCharPtr_),
+                    llvh::Twine("unexpected '") + llvh::Twine(c) +
+                        "' in the text of a JSX element, use {'" +
+                        llvh::Twine(c) + "'} instead"))
+              continue;
+          }
           tmpStorage_.push_back(c);
           rawStorage_.push_back(c);
           ++curCharPtr_;

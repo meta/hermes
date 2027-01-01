@@ -411,8 +411,8 @@ class JSLexer {
 
   bool strictMode_;
 
-  /// Whether a name in a type can contain a `@` or be `%checks`, as in Flow.
-  bool flowTypeNames_{true};
+  /// Whether to scan names in types and the text of JSX elements like Flow.
+  bool isFlow_{true};
 
   /// Whether to store the comments instead of skipping them.
   bool storeComments_{false};
@@ -538,8 +538,11 @@ class JSLexer {
     strictMode_ = strictMode;
   }
 
-  void setFlowTypeNames(bool flowTypeNames) {
-    flowTypeNames_ = flowTypeNames;
+  /// Set whether to scan names in types and the text of JSX elements like Flow.
+  /// In a type, a name can contain a `@` or be `%checks` then. A text can
+  /// contain `>` and `}`.
+  void setIsFlow(bool isFlow) {
+    isFlow_ = isFlow;
   }
 
   bool getStoreComments() const {
@@ -650,7 +653,8 @@ class JSLexer {
 
 #if HERMES_PARSE_JSX
   /// Consume the current token and scan a new one inside a JSX child.
-  /// This scans JSXText or one of the punctuators: {, <, >, }.
+  /// This scans JSXText or one of the punctuators { and <. It reports > and },
+  /// except in Flow.
   const Token *advanceInJSXChild();
 #endif
 
@@ -1066,7 +1070,7 @@ class JSLexer {
   ///   contain an `@` and `%checks` is one too.
   bool isFlowType(GrammarContext grammarContext) const {
     return HERMES_PARSE_FLOW && grammarContext == GrammarContext::Type &&
-        flowTypeNames_;
+        isFlow_;
   }
 
   /// Attempt to scan an identifier with the assumption that there are no
