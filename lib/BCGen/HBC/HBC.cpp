@@ -89,7 +89,7 @@ static void compileLazyFunctionWorker(void *argPtr) {
     AllocationScope alloc(context.getAllocator());
 
     parser::JSParser parser(context, directMeta->bufferId, parser::LazyParse);
-    parser.setStrictMode(directMeta->strictMode);
+    parser.setStrictMode(directMeta->outerStrictMode);
 
     auto optParsed = parser.parseLazyFunction(
         directMeta->nodeKind,

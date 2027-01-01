@@ -843,6 +843,7 @@ Optional<ESTree::BlockStatementNode *> JSParserImpl::parseFunctionBody(
       auto *body =
           new (context_) ESTree::BlockStatementNode(std::move(stmtList), false);
       body->isLazyFunctionBody = true;
+      body->outerStrictMode = outerStrictMode_;
       // Set params based on what they were at the _start_ of the function's
       // source, not what they are now, because they might have changed.
       // For example,

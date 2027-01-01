@@ -283,6 +283,7 @@ class Cloner {
       auto *newBlock = llvh::cast<BlockStatementNode>(newNode);
       newBlock->bufferId = oldBlock->bufferId;
       newBlock->isLazyFunctionBody = oldBlock->isLazyFunctionBody;
+      newBlock->outerStrictMode = oldBlock->outerStrictMode;
       newBlock->paramYield = oldBlock->paramYield;
       newBlock->paramAwait = oldBlock->paramAwait;
     }

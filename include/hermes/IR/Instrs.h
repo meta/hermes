@@ -6782,8 +6782,8 @@ class LazyCompilationData {
   /// The type of function, e.g. statement or expression.
   ESTree::NodeKind nodeKind;
 
-  /// Whether or not the function is strict.
-  bool strictMode;
+  /// Whether the code around the function is strict.
+  bool outerStrictMode;
 
   /// The Yield param to restore when parsing.
   bool paramYield;
@@ -6801,13 +6801,13 @@ class LazyCompilationData {
       uint32_t bufferId,
       sema::FunctionInfo *semInfo,
       ESTree::NodeKind nodeKind,
-      bool strictMode,
+      bool outerStrictMode,
       bool paramYield,
       bool paramAwait)
       : bufferId(bufferId),
         semInfo(semInfo),
         nodeKind(nodeKind),
-        strictMode(strictMode),
+        outerStrictMode(outerStrictMode),
         paramYield(paramYield),
         paramAwait(paramAwait) {}
 };

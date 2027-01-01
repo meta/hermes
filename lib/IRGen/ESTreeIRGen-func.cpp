@@ -1578,7 +1578,7 @@ void ESTreeIRGen::setupLazyFunction(
       bodyBlock->bufferId,
       functionNode->getSemInfo(),
       getLazyFunctionKind(functionNode, parentNode),
-      ESTree::isStrict(functionNode->strictness),
+      bodyBlock->outerStrictMode,
       bodyBlock->paramYield,
       bodyBlock->paramAwait};
 

@@ -145,6 +145,8 @@ class JSParserImpl {
   /// Parse the AST of a specified function type at a given starting point.
   /// This is used for lazy compilation to parse and compile the function on
   /// the first call.
+  /// \pre the strict mode is that of the code around the function. A method
+  ///   starts with its key, which isn't strict if only the method is.
   Optional<ESTree::NodePtr> parseLazyFunction(
       ESTree::NodeKind kind,
       bool paramYield,
@@ -207,6 +209,10 @@ class JSParserImpl {
 
   /// Set when the parser sees the 'use static builtin' directive in any scope.
   bool useStaticBuiltin_{false};
+
+  /// Whether the code around the current function is strict. A lazy function
+  /// must be parsed again in that mode. Only set by SaveFunctionState.
+  bool outerStrictMode_{false};
 
   /// Set when the parser is inside a generator function.
   /// This is used when checking if `yield` is a valid Identifier name.
@@ -2596,6 +2602,7 @@ class JSParserImpl {
   class SaveFunctionState {
     JSParserImpl *const parser_;
     const bool oldStrictMode_;
+    const bool oldOuterStrictMode_;
     const unsigned oldSeenDirectiveSize_;
     const unsigned oldFirstFunctionDirective_;
     const bool oldIsArrowFunction_;
@@ -2608,11 +2615,13 @@ class JSParserImpl {
         bool isArrowFunction = false)
         : parser_(parser),
           oldStrictMode_(parser->isStrictMode()),
+          oldOuterStrictMode_(parser->outerStrictMode_),
           oldSeenDirectiveSize_(parser->getSeenDirectives().size()),
           oldFirstFunctionDirective_(parser->firstFunctionDirective_),
           oldIsArrowFunction_(parser->isArrowFunction_),
           oldContainsArrowFunctions_(parser->containsArrowFunctions_) {
       parser->firstFunctionDirective_ = oldSeenDirectiveSize_;
+      parser->outerStrictMode_ = oldStrictMode_;
       parser->isArrowFunction_ = isArrowFunction;
       if (isArrowFunction) {
         parser->containsArrowFunctions_ = true;
@@ -2623,6 +2632,7 @@ class JSParserImpl {
     }
     ~SaveFunctionState() {
       parser_->setStrictMode(oldStrictMode_);
+      parser_->outerStrictMode_ = oldOuterStrictMode_;
       parser_->getSeenDirectives().resize(oldSeenDirectiveSize_);
       parser_->firstFunctionDirective_ = oldFirstFunctionDirective_;
       if (!parser_->isArrowFunction_) {

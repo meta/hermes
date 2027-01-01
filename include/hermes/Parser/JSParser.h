@@ -114,6 +114,8 @@ class JSParser {
   /// Parse the AST of a specified function type at a given starting point.
   /// This is used for lazy compilation to parse and compile the function on
   /// the first call.
+  /// \pre the strict mode is that of the code around the function. A method
+  ///   starts with its key, which isn't strict if only the method is.
   llvh::Optional<ESTree::NodePtr> parseLazyFunction(
       ESTree::NodeKind kind,
       bool paramYield,

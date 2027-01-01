@@ -509,7 +509,7 @@ std::unique_ptr<BytecodeFunction> DirectFuncEmitter::buildLazyStubFunction(
   meta->semInfo = info;
   meta->bufferId = bodyBlock->bufferId;
   meta->nodeKind = getDirectLazyFunctionKind(fn, pending.parentNode);
-  meta->strictMode = strict;
+  meta->outerStrictMode = bodyBlock->outerStrictMode;
   meta->paramYield = bodyBlock->paramYield;
   meta->paramAwait = bodyBlock->paramAwait;
   meta->incomingEnvDepth = pending.incomingEnvDepth;
@@ -621,7 +621,6 @@ std::unique_ptr<BytecodeFunction> DirectFuncEmitter::emit() {
     meta->kind = DirectFunctionMeta::Kind::CompiledEval;
     meta->sourceRange = funcRange;
     meta->semInfo = semInfo_;
-    meta->strictMode = strictMode_;
     meta->incomingEnvDepth = incomingEnvDepth_;
     meta->parentDirectScopeID = parentDirectScopeID_;
     meta->parentScopeTable = parentScopeTable_;

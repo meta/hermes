@@ -175,7 +175,7 @@ struct DirectFunctionMeta {
   /// For Lazy functions: parser restart parameters.
   uint32_t bufferId = 0;
   ESTree::NodeKind nodeKind = ESTree::NodeKind::Empty;
-  bool strictMode = false;
+  bool outerStrictMode = false;
   bool paramYield = false;
   bool paramAwait = false;
 

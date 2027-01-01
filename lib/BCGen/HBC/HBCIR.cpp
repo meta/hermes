@@ -224,10 +224,7 @@ void compileLazyFunctionIR(
 
   parser::JSParser parser(context, lazyData.bufferId, parser::LazyParse);
 
-  // Note: we don't know the parent's strictness, which we need to pass, but
-  // we can just use the child's strictness, which is always stricter or equal
-  // to the parent's.
-  parser.setStrictMode(lazyData.strictMode);
+  parser.setStrictMode(lazyData.outerStrictMode);
 
   auto optParsed = parser.parseLazyFunction(
       lazyData.nodeKind,

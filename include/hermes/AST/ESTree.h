@@ -381,6 +381,9 @@ class BlockStatementDecoration : public ScopeDecorationBase {
   uint32_t bufferId;
   /// True if this is a function body that was pruned while pre-parsing.
   bool isLazyFunctionBody{false};
+  /// If this is a lazy block, whether the code around the function is strict.
+  /// The function starts in that mode when eagerly parsing.
+  bool outerStrictMode{false};
   /// If this is a lazy block, the Yield param to restore when eagerly parsing.
   bool paramYield{false};
   /// If this is a lazy block, the Await param to restore when eagerly parsing.
