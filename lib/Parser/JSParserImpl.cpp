@@ -2038,6 +2038,7 @@ Optional<ESTree::Node *> JSParserImpl::parseForStatement(Param param) {
 
   // Whether the head starts with `let`, but not with a declaration.
   bool startsWithLetName = false;
+  bool startsWithAsync = false;
 
   // In loose mode, `let` can be a name: for (let;;), for (let in x).
   if (checkN(TokenKind::rw_var, TokenKind::rw_const) ||
@@ -2125,6 +2126,7 @@ Optional<ESTree::Node *> JSParserImpl::parseForStatement(Param param) {
   } else {
     if (!check(TokenKind::semi)) {
       startsWithLetName = checkUnescaped(letIdent_);
+      startsWithAsync = checkUnescaped(asyncIdent_);
       llvh::Optional<ESTree::Node *> optExpr1;
       if (await) {
         //   for await ( LeftHandSideExpression
@@ -2138,7 +2140,7 @@ Optional<ESTree::Node *> JSParserImpl::parseForStatement(Param param) {
         //   for ( LeftHandSideExpression
         //         ^
         // Lookahead for LeftHandSideExpression cannot be 'let' or 'async of'.
-        // Before 'of', `let` is reported below.
+        // Both are reported below.
         // To distinguish between the two productions here, we let the resolver
         // check that the LHS of the `of` or `in` is valid (the resolver will
         // throw the error instead of the parser).
@@ -2182,6 +2184,12 @@ Optional<ESTree::Node *> JSParserImpl::parseForStatement(Param param) {
       error(
           expr1->getSourceRange(),
           "the target of a for..of loop can't start with 'let'");
+    }
+    if (!forInLoop && !await && startsWithAsync &&
+        isa<ESTree::IdentifierNode>(expr1)) {
+      error(
+          expr1->getSourceRange(),
+          "the target of a for..of loop can't be 'async'");
     }
 
     auto optRightExpr =
@@ -7596,7 +7604,7 @@ bool JSParserImpl::reparseArrowParameters(
     // Set `isAsync = true` to indicate that this was async.
     auto *callee = dyn_cast<ESTree::IdentifierNode>(callNode->_callee);
     if (!isAsync && callNode->getParens() == 0 && callee &&
-        callee->_name == asyncIdent_ &&
+        callee->_name == asyncIdent_ && callee->getParens() == 0 &&
         isUnescaped(callee->_name, callee->getSourceRange()) && !hasNewLine &&
         !callNode->_typeArguments) {
       nodeList = std::move(callNode->_arguments);
@@ -8317,7 +8325,8 @@ Optional<ESTree::Node *> JSParserImpl::parseAssignmentExpression(
   struct State {
     SMLoc leftStartLoc = {};
     Optional<ESTree::Node *> optLeftExpr = llvh::None;
-    bool hasNewLine = false;
+    /// Whether a new line follows the `async` at the start.
+    bool asyncHasNewLine = false;
     UniqueString *op = nullptr;
     SMLoc debugLoc = {};
 
@@ -8365,6 +8374,7 @@ Optional<ESTree::Node *> JSParserImpl::parseAssignmentExpression(
       if (optNext.hasValue() && *optNext == TokenKind::identifier) {
         forceAsync = true;
       }
+      state.asyncHasNewLine = !optNext.hasValue();
 #if HERMES_PARSE_FLOW || HERMES_PARSE_TS
       mayProbeArrow = context_.getParseTypes() && optNext.hasValue() &&
           (*optNext == TokenKind::less || *optNext == TokenKind::l_paren);
@@ -8540,7 +8550,6 @@ Optional<ESTree::Node *> JSParserImpl::parseAssignmentExpression(
 #endif
 
     state.leftStartLoc = tok_->getStartLoc();
-    state.hasNewLine = lexer_.isNewLineBeforeCurrentToken();
     state.optLeftExpr = parseConditionalExpression(
         param, coverTypedParameters, allowTypedArrowFunction);
     if (!state.optLeftExpr)
@@ -8659,7 +8668,7 @@ Optional<ESTree::Node *> JSParserImpl::parseAssignmentExpression(
                         param,
                         forceEagerly,
                         *state.optLeftExpr,
-                        state.hasNewLine,
+                        state.asyncHasNewLine,
                         /* typeParams */ nullptr,
                         returnType,
                         /* predicate */ nullptr,
@@ -8711,13 +8720,24 @@ Optional<ESTree::Node *> JSParserImpl::parseAssignmentExpression(
           param,
           forceEagerly,
           *state.optLeftExpr,
-          state.hasNewLine,
+          state.asyncHasNewLine,
           typeParams,
           returnType,
           predicate,
           typeParams ? typeParams->getStartLoc() : startLoc,
           allowTypedArrowFunction,
           forceAsync);
+    }
+
+    if (forceAsync) {
+      // async x
+      //        ^
+      errorExpected(
+          TokenKind::equalgreater,
+          "in async arrow function",
+          "start of function",
+          startLoc);
+      return None;
     }
 
 #if HERMES_PARSE_FLOW

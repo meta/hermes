@@ -1134,28 +1134,27 @@ OptValue<TokenKind> JSLexer::lookahead1(OptValue<TokenKind> expectedToken) {
   SMLoc start = token_.getStartLoc();
   SMLoc end = token_.getEndLoc();
   const char *cur = curCharPtr_;
-  SourceErrorManager::SaveAndSuppressMessages suppress(&sm_);
-
-  // Remove any comments that were stored during the lookahead
-  auto savedCommentStorageSize = commentStorage_.size();
-  auto commentScope = llvh::make_scope_exit([&] {
-    if (storeComments_)
-      commentStorage_.erase(
-          commentStorage_.begin() + savedCommentStorageSize,
-          commentStorage_.end());
-  });
+  const bool savedNewLine = newLineBeforeCurrentToken_;
+  const SMLoc savedPrevTokenEndLoc = prevTokenEndLoc_;
+  const auto savedCommentStorageSize = commentStorage_.size();
 
   // The caller doesn't care what a '/' starts. A regular expression would have
   // to be scanned to its end.
-  advance(GrammarContext::AllowDiv);
+  {
+    SourceErrorManager::SaveAndSuppressMessages suppress(&sm_);
+    advance(GrammarContext::AllowDiv);
+  }
   OptValue<TokenKind> kind = token_.getKind();
   if (RequireNoNewLine && isNewLineBeforeCurrentToken()) {
     // Disregard anything after LineTerminator.
     kind = llvh::None;
-  } else if (expectedToken == kind) {
-    // Do not move the cursor back.
-    return kind;
   }
+
+  // Remove any comments that were stored during the lookahead.
+  if (storeComments_)
+    commentStorage_.erase(
+        commentStorage_.begin() + savedCommentStorageSize,
+        commentStorage_.end());
 
   token_.setStart(start.getPointer());
   token_.setEnd(end.getPointer());
@@ -1167,11 +1166,18 @@ OptValue<TokenKind> JSLexer::lookahead1(OptValue<TokenKind> expectedToken) {
     token_.setResWord(savedKind, savedIdent);
   }
   seek(SMLoc::getFromPointer(cur));
+  newLineBeforeCurrentToken_ = savedNewLine;
+  prevTokenEndLoc_ = savedPrevTokenEndLoc;
 
   // Undo the storage for the token we just advanced to.
   if (LLVM_UNLIKELY(storeTokens_)) {
     tokenStorage_.pop_back();
   }
+
+  // Scan the expected token again, to report messages and store comments. It
+  // isn't the same token if there are too many errors.
+  if (kind && kind == expectedToken)
+    kind = advance(GrammarContext::AllowDiv)->getKind();
 
   return kind;
 }
@@ -1189,6 +1195,8 @@ OptValue<TokenKind> JSLexer::lookahead2(UniqueString *expectedIdent) {
   SMLoc start = token_.getStartLoc();
   SMLoc end = token_.getEndLoc();
   const char *cur = curCharPtr_;
+  const bool savedNewLine = newLineBeforeCurrentToken_;
+  const SMLoc savedPrevTokenEndLoc = prevTokenEndLoc_;
   SourceErrorManager::SaveAndSuppressMessages suppress(&sm_);
 
   // Remove any comments that were stored during the lookahead.
@@ -1213,6 +1221,8 @@ OptValue<TokenKind> JSLexer::lookahead2(UniqueString *expectedIdent) {
       token_.setResWord(savedKind, savedIdent);
     }
     seek(SMLoc::getFromPointer(cur));
+    newLineBeforeCurrentToken_ = savedNewLine;
+    prevTokenEndLoc_ = savedPrevTokenEndLoc;
   });
 
   advance(GrammarContext::AllowDiv);

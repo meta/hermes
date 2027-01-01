@@ -1095,6 +1095,42 @@ TEST(JSLexerTest, LookaheadTest) {
   ASSERT_EQ(TokenKind::eof, lex.advance()->getKind());
 }
 
+// lookahead1() and lookahead2() must restore everything about the current
+// token.
+TEST(JSLexerTest, LookaheadRestoreTest) {
+  JSLexer::Allocator alloc;
+  StringTable strTab(alloc);
+  SourceErrorManager sm;
+  DiagContext diag(sm);
+
+  JSLexer lex("a\nb c d", sm, alloc, &strTab);
+  const SMLoc endOfA = lex.advance()->getEndLoc();
+  lex.advance();
+
+  ASSERT_EQ(TokenKind::identifier, *lex.lookahead1(llvh::None));
+  EXPECT_TRUE(lex.isNewLineBeforeCurrentToken());
+  EXPECT_EQ(endOfA, lex.getPrevTokenEndLoc());
+
+  ASSERT_EQ(TokenKind::identifier, *lex.lookahead2(lex.getIdentifier("c")));
+  EXPECT_TRUE(lex.isNewLineBeforeCurrentToken());
+  EXPECT_EQ(endOfA, lex.getPrevTokenEndLoc());
+}
+
+// lookahead1() reports the errors before the expected token when it keeps it.
+TEST(JSLexerTest, LookaheadErrorTest) {
+  JSLexer::Allocator alloc;
+  SourceErrorManager sm;
+  sm.setErrorLimit(1);
+  DiagContext diag(sm);
+
+  JSLexer lex("a \x01 b", sm, alloc);
+  lex.advance();
+  EXPECT_EQ(TokenKind::eof, *lex.lookahead1(TokenKind::identifier));
+  EXPECT_EQ(TokenKind::eof, lex.getCurToken()->getKind());
+  // The second error is "too many errors emitted".
+  EXPECT_EQ(2, diag.getErrCount());
+}
+
 // lookahead1() and lookahead2() must not scan a regular expression, which can
 // end far away.
 TEST(JSLexerTest, LookaheadSlashTest) {

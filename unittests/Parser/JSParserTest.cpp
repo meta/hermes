@@ -285,6 +285,17 @@ TEST(JSParserTest, TestStoredTokens) {
   }
 
   {
+    // The parser looks at the token after `async`.
+    JSParser parser(context, "async /* c */ x => x;");
+    parser.setStoreTokens(true);
+    parser.setStoreComments(true);
+    auto parsed = parser.parse();
+    ASSERT_TRUE(parsed.hasValue());
+    EXPECT_EQ(6, parser.getStoredTokens().size());
+    EXPECT_EQ(1, parser.getStoredComments().size());
+  }
+
+  {
     // The parser looks at the token after `let`.
     JSParser parser(context, "let / 2; for (let / 2;;);");
     parser.setStoreTokens(true);

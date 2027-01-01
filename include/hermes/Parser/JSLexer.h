@@ -666,7 +666,8 @@ class JSLexer {
   }
 
   /// Skip over any whitespace and return the kind of the next token.
-  /// Does not report any error messages during lookahead.
+  /// Does not report any error messages during lookahead, unless the next token
+  /// is \p expectedToken.
   /// For example, this is used to determine whether we're in the
   ///   async [no LineTerminator here] function
   ///         ^
@@ -678,7 +679,7 @@ class JSLexer {
   /// \param RequireNoNewLine if true, then return llvh::None when there is a
   ///   newline before the token seen by lookahead.
   /// \param expectedToken if not None, then if the next token is expectedToken,
-  ///   the next token is scanned and the curCharPtr_ isn't reset.
+  ///   it becomes the current token.
   /// \return the kind of next token if available, otherwise return None.
   template <bool RequireNoNewLine = true>
   OptValue<TokenKind> lookahead1(OptValue<TokenKind> expectedToken);

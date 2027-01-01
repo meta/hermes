@@ -8,6 +8,9 @@
 // RUN: (! %hermesc -dump-ast %s 2>&1 ) | %FileCheck --match-full-lines %s
 
 for (async of 1);
-// CHECK: {{.*}}:10:15: error: ';' or 'in' expected inside 'for'
+// CHECK: {{.*}}:10:15: error: '=>' expected in async arrow function
 // CHECK-NEXT: for (async of 1);
-// CHECK-NEXT: ~~~~~~~~~~~~~~^
+// CHECK-NEXT:      ~~~~~~~~~^
+
+// RUN: (! printf 'for (async\nof []);' | %hermesc -dump-ast - 2>&1) | %FileCheck %s --check-prefix=NEWLINE
+// NEWLINE: :1:6: error: the target of a for..of loop can't be 'async'
