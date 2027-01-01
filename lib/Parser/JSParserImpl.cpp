@@ -1804,6 +1804,8 @@ Optional<ESTree::Node *> JSParserImpl::parseExpressionOrLabelledStatement(
   if (startsWithIdentifier && isa<ESTree::IdentifierNode>(optExpr.getValue()) &&
       checkAndEat(TokenKind::colon)) {
     auto *id = cast<ESTree::IdentifierNode>(optExpr.getValue());
+    // With an escape, `await` is only a name.
+    checkReparsedIdentifier(id);
 
     ESTree::Node *body = nullptr;
     if (check(TokenKind::rw_function)) {
@@ -5328,10 +5330,10 @@ inline void JSParserImpl::convertIdentOpIfPossible() {
     // On a new line, it is the name that starts the next statement.
     if (lexer_.isNewLineBeforeCurrentToken())
       return;
-    if (tok_->getIdentifier() == asIdent_)
+    if (check(asIdent_))
       lexer_.convertCurTokenToIdentOp(TokenKind::as_operator);
 #if HERMES_PARSE_TS
-    else if (tok_->getIdentifier() == satisfiesIdent_ && context_.getParseTS())
+    else if (check(satisfiesIdent_) && context_.getParseTS())
       lexer_.convertCurTokenToIdentOp(TokenKind::satisfies_operator);
 #endif
   }
@@ -5339,6 +5341,37 @@ inline void JSParserImpl::convertIdentOpIfPossible() {
 };
 
 #if HERMES_PARSE_FLOW || HERMES_PARSE_TS
+bool JSParserImpl::reportEscapedTypeName() {
+  if (!check(TokenKind::identifier))
+    return false;
+  UniqueString *id = tok_->getIdentifier();
+  SMRange range = tok_->getSourceRange();
+  if (LLVM_LIKELY(isUnescaped(id, range)))
+    return false;
+  bool isBuiltin = id == anyIdent_ || id == bigintIdent_ ||
+      id == booleanIdent_ || id == neverIdent_ || id == numberIdent_ ||
+      id == stringIdent_ || id == symbolIdent_ || id == undefinedIdent_ ||
+      id == unknownIdent_;
+#if HERMES_PARSE_FLOW
+  if (context_.getParseFlow()) {
+    isBuiltin |= id == boolIdent_ || id == emptyIdent_ || id == mixedIdent_;
+    // In Flow, a name before a type is parsed as a type first, for example the
+    // one of a parameter. `is` can also follow it, on the same line. This
+    // misses the branches of a conditional type.
+    OptValue<TokenKind> optNext = lexer_.lookahead1<false>(None);
+    if (optNext &&
+        (*optNext == TokenKind::colon || *optNext == TokenKind::question))
+      return false;
+    optNext = lexer_.lookahead1(None);
+    if (optNext && *optNext == TokenKind::identifier)
+      return false;
+  }
+#endif
+  if (isBuiltin)
+    error(range, "the name of a built-in type can't contain escapes");
+  return isBuiltin;
+}
+
 bool JSParserImpl::checkCastOfAsync() {
   assert(checkUnescaped(asyncIdent_));
   if (!context_.getParseTypes())
@@ -6375,7 +6408,7 @@ Optional<ESTree::DecoratorNode *> JSParserImpl::parseDecorator() {
     SMLoc exprLoc = tok_->getStartLoc();
     checkIdentifierReference(
         tok_->getSourceRange(), tok_->getResWordOrIdentifier());
-    if (paramAwait_ && check(awaitIdent_)) {
+    if (paramAwait_ && tok_->getResWordOrIdentifier() == awaitIdent_) {
       error(
           tok_->getSourceRange(),
           "Unexpected usage of 'await' as an identifier reference");
@@ -8344,8 +8377,7 @@ Optional<ESTree::Node *> JSParserImpl::parseAssignmentExpression(
                          bool allowGenericArrow) -> Optional<ESTree::Node *> {
     // Check for yield, which may be lexed as a reserved word, but only in
     // strict mode.
-    if (paramYield_ && check(TokenKind::rw_yield, TokenKind::identifier) &&
-        tok_->getResWordOrIdentifier() == yieldIdent_) {
+    if (paramYield_ && (check(TokenKind::rw_yield) || check(yieldIdent_))) {
       auto optYieldExpr =
           parseYieldExpression(param.get(ParamIn), allowTypedArrowFunction);
       if (!optYieldExpr)

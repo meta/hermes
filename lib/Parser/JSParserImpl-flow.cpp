@@ -492,7 +492,7 @@ Optional<ESTree::Node *> JSParserImpl::parseComponentParameterFlow(
 }
 
 Optional<UniqueString *> JSParserImpl::parseRenderTypeOperator() {
-  assert(tok_->getResWordOrIdentifier() == rendersIdent_);
+  assert(check(rendersIdent_));
   auto typeOperator = rendersIdent_;
   if (tok_->checkFollowingCharacter('?')) {
     SMLoc start = advance(JSLexer::GrammarContext::Type).Start;
@@ -3043,10 +3043,8 @@ Optional<ESTree::Node *> JSParserImpl::parseTypeAnnotationBeforeColonFlow() {
   // its a type or an identifier otherwise it could fail to parse.
   if (check(TokenKind::identifier) &&
       (context_.getParseFlowComponentSyntax())) {
-    if ((tok_->getResWordOrIdentifier() == componentIdent_) ||
-        (tok_->getResWordOrIdentifier() == hookIdent_) ||
-        (tok_->getResWordOrIdentifier() == rendersIdent_ &&
-         !tok_->checkFollowingCharacter('?'))) {
+    if (check(componentIdent_) || check(hookIdent_) ||
+        (check(rendersIdent_) && !tok_->checkFollowingCharacter('?'))) {
       OptValue<TokenKind> optNext = lexer_.lookahead1(None);
       if (optNext.hasValue() &&
           (*optNext == TokenKind::colon || *optNext == TokenKind::question)) {
@@ -3063,9 +3061,7 @@ Optional<ESTree::Node *> JSParserImpl::parseTypeAnnotationBeforeColonFlow() {
         advance(JSLexer::GrammarContext::Type);
         return id;
       }
-    } else if (
-        tok_->getResWordOrIdentifier() == rendersIdent_ &&
-        tok_->checkFollowingCharacter('?')) {
+    } else if (check(rendersIdent_) && tok_->checkFollowingCharacter('?')) {
       SMLoc startLoc = tok_->getStartLoc();
       auto id = setLocation(
           tok_,
@@ -3370,74 +3366,75 @@ Optional<ESTree::Node *> JSParserImpl::parsePrimaryTypeAnnotationFlow() {
     case TokenKind::rw_static:
     case TokenKind::rw_this:
     case TokenKind::identifier:
-      if (tok_->getResWordOrIdentifier() == anyIdent_) {
+      if (check(anyIdent_)) {
         return setLocation(
             start,
             advance(JSLexer::GrammarContext::Type).End,
             new (context_) ESTree::AnyTypeAnnotationNode());
       }
-      if (tok_->getResWordOrIdentifier() == mixedIdent_) {
+      if (check(mixedIdent_)) {
         return setLocation(
             start,
             advance(JSLexer::GrammarContext::Type).End,
             new (context_) ESTree::MixedTypeAnnotationNode());
       }
-      if (tok_->getResWordOrIdentifier() == emptyIdent_) {
+      if (check(emptyIdent_)) {
         return setLocation(
             start,
             advance(JSLexer::GrammarContext::Type).End,
             new (context_) ESTree::EmptyTypeAnnotationNode());
       }
-      if (tok_->getResWordOrIdentifier() == unknownIdent_) {
+      if (check(unknownIdent_)) {
         return setLocation(
             start,
             advance(JSLexer::GrammarContext::Type).End,
             new (context_) ESTree::UnknownTypeAnnotationNode());
       }
-      if (tok_->getResWordOrIdentifier() == neverIdent_) {
+      if (check(neverIdent_)) {
         return setLocation(
             start,
             advance(JSLexer::GrammarContext::Type).End,
             new (context_) ESTree::NeverTypeAnnotationNode());
       }
-      if (tok_->getResWordOrIdentifier() == undefinedIdent_) {
+      if (check(undefinedIdent_)) {
         return setLocation(
             start,
             advance(JSLexer::GrammarContext::Type).End,
             new (context_) ESTree::UndefinedTypeAnnotationNode());
       }
-      if (tok_->getResWordOrIdentifier() == booleanIdent_ ||
-          tok_->getResWordOrIdentifier() == boolIdent_) {
+      if (check(booleanIdent_) || check(boolIdent_)) {
         return setLocation(
             start,
             advance(JSLexer::GrammarContext::Type).End,
             new (context_) ESTree::BooleanTypeAnnotationNode());
       }
-      if (tok_->getResWordOrIdentifier() == numberIdent_) {
+      if (check(numberIdent_)) {
         return setLocation(
             start,
             advance(JSLexer::GrammarContext::Type).End,
             new (context_) ESTree::NumberTypeAnnotationNode());
       }
-      if (tok_->getResWordOrIdentifier() == symbolIdent_) {
+      if (check(symbolIdent_)) {
         return setLocation(
             start,
             advance(JSLexer::GrammarContext::Type).End,
             new (context_) ESTree::SymbolTypeAnnotationNode());
       }
-      if (tok_->getResWordOrIdentifier() == stringIdent_) {
+      if (check(stringIdent_)) {
         return setLocation(
             start,
             advance(JSLexer::GrammarContext::Type).End,
             new (context_) ESTree::StringTypeAnnotationNode());
       }
-      if (tok_->getResWordOrIdentifier() == bigintIdent_) {
+      if (check(bigintIdent_)) {
         return setLocation(
             start,
             advance(JSLexer::GrammarContext::Type).End,
             new (context_) ESTree::BigIntTypeAnnotationNode());
       }
-      if (tok_->getResWordOrIdentifier() == keyofIdent_) {
+      if (reportEscapedTypeName())
+        return None;
+      if (check(keyofIdent_)) {
         advance(JSLexer::GrammarContext::Type);
         auto optBody = parsePrefixTypeAnnotationFlow();
         if (!optBody)
@@ -3447,8 +3444,7 @@ Optional<ESTree::Node *> JSParserImpl::parsePrimaryTypeAnnotationFlow() {
             getPrevTokenEndLoc(),
             new (context_) ESTree::KeyofTypeAnnotationNode(*optBody));
       }
-      if (context_.getParseFlowComponentSyntax() &&
-          tok_->getResWordOrIdentifier() == rendersIdent_) {
+      if (context_.getParseFlowComponentSyntax() && check(rendersIdent_)) {
         auto optTypeOperator = parseRenderTypeOperator();
         auto optBody = parsePrefixTypeAnnotationFlow();
         if (!optBody || !optTypeOperator)
@@ -3459,21 +3455,19 @@ Optional<ESTree::Node *> JSParserImpl::parsePrimaryTypeAnnotationFlow() {
             new (context_)
                 ESTree::TypeOperatorNode(*optTypeOperator, *optBody));
       }
-      if (context_.getParseFlowComponentSyntax() &&
-          tok_->getResWordOrIdentifier() == componentIdent_) {
+      if (context_.getParseFlowComponentSyntax() && check(componentIdent_)) {
         auto optComponent = parseComponentTypeAnnotationFlow();
         if (!optComponent)
           return None;
         return *optComponent;
       }
-      if (context_.getParseFlowComponentSyntax() &&
-          tok_->getResWordOrIdentifier() == hookIdent_) {
+      if (context_.getParseFlowComponentSyntax() && check(hookIdent_)) {
         auto optHook = parseHookTypeAnnotationFlow();
         if (!optHook)
           return None;
         return *optHook;
       }
-      if (tok_->getResWordOrIdentifier() == interfaceIdent_) {
+      if (check(interfaceIdent_)) {
         advance(JSLexer::GrammarContext::Type);
         ESTree::NodeList extends{};
         auto optBody = parseInterfaceTailFlow(start, extends);
@@ -3485,7 +3479,7 @@ Optional<ESTree::Node *> JSParserImpl::parsePrimaryTypeAnnotationFlow() {
             new (context_) ESTree::InterfaceTypeAnnotationNode(
                 std::move(extends), *optBody));
       }
-      if (tok_->getResWordOrIdentifier() == inferIdent_) {
+      if (check(inferIdent_)) {
         advance(JSLexer::GrammarContext::Type);
 
         if (!need(TokenKind::identifier, "in type parameter", nullptr, {}))
@@ -3626,7 +3620,7 @@ Optional<ESTree::Node *> JSParserImpl::parsePrimaryTypeAnnotationFlow() {
           new (context_) ESTree::BooleanLiteralTypeAnnotationNode(value, raw));
     }
     default:
-      if (tok_->isResWord()) {
+      if (tok_->isResWord() && !check(TokenKind::escaped_resword)) {
         auto optGeneric = parseGenericTypeFlow();
         if (!optGeneric)
           return None;
@@ -4441,7 +4435,8 @@ bool JSParserImpl::parsePropertyTypeAnnotationFlow(
   }
 
   if (auto *ident = dyn_cast<ESTree::IdentifierNode>(key)) {
-    if (ident->_name == getIdent_ || ident->_name == setIdent_) {
+    if ((ident->_name == getIdent_ || ident->_name == setIdent_) &&
+        isUnescaped(ident->_name, ident->getSourceRange())) {
       if (variance != nullptr) {
         error(
             variance->getSourceRange(),

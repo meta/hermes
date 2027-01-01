@@ -13,10 +13,7 @@ function f1(v1 = this, \u0074his) {
 
 // Auto-generated content below. Please do not modify manually.
 
-// CHECK:{{.*}}escaped-this.js:10:24: warning: scanning identifier with unicode escape as reserved word
-// CHECK-NEXT:function f1(v1 = this, \u0074his) {
-// CHECK-NEXT:                       ^~~~~~~~~
-// CHECK-NEXT:{{.*}}escaped-this.js:10:24: error: identifier, '{' or '[' expected in binding pattern
+// CHECK:{{.*}}escaped-this.js:10:24: error: identifier, '{' or '[' expected in binding pattern
 // CHECK-NEXT:function f1(v1 = this, \u0074his) {
 // CHECK-NEXT:                       ^
 // CHECK-NEXT:Emitted 1 errors. exiting.

@@ -262,6 +262,10 @@ class HermesParserJSSerializer {
 
 #include "hermes/Parser/TokenKinds.def"
 
+        case TokenKind::escaped_resword:
+          serializeToken(token, TokenType::Keyword);
+          break;
+
         // Exclude EOF token
         case TokenKind::eof:
         // Sigil tokens that are never created

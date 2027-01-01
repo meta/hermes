@@ -824,8 +824,9 @@ class JSLexer {
         : lexer_(lexer),
           kind_(lexer_->getCurToken()->getKind()),
           ident_(
-              kind_ == TokenKind::identifier
-                  ? lexer_->getCurToken()->getIdentifier()
+              kind_ == TokenKind::identifier ||
+                      lexer_->getCurToken()->isResWord()
+                  ? lexer_->getCurToken()->getResWordOrIdentifier()
                   : nullptr),
           loc_(lexer_->getCurLoc()),
           range_(lexer_->getCurToken()->getSourceRange()),
@@ -846,7 +847,7 @@ class JSLexer {
       } else if (
           kind_ > TokenKind::_first_resword &&
           kind_ < TokenKind::_last_resword) {
-        lexer_->unsafeSetReservedWord(kind_, loc_, range_);
+        lexer_->unsafeSetReservedWord(kind_, ident_, loc_, range_);
       } else {
         lexer_->unsafeSetPunctuator(kind_, loc_, range_);
       }
@@ -1129,8 +1130,12 @@ class JSLexer {
   /// Set the current token kind to \p kind without any checks and seek to
   /// \p loc.
   /// Should only be used for save point use-cases.
-  void unsafeSetReservedWord(TokenKind kind, SMLoc loc, SMRange range) {
-    token_.setResWord(kind, resWordIdent(kind));
+  void unsafeSetReservedWord(
+      TokenKind kind,
+      UniqueString *ident,
+      SMLoc loc,
+      SMRange range) {
+    token_.setResWord(kind, ident);
     token_.setRange(range);
     seek(loc);
   }

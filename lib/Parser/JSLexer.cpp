@@ -1230,9 +1230,11 @@ OptValue<TokenKind> JSLexer::lookahead2(UniqueString *expectedIdent) {
     return llvh::None;
   }
 
-  // If the next token isn't the expected identifier, bail.
+  // If the next token isn't the expected identifier, bail. A contextual keyword
+  // can't contain escapes, which would make it longer.
   if (token_.getKind() != TokenKind::identifier ||
-      token_.getIdentifier() != expectedIdent) {
+      token_.getIdentifier() != expectedIdent ||
+      token_.inputStr().size() != expectedIdent->str().size()) {
     return llvh::None;
   }
 
@@ -2030,11 +2032,7 @@ void JSLexer::scanIdentifierParts() {
   auto rw =
       scanReservedWord(tmpStorage_.str().begin(), tmpStorage_.str().size());
   if (rw != TokenKind::identifier) {
-    token_.setResWord(rw, resWordIdent(rw));
-    sm_.warning(
-        {token_.getStartLoc(), SMLoc::getFromPointer(curCharPtr_)},
-        "scanning identifier with unicode escape as reserved word",
-        Subsystem::Lexer);
+    token_.setResWord(TokenKind::escaped_resword, resWordIdent(rw));
   } else {
     token_.setIdentifier(getIdentifier(tmpStorage_.str()));
   }

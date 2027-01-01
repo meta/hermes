@@ -553,10 +553,10 @@ class JSParserImpl {
   bool check(TokenKind kind) const {
     return tok_->getKind() == kind;
   }
-  /// \return true if the current token is the specified identifier.
+  /// \return true if the current token is the specified contextual keyword,
+  /// which can't contain escapes.
   bool check(UniqueString *ident) const {
-    return tok_->getKind() == TokenKind::identifier &&
-        tok_->getIdentifier() == ident;
+    return checkUnescaped(ident);
   }
   /// \return whether \p kind is a word that is only reserved in strict mode.
   /// `let` is one too, but is scanned as an identifier.
@@ -606,6 +606,12 @@ class JSParserImpl {
     size_t tokLen = range.End.getPointer() - range.Start.getPointer();
     return tokLen == ident->str().size();
   }
+#if HERMES_PARSE_FLOW || HERMES_PARSE_TS
+  /// If the current token is the name of a built-in type like `number`, but has
+  /// escapes, report an error.
+  /// \return true if it did.
+  bool reportEscapedTypeName();
+#endif
   /// \return true if the current token is the specified identifier
   /// without any escapes. It checks this by calling isUnescaped().
   bool checkUnescaped(UniqueString *ident) const {

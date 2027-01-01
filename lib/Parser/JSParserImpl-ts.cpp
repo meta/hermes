@@ -658,6 +658,7 @@ ESTree::TSModifiersNode *JSParserImpl::parseTSClassMemberModifiers(
         // Also names or other modifiers.
 #define RESWORD(name) case TokenKind::rw_##name:
 #include "hermes/Parser/TokenKinds.def"
+      case TokenKind::escaped_resword:
         break;
       default:
         return modifiers;
@@ -1470,60 +1471,62 @@ Optional<ESTree::Node *> JSParserImpl::parseTSPrimaryType() {
           return parseTSTypePredicate(start, name, /* asserts */ true);
         }
       }
-      if (tok_->getResWordOrIdentifier() == anyIdent_) {
+      if (check(anyIdent_)) {
         return setLocation(
             start,
             advance(JSLexer::GrammarContext::Type).End,
             new (context_) ESTree::TSAnyKeywordNode());
       }
-      if (tok_->getResWordOrIdentifier() == booleanIdent_) {
+      if (check(booleanIdent_)) {
         return setLocation(
             start,
             advance(JSLexer::GrammarContext::Type).End,
             new (context_) ESTree::TSBooleanKeywordNode());
       }
-      if (tok_->getResWordOrIdentifier() == numberIdent_) {
+      if (check(numberIdent_)) {
         return setLocation(
             start,
             advance(JSLexer::GrammarContext::Type).End,
             new (context_) ESTree::TSNumberKeywordNode());
       }
-      if (tok_->getResWordOrIdentifier() == symbolIdent_) {
+      if (check(symbolIdent_)) {
         return setLocation(
             start,
             advance(JSLexer::GrammarContext::Type).End,
             new (context_) ESTree::TSSymbolKeywordNode());
       }
-      if (tok_->getResWordOrIdentifier() == stringIdent_) {
+      if (check(stringIdent_)) {
         return setLocation(
             start,
             advance(JSLexer::GrammarContext::Type).End,
             new (context_) ESTree::TSStringKeywordNode());
       }
-      if (tok_->getResWordOrIdentifier() == bigintIdent_) {
+      if (check(bigintIdent_)) {
         return setLocation(
             start,
             advance(JSLexer::GrammarContext::Type).End,
             new (context_) ESTree::TSBigIntKeywordNode());
       }
-      if (tok_->getResWordOrIdentifier() == neverIdent_) {
+      if (check(neverIdent_)) {
         return setLocation(
             start,
             advance(JSLexer::GrammarContext::Type).End,
             new (context_) ESTree::TSNeverKeywordNode());
       }
-      if (tok_->getResWordOrIdentifier() == undefinedIdent_) {
+      if (check(undefinedIdent_)) {
         return setLocation(
             start,
             advance(JSLexer::GrammarContext::Type).End,
             new (context_) ESTree::TSUndefinedKeywordNode());
       }
-      if (tok_->getResWordOrIdentifier() == unknownIdent_) {
+      if (check(unknownIdent_)) {
         return setLocation(
             start,
             advance(JSLexer::GrammarContext::Type).End,
             new (context_) ESTree::TSUnknownKeywordNode());
       }
+      if (reportEscapedTypeName())
+        return None;
 
       {
         auto optRef = parseTSTypeReference();
@@ -1616,7 +1619,7 @@ Optional<ESTree::Node *> JSParserImpl::parseTSPrimaryType() {
     }
 
     default:
-      if (tok_->isResWord()) {
+      if (tok_->isResWord() && !check(TokenKind::escaped_resword)) {
         auto optRef = parseTSTypeReference();
         if (!optRef)
           return None;

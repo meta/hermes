@@ -95,6 +95,10 @@ RESWORD(private)
 RESWORD(protected)
 RESWORD(public)
 RESWORD(yield)
+
+// A reserved word that contains Unicode escapes. It can only be used where any
+// name can be, like the name of a property.
+TOK(escaped_resword, "reserved word with Unicode escapes")
 RANGE_MARKER(_last_resword)
 
 PUNCTUATOR(l_brace,             "{")
