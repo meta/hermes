@@ -7,7 +7,7 @@
 
 // RUN: %hermesc -dump-ir %s -O | %FileCheckOrRegen %s --match-full-lines
 
-'use strict'
+'use strict';
 (function main() {
   // FunctionAnalysis was crashing because the users list was changing
   // as we iterated the users of a function to analyze callsites.

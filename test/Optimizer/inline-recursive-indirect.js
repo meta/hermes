@@ -9,7 +9,7 @@
 
 // Don't inline recursive functions.
 
-'use strict'
+'use strict';
 (function main() {
   function fact(n) {
     if (n === 0) return 1;

@@ -9,7 +9,7 @@
 
 // Don't inline recursive functions.
 
-'use strict'
+'use strict';
 (function main() {
   function f() {
     return f();

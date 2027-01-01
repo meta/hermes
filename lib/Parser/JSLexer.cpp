@@ -910,23 +910,64 @@ llvh::Optional<uint32_t> JSLexer::consumeHTMLEntityOptional() {
 
 #endif
 
+bool JSLexer::continuesExpression(const char *ptr) {
+  switch (*ptr) {
+    case '(':
+    case '[':
+    case '`':
+    case ',':
+    case '?':
+    case '=':
+    case '<':
+    case '>':
+    case '*':
+    case '%':
+    case '&':
+    case '|':
+    case '^':
+      return true;
+    case '+':
+    case '-':
+      // No new line can precede a postfix `++` or `--`.
+      return ptr[1] != ptr[0];
+    case '!':
+      return ptr[1] == '=';
+    case '.':
+      // Not a number, like `.5`.
+      return ptr[1] < '0' || ptr[1] > '9';
+    case 'i': {
+      // `in` or `instanceof`.
+      llvh::StringRef rest{
+          ptr, std::min<size_t>(bufferEnd_ - ptr, sizeof("instanceof") - 1)};
+      const char *end = nullptr;
+      if (rest.startswith("instanceof"))
+        end = ptr + 10;
+      else if (rest.startswith("in"))
+        end = ptr + 2;
+      if (!end || *end == '\\' || isASCIIIdentifierContinue(*end))
+        return false;
+      return !hermes::isUTF8Start(*end) ||
+          !isUnicodeIDContinue(_peekUTF8(end).first);
+    }
+    default:
+      return false;
+  }
+}
+
 bool JSLexer::isCurrentTokenADirective() {
   if (token_.getKind() != TokenKind::string_literal)
     return false;
 
   const char *ptr = curCharPtr_;
 
-  // A directive is a string literal (the current token, directly behind
-  // curCharPtr_), followed by a semicolon, new line, or eof that we will now
-  // try to find. There can also be comments. So, we loop, consuming whitespace
-  // until we encounter:
-  // - EOF. Don't consume it and succeed.
-  // - Semicolon. Don't consume it and succeed.
-  // - Right brace. Don't consume it and succeed.
-  // - A new line. Don't consume it and succeed.
-  // - A line comment. It implies a new line. Don't consume it and succeed.
-  // - A block comment. Consume it and continue.
-  // - Anything else. We consume nothing and fail.
+  // A directive is a statement that consists of a string literal (the current
+  // token, directly behind curCharPtr_). Skip whitespace, new lines and
+  // comments to find out if the statement ends here. It does at:
+  // - EOF.
+  // - A semicolon.
+  // - A right brace.
+  // - Anything else after a new line, if it can't continue the expression.
+  bool hasNewLine = false;
 
   for (;;) {
     assert(ptr <= bufferEnd_ && "lexing past end of input");
@@ -945,14 +986,19 @@ bool JSLexer::isCurrentTokenADirective() {
 
       case '\r':
       case '\n':
-        return true;
+        hasNewLine = true;
+        ++ptr;
+        continue;
 
       // Line separator \u2028 UTF8 encoded is      : e2 80 a8
       // Paragraph separator \u2029 UTF8 encoded is : e2 80 a9
       case UTF8_LINE_TERMINATOR_CHAR0:
-        if (matchUnicodeLineTerminatorOffset1(ptr))
-          return true;
-        return false;
+        if (matchUnicodeLineTerminatorOffset1(ptr)) {
+          hasNewLine = true;
+          ptr += 3;
+          continue;
+        }
+        goto default_label;
 
       case '\v':
       case '\f':
@@ -988,8 +1034,12 @@ bool JSLexer::isCurrentTokenADirective() {
 
       case '/':
         if (ptr[1] == '/') { // Line comment?
-          // It implies a new line, so we are good.
-          return true;
+          // The next iteration finds the new line or EOF.
+          while (ptr != bufferEnd_ && *ptr != '\r' && *ptr != '\n' &&
+                 !((unsigned char)*ptr == UTF8_LINE_TERMINATOR_CHAR0 &&
+                   matchUnicodeLineTerminatorOffset1(ptr)))
+            ++ptr;
+          continue;
         } else if (ptr[1] == '*') { // Block comment?
           auto savedCommentStorageSize = commentStorage_.size();
           auto commentScope = llvh::make_scope_exit([&] {
@@ -999,7 +1049,10 @@ bool JSLexer::isCurrentTokenADirective() {
                   commentStorage_.end());
           });
           SourceErrorManager::SaveAndSuppressMessages suppress(&sm_);
+          llvh::SaveAndRestore<bool> saveNewLine(
+              newLineBeforeCurrentToken_, false);
           ptr = skipBlockComment(ptr);
+          hasNewLine |= newLineBeforeCurrentToken_;
           continue;
         } else {
           return false;
@@ -1016,7 +1069,7 @@ bool JSLexer::isCurrentTokenADirective() {
             continue;
           }
         }
-        return false;
+        return hasNewLine && !continuesExpression(ptr);
       }
     }
   }

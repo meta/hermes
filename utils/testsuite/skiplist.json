@@ -3671,12 +3671,6 @@
         "test262/test/language/expressions/super/prop-expr-cls-val-from-eval.js"
       ],
       "comment": "These tests require local `eval`, the scopes of indirect `eval`, lone surrogates in the source of `eval`, realms, `.caller`, tail calls, Temporal, or the spec-compliant completion values of statements."
-    },
-    {
-      "paths": [
-        "test262/test/language/expressions/in/S11.8.7_A1.js"
-      ],
-      "comment": "A string literal before a line break is always parsed as a directive (dz 01a2c3b8-b791)."
     }
   ],
   "handlesan_skip_list": [

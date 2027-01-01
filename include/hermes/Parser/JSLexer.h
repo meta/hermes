@@ -632,10 +632,10 @@ class JSLexer {
 #endif
 
   /// Check whether the current token is a directive, in other words is it a
-  /// string literal without escapes or new line continuations, followed by
-  /// either new line, semicolon or right brace.
-  /// This doesn't move the input pointer, so the optional semicolon, brace
-  /// or the new line will be consumed normally by the next \c advance() call.
+  /// string literal that is a statement of its own. It can be followed by a
+  /// semicolon, a right brace, EOF, or a new line and a token that can't
+  /// continue the expression. This doesn't move the input pointer, so what
+  /// follows will be consumed normally by the next \c advance() call.
   ///
   /// \return true if the token can be interpreted as a directive.
   bool isCurrentTokenADirective();
@@ -1011,6 +1011,11 @@ class JSLexer {
   /// Skip until after the end of the block comment.
   /// \return the updated source pointer.
   const char *skipBlockComment(const char *start);
+
+  /// \return whether the token at \p ptr continues an expression that ends in a
+  /// line before it, so that there is no automatic semicolon between them.
+  /// \pre \p ptr isn't at a `/`, which can also start a comment.
+  bool continuesExpression(const char *ptr);
 
   void scanNumber(GrammarContext grammarContext);
 
