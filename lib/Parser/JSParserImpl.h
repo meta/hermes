@@ -2539,7 +2539,10 @@ class JSParserImpl {
   Optional<ESTree::Node *> parseTSTypeQuery();
   Optional<ESTree::Node *> parseTSImportType();
   Optional<ESTree::Node *> parseTSTemplateLiteralType();
-  Optional<ESTree::Node *> parseTSTypeArguments();
+  /// \param trailingGrammarContext how to scan the token after the `>`.
+  Optional<ESTree::Node *> parseTSTypeArguments(
+      JSLexer::GrammarContext trailingGrammarContext =
+          JSLexer::GrammarContext::Type);
   /// Parse the type arguments after an expression, if there are any. If the
   /// '<' is a comparison, don't consume it.
   /// \return the type arguments or null.

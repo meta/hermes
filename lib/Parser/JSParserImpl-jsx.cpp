@@ -126,14 +126,28 @@ Optional<ESTree::JSXOpeningElementNode *> JSParserImpl::parseJSXOpeningElement(
   ESTree::Node *name = *optName;
 
   ESTree::Node *typeArgs = nullptr;
-  if (check(TokenKind::less)) {
+  // `<A<<T>() => T>/>`, which Babel accepts, but not TypeScript.
+  if (check(TokenKind::lessless))
+    lexer_.splitLessLess();
+#if HERMES_PARSE_TS
+  if (check(TokenKind::less) && context_.getParseTS()) {
     auto optTypeArgs =
-        parseTypeArgsFlow(JSLexer::GrammarContext::AllowJSXIdentifier);
-    if (!optTypeArgs) {
+        parseTSTypeArguments(JSLexer::GrammarContext::AllowJSXIdentifier);
+    if (!optTypeArgs)
       return None;
-    }
     typeArgs = *optTypeArgs;
   }
+#endif
+#if HERMES_PARSE_FLOW
+  // Also without -parse-flow.
+  if (check(TokenKind::less) && !context_.getParseTS()) {
+    auto optTypeArgs =
+        parseTypeArgsFlow(JSLexer::GrammarContext::AllowJSXIdentifier);
+    if (!optTypeArgs)
+      return None;
+    typeArgs = *optTypeArgs;
+  }
+#endif
 
   ESTree::NodeList attributes{};
   while (!check(TokenKind::slash, TokenKind::greater)) {

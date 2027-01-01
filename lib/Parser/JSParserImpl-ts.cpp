@@ -1987,7 +1987,8 @@ ESTree::Node *JSParserImpl::createTSInstantiationExpression(
       new (context_) ESTree::TSInstantiationExpressionNode(expr, typeArgs));
 }
 
-Optional<ESTree::Node *> JSParserImpl::parseTSTypeArguments() {
+Optional<ESTree::Node *> JSParserImpl::parseTSTypeArguments(
+    JSLexer::GrammarContext trailingGrammarContext) {
   assert(check(TokenKind::less));
   SMLoc start = advance(JSLexer::GrammarContext::Type).Start;
 
@@ -2006,7 +2007,7 @@ Optional<ESTree::Node *> JSParserImpl::parseTSTypeArguments() {
   SMLoc end = tok_->getEndLoc();
   if (!eat(
           TokenKind::greater,
-          JSLexer::GrammarContext::Type,
+          trailingGrammarContext,
           "at end of type parameters",
           "start of type parameters",
           start))

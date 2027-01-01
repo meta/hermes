@@ -281,7 +281,7 @@ class StripTSTransformer
     visitESTreeChildren(*this, node);
   }
 
-  // --- Erasable: strip type arguments from call/new expressions ---
+  // --- Erasable: strip type arguments from call/new/JSX expressions ---
 
   void visit(CallExpressionNode *node) {
     node->_typeArguments = nullptr;
@@ -297,6 +297,13 @@ class StripTSTransformer
     node->_typeArguments = nullptr;
     visitESTreeChildren(*this, node);
   }
+
+#if HERMES_PARSE_JSX
+  void visit(JSXOpeningElementNode *node) {
+    node->_typeArguments = nullptr;
+    visitESTreeChildren(*this, node);
+  }
+#endif
 
   // --- Erasable: strip type annotations from patterns ---
 

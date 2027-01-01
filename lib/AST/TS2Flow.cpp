@@ -138,6 +138,12 @@ class TS2FlowConverter
     visitCall(node);
   }
 
+#if HERMES_PARSE_JSX
+  void visit(ESTree::JSXOpeningElementNode *node) {
+    visitCall(node);
+  }
+#endif
+
   /// Iterate over the given list and convert any TS nodes in the list.
   void visit(ESTree::NodeList &list, ESTree::Node *parent) {
     for (auto iter = list.begin(), end = list.end(); iter != end; ++iter) {
@@ -207,7 +213,8 @@ class TS2FlowConverter
     visitESTreeChildren(*this, node);
   }
 
-  /// Convert the TS nodes in \p node, a call of any kind or `new`.
+  /// Convert the TS nodes in \p node, a call of any kind, `new`, or the opening
+  /// tag of a JSX element.
   template <typename CallNode>
   void visitCall(CallNode *node) {
     node->_typeArguments = convertTSNode(node->_typeArguments);
