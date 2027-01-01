@@ -2123,7 +2123,8 @@ Optional<ESTree::Node *> JSParserImpl::parseInterfaceDeclarationFlow(
 
   ESTree::NodeList extends{};
 
-  auto optBody = parseInterfaceTailFlow(start, extends);
+  auto optBody =
+      parseInterfaceTailFlow(start, extends, ObjectTypeEnds::Statement);
   if (!optBody)
     return None;
 
@@ -2143,7 +2144,8 @@ Optional<ESTree::Node *> JSParserImpl::parseInterfaceDeclarationFlow(
 
 Optional<ESTree::Node *> JSParserImpl::parseInterfaceTailFlow(
     SMLoc start,
-    ESTree::NodeList &extends) {
+    ESTree::NodeList &extends,
+    ObjectTypeEnds ends) {
   if (checkAndEat(TokenKind::rw_extends)) {
     do {
       if (!need(
@@ -2161,7 +2163,10 @@ Optional<ESTree::Node *> JSParserImpl::parseInterfaceTailFlow(
     return None;
 
   return parseObjectTypeAnnotationFlow(
-      AllowProtoProperty::No, AllowStaticProperty::No, AllowSpreadProperty::No);
+      AllowProtoProperty::No,
+      AllowStaticProperty::No,
+      AllowSpreadProperty::No,
+      ends);
 }
 
 bool JSParserImpl::parseInterfaceExtends(
@@ -2354,7 +2359,7 @@ Optional<ESTree::Node *> JSParserImpl::parseDeclareModuleFlow(SMLoc start) {
   SMLoc bodyStart = tok_->getStartLoc();
   if (!eat(
           TokenKind::l_brace,
-          JSLexer::GrammarContext::Type,
+          JSLexer::GrammarContext::AllowRegExp,
           "in module declaration",
           "start of declaration",
           start))
@@ -2367,7 +2372,7 @@ Optional<ESTree::Node *> JSParserImpl::parseDeclareModuleFlow(SMLoc start) {
       return None;
   }
 
-  SMLoc bodyEnd = advance(JSLexer::GrammarContext::Type).End;
+  SMLoc bodyEnd = advance().End;
 
   ESTree::Node *body = setLocation(
       bodyStart,
@@ -2403,7 +2408,7 @@ Optional<ESTree::Node *> JSParserImpl::parseDeclareNamespaceFlow(SMLoc start) {
   SMLoc bodyStart = tok_->getStartLoc();
   if (!eat(
           TokenKind::l_brace,
-          JSLexer::GrammarContext::Type,
+          JSLexer::GrammarContext::AllowRegExp,
           "in namespace declaration",
           "start of declaration",
           start))
@@ -2416,7 +2421,7 @@ Optional<ESTree::Node *> JSParserImpl::parseDeclareNamespaceFlow(SMLoc start) {
       return None;
   }
 
-  SMLoc bodyEnd = advance(JSLexer::GrammarContext::Type).End;
+  SMLoc bodyEnd = advance().End;
 
   ESTree::Node *body = setLocation(
       bodyStart,
@@ -2509,7 +2514,8 @@ Optional<ESTree::Node *> JSParserImpl::parseDeclareClassFlow(SMLoc start) {
   auto optBody = parseObjectTypeAnnotationFlow(
       AllowProtoProperty::Yes,
       AllowStaticProperty::Yes,
-      AllowSpreadProperty::No);
+      AllowSpreadProperty::No,
+      ObjectTypeEnds::Statement);
   if (!optBody)
     return None;
 
@@ -3562,6 +3568,7 @@ Optional<ESTree::Node *> JSParserImpl::parsePrimaryTypeAnnotationFlow() {
     }
 
     case TokenKind::numeric_literal: {
+      checkNumberInType();
       double value = tok_->getNumericLiteral();
       UniqueString *raw = lexer_.getStringLiteral(tok_->inputStr());
       return setLocation(
@@ -3581,6 +3588,7 @@ Optional<ESTree::Node *> JSParserImpl::parsePrimaryTypeAnnotationFlow() {
     case TokenKind::minus: {
       advance(JSLexer::GrammarContext::Type);
       if (check(TokenKind::numeric_literal)) {
+        checkNumberInType();
         // Negate the literal.
         double value = -tok_->getNumericLiteral();
         UniqueString *raw = lexer_.getStringLiteral(
@@ -4064,7 +4072,8 @@ JSParserImpl::parseFunctionOrGroupTypeAnnotationFlow() {
 Optional<ESTree::Node *> JSParserImpl::parseObjectTypeAnnotationFlow(
     AllowProtoProperty allowProtoProperty,
     AllowStaticProperty allowStaticProperty,
-    AllowSpreadProperty allowSpreadProperty) {
+    AllowSpreadProperty allowSpreadProperty,
+    ObjectTypeEnds ends) {
   assert(check(TokenKind::l_brace, TokenKind::l_bracepipe));
   bool exact = check(TokenKind::l_bracepipe);
   SMLoc start = advance(JSLexer::GrammarContext::Type).Start;
@@ -4096,7 +4105,8 @@ Optional<ESTree::Node *> JSParserImpl::parseObjectTypeAnnotationFlow(
   SMLoc end = tok_->getEndLoc();
   if (!eat(
           exact ? TokenKind::piper_brace : TokenKind::r_brace,
-          JSLexer::GrammarContext::Type,
+          ends == ObjectTypeEnds::Type ? JSLexer::GrammarContext::Type
+                                       : JSLexer::GrammarContext::AllowRegExp,
           "at end of exact object type annotation",
           "start of object",
           start))
@@ -4398,7 +4408,8 @@ bool JSParserImpl::parsePropertyTypeAnnotationFlow(
     return true;
   }
 
-  auto optKey = parsePropertyName();
+  checkNumberInType();
+  auto optKey = parsePropertyName(JSLexer::GrammarContext::Type);
   if (!optKey)
     return false;
   key = *optKey;
@@ -4448,7 +4459,8 @@ bool JSParserImpl::parsePropertyTypeAnnotationFlow(
       if (isStatic && allowStaticProperty == AllowStaticProperty::No) {
         error(startRange, "invalid 'static' modifier");
       }
-      auto optKey = parsePropertyName();
+      checkNumberInType();
+      auto optKey = parsePropertyName(JSLexer::GrammarContext::Type);
       if (!optKey)
         return false;
       key = *optKey;

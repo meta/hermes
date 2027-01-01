@@ -1841,7 +1841,7 @@ end:
     val = ival;
   } else if (real || radix == 10) {
     if (legacyOctal) {
-      if (strictMode_ || grammarContext == GrammarContext::Type) {
+      if (strictMode_ || isNumberInType(grammarContext)) {
         if (!errorRange(
                 token_.getStartLoc(),
                 "Decimals with leading zeros are not allowed in strict mode")) {
@@ -1903,8 +1903,7 @@ end:
       val = parseRes.value;
     }
   } else {
-    if (legacyOctal &&
-        (strictMode_ || grammarContext == GrammarContext::Type) &&
+    if (legacyOctal && (strictMode_ || isNumberInType(grammarContext)) &&
         curCharPtr_ - start > 1) {
       if (!errorRange(
               token_.getStartLoc(),

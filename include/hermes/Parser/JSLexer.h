@@ -1049,6 +1049,14 @@ class JSLexer {
 
   void scanNumber(GrammarContext grammarContext);
 
+  /// \return whether a number is certainly a part of a type, which can't have
+  ///   legacy numbers like `010`. On a new line, it can also start the next
+  ///   statement.
+  bool isNumberInType(GrammarContext grammarContext) const {
+    return grammarContext == GrammarContext::Type &&
+        !newLineBeforeCurrentToken_;
+  }
+
   /// Recognise a reserved word depending on the mode (strict vs non-strict).
   /// \return \c TokenKind::identifier if the word wasn't recognized, or the
   ///   \c TokenKind of the word otherwise.

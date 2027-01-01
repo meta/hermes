@@ -5376,6 +5376,21 @@ bool JSParserImpl::reportEscapedTypeName() {
   return isBuiltin;
 }
 
+void JSParserImpl::checkNumberInType() {
+  if (!check(TokenKind::numeric_literal) || isStrictMode() ||
+      !lexer_.isNewLineBeforeCurrentToken())
+    return;
+  llvh::StringRef text = tok_->inputStr();
+  if (text.size() > 1 && text[0] == '0' && llvh::isDigit(text[1])) {
+    bool isInteger = text.find_first_of(".eE") == llvh::StringRef::npos;
+    error(
+        tok_->getSourceRange(),
+        isInteger
+            ? "Octal literals must use '0o' in strict mode"
+            : "Decimals with leading zeros are not allowed in strict mode");
+  }
+}
+
 bool JSParserImpl::checkCastOfAsync() {
   assert(checkUnescaped(asyncIdent_));
   if (!context_.getParseTypes())

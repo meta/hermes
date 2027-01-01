@@ -974,15 +974,14 @@ Optional<ESTree::Node *> JSParserImpl::parseTSInterfaceDeclaration() {
     return None;
 
   ESTree::NodeList members{};
-  if (!parseTSObjectTypeMembers(members))
+  // A new statement can start after it.
+  if (!parseTSObjectTypeMembers(members, JSLexer::GrammarContext::AllowRegExp))
     return None;
 
   ESTree::Node *body = setLocation(
       bodyStart,
       getPrevTokenEndLoc(),
       new (context_) ESTree::TSInterfaceBodyNode(std::move(members)));
-  // The '}' was parsed as a part of a type, but a new statement can start.
-  lexer_.rescanTokenAfterType(JSLexer::GrammarContext::AllowRegExp);
 
   return setLocation(
       start,
@@ -1566,6 +1565,7 @@ Optional<ESTree::Node *> JSParserImpl::parseTSPrimaryType() {
       advance(JSLexer::GrammarContext::Type);
       ESTree::Node *number;
       if (check(TokenKind::numeric_literal)) {
+        checkNumberInType();
         number = new (context_)
             ESTree::NumericLiteralNode(tok_->getNumericLiteral());
       } else if (check(TokenKind::bigint_literal)) {
@@ -1588,6 +1588,7 @@ Optional<ESTree::Node *> JSParserImpl::parseTSPrimaryType() {
     }
 
     case TokenKind::numeric_literal: {
+      checkNumberInType();
       double str = tok_->getNumericLiteral();
       SMLoc end = advance(JSLexer::GrammarContext::Type).End;
       return setLocation(
@@ -2023,7 +2024,7 @@ Optional<ESTree::Node *> JSParserImpl::parseTSObjectType() {
   SMLoc start = tok_->getStartLoc();
 
   ESTree::NodeList members{};
-  if (!parseTSObjectTypeMembers(members))
+  if (!parseTSObjectTypeMembers(members, JSLexer::GrammarContext::Type))
     return None;
 
   return setLocation(
@@ -2164,7 +2165,9 @@ Optional<ESTree::Node *> JSParserImpl::parseTSMappedType() {
           key, *optConstraint, nameType, optional, readonly, type));
 }
 
-bool JSParserImpl::parseTSObjectTypeMembers(ESTree::NodeList &members) {
+bool JSParserImpl::parseTSObjectTypeMembers(
+    ESTree::NodeList &members,
+    JSLexer::GrammarContext trailingGrammarContext) {
   assert(check(TokenKind::l_brace));
   SMLoc start = advance(JSLexer::GrammarContext::Type).Start;
 
@@ -2183,7 +2186,7 @@ bool JSParserImpl::parseTSObjectTypeMembers(ESTree::NodeList &members) {
 
   return eat(
       TokenKind::r_brace,
-      JSLexer::GrammarContext::Type,
+      trailingGrammarContext,
       "at end of object type",
       "start of object type",
       start);
@@ -2244,6 +2247,7 @@ Optional<ESTree::Node *> JSParserImpl::parseTSObjectTypeMember() {
     return parseTSIndexSignature(start, readonly, /* isStatic */ false);
 
   bool computed = check(TokenKind::l_square);
+  checkNumberInType();
   auto optKey = parsePropertyName(JSLexer::GrammarContext::Type);
   if (!optKey)
     return None;

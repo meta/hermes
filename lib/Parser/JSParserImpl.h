@@ -1934,6 +1934,11 @@ class JSParserImpl {
 #if HERMES_PARSE_FLOW || HERMES_PARSE_TS
   enum class AllowAnonFunctionType { No, Yes };
 
+  /// The current token is a part of a type. Report it if it is a number like
+  /// `010`. The lexer only does that if the number doesn't start a line,
+  /// because it could be the next statement.
+  void checkNumberInType();
+
   Optional<ESTree::Node *> parseTypeAnnotation(
       Optional<SMLoc> wrappedStart = None,
       AllowAnonFunctionType allowAnonFunctionType =
@@ -2135,12 +2140,18 @@ class JSParserImpl {
   Optional<ESTree::Node *> parseInterfaceDeclarationFlow(
       Optional<SMLoc> declareStart = None);
 
+  /// What an object type is the end of. The token after it is scanned as a part
+  /// of a type or of the next statement.
+  enum class ObjectTypeEnds { Type, Statement };
+
   /// \pre current token is 'extends' or '{'.
   /// \param[out] extends the super-interfaces for the parsed interface.
+  /// \param ends Type for an interface type, Statement for a declaration.
   /// \return the body of the interface
   Optional<ESTree::Node *> parseInterfaceTailFlow(
       SMLoc start,
-      ESTree::NodeList &extends);
+      ESTree::NodeList &extends,
+      ObjectTypeEnds ends = ObjectTypeEnds::Type);
   bool parseInterfaceExtends(SMLoc start, ESTree::NodeList &extends);
 
   Optional<ESTree::Node *> parseDeclareFunctionFlow(SMLoc start);
@@ -2192,7 +2203,8 @@ class JSParserImpl {
   Optional<ESTree::Node *> parseObjectTypeAnnotationFlow(
       AllowProtoProperty allowProtoProperty,
       AllowStaticProperty allowStaticProperty,
-      AllowSpreadProperty allowSpreadProperty);
+      AllowSpreadProperty allowSpreadProperty,
+      ObjectTypeEnds ends = ObjectTypeEnds::Type);
   bool parseObjectTypePropertiesFlow(
       AllowProtoProperty allowProtoProperty,
       AllowStaticProperty allowStaticProperty,
@@ -2471,8 +2483,11 @@ class JSParserImpl {
   Optional<ESTree::Node *> parseTSMappedType();
   /// Parse the members of an object type or an interface, from the '{' to the
   /// '}', and add them to \p members.
+  /// \param trailingGrammarContext the context for the token after the '}'.
   /// \return false if there was an error, which has been reported.
-  bool parseTSObjectTypeMembers(ESTree::NodeList &members);
+  bool parseTSObjectTypeMembers(
+      ESTree::NodeList &members,
+      JSLexer::GrammarContext trailingGrammarContext);
   Optional<ESTree::Node *> parseTSObjectTypeMember();
   /// \pre the current token is `readonly`, `get` or `set`.
   /// \return whether the name of a property follows it. Otherwise it is a name
