@@ -663,7 +663,7 @@ Optional<ESTree::Node *> JSParserImpl::parseComponentTypeRestParameterFlow(
 
   SMLoc start = advance(JSLexer::GrammarContext::Type).Start;
 
-  auto optLeft = parseTypeAnnotationBeforeColonFlow();
+  auto optLeft = parseTypeAnnotationBeforeColonFlow(AllowReservedName::Yes);
   if (!optLeft)
     return None;
 
@@ -2937,7 +2937,7 @@ Optional<ESTree::Node *> JSParserImpl::parseReturnTypeAnnotationFlow(
     if (!optType)
       return None;
 
-    if (check(TokenKind::identifier)) {
+    if (check(TokenKind::identifier) && !lexer_.isNewLineBeforeCurrentToken()) {
       // Validate the "asserts" token was an identifier not a more complex type.
       auto optId = reparseTypeAnnotationAsIdentifierFlow(*optType);
       if (!optId)
@@ -2976,7 +2976,8 @@ Optional<ESTree::Node *> JSParserImpl::parseReturnTypeAnnotationFlow(
     if (!optType)
       return None;
 
-    if (check(TokenKind::identifier, TokenKind::rw_this)) {
+    if (check(TokenKind::identifier, TokenKind::rw_this) &&
+        !lexer_.isNewLineBeforeCurrentToken()) {
       // Validate the "implies" token was an identifier not a more complex type.
       if (auto *generic = dyn_cast<ESTree::GenericTypeAnnotationNode>(*optType);
           !(generic && !generic->_typeParameters)) {
@@ -3022,11 +3023,20 @@ Optional<ESTree::Node *> JSParserImpl::parseReturnTypeAnnotationFlow(
     //   TypeAnnotation
     //   IdentifierName is TypeAnnotation
 
-    auto optType = parseTypeAnnotationFlow(None, allowAnonFunctionType);
+    // `component is A` is a predicate, and not the start of a component type.
+    // `renders is` is the type `is` rendered.
+    Optional<ESTree::Node *> optType;
+    if ((checkN(interfaceIdent_, TokenKind::rw_interface) ||
+         (checkComponentTypeWordFlow() && !check(rendersIdent_))) &&
+        lexer_.lookahead1(None) && lexer_.lookahead2<false>(isIdent_))
+      optType = parseTypeOperatorAsNameFlow();
+    else
+      optType = parseTypeAnnotationFlow(None, allowAnonFunctionType);
     if (!optType)
       return None;
 
-    if (checkAndEat(isIdent_, JSLexer::GrammarContext::Type)) {
+    if (!lexer_.isNewLineBeforeCurrentToken() &&
+        checkAndEat(isIdent_, JSLexer::GrammarContext::Type)) {
       auto optId = reparseTypeAnnotationAsIdentifierFlow(*optType);
       if (!optId)
         return None;
@@ -3051,67 +3061,61 @@ Optional<ESTree::Node *> JSParserImpl::parseReturnTypeAnnotationFlow(
   return returnType;
 }
 
-Optional<ESTree::Node *> JSParserImpl::parseTypeAnnotationBeforeColonFlow() {
-  // If the identifier name is a known keyword we need to lookahead to see if
-  // its a type or an identifier otherwise it could fail to parse.
-  if (check(TokenKind::identifier) &&
-      (context_.getParseFlowComponentSyntax())) {
-    if (check(componentIdent_) || check(hookIdent_) ||
-        (check(rendersIdent_) && !tok_->checkFollowingCharacter('?'))) {
-      OptValue<TokenKind> optNext = lexer_.lookahead1(None);
-      if (optNext.hasValue() &&
-          (*optNext == TokenKind::colon || *optNext == TokenKind::question)) {
-        auto id = setLocation(
-            tok_,
-            tok_,
-            new (context_) ESTree::GenericTypeAnnotationNode(
-                setLocation(
-                    tok_,
-                    tok_,
-                    new (context_) ESTree::IdentifierNode(
-                        tok_->getResWordOrIdentifier(), nullptr, false)),
-                nullptr));
-        advance(JSLexer::GrammarContext::Type);
-        return id;
-      }
-    } else if (check(rendersIdent_) && tok_->checkFollowingCharacter('?')) {
-      SMLoc startLoc = tok_->getStartLoc();
-      auto id = setLocation(
-          tok_,
-          tok_,
-          new (context_) ESTree::GenericTypeAnnotationNode(
-              setLocation(
-                  tok_,
-                  tok_,
-                  new (context_) ESTree::IdentifierNode(
-                      tok_->getResWordOrIdentifier(), nullptr, false)),
-              nullptr));
+Optional<ESTree::Node *> JSParserImpl::parseTypeAnnotationBeforeColonFlow(
+    AllowReservedName allowReservedName) {
+  // Parsing one of these as a type would fail if it is only a name.
+  if (checkN(keyofIdent_, inferIdent_) || checkComponentTypeWordFlow() ||
+      (allowReservedName == AllowReservedName::Yes &&
+       checkN(
+           interfaceIdent_,
+           TokenKind::rw_interface,
+           TokenKind::rw_typeof,
+           TokenKind::rw_void))) {
+    bool isName;
+    {
+      JSLexer::SavePoint savePoint{&lexer_};
+      CollectMessagesRAII collect{&sm_, /* discardMessages */ true};
       advance(JSLexer::GrammarContext::Type);
-      OptValue<TokenKind> optNext = lexer_.lookahead1(None);
-      if (optNext.hasValue() && (*optNext == TokenKind::colon)) {
-        return id;
-      } else {
-        if (!eat(
-                TokenKind::question,
-                JSLexer::GrammarContext::Type,
-                "in render type annotation",
-                "start of render type",
-                startLoc)) {
-          return None;
-        }
-        auto optBody = parsePrefixTypeAnnotationFlow();
-        if (!optBody)
-          return None;
-        return setLocation(
-            startLoc,
-            getPrevTokenEndLoc(),
-            new (context_)
-                ESTree::TypeOperatorNode(rendersMaybeOperator_, *optBody));
-      }
+      checkAndEat(TokenKind::question, JSLexer::GrammarContext::Type);
+      isName = check(TokenKind::colon);
+      savePoint.restore();
     }
+    if (isName)
+      return parseTypeOperatorAsNameFlow();
   }
-
   return parseTypeAnnotationFlow();
+}
+
+bool JSParserImpl::checkComponentTypeWordFlow() {
+  return context_.getParseFlowComponentSyntax() &&
+      checkN(componentIdent_, hookIdent_, rendersIdent_);
+}
+
+bool JSParserImpl::checkHookTypeFlow() {
+  assert(check(hookIdent_) && "must be at 'hook'");
+  JSLexer::SavePoint savePoint{&lexer_};
+  CollectMessagesRAII collect{&sm_, /* discardMessages */ true};
+  advance(JSLexer::GrammarContext::Type);
+  bool result = check(TokenKind::l_paren, TokenKind::less);
+  if (check(TokenKind::identifier) && !lexer_.isNewLineBeforeCurrentToken()) {
+    // hook A => B
+    // Parsing this as a hook type gives a better error.
+    advance(JSLexer::GrammarContext::Type);
+    result = check(TokenKind::equalgreater);
+  }
+  savePoint.restore();
+  return result;
+}
+
+ESTree::Node *JSParserImpl::parseTypeOperatorAsNameFlow() {
+  auto *id = setLocation(
+      tok_,
+      tok_,
+      new (context_) ESTree::IdentifierNode(
+          tok_->getResWordOrIdentifier(), nullptr, false));
+  advance(JSLexer::GrammarContext::Type);
+  return setLocation(
+      id, id, new (context_) ESTree::GenericTypeAnnotationNode(id, nullptr));
 }
 
 Optional<ESTree::Node *> JSParserImpl::parseTypeAnnotationFlow(
@@ -3475,10 +3479,13 @@ Optional<ESTree::Node *> JSParserImpl::parsePrimaryTypeAnnotationFlow() {
         return *optComponent;
       }
       if (context_.getParseFlowComponentSyntax() && check(hookIdent_)) {
-        auto optHook = parseHookTypeAnnotationFlow();
-        if (!optHook)
-          return None;
-        return *optHook;
+        // Without parameters, it is the name of a type.
+        if (checkHookTypeFlow()) {
+          auto optHook = parseHookTypeAnnotationFlow();
+          if (!optHook)
+            return None;
+          return *optHook;
+        }
       }
       if (check(interfaceIdent_)) {
         advance(JSLexer::GrammarContext::Type);
@@ -3770,7 +3777,7 @@ Optional<ESTree::Node *> JSParserImpl::parseTupleElementFlow(
   // ...Type
   // ^
   if (startsWithDotDotDot) {
-    auto optType = parseTypeAnnotationBeforeColonFlow();
+    auto optType = parseTypeAnnotationBeforeColonFlow(AllowReservedName::Yes);
     if (!optType)
       return None;
     if (checkAndEat(TokenKind::colon, JSLexer::GrammarContext::Type)) {
@@ -3818,7 +3825,7 @@ Optional<ESTree::Node *> JSParserImpl::parseTupleElementFlow(
   /// Identifier [?] : Type
   /// Type
   /// ^
-  auto optType = parseTypeAnnotationBeforeColonFlow();
+  auto optType = parseTypeAnnotationBeforeColonFlow(AllowReservedName::Yes);
   if (!optType)
     return None;
 
@@ -4336,7 +4343,13 @@ bool JSParserImpl::parsePropertyTypeAnnotationFlow(
       // Because we cannot differentiate without looking ahead for the `in`
       // or `:`, we call `parseTypeAnnotation`, check for the next token
       // and then convert the TypeAnnotation to the appropriate node.
-      auto optLeft = parseTypeAnnotationBeforeColonFlow();
+      Optional<ESTree::Node *> optLeft;
+      if ((check(inferIdent_) || checkComponentTypeWordFlow()) &&
+          lexer_.lookahead1<false>(None) ==
+              OptValue<TokenKind>(TokenKind::rw_in))
+        optLeft = parseTypeOperatorAsNameFlow();
+      else
+        optLeft = parseTypeAnnotationBeforeColonFlow(AllowReservedName::Yes);
       if (!optLeft)
         return false;
       ESTree::Node *left = *optLeft;
@@ -4606,6 +4619,12 @@ Optional<ESTree::Node *> JSParserImpl::parseTypeMappedTypePropertyFlow(
     SMLoc start,
     ESTree::Node *left,
     ESTree::Node *variance) {
+  if (!isa<ESTree::GenericTypeAnnotationNode>(left)) {
+    error(
+        left->getSourceRange(),
+        "this can't be the name of the type parameter of a mapped type");
+    return None;
+  }
   auto idOpt = reparseTypeAnnotationAsIdFlow(left);
   if (!idOpt)
     return None;
@@ -5020,7 +5039,7 @@ JSParserImpl::parseFunctionTypeAnnotationParamFlow() {
     }
   }
 
-  auto optLeft = parseTypeAnnotationBeforeColonFlow();
+  auto optLeft = parseTypeAnnotationBeforeColonFlow(AllowReservedName::No);
   if (!optLeft)
     return None;
 
@@ -5154,28 +5173,39 @@ Optional<ESTree::Node *> JSParserImpl::parsePredicateFlow() {
 Optional<UniqueString *> JSParserImpl::reparseTypeAnnotationAsIdFlow(
     ESTree::Node *typeAnnotation) {
   UniqueString *id = nullptr;
-  if (isa<ESTree::AnyTypeAnnotationNode>(typeAnnotation)) {
-    id = anyIdent_;
-  } else if (isa<ESTree::EmptyTypeAnnotationNode>(typeAnnotation)) {
-    id = emptyIdent_;
-  } else if (isa<ESTree::BooleanTypeAnnotationNode>(typeAnnotation)) {
-    id = booleanIdent_;
-  } else if (isa<ESTree::NumberTypeAnnotationNode>(typeAnnotation)) {
-    id = numberIdent_;
-  } else if (isa<ESTree::StringTypeAnnotationNode>(typeAnnotation)) {
-    id = stringIdent_;
-  } else if (isa<ESTree::SymbolTypeAnnotationNode>(typeAnnotation)) {
-    id = symbolIdent_;
-  } else if (isa<ESTree::NullLiteralTypeAnnotationNode>(typeAnnotation)) {
-    id = nullIdent_;
-  } else if (
-      auto *generic =
-          dyn_cast<ESTree::GenericTypeAnnotationNode>(typeAnnotation)) {
-    if (!generic->_typeParameters) {
-      if (auto *genericId = dyn_cast<ESTree::IdentifierNode>(generic->_id)) {
-        id = genericId->_name;
-      }
+  switch (typeAnnotation->getKind()) {
+    case ESTree::NodeKind::AnyTypeAnnotation:
+    case ESTree::NodeKind::MixedTypeAnnotation:
+    case ESTree::NodeKind::EmptyTypeAnnotation:
+    case ESTree::NodeKind::UnknownTypeAnnotation:
+    case ESTree::NodeKind::NeverTypeAnnotation:
+    case ESTree::NodeKind::UndefinedTypeAnnotation:
+    case ESTree::NodeKind::BooleanTypeAnnotation:
+    case ESTree::NodeKind::NumberTypeAnnotation:
+    case ESTree::NodeKind::StringTypeAnnotation:
+    case ESTree::NodeKind::SymbolTypeAnnotation:
+    case ESTree::NodeKind::BigIntTypeAnnotation:
+    case ESTree::NodeKind::NullLiteralTypeAnnotation: {
+      // `bool` and `boolean` have the same node, so get the name from the
+      // source. It has no escapes, otherwise it would be a generic type.
+      SMRange range = typeAnnotation->getSourceRange();
+      id = lexer_.getIdentifier(
+          llvh::StringRef(
+              range.Start.getPointer(),
+              range.End.getPointer() - range.Start.getPointer()));
+      break;
     }
+    case ESTree::NodeKind::GenericTypeAnnotation: {
+      auto *generic =
+          llvh::cast<ESTree::GenericTypeAnnotationNode>(typeAnnotation);
+      if (!generic->_typeParameters) {
+        if (auto *genericId = dyn_cast<ESTree::IdentifierNode>(generic->_id))
+          id = genericId->_name;
+      }
+      break;
+    }
+    default:
+      break;
   }
 
   if (!id) {
