@@ -3656,8 +3656,12 @@ bool JSParserImpl::parseObjectProperties(ESTree::NodeList &elemList) {
 
       if (!checkAndEat(TokenKind::comma))
         break;
-      if (check(TokenKind::r_brace)) // check for ",}"
+      if (check(TokenKind::r_brace)) { // check for ",}"
+        if (auto *spread =
+                dyn_cast<ESTree::SpreadElementNode>(&elemList.back()))
+          spread->hasTrailingComma = true;
         break;
+      }
     }
   }
   return true;
@@ -8048,7 +8052,7 @@ Optional<ESTree::Node *> JSParserImpl::reparseObjectAssignmentPattern(
     OEN->_properties.remove(*node);
 
     if (auto *spread = dyn_cast<ESTree::SpreadElementNode>(node)) {
-      if (it != e) {
+      if (it != e || spread->hasTrailingComma) {
         error(spread->getSourceRange(), "rest property must be last");
         continue;
       }

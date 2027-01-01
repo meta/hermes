@@ -427,6 +427,13 @@ class CoverDecoration {};
 class CallExpressionLikeDecoration {};
 class MemberExpressionLikeDecoration {};
 
+class SpreadElementDecoration {
+ public:
+  /// Whether a `,` follows this last element of an object literal. That is an
+  /// error if the literal turns out to be a pattern.
+  bool hasTrailingComma{false};
+};
+
 class ClassLikeDecoration : public ScopeDecorationBase {
  public:
   // If non-null, the decorated class has in implicit contructor,
@@ -599,6 +606,10 @@ struct DecoratorTrait<LabeledStatementNode> {
 template <>
 struct DecoratorTrait<IdentifierNode> {
   using Type = IdentifierDecoration;
+};
+template <>
+struct DecoratorTrait<SpreadElementNode> {
+  using Type = SpreadElementDecoration;
 };
 template <>
 struct DecoratorTrait<ProgramNode> {
