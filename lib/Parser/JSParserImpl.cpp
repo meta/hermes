@@ -9042,8 +9042,8 @@ bool JSParserImpl::parseWithClause(ESTree::NodeList &attributes) {
   if (!eat(
           TokenKind::l_brace,
           JSLexer::GrammarContext::AllowRegExp,
-          "in import assertion",
-          "start of assertion",
+          "in import attributes",
+          "start of attributes",
           start))
     return false;
 
@@ -9060,8 +9060,8 @@ bool JSParserImpl::parseWithClause(ESTree::NodeList &attributes) {
       if (!tok_->isResWord() &&
           !need(
               TokenKind::identifier,
-              "in import assertion",
-              "start of assertion",
+              "in import attributes",
+              "start of attributes",
               start))
         return false;
 
@@ -9070,14 +9070,14 @@ bool JSParserImpl::parseWithClause(ESTree::NodeList &attributes) {
     }
     setLocation(tok_, tok_, key);
     if (!keyNames.insert(keyName).second)
-      error(tok_->getSourceRange(), "duplicate key in import assertion");
+      error(tok_->getSourceRange(), "duplicate key in import attributes");
     advance();
 
     if (!eat(
             TokenKind::colon,
             JSLexer::GrammarContext::AllowRegExp,
-            "in import assertion",
-            "start of assertion",
+            "in import attributes",
+            "start of attributes",
             start))
       return false;
 
@@ -9086,8 +9086,8 @@ bool JSParserImpl::parseWithClause(ESTree::NodeList &attributes) {
 
     if (!need(
             TokenKind::string_literal,
-            "in import assertion",
-            "start of assertion",
+            "in import attributes",
+            "start of attributes",
             start))
       return false;
 
@@ -9103,18 +9103,28 @@ bool JSParserImpl::parseWithClause(ESTree::NodeList &attributes) {
       break;
   }
 
-  // assert { AssertEntries ,[opt] }
-  //                               ^
+  // with { WithEntries ,[opt] }
+  //                           ^
 
   if (!eat(
           TokenKind::r_brace,
           JSLexer::GrammarContext::AllowRegExp,
-          "in import assertion",
-          "start of assertion",
+          "in import attributes",
+          "start of attributes",
           start))
     return false;
 
   return true;
+}
+
+Optional<ESTree::StringLiteralNode *> JSParserImpl::parseFromAndWithClause(
+    ESTree::NodeList &attributes) {
+  auto optSource = parseFromClause();
+  if (!optSource)
+    return None;
+  if (check(TokenKind::rw_with) && !parseWithClause(attributes))
+    return None;
+  return optSource;
 }
 
 Optional<ESTree::Node *> JSParserImpl::parseImportDeclaration() {
@@ -9180,15 +9190,10 @@ Optional<ESTree::Node *> JSParserImpl::parseImportDeclaration() {
   }
 #endif
 
-  auto optFromClause = parseFromClause();
+  ESTree::NodeList attributes{};
+  auto optFromClause = parseFromAndWithClause(attributes);
   if (!optFromClause) {
     return None;
-  }
-
-  ESTree::NodeList attributes{};
-  if (check(TokenKind::rw_with)) {
-    if (!parseWithClause(attributes))
-      return None;
   }
 
   if (!eatSemi()) {
@@ -9570,14 +9575,14 @@ Optional<ESTree::Node *> JSParserImpl::parseExportDeclaration() {
           startLoc,
           *optImport,
           new (context_) ESTree::ExportNamedDeclarationNode(
-              *optImport, {}, nullptr, valueIdent_));
+              *optImport, {}, nullptr, {}, valueIdent_));
     }
   }
 #endif
 
   if (checkAndEat(TokenKind::star)) {
-    // export * FromClause;
-    // export * as IdentifierName FromClause;
+    // export * FromClause WithClause[opt];
+    // export * as IdentifierName FromClause WithClause[opt];
     ESTree::Node *exportAs = nullptr;
     if (checkAndEat(asIdent_)) {
       // export * as IdentifierName FromClause;
@@ -9597,7 +9602,8 @@ Optional<ESTree::Node *> JSParserImpl::parseExportDeclaration() {
               tok_->getResWordOrIdentifier(), nullptr, false));
       advance();
     }
-    auto optFromClause = parseFromClause();
+    ESTree::NodeList attributes{};
+    auto optFromClause = parseFromAndWithClause(attributes);
     if (!optFromClause) {
       return None;
     }
@@ -9614,12 +9620,17 @@ Optional<ESTree::Node *> JSParserImpl::parseExportDeclaration() {
           startLoc,
           getPrevTokenEndLoc(),
           new (context_) ESTree::ExportNamedDeclarationNode(
-              nullptr, std::move(specifiers), *optFromClause, kind));
+              nullptr,
+              std::move(specifiers),
+              *optFromClause,
+              std::move(attributes),
+              kind));
     }
     return setLocation(
         startLoc,
         getPrevTokenEndLoc(),
-        new (context_) ESTree::ExportAllDeclarationNode(*optFromClause, kind));
+        new (context_) ESTree::ExportAllDeclarationNode(
+            *optFromClause, std::move(attributes), kind));
   } else if (checkAndEat(TokenKind::rw_default)) {
     CHECK_RECURSION;
     // export default
@@ -9745,7 +9756,7 @@ Optional<ESTree::Node *> JSParserImpl::parseExportDeclaration() {
           new (context_) ESTree::ExportDefaultDeclarationNode(*optExpr));
     }
   } else if (check(TokenKind::l_brace)) {
-    // export ExportClause FromClause ;
+    // export ExportClause FromClause WithClause[opt] ;
     // export ExportClause ;
     ESTree::NodeList specifiers{};
     llvh::SmallVector<SMRange, 2> invalids{};
@@ -9760,9 +9771,10 @@ Optional<ESTree::Node *> JSParserImpl::parseExportDeclaration() {
 #endif
 
     ESTree::Node *source = nullptr;
+    ESTree::NodeList attributes{};
     if (check(fromIdent_)) {
-      // export ExportClause FromClause ;
-      auto optFromClause = parseFromClause();
+      // export ExportClause FromClause WithClause[opt] ;
+      auto optFromClause = parseFromAndWithClause(attributes);
       if (!optFromClause) {
         return None;
       }
@@ -9785,7 +9797,11 @@ Optional<ESTree::Node *> JSParserImpl::parseExportDeclaration() {
         startLoc,
         getPrevTokenEndLoc(),
         new (context_) ESTree::ExportNamedDeclarationNode(
-            nullptr, std::move(specifiers), source, kind));
+            nullptr,
+            std::move(specifiers),
+            source,
+            std::move(attributes),
+            kind));
   } else if (check(TokenKind::rw_var)) {
     // Could find another AssignmentExpression without hitting
     // PrimaryExpression.
@@ -9799,7 +9815,7 @@ Optional<ESTree::Node *> JSParserImpl::parseExportDeclaration() {
         startLoc,
         *optVar,
         new (context_) ESTree::ExportNamedDeclarationNode(
-            *optVar, {}, nullptr, valueIdent_));
+            *optVar, {}, nullptr, {}, valueIdent_));
   }
 
   // export Declaration [~Yield]
@@ -9827,7 +9843,7 @@ Optional<ESTree::Node *> JSParserImpl::parseExportDeclaration() {
       startLoc,
       decl,
       new (context_)
-          ESTree::ExportNamedDeclarationNode(decl, {}, nullptr, kind));
+          ESTree::ExportNamedDeclarationNode(decl, {}, nullptr, {}, kind));
 }
 
 bool JSParserImpl::parseExportClause(

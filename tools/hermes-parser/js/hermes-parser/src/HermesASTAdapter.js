@@ -155,7 +155,16 @@ export default class HermesASTAdapter {
       this.setModuleSourceType();
     }
 
-    return this.mapNodeDefault(node);
+    return this.mapExportAttributes(node);
+  }
+
+  // Flow only adds the import attributes to an export if there are any.
+  mapExportAttributes(node: HermesNode): HermesNode {
+    const mapped = this.mapNodeDefault(node);
+    if (mapped.attributes.length === 0) {
+      delete mapped.attributes;
+    }
+    return mapped;
   }
 
   mapExportSpecifier(node: HermesNode): HermesNode {
@@ -169,7 +178,7 @@ export default class HermesASTAdapter {
       this.setModuleSourceType();
     }
 
-    return this.mapNodeDefault(node);
+    return this.mapExportAttributes(node);
   }
 
   formatError(node: HermesNode, message: string): string {

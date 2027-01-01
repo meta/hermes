@@ -123,6 +123,16 @@ export default function mutate(
         return node;
       }
 
+      // Prettier looks for `with` in the source. If it is there, prettier expects a list, also for an empty `with {}`.
+      if (
+        node.type === 'ExportNamedDeclaration' ||
+        node.type === 'ExportAllDeclaration'
+      ) {
+        // $FlowExpectedError[cannot-write]
+        node.attributes = node.attributes ?? [];
+        return node;
+      }
+
       return node;
     },
     visitorKeys,

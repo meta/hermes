@@ -136,6 +136,10 @@ def normalize_hermes_ast(ast: JSON) -> JSON:
             del ast["directive"]
     if ast["type"] == "Identifier" and ast["name"] == "this":
         del ast["optional"]
+    if ast["type"] in ("ExportNamedDeclaration", "ExportAllDeclaration"):
+        # flow only has the 'attributes' field if there are any
+        if not ast.get("attributes"):
+            ast.pop("attributes", None)
     if ast["type"] == "DeclareNamespace":
         del ast["id"]["optional"]
     if ast["type"] == "PrivateName":

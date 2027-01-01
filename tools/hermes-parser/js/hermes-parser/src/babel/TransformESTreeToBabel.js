@@ -24,6 +24,7 @@ import type {
   Expression,
   FunctionParameter,
   Identifier,
+  ImportAttribute,
   ImportExpression,
   JSXElement,
   Literal,
@@ -210,6 +211,7 @@ interface BabelExportNamedDeclaration extends BaseNode {
   readonly declaration?: null;
   readonly specifiers: ReadonlyArray<BabelExportNamespaceSpecifier>;
   readonly source?: StringLiteral | null;
+  readonly attributes?: ReadonlyArray<ImportAttribute>;
   readonly exportKind: 'value' | 'type';
 }
 
@@ -619,6 +621,7 @@ function mapExportAllDeclaration(
         },
       ],
       source: node.source,
+      ...(node.attributes != null ? {attributes: node.attributes} : null),
       exportKind: node.exportKind,
       loc: node.loc,
       range: node.range,

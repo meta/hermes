@@ -934,6 +934,13 @@ void SemanticResolver::visit(ESTree::MetaPropertyNode *node) {
           property->_name->str());
 }
 
+void SemanticResolver::checkImportAttributes(
+    ESTree::NodeList &attributes,
+    ESTree::Node *decl) {
+  if (compile_ && !attributes.empty())
+    sm_.error(decl->getSourceRange(), "import attributes are not supported");
+}
+
 void SemanticResolver::visit(ESTree::ImportDeclarationNode *importDecl) {
   // Like variable declarations, imported names must be hoisted.
   if (!astContext_.getUseCJSModules()) {
@@ -942,10 +949,7 @@ void SemanticResolver::visit(ESTree::ImportDeclarationNode *importDecl) {
         "'import' statement requires module mode");
   }
 
-  if (compile_ && !importDecl->_attributes.empty()) {
-    sm_.error(
-        importDecl->getSourceRange(), "import assertions are not supported");
-  }
+  checkImportAttributes(importDecl->_attributes, importDecl);
 
   curFunctionInfo()->imports.push_back(importDecl);
   if (!isTypeKind(importDecl->_importKind))
@@ -1670,6 +1674,7 @@ void SemanticResolver::visit(ESTree::ExportNamedDeclarationNode *node) {
     sm_.error(
         node->getSourceRange(), "'export' statement requires module mode");
   }
+  checkImportAttributes(node->_attributes, node);
 
   if (!isTypeKind(node->_exportKind))
     visitESTreeChildren(*this, node);
@@ -1739,6 +1744,7 @@ void SemanticResolver::visit(ESTree::ExportAllDeclarationNode *node) {
     sm_.error(
         node->getSourceRange(), "'export' statement requires module mode");
   }
+  checkImportAttributes(node->_attributes, node);
   visitESTreeChildren(*this, node);
 }
 

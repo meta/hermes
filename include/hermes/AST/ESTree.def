@@ -616,12 +616,14 @@ ESTREE_NODE_2_ARGS(
 
 // Exports ========================================
 
-ESTREE_NODE_4_ARGS(
+ESTREE_NODE_5_ARGS(
     ExportNamedDeclaration, Base,
     NodePtr, declaration, true,
     NodeList, specifiers, false,
     NodePtr, source, true,
+    NodeList, attributes, true,
     NodeLabel, exportKind, false)
+ESTREE_IGNORE_IF_EMPTY(ExportNamedDeclaration, attributes)
 
 ESTREE_NODE_3_ARGS(
     ExportSpecifier, Base,
@@ -634,10 +636,12 @@ ESTREE_NODE_1_ARGS(
 ESTREE_NODE_1_ARGS(
     ExportDefaultDeclaration, Base,
     NodePtr, declaration, false)
-ESTREE_NODE_2_ARGS(
+ESTREE_NODE_3_ARGS(
     ExportAllDeclaration, Base,
     NodePtr, source, false,
+    NodeList, attributes, true,
     NodeLabel, exportKind, false)
+ESTREE_IGNORE_IF_EMPTY(ExportAllDeclaration, attributes)
 
 // ================================================
 

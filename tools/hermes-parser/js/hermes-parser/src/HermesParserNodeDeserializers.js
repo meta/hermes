@@ -746,9 +746,11 @@ function deserializeExportNamedDeclaration() {
     declaration: this.deserializeNode(),
     specifiers: this.deserializeNodeList(),
     source: this.deserializeNode(),
+    attributes: this.deserializeNodeList(),
     exportKind: this.deserializeString(),
   };
 }
+
 function deserializeExportSpecifier() {
   return {
     type: 'ExportSpecifier',
@@ -777,9 +779,11 @@ function deserializeExportAllDeclaration() {
     type: 'ExportAllDeclaration',
     loc: this.addEmptyLoc(),
     source: this.deserializeNode(),
+    attributes: this.deserializeNodeList(),
     exportKind: this.deserializeString(),
   };
 }
+
 function deserializePatternFirst() {
   throw new Error('Pattern' + ' should not appear in program buffer');
 }
@@ -2511,10 +2515,12 @@ module.exports = [
   deserializeImportNamespaceSpecifier,
   deserializeImportAttribute,
   deserializeExportNamedDeclaration,
+
   deserializeExportSpecifier,
   deserializeExportNamespaceSpecifier,
   deserializeExportDefaultDeclaration,
   deserializeExportAllDeclaration,
+
   deserializePatternFirst,
   deserializeObjectPattern,
 

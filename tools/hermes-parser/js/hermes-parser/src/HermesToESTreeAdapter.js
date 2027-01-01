@@ -401,6 +401,7 @@ export default class HermesToESTreeAdapter extends HermesASTAdapter {
         source: node.source,
         exportKind: node.exportKind ?? 'value',
         exported: namespaceSpecifier.exported,
+        ...(node.attributes != null ? {attributes: node.attributes} : null),
         range: node.range,
         loc: node.loc,
       };

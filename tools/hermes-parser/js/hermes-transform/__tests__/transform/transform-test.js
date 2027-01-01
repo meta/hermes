@@ -1372,6 +1372,39 @@ type A = {a(): void, b: () => void, get c(): void, set d(param: string): void};
 `);
   });
 
+  it('prints the attributes of an export', async () => {
+    const code = `\
+export * from 'a' with {type: 'json'};
+export * from 'b' with {};
+export {b} from 'c';
+`;
+    const result = await transform(code, context => ({
+      ExportNamedDeclaration(node) {
+        context.insertAfterStatement(
+          node,
+          t.ExportNamedDeclarationWithSpecifiers({
+            specifiers: [],
+            source: t.StringLiteral({value: 'd'}),
+            attributes: [
+              t.ImportAttribute({
+                key: t.Identifier({name: 'type'}),
+                value: t.StringLiteral({value: 'json'}),
+              }),
+            ],
+            exportKind: 'value',
+          }),
+        );
+      },
+    }));
+
+    expect(result).toBe(`\
+export * from 'a' with {type: 'json'};
+export * from 'b' with {};
+export {b} from 'c';
+export {} from 'd' with {type: 'json'};
+`);
+  });
+
   describe('New Flow Syntax Support', () => {
     it('match', async () => {
       const code = `\

@@ -270,6 +270,7 @@ export const HERMES_AST_VISITOR_KEYS = {
   ExportAllDeclaration: {
     exported: 'Node',
     source: 'Node',
+    attributes: 'NodeList',
   },
   ExportDefaultDeclaration: {
     declaration: 'Node',
@@ -278,6 +279,7 @@ export const HERMES_AST_VISITOR_KEYS = {
     declaration: 'Node',
     specifiers: 'NodeList',
     source: 'Node',
+    attributes: 'NodeList',
   },
   ExportSpecifier: {
     exported: 'Node',

@@ -1036,10 +1036,7 @@ class GenJS {
       OS_ << " from ";
     }
     visitESTreeNode(*this, node->_source, node);
-    if (!node->_attributes.empty()) {
-      OS_ << " with ";
-      printProps(node->_attributes, node);
-    }
+    printWithClause(node->_attributes, node);
   }
   void visit(ImportSpecifierNode *node) {
     if (checkKind(node->_importKind, node))
@@ -1074,6 +1071,7 @@ class GenJS {
     if (node->_source) {
       OS_ << " from ";
       visitESTreeNode(*this, node->_source, node);
+      printWithClause(node->_attributes, node);
     }
   }
   void visit(ExportSpecifierNode *node) {
@@ -1102,9 +1100,18 @@ class GenJS {
       return;
     OS_ << "export * from ";
     visitESTreeNode(*this, node->_source, node);
+    printWithClause(node->_attributes, node);
   }
 
  private:
+  /// Print the attributes of the import or export \p parent, if there are any.
+  void printWithClause(NodeList &attributes, Node *parent) {
+    if (attributes.empty())
+      return;
+    OS_ << " with ";
+    printProps(attributes, parent);
+  }
+
   void reportUnsupported(Node *node, SMRange range) {
     failed_ = true;
     sm_.error(

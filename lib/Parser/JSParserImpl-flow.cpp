@@ -2553,9 +2553,10 @@ Optional<ESTree::Node *> JSParserImpl::parseExportTypeDeclarationFlow(
   SMLoc typeIdentLoc = advance().Start;
 
   if (checkAndEat(TokenKind::star)) {
-    // export type * FromClause;
+    // export type * FromClause WithClause[opt];
     //               ^
-    auto optFromClause = parseFromClause();
+    ESTree::NodeList attributes{};
+    auto optFromClause = parseFromAndWithClause(attributes);
     if (!optFromClause) {
       return None;
     }
@@ -2565,8 +2566,8 @@ Optional<ESTree::Node *> JSParserImpl::parseExportTypeDeclarationFlow(
     return setLocation(
         startLoc,
         getPrevTokenEndLoc(),
-        new (context_)
-            ESTree::ExportAllDeclarationNode(*optFromClause, typeIdent_));
+        new (context_) ESTree::ExportAllDeclarationNode(
+            *optFromClause, std::move(attributes), typeIdent_));
   }
 
   if (check(TokenKind::l_brace)) {
@@ -2579,9 +2580,10 @@ Optional<ESTree::Node *> JSParserImpl::parseExportTypeDeclarationFlow(
     }
 
     ESTree::Node *source = nullptr;
+    ESTree::NodeList attributes{};
     if (check(fromIdent_)) {
-      // export ExportClause FromClause ;
-      auto optFromClause = parseFromClause();
+      // export ExportClause FromClause WithClause[opt] ;
+      auto optFromClause = parseFromAndWithClause(attributes);
       if (!optFromClause) {
         return None;
       }
@@ -2604,7 +2606,11 @@ Optional<ESTree::Node *> JSParserImpl::parseExportTypeDeclarationFlow(
         startLoc,
         getPrevTokenEndLoc(),
         new (context_) ESTree::ExportNamedDeclarationNode(
-            nullptr, std::move(specifiers), source, typeIdent_));
+            nullptr,
+            std::move(specifiers),
+            source,
+            std::move(attributes),
+            typeIdent_));
   }
 
   if (check(TokenKind::identifier)) {
@@ -2615,7 +2621,7 @@ Optional<ESTree::Node *> JSParserImpl::parseExportTypeDeclarationFlow(
         startLoc,
         *optAlias,
         new (context_) ESTree::ExportNamedDeclarationNode(
-            *optAlias, {}, nullptr, typeIdent_));
+            *optAlias, {}, nullptr, {}, typeIdent_));
   }
 
   errorExpected(

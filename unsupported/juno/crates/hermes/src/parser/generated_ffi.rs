@@ -589,7 +589,7 @@ extern "C" {
     // ImportDeclaration
     pub fn hermes_get_ImportDeclaration_specifiers(node: NodePtr) -> NodeListRef;
     pub fn hermes_get_ImportDeclaration_source(node: NodePtr) -> NodePtr;
-    pub fn hermes_get_ImportDeclaration_assertions(node: NodePtr) -> NodeListOptRef;
+    pub fn hermes_get_ImportDeclaration_attributes(node: NodePtr) -> NodeListOptRef;
     pub fn hermes_get_ImportDeclaration_importKind(node: NodePtr) -> NodeLabel;
     // ImportSpecifier
     pub fn hermes_get_ImportSpecifier_imported(node: NodePtr) -> NodePtr;
@@ -606,6 +606,7 @@ extern "C" {
     pub fn hermes_get_ExportNamedDeclaration_declaration(node: NodePtr) -> NodePtrOpt;
     pub fn hermes_get_ExportNamedDeclaration_specifiers(node: NodePtr) -> NodeListRef;
     pub fn hermes_get_ExportNamedDeclaration_source(node: NodePtr) -> NodePtrOpt;
+    pub fn hermes_get_ExportNamedDeclaration_attributes(node: NodePtr) -> NodeListOptRef;
     pub fn hermes_get_ExportNamedDeclaration_exportKind(node: NodePtr) -> NodeLabel;
     // ExportSpecifier
     pub fn hermes_get_ExportSpecifier_exported(node: NodePtr) -> NodePtr;
@@ -617,6 +618,7 @@ extern "C" {
     pub fn hermes_get_ExportDefaultDeclaration_declaration(node: NodePtr) -> NodePtr;
     // ExportAllDeclaration
     pub fn hermes_get_ExportAllDeclaration_source(node: NodePtr) -> NodePtr;
+    pub fn hermes_get_ExportAllDeclaration_attributes(node: NodePtr) -> NodeListOptRef;
     pub fn hermes_get_ExportAllDeclaration_exportKind(node: NodePtr) -> NodeLabel;
     // ObjectPattern
     pub fn hermes_get_ObjectPattern_properties(node: NodePtr) -> NodeListRef;

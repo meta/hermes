@@ -1903,6 +1903,12 @@ class JSParserImpl {
 
   bool parseWithClause(ESTree::NodeList &attributes);
 
+  /// Parse a FromClause, and the WithClause after it if there is one.
+  /// \param[out] attributes the nodes of the attributes in the WithClause.
+  /// \return the string literal representing the source.
+  Optional<ESTree::StringLiteralNode *> parseFromAndWithClause(
+      ESTree::NodeList &attributes);
+
   Optional<ESTree::Node *> parseImportDeclaration();
 
   /// \return the kind of the import.

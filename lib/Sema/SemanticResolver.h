@@ -340,6 +340,10 @@ class SemanticResolver
   friend class ESTree::RecursionDepthTracker<SemanticResolver>;
 
  private:
+  /// Report an error if the import or export \p decl has \p attributes and will
+  /// be compiled.
+  void checkImportAttributes(ESTree::NodeList &attributes, ESTree::Node *decl);
+
   /// Forbid the uses of 'arguments' that aren't allowed in \p semInfo, before
   /// code is compiled that is nested in it, or the function itself.
   void restoreForbiddenArguments(sema::FunctionInfo *semInfo);

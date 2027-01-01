@@ -600,6 +600,11 @@ export type ExistsTypeAnnotationProps = {};
 export type ExportAllDeclarationProps = {
   readonly exported?: ?MaybeDetachedNode<ExportAllDeclarationType['exported']>,
   readonly source: MaybeDetachedNode<ExportAllDeclarationType['source']>,
+  readonly attributes?: ?ReadonlyArray<
+    MaybeDetachedNode<
+      NonNullable<ExportAllDeclarationType['attributes']>[number],
+    >,
+  >,
   readonly exportKind: ExportAllDeclarationType['exportKind'],
 };
 
@@ -743,7 +748,7 @@ export type ImportDeclarationProps = {
   >,
   readonly source: MaybeDetachedNode<ImportDeclarationType['source']>,
   readonly attributes?: ?ReadonlyArray<
-    MaybeDetachedNode<ImportDeclarationType['attributes'][number]>,
+    MaybeDetachedNode<NonNullable<ImportDeclarationType['attributes']>[number]>,
   >,
   readonly importKind: ImportDeclarationType['importKind'],
 };
@@ -2285,6 +2290,7 @@ export function ExportAllDeclaration(props: {
       type: 'ExportAllDeclaration',
       exported: asDetachedNodeForCodeGen(props.exported),
       source: asDetachedNodeForCodeGen(props.source),
+      attributes: props.attributes?.map(n => asDetachedNodeForCodeGen(n)),
       exportKind: props.exportKind,
     },
   );

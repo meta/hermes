@@ -9,7 +9,7 @@
 
 // RUN: (! printf 'import a from "a" with {default: "b", "default": "c"};' | %hermesc -dump-ast - 2>&1) | %FileCheck %s --check-prefix=DUPLICATE
 
-// DUPLICATE: :1:39: error: duplicate key in import assertion
+// DUPLICATE: :1:39: error: duplicate key in import attributes
 
 // RUN: printf 'import a from "a"\nwith {type: "b"}' | %hermesc -dump-ast -pretty=0 - | %FileCheck %s --check-prefix=NEWLINE
 

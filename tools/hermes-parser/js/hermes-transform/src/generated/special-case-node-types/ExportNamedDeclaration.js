@@ -12,6 +12,7 @@ import type {
   ESNode,
   ExportNamedDeclarationWithDeclaration as ExportNamedDeclarationWithDeclarationType,
   ExportNamedDeclarationWithSpecifiers as ExportNamedDeclarationWithSpecifiersType,
+  ImportAttribute as ImportAttributeType,
 } from 'hermes-estree';
 import type {DetachedNode, MaybeDetachedNode} from '../../detachedNode';
 
@@ -55,6 +56,7 @@ export type ExportNamedDeclarationWithSpecifiersProps = {
   readonly source?: ?MaybeDetachedNode<
     ExportNamedDeclarationWithSpecifiersType['source'],
   >,
+  readonly attributes?: ?ReadonlyArray<MaybeDetachedNode<ImportAttributeType>>,
   readonly exportKind: ExportNamedDeclarationWithSpecifiersType['exportKind'],
 };
 export function ExportNamedDeclarationWithSpecifiers(props: {
@@ -69,6 +71,7 @@ export function ExportNamedDeclarationWithSpecifiers(props: {
       specifiers: props.specifiers.map(n => asDetachedNode(n)),
       // $FlowFixMe[incompatible-type]
       source: asDetachedNode(props.source),
+      attributes: props.attributes?.map(n => asDetachedNode(n)),
       exportKind: props.exportKind,
     },
   );

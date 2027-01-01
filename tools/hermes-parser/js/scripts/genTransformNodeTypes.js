@@ -82,7 +82,9 @@ export type ${node.name}Props = {
       if (arg.type === 'NodePtr') {
         type = `MaybeDetachedNode<${type}>`;
       } else if (arg.type === 'NodeList') {
-        type = `ReadonlyArray<MaybeDetachedNode<${type}[number]>>`;
+        // An optional list can be missing in the type of the node.
+        const listType = arg.optional ? `NonNullable<${type}>` : type;
+        type = `ReadonlyArray<MaybeDetachedNode<${listType}[number]>>`;
       }
 
       if (arg.optional) {

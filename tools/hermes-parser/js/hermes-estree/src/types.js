@@ -1092,6 +1092,7 @@ interface ExportNamedDeclarationBase extends BaseNode {
   readonly declaration?: NamedDeclaration | null;
   readonly specifiers: ReadonlyArray<ExportSpecifier>;
   readonly source?: StringLiteral | null;
+  readonly attributes?: ReadonlyArray<ImportAttribute>;
   readonly exportKind: 'value' | 'type';
 }
 export interface ExportNamedDeclarationWithSpecifiers extends ExportNamedDeclarationBase {
@@ -1123,6 +1124,7 @@ export interface ExportDefaultDeclaration extends BaseNode {
 export interface ExportAllDeclaration extends BaseNode {
   readonly type: 'ExportAllDeclaration';
   readonly source: StringLiteral;
+  readonly attributes?: ReadonlyArray<ImportAttribute>;
   readonly exportKind: 'value' | 'type';
   readonly exported?: Identifier | null;
 }
