@@ -596,7 +596,8 @@ Optional<ESTree::Node *> JSParserImpl::parseComponentTypeAnnotationFlow() {
   ESTree::Node *rest = *restOpt;
 
   ESTree::Node *rendersType = nullptr;
-  if (check(rendersIdent_)) {
+  // On a new line, `renders` is the name of the next property.
+  if (check(rendersIdent_) && !lexer_.isNewLineBeforeCurrentToken()) {
     auto optRenders = parseComponentRenderTypeFlow(true);
     if (!optRenders)
       return None;
@@ -3150,7 +3151,9 @@ Optional<ESTree::Node *> JSParserImpl::parseConditionalTypeAnnotationFlow() {
   auto optCheck = parseUnionTypeAnnotationFlow();
   if (!optCheck)
     return None;
-  if (!checkAndEat(TokenKind::rw_extends, JSLexer::GrammarContext::Type)) {
+  // On a new line, `extends` is the name of the next property.
+  if (lexer_.isNewLineBeforeCurrentToken() ||
+      !checkAndEat(TokenKind::rw_extends, JSLexer::GrammarContext::Type)) {
     return optCheck;
   }
   Optional<ESTree::Node *> optExtends;
@@ -3517,6 +3520,7 @@ Optional<ESTree::Node *> JSParserImpl::parsePrimaryTypeAnnotationFlow() {
 
         ESTree::Node *bound = nullptr;
         if (check(TokenKind::rw_extends) &&
+            !lexer_.isNewLineBeforeCurrentToken() &&
             !(allowConditionalType_ && hasAttemptFailed(tok_->getStartLoc()))) {
           // When we see an extends keyword,
           // we enter the parsing logic that might need backtracking.
@@ -4199,7 +4203,8 @@ bool JSParserImpl::parseObjectTypePropertiesFlow(
       advance(JSLexer::GrammarContext::Type);
     } else if (check(TokenKind::r_brace, TokenKind::piper_brace)) {
       return true;
-    } else {
+    } else if (!lexer_.isNewLineBeforeCurrentToken() || check(TokenKind::eof)) {
+      // A new line separates properties like a comma.
       errorExpected(
           {TokenKind::comma,
            TokenKind::semi,
