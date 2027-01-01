@@ -10,6 +10,7 @@
 #include "hermes/AST/ESTreeJSONDumper.h"
 #include "hermes/Support/PerfSection.h"
 
+#include "llvh/ADT/SmallPtrSet.h"
 #include "llvh/Support/SaveAndRestore.h"
 
 using llvh::cast;
@@ -8961,31 +8962,31 @@ bool JSParserImpl::parseWithClause(ESTree::NodeList &attributes) {
           start))
     return false;
 
+  llvh::SmallPtrSet<UniqueString *, 4> keyNames;
   while (!check(TokenKind::r_brace)) {
-    // AssertionKey : StringLiteral
+    // AttributeKey : IdentifierName | StringLiteral
     // ^
     ESTree::Node *key = nullptr;
+    UniqueString *keyName = nullptr;
     if (check(TokenKind::string_literal)) {
-      key = setLocation(
-          tok_,
-          tok_,
-          new (context_) ESTree::StringLiteralNode(tok_->getStringLiteral()));
-      advance();
+      keyName = tok_->getStringLiteral();
+      key = new (context_) ESTree::StringLiteralNode(keyName);
     } else {
-      if (!need(
+      if (!tok_->isResWord() &&
+          !need(
               TokenKind::identifier,
               "in import assertion",
               "start of assertion",
               start))
         return false;
 
-      key = setLocation(
-          tok_,
-          tok_,
-          new (context_)
-              ESTree::IdentifierNode(tok_->getIdentifier(), nullptr, false));
-      advance();
+      keyName = tok_->getResWordOrIdentifier();
+      key = new (context_) ESTree::IdentifierNode(keyName, nullptr, false);
     }
+    setLocation(tok_, tok_, key);
+    if (!keyNames.insert(keyName).second)
+      error(tok_->getSourceRange(), "duplicate key in import assertion");
+    advance();
 
     if (!eat(
             TokenKind::colon,
@@ -8995,7 +8996,7 @@ bool JSParserImpl::parseWithClause(ESTree::NodeList &attributes) {
             start))
       return false;
 
-    // AssertionKey : StringLiteral
+    // AttributeKey : StringLiteral
     //                ^
 
     if (!need(
@@ -9048,7 +9049,7 @@ Optional<ESTree::Node *> JSParserImpl::parseImportDeclaration() {
     advance();
 
     ESTree::NodeList attributes{};
-    if (check(TokenKind::rw_with) && !lexer_.isNewLineBeforeCurrentToken()) {
+    if (check(TokenKind::rw_with)) {
       if (!parseWithClause(attributes))
         return None;
     }
@@ -9100,7 +9101,7 @@ Optional<ESTree::Node *> JSParserImpl::parseImportDeclaration() {
   }
 
   ESTree::NodeList attributes{};
-  if (check(TokenKind::rw_with) && !lexer_.isNewLineBeforeCurrentToken()) {
+  if (check(TokenKind::rw_with)) {
     if (!parseWithClause(attributes))
       return None;
   }
