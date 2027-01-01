@@ -19,9 +19,12 @@ namespace detail {
 
 #if HERMES_PARSE_JSX
 
-Optional<ESTree::Node *> JSParserImpl::parseJSX() {
+Optional<ESTree::Node *> JSParserImpl::parseJSX(
+    JSLexer::GrammarContext grammarContext) {
   assert(check(TokenKind::less));
   llvh::SaveAndRestore<uint32_t> saveDepth(jsxDepth_, 0);
+  llvh::SaveAndRestore<JSLexer::GrammarContext> saveContext(
+      contextAfterJSX_, grammarContext);
   SMLoc start = advance(JSLexer::GrammarContext::AllowJSXIdentifier).Start;
   if (check(TokenKind::greater)) {
     return parseJSXFragment(start);
@@ -148,19 +151,17 @@ Optional<ESTree::JSXOpeningElementNode *> JSParserImpl::parseJSXOpeningElement(
     attributes.push_back(**optAttr);
   }
 
-  bool selfClosing = checkAndEat(TokenKind::slash);
+  bool selfClosing = checkAndEat(
+      TokenKind::slash, JSLexer::GrammarContext::AllowJSXIdentifier);
 
   SMLoc end = tok_->getEndLoc();
   if (!need(TokenKind::greater, "at end of JSX tag", "start of tag", start))
     return None;
 
-  if (selfClosing && jsxDepth_ <= 1) {
-    // Done with JSX for now, return to standard JS mode.
-    advance(JSLexer::GrammarContext::AllowDiv);
-  } else {
-    // Still in JSX, children after this element.
+  if (selfClosing)
+    advanceAfterJSXElement();
+  else
     lexer_.advanceInJSXChild();
-  }
 
   return setLocation(
       start,
@@ -348,6 +349,12 @@ Optional<ESTree::Node *> JSParserImpl::parseJSXAttribute() {
         new (context_)
             ESTree::JSXStringLiteralNode(tok_->getStringLiteral(), raw));
     advance(JSLexer::GrammarContext::AllowJSXIdentifier);
+  } else if (check(TokenKind::less)) {
+    // JSXElement or JSXFragment.
+    auto optElem = parseJSX(JSLexer::GrammarContext::AllowJSXIdentifier);
+    if (!optElem)
+      return None;
+    value = *optElem;
   } else {
     // { AssignmentExpression }
     // ^
@@ -385,18 +392,21 @@ Optional<ESTree::Node *> JSParserImpl::parseJSXAttribute() {
       start, value, new (context_) ESTree::JSXAttributeNode(name, value));
 }
 
+void JSParserImpl::advanceAfterJSXElement() {
+  assert(check(TokenKind::greater));
+  if (jsxDepth_ > 1)
+    lexer_.advanceInJSXChild();
+  else
+    advance(contextAfterJSX_);
+}
+
 Optional<ESTree::Node *> JSParserImpl::parseJSXClosing(SMLoc start) {
   assert(check(TokenKind::slash));
   advance(JSLexer::GrammarContext::AllowJSXIdentifier);
 
   if (check(TokenKind::greater)) {
     SMLoc end = tok_->getEndLoc();
-    if (jsxDepth_ > 1) {
-      lexer_.advanceInJSXChild();
-    } else {
-      // Done with JSX, advance normally.
-      advance(JSLexer::GrammarContext::AllowDiv);
-    }
+    advanceAfterJSXElement();
     return setLocation(
         start, end, new (context_) ESTree::JSXClosingFragmentNode());
   }
@@ -413,12 +423,7 @@ Optional<ESTree::Node *> JSParserImpl::parseJSXClosing(SMLoc start) {
     return None;
 
   SMLoc end = tok_->getEndLoc();
-  if (jsxDepth_ > 1) {
-    lexer_.advanceInJSXChild();
-  } else {
-    // Done with JSX, advance normally.
-    advance(JSLexer::GrammarContext::AllowDiv);
-  }
+  advanceAfterJSXElement();
 
   return setLocation(
       start, end, new (context_) ESTree::JSXClosingElementNode(*optName));

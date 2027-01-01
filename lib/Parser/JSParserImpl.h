@@ -281,6 +281,9 @@ class JSParserImpl {
   /// Incremented when inside a JSX tag and decremented when leaving it.
   /// Used to know whether to lex JS values or JSX text.
   uint32_t jsxDepth_{0};
+
+  /// How to scan the token after the outermost JSX element.
+  JSLexer::GrammarContext contextAfterJSX_{JSLexer::GrammarContext::AllowDiv};
 #endif
 
 #if HERMES_PARSE_FLOW
@@ -1907,7 +1910,11 @@ class JSParserImpl {
   ESTree::ExpressionStatementNode *parseDirective(SMLoc prologueLoc);
 
 #if HERMES_PARSE_JSX
-  Optional<ESTree::Node *> parseJSX();
+  /// Parse a JSX element or fragment that isn't a child of another one.
+  /// \param grammarContext how to scan the token after it.
+  Optional<ESTree::Node *> parseJSX(
+      JSLexer::GrammarContext grammarContext =
+          JSLexer::GrammarContext::AllowDiv);
   Optional<ESTree::Node *> parseJSXElement(SMLoc start);
   Optional<ESTree::Node *> parseJSXFragment(SMLoc start);
 
@@ -1919,6 +1926,9 @@ class JSParserImpl {
   /// \return the JSXClosingElement or JSXClosingFragment.
   Optional<ESTree::Node *> parseJSXChildren(ESTree::NodeList &children);
   Optional<ESTree::Node *> parseJSXChildExpression(SMLoc start);
+
+  /// Consume the `>` at the end of an element or fragment.
+  void advanceAfterJSXElement();
 
   /// Parse JSXClosingElement or JSXClosingFragment.
   Optional<ESTree::Node *> parseJSXClosing(SMLoc start);
