@@ -560,6 +560,11 @@ void SemanticResolver::visit(ESTree::ForInStatementNode *node) {
 }
 
 void SemanticResolver::visit(ESTree::ForOfStatementNode *node) {
+  // The parser accepts `for await` in a static block, which has no function
+  // node, because `await` is reserved there. Don't use forbidAwaitExpression_:
+  // the body of an async generator is a plain generator here.
+  if (node->_await && !functionContext()->node)
+    sm_.error(node->getSourceRange(), "'for await' not in an async function");
   visitForInOf(node, node, node->_left, node->_right, node->_body);
 }
 
