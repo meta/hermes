@@ -411,6 +411,9 @@ class JSLexer {
 
   bool strictMode_;
 
+  /// Whether a name in a type can contain a `@` or be `%checks`, as in Flow.
+  bool flowTypeNames_{true};
+
   /// Whether to store the comments instead of skipping them.
   bool storeComments_{false};
 
@@ -533,6 +536,10 @@ class JSLexer {
 
   void setStrictMode(bool strictMode) {
     strictMode_ = strictMode;
+  }
+
+  void setFlowTypeNames(bool flowTypeNames) {
+    flowTypeNames_ = flowTypeNames;
   }
 
   bool getStoreComments() const {
@@ -1047,6 +1054,13 @@ class JSLexer {
   ///   \c TokenKind of the word otherwise.
   TokenKind scanReservedWord(const char *start, unsigned length);
 
+  /// \return whether names are scanned like in a Flow type, where they can
+  ///   contain an `@` and `%checks` is one too.
+  bool isFlowType(GrammarContext grammarContext) const {
+    return HERMES_PARSE_FLOW && grammarContext == GrammarContext::Type &&
+        flowTypeNames_;
+  }
+
   /// Attempt to scan an identifier with the assumption that there are no
   /// Unicode escapes or UTF-8 characters, meaning that there is no neet to copy
   /// it into a temporary buffer. If an escape or UTF-8 character is
@@ -1060,9 +1074,7 @@ class JSLexer {
     if (HERMES_PARSE_JSX &&
         LLVM_UNLIKELY(grammarContext == GrammarContext::AllowJSXIdentifier)) {
       scanIdentifierFastPath<IdentifierMode::JSX>(start);
-    } else if (
-        HERMES_PARSE_FLOW &&
-        LLVM_UNLIKELY(grammarContext == GrammarContext::Type)) {
+    } else if (LLVM_UNLIKELY(isFlowType(grammarContext))) {
       scanIdentifierFastPath<IdentifierMode::Flow>(start);
     } else {
       scanIdentifierFastPath<IdentifierMode::JS>(start);
@@ -1075,9 +1087,7 @@ class JSLexer {
     if (HERMES_PARSE_JSX &&
         LLVM_UNLIKELY(grammarContext == GrammarContext::AllowJSXIdentifier)) {
       scanIdentifierParts<IdentifierMode::JSX>();
-    } else if (
-        HERMES_PARSE_FLOW &&
-        LLVM_UNLIKELY(grammarContext == GrammarContext::Type)) {
+    } else if (LLVM_UNLIKELY(isFlowType(grammarContext))) {
       scanIdentifierParts<IdentifierMode::Flow>();
     } else {
       scanIdentifierParts<IdentifierMode::JS>();

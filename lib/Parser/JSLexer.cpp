@@ -473,8 +473,7 @@ const Token *JSLexer::advance(GrammarContext grammarContext) {
       // % %=
       case '%':
         token_.setStart(curCharPtr_);
-        if (HERMES_PARSE_FLOW &&
-            LLVM_UNLIKELY(grammarContext == GrammarContext::Type) &&
+        if (LLVM_UNLIKELY(isFlowType(grammarContext)) &&
             curCharPtr_ + 7 <= bufferEnd_ &&
             llvh::StringRef(curCharPtr_, 7) == "%checks") {
           token_.setIdentifier(getStringLiteral("%checks"));
@@ -673,8 +672,7 @@ const Token *JSLexer::advance(GrammarContext grammarContext) {
 
       case '@':
         token_.setStart(curCharPtr_);
-        if (HERMES_PARSE_FLOW &&
-            LLVM_UNLIKELY(grammarContext == GrammarContext::Type)) {
+        if (LLVM_UNLIKELY(isFlowType(grammarContext))) {
           scanIdentifierFastPathInContext(curCharPtr_, grammarContext);
         } else {
           token_.setPunctuator(TokenKind::at);

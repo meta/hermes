@@ -53,6 +53,8 @@ JSParserImpl::JSParserImpl(Context &context, uint32_t bufferId, ParserPass pass)
 }
 
 void JSParserImpl::initializeIdentifiers() {
+  lexer_.setFlowTypeNames(context_.getParseFlow());
+
   getIdent_ = kw_.identGet;
   setIdent_ = kw_.identSet;
   initIdent_ = kw_.identInit;
