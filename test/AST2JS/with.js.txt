@@ -1,0 +1,10 @@
+with (a) b;
+with (a) { if (b) c; }
+if (a) with (b) if (c) d; else e;
+if (a) { with (b) if (c) d; } else e;
+let = 1;
+for ((let) of a);
+for ((let[0]) in a);
+for ((let[0] = 1);;);
+yield: static;
+if (a) function f() {} else function g() {}

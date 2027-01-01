@@ -6,6 +6,8 @@
 
 # RUN: sh %s %hermesc %S/input1.js.txt %t-input1 %S/input1-p.js.txt
 # RUN: sh %s %hermesc %S/richards.js.txt %t-richards
+# RUN: sh %s %hermesc %S/statements.js.txt %t-statements
+# RUN: sh %s %hermesc %S/with.js.txt %t-with
 # UNSUPPORTED: qemu_mode
 
 set -e

@@ -9,32 +9,38 @@
 
 #include "hermes/AST/RecursiveVisitor.h"
 #include "hermes/Support/Conversions.h"
+#include "hermes/Support/SourceErrorManager.h"
 #include "hermes/Support/UTF8.h"
 
 #include "llvh/ADT/StringSwitch.h"
 #include "llvh/Support/Format.h"
+#include "llvh/Support/SaveAndRestore.h"
+#include "llvh/Support/raw_ostream.h"
+
+#include <cmath>
 
 namespace hermes {
 using namespace ESTree;
 
 namespace {
 
+/// How tightly an expression binds. Every position of an expression has a
+/// lowest precedence. An expression below it must be in parentheses.
 enum Precedence {
-  kAlwaysParenPrec = 0,
+  // a, b
   kSeqPrec,
-  kArrowPrec,
-  kYieldPrec,
+  // a = b, x => x, yield a
   kAssignPrec,
+  // a ? b : c
   kCondPrec,
-  kBinPrecStart,
-  kBinPrecEnd = kBinPrecStart + 20,
-  kUnaryPrec,
+  // The precedence of binary operators in TokenKinds.def starts at 1.
+  kBinPrecStart = kCondPrec,
+  kUnaryPrec = kBinPrecStart + 20,
+  // a++
   kPostUpdatePrec,
-  kTaggedTemplatePrec,
-  kNewNoArgsPrec,
+  // a.b, a(), new a()
   kMemberPrec,
   kPrimaryPrec,
-  kTopPrec,
 };
 
 Precedence getBinaryPrecedence(llvh::StringRef op) {
@@ -43,43 +49,234 @@ Precedence getBinaryPrecedence(llvh::StringRef op) {
 #include "hermes/Parser/TokenKinds.def"
       .Case("in", (Precedence)(8 + kBinPrecStart))
       .Case("instanceof", (Precedence)(8 + kBinPrecStart))
-      .Default(kAlwaysParenPrec);
+      .Default(kSeqPrec);
 }
 
-/// Precedence and associativity of an operator.
-struct PrecRTL {
-  Precedence prec; // Higher value means higher precedence.
-  bool rtl; // right to left.
+/// \return the lowest precedence of the left operand of the binary operator \p
+///   op.
+Precedence getLeftPrecedence(llvh::StringRef op) {
+  // `**` groups to the right, and `-a ** b` is a syntax error.
+  return op == "**" ? kPostUpdatePrec : getBinaryPrecedence(op);
+}
 
-  /* implicit */ PrecRTL(Precedence prec, bool rtl = false)
-      : prec(prec), rtl(rtl) {}
+/// \return the lowest precedence of the right operand of the binary operator \p
+///   op.
+Precedence getRightPrecedence(llvh::StringRef op) {
+  auto prec = getBinaryPrecedence(op);
+  return op == "**" ? prec : (Precedence)(prec + 1);
+}
+
+/// \return whether \p node is a number that is printed with a `-`.
+bool isNegativeNumber(Node *node) {
+  auto *num = llvh::dyn_cast<NumericLiteralNode>(node);
+  return num && std::signbit(num->_value);
+}
+
+Precedence getPrecedence(Node *node) {
+  switch (node->getKind()) {
+    case NodeKind::SequenceExpression:
+      return kSeqPrec;
+    case NodeKind::AssignmentExpression:
+    case NodeKind::AssignmentPattern:
+    case NodeKind::ArrowFunctionExpression:
+    case NodeKind::YieldExpression:
+      return kAssignPrec;
+    case NodeKind::ConditionalExpression:
+      return kCondPrec;
+    case NodeKind::LogicalExpression:
+      return getBinaryPrecedence(
+          llvh::cast<LogicalExpressionNode>(node)->_operator->str());
+    case NodeKind::BinaryExpression:
+      return getBinaryPrecedence(
+          llvh::cast<BinaryExpressionNode>(node)->_operator->str());
+    case NodeKind::UnaryExpression:
+    case NodeKind::AwaitExpression:
+      return kUnaryPrec;
+    case NodeKind::UpdateExpression:
+      return llvh::cast<UpdateExpressionNode>(node)->_prefix ? kUnaryPrec
+                                                             : kPostUpdatePrec;
+    case NodeKind::NumericLiteral:
+      return isNegativeNumber(node) ? kUnaryPrec : kPrimaryPrec;
+    case NodeKind::MemberExpression:
+    case NodeKind::OptionalMemberExpression:
+    case NodeKind::CallExpression:
+    case NodeKind::OptionalCallExpression:
+    case NodeKind::NewExpression:
+    case NodeKind::ImportExpression:
+    case NodeKind::MetaProperty:
+    case NodeKind::TaggedTemplateExpression:
+      return kMemberPrec;
+    default:
+      return kPrimaryPrec;
+  }
+}
+
+/// An operand and the lowest precedence of its position.
+struct Operand {
+  Node *node;
+  Precedence prec;
 };
 
-/// Child position for the purpose of determining whether the child needs
-/// parenthesis.
-enum class ChildPos {
-  left,
-  anywhere,
-  right,
-};
+/// \return the operand that \p node starts with, or a null node if it starts
+///   with something else.
+Operand getLeftOperand(Node *node) {
+  switch (node->getKind()) {
+    case NodeKind::SequenceExpression:
+      return {
+          &llvh::cast<SequenceExpressionNode>(node)->_expressions.front(),
+          kAssignPrec};
+    case NodeKind::AssignmentExpression:
+      return {llvh::cast<AssignmentExpressionNode>(node)->_left, kMemberPrec};
+    case NodeKind::ConditionalExpression:
+      return {
+          llvh::cast<ConditionalExpressionNode>(node)->_test,
+          (Precedence)(kCondPrec + 1)};
+    case NodeKind::LogicalExpression: {
+      auto *bin = llvh::cast<LogicalExpressionNode>(node);
+      return {bin->_left, getLeftPrecedence(bin->_operator->str())};
+    }
+    case NodeKind::BinaryExpression: {
+      auto *bin = llvh::cast<BinaryExpressionNode>(node);
+      return {bin->_left, getLeftPrecedence(bin->_operator->str())};
+    }
+    case NodeKind::UpdateExpression: {
+      auto *update = llvh::cast<UpdateExpressionNode>(node);
+      return {update->_prefix ? nullptr : update->_argument, kMemberPrec};
+    }
+    case NodeKind::MemberExpression:
+      return {llvh::cast<MemberExpressionNode>(node)->_object, kMemberPrec};
+    case NodeKind::OptionalMemberExpression:
+      return {
+          llvh::cast<OptionalMemberExpressionNode>(node)->_object, kMemberPrec};
+    case NodeKind::CallExpression:
+      return {llvh::cast<CallExpressionNode>(node)->_callee, kMemberPrec};
+    case NodeKind::OptionalCallExpression:
+      return {
+          llvh::cast<OptionalCallExpressionNode>(node)->_callee, kMemberPrec};
+    case NodeKind::TaggedTemplateExpression:
+      return {
+          llvh::cast<TaggedTemplateExpressionNode>(node)->_tag, kMemberPrec};
+    default:
+      return {nullptr, kSeqPrec};
+  }
+}
 
-/// Whether parenthesis are needed around something.
-enum class NeedParens {
-  // Parens are not needed.
-  no,
-  // Parens are needed.
-  yes,
-  // Space is sufficient.
-  space
-};
+/// \return whether \p node is a part of a chain like `a?.b.c`.
+bool isOptionalChain(Node *node) {
+  return llvh::isa<OptionalMemberExpressionNode>(node) ||
+      llvh::isa<OptionalCallExpressionNode>(node);
+}
 
-NeedParens np(bool x) {
-  return x ? NeedParens::yes : NeedParens::no;
+/// \return whether the arguments after `new` would belong to a call in \p
+/// callee,
+///   as in `new (a().b)()`.
+bool hasCall(Node *callee) {
+  for (;;) {
+    if (llvh::isa<CallExpressionNode>(callee) ||
+        llvh::isa<ImportExpressionNode>(callee) || isOptionalChain(callee))
+      return true;
+    if (!llvh::isa<MemberExpressionNode>(callee) &&
+        !llvh::isa<TaggedTemplateExpressionNode>(callee))
+      return false;
+    callee = getLeftOperand(callee).node;
+  }
+}
+
+bool isUnary(Node *node, llvh::StringRef op) {
+  auto *unary = llvh::dyn_cast<UnaryExpressionNode>(node);
+  return unary && unary->_operator->str() == op;
+}
+bool isPrefixUpdate(Node *node, llvh::StringRef op) {
+  auto *update = llvh::dyn_cast<UpdateExpressionNode>(node);
+  return update && update->_prefix && update->_operator->str() == op;
+}
+bool isIdentifier(Node *node, llvh::StringRef name) {
+  auto *id = llvh::dyn_cast<IdentifierNode>(node);
+  return id && id->_name->str() == name;
+}
+
+/// \return whether \p a and \p b are the same name.
+bool isSameName(Node *a, Node *b) {
+  auto *id = llvh::dyn_cast<IdentifierNode>(a);
+  return id && isIdentifier(b, id->_name->str());
+}
+
+/// \return true if \p node ends with an IfStatement without an `else`, so an
+///   `else` after it would belong to that.
+bool endsWithIfWithoutElse(Node *node) {
+  for (;;) {
+    if (auto *s = llvh::dyn_cast<IfStatementNode>(node)) {
+      if (!s->_alternate)
+        return true;
+      node = s->_alternate;
+    } else if (auto *s = llvh::dyn_cast<WhileStatementNode>(node)) {
+      node = s->_body;
+    } else if (auto *s = llvh::dyn_cast<ForInStatementNode>(node)) {
+      node = s->_body;
+    } else if (auto *s = llvh::dyn_cast<ForOfStatementNode>(node)) {
+      node = s->_body;
+    } else if (auto *s = llvh::dyn_cast<ForStatementNode>(node)) {
+      node = s->_body;
+    } else if (auto *s = llvh::dyn_cast<WithStatementNode>(node)) {
+      node = s->_body;
+    } else if (auto *s = llvh::dyn_cast<LabeledStatementNode>(node)) {
+      node = s->_body;
+    } else {
+      return false;
+    }
+  }
+}
+
+/// \return true if the statement or declaration \p node ends with a block when
+///   it is printed, so no semicolon must follow.
+bool endsWithBlock(Node *node) {
+  for (;;) {
+    // The body of a statement around \p node.
+    Node *body;
+    if (llvh::isa<BlockStatementNode>(node) ||
+        llvh::isa<FunctionDeclarationNode>(node) ||
+        llvh::isa<ClassDeclarationNode>(node) ||
+        llvh::isa<SwitchStatementNode>(node) ||
+        llvh::isa<TryStatementNode>(node)) {
+      return true;
+    } else if (auto *s = llvh::dyn_cast<LabeledStatementNode>(node)) {
+      node = s->_body;
+      continue;
+    } else if (auto *s = llvh::dyn_cast<ExportNamedDeclarationNode>(node)) {
+      if (!s->_declaration)
+        return false;
+      node = s->_declaration;
+      continue;
+    } else if (auto *s = llvh::dyn_cast<ExportDefaultDeclarationNode>(node)) {
+      node = s->_declaration;
+      continue;
+    } else if (auto *s = llvh::dyn_cast<WhileStatementNode>(node)) {
+      body = s->_body;
+    } else if (auto *s = llvh::dyn_cast<ForInStatementNode>(node)) {
+      body = s->_body;
+    } else if (auto *s = llvh::dyn_cast<ForOfStatementNode>(node)) {
+      body = s->_body;
+    } else if (auto *s = llvh::dyn_cast<ForStatementNode>(node)) {
+      body = s->_body;
+    } else if (auto *s = llvh::dyn_cast<WithStatementNode>(node)) {
+      body = s->_body;
+    } else if (auto *s = llvh::dyn_cast<IfStatementNode>(node)) {
+      body = s->_alternate ? s->_alternate : s->_consequent;
+    } else {
+      return false;
+    }
+    // visitStmtOrBlock() prints the semicolon.
+    if (llvh::isa<EmptyStatementNode>(body))
+      return true;
+    node = body;
+  }
 }
 
 class GenJS {
   /// Output the generated JS here.
   llvh::raw_ostream &OS_;
+  /// Used to report nodes that aren't JavaScript.
+  SourceErrorManager &sm_;
   /// Pretty print or not.
   bool const pretty_;
   /// Indentation step. In the future it may be configurable.
@@ -88,12 +285,22 @@ class GenJS {
   /// Current indentation level. Only used in "pretty" mode.
   int indent_ = 0;
 
- public:
-  GenJS(llvh::raw_ostream &OS, bool const pretty) : OS_(OS), pretty_(pretty) {}
+  /// Whether we are at the start of a `for` loop, where the operator `in` must
+  /// be in some kind of brackets.
+  bool noIn_ = false;
 
-  void doIt(Node *root) {
+  /// Set if there was a node that can't be printed.
+  bool failed_ = false;
+
+ public:
+  GenJS(llvh::raw_ostream &OS, SourceErrorManager &sm, bool const pretty)
+      : OS_(OS), sm_(sm), pretty_(pretty) {}
+
+  /// \return false if \p root can't be printed. Errors were reported then.
+  bool doIt(Node *root) {
     visitESTreeNodeNoReplace(*this, root);
     OS_ << '\n';
+    return !failed_;
   }
 
   /// Needed by RecursiveVisitorDispatch. Optionally can protect against too
@@ -103,15 +310,16 @@ class GenJS {
   }
   void decRecursionDepth() {}
 
-  // TODO: remove this catch all function to find out which visitors need to be
-  // TODO:   defined at compile time.
+  /// Everything that isn't JavaScript, for example JSX and types.
   void visit(Node *n) {
-    llvh::errs() << "Unsupported AST node kind: " << n->getNodeName() << " ";
-    abort();
+    reportUnsupported(n, n->getSourceRange());
   }
 
   void visit(IdentifierNode *node) {
-    OS_ << node->_name->str();
+    printSourceText(node->_name->str());
+  }
+  void visit(SHBuiltinNode *) {
+    OS_ << "$SHBuiltin";
   }
   void visit(NullLiteralNode *) {
     OS_ << "null";
@@ -127,7 +335,7 @@ class GenJS {
   void visit(RegExpLiteralNode *node) {
     // FIXME: escaping, etc?
     OS_ << '/';
-    OS_ << node->_pattern->str();
+    printSourceText(node->_pattern->str());
     OS_ << '/';
     OS_ << node->_flags->str();
   }
@@ -139,20 +347,31 @@ class GenJS {
     auto eend = node->_expressions.end();
     for (auto &_elem : node->_quasis) {
       auto *elem = llvh::cast<TemplateElementNode>(&_elem);
-      OS_ << elem->_raw->str();
+      printSourceText(elem->_raw->str());
       if (ecur != eend) {
         OS_ << esc2;
-        visitESTreeNodeNoReplace(*this, &*ecur++, node);
+        printInBrackets(&*ecur++, node, kSeqPrec);
         OS_ << '}';
       }
     }
     OS_ << '`';
   }
   void visit(NumericLiteralNode *node) {
+    double value = node->_value;
+    if (std::signbit(value)) {
+      OS_ << '-';
+      value = -value;
+    }
+    if (std::isinf(value)) {
+      OS_ << "1e999";
+      return;
+    }
     char buf8[hermes::NUMBER_TO_STRING_BUF_SIZE];
-    llvh::StringRef str =
-        hermes::numberToString(node->_value, buf8, sizeof(buf8));
+    llvh::StringRef str = hermes::numberToString(value, buf8, sizeof(buf8));
     OS_.write(str.data(), str.size());
+  }
+  void visit(BigIntLiteralNode *node) {
+    OS_ << node->_bigint->str() << 'n';
   }
 
   void visit(ThisExpressionNode *) {
@@ -161,236 +380,185 @@ class GenJS {
   void visit(SuperNode *) {
     OS_ << "super";
   }
+  void visit(MetaPropertyNode *node) {
+    visitESTreeNode(*this, node->_meta, node);
+    OS_ << '.';
+    visitESTreeNode(*this, node->_property, node);
+  }
 
   void visit(TaggedTemplateExpressionNode *node) {
-    printChild(node->_tag, node, ChildPos::left);
-    printChild(node->_quasi, node, ChildPos::right);
+    printLeftOperand(node);
+    visitESTreeNode(*this, node->_quasi, node);
   }
 
   void visit(SequenceExpressionNode *node) {
-    int i = 0;
-    for (auto &expr : node->_expressions) {
-      if (i++)
-        comma();
-      printChild(&expr, node, i == 1 ? ChildPos::left : ChildPos::right);
-    }
+    printList(node->_expressions, node);
   }
 
   void visit(ObjectExpressionNode *node) {
-    visitProps(node->_properties, node);
+    printProps(node->_properties, node);
   }
   void visit(ObjectPatternNode *node) {
-    visitProps(node->_properties, node);
-  }
-  void visitProps(NodeList &props, Node *parent) {
-    OS_ << '{';
-    int i = 0;
-    for (auto &prop : props) {
-      if (i++)
-        comma();
-      visitESTreeNodeNoReplace(*this, &prop, parent);
-    }
-    OS_ << '}';
+    printProps(node->_properties, node);
   }
 
   void visit(PropertyNode *node) {
-    bool needSep = false;
-
-    if (node->_kind->str() != "init") {
-      // get/set
-      OS_ << node->_kind->str();
-      needSep = true;
-    } else if (node->_method) {
-      auto *fe = llvh::cast<FunctionExpressionNode>(node->_value);
-      if (fe->_async) {
-        OS_ << "async";
-        needSep = true;
-      }
-      if (fe->_generator) {
-        OS_ << '*';
-        needSep = false;
-        space();
+    if (node->_shorthand) {
+      // `a`, or `a = 1` in a pattern.
+      auto *pattern = llvh::dyn_cast<AssignmentPatternNode>(node->_value);
+      if (isSameName(node->_key, pattern ? pattern->_left : node->_value)) {
+        printExpr(node->_value, node, kAssignPrec);
+        return;
       }
     }
 
-    if (node->_computed) {
-      if (needSep)
-        space();
-      needSep = false;
-      OS_ << '[';
-    }
-    if (needSep)
-      OS_ << ' ';
-    needSep = false;
-    visitESTreeNode(*this, node->_key, node);
-    if (node->_computed)
-      OS_ << ']';
-    if (node->_shorthand)
-      return;
-
-    if (node->_kind->str() != "init" || node->_method) {
-      // getter/setter or method.
-      auto *fe = llvh::cast<FunctionExpressionNode>(node->_value);
-      visitFuncParamsAndBody(fe->_params, fe->_body, fe);
+    bool const accessor = node->_kind->str() != "init";
+    if (accessor || node->_method) {
+      printMethod(
+          accessor ? node->_kind->str() : "",
+          node->_computed,
+          node->_key,
+          node->_value,
+          node);
     } else {
       // Regular property.
+      printKey(node->_computed, node->_key, node);
       OS_ << ':';
       space();
-      printCommaExpression(node->_value, node);
+      printExpr(node->_value, node, kAssignPrec);
     }
   }
 
   void visit(YieldExpressionNode *node) {
-    if (node->_delegate) {
-      OS_ << "yield* ";
-    } else {
-      OS_ << "yield ";
+    OS_ << (node->_delegate ? "yield*" : "yield");
+    if (node->_argument) {
+      OS_ << ' ';
+      printExpr(node->_argument, node, kAssignPrec);
     }
-    printChild(node->_argument, node, ChildPos::right);
+  }
+  void visit(AwaitExpressionNode *node) {
+    OS_ << "await ";
+    printExpr(node->_argument, node, kUnaryPrec);
   }
 
   void visit(ArrayPatternNode *node) {
-    OS_ << '[';
-    int i = 0;
-    for (auto &elem : node->_elements) {
-      if (i++ != 0)
-        comma();
-      printCommaExpression(&elem, node);
-    }
-    OS_ << ']';
+    printArray(node->_elements, /* trailingComma */ false, node);
   }
   void visit(ArrayExpressionNode *node) {
-    OS_ << '[';
-    int i = 0;
-    for (auto &elem : node->_elements) {
-      if (i++ != 0)
-        comma();
-      printCommaExpression(&elem, node);
-    }
-    if (node->_trailingComma)
-      comma();
-    OS_ << ']';
+    printArray(node->_elements, node->_trailingComma, node);
   }
   void visit(RestElementNode *node) {
     OS_ << "...";
-    space();
-    visitESTreeNode(*this, node->_argument, node);
+    printExpr(node->_argument, node, kAssignPrec);
+  }
+  void visit(SpreadElementNode *node) {
+    OS_ << "...";
+    printExpr(node->_argument, node, kAssignPrec);
   }
 
   void visit(EmptyNode *node) {}
 
   void visit(CallExpressionNode *node) {
-    printChild(node->_callee, node, ChildPos::left);
-    OS_.write('(');
-    int i = 0;
-    for (auto &arg : node->_arguments) {
-      if (i++ != 0)
-        comma();
-      printCommaExpression(&arg, node);
-    }
-    OS_.write(')');
+    printLeftOperand(node);
+    printArguments(node->_arguments, node);
+  }
+  void visit(OptionalCallExpressionNode *node) {
+    printLeftOperand(node);
+    if (node->_optional)
+      OS_ << "?.";
+    printArguments(node->_arguments, node);
   }
 
   void visit(NewExpressionNode *node) {
     OS_ << "new ";
-    printChild(node->_callee, node, ChildPos::anywhere);
-    OS_.write('(');
-    int i = 0;
-    for (auto &arg : node->_arguments) {
-      if (i++ != 0)
-        comma();
-      printCommaExpression(&arg, node);
+    printExpr(node->_callee, node, kMemberPrec);
+    printArguments(node->_arguments, node);
+  }
+  void visit(ImportExpressionNode *node) {
+    llvh::SaveAndRestore<bool> allowIn{noIn_, false};
+    OS_ << "import(";
+    printExpr(node->_source, node, kAssignPrec);
+    if (node->_options) {
+      comma();
+      printExpr(node->_options, node, kAssignPrec);
     }
-    OS_.write(')');
+    OS_ << ')';
   }
 
   void visit(AssignmentPatternNode *node) {
-    printChild(node->_left, node, ChildPos::left);
+    printExpr(node->_left, node, kMemberPrec);
     space();
     OS_ << "=";
     space();
-    printChild(node->_right, node, ChildPos::right);
+    printExpr(node->_right, node, kAssignPrec);
   }
 
   void visit(AssignmentExpressionNode *node) {
-    printChild(node->_left, node, ChildPos::left);
+    printLeftOperand(node);
     space();
     OS_ << node->_operator->str();
     space();
-    printChild(node->_right, node, ChildPos::right);
+    printExpr(node->_right, node, kAssignPrec);
   }
 
   void visit(UnaryExpressionNode *node) {
-    bool const ident = isalpha(node->_operator->str().front());
-    OS_ << node->_operator->str();
-    if (ident)
+    llvh::StringRef op = node->_operator->str();
+    OS_ << op;
+    if (isalpha(op.front()))
       OS_ << ' ';
-    printChild(node->_argument, node, ChildPos::right);
+    printAfterOperator(op, node->_argument, node, kUnaryPrec);
   }
 
   void visit(UpdateExpressionNode *node) {
     if (node->_prefix) {
       OS_ << node->_operator->str();
-      printChild(node->_argument, node, ChildPos::right);
+      printExpr(node->_argument, node, kUnaryPrec);
     } else {
-      printChild(node->_argument, node, ChildPos::left);
+      printLeftOperand(node);
       OS_ << node->_operator->str();
     }
   }
 
   void visit(MemberExpressionNode *node) {
-    visitESTreeNode(*this, node->_object, node);
-    if (node->_computed)
-      OS_ << '[';
-    else
-      OS_ << '.';
-    visitESTreeNode(*this, node->_property, node);
-    if (node->_computed)
-      OS_ << ']';
+    printLeftOperand(node);
+    printMember(/* optional */ false, node->_computed, node->_property, node);
+  }
+  void visit(OptionalMemberExpressionNode *node) {
+    printLeftOperand(node);
+    printMember(node->_optional, node->_computed, node->_property, node);
   }
 
   void visit(LogicalExpressionNode *node) {
-    printChild(node->_left, node, ChildPos::left);
-    space();
-    OS_ << node->_operator->str();
-    space();
-    printChild(node->_right, node, ChildPos::right);
+    printBinary(node->_operator->str(), node->_right, node);
   }
   void visit(BinaryExpressionNode *node) {
-    bool const ident = isalpha(node->_operator->str().front());
-    printChild(node->_left, node, ChildPos::left);
-    space(ident);
-    OS_ << node->_operator->str();
-    space(ident);
-    printChild(node->_right, node, ChildPos::right);
+    printBinary(node->_operator->str(), node->_right, node);
   }
   void visit(ConditionalExpressionNode *node) {
-    printChild(node->_test, node, ChildPos::left);
+    printLeftOperand(node);
     space();
     OS_ << '?';
     space();
-    printChild(node->_consequent, node, ChildPos::anywhere);
+    {
+      llvh::SaveAndRestore<bool> allowIn{noIn_, false};
+      printExpr(node->_consequent, node, kAssignPrec);
+    }
     space();
     OS_ << ':';
     space();
-    printChild(node->_alternate, node, ChildPos::right);
+    printExpr(node->_alternate, node, kAssignPrec);
   }
 
   void visit(VariableDeclarationNode *node) {
     OS_ << node->_kind->str() << ' ';
-    int i = 0;
-    for (auto &decl : node->_declarations) {
-      if (i++ != 0)
-        comma();
-      visitESTreeNodeNoReplace(*this, &decl, node);
-    }
+    printList(node->_declarations, node);
   }
 
   void visit(VariableDeclaratorNode *node) {
     visitESTreeNode(*this, node->_id, node);
     if (node->_init) {
       OS_ << (pretty_ ? " = " : "=");
-      visitESTreeNode(*this, node->_init, node);
+      printExpr(node->_init, node, kAssignPrec);
     }
   }
 
@@ -405,6 +573,9 @@ class GenJS {
       visitESTreeNode(*this, node->_argument, node);
     }
   }
+  void visit(DebuggerStatementNode *) {
+    OS_ << "debugger";
+  }
 
   void visit(WhileStatementNode *node) {
     OS_ << "while";
@@ -417,13 +588,8 @@ class GenJS {
 
   void visit(DoWhileStatementNode *node) {
     OS_ << "do";
-    bool block = visitStmtOrBlock(node->_body, false, node);
-    if (block) {
-      space();
-    } else {
-      OS_ << ";";
-      newline();
-    }
+    bool block = visitStmtOrBlock(node->_body, false, node, true);
+    endBody(node->_body, block);
     OS_ << "while";
     space();
     OS_ << '(';
@@ -437,27 +603,45 @@ class GenJS {
     OS_ << '(';
     visitESTreeNode(*this, node->_test, node);
     OS_ << ')';
-    bool forceBlock = node->_alternate && isIfWithoutElse(node->_consequent);
+    bool forceBlock =
+        node->_alternate && endsWithIfWithoutElse(node->_consequent);
     bool block = visitStmtOrBlock(node->_consequent, forceBlock, node);
     if (!node->_alternate)
       return;
-    if (!block) {
-      OS_ << ";";
-      newline();
-    } else {
-      space();
-    }
+    endBody(node->_consequent, block);
     OS_ << "else";
-    visitStmtOrBlock(node->_alternate, false, node);
+    visitStmtOrBlock(node->_alternate, false, node, true);
+  }
+
+  void visit(WithStatementNode *node) {
+    OS_ << "with";
+    space();
+    OS_ << '(';
+    visitESTreeNode(*this, node->_object, node);
+    OS_ << ')';
+    visitStmtOrBlock(node->_body, false, node);
   }
 
   /// Visit a statement node which is the body of a loop or a clause in an if.
   /// It could be a block statement.
-  /// \return true if block
-  bool visitStmtOrBlock(Node *node, bool forceBlock, Node *parent) {
+  /// \param afterKeyword whether there is no `)` before it.
+  /// \return true if the statement was printed as a block, or is empty.
+  bool visitStmtOrBlock(
+      Node *node,
+      bool forceBlock,
+      Node *parent,
+      bool afterKeyword = false) {
     auto *block = llvh::dyn_cast<BlockStatementNode>(node);
-    if ((block && block->_body.empty()) ||
-        llvh::isa<EmptyStatementNode>(node)) {
+    if (llvh::isa<EmptyStatementNode>(node)) {
+      OS_ << ';';
+      return true;
+    }
+    if (block && block->_implicit) {
+      // The parser adds it around the function in `if (a) function f() {}`.
+      node = &block->_body.front();
+      block = nullptr;
+    }
+    if (block && block->_body.empty()) {
       space();
       OS_ << "{}";
       return true;
@@ -476,6 +660,8 @@ class GenJS {
       OS_ << "}";
       return true;
     } else {
+      if (afterKeyword && !pretty_)
+        OS_ << ' ';
       incIndent();
       newline();
       visitESTreeNode(*this, node, parent);
@@ -484,11 +670,24 @@ class GenJS {
     }
   }
 
+  /// Print what is between a statement and a keyword like `else`.
+  /// \param block the result of visitStmtOrBlock() for \p node.
+  void endBody(Node *node, bool block) {
+    if (block) {
+      space();
+      return;
+    }
+    if (!endsWithBlock(node))
+      OS_ << ';';
+    newline();
+  }
+
   void visit(EmptyStatementNode *) {}
 
   void visit(ForStatementNode *node) {
     OS_ << "for(";
-    printChild(node->_init, node, ChildPos::left);
+    if (node->_init)
+      printForLeft(node->_init, node);
     OS_ << ';';
     if (node->_test) {
       space();
@@ -504,31 +703,35 @@ class GenJS {
   }
 
   void visit(ForInStatementNode *node) {
-    visitForInOf("in", node->_left, node->_right, node->_body, node);
+    OS_ << "for(";
+    printForLeft(node->_left, node);
+    OS_ << " in ";
+    visitESTreeNode(*this, node->_right, node);
+    OS_ << ')';
+    visitStmtOrBlock(node->_body, false, node);
   }
   void visit(ForOfStatementNode *node) {
-    visitForInOf("of", node->_left, node->_right, node->_body, node);
-  }
-  void visitForInOf(
-      llvh::StringRef op,
-      Node *left,
-      Node *right,
-      Node *body,
-      Node *node) {
-    OS_ << "for(";
-    visitESTreeNode(*this, left, node);
-    OS_ << ' ' << op << ' ';
-    visitESTreeNode(*this, right, node);
+    OS_ << (node->_await ? "for await(" : "for(");
+    if (!node->_await && isIdentifier(node->_left, "async"))
+      OS_ << "(async)";
+    else
+      printForLeft(node->_left, node);
+    OS_ << " of ";
+    printExpr(node->_right, node, kAssignPrec);
     OS_ << ')';
-    visitStmtOrBlock(body, false, node);
+    visitStmtOrBlock(node->_body, false, node);
   }
 
   void visit(TryStatementNode *node) {
     OS_ << "try";
     visitStmtOrBlock(node->_block, true, node);
-    visitESTreeNode(*this, node->_handler, node);
-    if (node->_finalizer)
+    if (node->_handler)
+      visitESTreeNode(*this, node->_handler, node);
+    if (node->_finalizer) {
+      space();
+      OS_ << "finally";
       visitStmtOrBlock(node->_finalizer, true, node);
+    }
   }
   void visit(CatchClauseNode *node) {
     space();
@@ -629,25 +832,13 @@ class GenJS {
   }
 
   void visit(ClassExpressionNode *node) {
-    visitClass(node->_id, node->_superClass, node->_body, node);
+    printClass(node);
   }
   void visit(ClassDeclarationNode *node) {
-    visitClass(node->_id, node->_superClass, node->_body, node);
-  }
-  void visitClass(Node *id, Node *superClass, Node *body, Node *parent) {
-    OS_ << "class";
-    if (id) {
-      OS_ << ' ';
-      visitESTreeNode(*this, id, parent);
-    }
-    if (superClass) {
-      OS_ << " extends ";
-      visitESTreeNode(*this, superClass, parent);
-    }
-    space();
-    visitESTreeNode(*this, body, parent);
+    printClass(node);
   }
   void visit(ClassBodyNode *node) {
+    llvh::SaveAndRestore<bool> allowIn{noIn_, false};
     OS_ << '{';
     if (node->_body.empty()) {
       OS_ << '}';
@@ -656,6 +847,14 @@ class GenJS {
     incIndent();
 
     for (auto &p : node->_body) {
+      // Fields with `declare` only have a type.
+      if (auto *prop = llvh::dyn_cast<ClassPropertyNode>(&p)) {
+        if (prop->_declare)
+          continue;
+      } else if (auto *prop = llvh::dyn_cast<ClassPrivatePropertyNode>(&p)) {
+        if (prop->_declare)
+          continue;
+      }
       newline();
       visitESTreeNodeNoReplace(*this, &p, node);
     }
@@ -665,83 +864,56 @@ class GenJS {
     OS_ << '}';
   }
   void visit(MethodDefinitionNode *node) {
+    printDecorators(node->_decorators, node);
     if (node->_static) {
       OS_ << "static ";
     }
-    if (auto *funExprValue =
-            llvh::dyn_cast_or_null<FunctionExpressionNode>(node->_value)) {
-      if (funExprValue->_async) {
-        OS_ << "async ";
-      }
-      if (funExprValue->_generator) {
-        OS_ << '*';
-      }
-      llvh::StringRef kind = node->_kind->str();
-      if (kind == "get") {
-        OS_ << "get ";
-      } else if (kind == "set") {
-        OS_ << "set ";
-      }
-    }
-    if (node->_computed) {
-      OS_ << '[';
-    }
-    visitESTreeNode(*this, node->_key, node);
-    if (node->_computed) {
-      OS_ << ']';
-    }
-    auto *funExprValue = llvh::cast<FunctionExpressionNode>(node->_value);
-    visitFuncParamsAndBody(
-        funExprValue->_params, funExprValue->_body, funExprValue);
-  }
-  void visit(ClassPrivatePropertyNode *node) {
-    constexpr bool isComputed = false;
-    constexpr bool isPrivate = true;
-    visitClassProperty(
-        node->_static, isComputed, isPrivate, node->_key, node->_value, node);
-  }
-  void visit(ClassPropertyNode *node) {
-    // node should not be a private identifier (i.e., a #id member); but if it
-    // is, visitClassProperty will visit it, and visit(PrivateNameNode *) below
-    // will print the '#' appropriately.
-    constexpr bool isPrivate = false;
-    visitClassProperty(
-        node->_static,
+    llvh::StringRef kind = node->_kind->str();
+    printMethod(
+        kind == "get" || kind == "set" ? kind : "",
         node->_computed,
-        isPrivate,
         node->_key,
         node->_value,
         node);
   }
-  void visitClassProperty(
-      bool isStatic,
-      bool isComputed,
-      bool isPrivate,
-      Node *key,
-      Node *value,
-      Node *parent) {
-    if (isStatic) {
-      OS_ << "static ";
+  void visit(StaticBlockNode *node) {
+    OS_ << "static";
+    space();
+    OS_ << '{';
+    if (!node->_body.empty()) {
+      incIndent();
+      newline();
+      visitStmtList(node->_body, node);
+      decIndent();
+      newline();
     }
-    if (isComputed) {
-      OS_ << '[';
-    }
-    if (isPrivate) {
-      OS_ << '#';
-    }
-    visitESTreeNode(*this, key, parent);
-    if (isComputed) {
-      OS_ << ']';
-    }
-    if (value) {
-      OS_ << " = ";
-      visitESTreeNode(*this, value, parent);
-    }
-    OS_ << ';';
+    OS_ << '}';
+  }
+  void visit(ClassPrivatePropertyNode *node) {
+    printField(node, /* isPrivate */ true, /* computed */ false);
+  }
+  void visit(ClassPropertyNode *node) {
+    // node should not be a private identifier (i.e., a #id member); but if it
+    // is, printField will visit it, and visit(PrivateNameNode *) below will
+    // print the '#' appropriately.
+    printField(node, /* isPrivate */ false, node->_computed);
   }
   void visit(PrivateNameNode *node) {
     OS_ << '#';
     visitESTreeNode(*this, node->_id, node);
+  }
+  void visit(DecoratorNode *node) {
+    OS_ << '@';
+    // `@a.b` and `@a.b()` need no parentheses.
+    Node *expr = node->_expression;
+    if (auto *call = llvh::dyn_cast<CallExpressionNode>(expr))
+      expr = call->_callee;
+    while (auto *member = llvh::dyn_cast<MemberExpressionNode>(expr)) {
+      if (member->_computed)
+        break;
+      expr = member->_object;
+    }
+    printParens(node->_expression, node, !llvh::isa<IdentifierNode>(expr));
   }
 
   void visit(FunctionExpressionNode *node) {
@@ -765,34 +937,35 @@ class GenJS {
   }
 
   void visit(ArrowFunctionExpressionNode *node) {
-    bool needSep = false;
-    if (node->_async) {
-      OS_ << "async";
-      needSep = true;
-    }
     // Single parameter doesn't need parens. But only in expression mode,
     // otherwise it is ugly.
-    if ((node->_expression || !pretty_) && node->_params.size() == 1) {
-      if (needSep)
-        OS_ << ' ';
+    if ((node->_expression || !pretty_) && node->_params.size() == 1 &&
+        llvh::isa<IdentifierNode>(node->_params.front())) {
+      if (node->_async)
+        OS_ << "async ";
       visitESTreeNodeNoReplace(*this, &node->_params.front(), node);
     } else {
-      OS_ << '(';
-      int i = 0;
-      for (auto &param : node->_params) {
-        if (i++)
-          comma();
-        visitESTreeNodeNoReplace(*this, &param, node);
-      }
-      OS_ << ')';
+      if (node->_async)
+        OS_ << "async";
+      printParams(node->_params, node);
     }
     space();
     OS_ << "=>";
     space();
-    if (llvh::isa<BlockStatementNode>(node->_body))
+    if (llvh::isa<BlockStatementNode>(node->_body)) {
+      llvh::SaveAndRestore<bool> allowIn{noIn_, false};
       visitESTreeNode(*this, node->_body, node);
-    else
-      printChild(node->_body, node, ChildPos::right);
+      return;
+    }
+    // (x) => ({x: 10}) needs parens to avoid confusing it with a block and a
+    // labelled statement.
+    Node *first = getFirst(node->_body);
+    printParens(
+        node->_body,
+        node,
+        needsParens(node->_body, node, kAssignPrec) ||
+            (first && llvh::isa<ObjectExpressionNode>(first)) ||
+            (first && llvh::isa<ObjectPatternNode>(first)));
   }
 
   void visitFuncLike(
@@ -819,22 +992,126 @@ class GenJS {
   }
 
   void visitFuncParamsAndBody(NodeList &params, Node *body, Node *node) {
-    OS_ << '(';
-    int i = 0;
-    for (auto &param : params) {
-      if (i++ != 0)
-        comma();
-      visitESTreeNodeNoReplace(*this, &param, node);
-    }
-    OS_ << ')';
+    llvh::SaveAndRestore<bool> allowIn{noIn_, false};
+    printParams(params, node);
     visitESTreeNode(*this, body, node);
   }
 
+  /// \return whether \p first, the first part of an expression, would start a
+  ///   declaration if it wasn't in parentheses. `using` only does that before a
+  ///   name, but Hermes also takes `in` and `instanceof` for one. The same is
+  ///   true for `await using`.
+  static bool startsDeclaration(Node *first) {
+    if (auto *awaitExpr = llvh::dyn_cast<AwaitExpressionNode>(first))
+      return isIdentifier(awaitExpr->_argument, "using");
+    return isIdentifier(first, "let") || isIdentifier(first, "using");
+  }
+
   void visit(ExpressionStatementNode *node) {
-    printChild(node->_expression, node, ChildPos::anywhere);
+    if (node->_directive) {
+      printDirective(node->_directive->str());
+      return;
+    }
+    // Statements like (function () {} + 1) and (let[0] = 1) need parens, and a
+    // string that isn't a directive.
+    Node *first = getFirst(node->_expression);
+    printParens(
+        node->_expression,
+        node,
+        llvh::isa<StringLiteralNode>(node->_expression) ||
+            (first &&
+             (llvh::isa<FunctionExpressionNode>(first) ||
+              llvh::isa<ClassExpressionNode>(first) ||
+              llvh::isa<ObjectExpressionNode>(first) ||
+              llvh::isa<ObjectPatternNode>(first) ||
+              startsDeclaration(first))));
+  }
+
+  void visit(ImportDeclarationNode *node) {
+    if (!checkKind(node->_importKind, node))
+      return;
+    OS_ << "import ";
+    if (!node->_specifiers.empty()) {
+      printSpecifiers<ImportSpecifierNode>(node->_specifiers, node);
+      OS_ << " from ";
+    }
+    visitESTreeNode(*this, node->_source, node);
+    if (!node->_attributes.empty()) {
+      OS_ << " with ";
+      printProps(node->_attributes, node);
+    }
+  }
+  void visit(ImportSpecifierNode *node) {
+    if (checkKind(node->_importKind, node))
+      printRenamed(node->_imported, node->_local, node);
+  }
+  void visit(ImportDefaultSpecifierNode *node) {
+    visitESTreeNode(*this, node->_local, node);
+  }
+  void visit(ImportNamespaceSpecifierNode *node) {
+    OS_ << "* as ";
+    visitESTreeNode(*this, node->_local, node);
+  }
+  void visit(ImportAttributeNode *node) {
+    visitESTreeNode(*this, node->_key, node);
+    OS_ << ':';
+    space();
+    visitESTreeNode(*this, node->_value, node);
+  }
+
+  void visit(ExportNamedDeclarationNode *node) {
+    if (!checkKind(node->_exportKind, node))
+      return;
+    OS_ << "export ";
+    if (node->_declaration) {
+      visitESTreeNode(*this, node->_declaration, node);
+      return;
+    }
+    if (node->_specifiers.empty())
+      OS_ << "{}";
+    else
+      printSpecifiers<ExportSpecifierNode>(node->_specifiers, node);
+    if (node->_source) {
+      OS_ << " from ";
+      visitESTreeNode(*this, node->_source, node);
+    }
+  }
+  void visit(ExportSpecifierNode *node) {
+    if (checkKind(node->_exportKind, node))
+      printRenamed(node->_local, node->_exported, node);
+  }
+  void visit(ExportNamespaceSpecifierNode *node) {
+    OS_ << "* as ";
+    visitESTreeNode(*this, node->_exported, node);
+  }
+  void visit(ExportDefaultDeclarationNode *node) {
+    OS_ << "export default ";
+    Node *decl = node->_declaration;
+    // An expression like (function () {}).x needs parens.
+    Node *first = getFirst(decl);
+    printParens(
+        decl,
+        node,
+        needsParens(decl, node, kAssignPrec) ||
+            (first &&
+             (llvh::isa<FunctionExpressionNode>(first) ||
+              llvh::isa<ClassExpressionNode>(first))));
+  }
+  void visit(ExportAllDeclarationNode *node) {
+    if (!checkKind(node->_exportKind, node))
+      return;
+    OS_ << "export * from ";
+    visitESTreeNode(*this, node->_source, node);
   }
 
  private:
+  void reportUnsupported(Node *node, SMRange range) {
+    failed_ = true;
+    sm_.error(
+        range,
+        llvh::Twine("can't print this as JavaScript: ") + node->getNodeName());
+  }
+
   void incIndent() {
     indent_ += indentStep_;
     assert(indent_ > 0 && "Impressive! Indent overflow.");
@@ -855,78 +1132,312 @@ class GenJS {
       OS_.write('\n').indent(indent_);
   }
 
-  void printChild(Node *child, Node *parent, ChildPos childPosition) {
-    if (!child)
+  /// \return whether \p child, an operand of \p parent, needs parentheses.
+  /// \param prec the lowest precedence of its position.
+  bool needsParens(Node *child, Node *parent, Precedence prec);
+
+  /// \return the expression that \p expr starts with when it is printed without
+  ///   parentheses around it. Null if it starts with a parenthesis.
+  Node *getFirst(Node *expr);
+
+  /// \return whether \p op and the start of \p operand would be another
+  ///   operator or a comment without something between them, as in `- -x`.
+  bool joinsWithOperator(llvh::StringRef op, Node *operand);
+
+  void printParens(Node *child, Node *parent, bool parens) {
+    if (!parens) {
+      visitESTreeNode(*this, child, parent);
       return;
-    printParens(child, parent, needParens(parent, child, childPosition));
-  }
-
-  /// Print one expression in a sequence separated by comma. It needs parens
-  /// if its precedence is <= comma.
-  void printCommaExpression(Node *child, Node *parent) {
-    printParens(
-        child,
-        parent,
-        getPrecedence(child).prec <= kSeqPrec ? NeedParens::yes
-                                              : NeedParens::no);
-  }
-
-  void printParens(Node *child, Node *parent, NeedParens needParens) {
-    if (needParens == NeedParens::yes)
-      OS_ << '(';
-    else if (needParens == NeedParens::space)
-      OS_ << ' ';
+    }
+    llvh::SaveAndRestore<bool> allowIn{noIn_, false};
+    OS_ << '(';
     visitESTreeNode(*this, child, parent);
-    if (needParens == NeedParens::yes)
-      OS_ << ')';
+    OS_ << ')';
   }
+
+  /// Print \p child, in parentheses if it needs them.
+  /// \param prec the lowest precedence of its position.
+  void printExpr(Node *child, Node *parent, Precedence prec) {
+    printParens(child, parent, needsParens(child, parent, prec));
+  }
+
+  /// Same as printExpr() for a \p child that has brackets around it.
+  void printInBrackets(Node *child, Node *parent, Precedence prec) {
+    llvh::SaveAndRestore<bool> allowIn{noIn_, false};
+    printExpr(child, parent, prec);
+  }
+
+  /// Print the operand that \p node starts with.
+  void printLeftOperand(Node *node) {
+    Operand left = getLeftOperand(node);
+    printExpr(left.node, node, left.prec);
+  }
+
+  /// Print the operand \p child of \p op.
+  void printAfterOperator(
+      llvh::StringRef op,
+      Node *child,
+      Node *parent,
+      Precedence prec) {
+    bool parens = needsParens(child, parent, prec);
+    if (!parens && joinsWithOperator(op, child)) {
+      if (!pretty_)
+        OS_ << ' ';
+      else if (op == "+" || op == "-")
+        parens = true;
+    }
+    printParens(child, parent, parens);
+  }
+
+  /// Print the binary expression \p node. \p right is its operand after the
+  /// operator \p op.
+  void printBinary(llvh::StringRef op, Node *right, Node *node) {
+    bool const ident = isalpha(op.front());
+    printLeftOperand(node);
+    space(ident);
+    OS_ << op;
+    space(ident);
+    printAfterOperator(op, right, node, getRightPrecedence(op));
+  }
+
+  void printMember(bool optional, bool computed, Node *property, Node *node) {
+    if (computed) {
+      OS_ << (optional ? "?.[" : "[");
+      printInBrackets(property, node, kSeqPrec);
+      OS_ << ']';
+    } else {
+      OS_ << (optional ? "?." : ".");
+      visitESTreeNode(*this, property, node);
+    }
+  }
+
+  /// Print expressions, patterns or declarations with commas between them.
+  void printList(NodeList &list, Node *parent) {
+    int i = 0;
+    for (auto &elem : list) {
+      if (i++)
+        comma();
+      printExpr(&elem, parent, kAssignPrec);
+    }
+  }
+
+  void printArguments(NodeList &args, Node *parent) {
+    llvh::SaveAndRestore<bool> allowIn{noIn_, false};
+    OS_ << '(';
+    printList(args, parent);
+    OS_ << ')';
+  }
+
+  void printArray(NodeList &elements, bool trailingComma, Node *parent) {
+    llvh::SaveAndRestore<bool> allowIn{noIn_, false};
+    OS_ << '[';
+    printList(elements, parent);
+    // A comma after a missing element isn't optional.
+    if (trailingComma ||
+        (!elements.empty() && llvh::isa<EmptyNode>(elements.back())))
+      comma();
+    OS_ << ']';
+  }
+
+  /// Print properties or something similar in braces.
+  void printProps(NodeList &props, Node *parent) {
+    llvh::SaveAndRestore<bool> allowIn{noIn_, false};
+    OS_ << '{';
+    printList(props, parent);
+    OS_ << '}';
+  }
+
+  void printKey(bool computed, Node *key, Node *parent) {
+    if (computed) {
+      OS_ << '[';
+      printExpr(key, parent, kAssignPrec);
+      OS_ << ']';
+    } else {
+      visitESTreeNode(*this, key, parent);
+    }
+  }
+
+  /// Print a method of an object or class.
+  /// \param accessorKind `get`, `set`, or empty for other methods.
+  void printMethod(
+      llvh::StringRef accessorKind,
+      bool computed,
+      Node *key,
+      Node *value,
+      Node *parent) {
+    auto *func = llvh::dyn_cast<FunctionExpressionNode>(value);
+    if (!func) {
+      // For example an overload.
+      visit(value);
+      return;
+    }
+    if (!accessorKind.empty()) {
+      OS_ << accessorKind;
+      space(!computed);
+    }
+    if (func->_async) {
+      OS_ << "async";
+      space(!computed && !func->_generator);
+    }
+    if (func->_generator)
+      OS_ << '*';
+    printKey(computed, key, parent);
+    visitFuncParamsAndBody(func->_params, func->_body, func);
+  }
+
+  void printParams(NodeList &params, Node *parent) {
+    llvh::SaveAndRestore<bool> allowIn{noIn_, false};
+    OS_ << '(';
+    int i = 0;
+    for (auto &param : params) {
+      // This is only the type of `this`.
+      if (isIdentifier(&param, "this"))
+        continue;
+      if (i++)
+        comma();
+      visitESTreeNodeNoReplace(*this, &param, parent);
+    }
+    OS_ << ')';
+  }
+
+  void printDecorators(NodeList &decorators, Node *parent) {
+    for (auto &decorator : decorators) {
+      visitESTreeNodeNoReplace(*this, &decorator, parent);
+      OS_ << ' ';
+    }
+  }
+
+  template <typename ClassNode>
+  void printClass(ClassNode *node) {
+    printDecorators(node->_decorators, node);
+    OS_ << "class";
+    if (node->_id) {
+      OS_ << ' ';
+      visitESTreeNode(*this, node->_id, node);
+    }
+    if (node->_superClass) {
+      OS_ << " extends ";
+      printExpr(node->_superClass, node, kMemberPrec);
+    }
+    space();
+    visitESTreeNode(*this, node->_body, node);
+  }
+
+  template <typename FieldNode>
+  void printField(FieldNode *node, bool isPrivate, bool computed) {
+    if (node->_tsModifiers) {
+      // For example `accessor`. They have no location of their own.
+      reportUnsupported(node->_tsModifiers, node->getSourceRange());
+      return;
+    }
+    printDecorators(node->_decorators, node);
+    if (node->_static)
+      OS_ << "static ";
+    if (isPrivate)
+      OS_ << '#';
+    printKey(computed, node->_key, node);
+    if (node->_value) {
+      OS_ << " = ";
+      printExpr(node->_value, node, kAssignPrec);
+    }
+    OS_ << ';';
+  }
+
+  /// Print a declaration or the first expression in the head of a `for` loop.
+  void printForLeft(Node *left, Node *parent) {
+    llvh::SaveAndRestore<bool> noIn{noIn_, true};
+    if (llvh::isa<VariableDeclarationNode>(left)) {
+      visitESTreeNode(*this, left, parent);
+      return;
+    }
+    Node *first = getFirst(left);
+    printParens(
+        left,
+        parent,
+        needsParens(left, parent, kSeqPrec) ||
+            (first && startsDeclaration(first)));
+  }
+
+  /// Report an import or export of a type.
+  /// \param kind the kind of an import or export. It can be null.
+  /// \return false if it was reported.
+  bool checkKind(NodeLabel kind, Node *node) {
+    if (!kind || kind->str() == "value")
+      return true;
+    visit(node);
+    return false;
+  }
+
+  /// Print the names in an import or export, those of the kind \p Named in
+  /// braces.
+  template <typename Named>
+  void printSpecifiers(NodeList &specifiers, Node *parent) {
+    bool inBraces = false;
+    int i = 0;
+    for (auto &specifier : specifiers) {
+      if (i++)
+        comma();
+      if (!inBraces && llvh::isa<Named>(specifier)) {
+        inBraces = true;
+        OS_ << '{';
+      }
+      visitESTreeNodeNoReplace(*this, &specifier, parent);
+    }
+    if (inBraces)
+      OS_ << '}';
+  }
+
+  void printRenamed(Node *from, Node *to, Node *parent) {
+    visitESTreeNode(*this, from, parent);
+    if (!isSameName(from, to)) {
+      OS_ << " as ";
+      visitESTreeNode(*this, to, parent);
+    }
+  }
+
+  /// Print text that needs no escapes, because it is from the source. The AST
+  /// has characters outside the BMP as surrogate pairs, which can't be in it.
+  void printSourceText(llvh::StringRef str);
+
+  /// Print a directive.
+  /// \param str the source text between the quotes.
+  void printDirective(llvh::StringRef str);
 
   /// Print the escaped contents of the specified string.
   /// \param esc1 Additional character to escape. This is the string separator.
-  /// \param esc2 An optional string to escape. It this string is non-empty and
-  ///     it is encountered, its first character will be escaped.
-  void printEscapedStringContents(
-      llvh::StringRef str,
-      char esc1,
-      llvh::StringRef esc2 = {});
-
-  /// \return the precendence and associativity of an operator.
-  PrecRTL getPrecedence(Node *node);
-
-  /// Check whether we need parens for the child, when rendered in the parent
-  /// @param childPosition where the child is printed relative to the parent.
-  NeedParens needParens(Node *parent, Node *child, ChildPos childPosition);
-
-  /// \return true if the node (which could be null) is an IfStatement without
-  /// an else.
-  static bool isIfWithoutElse(Node *node) {
-    auto *ifN = llvh::dyn_cast_or_null<IfStatementNode>(node);
-    return ifN && !ifN->_alternate;
-  }
-
-  /// \return true if the AST expression starts with a node satisfying the
-  ///     predicate \pred when rendered. This involves recursively checking the
-  ///     left children.
-  /// \param parent only set when the function is calling itself recursively
-  ///     with the parent of the \c expr node.
-  bool _exprStartsWith(Node *expr, Node *parent, bool (*pred)(Node *));
-
-  /// \return true if the AST expression starts with a node satisfying the
-  ///     predicate \pred when rendered. This involves recursively checking the
-  ///     left children.
-  bool exprStartsWith(Node *expr, bool (*pred)(Node *)) {
-    return _exprStartsWith(expr, nullptr, pred);
-  }
-
-  /// \return true if the node ends with a block (so we don't need to generate
-  /// a semi-colon).
-  static bool endsWithBlock(Node *node);
+  void printEscapedStringContents(llvh::StringRef str, char esc1);
 };
 
-void GenJS::printEscapedStringContents(
-    llvh::StringRef str,
-    char esc1,
-    llvh::StringRef esc2) {
+void GenJS::printSourceText(llvh::StringRef str) {
+  if (isAllASCII(str.begin(), str.end())) {
+    OS_ << str;
+    return;
+  }
+  llvh::SmallVector<char16_t, 32> utf16{};
+  convertUTF8WithSurrogatesToUTF16(
+      std::back_inserter(utf16), str.begin(), str.end());
+  std::string utf8{};
+  convertUTF16ToUTF8WithReplacements(utf8, utf16);
+  OS_ << utf8;
+}
+
+void GenJS::printDirective(llvh::StringRef str) {
+  // Only the quotes that were around it can't be in it without a backslash.
+  char quote = '"';
+  for (size_t i = 0; i < str.size(); ++i) {
+    if (str[i] == '\\') {
+      ++i;
+    } else if (str[i] == '"') {
+      quote = '\'';
+      break;
+    }
+  }
+  OS_ << quote;
+  printSourceText(str);
+  OS_ << quote;
+}
+
+void GenJS::printEscapedStringContents(llvh::StringRef str, char esc1) {
   for (const char *cur = str.data(), *e = str.data() + str.size(); cur < e;) {
     uint32_t cp = decodeUTF8<true>(cur, [](const llvh::Twine &) {});
     // Check for classic escapes first.
@@ -957,14 +1468,6 @@ void GenJS::printEscapedStringContents(
     if (cp == (unsigned char)esc1) {
       OS_ << '\\' << esc1;
       continue;
-      ;
-    }
-    if (!esc2.empty() && cp == (unsigned char)esc2.front()) {
-      if (str.substr(cur - str.data() - 1, esc2.size()) == esc2) {
-        OS_ << '\\' << esc2;
-        cur += esc2.size() - 1;
-        continue;
-      }
     }
     // Printable.
     if (cp >= 0x20 && cp <= 0x7f) {
@@ -989,252 +1492,88 @@ void GenJS::printEscapedStringContents(
   }
 }
 
-PrecRTL GenJS::getPrecedence(Node *node) {
-  // Precedence order taken from
-  // https://github.com/facebook/flow/blob/master/src/parser_utils/output/js_layout_generator.ml
+bool GenJS::needsParens(Node *child, Node *parent, Precedence prec) {
+  if (getPrecedence(child) < prec)
+    return true;
 
-  if (llvh::isa<IdentifierNode>(node) || llvh::isa<NullLiteralNode>(node) ||
-      llvh::isa<BooleanLiteralNode>(node) ||
-      llvh::isa<StringLiteralNode>(node) ||
-      llvh::isa<NumericLiteralNode>(node) ||
-      llvh::isa<RegExpLiteralNode>(node) ||
-      llvh::isa<ThisExpressionNode>(node) || llvh::isa<SuperNode>(node) ||
-      llvh::isa<ArrayExpressionNode>(node) ||
-      llvh::isa<ObjectExpressionNode>(node) ||
-      llvh::isa<ObjectPatternNode>(node) ||
-      llvh::isa<FunctionExpressionNode>(node) ||
-      llvh::isa<ClassExpressionNode>(node) ||
-      llvh::isa<TemplateLiteralNode>(node) ||
-      llvh::isa<RestElementNode>(node)) {
-    return kPrimaryPrec;
+  // An anonymous function gets its name in `a = () => {}`, but not in
+  // `(a) = () => {}`.
+  if (child->getParens() != 0 && llvh::isa<IdentifierNode>(child)) {
+    auto *assign = llvh::dyn_cast<AssignmentExpressionNode>(parent);
+    auto *pattern = llvh::dyn_cast<AssignmentPatternNode>(parent);
+    if ((assign && child == assign->_left) ||
+        (pattern && child == pattern->_left))
+      return true;
   }
 
-  if (llvh::isa<MemberExpressionNode>(node) ||
-      llvh::isa<MetaPropertyNode>(node) ||
-      llvh::isa<CallExpressionNode>(node) ||
-      // `new foo()` has higher precedence than `new foo`. In pretty mode we
-      // always append the `()`, but otherwise we must check the number of args.
-      (llvh::isa<NewExpressionNode>(node) &&
-       (pretty_ || !llvh::cast<NewExpressionNode>(node)->_arguments.empty()))) {
-    return kMemberPrec;
-  }
-
-  if (llvh::isa<NewExpressionNode>(node)) {
-    return kNewNoArgsPrec;
-  }
-
-  if (llvh::isa<TaggedTemplateExpressionNode>(node) ||
-      llvh::isa<ImportExpressionNode>(node)) {
-    return kTaggedTemplatePrec;
-  }
-
-  if (llvh::isa<UpdateExpressionNode>(node) &&
-      !llvh::cast<UpdateExpressionNode>(node)->_prefix) {
-    return kPostUpdatePrec;
-  }
-
-  if (llvh::isa<UpdateExpressionNode>(node) ||
-      llvh::isa<UnaryExpressionNode>(node)) {
-    return {kUnaryPrec, true};
-  }
-
-  if (auto *bin = llvh::dyn_cast<BinaryExpressionNode>(node))
-    return getBinaryPrecedence(bin->_operator->str());
-  if (auto *bin = llvh::dyn_cast<LogicalExpressionNode>(node))
-    return getBinaryPrecedence(bin->_operator->str());
-
-  if (llvh::isa<ConditionalExpressionNode>(node))
-    return {kCondPrec, true};
-
-  if (llvh::isa<AssignmentExpressionNode>(node) ||
-      llvh::isa<AssignmentPatternNode>(node))
-    return {kAssignPrec, true};
-
-  if (llvh::isa<YieldExpressionNode>(node))
-    return kYieldPrec;
-
-  if (llvh::isa<ArrowFunctionExpressionNode>(node))
-    return kYieldPrec;
-
-  if (llvh::isa<SequenceExpressionNode>(node))
-    return {kSeqPrec, true};
-
-  return kAlwaysParenPrec;
-}
-
-static bool isUnary(Node *node, llvh::StringRef op) {
-  return llvh::isa<UnaryExpressionNode>(node) &&
-      llvh::cast<UnaryExpressionNode>(node)->_operator->str() == op;
-}
-static bool isUpdatePrefix(Node *node, llvh::StringRef op) {
-  return llvh::isa<UpdateExpressionNode>(node) &&
-      llvh::cast<UpdateExpressionNode>(node)->_prefix &&
-      llvh::cast<UpdateExpressionNode>(node)->_operator->str() == op;
-}
-static bool isNegativeNumber(Node *node) {
-  return llvh::isa<NumericLiteralNode>(node) &&
-      llvh::cast<NumericLiteralNode>(node)->_value < 0;
-}
-static bool isBinary(Node *node, llvh::StringRef op) {
-  return llvh::isa<BinaryExpressionNode>(node) &&
-      llvh::cast<BinaryExpressionNode>(node)->_operator->str() == op;
-}
-
-static bool checkPlus(Node *node) {
-  return isUnary(node, "+") || isUpdatePrefix(node, "++");
-}
-static bool checkMinus(Node *node) {
-  return isUnary(node, "-") || isUpdatePrefix(node, "--") ||
-      isNegativeNumber(node);
-}
-
-NeedParens
-GenJS::needParens(Node *parent, Node *child, ChildPos childPosition) {
-  // The explicit checks taken from
-  // https://github.com/facebook/flow/blob/master/src/parser_utils/output/js_layout_generator.ml
-
-  // (x) => ({x: 10}) needs parens to avoid confusing it with a block and a
-  // labelled statement.
-  if (llvh::isa<ArrowFunctionExpressionNode>(parent)) {
-    if (childPosition == ChildPos::right &&
-        llvh::isa<ObjectExpressionNode>(child)) {
-      return NeedParens::yes;
-    }
-  }
   // for((a in b);..;..) needs parens to avoid confusing it with for(a in b).
-  else if (llvh::isa<ForStatementNode>(parent)) {
-    return np(
-        llvh::isa<BinaryExpressionNode>(child) &&
-        llvh::cast<BinaryExpressionNode>(child)->_operator->str() == "in");
-  }
-  // Expression statement like (function () {} + 1) needs parens.
-  else if (llvh::isa<ExpressionStatementNode>(parent)) {
-    return np(exprStartsWith(child, [](Node *expr) {
-      return llvh::isa<FunctionExpressionNode>(expr) ||
-          llvh::isa<ClassExpressionNode>(expr) ||
-          llvh::isa<ObjectExpressionNode>(expr) ||
-          llvh::isa<ObjectPatternNode>(expr);
-    }));
-  }
-  // -(-x) or -(--x) or -(-5)
-  else if (isUnary(parent, "-") && exprStartsWith(child, checkMinus)) {
-    return pretty_ ? NeedParens::yes : NeedParens::space;
-  }
-  // +(+x) or +(++x)
-  else if (isUnary(parent, "+") && exprStartsWith(child, checkPlus)) {
-    return pretty_ ? NeedParens::yes : NeedParens::space;
-  }
-  // a-(-x) or a-(--x) or a-(-5)
-  else if (
-      childPosition == ChildPos::right && isBinary(parent, "-") &&
-      exprStartsWith(child, checkMinus)) {
-    return pretty_ ? NeedParens::yes : NeedParens::space;
-  }
-  // a+(+x) or a+(++x)
-  else if (
-      childPosition == ChildPos::right && isBinary(parent, "+") &&
-      exprStartsWith(child, checkPlus)) {
-    return pretty_ ? NeedParens::yes : NeedParens::space;
+  if (auto *bin = llvh::dyn_cast<BinaryExpressionNode>(child))
+    return noIn_ && bin->_operator->str() == "in";
+
+  if (auto *logical = llvh::dyn_cast<LogicalExpressionNode>(child)) {
+    // `??` can't be mixed with `&&` and `||`.
+    auto *outer = llvh::dyn_cast<LogicalExpressionNode>(parent);
+    return outer &&
+        (outer->_operator->str() == "??") !=
+        (logical->_operator->str() == "??");
   }
 
-  auto childPr = getPrecedence(child);
-  if (childPr.prec == kAlwaysParenPrec)
-    return NeedParens::yes;
+  if (auto *call = llvh::dyn_cast<NewExpressionNode>(parent))
+    return child == call->_callee && hasCall(child);
 
-  auto parentPr = getPrecedence(parent);
-
-  if (childPr.prec < parentPr.prec) {
-    // Child is definitely a danger.
-    return NeedParens::yes;
-  }
-  if (childPr.prec > parentPr.prec) {
-    // Definitely cool.
-    return NeedParens::no;
-  }
-  // Equal precedence, so associativity (rtl/ltr) is what matters.
-  if (childPosition == ChildPos::anywhere) {
-    // Child could be anywhere, so always paren.
-    return NeedParens::yes;
-  }
-  if (childPr.prec == kTopPrec) {
-    // Both precedences are safe.
-    return NeedParens::no;
-  }
-  // Check if child is on the dangerous side.
-  return parentPr.rtl ? np(childPosition == ChildPos::left)
-                      : np(childPosition == ChildPos::right);
+  // The rest is about an operand at the start.
+  if (child != getLeftOperand(parent).node)
+    return false;
+  auto *member = llvh::dyn_cast<MemberExpressionNode>(parent);
+  // `(a?.b).c` isn't the same as `a?.b.c`.
+  if (isOptionalChain(child))
+    return member || llvh::isa<CallExpressionNode>(parent) ||
+        llvh::isa<TaggedTemplateExpressionNode>(parent);
+  // In `1.x`, the period would be a part of the number.
+  return member && !member->_computed && llvh::isa<NumericLiteralNode>(child);
 }
 
-bool GenJS::_exprStartsWith(Node *expr, Node *parent, bool (*pred)(Node *)) {
-  // NOTE: I hope this function is converted into a loop.
-  if (parent && needParens(parent, expr, ChildPos::left) == NeedParens::yes)
-    return false;
-
-  if (pred(expr))
-    return true;
-
-  if (auto *call = llvh::dyn_cast<CallExpressionNode>(expr))
-    return _exprStartsWith(call->_callee, expr, pred);
-  if (auto *call = llvh::dyn_cast<OptionalCallExpressionNode>(expr))
-    return _exprStartsWith(call->_callee, expr, pred);
-  if (auto *bin = llvh::dyn_cast<BinaryExpressionNode>(expr))
-    return _exprStartsWith(bin->_left, expr, pred);
-  if (auto *bin = llvh::dyn_cast<LogicalExpressionNode>(expr))
-    return _exprStartsWith(bin->_left, expr, pred);
-  if (auto *cond = llvh::dyn_cast<ConditionalExpressionNode>(expr))
-    return _exprStartsWith(cond->_test, expr, pred);
-  if (auto *ass = llvh::dyn_cast<AssignmentExpressionNode>(expr))
-    return _exprStartsWith(ass->_left, expr, pred);
-  if (auto *upd = llvh::dyn_cast<UpdateExpressionNode>(expr))
-    return !upd->_prefix && _exprStartsWith(upd->_argument, expr, pred);
-  if (auto *un = llvh::dyn_cast<UnaryExpressionNode>(expr))
-    return !un->_prefix && _exprStartsWith(un->_argument, expr, pred);
-  if (auto *m = llvh::dyn_cast<MemberExpressionNode>(expr))
-    return _exprStartsWith(m->_object, expr, pred);
-  if (auto *t = llvh::dyn_cast<TaggedTemplateExpressionNode>(expr))
-    return _exprStartsWith(t->_tag, expr, pred);
-
-  return false;
+Node *GenJS::getFirst(Node *expr) {
+  for (;;) {
+    Operand left = getLeftOperand(expr);
+    if (!left.node)
+      return expr;
+    if (needsParens(left.node, expr, left.prec))
+      return nullptr;
+    expr = left.node;
+  }
 }
 
-bool GenJS::endsWithBlock(Node *node) {
-  // NOTE: I hope this function is converted into a loop.
-  if (!node)
+bool GenJS::joinsWithOperator(llvh::StringRef op, Node *operand) {
+  Node *first = getFirst(operand);
+  if (!first)
     return false;
-  if (llvh::isa<BlockStatementNode>(node))
-    return true;
-  if (llvh::isa<FunctionDeclarationNode>(node))
-    return true;
-  if (auto *s = llvh::dyn_cast<WhileStatementNode>(node))
-    return endsWithBlock(s->_body);
-  if (auto *s = llvh::dyn_cast<ForInStatementNode>(node))
-    return endsWithBlock(s->_body);
-  if (auto *s = llvh::dyn_cast<ForOfStatementNode>(node))
-    return endsWithBlock(s->_body);
-  if (auto *s = llvh::dyn_cast<ForStatementNode>(node))
-    return endsWithBlock(s->_body);
-  if (auto *s = llvh::dyn_cast<WithStatementNode>(node))
-    return endsWithBlock(s->_body);
-  if (llvh::isa<SwitchStatementNode>(node))
-    return true;
-  if (auto *s = llvh::dyn_cast<LabeledStatementNode>(node))
-    return endsWithBlock(s->_body);
-  if (auto *s = llvh::dyn_cast<TryStatementNode>(node))
-    return endsWithBlock(s->_finalizer ? s->_finalizer : s->_handler);
-  if (auto *s = llvh::dyn_cast<CatchClauseNode>(node))
-    return endsWithBlock(s->_body);
-  if (auto *s = llvh::dyn_cast<IfStatementNode>(node))
-    return endsWithBlock(s->_alternate ? s->_alternate : s->_consequent);
-  if (llvh::isa<ClassDeclarationNode>(node))
-    return true;
-  return false;
+  if (op == "-") {
+    return isUnary(first, "-") || isPrefixUpdate(first, "--") ||
+        isNegativeNumber(first);
+  }
+  if (op == "+")
+    return isUnary(first, "+") || isPrefixUpdate(first, "++");
+  if (op == "/")
+    return llvh::isa<RegExpLiteralNode>(first);
+  // `<!--` starts a comment in browsers.
+  return op == "<" && isUnary(first, "!") &&
+      isPrefixUpdate(llvh::cast<UnaryExpressionNode>(first)->_argument, "--");
 }
 
 } // Anonymous namespace
 
-void generateJS(llvh::raw_ostream &OS, Node *root, bool pretty) {
-  GenJS genJS{OS, pretty};
-  genJS.doIt(root);
+bool generateJS(
+    llvh::raw_ostream &OS,
+    SourceErrorManager &sm,
+    Node *root,
+    bool pretty) {
+  std::string js;
+  llvh::raw_string_ostream jsOS{js};
+  if (!GenJS{jsOS, sm, pretty}.doIt(root))
+    return false;
+  OS << jsOS.str();
+  return true;
 }
 
 } // namespace hermes

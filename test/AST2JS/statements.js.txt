@@ -1,0 +1,41 @@
+'use strict'; 'a\x41"'; ('not a directive');
+import a, * as b from 'a';
+import c, {d, e as f, default as g} from 'c' with {type: 'json', default: 'x'};
+import 'h';
+export {a, b as c, d as default};
+export * from 'i';
+export * as j from 'j';
+export {default} from 'k';
+export {};
+export const l = 1, m = (2, 3);
+export async function* n() {}
+export default (class {}).a;
+
+if (a) { while (b) if (c) d; } else e;
+if (a) for (;;) { } else if (b) c; else { }
+if (a) do b; while (c); else try { } finally { d; }
+do while (a) { } while (b);
+do if (a) b; else c; while (d);
+for ((async) of a);
+for (var b = ('c' in d) ? (e in f) : (g in h), i = [j in k]; ; );
+for (x => (a in b); ; );
+async function o() { for await (async of a) b; for await (const c of d) { e; } }
+try { a; } catch { b; } finally { c; }
+try { a; } catch ({b, c: [d]}) { }
+a: b: for (;;) { continue a; }
+switch (a) { case b, c: d; break; default: { e; } case f: }
+debugger; ; { }
+throw a, b;
+
+class A extends (a, b) {
+  a; static b = (c, d); #c = 1; static #d; [e]; 'f' = 2; 3 = 4; get; static static;
+  constructor() { super(...a); super.b; new.target; import.meta; import(a, b); }
+  get a() { } static set b(c) { } async c() { } *d() { } static async *#e() { }
+  get [f]() { } async [g]() { } get() { } static async() { }
+  static { } static { #c in a; this?.#c; }
+}
+@a class B extends a?.b { @b c; @c.d() e() { } @(f[g]) static h; @(i()()) get j() { } }
+x = {get a() { }, set b(c) { }, async d() { }, *e() { }, async *[f]() { }, 'g': 1, 2: 3, 4n: 5, get: 6};
+function p({a = 1, b: {c}}, [d, , ...e] = [], ...f) { 'g'; return; }
+`a${b, c}\`${`d`}`; e`f${g}\u`; /a[/]\//g; h / /i/; j < !--k; l-- > m; -(-n); -(--o); p - (-q); typeof (r + s);
+'𠀀\ud800\0"'; 𠀀 = /𠀀/u; `𠀀`;

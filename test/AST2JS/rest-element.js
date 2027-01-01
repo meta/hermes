@@ -205,6 +205,6 @@ for (let [a, ...b] of test()) {
 // CHKJS-NEXT:  yield [2, 3, 4];
 // CHKJS-NEXT:  yield [7, 8, 9];
 // CHKJS-NEXT:}
-// CHKJS-NEXT:for(let [a, ... b] of test()) {
+// CHKJS-NEXT:for(let [a, ...b] of test()) {
 // CHKJS-NEXT:  print("[", a, b, "]");
 // CHKJS-NEXT:}

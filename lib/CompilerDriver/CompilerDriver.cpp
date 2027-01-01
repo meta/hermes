@@ -887,7 +887,9 @@ ESTree::NodePtr parseJS(
     context->setStaticBuiltinOptimization(useStaticBuiltinDetected);
   }
 
-  if (wrapCJSModule) {
+  // With -dump-js, print the module as it is, because imports and exports can't
+  // be in a function.
+  if (wrapCJSModule && cl::DumpTarget != DumpJS) {
     parsedAST =
         hermes::wrapCJSModule(context, cast<ESTree::ProgramNode>(parsedAST));
     if (!parsedAST) {
@@ -909,7 +911,12 @@ ESTree::NodePtr parseJS(
     return parsedAST;
   }
   if (cl::DumpTarget == DumpJS) {
-    hermes::generateJS(llvh::outs(), parsedAST, cl::Pretty /* pretty */);
+    if (!hermes::generateJS(
+            llvh::outs(),
+            context->getSourceErrorManager(),
+            parsedAST,
+            cl::Pretty /* pretty */))
+      return nullptr;
     return parsedAST;
   }
 
@@ -1012,7 +1019,19 @@ ESTree::NodePtr parseJS(
     sema::semDump(llvh::outs(), *context, semCtx, flowContext, semaRoot);
   }
   if (cl::DumpTarget == DumpTransformedJS) {
-    hermes::generateJS(llvh::outs(), parsedAST, cl::Pretty /* pretty */);
+    ESTree::Node *root = parsedAST;
+    if (wrapCJSModule) {
+      // Print the module itself.
+      auto *body = llvh::cast<ESTree::BlockStatementNode>(
+          llvh::cast<ESTree::FunctionExpressionNode>(parsedAST)->_body);
+      root = new (*context) ESTree::ProgramNode(std::move(body->_body));
+    }
+    if (!hermes::generateJS(
+            llvh::outs(),
+            context->getSourceErrorManager(),
+            root,
+            cl::Pretty /* pretty */))
+      return nullptr;
   }
 
   return parsedAST;
