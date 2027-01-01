@@ -227,13 +227,6 @@ class BytecodeModuleGenerator {
     bm_.addCJSModuleStatic(moduleID, functionID);
   }
 
-  /// Adds a function source entry to the table.
-  /// \param functionID the index of the function.
-  /// \param stringID the index of the corresponding source in the string table.
-  void addFunctionSource(uint32_t functionID, uint32_t stringID) {
-    bm_.addFunctionSource(functionID, stringID);
-  }
-
   /// For a given instruction \p inst that has an associated serialized literal,
   /// obtain the offset of the literal in the associated buffer. In case of
   /// an object literal, it is a pair of offsets (key and value). In case of

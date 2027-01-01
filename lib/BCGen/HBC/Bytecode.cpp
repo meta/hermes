@@ -19,9 +19,10 @@
 #ifdef HERMES_ENABLE_DIRECT_BCGEN
 #include "llvh/Support/Endian.h"
 
-#include <algorithm>
 #include <cmath>
 #endif
+
+#include <algorithm>
 
 namespace hermes {
 namespace hbc {
@@ -191,18 +192,22 @@ void BytecodeModule::popUncompiledFunctions() {
     functions_.pop_back();
 }
 
-#ifdef HERMES_ENABLE_DIRECT_BCGEN
-void BytecodeModule::truncateFunctions(uint32_t newSize) {
-  assert(
-      newSize <= functions_.size() &&
-      "Cannot grow functions_ via truncateFunctions");
-  functions_.resize(newSize);
-}
-
 void BytecodeModule::mergeFunctionSources(
     llvh::ArrayRef<std::pair<uint32_t, uint32_t>> entries) {
   if (entries.empty())
     return;
+
+  // The usual case: they are all new and in the right order.
+  if ((functionSourceTable_.empty() ||
+       functionSourceTable_.back().first < entries.front().first) &&
+      std::adjacent_find(
+          entries.begin(), entries.end(), [](const auto &a, const auto &b) {
+            return a.first >= b.first;
+          }) == entries.end()) {
+    functionSourceTable_.insert(
+        functionSourceTable_.end(), entries.begin(), entries.end());
+    return;
+  }
 
   std::vector<std::pair<uint32_t, uint32_t>> sorted(
       entries.begin(), entries.end());
@@ -253,6 +258,14 @@ void BytecodeModule::mergeFunctionSources(
     merged.push_back(incoming[j++]);
   }
   functionSourceTable_ = std::move(merged);
+}
+
+#ifdef HERMES_ENABLE_DIRECT_BCGEN
+void BytecodeModule::truncateFunctions(uint32_t newSize) {
+  assert(
+      newSize <= functions_.size() &&
+      "Cannot grow functions_ via truncateFunctions");
+  functions_.resize(newSize);
 }
 
 uint32_t BytecodeModule::getOrCreateDirectTemplateObjectID(

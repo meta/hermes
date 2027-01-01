@@ -559,17 +559,11 @@ class BytecodeModule {
     return cjsModuleTableStatic_;
   }
 
-  void addFunctionSource(uint32_t functionID, uint32_t stringID) {
-    functionSourceTable_.push_back({functionID, stringID});
-  }
-
-#ifdef HERMES_ENABLE_DIRECT_BCGEN
   /// Merge \p entries into functionSourceTable_, keeping it strictly sorted
   /// ascending by functionID with at most one entry per functionID (replacing
   /// any prior entry for the same functionID).
   void mergeFunctionSources(
       llvh::ArrayRef<std::pair<uint32_t, uint32_t>> entries);
-#endif
 
   llvh::ArrayRef<std::pair<uint32_t, uint32_t>> getFunctionSourceTable() const {
     return functionSourceTable_;

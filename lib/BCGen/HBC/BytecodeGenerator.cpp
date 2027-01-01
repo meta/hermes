@@ -657,6 +657,9 @@ bool BytecodeModuleGenerator::generateAddedFunctions(
       options_.stripFunctionNames ? bm_.getStringID(kStrippedFunctionName) : 0;
   // Generated function with ID replacedFunctionID, installed last.
   std::unique_ptr<BytecodeFunction> replacement{};
+  // Pairs of a function ID and the string ID of its source. In a lazy
+  // compilation, the module already has entries, also for higher function IDs.
+  std::vector<std::pair<uint32_t, uint32_t>> functionSources{};
   for (auto [F, functionID] : functionIDMap_) {
     // Under full debug info, ensure the environment IDs are all valid. Without
     // debug info, there are not environment IDs set at all.
@@ -728,12 +731,12 @@ bool BytecodeModuleGenerator::generateAddedFunctions(
         // unicodeFunctionSources, then use the re-encoded source to lookup the
         // string ID. Otherwise it's ASCII and can be used directly.
         if (it != unicodeFunctionSources_.end()) {
-          addFunctionSource(
-              functionID,
-              getStringID(
-                  llvh::StringRef{it->second.begin(), it->second.size()}));
+          functionSources.push_back(
+              {functionID,
+               getStringID(
+                   llvh::StringRef{it->second.begin(), it->second.size()})});
         } else {
-          addFunctionSource(functionID, getStringID(*source));
+          functionSources.push_back({functionID, getStringID(*source)});
         }
       }
     }
@@ -746,6 +749,7 @@ bool BytecodeModuleGenerator::generateAddedFunctions(
 
   if (replacement)
     bm_.setFunction(*replacedFunctionID, std::move(replacement));
+  bm_.mergeFunctionSources(functionSources);
 
   std::move(debugInfoGenerator_).generate();
   return true;
