@@ -37,6 +37,7 @@ FunctionInfo::FunctionInfo(
       isElementsInit(function->isElementsInit),
       hasLazyChildren(function->hasLazyChildren),
       usesSuper(function->usesSuper),
+      isAwaitReservedOutside(function->isAwaitReservedOutside),
 #ifdef HERMES_ENABLE_DIRECT_BCGEN
       usesThis(function->usesThis),
       maxLoopDepth(function->maxLoopDepth),

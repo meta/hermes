@@ -128,6 +128,7 @@ bool SemanticResolver::runLazy(
        parentHadSuperBinding);
 
   restoreForbiddenArguments(semInfo);
+  forbidAwaitAsIdentifier_ = semInfo->isAwaitReservedOutside;
 
   // Run the resolver on the function body.
   FunctionContext newFuncCtx{
@@ -1937,6 +1938,7 @@ void SemanticResolver::visitFunctionLikeInFunctionContext(
         blockBody->containsArrowFunctions;
     node->getSemInfo()->containsArrowFunctionsUsingArguments =
         blockBody->mayUseOuterArguments;
+    node->getSemInfo()->isAwaitReservedOutside = forbidAwaitAsIdentifier_;
     for (FunctionContext *ctx = curFunctionContext_->prevContext(); ctx;
          ctx = ctx->prevContext()) {
       ctx->semInfo->hasLazyChildren = true;

@@ -418,6 +418,10 @@ class FunctionInfo {
   /// references `super`.
   bool usesSuper : 1;
 
+  /// True if `await` can't be a name in the code around this lazy function. An
+  /// arrow function can't use it in its parameters either then.
+  bool isAwaitReservedOutside : 1;
+
 #ifdef HERMES_ENABLE_DIRECT_BCGEN
   /// True if this function references `this` or `super`.
   bool usesThis = false;
@@ -455,7 +459,8 @@ class FunctionInfo {
         customDirectives(customDirectives),
         arrow(isArrowFunctionExpression == FuncIsArrow::Yes),
         constructorKind(consKind),
-        usesSuper(false) {}
+        usesSuper(false),
+        isAwaitReservedOutside(false) {}
 
   /// Partial cloning constructor.
   /// Called only from ESTreeClone via prepareClonedFunction.
