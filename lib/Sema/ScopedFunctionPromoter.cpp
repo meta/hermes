@@ -294,21 +294,9 @@ Decl::Kind ScopedFunctionPromoter::extractDeclaredIdents(
     }
   }
 
-  {
-    auto *id = llvh::cast<ImportDeclarationNode>(node);
-    for (Node &spec : id->_specifiers) {
-      if (auto *is = llvh::dyn_cast<ImportSpecifierNode>(&spec)) {
-        resolver_.extractDeclaredIdentsFromID(is->_local, idents);
-      } else if (
-          auto *ids = llvh::dyn_cast<ImportDefaultSpecifierNode>(&spec)) {
-        resolver_.extractDeclaredIdentsFromID(ids->_local, idents);
-      } else {
-        auto *ins = cast<ImportNamespaceSpecifierNode>(&spec);
-        resolver_.extractDeclaredIdentsFromID(ins->_local, idents);
-      }
-    }
-    return Decl::Kind::Import;
-  }
+  resolver_.extractImportedIdents(
+      llvh::cast<ImportDeclarationNode>(node), idents);
+  return Decl::Kind::Import;
 }
 
 } // anonymous namespace

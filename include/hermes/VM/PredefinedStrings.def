@@ -513,7 +513,6 @@ STR(requireFast, "requireFast")
 STR(context, "context")
 STR(exports, "exports")
 STR(dotSlash, "./")
-STR(defaultExport, "?default")
 
 STR(squareObjectUndefined, "[object Undefined]")
 STR(squareObjectNull, "[object Null]")

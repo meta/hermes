@@ -187,7 +187,7 @@ ESTreeIRGen::ESTreeIRGen(
       flowTypeLowering_(Mod->getTypeContext(), flowContext),
       Root(root),
       Builder(Mod),
-      identDefaultExport_(Builder.createIdentifier("?default")) {
+      identDefaultExport_(Builder.createIdentifier("default")) {
 #ifndef NDEBUG
   sIRGenEntryCountForTest.fetch_add(1, std::memory_order_relaxed);
 #endif

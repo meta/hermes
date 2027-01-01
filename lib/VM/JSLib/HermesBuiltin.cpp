@@ -952,7 +952,7 @@ CallResult<HermesValue> hermesBuiltinExportAll(void *, Runtime &runtime) {
         if (!desc.flags.enumerable)
           return true;
 
-        if (id == Predefined::getSymbolID(Predefined::defaultExport)) {
+        if (id == Predefined::getSymbolID(Predefined::defaultStr)) {
           return true;
         }
 

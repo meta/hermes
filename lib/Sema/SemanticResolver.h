@@ -189,6 +189,12 @@ class SemanticResolver
       ESTree::Node *node,
       llvh::SmallVectorImpl<ESTree::IdentifierNode *> &idents);
 
+  /// Add the variables that \p importDecl declares to \p idents. The name of an
+  /// imported type isn't a variable. Something else can have the same name.
+  void extractImportedIdents(
+      ESTree::ImportDeclarationNode *importDecl,
+      llvh::SmallVectorImpl<ESTree::IdentifierNode *> &idents);
+
   /// Default case for all ignored nodes, we still want to visit their children.
   void visit(ESTree::Node *node) {
     visitESTreeChildren(*this, node);
@@ -263,6 +269,10 @@ class SemanticResolver
   void visit(ESTree::MetaPropertyNode *node);
 
   void visit(ESTree::ImportDeclarationNode *importDecl);
+  void visit(ESTree::ImportSpecifierNode *node);
+  void visit(ESTree::ImportAttributeNode *) {
+    // It has no variables.
+  }
 
   void visit(ESTree::ClassDeclarationNode *node);
   void visit(ESTree::ClassExpressionNode *node);
@@ -291,6 +301,10 @@ class SemanticResolver
   void visit(ESTree::AwaitExpressionNode *awaitExpr);
 
   void visit(ESTree::ExportNamedDeclarationNode *node);
+  void visit(ESTree::ExportSpecifierNode *node, ESTree::Node *parent);
+  void visit(ESTree::ExportNamespaceSpecifierNode *) {
+    // The name is only exported.
+  }
   void visit(ESTree::ExportDefaultDeclarationNode *node);
   void visit(ESTree::ExportAllDeclarationNode *node);
 

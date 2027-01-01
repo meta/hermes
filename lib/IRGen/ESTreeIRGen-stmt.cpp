@@ -1567,6 +1567,46 @@ void ESTreeIRGen::genConstSwitchStmt(
   Builder.setInsertionBlock(exitBlock);
 };
 
+/// \return whether \p importDecl only has specifiers like `type A`. Then Flow
+///   drops it, as Babel does. In TypeScript, it still loads the file (see
+///   StripTS).
+static bool hasOnlyFlowTypes(
+    const Context &context,
+    ESTree::ImportDeclarationNode *importDecl) {
+  if (!context.getParseFlow() || importDecl->_specifiers.empty())
+    return false;
+  for (ESTree::Node &spec : importDecl->_specifiers) {
+    auto *is = llvh::dyn_cast<ESTree::ImportSpecifierNode>(&spec);
+    if (!is || !ESTree::isTypeKind(is->_importKind))
+      return false;
+  }
+  return true;
+}
+
+/// Add the variables that \p pattern declares to \p ids.
+static void collectBoundIdentifiers(
+    ESTree::Node *pattern,
+    llvh::SmallVectorImpl<ESTree::IdentifierNode *> &ids) {
+  if (auto *id = llvh::dyn_cast<ESTree::IdentifierNode>(pattern)) {
+    ids.push_back(id);
+  } else if (
+      auto *assign = llvh::dyn_cast<ESTree::AssignmentPatternNode>(pattern)) {
+    collectBoundIdentifiers(assign->_left, ids);
+  } else if (auto *rest = llvh::dyn_cast<ESTree::RestElementNode>(pattern)) {
+    collectBoundIdentifiers(rest->_argument, ids);
+  } else if (auto *array = llvh::dyn_cast<ESTree::ArrayPatternNode>(pattern)) {
+    for (ESTree::Node &elem : array->_elements)
+      collectBoundIdentifiers(&elem, ids);
+  } else if (auto *obj = llvh::dyn_cast<ESTree::ObjectPatternNode>(pattern)) {
+    for (ESTree::Node &elem : obj->_properties) {
+      auto *prop = llvh::dyn_cast<ESTree::PropertyNode>(&elem);
+      collectBoundIdentifiers(prop ? prop->_value : &elem, ids);
+    }
+  } else {
+    assert(llvh::isa<ESTree::EmptyNode>(pattern) && "invalid pattern");
+  }
+}
+
 void ESTreeIRGen::genImportDeclaration(
     ESTree::ImportDeclarationNode *importDecl) {
   assert(
@@ -1577,6 +1617,9 @@ void ESTreeIRGen::genImportDeclaration(
       Builder.getFunction()->getJSDynamicParams()[2]->getName().str() ==
           "require" &&
       "CJS module second parameter must be 'require'");
+  if (ESTree::isTypeKind(importDecl->_importKind) ||
+      hasOnlyFlowTypes(Mod->getContext(), importDecl))
+    return;
   Value *require = curFunction()->jsParams[2];
   auto *source = genExpression(importDecl->_source);
   auto *exports = Builder.createCallInst(
@@ -1605,6 +1648,8 @@ void ESTreeIRGen::genImportDeclaration(
       // import {x as y} as File from 'file.js';
       // import {x} as File from 'file.js';
       auto *is = cast<ESTree::ImportSpecifierNode>(&spec);
+      if (ESTree::isTypeKind(is->_importKind))
+        continue;
 
       // Store to a local variable with the name is->_local.
       auto *local = resolveIdentifierFromID(is->_local);
@@ -1655,28 +1700,35 @@ void ESTreeIRGen::genExportNamedDeclaration(
         auto *variableDeclarator =
             cast<ESTree::VariableDeclaratorNode>(&declarator);
         genVariableDeclarator(varDecl->_kind, variableDeclarator);
-        Identifier name = getNameFieldFromID(variableDeclarator->_id);
-
-        Builder.createStorePropertyInst(
-            emitLoad(resolveIdentifierFromID(variableDeclarator->_id), false),
-            exports,
-            name);
+        llvh::SmallVector<ESTree::IdentifierNode *, 4> ids{};
+        collectBoundIdentifiers(variableDeclarator->_id, ids);
+        for (ESTree::IdentifierNode *id : ids) {
+          Builder.createStorePropertyInst(
+              emitLoad(resolveIdentifierFromID(id), false),
+              exports,
+              getNameFieldFromID(id));
+        }
       }
     } else if (
         auto *classDecl = llvh::dyn_cast<ESTree::ClassDeclarationNode>(decl)) {
-      (void)classDecl;
-      // TODO: Support class declarations once we support class IRGen.
-      Builder.getModule()->getContext().getSourceErrorManager().error(
-          exportDecl->getSourceRange(),
-          Twine("class declaration exports are unsupported"));
+      // export class A {}
+      genClassDeclaration(classDecl);
+      Builder.createStorePropertyInst(
+          emitLoad(resolveIdentifierFromID(classDecl->_id), false),
+          exports,
+          getNameFieldFromID(classDecl->_id));
     } else if (
         auto *funDecl = llvh::dyn_cast<ESTree::FunctionDeclarationNode>(decl)) {
       // export function x() {}
       auto *fun = emitLoad(resolveIdentifierFromID(funDecl->_id), false);
       Builder.createStorePropertyInst(
           fun, exports, getNameFieldFromID(funDecl->_id));
+#if HERMES_PARSE_FLOW
+    } else if (llvh::isa<ESTree::TypeAliasNode>(decl)) {
+      // Nothing to export, as for a type alias that isn't exported.
+#endif
     } else {
-      // For example, a type.
+      // For example, an enum.
       Builder.getModule()->getContext().getSourceErrorManager().error(
           exportDecl->getSourceRange(),
           Twine("this declaration cannot be exported"));
@@ -1684,6 +1736,9 @@ void ESTreeIRGen::genExportNamedDeclaration(
 
     return;
   }
+
+  if (ESTree::isTypeKind(exportDecl->_exportKind))
+    return;
 
   auto *source = exportDecl->_source
       ? Builder.createCallInst(
@@ -1694,7 +1749,16 @@ void ESTreeIRGen::genExportNamedDeclaration(
       : nullptr;
 
   for (ESTree::Node &spec : exportDecl->_specifiers) {
+    if (auto *ns =
+            llvh::dyn_cast<ESTree::ExportNamespaceSpecifierNode>(&spec)) {
+      // export * as ns from 'file.js';
+      Builder.createStorePropertyInst(
+          source, exports, getNameFieldFromID(ns->_exported));
+      continue;
+    }
     auto *es = cast<ESTree::ExportSpecifierNode>(&spec);
+    if (ESTree::isTypeKind(es->_exportKind))
+      continue;
     auto *localIdent = cast<ESTree::IdentifierNode>(es->_local);
     auto *exportedIdent = cast<ESTree::IdentifierNode>(es->_exported);
     // If we read from a source, load the property from the source exports
@@ -1725,18 +1789,21 @@ void ESTreeIRGen::genExportDefaultDeclaration(
     // The function declaration should have been hoisted,
     // so simply load it and store it in the default slot.
     auto *fun = emitLoad(resolveIdentifierFromID(funDecl->_id), false);
-    Builder.createStorePropertyInst(
-        fun, exports, getNameFieldFromID(funDecl->_id));
+    Builder.createStorePropertyInst(fun, exports, identDefaultExport_);
   } else if (
       auto *classDecl = llvh::dyn_cast<ESTree::ClassDeclarationNode>(decl)) {
-    (void)classDecl;
-    // TODO: Support default class declarations once we support class IRGen.
-    Builder.getModule()->getContext().getSourceErrorManager().error(
-        exportDecl->getSourceRange(),
-        "default class declaration exports are unsupported");
+    assert(
+        classDecl->_id && "Sema should change an anonymous ClassDeclaration");
+    // export default class A {}
+    genClassDeclaration(classDecl);
+    Builder.createStorePropertyInst(
+        emitLoad(resolveIdentifierFromID(classDecl->_id), false),
+        exports,
+        identDefaultExport_);
   } else {
     // export default {expression};
-    auto *value = genExpression(decl);
+    // The name of an anonymous function or class is "default".
+    auto *value = genExpression(decl, identDefaultExport_);
     Builder.createStorePropertyInst(value, exports, identDefaultExport_);
   }
 }
@@ -1755,6 +1822,8 @@ void ESTreeIRGen::genExportAllDeclaration(
       Builder.getFunction()->getJSDynamicParams()[2]->getName().str() ==
           "require" &&
       "CJS module second parameter must be 'require'");
+  if (ESTree::isTypeKind(exportDecl->_exportKind))
+    return;
   Value *exports = curFunction()->jsParams[1];
   Value *require = curFunction()->jsParams[2];
   // export * from 'file.js';

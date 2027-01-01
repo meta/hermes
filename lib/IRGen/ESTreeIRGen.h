@@ -828,7 +828,7 @@ class ESTreeIRGen {
   /// compiler non-recursive.
   std::deque<std::function<void()>> compilationQueue_{};
 
-  /// Identifier representing the string "?default".
+  /// "default", the name of the default export of a module.
   const Identifier identDefaultExport_;
 
   /// Generate a unique string that represents a temporary value. The string \p

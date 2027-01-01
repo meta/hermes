@@ -948,7 +948,13 @@ void SemanticResolver::visit(ESTree::ImportDeclarationNode *importDecl) {
   }
 
   curFunctionInfo()->imports.push_back(importDecl);
-  visitESTreeChildren(*this, importDecl);
+  if (!isTypeKind(importDecl->_importKind))
+    visitESTreeChildren(*this, importDecl);
+}
+
+void SemanticResolver::visit(ESTree::ImportSpecifierNode *node) {
+  if (!isTypeKind(node->_importKind))
+    visitESTreeNode(*this, node->_local, node);
 }
 
 void SemanticResolver::visit(ESTree::ClassDeclarationNode *node) {
@@ -1665,7 +1671,18 @@ void SemanticResolver::visit(ESTree::ExportNamedDeclarationNode *node) {
         node->getSourceRange(), "'export' statement requires module mode");
   }
 
-  visitESTreeChildren(*this, node);
+  if (!isTypeKind(node->_exportKind))
+    visitESTreeChildren(*this, node);
+}
+
+void SemanticResolver::visit(
+    ESTree::ExportSpecifierNode *node,
+    ESTree::Node *parent) {
+  // With a source, it isn't the name of a variable here. In Flow, the parent
+  // can also be a `declare export`.
+  auto *decl = llvh::dyn_cast<ExportNamedDeclarationNode>(parent);
+  if (decl && !decl->_source && !isTypeKind(node->_exportKind))
+    visitESTreeNode(*this, node->_local, node);
 }
 
 void SemanticResolver::visit(ESTree::ExportDefaultDeclarationNode *node) {
@@ -1694,6 +1711,23 @@ void SemanticResolver::visit(ESTree::ExportDefaultDeclarationNode *node) {
       funcExpr->copyLocationFrom(funcDecl);
 
       node->_declaration = funcExpr;
+    }
+  } else if (
+      auto *classDecl =
+          llvh::dyn_cast<ESTree::ClassDeclarationNode>(node->_declaration)) {
+    if (compile_ && !classDecl->_id) {
+      // The same for a class.
+      auto *classExpr = new (astContext_) ESTree::ClassExpressionNode(
+          classDecl->_id,
+          classDecl->_typeParameters,
+          classDecl->_superClass,
+          classDecl->_superTypeArguments,
+          std::move(classDecl->_implements),
+          std::move(classDecl->_decorators),
+          classDecl->_body);
+      classExpr->copyLocationFrom(classDecl);
+
+      node->_declaration = classExpr;
     }
   }
 
@@ -2595,22 +2629,30 @@ Decl::Kind SemanticResolver::extractIdentsFromDecl(
   }
 
   if (auto *importDecl = llvh::dyn_cast<ImportDeclarationNode>(node)) {
-    for (auto &spec : importDecl->_specifiers) {
-      if (auto *inner = llvh::dyn_cast<ImportSpecifierNode>(&spec)) {
-        extractDeclaredIdentsFromID(inner->_local, idents);
-      } else if (
-          auto *inner = llvh::dyn_cast<ImportDefaultSpecifierNode>(&spec)) {
-        extractDeclaredIdentsFromID(inner->_local, idents);
-      } else if (
-          auto *inner = llvh::dyn_cast<ImportNamespaceSpecifierNode>(&spec)) {
-        extractDeclaredIdentsFromID(inner->_local, idents);
-      }
-    }
+    extractImportedIdents(importDecl, idents);
     return Decl::Kind::Import;
   }
 
   sm_.error(node->getSourceRange(), "unsuppported declaration kind");
   return Decl::Kind::Var;
+}
+
+void SemanticResolver::extractImportedIdents(
+    ESTree::ImportDeclarationNode *importDecl,
+    llvh::SmallVectorImpl<ESTree::IdentifierNode *> &idents) {
+  if (isTypeKind(importDecl->_importKind))
+    return;
+  for (auto &spec : importDecl->_specifiers) {
+    if (auto *is = llvh::dyn_cast<ImportSpecifierNode>(&spec)) {
+      if (!isTypeKind(is->_importKind))
+        extractDeclaredIdentsFromID(is->_local, idents);
+    } else if (auto *ids = llvh::dyn_cast<ImportDefaultSpecifierNode>(&spec)) {
+      extractDeclaredIdentsFromID(ids->_local, idents);
+    } else {
+      auto *ins = llvh::cast<ImportNamespaceSpecifierNode>(&spec);
+      extractDeclaredIdentsFromID(ins->_local, idents);
+    }
+  }
 }
 
 bool SemanticResolver::extractDeclaredIdentsFromID(

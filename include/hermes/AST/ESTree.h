@@ -1490,6 +1490,13 @@ static llvh::SmallVector<N *, 1> linearizeLeft(
   return vec;
 }
 
+/// \return whether something is only imported or exported as a type. Then it
+///   doesn't exist when the program runs.
+/// \param kind the kind of a declaration or specifier. It can be null.
+inline bool isTypeKind(NodeLabel kind) {
+  return kind && (kind->str() == "type" || kind->str() == "typeof");
+}
+
 /// Convert a recursive expression of the form (a = (b = (c = d))) into a list
 /// `a, b, c, d`. This description of the list is for exposition purposes, but
 /// the actual list contains pointers to each node:
