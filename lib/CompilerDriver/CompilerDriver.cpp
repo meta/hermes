@@ -2522,6 +2522,10 @@ bool shouldUseDirectBCGen() {
 #endif
 }
 
+bool isTypedMode() {
+  return cl::Typed;
+}
+
 CompileResult compileFromCommandLineOptions() {
 #if !defined(NDEBUG) || defined(LLVM_ENABLE_STATS)
   if (cl::PrintStats)

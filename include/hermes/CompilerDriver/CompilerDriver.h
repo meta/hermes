@@ -92,6 +92,9 @@ OutputFormatKind outputFormatFromCommandLineOptions();
 /// baseline compiler.
 bool shouldUseDirectBCGen();
 
+/// Return whether the current command-line flags enable typed mode.
+bool isTypedMode();
+
 /// Drive the Hermes compiler according to the command line options.
 /// \return an exit status.
 CompileResult compileFromCommandLineOptions();

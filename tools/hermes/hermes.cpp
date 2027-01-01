@@ -299,6 +299,12 @@ int main(int argc, char **argv) {
   }
 
   if (cl::InputFilenames.size() == 0) {
+    if (driver::isTypedMode()) {
+      // The REPL compiles each input as untyped code.
+      llvh::errs()
+          << "error: -typed needs a file, or - for the standard input\n";
+      return 1;
+    }
     return repl(getReplRuntimeConfig());
   }
 
