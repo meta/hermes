@@ -990,8 +990,13 @@ static double parseESDate(
 
   // Year
   consumeSpacesOrDash();
+  auto yearBegin = it;
   if (!scanInt(it, end, y))
     return nan;
+  // A two-digit year means 1950-2049 (RFC 2822 4.3). Years below 100 that we
+  // print are padded to four digits, so they are not affected.
+  if (it - yearBegin == 2)
+    y += y < 50 ? 2000 : 1900;
 
   // Hour:minute:second.
   consumeSpacesOrDash();
