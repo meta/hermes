@@ -143,6 +143,12 @@ using ThreadRunner = std::function<void(std::function<void()>)>;
   /* JIT memory limit, after which no more code will be JIT'ed. */     \
   F(constexpr, uint32_t, JITMemoryLimit, 32u << 20)                    \
                                                                        \
+  HERMES_EXTRA_RUNTIME_FIELDS(F)
+
+#ifdef HERMES_RN_089_ABI
+#define HERMES_EXTRA_RUNTIME_FIELDS(F) F(constexpr, bool, Test262, false)
+#else
+#define HERMES_EXTRA_RUNTIME_FIELDS(F)                                \
   /* Maximum recompiles per function; 0 disables recompilation. */     \
   F(constexpr, uint32_t, JITMaxRecompiles, 2)                          \
                                                                        \
@@ -179,6 +185,7 @@ using ThreadRunner = std::function<void(std::function<void()>)>;
   /* (Direct-only builds always use DirectBCGen). */                   \
   F(constexpr, bool, DirectEval, true)                                 \
   /* RUNTIME_FIELDS END */
+#endif
 
 /// Version of RuntimeConfig.
 /// Changing RuntimeConfig in a non-compatible way (e.g., adding new field in
@@ -192,6 +199,7 @@ _HERMES_CTORCONFIG_STRUCT(
     RUNTIME_FIELDS,
     {})
 
+#undef HERMES_EXTRA_RUNTIME_FIELDS
 #undef RUNTIME_FIELDS
 
 } // namespace vm

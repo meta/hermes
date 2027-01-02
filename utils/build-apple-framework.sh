@@ -169,6 +169,7 @@ function configure_apple_framework {
       -DHERMES_ENABLE_TEST_SUITE:BOOLEAN=false \
       -DHERMES_ENABLE_BITCODE:BOOLEAN=false \
       -DHERMES_BUILD_APPLE_FRAMEWORK:BOOLEAN=true \
+      -DJSI_UNSTABLE=ON \
       -DHERMES_BUILD_SHARED_JSI:BOOLEAN=false \
       -DCMAKE_CXX_FLAGS:STRING="-gdwarf $shared_clang_flags" \
       -DCMAKE_C_FLAGS:STRING="-gdwarf $shared_clang_flags" \

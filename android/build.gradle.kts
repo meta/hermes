@@ -220,6 +220,7 @@ android {
             "--log-level=ERROR",
             "-Wno-dev",
             "-DHERMES_IS_ANDROID=True",
+            "-DJSI_UNSTABLE=ON",
             "-DANDROID_STL=c++_shared",
             "-DANDROID_PIE=True",
             "-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON",

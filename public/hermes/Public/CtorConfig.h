@@ -50,8 +50,19 @@
 ///     - References to the fields in the validation logic have a trailling
 ///       underscore.
 ///
-#define _HERMES_CTORCONFIG_STRUCT(NAME, VERSION, FIELDS, BUILD_BODY)    \
-  class NAME {                                                          \
+#if defined(__ANDROID__) || defined(__ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__)
+#define HERMES_RN_089_ABI
+#endif
+
+#ifdef HERMES_RN_089_ABI
+#define _HERMES_CTORCONFIG_LAYOUT(NAME, VERSION, FIELDS) \
+  FIELDS(_HERMES_CTORCONFIG_FIELD_DECL)                 \
+                                                        \
+ public:                                                \
+  class Builder;                                        \
+  friend Builder;
+#else
+#define _HERMES_CTORCONFIG_LAYOUT(NAME, VERSION, FIELDS)                \
     enum class FieldIndex : uint32_t {                                  \
       FIELDS(_HERMES_CTORCONFIG_FIELD_INDEX) count,                     \
     };                                                                  \
@@ -125,8 +136,12 @@
     /** Return the declared field count, excluding metadata. */         \
     static constexpr uint32_t getCurrentNumFields() {                   \
       return kNumFields;                                                \
-    }                                                                   \
-                                                                        \
+    }
+#endif
+
+#define _HERMES_CTORCONFIG_STRUCT(NAME, VERSION, FIELDS, BUILD_BODY)    \
+  class NAME {                                                          \
+    _HERMES_CTORCONFIG_LAYOUT(NAME, VERSION, FIELDS)                    \
     FIELDS(_HERMES_CTORCONFIG_GETTER)                                   \
                                                                         \
     /* returns a Builder that starts with the current config. */        \
@@ -205,11 +220,18 @@
 /// listings more readable.
 #define HERMES_NON_CONSTEXPR
 
+#ifdef HERMES_RN_089_ABI
+#define _HERMES_CTORCONFIG_CHECK_FIELD(NAME)
+#else
+#define _HERMES_CTORCONFIG_CHECK_FIELD(NAME)       \
+  if (!containsField(FieldIndex::NAME)) {          \
+    return getDefault##NAME();                     \
+  }
+#endif
+
 #define _HERMES_CTORCONFIG_GETTER(CX, TYPE, NAME, ...) \
   inline TYPE get##NAME() const {                      \
-    if (!containsField(FieldIndex::NAME)) {            \
-      return getDefault##NAME();                       \
-    }                                                  \
+    _HERMES_CTORCONFIG_CHECK_FIELD(NAME)               \
     return NAME##_;                                    \
   }                                                    \
   static CX TYPE getDefault##NAME() {                  \
