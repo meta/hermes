@@ -165,6 +165,8 @@ STR(isError, "isError")
 #include "hermes/VM/NativeErrorTypes.def"
 
 STR(errors, "errors")
+STR(error, "error")
+STR(suppressed, "suppressed")
 STR(CallSite, "CallSite")
 STR(getColumnNumber, "getColumnNumber")
 STR(getBytecodeAddress, "getBytecodeAddress")
@@ -510,6 +512,7 @@ STR(spawnAsync, "spawnAsync") /* NOLINT */
 STR(makeAsyncIterator, "makeAsyncIterator") /* NOLINT */
 STR(awaitAsyncGenerator, "awaitAsyncGenerator") /* NOLINT */
 STR(getAsyncGeneratorPrototype, "getAsyncGeneratorPrototype") /* NOLINT */
+STR(createSuppressedError, "createSuppressedError") /* NOLINT */
 
 STR(SHBuiltin, "$SHBuiltin")
 

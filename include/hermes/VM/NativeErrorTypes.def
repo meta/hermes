@@ -5,12 +5,13 @@
  * LICENSE file in the root directory of this source tree.
  */
 
-// If ALL_ERROR_TYPE is defined, it will #define both
-// NATIVE_ERROR_TYPE and AGGREGATE_ERROR_TYPE.
+// If ALL_ERROR_TYPE is defined, it will #define NATIVE_ERROR_TYPE,
+// AGGREGATE_ERROR_TYPE and SUPPRESSED_ERROR_TYPE.
 
 #ifdef ALL_ERROR_TYPE
 #define NATIVE_ERROR_TYPE(name) ALL_ERROR_TYPE(name)
 #define AGGREGATE_ERROR_TYPE(name) ALL_ERROR_TYPE(name)
+#define SUPPRESSED_ERROR_TYPE(name) ALL_ERROR_TYPE(name)
 #else
 #define ALL_ERROR_TYPE(name)
 #endif // ALL_ERROR_TYPE
@@ -21,6 +22,10 @@
 
 #ifndef AGGREGATE_ERROR_TYPE
 #define AGGREGATE_ERROR_TYPE(name)
+#endif
+
+#ifndef SUPPRESSED_ERROR_TYPE
+#define SUPPRESSED_ERROR_TYPE(name)
 #endif
 
 // The Error object, and all native error objects defined in ES5.1 15.11.
@@ -37,7 +42,9 @@ NATIVE_ERROR_TYPE(TypeError)
 NATIVE_ERROR_TYPE(URIError)
 NATIVE_ERROR_TYPE(TimeoutError)
 NATIVE_ERROR_TYPE(QuitError)
+SUPPRESSED_ERROR_TYPE(SuppressedError)
 
+#undef SUPPRESSED_ERROR_TYPE
 #undef AGGREGATE_ERROR_TYPE
 #undef NATIVE_ERROR_TYPE
 #undef ALL_ERROR_TYPE

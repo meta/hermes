@@ -12,6 +12,7 @@
 var x;
 x = Error;
 x = AggregateError;
+x = SuppressedError;
 x = EvalError;
 x = RangeError;
 x = ReferenceError;

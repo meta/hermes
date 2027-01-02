@@ -300,6 +300,17 @@ CallResult<HermesValue> directObjectPrototypeToString(
   HermesValue create##name##Constructor(Runtime &runtime);
 #include "hermes/VM/NativeErrorTypes.def"
 
+/// Create a SuppressedError like the one that DisposeResources creates in the
+/// spec, which has no message. This doesn't read the global `SuppressedError`.
+/// \param error the new error.
+/// \param suppressed the earlier error that \p error replaced.
+/// \param skipTopFrame leave the topmost frame out of the stack trace.
+CallResult<HermesValue> createSuppressedError(
+    Runtime &runtime,
+    Handle<> error,
+    Handle<> suppressed,
+    bool skipTopFrame = false);
+
 /// Populate the internal CallSite.prototype.
 void populateCallSitePrototype(Runtime &runtime);
 

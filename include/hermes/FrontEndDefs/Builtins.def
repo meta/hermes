@@ -179,6 +179,7 @@ PRIVATE_BUILTIN(objectEntries)
 
 PRIVATE_BUILTIN(functionToClass)
 PRIVATE_BUILTIN(getAsyncGeneratorPrototype)
+PRIVATE_BUILTIN(createSuppressedError)
 
 PRIVATE_BUILTIN(toObject)
 PRIVATE_BUILTIN(withResolve)

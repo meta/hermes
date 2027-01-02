@@ -1149,6 +1149,22 @@ CallResult<HermesValue> hermesBuiltinGetAsyncGeneratorPrototype(
 }
 
 /// \code
+///   HermesBuiltin.createSuppressedError = function(error, suppressed) {}
+/// \endcode
+/// \return a new SuppressedError without a message, for disposal in compiled
+/// code and internal JS. User code can't affect it by replacing the global.
+CallResult<HermesValue> hermesBuiltinCreateSuppressedError(
+    void *,
+    Runtime &runtime) {
+  NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
+  return createSuppressedError(
+      runtime,
+      args.getArgHandle(0),
+      args.getArgHandle(1),
+      /* skipTopFrame */ true);
+}
+
+/// \code
 ///   HermesBuiltin.fastArrayPop = function (array, n) {}
 /// \endcode
 /// Pop the last \p n elements from a FastArray, returning the topmost popped
@@ -1587,6 +1603,11 @@ void createHermesBuiltins(Runtime &runtime) {
       B::HermesBuiltin_getAsyncGeneratorPrototype,
       P::getAsyncGeneratorPrototype,
       hermesBuiltinGetAsyncGeneratorPrototype);
+  defineInternMethod(
+      B::HermesBuiltin_createSuppressedError,
+      P::createSuppressedError,
+      hermesBuiltinCreateSuppressedError,
+      2);
 
   // Define the 'requireFast' function, which takes a number argument.
   defineInternMethod(

@@ -294,7 +294,7 @@ CallResult<HermesValue> throwTypeError(void *ctx, Runtime &runtime) {
 /// constructors are added with JSObject::addBuiltinProperty, which cannot grow
 /// the object. The properties added with defineOwnProperty grow it instead, so
 /// a Release build does not catch every bound that is too small.
-static constexpr unsigned kMaxGlobalProperties = 66
+static constexpr unsigned kMaxGlobalProperties = 67
 #ifdef HERMES_ENABLE_DEBUGGER
     + 1
 #endif
@@ -448,6 +448,7 @@ void initGlobalObject(Runtime &runtime, const JSLibFlags &jsLibFlags) {
 #define NATIVE_ERROR_TYPE(name) \
   runtime.name##Prototype = JSObject::create(runtime, runtime.ErrorPrototype);
 #define AGGREGATE_ERROR_TYPE(name) NATIVE_ERROR_TYPE(name)
+#define SUPPRESSED_ERROR_TYPE(name) NATIVE_ERROR_TYPE(name)
 #include "hermes/VM/NativeErrorTypes.def"
 
   // "Forward declaration" of the internal CallSite prototype. Its properties

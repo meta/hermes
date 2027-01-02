@@ -942,6 +942,23 @@ Value *ESTreeIRGen::genSHBuiltin(
     return proto;
   }
 
+  // %SHBuiltin.createSuppressedError(error: any, suppressed: any): object;
+  if (builtin->_name == kw_.identCreateSuppressedError) {
+    if (call->_arguments.size() != 2) {
+      Mod->getContext().getSourceErrorManager().error(
+          call->getSourceRange(),
+          "createSuppressedError requires exactly two arguments");
+      return Builder.getLiteralUndefined();
+    }
+    Value *error = genExpression(&call->_arguments.front());
+    Value *suppressed = genExpression(&call->_arguments.back());
+    auto *obj = genBuiltinCall(
+        BuiltinMethod::HermesBuiltin_createSuppressedError,
+        {error, suppressed});
+    obj->setType(Type::createObject());
+    return obj;
+  }
+
   if (builtin->_name == kw_.identModuleFactory) {
     return genSHBuiltinModuleFactory(call);
   }

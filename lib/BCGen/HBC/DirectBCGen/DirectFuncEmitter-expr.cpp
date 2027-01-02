@@ -2966,6 +2966,29 @@ ExprVal DirectFuncEmitter::genSHBuiltin(
     return ExprVal::makeReg(dst, dstIsTemp);
   }
 
+  if (builtin->_name == kw_.identCreateSuppressedError) {
+    if (call->_arguments.size() != 2) {
+      stageError(
+          call->getSourceRange(),
+          "createSuppressedError requires exactly two arguments");
+      return ExprVal::makeUndefined();
+    }
+    // Copy the first argument if the second one could change it.
+    ExprVal errorVal = genExpr(&call->_arguments.front());
+    if (errorVal.isMutableLocal())
+      errorVal = copyToTemp(errorVal);
+    ExprVal suppressedVal = genExpr(&call->_arguments.back());
+    bool dstIsTemp = false;
+    uint32_t dst = chooseDst(dstReg, dstIsTemp);
+    emitBuiltinCallVals(
+        dst,
+        BuiltinMethod::HermesBuiltin_createSuppressedError,
+        {errorVal, suppressedVal});
+    releaseVal(suppressedVal);
+    releaseVal(errorVal);
+    return ExprVal::makeReg(dst, dstIsTemp);
+  }
+
   stageError(call->getSourceRange(), "unknown SH builtin call");
   return ExprVal::makeUndefined();
 }

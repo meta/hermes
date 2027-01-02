@@ -161,10 +161,11 @@ HermesValue createErrorConstructor(Runtime &runtime) {
         lv.cons);                                                           \
     return lv.cons.getHermesValue();                                        \
   }
-// The AggregateError constructor takes in two parameters, while all the other
-// Error types take in one.
+// The AggregateError constructor takes in two parameters and SuppressedError
+// takes in three, while all the other Error types take in one.
 #define NATIVE_ERROR_TYPE(name) ERR_HELPER(name, 1)
 #define AGGREGATE_ERROR_TYPE(name) ERR_HELPER(name, 2)
+#define SUPPRESSED_ERROR_TYPE(name) ERR_HELPER(name, 3)
 #include "hermes/VM/NativeErrorTypes.def"
 
 static CallResult<HermesValue> constructErrorObject(
@@ -304,6 +305,54 @@ static CallResult<HermesValue> constructAggregateErrorObject(
   return lv.errorObjHandle.getHermesValue();
 }
 
+/// Define the `error` and `suppressed` properties of the SuppressedError
+/// \p self (ES2027 SuppressedError steps 4 and 5).
+static ExecutionStatus defineSuppressedErrorProperties(
+    Runtime &runtime,
+    Handle<JSObject> self,
+    Handle<> error,
+    Handle<> suppressed) {
+  if (LLVM_UNLIKELY(
+          JSObject::defineOwnProperty(
+              self,
+              runtime,
+              Predefined::getSymbolID(Predefined::error),
+              DefinePropertyFlags::getNewNonEnumerableFlags(),
+              error,
+              PropOpFlags().plusThrowOnError()) == ExecutionStatus::EXCEPTION))
+    return ExecutionStatus::EXCEPTION;
+  if (LLVM_UNLIKELY(
+          JSObject::defineOwnProperty(
+              self,
+              runtime,
+              Predefined::getSymbolID(Predefined::suppressed),
+              DefinePropertyFlags::getNewNonEnumerableFlags(),
+              suppressed,
+              PropOpFlags().plusThrowOnError()) == ExecutionStatus::EXCEPTION))
+    return ExecutionStatus::EXCEPTION;
+  return ExecutionStatus::RETURNED;
+}
+
+CallResult<HermesValue> createSuppressedError(
+    Runtime &runtime,
+    Handle<> error,
+    Handle<> suppressed,
+    bool skipTopFrame) {
+  struct : public Locals {
+    PinnedValue<JSError> self;
+  } lv;
+  LocalsRAII lraii(runtime, &lv);
+
+  lv.self = JSError::create(runtime, runtime.SuppressedErrorPrototype);
+  JSError::recordStackTrace(lv.self, runtime, skipTopFrame);
+  if (LLVM_UNLIKELY(
+          defineSuppressedErrorProperties(
+              runtime, lv.self, error, suppressed) ==
+          ExecutionStatus::EXCEPTION))
+    return ExecutionStatus::EXCEPTION;
+  return lv.self.getHermesValue();
+}
+
 // Note- the following names for the error and aggregate functions are spelled
 // to exactly match the names in NativeErrorTypes.def. They are used in the
 // ERR_HELPER macro defined above.
@@ -325,10 +374,42 @@ CallResult<HermesValue> AggregateErrorConstructor(void *, Runtime &runtime) {
       runtime, args, runtime.AggregateErrorPrototype);
 }
 
+/// ES2027 SuppressedError ( error, suppressed, message )
+CallResult<HermesValue> SuppressedErrorConstructor(void *, Runtime &runtime) {
+  NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
+  struct : public Locals {
+    PinnedValue<JSObject> self;
+  } lv;
+  LocalsRAII lraii(runtime, &lv);
+
+  // 1-3. Handled in constructErrorObject. Unlike the other errors, there is no
+  // options argument, so `cause` can't be set.
+  auto selfRes = constructErrorObject(
+      runtime,
+      args,
+      args.getArgHandle(2),
+      Runtime::getUndefinedValue(),
+      &runtime.SuppressedErrorConstructor,
+      &runtime.SuppressedErrorPrototype);
+  if (LLVM_UNLIKELY(selfRes == ExecutionStatus::EXCEPTION))
+    return ExecutionStatus::EXCEPTION;
+  lv.self.castAndSetHermesValue<JSObject>(*selfRes);
+
+  // 4-5. Define `error` and `suppressed`.
+  if (LLVM_UNLIKELY(
+          defineSuppressedErrorProperties(
+              runtime, lv.self, args.getArgHandle(0), args.getArgHandle(1)) ==
+          ExecutionStatus::EXCEPTION))
+    return ExecutionStatus::EXCEPTION;
+
+  // 6. Return obj.
+  return lv.self.getHermesValue();
+}
+
 // Constructor functions have to be expanded from macro because they are
 // native calls, and their interface are restricted. No extra parameters
 // can be passed in. We can't use the #ALL_ERROR_TYPE macro since AggregateError
-// requires a different constructor.
+// and SuppressedError require different constructors.
 #define NATIVE_ERROR_TYPE(name)                                         \
   CallResult<HermesValue> name##Constructor(void *, Runtime &runtime) { \
     NativeArgs args = runtime.getCurrentFrame().getNativeArgs();        \

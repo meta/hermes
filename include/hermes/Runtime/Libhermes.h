@@ -43,6 +43,7 @@ const char libhermes[] =
 ""
 "function Error() {}"
 "function AggregateError() {}"
+"function SuppressedError() {}"
 "function EvalError() {}"
 "function RangeError() {}"
 "function ReferenceError() {}"
