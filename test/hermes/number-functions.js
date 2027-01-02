@@ -111,6 +111,16 @@ print((0.999999999999999).toString(4));
 // CHECK-NEXT: 0.333333333333333333333333232
 print(Math.pow(36,60).toString(36));
 // CHECK-NEXT: 1000000000000000000000000000000000000000000000000000000000000
+// Integers above 2**53 must not get leading zeros.
+print((4e16).toString(36));
+// CHECK-NEXT: axutebils74
+print((-9729317188219168).toString(21));
+// CHECK-NEXT: -16g64g942ig91
+var largeRadixString = (3.151e26).toString(36);
+print(/^[1-9a-z]/.test(largeRadixString));
+// CHECK-NEXT: true
+print(parseInt(largeRadixString, 36) === 3.151e26);
+// CHECK-NEXT: true
 var s = (2.2250738585072e-308).toString(36);
 print(s.length);
 // CHECK-NEXT: 209

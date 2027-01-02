@@ -1657,9 +1657,8 @@ numberToStringWithRadix(Runtime &runtime, double number, unsigned radix) {
       iPart /= radix;
     }
 
-    // Print the rest of the string when we know we have enough precision to
-    // do so.
-    while (iPart > 0) {
+    // Stop below 1 because further iterations would only add leading zeros.
+    while (iPart >= 1) {
       // Cast digit to int because we know 2 <= digit <= 36.
       int digit = static_cast<int>(std::fmod(iPart, radix));
       result.push_back(toRadixChar(digit, radix));
