@@ -250,6 +250,7 @@ class TS2FlowConverter
       CASE(TSTypeReference)
       CASE(TSTypeAliasDeclaration)
       CASE(TSFunctionType)
+      CASE(TSTupleType)
       CASE(TSTypeParameterDeclaration)
       CASE(TSTypeParameter)
       CASE(TSTypeParameterInstantiation)
@@ -342,6 +343,11 @@ class TS2FlowConverter
         node->_id,
         convertTSNode(node->_typeParameters),
         convertTSNode(node->_typeAnnotation));
+  }
+
+  ESTree::Node *convertTSNode(ESTree::TSTupleTypeNode *node) {
+    return createNode<ESTree::TupleTypeAnnotationNode>(
+        node, convertTSNodes(node->_elementTypes), /* inexact */ false);
   }
 
   ESTree::Node *convertTSNode(ESTree::TSTypeParameterDeclarationNode *node) {
