@@ -38,6 +38,27 @@ void populateIteratorPrototype(Runtime &runtime) {
       lv.iteratorFunc);
 }
 
+void populateAsyncIteratorPrototype(Runtime &runtime) {
+  struct : public Locals {
+    PinnedValue<NativeFunction> iteratorFunc;
+  } lv;
+  LocalsRAII lraii(runtime, &lv);
+
+  // Like %IteratorPrototype%[Symbol.iterator], this returns `this`.
+  lv.iteratorFunc = NativeFunction::create(
+      runtime,
+      nullptr,
+      iteratorPrototypeIterator,
+      Predefined::getSymbolID(Predefined::squareSymbolAsyncIterator),
+      0);
+
+  defineProperty(
+      runtime,
+      Handle<JSObject>::vmcast(&runtime.asyncIteratorPrototype),
+      Predefined::getSymbolID(Predefined::SymbolAsyncIterator),
+      lv.iteratorFunc);
+}
+
 CallResult<HermesValue> iteratorPrototypeIterator(void *, Runtime &runtime) {
   NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
   return args.getThisArg();

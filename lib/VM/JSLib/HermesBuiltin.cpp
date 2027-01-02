@@ -1118,6 +1118,17 @@ CallResult<HermesValue> hermesBuiltinSetFunctionName(void *, Runtime &runtime) {
 }
 
 /// \code
+///   HermesBuiltin.getAsyncGeneratorPrototype = function() {}
+/// \endcode
+/// \return %AsyncGeneratorPrototype%, for the internal JS that creates async
+/// generators (04-AsyncIterator.js).
+CallResult<HermesValue> hermesBuiltinGetAsyncGeneratorPrototype(
+    void *,
+    Runtime &runtime) {
+  return runtime.asyncGeneratorPrototype.getHermesValue();
+}
+
+/// \code
 ///   HermesBuiltin.fastArrayPop = function (array, n) {}
 /// \endcode
 /// Pop the last \p n elements from a FastArray, returning the topmost popped
@@ -1551,6 +1562,11 @@ void createHermesBuiltins(Runtime &runtime) {
       P::functionToClass,
       hermesBuiltinFunctionToClass,
       3);
+
+  defineInternMethod(
+      B::HermesBuiltin_getAsyncGeneratorPrototype,
+      P::getAsyncGeneratorPrototype,
+      hermesBuiltinGetAsyncGeneratorPrototype);
 
   // Define the 'requireFast' function, which takes a number argument.
   defineInternMethod(

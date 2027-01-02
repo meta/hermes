@@ -919,6 +919,21 @@ Value *ESTreeIRGen::genSHBuiltin(
         call, BuiltinMethod::HermesBuiltin_objectEntries, "objectEntries");
   }
 
+  // %SHBuiltin.getAsyncGeneratorPrototype(): object;
+  // Used by the internal JS for async generators.
+  if (builtin->_name == kw_.identGetAsyncGeneratorPrototype) {
+    if (!call->_arguments.empty()) {
+      Mod->getContext().getSourceErrorManager().error(
+          call->getSourceRange(),
+          "getAsyncGeneratorPrototype takes no arguments");
+      return Builder.getLiteralUndefined();
+    }
+    auto *proto = genBuiltinCall(
+        BuiltinMethod::HermesBuiltin_getAsyncGeneratorPrototype, {});
+    proto->setType(Type::createObject());
+    return proto;
+  }
+
   if (builtin->_name == kw_.identModuleFactory) {
     return genSHBuiltinModuleFactory(call);
   }

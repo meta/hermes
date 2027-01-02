@@ -440,6 +440,7 @@ STR(throwStr, "throw")
 
 STR(GeneratorFunction, "GeneratorFunction")
 STR(AsyncFunction, "AsyncFunction")
+STR(AsyncGenerator, "AsyncGenerator")
 
 STR(Proxy, "Proxy")
 STR(Reflect, "Reflect")
@@ -505,6 +506,7 @@ STR(enablePromiseRejectionTracker, "enablePromiseRejectionTracker")
 STR(spawnAsync, "spawnAsync") /* NOLINT */
 STR(makeAsyncIterator, "makeAsyncIterator") /* NOLINT */
 STR(awaitAsyncGenerator, "awaitAsyncGenerator") /* NOLINT */
+STR(getAsyncGeneratorPrototype, "getAsyncGeneratorPrototype") /* NOLINT */
 
 STR(SHBuiltin, "$SHBuiltin")
 

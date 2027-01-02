@@ -72,6 +72,26 @@ void populateGeneratorPrototype(Runtime &runtime) {
       dpf);
 }
 
+void populateAsyncGeneratorPrototype(Runtime &runtime) {
+  struct : public Locals {
+    PinnedValue<StringPrimitive> str;
+  } lv;
+  LocalsRAII lraii(runtime, &lv);
+
+  auto dpf = DefinePropertyFlags::getDefaultNewPropertyFlags();
+  dpf.writable = 0;
+  dpf.enumerable = 0;
+
+  // ES2025 27.6.1.5 %AsyncGeneratorPrototype% [ %Symbol.toStringTag% ]
+  lv.str = runtime.getPredefinedString(Predefined::AsyncGenerator);
+  defineProperty(
+      runtime,
+      Handle<JSObject>::vmcast(&runtime.asyncGeneratorPrototype),
+      Predefined::getSymbolID(Predefined::SymbolToStringTag),
+      lv.str,
+      dpf);
+}
+
 // ES6.0 25.3.3.2.
 static CallResult<Handle<JSGeneratorObject>> generatorValidate(
     Runtime &runtime,

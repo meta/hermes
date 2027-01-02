@@ -2944,6 +2944,20 @@ ExprVal DirectFuncEmitter::genSHBuiltin(
     return ExprVal::makeUndefined();
   }
 
+  if (builtin->_name == kw_.identGetAsyncGeneratorPrototype) {
+    if (!call->_arguments.empty()) {
+      stageError(
+          call->getSourceRange(),
+          "getAsyncGeneratorPrototype takes no arguments");
+      return ExprVal::makeUndefined();
+    }
+    bool dstIsTemp = false;
+    uint32_t dst = chooseDst(dstReg, dstIsTemp);
+    emitBuiltinCallVals(
+        dst, BuiltinMethod::HermesBuiltin_getAsyncGeneratorPrototype, {});
+    return ExprVal::makeReg(dst, dstIsTemp);
+  }
+
   stageError(call->getSourceRange(), "unknown SH builtin call");
   return ExprVal::makeUndefined();
 }

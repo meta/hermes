@@ -109,6 +109,10 @@ RUNTIME_HV_FIELD(arrayPrototypeValues, NativeFunction)
 RUNTIME_HV_FIELD(arrayIteratorPrototypeNext, NativeFunction)
 RUNTIME_HV_FIELD(asyncFunctionConstructor, NativeConstructor)
 RUNTIME_HV_FIELD(asyncFunctionPrototype, JSObject)
+/// %AsyncIteratorPrototype%.
+RUNTIME_HV_FIELD(asyncIteratorPrototype, JSObject)
+/// %AsyncGeneratorPrototype%.
+RUNTIME_HV_FIELD(asyncGeneratorPrototype, JSObject)
 RUNTIME_HV_FIELD(stringIteratorPrototype, JSObject)
 RUNTIME_HV_FIELD(regExpStringIteratorPrototype, JSObject)
 RUNTIME_HV_FIELD(generatorPrototype, JSObject)

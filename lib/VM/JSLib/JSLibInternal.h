@@ -521,6 +521,13 @@ void populateRegExpStringIteratorPrototype(Runtime &runtime);
 /// Create the %GeneratorPrototype%.
 void populateGeneratorPrototype(Runtime &runtime);
 
+/// Populate %AsyncIteratorPrototype%.
+void populateAsyncIteratorPrototype(Runtime &runtime);
+
+/// Populate %AsyncGeneratorPrototype%, except for the methods `next`, `return`
+/// and `throw`. Those are defined by the internal JS in 04-AsyncIterator.js.
+void populateAsyncGeneratorPrototype(Runtime &runtime);
+
 /// ES19.2.1.1.1. CreateDynamicFunction ( constructor, newTarget, kind, args )
 enum class DynamicFunctionKind { Normal, Generator, Async };
 
