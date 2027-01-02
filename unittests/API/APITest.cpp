@@ -595,6 +595,20 @@ TEST_P(HermesRuntimeTest, CreateValueFromJsonUtf8IgnoresGlobalJSON) {
   EXPECT_EQ(v.getObject(*rt).getProperty(*rt, "a").getNumber(), 1);
 }
 
+TEST_P(HermesRuntimeTest, GetPropertyNameIDsOnEveryRuntime) {
+  // JSITest does not run on HermesSandboxRuntime, which uses the default
+  // implementation of getPropertyNameIDs, so check the names here too.
+  Object obj = eval("({a: 1, 7: 2, '\\u00e9': 3})").getObject(*rt);
+  Array names = obj.getPropertyNames(*rt);
+  std::vector<PropNameID> ids = obj.getPropertyNameIDs(*rt);
+  ASSERT_EQ(ids.size(), names.size(*rt));
+  for (size_t i = 0; i < ids.size(); ++i) {
+    EXPECT_EQ(
+        ids[i].utf8(*rt),
+        names.getValueAtIndex(*rt, i).getString(*rt).utf8(*rt));
+  }
+}
+
 TEST_P(HermesRuntimeTest, DrainMicrotasksThrowsFinalizationRegistryError) {
   eval(R"(
     var target = {};
