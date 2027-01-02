@@ -145,12 +145,13 @@ class AsyncGenerator : public TransformationsBase {
       // (kind=1 = delegate, or 2 for return). The wrapper exposes
       // Symbol.iterator, so IRGen's sync yield* protocol works.
       //
-      // At runtime, the outer AsyncGenerator driver (AsyncGenerator.resume)
-      // sees the OverloadYield with kind=1 or 2, resolves the promise, and if
-      // the inner iterator is not done, feeds the resolved {value, done}
-      // back into the generator. The wrapper's "waiting" flag causes the
-      // next call to return that result directly, completing the sync
-      // iteration step. The cycle repeats until the inner iterator is done.
+      // At runtime, the outer AsyncGenerator driver (resume() and onFulfilled()
+      // in 04-AsyncIterator.js) sees the OverloadYield with kind=1 or 2, awaits
+      // the promise, and if the inner iterator is not done, feeds the resolved
+      // {value, done} back into the generator. The wrapper's "waiting" flag
+      // causes the next call to return that result directly, completing the
+      // sync iteration step. The cycle repeats until the inner iterator is
+      // done.
       //
       // Special case: yield* await expr
       //   The await must resolve before delegation. visit() only recurses

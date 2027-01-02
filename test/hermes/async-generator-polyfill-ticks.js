@@ -12,11 +12,9 @@
 // the polyfill-based async generator and a native implementation.
 //
 // The polyfill converts async generators to regular generators wrapped
-// by an AsyncGenerator driver class. The driver uses
-// HermesPromise.resolve(value).then(callback) to process every yielded
-// value. This .then() schedules a microtask, adding one extra tick
-// compared to a native AsyncGeneratorYield which resolves the consumer's
-// promise and suspends without an intermediate promise chain.
+// by a driver, which awaits every yielded value. That schedules a microtask,
+// adding one extra tick compared to a native AsyncGeneratorYield which resolves
+// the consumer's promise and suspends without an intermediate promise chain.
 //
 // As a result, after the async generator completes (done:true), the
 // consumer's for-await-of loop exits one tick later than it should.
@@ -24,12 +22,10 @@
 // Native (v8):  ["pre", "tick 1", "tick 2", "got 1", "tick 3", "post", ...]
 // Polyfill:     ["pre", "tick 1", "tick 2", "got 1", "tick 3", "tick 4", "post", ...]
 //
-// The extra tick cannot be eliminated because the polyfill must always go
-// through .then() to handle OverloadYield signaling (for await and yield*
-// inside async generators). Even for plain yields and completion, the
-// driver calls HermesPromise.resolve(value).then(cb) where cb calls
-// conclude() which resolves the consumer's promise — adding one microtask
-// hop that a native implementation avoids.
+// The driver awaits all values in the same way, because it handles the
+// OverloadYields for await, for await and yield* too. Even for plain yields
+// and completion, it resolves the consumer's promise in the callback of that
+// await, adding one microtask hop that a native implementation avoids.
 
 var log = [];
 
