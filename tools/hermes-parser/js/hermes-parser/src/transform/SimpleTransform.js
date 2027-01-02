@@ -59,7 +59,7 @@ function setParentPointer(
 }
 
 /**
- * A simple class to recursively tranform AST trees.
+ * A simple class to recursively transform AST trees.
  */
 export class SimpleTransform {
   /**
@@ -151,11 +151,11 @@ export class SimpleTransform {
    * Return a new AST node with the given properties overrided if needed.
    *
    * This function takes care to only create new nodes when needed. Referential equality of nodes
-   * is important as its used to know if a node should be re-traversed.
+   * is important as it's used to know if a node should be re-traversed.
    *
    * @param node The base AST node.
    * @param overrideProps New properties to apply to the node.
-   * @return Either the orginal node if the properties matched the existing node or a new node with
+   * @return Either the original node if the properties matched the existing node or a new node with
    *         the new properties.
    */
   static nodeWith<T extends ESNode>(

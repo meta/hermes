@@ -38,7 +38,7 @@ export async function print(
     return '';
   }
 
-  // Cleanup the comments from the AST and generate the "orginal" code needed for prettier.
+  // Clean up the comments from the AST and generate the "original" code needed for prettier.
   const codeForPrinting = mutateESTreeASTCommentsForPrettier(
     program,
     originalCode,
