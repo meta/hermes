@@ -24,6 +24,7 @@
 
 #include "llvh/ADT/SmallVector.h"
 
+#include <algorithm>
 #include <array>
 #include <type_traits>
 
@@ -791,6 +792,64 @@ void typedArraySortDirect(
     default:
       llvm_unreachable("Unknown TypedArray kind");
   }
+}
+
+/// Sort the BigInt64Array or BigUint64Array \p self using \p compareFn.
+/// The elements are pointers when read, so copy them once into an
+/// ArrayStorageSmall, sort it with timSort, and write the result back.
+/// \p self is left unmodified if compareFn throws or detaches its buffer.
+ExecutionStatus sortBigIntTypedArray(
+    Runtime &runtime,
+    Handle<JSTypedArrayBase> self,
+    Handle<Callable> compareFn) {
+  assert(
+      isBigIntTypedArrayKind(self->getKind()) &&
+      "Use TypedArrayMerger for non-BigInt typed arrays");
+  struct : public Locals {
+    PinnedValue<ArrayStorageSmall> items;
+    PinnedValue<> value;
+  } lv;
+  LocalsRAII lraii(runtime, &lv);
+
+  const JSTypedArrayBase::size_type len = self->getLength();
+  auto itemsRes = ArrayStorageSmall::create(runtime, len, len);
+  if (LLVM_UNLIKELY(itemsRes == ExecutionStatus::EXCEPTION)) {
+    return ExecutionStatus::EXCEPTION;
+  }
+  lv.items.castAndSetHermesValue<ArrayStorageSmall>(*itemsRes);
+
+  // ES2025 23.1.3.30.1 SortIndexedProperties: snapshot elements before
+  // invoking compareFn.
+  for (JSTypedArrayBase::size_type i = 0; i < len; ++i) {
+    lv.value = JSTypedArrayBase::polyReadMayAlloc(self.get(), runtime, i);
+    auto shv = SmallHermesValue::encodeHermesValue(*lv.value, runtime);
+    lv.items->set(i, shv, runtime.getHeap());
+  }
+  if (LLVM_UNLIKELY(
+          timSort(runtime, lv.items, len, compareFn) ==
+          ExecutionStatus::EXCEPTION))
+    return ExecutionStatus::EXCEPTION;
+
+  if (self->attached(runtime)) {
+    NoAllocScope noAlloc{runtime};
+    auto *items = lv.items.get();
+    auto *ta = self.get();
+    for (JSTypedArrayBase::size_type i = 0; i < len; ++i) {
+      JSTypedArrayBase::polyWriteNoAlloc(
+          ta, runtime, i, items->at(i).unboxToHV(runtime));
+    }
+  }
+  return ExecutionStatus::RETURNED;
+}
+
+/// Copy \p len elements of type \p T from \p src to \p dst in reverse order.
+template <typename T>
+void reverseCopyElements(
+    const uint8_t *src,
+    uint8_t *dst,
+    JSTypedArrayBase::size_type len) {
+  auto *from = reinterpret_cast<const T *>(src);
+  std::reverse_copy(from, from + len, reinterpret_cast<T *>(dst));
 }
 
 } // namespace
@@ -2090,44 +2149,14 @@ CallResult<HermesValue> typedArrayPrototypeSort(void *, Runtime &runtime) {
   }
 
   if (compareFn) {
-    // BigInt64/BigUint64 elements are pointers, so copy them once into an
-    // ArrayStorageSmall and reuse timSort. Other kinds stay in raw byte
-    // buffers via TypedArrayMerger to avoid HV32 boxing and preserve capacity
-    // and raw NaN bit patterns.
-    if (self->getKind() == CellKind::BigUint64ArrayKind ||
-        self->getKind() == CellKind::BigInt64ArrayKind) {
-      struct : public Locals {
-        PinnedValue<ArrayStorageSmall> items;
-        PinnedValue<> value;
-      } lv;
-      LocalsRAII lraii(runtime, &lv);
-
-      auto itemsRes = ArrayStorageSmall::create(runtime, len, len);
-      if (LLVM_UNLIKELY(itemsRes == ExecutionStatus::EXCEPTION)) {
-        return ExecutionStatus::EXCEPTION;
-      }
-      lv.items.castAndSetHermesValue<ArrayStorageSmall>(*itemsRes);
-
-      // ES2025 23.1.3.30.1 SortIndexedProperties: snapshot elements before
-      // invoking compareFn.
-      for (JSTypedArrayBase::size_type i = 0; i < len; ++i) {
-        lv.value = JSTypedArrayBase::polyReadMayAlloc(self.get(), runtime, i);
-        auto shv = SmallHermesValue::encodeHermesValue(*lv.value, runtime);
-        lv.items->set(i, shv, runtime.getHeap());
-      }
+    // BigInt64/BigUint64 elements are pointers, so they are sorted separately.
+    // Other kinds stay in raw byte buffers via TypedArrayMerger to avoid HV32
+    // boxing and preserve capacity and raw NaN bit patterns.
+    if (isBigIntTypedArrayKind(self->getKind())) {
       if (LLVM_UNLIKELY(
-              timSort(runtime, lv.items, len, compareFn) ==
-              ExecutionStatus::EXCEPTION))
+              sortBigIntTypedArray(runtime, self, compareFn) ==
+              ExecutionStatus::EXCEPTION)) {
         return ExecutionStatus::EXCEPTION;
-
-      if (self->attached(runtime)) {
-        NoAllocScope noAlloc{runtime};
-        auto *items = lv.items.get();
-        auto *ta = self.get();
-        for (JSTypedArrayBase::size_type i = 0; i < len; ++i) {
-          JSTypedArrayBase::polyWriteNoAlloc(
-              ta, runtime, i, items->at(i).unboxToHV(runtime));
-        }
       }
     } else {
       struct : public Locals {
@@ -2418,6 +2447,211 @@ CallResult<HermesValue> typedArrayPrototypeToLocaleString(
     builder->appendStringPrim(lv.element);
   }
   return HermesValue::encodeStringValue(*builder->getStringPrimitive());
+}
+
+/// ES2025 23.2.3.32
+CallResult<HermesValue> typedArrayPrototypeToReversed(
+    void *,
+    Runtime &runtime) {
+  NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
+  struct : public Locals {
+    PinnedValue<JSTypedArrayBase> A;
+  } lv;
+  LocalsRAII lraii(runtime, &lv);
+
+  // 1. Let O be the this value.
+  // 2. Let taRecord be ? ValidateTypedArray(O, seq-cst).
+  if (LLVM_UNLIKELY(
+          JSTypedArrayBase::validateTypedArray(runtime, args.getThisHandle()) ==
+          ExecutionStatus::EXCEPTION)) {
+    return ExecutionStatus::EXCEPTION;
+  }
+  auto O = args.vmcastThis<JSTypedArrayBase>();
+
+  // 3. Let len be TypedArrayLength(taRecord).
+  const JSTypedArrayBase::size_type len = O->getLength();
+
+  // 4. Let A be ? TypedArrayCreateSameType(O, « 𝔽(len) »).
+  auto ARes = O->allocate(runtime, len);
+  if (LLVM_UNLIKELY(ARes == ExecutionStatus::EXCEPTION)) {
+    return ExecutionStatus::EXCEPTION;
+  }
+  lv.A = std::move(*ARes);
+
+  // 5. Let k be 0.
+  // 6. Repeat, while k < len, copying element len - k - 1 of O to element k of
+  // A. Both arrays have the same type and no user code can run here, so copy
+  // the raw elements.
+  NoAllocScope noAlloc{runtime};
+  const uint8_t *src = O->data(runtime);
+  uint8_t *dst = lv.A->data(runtime);
+  switch (O->getByteWidth()) {
+    case 1:
+      reverseCopyElements<uint8_t>(src, dst, len);
+      break;
+    case 2:
+      reverseCopyElements<uint16_t>(src, dst, len);
+      break;
+    case 4:
+      reverseCopyElements<uint32_t>(src, dst, len);
+      break;
+    case 8:
+      reverseCopyElements<uint64_t>(src, dst, len);
+      break;
+    default:
+      llvm_unreachable("No element that is that wide");
+  }
+
+  // 7. Return A.
+  return lv.A.getHermesValue();
+}
+
+/// ES2025 23.2.3.33
+CallResult<HermesValue> typedArrayPrototypeToSorted(void *, Runtime &runtime) {
+  NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
+  struct : public Locals {
+    PinnedValue<JSTypedArrayBase> A;
+  } lv;
+  LocalsRAII lraii(runtime, &lv);
+
+  // 1. If comparator is not undefined and IsCallable(comparator) is false,
+  // throw a TypeError exception.
+  auto compareFn = Handle<Callable>::dyn_vmcast(args.getArgHandle(0));
+  if (LLVM_UNLIKELY(!args.getArg(0).isUndefined() && !compareFn)) {
+    return runtime.raiseTypeError("TypedArray sort argument must be callable");
+  }
+
+  // 2. Let O be the this value.
+  // 3. Let taRecord be ? ValidateTypedArray(O, seq-cst).
+  if (LLVM_UNLIKELY(
+          JSTypedArrayBase::validateTypedArray(runtime, args.getThisHandle()) ==
+          ExecutionStatus::EXCEPTION)) {
+    return ExecutionStatus::EXCEPTION;
+  }
+  auto O = args.vmcastThis<JSTypedArrayBase>();
+
+  // 4. Let len be TypedArrayLength(taRecord).
+  const JSTypedArrayBase::size_type len = O->getLength();
+
+  // 5. Let A be ? TypedArrayCreateSameType(O, « 𝔽(len) »).
+  auto ARes = O->allocate(runtime, len);
+  if (LLVM_UNLIKELY(ARes == ExecutionStatus::EXCEPTION)) {
+    return ExecutionStatus::EXCEPTION;
+  }
+  lv.A = std::move(*ARes);
+  if (len == 0) {
+    return lv.A.getHermesValue();
+  }
+
+  // 6. NOTE: The following closure performs a numeric comparison rather than
+  // the string comparison used in Array.prototype.toSorted.
+  // 7. Let SortCompare be a new Abstract Closure calling
+  // CompareTypedArrayElements(x, y, comparator).
+  // 8. Let sortedList be ? SortIndexedProperties(O, len, SortCompare,
+  // read-through-holes).
+  // 9-10. Copy sortedList into A.
+  // Copy the elements first and sort A in place. User code has no reference to
+  // A, so compareFn can neither observe nor modify it.
+  // The types are the same, so this only copies bytes and cannot throw.
+  [[maybe_unused]] auto status =
+      JSTypedArrayBase::setToCopyOfTypedArray(runtime, lv.A, 0, O, 0, len);
+  assert(status == ExecutionStatus::RETURNED);
+  if (!compareFn) {
+    typedArraySortDirect(lv.A->data(runtime), lv.A->getKind(), len);
+  } else if (isBigIntTypedArrayKind(lv.A->getKind())) {
+    if (LLVM_UNLIKELY(
+            sortBigIntTypedArray(runtime, lv.A, compareFn) ==
+            ExecutionStatus::EXCEPTION)) {
+      return ExecutionStatus::EXCEPTION;
+    }
+  } else {
+    TypedArrayMerger merger(runtime, lv.A, len, compareFn);
+    if (LLVM_UNLIKELY(merger.sort() == ExecutionStatus::EXCEPTION)) {
+      return ExecutionStatus::EXCEPTION;
+    }
+  }
+
+  // 11. Return A.
+  return lv.A.getHermesValue();
+}
+
+/// ES2025 23.2.3.36
+CallResult<HermesValue> typedArrayPrototypeWith(void *, Runtime &runtime) {
+  NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
+  struct : public Locals {
+    PinnedValue<> numericValue;
+    PinnedValue<JSTypedArrayBase> A;
+  } lv;
+  LocalsRAII lraii(runtime, &lv);
+
+  // 1. Let O be the this value.
+  // 2. Let taRecord be ? ValidateTypedArray(O, seq-cst).
+  if (LLVM_UNLIKELY(
+          JSTypedArrayBase::validateTypedArray(runtime, args.getThisHandle()) ==
+          ExecutionStatus::EXCEPTION)) {
+    return ExecutionStatus::EXCEPTION;
+  }
+  auto O = args.vmcastThis<JSTypedArrayBase>();
+
+  // 3. Let len be TypedArrayLength(taRecord).
+  const JSTypedArrayBase::size_type len = O->getLength();
+
+  // 4. Let relativeIndex be ? ToIntegerOrInfinity(index).
+  auto relativeIndexRes = toIntegerOrInfinity(runtime, args.getArgHandle(0));
+  if (LLVM_UNLIKELY(relativeIndexRes == ExecutionStatus::EXCEPTION)) {
+    return ExecutionStatus::EXCEPTION;
+  }
+  // Use double here, because ToIntegerOrInfinity may return Infinity.
+  const double relativeIndex = relativeIndexRes->getNumber();
+
+  // 5. If relativeIndex ≥ 0, let actualIndex be relativeIndex.
+  // 6. Else, let actualIndex be len + relativeIndex.
+  const double actualIndex =
+      relativeIndex >= 0 ? relativeIndex : len + relativeIndex;
+
+  // 7. If O.[[ContentType]] is BigInt, let numericValue be ? ToBigInt(value).
+  // 8. Else, let numericValue be ? ToNumber(value).
+  auto valueRes = isBigIntTypedArrayKind(O->getKind())
+      ? toBigInt_RJS(runtime, args.getArgHandle(1))
+      : toNumber_RJS(runtime, args.getArgHandle(1));
+  if (LLVM_UNLIKELY(valueRes == ExecutionStatus::EXCEPTION)) {
+    return ExecutionStatus::EXCEPTION;
+  }
+  lv.numericValue = *valueRes;
+
+  // 9. If IsValidIntegerIndex(O, 𝔽(actualIndex)) is false, throw a RangeError
+  // exception. The conversions above can run user code, so the buffer may have
+  // been detached, in which case no index is valid.
+  if (LLVM_UNLIKELY(
+          !O->attached(runtime) || actualIndex < 0 || actualIndex >= len)) {
+    return runtime.raiseRangeError("invalid or out-of-range index");
+  }
+
+  // 10. Let A be ? TypedArrayCreateSameType(O, « 𝔽(len) »).
+  auto ARes = O->allocate(runtime, len);
+  if (LLVM_UNLIKELY(ARes == ExecutionStatus::EXCEPTION)) {
+    return ExecutionStatus::EXCEPTION;
+  }
+  lv.A = std::move(*ARes);
+
+  // 11. Let k be 0.
+  // 12. Repeat, while k < len, copying every element of O to A, except for the
+  // one at actualIndex, which is set to numericValue.
+  // The types are the same, so this only copies bytes and cannot throw.
+  [[maybe_unused]] auto status =
+      JSTypedArrayBase::setToCopyOfTypedArray(runtime, lv.A, 0, O, 0, len);
+  assert(status == ExecutionStatus::RETURNED);
+  if (LLVM_UNLIKELY(
+          JSObject::setOwnIndexed(
+              lv.A,
+              runtime,
+              static_cast<JSTypedArrayBase::size_type>(actualIndex),
+              lv.numericValue) == ExecutionStatus::EXCEPTION)) {
+    return ExecutionStatus::EXCEPTION;
+  }
+
+  // 13. Return A.
+  return lv.A.getHermesValue();
 }
 
 //===----------------------------------------------------------------------===//
@@ -2963,7 +3197,7 @@ HermesValue createTypedArrayBaseConstructor(Runtime &runtime) {
 
   auto proto = Handle<JSObject>::vmcast(&runtime.typedArrayBasePrototype);
 
-  BuiltinObjectScope protoScope{runtime, proto, 35};
+  BuiltinObjectScope protoScope{runtime, proto, 38};
 
   // Create NativeConstructor manually to avoid global object assignment.
   // Use NativeConstructor because %TypedArray% is supposed to be
@@ -3222,6 +3456,24 @@ HermesValue createTypedArrayBaseConstructor(Runtime &runtime) {
       nullptr,
       typedArrayPrototypeToLocaleString,
       0);
+  defineMethod(
+      protoScope,
+      Predefined::getSymbolID(Predefined::toReversed),
+      nullptr,
+      typedArrayPrototypeToReversed,
+      0);
+  defineMethod(
+      protoScope,
+      Predefined::getSymbolID(Predefined::toSorted),
+      nullptr,
+      typedArrayPrototypeToSorted,
+      1);
+  defineMethod(
+      protoScope,
+      Predefined::getSymbolID(Predefined::with),
+      nullptr,
+      typedArrayPrototypeWith,
+      2);
 
   // TypedArrayBase.xxx
   defineMethod(
