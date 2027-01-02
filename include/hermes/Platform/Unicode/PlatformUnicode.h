@@ -21,6 +21,8 @@
 /// Self-contained implementation using Hermes' own generated Unicode tables,
 /// with no dependency on a system library.
 #define HERMES_PLATFORM_UNICODE_HERMES 6
+/// HarmonyOS implementation backed by the system ICU (libicu.so).
+#define HERMES_PLATFORM_UNICODE_HARMONY 7
 
 #ifndef HERMES_PLATFORM_UNICODE
 #if defined(__ANDROID__)
@@ -29,6 +31,8 @@
 #define HERMES_PLATFORM_UNICODE HERMES_PLATFORM_UNICODE_CF
 #elif defined(__EMSCRIPTEN__)
 #define HERMES_PLATFORM_UNICODE HERMES_PLATFORM_UNICODE_EMSCRIPTEN
+#elif defined(__OHOS__)
+#define HERMES_PLATFORM_UNICODE HERMES_PLATFORM_UNICODE_HARMONY
 #else
 #define HERMES_PLATFORM_UNICODE HERMES_PLATFORM_UNICODE_HERMES
 #endif

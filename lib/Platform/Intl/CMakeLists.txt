@@ -20,10 +20,17 @@ if(HERMES_ENABLE_INTL)
     # Work around a bug in unity builds where it tries to build Obj-C as C++.
     set_target_properties(hermesPlatformIntl_obj PROPERTIES UNITY_BUILD false)
     target_compile_options(hermesPlatformIntl_obj PRIVATE -fobjc-arc)
+  elseif(HERMES_IS_HARMONY)
+    add_hermes_library(hermesPlatformIntl PlatformIntlHarmony.cpp
+        LINK_LIBS icu
+        LINK_OBJLIBS
+        hermesBCP47Parser
+        hermesPublic
+    )
   else()
     # The ICU-backed implementation was deleted along with the ICU dependency.
-    # Apple and Android have native Intl backends; nothing else does.
+    # Apple, Android and HarmonyOS have native Intl backends; nothing else does.
     message(FATAL_ERROR
-      "HERMES_ENABLE_INTL is only supported on Apple and Android platforms.")
+      "HERMES_ENABLE_INTL is only supported on Apple, Android and HarmonyOS platforms.")
   endif()
 endif()
