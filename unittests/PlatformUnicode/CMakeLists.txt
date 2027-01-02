@@ -17,6 +17,10 @@ add_hermes_unittest(PlatformUnicodeTests
   ${PlatformUnicodeSources}
   )
 
+target_include_directories(PlatformUnicodeTests PRIVATE
+  ${PROJECT_SOURCE_DIR}/lib/Platform/Unicode
+  )
+
 # CollationTestData.inc holds one string literal per conformance row, and MSVC
 # emits each literal into its own COMDAT section, which overflows the default
 # COFF section limit (fatal error C1128). /bigobj lifts that limit.
