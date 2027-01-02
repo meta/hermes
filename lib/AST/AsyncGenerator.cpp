@@ -142,11 +142,11 @@ class AsyncGenerator : public TransformationsBase {
       // async iterable in a sync iterator facade. The wrapper's next/throw/
       // return methods call the corresponding method on the inner async
       // iterator and wrap the resulting promise in OverloadYield(promise, 1)
-      // (kind=1 = delegate). The wrapper exposes Symbol.iterator, so IRGen's
-      // sync yield* protocol works.
+      // (kind=1 = delegate, or 2 for return). The wrapper exposes
+      // Symbol.iterator, so IRGen's sync yield* protocol works.
       //
       // At runtime, the outer AsyncGenerator driver (AsyncGenerator.resume)
-      // sees the OverloadYield with kind=1, resolves the promise, and if
+      // sees the OverloadYield with kind=1 or 2, resolves the promise, and if
       // the inner iterator is not done, feeds the resolved {value, done}
       // back into the generator. The wrapper's "waiting" flag causes the
       // next call to return that result directly, completing the sync

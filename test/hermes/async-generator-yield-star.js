@@ -27,10 +27,10 @@
 //   yield* expr  →  yield* _asyncGeneratorDelegate(expr)
 //
 // `_asyncGeneratorDelegate` (defined in 04-AsyncIterator.js) creates a sync
-// iterator wrapper around the async iterable. The wrapper's `next()`,
-// `throw()`, and `return()` methods produce `OverloadYield(promise, 1)` objects
-// (kind=1 = delegate). The existing `AsyncGenerator.resume()` driver already
-// handles kind=1: it resolves the promise, and if the inner iterator is not
+// iterator wrapper around the async iterable. The wrapper's `next()` and
+// `throw()` methods produce `OverloadYield(promise, 1)` objects, and `return()`
+// produces `OverloadYield(promise, 2)`. The `AsyncGenerator.resume()` driver
+// handles both: it resolves the promise, and if the inner iterator is not
 // done, feeds the resolved `{value, done}` result back into the generator via
 // `generatorFunction[nextKey](resolvedValue)`. This causes the wrapper's next
 // call to return the resolved result directly (the `waiting` flag short-circuit),
