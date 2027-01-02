@@ -224,6 +224,18 @@ inline OutIt convertUTF8WithSurrogatesToUTF16(
   return dest;
 }
 
+/// Convert the longest well-formed prefix of the UTF-8 string \p input to
+/// UTF-16, stopping before the first sequence that is ill-formed or incomplete.
+/// Surrogates encoded in UTF-8 are ill-formed.
+/// \param output the destination, with room for at least input.size()
+///   characters.
+/// \return a std::pair with the first element being the number of bytes of
+///   \p input converted, which is input.size() if all of it is well-formed, and
+///   the second element being the number of characters written.
+std::pair<size_t, size_t> convertWellFormedUTF8PrefixToUTF16(
+    llvh::ArrayRef<uint8_t> input,
+    char16_t *output);
+
 /// Convert a UTF-16 encoded string \p input to UTF-8 stored in \p dest,
 /// encoding each surrogate halves individually into UTF-8.
 /// This is the inverse function of convertUTF8WithSurrogatesToUTF16.

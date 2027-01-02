@@ -7,6 +7,8 @@
 
 #include "hermes/Support/UTF8.h"
 
+#include <cstring>
+
 namespace hermes {
 
 void encodeUTF8(char *&dst, uint32_t cp) {
@@ -174,6 +176,74 @@ std::pair<uint32_t, uint32_t> convertUTF16ToUTF8BufferWithReplacements(
   }
 
   return {numRead, numWritten};
+}
+
+std::pair<size_t, size_t> convertWellFormedUTF8PrefixToUTF16(
+    llvh::ArrayRef<uint8_t> input,
+    char16_t *output) {
+  const uint8_t *cur = input.begin();
+  const uint8_t *const end = input.end();
+  char16_t *out = output;
+
+  while (cur != end) {
+    uint32_t ch = *cur;
+    if (ch < 0x80) {
+      // Widen ASCII a block at a time.
+      constexpr size_t kBlock = sizeof(uint64_t);
+      while (static_cast<size_t>(end - cur) >= kBlock) {
+        uint64_t block;
+        std::memcpy(&block, cur, kBlock);
+        if (block & 0x8080808080808080ull)
+          break;
+        for (size_t i = 0; i != kBlock; ++i)
+          out[i] = cur[i];
+        cur += kBlock;
+        out += kBlock;
+      }
+      // Fewer than kBlock ASCII characters are left in this run.
+      while (cur != end && *cur < 0x80)
+        *out++ = *cur++;
+      continue;
+    }
+
+    const size_t avail = end - cur;
+    if (ch < 0xE0) {
+      // 0x80-0xBF are continuation bytes, and 0xC0 and 0xC1 can only start an
+      // overlong sequence.
+      if (LLVM_UNLIKELY(
+              ch < 0xC2 || avail < 2 || !isUTF8ContinuationByte(cur[1])))
+        break;
+      *out++ = ((ch & 0x1F) << 6) | (cur[1] & 0x3F);
+      cur += 2;
+    } else if (ch < 0xF0) {
+      if (LLVM_UNLIKELY(
+              avail < 3 || !isUTF8ContinuationByte(cur[1]) ||
+              !isUTF8ContinuationByte(cur[2])))
+        break;
+      ch = ((ch & 0x0F) << 12) | ((cur[1] & 0x3F) << 6) | (cur[2] & 0x3F);
+      // Overlong, or a surrogate.
+      if (LLVM_UNLIKELY(
+              ch < 0x800 ||
+              (ch >= UNICODE_SURROGATE_FIRST && ch <= UNICODE_SURROGATE_LAST)))
+        break;
+      *out++ = ch;
+      cur += 3;
+    } else {
+      if (LLVM_UNLIKELY(
+              ch > 0xF4 || avail < 4 || !isUTF8ContinuationByte(cur[1]) ||
+              !isUTF8ContinuationByte(cur[2]) ||
+              !isUTF8ContinuationByte(cur[3])))
+        break;
+      ch = ((ch & 0x07) << 18) | ((cur[1] & 0x3F) << 12) |
+          ((cur[2] & 0x3F) << 6) | (cur[3] & 0x3F);
+      // Overlong, or too large.
+      if (LLVM_UNLIKELY(ch < 0x10000 || ch > UNICODE_MAX_VALUE))
+        break;
+      encodeUTF16(out, ch);
+      cur += 4;
+    }
+  }
+  return {cur - input.begin(), out - output};
 }
 
 void convertUTF16ToUTF8WithSingleSurrogates(

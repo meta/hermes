@@ -121,10 +121,19 @@ static ExecutionStatus convertUtf8ToUtf16(
     bool IgnoreInputErrors,
     std::u16string &out) {
   out.resize(utf8.size());
-  const llvh::UTF8 *sourceStart = (const llvh::UTF8 *)utf8.data();
-  const llvh::UTF8 *sourceEnd = sourceStart + utf8.size();
-  llvh::UTF16 *targetStart = (llvh::UTF16 *)&out[0];
-  llvh::UTF16 *targetEnd = targetStart + out.size();
+  auto [numRead, numWritten] = convertWellFormedUTF8PrefixToUTF16(
+      llvh::makeArrayRef(utf8.data(), utf8.size()), &out[0]);
+  if (LLVM_LIKELY(numRead == utf8.size())) {
+    out.resize(numWritten);
+    return ExecutionStatus::RETURNED;
+  }
+
+  // Leave the rest to the general conversion, which finds what is wrong with
+  // it.
+  const llvh::UTF8 *sourceStart = (const llvh::UTF8 *)utf8.data() + numRead;
+  const llvh::UTF8 *sourceEnd = (const llvh::UTF8 *)utf8.data() + utf8.size();
+  llvh::UTF16 *targetStart = (llvh::UTF16 *)&out[0] + numWritten;
+  llvh::UTF16 *targetEnd = (llvh::UTF16 *)&out[0] + out.size();
   llvh::ConversionResult cRes = llvh::ConvertUTF8toUTF16(
       &sourceStart,
       sourceEnd,

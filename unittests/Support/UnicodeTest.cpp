@@ -9,6 +9,7 @@
 #include "hermes/Support/UTF8.h"
 
 #include "gtest/gtest.h"
+#include "llvh/Support/ConvertUTF.h"
 
 #include <vector>
 
@@ -111,6 +112,82 @@ TEST(StringTest, UTF16ToUTF8StringWithReplacements) {
   strAndFullyWritten = convertWithMaxChars({'a', 'b', 'c'}, 3);
   EXPECT_EQ(bytes({'a', 'b', 'c'}), strAndFullyWritten.first);
   EXPECT_EQ(true, strAndFullyWritten.second);
+}
+
+/// Check convertWellFormedUTF8PrefixToUTF16() on \p input: it must convert as
+/// much as llvh::ConvertUTF8toUTF16(), and to the same characters.
+void checkWellFormedPrefix(const std::vector<uint8_t> &input) {
+  std::vector<char16_t> actual(input.size() + 1, u'!');
+  auto [numRead, numWritten] =
+      convertWellFormedUTF8PrefixToUTF16(input, actual.data());
+  // Nothing is written past the room that the caller must provide.
+  ASSERT_LE(numWritten, input.size());
+  ASSERT_EQ(u'!', actual[input.size()]);
+
+  std::vector<llvh::UTF16> expected(input.size() + 1);
+  const llvh::UTF8 *source = input.data();
+  llvh::UTF16 *target = expected.data();
+  auto res = llvh::ConvertUTF8toUTF16(
+      &source,
+      input.data() + input.size(),
+      &target,
+      target + input.size(),
+      llvh::lenientConversion);
+  ASSERT_EQ(source - input.data(), (ptrdiff_t)numRead);
+  ASSERT_EQ(target - expected.data(), (ptrdiff_t)numWritten);
+  ASSERT_EQ(res == llvh::conversionOK, numRead == input.size());
+  ASSERT_TRUE(std::equal(expected.data(), target, actual.data()));
+}
+
+TEST(StringTest, ConvertWellFormedUTF8PrefixToUTF16) {
+  checkWellFormedPrefix({});
+
+  // Every code point, including the surrogates, which are ill-formed.
+  for (uint32_t cp = 0; cp <= UNICODE_MAX_VALUE; ++cp) {
+    char buf[UTF8CodepointMaxBytes];
+    char *end = buf;
+    encodeUTF8(end, cp);
+    checkWellFormedPrefix(std::vector<uint8_t>(buf, end));
+    if (HasFatalFailure())
+      FAIL() << "code point " << cp;
+  }
+
+  // Every sequence of four of the bytes at the limits of the ranges that
+  // matter. Most are ill-formed or incomplete.
+  const uint8_t bytes[] = {0x00, 0x7F, 0x80, 0x8F, 0x90, 0x9F, 0xA0,
+                           0xBF, 0xC0, 0xC1, 0xC2, 0xDF, 0xE0, 0xE1,
+                           0xEC, 0xED, 0xEE, 0xEF, 0xF0, 0xF1, 0xF3,
+                           0xF4, 0xF5, 0xF7, 0xF8, 0xFC, 0xFF};
+  for (uint8_t a : bytes)
+    for (uint8_t b : bytes)
+      for (uint8_t c : bytes)
+        for (uint8_t d : bytes) {
+          checkWellFormedPrefix({a, b, c, d});
+          if (HasFatalFailure())
+            FAIL() << "bytes " << +a << " " << +b << " " << +c << " " << +d;
+        }
+
+  // Sequences at every offset from the blocks of ASCII, followed by runs of
+  // every length, complete and cut short.
+  for (const char *seq :
+       {"\xC3\xA9",
+        "\xE2\x80\x99",
+        "\xF0\x9F\x91\x8D",
+        "\xED\xA0\xBD",
+        "\xFF"}) {
+    for (size_t before = 0; before != 20; ++before) {
+      for (size_t after = 0; after != 20; ++after) {
+        std::string str =
+            std::string(before, 'a') + seq + std::string(after, 'b') + seq;
+        while (!str.empty()) {
+          checkWellFormedPrefix(std::vector<uint8_t>(str.begin(), str.end()));
+          if (HasFatalFailure())
+            FAIL() << "before " << before << " after " << after;
+          str.pop_back();
+        }
+      }
+    }
+  }
 }
 
 TEST(StringTest, IsAllASCIITest) {
