@@ -22,8 +22,8 @@ HermesInternal.enablePromiseRejectionTracker({
 });
 
 // Attaching an await's reaction runs the tracker's "handled" hook. If that
-// throws, nothing will ever resume the generator, so it must be closed for
-// its `finally` blocks to run, and the result Promise must be rejected.
+// throws, the error must be thrown at the `await`, so that `finally` blocks run
+// and the result Promise is rejected.
 var tracked = Promise.reject(new Error('tracked'));
 var realClearTimeout = clearTimeout;
 
