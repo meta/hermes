@@ -67,6 +67,8 @@ dump(AsyncIteratorPrototype);
 // CHECK-LABEL: AsyncIteratorPrototype
 // CHECK-NEXT: Symbol(Symbol.asyncIterator) true false true function [Symbol.asyncIterator] 0
 // CHECK-NEXT:    TypeError false
+// CHECK-NEXT: Symbol(Symbol.asyncDispose) true false true function [Symbol.asyncDispose] 0
+// CHECK-NEXT:    TypeError false
 
 print(Object.getPrototypeOf(AsyncIteratorPrototype) === Object.prototype);
 // CHECK-NEXT: true

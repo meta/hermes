@@ -1715,7 +1715,9 @@ getMethod(Runtime &runtime, Handle<> O, Handle<> key) {
     return ExecutionStatus::EXCEPTION;
   }
   lv.obj.castAndSetHermesValue<JSObject>(*objRes);
-  return checkMethod(runtime, JSObject::getComputed_RJS(lv.obj, runtime, key));
+  // If the property is a getter, its `this` is O itself, not the wrapper.
+  return checkMethod(
+      runtime, JSObject::getComputedWithReceiver_RJS(lv.obj, runtime, key, O));
 }
 
 /// Common part of getIterator and getCheckedIterator. Store the iterator in

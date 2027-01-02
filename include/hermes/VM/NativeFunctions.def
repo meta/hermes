@@ -201,6 +201,7 @@ NATIVE_FUNCTION(shouldPauseOnThrow)
 
 NATIVE_FUNCTION(isFinite)
 NATIVE_FUNCTION(isNaN)
+NATIVE_FUNCTION(iteratorPrototypeDispose)
 NATIVE_FUNCTION(iteratorPrototypeIterator)
 NATIVE_FUNCTION(errorCaptureStackTrace)
 NATIVE_FUNCTION(errorStackGetter)

@@ -521,7 +521,8 @@ void populateRegExpStringIteratorPrototype(Runtime &runtime);
 /// Create the %GeneratorPrototype%.
 void populateGeneratorPrototype(Runtime &runtime);
 
-/// Populate %AsyncIteratorPrototype%.
+/// Populate %AsyncIteratorPrototype%, except for `[Symbol.asyncDispose]`. The
+/// internal JS in 04-AsyncIterator.js defines that.
 void populateAsyncIteratorPrototype(Runtime &runtime);
 
 /// Populate %AsyncGeneratorPrototype%, except for the methods `next`, `return`

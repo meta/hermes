@@ -1234,7 +1234,7 @@ T('ctor props', function () {
 // CHECK-NEXT: ctor reflect bound: => true
 // CHECK-NEXT: ctor reflect Object: => true
 // CHECK-NEXT: ctor reflect self: => threw TypeError
-// CHECK-NEXT: ctor props: => {{\[\[}}false,false,false],[true,false,true],true,["length","name","prototype","from","concat"],["constructor","drop","every","filter","find","flatMap","forEach","map","reduce","some","take","toArray","Symbol(Symbol.iterator)","Symbol(Symbol.toStringTag)"]]
+// CHECK-NEXT: ctor props: => {{\[\[}}false,false,false],[true,false,true],true,["length","name","prototype","from","concat"],["constructor","drop","every","filter","find","flatMap","forEach","map","reduce","some","take","toArray","Symbol(Symbol.iterator)","Symbol(Symbol.dispose)","Symbol(Symbol.toStringTag)"]]
 // CHECK-NEXT: acc get constructor: => [true,false,true]
 // CHECK-NEXT: acc set proto constructor: => threw TypeError
 // CHECK-NEXT: acc set prim constructor: => threw TypeError

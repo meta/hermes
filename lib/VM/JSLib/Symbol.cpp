@@ -40,7 +40,7 @@ void createSymbolConstructor(Runtime &runtime) {
       symbolPrototype,
       0,
       lv.cons);
-  BuiltinObjectScope consScope{runtime, lv.cons, 14};
+  BuiltinObjectScope consScope{runtime, lv.cons, 16};
 
   defineMethod(
       consScope,
@@ -81,6 +81,18 @@ void createSymbolConstructor(Runtime &runtime) {
   defineProperty(
       consScope,
       Predefined::getSymbolID(Predefined::asyncIterator),
+      lv.symbolHandle,
+      dpf);
+  lv.symbolHandle = Predefined::getSymbolID(Predefined::SymbolDispose);
+  defineProperty(
+      consScope,
+      Predefined::getSymbolID(Predefined::dispose),
+      lv.symbolHandle,
+      dpf);
+  lv.symbolHandle = Predefined::getSymbolID(Predefined::SymbolAsyncDispose);
+  defineProperty(
+      consScope,
+      Predefined::getSymbolID(Predefined::asyncDispose),
       lv.symbolHandle,
       dpf);
   lv.symbolHandle =

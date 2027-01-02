@@ -16,6 +16,8 @@
 SYM(SymbolHasInstance, "Symbol.hasInstance")
 SYM(SymbolIterator, "Symbol.iterator")
 SYM(SymbolAsyncIterator, "Symbol.asyncIterator")
+SYM(SymbolDispose, "Symbol.dispose")
+SYM(SymbolAsyncDispose, "Symbol.asyncDispose")
 SYM(SymbolIsConcatSpreadable, "Symbol.isConcatSpreadable")
 SYM(SymbolToPrimitive, "Symbol.toPrimitive")
 SYM(SymbolToStringTag, "Symbol.toStringTag")

@@ -489,6 +489,7 @@ main();
 // CHECK-NEXT:   take -cw data function name="take" length=1
 // CHECK-NEXT:   toArray -cw data function name="toArray" length=0
 // CHECK-NEXT:   Symbol(Symbol.iterator) -cw data function name="[Symbol.iterator]" length=0
+// CHECK-NEXT:   Symbol(Symbol.dispose) -cw data function name="[Symbol.dispose]" length=0
 // CHECK-NEXT:   Symbol(Symbol.toStringTag) -c accessor get:name="get [Symbol.toStringTag]" length=0 set:name="set [Symbol.toStringTag]" length=1
 // CHECK-NEXT: helper prototype
 // CHECK-NEXT:   next -cw data function name="next" length=0

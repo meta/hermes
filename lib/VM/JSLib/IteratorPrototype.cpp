@@ -36,6 +36,16 @@ void populateIteratorPrototype(Runtime &runtime) {
       proto,
       Predefined::getSymbolID(Predefined::SymbolIterator),
       lv.iteratorFunc);
+
+  defineMethod(
+      runtime,
+      proto,
+      Predefined::getSymbolID(Predefined::SymbolDispose),
+      Predefined::getSymbolID(Predefined::squareSymbolDispose),
+      nullptr,
+      iteratorPrototypeDispose,
+      0,
+      DefinePropertyFlags::getNewNonEnumerableFlags());
 }
 
 void populateAsyncIteratorPrototype(Runtime &runtime) {
@@ -62,6 +72,36 @@ void populateAsyncIteratorPrototype(Runtime &runtime) {
 CallResult<HermesValue> iteratorPrototypeIterator(void *, Runtime &runtime) {
   NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
   return args.getThisArg();
+}
+
+/// ES2027 Iterator.prototype [ %Symbol.dispose% ] ( )
+CallResult<HermesValue> iteratorPrototypeDispose(void *, Runtime &runtime) {
+  NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
+  struct : public Locals {
+    PinnedValue<StringPrimitive> key;
+    PinnedValue<Callable> returnFn;
+  } lv;
+  LocalsRAII lraii(runtime, &lv);
+
+  // 2. Let return be ? GetMethod(O, "return").
+  // The key must be a string, because a Proxy passes it to its `get` trap.
+  lv.key = runtime.getPredefinedString(Predefined::returnStr);
+  auto returnRes = getMethod(runtime, args.getThisHandle(), lv.key);
+  if (LLVM_UNLIKELY(returnRes == ExecutionStatus::EXCEPTION))
+    return ExecutionStatus::EXCEPTION;
+
+  // 3. If return is not undefined, then perform ? Call(return, O).
+  if (!(*returnRes)->isUndefined()) {
+    lv.returnFn.castAndSetHermesValue<Callable>(returnRes->getHermesValue());
+    if (LLVM_UNLIKELY(
+            Callable::executeCall0(
+                lv.returnFn, runtime, args.getThisHandle()) ==
+            ExecutionStatus::EXCEPTION))
+      return ExecutionStatus::EXCEPTION;
+  }
+
+  // 4. Return undefined.
+  return HermesValue::encodeUndefinedValue();
 }
 
 } // namespace vm
