@@ -121,6 +121,28 @@ AsyncFunction *IRBuilder::createAsyncFunction(
       insertBefore);
 }
 
+AsyncGeneratorFunction *IRBuilder::createAsyncGeneratorFunction(
+    Identifier OriginalName,
+    Function::DefinitionKind definitionKind,
+    bool strictMode,
+    CustomDirectives customDirectives,
+    SMRange sourceRange,
+    Function *insertBefore) {
+  if (!OriginalName.isValid()) {
+    // Function must have a name, even it's empty.
+    // Eventually we will give it a properly inferred name.
+    OriginalName = createIdentifier("");
+  }
+  return new AsyncGeneratorFunction(
+      M,
+      OriginalName,
+      definitionKind,
+      strictMode,
+      customDirectives,
+      sourceRange,
+      insertBefore);
+}
+
 GlobalObjectProperty *IRBuilder::createGlobalObjectProperty(
     Identifier name,
     bool declared) {

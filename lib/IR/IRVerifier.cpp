@@ -1293,8 +1293,10 @@ bool Verifier::visitBaseCreateCallableInst(const BaseCreateCallableInst &Inst) {
       Inst,
       llvh::isa<NormalFunction>(Inst.getFunctionCode()) ||
           llvh::isa<GeneratorFunction>(Inst.getFunctionCode()) ||
-          llvh::isa<AsyncFunction>(Inst.getFunctionCode()),
-      "BaseCreateCallableInst only accepts NormalFunction/GeneratorFunction");
+          llvh::isa<AsyncFunction>(Inst.getFunctionCode()) ||
+          llvh::isa<AsyncGeneratorFunction>(Inst.getFunctionCode()),
+      "BaseCreateCallableInst only accepts NormalFunction/GeneratorFunction/"
+      "AsyncFunction/AsyncGeneratorFunction");
   const Function *code = Inst.getFunctionCode();
   // Code of another form has no closure type; verifyFunctionSignature
   // reports it.

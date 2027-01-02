@@ -197,6 +197,8 @@ CallResult<HermesValue> functionPrototypeToString(void *, Runtime &runtime) {
   SmallU16String<64> strBuf{};
   if (Callable::isAsyncFunction(*func)) {
     strBuf.append("async function ");
+  } else if (Callable::isAsyncGeneratorFunction(*func)) {
+    strBuf.append("async function *");
   } else if (Callable::isGeneratorFunction(*func)) {
     strBuf.append("function *");
   } else {

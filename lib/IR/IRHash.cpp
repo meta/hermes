@@ -213,8 +213,8 @@ llvh::hash_code hash_value(const Value &val, const FuncSharedData &sharedData) {
       break;
     default:
       /// We handle all the Function subtypes (NormalFunction,
-      /// GeneratorFunction, AsyncFunction) the same way: as the
-      /// index of the Function in the Module.
+      /// GeneratorFunction, AsyncFunction, AsyncGeneratorFunction) the same
+      /// way: as the index of the Function in the Module.
       const auto *F = llvh::cast<Function>(&val);
       hc = sharedData.modData.getFuncIndexMap().at(F);
   }

@@ -366,6 +366,10 @@ class FunctionInfo {
   CustomDirectives customDirectives{};
   /// True if this function is an arrow function.
   bool const arrow;
+  /// True if this is an async generator function, whether it was already
+  /// transformed to an ordinary function (see AsyncGenerator.cpp) or is still
+  /// lazy.
+  bool isAsyncGenerator = false;
   /// The possible kinds of constructors.
   enum class ConstructorKind { None, Base, Derived };
   /// The kind of constructor this function is.

@@ -8,6 +8,7 @@
 #ifndef HERMES_VM_CALLABLE_H
 #define HERMES_VM_CALLABLE_H
 
+#include "hermes/BCGen/FunctionInfo.h"
 #include "hermes/VM/ArrayStorage.h"
 #include "hermes/VM/Domain.h"
 #include "hermes/VM/Handle.h"
@@ -214,6 +215,13 @@ class Callable : public JSObject {
 
   /// \return true if \p fn is an async function.
   static bool isAsyncFunction(Callable *fn);
+
+  /// \return true if \p fn is an async generator function.
+  static bool isAsyncGeneratorFunction(Callable *fn);
+
+  /// \return the kind of the JS function \p fn, or FuncKind::Normal if \p fn
+  /// was not compiled from JS.
+  static FuncKind getFuncKind(Callable *fn);
 
   /// Execute this function with no arguments. This is just a convenience
   /// helper method; it actually invokes the interpreter recursively.

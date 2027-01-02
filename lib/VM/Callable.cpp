@@ -118,14 +118,16 @@ std::string Callable::_snapshotNameImpl(GCCell *cell, GC &gc) {
 
 /// \return the inferred parent of a Callable based on its \p kind.
 static Handle<JSObject> inferredParent(Runtime &runtime, FuncKind kind) {
-  if (kind == FuncKind::Generator) {
-    return runtime.generatorFunctionPrototype;
-  } else if (kind == FuncKind::Async) {
-    return runtime.asyncFunctionPrototype;
-  } else {
-    assert(kind == FuncKind::Normal && "Unsupported function kind");
-    return runtime.functionPrototype;
+  switch (kind) {
+    case FuncKind::Normal:
+    case FuncKind::AsyncGenerator:
+      return runtime.functionPrototype;
+    case FuncKind::Generator:
+      return runtime.generatorFunctionPrototype;
+    case FuncKind::Async:
+      return runtime.asyncFunctionPrototype;
   }
+  llvm_unreachable("Unsupported function kind");
 }
 
 void Callable::defineLazyProperties(Handle<JSObject> obj, Runtime &runtime) {
@@ -147,8 +149,10 @@ void Callable::defineLazyProperties(Handle<JSObject> obj, Runtime &runtime) {
                                : runtime.classJSFunction);
     jsFun->updateClassNoAllocPropStorageUnsafe(runtime, *newClass);
 
+    const FuncKind kind = Callable::getFuncKind(*jsFun);
+
     // Create empty object for prototype.
-    auto prototypeParent = Callable::isGeneratorFunction(*jsFun)
+    auto prototypeParent = kind == FuncKind::Generator
         ? Handle<JSObject>::vmcast(&runtime.generatorPrototype)
         : Handle<JSObject>::vmcast(&runtime.objectPrototype);
 
@@ -156,9 +160,9 @@ void Callable::defineLazyProperties(Handle<JSObject> obj, Runtime &runtime) {
     // 'prototype' property, hence we need to set an null handle here.
     // Functions that cannot be used with `new` should also not define a
     // 'prototype' property, such as arrow functions per 15.3.4, except for
-    // generator functions.
+    // generator and async generator functions.
     if (!(codeBlock->getHeaderFlags().isCallProhibited(/* construct */ true) &&
-          !Callable::isGeneratorFunction(*jsFun))) {
+          kind != FuncKind::Generator && kind != FuncKind::AsyncGenerator)) {
       lv.prototypeObject = JSObject::create(runtime, prototypeParent);
     }
 
@@ -180,7 +184,9 @@ void Callable::defineLazyProperties(Handle<JSObject> obj, Runtime &runtime) {
                                          : runtime.classNativeJSFunction);
     nativeFun->updateClassNoAllocPropStorageUnsafe(runtime, *newClass);
 
-    auto prototypeParent = Callable::isGeneratorFunction(*nativeFun)
+    const FuncKind kind = Callable::getFuncKind(*nativeFun);
+
+    auto prototypeParent = kind == FuncKind::Generator
         ? Handle<JSObject>::vmcast(&runtime.generatorPrototype)
         : Handle<JSObject>::vmcast(&runtime.objectPrototype);
 
@@ -188,10 +194,10 @@ void Callable::defineLazyProperties(Handle<JSObject> obj, Runtime &runtime) {
     // 'prototype' property, hence we need to set an null handle here.
     // Functions that cannot be used with `new` should also not define a
     // 'prototype' property, such as arrow functions per 15.3.4, except for
-    // generator functions.
+    // generator and async generator functions.
     if (!(nativeFun->getFunctionInfo()->prohibit_invoke ==
               ProhibitInvoke::Construct &&
-          !Callable::isGeneratorFunction(*nativeFun))) {
+          kind != FuncKind::Generator && kind != FuncKind::AsyncGenerator)) {
       lv.prototypeObject = JSObject::create(runtime, prototypeParent);
     }
 
@@ -318,23 +324,25 @@ ExecutionStatus Callable::defineNameLengthAndPrototype(
 #undef DEFINE_PROP
 }
 
-bool Callable::isGeneratorFunction(Callable *fn) {
+FuncKind Callable::getFuncKind(Callable *fn) {
   if (auto *jsFun = dyn_vmcast<JSFunction>(fn)) {
-    return jsFun->getCodeBlock()->getHeaderFlags().getKind() ==
-        FuncKind::Generator;
+    return (FuncKind)jsFun->getCodeBlock()->getHeaderFlags().getKind();
   } else if (auto *nativeFun = dyn_vmcast<NativeJSFunction>(fn)) {
-    return nativeFun->getFunctionInfo()->kind == FuncKind::Generator;
+    return (FuncKind)nativeFun->getFunctionInfo()->kind;
   }
-  return false;
+  return FuncKind::Normal;
+}
+
+bool Callable::isGeneratorFunction(Callable *fn) {
+  return getFuncKind(fn) == FuncKind::Generator;
 }
 
 bool Callable::isAsyncFunction(Callable *fn) {
-  if (auto *jsFun = dyn_vmcast<JSFunction>(fn)) {
-    return jsFun->getCodeBlock()->getHeaderFlags().getKind() == FuncKind::Async;
-  } else if (auto *nativeFun = dyn_vmcast<NativeJSFunction>(fn)) {
-    return nativeFun->getFunctionInfo()->kind == FuncKind::Async;
-  }
-  return false;
+  return getFuncKind(fn) == FuncKind::Async;
+}
+
+bool Callable::isAsyncGeneratorFunction(Callable *fn) {
+  return getFuncKind(fn) == FuncKind::AsyncGenerator;
 }
 
 /// Execute this function with no arguments. This is just a convenience

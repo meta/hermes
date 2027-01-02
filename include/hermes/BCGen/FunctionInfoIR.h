@@ -40,6 +40,8 @@ constexpr FuncKind computeFuncKind(ValueKind valKind) {
       return FuncKind::Generator;
     case ValueKind::AsyncFunctionKind:
       return FuncKind::Async;
+    case ValueKind::AsyncGeneratorFunctionKind:
+      return FuncKind::AsyncGenerator;
     default:
       return FuncKind::Normal;
   }

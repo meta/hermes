@@ -60,13 +60,14 @@ class AsyncGenerator : public TransformationsBase {
 
     if (funcDecl->_async && funcDecl->_generator) {
       visitFunction(funcDecl, true);
+      ESTree::NodeList params = makeWrapperParams(funcDecl);
       auto *refFunc = transformAsyncGeneratorFunction(
           funcDecl, funcDecl->_params, funcDecl->_body);
 
       auto *wrapper = createTransformedNode<ESTree::FunctionDeclarationNode>(
           funcDecl,
           funcDecl->_id,
-          std::move(funcDecl->_params),
+          std::move(params),
           refFunc,
           nullptr,
           nullptr,
@@ -88,13 +89,14 @@ class AsyncGenerator : public TransformationsBase {
 
     if (funcExpr->_async && funcExpr->_generator) {
       visitFunction(funcExpr, true);
+      ESTree::NodeList params = makeWrapperParams(funcExpr);
       auto *refFunc = transformAsyncGeneratorFunction(
           funcExpr, funcExpr->_params, funcExpr->_body);
 
       auto *wrapper = createTransformedNode<ESTree::FunctionExpressionNode>(
           funcExpr,
           funcExpr->_id,
-          std::move(funcExpr->_params),
+          std::move(params),
           refFunc,
           nullptr,
           nullptr,
@@ -215,6 +217,36 @@ class AsyncGenerator : public TransformationsBase {
         srcNode, awaitCall, false);
   }
 
+  /// Make the parameters of the function that replaces the async generator
+  /// \p func. The real parameters move to the inner generator, since they must
+  /// be initialized there. The wrapper gets one unused identifier for each
+  /// parameter counted by the `length` property of the function (ES15.1.5
+  /// ExpectedArgumentCount), so that it has the same `length`.
+  /// \pre the parameters of \p func have not been moved yet.
+  ESTree::NodeList makeWrapperParams(ESTree::FunctionLikeNode *func) {
+    ESTree::NodeList params;
+    unsigned index = 0;
+    for (ESTree::Node &param : ESTree::getParams(func)) {
+      // A default value or a rest parameter ends the count.
+      if (llvh::isa<ESTree::AssignmentPatternNode>(param) ||
+          llvh::isa<ESTree::RestElementNode>(param))
+        break;
+      // A `this` type annotation is not a parameter.
+      if (auto *id = llvh::dyn_cast<ESTree::IdentifierNode>(&param);
+          id && id->_name->str() == "this")
+        continue;
+      // The name can't be written in JS, so it can't shadow a name used in the
+      // inner generator.
+      llvh::SmallString<16> name;
+      (llvh::Twine("?param") + llvh::Twine(index++)).toVector(name);
+      params.push_back(*makeIdentifierNode(&param, name));
+    }
+    return params;
+  }
+
+  /// Make the body of the function that replaces the async generator
+  /// \p funcNode. It wraps an inner generator with the original \p params and
+  /// \p body, and calls it with the arguments of the outer function.
   ESTree::Node *transformAsyncGeneratorFunction(
       ESTree::Node *funcNode,
       ESTree::NodeList &params,

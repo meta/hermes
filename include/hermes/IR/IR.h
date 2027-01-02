@@ -2182,6 +2182,39 @@ class AsyncFunction final : public Function {
   }
 };
 
+/// An async generator function. The AST transform in AsyncGenerator.cpp turns
+/// it into an ordinary function that wraps a generator. So unlike
+/// GeneratorFunction and AsyncFunction it doesn't contain CreateGeneratorInst
+/// and needs no lowering: it has a scope and a body like a NormalFunction. The
+/// type system also treats it as an ordinary function. The separate kind is how
+/// the backends and the runtime know that it is an async generator.
+class AsyncGeneratorFunction final : public Function {
+ public:
+  /// The parameters are the same as for NormalFunction.
+  explicit AsyncGeneratorFunction(
+      Module *parent,
+      Identifier originalName,
+      DefinitionKind definitionKind,
+      bool strictMode,
+      CustomDirectives customDirectives,
+      SMRange sourceRange,
+      Function *insertBefore)
+      : Function(
+            ValueKind::AsyncGeneratorFunctionKind,
+            parent,
+            originalName,
+            definitionKind,
+            strictMode,
+            customDirectives,
+            sourceRange,
+            insertBefore) {}
+
+  static bool classof(const Value *V) {
+    ValueKind kind = V->getKind();
+    return kind == ValueKind::AsyncGeneratorFunctionKind;
+  }
+};
+
 } // namespace hermes
 
 //===----------------------------------------------------------------------===//

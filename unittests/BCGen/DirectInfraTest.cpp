@@ -1380,8 +1380,8 @@ TEST(DirectInfraTest, DirectOptInDefault) {
 
 TEST(DirectInfraTest, LazyAsyncGeneratorHeaderKind) {
   resetDirectBatchStatsForTest();
-  // Lazy async function* stub must get FuncKind::Async (async takes precedence
-  // over generator, matching ESTreeIRGen-func.cpp:104-110).
+  // A lazy async function* stub must get FuncKind::AsyncGenerator, the same
+  // kind as after it is compiled.
   const std::string src =
       "async function* ag() {\n"
       "  const pad = 'padding so async generator ag stays a lazy stub';\n"
@@ -1418,7 +1418,7 @@ TEST(DirectInfraTest, LazyAsyncGeneratorHeaderKind) {
       foundAG = true;
       EXPECT_EQ(
           static_cast<FuncKind>(fn.getHeader().flags.getKind()),
-          FuncKind::Async);
+          FuncKind::AsyncGenerator);
     } else if (name == "sg") {
       foundSG = true;
       EXPECT_EQ(

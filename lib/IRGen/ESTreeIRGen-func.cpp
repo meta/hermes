@@ -111,11 +111,13 @@ void ESTreeIRGen::genFunctionDeclaration(
   assert(funcStorage && "Function declaration storage must have been resolved");
 
   auto *newFuncParentScope = curFunction()->curScope()->getVariableScope();
-  Function *newFunc = func->_async ? genAsyncFunction(
-                                         functionName,
-                                         func,
-                                         newFuncParentScope,
-                                         curFunction()->capturedState)
+  Function *newFunc = func->getSemInfo()->isAsyncGenerator
+      ? genBasicFunction(functionName, func, newFuncParentScope)
+      : func->_async ? genAsyncFunction(
+                           functionName,
+                           func,
+                           newFuncParentScope,
+                           curFunction()->capturedState)
       : func->_generator
       ? genGeneratorFunction(functionName, func, newFuncParentScope)
       : genBasicFunction(functionName, func, newFuncParentScope);
@@ -150,13 +152,16 @@ Value *ESTreeIRGen::genFunctionExpression(
   // Update the captured state of the async function to use the homeObject we
   // were given.
   capturedStateForAsync.homeObject = homeObject;
-  Function *newFunc = FE->_async ? genAsyncFunction(
-                                       originalNameIden,
-                                       FE,
-                                       parentScope,
-                                       capturedStateForAsync,
-                                       parentNode)
-      : FE->_generator
+  // Transformed and lazy async generators both go through genBasicFunction.
+  const bool isAsyncGenerator = FE->getSemInfo()->isAsyncGenerator;
+  Function *newFunc = FE->_async && !isAsyncGenerator
+      ? genAsyncFunction(
+            originalNameIden,
+            FE,
+            parentScope,
+            capturedStateForAsync,
+            parentNode)
+      : FE->_generator && !isAsyncGenerator
       ? genGeneratorFunction(
             originalNameIden, FE, parentScope, homeObject, parentNode)
       : genBasicFunction(
@@ -347,7 +352,7 @@ NormalFunction *ESTreeIRGen::genCapturingFunction(
   return newFunc;
 }
 
-NormalFunction *ESTreeIRGen::genBasicFunction(
+Function *ESTreeIRGen::genBasicFunction(
     Identifier originalName,
     ESTree::FunctionLikeNode *functionNode,
     VariableScope *parentScope,
@@ -362,32 +367,49 @@ NormalFunction *ESTreeIRGen::genBasicFunction(
 
   // Check if already compiled.
   if (Value *compiled = findCompiledEntity(functionNode))
-    return llvh::cast<NormalFunction>(compiled);
+    return llvh::cast<Function>(compiled);
 
   auto *body = ESTree::getBlockStatement(functionNode);
   assert(body && "body of ES5 function cannot be null");
 
   const bool isGeneratorInnerFunction =
       functionKind == Function::DefinitionKind::GeneratorInner;
-  NormalFunction *newFunction = isGeneratorInnerFunction
-      ? Builder.createFunction(
-            originalName,
-            Function::DefinitionKind::GeneratorInner,
-            ESTree::isStrict(functionNode->strictness),
-            // TODO(T84292546): change to 'Sensitive' once the outer gen fn name
-            // is used in the err stack trace instead of the inner gen fn name.
-            CustomDirectives{
-                .sourceVisibility = SourceVisibility::HideSource,
-                .alwaysInline = false},
-            getFunctionRange(functionNode, parentNode),
-            /* insertBefore */ nullptr)
-      : (Builder.createFunction(
-            originalName,
-            functionKind,
-            ESTree::isStrict(functionNode->strictness),
-            functionNode->getSemInfo()->customDirectives,
-            getFunctionRange(functionNode, parentNode),
-            /* insertBefore */ nullptr));
+  Function *newFunction;
+  if (isGeneratorInnerFunction) {
+    newFunction = Builder.createFunction(
+        originalName,
+        Function::DefinitionKind::GeneratorInner,
+        ESTree::isStrict(functionNode->strictness),
+        // TODO(T84292546): change to 'Sensitive' once the outer gen fn name
+        // is used in the err stack trace instead of the inner gen fn name.
+        CustomDirectives{
+            .sourceVisibility = SourceVisibility::HideSource,
+            .alwaysInline = false},
+        getFunctionRange(functionNode, parentNode),
+        /* insertBefore */ nullptr);
+  } else if (functionNode->getSemInfo()->isAsyncGenerator) {
+    // The body can only be compiled after the AST transform. A lazy function is
+    // transformed when it is compiled.
+    assert(
+        (functionNode->isTransformedAsyncGenerator ||
+         llvh::cast<ESTree::BlockStatementNode>(body)->isLazyFunctionBody) &&
+        "async generator must be transformed or lazy");
+    newFunction = Builder.createAsyncGeneratorFunction(
+        originalName,
+        functionKind,
+        ESTree::isStrict(functionNode->strictness),
+        functionNode->getSemInfo()->customDirectives,
+        getFunctionRange(functionNode, parentNode),
+        /* insertBefore */ nullptr);
+  } else {
+    newFunction = Builder.createFunction(
+        originalName,
+        functionKind,
+        ESTree::isStrict(functionNode->strictness),
+        functionNode->getSemInfo()->customDirectives,
+        getFunctionRange(functionNode, parentNode),
+        /* insertBefore */ nullptr);
+  }
 
   if (llvh::isa<flow::TypedFunctionType>(
           flowContext_.getNodeTypeOrAny(functionNode)->info)) {
@@ -654,13 +676,13 @@ CreateGeneratorInst *ESTreeIRGen::emitCreateGenerator(
         capturedState,
         Function::DefinitionKind::GeneratorInnerArrow);
   } else {
-    innerFn = genBasicFunction(
+    innerFn = llvh::cast<NormalFunction>(genBasicFunction(
         innerName,
         functionNode,
         parentScope,
         /* superClassNode */ nullptr,
         Function::DefinitionKind::GeneratorInner,
-        capturedState.homeObject);
+        capturedState.homeObject));
   }
 
   // If the original AST node was async, this inner generator is driven by

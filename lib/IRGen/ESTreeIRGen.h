@@ -2227,7 +2227,7 @@ class ESTreeIRGen {
   /// \param parentNode can optionally be set to the parent AST node of the
   ///  function node.
   /// \returns a new Function.
-  NormalFunction *genBasicFunction(
+  Function *genBasicFunction(
       Identifier originalName,
       ESTree::FunctionLikeNode *functionNode,
       VariableScope *parentScope,

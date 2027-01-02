@@ -1118,9 +1118,9 @@ class CreateFunctionInst : public BaseCreateCallableInst {
             code) {
     assert(
         (llvh::isa<NormalFunction>(code) ||
-         llvh::isa<GeneratorFunction>(code) ||
-         llvh::isa<AsyncFunction>(code)) &&
-        "Only NormalFunction/GeneratorFunction supported by CreateFunctionInst");
+         llvh::isa<GeneratorFunction>(code) || llvh::isa<AsyncFunction>(code) ||
+         llvh::isa<AsyncGeneratorFunction>(code)) &&
+        "Unsupported function kind in CreateFunctionInst");
     // A closure's type is its code's closure type (Function::getFunctionType):
     // the class constructor type of a typed class's constructor, else the
     // signature of a typed function, untypedFunction otherwise. Overrides the

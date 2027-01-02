@@ -26,6 +26,7 @@ FunctionInfo::FunctionInfo(
       strict(function->strict),
       customDirectives(function->customDirectives),
       arrow(function->arrow),
+      isAsyncGenerator(function->isAsyncGenerator),
       constructorKind(function->constructorKind),
       simpleParameterList(function->simpleParameterList),
       hasParameterExpressions(function->hasParameterExpressions),

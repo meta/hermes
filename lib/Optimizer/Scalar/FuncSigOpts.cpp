@@ -58,7 +58,10 @@ static bool performFSO(Function *F, std::vector<Function *> &worklist) {
   // parameters. CreateGenerator is considered a user of all the
   // arguments because it stores them. The function that is called and the
   // function that actually uses the parameters are different.
-  if (llvh::isa<GeneratorFunction>(F) || llvh::isa<AsyncFunction>(F))
+  // An async generator function has the same property: it passes its arguments
+  // on to the inner generator and doesn't use its parameters.
+  if (llvh::isa<GeneratorFunction>(F) || llvh::isa<AsyncFunction>(F) ||
+      llvh::isa<AsyncGeneratorFunction>(F))
     return false;
 
   IRBuilder builder(F);

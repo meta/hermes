@@ -57,6 +57,7 @@ MARK_FIRST(Function, Value)
 DEF_VALUE(NormalFunction, Function)
 DEF_VALUE(GeneratorFunction, Function)
 DEF_VALUE(AsyncFunction, Function)
+DEF_VALUE(AsyncGeneratorFunction, Function)
 MARK_LAST(Function)
 
 DEF_VALUE(Module, Value)

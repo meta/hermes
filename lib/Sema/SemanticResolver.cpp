@@ -1940,6 +1940,11 @@ void SemanticResolver::visitFunctionLikeInFunctionContext(
     }
   }
 
+  // When a lazy async generator is compiled, this is the same FunctionInfo, and
+  // the transformed node gives the same value.
+  curFunctionInfo()->isAsyncGenerator = node->isTransformedAsyncGenerator ||
+      (ESTree::isAsync(node) && ESTree::isGenerator(node));
+
   FoundDirectives directives{};
 
   // Arrow functions have their bodies turned into BlockStatement before visit,

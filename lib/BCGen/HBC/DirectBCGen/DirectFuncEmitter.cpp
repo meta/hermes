@@ -275,7 +275,8 @@ ProhibitInvoke computeDirectProhibitInvoke(
     return ProhibitInvoke::None;
   }
   if (ESTree::isGenerator(funcNode) || ESTree::isAsync(funcNode) ||
-      isArrowLike || funcNode->isMethodDefinition) {
+      semInfo->isAsyncGenerator || isArrowLike ||
+      funcNode->isMethodDefinition) {
     return ProhibitInvoke::Construct;
   }
   return ProhibitInvoke::None;
@@ -332,12 +333,13 @@ uint32_t countExpectedParamsIncludingThis(
 }
 
 /// \return the FuncKind header flag matching IR Function::getKind().
-/// Async takes precedence over generator (matching ESTreeIRGen-func.cpp:104-110
-/// and :143-151 for lazy async-generator stubs and residual untransformed
-/// `_async && _generator` nodes).
+/// Async generators have their own kind, both when they are still lazy and
+/// after the AST transform has turned them into ordinary functions.
 FuncKind computeDirectFuncKind(ESTree::FunctionLikeNode *funcNode) {
   if (!funcNode)
     return FuncKind::Normal;
+  if (funcNode->getSemInfo()->isAsyncGenerator)
+    return FuncKind::AsyncGenerator;
   if (ESTree::isAsync(funcNode))
     return FuncKind::Async;
   if (ESTree::isGenerator(funcNode))

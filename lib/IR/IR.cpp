@@ -336,6 +336,7 @@ Function::ProhibitInvoke Function::getProhibitInvoke() const {
   // invoked as constructors.
   if (getKind() == ValueKind::GeneratorFunctionKind ||
       getKind() == ValueKind::AsyncFunctionKind ||
+      getKind() == ValueKind::AsyncGeneratorFunctionKind ||
       definitionKind_ == DefinitionKind::ES6Arrow ||
       definitionKind_ == DefinitionKind::ES6Method)
     return ProhibitInvoke::ProhibitConstruct;

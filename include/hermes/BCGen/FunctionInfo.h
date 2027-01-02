@@ -20,12 +20,14 @@ enum ProhibitInvoke {
 };
 
 /// Represents the kind of a function.
-/// Note: if more entries are added here, the backends may need to be updated to
-/// reflect the larger enum size.
+/// Note: the bytecode function header and SHNativeFuncInfo store this in two
+/// bits, which are all used. If more entries are added here, both need to be
+/// updated to reflect the larger enum size.
 enum FuncKind {
   Normal = 0,
   Generator = 1,
   Async = 2,
+  AsyncGenerator = 3,
 };
 
 } // namespace hermes

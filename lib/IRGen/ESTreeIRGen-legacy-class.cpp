@@ -449,7 +449,7 @@ CreateClassInst *ESTreeIRGen::genLegacyClassLike(
         instElemInitFuncVar;
   }
 
-  NormalFunction *constructorCode;
+  Function *constructorCode;
   // Generate the function code for the constructor- either from a user-provided
   // constructor or an implicit constructor we generate ourselves.
   if (ESTree::getDecoration<ESTree::ClassLikeDecoration>(classNode)
