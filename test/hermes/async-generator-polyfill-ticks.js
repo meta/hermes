@@ -5,54 +5,135 @@
  * LICENSE file in the root directory of this source tree.
  */
 
-// RUN: %hermes -Xasync-generators %s | %FileCheck --match-full-lines %s
-// XFAIL: *
+// RUN: %hermes -Xasync-generators -O %s | %FileCheck --match-full-lines %s
+// RUN: %hermes -Xasync-generators -O0 %s | %FileCheck --match-full-lines %s
+// RUN: %hermes -Xasync-generators -lazy %s | %FileCheck --match-full-lines %s
 
-// This test demonstrates a microtask tick ordering difference between
-// the polyfill-based async generator and a native implementation.
-//
-// The polyfill converts async generators to regular generators wrapped
-// by a driver, which awaits every yielded value. That schedules a microtask,
-// adding one extra tick compared to a native AsyncGeneratorYield which resolves
-// the consumer's promise and suspends without an intermediate promise chain.
-//
-// As a result, after the async generator completes (done:true), the
-// consumer's for-await-of loop exits one tick later than it should.
-//
-// Native (v8):  ["pre", "tick 1", "tick 2", "got 1", "tick 3", "post", ...]
-// Polyfill:     ["pre", "tick 1", "tick 2", "got 1", "tick 3", "tick 4", "post", ...]
-//
-// The driver awaits all values in the same way, because it handles the
-// OverloadYields for await, for await and yield* too. Even for plain yields
-// and completion, it resolves the consumer's promise in the callback of that
-// await, adding one microtask hop that a native implementation avoids.
+// An async generator is converted to a regular generator, which is run by a
+// driver (04-AsyncIterator.js). Check that this takes as many microtask ticks
+// as the specification says.
 
-var log = [];
-
-async function* gen() {
-  yield 1;
+async function* empty() {}
+async function* returnNothing() { return; }
+async function* returnUndefined() { return undefined; }
+async function* returnValue() { return 1; }
+async function* returnPromise() { return Promise.resolve(1); }
+async function* returnAwait() { return await 1; }
+async function* yieldValue() { yield 1; }
+async function* yieldStar() {
+  // The delegate has no return().
+  yield* {
+    [Symbol.asyncIterator]() { return this; },
+    next() { return {value: 1, done: false}; },
+  };
+}
+async function* yieldStarReturn() {
+  yield* {
+    [Symbol.asyncIterator]() { return this; },
+    next() { return {value: 1, done: false}; },
+    return(value) { return {value, done: true}; },
+  };
+}
+async function* yieldStarSync() {
+  // The delegate has no return().
+  yield* {
+    [Symbol.iterator]() { return this; },
+    next() { return {value: 1, done: false}; },
+  };
 }
 
-async function test() {
-  log.push("pre");
-  for await (var x of gen()) {
-    log.push("got " + x);
-  }
-  log.push("post");
+async function* yieldStarNextThrows() {
+  yield* {
+    [Symbol.asyncIterator]() { return this; },
+    next() { throw 1; },
+  };
+}
+async function* yieldStarReturnThrows() {
+  yield* {
+    [Symbol.asyncIterator]() { return this; },
+    next() { return {value: 1, done: false}; },
+    get return() { throw 1; },
+  };
+}
+async function* yieldStarSyncNextThrows() {
+  yield* {
+    [Symbol.iterator]() { return this; },
+    next() { throw 1; },
+  };
 }
 
-Promise.resolve()
-  .then(function() { log.push("tick 1"); })
-  .then(function() { log.push("tick 2"); })
-  .then(function() { log.push("tick 3"); })
-  .then(function() { log.push("tick 4"); })
-  .then(function() { log.push("tick 5"); })
-  .then(function() {
-    print(log.join(", "));
+// Call `methods` of a new generator from `gen` at once, and print the ticks
+// after which the results are available.
+async function run(gen, ...methods) {
+  var it = gen();
+  var tick = 0;
+  var ticks = [];
+  methods.forEach((method) => {
+    it[method](1).then(
+      () => { ticks.push(method + " " + tick); },
+      () => { ticks.push(method + " throws " + tick); });
   });
+  for (; tick < 10; ++tick)
+    await null;
+  print(gen.name + ":", ticks.join(", "));
+}
 
-test();
+(async function () {
+  // There is no await.
+  await run(empty, "next", "next");
+  // CHECK: empty: next 0, next 0
+  await run(returnNothing, "next", "next");
+  // CHECK-NEXT: returnNothing: next 0, next 0
 
-// A native engine completes the for-await-of loop at tick 3.
-// The polyfill completes it at tick 4 due to the extra .then() hop.
-// CHECK: pre, tick 1, tick 2, got 1, tick 3, post, tick 4, tick 5
+  // The operand is awaited.
+  await run(returnUndefined, "next", "next");
+  // CHECK-NEXT: returnUndefined: next 1, next 1
+  await run(returnValue, "next", "next");
+  // CHECK-NEXT: returnValue: next 1, next 1
+  await run(returnPromise, "next", "next");
+  // CHECK-NEXT: returnPromise: next 1, next 1
+  await run(returnAwait, "next", "next");
+  // CHECK-NEXT: returnAwait: next 2, next 2
+  await run(yieldValue, "next", "next");
+  // CHECK-NEXT: yieldValue: next 1, next 1
+
+  // The argument of return() is awaited once, whether or not the generator has
+  // started or is completed.
+  await run(yieldValue, "return", "next");
+  // CHECK-NEXT: yieldValue: return 1, next 1
+  await run(yieldValue, "next", "return", "return");
+  // CHECK-NEXT: yieldValue: next 1, return 2, return 3
+
+  // Then the result of the delegate is awaited, or the argument again if there
+  // is no return().
+  await run(yieldStar, "next", "return");
+  // CHECK-NEXT: yieldStar: next 1, return 3
+  await run(yieldStarReturn, "next", "return");
+  // CHECK-NEXT: yieldStarReturn: next 1, return 3
+  await run(yieldStarSync, "next", "return");
+  // CHECK-NEXT: yieldStarSync: next 2, return 4
+
+  // An error from calling an async delegate isn't awaited. A sync delegate is
+  // wrapped in an async iterator, which rejects a promise instead.
+  await run(yieldStarNextThrows, "next");
+  // CHECK-NEXT: yieldStarNextThrows: next throws 0
+  await run(yieldStar, "next", "throw");
+  // CHECK-NEXT: yieldStar: next 1, throw throws 1
+  await run(yieldStarReturnThrows, "next", "return");
+  // CHECK-NEXT: yieldStarReturnThrows: next 1, return throws 2
+  await run(yieldStarSyncNextThrows, "next");
+  // CHECK-NEXT: yieldStarSyncNextThrows: next throws 1
+
+  // A for-await loop.
+  var log = [];
+  Promise.resolve()
+    .then(() => { log.push("tick 1"); })
+    .then(() => { log.push("tick 2"); })
+    .then(() => { log.push("tick 3"); })
+    .then(() => { log.push("tick 4"); });
+  for await (var x of yieldValue())
+    log.push("got " + x);
+  log.push("end");
+  print(log.join(", "));
+  // CHECK-NEXT: tick 1, tick 2, got 1, tick 3, end
+})();

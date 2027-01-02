@@ -41,6 +41,9 @@ namespace hermes {
  * is transformed into:
  *  yield _awaitAsyncGenerator(1);
  *
+ * A return statement awaits its operand too, so that `return 1;` becomes
+ *  return yield _awaitAsyncGenerator(1);
+ *
  * where _awaitAsyncGenerator and _wrapAsyncGenerator are helper functions
  * defined in 04-AsyncIterator.js
  *
@@ -123,10 +126,17 @@ class AsyncGenerator : public TransformationsBase {
       return;
     }
 
-    auto *awaitCall = makeHermesInternalCall(
-        awaitExpr, "_awaitAsyncGenerator", NodeVector{awaitExpr->_argument});
-    *ppNode = createTransformedNode<ESTree::YieldExpressionNode>(
-        awaitExpr, awaitCall, false);
+    *ppNode = makeAwait(awaitExpr, awaitExpr->_argument);
+  }
+
+  void visit(ESTree::ReturnStatementNode *returnStmt) {
+    visitESTreeChildren(*this, returnStmt);
+    // ES2025 14.10.1: a return statement of an async generator awaits its
+    // operand, before it leaves any enclosing `try`. `return;` doesn't await.
+    if (insideAsyncGenerator && returnStmt->_argument) {
+      returnStmt->_argument =
+          makeAwait(returnStmt->_argument, returnStmt->_argument);
+    }
   }
 
   void visit(ESTree::YieldExpressionNode *yieldExpr, ESTree::Node **ppNode) {
@@ -149,7 +159,8 @@ class AsyncGenerator : public TransformationsBase {
       // async iterable in a sync iterator facade. The wrapper's next/throw/
       // return methods call the corresponding method on the inner async
       // iterator and wrap the resulting promise in OverloadYield(promise, 1)
-      // (kind=1 = delegate, or 2 for return). The wrapper exposes
+      // (kind=1 = delegate, 2 for return, or 3 for the argument of return if
+      // the inner iterator has no such method). The wrapper exposes
       // Symbol.iterator, so IRGen's sync yield* protocol works.
       //
       // At runtime, the outer AsyncGenerator driver (resume() and onFulfilled()
@@ -187,12 +198,21 @@ class AsyncGenerator : public TransformationsBase {
 
  private:
   /// Transform the async generators nested anywhere in \p func, including its
-  /// parameters. If \p isAsyncGenerator, also transform its own `await` and
-  /// `yield` expressions.
+  /// parameters. If \p isAsyncGenerator, also transform its own `await`,
+  /// `yield` and `return`.
   void visitFunction(ESTree::FunctionLikeNode *func, bool isAsyncGenerator) {
     llvh::SaveAndRestore<bool> saveInside(
         insideAsyncGenerator, isAsyncGenerator);
     visitESTreeChildren(*this, func);
+  }
+
+  /// \return the expression that replaces an `await` of \p operand, with the
+  /// location of \p srcNode.
+  ESTree::Node *makeAwait(ESTree::Node *srcNode, ESTree::Node *operand) {
+    auto *awaitCall = makeHermesInternalCall(
+        srcNode, "_awaitAsyncGenerator", NodeVector{operand});
+    return createTransformedNode<ESTree::YieldExpressionNode>(
+        srcNode, awaitCall, false);
   }
 
   ESTree::Node *transformAsyncGeneratorFunction(
