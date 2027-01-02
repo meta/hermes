@@ -92,6 +92,7 @@ set(source_files
   JSLib/ArrayBuffer.cpp
   JSLib/ArrayIterator.cpp
   JSLib/AsyncFunction.cpp
+  JSLib/AsyncGeneratorFunction.cpp
   JSLib/Base64.cpp
   JSLib/Base64Util.cpp
   JSLib/BigInt.cpp

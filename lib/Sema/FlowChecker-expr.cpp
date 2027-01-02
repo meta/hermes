@@ -3668,6 +3668,14 @@ class FlowChecker::ExprVisitor {
       return;
     }
 
+    // The AST transform for async generators adds this call. The prototype has
+    // no more specific type.
+    if (builtin->_name == outer_.kw_.identGetAsyncGeneratorPrototype) {
+      visitESTreeChildren(*this, call, nullptr);
+      outer_.setNodeType(call, outer_.flowContext_.getAny());
+      return;
+    }
+
     outer_.sm_.error(call->getSourceRange(), "unknown SH builtin call");
   }
 

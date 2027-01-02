@@ -113,6 +113,8 @@ RUNTIME_HV_FIELD(asyncFunctionPrototype, JSObject)
 RUNTIME_HV_FIELD(asyncIteratorPrototype, JSObject)
 /// %AsyncGeneratorPrototype%.
 RUNTIME_HV_FIELD(asyncGeneratorPrototype, JSObject)
+/// %AsyncGeneratorFunction.prototype%.
+RUNTIME_HV_FIELD(asyncGeneratorFunctionPrototype, JSObject)
 RUNTIME_HV_FIELD(stringIteratorPrototype, JSObject)
 RUNTIME_HV_FIELD(regExpStringIteratorPrototype, JSObject)
 RUNTIME_HV_FIELD(generatorPrototype, JSObject)

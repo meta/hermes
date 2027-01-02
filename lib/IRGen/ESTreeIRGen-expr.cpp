@@ -920,8 +920,16 @@ Value *ESTreeIRGen::genSHBuiltin(
   }
 
   // %SHBuiltin.getAsyncGeneratorPrototype(): object;
-  // Used by the internal JS for async generators.
+  // The AST transform for async generators adds this call.
   if (builtin->_name == kw_.identGetAsyncGeneratorPrototype) {
+    // The builtin uses the function that calls it.
+    if (!llvh::isa<AsyncGeneratorFunction>(curFunction()->function)) {
+      Mod->getContext().getSourceErrorManager().error(
+          call->getSourceRange(),
+          "getAsyncGeneratorPrototype must be called by an async generator "
+          "function");
+      return Builder.getLiteralUndefined();
+    }
     if (!call->_arguments.empty()) {
       Mod->getContext().getSourceErrorManager().error(
           call->getSourceRange(),

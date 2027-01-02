@@ -25,12 +25,17 @@ namespace hermes {
  *
  * is transformed into:
  *
- * let userFunction = (() => {
- *      let _ref = _wrapAsyncGenerator(function* (arguments) { // body
- * containing await calls }); return function userFunction() { return
- * _ref.apply(this, arguments);
- *      };
- * })();
+ * function userFunction() {
+ *   return _createAsyncGenerator(
+ *       _callInnerGenerator(function* (arguments) {
+ *         // body containing await calls
+ *       }, this, arguments),
+ *       $SHBuiltin.getAsyncGeneratorPrototype());
+ * }
+ *
+ * $SHBuiltin.getAsyncGeneratorPrototype() returns the object that the result
+ * inherits from: the `prototype` property of userFunction, or
+ * %AsyncGeneratorPrototype% if that isn't an object.
  *
  * userFunction also gets the directives of the body that are visible from
  * outside of the function, for example 'use strict'.
@@ -44,7 +49,7 @@ namespace hermes {
  * A return statement awaits its operand too, so that `return 1;` becomes
  *  return yield _awaitAsyncGenerator(1);
  *
- * where _awaitAsyncGenerator and _wrapAsyncGenerator are helper functions
+ * where _awaitAsyncGenerator and _createAsyncGenerator are helper functions
  * defined in 04-AsyncIterator.js
  *
  */
@@ -245,8 +250,9 @@ class AsyncGenerator : public TransformationsBase {
   }
 
   /// Make the body of the function that replaces the async generator
-  /// \p funcNode. It wraps an inner generator with the original \p params and
-  /// \p body, and calls it with the arguments of the outer function.
+  /// \p funcNode. It calls an inner generator with the original \p params and
+  /// \p body, passing it the arguments of the outer function, and returns an
+  /// async generator object that drives the result.
   ESTree::Node *transformAsyncGeneratorFunction(
       ESTree::Node *funcNode,
       ESTree::NodeList &params,
@@ -266,29 +272,39 @@ class AsyncGenerator : public TransformationsBase {
     refFunc->isMethodDefinition =
         llvh::cast<ESTree::FunctionLikeNode>(funcNode)->isMethodDefinition;
 
-    auto *wrappedRef = makeHermesInternalCall(
-        funcNode, "_wrapAsyncGenerator", NodeVector{refFunc});
+    // Create the inner generator object. The helper calls
+    // refFunc.apply(this, arguments), which typed mode doesn't allow here.
+    auto *innerGenerator = makeHermesInternalCall(
+        funcNode,
+        "_callInnerGenerator",
+        NodeVector{
+            refFunc,
+            createTransformedNode<ESTree::ThisExpressionNode>(funcNode),
+            makeIdentifierNode(funcNode, "arguments")});
 
-    // Create a function body that calls apply on the wrapped function
+    // Get the prototype of the result. The spec reads the `prototype` property
+    // of the function after initializing the parameters, which the call above
+    // did, so this has to come second. The builtin finds the function through
+    // its stack frame, so it must be called directly by the outer function.
+    auto *prototype = createTransformedNode<ESTree::CallExpressionNode>(
+        funcNode,
+        createTransformedNode<ESTree::MemberExpressionNode>(
+            funcNode,
+            makeIdentifierNode(funcNode, "$SHBuiltin"),
+            makeIdentifierNode(funcNode, "getAsyncGeneratorPrototype"),
+            false),
+        nullptr,
+        ESTree::NodeList{});
+
     ESTree::NodeList statements = copyDirectives(body);
     statements.push_back(*createTransformedNode<ESTree::ReturnStatementNode>(
         funcNode,
-        createTransformedNode<ESTree::CallExpressionNode>(
+        makeHermesInternalCall(
             funcNode,
-            createTransformedNode<ESTree::MemberExpressionNode>(
-                funcNode,
-                wrappedRef,
-                makeIdentifierNode(funcNode, "apply"),
-                false),
-            nullptr,
-            NodeVector{
-                createTransformedNode<ESTree::ThisExpressionNode>(funcNode),
-                makeIdentifierNode(funcNode, "arguments")}
-                .toNodeList())));
-    auto appliedBody = createTransformedNode<ESTree::BlockStatementNode>(
+            "_createAsyncGenerator",
+            NodeVector{innerGenerator, prototype})));
+    return createTransformedNode<ESTree::BlockStatementNode>(
         funcNode, std::move(statements), /* implicit */ false);
-
-    return appliedBody;
   }
 
   /// \return copies of the directives at the start of \p body that the outer

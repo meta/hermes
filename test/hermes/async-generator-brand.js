@@ -117,6 +117,19 @@ while (!Object.hasOwn(AsyncGeneratorPrototype, "next"))
   // CHECK-NEXT: yield* throw true
   globalThis.TypeError = OriginalTypeError;
 
+  // The internal helper that creates async generators is a global, but it can't
+  // turn an existing object into one.
+  var object = {};
+  HermesAsyncIteratorsInternal._createAsyncGenerator(
+    { next() { return { value: 1, done: true }; } }, object);
+  try {
+    await AsyncGeneratorPrototype.next.call(object);
+    print("not rejected");
+  } catch (e) {
+    print("helper", e.name, Reflect.ownKeys(object).length);
+  }
+  // CHECK-NEXT: helper TypeError 0
+
   // The generator still works, also when the object is frozen.
   Object.freeze(it);
   print(JSON.stringify(await it.next()));

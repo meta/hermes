@@ -14,7 +14,7 @@
 // Test for `yield*` inside `async function*`.
 //
 // The AST transformer (AsyncGenerator.cpp) converts `async function*` into a
-// regular `function*` wrapped in `_wrapAsyncGenerator`, and transforms
+// regular `function*` wrapped in `_createAsyncGenerator`, and transforms
 // `await expr` into `yield _awaitAsyncGenerator(expr)`. However, `yield*`
 // (delegate yield) requires special handling because the inner iterable is an
 // async iterable with `Symbol.asyncIterator`, while IRGen's `genYieldStarExpr`

@@ -1120,12 +1120,32 @@ CallResult<HermesValue> hermesBuiltinSetFunctionName(void *, Runtime &runtime) {
 /// \code
 ///   HermesBuiltin.getAsyncGeneratorPrototype = function() {}
 /// \endcode
-/// \return %AsyncGeneratorPrototype%, for the internal JS that creates async
-/// generators (04-AsyncIterator.js).
+/// \return the object that the result of the async generator function that
+/// called this builtin inherits from. It's the `prototype` property of that
+/// function, or %AsyncGeneratorPrototype% if that isn't an object, like in
+/// OrdinaryCreateFromConstructor in ES2025 15.6.2 EvaluateAsyncGeneratorBody.
+/// The internal JS (04-AsyncIterator.js) creates the object.
+/// \pre the caller is an async generator function, which IRGen checks.
 CallResult<HermesValue> hermesBuiltinGetAsyncGeneratorPrototype(
     void *,
     Runtime &runtime) {
-  return runtime.asyncGeneratorPrototype.getHermesValue();
+  // Obtain the caller's stack frame.
+  auto frames = runtime.getStackFrames();
+  auto it = frames.begin();
+  ++it;
+  assert(it != frames.end() && "getAsyncGeneratorPrototype has no caller");
+  auto caller = Handle<Callable>::vmcast(&it->getCalleeClosureOrCBRef());
+  assert(
+      Callable::isAsyncGeneratorFunction(*caller) &&
+      "getAsyncGeneratorPrototype must be called by an async generator");
+
+  auto propRes = JSObject::getNamed_RJS(
+      caller, runtime, Predefined::getSymbolID(Predefined::prototype));
+  if (LLVM_UNLIKELY(propRes == ExecutionStatus::EXCEPTION))
+    return ExecutionStatus::EXCEPTION;
+  if (LLVM_UNLIKELY(!vmisa<JSObject>(propRes->get())))
+    return runtime.asyncGeneratorPrototype.getHermesValue();
+  return propRes->get();
 }
 
 /// \code

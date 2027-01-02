@@ -647,6 +647,10 @@ void initGlobalObject(Runtime &runtime, const JSLibFlags &jsLibFlags) {
   runtime.generatorFunctionPrototype =
       JSObject::create(runtime, runtime.functionPrototype);
 
+  // "Forward declaration" of %AsyncGeneratorFunction.prototype%
+  runtime.asyncGeneratorFunctionPrototype =
+      JSObject::create(runtime, runtime.functionPrototype);
+
   // "Forward declaration" of %AsyncFunction.prototype%
   runtime.asyncFunctionPrototype =
       JSObject::create(runtime, runtime.functionPrototype);
@@ -887,6 +891,9 @@ void initGlobalObject(Runtime &runtime, const JSLibFlags &jsLibFlags) {
 
   // %AsyncGeneratorPrototype%.
   populateAsyncGeneratorPrototype(runtime);
+
+  // %AsyncGeneratorFunction.prototype%.
+  populateAsyncGeneratorFunctionPrototype(runtime);
 
   // Proxy constructor.
   if (LLVM_UNLIKELY(runtime.hasES6Proxy())) {

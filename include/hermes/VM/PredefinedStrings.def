@@ -441,6 +441,7 @@ STR(throwStr, "throw")
 STR(GeneratorFunction, "GeneratorFunction")
 STR(AsyncFunction, "AsyncFunction")
 STR(AsyncGenerator, "AsyncGenerator")
+STR(AsyncGeneratorFunction, "AsyncGeneratorFunction")
 
 STR(Proxy, "Proxy")
 STR(Reflect, "Reflect")

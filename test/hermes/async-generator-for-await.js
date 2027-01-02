@@ -14,7 +14,7 @@
 // Test for `for await...of` inside `async function*`.
 //
 // The AST transformer (AsyncGenerator.cpp) converts `async function*` into a
-// regular `function*` wrapped in `_wrapAsyncGenerator`, and transforms
+// regular `function*` wrapped in `_createAsyncGenerator`, and transforms
 // `await expr` into `yield _awaitAsyncGenerator(expr)`. The
 // `_awaitAsyncGenerator` call wraps the value in an OverloadYield object, which
 // tells the AsyncGenerator runtime driver that this yield is an internal await

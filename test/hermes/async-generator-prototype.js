@@ -25,7 +25,9 @@ function dump(o) {
       configurable,
       typeof value === "function"
         ? `function ${value.name} ${value.length}`
-        : value,
+        : typeof value === "object"
+          ? Object.prototype.toString.call(value)
+          : value,
     );
     if (typeof value === "function") {
       var error = "constructed";
@@ -51,6 +53,7 @@ var AsyncIteratorPrototype = Object.getPrototypeOf(AsyncGeneratorPrototype);
 print("AsyncGeneratorPrototype");
 dump(AsyncGeneratorPrototype);
 // CHECK-LABEL: AsyncGeneratorPrototype
+// CHECK-NEXT: constructor false false true [object AsyncGeneratorFunction]
 // CHECK-NEXT: next true false true function next 1
 // CHECK-NEXT:    TypeError false
 // CHECK-NEXT: return true false true function return 1

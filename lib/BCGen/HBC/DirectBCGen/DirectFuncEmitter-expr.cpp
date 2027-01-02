@@ -2945,6 +2945,14 @@ ExprVal DirectFuncEmitter::genSHBuiltin(
   }
 
   if (builtin->_name == kw_.identGetAsyncGeneratorPrototype) {
+    // The builtin uses the function that calls it.
+    if (!semInfo_->isAsyncGenerator) {
+      stageError(
+          call->getSourceRange(),
+          "getAsyncGeneratorPrototype must be called by an async generator "
+          "function");
+      return ExprVal::makeUndefined();
+    }
     if (!call->_arguments.empty()) {
       stageError(
           call->getSourceRange(),

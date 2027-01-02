@@ -120,14 +120,28 @@ std::string Callable::_snapshotNameImpl(GCCell *cell, GC &gc) {
 static Handle<JSObject> inferredParent(Runtime &runtime, FuncKind kind) {
   switch (kind) {
     case FuncKind::Normal:
-    case FuncKind::AsyncGenerator:
       return runtime.functionPrototype;
     case FuncKind::Generator:
       return runtime.generatorFunctionPrototype;
     case FuncKind::Async:
       return runtime.asyncFunctionPrototype;
+    case FuncKind::AsyncGenerator:
+      return runtime.asyncGeneratorFunctionPrototype;
   }
   llvm_unreachable("Unsupported function kind");
+}
+
+/// \return the parent of the object in the `prototype` property of a new
+/// function of kind \p kind.
+static Handle<JSObject> prototypeObjectParent(Runtime &runtime, FuncKind kind) {
+  switch (kind) {
+    case FuncKind::Generator:
+      return runtime.generatorPrototype;
+    case FuncKind::AsyncGenerator:
+      return runtime.asyncGeneratorPrototype;
+    default:
+      return runtime.objectPrototype;
+  }
 }
 
 void Callable::defineLazyProperties(Handle<JSObject> obj, Runtime &runtime) {
@@ -152,9 +166,7 @@ void Callable::defineLazyProperties(Handle<JSObject> obj, Runtime &runtime) {
     const FuncKind kind = Callable::getFuncKind(*jsFun);
 
     // Create empty object for prototype.
-    auto prototypeParent = kind == FuncKind::Generator
-        ? Handle<JSObject>::vmcast(&runtime.generatorPrototype)
-        : Handle<JSObject>::vmcast(&runtime.objectPrototype);
+    auto prototypeParent = prototypeObjectParent(runtime, kind);
 
     // According to ES12 26.7.4, AsyncFunction instances do not have a
     // 'prototype' property, hence we need to set an null handle here.
@@ -186,9 +198,7 @@ void Callable::defineLazyProperties(Handle<JSObject> obj, Runtime &runtime) {
 
     const FuncKind kind = Callable::getFuncKind(*nativeFun);
 
-    auto prototypeParent = kind == FuncKind::Generator
-        ? Handle<JSObject>::vmcast(&runtime.generatorPrototype)
-        : Handle<JSObject>::vmcast(&runtime.objectPrototype);
+    auto prototypeParent = prototypeObjectParent(runtime, kind);
 
     // According to ES12 26.7.4, AsyncFunction instances do not have a
     // 'prototype' property, hence we need to set an null handle here.
@@ -306,10 +316,13 @@ ExecutionStatus Callable::defineNameLengthAndPrototype(
     pf.configurable = 0;
     DEFINE_PROP(selfHandle, P::prototype, prototypeObjectHandle);
 
-    if (LLVM_LIKELY(!Callable::isGeneratorFunction(*selfHandle))) {
+    const FuncKind kind = Callable::getFuncKind(*selfHandle);
+    if (LLVM_LIKELY(
+            kind != FuncKind::Generator && kind != FuncKind::AsyncGenerator)) {
       // Set the 'constructor' property in the prototype object.
-      // This must not be set for GeneratorFunctions, because
-      // prototypes must not point back to their constructors.
+      // This must not be set for GeneratorFunctions and
+      // AsyncGeneratorFunctions, because prototypes must not point back to
+      // their constructors.
       // See the diagram: ES9.0 25.2 (GeneratorFunction objects).
       pf.clear();
       pf.enumerable = 0;

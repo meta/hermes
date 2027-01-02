@@ -82,6 +82,15 @@ void populateAsyncGeneratorPrototype(Runtime &runtime) {
   dpf.writable = 0;
   dpf.enumerable = 0;
 
+  // ES2025 27.6.1.1 %AsyncGeneratorPrototype%.constructor
+  // The initial value is %AsyncGeneratorFunction.prototype%.
+  defineProperty(
+      runtime,
+      Handle<JSObject>::vmcast(&runtime.asyncGeneratorPrototype),
+      Predefined::getSymbolID(Predefined::constructor),
+      runtime.asyncGeneratorFunctionPrototype,
+      dpf);
+
   // ES2025 27.6.1.5 %AsyncGeneratorPrototype% [ %Symbol.toStringTag% ]
   lv.str = runtime.getPredefinedString(Predefined::AsyncGenerator);
   defineProperty(

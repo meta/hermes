@@ -229,6 +229,15 @@ static std::pair<bool, size_t> canBeInlined(Function *F) {
                 << "': applies arguments\n");
             return {false, 0};
           }
+          // This builtin reads the closure of the function that calls it.
+          if (cast<CallBuiltinInst>(&I)->getBuiltinIndex() ==
+              BuiltinMethod::HermesBuiltin_getAsyncGeneratorPrototype) {
+            LLVM_DEBUG(
+                llvh::dbgs()
+                << "Cannot inline function '" << F->getInternalNameStr()
+                << "': gets its async generator prototype\n");
+            return {false, 0};
+          }
           break;
         default:
           break;
