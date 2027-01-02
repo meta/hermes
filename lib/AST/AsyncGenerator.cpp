@@ -223,10 +223,8 @@ class AsyncGenerator : public TransformationsBase {
     refFunc->isMethodDefinition =
         llvh::cast<ESTree::FunctionLikeNode>(funcNode)->isMethodDefinition;
 
-    auto *wrappedRef = isBodyEmpty(body)
-        ? refFunc
-        : makeHermesInternalCall(
-              funcNode, "_wrapAsyncGenerator", NodeVector{refFunc});
+    auto *wrappedRef = makeHermesInternalCall(
+        funcNode, "_wrapAsyncGenerator", NodeVector{refFunc});
 
     // Create a function body that calls apply on the wrapped function
     ESTree::NodeList statements = copyDirectives(body);
@@ -275,11 +273,6 @@ class AsyncGenerator : public TransformationsBase {
               directive->_directive));
     }
     return directives;
-  }
-
-  bool isBodyEmpty(ESTree::Node *body) {
-    auto *blockStmt = llvh::dyn_cast<ESTree::BlockStatementNode>(body);
-    return blockStmt && blockStmt->_body.empty();
   }
 
   ESTree::Node *getHermesInternalIdentifier(ESTree::Node *srcNode) override {
