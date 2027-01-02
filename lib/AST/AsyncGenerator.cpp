@@ -8,6 +8,8 @@
 #include "hermes/AST/AsyncGenerator.h"
 #include "hermes/AST/TransformationsBase.h"
 
+#include "llvh/Support/SaveAndRestore.h"
+
 namespace hermes {
 
 /**
@@ -54,7 +56,7 @@ class AsyncGenerator : public TransformationsBase {
       return;
 
     if (funcDecl->_async && funcDecl->_generator) {
-      recurseFunctionBody(funcDecl->_body, true);
+      visitFunction(funcDecl, true);
       auto *refFunc = transformAsyncGeneratorFunction(
           funcDecl, funcDecl->_params, funcDecl->_body);
 
@@ -71,7 +73,7 @@ class AsyncGenerator : public TransformationsBase {
       wrapper->isTransformedAsyncGenerator = true;
       *ppNode = wrapper;
     } else {
-      recurseFunctionBody(funcDecl->_body, false);
+      visitFunction(funcDecl, false);
     }
   }
 
@@ -82,7 +84,7 @@ class AsyncGenerator : public TransformationsBase {
       return;
 
     if (funcExpr->_async && funcExpr->_generator) {
-      recurseFunctionBody(funcExpr->_body, true);
+      visitFunction(funcExpr, true);
       auto *refFunc = transformAsyncGeneratorFunction(
           funcExpr, funcExpr->_params, funcExpr->_body);
 
@@ -100,19 +102,23 @@ class AsyncGenerator : public TransformationsBase {
       wrapper->isTransformedAsyncGenerator = true;
       *ppNode = wrapper;
     } else {
-      recurseFunctionBody(funcExpr->_body, false);
+      visitFunction(funcExpr, false);
     }
   }
 
-  void visit(ESTree::ArrowFunctionExpressionNode *arrowFunc) {
-    // An arrow function can't be a generator, so an await inside it belongs
-    // to the arrow itself, even when the arrow is nested in an async
-    // generator. Pass the whole arrow, because an expression body can itself
-    // be an async generator that needs transforming.
-    recurseFunctionBody(arrowFunc, false);
+  void visit(ESTree::ArrowFunctionExpressionNode *arrow) {
+    // Lazy functions are not transformed.
+    if (auto *body = llvh::dyn_cast<ESTree::BlockStatementNode>(arrow->_body);
+        body && body->isLazyFunctionBody)
+      return;
+
+    // An arrow function has its own `await`, even in an async generator.
+    visitFunction(arrow, false);
   }
 
   void visit(ESTree::AwaitExpressionNode *awaitExpr, ESTree::Node **ppNode) {
+    // Transform the functions and awaits in the operand first.
+    visitESTreeChildren(*this, awaitExpr);
     if (!insideAsyncGenerator) {
       return;
     }
@@ -125,6 +131,7 @@ class AsyncGenerator : public TransformationsBase {
 
   void visit(ESTree::YieldExpressionNode *yieldExpr, ESTree::Node **ppNode) {
     if (!insideAsyncGenerator) {
+      visitESTreeChildren(*this, yieldExpr);
       return;
     }
 
@@ -153,42 +160,24 @@ class AsyncGenerator : public TransformationsBase {
       // sync iteration step. The cycle repeats until the inner iterator is
       // done.
       //
-      // Special case: yield* await expr
-      //   The await must resolve before delegation. visit() only recurses
-      //   into children of _argument, so a direct AwaitExpression isn't
-      //   transformed. We handle it explicitly:
-      //     yield* await expr
-      //       → yield* _asyncGeneratorDelegate(yield
-      //       _awaitAsyncGenerator(expr))
-      //   The inner yield awaits the promise via the AsyncGenerator driver,
-      //   then the resolved iterable is passed to _asyncGeneratorDelegate.
-      visit(yieldExpr->_argument);
-      ESTree::Node *delegateArg = yieldExpr->_argument;
-      if (auto *awaitExpr = llvh::dyn_cast_or_null<ESTree::AwaitExpressionNode>(
-              delegateArg)) {
-        auto *awaitCall = makeHermesInternalCall(
-            yieldExpr,
-            "_awaitAsyncGenerator",
-            NodeVector{awaitExpr->_argument});
-        delegateArg = createTransformedNode<ESTree::YieldExpressionNode>(
-            yieldExpr, awaitCall, false);
-      }
+      // Visiting the operand first also transforms `yield* await expr`, where
+      // the await must resolve before the delegation:
+      //     yield* _asyncGeneratorDelegate(yield _awaitAsyncGenerator(expr))
+      visitESTreeChildren(*this, yieldExpr);
       auto *delegateCall = makeHermesInternalCall(
-          yieldExpr, "_asyncGeneratorDelegate", NodeVector{delegateArg});
+          yieldExpr,
+          "_asyncGeneratorDelegate",
+          NodeVector{yieldExpr->_argument});
       *ppNode = createTransformedNode<ESTree::YieldExpressionNode>(
           yieldExpr, delegateCall, true);
       return;
     }
 
-    auto awaitExpr = llvh::dyn_cast_or_null<ESTree::AwaitExpressionNode>(
-        yieldExpr->_argument);
-    if (awaitExpr) {
-      visitESTreeNode(*this, awaitExpr->_argument, awaitExpr);
-      *ppNode = createTransformedNode<ESTree::YieldExpressionNode>(
-          yieldExpr, awaitExpr->_argument, false);
-      return;
+    // `yield` awaits its operand, so drop an `await` directly inside it.
+    if (auto *awaitExpr = llvh::dyn_cast_or_null<ESTree::AwaitExpressionNode>(
+            yieldExpr->_argument)) {
+      yieldExpr->_argument = awaitExpr->_argument;
     }
-    // Any other operand may still contain an await, e.g. `yield [await x]`.
     visitESTreeChildren(*this, yieldExpr);
   }
 
@@ -197,12 +186,13 @@ class AsyncGenerator : public TransformationsBase {
   }
 
  private:
-  void recurseFunctionBody(ESTree::Node *body, bool insideAsyncGenerator) {
-    // recursively transforms all nested async generators and async expressions
-    bool oldInsideAsyncGenerator = this->insideAsyncGenerator;
-    this->insideAsyncGenerator = insideAsyncGenerator;
-    visitESTreeChildren(*this, body);
-    this->insideAsyncGenerator = oldInsideAsyncGenerator;
+  /// Transform the async generators nested anywhere in \p func, including its
+  /// parameters. If \p isAsyncGenerator, also transform its own `await` and
+  /// `yield` expressions.
+  void visitFunction(ESTree::FunctionLikeNode *func, bool isAsyncGenerator) {
+    llvh::SaveAndRestore<bool> saveInside(
+        insideAsyncGenerator, isAsyncGenerator);
+    visitESTreeChildren(*this, func);
   }
 
   ESTree::Node *transformAsyncGeneratorFunction(
