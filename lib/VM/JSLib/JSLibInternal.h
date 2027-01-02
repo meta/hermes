@@ -528,11 +528,12 @@ void populateAsyncIteratorPrototype(Runtime &runtime);
 /// and `throw`. Those are defined by the internal JS in 04-AsyncIterator.js.
 void populateAsyncGeneratorPrototype(Runtime &runtime);
 
-/// Populate %AsyncGeneratorFunction.prototype%.
-void populateAsyncGeneratorFunctionPrototype(Runtime &runtime);
+/// Create the AsyncGeneratorFunction constructor and populate
+/// %AsyncGeneratorFunction.prototype%.
+HermesValue createAsyncGeneratorFunctionConstructor(Runtime &runtime);
 
 /// ES19.2.1.1.1. CreateDynamicFunction ( constructor, newTarget, kind, args )
-enum class DynamicFunctionKind { Normal, Generator, Async };
+enum class DynamicFunctionKind { Normal, Generator, Async, AsyncGenerator };
 
 /// Create a new function given arguments and a body.
 /// \param isGeneratorFunction when true, make a generator with "function*".

@@ -892,8 +892,11 @@ void initGlobalObject(Runtime &runtime, const JSLibFlags &jsLibFlags) {
   // %AsyncGeneratorPrototype%.
   populateAsyncGeneratorPrototype(runtime);
 
-  // %AsyncGeneratorFunction.prototype%.
-  populateAsyncGeneratorFunctionPrototype(runtime);
+  // AsyncGeneratorFunction constructor (not directly exposed in the global
+  // object).
+  runtime.asyncGeneratorFunctionConstructor
+      .castAndSetHermesValue<NativeConstructor>(
+          createAsyncGeneratorFunctionConstructor(runtime));
 
   // Proxy constructor.
   if (LLVM_UNLIKELY(runtime.hasES6Proxy())) {

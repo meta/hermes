@@ -97,6 +97,9 @@ async def run(
         if StrictMode.STRICT in compile_run_args.strict_mode:
             cmd_args.append("-strict")
     else:
+        # The test is already compiled, but this is also needed for code that is
+        # compiled at run time.
+        cmd_args.append("-Xasync-generators")
         if not compile_run_args.shermes:
             # Be able to recognize the output file as bytecode.
             cmd_args.append("-b")

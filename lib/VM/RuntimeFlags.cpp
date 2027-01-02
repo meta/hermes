@@ -31,6 +31,7 @@ vm::RuntimeConfig buildRuntimeConfig(const RuntimeFlags &flags) {
               .build())
       .withMaxNumRegisters(flags.MaxNumRegisters)
       .withEnableEval(flags.EnableEval)
+      .withEnableAsyncGenerators(flags.EnableAsyncGenerators)
       .withVerifyEvalIR(flags.VerifyIR)
       .withOptimizedEval(flags.OptimizedEval)
       .withDirectEval(flags.DirectEval)

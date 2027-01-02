@@ -59,6 +59,7 @@ NATIVE_FUNCTION(arrayPrototypeToSpliced)
 NATIVE_FUNCTION(arrayPrototypeToSorted)
 NATIVE_FUNCTION(arrayPrototypeWith)
 NATIVE_FUNCTION(asyncFunctionConstructor)
+NATIVE_FUNCTION(asyncGeneratorFunctionConstructor)
 NATIVE_FUNCTION(atob)
 
 NATIVE_FUNCTION(bigintTruncate)

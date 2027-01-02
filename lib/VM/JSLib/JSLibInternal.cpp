@@ -449,6 +449,11 @@ CallResult<HermesValue> createDynamicFunction(
           Handle<JSObject>::vmcast(&runtime.asyncFunctionPrototype);
       expectedNewTarget = &runtime.asyncFunctionConstructor;
       break;
+    case DynamicFunctionKind::AsyncGenerator:
+      lv.fallbackProto =
+          Handle<JSObject>::vmcast(&runtime.asyncGeneratorFunctionPrototype);
+      expectedNewTarget = &runtime.asyncGeneratorFunctionConstructor;
+      break;
     default:
       llvm_unreachable("unknown kind for CreateDynamicFunction.");
   }
@@ -525,6 +530,9 @@ CallResult<HermesValue> createDynamicFunction(
       break;
     case DynamicFunctionKind::Async:
       functionHeader = createASCIIRef("(async function (");
+      break;
+    case DynamicFunctionKind::AsyncGenerator:
+      functionHeader = createASCIIRef("(async function*(");
       break;
     default:
       llvm_unreachable("unknown kind for CreateDynamicFunction.");
