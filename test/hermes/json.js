@@ -556,6 +556,17 @@ tryPrintParse("+52");
 tryPrintParse("123.123.123.123");
 // CHECK-NEXT: SyntaxError
 
+// A \u escape only accepts hex digits. U+0010 thru U+0019 are not hex
+// digits, in the ASCII lexer or in the UTF-16 one.
+tryPrintParse('"\\u\u0010\u0010\u0010\u0010"');
+// CHECK-NEXT: SyntaxError
+tryPrintParse('"\\u00\u0019\u0019"');
+// CHECK-NEXT: SyntaxError
+tryPrintParse('["\u0100", "\\u\u0011\u0011\u0011\u0011"]');
+// CHECK-NEXT: SyntaxError
+tryPrintParse('"\\u0041\\u004a\\u004A"');
+// CHECK-NEXT: AJJ
+
 // Verify that deeply nested objects can be parsed without crashing.
 // Previously, parsing deeply nested objects caused a GCScope handle assertion
 // failure because handles allocated in the inner parsing loop were not flushed.
